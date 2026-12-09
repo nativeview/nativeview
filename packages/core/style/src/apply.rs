@@ -35,7 +35,7 @@ use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
     OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
-    OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_FONT_WEIGHT, OVERRIDE_IS_GROUP,
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
     OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
     OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
@@ -503,13 +503,14 @@ impl TypedStyle {
         let write_cap = self.capture_mode.filter(|_| ov_extra & OVERRIDE_CAPTURE_MODE == 0);
         let write_ta = self.touch_action.filter(|_| ov_extra & OVERRIDE_TOUCH_ACTION == 0);
         let write_pe = self.pointer_events.filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
+        let write_group = self.is_group.filter(|_| ov_extra & OVERRIDE_IS_GROUP == 0);
         let write_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
             && self.state_rules.as_ref().is_some_and(|r| !r.is_empty());
         if let Some(c) = write_cursor { tx.edit::<Interaction>(node).cursor(c); }
         if let Some(cm) = write_cap { tx.edit::<Interaction>(node).capture_mode(cm); }
         if let Some(ta) = write_ta { tx.edit::<Interaction>(node).touch_action(ta); }
         if let Some(pe) = write_pe { tx.edit::<Interaction>(node).pointer_events(Some(pe)); }
-        if let Some(g) = self.is_group { tx.edit::<Interaction>(node).is_group(g); }
+        if let Some(g) = write_group { tx.edit::<Interaction>(node).is_group(g); }
         if write_state
             && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
                 || !prev.is_some_and(|p| arc_rules_eq(&p.state_rules, &self.state_rules)))

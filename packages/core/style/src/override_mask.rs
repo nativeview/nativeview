@@ -7,86 +7,88 @@ use crate::mask::{
 };
 
 /// Standalone modifier override bit for `Transform` (`StyleOverrideMask::extra`).
-pub const OVERRIDE_TRANSFORM: u32 = 1 << 0;
+pub const OVERRIDE_TRANSFORM: u64 = 1 << 0;
 /// Standalone modifier override bit for `Responsive::show_on_*` (`StyleOverrideMask::extra`).
-pub const OVERRIDE_SHOW_ON: u32 = 1 << 1;
+pub const OVERRIDE_SHOW_ON: u64 = 1 << 1;
 /// Standalone modifier override bit for `Layout::flex_wrap`.
-pub const OVERRIDE_FLEX_WRAP: u32 = 1 << 2;
+pub const OVERRIDE_FLEX_WRAP: u64 = 1 << 2;
 /// Standalone modifier override bit for `Visual::overflow_x`.
-pub const OVERRIDE_OVERFLOW_X: u32 = 1 << 3;
+pub const OVERRIDE_OVERFLOW_X: u64 = 1 << 3;
 /// Standalone modifier override bit for `Visual::overflow_y`.
-pub const OVERRIDE_OVERFLOW_Y: u32 = 1 << 4;
+pub const OVERRIDE_OVERFLOW_Y: u64 = 1 << 4;
 /// Standalone modifier override bit for `Visual::box_shadows`.
-pub const OVERRIDE_BOX_SHADOWS: u32 = 1 << 5;
+pub const OVERRIDE_BOX_SHADOWS: u64 = 1 << 5;
 /// Standalone modifier override bit for `Visual::background_fill`.
-pub const OVERRIDE_BACKGROUND_FILL: u32 = 1 << 6;
+pub const OVERRIDE_BACKGROUND_FILL: u64 = 1 << 6;
 /// Standalone modifier override bit for `Typography::font_family`.
-pub const OVERRIDE_FONT_FAMILY: u32 = 1 << 7;
+pub const OVERRIDE_FONT_FAMILY: u64 = 1 << 7;
 /// Standalone modifier override bit for `Typography::line_height`.
-pub const OVERRIDE_LINE_HEIGHT: u32 = 1 << 8;
+pub const OVERRIDE_LINE_HEIGHT: u64 = 1 << 8;
 /// Standalone modifier override bit for `Typography::font_weight`.
-pub const OVERRIDE_FONT_WEIGHT: u32 = 1 << 9;
+pub const OVERRIDE_FONT_WEIGHT: u64 = 1 << 9;
 /// Standalone modifier override bit for `Typography::font_style`.
-pub const OVERRIDE_FONT_STYLE: u32 = 1 << 10;
+pub const OVERRIDE_FONT_STYLE: u64 = 1 << 10;
 /// Standalone modifier override bit for `Typography::text_align`.
-pub const OVERRIDE_TEXT_ALIGN: u32 = 1 << 11;
+pub const OVERRIDE_TEXT_ALIGN: u64 = 1 << 11;
 /// Standalone modifier override bit for `Typography::white_space`.
-pub const OVERRIDE_WHITE_SPACE: u32 = 1 << 12;
+pub const OVERRIDE_WHITE_SPACE: u64 = 1 << 12;
 /// Standalone modifier override bit for `Typography::overflow_wrap`.
-pub const OVERRIDE_OVERFLOW_WRAP: u32 = 1 << 13;
+pub const OVERRIDE_OVERFLOW_WRAP: u64 = 1 << 13;
 /// Standalone modifier override bit for `Typography::text_decoration`.
-pub const OVERRIDE_TEXT_DECORATION: u32 = 1 << 14;
+pub const OVERRIDE_TEXT_DECORATION: u64 = 1 << 14;
 /// Standalone modifier override bit for `Typography::user_select`.
-pub const OVERRIDE_USER_SELECT: u32 = 1 << 15;
+pub const OVERRIDE_USER_SELECT: u64 = 1 << 15;
 /// Standalone modifier override bit for `Scroll::overscroll_behavior_x`.
-pub const OVERRIDE_OVERSCROLL_X: u32 = 1 << 16;
+pub const OVERRIDE_OVERSCROLL_X: u64 = 1 << 16;
 /// Standalone modifier override bit for `Scroll::overscroll_behavior_y`.
-pub const OVERRIDE_OVERSCROLL_Y: u32 = 1 << 17;
+pub const OVERRIDE_OVERSCROLL_Y: u64 = 1 << 17;
 /// Standalone modifier override bit for `Scroll::overflow_anchor`.
-pub const OVERRIDE_OVERFLOW_ANCHOR: u32 = 1 << 18;
+pub const OVERRIDE_OVERFLOW_ANCHOR: u64 = 1 << 18;
 /// Standalone modifier override bit for `Interaction::cursor`.
-pub const OVERRIDE_CURSOR: u32 = 1 << 19;
+pub const OVERRIDE_CURSOR: u64 = 1 << 19;
 /// Standalone modifier override bit for `Interaction::capture_mode`.
-pub const OVERRIDE_CAPTURE_MODE: u32 = 1 << 20;
+pub const OVERRIDE_CAPTURE_MODE: u64 = 1 << 20;
 /// Standalone modifier override bit for `Interaction::pointer_events`.
-pub const OVERRIDE_POINTER_EVENTS: u32 = 1 << 21;
+pub const OVERRIDE_POINTER_EVENTS: u64 = 1 << 21;
 /// Standalone modifier override bit for `Interaction::state_rules`.
-pub const OVERRIDE_STATE_RULES: u32 = 1 << 22;
+pub const OVERRIDE_STATE_RULES: u64 = 1 << 22;
 /// Standalone modifier override bit for `Responsive::rules`.
-pub const OVERRIDE_RESPONSIVE: u32 = 1 << 23;
+pub const OVERRIDE_RESPONSIVE: u64 = 1 << 23;
 /// Standalone modifier override bit for `Responsive::container_rules`.
-pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
+pub const OVERRIDE_CONTAINER_RULES: u64 = 1 << 24;
 /// Standalone modifier override bit for `Interaction::touch_action`.
-pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
+pub const OVERRIDE_TOUCH_ACTION: u64 = 1 << 25;
 /// Standalone modifier override bit for `Typography::letter_spacing`.
-pub const OVERRIDE_LETTER_SPACING: u32 = 1 << 26;
+pub const OVERRIDE_LETTER_SPACING: u64 = 1 << 26;
 /// Standalone modifier override bit for `Responsive::anchor_name` / `AnchorFlags::SCOPE_ALL`
 /// (anchor declaration and subtree anchor scoping).
-pub const OVERRIDE_ANCHOR_DECL: u32 = 1 << 27;
+pub const OVERRIDE_ANCHOR_DECL: u64 = 1 << 27;
 /// Standalone modifier override bit for `Responsive::anchor_target` / `anchor_placement` /
 /// `anchor_size_match` / `anchor_offset_px` / `AnchorFlags::{FLIP, SHIFT}` (anchor positioning).
-pub const OVERRIDE_ANCHOR_POS: u32 = 1 << 28;
+pub const OVERRIDE_ANCHOR_POS: u64 = 1 << 28;
 /// Combined override bits for all `Responsive::anchor_*` element-anchoring fields.
-pub const OVERRIDE_ANCHOR: u32 = OVERRIDE_ANCHOR_DECL | OVERRIDE_ANCHOR_POS;
+pub const OVERRIDE_ANCHOR: u64 = OVERRIDE_ANCHOR_DECL | OVERRIDE_ANCHOR_POS;
 /// Standalone modifier override bit for `Visual::clip_path`.
-pub const OVERRIDE_CLIP_PATH: u32 = 1 << 29;
+pub const OVERRIDE_CLIP_PATH: u64 = 1 << 29;
 /// Standalone modifier override bit for `Scroll::fading_edge_length`.
-pub const OVERRIDE_FADING_EDGE_LENGTH: u32 = 1 << 30;
+pub const OVERRIDE_FADING_EDGE_LENGTH: u64 = 1 << 30;
 /// Standalone modifier override bit for `Typography::font_variations`.
-pub const OVERRIDE_FONT_VARIATIONS: u32 = 1 << 31;
+pub const OVERRIDE_FONT_VARIATIONS: u64 = 1 << 31;
+/// Standalone modifier override bit for `Interaction::is_group`.
+pub const OVERRIDE_IS_GROUP: u64 = 1 << 32;
 
 /// Combined override bits for both overflow axes (`X | Y`).
-pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
+pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
 /// Combined extra override bits affecting the `Layout` table.
-pub const OVERRIDE_LAYOUT_EXTRA_BITS: u32 = OVERRIDE_FLEX_WRAP;
+pub const OVERRIDE_LAYOUT_EXTRA_BITS: u64 = OVERRIDE_FLEX_WRAP;
 /// Combined extra override bits affecting the `Visual` table.
-pub const OVERRIDE_VISUAL_EXTRA_BITS: u32 = OVERRIDE_OVERFLOW_X
+pub const OVERRIDE_VISUAL_EXTRA_BITS: u64 = OVERRIDE_OVERFLOW_X
     | OVERRIDE_OVERFLOW_Y
     | OVERRIDE_BOX_SHADOWS
     | OVERRIDE_BACKGROUND_FILL
     | OVERRIDE_CLIP_PATH;
 /// Combined extra override bits affecting the `Typography` table.
-pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
+pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
     | OVERRIDE_LETTER_SPACING
     | OVERRIDE_FONT_WEIGHT
@@ -98,19 +100,19 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_USER_SELECT
     | OVERRIDE_FONT_VARIATIONS;
 /// Combined extra override bits affecting the `Scroll` table.
-pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 = OVERRIDE_OVERSCROLL_X
+pub const OVERRIDE_SCROLL_EXTRA_BITS: u64 = OVERRIDE_OVERSCROLL_X
     | OVERRIDE_OVERSCROLL_Y
     | OVERRIDE_OVERFLOW_ANCHOR
     | OVERRIDE_FADING_EDGE_LENGTH;
 /// Combined extra override bits affecting the `Interaction` table.
-pub const OVERRIDE_INTERACTION_EXTRA_BITS: u32 =
-    OVERRIDE_CURSOR
-        | OVERRIDE_CAPTURE_MODE
-        | OVERRIDE_TOUCH_ACTION
-        | OVERRIDE_POINTER_EVENTS
-        | OVERRIDE_STATE_RULES;
+pub const OVERRIDE_INTERACTION_EXTRA_BITS: u64 = OVERRIDE_CURSOR
+    | OVERRIDE_CAPTURE_MODE
+    | OVERRIDE_TOUCH_ACTION
+    | OVERRIDE_POINTER_EVENTS
+    | OVERRIDE_STATE_RULES
+    | OVERRIDE_IS_GROUP;
 /// Combined extra override bits affecting the `Responsive` table.
-pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u32 =
+pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u64 =
     OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES | OVERRIDE_ANCHOR;
 
 /// Maps `StyleMask` color bits (`S_BG | S_TEXT_COLOR | S_BORDER_COLOR`) to `STYLE_COLOR_*`.
@@ -162,7 +164,7 @@ pub struct StyleOverrideMask {
     /// Overridden color channels (`STYLE_COLOR_BG | STYLE_COLOR_TEXT | STYLE_COLOR_BORDER`).
     pub color_channels: u8,
     /// Extra standalone modifier overrides (`OVERRIDE_*` bits covering every non-bitmask field).
-    pub extra: u32,
+    pub extra: u64,
 }
 
 impl StyleOverrideMask {
@@ -205,7 +207,7 @@ impl StyleOverrideMask {
 
     /// Returns `true` if any bit in `bits` is set in [`Self::extra`].
     #[inline]
-    pub const fn has_extra(&self, bits: u32) -> bool {
+    pub const fn has_extra(&self, bits: u64) -> bool {
         (self.extra & bits) != 0
     }
 
@@ -275,7 +277,7 @@ impl StyleOverrideMask {
 
     /// Marks `OVERRIDE_*` extra bits as overridden.
     #[inline]
-    pub fn mark_extra(&mut self, bits: u32) -> &mut Self {
+    pub fn mark_extra(&mut self, bits: u64) -> &mut Self {
         self.extra |= bits;
         self
     }
@@ -356,6 +358,12 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_state_rules(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_STATE_RULES)
+    }
+
+    /// Marks `Interaction::is_group` as overridden.
+    #[inline]
+    pub fn mark_is_group(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_IS_GROUP)
     }
 
     /// Marks `@media` responsive rules as overridden.

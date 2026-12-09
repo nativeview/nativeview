@@ -151,6 +151,23 @@ fn mount_class_only(class_prop: Prop<StyleSpec>, cx: &mut MountCx<'_>, node: Nod
             let overrides = cx.style_overrides(node).copied();
             apply_static_spec(&spec, &mut cx.tx, node, overrides.as_ref());
         }
+        // Dynamically composed theme/env closure: apply directly as TypedStyle without borrowing
+        // ThemeStyleCache or baking unused PackedStyle patches on every update.
+        Prop::Static(StyleSpec::Dynamic(f)) => {
+            let theme_scope = try_use_context::<ThemeScope>();
+            let mut prev: Option<AppliedClass> = None;
+            let mut prev_overrides: Option<StyleOverrideMask> = None;
+            create_effect_with_payload_in_scope(scope, move |payload| {
+                let env = resolve_env_for_scope(theme_scope.as_ref());
+                let resolved = if let Some(ref ts) = theme_scope {
+                    ts.with_theme(|theme| f(theme, &env))
+                } else {
+                    let theme = ambient_theme_values();
+                    f(&theme, &env)
+                };
+                apply_dynamic_typed(payload, node, &resolved, &mut prev, &mut prev_overrides);
+            });
+        }
         // Cached themed fast path: one lightweight effect subscribed to the lexical ThemeScope,
         // resolving through ThemeStyleCache to Arc<PackedStyle> with O(1) Arc::ptr_eq skip.
         Prop::Static(spec) => {
@@ -509,6 +526,7 @@ impl Node {
     /// state rules react to this node's interaction state with zero re-renders.
     #[inline]
     pub fn group(mut self) -> Self {
+        self.core.override_mask.mark_is_group();
         self.core
             .modifiers
             .push(FastScalarMod(Prop::Static(true), |tx, n, v| {
@@ -521,6 +539,7 @@ impl Node {
     /// static or reactive booleans (usable in `view! { Node(is_group: true) { ... } }`).
     #[inline]
     pub fn is_group<M>(mut self, enabled: impl IntoProp<bool, M>) -> Self {
+        self.core.override_mask.mark_is_group();
         self.core
             .modifiers
             .push(FastScalarMod(enabled.into_prop(), |tx, n, v| {

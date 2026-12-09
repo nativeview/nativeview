@@ -27,7 +27,7 @@ use crate::override_mask::{
     StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
     OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
     OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
-    OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_FONT_WEIGHT, OVERRIDE_IS_GROUP,
     OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
     OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
     OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
@@ -122,7 +122,8 @@ impl TypedStyle {
         {
             tx.edit::<Interaction>(node).pointer_events(None);
         }
-        if self.is_group.is_some()
+        if (ov_extra & OVERRIDE_IS_GROUP == 0)
+            && self.is_group.is_some()
             && next.is_none_or(|n| n.is_group.is_none())
             && tx.store().has::<Interaction>(node)
         {

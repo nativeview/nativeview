@@ -26,7 +26,7 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
     let mut live = Live::mount()?;
     let n = mount_nodes(&mut live, 1, |tx, id, _| {
         tx.edit::<WebElement>(id).tag("x-card").attrs(Some(&attrs(&[
-            ("slot", "plugin-slot"),
+            ("data-slot", "plugin-slot"),
             ("TabIndex", "5"),
             ("aria-label", "plugin label"),
         ])));
@@ -35,7 +35,7 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
         tx.edit::<Interaction>(id).focusable(true);
         tx.edit::<TextContent>(id).text("card");
     })?[0];
-    expect(&live, n, "slot", Some("plugin-slot"))?;
+    expect(&live, n, "data-slot", Some("plugin-slot"))?;
     expect(&live, n, "tabindex", Some("5"))?;
     expect(&live, n, "aria-label", Some("plugin label"))?;
 
@@ -45,7 +45,7 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
         tx.edit::<Accessibility>(n).label("core label 2");
         tx.edit::<Interaction>(n).tab_index(Some(2));
     })?;
-    expect(&live, n, "slot", Some("plugin-slot"))?;
+    expect(&live, n, "data-slot", Some("plugin-slot"))?;
     expect(&live, n, "tabindex", Some("5"))?;
     expect(&live, n, "aria-label", Some("plugin label"))?;
 
@@ -53,17 +53,17 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
     live.commit(|tx| {
         tx.edit::<WebElement>(n).attrs(Some(&attrs(&[("TabIndex", "5")])));
     })?;
-    expect(&live, n, "slot", Some("core-slot-2"))?;
+    expect(&live, n, "data-slot", Some("core-slot-2"))?;
     expect(&live, n, "aria-label", Some("core label 2"))?;
     expect(&live, n, "tabindex", Some("5"))?;
 
     // A retag (new custom tag) carries the plugin's attributes and the core's.
     live.commit(|tx| {
-        tx.edit::<WebElement>(n).tag("x-panel").attrs(Some(&attrs(&[("TabIndex", "7"), ("slot", "s2")])));
+        tx.edit::<WebElement>(n).tag("x-panel").attrs(Some(&attrs(&[("TabIndex", "7"), ("data-slot", "s2")])));
     })?;
     let el = live.el(n)?;
     check(el.tag_name().eq_ignore_ascii_case("x-panel"), || format!("tag {}", el.tag_name()))?;
-    expect(&live, n, "slot", Some("s2"))?;
+    expect(&live, n, "data-slot", Some("s2"))?;
     expect(&live, n, "tabindex", Some("7"))?;
     expect(&live, n, "aria-label", Some("core label 2"))?;
 
@@ -71,7 +71,7 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
     live.commit(|tx| {
         tx.detach::<WebElement>(n);
     })?;
-    expect(&live, n, "slot", Some("core-slot-2"))?;
+    expect(&live, n, "data-slot", Some("core-slot-2"))?;
     expect(&live, n, "tabindex", Some("2"))
 }
 

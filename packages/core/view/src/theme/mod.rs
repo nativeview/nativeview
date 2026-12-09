@@ -8,6 +8,8 @@
 //! [`ThemeOverride`]s cleanly on top of the nearest ancestor scope without mutating outer or
 //! sibling subtrees.
 
+mod fingerprint;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -24,6 +26,10 @@ use nativeview_style::{
     ColorExpr, LengthExpr, PlatformKind, StyleEnv, ThemeOverride, ThemeStyleCache, ThemeValues,
 };
 
+use self::fingerprint::{
+    opt_style_env_bits_eq, style_env_bits_eq, theme_values_content_eq, ThemeEpochLedger,
+};
+
 use crate::context::{ChildTarget, MountCx};
 use crate::prop::{IntoOptProp, IntoProp, OptProp, Prop};
 use crate::safe_area::use_safe_area_insets;
@@ -34,6 +40,22 @@ thread_local! {
         Rc::new(RefCell::new(ThemeStyleCache::new()));
 }
 
+#[derive(Clone, Copy)]
+enum ScopedEnvSource {
+    Always(LocalSignal<StyleEnv>),
+    Optional(LocalSignal<Option<StyleEnv>>),
+}
+
+impl ScopedEnvSource {
+    #[inline]
+    fn get(self) -> Option<StyleEnv> {
+        match self {
+            Self::Always(sig) => Some(sig.get()),
+            Self::Optional(sig) => sig.get(),
+        }
+    }
+}
+
 /// Reactive theme context provided by [`ScopedTheme`] to its descendant subtree.
 ///
 /// Cloning is O(1) (`Copy` signal handles + `Rc::clone` on the shared [`ThemeStyleCache`]).
@@ -41,7 +63,7 @@ thread_local! {
 pub struct ThemeScope {
     theme: LocalSignal<ThemeValues>,
     cache: Rc<RefCell<ThemeStyleCache>>,
-    env: Option<LocalSignal<StyleEnv>>,
+    env: Option<ScopedEnvSource>,
 }
 
 impl ThemeScope {
@@ -51,10 +73,15 @@ impl ThemeScope {
         self.theme.read_only()
     }
 
-    /// Returns the optional read-only reactive signal carrying this scope's [`StyleEnv`] override.
+    /// Returns the optional read-only reactive signal carrying this scope's unconditional
+    /// [`StyleEnv`] override (`None` when this scope inherits ambient traits or uses an optional
+    /// reactive override that may evaluate to `None`).
     #[inline]
     pub fn env_signal(&self) -> Option<ReadSignal<StyleEnv>> {
-        self.env.map(LocalSignal::read_only)
+        match self.env {
+            Some(ScopedEnvSource::Always(sig)) => Some(sig.read_only()),
+            _ => None,
+        }
     }
 
     /// Borrows this scope's shared [`ThemeStyleCache`].
@@ -83,7 +110,7 @@ impl ThemeScope {
     #[track_caller]
     #[inline]
     pub fn env(&self) -> Option<StyleEnv> {
-        self.env.map(|sig| sig.get())
+        self.env.and_then(ScopedEnvSource::get)
     }
 }
 
@@ -139,25 +166,40 @@ pub fn use_style_env() -> StyleEnv {
 #[inline]
 pub fn use_token(color: impl Into<ColorExpr>) -> ColorRgba {
     let expr = color.into();
+    if !expr.is_theme_dependent() {
+        return expr.resolve(&ThemeValues::light());
+    }
     with_active_theme(|theme| expr.resolve(theme))
 }
 
-/// Subscribes to the nearest [`ScopedTheme`] and active [`StyleEnv`], resolving `len` into
-/// logical pixels with zero heap allocations.
+/// Subscribes to the nearest [`ScopedTheme`] and/or active [`StyleEnv`] (reading only the sources
+/// needed by `len`), resolving `len` into logical pixels with zero heap allocations.
 #[track_caller]
 #[inline]
 pub fn use_length_token(len: LengthExpr) -> f32 {
-    if !len.is_theme_dependent() {
-        return match len {
-            LengthExpr::Px(v) | LengthExpr::Pct(v) => {
-                let max = nativeview_abi::num::MAX_STYLE_SCALAR;
-                if v.is_finite() { v.clamp(-max, max) } else { 0.0 }
-            }
-            _ => 0.0,
-        };
+    match len {
+        LengthExpr::Px(v) | LengthExpr::Pct(v) => {
+            let max = nativeview_abi::num::MAX_STYLE_SCALAR;
+            if v.is_finite() { v.clamp(-max, max) } else { 0.0 }
+        }
+        LengthExpr::SafeArea(edge) => use_style_env().safe_inset(edge),
+        LengthExpr::KeyboardBottom => use_style_env().sanitized_keyboard_bottom(),
+        LengthExpr::Hairline => use_style_env().hairline_px(),
+        LengthExpr::CalcAdd { base_safe, offset_px } => {
+            let env = use_style_env();
+            let max = nativeview_abi::num::MAX_STYLE_SCALAR;
+            let off = if offset_px.is_finite() { offset_px.clamp(-max, max) } else { 0.0 };
+            (env.safe_inset(base_safe) + off).max(0.0)
+        }
+        LengthExpr::Radius(_) | LengthExpr::Custom { .. } => {
+            let env = StyleEnv::default();
+            with_active_theme(|theme| len.resolve_px(theme, &env))
+        }
+        LengthExpr::Rem(_) | LengthExpr::SpaceStep(_) | LengthExpr::TextSize(_) => {
+            let env = use_style_env();
+            with_active_theme(|theme| len.resolve_px(theme, &env))
+        }
     }
-    let env = use_style_env();
-    with_active_theme(|theme| len.resolve_px(theme, &env))
 }
 
 /// Subtree theme provider supporting full [`ThemeValues`] replacement, partial [`ThemeOverride`]
@@ -294,21 +336,18 @@ impl View for ScopedTheme {
             // Reactive base, reactive override, or partial override layered onto a parent scope.
             (theme_opt, override_prop) => {
                 let parent_theme = parent_scope.as_ref().map(|p| p.theme);
-                let initial = in_scope(effect_scope, || {
+                let mut initial = in_scope(effect_scope, || {
                     untrack(|| resolve_scoped_theme(parent_theme, theme_opt.as_ref(), &override_prop))
                 });
+                let ledger = RefCell::new(ThemeEpochLedger::new());
+                ledger.borrow_mut().reconcile(&mut initial, &cache.borrow());
                 let sig = LocalSignal::new_in_scope(effect_scope, initial);
                 let cache_for_effect = Rc::clone(&cache);
                 create_effect_in_scope(effect_scope, move || {
-                    let next =
+                    let mut next =
                         resolve_scoped_theme(parent_theme, theme_opt.as_ref(), &override_prop);
-                    let (changed, same_epoch) = sig.with_untracked(|cur| {
-                        (!theme_values_content_eq(cur, &next), cur.epoch == next.epoch)
-                    });
-                    if changed {
-                        if same_epoch {
-                            cache_for_effect.borrow().clear();
-                        }
+                    if sig.with_untracked(|cur| !theme_values_content_eq(cur, &next)) {
+                        ledger.borrow_mut().reconcile(&mut next, &cache_for_effect.borrow());
                         let _ = sig.try_set(next);
                     }
                 });
@@ -318,20 +357,44 @@ impl View for ScopedTheme {
 
         let env_sig = match self.env {
             OptProp::Static(None) => parent_scope.as_ref().and_then(|p| p.env),
-            OptProp::Static(Some(env_val)) => Some(LocalSignal::new_in_scope(effect_scope, env_val)),
-            reactive_env => {
-                let parent_env = parent_scope.as_ref().and_then(|p| p.env);
-                let initial = in_scope(effect_scope, || {
-                    untrack(|| resolve_scoped_env(parent_env, &reactive_env))
-                });
+            OptProp::Static(Some(env_val)) => {
+                Some(ScopedEnvSource::Always(LocalSignal::new_in_scope(effect_scope, env_val)))
+            }
+            OptProp::SignalSome(src) => {
+                let initial = in_scope(effect_scope, || untrack(|| src.get()));
                 let sig = LocalSignal::new_in_scope(effect_scope, initial);
                 create_effect_in_scope(effect_scope, move || {
-                    let next = resolve_scoped_env(parent_env, &reactive_env);
-                    if sig.with_untracked(|cur| *cur != next) {
+                    let next = src.get();
+                    if sig.with_untracked(|cur| !style_env_bits_eq(cur, &next)) {
                         let _ = sig.try_set(next);
                     }
                 });
-                Some(sig)
+                Some(ScopedEnvSource::Always(sig))
+            }
+            OptProp::MemoSome(src) => {
+                let initial = in_scope(effect_scope, || untrack(|| src.get()));
+                let sig = LocalSignal::new_in_scope(effect_scope, initial);
+                create_effect_in_scope(effect_scope, move || {
+                    let next = src.get();
+                    if sig.with_untracked(|cur| !style_env_bits_eq(cur, &next)) {
+                        let _ = sig.try_set(next);
+                    }
+                });
+                Some(ScopedEnvSource::Always(sig))
+            }
+            reactive_env => {
+                let parent_env = parent_scope.as_ref().and_then(|p| p.env);
+                let initial = in_scope(effect_scope, || {
+                    untrack(|| resolve_scoped_env_opt(parent_env, &reactive_env))
+                });
+                let sig = LocalSignal::new_in_scope(effect_scope, initial);
+                create_effect_in_scope(effect_scope, move || {
+                    let next = resolve_scoped_env_opt(parent_env, &reactive_env);
+                    if sig.with_untracked(|cur| !opt_style_env_bits_eq(*cur, next)) {
+                        let _ = sig.try_set(next);
+                    }
+                });
+                Some(ScopedEnvSource::Optional(sig))
             }
         };
 
@@ -369,8 +432,8 @@ pub(crate) fn with_active_theme<R>(f: impl FnOnce(&ThemeValues) -> R) -> R {
 
 #[inline]
 pub(crate) fn resolve_env_for_scope(scope: Option<&ThemeScope>) -> StyleEnv {
-    if let Some(env_sig) = scope.and_then(|s| s.env) {
-        env_sig.get()
+    if let Some(env) = scope.and_then(|s| s.env).and_then(ScopedEnvSource::get) {
+        env
     } else {
         synthesize_ambient_style_env()
     }
@@ -412,7 +475,11 @@ pub(crate) fn synthesize_ambient_style_env() -> StyleEnv {
         platform,
         is_rtl,
         safe_insets: [safe.top, safe.right, safe.bottom, safe.left],
-        keyboard_bottom: if keyboard.height.is_finite() && keyboard.height > 0.0 {
+        keyboard_bottom: if keyboard.visible()
+            && !keyboard.os_adjusts_resize()
+            && keyboard.height.is_finite()
+            && keyboard.height > 0.0
+        {
             keyboard.height
         } else {
             0.0
@@ -464,16 +531,13 @@ fn resolve_scoped_theme(
     })
 }
 
-fn resolve_scoped_env(
-    parent_env: Option<LocalSignal<StyleEnv>>,
+fn resolve_scoped_env_opt(
+    parent_env: Option<ScopedEnvSource>,
     env_prop: &OptProp<StyleEnv>,
-) -> StyleEnv {
+) -> Option<StyleEnv> {
     env_prop.with(|opt| match opt {
-        Some(e) => *e,
-        None => match parent_env {
-            Some(p) => p.get(),
-            None => synthesize_ambient_style_env(),
-        },
+        Some(e) => Some(*e),
+        None => parent_env.and_then(ScopedEnvSource::get),
     })
 }
 
@@ -489,21 +553,4 @@ fn platform_kind_from_os(os: PlatformOs) -> PlatformKind {
         PlatformOs::TvOs | PlatformOs::AndroidTv => PlatformKind::Tv,
         PlatformOs::Unknown | PlatformOs::WatchOs | PlatformOs::VisionOs => PlatformKind::current(),
     }
-}
-
-/// Compares two [`ThemeValues`] by resolved token content, ignoring `epoch`, so reactive
-/// `ScopedTheme` wrappers do not churn downstream effects when an equivalent theme is recomputed.
-fn theme_values_content_eq(a: &ThemeValues, b: &ThemeValues) -> bool {
-    a.is_dark == b.is_dark
-        && a.high_contrast == b.high_contrast
-        && a.spacing_unit.to_bits() == b.spacing_unit.to_bits()
-        && a.base_radius.to_bits() == b.base_radius.to_bits()
-        && a.colors == b.colors
-        && a.radii == b.radii
-        && a.text_sizes == b.text_sizes
-        && a.font_sans == b.font_sans
-        && a.font_serif == b.font_serif
-        && a.font_mono == b.font_mono
-        && a.shadows == b.shadows
-        && a.custom == b.custom
 }

@@ -177,7 +177,7 @@ pub(crate) fn write_core_ssr_attrs(
         }
         let slot_s = dbg.slot();
         if !slot_s.is_empty() {
-            write_attr("slot", slot_s, out);
+            write_attr("data-slot", slot_s, out);
         }
     }
     if let Some(inter) = store.try_row::<Interaction>(id) {

@@ -164,8 +164,8 @@ fn plugin_writes_invalidate_and_releases_queue_a_core_resync() {
     s.invalidate_attr(A, "ARIA-BUSY");
     assert_eq!(s.aria_present(A), (1u32 << label_idx) | (1u32 << busy_idx));
     assert!(s.take_resync().is_empty());
-    s.release_attr(A, "slot");
-    s.release_attr(A, "Slot");
+    s.release_attr(A, "data-slot");
+    s.release_attr(A, "Data-Slot");
     s.release_attr(A, "data-plugin-only");
     assert_eq!(s.take_resync(), vec![A]);
     assert_eq!(s.attr(A, CoreAttr::Slot, None), AttrWrite::Remove);

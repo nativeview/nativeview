@@ -12,4 +12,5 @@ mod review_fixes_reactive;
 mod review_fixes_surface;
 mod safe_area;
 mod styling;
+mod styling_regressions;
 mod zero_alloc;

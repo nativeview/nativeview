@@ -66,7 +66,7 @@ impl CoreAttr {
             Self::Overlay => "data-nv-overlay",
             Self::Id => "id",
             Self::TestId => "data-testid",
-            Self::Slot => "slot",
+            Self::Slot => "data-slot",
             Self::Disabled => "disabled",
             Self::AriaDisabled => "aria-disabled",
             Self::TabIndex => "tabindex",

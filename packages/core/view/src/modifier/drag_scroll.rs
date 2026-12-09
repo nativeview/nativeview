@@ -198,7 +198,7 @@ impl ScrollProps {
 
 impl Modifier for ScrollProps {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let mut extra = 0u32;
+        let mut extra = 0u64;
         if self.overscroll_behavior_x.is_some() {
             extra |= OVERRIDE_OVERSCROLL_X;
         }
