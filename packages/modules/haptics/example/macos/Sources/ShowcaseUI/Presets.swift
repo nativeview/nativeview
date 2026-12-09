@@ -136,7 +136,7 @@ public struct HapticsCapability: Equatable, Sendable {
             backendName: "AppleHapticsHost",
             apiSummary: "AppKit NSHapticFeedbackManager (Force Touch)",
             performerAvailable: true,
-            note: "Actuates on Force Touch trackpads; safe no-op on non-Force-Touch hardware."
+            note: "Actuates immediately (.now) on Force Touch trackpads while a finger touches the pad; drag the detent scrubber or hold Long Press for clearest feel."
         )
         #elseif os(iOS)
         return HapticsCapability(
@@ -187,9 +187,9 @@ public enum HapticsCatalog {
         ]
         #else
         return [
-            NotificationPreset(kind: .success, label: "Success", patternSummary: "Generic", prepareStyle: .notificationSuccess),
-            NotificationPreset(kind: .warning, label: "Warning", patternSummary: "Generic", prepareStyle: .notificationWarning),
-            NotificationPreset(kind: .error, label: "Error", patternSummary: "Level Change", prepareStyle: .notificationError),
+            NotificationPreset(kind: .success, label: "Success", patternSummary: "2× Align→Level", prepareStyle: .notificationSuccess),
+            NotificationPreset(kind: .warning, label: "Warning", patternSummary: "2× Level→Generic", prepareStyle: .notificationWarning),
+            NotificationPreset(kind: .error, label: "Error", patternSummary: "3× Level Change", prepareStyle: .notificationError),
         ]
         #endif
     }()

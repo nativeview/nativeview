@@ -8,6 +8,7 @@
 #import <TargetConditionals.h>
 
 #if TARGET_OS_OSX
+#include <stdatomic.h>
 #import <AppKit/AppKit.h>
 #elif TARGET_OS_IOS
 #import <UIKit/UIKit.h>
@@ -15,7 +16,7 @@
 #import <WatchKit/WatchKit.h>
 #endif
 
-#if TARGET_OS_OSX || TARGET_OS_IOS
+#if TARGET_OS_IOS
 static void nv_haptics_run_on_main_async(dispatch_block_t block) {
   if ([NSThread isMainThread]) {
     block();
@@ -26,16 +27,59 @@ static void nv_haptics_run_on_main_async(dispatch_block_t block) {
 #endif
 
 #if TARGET_OS_OSX
-static void perform_ns_haptic(NSHapticFeedbackPattern pattern) {
-  nv_haptics_run_on_main_async(^{
-    @autoreleasepool {
-      id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-      if (performer != nil) {
-        [performer performFeedbackPattern:pattern
-                          performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-      }
+static _Atomic uint64_t s_macos_haptic_gen = 0;
+
+static void perform_ns_haptic_now(NSHapticFeedbackPattern pattern) {
+  @autoreleasepool {
+    id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
+    if (performer != nil) {
+      [performer performFeedbackPattern:pattern
+                        performanceTime:NSHapticFeedbackPerformanceTimeNow];
     }
-  });
+  }
+}
+
+static void perform_ns_haptic(NSHapticFeedbackPattern pattern) {
+  const uint64_t gen =
+      atomic_fetch_add_explicit(&s_macos_haptic_gen, 1, memory_order_relaxed) + 1;
+  if ([NSThread isMainThread]) {
+    perform_ns_haptic_now(pattern);
+  } else {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (atomic_load_explicit(&s_macos_haptic_gen, memory_order_relaxed) == gen) {
+        perform_ns_haptic_now(pattern);
+      }
+    });
+  }
+}
+
+static void perform_ns_haptic_sequence(const NSHapticFeedbackPattern *patterns,
+                                       const int64_t *delays_ms,
+                                       size_t count) {
+  if (count == 0) {
+    return;
+  }
+  const uint64_t gen =
+      atomic_fetch_add_explicit(&s_macos_haptic_gen, 1, memory_order_relaxed) + 1;
+  const NSHapticFeedbackPattern first = patterns[0];
+  if ([NSThread isMainThread]) {
+    perform_ns_haptic_now(first);
+  } else {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (atomic_load_explicit(&s_macos_haptic_gen, memory_order_relaxed) == gen) {
+        perform_ns_haptic_now(first);
+      }
+    });
+  }
+  for (size_t i = 1; i < count; ++i) {
+    const NSHapticFeedbackPattern next = patterns[i];
+    const int64_t delay_ns = delays_ms[i] * (int64_t)NSEC_PER_MSEC;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay_ns), dispatch_get_main_queue(), ^{
+      if (atomic_load_explicit(&s_macos_haptic_gen, memory_order_relaxed) == gen) {
+        perform_ns_haptic_now(next);
+      }
+    });
+  }
 }
 #elif TARGET_OS_IOS
 typedef struct {
@@ -142,11 +186,38 @@ int32_t nv_haptics_apple_notification(uint8_t kind) {
     return NV_HAPTICS_APPLE_INVALID_ARG;
   }
 #if TARGET_OS_OSX
-  const NSHapticFeedbackPattern pattern = (kind == NV_HAPTICS_NOTIFY_ERROR)
-                                              ? NSHapticFeedbackPatternLevelChange
-                                              : NSHapticFeedbackPatternGeneric;
-  perform_ns_haptic(pattern);
-  return NV_HAPTICS_APPLE_OK;
+  switch (kind) {
+    case NV_HAPTICS_NOTIFY_SUCCESS: {
+      const NSHapticFeedbackPattern patterns[2] = {
+          NSHapticFeedbackPatternAlignment,
+          NSHapticFeedbackPatternLevelChange,
+      };
+      const int64_t delays_ms[2] = {0, 90};
+      perform_ns_haptic_sequence(patterns, delays_ms, 2);
+      return NV_HAPTICS_APPLE_OK;
+    }
+    case NV_HAPTICS_NOTIFY_WARNING: {
+      const NSHapticFeedbackPattern patterns[2] = {
+          NSHapticFeedbackPatternLevelChange,
+          NSHapticFeedbackPatternGeneric,
+      };
+      const int64_t delays_ms[2] = {0, 120};
+      perform_ns_haptic_sequence(patterns, delays_ms, 2);
+      return NV_HAPTICS_APPLE_OK;
+    }
+    case NV_HAPTICS_NOTIFY_ERROR: {
+      const NSHapticFeedbackPattern patterns[3] = {
+          NSHapticFeedbackPatternLevelChange,
+          NSHapticFeedbackPatternLevelChange,
+          NSHapticFeedbackPatternLevelChange,
+      };
+      const int64_t delays_ms[3] = {0, 80, 160};
+      perform_ns_haptic_sequence(patterns, delays_ms, 3);
+      return NV_HAPTICS_APPLE_OK;
+    }
+    default:
+      return NV_HAPTICS_APPLE_INVALID_ARG;
+  }
 #elif TARGET_OS_IOS
   UINotificationFeedbackType ui_type = UINotificationFeedbackTypeSuccess;
   switch (kind) {

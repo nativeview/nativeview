@@ -234,4 +234,42 @@ final class HapticsDispatchTests: XCTestCase {
         gate.beginPressIfNeeded()
         XCTAssertTrue(gate.shouldTriggerOnClick())
     }
+
+    func testPressDownTriggerGateFiresOnceOnPointerDownAndSupportsKeyboardClick() {
+        var gate = PressDownTriggerGate()
+
+        // Pointer down fires once on initial contact; repeated drag samples and release click do not re-fire.
+        XCTAssertTrue(gate.beginPress())
+        XCTAssertFalse(gate.beginPress())
+        gate.endPress()
+        XCTAssertFalse(gate.shouldTriggerOnClick())
+
+        // Keyboard / VoiceOver activation without pointer-down still fires once.
+        XCTAssertTrue(gate.shouldTriggerOnClick())
+
+        // Drag-outside cancelled click followed by keyboard activation still fires once.
+        XCTAssertTrue(gate.beginPress())
+        gate.endPress()
+        gate.clearPendingClick()
+        XCTAssertTrue(gate.shouldTriggerOnClick())
+
+        // Subsequent pointer press works again.
+        XCTAssertTrue(gate.beginPress())
+        gate.endPress()
+        XCTAssertFalse(gate.shouldTriggerOnClick())
+    }
+
+    func testDetentIndexClampsAndMapsTrackWidthEvenly() {
+        XCTAssertEqual(detentIndex(forX: -20, width: 200, count: 5), 0)
+        XCTAssertEqual(detentIndex(forX: 0, width: 200, count: 5), 0)
+        XCTAssertEqual(detentIndex(forX: 39, width: 200, count: 5), 0)
+        XCTAssertEqual(detentIndex(forX: 40, width: 200, count: 5), 1)
+        XCTAssertEqual(detentIndex(forX: 100, width: 200, count: 5), 2)
+        XCTAssertEqual(detentIndex(forX: 159, width: 200, count: 5), 3)
+        XCTAssertEqual(detentIndex(forX: 160, width: 200, count: 5), 4)
+        XCTAssertEqual(detentIndex(forX: 200, width: 200, count: 5), 4)
+        XCTAssertEqual(detentIndex(forX: 250, width: 200, count: 5), 4)
+        XCTAssertEqual(detentIndex(forX: 50, width: 0, count: 5), 0)
+        XCTAssertEqual(detentIndex(forX: 50, width: 200, count: 1), 0)
+    }
 }

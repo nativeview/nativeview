@@ -40,6 +40,7 @@ public struct LongPressTriggerGate: Sendable {
 /// Interactive Apple SwiftUI showcase (macOS & iOS) exercising `NativeViewHapticsApple` (`AppleHapticsHost`).
 public struct HapticsShowcaseView: View {
     @StateObject private var controller: HapticsShowcaseController
+    @State private var pressDownGate = PressDownTriggerGate()
     @State private var longPressGate = LongPressTriggerGate()
 
     @MainActor
@@ -289,7 +290,41 @@ public struct HapticsShowcaseView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     interactionButton(.tap, subtitle: "PressActivate")
-                    interactionButton(.pressDown, subtitle: "PressDown")
+                    Button {
+                        if pressDownGate.shouldTriggerOnClick() {
+                            controller.triggerDeclarative(.pressDown)
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(HapticInteraction.pressDown.label)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Text("On Pointer Down")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .modifier(RoundedShowcaseButtonShape())
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                if pressDownGate.beginPress() {
+                                    controller.triggerDeclarative(.pressDown)
+                                }
+                            }
+                            .onEnded { _ in
+                                pressDownGate.endPress()
+                                DispatchQueue.main.async {
+                                    pressDownGate.clearPendingClick()
+                                }
+                            }
+                    )
                     Button {
                         if longPressGate.shouldTriggerOnClick() {
                             controller.triggerDeclarative(.longPress)
@@ -360,18 +395,14 @@ public struct HapticsShowcaseView: View {
 
     private var scrollSnapDetentsControl: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Scroll Snap Detents")
+            Text("Scroll Snap Detents (Click or Drag)")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                ForEach(0..<5, id: \.self) { detent in
-                    Button("\(detent + 1)") {
-                        controller.selectSnapDetent(detent)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(controller.selectedSnapDetent == detent ? .teal : .gray.opacity(0.35))
-                    .controlSize(.small)
-                }
+            DetentScrubber(
+                count: 5,
+                selectedDetent: controller.selectedSnapDetent
+            ) { detent in
+                controller.selectSnapDetent(detent)
             }
         }
     }
