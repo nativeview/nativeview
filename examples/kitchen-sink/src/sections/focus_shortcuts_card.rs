@@ -1,10 +1,7 @@
 //! Tier-1 Unmount Focus Recovery & Declarative Shortcut Registry interactive demo card
 //! rendered inside Kitchen Sink's Overview section and exercised by Chrome CDP E2E.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_shortcut, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, Dialog, Input, ModFlags, PhysicalKeyCode, ShortcutHint, ShortcutSpec,
@@ -50,27 +47,12 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                 Card(
                     test_id: "ks-focus-recovery-card",
                     variant: CardVariant::Outlined,
-                    padding: 16.0,
-                    gap: 12.0,
+                    class: "p-4 gap-3",
                 ) {
-                    Node(
-                        style: TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                            .gap(8.0),
-                    ) {
+                    Node(class: "w-full flex-row flex-wrap justify-between items-center gap-2") {
                         Text(
                             move || copy("Unmount Focus Recovery", pseudo.get()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
+                            class: "text-sm font-bold text-foreground",
                         )
                         Badge(label: "Tier-1 Focus", variant: BadgeVariant::Accent)
                     }
@@ -80,45 +62,21 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                             "Focus a Remove button via keyboard and press Enter: focus lands on the adjacent surviving row with :focus-visible preserved.",
                             pseudo.get(),
                         ),
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.label.size)
-                                .color(theme.text.tertiary)
-                        },
+                        class: "text-xs text-muted-foreground",
                     )
 
                     Node(
                         test_id: "ks-recovery-list",
-                        style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0),
+                        class: "w-full flex-col gap-2",
                     ) {
                         for row in rows key |&(row_id, _)| row_id {
                             Node(
                                 test_id: format!("ks-recovery-row-{}", row.peek().0),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .align_items(FlexAlign::Center)
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .gap(8.0)
-                                        .padding_xy(10.0, 8.0)
-                                        .radius(8.0)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.default)
-                                },
+                                class: "w-full flex-row flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-subtle border border-border",
                             ) {
                                 Text(
                                     move || format!("Row {}", row.get().1),
-                                    style: move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.ui.size)
-                                            .font_weight(600)
-                                            .color(theme.text.primary)
-                                    },
+                                    class: "text-sm font-semibold text-foreground",
                                 )
                                 Button(
                                     id: format!("ks-recovery-remove-{}", row.peek().0),
@@ -136,7 +94,7 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                         }
                     }
 
-                    Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                    Node(class: "flex-row flex-wrap gap-2") {
                         Button(
                             id: "ks-recovery-reset",
                             test_id: "ks-recovery-reset",
@@ -155,35 +113,14 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                 Card(
                     test_id: "ks-shortcuts-card",
                     variant: CardVariant::Outlined,
-                    padding: 16.0,
-                    gap: 12.0,
+                    class: "p-4 gap-3",
                 ) {
-                    Node(
-                        style: TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                            .gap(8.0),
-                    ) {
+                    Node(class: "w-full flex-row flex-wrap justify-between items-center gap-2") {
                         Text(
                             move || copy("Declarative Shortcuts", pseudo.get()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
+                            class: "text-sm font-bold text-foreground",
                         )
-                        Node(
-                            style: TypedStyle::new()
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .align_items(FlexAlign::Center)
-                                .gap(6.0),
-                        ) {
+                        Node(class: "flex-row flex-wrap items-center gap-1.5") {
                             ShortcutHint(
                                 spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
                                 test_id: "ks-shortcut-hint-cmdk",
@@ -198,13 +135,7 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                     Text(
                         move || format!("cmdk={} slash={}", cmdk_hits.get(), slash_hits.get()),
                         test_id: "ks-shortcut-status",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .font_weight(600)
-                                .color(theme.text.primary)
-                        },
+                        class: "text-sm font-semibold text-foreground",
                     )
 
                     Input(
@@ -216,7 +147,7 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                         on_change: move |v: String| input_value.set(v),
                     )
 
-                    Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                    Node(class: "flex-row flex-wrap gap-2") {
                         Button(
                             id: "ks-shortcut-modal-open",
                             test_id: "ks-shortcut-modal-open",
@@ -239,13 +170,7 @@ pub fn FocusAndShortcutsCard(pseudo: Prop<bool>) -> impl View {
                         close_on_backdrop: true,
                         on_open_change: move |next: bool| modal_open.set(next),
                     ) {
-                        Node(
-                            style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .justify_content(FlexJustify::FlexEnd)
-                                .gap(8.0),
-                        ) {
+                        Node(class: "w-full flex-row justify-end gap-2") {
                             Button(
                                 id: "ks-shortcut-modal-close",
                                 test_id: "ks-shortcut-modal-close",

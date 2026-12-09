@@ -11,11 +11,11 @@ pub mod overview;
 pub mod overlays;
 pub mod portal_clip_card;
 pub mod selection;
+pub mod styling_card;
 pub mod vector;
 
-use nativeview_abi::{Dimension, FlexAlign};
+use nativeview_abi::Dimension;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FlexWrap, OverflowWrap};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Badge, BadgeVariant};
 use nativeview_view::{component, table_effect, table_fn, view, Modifier, TextProp, View};
@@ -109,45 +109,12 @@ pub(crate) fn tv_focus_group(name: &'static str) -> impl Modifier + 'static {
 #[component]
 pub fn SectionHeader(title: TextProp, subtitle: TextProp, tag: TextProp) -> impl View {
     view! {
-        Node(
-            style: TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .overflow_wrap(OverflowWrap::BreakWord)
-                .flex_col()
-                .gap(6.0),
-        ) {
-            Node(
-                style: TypedStyle::new()
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .gap(10.0),
-            ) {
-                Text(
-                    title,
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.heading.size)
-                            .line_height_ratio(theme.typography.heading.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                            .min_width_px(0.0)
-                    },
-                )
+        Node(class: "w-full min-w-0 break-words flex-col gap-1.5") {
+            Node(class: "flex-row flex-wrap items-center gap-2.5") {
+                Text(title, class: "text-2xl font-bold text-foreground min-w-0")
                 Badge(label: tag, variant: BadgeVariant::Accent)
             }
-            Text(
-                subtitle,
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .color(theme.text.tertiary)
-                },
-            )
+            Text(subtitle, class: "text-sm text-muted-foreground")
         }
     }
 }

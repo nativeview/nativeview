@@ -3,13 +3,9 @@
 
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{OverflowWrap, UserSelect};
-use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, use_undo_redo_with, AutofillHint, Badge, BadgeVariant, Button, ButtonSize,
-    ButtonVariant, Card, CardVariant, Input, InputMode, ScaledRow, Separator,
-    DEFAULT_COALESCE_WINDOW_MS,
+    use_undo_redo_with, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
+    Card, CardVariant, Input, InputMode, ScaledRow, Separator, DEFAULT_COALESCE_WINDOW_MS,
 };
 use nativeview_view::{component, view, Prop, View};
 
@@ -26,8 +22,7 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
         Card(
             test_id: "ks-history-card",
             variant: CardVariant::Elevated,
-            padding: 16.0,
-            gap: 10.0,
+            class: "p-4 gap-2.5",
         ) {
             ScaledRow(
                 justify: "space-between",
@@ -36,14 +31,7 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             ) {
                 Text(
                     move || copy("UndoRedoStack Editor", pseudo.get()),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                    },
+                    class: "text-lg font-bold text-foreground",
                 )
                 Badge(
                     label: move || format!("Undo {} · Redo {}", history.undo_len(), history.redo_len()),
@@ -62,7 +50,7 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 },
             )
 
-            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+            Node(class: "flex-row flex-wrap gap-1.5") {
                 Button(
                     test_id: "ks-history-append",
                     variant: ButtonVariant::Secondary,
@@ -122,20 +110,11 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
         Card(
             test_id: "ks-mobile-autofill-selection-card",
             variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 10.0,
+            class: "p-4 gap-2.5",
         ) {
             Text(
                 move || copy("Mobile Autofill & Native Selection Handles", pseudo.get()),
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.title.size)
-                        .line_height_ratio(theme.typography.title.line_height)
-                        .font_weight(700)
-                        .color(theme.text.primary)
-                        .user_select(UserSelect::None)
-                },
+                class: "text-lg font-bold text-foreground select-none",
             )
             Input(
                 test_id: "ks-input-cc-number",
@@ -148,7 +127,7 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
                 on_change: move |v: String| cc_number.set(v),
             )
             ScaledRow(gap: 8.0, align: "flex-end", stack_below_width: 360u16) {
-                Node(style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0)) {
+                Node(class: "grow min-w-0") {
                     Input(
                         test_id: "ks-input-cc-exp",
                         label: move || Some(copy("Expiry (CcExp)", pseudo.get())),
@@ -160,7 +139,7 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
                         on_change: move |v: String| cc_exp.set(v),
                     )
                 }
-                Node(style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0)) {
+                Node(class: "grow min-w-0") {
                     Input(
                         test_id: "ks-input-cc-csc",
                         label: move || Some(copy("Security Code (CcCsc / PIN)", pseudo.get())),
@@ -183,43 +162,16 @@ pub fn MobileAutofillSelectionCard(pseudo: Prop<bool>) -> impl View {
                 on_change: move |v: String| scratch_code.set(v),
             )
             Separator()
-            Node(style: move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_col()
-                    .gap(6.0)
-                    .padding(10.0)
-                    .radius(8.0)
-                    .bg(theme.surface.subtle)
-                    .border(1.0, theme.border.default)
-            }) {
+            Node(class: "w-full min-w-0 flex-col gap-1.5 p-2.5 rounded-lg bg-subtle border border-border") {
                 Text(
                     "Long-press below for native iOS/Android selection handles (user-select: text):",
                     test_id: "ks-nonselectable-label",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .font_weight(600)
-                            .color(theme.text.tertiary)
-                            .user_select(UserSelect::None)
-                    },
+                    class: "text-xs font-semibold text-muted-foreground select-none",
                 )
                 Text(
                     "nv_live_token_9f3a_7c2e_mobile_selection_ready",
                     test_id: "ks-selectable-token",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.ui.size)
-                            .line_height_ratio(theme.typography.ui.line_height)
-                            .color(theme.text.primary)
-                            .overflow_wrap(OverflowWrap::Anywhere)
-                            .user_select(UserSelect::Text)
-                    },
+                    class: "text-sm text-foreground break-all select-text",
                 )
             }
         }

@@ -11,7 +11,7 @@ use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant, Input};
 use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{self, caption_muted_style, title_text_style};
+use crate::sections;
 use crate::shell::AppHandle;
 use crate::state::{
     density_id, density_label, next_theme_mode, DensityPreset, LocalePreset, TextScalePreset,
@@ -36,12 +36,6 @@ pub(crate) fn KitchenSinkToolbar(
             MediaQuery::max_width(899),
             RowPatch::new().justify_content(FlexJustify::FlexStart),
         );
-
-    let wrap_row_4 = TypedStyle::new()
-        .flex_row()
-        .flex_wrap(FlexWrap::Wrap)
-        .align_items(FlexAlign::Center)
-        .gap(4.0);
 
     view! {
         Node(
@@ -80,45 +74,20 @@ pub(crate) fn KitchenSinkToolbar(
             },
         ) {
             // Brand & title
-            Node(
-                style: TypedStyle::new()
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .gap(10.0)
-                    .min_width_px(0.0),
-            ) {
-                Node(
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .padding_xy(8.0, 4.0)
-                            .radius(6.0)
-                            .bg(theme.status.accent.solid)
-                    },
-                ) {
-                    Text(
-                        "NV",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.caption.size)
-                                .line_height_ratio(theme.typography.caption.line_height)
-                                .font_weight(700)
-                                .color(theme.status.accent.on_solid)
-                        },
-                    )
+            Node(class: "flex-row flex-wrap items-center gap-2.5 min-w-0") {
+                Node(class: "px-2 py-1 rounded-md bg-primary") {
+                    Text("NV", class: "text-xs font-bold text-primary-foreground")
                 }
-                Node(style: TypedStyle::new().flex_col().gap(1.0).min_width_px(0.0)) {
+                Node(class: "flex-col gap-[1px] min-w-0") {
                     Text(
                         move || copy("NV Kitchen Sink", pseudo_memo.get()),
                         test_id: "ks-brand-title",
-                        style: title_text_style,
+                        class: "text-lg font-bold text-foreground",
                     )
                     Text(
                         move || copy("Component & Engine Gallery", pseudo_memo.get()),
                         show_on: MediaQuery::min_width(640),
-                        style: caption_muted_style,
+                        class: "text-xs text-muted-foreground",
                     )
                 }
             }
@@ -177,7 +146,7 @@ pub(crate) fn KitchenSinkToolbar(
                 }
 
                 // Density selector (Compact / Comfortable / Spacious)
-                Node(test_id: "ks-density-group", style: wrap_row_4.clone()) {
+                Node(test_id: "ks-density-group", class: "flex-row flex-wrap items-center gap-1") {
                     for preset in DensityPreset::ALL {
                         Button(
                             test_id: format!("ks-density-{}", density_id(preset)),
@@ -197,7 +166,7 @@ pub(crate) fn KitchenSinkToolbar(
                 }
 
                 // Dynamic Type scale selector (100% / 150% / 200% / 300%)
-                Node(test_id: "ks-text-scale-group", style: wrap_row_4.clone()) {
+                Node(test_id: "ks-text-scale-group", class: "flex-row flex-wrap items-center gap-1") {
                     for preset in TextScalePreset::ALL {
                         Button(
                             test_id: format!("ks-text-scale-{}", preset.id()),
@@ -226,7 +195,7 @@ pub(crate) fn KitchenSinkToolbar(
                 }
 
                 // Locale switcher (en-US / de-DE / ar-EG / ja-JP) + PseudoLocalizer
-                Node(test_id: "ks-locale-group", style: wrap_row_4) {
+                Node(test_id: "ks-locale-group", class: "flex-row flex-wrap items-center gap-1") {
                     for loc in LocalePreset::ALL {
                         Button(
                             test_id: format!("ks-locale-{}", loc.tag()),

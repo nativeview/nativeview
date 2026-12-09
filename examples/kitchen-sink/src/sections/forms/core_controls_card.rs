@@ -3,14 +3,11 @@
 //! Unicode-typeahead `Select` (also inside a modal `Dialog`), and `Tooltip` on enabled and
 //! disabled triggers. Test ids are the E2E contract of `core_controls.mjs`.
 
-use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::{FlexWrap, LayoutDirection};
+use nativeview_tables::LayoutDirection;
 use nativeview_ui::{
-    use_theme, Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, CheckboxState,
-    Dialog, ListOption, Orientation, RadioGroup, RangeSlider, Select, Slider, Tooltip,
-    TooltipTrigger,
+    Button, ButtonSize, ButtonVariant, Card, CardVariant, Checkbox, CheckboxState, Dialog,
+    ListOption, Orientation, RadioGroup, RangeSlider, Select, Slider, Tooltip, TooltipTrigger,
 };
 use nativeview_view::{component, view, Prop, View};
 
@@ -45,19 +42,11 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
         Card(
             test_id: "ks-core-controls-card",
             variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 12.0,
+            class: "p-4 gap-3",
         ) {
             Text(
                 move || copy("Radio, Slider, Select & Tooltip", pseudo.get()),
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.title.size)
-                        .line_height_ratio(theme.typography.title.line_height)
-                        .font_weight(700)
-                        .color(theme.text.primary)
-                },
+                class: "text-lg font-bold text-foreground",
             )
             Checkbox(
                 test_id: "ks-checkbox-all",
@@ -111,13 +100,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                 value: thirds,
                 on_change: move |v: f64| thirds.set(v),
             )
-            Node(
-                style: TypedStyle::new()
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(24.0)
-                    .align_items(FlexAlign::Center),
-            ) {
+            Node(class: "flex-row flex-wrap gap-6 items-center") {
                 Slider(
                     test_id: "ks-slider-vertical",
                     label: move || Some(copy("Gain (vertical)", pseudo.get())),
@@ -131,7 +114,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                     direction: LayoutDirection::Rtl,
                     value: rtl,
                     on_change: move |v: f64| rtl.set(v),
-                    nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(160.0),
+                    class: "grow min-w-[160px]",
                 )
             }
             RangeSlider(
@@ -152,7 +135,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                 value: move || lang.get(),
                 on_change: move |v: String| lang.set(Some(v)),
             )
-            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+            Node(class: "flex-row flex-wrap gap-2") {
                 Tooltip(
                     test_id: "ks-tooltip-copy",
                     content: move || copy("Copies the ABI schema hash", pseudo.get()),
@@ -229,13 +212,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                     )
                 },
                 test_id: "ks-core-controls-status",
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .color(theme.text.tertiary)
-                },
+                class: "text-sm text-muted-foreground",
             )
         }
     }

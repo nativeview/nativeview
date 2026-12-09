@@ -3,11 +3,10 @@
 //! `Separator`, and `Row`/`Col`/`Stack`.
 
 use nativeview_abi::FlexAlign;
-use nativeview_motion::{write_transitions, TransitionSpec};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Interaction;
-use nativeview_tables::{CursorKind, FlexWrap, StylePatchExt};
+use nativeview_tables::CursorKind;
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col,
     IconButton, Orientation, ScaledRow, Separator, Stack,
@@ -16,9 +15,9 @@ use nativeview_view::{component, table_fn, view, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
+use crate::sections::styling_card::StylingShowcaseCard;
 use crate::sections::{
-    caption_muted_style, responsive_two_col, responsive_two_col_cell, title_text_style,
-    tv_focus_group, ui_bold_style, ui_muted_style, ui_text_style, SectionHeader,
+    responsive_two_col, responsive_two_col_cell, tv_focus_group, SectionHeader,
 };
 use crate::shell::AppHandle;
 
@@ -41,15 +40,15 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
     view! {
         Node(
             test_id: "section-overview",
-            style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            class: "w-full flex-col gap-4",
         ) {
             SectionHeader(
                 title: move || copy("Overview & Primitives", pseudo()),
                 subtitle: move || copy(
-                    "Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, Badges, Cards, Separators, and Flex Stack/Row/Col.",
+                    "Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, ScopedTheme & StylePreset recipes, Badges, Cards, Separators, and Flex Stack/Row/Col.",
                     pseudo(),
                 ),
-                tag: "8 Primitives",
+                tag: "9 Primitives",
             )
 
             // Interactive Counter + Quick Telemetry Row
@@ -58,8 +57,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                     Card(
                         test_id: "ks-counter-card",
                         variant: CardVariant::Elevated,
-                        padding: 16.0,
-                        gap: 12.0,
+                        class: "p-4 gap-3",
                     ) {
                         ScaledRow(
                             justify: "space-between",
@@ -68,14 +66,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         ) {
                             Text(
                                 move || copy("INTERACTIVE COUNTER", pseudo()),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .line_height_ratio(theme.typography.caption.line_height)
-                                        .font_weight(700)
-                                        .color(theme.status.accent.text)
-                                },
+                                class: "text-xs font-bold uppercase text-accent-foreground",
                             )
                             Badge(
                                 label: "Persisted Snapshot",
@@ -85,18 +76,11 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         Text(
                             move || format!("Count: {}", handle.read_state().counter),
                             test_id: "ks-counter-value",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.display_sm.size)
-                                    .line_height_ratio(theme.typography.display_sm.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
+                            class: "text-3xl font-bold text-foreground",
                         )
                         Node(
                             with: tv_focus_group("ks-counter-shelf"),
-                            style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                            class: "flex-row flex-wrap gap-2",
                         ) {
                             Button(
                                 id: "ks-counter-inc",
@@ -136,41 +120,22 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                     }
                 }
 
-                // Interaction States (:hover / :active / :focus-visible) & CursorKind
+                // Interaction States (:hover / :active / :focus-visible / group-hover) & CursorKind
                 Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
                     Card(
                         test_id: "ks-cursor-card",
                         variant: CardVariant::Outlined,
-                        padding: 16.0,
-                        gap: 12.0,
+                        class: "p-4 gap-3",
                     ) {
                         Text(
                             move || copy("Pseudo-States & CursorKind", pseudo()),
-                            style: title_text_style,
+                            class: "text-lg font-bold text-foreground",
                         )
                         Node(
                             test_id: "ks-hover-demo",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .padding_xy(14.0, 12.0)
-                                    .radius(10.0)
-                                    .bg(theme.surface.subtle)
-                                    .border(1.0, theme.border.default)
-                                    .cursor(CursorKind::Pointer)
-                                    .on_hover_with(|patch| {
-                                        patch
-                                            .bg(theme.status.accent.solid)
-                                            .border(1.0, theme.status.accent.text)
-                                    })
-                                    .on_active_with(|patch| patch.opacity(0.85))
-                                    .on_focus_visible_with(|patch| {
-                                        patch.border(2.0, theme.border.focus)
-                                    })
-                            },
+                            class: "group px-3.5 py-3 rounded-[10px] bg-subtle border border-border cursor-pointer hover:bg-primary hover:border-primary active:opacity-85 focus-visible:border-2 focus-visible:border-ring transition-all duration-150",
                             with: table_fn(|tx, node| {
                                 tx.edit::<Interaction>(node).focusable(true);
-                                write_transitions(tx, node, &[TransitionSpec::all(150)]);
                             }),
                             on_press: move |_| {
                                 last_action.set("Activated interactive pseudo-state tile".to_owned());
@@ -181,17 +146,10 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                                     "Hover, press, or focus me (:hover / :active / :focus-visible)",
                                     pseudo(),
                                 ),
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.ui.size)
-                                        .line_height_ratio(theme.typography.ui.line_height)
-                                        .font_weight(600)
-                                        .color(theme.text.primary)
-                                },
+                                class: "text-sm font-semibold text-foreground group-hover:text-primary-foreground",
                             )
                         }
-                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+                        Node(class: "flex-row flex-wrap gap-1.5") {
                             for demo in CURSOR_DEMOS key |&(l, _)| l {
                                 CursorChip(
                                     label: demo.peek().0,
@@ -203,40 +161,31 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 }
             }
 
+            // ScopedTheme, StylePreset, RecipeTheme & Compile-Time Recipes Showcase
+            StylingShowcaseCard(pseudo: pseudo)
+
             // Button Variants, Sizes, States & IconButton Matrix
             Card(
                 test_id: "ks-buttons-card",
                 variant: CardVariant::Outlined,
-                padding: 16.0,
-                gap: 12.0,
+                class: "p-4 gap-3",
             ) {
                 ScaledRow(justify: "space-between", align: "center") {
                     Text(
                         move || copy("Button & IconButton Matrix", pseudo()),
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.title.size)
-                                .line_height_ratio(theme.typography.title.line_height)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        },
+                        class: "text-lg font-bold text-foreground",
                     )
                     Text(
                         move || last_action.get(),
                         test_id: "ks-last-action",
-                        style: ui_muted_style,
+                        class: "text-sm text-muted-foreground",
                     )
                 }
 
                 // All 5 ButtonVariants
                 Node(
                     with: tv_focus_group("ks-buttons-shelf"),
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0)
-                        .align_items(FlexAlign::Center),
+                    class: "flex-row flex-wrap gap-2 items-center",
                 ) {
                     Button(
                         test_id: "ks-btn-primary",
@@ -299,11 +248,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 // Sizes + IconButtons
                 Node(
                     with: tv_focus_group("ks-sizes-shelf"),
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(10.0)
-                        .align_items(FlexAlign::Center),
+                    class: "flex-row flex-wrap gap-2.5 items-center",
                 ) {
                     Button(
                         variant: ButtonVariant::Primary,
@@ -362,8 +307,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
             Card(
                 test_id: "ks-dynamic-type-card",
                 variant: CardVariant::Elevated,
-                padding: 16.0,
-                gap: 12.0,
+                class: "p-4 gap-3",
             ) {
                 ScaledRow(
                     justify: "space-between",
@@ -372,14 +316,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 ) {
                     Text(
                         move || copy("Dynamic Type & Adaptive Reflow", pseudo()),
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.title.size)
-                                .line_height_ratio(theme.typography.title.line_height)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        },
+                        class: "text-lg font-bold text-foreground",
                     )
                     Badge(
                         test_id: "ks-text-scale-readout",
@@ -396,29 +333,12 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                         },
                     )
                 }
-                Node(style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_col()
-                        .gap(10.0)
-                        .padding(12.0)
-                        .radius(theme.radius.md)
-                        .bg(theme.surface.subtle)
-                        .border(1.0, theme.border.default)
-                }) {
+                Node(class: "w-full flex-col gap-2.5 p-3 rounded-md bg-subtle border border-border") {
                     ScaledRow(test_id: "ks-scaled-row-demo") {
                         Text(
                             move || copy("Preferred Reading Scale", pseudo()),
                             test_id: "ks-scaled-row-label",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .font_weight(600)
-                                    .color(theme.text.secondary)
-                            },
+                            class: "text-sm font-semibold text-muted-foreground",
                         )
                         Text(
                             move || {
@@ -433,14 +353,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                                 }
                             },
                             test_id: "ks-scaled-row-value",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .line_height_ratio(theme.typography.body.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.primary)
-                            },
+                            class: "text-base font-bold text-foreground",
                         )
                     }
                     Separator(margin: 0.0)
@@ -453,13 +366,7 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                                 "ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.",
                                 pseudo(),
                             ),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .color(theme.text.tertiary)
-                            },
+                            class: "text-sm text-muted-foreground",
                         )
                         Badge(
                             label: move || {
@@ -479,21 +386,13 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
             Card(
                 test_id: "ks-badges-cards",
                 variant: CardVariant::Subtle,
-                padding: 16.0,
-                gap: 12.0,
+                class: "p-4 gap-3",
             ) {
                 Text(
                     move || copy("Badges, Cards & Stack / Row / Col", pseudo()),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                    },
+                    class: "text-lg font-bold text-foreground",
                 )
-                Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                Node(class: "flex-row flex-wrap gap-2") {
                     Badge(label: "Neutral", variant: BadgeVariant::Neutral)
                     Badge(label: "Accent", variant: BadgeVariant::Accent)
                     Badge(label: "Success", variant: BadgeVariant::Success)
@@ -503,39 +402,21 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                 Separator()
                 Node(style: move || responsive_two_col(use_theme().text_scale)) {
                     Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                        Card(variant: CardVariant::Elevated, padding: 12.0, gap: 6.0) {
-                            Text(
-                                "CardVariant::Elevated",
-                                style: ui_bold_style,
-                            )
-                            Text(
-                                "Elevated surface with theme-aware shadow.",
-                                style: caption_muted_style,
-                            )
+                        Card(variant: CardVariant::Elevated, class: "p-3 gap-1.5") {
+                            Text("CardVariant::Elevated", class: "text-sm font-bold text-foreground")
+                            Text("Elevated surface with theme-aware shadow.", class: "text-xs text-muted-foreground")
                         }
                     }
                     Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                        Card(variant: CardVariant::Outlined, padding: 12.0, gap: 6.0) {
-                            Text(
-                                "CardVariant::Outlined",
-                                style: ui_bold_style,
-                            )
-                            Text(
-                                "Crisp 1px semantic border container.",
-                                style: caption_muted_style,
-                            )
+                        Card(variant: CardVariant::Outlined, class: "p-3 gap-1.5") {
+                            Text("CardVariant::Outlined", class: "text-sm font-bold text-foreground")
+                            Text("Crisp 1px semantic border container.", class: "text-xs text-muted-foreground")
                         }
                     }
                     Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
-                        Card(variant: CardVariant::Subtle, padding: 12.0, gap: 6.0) {
-                            Text(
-                                "CardVariant::Subtle",
-                                style: ui_bold_style,
-                            )
-                            Text(
-                                "Low-contrast recessed surface.",
-                                style: caption_muted_style,
-                            )
+                        Card(variant: CardVariant::Subtle, class: "p-3 gap-1.5") {
+                            Text("CardVariant::Subtle", class: "text-sm font-bold text-foreground")
+                            Text("Low-contrast recessed surface.", class: "text-xs text-muted-foreground")
                         }
                     }
                 }
@@ -543,34 +424,14 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
                     Col(gap: 6.0) {
                         Text(
                             "Row / Col / Stack Flex Primitives",
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .font_weight(600)
-                                    .color(theme.text.secondary)
-                            },
+                            class: "text-sm font-semibold text-muted-foreground",
                         )
-                        Node(
-                            style: TypedStyle::new()
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .gap(8.0)
-                                .width_pct(100.0),
-                        ) {
+                        Node(class: "flex-row flex-wrap gap-2 w-full") {
                             for idx in [1u32, 2, 3] key |&i| i {
-                                Node(style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .padding_xy(12.0, 8.0)
-                                        .radius(6.0)
-                                        .bg(theme.surface.subtle)
-                                        .border(1.0, theme.border.default)
-                                }) {
+                                Node(class: "px-3 py-2 rounded-md bg-subtle border border-border") {
                                     Text(
                                         move || format!("Stack Item #{}", idx.get()),
-                                        style: ui_text_style,
+                                        class: "text-sm text-foreground",
                                     )
                                 }
                             }
@@ -588,25 +449,11 @@ pub fn OverviewSection(handle: AppHandle) -> impl View {
 #[component]
 fn CursorChip(label: &'static str, cursor_kind: CursorKind) -> impl View {
     view! {
-        Node(style: move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .padding_xy(10.0, 6.0)
-                .radius(6.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, theme.border.default)
-                .cursor(cursor_kind)
-        }) {
-            Text(
-                label,
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.caption.size)
-                        .line_height_ratio(theme.typography.caption.line_height)
-                        .color(theme.text.secondary)
-                },
-            )
+        Node(
+            class: "px-2.5 py-1.5 rounded-md bg-subtle border border-border",
+            style: TypedStyle::new().cursor(cursor_kind),
+        ) {
+            Text(label, class: "text-xs text-muted-foreground")
         }
     }
 }

@@ -3,18 +3,14 @@
 //! Verifies ABI v9 cross-platform portal reparenting: overlays declared inside a narrow
 //! `overflow: hidden` box hoist into the root top layer across Skia, Web, and native hosts.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FlexWrap, Overflow};
 use nativeview_ui::{
-    use_theme, use_toast, Alignment, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
+    use_toast, Alignment, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, Dialog, Placement, Popover, PositionOptions, Side, ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, view, Prop, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{title_text_style, ui_bold_style, ui_muted_style};
 
 #[component]
 pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
@@ -29,45 +25,22 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
         Card(
             test_id: "ks-portal-clip-card",
             variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 12.0,
+            class: "p-4 gap-3",
         ) {
-            Node(
-                style: TypedStyle::new()
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(8.0),
-            ) {
+            Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
                 Text(
                     move || copy("Top-Layer Portal Reparenting", pseudo.get()),
-                    style: title_text_style,
+                    class: "text-lg font-bold text-foreground",
                 )
                 Badge(label: "overflow: hidden", variant: BadgeVariant::Accent)
             }
             Text(
                 "Overlays declared inside this narrow overflow: hidden box hoist into the root top layer across Skia, Web, and all native hosts.",
-                style: ui_muted_style,
+                class: "text-sm text-muted-foreground",
             )
             Node(
                 test_id: "ks-portal-clip-box",
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_px(280.0)
-                        .max_width_pct(100.0)
-                        .min_height_px(104.0)
-                        .overflow(Overflow::Hidden)
-                        .padding(10.0)
-                        .radius(theme.radius.md)
-                        .bg(theme.surface.sunken)
-                        .border(1.0, theme.border.strong)
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(8.0)
-                },
+                class: "w-[280px] max-w-full min-h-[104px] overflow-hidden p-2.5 rounded-md bg-sunken border border-border-strong flex-row flex-wrap items-center gap-2",
             ) {
                 Popover(
                     test_id: "ks-portal-clipped-popover",
@@ -83,11 +56,11 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     },
                     on_open_change: move |next: bool| clipped_popover_open.set(next),
                 ) {
-                    Node(style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0)) {
-                        Text("Escaped overflow: hidden", style: ui_bold_style)
+                    Node(class: "w-[240px] flex-col gap-2") {
+                        Text("Escaped overflow: hidden", class: "text-sm font-bold text-foreground")
                         Text(
                             "This anchored popover renders unclipped above its narrow overflow: hidden parent and stays interactive outside the parent clip box.",
-                            style: ui_muted_style,
+                            class: "text-sm text-muted-foreground",
                         )
                         Button(
                             test_id: "ks-portal-clipped-popover-close",
@@ -106,11 +79,11 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     trigger_label: "Sticky Popover",
                     on_open_change: move |next: bool| sticky_popover_open.set(next),
                 ) {
-                    Node(style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0)) {
-                        Text("Ignores Escape", style: ui_bold_style)
+                    Node(class: "w-[240px] flex-col gap-2") {
+                        Text("Ignores Escape", class: "text-sm font-bold text-foreground")
                         Text(
                             "close_on_escape: false. Escape passes to the overlay beneath; an outside press still dismisses it.",
-                            style: ui_muted_style,
+                            class: "text-sm text-muted-foreground",
                         )
                     }
                 }
@@ -133,7 +106,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     description: "close_on_escape: false, close_on_backdrop: true. Escape keeps it open; a backdrop press closes it on every host.",
                     on_open_change: move |next: bool| sticky_dialog_open.set(next),
                 ) {
-                    Node(style: TypedStyle::new().flex_row().padding_top(8.0)) {
+                    Node(class: "flex-row pt-2") {
                         Button(
                             test_id: "ks-sticky-dialog-close",
                             variant: ButtonVariant::Secondary,
@@ -178,13 +151,7 @@ pub fn PortalClipDemoCard(pseudo: Prop<bool>) -> impl View {
                     on_open_change: move |next: bool| clipped_dialog_open.set(next),
                     on_close: move |()| clipped_dialog_open.set(false),
                 ) {
-                    Node(
-                        style: TypedStyle::new()
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(8.0)
-                            .padding_top(8.0),
-                    ) {
+                    Node(class: "flex-row flex-wrap gap-2 pt-2") {
                         Button(
                             test_id: "ks-portal-clipped-dialog-close",
                             variant: ButtonVariant::Primary,

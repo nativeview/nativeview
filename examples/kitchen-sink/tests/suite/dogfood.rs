@@ -438,3 +438,93 @@ fn accessibility_labels_navigation_and_dialog_close_lifecycle() {
         assert!(app.surface().store().get_by_test_id("ks-bottom-sheet").is_err());
     }
 }
+
+#[test]
+fn styling_showcase_switches_scoped_presets_and_rasterizes_skia() {
+    let vp = Viewport {
+        width: 1280.0,
+        height: 900.0,
+        scale_factor: 1.0,
+    };
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(SurfaceId::ROOT, vp);
+    let mut skia = new_skia_with_systems(vp);
+
+    let render_both = |m: &mut KitchenSinkModule,
+                       h: &mut HeadlessBackend,
+                       s: &mut SkiaBackend,
+                       frame: u64|
+     -> PixelBuffer {
+        m.commit_to(FrameId(frame), h).expect("headless commit");
+        let store = m.surface().store();
+        let changes = m.surface().last_changes();
+        s.commit(store, changes).expect("skia commit");
+        let mut buf = PixelBuffer::new(1280, 900);
+        s.rasterize_with_store(store, &mut buf, ColorRgba::BLACK);
+        buf
+    };
+
+    let buf_precision = render_both(&mut module, &mut headless, &mut skia, 1);
+    let tree_precision = headless.render_ascii_tree(module.surface().store());
+    assert!(
+        tree_precision.contains("Preset: Precision"),
+        "expected initial Precision preset badge:\n{tree_precision}"
+    );
+    let tok_id = module
+        .surface()
+        .store()
+        .get_by_test_id("ks-styling-token-readout")
+        .expect("ks-styling-token-readout");
+    let tok_precision = module
+        .surface()
+        .store()
+        .try_row::<nativeview_tables::tables::TextContent>(tok_id)
+        .expect("token readout text")
+        .text()
+        .to_owned();
+    assert!(tok_precision.starts_with("primary #"), "unexpected token readout: {tok_precision}");
+
+    dispatch_press(module.runtime_app_mut(), &headless, "ks-style-preset-soft", 2);
+    let buf_soft = render_both(&mut module, &mut headless, &mut skia, 2);
+    let tree_soft = headless.render_ascii_tree(module.surface().store());
+    assert!(tree_soft.contains("Preset: Soft"));
+    let tok_soft = module
+        .surface()
+        .store()
+        .try_row::<nativeview_tables::tables::TextContent>(tok_id)
+        .expect("token readout text")
+        .text()
+        .to_owned();
+    assert_ne!(tok_precision, tok_soft, "Soft preset must update scoped primary token");
+    assert_ne!(buf_precision.pixels(), buf_soft.pixels());
+
+    dispatch_press(
+        module.runtime_app_mut(),
+        &headless,
+        "ks-style-preset-high-contrast",
+        3,
+    );
+    let buf_hc = render_both(&mut module, &mut headless, &mut skia, 3);
+    assert!(headless
+        .render_ascii_tree(module.surface().store())
+        .contains("Preset: High Contrast"));
+    assert_ne!(buf_soft.pixels(), buf_hc.pixels());
+
+    if let Ok(dir) = std::env::var("NV_KS_DUMP_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create ks dump dir");
+        let dump_ppm = |name: &str, buf: &PixelBuffer| {
+            let mut out = format!("P6\n{} {}\n255\n", buf.width(), buf.height()).into_bytes();
+            for y in 0..buf.height() {
+                for x in 0..buf.width() {
+                    let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
+                    out.extend_from_slice(&[r, g, b]);
+                }
+            }
+            std::fs::write(dir.join(name), out).expect("write ppm");
+        };
+        dump_ppm("01_overview_precision_1280x900.ppm", &buf_precision);
+        dump_ppm("02_overview_soft_1280x900.ppm", &buf_soft);
+    }
+}

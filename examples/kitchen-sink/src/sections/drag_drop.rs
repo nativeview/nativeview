@@ -4,11 +4,10 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{DragSourceKind, FlexAlign, FlexJustify, ValidatedEvent};
+use nativeview_abi::{DragSourceKind, FlexAlign, ValidatedEvent};
 use nativeview_reactive::{LocalSignal, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{DragAcceptMask, DropEffect};
-use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
     Draggable, DropZone,
@@ -88,36 +87,14 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
         Card(
             test_id: "ks-drag-drop-card",
             variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 12.0,
+            class: "p-4 gap-3",
         ) {
-            Node(
-                style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(8.0),
-            ) {
+            Node(class: "w-full flex-row flex-wrap items-center justify-between gap-2") {
                 Text(
                     move || copy("Drag & Drop (Internal Reorder + OS Files)", pseudo.get()),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                    },
+                    class: "text-lg font-bold text-foreground",
                 )
-                Node(
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(6.0),
-                ) {
+                Node(class: "flex-row flex-wrap items-center gap-1.5") {
                     Badge(
                         label: move || format!("Order: {}", order.with(|o| o.join(", "))),
                         variant: BadgeVariant::Neutral,
@@ -142,11 +119,7 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
             // Reorderable draggable cards: drop any card onto another card to reorder.
             Node(
                 test_id: "ks-drag-list",
-                style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(10.0),
+                class: "w-full flex-row flex-wrap gap-2.5",
             ) {
                 for entry in indexed_order key |(_, name)| name.clone() {
                     DropZone(
@@ -200,25 +173,9 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
                         ) {
                             Text(
                                 move || entry.get().1,
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.ui.size)
-                                        .line_height_ratio(theme.typography.ui.line_height)
-                                        .font_weight(600)
-                                        .color(theme.text.primary)
-                                },
+                                class: "text-sm font-semibold text-foreground",
                             )
-                            Text(
-                                "Drag to reorder",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_size(theme.typography.caption.size)
-                                        .line_height_ratio(theme.typography.caption.line_height)
-                                        .color(theme.text.tertiary)
-                                },
-                            )
+                            Text("Drag to reorder", class: "text-xs text-muted-foreground")
                         }
                     }
                 }
@@ -244,25 +201,12 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
                 Text(
                     move || copy("Drop OS Files or Draggable Cards Here", pseudo.get()),
                     test_id: "ks-file-drop-child-label",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.ui.size)
-                            .line_height_ratio(theme.typography.ui.line_height)
-                            .font_weight(600)
-                            .color(theme.status.accent.text)
-                    },
+                    class: "text-sm font-semibold text-accent-foreground",
                 )
                 Text(
                     move || last_drop_summary.get(),
                     test_id: "ks-drop-status",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.ui.size)
-                            .line_height_ratio(theme.typography.ui.line_height)
-                            .color(theme.text.primary)
-                    },
+                    class: "text-sm text-foreground",
                 )
                 Text(
                     move || {
@@ -275,13 +219,7 @@ pub fn DragDropShowcase(pseudo: Prop<bool>) -> impl View {
                         )
                     },
                     test_id: "ks-drag-meta",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.tertiary)
-                    },
+                    class: "text-xs text-muted-foreground",
                 )
             }
         }

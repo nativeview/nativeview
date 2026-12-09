@@ -3,7 +3,6 @@
 //! Dogfoods `nativeview-desktop-menu` (`DirectDesktopMenuClient` over `NV_IFACE_DIRECT_HOST = 6`)
 //! and degrades gracefully on Web / mobile hosts where `capabilities()` honestly reports all `false`.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_app::use_direct_host;
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
@@ -11,11 +10,9 @@ use nativeview_desktop_menu::{
     TrayIconSpec,
 };
 use nativeview_reactive::LocalSignal;
-use nativeview_style::TypedStyle;
-use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, ToastOptions, ToastVariant,
+    use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
+    ToastOptions, ToastVariant,
 };
 use nativeview_view::{component, view, View};
 
@@ -80,27 +77,12 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
         Card(
             test_id: "ks-desktop-menu-card",
             variant: CardVariant::Outlined,
-            padding: 16.0,
-            gap: 12.0,
+            class: "p-4 gap-3",
         ) {
-            Node(
-                style: TypedStyle::new()
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(8.0),
-            ) {
+            Node(class: "flex-row flex-wrap items-center justify-between gap-2") {
                 Text(
                     move || copy("Native Desktop Menu, Context Menu & System Tray", pseudo()),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.title.size)
-                            .line_height_ratio(theme.typography.title.line_height)
-                            .font_weight(700)
-                            .color(theme.text.primary)
-                    },
+                    class: "text-lg font-bold text-foreground",
                 )
                 Badge(
                     test_id: "ks-desktop-menu-last-event",
@@ -110,17 +92,11 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
             }
             Text(
                 "Direct-FFI `nativeview-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile.",
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .color(theme.text.tertiary)
-                },
+                class: "text-sm text-muted-foreground",
             )
             Node(
                 test_id: "ks-desktop-menu-caps",
-                style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                class: "flex-row flex-wrap gap-1.5",
             ) {
                 Badge(
                     label: move || {
@@ -153,7 +129,7 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
             }
             Node(
                 with: tv_focus_group("ks-desktop-menu-shelf"),
-                style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                class: "flex-row flex-wrap gap-2",
             ) {
                 Button(
                     test_id: "ks-desktop-menu-install",

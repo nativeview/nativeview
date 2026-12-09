@@ -2,7 +2,7 @@
 //! `ThemeProvider`, `FocusScopeProvider`, `ToastProvider`, and synced `KitchenSinkState` store.
 
 use nativeview_abi::{
-    Dimension, EdgeInsets, FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
+    Dimension, EdgeInsets, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
 use nativeview_host_services::HostServiceProvider;
 use nativeview_interop::traits::{use_trait, SafeAreaInsets, TextScale, TraitOverrides};
@@ -10,11 +10,12 @@ use nativeview_reactive::{
     create_effect, provide_context_in_scope, untrack, LocalSignal, Memo, ScopeId, StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow, Scroll};
+use nativeview_tables::tables::{AriaRole, Overflow, Scroll};
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FocusScopeProvider,
-    Separator, ShortcutProvider, ThemeProvider, ToastProvider,
+    RecipeTheme, RecipeThemeProvider, Separator, ShortcutProvider, StylePreset, ThemeProvider,
+    ToastProvider,
 };
 use nativeview_view::{component, table_effect, view, AriaProps, ScrollProps, TraitScope, View};
 
@@ -101,9 +102,11 @@ pub fn KitchenSinkApp() -> impl View {
         view! {
             FocusScopeProvider {
                 ThemeProvider(theme: theme_fn) {
-                    ShortcutProvider {
-                        ToastProvider(max_visible: 5, render_viewport: true) {
-                            KitchenSinkShell(handle: handle)
+                    RecipeThemeProvider(theme: RecipeTheme::for_preset(StylePreset::Precision)) {
+                        ShortcutProvider {
+                            ToastProvider(max_visible: 5, render_viewport: true) {
+                                KitchenSinkShell(handle: handle)
+                            }
                         }
                     }
                 }
@@ -227,17 +230,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
             Node(
                 test_id: "ks-mobile-nav",
                 show_on: MediaQuery::max_width(899),
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(6.0)
-                        .padding_xy(12.0, 10.0)
-                        .bg(theme.surface.raised)
-                        .flex_shrink(0.0)
-                },
+                class: "w-full flex-row flex-wrap gap-1.5 px-3 py-2.5 bg-card shrink-0",
             ) {
                 for sec in GallerySection::ALL {
                     Button(
@@ -298,37 +291,21 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     test_id: "ks-desktop-sidebar",
                     with: sections::tv_focus_group("ks-sidebar"),
                     show_on: MediaQuery::min_width(900),
+                    class: "shrink-0 flex-col justify-between p-3.5 gap-3 bg-card border border-border overflow-auto",
                     style: move || {
                         let theme = use_theme();
-                        TypedStyle::new()
-                            .width_px(theme.scaled_control_px(276.0).min(320.0))
-                            .flex_shrink(0.0)
-                            .flex_col()
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .padding(14.0)
-                            .gap(12.0)
-                            .bg(theme.surface.raised)
-                            .border(1.0, theme.border.default)
-                            .overflow_mode(Overflow::Auto)
+                        TypedStyle::new().width_px(theme.scaled_control_px(276.0).min(320.0))
                     },
                 ) {
                     Node(
                         aria: AriaProps::new()
                             .role(AriaRole::Navigation)
                             .label("Gallery sections"),
-                        style: TypedStyle::new().flex_col().gap(6.0).width_pct(100.0),
+                        class: "flex-col gap-1.5 w-full",
                     ) {
                         Text(
                             move || copy("SECTIONS", pseudo_memo.get()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.caption.size)
-                                    .line_height_ratio(theme.typography.caption.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.tertiary)
-                                    .padding_xy(8.0, 4.0)
-                            },
+                            class: "text-xs font-bold uppercase text-muted-foreground px-2 py-1",
                         )
                         for sec in GallerySection::ALL {
                             SidebarNavItem(
@@ -346,27 +323,11 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                     // Live State Snapshot Summary
                     Node(
                         test_id: "ks-sidebar-summary",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .flex_col()
-                                .gap(6.0)
-                                .padding(12.0)
-                                .radius(10.0)
-                                .bg(theme.surface.base)
-                                .border(1.0, theme.border.default)
-                        },
+                        class: "flex-col gap-1.5 p-3 rounded-[10px] bg-surface border border-border",
                     ) {
                         Text(
                             move || copy("LIVE SESSION STATE", pseudo_memo.get()),
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.caption.size)
-                                    .line_height_ratio(theme.typography.caption.line_height)
-                                    .font_weight(700)
-                                    .color(theme.text.tertiary)
-                            },
+                            class: "text-xs font-bold uppercase text-muted-foreground",
                         )
                         Text(
                             move || {
@@ -378,13 +339,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     )
                                 })
                             },
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .color(theme.text.primary)
-                            },
+                            class: "text-sm text-foreground",
                         )
                         Text(
                             move || {
@@ -397,13 +352,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                     )
                                 })
                             },
-                            style: move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .font_size(theme.typography.ui.size)
-                                    .line_height_ratio(theme.typography.ui.line_height)
-                                    .color(theme.text.tertiary)
-                            },
+                            class: "text-sm text-muted-foreground",
                         )
                         Badge(
                             label: "Binary Snapshot Ready",
@@ -455,20 +404,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                         if !search_query.with(|q| q.trim().is_empty()) {
                             Node(
                                 test_id: "ks-search-banner",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .align_items(FlexAlign::Center)
-                                        .justify_content(FlexJustify::SpaceBetween)
-                                        .gap(8.0)
-                                        .padding(12.0)
-                                        .radius(10.0)
-                                        .bg(theme.surface.raised)
-                                        .border(1.0, theme.border.default)
-                                },
+                                class: "w-full flex-row flex-wrap items-center justify-between gap-2 p-3 rounded-[10px] bg-card border border-border",
                             ) {
                                 Text(
                                     move || {
@@ -476,14 +412,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                         let len = matching_sections.with(Vec::len);
                                         format!("Filter: \"{q}\" ({len} matching section(s))")
                                     },
-                                    style: move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.ui.size)
-                                            .line_height_ratio(theme.typography.ui.line_height)
-                                            .font_weight(600)
-                                            .color(theme.text.primary)
-                                    },
+                                    class: "text-sm font-semibold text-foreground",
                                 )
                                 Button(
                                     test_id: "ks-search-clear",
@@ -499,28 +428,11 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                         if matching_sections.with(Vec::is_empty) {
                             Node(
                                 test_id: "ks-search-empty",
-                                style: move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .width_pct(100.0)
-                                        .padding(28.0)
-                                        .radius(12.0)
-                                        .bg(theme.surface.raised)
-                                        .border(1.0, theme.border.default)
-                                        .align_items(FlexAlign::Center)
-                                        .gap(8.0)
-                                },
+                                class: "w-full p-7 rounded-xl bg-card border border-border items-center gap-2",
                             ) {
                                 Text(
                                     move || copy("No matching components", pseudo_memo.get()),
-                                    style: move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.title.size)
-                                            .line_height_ratio(theme.typography.title.line_height)
-                                            .font_weight(700)
-                                            .color(theme.text.primary)
-                                    },
+                                    class: "text-lg font-bold text-foreground",
                                 )
                                 Text(
                                     move || {
@@ -529,13 +441,7 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                             pseudo_memo.get(),
                                         )
                                     },
-                                    style: move || {
-                                        let theme = use_theme();
-                                        TypedStyle::new()
-                                            .font_size(theme.typography.ui.size)
-                                            .line_height_ratio(theme.typography.ui.line_height)
-                                            .color(theme.text.tertiary)
-                                    },
+                                    class: "text-sm text-muted-foreground",
                                 )
                             }
                         }

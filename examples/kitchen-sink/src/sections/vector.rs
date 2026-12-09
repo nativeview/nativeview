@@ -161,24 +161,11 @@ fn SvgTile(
     let caption = caption.into_copy();
 
     view! {
-        Node(
-            style: TypedStyle::new()
-                .flex_col()
-                .align_items(FlexAlign::Center)
-                .gap(6.0)
-                .min_width_px(0.0),
-        ) {
-            Node(style: move || {
-                let theme = use_theme();
-                let frame = if framed {
-                    TypedStyle::new()
-                        .border(1.0, theme.border.default)
-                        .bg(theme.surface.subtle)
-                        .radius(6.0)
-                } else {
-                    TypedStyle::new()
-                };
-                frame.flex_shrink(0.0)
+        Node(class: "flex-col items-center gap-1.5 min-w-0") {
+            Node(class: if framed {
+                nativeview_style::tw!("shrink-0 border border-border bg-subtle rounded-md")
+            } else {
+                nativeview_style::tw!("shrink-0")
             }) {
                 Node(
                     test_id: test_id,
@@ -192,16 +179,7 @@ fn SvgTile(
                 )
             }
             if let Some(cap) = caption.get() {
-                Text(
-                    cap.into_owned(),
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .font_size(theme.typography.caption.size)
-                            .line_height_ratio(theme.typography.caption.line_height)
-                            .color(theme.text.tertiary)
-                    },
-                )
+                Text(cap.into_owned(), class: "text-xs text-muted-foreground")
             }
         }
     }
@@ -210,41 +188,15 @@ fn SvgTile(
 #[component]
 fn Blurb(text: TextProp) -> impl View {
     view! {
-        Text(
-            text,
-            style: move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .font_size(theme.typography.ui.size)
-                    .line_height_ratio(theme.typography.ui.line_height)
-                    .color(theme.text.secondary)
-            },
-        )
+        Text(text, class: "text-sm text-muted-foreground")
     }
 }
 
 #[component]
 fn CardTitle(title: TextProp, badge: TextProp) -> impl View {
     view! {
-        Node(
-            style: TypedStyle::new()
-                .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::SpaceBetween)
-                .gap(6.0),
-        ) {
-            Text(
-                title,
-                style: move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.title.size)
-                        .line_height_ratio(theme.typography.title.line_height)
-                        .font_weight(700)
-                        .color(theme.text.primary)
-                },
-            )
+        Node(class: "flex-row flex-wrap items-center justify-between gap-1.5") {
+            Text(title, class: "text-lg font-bold text-foreground")
             Badge(label: badge, variant: BadgeVariant::Neutral)
         }
     }
