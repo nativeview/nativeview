@@ -539,10 +539,14 @@
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
+          "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "example_platforms": [
           "ios",
@@ -550,9 +554,10 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) with zero-bounds/fractional radius clamping, non-sticky masksToBounds/clipsToBounds, cached UIBlurEffect styles, and single-pass updates verified live on AppKit (macos_blur_test with unclipped protruding outlines), UIKit iOS Simulator (hosts/ios-shell/e2e/run.sh via BlurTablePlugin + live rendered pixel checks), and SwiftUI (NvBlurOverlayComponent in NativeViewBlurSwiftUI wired in standard-swift with visibleClip clipping, circular + continuous corner curves, crisp unblurred child rendering above NSVisualEffectView, and ARC detach tests), plus verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, and standalone interactive packages/modules/blur/example showcase apps (Desktop Skia + HeadlessBackend, BlurWebSystem wasm32 live browser showcase, Apple macOS & iOS Simulator SwiftUI showcases, and Flutter showcase).",
+        "summary": "Standalone nv.blur_surface NvTable spec with Skia direct-paint SaveLayerRec::backdrop Gaussian blur leaf (nativeview-blur-skia, circular + CornerCurve::Continuous squircle clipping, 0-alloc warm direct frames), CSS backdrop-filter web leaf (nativeview-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/) verified live on AppKit, UIKit iOS Simulator, and SwiftUI (NativeViewBlurSwiftUI wired in standard-swift), verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter, shared C++20 spec decoder and state leaf (cxx/, ASan/UBSan verified), GTK4 GSK gtk_snapshot_push_blur NativeViewComponent leaf (gtk/, circular + continuous squircle clipping + unblurred child container, CTest verified), Qt 6 Widgets ClippedBlurEffect/QGraphicsBlurEffect + Qt Quick QQuickPaintedItem leaf (qt/, CTest verified), and Windows Direct2D CLSID_D2D1GaussianBlur PaintComponent leaf (windows/, portable CTest + MinGW-w64 -Werror cross-verified), wired opt-in via NV_MODULES across desktop shells plus interactive showcase apps.",
         "gaps": [
-          "Windows blur leaf (M5 component plugin) remains open off-machine."
+          "Windows Direct2D blur leaf is cross-verified via MinGW-w64 and awaits live Win32 execution on Windows.",
+          "Android Views and Jetpack Compose blur leaves remain open."
         ]
       },
       {

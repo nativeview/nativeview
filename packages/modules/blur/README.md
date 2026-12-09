@@ -5,7 +5,7 @@ Pure-spec capability crate defining the `BlurSurface` (`nv.blur_surface`) word t
 ## Role & API
 
 - Exposes `BlurSurface` (`#[derive(NvTable)]`) with `material`, `intensity`, and optional `tint`.
-- Platform leaf adapters live in sibling subdirectories (`skia/`, `web/`, `apple/`, `swiftui/`, `dart/`, `flutter/`).
+- Platform leaf adapters live in sibling subdirectories (`cxx/`, `skia/`, `web/`, `apple/`, `swiftui/`, `gtk/`, `qt/`, `windows/`, `dart/`, `flutter/`).
 
 ## Invariants
 
