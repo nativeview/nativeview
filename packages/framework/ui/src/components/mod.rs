@@ -23,7 +23,7 @@ pub mod stylus;
 pub mod table;
 pub mod tree_view;
 #[cfg(feature = "virtual-list")]
-pub mod virtual_list;
+pub(crate) mod virtual_window;
 pub mod workbench;
 
 pub use inputs::{
@@ -220,9 +220,3 @@ pub use toast::{
 #[cfg(feature = "virtual-list")]
 pub use tree_view::TreeView;
 pub use tree_view::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
-#[cfg(feature = "virtual-list")]
-pub use virtual_list::{
-    columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
-    HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
-    VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
-};

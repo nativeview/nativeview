@@ -57,6 +57,7 @@ core = [
 ui = [
     "core",
     "dep:nativeview-ui",
+    "dep:nativeview-virtual-list",
     "dep:nativeview-accessibility",
     "dep:nativeview-adaptive-paint",
     "dep:nativeview-button",
@@ -361,6 +362,7 @@ nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server",
 nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", optional = true }
 nativeview-timer = { workspace = true, optional = true }
 nativeview-ui = { workspace = true, optional = true }
+nativeview-virtual-list = { workspace = true, optional = true }
 
 # Wave 1 capability modules
 nativeview-accessibility = { workspace = true, optional = true }

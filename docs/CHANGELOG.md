@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Legacy `virtual_list` Removal & Workspace Cutover to `nativeview-virtual-list` (`packages/framework/ui`, `packages/nativeview`, `examples/`)
+
+- **Deleted legacy `nativeview-ui` virtualization module**: removed `packages/framework/ui/src/components/virtual_list/` (`RowHeights`, `FenwickHeightTree`, `VirtualListState`, `VirtualGridState`, `StickyHeaderState`, legacy `VirtualList`/`VirtualGrid`) along with its standalone tests/benches, shrinking the `dynamic_type.rs` exemption allowlist by 2 entries.
+- **Direct re-exports with zero shims**: wired `nativeview-virtual-list` into `nativeview-ui` (`virtual-list` feature + prelude re-exports) and `nativeview` (`nativeview::virtual_list`).
+- **Migrated internal `nativeview-ui` widgets**: moved `DataGridState` onto `FenwickSizeTree` (`Px16`/`Px16Sum`), `CommandPalette` onto `VirtualList` + `VirtualListController`, and `TreeView` + `CodeEditor` onto `LinearLayout` + `SizeModel`.
+- **Migrated examples & docs**: updated `examples/studio-workspace` (`StreamHeights` over `FenwickSizeTree`), `examples/nativeview-docs-site` (live Keyed/Recycled 100k `VirtualList` playground + verified source snippet), `examples/kitchen-sink` (1k variable-height MVCP list + 6 interactive demos for auto-measured feed, horizontal carousel, masonry waterfall, slivers + sticky headers, un-inverted streaming chat, and recycled 100k pool), and `docs/content/guides/ui-components.mdx`.
+
+---
+
 ## Linux Notifications v2 — Portal, Schedules, v2 Records, Launcher Badge & UnifiedPush (`packages/modules/notifications/{linux,example/linux}`)
 
 - **Backends**: the pure-C11 GIO core delivers through `org.freedesktop.Notifications` on classic desktops and through the XDG portal (`org.freedesktop.portal.Notification`, v1 and v2) inside Flatpak/Snap, each falling back to the other; `NV_NOTIFICATIONS_BACKEND` forces one. Still no `libnotify` or GTK in the core.

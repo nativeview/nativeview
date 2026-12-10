@@ -18,8 +18,8 @@ use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_tables::tables::Accessibility;
 use nativeview_ui::{
-    BottomSheet, Col, Combobox, DatePicker, DropdownMenu, ListOption, MenuItem, Orientation,
-    RadioGroup, RangeSlider, RowHeights, Select, SheetDetent, Slider, SplitBound, SplitPane,
+    AriaConfig, BottomSheet, Col, Combobox, DatePicker, DropdownMenu, ListOption, MenuItem,
+    Orientation, RadioGroup, RangeSlider, Select, SheetDetent, Slider, SplitBound, SplitPane,
     TabList, TabPanel, TabTrigger, TabsRoot, Theme, ThemeProvider, VirtualList,
 };
 use nativeview_view::{table_fn, view, AnyView, Text};
@@ -249,7 +249,6 @@ fn split_pane_bottom_sheet_virtual_list_and_dropdown_own_their_arrows() {
         let vl_sel = Signal::new(0u32);
         let dd_open = Signal::new(true);
         let dd_sel = Signal::new(String::new());
-        let heights = RowHeights::uniform(10, 32);
         let menu_items = vec![MenuItem::new("one", "One"), MenuItem::new("two", "Two")];
 
         view! {
@@ -303,11 +302,13 @@ fn split_pane_bottom_sheet_virtual_list_and_dropdown_own_their_arrows() {
 
                     VirtualList(
                         test_id: "vl",
-                        heights: heights,
-                        viewport_height: 160.0,
-                        initial_selected: 0usize,
+                        item_count: 10usize,
+                        fixed_item_size: 32.0f32,
+                        viewport_override: 160.0f32,
+                        selected_index: move || Some(vl_sel.get() as usize),
+                        aria: AriaConfig::listbox("Items"),
                         on_select: move |idx: usize| vl_sel.set(idx as u32),
-                        render_row: move |(idx, _sel)| AnyView::new(Text(format!("Row {idx}")).test_id(format!("vl-row-{idx}"))),
+                        render_item: move |idx: usize| AnyView::new(Text(format!("Row {idx}")).test_id(format!("vl-row-{idx}"))),
                     )
                     Text(move || vl_sel.get().to_string(), test_id: "vl-out")
 

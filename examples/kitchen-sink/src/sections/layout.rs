@@ -1,55 +1,35 @@
 //! Section 5: Layout & Virtualization — resizable `SplitPane`, `TabsRoot`/`TabList`/`TabTrigger`/
-//! `TabPanel`, 1,000 variable-height rows `VirtualList` (`FenwickHeightTree`) with live jump
-//! controls, and `KeyboardAvoidingView` preview.
+//! `TabPanel`, `nativeview-virtual-list` showcase, and `KeyboardAvoidingView` preview.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::traits::{use_trait, SafeAreaInsets};
-use nativeview_reactive::{LocalSignal, ReadSignal};
+use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
-use nativeview_tables::{
-    ContainerQuery, FlexWrap, KeyboardInsetFlags, OverscrollBehavior, StylePatchExt,
-};
+use nativeview_tables::{ContainerQuery, FlexWrap, KeyboardInsetFlags, StylePatchExt};
 use nativeview_ui::{
     effective_bottom_inset, use_keyboard_insets, use_theme, Badge, BadgeVariant, Button,
     ButtonSize, ButtonVariant, Card, CardVariant, Input, KeyboardAvoidingView, KeyboardInsets,
-    Orientation, RowHeights, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger,
-    TabsRoot, VirtualList,
+    Orientation, ScaledRow, SplitBound, SplitPane, TabList, TabPanel, TabTrigger, TabsRoot,
 };
 use nativeview_view::{component, view, AnyView, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
 use crate::sections::layout_observer::LayoutObserverShowcase;
+use crate::sections::virtualization::VirtualizationShowcase;
 use crate::sections::{
     caption_muted_style, title_text_style, ui_bold_style, ui_muted_style, ui_secondary_style,
     ui_text_style, SectionHeader,
 };
 use crate::shell::AppHandle;
 
-const VIRTUAL_ROW_COUNT: usize = 1_000;
-const JUMP_INDICES: [usize; 4] = [0, 250, 500, 999];
-
 #[component]
 pub fn LayoutSection(handle: AppHandle) -> impl View {
     let split_ratio = LocalSignal::new(0.42f32);
-    let jump_epoch = LocalSignal::new(0u32);
-    let target_offset = LocalSignal::new(0.0f32);
-    let prepend_epoch = LocalSignal::new(0u64);
-    let prepend_delta = LocalSignal::new(0i64);
-    let selected_row = LocalSignal::new(Some(0usize));
     let simulated_kb_px = LocalSignal::new(0.0f32);
     let chat_draft = LocalSignal::new(String::new());
     let chat_last_sent = LocalSignal::new(Option::<String>::None);
-
-    let row_heights = LocalSignal::new(RowHeights::variable_from_fn(VIRTUAL_ROW_COUNT, |i| {
-        match i % 4 {
-            0 => 38,
-            1 => 48,
-            2 => 58,
-            _ => 44,
-        }
-    }));
 
     let pseudo = move || handle.read_state().pseudo_locale;
 
@@ -206,7 +186,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
             SectionHeader(
                 title: move || copy("Layout & Virtualization", pseudo()),
                 subtitle: move || copy(
-                    "Resizable SplitPane, WAI-ARIA Tabs, 1,000 variable-height row VirtualList powered by FenwickHeightTree, and KeyboardAvoidingView.",
+                    "Resizable SplitPane, WAI-ARIA Tabs, nativeview-virtual-list showcase (FenwickSizeTree, Masonry, Slivers, Streaming Chat, Recycled 100k), and KeyboardAvoidingView.",
                     pseudo(),
                 ),
                 tag: "4 Layout Engines",
@@ -323,147 +303,8 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 }
             }
 
-            // 1,000 Variable-Height Rows VirtualList (FenwickHeightTree)
-            Card(
-                test_id: "ks-virtual-list-card",
-                variant: CardVariant::Elevated,
-                padding: 16.0,
-                gap: 12.0,
-            ) {
-                Node(
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(8.0),
-                ) {
-                    Text(
-                        move || copy("VirtualList — 1,000 Variable-Height Rows", pseudo()),
-                        style: title_text_style,
-                    )
-                    Badge(
-                        label: move || {
-                            row_heights
-                                .with(|h| format!("FenwickHeightTree · {}px total", h.total_height()))
-                        },
-                        variant: BadgeVariant::Success,
-                    )
-                }
-                Node(
-                    style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(6.0)
-                        .align_items(FlexAlign::Center),
-                ) {
-                    for idx_sig in JUMP_INDICES key |&idx| idx {
-                        Button(
-                            test_id: format!("ks-vl-jump-{}", idx_sig.peek()),
-                            variant: move || {
-                                if selected_row.get() == Some(idx_sig.peek()) {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
-                                }
-                            },
-                            size: ButtonSize::Sm,
-                            on_press: move |()| {
-                                let target_idx = idx_sig.peek();
-                                let off = row_heights.with(|h| h.offset_of(target_idx) as f32);
-                                target_offset.set(off);
-                                selected_row.set(Some(target_idx));
-                                let next_seq = jump_epoch.peek().wrapping_add(1);
-                                jump_epoch.set(if next_seq == 0 { 1 } else { next_seq });
-                            },
-                        ) {
-                            Text(format!("Jump #{}", idx_sig.peek()))
-                        }
-                    }
-                    Button(
-                        test_id: "ks-vl-prepend-3",
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        on_press: move |()| {
-                            let added = row_heights.with_mut(|h| h.prepend(&[40, 56, 64]));
-                            prepend_delta.set(added as i64);
-                            prepend_epoch.set(prepend_epoch.peek() + 1);
-                        },
-                    ) {
-                        Text("Prepend +3")
-                    }
-                    Text(
-                        move || {
-                            let lbl = selected_row
-                                .get()
-                                .map_or_else(|| "None".to_owned(), |i| format!("#{i}"));
-                            format!("Selected row: {lbl}")
-                        },
-                        test_id: "ks-vl-selected",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .line_height_ratio(theme.typography.ui.line_height)
-                                .color(theme.text.tertiary)
-                        },
-                    )
-                }
-
-                VirtualList(
-                    test_id: "ks-virtual-list",
-                    heights: row_heights,
-                    viewport_height: 240.0,
-                    overscan: 3usize,
-                    initial_selected: move || selected_row.get(),
-                    scroll_to_offset: move || Some(target_offset.get()),
-                    scroll_seq: jump_epoch,
-                    prepend_anchor: move || {
-                        let ep = prepend_epoch.get();
-                        (ep != 0).then(|| (ep, prepend_delta.get()))
-                    },
-                    nv_style: TypedStyle::new().overscroll_behavior_y(OverscrollBehavior::Contain),
-                    on_select: move |idx: usize| selected_row.set(Some(idx)),
-                    render_row: move |(idx, is_sel): (usize, ReadSignal<bool>)| {
-                        let row_h = row_heights.with(|h| h.row_height(idx));
-                        AnyView::new(view! {
-                            Node(
-                                style: TypedStyle::new()
-                                    .width_pct(100.0)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .padding_x(12.0)
-                                    .gap(8.0),
-                            ) {
-                                Text(
-                                    format!("Row #{idx} — Variable Height Telemetry Entry"),
-                                    style: move || {
-                                        let theme = use_theme();
-                                        let label_col = if is_sel.get() {
-                                            theme.status.accent.text
-                                        } else {
-                                            theme.text.primary
-                                        };
-                                        TypedStyle::new()
-                                            .font_size(13.0)
-                                            .font_weight(600)
-                                            .color(label_col)
-                                    },
-                                )
-                                Text(
-                                    format!("{row_h}px"),
-                                    style: move || {
-                                        TypedStyle::new()
-                                            .font_size(11.0)
-                                            .color(use_theme().text.tertiary)
-                                    },
-                                )
-                            }
-                        })
-                    },
-                )
-            }
+            // Virtualization Showcase (`nativeview-virtual-list`)
+            VirtualizationShowcase(pseudo: pseudo)
 
             // KeyboardAvoidingView Preview
             Card(

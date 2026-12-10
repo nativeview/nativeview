@@ -16,12 +16,12 @@ use nativeview_view::{For, Prop, Show, View, component, table_effect, view};
 use crate::ui::store::use_studio;
 use crate::ui::style::{data_attrs_effect, pressable_mod, studio_control_class, use_studio_style};
 use crate::virtual_list::{
-    DEFAULT_STREAM_ROW_COUNT, StreamVirtualEngine, VirtualRowMeta, VirtualSlice,
+    DEFAULT_STREAM_ROW_COUNT, StreamVirtualEngine, StreamWindow, VirtualRowMeta,
 };
 
 #[derive(Debug, Clone, PartialEq)]
 struct StreamSnapshot {
-    window: VirtualSlice,
+    window: StreamWindow,
     rows_meta: Vec<VirtualRowMeta>,
     offset_50k: u32,
     offset_end: u32,

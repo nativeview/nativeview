@@ -15,11 +15,13 @@ use std::collections::HashSet;
 use common::UiHarness;
 use nativeview_abi::InteractionEvent;
 use nativeview_i18n::CalendarDate;
-use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal};
+use nativeview_reactive::{Callback, Signal};
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{DebugId, Overlay};
 use nativeview_ui::prelude::*;
-use nativeview_ui::{Orientation, RowHeights, VirtualList};
+use nativeview_ui::{
+    Orientation, VirtualList, VirtualListController, VirtualListControllerConfig,
+};
 use nativeview_view::{view, AnyView, ChildrenFn, Node, Text, View};
 
 // ---------------------------------------------------------------------------
@@ -591,40 +593,34 @@ fn split_pane_and_bottom_sheet_are_drift_free_and_sync_props() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. VirtualList scroll_seq 1 -> 0 -> 1 reset
+// 5. VirtualList repeated programmatic scroll after user scroll
 // ---------------------------------------------------------------------------
 
 fn virtual_list_seq_reset_app() -> impl View {
-    let heights = LocalSignal::new(RowHeights::uniform(200, 40));
-    let seq = Signal::new(0u32);
-    let target = Signal::new(0.0f32);
+    let ctrl = VirtualListController::new(VirtualListControllerConfig {
+        item_count: 200,
+        item_size_estimate: 40.0,
+        fixed_item_size: Some(40.0),
+        ..VirtualListControllerConfig::default()
+    });
 
     let btn1 = Node::new()
         .test_id("vl-seq-1")
         .on_press(move |_| {
-            target.set(800.0);
-            seq.set(1);
+            ctrl.scroll_to_offset(800.0);
         })
         .child(Text("Seq1"));
-    let btn0 = Node::new()
-        .test_id("vl-seq-0")
-        .on_press(move |_| seq.set(0))
-        .child(Text("Seq0"));
     let vl = VirtualList::builder()
         .test_id("reset-vl")
-        .heights(heights)
-        .viewport_height(200.0)
-        .scroll_to_offset(move || Some(target.get()))
-        .scroll_seq(seq)
-        .render_row(Callback::new(|(idx, _): (usize, ReadSignal<bool>)| {
-            AnyView::new(Text(format!("R{idx}")))
-        }))
+        .controller(ctrl)
+        .viewport_override(200.0f32)
+        .render_item(Callback::new(|idx: usize| AnyView::new(Text(format!("R{idx}")))))
         .build();
 
     ThemeProvider::builder()
         .theme(Theme::LIGHT)
         .children(AnyView::new(
-            Col::builder().children(AnyView::new((btn1, btn0, vl))).build(),
+            Col::builder().children(AnyView::new((btn1, vl))).build(),
         ))
         .build()
 }
@@ -632,18 +628,17 @@ fn virtual_list_seq_reset_app() -> impl View {
 #[test]
 fn virtual_list_scroll_seq_resets_when_zero_so_one_zero_one_retriggers_jump() {
     let mut h = UiHarness::new(virtual_list_seq_reset_app);
-    // 1. Trigger seq=1 -> jumps to y=800 (Row 20 visible).
+    // 1. Trigger programmatic scroll to y=800 (Item 20 visible).
     h.press("vl-seq-1");
-    assert!(h.maybe_find("reset-vl-row-20").is_some());
-    // 2. Simulate user scrolling back to 0 and parent resetting scroll_seq to 0.
+    assert!(h.maybe_find("reset-vl-item-20").is_some());
+    // 2. Simulate user scrolling back to 0.
     h.scroll("reset-vl", 0.0);
-    assert!(h.maybe_find("reset-vl-row-0").is_some());
-    h.press("vl-seq-0");
-    // 3. Re-trigger seq=1 -> MUST jump to y=800 again!
+    assert!(h.maybe_find("reset-vl-item-0").is_some());
+    // 3. Re-trigger programmatic scroll to y=800 -> MUST jump to y=800 again!
     h.press("vl-seq-1");
     assert!(
-        h.maybe_find("reset-vl-row-20").is_some(),
-        "VirtualList scroll_seq 1 -> 0 -> 1 must re-trigger programmatic scroll jump"
+        h.maybe_find("reset-vl-item-20").is_some(),
+        "VirtualList controller must re-trigger programmatic scroll jump to same offset after user scroll"
     );
 }
 

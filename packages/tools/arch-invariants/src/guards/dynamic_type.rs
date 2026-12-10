@@ -10,7 +10,7 @@
 //! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent & `handle_bar_style` (`4.0`) only
 //! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
 //!   the single shared helper applying viewport-computed `.max_height_px(mh)` to anchored overlays
-//! - `split_pane.rs`, `virtual_list/mod.rs`: viewport/divider/row virtualization geometry
+//! - `split_pane.rs`: viewport/divider geometry
 
 use syn::visit::{self, Visit};
 
@@ -20,8 +20,6 @@ const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 
 const GEOMETRIC_EXEMPT_FILES: &[&str] = &[
     "packages/framework/ui/src/components/layout/split_pane.rs",
-    "packages/framework/ui/src/components/virtual_list/mod.rs",
-    "packages/framework/ui/src/components/virtual_list/grid.rs",
 ];
 
 pub(crate) fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {

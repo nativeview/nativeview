@@ -60,7 +60,7 @@ pub(super) fn render_ui_theme_svg(t: DocTheme) -> String {
     rect(&mut b, 592.0, 162.0, 228.0, 68.0, 8.0, t.elevated, Some(t.border));
     text(&mut b, 604.0, 182.0, 11, 700, false, t.text, "start", "Command Dialog / Popover");
     text(&mut b, 604.0, 200.0, 10, 500, false, t.muted, "start", "Safe-polygon hover · Escape restore");
-    text(&mut b, 604.0, 218.0, 10, 600, true, t.teal, "start", "FenwickHeightTree O(log n) rows");
+    text(&mut b, 604.0, 218.0, 10, 600, true, t.teal, "start", "FenwickSizeTree O(log n) rows");
     text(&mut b, 592.0, 254.0, 10, 500, true, t.muted, "start", "Dialog · Select · Combobox · DatePicker");
 
     finish_svg(w, h, "nativeview-ui Theme and Component Showcase", "", &b)

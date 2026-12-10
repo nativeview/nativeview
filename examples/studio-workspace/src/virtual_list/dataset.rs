@@ -1,8 +1,161 @@
 //! Deterministic zero-allocation 100,000-row dataset synthesis and cached `StreamVirtualEngine`.
 
+use nativeview_ui::nativeview_virtual_list::{FenwickSizeTree, Px16, Px16Sum, PX16_SCALE};
+
 use crate::state::{DensityMode, Priority, TaskStatus};
 
-use super::{stream_row_heights, uniform_row_height, RowHeights, VirtualSlice};
+use super::{stream_row_heights, uniform_row_height};
+
+/// Visible viewport slice and exact spacer geometry computed from [`StreamHeights`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StreamWindow {
+    pub start: usize,
+    pub end: usize,
+    pub first_visible: usize,
+    pub end_visible: usize,
+    pub visible_count: usize,
+    pub top_spacer_px: u64,
+    pub rendered_height_px: u64,
+    pub bottom_spacer_px: u64,
+    pub total_height_px: u64,
+    pub clamped_scroll_offset: f64,
+}
+
+/// Fixed-point [`FenwickSizeTree`]-backed height table for the 100k Aether stream.
+#[derive(Debug, Clone)]
+pub struct StreamHeights {
+    tree: FenwickSizeTree,
+    default_height: Px16,
+}
+
+impl StreamHeights {
+    #[inline]
+    pub fn new(tree: FenwickSizeTree, default_height: Px16) -> Self {
+        Self {
+            tree,
+            default_height,
+        }
+    }
+
+    #[inline]
+    pub fn uniform(count: usize, height_px: u32) -> Self {
+        Self {
+            tree: FenwickSizeTree::new(count),
+            default_height: Px16::from_px_u32(height_px.max(1)),
+        }
+    }
+
+    #[inline]
+    pub fn is_variable(&self) -> bool {
+        self.tree.measured_count() > 0
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.tree.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tree.is_empty()
+    }
+
+    #[inline]
+    pub fn total_height(&self) -> u64 {
+        self.tree.total_extent(self.default_height).raw() / u64::from(PX16_SCALE)
+    }
+
+    #[inline]
+    pub fn offset_of(&self, index: usize) -> u64 {
+        self.tree.prefix_sum(index, self.default_height).raw() / u64::from(PX16_SCALE)
+    }
+
+    #[inline]
+    pub fn row_height(&self, index: usize) -> u32 {
+        if index >= self.tree.len() {
+            0
+        } else {
+            self.tree.size_of(index, self.default_height).raw() / PX16_SCALE
+        }
+    }
+
+    #[inline]
+    pub fn set_row_height(&mut self, index: usize, height_px: u32) {
+        let clamped = Px16::from_px_u32(height_px.max(1));
+        let _ = self.tree.set_measured(index, clamped);
+    }
+
+    #[inline]
+    pub fn clear_row_override(&mut self, index: usize) {
+        let _ = self.tree.clear_measured(index);
+    }
+
+    pub fn slice(&self, scroll_offset_y: f64, viewport_height: f64, overscan: usize) -> StreamWindow {
+        let len = self.tree.len();
+        let total = self.total_height();
+        let vp = if viewport_height.is_finite() {
+            viewport_height.max(0.0)
+        } else {
+            0.0
+        };
+        if len == 0 {
+            return StreamWindow {
+                start: 0,
+                end: 0,
+                first_visible: 0,
+                end_visible: 0,
+                visible_count: 0,
+                top_spacer_px: 0,
+                rendered_height_px: 0,
+                bottom_spacer_px: 0,
+                total_height_px: 0,
+                clamped_scroll_offset: 0.0,
+            };
+        }
+        let max_scroll = (total as f64 - vp).max(0.0);
+        let clamped = if scroll_offset_y.is_finite() && scroll_offset_y > 0.0 {
+            scroll_offset_y.min(max_scroll)
+        } else {
+            0.0
+        };
+        let sy = clamped.floor() as u64;
+        let bottom_edge = sy.saturating_add(vp.ceil() as u64);
+        let bottom_query = if bottom_edge > sy {
+            bottom_edge.saturating_sub(1)
+        } else {
+            sy
+        };
+        let first_visible = self
+            .tree
+            .lower_bound_with_offset(Px16Sum::from_px_u64(sy), self.default_height)
+            .0
+            .min(len - 1);
+        let end_visible = self
+            .tree
+            .lower_bound_with_offset(Px16Sum::from_px_u64(bottom_query), self.default_height)
+            .0
+            .saturating_add(1)
+            .min(len);
+        let start = first_visible.saturating_sub(overscan);
+        let end = end_visible.saturating_add(overscan).min(len).max(start);
+        let top_spacer_px = self.offset_of(start);
+        let end_px = self.offset_of(end);
+        let rendered_height_px = end_px.saturating_sub(top_spacer_px);
+        let bottom_spacer_px = total.saturating_sub(end_px);
+        StreamWindow {
+            start,
+            end,
+            first_visible,
+            end_visible,
+            visible_count: end.saturating_sub(start),
+            top_spacer_px,
+            rendered_height_px,
+            bottom_spacer_px,
+            total_height_px: total,
+            clamped_scroll_offset: clamped,
+        }
+    }
+}
 
 /// Zero-allocation deterministic metadata for a single row in the 100,000-row Aether stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,7 +292,7 @@ pub struct StreamVirtualEngine {
     variable_heights: bool,
     /// Sorted, deduplicated in-bounds expanded row indices for O(log k) membership checks.
     expanded_rows: Vec<usize>,
-    heights: RowHeights,
+    heights: StreamHeights,
 }
 
 impl StreamVirtualEngine {
@@ -163,8 +316,8 @@ impl StreamVirtualEngine {
 
     /// Synchronizes configuration with minimal work:
     /// - Identical config: **O(1)** no-op.
-    /// - All expanded rows collapsed in fixed-height mode: demotes back to O(1) zero-allocation
-    ///   [`RowHeights::uniform`], immediately freeing the Fenwick tree.
+    /// - All expanded rows collapsed in fixed-height mode: clears all overrides back to O(1)
+    ///   default-estimated [`StreamHeights::uniform`].
     /// - Only `expanded_rows` changed: **O(k log N)** incremental Fenwick updates (with one-time
     ///   uniform→variable promotion if starting from fixed height) via sorted `binary_search`.
     /// - `density` or `variable_heights` toggled: rebuilds heights in one O(N) pass.
@@ -195,20 +348,19 @@ impl StreamVirtualEngine {
             self.density = density;
             self.variable_heights = false;
             self.expanded_rows.clear();
-            self.heights = RowHeights::uniform(self.row_count, uniform_row_height(density));
+            self.heights = StreamHeights::uniform(self.row_count, uniform_row_height(density));
             return;
         }
 
         if self.density == density && self.variable_heights == variable_heights {
-            let uniform_h = uniform_row_height(density);
             for &old_row in &self.expanded_rows {
                 if next_expanded.binary_search(&old_row).is_err() {
-                    let base_h = if variable_heights {
-                        u32::from(deterministic_row_height(old_row, density))
+                    if variable_heights {
+                        let base_h = u32::from(deterministic_row_height(old_row, density));
+                        self.heights.set_row_height(old_row, base_h);
                     } else {
-                        uniform_h
-                    };
-                    self.heights.set_row_height(old_row, base_h);
+                        self.heights.clear_row_override(old_row);
+                    }
                 }
             }
             let exp_h = u32::from(expanded_row_height(density));
@@ -238,7 +390,7 @@ impl StreamVirtualEngine {
         scroll_offset_y: f64,
         viewport_height: f64,
         overscan: usize,
-    ) -> VirtualSlice {
+    ) -> StreamWindow {
         self.heights
             .slice(scroll_offset_y, viewport_height, overscan)
     }
@@ -311,7 +463,7 @@ mod tests {
 
     #[test]
     fn virtual_list_100k_rows_spacer_invariant_and_uniform_variable_parity() {
-        let uniform = RowHeights::uniform(DEFAULT_STREAM_ROW_COUNT, 44);
+        let uniform = StreamHeights::uniform(DEFAULT_STREAM_ROW_COUNT, 44);
         assert_eq!(uniform.total_height(), 4_400_000);
         for &target_row in &[0usize, 1, 50_000, 99_999] {
             let offset = uniform.offset_of(target_row) as f64;
@@ -357,12 +509,12 @@ mod tests {
 
     #[test]
     fn edge_cases_empty_nan_negative_and_overscrolled_offsets() {
-        let empty = RowHeights::uniform(0, 44);
+        let empty = StreamHeights::uniform(0, 44);
         let w = empty.slice(100.0, 500.0, 3);
         assert_eq!(w.visible_count, 0);
         assert_eq!(w.total_height_px, 0);
 
-        let idx = RowHeights::uniform(100, 40);
+        let idx = StreamHeights::uniform(100, 40);
         let w_nan = idx.slice(f64::NAN, 400.0, 2);
         assert_eq!(w_nan.first_visible, 0);
         assert_eq!(w_nan.clamped_scroll_offset, 0.0);

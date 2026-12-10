@@ -185,6 +185,9 @@ pub use nativeview_timer as timer;
 /// OKLCH 4-polarity design system and accessible headless + styled UI primitives.
 #[cfg(feature = "ui")]
 pub use nativeview_ui as ui;
+/// Sans-IO virtualization core and headless reactive list, grid, masonry, 2D grid, and sliver views.
+#[cfg(feature = "ui")]
+pub use nativeview_virtual_list as virtual_list;
 /// Type-safe nested router, tabs, modals, and platform navigation drivers.
 #[cfg(feature = "router")]
 pub use nativeview_router as router;

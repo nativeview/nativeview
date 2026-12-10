@@ -85,7 +85,7 @@
 //!
 //! | Feature | Default | Description |
 //! | --- | --- | --- |
-//! | `virtual-list` | Yes | O(viewport) [`VirtualList`], [`RowHeights`], and [`FenwickHeightTree`] |
+//! | `virtual-list` | Yes | Re-exports [`nativeview_virtual_list`] (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
 //! | `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
 //! | `motion` | Yes | Spring-driven disclosure and accordion components |
 //! | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |
@@ -166,14 +166,28 @@ pub use components::TreeView;
 pub use components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
 #[cfg(feature = "virtual-list")]
 pub use components::{
-    columns_for_width, compute_sticky_header, encode_range_csv, encode_range_delimited,
-    encode_range_tsv, parse_csv_grid, parse_delimited_grid, parse_tsv_grid,
-    resolve_grid_row_heights, use_data_grid, CellCoord, CellRange, DataGrid, DataGridAction,
-    DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort, DataGridState,
-    DataGridViewportSlice, FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign,
-    StickyHeaderState, VirtualGrid, VirtualGridSlice, VirtualGridState, VirtualList,
-    VirtualListState, VirtualSlice, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
-    MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
+    encode_range_csv, encode_range_delimited, encode_range_tsv, parse_csv_grid,
+    parse_delimited_grid, parse_tsv_grid, use_data_grid, CellCoord, CellRange, DataGrid,
+    DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
+    DataGridState, DataGridViewportSlice, DEFAULT_DATA_GRID_COL_WIDTH,
+    DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
+};
+#[cfg(feature = "virtual-list")]
+pub use nativeview_virtual_list;
+#[cfg(feature = "virtual-list")]
+pub use nativeview_virtual_list::{
+    sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, Direction,
+    EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
+    Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey, ItemLoadState,
+    ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
+    MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig, PositioningMode, PrefetchConfig,
+    Px16, Px16Sum, RecycleMode, RecyclePoolConfig, RecycledSlot, RevealPhase, ScrollAlign,
+    SizeModel, SizeModelConfig, Sliver, SliverController, SliverControllerConfig,
+    SliverCoordinator, SliverScrollView, StickToEndConfig, StickyHeaderEngine,
+    StickyHeaderPlacement, StickyMode, StickySpec, UserScrollState, ViewabilityConfig,
+    ViewabilityEvent, VirtualGrid, VirtualGrid2D, VirtualGrid2DController, VirtualGridController,
+    VirtualLayout, VirtualList, VirtualListController, VirtualListControllerConfig, VirtualMasonry,
+    VirtualMasonryController, WebAnchorLockConfig,
 };
 #[cfg(feature = "motion")]
 pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
@@ -374,14 +388,27 @@ pub mod prelude {
     pub use crate::components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
-        columns_for_width, compute_sticky_header, encode_range_csv, encode_range_delimited,
-        encode_range_tsv, parse_csv_grid, parse_delimited_grid, parse_tsv_grid,
-        resolve_grid_row_heights, use_data_grid, CellCoord, CellRange, DataGrid, DataGridAction,
-        DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort, DataGridState,
-        DataGridViewportSlice, FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign,
-        StickyHeaderState, VirtualGrid, VirtualGridSlice, VirtualGridState, VirtualList,
-        VirtualListState, VirtualSlice, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
-        MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
+        encode_range_csv, encode_range_delimited, encode_range_tsv, parse_csv_grid,
+        parse_delimited_grid, parse_tsv_grid, use_data_grid, CellCoord, CellRange, DataGrid,
+        DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
+        DataGridState, DataGridViewportSlice, DEFAULT_DATA_GRID_COL_WIDTH,
+        DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
+    };
+    #[cfg(feature = "virtual-list")]
+    pub use nativeview_virtual_list::{
+        sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, Direction,
+        EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
+        Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey,
+        ItemLoadState, ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout,
+        MasonryLayoutConfig, MasonryPlacement, MvcpConfig, NavDirection, OverscanConfig,
+        PositioningMode, PrefetchConfig, Px16, Px16Sum, RecycleMode, RecyclePoolConfig,
+        RecycledSlot, RevealPhase, ScrollAlign, SizeModel, SizeModelConfig, Sliver,
+        SliverController, SliverControllerConfig, SliverCoordinator, SliverScrollView,
+        StickToEndConfig, StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySpec,
+        UserScrollState, ViewabilityConfig, ViewabilityEvent, VirtualGrid, VirtualGrid2D,
+        VirtualGrid2DController, VirtualGridController, VirtualLayout, VirtualList,
+        VirtualListController, VirtualListControllerConfig, VirtualMasonry,
+        VirtualMasonryController, WebAnchorLockConfig,
     };
     #[cfg(feature = "motion")]
     pub use crate::components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};

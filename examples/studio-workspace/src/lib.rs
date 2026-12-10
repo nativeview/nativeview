@@ -93,8 +93,8 @@ pub use ui::palette::{
     build_palette_items, filter_palette_items, fuzzy_score,
 };
 pub use virtual_list::{
-    DEFAULT_OVERSCAN, DEFAULT_STREAM_ROW_COUNT, RowHeights, StreamVirtualEngine, VirtualRowMeta,
-    VirtualSlice, stream_row_heights, uniform_row_height,
+    DEFAULT_OVERSCAN, DEFAULT_STREAM_ROW_COUNT, StreamHeights, StreamVirtualEngine, StreamWindow,
+    VirtualRowMeta, stream_row_heights, uniform_row_height,
 };
 
 /// Creates a standalone [`ReactiveRuntimeApp`] initialized with default `WorkspaceState`.

@@ -1,26 +1,19 @@
 //! Non-focusable controlled virtualized listbox (`AriaRole::ListBox` / `AriaRole::Option`)
-//! rendered inside [`super::CommandPalette`] over `RowHeights` + `ForKeyed::range`.
+//! rendered inside [`super::CommandPalette`] over `nativeview_virtual_list::VirtualList`.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal, Memo, Signal};
+use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal, Memo};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{
-    AriaRole, AriaTriState, OverflowAnchor, OverflowWrap, Scroll, ScrollAxes, TextAlign,
-};
-use nativeview_view::{
-    table_effect, AriaProps, ForKeyed, Node, ScrollProps, Show, Text, TextProp,
-};
+use nativeview_tables::tables::{AriaRole, AriaTriState, OverflowWrap, TextAlign};
+use nativeview_view::{AriaProps, IntoAnyView, ModifierList, Node, Show, Text, TextProp, View};
+use nativeview_virtual_list::{AriaConfig, VirtualList, VirtualListController};
 
 use super::state::{CommandItem, CommandPaletteAction, CommandPaletteState};
 use crate::components::actions::{Badge, BadgeVariant};
 use crate::components::interactive::{with_pressable_states, InteractionProps};
-use crate::components::virtual_list::{
-    virtual_clamp_scroll, virtual_row_base_style, virtual_sanitize_extent, virtual_spacer_node,
-    virtual_viewport_style, RowHeights, VirtualSlice,
-};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
@@ -31,32 +24,42 @@ pub(super) fn build_palette_listbox(
     lbid: String,
     items_copy: CopyProp<Vec<CommandItem>>,
     state: LocalSignal<CommandPaletteState>,
+    filtered_len: Memo<usize>,
     selected_filtered: Memo<Option<usize>>,
     effective_row_height: Memo<u32>,
     list_height_copy: CopyProp<f32>,
-    list_heights: Memo<RowHeights>,
-    slice_memo: Memo<VirtualSlice>,
-    scroll_offset: Signal<f64>,
-    requested_scroll: LocalSignal<(Option<f32>, u32)>,
+    list_ctrl: VirtualListController,
     execute_orig_index: Callback<usize>,
-) -> Node {
-    let top_spacer_id = format!("{lbid}-top-spacer");
-    let bottom_spacer_id = format!("{lbid}-bottom-spacer");
+) -> impl View {
     let row_prefix: Rc<str> = lbid.as_str().into();
+    let mut with_mods = ModifierList::new();
+    with_mods.push(InteractionProps::new().keep_focus_on_press(true));
 
-    let top_spacer = virtual_spacer_node(top_spacer_id, move || {
-        slice_memo.with(|s| s.top_spacer_px as f32)
-    });
-    let bottom_spacer = virtual_spacer_node(bottom_spacer_id, move || {
-        slice_memo.with(|s| s.bottom_spacer_px as f32)
-    });
-
-    let rows = ForKeyed::range(
-        move || {
-            let s = slice_memo.get();
-            s.start..s.end
-        },
-        move |filtered_idx| {
+    VirtualList::builder()
+        .controller(list_ctrl)
+        .item_count(move || Some(filtered_len.get()))
+        .fixed_item_size(move || Some(effective_row_height.get() as f32))
+        .viewport_override(move || Some(list_height_copy.get().max(1.0)))
+        .aria(
+            AriaConfig::new()
+                .role(AriaRole::ListBox)
+                .label("Commands")
+                .set_semantics(false),
+        )
+        .test_id(lbid)
+        .with(with_mods)
+        .nv_style(move || {
+            let theme = use_theme();
+            Some(TypedStyle::new().surface(TypedSurfaceStyle {
+                background: theme.surface.base,
+                border_width: 1.0,
+                border_color: theme.border.default,
+                border_radius: theme.radius.md,
+                opacity: 1.0,
+                box_shadow: None,
+            }))
+        })
+        .render_item(move |filtered_idx: usize| {
             let row_id = format!("{row_prefix}-row-{filtered_idx}");
             let item_memo = Memo::new(move || {
                 let orig = state.with(|s| s.filtered_indices().get(filtered_idx).copied());
@@ -149,14 +152,17 @@ pub(super) fn build_palette_listbox(
                     let theme = use_theme();
                     let disabled = is_disabled.get();
                     let active = is_active.get();
-                    let row_h = effective_row_height.get() as f32;
                     let row_bg = if active {
                         theme.status.accent.subtle
                     } else {
                         ColorRgba::TRANSPARENT
                     };
                     with_pressable_states(
-                        virtual_row_base_style(row_h)
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .height_pct(100.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
                             .min_width_px(0.0)
                             .justify_content(FlexJustify::SpaceBetween)
                             .padding_xy(theme.spacing.md, theme.spacing.xs)
@@ -229,38 +235,7 @@ pub(super) fn build_palette_listbox(
                         ),
                 )
                 .child(shortcut_view)
-        },
-    );
-
-    Node::new()
-        .debug_id(lbid.clone())
-        .test_id(lbid)
-        .aria(AriaProps::new().role(AriaRole::ListBox).label("Commands"))
-        .with(InteractionProps::new().keep_focus_on_press(true))
-        .with(
-            ScrollProps::new()
-                .axes(ScrollAxes::Vertical)
-                .overflow_anchor(OverflowAnchor::None),
-        )
-        .with(table_effect(
-            move || requested_scroll.get(),
-            |tx, node, &(req_y, req_seq)| {
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_y(req_y)
-                    .requested_scroll_seq(req_seq);
-            },
-        ))
-        .style(move || {
-            let vp = virtual_sanitize_extent(f64::from(list_height_copy.get()));
-            virtual_viewport_style(vp, None)
+                .into_any_view()
         })
-        .on_scroll(move |cx| {
-            let y = f64::from(cx.event().y());
-            let vp = untrack(|| virtual_sanitize_extent(f64::from(list_height_copy.get())));
-            let next = untrack(|| list_heights.with(|h| virtual_clamp_scroll(y, h.total_height(), vp)));
-            if (untrack(|| scroll_offset.get()) - next).abs() > f64::from(f32::EPSILON) {
-                scroll_offset.set(next);
-            }
-        })
-        .child((top_spacer, rows, bottom_spacer))
+        .build()
 }

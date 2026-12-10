@@ -2,10 +2,10 @@
 //! [`use_code_editor`]), piece-table text buffer ([`PieceTable`]), and headless editing engine
 //! ([`CodeEditorState`], [`CodeSpan`], [`CodeTokenKind`]).
 //!
-//! Built directly on `virtual_list`'s [`RowHeights`] and [`ForKeyed::range`] so 100,000-line
-//! source files render in strictly O(viewport) nodes with line-number gutter, active-line
-//! highlight, selection highlight, monospace theme font, pluggable syntax token spans, keyboard
-//! editing, and Web SSR parity.
+//! Built directly on `nativeview-virtual-list`'s [`LinearLayout`] / [`SizeModel`] and
+//! [`ForKeyed::range`] so 100,000-line source files render in strictly O(viewport) nodes with
+//! line-number gutter, active-line highlight, selection highlight, monospace theme font,
+//! pluggable syntax token spans, keyboard editing, and Web SSR parity.
 
 pub mod handle;
 pub mod piece_table;
@@ -25,7 +25,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 #[cfg(feature = "virtual-list")]
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::{ColorRgba, FlexAlign, InteractionEvent};
 #[cfg(feature = "virtual-list")]
 use nativeview_reactive::{
     batch, create_effect, untrack, Callback, LocalSignal, Memo, Signal, StoredValue,
@@ -43,11 +43,13 @@ use nativeview_view::{
 };
 
 #[cfg(feature = "virtual-list")]
+use nativeview_virtual_list::ScrollAlign;
+
+#[cfg(feature = "virtual-list")]
 use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
 #[cfg(feature = "virtual-list")]
-use crate::components::virtual_list::{
-    next_nonzero_seq, virtual_clamp_scroll, virtual_row_base_style, virtual_sanitize_extent,
-    virtual_scroll_to_index, virtual_spacer_node, virtual_viewport_style, RowHeights, ScrollAlign,
+use crate::components::virtual_window::{
+    clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow,
 };
 #[cfg(feature = "virtual-list")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -63,7 +65,7 @@ fn mono_char_advance_px(font_size: f32) -> f32 {
 }
 
 /// Virtualized code editor rendering 100,000+ line source files in strictly O(viewport) nodes
-/// via [`RowHeights`] and [`ForKeyed::range`].
+/// via `nativeview_virtual_list`'s [`LinearLayout`] / [`SizeModel`] and [`ForKeyed::range`].
 #[cfg(feature = "virtual-list")]
 #[component]
 #[allow(clippy::too_many_arguments)]
@@ -122,14 +124,16 @@ pub fn CodeEditor(
     });
 
     create_effect(move || {
-        let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
+        let vp = sanitize_extent(f64::from(viewport_height.get()));
         let lh = f64::from(effective_line_height.get().max(1));
         let page = ((vp / lh).floor() as usize).max(1);
         handle.with_state_mut(|s| s.set_page_lines(page));
     });
 
     let line_count_memo = Memo::new(move || handle.line_count());
-    let heights = Memo::new(move || RowHeights::uniform(line_count_memo.get(), effective_line_height.get()));
+    let init_lines = untrack(|| line_count_memo.get());
+    let init_lh = untrack(|| effective_line_height.get());
+    let window = UniformVirtualWindow::new(init_lines, init_lh);
 
     let scroll_offset = Signal::new(0.0f64);
     let scroll_left = Signal::new(0.0f64);
@@ -146,20 +150,23 @@ pub fn CodeEditor(
 
     // When document shrink or viewport growth clamps `scroll_offset`, keep `requested_scroll` synced.
     create_effect(move || {
-        let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-        let total = heights.with(RowHeights::total_height);
+        window.sync(line_count_memo.get(), effective_line_height.get());
+        let vp = sanitize_extent(f64::from(viewport_height.get()));
         let cur = untrack(|| scroll_offset.get());
-        let clamped = virtual_clamp_scroll(cur, total, vp);
+        let clamped = clamp_scroll(cur, window.total_height(), vp);
         if (clamped - cur).abs() > f64::EPSILON {
             let _ = sync_scroll.try_call(clamped);
         }
     });
 
     let slice_memo = Memo::new(move || {
-        let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-        let ov = overscan.get();
-        let off = scroll_offset.get();
-        heights.with(|h| h.slice(off, vp, ov))
+        window.compute(
+            line_count_memo.get(),
+            effective_line_height.get(),
+            scroll_offset.get(),
+            f64::from(viewport_height.get()),
+            overscan.get(),
+        )
     });
 
     let active_cursor = Memo::new(move || handle.cursor_line_col());
@@ -171,11 +178,11 @@ pub fn CodeEditor(
     });
 
     let scroll_line_into_view = Callback::new(move |line_idx: usize| {
-        let vp = untrack(|| virtual_sanitize_extent(f64::from(viewport_height.get())));
+        let vp = untrack(|| f64::from(viewport_height.get()));
         let cur = untrack(|| scroll_offset.get());
-        let next = untrack(|| {
-            heights.with(|h| virtual_scroll_to_index(h, cur, vp, line_idx, ScrollAlign::Nearest))
-        });
+        let len = untrack(|| line_count_memo.get());
+        let lh = untrack(|| effective_line_height.get());
+        let next = untrack(|| window.scroll_to_index(len, lh, cur, vp, line_idx, ScrollAlign::Nearest));
         if (next - cur).abs() > f64::EPSILON {
             let _ = sync_scroll.try_call(next);
         }
@@ -190,8 +197,8 @@ pub fn CodeEditor(
     let row_base_id = base_id.clone();
     let rows = ForKeyed::range(
         move || {
-            let s = slice_memo.get();
-            s.start..s.end
+            let w = slice_memo.get();
+            w.start..w.end
         },
         move |line_idx| {
             let row_tid = format!("{row_base_id}-line-{line_idx}");
@@ -350,9 +357,13 @@ pub fn CodeEditor(
                     let theme = use_theme();
                     let row_h = effective_line_height.get() as f32;
                     let active = is_active.get();
-                    virtual_row_base_style(row_h)
+                    TypedStyle::new()
                         .width_auto()
                         .min_width_pct(100.0)
+                        .min_height_px(row_h)
+                        .flex_shrink(0.0)
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
                         .padding_right(theme.spacing.sm)
                         .font_family(FontStack::Mono.css())
                         .surface(TypedSurfaceStyle {
@@ -387,11 +398,17 @@ pub fn CodeEditor(
         },
     );
 
-    let top_spacer = virtual_spacer_node(top_spacer_id, move || {
-        slice_memo.with(|s| s.top_spacer_px as f32)
+    let top_spacer = Node::new().test_id(top_spacer_id).style(move || {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(slice_memo.get().top_spacer_px)
+            .flex_shrink(0.0)
     });
-    let bottom_spacer = virtual_spacer_node(bottom_spacer_id, move || {
-        slice_memo.with(|s| s.bottom_spacer_px as f32)
+    let bottom_spacer = Node::new().test_id(bottom_spacer_id).style(move || {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(slice_memo.get().bottom_spacer_px)
+            .flex_shrink(0.0)
     });
 
     Node::new()
@@ -425,8 +442,13 @@ pub fn CodeEditor(
         .with(with)
         .style(move || {
             let theme = use_theme();
-            let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-            let base = virtual_viewport_style(vp, None)
+            let vp = sanitize_extent(f64::from(viewport_height.get())).max(1.0) as f32;
+            let base = TypedStyle::new()
+                .width_pct(100.0)
+                .flex_basis_px(vp)
+                .min_height_px(vp)
+                .flex_shrink(0.0)
+                .flex_col()
                 .font_family(FontStack::Mono.css())
                 .cursor(CursorKind::Text)
                 .surface(TypedSurfaceStyle {
@@ -437,7 +459,9 @@ pub fn CodeEditor(
                     opacity: 1.0,
                     box_shadow: None,
                 });
-            nv_style.with(|extra| base.merge_opt(extra.as_ref()))
+            nv_style
+                .with(|extra| base.merge_opt(extra.as_ref()))
+                .overflow_anchor(OverflowAnchor::None)
         })
         .on_layout(move |cx| {
             let ox = cx.event().x();
@@ -451,8 +475,8 @@ pub fn CodeEditor(
                 scroll_left.set(x);
             }
             let y = f64::from(cx.event().y());
-            let vp = untrack(|| virtual_sanitize_extent(f64::from(viewport_height.get())));
-            let next = untrack(|| heights.with(|h| virtual_clamp_scroll(y, h.total_height(), vp)));
+            let vp = untrack(|| sanitize_extent(f64::from(viewport_height.get())));
+            let next = clamp_scroll(y, untrack(|| window.total_height()), vp);
             if (untrack(|| scroll_offset.get()) - next).abs() > f64::EPSILON {
                 scroll_offset.set(next);
             }

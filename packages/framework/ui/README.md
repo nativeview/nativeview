@@ -94,7 +94,7 @@ assert_eq!(form.visible_error("name"), Some("Name is required"));
 
 | Feature | Default | Description |
 | --- | --- | --- |
-| `virtual-list` | Yes | O(viewport) [`VirtualList`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=VirtualList), [`RowHeights`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=RowHeights), and [`FenwickHeightTree`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=FenwickHeightTree) |
+| `virtual-list` | Yes | Re-exports [`nativeview_virtual_list`](https://docs.rs/nativeview-virtual-list) (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`, `FenwickSizeTree`) and enables virtualized `DataGrid`, `TreeView`, `CommandPalette`, and `CodeEditor` |
 | `overlays` | Yes | Top-layer dialogs, sheets, popovers, dropdowns, context menus, tooltips, toasts, select, combobox, and date pickers |
 | `motion` | Yes | Spring-driven disclosure and accordion components |
 | `web-html` | Yes | Semantic HTML5 `<form>`, `<dialog>`, `<details>`, `<table>`, and `popover` attributes on Web |

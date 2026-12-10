@@ -107,9 +107,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Vector Animation (`lottie` / `rive`)**: designer-authored vector animation playback module across all hosts.
   - **App Lifecycle & Distribution Hooks**: background task scheduling (`BGTaskScheduler` / `WorkManager`), auto-update hooks (Sparkle / WinSparkle / Play In-App Updates), crash/ANR symbolication hooks, and In-App Purchases (StoreKit 2 / Play Billing).
 
-- [ ] **Auto-Measured Dynamic `VirtualList`, Masonry & 2D Slivers**
-  - Add automatic post-layout row-height measurement feedback into `VirtualList`'s `FenwickHeightTree` (paired with `ScrollMaintain` so prepends and dynamic height changes never jump without caller-estimated heights), plus horizontal, masonry, and 2D virtualized grid support.
-
 - [ ] **WYSIWYG / Block Rich-Text Editor Primitive**
   - Build an editable rich-text / block editor primitive in `nativeview-ui` supporting inline styled runs, links, mentions, embedded blocks, IME composition across formatted runs, HTML/Markdown clipboard paste, and undo/redo (complementary to source-mode `MarkdownInput`).
 

@@ -14,6 +14,7 @@ pub mod portal_clip_card;
 pub mod selection;
 pub mod styling_card;
 pub mod vector;
+pub mod virtualization;
 
 use nativeview_abi::Dimension;
 use nativeview_style::TypedStyle;

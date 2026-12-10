@@ -641,22 +641,32 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
 }
 
 #[cfg(feature = "virtual-list")]
-fn virtual_list_100k_app() -> impl View {
+fn virtual_list_100k_app(
+    ctrl_out: std::rc::Rc<std::cell::Cell<Option<VirtualListController>>>,
+) -> impl View {
     let selected = LocalSignal::new(0usize);
-    let heights = LocalSignal::new(RowHeights::variable_from_fn(100_000, |i| {
-        32 + ((i % 4) as u32) * 8
-    }));
+    let ctrl = VirtualListController::new(VirtualListControllerConfig {
+        item_count: 100_000,
+        item_size_estimate: 44.0,
+        overscan: OverscanConfig {
+            base_px16: Px16::from_px_u32(120),
+            trailing_px16: Px16::from_px_u32(120),
+            max_leading_px16: Px16::from_px_u32(120),
+            lookahead_secs: 0.0,
+        },
+        ..VirtualListControllerConfig::default()
+    });
+    ctrl_out.set(Some(ctrl));
 
     let vl = VirtualList::builder()
         .test_id("vlist")
-        .heights(heights)
-        .viewport_height(300.0)
-        .overscan(2)
-        .initial_selected(0)
+        .controller(ctrl)
+        .get_item_size(Callback::new(|i: usize| 32.0 + ((i % 4) as f32) * 8.0))
+        .viewport_override(300.0f32)
+        .selected_index(move || Some(selected.get()))
+        .aria(AriaConfig::listbox("100k Virtual List"))
         .on_select(move |idx: usize| selected.set(idx))
-        .render_row(Callback::new(|(idx, _sel): (usize, ReadSignal<bool>)| {
-            AnyView::new(Text(format!("Row #{idx}")))
-        }))
+        .render_item(Callback::new(|idx: usize| AnyView::new(Text(format!("Row #{idx}")))))
         .build();
     let sel_text = Text(move || selected.get().to_string()).test_id("vlist-selected");
 
@@ -671,25 +681,32 @@ fn virtual_list_100k_app() -> impl View {
 #[cfg(feature = "virtual-list")]
 #[test]
 fn virtual_list_100k_rows_renders_o_viewport_with_scroll_and_keyboard() {
-    let mut h = UiHarness::new(virtual_list_100k_app);
+    let ctrl_slot = std::rc::Rc::new(std::cell::Cell::new(None));
+    let ctrl_slot_app = std::rc::Rc::clone(&ctrl_slot);
+    let mut h = UiHarness::new(move || virtual_list_100k_app(std::rc::Rc::clone(&ctrl_slot_app)));
+    let ctrl = ctrl_slot.get().expect("controller");
 
     assert!(
         h.live_node_count() < 80,
         "100k VirtualList must render O(viewport) nodes, got {}",
         h.live_node_count()
     );
-    assert!(h.maybe_find("vlist-row-0").is_some());
-    assert!(h.maybe_find("vlist-row-50000").is_none());
+    assert!(h.maybe_find("vlist-item-0").is_some());
+    assert!(h.maybe_find("vlist-item-50000").is_none());
 
     h.scroll("vlist", 2_200_000.0);
-    assert!(h.maybe_find("vlist-row-0").is_none());
-    assert!(h.maybe_find("vlist-row-50000").is_some());
+    assert!(h.maybe_find("vlist-item-0").is_none());
+    assert!(h.maybe_find("vlist-item-50000").is_some());
     assert!(h.live_node_count() < 80);
 
-    let top_h = h.backend.layout_of(h.find("vlist-top-spacer")).unwrap().height;
+    let top_h = h
+        .backend
+        .layout_of(h.find("vlist-leading-spacer"))
+        .unwrap()
+        .height;
     let bot_h = h
         .backend
-        .layout_of(h.find("vlist-bottom-spacer"))
+        .layout_of(h.find("vlist-trailing-spacer"))
         .unwrap()
         .height;
     assert!(top_h > 2_000_000.0);
@@ -706,12 +723,16 @@ fn virtual_list_100k_rows_renders_o_viewport_with_scroll_and_keyboard() {
         after_pgdn - 1
     );
     h.keydown("vlist", "End", false);
+    h.surface.runtime().run(|| ctrl.tick(0));
+    h.render();
     assert_eq!(h.text_of("vlist-selected"), "99999");
     assert_eq!(
-        h.raw_str(h.find("vlist-row-99999"), "ariaSelected"),
+        h.raw_str(h.find("vlist-item-99999"), "ariaSelected"),
         Some("true")
     );
     h.keydown("vlist", "Home", false);
+    h.surface.runtime().run(|| ctrl.tick(0));
+    h.render();
     assert_eq!(h.text_of("vlist-selected"), "0");
 }
 

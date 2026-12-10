@@ -1,10 +1,10 @@
 //! Virtualized hierarchical [`TreeView`] component and flat-projection state machine
 //! ([`TreeNode`], [`VisibleTreeRow`], [`TreeKeyAction`], [`TreeViewState`]).
 //!
-//! Built directly on `virtual_list`'s [`RowHeights`] and [`ForKeyed::range`] so 100,000-node
-//! trees render in O(viewport) nodes with full WAI-ARIA APG keyboard navigation and
-//! `AriaRole::Tree` / `AriaRole::TreeItem` + `aria-expanded` + `aria-level` + `SetSemantics`
-//! (`aria-posinset` / `aria-setsize`) semantics.
+//! Built directly on `nativeview-virtual-list`'s [`LinearLayout`] / [`SizeModel`] and
+//! [`ForKeyed::range`] so 100,000-node trees render in O(viewport) nodes with full WAI-ARIA APG
+//! keyboard navigation and `AriaRole::Tree` / `AriaRole::TreeItem` + `aria-expanded` +
+//! `aria-level` + `SetSemantics` (`aria-posinset` / `aria-setsize`) semantics.
 
 mod model;
 mod state;
@@ -18,7 +18,7 @@ use std::borrow::Cow;
 use std::hash::Hash;
 
 #[cfg(feature = "virtual-list")]
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::{ColorRgba, FlexAlign, InteractionEvent};
 #[cfg(feature = "virtual-list")]
 use nativeview_accessibility::SetSemantics;
 #[cfg(feature = "virtual-list")]
@@ -38,11 +38,13 @@ use nativeview_view::{
 };
 
 #[cfg(feature = "virtual-list")]
+use nativeview_virtual_list::ScrollAlign;
+
+#[cfg(feature = "virtual-list")]
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 #[cfg(feature = "virtual-list")]
-use crate::components::virtual_list::{
-    next_nonzero_seq, virtual_clamp_scroll, virtual_row_base_style, virtual_sanitize_extent,
-    virtual_scroll_to_index, virtual_spacer_node, virtual_viewport_style, RowHeights, ScrollAlign,
+use crate::components::virtual_window::{
+    clamp_scroll, next_nonzero_seq, sanitize_extent, UniformVirtualWindow,
 };
 #[cfg(feature = "virtual-list")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -55,7 +57,7 @@ pub type TreeRowRenderer<K> =
     Callback<(VisibleTreeRow<K>, ReadSignal<bool>, ReadSignal<bool>), AnyView>;
 
 /// Virtualized WAI-ARIA tree view rendering 100,000+ hierarchical nodes in O(viewport) DOM/store
-/// nodes via [`RowHeights`] and [`ForKeyed::range`].
+/// nodes via `nativeview_virtual_list`'s [`LinearLayout`] / [`SizeModel`] and [`ForKeyed::range`].
 ///
 /// Emits `AriaRole::Tree` on the scroll container and `AriaRole::TreeItem`, `aria-expanded`,
 /// `aria-level`, `aria-selected`, and sparse [`SetSemantics`] (`aria-posinset` / `aria-setsize`)
@@ -143,28 +145,33 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         theme.scaled_control_px(base_h).round().max(1.0) as u32
     });
 
-    let heights = Memo::new(move || {
-        let _ = structure_rev.get();
-        let len = state.with_untracked(TreeViewState::visible_len);
-        RowHeights::uniform(len, effective_row_height.get())
-    });
+    let init_len = state.with_untracked(TreeViewState::visible_len);
+    let init_row_h = untrack(|| effective_row_height.get());
+    let window = UniformVirtualWindow::new(init_len, init_row_h);
 
     // Clamp scroll offset whenever visible row count or viewport height shrinks.
     create_effect(move || {
-        let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-        let total = heights.with(RowHeights::total_height);
+        let _ = structure_rev.get();
+        let len = state.with_untracked(TreeViewState::visible_len);
+        window.sync(len, effective_row_height.get());
+        let vp = sanitize_extent(f64::from(viewport_height.get()));
         let cur = untrack(|| scroll_offset.get());
-        let clamped = virtual_clamp_scroll(cur, total, vp);
+        let clamped = clamp_scroll(cur, window.total_height(), vp);
         if (clamped - cur).abs() > f64::EPSILON {
             scroll_offset.set(clamped);
         }
     });
 
     let slice_memo = Memo::new(move || {
-        let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-        let ov = overscan.get();
-        let off = scroll_offset.get();
-        heights.with(|h| h.slice(off, vp, ov))
+        let _ = structure_rev.get();
+        let len = state.with_untracked(TreeViewState::visible_len);
+        window.compute(
+            len,
+            effective_row_height.get(),
+            scroll_offset.get(),
+            f64::from(viewport_height.get()),
+            overscan.get(),
+        )
     });
 
     let bump_structure = Callback::new(move |()| {
@@ -189,11 +196,11 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
     });
 
     let scroll_row_into_view = Callback::new(move |row_idx: usize| {
-        let vp = untrack(|| virtual_sanitize_extent(f64::from(viewport_height.get())));
+        let vp = untrack(|| f64::from(viewport_height.get()));
         let cur = untrack(|| scroll_offset.get());
-        let next = untrack(|| {
-            heights.with(|h| virtual_scroll_to_index(h, cur, vp, row_idx, ScrollAlign::Nearest))
-        });
+        let len = state.with_untracked(TreeViewState::visible_len);
+        let rh = untrack(|| effective_row_height.get());
+        let next = untrack(|| window.scroll_to_index(len, rh, cur, vp, row_idx, ScrollAlign::Nearest));
         if (next - cur).abs() > f64::EPSILON {
             batch(|| {
                 scroll_offset.set(next);
@@ -213,8 +220,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
     let row_base_id = base_id.clone();
     let rows = ForKeyed::range(
         move || {
-            let s = slice_memo.get();
-            s.start..s.end
+            let w = slice_memo.get();
+            w.start..w.end
         },
         move |idx| {
             let row_meta = Memo::new(move || {
@@ -371,7 +378,12 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                         ColorRgba::TRANSPARENT
                     };
                     with_pressable_states(
-                        virtual_row_base_style(row_h)
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .min_height_px(row_h)
+                            .flex_shrink(0.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
                             .padding_left(pad_left)
                             .padding_right(theme.spacing.sm)
                             .gap(theme.spacing.xs)
@@ -422,11 +434,17 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         },
     );
 
-    let top_spacer = virtual_spacer_node(top_spacer_id, move || {
-        slice_memo.with(|s| s.top_spacer_px as f32)
+    let top_spacer = Node::new().test_id(top_spacer_id).style(move || {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(slice_memo.get().top_spacer_px)
+            .flex_shrink(0.0)
     });
-    let bottom_spacer = virtual_spacer_node(bottom_spacer_id, move || {
-        slice_memo.with(|s| s.bottom_spacer_px as f32)
+    let bottom_spacer = Node::new().test_id(bottom_spacer_id).style(move || {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_height_px(slice_memo.get().bottom_spacer_px)
+            .flex_shrink(0.0)
     });
 
     let active_prefix = base_id.clone();
@@ -441,7 +459,8 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
                 .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
                 .active_descendant(OptTextProp::Derived(Box::new(move || {
                     let fidx = focus_index.get()?;
-                    let mounted = slice_memo.with(|s| fidx >= s.start && fidx < s.end);
+                    let w = slice_memo.get();
+                    let mounted = fidx >= w.start && fidx < w.end;
                     mounted.then(|| Cow::Owned(format!("{active_prefix}-row-{fidx}")))
                 }))),
         )
@@ -460,13 +479,30 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         ))
         .with(with)
         .style(move || {
-            let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
-            nv_style.with(|extra| virtual_viewport_style(vp, extra.as_ref()))
+            let theme = use_theme();
+            let vp = sanitize_extent(f64::from(viewport_height.get())).max(1.0) as f32;
+            let base = TypedStyle::new()
+                .width_pct(100.0)
+                .flex_basis_px(vp)
+                .min_height_px(vp)
+                .flex_shrink(0.0)
+                .flex_col()
+                .surface(TypedSurfaceStyle {
+                    background: theme.surface.base,
+                    border_width: 1.0,
+                    border_color: theme.border.default,
+                    border_radius: theme.radius.md,
+                    opacity: 1.0,
+                    box_shadow: None,
+                });
+            nv_style
+                .with(|extra| base.merge_opt(extra.as_ref()))
+                .overflow_anchor(OverflowAnchor::None)
         })
         .on_scroll(move |cx| {
             let y = f64::from(cx.event().y());
-            let vp = untrack(|| virtual_sanitize_extent(f64::from(viewport_height.get())));
-            let next = untrack(|| heights.with(|h| virtual_clamp_scroll(y, h.total_height(), vp)));
+            let vp = untrack(|| sanitize_extent(f64::from(viewport_height.get())));
+            let next = clamp_scroll(y, untrack(|| window.total_height()), vp);
             if (untrack(|| scroll_offset.get()) - next).abs() > f64::EPSILON {
                 scroll_offset.set(next);
             }

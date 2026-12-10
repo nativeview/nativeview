@@ -16,7 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["virtual-list", "overlays", "motion", "web-html"]
-virtual-list = []
+virtual-list = ["dep:nativeview-virtual-list"]
 overlays = ["dep:nativeview-layout", "dep:nativeview-timer"]
 motion = ["dep:nativeview-motion"]
 web-html = ["dep:nativeview-web-html"]
@@ -55,6 +55,7 @@ nativeview-text-input = { workspace = true }
 nativeview-time-picker = { workspace = true }
 nativeview-toggle = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-virtual-list = { workspace = true, optional = true }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-i18n = { workspace = true }
@@ -124,15 +125,6 @@ nativeview-workspace-hack = { workspace = true }
 [[test]]
 name = "spatial_focus"
 required-features = ["spatial-focus"]
-
-[[test]]
-name = "virtual_list_perf"
-required-features = ["virtual-list"]
-
-[[bench]]
-name = "virtual_list"
-harness = false
-required-features = ["virtual-list"]
 
 [lints]
 workspace = true

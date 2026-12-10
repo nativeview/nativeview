@@ -1,7 +1,7 @@
 //! Reusable accessible `Cmd+K` / `Ctrl+K` [`CommandPalette`] built on [`crate::Dialog`],
-//! [`crate::TextInput`], and `virtual_list`'s [`RowHeights`] / `ForKeyed::range` with
-//! zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for 1,000+
-//! commands, and full WAI-ARIA combobox + controlled listbox semantics.
+//! [`crate::TextInput`], and `nativeview-virtual-list`'s [`VirtualList`] / [`VirtualListController`]
+//! with zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for
+//! 1,000+ commands, and full WAI-ARIA combobox + controlled listbox semantics.
 
 mod fuzzy;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
@@ -21,9 +21,7 @@ use std::rc::Rc;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use nativeview_abi::{FlexAlign, FlexJustify};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
-use nativeview_reactive::{
-    batch, create_effect, untrack, Callback, LocalSignal, Memo, Signal, StoredValue,
-};
+use nativeview_reactive::{batch, create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use nativeview_style::TypedStyle;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
@@ -45,9 +43,8 @@ use crate::components::layout::Separator;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::components::overlays::Dialog;
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
-use crate::components::virtual_list::{
-    next_nonzero_seq, virtual_clamp_scroll, virtual_sanitize_extent, virtual_scroll_to_index,
-    RowHeights, ScrollAlign,
+use nativeview_virtual_list::{
+    OverscanConfig, Px16, ScrollAlign, VirtualListController, VirtualListControllerConfig,
 };
 #[cfg(all(feature = "overlays", feature = "virtual-list"))]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -101,20 +98,34 @@ pub fn CommandPalette(
         s
     }));
     let query_sig = LocalSignal::new(String::new());
-    let scroll_offset = Signal::new(0.0f64);
-    let requested_scroll = LocalSignal::new((None::<f32>, 0u32));
     let init_open = untrack(|| open_copy.get());
     let was_open = StoredValue::new(init_open);
     let close_dispatched = StoredValue::new(!init_open);
     let first_sync = StoredValue::new(true);
 
+    let effective_row_height = Memo::new(move || {
+        let theme = use_theme();
+        let base_h = row_height_copy.get().max(28) as f32;
+        theme.scaled_control_px(base_h).round().max(1.0) as u32
+    });
+
+    let init_len = state.with_untracked(CommandPaletteState::filtered_len);
+    let init_rh = untrack(|| effective_row_height.get());
+    let list_ctrl = VirtualListController::new(VirtualListControllerConfig {
+        item_count: init_len,
+        item_size_estimate: init_rh as f32,
+        fixed_item_size: Some(init_rh as f32),
+        overscan: OverscanConfig {
+            base_px16: Px16::from_px_u32(init_rh.saturating_mul(3)),
+            trailing_px16: Px16::from_px_u32(init_rh.saturating_mul(3)),
+            max_leading_px16: Px16::from_px_u32(init_rh.saturating_mul(3)),
+            lookahead_secs: 0.0,
+        },
+        ..VirtualListControllerConfig::default()
+    });
+
     let reset_scroll_to_top = Callback::new(move |()| {
-        let cur = untrack(|| scroll_offset.get());
-        if cur.abs() > f64::from(f32::EPSILON) {
-            scroll_offset.set(0.0);
-            let (_, cur_seq) = untrack(|| requested_scroll.get());
-            requested_scroll.set((Some(0.0), next_nonzero_seq(cur_seq)));
-        }
+        list_ctrl.scroll_to_start();
     });
 
     // Keep filtered list synced when `items` changes or when reopening resets the query.
@@ -191,53 +202,11 @@ pub fn CommandPalette(
         }
     });
 
-    let effective_row_height = Memo::new(move || {
-        let theme = use_theme();
-        let base_h = row_height_copy.get().max(28) as f32;
-        theme.scaled_control_px(base_h).round().max(1.0) as u32
-    });
-
     let filtered_len = Memo::new(move || state.with(CommandPaletteState::filtered_len));
     let selected_filtered = Memo::new(move || state.with(CommandPaletteState::selected_filtered));
 
-    let list_heights = Memo::new(move || {
-        let len = filtered_len.get();
-        let rh = effective_row_height.get();
-        RowHeights::uniform(len, rh)
-    });
-
-    // Clamp live scroll offset whenever filtered count or viewport height shrinks.
-    create_effect(move || {
-        let vp = virtual_sanitize_extent(f64::from(list_height_copy.get()));
-        let total = list_heights.with(RowHeights::total_height);
-        let cur = untrack(|| scroll_offset.get());
-        let clamped = virtual_clamp_scroll(cur, total, vp);
-        if (clamped - cur).abs() > f64::from(f32::EPSILON) {
-            scroll_offset.set(clamped);
-        }
-    });
-
-    let slice_memo = Memo::new(move || {
-        let vp = virtual_sanitize_extent(f64::from(list_height_copy.get()));
-        let off = scroll_offset.get();
-        list_heights.with(|h| h.slice(off, vp, 3))
-    });
-
     let scroll_selected_into_view = Callback::new(move |filtered_idx: usize| {
-        let vp = untrack(|| virtual_sanitize_extent(f64::from(list_height_copy.get())));
-        let cur = untrack(|| scroll_offset.get());
-        let target = untrack(|| {
-            list_heights.with(|h| {
-                virtual_scroll_to_index(h, cur, vp, filtered_idx, ScrollAlign::Nearest)
-            })
-        });
-        if (target - cur).abs() > f64::from(f32::EPSILON) {
-            batch(|| {
-                scroll_offset.set(target);
-                let (_, cur_seq) = untrack(|| requested_scroll.get());
-                requested_scroll.set((Some(target as f32), next_nonzero_seq(cur_seq)));
-            });
-        }
+        list_ctrl.scroll_to_index(filtered_idx, ScrollAlign::Nearest);
     });
 
     let listbox_id_for_aria = listbox_id.clone();
@@ -367,9 +336,15 @@ pub fn CommandPalette(
                 .on_change(Callback::new(move |next_q: String| {
                     batch(|| {
                         query_sig.set(next_q.clone());
-                        untrack(|| {
-                            items_copy.with(|all| state.with_mut(|s| s.filter_items(all, &next_q)));
+                        let next_len = untrack(|| {
+                            items_copy.with(|all| {
+                                state.with_mut(|s| {
+                                    s.filter_items(all, &next_q);
+                                    s.filtered_len()
+                                })
+                            })
                         });
+                        list_ctrl.set_count(next_len);
                         let _ = reset_scroll_to_top.try_call(());
                     });
                 }))
@@ -431,13 +406,11 @@ pub fn CommandPalette(
                     listbox_id_list.clone(),
                     items_copy,
                     state,
+                    filtered_len,
                     selected_filtered,
                     effective_row_height,
                     list_height_copy,
-                    list_heights,
-                    slice_memo,
-                    scroll_offset,
-                    requested_scroll,
+                    list_ctrl,
                     execute_orig_index,
                 )
             });

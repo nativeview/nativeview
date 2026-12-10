@@ -1,39 +1,69 @@
-//! Interactive `"virtual-list-100k"` demo showcasing 100,000 virtualized rows with O(1) slice
-//! math, instant category filtering, jump-to-row controls, and live visible window telemetry.
+//! Interactive `"virtual-list-100k"` demo showcasing 100,000 virtualized rows powered by
+//! `nativeview-virtual-list`'s [`VirtualList`] and [`VirtualListController`], with instant
+//! category filtering, jump-to-row controls, live Keyed / Recycled lifecycle switching, and live
+//! visible-window telemetry.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::{LocalSignal, ReadSignal, Signal};
+use nativeview_reactive::{Callback, LocalSignal, Signal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, RowHeights, VirtualList,
-    VirtualListState, use_theme,
+    AriaConfig, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, LifecycleMode,
+    OverscanConfig, Px16, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
+    VirtualListController, VirtualListControllerConfig, use_theme,
 };
-use nativeview_view::{component, AnyView, Match, Node, Text, View};
+use nativeview_view::{AnyView, Match, Node, Text, View, component};
 
 pub const VIRTUAL_LIST_TOTAL_ROWS: usize = 100_000;
-const ROW_HEIGHT_PX: u32 = 34;
-const VIEWPORT_HEIGHT_PX: f64 = 204.0;
-const OVERSCAN_ROWS: usize = 2;
+const ROW_HEIGHT_PX: f32 = 34.0;
+const VIEWPORT_HEIGHT_PX: f32 = 204.0;
+const OVERSCAN_ROWS: u32 = 2;
 
 pub const VIRTUAL_LIST_SOURCE: &str = r#"use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::ReadSignal;
+use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
-use nativeview_ui::{RowHeights, VirtualList};
+use nativeview_ui::{
+    AriaConfig, LifecycleMode, RecyclePoolConfig, RecycledSlot, ScrollAlign, VirtualList,
+    VirtualListController, VirtualListControllerConfig,
+};
 use nativeview_view::{component, AnyView, Node, Text, View};
 
 #[component]
 pub fn VirtualList100kDemo() -> impl View {
-    let heights = RowHeights::uniform(100_000, 34);
-    VirtualList::new(heights, 204.0, move |(idx, selected): (usize, ReadSignal<bool>)| {
-        AnyView::new(
-            Node::new()
-                .style(TypedStyle::row().width_pct(100.0).justify(FlexJustify::SpaceBetween).align(FlexAlign::Center).padding_x(10.0))
-                .child(Text(format!("Row #{idx:05} — Frame Telemetry Event")))
-                .child(Text(move || if selected.get() { "Selected" } else { "0.14ms" })),
-        )
-    })
-    .overscan(2)
+    let selected = Signal::new(0usize);
+    let ctrl = VirtualListController::new(VirtualListControllerConfig {
+        item_count: 100_000,
+        fixed_item_size: Some(34.0),
+        lifecycle: LifecycleMode::Recycled(RecyclePoolConfig::default()),
+        ..VirtualListControllerConfig::default()
+    });
+
+    VirtualList::builder()
+        .controller(ctrl)
+        .viewport_override(204.0f32)
+        .selected_index(move || Some(selected.get()))
+        .aria(AriaConfig::listbox("100,000 row telemetry list"))
+        .on_select(move |idx: usize| selected.set(idx))
+        .render_recycled_item(move |slot: RecycledSlot| {
+            AnyView::new(
+                Node::new()
+                    .style(
+                        TypedStyle::row()
+                            .width_pct(100.0)
+                            .height_pct(100.0)
+                            .justify(FlexJustify::SpaceBetween)
+                            .align(FlexAlign::Center)
+                            .padding_x(10.0),
+                    )
+                    .child(Text(move || {
+                        format!("Row #{:05} — Frame Telemetry Event", slot.index.get())
+                    }))
+                    .child(Text(move || {
+                        if selected.get() == slot.index.get() { "Selected" } else { "0.14ms" }
+                    })),
+            )
+        })
+        .build()
 }"#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,12 +112,33 @@ impl RowFilter {
     }
 }
 
+fn make_controller(item_count: usize, recycled: bool) -> VirtualListController {
+    let ov_px = Px16::from_px_u32((ROW_HEIGHT_PX as u32) * OVERSCAN_ROWS);
+    VirtualListController::new(VirtualListControllerConfig {
+        item_count,
+        item_size_estimate: ROW_HEIGHT_PX,
+        fixed_item_size: Some(ROW_HEIGHT_PX),
+        overscan: OverscanConfig {
+            base_px16: ov_px,
+            trailing_px16: ov_px,
+            max_leading_px16: ov_px,
+            lookahead_secs: 0.0,
+        },
+        lifecycle: if recycled {
+            LifecycleMode::Recycled(RecyclePoolConfig::default())
+        } else {
+            LifecycleMode::Keyed
+        },
+        ..VirtualListControllerConfig::default()
+    })
+}
+
 #[component]
 pub fn VirtualList100kDemo() -> impl View {
     let filter = LocalSignal::new(RowFilter::All);
-    let jump_target = Signal::new(0u32);
-    let jump_epoch = Signal::new(0u32);
+    let recycled_mode = Signal::new(true);
     let selected_row = LocalSignal::new(Some(0usize));
+    let active_ctrl = LocalSignal::new(make_controller(VIRTUAL_LIST_TOTAL_ROWS, true));
 
     let filter_buttons: Vec<AnyView> = [
         ("all", RowFilter::All),
@@ -110,9 +161,10 @@ pub fn VirtualList100kDemo() -> impl View {
                 .size(ButtonSize::Sm)
                 .on_press(move |_| {
                     filter.set(variant_f);
-                    jump_target.set(0);
                     selected_row.set(Some(0));
-                    jump_epoch.update(|e| *e += 1);
+                    let ctrl = active_ctrl.get();
+                    ctrl.set_count(variant_f.count());
+                    ctrl.scroll_to_start();
                 })
                 .children(Text(variant_f.label())),
         )
@@ -134,82 +186,178 @@ pub fn VirtualList100kDemo() -> impl View {
                 .size(ButtonSize::Sm)
                 .on_press(move |_| {
                     let clamped = target.min(filter.get().count().saturating_sub(1));
-                    jump_target.set(clamped as u32);
                     selected_row.set(Some(clamped));
-                    jump_epoch.update(|e| *e += 1);
+                    active_ctrl.get().scroll_to_index(clamped, ScrollAlign::Start);
                 })
                 .children(Text(format!("Jump {label}"))),
         )
     })
     .collect();
 
+    let mode_toggle = Button::new()
+        .test_id("pg-vlist-mode-toggle")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::Sm)
+        .on_press(move |_| {
+            let next_recycled = !recycled_mode.get();
+            recycled_mode.set(next_recycled);
+            let next_ctrl = make_controller(filter.get().count(), next_recycled);
+            active_ctrl.set(next_ctrl);
+            if let Some(sel) = selected_row.get() {
+                next_ctrl.scroll_to_index(sel, ScrollAlign::Start);
+            }
+        })
+        .children(Text(move || {
+            if recycled_mode.get() {
+                "Mode: Recycled"
+            } else {
+                "Mode: Keyed"
+            }
+        }));
+
     let list_view = Match::new(
-        move || (filter.get(), jump_epoch.get()),
-        move |&(current_filter, _): &(RowFilter, u32)| {
-            let total_rows = current_filter.count();
-            let clamped_jump = (jump_target.get() as usize).min(total_rows.saturating_sub(1));
-            let scroll_offset = (clamped_jump as f64) * f64::from(ROW_HEIGHT_PX);
-            let heights = RowHeights::uniform(total_rows, ROW_HEIGHT_PX);
+        move || recycled_mode.get(),
+        move |&is_recycled: &bool| {
+            let ctrl = active_ctrl.get();
+            let render_row_view = move |idx: usize| -> AnyView {
+                let current_filter = filter.get();
+                let src_idx = current_filter.source_index(idx);
+                let (kind_tag, subsystem) = RowFilter::tag_for(src_idx);
+                let latency_us = 110 + ((src_idx * 37) % 240);
 
-            VirtualList::new(
-                heights,
-                VIEWPORT_HEIGHT_PX as f32,
-                move |(idx, is_selected): (usize, ReadSignal<bool>)| {
-                    let src_idx = current_filter.source_index(idx);
-                    let (kind_tag, subsystem) = RowFilter::tag_for(src_idx);
-                    let latency_us = 110 + ((src_idx * 37) % 240);
+                AnyView::new(
+                    Node::new()
+                        .style(move || {
+                            TypedStyle::row()
+                                .width_pct(100.0)
+                                .height_pct(100.0)
+                                .justify(FlexJustify::SpaceBetween)
+                                .align(FlexAlign::Center)
+                                .padding_x(10.0)
+                                .border(1.0, use_theme().border.default)
+                        })
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::row().align(FlexAlign::Center).gap(10.0))
+                                .child(Text(format!("[{kind_tag}]")).style(move || {
+                                    TypedStyle::new()
+                                        .font_size(11.0)
+                                        .font_weight(700)
+                                        .color(use_theme().status.accent.text)
+                                }))
+                                .child(
+                                    Text(format!("Row #{src_idx:05} · {subsystem}")).style(
+                                        move || {
+                                            let theme = use_theme();
+                                            let sel = selected_row.get() == Some(idx);
+                                            TypedStyle::new()
+                                                .font_size(12.0)
+                                                .font_weight(if sel { 700 } else { 500 })
+                                                .color(if sel {
+                                                    theme.status.accent.text
+                                                } else {
+                                                    theme.text.primary
+                                                })
+                                        },
+                                    ),
+                                ),
+                        )
+                        .child(Text(format!("{latency_us} µs")).style(move || {
+                            TypedStyle::new()
+                                .font_size(11.0)
+                                .color(use_theme().text.tertiary)
+                        })),
+                )
+            };
 
-                    AnyView::new(
-                        Node::new()
-                            .style(move || {
-                                TypedStyle::row()
-                                    .width_pct(100.0)
-                                    .height_pct(100.0)
-                                    .justify(FlexJustify::SpaceBetween)
-                                    .align(FlexAlign::Center)
-                                    .padding_x(10.0)
-                                    .border(1.0, use_theme().border.default)
-                            })
-                            .child(
-                                Node::new()
-                                    .style(TypedStyle::row().align(FlexAlign::Center).gap(10.0))
-                                    .child(Text(format!("[{kind_tag}]")).style(move || {
+            let render_recycled = move |slot: RecycledSlot| -> AnyView {
+                AnyView::new(
+                    Node::new()
+                        .style(move || {
+                            TypedStyle::row()
+                                .width_pct(100.0)
+                                .height_pct(100.0)
+                                .justify(FlexJustify::SpaceBetween)
+                                .align(FlexAlign::Center)
+                                .padding_x(10.0)
+                                .border(1.0, use_theme().border.default)
+                        })
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::row().align(FlexAlign::Center).gap(10.0))
+                                .child(
+                                    Text(move || {
+                                        let src_idx = filter.get().source_index(slot.index.get());
+                                        let (kind_tag, _) = RowFilter::tag_for(src_idx);
+                                        format!("[{kind_tag}]")
+                                    })
+                                    .style(move || {
                                         TypedStyle::new()
                                             .font_size(11.0)
                                             .font_weight(700)
                                             .color(use_theme().status.accent.text)
-                                    }))
-                                    .child(
-                                        Text(format!("Row #{src_idx:05} · {subsystem}")).style(
-                                            move || {
-                                                let theme = use_theme();
-                                                let sel = is_selected.get();
-                                                TypedStyle::new()
-                                                    .font_size(12.0)
-                                                    .font_weight(if sel { 700 } else { 500 })
-                                                    .color(if sel {
-                                                        theme.status.accent.text
-                                                    } else {
-                                                        theme.text.primary
-                                                    })
-                                            },
-                                        ),
-                                    ),
-                            )
-                            .child(Text(format!("{latency_us} µs")).style(move || {
+                                    }),
+                                )
+                                .child(
+                                    Text(move || {
+                                        let src_idx = filter.get().source_index(slot.index.get());
+                                        let (_, subsystem) = RowFilter::tag_for(src_idx);
+                                        format!("Row #{src_idx:05} · {subsystem}")
+                                    })
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        let sel = selected_row.get() == Some(slot.index.get());
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .font_weight(if sel { 700 } else { 500 })
+                                            .color(if sel {
+                                                theme.status.accent.text
+                                            } else {
+                                                theme.text.primary
+                                            })
+                                    }),
+                                ),
+                        )
+                        .child(
+                            Text(move || {
+                                let src_idx = filter.get().source_index(slot.index.get());
+                                let latency_us = 110 + ((src_idx * 37) % 240);
+                                format!("{latency_us} µs")
+                            })
+                            .style(move || {
                                 TypedStyle::new()
                                     .font_size(11.0)
                                     .color(use_theme().text.tertiary)
-                            })),
+                            }),
+                        ),
+                )
+            };
+
+            let mut builder = VirtualList::builder()
+                .controller(ctrl)
+                .test_id("pg-vlist-list")
+                .item_count(move || Some(filter.get().count()))
+                .fixed_item_size(ROW_HEIGHT_PX)
+                .viewport_override(VIEWPORT_HEIGHT_PX)
+                .selected_index(move || selected_row.get())
+                .aria(AriaConfig::listbox("100,000 row virtualized telemetry list"))
+                .nv_style(move || {
+                    let theme = use_theme();
+                    Some(
+                        TypedStyle::new()
+                            .border(1.0, theme.border.default)
+                            .radius(theme.radius.md)
+                            .bg(theme.surface.base),
                     )
-                },
-            )
-            .test_id("pg-vlist-list")
-            .accessibility_label("100,000 row virtualized telemetry list")
-            .overscan(OVERSCAN_ROWS)
-            .initial_scroll_offset(scroll_offset as f32)
-            .initial_selected(move || selected_row.get())
-            .on_select(move |idx: usize| selected_row.set(Some(idx)))
+                })
+                .on_select(move |idx: usize| selected_row.set(Some(idx)));
+
+            if is_recycled {
+                builder = builder.render_recycled_item(Callback::new(render_recycled));
+            } else {
+                builder = builder.render_item(Callback::new(render_row_view));
+            }
+            builder.build()
         },
     );
 
@@ -242,21 +390,9 @@ pub fn VirtualList100kDemo() -> impl View {
                         )
                         .child(
                             Badge::new(move || {
-                                let total_rows = filter.get().count();
-                                let clamped =
-                                    (jump_target.get() as usize).min(total_rows.saturating_sub(1));
-                                let offset = (clamped as f64) * f64::from(ROW_HEIGHT_PX);
-                                let mut preview = VirtualListState::new(
-                                    RowHeights::uniform(total_rows, ROW_HEIGHT_PX),
-                                    VIEWPORT_HEIGHT_PX,
-                                    OVERSCAN_ROWS,
-                                );
-                                preview.set_scroll_offset(offset);
-                                let slice = preview.slice();
-                                format!(
-                                    "Mounted: {} ({}..{})",
-                                    slice.visible_count, slice.start, slice.end
-                                )
+                                let range = active_ctrl.get().visible_range().get();
+                                let count = range.end.saturating_sub(range.start);
+                                format!("Mounted: {count} ({}..{})", range.start, range.end)
                             })
                             .test_id("pg-vlist-window")
                             .variant(BadgeVariant::Success),
@@ -280,11 +416,20 @@ pub fn VirtualList100kDemo() -> impl View {
                             .variant(BadgeVariant::Neutral),
                         ),
                 )
-                .child(Text("O(1) uniform windowing · 34px rows").style(move || {
-                    TypedStyle::new()
-                        .font_size(11.0)
-                        .color(use_theme().text.tertiary)
-                })),
+                .child(
+                    Text(move || {
+                        if recycled_mode.get() {
+                            "FenwickSizeTree · Recycled pool · 34px rows"
+                        } else {
+                            "FenwickSizeTree · Keyed rows · 34px rows"
+                        }
+                    })
+                    .style(move || {
+                        TypedStyle::new()
+                            .font_size(11.0)
+                            .color(use_theme().text.tertiary)
+                    }),
+                ),
         )
         .child(
             Node::new()
@@ -303,7 +448,8 @@ pub fn VirtualList100kDemo() -> impl View {
                 .child(
                     Node::new()
                         .style(TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0))
-                        .children(jump_buttons),
+                        .children(jump_buttons)
+                        .child(mode_toggle),
                 ),
         )
         .child(list_view)

@@ -19,7 +19,7 @@ When you want platform-native OS widgets (such as `<input type="date">`, `NSSwit
 | **Actions & Status** | `Button`, `IconButton`, `Badge` | `ButtonVariant` (`Primary`, `Secondary`, `Ghost`, `Destructive`), `ButtonSize`, `BadgeVariant`, disabled/focus states |
 | **Form Controls** | `Input`, `Checkbox`, `Switch` | Native `TextInput` / ARIA `checkbox` & `switch` semantics, `aria_checked`, keyboard toggle (`Space`/`Enter`) |
 | **Navigation & Overlays** | `TabsRoot`/`TabList`/`TabTrigger`/`TabPanel`, `Dialog`/`Modal`, `Popover`/`Tooltip`, `DropdownMenu`, `ToastProvider`/`ToastViewport` | `RovingFocus` arrow-key navigation, `FocusTrap` + `Escape` dismissal, `aria_modal`, `aria_live` polite/assertive toasts (`use_toast`) |
-| **High-Scale Data** | `VirtualList` | O(log N) `FenwickHeightTree` variable-height virtualization for 100,000+ rows at 120fps |
+| **Virtualization** | `VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView` | Re-exported from `nativeview-virtual-list`: O(log N) `FenwickSizeTree` auto-measured lists, grids, masonry, 2D grids, and composable slivers |
 
 ## Interactive Component Playground
 
@@ -85,13 +85,15 @@ Formatting inline CSS strings on every render wastes CPU and heap allocations. E
 - **`FocusTrap`** — Traps `Tab` / `Shift+Tab` cycling inside `Dialog` / `Modal` boundaries and returns `FocusTrapAction::Dismiss` on `Escape`.
 - **`RovingFocus`** — Implements WAI-ARIA roving `tabIndex` (`Orientation::Horizontal` / `Vertical`) for `TabList` and `DropdownMenu`, handling `ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`, `Home`, and `End`.
 
-## 100,000-Row `VirtualList` (`FenwickHeightTree`)
+## 100,000-Row `VirtualList` (`nativeview-virtual-list`)
 
-Rendering 100,000 rows directly would overwhelm any layout engine. `nativeview-ui::VirtualList` mounts **only the visible viewport window plus overscan** (~15–30 DOM/native nodes) backed by a Binary Indexed Tree (`FenwickHeightTree`):
+Rendering 100,000 rows directly overwhelms layout and host node trees. `nativeview_virtual_list::VirtualList` (re-exported by `nativeview_ui` and `nativeview::virtual_list`) mounts only the visible viewport window plus velocity-adaptive overscan backed by a dual-accumulator fixed-point Binary Indexed Tree (`FenwickSizeTree`):
 
-- **Variable row heights (`RowHeights`)** — Supports both O(1) fixed-height lists and variable-height rows with O(log N) prefix-sum offset queries and O(log N) binary-search viewport slicing (`VirtualSlice`).
-- **Imperative scrolling (`ScrollAlign`)** — Jump smoothly to any index with `Start`, `Center`, `End`, or `Nearest` alignment via `VirtualListState`.
+- **Auto-measurement & fixed-size fast paths** — Items measure automatically via `.on_layout` (`SizeModel` + running per-type estimates), or use `fixed_item_size` / `get_item_size` when extents are known up front.
+- **Keyed and recycled lifecycles (`LifecycleMode`)** — Default `LifecycleMode::Keyed` preserves item state by stable `ItemKey`; `LifecycleMode::Recycled(RecyclePoolConfig)` reuses a bounded slot pool (`RecycledSlot`) with zero node creation or destruction during steady-state scrolling.
+- **Imperative controller (`VirtualListController`)** — Programmatically jump with `scroll_to_index(index, ScrollAlign::{Start, Center, End, Nearest})`, `scroll_to_key`, `scroll_to_offset`, `prepend`, `append`, and `insert_at` with automatic visible-content anchoring (MVCP) and un-inverted streaming chat support (`InitialAnchor::End`, `StickToEndConfig`).
+- **Grids, masonry, 2D grids, and slivers** — `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, and `SliverScrollView` share the same controller and `FenwickSizeTree` engine.
 
-Test 100,000 variable-height rows live below:
+Test 100,000 rows live below:
 
 <LiveDemo id="virtual-list-100k" hydrate="visible" height={340} />
