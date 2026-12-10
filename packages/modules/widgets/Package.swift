@@ -26,6 +26,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../core/host-swift"),
         .package(path: "../adaptive-paint"),
+        .package(path: "../blur"),
         .package(path: "../linking"),
         .package(path: "../media-fit"),
         .package(path: "../image"),
@@ -76,6 +77,7 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewBlurApple", package: "blur"),
                 .product(name: "NativeViewLinkingTables", package: "linking"),
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
                 .product(name: "NativeViewImageApple", package: "image"),
@@ -97,6 +99,7 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewBlurApple", package: "blur"),
                 .product(name: "NativeViewLinkingTables", package: "linking"),
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
                 .product(name: "NativeViewImageApple", package: "image"),

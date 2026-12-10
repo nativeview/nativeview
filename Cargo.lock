@@ -7289,6 +7289,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-backend-web",
+ "nativeview-blur",
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",

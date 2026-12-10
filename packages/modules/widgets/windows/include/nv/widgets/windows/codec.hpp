@@ -18,10 +18,14 @@ namespace nv::widgets_windows {
 /// Maximum canonical byte length of `WidgetActionPayload` (`packages/modules/widgets/src/tables.rs`).
 inline constexpr size_t MAX_ACTION_PAYLOAD_BYTES = 4096u;
 
+/// Maximum WidgetKit Live Activity animation duration in milliseconds (`packages/modules/widgets/src/tables.rs`).
+inline constexpr uint16_t MAX_WIDGET_ANIM_DURATION_MS = 2000u;
+
 /// `WidgetStyle::style_flags` bits (`packages/modules/widgets/src/tables.rs`).
 inline constexpr uint8_t WIDGET_STYLE_ACCENTABLE = 1u << 0u;
 inline constexpr uint8_t WIDGET_STYLE_PRIVACY_SENSITIVE = 1u << 1u;
 inline constexpr uint8_t WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE = 1u << 2u;
+inline constexpr uint8_t WIDGET_STYLE_MONOSPACED_DIGIT = 1u << 3u;
 
 /// `WidgetAction::action_flags` bits (`packages/modules/widgets/src/tables.rs`).
 inline constexpr uint8_t WIDGET_ACTION_TAKES_TOGGLE_BOOL = 1u << 0u;

@@ -8,12 +8,17 @@ use nativeview_store::{FlatResource, NodeId, NvTable, Res, Str, Transaction, Val
 /// Maximum serialized byte length of a [`WidgetActionPayload`] (`4 KiB`, matching `MAX_OP_BYTES`).
 pub const MAX_ACTION_PAYLOAD_BYTES: usize = 4_096;
 
+/// Maximum animation duration in milliseconds honored by WidgetKit Live Activities (Apple 2 s cap).
+pub const MAX_WIDGET_ANIM_DURATION_MS: u16 = 2_000;
+
 /// `WidgetStyle::flags` bit: opt the node into iOS 18+ accented/tinted rendering.
 pub const WIDGET_STYLE_ACCENTABLE: u8 = 1 << 0;
 /// `WidgetStyle::flags` bit: redact the node when the device Lock Screen is locked.
 pub const WIDGET_STYLE_PRIVACY_SENSITIVE: u8 = 1 << 1;
 /// `WidgetStyle::flags` bit: match corner radius to the enclosing OS widget container shape.
 pub const WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE: u8 = 1 << 2;
+/// `WidgetStyle::flags` bit: render digits with fixed-width tabular metrics (`.monospacedDigit()`).
+pub const WIDGET_STYLE_MONOSPACED_DIGIT: u8 = 1 << 3;
 
 /// `WidgetAction::flags` bit: action expects a runtime `bool` toggle target value from the OS host.
 pub const WIDGET_ACTION_TAKES_TOGGLE_BOOL: u8 = 1 << 0;
@@ -37,6 +42,55 @@ pub enum ImageAccentMode {
     AccentedDesaturated = 4,
 }
 
+/// Controls how widget text/symbol content morphs across timeline and Live Activity updates
+/// (maps to SwiftUI `.contentTransition(...)`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
+pub enum WidgetContentTransition {
+    #[default]
+    Default = 0,
+    Identity = 1,
+    Interpolate = 2,
+    NumericText = 3,
+    NumericTextCountdown = 4,
+    Opacity = 5,
+}
+
+/// Controls how a widget node animates on insertion and removal across Live Activity updates
+/// (maps to SwiftUI `.transition(...)`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
+pub enum WidgetPresenceTransition {
+    #[default]
+    Default = 0,
+    Identity = 1,
+    Opacity = 2,
+    Scale = 3,
+    MoveLeading = 4,
+    MoveTrailing = 5,
+    MoveTop = 6,
+    MoveBottom = 7,
+    PushLeading = 8,
+    PushTrailing = 9,
+    BlurReplace = 10,
+}
+
+/// Compact animation curve hint for widget/Live Activity state transitions when `nv.motion` is not
+/// attached (`Default` inherits platform default `.smooth`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
+pub enum WidgetAnimCurve {
+    #[default]
+    Default = 0,
+    Linear = 1,
+    EaseIn = 2,
+    EaseOut = 3,
+    EaseInOut = 4,
+    SpringSnappy = 5,
+    SpringGentle = 6,
+    SpringBouncy = 7,
+}
+
 /// Wire payload codec identifier carried in [`WidgetAction::codec`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NvCodec)]
@@ -46,18 +100,30 @@ pub enum WidgetActionCodec {
     RpcCbor = 1,
 }
 
-/// Sparse widget-only rendering hints (`nv.widget.style`, 3 words = 12 B).
+/// Sparse widget-only rendering hints (`nv.widget.style`, 4 words = 16 B).
 ///
 /// Separate from core `nv.adaptive_paint` so `nativeview-ui` stays zero-dependency on `nativeview-widgets`.
 #[derive(NvTable)]
 #[nv_table(name = "nv.widget.style", storage = "sparse", flags = "publish")]
 pub struct WidgetStyle {
-    /// Bitmask of `WIDGET_STYLE_*` flags (`ACCENTABLE | PRIVACY_SENSITIVE | CONTAINER_RELATIVE_SHAPE`).
+    /// Bitmask of `WIDGET_STYLE_*` flags (`ACCENTABLE | PRIVACY_SENSITIVE | CONTAINER_RELATIVE_SHAPE | MONOSPACED_DIGIT`).
     #[effect(paint)]
     pub style_flags: u8,
     /// Image accent rendering mode in tinted/accented widget surfaces.
     #[effect(paint)]
     pub image_accent_mode: ImageAccentMode,
+    /// Content morphing transition hint for text/numeric/symbol updates.
+    #[effect(paint)]
+    pub content_transition: WidgetContentTransition,
+    /// Presence insertion/removal transition hint for Live Activity updates.
+    #[effect(paint)]
+    pub presence_transition: WidgetPresenceTransition,
+    /// Optional state transition duration in milliseconds (`0` = platform default; clamped `<= 2000` ms).
+    #[effect(paint)]
+    pub anim_duration_ms: u16,
+    /// Optional state transition timing curve (`Default` inherits platform `.smooth`).
+    #[effect(paint)]
+    pub anim_curve: WidgetAnimCurve,
     /// Stable structural identity key (`0` = unset) preserved across Live Activity and timeline updates.
     #[effect(paint)]
     pub node_key: u64,
@@ -199,10 +265,49 @@ impl WidgetStyleValue {
         self.with_style_flag(WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, enabled)
     }
 
+    /// Sets or clears [`WIDGET_STYLE_MONOSPACED_DIGIT`].
+    #[inline]
+    pub const fn monospaced_digit(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_MONOSPACED_DIGIT, enabled)
+    }
+
     /// Sets the tinted/accented image rendering mode.
     #[inline]
     pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
         self.image_accent_mode = mode;
+        self
+    }
+
+    /// Sets the WidgetKit content morphing transition hint.
+    #[inline]
+    pub const fn content_transition(mut self, transition: WidgetContentTransition) -> Self {
+        self.content_transition = transition;
+        self
+    }
+
+    /// Sets the WidgetKit insertion/removal presence transition hint.
+    #[inline]
+    pub const fn presence_transition(mut self, transition: WidgetPresenceTransition) -> Self {
+        self.presence_transition = transition;
+        self
+    }
+
+    /// Sets the state animation duration in milliseconds (`0` = platform default; clamped to
+    /// [`MAX_WIDGET_ANIM_DURATION_MS`] = 2000 ms).
+    #[inline]
+    pub const fn anim_duration_ms(mut self, ms: u16) -> Self {
+        self.anim_duration_ms = if ms > MAX_WIDGET_ANIM_DURATION_MS {
+            MAX_WIDGET_ANIM_DURATION_MS
+        } else {
+            ms
+        };
+        self
+    }
+
+    /// Sets the state animation timing curve hint.
+    #[inline]
+    pub const fn anim_curve(mut self, curve: WidgetAnimCurve) -> Self {
+        self.anim_curve = curve;
         self
     }
 
@@ -285,7 +390,7 @@ pub fn register_widget_tables() {
 }
 
 const _: () = {
-    assert!(<WidgetStyle as NvTable>::DESC.words() == 3);
+    assert!(<WidgetStyle as NvTable>::DESC.words() == 4);
     assert!(<WidgetAction as NvTable>::DESC.words() == 8);
     assert!(WidgetActionCodec::NvCodec as u8 == WIDGET_ACTION_CODEC_NV_CODEC);
     assert!(WidgetActionCodec::RpcCbor as u8 == WIDGET_ACTION_CODEC_RPC_CBOR);

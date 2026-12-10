@@ -473,10 +473,10 @@ fn action_built_outside_batch_mode_suppresses_listeners_when_mounted_inside_batc
 
 #[test]
 fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
-    let mut surface = ReactiveSurface::new(SurfaceId(1));
+    register_widget_tables();
     let expected_hash = nativeview_widgets::hash::xxh64(b"moon-orb", 0);
     assert_ne!(expected_hash, 0);
-    surface.mount(move || {
+    let mut surface = ReactiveSurface::new(SurfaceId::new(101, 0), move || {
         Node::new()
             .child(
                 Node::new()
@@ -489,7 +489,7 @@ fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
                     .with(widget_style().key_u64(0x1234_5678_9ABC_DEF0)),
             )
     });
-    let _ = surface.tick();
+    let _ = surface.tick(0);
     let store = surface.store();
 
     let str_node = find_node_by_test_id(store, "keyed-str").expect("keyed-str");
@@ -500,4 +500,47 @@ fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
     let u64_node = find_node_by_test_id(store, "keyed-u64").expect("keyed-u64");
     let u64_row = store.try_row::<WidgetStyle>(u64_node).expect("WidgetStyle row");
     assert_eq!(u64_row.node_key(), 0x1234_5678_9ABC_DEF0);
+}
+
+#[test]
+fn widget_style_builder_writes_transitions_monospaced_and_clamped_animation() {
+    register_widget_tables();
+    let mut surface = ReactiveSurface::new(SurfaceId::new(102, 0), || {
+        Node::new().test_id("animated-counter").with(
+            widget_style()
+                .monospaced_digit()
+                .content_transition(nativeview_widgets_view::WidgetContentTransition::NumericText)
+                .presence_transition(
+                    nativeview_widgets_view::WidgetPresenceTransition::PushLeading,
+                )
+                .anim_duration_ms(3_500)
+                .anim_curve(nativeview_widgets_view::WidgetAnimCurve::SpringBouncy)
+                .key_str("countdown"),
+        )
+    });
+    let _ = surface.tick(0);
+    let store = surface.store();
+
+    let node = find_node_by_test_id(store, "animated-counter").expect("animated-counter");
+    let row = store.try_row::<WidgetStyle>(node).expect("WidgetStyle row");
+    assert_eq!(
+        row.style_flags(),
+        nativeview_widgets::WIDGET_STYLE_MONOSPACED_DIGIT
+    );
+    assert_eq!(
+        row.content_transition(),
+        nativeview_widgets::WidgetContentTransition::NumericText
+    );
+    assert_eq!(
+        row.presence_transition(),
+        nativeview_widgets::WidgetPresenceTransition::PushLeading
+    );
+    assert_eq!(
+        row.anim_duration_ms(),
+        nativeview_widgets::MAX_WIDGET_ANIM_DURATION_MS
+    );
+    assert_eq!(
+        row.anim_curve(),
+        nativeview_widgets::WidgetAnimCurve::SpringBouncy
+    );
 }

@@ -28,7 +28,7 @@ public extension NvBlurMaterial {
 }
 
 /// Decoded `nv.blur_surface` row (`NvBlurTables.BlurSurface`).
-public struct NvBlurSurfaceProps: Equatable, Sendable {
+public struct NvBlurSurfaceProps: Equatable, Hashable, Sendable {
     public let material: NvBlurMaterial
     public let intensity: Float
     public let tint: Rgba?

@@ -3,7 +3,7 @@
 //! Exposes:
 //! - [`spec`]: App-side Direct-FFI `WidgetsHost` (`interface_id = 0x001D`) + Live Activity
 //!   `MAX_LIVE_ACTIVITY_STATE_BYTES = 2400` enforcement.
-//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 3 words), `WidgetAction` (`nv.widget.action`,
+//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 4 words), `WidgetAction` (`nv.widget.action`,
 //!   8 words), and canonical length-prefixed `WidgetActionPayload` (`FlatResource`).
 //! - [`producer`]: Framework-agnostic `WidgetProducer` (`Send + Sync`) and thread-confined
 //!   `WidgetBatchSession`.
@@ -96,8 +96,10 @@ pub use store::{
 };
 pub use tables::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionPayload,
-    WidgetActionRow, WidgetStyle, WidgetStyleValue, MAX_ACTION_PAYLOAD_BYTES,
+    WidgetActionRow, WidgetAnimCurve, WidgetContentTransition, WidgetPresenceTransition,
+    WidgetStyle, WidgetStyleValue, MAX_ACTION_PAYLOAD_BYTES, MAX_WIDGET_ANIM_DURATION_MS,
     WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
-    WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
+    WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_MONOSPACED_DIGIT,
+    WIDGET_STYLE_PRIVACY_SENSITIVE,
 };

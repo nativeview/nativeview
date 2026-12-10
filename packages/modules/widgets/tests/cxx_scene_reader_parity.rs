@@ -38,7 +38,12 @@ impl CxxTestSession {
         tx.edit::<TextContent>(action_node).text("Widget C++");
         WidgetStyleValue::default()
             .accentable(true)
+            .monospaced_digit(true)
             .image_accent_mode(ImageAccentMode::Accented)
+            .content_transition(nativeview_widgets::WidgetContentTransition::NumericText)
+            .presence_transition(nativeview_widgets::WidgetPresenceTransition::BlurReplace)
+            .anim_duration_ms(450)
+            .anim_curve(nativeview_widgets::WidgetAnimCurve::SpringSnappy)
             .node_key(0xFEED_FACE_1234_5678)
             .write(&mut tx, action_node);
         assert!(WidgetActionRow::write(
@@ -239,7 +244,7 @@ extern "C" int verify_widget_scene_cpp(
 
   // Verify WidgetStyle table & actual field values via generated `NV_TABLE_WIDGET_STYLE_*`.
   auto style_opt = reader.find_table(nv::host::Key64{NV_TABLE_WIDGET_STYLE_KEY});
-  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 3u) {
+  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 4u) {
     return 20;
   }
   auto style_row = style_opt->row_of(action_node_id);
@@ -248,8 +253,12 @@ extern "C" int verify_widget_scene_cpp(
   }
   auto style_flags = style_opt->u32(*style_row, NV_TABLE_WIDGET_STYLE_STYLE_FLAGS);
   auto accent_mode = style_opt->enum_value(*style_row, NV_TABLE_WIDGET_STYLE_IMAGE_ACCENT_MODE);
+  auto content_trans = style_opt->enum_value(*style_row, NV_TABLE_WIDGET_STYLE_CONTENT_TRANSITION);
+  auto presence_trans = style_opt->enum_value(*style_row, NV_TABLE_WIDGET_STYLE_PRESENCE_TRANSITION);
+  auto anim_ms = style_opt->u32(*style_row, NV_TABLE_WIDGET_STYLE_ANIM_DURATION_MS);
+  auto anim_curve = style_opt->enum_value(*style_row, NV_TABLE_WIDGET_STYLE_ANIM_CURVE);
   auto node_key = style_opt->u64(*style_row, NV_TABLE_WIDGET_STYLE_NODE_KEY);
-  if (!style_flags.has_value() || *style_flags != 1u) {
+  if (!style_flags.has_value() || *style_flags != 9u) {
     return 22;
   }
   if (!accent_mode.has_value() || *accent_mode != NV_IMAGE_ACCENT_MODE_ACCENTED) {
@@ -257,6 +266,18 @@ extern "C" int verify_widget_scene_cpp(
   }
   if (!node_key.has_value() || *node_key != 0xFEEDFACE12345678ULL) {
     return 24;
+  }
+  if (!content_trans.has_value() || *content_trans != NV_WIDGET_CONTENT_TRANSITION_NUMERIC_TEXT) {
+    return 25;
+  }
+  if (!presence_trans.has_value() || *presence_trans != NV_WIDGET_PRESENCE_TRANSITION_BLUR_REPLACE) {
+    return 26;
+  }
+  if (!anim_ms.has_value() || *anim_ms != 450u) {
+    return 27;
+  }
+  if (!anim_curve.has_value() || *anim_curve != NV_WIDGET_ANIM_CURVE_SPRING_SNAPPY) {
+    return 28;
   }
 
   // Verify WidgetAction table & every field value via generated `NV_TABLE_WIDGET_ACTION_*`.

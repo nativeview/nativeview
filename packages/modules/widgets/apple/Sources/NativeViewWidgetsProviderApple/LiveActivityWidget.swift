@@ -245,8 +245,13 @@ public struct NvLiveActivityWidget: Widget {
     }
 
     private static func backgroundTint(for scene: NvWidgetScene) -> Color? {
-        guard let bg = scene.rootBackground?.background else { return nil }
-        return bg.swiftUIColor(for: .dark)
+        if let bg = scene.rootBackground?.background {
+            return bg.swiftUIColor(for: .dark)
+        }
+        if let fill = scene.rootBackground?.backgroundFill {
+            return nvWidgetPrimaryColor(for: fill)
+        }
+        return nil
     }
 }
 #endif

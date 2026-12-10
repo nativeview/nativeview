@@ -1,7 +1,7 @@
 import Foundation
 
 /// One CSS `box-shadow` entry matching `nativeview_tables::BoxShadow` and `nv::host::BoxShadow`.
-public struct NvBoxShadow: Equatable, Sendable {
+public struct NvBoxShadow: Equatable, Hashable, Sendable {
     public let offsetX: Float
     public let offsetY: Float
     public let blurRadius: Float

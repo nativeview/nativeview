@@ -7,7 +7,10 @@
 
 use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{table_value, IntoProp, Modifier, MountCx};
-use nativeview_widgets::{ImageAccentMode, WidgetStyleValue};
+use nativeview_widgets::{
+    ImageAccentMode, WidgetAnimCurve, WidgetContentTransition, WidgetPresenceTransition,
+    WidgetStyleValue,
+};
 
 /// Fluent builder for `nv.widget.style` implementing [`Modifier`] directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -62,10 +65,51 @@ impl WidgetStyleBuilder {
         self
     }
 
+    /// Enables fixed-width tabular digits (`.monospacedDigit()`) for counters and timers.
+    #[inline]
+    pub const fn monospaced_digit(self) -> Self {
+        self.monospaced_digit_if(true)
+    }
+
+    /// Conditionally sets the `WIDGET_STYLE_MONOSPACED_DIGIT` bit.
+    #[inline]
+    pub const fn monospaced_digit_if(mut self, enabled: bool) -> Self {
+        self.value = self.value.monospaced_digit(enabled);
+        self
+    }
+
     /// Sets the tinted/accented image rendering mode.
     #[inline]
     pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
         self.value = self.value.image_accent_mode(mode);
+        self
+    }
+
+    /// Sets the WidgetKit content morphing transition hint.
+    #[inline]
+    pub const fn content_transition(mut self, transition: WidgetContentTransition) -> Self {
+        self.value = self.value.content_transition(transition);
+        self
+    }
+
+    /// Sets the WidgetKit insertion/removal presence transition hint.
+    #[inline]
+    pub const fn presence_transition(mut self, transition: WidgetPresenceTransition) -> Self {
+        self.value = self.value.presence_transition(transition);
+        self
+    }
+
+    /// Sets the state animation duration in milliseconds (`0` = platform default; clamped `<= 2000` ms).
+    #[inline]
+    pub const fn anim_duration_ms(mut self, ms: u16) -> Self {
+        self.value = self.value.anim_duration_ms(ms);
+        self
+    }
+
+    /// Sets the state animation timing curve hint.
+    #[inline]
+    pub const fn anim_curve(mut self, curve: WidgetAnimCurve) -> Self {
+        self.value = self.value.anim_curve(curve);
         self
     }
 

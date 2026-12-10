@@ -1,5 +1,6 @@
 #if canImport(SwiftUI)
 import Foundation
+import NativeViewBlurApple
 import NativeViewHost
 import SwiftUI
 #if canImport(WidgetKit)
@@ -73,6 +74,9 @@ internal extension NvWidgetVerticalAlignment {
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetSurfaceModifier: ViewModifier {
     let background: NvWidgetColor?
+    let backgroundFill: NvBackgroundFillView?
+    let blurSurface: NvBlurSurfaceProps?
+    let boxShadows: [NvBoxShadow]
     let borderColor: NvWidgetColor?
     let borderWidth: Float
     let cornerRadius: Float
@@ -83,35 +87,67 @@ internal struct NvWidgetSurfaceModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         let hasBorder = borderWidth > 0 && borderColor != nil
-        let hasSurface = background != nil || hasBorder || cornerRadius > 0 || containerRelativeShape
+        let hasFill = background != nil || backgroundFill != nil || blurSurface != nil
+        let hasSurface = hasFill || hasBorder || cornerRadius > 0 || containerRelativeShape
+        let surfaceView = surfaceBody(content: content, hasSurface: hasSurface, hasFill: hasFill, hasBorder: hasBorder)
+        if boxShadows.isEmpty {
+            surfaceView
+        } else {
+            surfaceView.modifier(NvWidgetBoxShadowsModifier(shadows: boxShadows))
+        }
+    }
+
+    @ViewBuilder
+    private func surfaceBody(
+        content: Content,
+        hasSurface: Bool,
+        hasFill: Bool,
+        hasBorder: Bool
+    ) -> some View {
         if !hasSurface {
             content
         } else {
-            let fill = background ?? Self.clearColor
             let stroke = borderColor ?? Self.clearColor
             let strokeWidth = hasBorder ? CGFloat(borderWidth) : 0
+            let fillLayer = NvWidgetBackgroundFillView(
+                background: background,
+                backgroundFill: backgroundFill,
+                blurSurface: blurSurface
+            )
 
             if containerRelativeShape {
                 content
-                    .background(fill, in: ContainerRelativeShape())
+                    .background {
+                        if hasFill {
+                            fillLayer.clipShape(ContainerRelativeShape())
+                        }
+                    }
                     .clipShape(ContainerRelativeShape())
                     .overlay(ContainerRelativeShape().stroke(stroke, lineWidth: strokeWidth))
             } else if cornerRadius > 0 {
                 let shape = RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous)
                 content
-                    .background(fill, in: shape)
+                    .background {
+                        if hasFill {
+                            fillLayer.clipShape(shape)
+                        }
+                    }
                     .clipShape(shape)
                     .overlay(shape.stroke(stroke, lineWidth: strokeWidth))
             } else {
                 content
-                    .background(fill)
+                    .background {
+                        if hasFill {
+                            fillLayer
+                        }
+                    }
                     .overlay(Rectangle().stroke(stroke, lineWidth: strokeWidth))
             }
         }
     }
 }
 
-/// Concrete root container background view honoring both fill and border (`CardVariant::Outlined`).
+/// Concrete root container background view honoring solid/gradient/blur fills and border (`CardVariant::Outlined`).
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetRootBackgroundView: View {
     let rootBg: NvWidgetRootBackground
@@ -119,12 +155,15 @@ internal struct NvWidgetRootBackgroundView: View {
     private static let clearColor = NvWidgetColor.fixed(Rgba(r: 0, g: 0, b: 0, a: 0))
 
     var body: some View {
-        let fill = rootBg.background ?? Self.clearColor
         let hasBorder = rootBg.borderWidth > 0 && rootBg.borderColor != nil
         let stroke = rootBg.borderColor ?? Self.clearColor
         let strokeWidth = hasBorder ? CGFloat(rootBg.borderWidth) : 0
         ZStack {
-            Rectangle().fill(fill)
+            NvWidgetBackgroundFillView(
+                background: rootBg.background,
+                backgroundFill: rootBg.backgroundFill,
+                blurSurface: rootBg.blurSurface
+            )
             if hasBorder {
                 if rootBg.containerRelativeShape || rootBg.cornerRadius <= 0 {
                     ContainerRelativeShape().strokeBorder(stroke, lineWidth: strokeWidth)
@@ -142,6 +181,7 @@ internal struct NvWidgetRootBackgroundView: View {
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetStyleModifier: ViewModifier {
     let style: NvWidgetNodeStyle
+    let animationRev: UInt64?
 
     func body(content: Content) -> some View {
         let size = style.size
@@ -165,6 +205,9 @@ internal struct NvWidgetStyleModifier: ViewModifier {
             .applyOptionalAspectRatio(size.aspectRatio)
             .modifier(NvWidgetSurfaceModifier(
                 background: style.background,
+                backgroundFill: style.backgroundFill,
+                blurSurface: style.blurSurface,
+                boxShadows: style.boxShadows,
                 borderColor: style.borderColor,
                 borderWidth: style.borderWidth,
                 cornerRadius: style.cornerRadius,
@@ -172,8 +215,16 @@ internal struct NvWidgetStyleModifier: ViewModifier {
             ))
             .applyPadding(style.margin)
             .opacity(Double(style.opacity))
+            .modifier(NvWidgetTransformModifier(transform: style.transform))
             .applyOptionalPrivacySensitive(style.privacySensitive)
             .applyWidgetAccentable(style.accentable)
+            .applyWidgetContentTransition(style.contentTransition)
+            .applyWidgetPresenceTransition(style.presenceTransition)
+            .applyOptionalNodeAnimation(
+                durationMs: style.animDurationMs,
+                curve: style.animCurve,
+                rev: animationRev
+            )
 
         if let label = style.accessibilityLabel, !label.isEmpty {
             base.accessibilityLabel(label)
@@ -263,15 +314,12 @@ internal extension View {
         isLiveActivity: Bool = false
     ) -> some View {
         if isLiveActivity {
-            if inlineFallback,
-               let rootBg,
-               rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil)
-            {
+            if inlineFallback, let rootBg, rootBg.hasVisibleSurface {
                 self.background(NvWidgetRootBackgroundView(rootBg: rootBg))
             } else {
                 self
             }
-        } else if let rootBg, rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil) {
+        } else if let rootBg, rootBg.hasVisibleSurface {
             let bgView = NvWidgetRootBackgroundView(rootBg: rootBg)
             if inlineFallback {
                 self
@@ -285,8 +333,8 @@ internal extension View {
         }
     }
 
-    func applyWidgetStyle(_ style: NvWidgetNodeStyle) -> some View {
-        self.modifier(NvWidgetStyleModifier(style: style))
+    func applyWidgetStyle(_ style: NvWidgetNodeStyle, animationRev: UInt64? = nil) -> some View {
+        self.modifier(NvWidgetStyleModifier(style: style, animationRev: animationRev))
     }
 
     func applyWidgetInteractionAndLink(
@@ -312,9 +360,14 @@ internal extension View {
     }
 
     @ViewBuilder
-    func applyOptionalAnimationRev(_ rev: UInt64?) -> some View {
+    func applyOptionalAnimationRev(
+        _ rev: UInt64?,
+        durationMs: UInt16 = 0,
+        curve: NvWidgetsTables.Values.WidgetAnimCurve = .default_
+    ) -> some View {
         if let rev {
-            self.animation(.smooth, value: rev)
+            let resolved = nvWidgetResolveAnimation(durationMs: durationMs, curve: curve) ?? .smooth
+            self.animation(resolved, value: rev)
         } else {
             self
         }

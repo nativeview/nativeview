@@ -103,6 +103,10 @@ public enum NvWidgetStyleFlags {
     public static let accentable: UInt32 = 1 << 0
     public static let privacySensitive: UInt32 = 1 << 1
     public static let containerRelativeShape: UInt32 = 1 << 2
+    public static let monospacedDigit: UInt32 = 1 << 3
+
+    /// Maximum WidgetKit Live Activity animation duration in milliseconds (Apple 2 s cap).
+    public static let maxAnimDurationMs: UInt16 = 2_000
 }
 
 /// `nv.widget.action` (`WidgetAction::action_flags`) bit constants matching Rust `nativeview_widgets::tables`.

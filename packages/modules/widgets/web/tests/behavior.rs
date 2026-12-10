@@ -10,14 +10,16 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, TextContent};
 use nativeview_widgets::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionRow,
-    WidgetFamily, WidgetStyle, WidgetStyleValue, WIDGET_ACTION_OPENS_APP,
-    WIDGET_ACTION_TAKES_TOGGLE_BOOL,
+    WidgetAnimCurve, WidgetContentTransition, WidgetFamily, WidgetPresenceTransition, WidgetStyle,
+    WidgetStyleValue, WIDGET_ACTION_OPENS_APP, WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
 use nativeview_widgets_web::{
     dimensions_for_family, family_attr_value, format_hex_u64_stack, WidgetPreviewAppearance,
     WidgetPreviewConfig, WidgetPreviewSurface, WidgetWebSystem, ATTR_ACCENTABLE, ATTR_ACTION_ID,
-    ATTR_ACTION_OPENS_APP, ATTR_ACTION_ROUTE, ATTR_ACTION_TOGGLE, ATTR_CONTAINER_SHAPE,
-    ATTR_IMAGE_ACCENT, ATTR_PRIVACY_SENSITIVE, WIDGET_PREVIEW_CSS,
+    ATTR_ACTION_OPENS_APP, ATTR_ACTION_ROUTE, ATTR_ACTION_TOGGLE, ATTR_ANIM_CURVE,
+    ATTR_ANIM_DURATION_MS, ATTR_CONTAINER_SHAPE, ATTR_CONTENT_TRANSITION, ATTR_IMAGE_ACCENT,
+    ATTR_MONOSPACED_DIGIT, ATTR_NODE_KEY, ATTR_PRESENCE_TRANSITION, ATTR_PRIVACY_SENSITIVE,
+    WIDGET_PREVIEW_CSS,
 };
 
 fn init_tables() {
@@ -50,7 +52,13 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
         .accentable(true)
         .privacy_sensitive(true)
         .container_relative_shape(true)
+        .monospaced_digit(true)
         .image_accent_mode(ImageAccentMode::AccentedDesaturated)
+        .node_key(0x0123_4567_89ab_cdef)
+        .content_transition(WidgetContentTransition::NumericTextCountdown)
+        .presence_transition(WidgetPresenceTransition::BlurReplace)
+        .anim_duration_ms(4_500)
+        .anim_curve(WidgetAnimCurve::SpringSnappy)
         .write(&mut tx, styled);
     assert!(WidgetActionRow::write(
         &mut tx,
@@ -75,8 +83,29 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     assert!(html.contains("data-nv-widget-accentable=\"true\""), "{html}");
     assert!(html.contains("data-nv-widget-privacy-sensitive=\"true\""), "{html}");
     assert!(html.contains("data-nv-widget-container-shape=\"true\""), "{html}");
+    assert!(html.contains("data-nv-widget-monospaced-digit=\"true\""), "{html}");
     assert!(
         html.contains("data-nv-widget-image-accent=\"accented-desaturated\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nv-widget-key=\"0123456789abcdef\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nv-widget-content-transition=\"numeric-text-countdown\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nv-widget-presence-transition=\"blur-replace\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nv-widget-anim-duration-ms=\"2000\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nv-widget-anim-curve=\"spring-snappy\""),
         "{html}"
     );
     assert!(
@@ -93,10 +122,36 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_ACCENTABLE && v == "true"));
     assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_PRIVACY_SENSITIVE && v == "true"));
     assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_CONTAINER_SHAPE && v == "true"));
+    assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_MONOSPACED_DIGIT && v == "true"));
     assert!(
         styled_attrs
             .iter()
             .any(|(k, v)| k == ATTR_IMAGE_ACCENT && v == "accented-desaturated")
+    );
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_NODE_KEY && v == "0123456789abcdef")
+    );
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_CONTENT_TRANSITION && v == "numeric-text-countdown")
+    );
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_PRESENCE_TRANSITION && v == "blur-replace")
+    );
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_ANIM_DURATION_MS && v == "2000")
+    );
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_ANIM_CURVE && v == "spring-snappy")
     );
 
     let act_attrs = web.renderer().plugin_attrs(action_node);
@@ -137,7 +192,13 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     assert!(styled_after.iter().any(|(k, v)| k == ATTR_ACCENTABLE && v == "true"));
     assert!(!styled_after.iter().any(|(k, _)| k == ATTR_PRIVACY_SENSITIVE));
     assert!(!styled_after.iter().any(|(k, _)| k == ATTR_CONTAINER_SHAPE));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_MONOSPACED_DIGIT));
     assert!(!styled_after.iter().any(|(k, _)| k == ATTR_IMAGE_ACCENT));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_NODE_KEY));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_CONTENT_TRANSITION));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_PRESENCE_TRANSITION));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_ANIM_DURATION_MS));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_ANIM_CURVE));
 
     let act_after = web.renderer().plugin_attrs(action_node);
     assert!(
@@ -154,6 +215,12 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     assert!(html2.contains("data-nv-widget-accentable=\"true\""), "{html2}");
     assert!(!html2.contains("data-nv-widget-privacy-sensitive"), "{html2}");
     assert!(!html2.contains("data-nv-widget-image-accent"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-monospaced-digit"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-key"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-content-transition"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-presence-transition"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-anim-duration-ms"), "{html2}");
+    assert!(!html2.contains("data-nv-widget-anim-curve"), "{html2}");
     assert!(!html2.contains("data-nv-widget-action-route"), "{html2}");
 
     // 4. Detaching both tables removes every owned attribute cleanly.
@@ -262,17 +329,23 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
         }
     }
 
-    // Verify stylesheet covers all three appearances and privacy redaction rules.
+    // Verify stylesheet covers appearances, BlurMaterial-derived blur radii, transitions, and tabular-nums.
     assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"light\""));
     assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"dark\""));
     assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-appearance=\"tinted\""));
     assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-privacy-redacted=\"true\""));
-    assert_eq!(WidgetPreviewSurface::preview_stylesheet(), WIDGET_PREVIEW_CSS);
+    assert!(WIDGET_PREVIEW_CSS.contains("backdrop-filter:blur(20px)"));
+    assert!(WIDGET_PREVIEW_CSS.contains("filter:blur(6px)"));
+    assert!(WIDGET_PREVIEW_CSS.contains("font-variant-numeric:tabular-nums"));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-content-transition"));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nv-widget-presence-transition"));
+    assert!(WIDGET_PREVIEW_CSS.contains("prefers-reduced-motion:reduce"));
+    assert_eq!(WidgetPreviewSurface::preview_stylesheet(), WIDGET_PREVIEW_CSS.as_str());
 
     // Verify `render_preview_ssr` preserves component `base_css` + `style_css` alongside HTML.
     let ssr = surface.render_preview_ssr(&store);
     assert!(!ssr.base_css.is_empty());
-    assert_eq!(ssr.preview_css, WIDGET_PREVIEW_CSS);
+    assert_eq!(ssr.preview_css, WIDGET_PREVIEW_CSS.as_str());
     assert!(ssr.html.contains("data-nv-widget-preview=\"true\""));
     assert!(ssr.html.contains("$12,345.67"));
 }

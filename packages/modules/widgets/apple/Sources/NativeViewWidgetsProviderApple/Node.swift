@@ -1,4 +1,5 @@
 import Foundation
+import NativeViewBlurApple
 import NativeViewDateTextApple
 import NativeViewGaugeApple
 import NativeViewHost
@@ -147,6 +148,10 @@ public struct NvWidgetActionDescriptor: Hashable, Sendable {
 /// Box, visual, interaction, and `nv.widget.style` properties attached to a lowered widget node.
 public struct NvWidgetNodeStyle: Hashable, Sendable {
     public var background: NvWidgetColor?
+    public var backgroundFill: NvBackgroundFillView?
+    public var boxShadows: [NvBoxShadow]
+    public var transform: NvTransform2D?
+    public var blurSurface: NvBlurSurfaceProps?
     public var borderColor: NvWidgetColor?
     public var borderWidth: Float
     public var cornerRadius: Float
@@ -157,7 +162,12 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
     public var accentable: Bool
     public var privacySensitive: Bool
     public var containerRelativeShape: Bool
+    public var monospacedDigit: Bool
     public var imageAccentMode: NvWidgetsTables.Values.ImageAccentMode
+    public var contentTransition: NvWidgetsTables.Values.WidgetContentTransition
+    public var presenceTransition: NvWidgetsTables.Values.WidgetPresenceTransition
+    public var animDurationMs: UInt16
+    public var animCurve: NvWidgetsTables.Values.WidgetAnimCurve
     public var nodeKey: UInt64
     public var accessibilityLabel: String?
     public var action: NvWidgetActionDescriptor?
@@ -168,6 +178,10 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
 
     public init(
         background: NvWidgetColor? = nil,
+        backgroundFill: NvBackgroundFillView? = nil,
+        boxShadows: [NvBoxShadow] = [],
+        transform: NvTransform2D? = nil,
+        blurSurface: NvBlurSurfaceProps? = nil,
         borderColor: NvWidgetColor? = nil,
         borderWidth: Float = 0,
         cornerRadius: Float = 0,
@@ -178,7 +192,12 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         accentable: Bool = false,
         privacySensitive: Bool = false,
         containerRelativeShape: Bool = false,
+        monospacedDigit: Bool = false,
         imageAccentMode: NvWidgetsTables.Values.ImageAccentMode = .auto,
+        contentTransition: NvWidgetsTables.Values.WidgetContentTransition = .default_,
+        presenceTransition: NvWidgetsTables.Values.WidgetPresenceTransition = .default_,
+        animDurationMs: UInt16 = 0,
+        animCurve: NvWidgetsTables.Values.WidgetAnimCurve = .default_,
         nodeKey: UInt64 = 0,
         accessibilityLabel: String? = nil,
         action: NvWidgetActionDescriptor? = nil,
@@ -186,6 +205,10 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         linkURL: URL? = nil
     ) {
         self.background = background
+        self.backgroundFill = backgroundFill
+        self.boxShadows = boxShadows
+        self.transform = transform
+        self.blurSurface = blurSurface
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.cornerRadius = cornerRadius
@@ -196,7 +219,12 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         self.accentable = accentable
         self.privacySensitive = privacySensitive
         self.containerRelativeShape = containerRelativeShape
+        self.monospacedDigit = monospacedDigit
         self.imageAccentMode = imageAccentMode
+        self.contentTransition = contentTransition
+        self.presenceTransition = presenceTransition
+        self.animDurationMs = min(animDurationMs, NvWidgetStyleFlags.maxAnimDurationMs)
+        self.animCurve = animCurve
         self.nodeKey = nodeKey
         self.accessibilityLabel = accessibilityLabel
         self.action = action
@@ -208,6 +236,10 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
     /// widget-style decoration and can be safely elided if it wraps a single child.
     public var isTransparentWrapper: Bool {
         background == nil
+            && backgroundFill == nil
+            && boxShadows.isEmpty
+            && transform == nil
+            && blurSurface == nil
             && (borderWidth <= 0 || borderColor == nil)
             && cornerRadius <= 0
             && opacity >= 0.999
@@ -217,6 +249,11 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
             && !accentable
             && !privacySensitive
             && !containerRelativeShape
+            && !monospacedDigit
+            && contentTransition == .default_
+            && presenceTransition == .default_
+            && animDurationMs == 0
+            && animCurve == .default_
             && nodeKey == 0
             && accessibilityLabel == nil
             && action == nil
@@ -381,11 +418,11 @@ public indirect enum NvWidgetNode: Equatable, Sendable {
     case separator(color: NvWidgetColor?, thickness: Float, vertical: Bool, style: NvWidgetNodeStyle)
     case leaf(NvWidgetLeaf, style: NvWidgetNodeStyle)
 
-    /// Explicit stable structural identity key from `WidgetStyle::node_key` (`0` when unset).
-    public var nodeKey: UInt64 {
+    /// Attached node style, or `nil` for `.empty` / `.spacer`.
+    public var nodeStyle: NvWidgetNodeStyle? {
         switch self {
         case .empty, .spacer:
-            return 0
+            return nil
         case let .vStack(_, _, _, _, style),
              let .hStack(_, _, _, _, style),
              let .zStack(_, _, _, style),
@@ -393,8 +430,13 @@ public indirect enum NvWidgetNode: Equatable, Sendable {
              let .image(_, style),
              let .separator(_, _, _, style),
              let .leaf(_, style):
-            return style.nodeKey
+            return style
         }
+    }
+
+    /// Explicit stable structural identity key from `WidgetStyle::node_key` (`0` when unset).
+    public var nodeKey: UInt64 {
+        nodeStyle?.nodeKey ?? 0
     }
 
     /// Deterministic structural tag distinguishing node variants for fallback `ForEach` identity.
@@ -442,6 +484,8 @@ public indirect enum NvWidgetNode: Equatable, Sendable {
 /// Root `Card` background & padding hoisted out to `.containerBackground(for: .widget)`.
 public struct NvWidgetRootBackground: Hashable, Sendable {
     public var background: NvWidgetColor?
+    public var backgroundFill: NvBackgroundFillView?
+    public var blurSurface: NvBlurSurfaceProps?
     public var padding: NvWidgetEdgeInsets
     public var borderColor: NvWidgetColor?
     public var borderWidth: Float
@@ -450,6 +494,8 @@ public struct NvWidgetRootBackground: Hashable, Sendable {
 
     public init(
         background: NvWidgetColor? = nil,
+        backgroundFill: NvBackgroundFillView? = nil,
+        blurSurface: NvBlurSurfaceProps? = nil,
         padding: NvWidgetEdgeInsets = .zero,
         borderColor: NvWidgetColor? = nil,
         borderWidth: Float = 0,
@@ -457,11 +503,21 @@ public struct NvWidgetRootBackground: Hashable, Sendable {
         containerRelativeShape: Bool = false
     ) {
         self.background = background
+        self.backgroundFill = backgroundFill
+        self.blurSurface = blurSurface
         self.padding = padding
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.cornerRadius = cornerRadius
         self.containerRelativeShape = containerRelativeShape
+    }
+
+    /// `true` when this root background paints a fill, gradient, blur material, or border.
+    public var hasVisibleSurface: Bool {
+        background != nil
+            || backgroundFill != nil
+            || blurSurface != nil
+            || (borderWidth > 0 && borderColor != nil)
     }
 }
 

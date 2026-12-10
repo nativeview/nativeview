@@ -178,7 +178,7 @@ public struct NvWidgetSceneLowerer: Sendable {
             return nil
         }
 
-        var style = readNodeStyle(reader: reader, node: node, tables: tables)
+        var style = readNodeStyle(reader: reader, node: node, tables: tables, resources: resources)
         let action = readAction(reader: reader, node: node, tables: tables, resources: resources)
         let linkUrl = readLinkUrl(reader: reader, node: node, linkTable: tables.link)
         if family.hoistsLinkToWidgetURL, hoistedLinkURL == nil, let linkUrl {
@@ -460,12 +460,19 @@ public struct NvWidgetSceneLowerer: Sendable {
     }
 
     private func shouldHoistRootStyle(_ style: NvWidgetNodeStyle) -> Bool {
-        style.background != nil || !style.padding.isZero || style.borderWidth > 0 || style.cornerRadius > 0
+        style.background != nil
+            || style.backgroundFill != nil
+            || style.blurSurface != nil
+            || !style.padding.isZero
+            || style.borderWidth > 0
+            || style.cornerRadius > 0
     }
 
     private func extractRootBackground(from style: NvWidgetNodeStyle) -> (NvWidgetRootBackground, NvWidgetNodeStyle) {
         let bg = NvWidgetRootBackground(
             background: style.background,
+            backgroundFill: style.backgroundFill,
+            blurSurface: style.blurSurface,
             padding: style.padding,
             borderColor: style.borderColor,
             borderWidth: style.borderWidth,
@@ -474,6 +481,8 @@ public struct NvWidgetSceneLowerer: Sendable {
         )
         var stripped = style
         stripped.background = nil
+        stripped.backgroundFill = nil
+        stripped.blurSurface = nil
         stripped.padding = .zero
         stripped.borderColor = nil
         stripped.borderWidth = 0

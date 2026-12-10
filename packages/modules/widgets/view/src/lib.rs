@@ -37,4 +37,7 @@ pub use producer::{
     try_use_widget_entry, use_widget_entry, ViewWidgetBatchSession, ViewWidgetProducer,
     ViewWidgetProducerBuilder, WidgetEntryState,
 };
+pub use nativeview_widgets::{
+    WidgetAnimCurve, WidgetContentTransition, WidgetPresenceTransition, MAX_WIDGET_ANIM_DURATION_MS,
+};
 pub use style::{widget_style, widget_style_modifier, WidgetStyleBuilder};

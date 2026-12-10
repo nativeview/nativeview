@@ -10,7 +10,7 @@ void main() {
       'nv.widget.style',
       'nv.widget.action',
     ]);
-    expect(WidgetStyleTable.words, 3);
+    expect(WidgetStyleTable.words, 4);
     expect(WidgetStyleTable.dense, isFalse);
     expect(WidgetActionTable.words, 8);
     expect(WidgetActionTable.dense, isFalse);

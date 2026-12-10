@@ -8,15 +8,23 @@ use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_widgets::{
-    ImageAccentMode, WidgetAction, WidgetStyle, WIDGET_ACTION_OPENS_APP,
+    ImageAccentMode, WidgetAction, WidgetAnimCurve, WidgetContentTransition,
+    WidgetPresenceTransition, WidgetStyle, MAX_WIDGET_ANIM_DURATION_MS, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
-    WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
+    WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_MONOSPACED_DIGIT,
+    WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 
 pub const ATTR_ACCENTABLE: &str = "data-nv-widget-accentable";
 pub const ATTR_PRIVACY_SENSITIVE: &str = "data-nv-widget-privacy-sensitive";
 pub const ATTR_CONTAINER_SHAPE: &str = "data-nv-widget-container-shape";
+pub const ATTR_MONOSPACED_DIGIT: &str = "data-nv-widget-monospaced-digit";
 pub const ATTR_IMAGE_ACCENT: &str = "data-nv-widget-image-accent";
+pub const ATTR_NODE_KEY: &str = "data-nv-widget-key";
+pub const ATTR_CONTENT_TRANSITION: &str = "data-nv-widget-content-transition";
+pub const ATTR_PRESENCE_TRANSITION: &str = "data-nv-widget-presence-transition";
+pub const ATTR_ANIM_DURATION_MS: &str = "data-nv-widget-anim-duration-ms";
+pub const ATTR_ANIM_CURVE: &str = "data-nv-widget-anim-curve";
 pub const ATTR_ACTION_ID: &str = "data-nv-widget-action-id";
 pub const ATTR_ACTION_TOGGLE: &str = "data-nv-widget-action-toggle";
 pub const ATTR_ACTION_OPENS_APP: &str = "data-nv-widget-action-opens-app";
@@ -89,6 +97,66 @@ const fn image_accent_attr_value(mode: ImageAccentMode) -> Option<&'static str> 
 }
 
 #[inline]
+const fn content_transition_attr_value(t: WidgetContentTransition) -> Option<&'static str> {
+    match t {
+        WidgetContentTransition::Default => None,
+        WidgetContentTransition::Identity => Some("identity"),
+        WidgetContentTransition::Interpolate => Some("interpolate"),
+        WidgetContentTransition::NumericText => Some("numeric-text"),
+        WidgetContentTransition::NumericTextCountdown => Some("numeric-text-countdown"),
+        WidgetContentTransition::Opacity => Some("opacity"),
+    }
+}
+
+#[inline]
+const fn presence_transition_attr_value(t: WidgetPresenceTransition) -> Option<&'static str> {
+    match t {
+        WidgetPresenceTransition::Default => None,
+        WidgetPresenceTransition::Identity => Some("identity"),
+        WidgetPresenceTransition::Opacity => Some("opacity"),
+        WidgetPresenceTransition::Scale => Some("scale"),
+        WidgetPresenceTransition::MoveLeading => Some("move-leading"),
+        WidgetPresenceTransition::MoveTrailing => Some("move-trailing"),
+        WidgetPresenceTransition::MoveTop => Some("move-top"),
+        WidgetPresenceTransition::MoveBottom => Some("move-bottom"),
+        WidgetPresenceTransition::PushLeading => Some("push-leading"),
+        WidgetPresenceTransition::PushTrailing => Some("push-trailing"),
+        WidgetPresenceTransition::BlurReplace => Some("blur-replace"),
+    }
+}
+
+#[inline]
+const fn anim_curve_attr_value(curve: WidgetAnimCurve) -> Option<&'static str> {
+    match curve {
+        WidgetAnimCurve::Default => None,
+        WidgetAnimCurve::Linear => Some("linear"),
+        WidgetAnimCurve::EaseIn => Some("ease-in"),
+        WidgetAnimCurve::EaseOut => Some("ease-out"),
+        WidgetAnimCurve::EaseInOut => Some("ease-in-out"),
+        WidgetAnimCurve::SpringSnappy => Some("spring-snappy"),
+        WidgetAnimCurve::SpringGentle => Some("spring-gentle"),
+        WidgetAnimCurve::SpringBouncy => Some("spring-bouncy"),
+    }
+}
+
+/// Formats `value` as decimal ASCII digits on the stack (zero heap allocations).
+#[inline]
+fn format_u16_stack(mut value: u16, buf: &mut [u8; 5]) -> &str {
+    let mut pos = buf.len();
+    if value == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while value > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (value % 10) as u8;
+            value /= 10;
+        }
+    }
+    core::str::from_utf8(&buf[pos..]).unwrap_or("0")
+}
+
+#[inline]
 fn sync_bool_attr(ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, name: &str, active: bool) {
     if active {
         ctx.set_attr(node, name, "true");
@@ -138,8 +206,32 @@ impl WebTableSystem for WidgetWebSystem {
                 if flags & WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE != 0 {
                     write_attr(ATTR_CONTAINER_SHAPE, "true", out);
                 }
+                if flags & WIDGET_STYLE_MONOSPACED_DIGIT != 0 {
+                    write_attr(ATTR_MONOSPACED_DIGIT, "true", out);
+                }
                 if let Some(mode) = image_accent_attr_value(row.image_accent_mode()) {
                     write_attr(ATTR_IMAGE_ACCENT, mode, out);
+                }
+                let node_key = row.node_key();
+                if node_key != 0 {
+                    let hex = format_hex_u64_stack(node_key);
+                    if let Ok(hex_str) = core::str::from_utf8(&hex) {
+                        write_attr(ATTR_NODE_KEY, hex_str, out);
+                    }
+                }
+                if let Some(ct) = content_transition_attr_value(row.content_transition()) {
+                    write_attr(ATTR_CONTENT_TRANSITION, ct, out);
+                }
+                if let Some(pt) = presence_transition_attr_value(row.presence_transition()) {
+                    write_attr(ATTR_PRESENCE_TRANSITION, pt, out);
+                }
+                let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+                if anim_ms > 0 {
+                    let mut num_buf = [0u8; 5];
+                    write_attr(ATTR_ANIM_DURATION_MS, format_u16_stack(anim_ms, &mut num_buf), out);
+                }
+                if let Some(curve) = anim_curve_attr_value(row.anim_curve()) {
+                    write_attr(ATTR_ANIM_CURVE, curve, out);
                 }
             }
             Self::Action => {
@@ -191,11 +283,55 @@ impl WebTableSystem for WidgetWebSystem {
                     ATTR_CONTAINER_SHAPE,
                     flags & WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE != 0,
                 );
+                sync_bool_attr(
+                    ctx,
+                    node,
+                    ATTR_MONOSPACED_DIGIT,
+                    flags & WIDGET_STYLE_MONOSPACED_DIGIT != 0,
+                );
                 sync_opt_attr(
                     ctx,
                     node,
                     ATTR_IMAGE_ACCENT,
                     image_accent_attr_value(row.image_accent_mode()),
+                );
+                let node_key = row.node_key();
+                if node_key != 0 {
+                    let hex = format_hex_u64_stack(node_key);
+                    if let Ok(hex_str) = core::str::from_utf8(&hex) {
+                        ctx.set_attr(node, ATTR_NODE_KEY, hex_str);
+                    }
+                } else {
+                    ctx.remove_attr(node, ATTR_NODE_KEY);
+                }
+                sync_opt_attr(
+                    ctx,
+                    node,
+                    ATTR_CONTENT_TRANSITION,
+                    content_transition_attr_value(row.content_transition()),
+                );
+                sync_opt_attr(
+                    ctx,
+                    node,
+                    ATTR_PRESENCE_TRANSITION,
+                    presence_transition_attr_value(row.presence_transition()),
+                );
+                let anim_ms = row.anim_duration_ms().min(MAX_WIDGET_ANIM_DURATION_MS);
+                if anim_ms > 0 {
+                    let mut num_buf = [0u8; 5];
+                    ctx.set_attr(
+                        node,
+                        ATTR_ANIM_DURATION_MS,
+                        format_u16_stack(anim_ms, &mut num_buf),
+                    );
+                } else {
+                    ctx.remove_attr(node, ATTR_ANIM_DURATION_MS);
+                }
+                sync_opt_attr(
+                    ctx,
+                    node,
+                    ATTR_ANIM_CURVE,
+                    anim_curve_attr_value(row.anim_curve()),
                 );
             }
             Self::Action => {

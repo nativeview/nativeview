@@ -20,9 +20,10 @@ use nativeview_tables::tables::{
 use nativeview_toggle::{Toggle, ToggleValue};
 use nativeview_widgets::{
     fallback_system_color_for_node, match_stock_light_theme_rgba, register_widget_tables,
-    BudgetKind, ImageAccentMode, WidgetAction, WidgetError, WidgetScenePublisher, WidgetStyle,
-    WidgetStyleValue, MAX_SVG_OP_BYTES, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES, WIDGET_STYLE_ACCENTABLE,
-    WIDGET_STYLE_PRIVACY_SENSITIVE,
+    BudgetKind, ImageAccentMode, WidgetAction, WidgetAnimCurve, WidgetContentTransition,
+    WidgetError, WidgetPresenceTransition, WidgetScenePublisher, WidgetStyle, WidgetStyleValue,
+    MAX_SVG_OP_BYTES, MAX_WIDGET_ANIM_DURATION_MS, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES,
+    WIDGET_STYLE_ACCENTABLE, WIDGET_STYLE_MONOSPACED_DIGIT, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 
 nativeview_test_support::install_counting_allocator!();
@@ -36,8 +37,8 @@ pub(crate) fn init_tables() {
 
 #[test]
 fn widget_tables_word_sizes_and_effects_locked() {
-    assert_eq!(WidgetStyle::DESC.words(), 3);
-    assert_eq!(WidgetStyle::DESC.words() * 4, 12);
+    assert_eq!(WidgetStyle::DESC.words(), 4);
+    assert_eq!(WidgetStyle::DESC.words() * 4, 16);
     assert_eq!(WidgetStyle::DESC.name, "nv.widget.style");
     assert_eq!(WidgetStyle::DESC.storage, nativeview_abi::table::Storage::Sparse);
     assert_ne!(
@@ -79,7 +80,12 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     WidgetStyleValue::default()
         .accentable(true)
         .privacy_sensitive(true)
+        .monospaced_digit(true)
         .image_accent_mode(ImageAccentMode::Accented)
+        .content_transition(WidgetContentTransition::NumericTextCountdown)
+        .presence_transition(WidgetPresenceTransition::BlurReplace)
+        .anim_duration_ms(5_000)
+        .anim_curve(WidgetAnimCurve::SpringSnappy)
         .node_key(0xCAFE_BABE_1234_5678)
         .write(&mut tx, visible);
     tx.commit_into(&mut ChangeSet::default());
@@ -117,9 +123,19 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     let style = store.try_row::<WidgetStyle>(visible).expect("style row");
     assert_eq!(
         style.style_flags(),
-        WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE
+        WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE | WIDGET_STYLE_MONOSPACED_DIGIT
     );
     assert_eq!(style.image_accent_mode(), ImageAccentMode::Accented);
+    assert_eq!(
+        style.content_transition(),
+        WidgetContentTransition::NumericTextCountdown
+    );
+    assert_eq!(
+        style.presence_transition(),
+        WidgetPresenceTransition::BlurReplace
+    );
+    assert_eq!(style.anim_duration_ms(), MAX_WIDGET_ANIM_DURATION_MS);
+    assert_eq!(style.anim_curve(), WidgetAnimCurve::SpringSnappy);
     assert_eq!(style.node_key(), 0xCAFE_BABE_1234_5678);
 
     let view2 = publisher.publish(&store).expect("publish 2");

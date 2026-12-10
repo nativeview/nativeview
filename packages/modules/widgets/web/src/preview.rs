@@ -5,12 +5,14 @@
 //! native OS dependencies (compiles identically on native and `wasm32-unknown-unknown`).
 
 use core::fmt::Write as _;
+use std::sync::LazyLock;
 
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebBackend, WebTableSystem};
+use nativeview_blur::BlurMaterial;
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
-use nativeview_widgets::WidgetFamily;
+use nativeview_widgets::{WidgetFamily, MAX_WIDGET_ANIM_DURATION_MS};
 
 use crate::system::WidgetWebSystem;
 
@@ -214,29 +216,57 @@ impl WidgetPreviewConfig {
 }
 
 /// Studio preview stylesheet styling Light/Dark/Tinted containers, accentable highlights,
-/// container-relative corner shapes, image accent modes, and Lock Screen privacy redaction.
-pub const WIDGET_PREVIEW_CSS: &str = "\
-[data-nv-widget-preview=\"true\"]{box-sizing:border-box;overflow:hidden;position:relative;\
-border-radius:var(--nv-widget-radius,22px);font-family:system-ui,-apple-system,sans-serif;}\
-[data-nv-widget-appearance=\"light\"]{--nv-widget-surface:#ffffff;--nv-widget-fg:#0f172a;\
---nv-widget-accent:#007aff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}\
-[data-nv-widget-appearance=\"dark\"]{--nv-widget-surface:#1c1c1e;--nv-widget-fg:#f8fafc;\
---nv-widget-accent:#0a84ff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}\
-[data-nv-widget-appearance=\"tinted\"]{--nv-widget-surface:rgba(28,28,30,0.72);\
+/// container-relative corner shapes, image accent modes, Lock Screen privacy redaction,
+/// monospaced digits, and smooth Live Activity state transitions (derived from [`BlurMaterial`]
+/// blur radii and clamped to `<= 2000ms`).
+pub static WIDGET_PREVIEW_CSS: LazyLock<String> = LazyLock::new(|| {
+    let tinted_blur_px = BlurMaterial::Chrome.css_blur_px();
+    let privacy_blur_px = BlurMaterial::UltraThin.css_blur_px();
+    let max_ms = MAX_WIDGET_ANIM_DURATION_MS;
+    format!(
+        "\
+[data-nv-widget-preview=\"true\"]{{box-sizing:border-box;overflow:hidden;position:relative;\
+border-radius:var(--nv-widget-radius,22px);font-family:system-ui,-apple-system,sans-serif;\
+--nv-widget-anim-dur:min(300ms,{max_ms}ms);--nv-widget-anim-ease:cubic-bezier(0.4,0,0.2,1);}}\
+[data-nv-widget-appearance=\"light\"]{{--nv-widget-surface:#ffffff;--nv-widget-fg:#0f172a;\
+--nv-widget-accent:#007aff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}}\
+[data-nv-widget-appearance=\"dark\"]{{--nv-widget-surface:#1c1c1e;--nv-widget-fg:#f8fafc;\
+--nv-widget-accent:#0a84ff;background:var(--nv-widget-surface);color:var(--nv-widget-fg);}}\
+[data-nv-widget-appearance=\"tinted\"]{{--nv-widget-surface:rgba(28,28,30,0.72);\
 --nv-widget-fg:#f8fafc;--nv-widget-accent:#60a5fa;background:var(--nv-widget-surface);\
-color:var(--nv-widget-fg);backdrop-filter:blur(20px);}\
-[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-accentable=\"true\"]{\
-color:var(--nv-widget-accent);border-color:var(--nv-widget-accent);}\
-[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"desaturated\"]{\
-filter:grayscale(1);}\
-[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented\"]{\
-filter:sepia(1) hue-rotate(180deg) saturate(2);}\
-[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented-desaturated\"]{\
-filter:grayscale(1) contrast(1.1);}\
-[data-nv-widget-container-shape=\"true\"]{border-radius:calc(var(--nv-widget-radius,22px) - 4px);}\
-[data-nv-widget-privacy-redacted=\"true\"] [data-nv-widget-privacy-sensitive=\"true\"]{\
-filter:blur(8px);user-select:none;pointer-events:none;}\
-";
+color:var(--nv-widget-fg);backdrop-filter:blur({tinted_blur_px}px);}}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-accentable=\"true\"]{{\
+color:var(--nv-widget-accent);border-color:var(--nv-widget-accent);}}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"desaturated\"]{{\
+filter:grayscale(1);}}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented\"]{{\
+filter:sepia(1) hue-rotate(180deg) saturate(2);}}\
+[data-nv-widget-appearance=\"tinted\"] [data-nv-widget-image-accent=\"accented-desaturated\"]{{\
+filter:grayscale(1) contrast(1.1);}}\
+[data-nv-widget-container-shape=\"true\"]{{border-radius:calc(var(--nv-widget-radius,22px) - 4px);}}\
+[data-nv-widget-monospaced-digit=\"true\"]{{font-variant-numeric:tabular-nums;}}\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-key],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-content-transition],\
+[data-nv-widget-preview=\"true\"] [data-nv-widget-presence-transition]{{\
+transition:background var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
+color var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
+opacity var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
+transform var(--nv-widget-anim-dur) var(--nv-widget-anim-ease),\
+border-color var(--nv-widget-anim-dur) var(--nv-widget-anim-ease);}}\
+[data-nv-widget-anim-curve=\"linear\"]{{--nv-widget-anim-ease:linear;}}\
+[data-nv-widget-anim-curve=\"ease-in\"]{{--nv-widget-anim-ease:ease-in;}}\
+[data-nv-widget-anim-curve=\"ease-out\"]{{--nv-widget-anim-ease:ease-out;}}\
+[data-nv-widget-anim-curve=\"ease-in-out\"]{{--nv-widget-anim-ease:ease-in-out;}}\
+[data-nv-widget-anim-curve=\"spring-snappy\"]{{--nv-widget-anim-ease:cubic-bezier(0.2,0.9,0.3,1.02);}}\
+[data-nv-widget-anim-curve=\"spring-gentle\"]{{--nv-widget-anim-ease:cubic-bezier(0.25,0.8,0.25,1);}}\
+[data-nv-widget-anim-curve=\"spring-bouncy\"]{{--nv-widget-anim-ease:cubic-bezier(0.34,1.45,0.64,1);}}\
+[data-nv-widget-content-transition=\"identity\"],[data-nv-widget-presence-transition=\"identity\"]{{transition:none;}}\
+[data-nv-widget-privacy-redacted=\"true\"] [data-nv-widget-privacy-sensitive=\"true\"]{{\
+filter:blur({privacy_blur_px}px);user-select:none;pointer-events:none;}}\
+@media (prefers-reduced-motion:reduce){{[data-nv-widget-preview=\"true\"] *{{transition-duration:0ms !important;}}}}\
+"
+    )
+});
 
 /// Complete SSR Studio preview payload preserving component stylesheets (`base_css`, `style_css`)
 /// alongside [`WIDGET_PREVIEW_CSS`] and the wrapped preview container HTML.
@@ -312,8 +342,8 @@ impl WidgetPreviewSurface {
 
     /// Returns the shared Studio preview stylesheet ([`WIDGET_PREVIEW_CSS`]).
     #[inline]
-    pub const fn preview_stylesheet() -> &'static str {
-        WIDGET_PREVIEW_CSS
+    pub fn preview_stylesheet() -> &'static str {
+        WIDGET_PREVIEW_CSS.as_str()
     }
 
     /// Commits incremental `NodeStore` mutations into the underlying [`WebBackend`].
@@ -346,7 +376,7 @@ impl WidgetPreviewSurface {
         WidgetPreviewSsr {
             base_css: ssr.base_css,
             style_css: ssr.style_css,
-            preview_css: WIDGET_PREVIEW_CSS,
+            preview_css: WIDGET_PREVIEW_CSS.as_str(),
             html,
         }
     }

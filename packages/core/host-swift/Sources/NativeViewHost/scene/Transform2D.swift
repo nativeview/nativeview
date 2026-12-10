@@ -22,7 +22,7 @@ public struct NvAffine2D: Equatable, Sendable {
 }
 
 /// One node's sealed `nv.transform` row (identity when the node has none).
-public struct NvTransform2D: Equatable, Sendable {
+public struct NvTransform2D: Equatable, Hashable, Sendable {
     public var translateX: Float = 0, translateY: Float = 0
     public var scaleX: Float = 1, scaleY: Float = 1
     public var rotateDeg: Float = 0

@@ -30,7 +30,7 @@ public struct NvWideColor: Equatable, Hashable, Sendable {
 }
 
 /// One color stop of a linear or radial `NvBackgroundFillView` gradient.
-public struct NvGradientStop: Equatable, Sendable {
+public struct NvGradientStop: Equatable, Hashable, Sendable {
     public let offset: Float
     public let color: Rgba
 
@@ -42,7 +42,7 @@ public struct NvGradientStop: Equatable, Sendable {
 
 /// Zero-copy validated view over an `nv.res.background_fill` payload (tags `0..=3`),
 /// bit-identical to `nativeview_tables::tables::resources::paint_res::BackgroundFillRes`.
-public enum NvBackgroundFillView: Equatable, Sendable {
+public enum NvBackgroundFillView: Equatable, Hashable, Sendable {
     case solid(Rgba)
     case wideSolid(NvWideColor)
     case linear(angleDeg: Float, stops: [NvGradientStop])

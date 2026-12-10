@@ -1,5 +1,6 @@
 import Foundation
 import NativeViewAdaptivePaintApple
+import NativeViewBlurApple
 import NativeViewHost
 import NativeViewImageApple
 import NativeViewLinkingTables
@@ -19,6 +20,8 @@ extension NvWidgetSceneLowerer {
         let interaction: TableReader?
         let accessibility: TableReader?
         let adaptivePaint: TableReader?
+        let transform: TableReader?
+        let blurSurface: TableReader?
         let widgetStyle: TableReader?
         let widgetAction: TableReader?
         let adapters: [UInt64: TableReader]
@@ -33,6 +36,8 @@ extension NvWidgetSceneLowerer {
             self.interaction = reader.table(key: NvTables.Interaction.key)
             self.accessibility = reader.table(key: NvTables.Accessibility.key)
             self.adaptivePaint = reader.table(key: NvAdaptivePaintTables.AdaptivePaint.key)
+            self.transform = reader.table(key: NvTables.Transform.key)
+            self.blurSurface = reader.table(key: NvBlurTables.BlurSurface.key)
             self.widgetStyle = reader.table(key: NvWidgetsTables.WidgetStyle.key)
             self.widgetAction = reader.table(key: NvWidgetsTables.WidgetAction.key)
             var resolved: [UInt64: TableReader] = [:]
@@ -235,7 +240,8 @@ extension NvWidgetSceneLowerer {
     internal func readNodeStyle<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
-        tables: ResolvedTables
+        tables: ResolvedTables,
+        resources: NvWidgetResourceLookup
     ) -> NvWidgetNodeStyle {
         var style = NvWidgetNodeStyle()
 
@@ -326,6 +332,14 @@ extension NvWidgetSceneLowerer {
         {
             style.accessibilityLabel = label
         }
+
+        decodeRichVisualsAndMotion(
+            reader: reader,
+            node: node,
+            tables: tables,
+            resources: resources,
+            into: &style
+        )
 
         return style
     }
