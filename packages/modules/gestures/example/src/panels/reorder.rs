@@ -6,7 +6,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{BoxShadow, FlexWrap};
+use nativeview_tables::tables::{BoxShadow, FlexWrap, UserSelect};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, View, view};
 
@@ -41,6 +41,7 @@ fn row(item: usize, strip: LocalSignal<ReorderState>, log: LocalSignal<GestureLo
                 let s = strip.get();
                 let lifted = s.lifted.is_some_and(|(i, _)| i == item);
                 let style = TypedStyle::row()
+                    .user_select(UserSelect::None)
                     .position_absolute()
                     .inset_left_px(0.0)
                     .inset_right_px(0.0)

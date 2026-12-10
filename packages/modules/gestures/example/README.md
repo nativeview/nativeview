@@ -14,7 +14,7 @@ The log at the bottom of the last panel lists the last eight transitions of ever
 the app (`source · recognizer · phase · contacts · velocity`); consecutive `Update` events of one
 recognizer collapse into one row (`Update ×12`).
 
-The app follows the system light or dark appearance (`ThemeProvider(config: ThemeConfig::new(AppBrand::Default))`).
+The app follows the light or dark appearance the host reports (`ThemeProvider(config: ThemeConfig::new(AppBrand::Default))`); the web host does not report `prefers-color-scheme` to the app, so the web page is always light.
 
 `src/state.rs` holds the rules the panels apply (transform composition, dismiss threshold,
 reorder slots, the log). The panels are in `src/panels/`.
@@ -45,6 +45,19 @@ cargo run --manifest-path packages/modules/gestures/example/Cargo.toml
 cargo run --manifest-path packages/modules/gestures/example/Cargo.toml -- --screenshot /tmp/gesture-lab.png
 ```
 
+### Web
+
+```bash
+cargo build --manifest-path packages/modules/gestures/example/Cargo.toml \
+  --lib --target wasm32-unknown-unknown --features web
+wasm-bindgen --target web --out-dir packages/modules/gestures/example/web/pkg \
+  packages/modules/gestures/example/target/wasm32-unknown-unknown/debug/nativeview_gestures_showcase.wasm
+```
+
+Serve `packages/modules/gestures/example/web/` with any static HTTP server and open
+`index.html`. The page gives the mount element a flex column, so the app's full-height scroll
+view fits the window.
+
 ## Tests
 
 ```bash
@@ -52,4 +65,13 @@ cargo run --manifest-path packages/modules/gestures/example/Cargo.toml -- --scre
 # and with surface recognition; CPU Skia render (writes gestures-showcase.png to
 # target/tmp/)
 cargo test --manifest-path packages/modules/gestures/example/Cargo.toml
+
+# Headless Chrome: DOM pointer and ctrl + wheel events through WebGestureSystem
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
+  cargo test --manifest-path packages/modules/gestures/example/Cargo.toml \
+  --target wasm32-unknown-unknown --features web --test wasm_browser
+
+# Headless Chrome with trusted CDP mouse, touch and ctrl + wheel input on the built page
+# (build web/pkg first); writes screenshots to the given directory
+node packages/modules/gestures/example/web/e2e.mjs /tmp/gesture-lab-shots
 ```

@@ -7,7 +7,7 @@ use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{Display, Overflow};
+use nativeview_tables::tables::{Display, Overflow, UserSelect};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, View, view};
 
@@ -75,6 +75,7 @@ pub fn transform_panel(log: LocalSignal<GestureLog>) -> impl View {
                     let t = use_theme();
                     TypedStyle::col()
                         .position_relative()
+                        .user_select(UserSelect::None)
                         .width_pct(100.0)
                         .height_px(250.0)
                         .align(FlexAlign::Center)

@@ -12,7 +12,7 @@ use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_gestures::{CustomEvent, EdgeSwipeRecognizer, ScreenEdge, TouchSnapshot, TwoFingerTapRecognizer};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Display;
+use nativeview_tables::tables::{Display, UserSelect};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, View, view};
 
@@ -156,6 +156,7 @@ pub fn lab_panel(log: LocalSignal<GestureLog>, edge: LocalSignal<EdgeState>) -> 
                     let p = pad.get();
                     let active = p.phase == Some(NvGesturePhase::Active);
                     TypedStyle::col()
+                        .user_select(UserSelect::None)
                         .width_pct(100.0)
                         .height_px(96.0)
                         .padding(12.0)
@@ -170,7 +171,7 @@ pub fn lab_panel(log: LocalSignal<GestureLog>, edge: LocalSignal<EdgeState>) -> 
                 Node(
                     style: move || {
                         let t = use_theme();
-                        TypedStyle::row().width_pct(100.0).height_px(6.0).radius(3.0).bg(t.surface.subtle)
+                        TypedStyle::row().width_pct(100.0).height_px(6.0).radius(3.0).bg(t.border.default)
                     },
                 ) {
                     Node(

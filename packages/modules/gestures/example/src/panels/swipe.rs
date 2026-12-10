@@ -7,7 +7,7 @@ use nativeview_gestures::SwipeDirection;
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, OverscrollBehavior, ScrollAxes};
+use nativeview_tables::tables::{Display, OverscrollBehavior, ScrollAxes, UserSelect};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, use_theme};
 use nativeview_view::{AnyView, ScrollProps, View, view};
 
@@ -51,6 +51,7 @@ fn card(i: usize, deck: LocalSignal<DeckState>, log: LocalSignal<GestureLog>) ->
                 let fade = 1.0 - (dx.abs() / (DISMISS_DISTANCE_DP * 2.5)).min(0.6);
                 let ready = dx.abs() >= DISMISS_DISTANCE_DP;
                 let style = TypedStyle::row()
+                    .user_select(UserSelect::None)
                     .width_pct(100.0)
                     .height_px(64.0)
                     .flex_shrink(0.0)
