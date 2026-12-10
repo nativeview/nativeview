@@ -84,6 +84,7 @@ mod tag;
 mod meta_toml;
 pub mod nav;
 pub mod parser;
+pub mod relative_links;
 pub mod search;
 pub mod stream;
 pub mod validate;
@@ -191,7 +192,7 @@ pub fn compile_document_with_options(
 ) -> CompiledPage {
     let (frontmatter, body, body_start_line) = parse_frontmatter(source);
     let norm_route = normalize_route(route);
-    let parsed = parse_markdown_body_with_highlighter(
+    let mut parsed = parse_markdown_body_with_highlighter(
         body,
         body_start_line,
         &frontmatter,
@@ -224,6 +225,12 @@ pub fn compile_document_with_options(
             })
             .unwrap_or_default()
     });
+
+    // Generated pages (API reference) have no source file to be relative to.
+    if !source_path.is_empty() {
+        let base = relative_links::link_base(&norm_route, source_path);
+        relative_links::resolve_relative_links(&mut parsed.blocks, &base);
+    }
 
     CompiledPage {
         route: norm_route,

@@ -793,12 +793,20 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
     for route in &routes_to_check {
         let ssr = render_nv_docs_ssr(route, "", DocsViewport::desktop_default())
             .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
-        let mut rest = ssr.html.as_str();
-        while let Some(pos) = rest.find("href=\"") {
-            let after = &rest[pos + 6..];
+        let html = ssr.html.as_str();
+        let mut offset = 0;
+        while let Some(found) = html[offset..].find("href=\"") {
+            let pos = offset + found;
+            // Only attributes count: escaped markup in text (`&lt;link href="…"&gt;` in inline
+            // code) sits after a `>` with no `<` since.
+            let in_tag = html[..pos].rfind('<') > html[..pos].rfind('>');
+            let after = &html[pos + 6..];
             let Some(end) = after.find('"') else { break };
             let href = &after[..end];
-            rest = &after[end + 1..];
+            offset = pos + 6 + end + 1;
+            if !in_tag {
+                continue;
+            }
 
             if href.is_empty()
                 || href.starts_with('#')
