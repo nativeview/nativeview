@@ -1,0 +1,374 @@
+//! Internal engine state and signal synchronization for [`super::SliverController`].
+
+use core::ops::Range;
+
+use nativeview_reactive::{LocalSignal, batch, untrack};
+
+use crate::anchor::UserScrollState;
+use crate::estimator::{ItemKey, ItemType};
+use crate::layout::{Axis, Direction, ItemCatalog, ViewportGeometry};
+use crate::px::{Px16, Px16Sum};
+use crate::sliver::{
+    SliverAnchorSnapshot, SliverCatalogProvider, SliverCoordinator, SliverCoordinatorConfig,
+    SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
+};
+use crate::view::engine_types::{
+    CallbackCatalog, ScrollCommand, next_nonzero_seq, resolve_key_index,
+};
+use crate::view::sliver::controller::SliverControllerConfig;
+use crate::view::sliver::descriptors::SliverRenderSpec;
+
+/// Composite stable identity key for a mounted child item inside a sliver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SliverItemKey {
+    pub sliver_key: ItemKey,
+    pub item_key: ItemKey,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BoxSliverSignals {
+    pub main_offset: LocalSignal<f32>,
+    pub fixed_extent: LocalSignal<Option<f32>>,
+    pub is_pinned: LocalSignal<bool>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SliverItemSignals {
+    pub sliver_index: LocalSignal<usize>,
+    pub item_index: LocalSignal<usize>,
+    pub item_type: ItemType,
+    pub main_offset: LocalSignal<f32>,
+    pub cross_offset: LocalSignal<f32>,
+    pub cross_size: LocalSignal<f32>,
+    pub fixed_main_size: LocalSignal<Option<f32>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SliverSignals {
+    pub scroll_offset: LocalSignal<f64>,
+    pub total_extent: LocalSignal<f64>,
+    pub viewport_main: LocalSignal<f32>,
+    pub viewport_cross: LocalSignal<f32>,
+    pub sliver_count: LocalSignal<usize>,
+    pub visible_sliver_range: LocalSignal<Range<usize>>,
+    pub scroll_cmd: LocalSignal<ScrollCommand>,
+    pub box_keys: LocalSignal<Vec<ItemKey>>,
+    pub item_keys: LocalSignal<Vec<SliverItemKey>>,
+    pub sticky_placements: LocalSignal<Vec<SliverStickyPlacement>>,
+}
+
+struct SliverCatalogs {
+    scratch: Vec<Option<CallbackCatalog>>,
+}
+
+impl SliverCatalogs {
+    fn build(specs: &[SliverRenderSpec], lens: &[usize]) -> Self {
+        let mut scratch = Vec::with_capacity(specs.len());
+        for (i, spec) in specs.iter().enumerate() {
+            let entry = match spec {
+                SliverRenderSpec::Items {
+                    get_key,
+                    get_item_type,
+                    ..
+                } if get_key.is_some() || get_item_type.is_some() => Some(CallbackCatalog {
+                    len: lens.get(i).copied().unwrap_or(0),
+                    get_key: *get_key,
+                    get_item_type: *get_item_type,
+                }),
+                _ => None,
+            };
+            scratch.push(entry);
+        }
+        Self { scratch }
+    }
+}
+
+impl SliverCatalogProvider for SliverCatalogs {
+    #[inline]
+    fn catalog_for(&self, sliver_index: usize) -> Option<&dyn ItemCatalog> {
+        self.scratch
+            .get(sliver_index)
+            .and_then(|o| o.as_ref().map(|c| c as &dyn ItemCatalog))
+    }
+}
+
+pub(crate) struct SliverEngine {
+    pub config: SliverControllerConfig,
+    pub coordinator: SliverCoordinator,
+    pub specs: Vec<SliverRenderSpec>,
+    sliver_lens_scratch: Vec<usize>,
+    pub buffers: SliverSliceBuffers,
+    pub last_slice: SliverSlice,
+    pub viewport_main_px16: Px16,
+    pub viewport_cross_px16: Px16,
+    pub scroll_px16: Px16Sum,
+    pub user_state: UserScrollState,
+    pub last_emitted_scroll: Option<Px16Sum>,
+    req_seq: u32,
+    next_box_keys: Vec<ItemKey>,
+    next_item_keys: Vec<SliverItemKey>,
+    pub mounted_boxes: Vec<(ItemKey, BoxSliverSignals)>,
+    pub mounted_items: Vec<(SliverItemKey, SliverItemSignals)>,
+}
+
+impl SliverEngine {
+    pub(crate) fn new(config: SliverControllerConfig) -> Self {
+        let coord_cfg = SliverCoordinatorConfig {
+            axis: config.axis,
+            direction: config.direction,
+            sliver_gap_px16: Px16::from_f32(config.sliver_gap),
+            padding_start_px16: Px16::from_f32(config.padding_start),
+            padding_end_px16: Px16::from_f32(config.padding_end),
+            sticky_mode: config.sticky_mode,
+        };
+        Self {
+            config,
+            coordinator: SliverCoordinator::new(coord_cfg),
+            specs: Vec::new(),
+            sliver_lens_scratch: Vec::new(),
+            buffers: SliverSliceBuffers::with_capacity(16, 128, 8),
+            last_slice: SliverSlice::default(),
+            viewport_main_px16: Px16::ZERO,
+            viewport_cross_px16: Px16::ZERO,
+            scroll_px16: Px16Sum::ZERO,
+            user_state: UserScrollState::Idle,
+            last_emitted_scroll: None,
+            req_seq: 0,
+            next_box_keys: Vec::with_capacity(16),
+            next_item_keys: Vec::with_capacity(128),
+            mounted_boxes: Vec::with_capacity(16),
+            mounted_items: Vec::with_capacity(128),
+        }
+    }
+
+    pub(crate) fn sliver_index_by_key(&self, key: ItemKey) -> Option<usize> {
+        (0..self.coordinator.sliver_count()).find(|&i| self.coordinator.sliver_key(i) == Some(key))
+    }
+
+    fn resolve_item_key_in_sliver(
+        &self,
+        sliver_idx: usize,
+        item_key: ItemKey,
+        hint: usize,
+    ) -> Option<usize> {
+        let len = self.coordinator.sliver(sliver_idx)?.item_len();
+        match self.specs.get(sliver_idx)? {
+            SliverRenderSpec::Items {
+                get_key,
+                get_item_type,
+                ..
+            } => {
+                let cat = CallbackCatalog {
+                    len,
+                    get_key: *get_key,
+                    get_item_type: *get_item_type,
+                };
+                resolve_key_index(&cat, item_key, hint, 0)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn visual_offset(&self, logical_start: Px16Sum, size: Px16, total: Px16Sum) -> f32 {
+        match (self.config.axis, self.config.direction) {
+            (Axis::Horizontal, Direction::Rtl) => total
+                .saturating_sub(logical_start)
+                .saturating_sub_px16(size)
+                .to_f32(),
+            _ => logical_start.to_f32(),
+        }
+    }
+
+    pub(crate) fn capture_mvcp_if_eligible(&self) -> Option<SliverAnchorSnapshot> {
+        if self.config.mvcp_enabled
+            && self.user_state == UserScrollState::Idle
+            && self.scroll_px16.raw() > 0
+        {
+            self.coordinator
+                .capture_anchor(self.scroll_px16, &self.buffers, false)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn restore_mvcp(&mut self, snap: Option<SliverAnchorSnapshot>) -> bool {
+        let Some(anchor) = snap else {
+            return false;
+        };
+        let restored =
+            self.coordinator
+                .restore_anchor(anchor, self.viewport_main_px16, |s_idx, k, hint| {
+                    self.resolve_item_key_in_sliver(s_idx, k, hint)
+                });
+        if let Some(target) = restored
+            && target.abs_diff(self.scroll_px16).raw() > u64::from(Px16::HYSTERESIS.raw())
+        {
+            self.scroll_px16 = target;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn sync(&mut self, signals: SliverSignals, emit_scroll_cmd: bool) {
+        let total = self.coordinator.total_extent();
+        let max_scroll = total.saturating_sub_px16(self.viewport_main_px16);
+        self.scroll_px16 = self.scroll_px16.min(max_scroll);
+
+        self.sliver_lens_scratch.clear();
+        for i in 0..self.coordinator.sliver_count() {
+            let len = self.coordinator.sliver(i).map_or(0, SliverKind::item_len);
+            self.sliver_lens_scratch.push(len);
+        }
+        let catalogs = SliverCatalogs::build(&self.specs, &self.sliver_lens_scratch);
+        let ov = Px16::from_f32(self.config.overscan_px);
+        let vp = ViewportGeometry::new(
+            self.scroll_px16,
+            self.viewport_main_px16,
+            self.viewport_cross_px16,
+            ov,
+            ov,
+        );
+        self.last_slice = self
+            .coordinator
+            .compute_slice(&vp, &catalogs, &mut self.buffers);
+
+        self.next_box_keys.clear();
+        for active in &self.buffers.active_slivers {
+            if matches!(
+                self.coordinator.sliver(active.sliver_index),
+                Some(SliverKind::Box { .. } | SliverKind::StickyHeader { .. })
+            ) {
+                self.next_box_keys.push(active.sliver_key);
+            }
+        }
+        self.next_item_keys.clear();
+        for placed in &self.buffers.items {
+            self.next_item_keys.push(SliverItemKey {
+                sliver_key: placed.sliver_key,
+                item_key: placed.local.key,
+            });
+        }
+
+        let next_cmd = if emit_scroll_cmd {
+            self.req_seq = next_nonzero_seq(self.req_seq);
+            self.last_emitted_scroll = Some(self.scroll_px16);
+            let target = self.scroll_px16.to_f32();
+            match self.config.axis {
+                Axis::Vertical => ScrollCommand {
+                    req_x: None,
+                    req_y: Some(target),
+                    seq: self.req_seq,
+                },
+                Axis::Horizontal => ScrollCommand {
+                    req_x: Some(target),
+                    req_y: None,
+                    seq: self.req_seq,
+                },
+            }
+        } else {
+            untrack(|| signals.scroll_cmd.get())
+        };
+
+        let scroll_f64 = self.scroll_px16.to_f64();
+        let total_f64 = self.last_slice.total_extent_px16.to_f64();
+        let vp_m = self.viewport_main_px16.to_f32();
+        let vp_c = self.viewport_cross_px16.to_f32();
+        let s_cnt = self.coordinator.sliver_count();
+        let s_range = self.last_slice.first_sliver..self.last_slice.end_sliver;
+
+        batch(|| {
+            if (untrack(|| signals.scroll_offset.get()) - scroll_f64).abs() > 1e-6 {
+                signals.scroll_offset.set(scroll_f64);
+            }
+            if (untrack(|| signals.total_extent.get()) - total_f64).abs() > 1e-6 {
+                signals.total_extent.set(total_f64);
+            }
+            if (untrack(|| signals.viewport_main.get()) - vp_m).abs() > 1e-4 {
+                signals.viewport_main.set(vp_m);
+            }
+            if (untrack(|| signals.viewport_cross.get()) - vp_c).abs() > 1e-4 {
+                signals.viewport_cross.set(vp_c);
+            }
+            if untrack(|| signals.sliver_count.get()) != s_cnt {
+                signals.sliver_count.set(s_cnt);
+            }
+            if untrack(|| signals.visible_sliver_range.get()) != s_range {
+                signals.visible_sliver_range.set(s_range);
+            }
+            if untrack(|| signals.scroll_cmd.get()) != next_cmd {
+                signals.scroll_cmd.set(next_cmd);
+            }
+
+            for &(skey, sigs) in &self.mounted_boxes {
+                if let Some(active) = self
+                    .buffers
+                    .active_slivers
+                    .iter()
+                    .find(|a| a.sliver_key == skey)
+                {
+                    let off = self.visual_offset(
+                        active.global_offset_px16,
+                        active.extent_px16.saturating_to_px16(),
+                        self.last_slice.total_extent_px16,
+                    );
+                    if (untrack(|| sigs.main_offset.get()) - off).abs() > 1e-4 {
+                        sigs.main_offset.set(off);
+                    }
+                    let pinned = self
+                        .buffers
+                        .sticky_headers
+                        .iter()
+                        .any(|st| st.sliver_key == skey && st.is_pinned);
+                    if untrack(|| sigs.is_pinned.get()) != pinned {
+                        sigs.is_pinned.set(pinned);
+                    }
+                }
+            }
+
+            for &(ikey, sigs) in &self.mounted_items {
+                if let Some(placed) =
+                    self.buffers.items.iter().find(|it| {
+                        it.sliver_key == ikey.sliver_key && it.local.key == ikey.item_key
+                    })
+                {
+                    if untrack(|| sigs.sliver_index.get()) != placed.sliver_index {
+                        sigs.sliver_index.set(placed.sliver_index);
+                    }
+                    if untrack(|| sigs.item_index.get()) != placed.local.index {
+                        sigs.item_index.set(placed.local.index);
+                    }
+                    let off = self.visual_offset(
+                        placed.global_main_offset_px16,
+                        placed.local.main_size_px16,
+                        self.last_slice.total_extent_px16,
+                    );
+                    if (untrack(|| sigs.main_offset.get()) - off).abs() > 1e-4 {
+                        sigs.main_offset.set(off);
+                    }
+                    let co = placed.local.cross_offset_px16.to_f32();
+                    if (untrack(|| sigs.cross_offset.get()) - co).abs() > 1e-4 {
+                        sigs.cross_offset.set(co);
+                    }
+                    let cs = placed.local.cross_size_px16.to_f32();
+                    if (untrack(|| sigs.cross_size.get()) - cs).abs() > 1e-4 {
+                        sigs.cross_size.set(cs);
+                    }
+                }
+            }
+
+            sync_vec(signals.box_keys, &self.next_box_keys);
+            sync_vec(signals.item_keys, &self.next_item_keys);
+            sync_vec(signals.sticky_placements, &self.buffers.sticky_headers);
+        });
+    }
+}
+
+fn sync_vec<T: Copy + PartialEq + 'static>(sig: LocalSignal<Vec<T>>, next: &[T]) {
+    let changed = untrack(|| sig.with(|cur| cur.as_slice() != next));
+    if changed {
+        sig.with_mut(|cur| {
+            cur.clear();
+            cur.extend_from_slice(next);
+        });
+    }
+}

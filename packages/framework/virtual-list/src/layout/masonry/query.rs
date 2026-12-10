@@ -1,5 +1,6 @@
 //! [`VirtualLayout`] queries and 2D spatial keyboard navigation for [`super::MasonryLayout`].
 
+use crate::layout::grid::ItemSpanProvider;
 use crate::layout::masonry::MasonryLayout;
 use crate::layout::{
     Axis, Direction, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
@@ -21,7 +22,6 @@ impl MasonryLayout {
                 return;
             }
             let pos = entries.partition_point(|e| e.main_end <= target_mid);
-
             // Walk backward from `pos` until finding the first entry covering `target_col`
             // (or until distance can no longer improve on `best`).
             let mut back = pos;
@@ -39,9 +39,9 @@ impl MasonryLayout {
                 let c0 = rect.col_start as usize;
                 let c1 = c0 + rect.col_span as usize;
                 if target_col >= c0 && target_col < c1 {
-                    let mid = e.main_start.saturating_add(Px16Sum(
-                        u64::from(rect.main_size_px16.raw()) / 2,
-                    ));
+                    let mid = e
+                        .main_start
+                        .saturating_add(Px16Sum(u64::from(rect.main_size_px16.raw()) / 2));
                     let dist = mid.abs_diff(target_mid).raw();
                     if best.is_none_or(|(_, d)| dist < d) {
                         *best = Some((idx, dist));
@@ -534,5 +534,107 @@ impl VirtualLayout for MasonryLayout {
                 }
             }
         }
+    }
+
+    #[inline(always)]
+    fn active_columns(&self) -> usize {
+        self.active_columns
+    }
+
+    #[inline(always)]
+    fn is_dirty(&self) -> bool {
+        MasonryLayout::is_dirty(self)
+    }
+
+    #[inline]
+    fn sync_sizes(&mut self, sizes: &SizeModel) {
+        self.sync(sizes);
+    }
+
+    #[inline]
+    fn on_item_measured(&mut self, index: usize, sizes: &SizeModel, max_chunk: usize) -> bool {
+        if max_chunk == 0 {
+            MasonryLayout::on_item_measured(self, index, sizes);
+            true
+        } else {
+            self.on_item_measured_chunked(index, sizes, max_chunk)
+        }
+    }
+
+    #[inline]
+    fn recompute_chunk(&mut self, sizes: &SizeModel, max_chunk: usize) -> bool {
+        if max_chunk == 0 {
+            self.flush_dirty(sizes);
+            true
+        } else {
+            MasonryLayout::recompute_chunk(self, sizes, max_chunk)
+        }
+    }
+
+    #[inline]
+    fn on_prepend(&mut self, count: usize, sizes: &SizeModel) {
+        self.prepend_preserving_columns(count, sizes);
+    }
+
+    #[inline]
+    fn on_insert_at(&mut self, index: usize, count: usize, sizes: &SizeModel) {
+        self.insert_at(index, count, sizes);
+    }
+
+    #[inline]
+    fn on_remove_at(&mut self, index: usize, count: usize, sizes: &SizeModel) {
+        self.remove_at(index, count, sizes);
+    }
+
+    #[inline]
+    fn on_cross_axis_resize(
+        &mut self,
+        new_cross_px16: Px16,
+        sizes: &SizeModel,
+        anchor_index: Option<usize>,
+        anchor_edge_offset_px16: i64,
+        viewport_main_px16: Px16,
+    ) -> (bool, Option<Px16Sum>) {
+        let prev_cols = self.active_columns;
+        match anchor_index {
+            Some(idx) => {
+                let preserved = self.resize_cross_axis(
+                    new_cross_px16,
+                    sizes,
+                    idx,
+                    anchor_edge_offset_px16,
+                    viewport_main_px16,
+                );
+                (
+                    self.active_columns != prev_cols || preserved.is_some(),
+                    preserved,
+                )
+            }
+            None => {
+                let changed = self.set_columns_for_width(new_cross_px16, sizes);
+                (changed, None)
+            }
+        }
+    }
+
+    #[inline]
+    fn set_item_span(&mut self, index: usize, span: usize, sizes: &SizeModel) {
+        MasonryLayout::set_item_span(self, index, span, sizes);
+    }
+
+    #[inline]
+    fn set_spans_from_provider(&mut self, provider: &dyn ItemSpanProvider, sizes: &SizeModel) {
+        MasonryLayout::set_spans_from_provider(self, provider, sizes);
+    }
+
+    #[inline]
+    fn clear_spans(&mut self, sizes: &SizeModel) {
+        struct UnitSpan;
+        impl ItemSpanProvider for UnitSpan {
+            fn col_span(&self, _index: usize, _columns: usize) -> usize {
+                1
+            }
+        }
+        MasonryLayout::set_spans_from_provider(self, &UnitSpan, sizes);
     }
 }

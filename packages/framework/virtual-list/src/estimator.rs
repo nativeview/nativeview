@@ -1,6 +1,6 @@
 //! Item identity, layout signatures, per-type running averages, and signature-checked LRU cache.
 
-use nativeview_hash::{Xxh64Hasher, PRIME1, xxh64};
+use nativeview_hash::{PRIME1, Xxh64Hasher, xxh64};
 
 use crate::px::{MIN_ITEM_PX16, Px16};
 
@@ -32,6 +32,20 @@ impl ItemKey {
     #[inline]
     pub const fn from_str_hash(text: &str) -> Self {
         Self(xxh64(text.as_bytes(), 0))
+    }
+}
+
+impl From<u64> for ItemKey {
+    #[inline(always)]
+    fn from(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+impl From<&str> for ItemKey {
+    #[inline]
+    fn from(text: &str) -> Self {
+        Self::from_str_hash(text)
     }
 }
 
@@ -235,9 +249,10 @@ impl MultiTypeAverageWindow {
         }
         match self.extra.binary_search_by_key(&item_type, |&(t, _)| t) {
             Ok(pos) => self.extra[pos].1.set_fallback(fallback),
-            Err(pos) => self
-                .extra
-                .insert(pos, (item_type, AverageWindow::new(fallback, self.window_size))),
+            Err(pos) => self.extra.insert(
+                pos,
+                (item_type, AverageWindow::new(fallback, self.window_size)),
+            ),
         }
     }
 

@@ -47,9 +47,9 @@ fn build_harness(
                 .controller(ctrl)
                 .viewport_override(400.0)
                 .test_id("perf-list")
-                .render_item(|idx| {
+                .render_item(|idx: usize| {
                     Node::new()
-                        .child(Text(if idx % 2 == 0 { "even" } else { "odd" }))
+                        .child(Text(if idx.is_multiple_of(2) { "even" } else { "odd" }))
                         .into_any_view()
                 })
                 .build(),
@@ -59,7 +59,13 @@ fn build_harness(
                 .test_id("perf-list")
                 .render_recycled_item(|slot: RecycledSlot| {
                     Node::new()
-                        .child(Text(move || if slot.index.get() % 2 == 0 { "even" } else { "odd" }))
+                        .child(Text(move || {
+                            if slot.index.get().is_multiple_of(2) {
+                                "even"
+                            } else {
+                                "odd"
+                            }
+                        }))
                         .into_any_view()
                 })
                 .build(),

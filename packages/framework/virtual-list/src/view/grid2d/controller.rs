@@ -1,0 +1,475 @@
+//! Reactive [`VirtualGrid2DController`] and [`Grid2DControllerConfig`] for [`super::VirtualGrid2D`].
+
+use core::ops::Range;
+
+use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
+
+use crate::layout::{
+    CellCoord, CellPin, Direction, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
+};
+use crate::px::{Px16, Px16Sum};
+use crate::view::engine_types::{ScrollCommand, sanitize_nonneg_f64};
+use crate::view::grid2d::engine::{CellSignals, Grid2DEngine, Grid2DSignals};
+
+/// Configuration for [`VirtualGrid2DController::new`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid2DControllerConfig {
+    /// Total number of rows.
+    pub row_count: usize,
+    /// Total number of columns.
+    pub col_count: usize,
+    /// Default height for unmeasured rows in logical pixels (default `36.0`).
+    pub default_row_height: f32,
+    /// Default width for unmeasured columns in logical pixels (default `120.0`).
+    pub default_col_width: f32,
+    /// Vertical gap between consecutive rows in logical pixels.
+    pub row_gap: f32,
+    /// Horizontal gap between consecutive columns in logical pixels.
+    pub col_gap: f32,
+    /// Top padding before row `0` in logical pixels.
+    pub padding_top: f32,
+    /// Bottom padding after the last row in logical pixels.
+    pub padding_bottom: f32,
+    /// Left padding before column `0` in logical pixels.
+    pub padding_left: f32,
+    /// Right padding after the last column in logical pixels.
+    pub padding_right: f32,
+    /// Number of leading rows pinned at the top edge.
+    pub frozen_rows: usize,
+    /// Number of leading columns pinned at the leading edge.
+    pub frozen_cols: usize,
+    /// Extra scrollable rows mounted before and after the visible band (default `2`).
+    pub overscan_rows: usize,
+    /// Extra scrollable columns mounted before and after the visible band (default `2`).
+    pub overscan_cols: usize,
+    /// Inline layout direction (`Ltr` default or `Rtl`).
+    pub direction: Direction,
+}
+
+impl Default for Grid2DControllerConfig {
+    fn default() -> Self {
+        Self {
+            row_count: 0,
+            col_count: 0,
+            default_row_height: 36.0,
+            default_col_width: 120.0,
+            row_gap: 0.0,
+            col_gap: 0.0,
+            padding_top: 0.0,
+            padding_bottom: 0.0,
+            padding_left: 0.0,
+            padding_right: 0.0,
+            frozen_rows: 0,
+            frozen_cols: 0,
+            overscan_rows: 2,
+            overscan_cols: 2,
+            direction: Direction::Ltr,
+        }
+    }
+}
+
+impl Grid2DControllerConfig {
+    pub(crate) fn to_layout_config(self) -> Grid2DConfig {
+        Grid2DConfig {
+            default_row_height_px16: Px16::from_f32_item(self.default_row_height),
+            default_col_width_px16: Px16::from_f32_item(self.default_col_width),
+            row_gap_px16: Px16::from_f32(self.row_gap),
+            col_gap_px16: Px16::from_f32(self.col_gap),
+            padding_top_px16: Px16::from_f32(self.padding_top),
+            padding_bottom_px16: Px16::from_f32(self.padding_bottom),
+            padding_left_px16: Px16::from_f32(self.padding_left),
+            padding_right_px16: Px16::from_f32(self.padding_right),
+            frozen_rows: self.frozen_rows,
+            frozen_cols: self.frozen_cols,
+            direction: self.direction,
+        }
+    }
+}
+
+/// `Copy` reactive controller handle driving a [`super::VirtualGrid2D`].
+#[derive(Clone, Copy)]
+pub struct VirtualGrid2DController {
+    engine: StoredValue<Grid2DEngine>,
+    signals: Grid2DSignals,
+}
+
+impl VirtualGrid2DController {
+    /// Creates a [`VirtualGrid2DController`] from `config`.
+    pub fn new(config: Grid2DControllerConfig) -> Self {
+        let eng = Grid2DEngine::new(config);
+        let signals = Grid2DSignals {
+            scroll_x: LocalSignal::new(0.0),
+            scroll_y: LocalSignal::new(0.0),
+            total_width: LocalSignal::new(eng.layout.total_width().to_f64()),
+            total_height: LocalSignal::new(eng.layout.total_height().to_f64()),
+            viewport_width: LocalSignal::new(0.0),
+            viewport_height: LocalSignal::new(0.0),
+            visible_rows: LocalSignal::new(0..0),
+            visible_cols: LocalSignal::new(0..0),
+            row_count: LocalSignal::new(eng.layout.row_count()),
+            col_count: LocalSignal::new(eng.layout.col_count()),
+            frozen_rows_extent: LocalSignal::new(eng.layout.frozen_rows_extent().to_f32()),
+            frozen_cols_extent: LocalSignal::new(eng.layout.frozen_cols_extent().to_f32()),
+            scroll_cmd: LocalSignal::new(ScrollCommand::default()),
+            body_keys: LocalSignal::new(Vec::with_capacity(128)),
+            frozen_row_keys: LocalSignal::new(Vec::with_capacity(32)),
+            frozen_col_keys: LocalSignal::new(Vec::with_capacity(32)),
+            frozen_corner_keys: LocalSignal::new(Vec::with_capacity(8)),
+        };
+        Self {
+            engine: StoredValue::new(eng),
+            signals,
+        }
+    }
+
+    /// Shorthand creating a `row_count × col_count` controller with default configuration.
+    pub fn with_counts(row_count: usize, col_count: usize) -> Self {
+        Self::new(Grid2DControllerConfig {
+            row_count,
+            col_count,
+            ..Grid2DControllerConfig::default()
+        })
+    }
+
+    /// Current horizontal logical scroll offset in pixels.
+    #[inline]
+    pub fn scroll_x(self) -> ReadSignal<f64> {
+        self.signals.scroll_x.read_only()
+    }
+
+    /// Current vertical logical scroll offset in pixels.
+    #[inline]
+    pub fn scroll_y(self) -> ReadSignal<f64> {
+        self.signals.scroll_y.read_only()
+    }
+
+    /// Total scrollable horizontal extent in pixels.
+    #[inline]
+    pub fn total_width(self) -> ReadSignal<f64> {
+        self.signals.total_width.read_only()
+    }
+
+    /// Total scrollable vertical extent in pixels.
+    #[inline]
+    pub fn total_height(self) -> ReadSignal<f64> {
+        self.signals.total_height.read_only()
+    }
+
+    /// Measured (or overridden) viewport width in pixels.
+    #[inline]
+    pub fn viewport_width(self) -> ReadSignal<f32> {
+        self.signals.viewport_width.read_only()
+    }
+
+    /// Measured (or overridden) viewport height in pixels.
+    #[inline]
+    pub fn viewport_height(self) -> ReadSignal<f32> {
+        self.signals.viewport_height.read_only()
+    }
+
+    /// Visible scrollable row index range (including overscan).
+    #[inline]
+    pub fn visible_rows(self) -> ReadSignal<Range<usize>> {
+        self.signals.visible_rows.read_only()
+    }
+
+    /// Visible scrollable column index range (including overscan).
+    #[inline]
+    pub fn visible_cols(self) -> ReadSignal<Range<usize>> {
+        self.signals.visible_cols.read_only()
+    }
+
+    /// Total row count.
+    #[inline]
+    pub fn row_count(self) -> ReadSignal<usize> {
+        self.signals.row_count.read_only()
+    }
+
+    /// Total column count.
+    #[inline]
+    pub fn col_count(self) -> ReadSignal<usize> {
+        self.signals.col_count.read_only()
+    }
+
+    /// Programmatically scrolls `(row, col)` into view along both axes, clearing frozen headers.
+    pub fn scroll_to_cell(
+        self,
+        row: usize,
+        col: usize,
+        align_x: ScrollAlign,
+        align_y: ScrollAlign,
+    ) {
+        self.engine.with_mut(|eng| {
+            let Some((tx, ty)) = eng.layout.scroll_target_for_cell(
+                row,
+                col,
+                align_x,
+                align_y,
+                eng.viewport_width_px16,
+                eng.viewport_height_px16,
+                eng.scroll_x_px16,
+                eng.scroll_y_px16,
+            ) else {
+                return;
+            };
+            eng.scroll_x_px16 = tx;
+            eng.scroll_y_px16 = ty;
+            eng.sync(self.signals, true);
+        });
+    }
+
+    /// Programmatically jumps to logical `(x, y)` scroll offsets, clamped to scrollable bounds.
+    pub fn scroll_to_offset(self, x: f64, y: f64) {
+        self.engine.with_mut(|eng| {
+            eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
+            eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));
+            eng.sync(self.signals, true);
+        });
+    }
+
+    /// Sets the height of `row` in logical pixels in O(log R).
+    pub fn set_row_height(self, row: usize, height_px: f32) {
+        if !height_px.is_finite() || height_px <= 0.0 {
+            return;
+        }
+        self.engine.with_mut(|eng| {
+            if eng
+                .layout
+                .set_row_height(row, Px16::from_f32_item(height_px))
+                .is_some()
+            {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Reverts `row` back to the default row height.
+    pub fn clear_row_height(self, row: usize) {
+        self.engine.with_mut(|eng| {
+            if eng.layout.clear_row_height(row) {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Sets the width of `col` in logical pixels in O(log C).
+    pub fn set_col_width(self, col: usize, width_px: f32) {
+        if !width_px.is_finite() || width_px <= 0.0 {
+            return;
+        }
+        self.engine.with_mut(|eng| {
+            if eng
+                .layout
+                .set_col_width(col, Px16::from_f32_item(width_px))
+                .is_some()
+            {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Reverts `col` back to the default column width.
+    pub fn clear_col_width(self, col: usize) {
+        self.engine.with_mut(|eng| {
+            if eng.layout.clear_col_width(col) {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Updates row and column counts.
+    pub fn set_dimensions(self, row_count: usize, col_count: usize) {
+        self.engine.with_mut(|eng| {
+            let mut changed = false;
+            if eng.layout.row_count() != row_count {
+                eng.layout.reset_rows(row_count);
+                changed = true;
+            }
+            if eng.layout.col_count() != col_count {
+                eng.layout.reset_cols(col_count);
+                changed = true;
+            }
+            if changed {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Updates frozen leading row and column counts.
+    pub fn set_frozen(self, frozen_rows: usize, frozen_cols: usize) {
+        self.engine.with_mut(|eng| {
+            let cfg = eng.layout.config();
+            if cfg.frozen_rows != frozen_rows || cfg.frozen_cols != frozen_cols {
+                eng.layout.set_frozen(frozen_rows, frozen_cols);
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    /// Effective height of `row` in logical pixels.
+    pub fn row_height(self, row: usize) -> f32 {
+        self.engine.with(|eng| eng.layout.row_height(row).to_f32())
+    }
+
+    /// Effective width of `col` in logical pixels.
+    pub fn col_width(self, col: usize) -> f32 {
+        self.engine.with(|eng| eng.layout.col_width(col).to_f32())
+    }
+
+    /// Exact placement of `coord` at the current scroll offset, or `None` if out of bounds.
+    pub fn cell_rect(self, coord: CellCoord) -> Option<PlacedCell> {
+        self.engine.with(|eng| {
+            eng.layout
+                .cell_rect(coord, eng.scroll_x_px16, eng.scroll_y_px16)
+        })
+    }
+
+    /// Snapshot of all currently visible (frozen + scrollable) [`PlacedCell`] entries.
+    pub fn visible_cells(self) -> Vec<PlacedCell> {
+        self.engine.with(|eng| {
+            let mut out = Vec::with_capacity(eng.frozen_buf.len() + eng.body_buf.len());
+            out.extend_from_slice(&eng.frozen_buf);
+            out.extend_from_slice(&eng.body_buf);
+            out
+        })
+    }
+
+    /// Snapshot of currently visible scrollable body [`PlacedCell`] entries.
+    pub fn visible_body_cells(self) -> Vec<PlacedCell> {
+        self.engine.with(|eng| eng.body_buf.clone())
+    }
+
+    /// Snapshot of currently visible frozen header/column/corner [`PlacedCell`] entries.
+    pub fn visible_frozen_cells(self) -> Vec<PlacedCell> {
+        self.engine.with(|eng| eng.frozen_buf.clone())
+    }
+
+    /// Resolves 2D keyboard navigation from `current` in `dir`.
+    pub fn navigate(self, current: CellCoord, dir: NavDirection) -> Option<CellCoord> {
+        self.engine
+            .with(|eng| eng.layout.navigate(current, dir, eng.viewport_height_px16))
+    }
+
+    /// Current monotonic `Scroll::requested_scroll_seq` value.
+    pub fn requested_scroll_seq(self) -> u32 {
+        untrack(|| self.signals.scroll_cmd.get().seq)
+    }
+
+    pub(crate) fn signals(self) -> Grid2DSignals {
+        self.signals
+    }
+
+    pub(crate) fn direction(self) -> Direction {
+        self.engine.with(|eng| eng.layout.config().direction)
+    }
+
+    pub(crate) fn on_viewport_layout(self, width: f32, height: f32) {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return;
+        }
+        self.engine.with_mut(|eng| {
+            let nw = Px16::from_f32(width);
+            let nh = Px16::from_f32(height);
+            if nw == eng.viewport_width_px16 && nh == eng.viewport_height_px16 {
+                return;
+            }
+            eng.viewport_width_px16 = nw;
+            eng.viewport_height_px16 = nh;
+            eng.sync(self.signals, false);
+        });
+    }
+
+    pub(crate) fn on_host_scroll(self, x: f64, y: f64) {
+        self.engine.with_mut(|eng| {
+            let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
+            let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
+            if let Some((ex, ey)) = eng.last_emitted_scroll {
+                let tol = u64::from(Px16::HYSTERESIS.raw());
+                if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
+                    eng.last_emitted_scroll = None;
+                    return;
+                }
+            }
+            eng.last_emitted_scroll = None;
+            if nx == eng.scroll_x_px16 && ny == eng.scroll_y_px16 {
+                return;
+            }
+            eng.scroll_x_px16 = nx;
+            eng.scroll_y_px16 = ny;
+            eng.sync(self.signals, false);
+        });
+    }
+
+    pub(crate) fn on_cell_layout(
+        self,
+        coord: CellCoord,
+        width: f32,
+        height: f32,
+        auto_rows: bool,
+        auto_cols: bool,
+    ) {
+        if !auto_rows && !auto_cols {
+            return;
+        }
+        self.engine.with_mut(|eng| {
+            let mut changed = false;
+            if auto_rows && height.is_finite() && height > 0.0 {
+                let m = Px16::from_f32_item(height);
+                let cur = eng.layout.row_height(coord.row);
+                if m.abs_diff(cur).raw() > Px16::HYSTERESIS.raw() && m > cur {
+                    let _ = eng.layout.set_row_height(coord.row, m);
+                    changed = true;
+                }
+            }
+            if auto_cols && width.is_finite() && width > 0.0 {
+                let m = Px16::from_f32_item(width);
+                let cur = eng.layout.col_width(coord.col);
+                if m.abs_diff(cur).raw() > Px16::HYSTERESIS.raw() && m > cur {
+                    let _ = eng.layout.set_col_width(coord.col, m);
+                    changed = true;
+                }
+            }
+            if changed {
+                eng.sync(self.signals, false);
+            }
+        });
+    }
+
+    pub(crate) fn initial_cell_geometry(self, coord: CellCoord) -> (f32, f32, f32, f32, CellPin) {
+        self.engine.with(|eng| {
+            if let Some(cell) = eng.find_placed(coord).or_else(|| {
+                eng.layout
+                    .cell_rect(coord, eng.scroll_x_px16, eng.scroll_y_px16)
+            }) {
+                let (rx, ry) = eng.cell_render_xy(&cell);
+                (
+                    rx,
+                    ry,
+                    cell.width_px16.to_f32(),
+                    cell.height_px16.to_f32(),
+                    cell.pin,
+                )
+            } else {
+                (0.0, 0.0, 0.0, 0.0, CellPin::Scrollable)
+            }
+        })
+    }
+
+    pub(crate) fn register_cell(self, coord: CellCoord, sigs: CellSignals) {
+        self.engine.with_mut(|eng| {
+            if let Some(existing) = eng.mounted_cells.iter_mut().find(|(c, _)| *c == coord) {
+                existing.1 = sigs;
+            } else {
+                eng.mounted_cells.push((coord, sigs));
+            }
+        });
+    }
+
+    pub(crate) fn unregister_cell(self, coord: CellCoord) {
+        let _ = self.engine.try_write(|eng| {
+            if let Some(pos) = eng.mounted_cells.iter().position(|(c, _)| *c == coord) {
+                eng.mounted_cells.swap_remove(pos);
+            }
+        });
+    }
+}

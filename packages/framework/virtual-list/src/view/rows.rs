@@ -110,6 +110,7 @@ pub(crate) fn build_keyed_rows(
                     true,
                     row_sigs.main_offset.get(),
                     row_sigs.cross_offset.get(),
+                    row_sigs.cross_size.get(),
                     row_sigs.fixed_main_size.get(),
                 )
             });
@@ -238,6 +239,7 @@ pub(crate) fn build_recycled_slots(
                     slot_sigs.active.get(),
                     slot_sigs.main_offset.get(),
                     slot_sigs.cross_offset.get(),
+                    slot_sigs.cross_size.get(),
                     slot_sigs.fixed_main_size.get(),
                 )
             });
@@ -372,6 +374,7 @@ fn item_wrapper_style(
     active: bool,
     main_offset: f32,
     cross_offset: f32,
+    cross_size: f32,
     fixed_main_size: Option<f32>,
 ) -> TypedStyle {
     if !active {
@@ -384,16 +387,28 @@ fn item_wrapper_style(
         (Axis::Horizontal, PositioningMode::FlowSpacers) => {
             TypedStyle::new().height_pct(100.0).flex_shrink(0.0)
         }
-        (Axis::Vertical, PositioningMode::PositionedCanvas) => TypedStyle::new()
-            .position(Position::Absolute)
-            .inset_top_px(main_offset)
-            .inset_left_px(cross_offset)
-            .width_pct(100.0),
-        (Axis::Horizontal, PositioningMode::PositionedCanvas) => TypedStyle::new()
-            .position(Position::Absolute)
-            .inset_left_px(main_offset)
-            .inset_top_px(cross_offset)
-            .height_pct(100.0),
+        (Axis::Vertical, PositioningMode::PositionedCanvas) => {
+            let base = TypedStyle::new()
+                .position(Position::Absolute)
+                .inset_top_px(main_offset)
+                .inset_left_px(cross_offset);
+            if cross_size.is_finite() && cross_size > 0.0 {
+                base.width_px(cross_size)
+            } else {
+                base.width_pct(100.0)
+            }
+        }
+        (Axis::Horizontal, PositioningMode::PositionedCanvas) => {
+            let base = TypedStyle::new()
+                .position(Position::Absolute)
+                .inset_left_px(main_offset)
+                .inset_top_px(cross_offset);
+            if cross_size.is_finite() && cross_size > 0.0 {
+                base.height_px(cross_size)
+            } else {
+                base.height_pct(100.0)
+            }
+        }
     };
     if let Some(fixed_px) = fixed_main_size {
         s = match axis {

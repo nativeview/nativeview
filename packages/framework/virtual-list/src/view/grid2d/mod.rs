@@ -1,0 +1,346 @@
+//! Headless dual-axis X×Y virtualized [`VirtualGrid2D`] component backed by
+//! [`crate::Grid2DLayout`].
+
+mod cells;
+pub mod controller;
+mod engine;
+
+pub use controller::{Grid2DControllerConfig, VirtualGrid2DController};
+
+use std::sync::Arc;
+
+use nativeview_abi::InteractionEvent;
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untrack};
+use nativeview_style::TypedStyle;
+use nativeview_tables::layout_ext::LayoutDirection;
+use nativeview_tables::tables::{
+    Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+};
+use nativeview_view::{
+    AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
+    table_effect,
+};
+
+use crate::layout::{Axis, CellCoord, CellPin, Direction, NavDirection, ScrollAlign};
+use crate::view::aria::{AriaConfig, build_container_aria};
+use crate::view::engine_types::ScrollCommand;
+use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
+use crate::view::rows::key_to_nav_direction;
+
+#[inline]
+fn pos_finite(v: Option<f32>) -> Option<f32> {
+    v.filter(|x| x.is_finite() && *x > 0.0)
+}
+
+/// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
+///
+/// Mounts only `O(viewport_rows × viewport_cols)` cells while supporting frozen leading rows,
+/// frozen leading columns, frozen corner cells, variable row heights and column widths, live
+/// auto-measurement or programmatic resizing, `ScrollAxes::Both` with virtual extent hints, and
+/// 2D keyboard navigation.
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn VirtualGrid2D(
+    /// Optional externally created [`VirtualGrid2DController`].
+    #[prop(optional, strip_option)]
+    controller: Option<VirtualGrid2DController>,
+    /// Optional reactive total row count synchronized into the controller.
+    #[prop(default)]
+    row_count: OptProp<usize>,
+    /// Optional reactive total column count synchronized into the controller.
+    #[prop(default)]
+    col_count: OptProp<usize>,
+    /// Cell renderer invoked with `(CellCoord, CellPin)`.
+    #[prop(optional, strip_option, into)]
+    render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
+    /// Default height for unmeasured rows in logical pixels (default `36.0`).
+    #[prop(default = 36.0f32)]
+    default_row_height: f32,
+    /// Default width for unmeasured columns in logical pixels (default `120.0`).
+    #[prop(default = 120.0f32)]
+    default_col_width: f32,
+    /// Vertical spacing between rows in logical pixels.
+    #[prop(default)]
+    row_gap: f32,
+    /// Horizontal spacing between columns in logical pixels.
+    #[prop(default)]
+    col_gap: f32,
+    /// Top content padding in logical pixels.
+    #[prop(default)]
+    padding_top: f32,
+    /// Bottom content padding in logical pixels.
+    #[prop(default)]
+    padding_bottom: f32,
+    /// Left content padding in logical pixels.
+    #[prop(default)]
+    padding_left: f32,
+    /// Right content padding in logical pixels.
+    #[prop(default)]
+    padding_right: f32,
+    /// Number of frozen leading header rows (`0..frozen_rows`).
+    #[prop(default)]
+    frozen_rows: usize,
+    /// Number of frozen leading columns (`0..frozen_cols`).
+    #[prop(default)]
+    frozen_cols: usize,
+    /// Extra scrollable rows rendered before and after the visible band (default `2`).
+    #[prop(default = 2usize)]
+    overscan_rows: usize,
+    /// Extra scrollable columns rendered before and after the visible band (default `2`).
+    #[prop(default = 2usize)]
+    overscan_cols: usize,
+    /// Inline layout direction (`Ltr` default or `Rtl`).
+    #[prop(default)]
+    direction: Direction,
+    /// Auto-measure row heights from mounted cell `.on_layout` feedback (default `false`).
+    #[prop(default)]
+    auto_measure_rows: bool,
+    /// Auto-measure column widths from mounted cell `.on_layout` feedback (default `false`).
+    #[prop(default)]
+    auto_measure_cols: bool,
+    /// Optional explicit viewport width override in logical pixels.
+    #[prop(default)]
+    viewport_width_override: OptProp<f32>,
+    /// Optional explicit viewport height override in logical pixels.
+    #[prop(default)]
+    viewport_height_override: OptProp<f32>,
+    /// Optional controlled selected [`CellCoord`].
+    #[prop(default)]
+    selected_cell: OptProp<CellCoord>,
+    /// Fired when a cell is selected via press or keyboard navigation.
+    #[prop(optional, strip_option, into)]
+    on_select_cell: Option<Callback<CellCoord>>,
+    /// Fired when 2D keyboard navigation moves focus to `(next_cell, direction)`.
+    #[prop(optional, strip_option, into)]
+    on_navigate_cell: Option<Callback<(CellCoord, NavDirection)>>,
+    /// Optional WAI-ARIA configuration (`AriaConfig::grid(...)` for `grid`/`gridcell`).
+    #[prop(default)]
+    aria: AriaConfig,
+    /// Optional `test_id` applied to the scroll container and sub-elements.
+    #[prop(default)]
+    test_id: OptTextProp,
+    /// Optional user [`TypedStyle`] merged onto the outer wrapper.
+    #[prop(default)]
+    nv_style: OptProp<TypedStyle>,
+    /// Optional extra [`ModifierList`] attached to the scroll container.
+    #[prop(default)]
+    with: ModifierList,
+) -> impl nativeview_view::View {
+    let row_count = row_count.into_copy();
+    let col_count = col_count.into_copy();
+    let vp_w_ov = viewport_width_override.into_copy();
+    let vp_h_ov = viewport_height_override.into_copy();
+    let selected_cell = selected_cell.into_copy();
+    let nv_style = nv_style.into_copy();
+
+    let base_id: Option<Arc<str>> = untrack(|| test_id.get().map(|s| Arc::from(s.as_ref())));
+
+    let ctrl = match controller {
+        Some(existing) => existing,
+        None => {
+            let init_rows = untrack(|| row_count.get()).unwrap_or(0);
+            let init_cols = untrack(|| col_count.get()).unwrap_or(0);
+            VirtualGrid2DController::new(Grid2DControllerConfig {
+                row_count: init_rows,
+                col_count: init_cols,
+                default_row_height,
+                default_col_width,
+                row_gap,
+                col_gap,
+                padding_top,
+                padding_bottom,
+                padding_left,
+                padding_right,
+                frozen_rows,
+                frozen_cols,
+                overscan_rows,
+                overscan_cols,
+                direction,
+            })
+        }
+    };
+
+    let signals = ctrl.signals();
+    let eff_dir = ctrl.direction();
+
+    untrack(|| {
+        let rc = row_count.get();
+        let cc = col_count.get();
+        if rc.is_some() || cc.is_some() {
+            let r = rc.unwrap_or_else(|| signals.row_count.get());
+            let c = cc.unwrap_or_else(|| signals.col_count.get());
+            ctrl.set_dimensions(r, c);
+        }
+        if let (Some(w), Some(h)) = (pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get())) {
+            ctrl.on_viewport_layout(w, h);
+        }
+    });
+
+    create_effect(move || {
+        let rc = row_count.get();
+        let cc = col_count.get();
+        if rc.is_some() || cc.is_some() {
+            let r = rc.unwrap_or_else(|| untrack(|| signals.row_count.get()));
+            let c = cc.unwrap_or_else(|| untrack(|| signals.col_count.get()));
+            ctrl.set_dimensions(r, c);
+        }
+    });
+    create_effect(move || {
+        if let (Some(w), Some(h)) = (pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get())) {
+            ctrl.on_viewport_layout(w, h);
+        }
+    });
+
+    let init_sel = untrack(|| selected_cell.get());
+    let selection_enabled =
+        init_sel.is_some() || on_select_cell.is_some() || on_navigate_cell.is_some();
+    let local_selected = LocalSignal::new(init_sel);
+    create_effect(move || {
+        if let Some(sel) = selected_cell.get()
+            && untrack(|| local_selected.get()) != Some(sel)
+        {
+            local_selected.set(Some(sel));
+        }
+    });
+    let selected_read: Option<ReadSignal<Option<CellCoord>>> =
+        selection_enabled.then(|| local_selected.read_only());
+
+    let ctx = CellRenderContext {
+        ctrl,
+        render_cell,
+        auto_measure_rows,
+        auto_measure_cols,
+        selected_read,
+        local_selected,
+        on_select_cell,
+    };
+
+    let body_cells = build_cell_band(signals.body_keys, ctx, &aria, base_id.clone());
+    let mut canvas = Node::new();
+    if let Some(ref id) = base_id {
+        canvas = canvas.test_id(format!("{id}-canvas"));
+    }
+    canvas = canvas
+        .style(move || {
+            TypedStyle::new()
+                .position(Position::Relative)
+                .flex_shrink(0.0)
+                .width_px(signals.total_width.get() as f32)
+                .height_px(signals.total_height.get() as f32)
+        })
+        .child(body_cells);
+
+    let mut scroll_node = Node::new();
+    if let Some(ref id) = base_id {
+        scroll_node = scroll_node.debug_id(id.to_string()).test_id(id.to_string());
+    }
+    if let Some(container_aria) = build_container_aria(&aria, Axis::Vertical) {
+        scroll_node = scroll_node.aria(container_aria);
+    }
+    if selection_enabled {
+        scroll_node = scroll_node.with(table_effect(
+            || Some(0i16),
+            |tx, node, &tab| {
+                tx.edit::<Interaction>(node).tab_index(tab);
+            },
+        ));
+    }
+
+    scroll_node = scroll_node
+        .with(
+            ScrollProps::new()
+                .axes(ScrollAxes::Both)
+                .overflow_anchor(OverflowAnchor::None),
+        )
+        .with(table_effect(
+            move || {
+                (
+                    signals.total_width.get() as f32,
+                    signals.total_height.get() as f32,
+                )
+            },
+            |tx, node, &(tw, th)| {
+                tx.edit::<Scroll>(node)
+                    .virtual_total_width(Some(tw))
+                    .virtual_total_height(Some(th));
+            },
+        ))
+        .with(table_effect(
+            move || signals.scroll_cmd.get(),
+            |tx, node, &cmd: &ScrollCommand| {
+                if cmd.seq != 0 {
+                    tx.edit::<Scroll>(node)
+                        .requested_scroll_x(cmd.req_x)
+                        .requested_scroll_y(cmd.req_y)
+                        .requested_scroll_seq(cmd.seq);
+                }
+            },
+        ))
+        .with(with)
+        .style(move || {
+            let mut s = TypedStyle::new()
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .overflow_anchor(OverflowAnchor::None);
+            if eff_dir == Direction::Rtl {
+                s = s.direction(LayoutDirection::Rtl);
+            }
+            s
+        })
+        .on_layout(move |cx| {
+            let ev = cx.event();
+            let w = pos_finite(untrack(|| vp_w_ov.get())).unwrap_or(ev.width());
+            let h = pos_finite(untrack(|| vp_h_ov.get())).unwrap_or(ev.height());
+            ctrl.on_viewport_layout(w, h);
+        })
+        .on_scroll(move |cx| {
+            let ev = cx.event();
+            ctrl.on_host_scroll(f64::from(ev.x()), f64::from(ev.y()));
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {
+                return;
+            };
+            let cur = untrack(|| local_selected.get()).unwrap_or(CellCoord::new(0, 0));
+            if let Some(next_cell) = ctrl.navigate(cur, nav_dir) {
+                local_selected.set(Some(next_cell));
+                ctrl.scroll_to_cell(
+                    next_cell.row,
+                    next_cell.col,
+                    ScrollAlign::Nearest,
+                    ScrollAlign::Nearest,
+                );
+                if let Some(cb) = on_navigate_cell {
+                    let _ = cb.try_call((next_cell, nav_dir));
+                }
+                if let Some(cb) = on_select_cell {
+                    let _ = cb.try_call(next_cell);
+                }
+            }
+        })
+        .child(canvas);
+
+    let frozen_overlays = build_frozen_overlays(ctx, &aria, base_id.clone());
+
+    let mut wrapper = Node::new();
+    if let Some(ref id) = base_id {
+        wrapper = wrapper.test_id(format!("{id}-wrapper"));
+    }
+    wrapper
+        .style(move || {
+            let mut base = TypedStyle::new()
+                .position(Position::Relative)
+                .overflow(Overflow::Hidden);
+            base = match pos_finite(vp_w_ov.get()) {
+                Some(w) => base.width_px(w),
+                None => base.width_pct(100.0),
+            };
+            base = match pos_finite(vp_h_ov.get()) {
+                Some(h) => base.height_px(h),
+                None => base.height_pct(100.0),
+            };
+            nv_style.with(|extra| base.merge_opt(extra.as_ref()))
+        })
+        .child((scroll_node, frozen_overlays))
+        .into_any_view()
+}

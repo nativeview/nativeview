@@ -52,6 +52,9 @@ pub struct VirtualListControllerConfig {
     pub web_max_safe_scroll_px: u64,
     /// Local 1:1 lossless page span when coordinate compression is active (default `1_000_000 px`).
     pub web_page_span_px: u64,
+    /// Maximum items recomputed per frame during incremental masonry dirty flushes (`0` = unbounded,
+    /// default `2048`).
+    pub recompute_chunk_size: usize,
 }
 
 impl Default for VirtualListControllerConfig {
@@ -80,6 +83,7 @@ impl Default for VirtualListControllerConfig {
             enable_web_coord_compression: cfg!(target_arch = "wasm32"),
             web_max_safe_scroll_px: DEFAULT_WEB_MAX_SAFE_SCROLL_PX,
             web_page_span_px: DEFAULT_PAGE_SPAN_PX,
+            recompute_chunk_size: 2048,
         }
     }
 }

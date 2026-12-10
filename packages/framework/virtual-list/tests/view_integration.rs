@@ -128,10 +128,9 @@ impl Harness {
     }
 
     fn find(&self, tid: &str) -> NodeId {
-        self.surface
-            .store()
-            .find_by_test_id(tid)
-            .unwrap_or_else(|| panic!("missing test_id '{tid}'"))
+        let found = self.surface.store().find_by_test_id(tid);
+        assert!(found.is_some(), "missing test_id '{tid}'");
+        found.expect("test_id verified present")
     }
 
     fn maybe_find(&self, tid: &str) -> Option<NodeId> {
@@ -696,9 +695,9 @@ fn horizontal_and_rtl_list_sets_axes_requested_scroll_x_and_virtual_total_width(
 
 #[test]
 fn recycled_lifecycle_zero_node_churn_and_use_recycling_state_auto_reset() {
+    type SlotStates = Rc<RefCell<Vec<(RecycledSlot, LocalSignal<u32>)>>>;
     let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
-    let slot_states: Rc<RefCell<Vec<(RecycledSlot, LocalSignal<u32>)>>> =
-        Rc::new(RefCell::new(Vec::new()));
+    let slot_states: SlotStates = Rc::new(RefCell::new(Vec::new()));
 
     let ctrl_cap = Rc::clone(&ctrl_slot);
     let states_cap = Rc::clone(&slot_states);

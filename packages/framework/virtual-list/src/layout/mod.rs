@@ -231,7 +231,8 @@ impl PlacedItem {
     /// Logical end offset (`main_offset_px16 + main_size_px16`).
     #[inline(always)]
     pub const fn main_end_px16(&self) -> Px16Sum {
-        self.main_offset_px16.saturating_add_px16(self.main_size_px16)
+        self.main_offset_px16
+            .saturating_add_px16(self.main_size_px16)
     }
 
     /// Physical main-axis coordinate for [`PositioningMode::PositionedCanvas`] hosts.
@@ -340,6 +341,81 @@ pub trait VirtualLayout {
         sizes: &SizeModel,
         viewport_main_px16: Px16,
     ) -> Option<usize>;
+
+    /// Currently active track/column count (`1` for single-axis linear layouts).
+    #[inline]
+    fn active_columns(&self) -> usize {
+        1
+    }
+
+    /// Returns `true` when an incremental background recompute still has dirty items pending.
+    #[inline]
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    /// Synchronizes internal layout indices with `sizes` after count or estimate resets.
+    #[inline]
+    fn sync_sizes(&mut self, _sizes: &SizeModel) {}
+
+    /// Notifies the layout that item `index`'s measured size changed, executing at most
+    /// `max_chunk` items of incremental recomputation. Returns `true` when fully clean.
+    #[inline]
+    fn on_item_measured(&mut self, _index: usize, _sizes: &SizeModel, _max_chunk: usize) -> bool {
+        true
+    }
+
+    /// Advances any pending incremental dirty recomputation by at most `max_chunk` items.
+    /// Returns `true` when fully clean.
+    #[inline]
+    fn recompute_chunk(&mut self, _sizes: &SizeModel, _max_chunk: usize) -> bool {
+        true
+    }
+
+    /// Updates internal layout indices after `count` items were prepended into `sizes`.
+    #[inline]
+    fn on_prepend(&mut self, _count: usize, sizes: &SizeModel) {
+        self.sync_sizes(sizes);
+    }
+
+    /// Updates internal layout indices after `count` items were inserted at `index` in `sizes`.
+    #[inline]
+    fn on_insert_at(&mut self, _index: usize, _count: usize, sizes: &SizeModel) {
+        self.sync_sizes(sizes);
+    }
+
+    /// Updates internal layout indices after `count` items were removed at `index` in `sizes`.
+    #[inline]
+    fn on_remove_at(&mut self, _index: usize, _count: usize, sizes: &SizeModel) {
+        self.sync_sizes(sizes);
+    }
+
+    /// Handles a cross-axis viewport resize (e.g. responsive `AutoFit` columns).
+    ///
+    /// Returns `(columns_changed, optional_preserved_scroll_px16)`.
+    #[inline]
+    fn on_cross_axis_resize(
+        &mut self,
+        _new_cross_px16: Px16,
+        _sizes: &SizeModel,
+        _anchor_index: Option<usize>,
+        _anchor_edge_offset_px16: i64,
+        _viewport_main_px16: Px16,
+    ) -> (bool, Option<Px16Sum>) {
+        (false, None)
+    }
+
+    /// Sets a per-item column span when supported by multi-column layouts.
+    #[inline]
+    fn set_item_span(&mut self, _index: usize, _span: usize, _sizes: &SizeModel) {}
+
+    /// Populates per-item column spans from `provider` when supported by multi-column layouts.
+    #[inline]
+    fn set_spans_from_provider(&mut self, _provider: &dyn ItemSpanProvider, _sizes: &SizeModel) {}
+
+    /// Clears custom per-item column spans when supported by multi-column layouts.
+    #[inline]
+    fn clear_spans(&mut self, _sizes: &SizeModel) {}
 }
 
 /// Computes a clamped target scroll offset aligning `[range_start, range_start + range_size)`
@@ -363,7 +439,9 @@ pub(crate) fn align_range_target(
         ScrollAlign::Center => {
             let half_item = Px16Sum(u64::from(range_size.raw()) / 2);
             let half_vp = Px16Sum(u64::from(viewport_main_px16.raw()) / 2);
-            range_start.saturating_add(half_item).saturating_sub(half_vp)
+            range_start
+                .saturating_add(half_item)
+                .saturating_sub(half_vp)
         }
         ScrollAlign::Nearest => {
             if range_start >= current_scroll_px16 && range_end <= vp_end {

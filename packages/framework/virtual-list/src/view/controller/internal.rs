@@ -1,0 +1,251 @@
+//! Internal view-layer hooks for [`super::VirtualListController`].
+
+use crate::anchor::{ReconcileTrigger, RevealPhase, UserScrollState};
+use crate::estimator::{ItemKey, ItemType};
+use crate::layout::Axis;
+use crate::px::{Px16, Px16Sum};
+use crate::recycle::SlotId;
+use crate::size_model::ItemLoadState;
+use crate::sticky::StickySpec;
+use crate::view::config::VirtualListControllerConfig;
+use crate::view::controller::VirtualListController;
+use crate::view::engine_types::{ControllerCallbacks, ControllerSignals, MountedItemInit};
+use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
+
+impl VirtualListController {
+    pub(crate) fn config(self) -> VirtualListControllerConfig {
+        self.engine.with(|eng| eng.config)
+    }
+
+    pub(crate) fn signals(self) -> ControllerSignals {
+        self.signals
+    }
+
+    pub(crate) fn set_callbacks(self, callbacks: ControllerCallbacks) {
+        self.engine.with_mut(|eng| {
+            let had_span = eng.callbacks.get_col_span.is_some();
+            eng.callbacks = callbacks;
+            if eng.callbacks.get_col_span.is_some() {
+                eng.apply_col_spans();
+            } else if had_span {
+                eng.layout.clear_spans(&eng.sizes);
+            }
+        });
+    }
+
+    pub(crate) fn set_fixed_item_size(self, fixed: Option<f32>) {
+        let deferred = self.engine.with_mut(|eng| {
+            let prev = eng.fixed_item_size_px16;
+            eng.set_fixed_item_size(fixed);
+            if eng.fixed_item_size_px16 != prev {
+                let now = eng.now_or_step(0);
+                eng.reconcile_and_sync(self.signals, ReconcileTrigger::Mutation, now, false)
+            } else {
+                Default::default()
+            }
+        });
+        deferred.flush();
+    }
+
+    pub(crate) fn set_sticky_specs(self, specs: &[StickySpec]) {
+        let deferred = self.engine.with_mut(|eng| {
+            eng.set_sticky_specs(specs);
+            let now = eng.now_or_step(0);
+            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
+        });
+        deferred.flush();
+    }
+
+    pub(crate) fn on_viewport_layout(self, width: f32, height: f32, now_ms: u64) {
+        let deferred = self.engine.with_mut(|eng| {
+            let (mut main_px, cross_px) = match eng.layout.axis() {
+                Axis::Vertical => (height, width),
+                Axis::Horizontal => (width, height),
+            };
+            if !main_px.is_finite() || main_px <= 0.0 {
+                if eng.viewport_main_px16.raw() > 0 {
+                    main_px = eng.viewport_main_px16.to_f32();
+                } else if cross_px.is_finite() && cross_px > 0.0 {
+                    let (_, cross_changed) = eng.update_viewport(0.0, cross_px);
+                    if cross_changed {
+                        let next_cross = eng.viewport_cross_px16.to_f32();
+                        let next_cols = eng.layout.active_columns();
+                        self.signals.viewport_cross.set(next_cross);
+                        self.signals.active_columns.set(next_cols);
+                    }
+                    return Default::default();
+                } else {
+                    return Default::default();
+                }
+            }
+            let (main_changed, cross_changed) = eng.update_viewport(main_px, cross_px);
+            if !main_changed && !cross_changed {
+                return Default::default();
+            }
+            let now = eng.now_or_step(now_ms);
+            let trigger = if cross_changed {
+                ReconcileTrigger::CrossAxisResize
+            } else {
+                ReconcileTrigger::Tick
+            };
+            eng.reconcile_and_sync(self.signals, trigger, now, false)
+        });
+        deferred.flush();
+    }
+
+    pub(crate) fn on_host_scroll(self, visual_offset_px: f64, now_ms: u64) {
+        let deferred = self.engine.with_mut(|eng| {
+            let now = eng.now_or_step(now_ms);
+            let signed_px = if visual_offset_px.is_finite() {
+                visual_offset_px
+            } else {
+                0.0
+            };
+            if eng.anchor.session().user_state == UserScrollState::Idle
+                && let Some(emitted) = eng.last_emitted_visual_scroll
+            {
+                let cur_vis = Px16Sum::from_f64(signed_px.max(0.0));
+                if cur_vis.abs_diff(emitted).raw() <= Px16::HYSTERESIS.raw() as u64 {
+                    eng.last_emitted_visual_scroll = None;
+                    return Default::default();
+                }
+            }
+            eng.last_emitted_visual_scroll = None;
+            eng.last_scroll_ms = now;
+
+            let logical_signed_px16 = if signed_px < 0.0 {
+                -((Px16Sum::from_f64(-signed_px).raw()).min(i64::MAX as u64) as i64)
+            } else {
+                let logical = eng
+                    .coord_mapper
+                    .visual_to_logical(Px16Sum::from_f64(signed_px));
+                logical.raw().min(i64::MAX as u64) as i64
+            };
+            let clamped_logical = if logical_signed_px16 <= 0 {
+                Px16Sum::ZERO
+            } else {
+                Px16Sum(logical_signed_px16 as u64)
+            };
+            let _ = eng.velocity.record(clamped_logical, now);
+            let user_state = eng.anchor.session().user_state;
+            eng.anchor.on_user_scroll(user_state, logical_signed_px16);
+            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
+        });
+        deferred.flush();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn on_item_layout(
+        self,
+        index: usize,
+        key: ItemKey,
+        item_type: ItemType,
+        width: f32,
+        height: f32,
+        load_state: ItemLoadState,
+        now_ms: u64,
+    ) {
+        let deferred = self.engine.with_mut(|eng| {
+            if eng.fixed_item_size_px16.is_some() || eng.callbacks.get_item_size.is_some() {
+                return Default::default();
+            }
+            let measured_px = match eng.layout.axis() {
+                Axis::Vertical => height,
+                Axis::Horizontal => width,
+            };
+            if !measured_px.is_finite() || measured_px <= 0.0 {
+                return Default::default();
+            }
+            let outcome = eng.sizes.record_measurement(
+                index,
+                key,
+                item_type,
+                Px16::from_f32_item(measured_px),
+                load_state,
+            );
+            if !outcome.changed && eng.anchor.reveal_phase() == RevealPhase::Revealed {
+                return Default::default();
+            }
+            if outcome.changed {
+                let budget = eng.chunk_budget();
+                let _ = eng.layout.on_item_measured(index, &eng.sizes, budget);
+            }
+            let now = eng.now_or_step(now_ms);
+            let is_tail_grow = outcome.delta_px16 > 0 && index.saturating_add(1) == eng.sizes.len();
+            let trigger = if is_tail_grow {
+                ReconcileTrigger::TailGrow
+            } else {
+                ReconcileTrigger::Measurement
+            };
+            eng.reconcile_and_sync(self.signals, trigger, now, false)
+        });
+        deferred.flush();
+    }
+
+    pub(crate) fn refresh_load_states(self) {
+        let deferred = self.engine.with_mut(|eng| {
+            let mut any_changed = false;
+            for placed in &eng.visible_buf {
+                let ls = eng.load_state_for(placed.index);
+                if eng.sizes.load_state(placed.index) != ls {
+                    eng.sizes.set_load_state(placed.index, ls);
+                    any_changed = true;
+                }
+            }
+            if !any_changed {
+                return Default::default();
+            }
+            let now = eng.now_or_step(0);
+            eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
+        });
+        deferred.flush();
+    }
+
+    pub(crate) fn initial_for_key(self, key: ItemKey) -> Option<MountedItemInit> {
+        self.engine.with(|eng| eng.initial_for_key(key))
+    }
+
+    pub(crate) fn initial_for_slot(self, slot_id: SlotId) -> MountedItemInit {
+        self.engine.with(|eng| eng.initial_for_slot(slot_id))
+    }
+
+    pub(crate) fn register_keyed_row(self, key: ItemKey, row: KeyedRowSignals) {
+        self.engine.with_mut(|eng| {
+            if let Some(existing) = eng.keyed_rows.iter_mut().find(|(k, _)| *k == key) {
+                existing.1 = row;
+            } else {
+                eng.keyed_rows.push((key, row));
+            }
+        });
+    }
+
+    pub(crate) fn unregister_keyed_row(self, key: ItemKey) {
+        let _ = self.engine.try_write(|eng| {
+            if let Some(pos) = eng.keyed_rows.iter().position(|(k, _)| *k == key) {
+                eng.keyed_rows.swap_remove(pos);
+            }
+        });
+    }
+
+    pub(crate) fn register_recycled_slot(self, slot: RecycledSlotSignals) {
+        self.engine.with_mut(|eng| {
+            if let Some(existing) = eng
+                .recycled_slots
+                .iter_mut()
+                .find(|s| s.slot_id == slot.slot_id)
+            {
+                *existing = slot;
+            } else {
+                eng.recycled_slots.push(slot);
+            }
+        });
+    }
+
+    pub(crate) fn unregister_recycled_slot(self, slot_id: SlotId) {
+        let _ = self.engine.try_write(|eng| {
+            if let Some(pos) = eng.recycled_slots.iter().position(|s| s.slot_id == slot_id) {
+                eng.recycled_slots.swap_remove(pos);
+            }
+        });
+    }
+}

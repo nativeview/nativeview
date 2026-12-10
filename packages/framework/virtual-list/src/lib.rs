@@ -55,6 +55,9 @@ pub use sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickyMode, StickySp
 #[cfg(feature = "view")]
 #[cfg_attr(docsrs, doc(cfg(feature = "view")))]
 pub use view::{
-    AriaConfig, LifecycleMode, RecycledSlot, VirtualList, VirtualListController,
-    VirtualListControllerConfig, sticky_specs_from_indices, use_recycling_state,
+    AriaConfig, Grid2DControllerConfig, LifecycleMode, RecycledSlot, Sliver, SliverController,
+    SliverControllerConfig, SliverCustomBuilder, SliverGridBuilder, SliverListBuilder,
+    SliverMasonryBuilder, SliverScrollView, VirtualGrid, VirtualGrid2D, VirtualGrid2DController,
+    VirtualGridController, VirtualList, VirtualListController, VirtualListControllerConfig,
+    VirtualMasonry, VirtualMasonryController, sticky_specs_from_indices, use_recycling_state,
 };

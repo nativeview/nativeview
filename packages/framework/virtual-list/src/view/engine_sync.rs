@@ -27,11 +27,13 @@ impl ControllerEngine {
         let next_scroll_f64 = logical_scroll.to_f64();
         let next_total_f64 = window.total_extent_px16.to_f64();
         let next_vp_f32 = self.viewport_main_px16.to_f32();
+        let next_cross_f32 = self.viewport_cross_px16.to_f32();
+        let next_cols = self.layout.active_columns();
         let next_count = self.sizes.len();
         let next_reveal = self.anchor.reveal_phase();
         let threshold = Px16Sum::from_px16(self.config.anchor.stick_to_end.threshold_px16);
-        let next_at_end = self.anchor.is_stuck_to_end()
-            || self.anchor.session().distance_from_end() <= threshold;
+        let next_at_end =
+            self.anchor.is_stuck_to_end() || self.anchor.session().distance_from_end() <= threshold;
         let axis = self.layout.axis();
         let dir = self.layout.direction();
         let is_recycled = self.config.lifecycle.is_recycled();
@@ -54,6 +56,12 @@ impl ControllerEngine {
             }
             if (untrack(|| signals.viewport_main.get()) - next_vp_f32).abs() > 1e-4 {
                 signals.viewport_main.set(next_vp_f32);
+            }
+            if (untrack(|| signals.viewport_cross.get()) - next_cross_f32).abs() > 1e-4 {
+                signals.viewport_cross.set(next_cross_f32);
+            }
+            if untrack(|| signals.active_columns.get()) != next_cols {
+                signals.active_columns.set(next_cols);
             }
             if untrack(|| signals.item_count.get()) != next_count {
                 signals.item_count.set(next_count);

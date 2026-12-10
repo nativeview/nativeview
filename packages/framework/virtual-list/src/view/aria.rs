@@ -68,6 +68,16 @@ impl AriaConfig {
         }
     }
 
+    /// Convenience preset for a semantic `grid` / `gridcell` pair.
+    pub fn grid(label: impl Into<String>) -> Self {
+        Self {
+            role: Some(AriaRole::Grid),
+            label: Some(label.into()),
+            item_role: Some(AriaRole::GridCell),
+            set_semantics: true,
+        }
+    }
+
     /// Sets the optional container WAI-ARIA role.
     pub fn role(mut self, role: AriaRole) -> Self {
         self.role = Some(role);
@@ -185,9 +195,7 @@ pub(crate) fn build_item_aria_modifiers(
                 (pos, size)
             },
             |tx, node, &(pos, size)| {
-                tx.edit::<SetSemantics>(node)
-                    .pos_in_set(pos)
-                    .set_size(size);
+                tx.edit::<SetSemantics>(node).pos_in_set(pos).set_size(size);
             },
         ));
     }

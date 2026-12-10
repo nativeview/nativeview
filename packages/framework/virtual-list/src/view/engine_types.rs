@@ -7,7 +7,7 @@ use nativeview_reactive::{Callback, LocalSignal, untrack};
 
 use crate::anchor::RevealPhase;
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::ItemCatalog;
+use crate::layout::{ItemCatalog, ItemSpanProvider};
 use crate::recycle::SlotId;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
@@ -70,6 +70,8 @@ pub(crate) struct ControllerSignals {
     pub reveal_phase: LocalSignal<RevealPhase>,
     pub total_extent: LocalSignal<f64>,
     pub viewport_main: LocalSignal<f32>,
+    pub viewport_cross: LocalSignal<f32>,
+    pub active_columns: LocalSignal<usize>,
     pub item_count: LocalSignal<usize>,
     pub spacers: LocalSignal<SpacerSnapshot>,
     pub scroll_cmd: LocalSignal<ScrollCommand>,
@@ -86,6 +88,7 @@ pub(crate) struct ControllerCallbacks {
     pub get_item_type: Option<Callback<usize, ItemType>>,
     pub get_item_size: Option<Callback<usize, f32>>,
     pub get_load_state: Option<Callback<usize, ItemLoadState>>,
+    pub get_col_span: Option<Callback<(usize, usize), usize>>,
     pub on_range_needed: Option<Callback<Range<usize>>>,
     pub on_start_reached: Option<Callback<()>>,
     pub on_end_reached: Option<Callback<()>>,
@@ -158,6 +161,18 @@ impl ItemCatalog for CallbackCatalog {
             Some(cb) => untrack(|| cb.try_call(index)).unwrap_or(ItemType::DEFAULT),
             None => ItemType::DEFAULT,
         }
+    }
+}
+
+/// Zero-allocation [`ItemSpanProvider`] backed by an optional reactive callback `(index, cols) -> span`.
+pub(crate) struct CallbackSpanProvider {
+    pub cb: Callback<(usize, usize), usize>,
+}
+
+impl ItemSpanProvider for CallbackSpanProvider {
+    #[inline]
+    fn col_span(&self, index: usize, columns: usize) -> usize {
+        untrack(|| self.cb.try_call((index, columns))).unwrap_or(1)
     }
 }
 

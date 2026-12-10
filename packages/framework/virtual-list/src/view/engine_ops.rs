@@ -19,8 +19,8 @@ use crate::size_model::{ItemLoadState, SizeModel, SizeModelConfig};
 use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine_types::{
-    CallbackCatalog, ControllerCallbacks, ControllerSignals, DeferredCallbacks, ScrollCommand,
-    SpacerSnapshot, next_nonzero_seq, resolve_key_index,
+    CallbackCatalog, CallbackSpanProvider, ControllerCallbacks, ControllerSignals,
+    DeferredCallbacks, ScrollCommand, SpacerSnapshot, next_nonzero_seq, resolve_key_index,
 };
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
@@ -65,7 +65,7 @@ pub(crate) struct ControllerEngine {
 impl ControllerEngine {
     pub(crate) fn new(
         config: VirtualListControllerConfig,
-        layout: Box<dyn VirtualLayout>,
+        mut layout: Box<dyn VirtualLayout>,
     ) -> Self {
         let fixed_px16 = config.fixed_item_size.map(Px16::from_f32_item);
         let initial_est =
@@ -77,6 +77,7 @@ impl ControllerEngine {
                 ..SizeModelConfig::default()
             },
         );
+        layout.sync_sizes(&sizes);
         let anchor = AnchorEngine::new(config.anchor, Px16::ZERO);
         let coord_mapper = if config.enable_web_coord_compression {
             CoordMapper::with_limit(
@@ -155,6 +156,18 @@ impl ControllerEngine {
         }
     }
 
+    #[inline]
+    pub(crate) fn chunk_budget(&self) -> usize {
+        self.config.recompute_chunk_size
+    }
+
+    pub(crate) fn apply_col_spans(&mut self) {
+        if let Some(cb) = self.callbacks.get_col_span {
+            let provider = CallbackSpanProvider { cb };
+            self.layout.set_spans_from_provider(&provider, &self.sizes);
+        }
+    }
+
     pub(crate) fn set_fixed_item_size(&mut self, fixed: Option<f32>) {
         let next = fixed.map(Px16::from_f32_item);
         if self.fixed_item_size_px16 == next {
@@ -170,6 +183,10 @@ impl ControllerEngine {
                     ..SizeModelConfig::default()
                 },
             );
+            self.layout.sync_sizes(&self.sizes);
+            if self.callbacks.get_col_span.is_some() {
+                self.apply_col_spans();
+            }
         }
     }
 
@@ -188,24 +205,51 @@ impl ControllerEngine {
 
     pub(crate) fn update_viewport(&mut self, main_px: f32, cross_px: f32) -> (bool, bool) {
         let new_main = Px16::from_f32(main_px);
-        let new_cross = Px16::from_f32(cross_px);
+        let has_cross = cross_px.is_finite() && cross_px > 0.0;
+        let new_cross = if has_cross {
+            Px16::from_f32(cross_px)
+        } else {
+            self.viewport_cross_px16
+        };
         let main_changed = new_main != self.viewport_main_px16;
-        let cross_changed = new_cross != self.viewport_cross_px16;
+        let cross_changed = has_cross && new_cross != self.viewport_cross_px16;
         if main_changed {
             self.viewport_main_px16 = new_main;
             self.anchor.set_viewport_main(new_main);
         }
         if cross_changed {
+            let anchor_info = self.anchor.current_anchor().and_then(|snap| {
+                let idx = self.resolve_key(snap.key, snap.last_index, 0)?;
+                Some((idx, snap.edge_offset_px16))
+            });
             self.viewport_cross_px16 = new_cross;
+            let (anchor_idx, anchor_edge) = match anchor_info {
+                Some((idx, edge)) => (Some(idx), edge),
+                None => (None, 0),
+            };
+            let (cols_changed, _) = self.layout.on_cross_axis_resize(
+                new_cross,
+                &self.sizes,
+                anchor_idx,
+                anchor_edge,
+                self.viewport_main_px16,
+            );
+            let cols_u16 = self.layout.active_columns().min(u16::MAX as usize) as u16;
+            let mut sig_changed = false;
             if self.fixed_item_size_px16.is_none() && self.callbacks.get_item_size.is_none() {
                 let sig = LayoutSignature::compute(
                     new_cross,
                     self.text_scale_q,
-                    1,
+                    cols_u16,
                     Px16::from_f32(self.config.gap),
                     self.layout.axis().as_u8(),
                 );
-                let _ = self.sizes.set_layout_signature(sig);
+                sig_changed = self.sizes.set_layout_signature(sig);
+            }
+            if cols_changed && self.callbacks.get_col_span.is_some() {
+                self.apply_col_spans();
+            } else if sig_changed {
+                self.layout.sync_sizes(&self.sizes);
             }
         }
         (main_changed, cross_changed)
@@ -257,7 +301,12 @@ impl ControllerEngine {
         None
     }
 
-    pub(crate) fn resolve_key(&self, key: ItemKey, hint: usize, prepend_shift: usize) -> Option<usize> {
+    pub(crate) fn resolve_key(
+        &self,
+        key: ItemKey,
+        hint: usize,
+        prepend_shift: usize,
+    ) -> Option<usize> {
         let catalog = self.catalog();
         resolve_key_index(&catalog, key, hint, prepend_shift)
     }
@@ -282,9 +331,20 @@ impl ControllerEngine {
             self.velocity.reset();
         }
 
-        if self.callbacks.get_item_size.is_some() && !self.sizes.is_empty() && self.sizes.len() <= 1024
+        if matches!(trigger, ReconcileTrigger::Tick) && self.layout.is_dirty() {
+            let budget = self.chunk_budget();
+            let _ = self.layout.recompute_chunk(&self.sizes, budget);
+        }
+
+        if self.callbacks.get_item_size.is_some()
+            && !self.sizes.is_empty()
+            && self.sizes.len() <= 1024
         {
+            let before = self.sizes.total_extent();
             self.hydrate_range(0, self.sizes.len());
+            if self.sizes.total_extent() != before {
+                self.layout.sync_sizes(&self.sizes);
+            }
         }
 
         let catalog = self.catalog();
@@ -352,17 +412,25 @@ impl ControllerEngine {
             ov_before,
             ov_after,
         );
-        let mut window = self.layout.compute_visible(
-            &self.sizes,
-            &catalog,
-            &vp_geom,
-            &mut self.visible_buf,
-        );
+        let mut window =
+            self.layout
+                .compute_visible(&self.sizes, &catalog, &vp_geom, &mut self.visible_buf);
+
+        if self.visible_buf.is_empty() && !self.sizes.is_empty() && self.layout.is_dirty() {
+            let _ = self.layout.recompute_chunk(&self.sizes, 0);
+            let updated_total = self.layout.total_extent(&self.sizes);
+            self.coord_mapper
+                .update_metrics(updated_total, self.viewport_main_px16);
+            window =
+                self.layout
+                    .compute_visible(&self.sizes, &catalog, &vp_geom, &mut self.visible_buf);
+        }
 
         if !self.visible_buf.is_empty() {
             let before_total = self.sizes.total_extent();
             self.hydrate_range(window.start_index, window.end_index);
             if self.sizes.total_extent() != before_total {
+                self.layout.sync_sizes(&self.sizes);
                 let updated_total = self.layout.total_extent(&self.sizes);
                 self.coord_mapper
                     .update_metrics(updated_total, self.viewport_main_px16);
@@ -381,7 +449,9 @@ impl ControllerEngine {
         }
         self.last_window = window;
 
-        let align_end_px16 = self.anchor.align_items_at_end_spacer(window.total_extent_px16);
+        let align_end_px16 = self
+            .anchor
+            .align_items_at_end_spacer(window.total_extent_px16);
         let spacer_snap = self.compute_spacer_snapshot(&window, align_end_px16);
 
         if self.config.lifecycle.is_recycled() {
@@ -437,7 +507,8 @@ impl ControllerEngine {
     fn sync_render_stack(&mut self) {
         let _ = self.render_stack.sync(&self.visible_buf);
         self.pooled_ids_buf.clear();
-        self.render_stack.collect_pooled_ids(&mut self.pooled_ids_buf);
+        self.render_stack
+            .collect_pooled_ids(&mut self.pooled_ids_buf);
 
         self.next_slot_order_buf.clear();
         for slot in self.render_stack.active_slots() {

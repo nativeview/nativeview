@@ -1,6 +1,6 @@
 //! [`VirtualLayout`] implementation for [`super::GridLayout`].
 
-use crate::layout::grid::GridLayout;
+use crate::layout::grid::{GridLayout, ItemSpanProvider};
 use crate::layout::{
     Axis, Direction, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
     ViewportGeometry, VirtualLayout, VisibleWindow, align_range_target, track_cross_rect,
@@ -121,7 +121,9 @@ impl VirtualLayout for GridLayout {
         let (mut row, mut raw_offset) = if synced {
             self.row_tree.lower_bound_with_gap(search_start, est, gap)
         } else {
-            let stride = u64::from(est.raw()).saturating_add(u64::from(gap.raw())).max(1);
+            let stride = u64::from(est.raw())
+                .saturating_add(u64::from(gap.raw()))
+                .max(1);
             let r = usize::try_from(search_start.raw() / stride)
                 .unwrap_or(usize::MAX)
                 .min(num_rows);
@@ -135,9 +137,13 @@ impl VirtualLayout for GridLayout {
             } else {
                 self.compute_row_max_direct(row, sizes)
             };
-            let row_end = pad_start.saturating_add(raw_offset).saturating_add_px16(row_h);
+            let row_end = pad_start
+                .saturating_add(raw_offset)
+                .saturating_add_px16(row_h);
             if row_end <= range_start && range_start > pad_start {
-                raw_offset = raw_offset.saturating_add_px16(row_h).saturating_add_px16(gap);
+                raw_offset = raw_offset
+                    .saturating_add_px16(row_h)
+                    .saturating_add_px16(gap);
                 row += 1;
             }
         }
@@ -347,5 +353,67 @@ impl VirtualLayout for GridLayout {
                 self.item_in_row_for_col(target_row, cur_col, len)
             }
         }
+    }
+
+    #[inline(always)]
+    fn active_columns(&self) -> usize {
+        self.active_columns
+    }
+
+    #[inline]
+    fn sync_sizes(&mut self, sizes: &SizeModel) {
+        self.sync(sizes);
+    }
+
+    #[inline]
+    fn on_item_measured(&mut self, index: usize, sizes: &SizeModel, _max_chunk: usize) -> bool {
+        GridLayout::on_item_measured(self, index, sizes);
+        true
+    }
+
+    #[inline]
+    fn on_cross_axis_resize(
+        &mut self,
+        new_cross_px16: Px16,
+        sizes: &SizeModel,
+        anchor_index: Option<usize>,
+        anchor_edge_offset_px16: i64,
+        viewport_main_px16: Px16,
+    ) -> (bool, Option<Px16Sum>) {
+        let prev_cols = self.active_columns;
+        match anchor_index {
+            Some(idx) => {
+                let preserved = self.resize_cross_axis(
+                    new_cross_px16,
+                    sizes,
+                    idx,
+                    anchor_edge_offset_px16,
+                    viewport_main_px16,
+                );
+                (
+                    self.active_columns != prev_cols || preserved.is_some(),
+                    preserved,
+                )
+            }
+            None => {
+                let changed = self.set_columns_for_width(new_cross_px16, sizes);
+                (changed, None)
+            }
+        }
+    }
+
+    #[inline]
+    fn set_item_span(&mut self, index: usize, span: usize, sizes: &SizeModel) {
+        GridLayout::set_item_span(self, index, span, sizes);
+    }
+
+    #[inline]
+    fn set_spans_from_provider(&mut self, provider: &dyn ItemSpanProvider, sizes: &SizeModel) {
+        GridLayout::set_spans_from_provider(self, provider, sizes);
+    }
+
+    #[inline]
+    fn clear_spans(&mut self, sizes: &SizeModel) {
+        GridLayout::clear_spans(self, sizes);
     }
 }

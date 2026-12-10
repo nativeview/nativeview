@@ -59,5 +59,13 @@ required-features = ["view"]
 name = "view_zero_alloc"
 required-features = ["view"]
 
+[[test]]
+name = "view_grid_and_masonry"
+required-features = ["view"]
+
+[[test]]
+name = "view_grid2d_and_slivers"
+required-features = ["view"]
+
 [lints]
 workspace = true
