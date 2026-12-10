@@ -1,17 +1,72 @@
-//! Zero-permission native photo/video picker, embedded inline picker view, and system camera
-//! capture (`packages/modules/media-picker`, `NV_MOD_MEDIA_PICKER_SERVICE_ID = 0x0022`,
-//! `SLOT_MEDIA_PICKER`).
+//! Zero-permission native photo and video picker, embedded inline photo grid, and OS system
+//! camera capture.
 //!
-//! Splits media picking into two composable tiers:
-//! - **Tier 1 (Modal zero-permission pick & capture)**: `pick_media` (`PHPickerViewController`,
-//!   Android `PickVisualMedia`, Web `<input type="file">`, desktop native panels) and
-//!   `capture_media` (OS system camera sheet).
-//! - **Tier 2 (Embedded inline photo grid)**: `open_embedded` / `update_embedded` /
-//!   `deselect_items` / `close_embedded` paired with the slim [`MediaPicker`] (`"nv.media_picker"`)
-//!   presentation table for iOS 17+ inline `PHPickerViewController` and Android 14+/15+
-//!   `EmbeddedPhotoPickerProvider`.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! `nativeview-media-picker` splits media selection into two tiers so apps never need broad
+//! photo-library permissions:
+//!
+//! - **Tier 1 (Modal pick & system camera capture)**: [`MediaPickerAsyncBackend::pick_media`]
+//!   presents the platform picker (`PHPickerViewController` on iOS, `MediaStore.ACTION_PICK_IMAGES`
+//!   on Android, `<input type="file">` on Web, `NSOpenPanel` on macOS, `IFileOpenDialog` on
+//!   Windows, `zenity` on Linux) and [`MediaPickerAsyncBackend::capture_media`] launches the OS
+//!   camera sheet.
+//! - **Tier 2 (Embedded inline photo grid)**: [`MediaPickerBackend::open_embedded`],
+//!   [`MediaPickerBackend::update_embedded`], [`MediaPickerBackend::deselect_items`], and
+//!   [`MediaPickerBackend::close_embedded`] paired with the [`MediaPicker`] (`"nv.media_picker"`)
+//!   presentation table mount an inline picker on iOS 17+ (`PHPickerViewController`) and
+//!   Android 14+/15+ (`EmbeddedPhotoPickerProvider`), with dropzone/modal fallbacks elsewhere.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use std::sync::{Arc, Mutex};
+//! use nativeview_abi::SurfaceToken;
+//! use nativeview_media_picker::{
+//!     MediaFilter, MediaKind, MediaPickerAsyncBackend, MediaPickerBackend, MediaPickerOptions,
+//!     MemoryMediaPicker, PickedMedia,
+//! };
+//!
+//! fn main() {
+//!     let picker = MemoryMediaPicker::new();
+//!     let caps = picker.capabilities(SurfaceToken::NULL).expect("capabilities");
+//!     assert!(caps.supports_photo_picker);
+//!
+//!     picker.enqueue_pick_result(Ok(vec![PickedMedia {
+//!         asset_id: "photo-1".into(),
+//!         uri_or_path: "file:///tmp/photo.jpg".into(),
+//!         mime_type: "image/jpeg".into(),
+//!         kind: MediaKind::Image,
+//!         width: 1920,
+//!         height: 1080,
+//!         duration_ms: 0,
+//!         file_size_bytes: 245_760,
+//!         thumbnail_uri: None,
+//!     }]));
+//!
+//!     let picked = Arc::new(Mutex::new(Vec::new()));
+//!     let picked_cb = picked.clone();
+//!     picker.pick_media(
+//!         SurfaceToken::NULL,
+//!         MediaPickerOptions {
+//!             filter: MediaFilter::ImagesAndVideos,
+//!             max_selection: 5,
+//!             ordered_selection: true,
+//!             include_thumbnails: true,
+//!             preselected_asset_ids: Vec::new(),
+//!         },
+//!         Box::new(move |result| {
+//!             if let Ok(items) = result {
+//!                 *picked_cb.lock().expect("lock") = items;
+//!             }
+//!         }),
+//!     );
+//!     assert_eq!(picked.lock().expect("lock").len(), 1);
+//! }
+//! ```
+//!
+//! # Platforms & Guides
+//!
+//! Full platform notes, embedded inline picker lifecycle, progressive camera upgrade, and
+//! headless testing guides live in `packages/modules/media-picker/docs/`.
 
 /// Direct-FFI Rust bindings expanded from `src/spec.rs` via `#[nativeview_hybrid_spec]`.
 pub mod spec;
@@ -65,7 +120,7 @@ const _: () = {
     assert!(core::mem::offset_of!(MediaPickerCapabilities, reserved1) == 7);
 };
 
-/// Typed discriminant for `NV_MOD_MEDIA_PICKER_SERVICE_ID` Direct-FFI push events.
+/// Typed discriminant for `MediaPicker` Direct-FFI push events.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
 pub enum MediaPickerEventKind {
@@ -87,4 +142,18 @@ const _: () = {
 
 impl ServiceSlot for MediaPickerService {
     const SLOT: ServiceSlotId = SLOT_MEDIA_PICKER;
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/embedded-picker.mdx")]
+    mod embedded_picker {}
+    #[doc = include_str!("../docs/progressive-camera-upgrade.mdx")]
+    mod progressive_camera_upgrade {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }
