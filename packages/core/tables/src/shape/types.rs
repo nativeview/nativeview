@@ -144,18 +144,14 @@ pub enum Corner {
     BottomLeft = 3,
 }
 
-/// Box edge identifier in CSS clockwise order (`Top`, `Right`, `Bottom`, `Left`).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Edge {
-    /// Top horizontal edge (`y = 0`).
-    Top = 0,
-    /// Right vertical edge (`x = 100%`).
-    Right = 1,
-    /// Bottom horizontal edge (`y = 100%`).
-    Bottom = 2,
-    /// Left vertical edge (`x = 0`).
-    Left = 3,
+impl Corner {
+    /// All four box corners in CSS clockwise order (`[TopLeft, TopRight, BottomRight, BottomLeft]`).
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomRight,
+        Self::BottomLeft,
+    ];
 }
 
 /// Corner geometry profile matching CSS Backgrounds & Borders Level 4 `corner-shape`.
@@ -175,35 +171,6 @@ pub enum CornerKind {
     /// Generalized CSS `superellipse(k)` where `k = 1` is round, `k = 2` is squircle,
     /// `k = 0` is bevel, `k = -1` is scoop.
     Superellipse(f32),
-}
-
-impl CornerKind {
-    /// Returns the wire tag (`0..=5`) and optional parameter word for flat serialization.
-    #[inline]
-    pub(crate) const fn to_tag_param(self) -> (u32, f32) {
-        match self {
-            Self::Round => (0, 0.0),
-            Self::Squircle => (1, 0.0),
-            Self::Bevel => (2, 0.0),
-            Self::Scoop => (3, 0.0),
-            Self::Notch => (4, 0.0),
-            Self::Superellipse(k) => (5, k),
-        }
-    }
-
-    /// Reconstructs a [`CornerKind`] from wire tag and parameter word.
-    #[inline]
-    pub(crate) fn from_tag_param(tag: u32, param: f32) -> Option<Self> {
-        match tag {
-            0 => Some(Self::Round),
-            1 => Some(Self::Squircle),
-            2 => Some(Self::Bevel),
-            3 => Some(Self::Scoop),
-            4 => Some(Self::Notch),
-            5 if param.is_finite() => Some(Self::Superellipse(param)),
-            _ => None,
-        }
-    }
 }
 
 /// Per-corner radius and curve geometry (`CornerSpec`).

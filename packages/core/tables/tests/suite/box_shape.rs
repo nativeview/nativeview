@@ -3,9 +3,8 @@ use core::f32::consts::SQRT_2;
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_tables::{
     BoxShape, BoxShapeRes, Callout, ClipShape, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
-    Edge, EdgeNotch, PathVerb, PolyVertex, ShapeCmd, box_shape_contains_point,
+    EdgeNotch, PathVerb, PolyVertex, ShapeCmd, Side, box_shape_contains_point,
     box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, pct, px,
-    write_css_border_shape, write_css_clip_shape, write_svg_path_data,
 };
 use nativeview_test_support::count_allocs;
 
@@ -175,11 +174,11 @@ fn edge_notch_callout_regular_polygon_and_path_work() {
     let w = 240.0;
     let h = 100.0;
 
-    let fab = BoxShape::rect(16.0).edge_notch(Edge::Bottom, EdgeNotch::circle(48.0).gap(6.0).at(pct(50.0)));
+    let fab = BoxShape::rect(16.0).edge_notch(Side::Bottom, EdgeNotch::circle(48.0).gap(6.0).at(pct(50.0)));
     assert!(!fab.contains_point(120.0, 95.0, w, h), "FAB cradle interior must be excluded");
     assert!(fab.contains_point(120.0, 40.0, w, h));
 
-    let tooltip = BoxShape::rect(10.0).callout(Edge::Bottom, Callout::triangle(20.0, 12.0).round(2.0).at(pct(50.0)));
+    let tooltip = BoxShape::rect(10.0).callout(Side::Bottom, Callout::triangle(20.0, 12.0).round(2.0).at(pct(50.0)));
     assert!(tooltip.contains_point(120.0, 96.0, w, h), "callout arrow tip area must be inside");
     assert!(!tooltip.contains_point(30.0, 96.0, w, h), "below body outside arrow must be outside");
 
@@ -198,7 +197,7 @@ fn edge_notch_callout_regular_polygon_and_path_work() {
 }
 
 #[test]
-fn flat_resource_roundtrip_validation_css_and_zero_alloc_hot_paths() {
+fn flat_resource_roundtrip_validation_and_zero_alloc_hot_paths() {
     let check_card = BoxShape::rect(16.0)
         .cutout(Corner::TopLeft, Cutout::circle(24.0).gap(4.0).hug_deg(180.0));
     let mixed = BoxShape::corners(
@@ -260,25 +259,6 @@ fn flat_resource_roundtrip_validation_css_and_zero_alloc_hot_paths() {
     assert!(!BoxShapeRes::validate(&[2, 1, 0, 0, 0, 0, 0, 1.5f32.to_bits()])); // smoothing > 1
     assert!(!BoxShapeRes::validate(&[4, f32::NAN.to_bits(), 0, 0, 0, 0, 0])); // NaN circle
     assert!(!BoxShapeRes::validate(&[7, 1, 99])); // invalid path cmd
-
-    // CSS & SVG emitters produce clean, deterministic, injection-free output.
-    let mut svg_d = String::new();
-    write_svg_path_data(&check_card, 0.0, 0.0, 240.0, 120.0, 0.0, &mut svg_d);
-    assert!(svg_d.starts_with('M') && svg_d.contains('C') && svg_d.ends_with('Z'));
-
-    let mut css_border = String::new();
-    write_css_border_shape(view, &mut css_border);
-    assert!(css_border.starts_with("border-shape:polygon(round 16px, "));
-
-    let mut mixed_words = Vec::new();
-    assert!(BoxShapeRes(mixed).write_words(&mut mixed_words));
-    let mixed_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&mixed_words).unwrap());
-    let mut css_clip = String::new();
-    assert!(write_css_clip_shape(mixed_view, &mut css_clip));
-    assert!(css_clip.starts_with("shape(from "));
-    let mut css_mixed_border = String::new();
-    write_css_border_shape(mixed_view, &mut css_mixed_border);
-    assert!(css_mixed_border.contains("corner-shape:scoop bevel notch superellipse(2);"));
 }
 
 #[test]

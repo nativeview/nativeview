@@ -140,9 +140,10 @@ pub use override_mask::{
     OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
 };
 pub use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
-    PolyVertex, ShapeCmd, pct, px,
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PolyVertex,
+    ShapeCmd, pct, px,
 };
+pub use nativeview_tables::tables::Side;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -506,12 +507,12 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::media::{MediaPointer, MediaQuery};
     pub use nativeview_tables::shape::{
-        BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
-        PolyVertex, ShapeCmd, pct, px,
+        BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PolyVertex,
+        ShapeCmd, pct, px,
     };
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
-        Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, TextAlign, TextDecoration,
+        Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, Side, TextAlign, TextDecoration,
         TextTransform, TouchAction, UserSelect, Visibility, WhiteSpace,
     };
     pub use nativeview_tables::transform::Transform2D;

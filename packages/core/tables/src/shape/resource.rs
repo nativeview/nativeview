@@ -250,11 +250,29 @@ fn validate_non_neg_coord(w: &[u32], i: usize) -> bool {
     })
 }
 
+const SIMPLE_CORNER_KINDS: [CornerKind; 5] = [
+    CornerKind::Round,
+    CornerKind::Squircle,
+    CornerKind::Bevel,
+    CornerKind::Scoop,
+    CornerKind::Notch,
+];
+const CORNER_TAG_SUPERELLIPSE: u32 = 5;
+
 fn push_corner(out: &mut Vec<u32>, c: CornerSpec) -> bool {
     if !c.radius.is_finite() || c.radius.pct < 0.0 || c.radius.px < 0.0 {
         return false;
     }
-    let (tag, param) = c.kind.to_tag_param();
+    let (tag, param) = match c.kind {
+        CornerKind::Superellipse(k) => (CORNER_TAG_SUPERELLIPSE, k),
+        simple => (
+            SIMPLE_CORNER_KINDS
+                .iter()
+                .position(|&k| k == simple)
+                .unwrap_or(0) as u32,
+            0.0,
+        ),
+    };
     if !param.is_finite() {
         return false;
     }
@@ -268,16 +286,27 @@ fn validate_corner(w: &[u32], i: usize) -> bool {
     if i + 4 > w.len() || !validate_non_neg_coord(w, i) {
         return false;
     }
-    CornerKind::from_tag_param(w[i + 2], f32::from_bits(w[i + 3])).is_some()
+    let tag = w[i + 2];
+    let param = f32::from_bits(w[i + 3]);
+    (tag as usize) < SIMPLE_CORNER_KINDS.len()
+        || (tag == CORNER_TAG_SUPERELLIPSE && param.is_finite())
 }
 
 fn read_corner(w: &[u32], i: usize) -> CornerSpec {
     let radius = read_coord(w, i);
-    let kind = CornerKind::from_tag_param(
-        w.get(i + 2).copied().unwrap_or(0),
-        f32::from_bits(w.get(i + 3).copied().unwrap_or(0)),
-    )
-    .unwrap_or(CornerKind::Round);
+    let tag = w.get(i + 2).copied().unwrap_or(0);
+    let kind = if let Some(&simple) = SIMPLE_CORNER_KINDS.get(tag as usize) {
+        simple
+    } else if tag == CORNER_TAG_SUPERELLIPSE {
+        let param = f32::from_bits(w.get(i + 3).copied().unwrap_or(0));
+        if param.is_finite() {
+            CornerKind::Superellipse(param)
+        } else {
+            CornerKind::Round
+        }
+    } else {
+        CornerKind::Round
+    };
     CornerSpec { radius, kind }
 }
 

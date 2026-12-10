@@ -5,8 +5,9 @@ use core::f32::consts::{FRAC_PI_4, PI, SQRT_2};
 use std::sync::Arc;
 
 use crate::shape::types::{
-    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, Edge, PolyVertex, ShapeCmd, pct, px,
+    BoxShape, Corner, CornerKind, CornerSpec, DimCoord, PolyVertex, ShapeCmd, pct, px,
 };
+use crate::tables::Side;
 use crate::tables::resources::MAX_ITEMS;
 
 #[inline]
@@ -438,13 +439,7 @@ impl BoxShape {
             if matches!(spec.kind, CornerKind::Squircle) { 1.0 } else { 0.0 }
         };
 
-        for (idx, &spec) in base_corners.iter().enumerate() {
-            let c = match idx {
-                0 => Corner::TopLeft,
-                1 => Corner::TopRight,
-                2 => Corner::BottomRight,
-                _ => Corner::BottomLeft,
-            };
+        for (c, &spec) in Corner::ALL.into_iter().zip(base_corners.iter()) {
             if c == corner {
                 push_cutout_vertices(&mut verts, c, cutout);
             } else {
@@ -459,8 +454,8 @@ impl BoxShape {
         Self::RoundedPolygon(verts.into())
     }
 
-    /// Carves a concave [`EdgeNotch`] (e.g. FAB cradle or ticket punch) along one box edge.
-    pub fn edge_notch(self, edge: Edge, notch: EdgeNotch) -> Self {
+    /// Carves a concave [`EdgeNotch`] (e.g. FAB cradle or ticket punch) along one box [`Side`].
+    pub fn edge_notch(self, side: Side, notch: EdgeNotch) -> Self {
         let base_corners = match self {
             Self::Rect { corners } => corners,
             Self::None => [CornerSpec::SQUARE; 4],
@@ -484,28 +479,28 @@ impl BoxShape {
         };
 
         push_corner(&mut verts, px(0.0), px(0.0), 0);
-        if edge == Edge::Top {
+        if side == Side::Top {
             verts.push(PolyVertex::new(pos - px(hw + r * 0.5), px(0.0)).with_radius(r * 0.5));
             verts.push(PolyVertex::new(pos - px(hw), px(d)).with_radius(r));
             verts.push(PolyVertex::new(pos + px(hw), px(d)).with_radius(r));
             verts.push(PolyVertex::new(pos + px(hw + r * 0.5), px(0.0)).with_radius(r * 0.5));
         }
         push_corner(&mut verts, pct(100.0), px(0.0), 1);
-        if edge == Edge::Right {
+        if side == Side::Right {
             verts.push(PolyVertex::new(pct(100.0), pos - px(hw + r * 0.5)).with_radius(r * 0.5));
             verts.push(PolyVertex::new(pct(100.0) - px(d), pos - px(hw)).with_radius(r));
             verts.push(PolyVertex::new(pct(100.0) - px(d), pos + px(hw)).with_radius(r));
             verts.push(PolyVertex::new(pct(100.0), pos + px(hw + r * 0.5)).with_radius(r * 0.5));
         }
         push_corner(&mut verts, pct(100.0), pct(100.0), 2);
-        if edge == Edge::Bottom {
+        if side == Side::Bottom {
             verts.push(PolyVertex::new(pos + px(hw + r * 0.5), pct(100.0)).with_radius(r * 0.5));
             verts.push(PolyVertex::new(pos + px(hw), pct(100.0) - px(d)).with_radius(r));
             verts.push(PolyVertex::new(pos - px(hw), pct(100.0) - px(d)).with_radius(r));
             verts.push(PolyVertex::new(pos - px(hw + r * 0.5), pct(100.0)).with_radius(r * 0.5));
         }
         push_corner(&mut verts, px(0.0), pct(100.0), 3);
-        if edge == Edge::Left {
+        if side == Side::Left {
             verts.push(PolyVertex::new(px(0.0), pos + px(hw + r * 0.5)).with_radius(r * 0.5));
             verts.push(PolyVertex::new(px(d), pos + px(hw)).with_radius(r));
             verts.push(PolyVertex::new(px(d), pos - px(hw)).with_radius(r));
@@ -514,9 +509,9 @@ impl BoxShape {
         Self::RoundedPolygon(verts.into())
     }
 
-    /// Adds a triangular [`Callout`] arrow protruding from one edge (e.g. tooltip or speech bubble),
+    /// Adds a triangular [`Callout`] arrow protruding from one [`Side`] (e.g. tooltip or speech bubble),
     /// inset inside the box bounds by `callout.height` on that edge so the arrow never clips.
-    pub fn callout(self, edge: Edge, callout: Callout) -> Self {
+    pub fn callout(self, side: Side, callout: Callout) -> Self {
         let base_corners = match self {
             Self::Rect { corners } => corners,
             Self::None => [CornerSpec::SQUARE; 4],
@@ -529,35 +524,35 @@ impl BoxShape {
             return Self::Rect { corners: base_corners };
         }
         let pos = callout.position;
-        let (top_y, right_x, bot_y, left_x) = match edge {
-            Edge::Top => (px(h), pct(100.0), pct(100.0), px(0.0)),
-            Edge::Right => (px(0.0), pct(100.0) - px(h), pct(100.0), px(0.0)),
-            Edge::Bottom => (px(0.0), pct(100.0), pct(100.0) - px(h), px(0.0)),
-            Edge::Left => (px(0.0), pct(100.0), pct(100.0), px(h)),
+        let (top_y, right_x, bot_y, left_x) = match side {
+            Side::Top => (px(h), pct(100.0), pct(100.0), px(0.0)),
+            Side::Right => (px(0.0), pct(100.0) - px(h), pct(100.0), px(0.0)),
+            Side::Bottom => (px(0.0), pct(100.0), pct(100.0) - px(h), px(0.0)),
+            Side::Left => (px(0.0), pct(100.0), pct(100.0), px(h)),
         };
         let r_corner = |idx: usize| base_corners[idx].radius.px;
         let mut verts = Vec::with_capacity(7);
 
         verts.push(PolyVertex::new(left_x, top_y).with_radius(r_corner(0)));
-        if edge == Edge::Top {
+        if side == Side::Top {
             verts.push(PolyVertex::new(pos - px(hw), top_y).with_radius(r));
             verts.push(PolyVertex::new(pos, px(0.0)).with_radius(r));
             verts.push(PolyVertex::new(pos + px(hw), top_y).with_radius(r));
         }
         verts.push(PolyVertex::new(right_x, top_y).with_radius(r_corner(1)));
-        if edge == Edge::Right {
+        if side == Side::Right {
             verts.push(PolyVertex::new(right_x, pos - px(hw)).with_radius(r));
             verts.push(PolyVertex::new(pct(100.0), pos).with_radius(r));
             verts.push(PolyVertex::new(right_x, pos + px(hw)).with_radius(r));
         }
         verts.push(PolyVertex::new(right_x, bot_y).with_radius(r_corner(2)));
-        if edge == Edge::Bottom {
+        if side == Side::Bottom {
             verts.push(PolyVertex::new(pos + px(hw), bot_y).with_radius(r));
             verts.push(PolyVertex::new(pos, pct(100.0)).with_radius(r));
             verts.push(PolyVertex::new(pos - px(hw), bot_y).with_radius(r));
         }
         verts.push(PolyVertex::new(left_x, bot_y).with_radius(r_corner(3)));
-        if edge == Edge::Left {
+        if side == Side::Left {
             verts.push(PolyVertex::new(left_x, pos + px(hw)).with_radius(r));
             verts.push(PolyVertex::new(px(0.0), pos).with_radius(r));
             verts.push(PolyVertex::new(left_x, pos - px(hw)).with_radius(r));

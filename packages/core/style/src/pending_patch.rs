@@ -12,8 +12,9 @@ use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
 };
+use nativeview_tables::tables::Side;
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
 
@@ -198,16 +199,16 @@ impl PendingStylePatch {
     }
     /// Stages an [`EdgeNotch`] on `border_shape`.
     #[inline]
-    pub fn edge_notch(mut self, edge: Edge, notch: EdgeNotch) -> Self {
+    pub fn edge_notch(mut self, side: Side, notch: EdgeNotch) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.edge_notch(edge, notch));
+        self.border_shape = Some(base.edge_notch(side, notch));
         self
     }
     /// Stages a [`Callout`] on `border_shape`.
     #[inline]
-    pub fn callout(mut self, edge: Edge, callout: Callout) -> Self {
+    pub fn callout(mut self, side: Side, callout: Callout) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.callout(edge, callout));
+        self.border_shape = Some(base.callout(side, callout));
         self
     }
 

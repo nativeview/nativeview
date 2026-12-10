@@ -105,10 +105,8 @@ pub use clip::{
 };
 pub use shape::{
     BoxShape, BoxShapeRes, BoxShapeView, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
-    Edge, EdgeNotch, PolyVertex, PolyVerticesView, ShapeCmd, ShapeCmdsView,
-    box_shape_contains_point, box_shape_view_contains_point, emit_box_shape, emit_box_shape_view,
-    pct, px, write_css_border_shape, write_css_clip_shape, write_svg_path_data,
-    write_svg_path_data_view,
+    EdgeNotch, PolyVertex, PolyVerticesView, ShapeCmd, ShapeCmdsView, box_shape_contains_point,
+    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, pct, px,
 };
 pub use client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,

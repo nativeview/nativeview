@@ -7,10 +7,10 @@ use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::shape::{
-    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
 };
 use crate::tokens::SemanticColor;
-use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow};
+use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow, Side};
 use nativeview_tables::wide_color::WideColor;
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
@@ -192,19 +192,19 @@ impl TypedStyle {
         self
     }
 
-    /// Carves a concave [`EdgeNotch`] along one box [`Edge`], preserving existing corner radii.
+    /// Carves a concave [`EdgeNotch`] along one box [`Side`], preserving existing corner radii.
     #[inline]
-    pub fn edge_notch(mut self, edge: Edge, notch: EdgeNotch) -> Self {
+    pub fn edge_notch(mut self, side: Side, notch: EdgeNotch) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.edge_notch(edge, notch));
+        self.border_shape = Some(base.edge_notch(side, notch));
         self
     }
 
-    /// Adds a triangular [`Callout`] arrow along one box [`Edge`], preserving existing corner radii.
+    /// Adds a triangular [`Callout`] arrow along one box [`Side`], preserving existing corner radii.
     #[inline]
-    pub fn callout(mut self, edge: Edge, callout: Callout) -> Self {
+    pub fn callout(mut self, side: Side, callout: Callout) -> Self {
         let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.callout(edge, callout));
+        self.border_shape = Some(base.callout(side, callout));
         self
     }
 
