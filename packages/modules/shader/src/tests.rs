@@ -409,7 +409,7 @@ fn shader_source_roundtrip_all_six_targets_and_spirv_validation() {
 }
 
 #[test]
-fn all_builtin_presets_lower_to_all_four_targets_and_pack_wgsl_uniforms() {
+fn all_builtin_presets_lower_to_all_six_targets_and_pack_wgsl_uniforms() {
     let custom_u = ShaderUniforms::new()
         .with_color("uColorA", ColorRgba::rgb(255, 0, 0))
         .with_float("uSpeed", 2.0)
@@ -426,10 +426,17 @@ fn all_builtin_presets_lower_to_all_four_targets_and_pack_wgsl_uniforms() {
             ShaderLanguage::GlslEs300,
             ShaderLanguage::Wgsl,
             ShaderLanguage::Msl,
+            ShaderLanguage::Hlsl,
         ] {
             let lowered = lower_preset(preset, lang).expect("built-in lowers");
             validate_shader_text(lang, lowered).expect("lowered source must pass validation");
+            assert_eq!(PortableShader::resolve_source(preset, None, lang), Some(lowered));
         }
+        assert_eq!(lower_preset(preset, ShaderLanguage::Spirv), None);
+        let spirv = lower_preset_spirv(preset).expect("built-in lowers to SPIR-V");
+        validate_spirv_words(spirv).expect("lowered SPIR-V must pass validation");
+        assert_eq!(PortableShader::resolve_spirv(preset, None), Some(spirv));
+
         let expected_size = preset_wgsl_uniform_size(preset).expect("wgsl size");
         assert_eq!(
             expected_size % 16,
@@ -458,6 +465,9 @@ fn all_builtin_presets_lower_to_all_four_targets_and_pack_wgsl_uniforms() {
         assert_eq!(px_b[3], 255);
     }
     assert!(lower_preset(ShaderPreset::Custom, ShaderLanguage::Sksl).is_none());
+    assert!(lower_preset(ShaderPreset::Custom, ShaderLanguage::Hlsl).is_none());
+    assert!(lower_preset_spirv(ShaderPreset::Custom).is_none());
+    assert!(PortableShader::resolve_spirv(ShaderPreset::Custom, None).is_none());
     assert!(preset_wgsl_uniform_size(ShaderPreset::Custom).is_none());
     let mut buf = [0u8; MAX_WGSL_PRESET_UNIFORM_BYTES];
     assert!(pack_preset_wgsl_uniforms(ShaderPreset::Custom, 10.0, 10.0, 0.0, None, &mut buf).is_none());

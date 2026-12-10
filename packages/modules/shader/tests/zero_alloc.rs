@@ -97,7 +97,10 @@ fn cpu_preset_evaluation_zero_alloc() {
 
 #[test]
 fn wgsl_uniform_pack_and_comment_aware_validation_zero_alloc() {
-    use nativeview_shader::{ShaderLanguage, lower_preset, validate_shader_text};
+    use nativeview_shader::{
+        ShaderLanguage, lower_preset, lower_preset_spirv, validate_shader_text,
+        validate_spirv_words,
+    };
 
     let uniforms = ShaderUniforms::new()
         .with_color("uColorA", ColorRgba::rgb(28, 100, 242))
@@ -120,10 +123,13 @@ fn wgsl_uniform_pack_and_comment_aware_validation_zero_alloc() {
                 ShaderLanguage::GlslEs300,
                 ShaderLanguage::Wgsl,
                 ShaderLanguage::Msl,
+                ShaderLanguage::Hlsl,
             ] {
                 let src = lower_preset(preset, lang).expect("lowered");
                 validate_shader_text(lang, src).expect("valid");
             }
+            let spv = lower_preset_spirv(preset).expect("spirv");
+            validate_spirv_words(spv).expect("valid spirv");
         }
         bytes
     });

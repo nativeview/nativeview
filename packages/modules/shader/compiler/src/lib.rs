@@ -10,6 +10,8 @@
 
 mod emit;
 mod frontend;
+#[cfg(not(target_arch = "wasm32"))]
+mod presets_gen;
 mod reflect;
 
 use core::fmt;
@@ -19,9 +21,14 @@ use std::path::PathBuf;
 
 use nativeview_shader::{ShaderLanguage, ShaderSource, ShaderValidationError};
 
-pub use frontend::{compile_wesl_virtual, compile_wgsl};
 #[cfg(not(target_arch = "wasm32"))]
 pub use frontend::compile_wesl_file;
+pub use frontend::{compile_wesl_virtual, compile_wgsl};
+#[cfg(not(target_arch = "wasm32"))]
+pub use presets_gen::{
+    BUILTIN_PRESET_SHADERS, GeneratedPresetFiles, compile_builtin_presets,
+    generate_builtin_presets_rs,
+};
 pub use reflect::{ShaderReflection, UniformField, UniformFieldKind};
 
 /// Bitmask selecting which [`ShaderSource`] backend targets to emit.

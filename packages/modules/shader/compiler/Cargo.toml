@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Portable WGSL/WESL fragment shader compiler (wesl 0.6 + naga 31) targeting SkSL/AGSL, GLSL ES 3.00, WGSL, MSL, HLSL, and SPIR-V with uniform reflection for Native View Engine."
 keywords = ["nativeview", "shader", "wgsl", "wesl", "naga"]
 categories = ["graphics", "rendering", "compilers"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

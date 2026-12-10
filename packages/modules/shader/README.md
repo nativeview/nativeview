@@ -9,7 +9,7 @@ Standalone portable fragment shader module (`nv.shader`) for Native View Engine.
 - **`Shader` (`nv.shader`)**: Sparse `NvTable` holding `preset`, custom `source`, typed `uniforms`, `time_s`, and bitflags (`animate`, `clip_to_bounds`, `paused`).
 - **`ShaderUniforms` (`nv.res.shader_uniforms`)**: Canonical, `xxh64`-sorted, finite-sanitized `FlatResource` supporting `Float`, `Vec2`, `Vec3`, `Vec4`, `Color`, and `Int` uniforms (up to 32 per buffer) with zero-allocation `ShaderUniformsView` iteration.
 - **`ShaderSource` (`nv.res.shader_source`)**: Validated multi-target custom shader bundle (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and 4-byte-aligned binary `SPIR-V`).
-- **Built-in presets & multi-target lowering**: `MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, and `ChromaticGlass` lowered from one definition to SkSL, GLSL ES 3.00, WGSL, MSL, and a zero-allocation CPU reference evaluator (`eval_preset_rgba`).
+- **Built-in presets & multi-target lowering**: `MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, and `ChromaticGlass` compiled from single-source WESL (`shaders/*.wesl`) to SkSL, GLSL ES 3.00, WGSL, MSL, HLSL, aligned SPIR-V (`lower_preset` / `lower_preset_spirv`), and a zero-allocation CPU reference evaluator (`eval_preset_rgba`).
 
 ## Quick Start
 

@@ -24,8 +24,8 @@ pub mod view_ext;
 
 pub use cpu::{eval_preset_rgba, render_preset_rgba_buffer};
 pub use lower::{
-    MAX_WGSL_PRESET_UNIFORM_BYTES, WEBGL2_FULLSCREEN_VERT, lower_preset, pack_preset_wgsl_uniforms,
-    preset_wgsl_uniform_size,
+    MAX_WGSL_PRESET_UNIFORM_BYTES, WEBGL2_FULLSCREEN_VERT, lower_preset, lower_preset_spirv,
+    pack_preset_wgsl_uniforms, preset_wgsl_uniform_size,
 };
 pub use nativeview_abi::ColorRgba;
 pub use policy::{

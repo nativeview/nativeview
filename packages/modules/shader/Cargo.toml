@@ -6,10 +6,10 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
-description = "Standalone portable shader effects table (nv.shader), typed FlatResource uniform buffers, multi-target lowering (SkSL, GLSL ES 3.00, WGSL, MSL), and zero-alloc CPU reference evaluation for Native View Engine."
+description = "Standalone portable shader effects table (nv.shader), typed FlatResource uniform buffers, single-source WESL multi-target lowering (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL, SPIR-V), and zero-alloc CPU reference evaluation for Native View Engine."
 keywords = ["nativeview", "shader", "graphics", "sksl", "wgsl"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "shaders/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

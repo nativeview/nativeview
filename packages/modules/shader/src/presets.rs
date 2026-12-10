@@ -351,8 +351,8 @@ fn resolve_color(
 /// every target language or a custom [`ShaderSource`] bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PortableShader {
-    /// Built-in cross-platform preset lowered single-source to SkSL, GLSL ES 3.00, WGSL, MSL,
-    /// and the CPU reference evaluator.
+    /// Built-in cross-platform preset compiled from single-source WESL to SkSL, GLSL ES 3.00,
+    /// WGSL, MSL, HLSL, aligned SPIR-V, and the CPU reference evaluator.
     Preset(ShaderPreset),
     /// Custom multi-target shader source bundle.
     Custom(ShaderSource),
@@ -386,6 +386,20 @@ impl PortableShader {
             crate::lower::lower_preset(preset, lang)
         } else {
             custom.and_then(|s| s.for_language(lang))
+        }
+    }
+
+    /// Resolves aligned 32-bit `SPIR-V` words from either a built-in preset or an attached custom
+    /// [`ShaderSourceView`].
+    #[inline]
+    pub fn resolve_spirv<'a>(
+        preset: ShaderPreset,
+        custom: Option<ShaderSourceView<'a>>,
+    ) -> Option<&'a [u32]> {
+        if preset.is_builtin() {
+            crate::lower::lower_preset_spirv(preset)
+        } else {
+            custom.and_then(|s| s.spirv_words())
         }
     }
 }

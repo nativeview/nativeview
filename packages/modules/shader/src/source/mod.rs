@@ -227,8 +227,8 @@ impl ShaderSource {
     pub fn with_spirv_bytes(mut self, bytes: &[u8]) -> Option<Self> {
         validate_spirv_bytes(bytes).ok()?;
         let mut words = Vec::with_capacity(bytes.len() / 4);
-        for chunk in bytes.chunks_exact(4) {
-            words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        for chunk in bytes.as_chunks::<4>().0 {
+            words.push(u32::from_le_bytes(*chunk));
         }
         self.spirv = Some(words);
         Some(self)
@@ -363,7 +363,7 @@ impl FlatResource for ShaderSource {
         }
         let spirv_wc = words[3] as usize;
         if (mask & BIT_SPIRV) != 0 {
-            if spirv_wc < SHADER_SPIRV_MIN_WORDS || spirv_wc > MAX_SHADER_SPIRV_WORDS {
+            if !(SHADER_SPIRV_MIN_WORDS..=MAX_SHADER_SPIRV_WORDS).contains(&spirv_wc) {
                 return false;
             }
         } else if spirv_wc != 0 {
