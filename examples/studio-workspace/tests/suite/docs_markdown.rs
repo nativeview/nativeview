@@ -96,15 +96,16 @@ fn apply_active_doc_markdown_reuses_ids_renames_and_is_one_undoable_action() {
     assert_eq!(state.active_doc().expect("doc").title, "RFC-042: Zero-Copy NvSceneView");
 }
 
-fn press_cmd_enter(h: &mut MultiBackendHarness, test_id: &str) {
+/// Presses `Cmd/Ctrl+<key>` (the editor's shortcut modifier) on `test_id`.
+fn press_shortcut(h: &mut MultiBackendHarness, test_id: &str, key: &'static str) {
     let node = h.find_by_test_id(test_id).expect("editor textarea");
     let mut batch = EventBatchBuf::new();
     batch.push_key_down(KeyEventInput {
         surface: SurfaceId::ROOT,
         node,
         timestamp: TimestampUs(h.next_frame * 16_000),
-        key: "Enter",
-        code: "Enter",
+        key,
+        code: key,
         flags: nativeview_markdown::MARKDOWN_SHORTCUT_MODIFIER,
         key_code: 0,
     });
@@ -167,7 +168,7 @@ fn docs_markdown_editor_edits_mentions_reverts_and_applies_back_into_blocks() {
         "doc-md-editor-textarea",
         "# RFC-042: Zero-Copy NvSceneView\n\nRewritten in the Markdown editor.\n\n- [ ] Ship the editor\n\n> Applied from the keyboard",
     );
-    press_cmd_enter(&mut h, "doc-md-editor-textarea");
+    press_shortcut(&mut h, "doc-md-editor-textarea", "Enter");
     assert!(h.ascii().contains("4 blocks | 0/1 checks"));
     assert!(h.find_by_test_id("doc-block-16").is_some());
 
@@ -221,13 +222,13 @@ fn docs_markdown_editor_undo_history_is_per_document() {
     h.press("doc-tab-2");
     let release = editor_value(&h);
     assert!(release.starts_with("# Release Checklist"), "{release}");
-    h.press("doc-md-editor-undo");
+    press_shortcut(&mut h, "doc-md-editor-textarea", "z");
     assert_eq!(editor_value(&h), release);
     assert!(h.ascii().contains("In sync with the blocks"));
 
     // Back on doc 1 the unapplied draft is still shown, again with its own fresh history.
     h.press("doc-tab-1");
     assert_eq!(editor_value(&h), "# RFC-042 draft only in doc 1");
-    h.press("doc-md-editor-undo");
+    press_shortcut(&mut h, "doc-md-editor-textarea", "z");
     assert_eq!(editor_value(&h), "# RFC-042 draft only in doc 1");
 }
