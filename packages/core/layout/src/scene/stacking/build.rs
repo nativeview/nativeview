@@ -156,11 +156,12 @@ impl StackingPlan {
         // Pass 2: Hoisted top-layer roots in document paint order (`TopLayerIndex` already
         // resolved effective `display`, incl. `StateRules` and `@media`, on every root's chain),
         // then paint-time promoted roots above them (never modal, no scrim).
+        self.promoted.extend_from_slice(promoted);
         let roots = open_overlays
             .iter()
-            .map(|ro| (ro.node, ro.is_modal, ro.backdrop()))
-            .chain(promoted.iter().map(|&id| (id, false, None)));
-        for (node_id, is_modal, backdrop) in roots {
+            .map(|ro| (ro.node, ro.is_modal, ro.backdrop(), false))
+            .chain(promoted.iter().map(|&id| (id, false, None, true)));
+        for (node_id, is_modal, backdrop, is_promoted) in roots {
             if !store.is_live(node_id) {
                 continue;
             }
@@ -172,7 +173,7 @@ impl StackingPlan {
                 promoted,
                 &mut next_tree_order,
             ) {
-                self.top_layers.push(TopLayerScope { scope, node_id, is_modal, backdrop });
+                self.top_layers.push(TopLayerScope { scope, node_id, is_promoted, is_modal, backdrop });
             }
         }
 

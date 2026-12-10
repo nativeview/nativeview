@@ -89,7 +89,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Animation System Pillar 2B-core follow-ups (`OVERRIDE_TOP_LAYER_PROMOTE` / `OVERRIDE_CLIP_RECT` plumbing landed in core + compositor + Skia)**
   - `OVERRIDE_CLIP_RECT` reaches the compositor and Skia only: native hosts (Apple, Android Views/Compose, Flutter, GTK, Qt, Windows) need a published per-node clip channel (scene fact or shadowed table) and a mask on the promoted view.
-  - Runtime hit-testing keeps promoted nodes inside their in-flow clip and stacking position; switch it to the promoted top-layer scope once flights become interactive (Slice 2C scrubbing).
+  - Pointer norms (`TARGET_LOCAL_NORM`) still measure a promoted node at its in-flow visual box; hit-testing already uses its top-layer box.
   - Producers: `nativeview-motion`'s `ProjectionEngine` / `MotionDriver` (Slice 2C) set both bits; Web uses `popover="manual"` + `clip-path: inset(...)` instead.
 
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**

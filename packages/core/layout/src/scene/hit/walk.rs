@@ -7,38 +7,40 @@ use nativeview_abi::NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Interaction, PointerEvents};
-use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
 use super::helpers::{HitFrame, HitStack, point_in_text_foreground};
+use super::overrides::{HitOverrides, clip_override_shape};
 use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, visible_point_band};
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
 
-pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, T, R> {
+pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, O> {
     pub(crate) scene: &'a LaidOutScene<L>,
     pub(crate) store: &'a NodeStore,
     pub(crate) plan: &'a StackingPlan,
-    pub(crate) has_rect_overrides: bool,
-    pub(crate) resolve_transform: T,
-    pub(crate) resolve_rect: R,
+    pub(crate) ov: O,
 }
 
-impl<
-        L: StoreLayoutEngine,
-        T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        R: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
-    > PlanHitWalk<'_, L, T, R>
-{
+impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
+    /// `(rect, delta)` of box `id`: its (overridden) layout rect, plus the offset to where it
+    /// paints — an open overlay's resolved box, a promoted node's top-layer box
+    /// ([`LaidOutScene::promoted_box`]), or its sticky clamp.
     #[inline]
     fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
-        let mut rect = (self.resolve_rect)(id, self.scene.layout.layout_of(id))?;
-        if is_top_layer && let Some(ro) = self.scene.overlays.get(id) {
-            let delta = (ro.origin_x - rect.x, ro.origin_y - rect.y);
-            rect.width = ro.width;
-            rect.height = ro.height;
+        let mut rect = self.ov.resolve_rect(id, self.scene.layout.layout_of(id))?;
+        if is_top_layer {
+            let tl = match self.scene.overlays.get(id) {
+                Some(ro) => LayoutRect { x: ro.origin_x, y: ro.origin_y, width: ro.width, height: ro.height },
+                None => self.scene.promoted_box(self.store, id, self.ov.promoted_rect(id), |n, base| {
+                    self.ov.resolve_rect(n, base)
+                })?,
+            };
+            let delta = (tl.x - rect.x, tl.y - rect.y);
+            rect.width = tl.width;
+            rect.height = tl.height;
             return Some((rect, delta));
         }
         let delta = if is_sticky {
@@ -47,6 +49,16 @@ impl<
             (0.0, 0.0)
         };
         Some((rect, delta))
+    }
+
+    /// Whether local `(lx, ly)` in `id`'s `w x h` box lies inside its live clip override, else
+    /// its authored `clip-path` (`true` without either).
+    #[inline]
+    fn point_in_clip(&self, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        match clip_override_shape(&self.ov, id, w, h) {
+            Some(shape) => shape.contains_point(lx, ly, w, h),
+            None => self.scene.point_in_clip_path(self.store, id, lx, ly, w, h),
+        }
     }
 
     /// Verifies every clip node on `(verified_clip -> target_clip]` against `point` and accumulates
@@ -110,8 +122,7 @@ impl<
                 return None;
             }
             if cs.has_clip_path()
-                && !self.scene.point_in_clip_path(
-                    self.store,
+                && !self.point_in_clip(
                     cs.owner,
                     point.0 - wx,
                     point.1 - wy,
@@ -204,8 +215,7 @@ impl<
             && point.0 <= wx + rect.width
             && point.1 >= wy
             && point.1 <= wy + rect.height
-            && self.scene.point_in_clip_path(
-                self.store,
+            && self.point_in_clip(
                 id,
                 point.0 - wx,
                 point.1 - wy,
@@ -241,7 +251,7 @@ impl<
                 self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
             let wx = rect.x + entry_offset.0 + delta.0;
             let wy = rect.y + entry_offset.1 + delta.1;
-            let eff_tf = (self.resolve_transform)(
+            let eff_tf = self.ov.resolve_transform(
                 scope.node_id,
                 self.scene.effective_transform(self.store, scope.node_id),
             );
@@ -270,8 +280,7 @@ impl<
                 self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
             let wx = rect.x + clip_off.0 + delta.0;
             let wy = rect.y + clip_off.1 + delta.1;
-            if !self.scene.point_in_clip_path(
-                self.store,
+            if !self.point_in_clip(
                 scope.node_id,
                 scope_point.0 - wx,
                 scope_point.1 - wy,
@@ -290,7 +299,7 @@ impl<
             items_start + neg_end
         };
         let mut cursor = items_start + items_len;
-        if !self.has_rect_overrides && neg_end == 0 && items_len > 0 {
+        if !self.ov.has_rect_overrides() && neg_end == 0 && items_len > 0 {
             let band = self.plan.scope_band(scope_idx);
             if band.is_active() {
                 match self.eval_clip_chain(entry_clip, entry_offset, band.child_cs, scope_point) {

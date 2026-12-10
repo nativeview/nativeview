@@ -22,11 +22,11 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         self.layout_scene.resolved_overlay(id).is_some() || self.is_promoted(id)
     }
 
-    /// Viewport-space top-layer box of top-layer root `id` laid out at `base_rect`: an open
-    /// overlay's resolved box, or a promoted node's own (rect-overridden) layout box carried by
-    /// its ancestors' scroll, sticky, and enclosing-overlay offsets — where it painted before
-    /// promotion, minus ancestor transforms. `None` for any other node.
-    pub(crate) fn top_layer_box(&self, id: NodeId, base_rect: LayoutRect) -> Option<LayoutRect> {
+    /// Viewport-space top-layer box of top-layer root `id`: an open overlay's resolved box, or a
+    /// promoted node's [`nativeview_layout::LaidOutScene::promoted_box`] (its own viewport-space
+    /// `promoted_rect`, else its (rect-overridden) layout box carried by its ancestors'
+    /// scroll, sticky, and enclosing-overlay offsets). `None` for any other node.
+    pub(crate) fn top_layer_box(&self, id: NodeId) -> Option<LayoutRect> {
         if let Some(ro) = self.layout_scene.resolved_overlay(id) {
             return Some(LayoutRect {
                 x: ro.origin_x,
@@ -38,17 +38,14 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         if !self.is_promoted(id) {
             return None;
         }
-        let visual = self.layout_scene.visual_rect_of_with_overrides(
-            self.store,
-            id,
-            |_, _| None,
-            |n, base| self.frame_hooks.resolve_rect(n, base),
-        )?;
-        Some(LayoutRect { x: visual.x, y: visual.y, ..base_rect })
+        self.layout_scene.promoted_box(self.store, id, self.frame_hooks.promoted_rect(id), |n, base| {
+            self.frame_hooks.resolve_rect(n, base)
+        })
     }
 
-    /// Effective clip-path of `id` at border-box size `(width, height)`: a live clip override as
-    /// a rounded inset, else the authored `clip-path` (`None` for `display: contents`).
+    /// Effective clip-path of `id` at border-box size `(width, height)`: a live, finite clip
+    /// override as a rounded inset (sizes and radius clamped to `>= 0`), else the authored
+    /// `clip-path` (`None` for `display: contents`).
     pub(crate) fn resolve_clip_shape(
         &self,
         id: NodeId,
@@ -59,14 +56,10 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         if is_contents {
             return None;
         }
-        if let Some((r, radius)) = self.frame_hooks.resolve_clip_rect(id) {
-            return Some(ClipShape::Inset {
-                top: r.y,
-                right: width - (r.x + r.width),
-                bottom: height - (r.y + r.height),
-                left: r.x,
-                radius: radius.max(0.0),
-            });
+        if let Some((r, radius)) =
+            self.frame_hooks.resolve_clip_rect(id).and_then(|(r, radius)| r.sanitized_clip(radius))
+        {
+            return Some(ClipShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height));
         }
         self.layout_scene
             .effective_clip_path_res(self.store, id)

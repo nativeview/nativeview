@@ -1,27 +1,31 @@
 //! `OVERRIDE_TOP_LAYER_PROMOTE` publication: a promoted node inside an `overflow: hidden` parent
 //! is published as a hoisted top-layer root (`top_layer_states` + a trailing `overlays` entry at
 //! its visual box) with its layout rect, its siblings' rects, and `NodeStore` untouched; settling
-//! restores the scene's own column; steady-state promoted and idle publishes allocate nothing.
+//! restores the scene's own column (also when the promoting hook is removed); a promoted node's
+//! own `OVERRIDE_RECT` is viewport-space; several promotions publish in document order;
+//! `SurfaceRuntime` hit-testing hits promoted nodes at their published boxes, bubbles to their
+//! document ancestors, and honours clip overrides; steady-state promoted and idle publishes
+//! allocate nothing.
 
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    NodeId, NvLayoutRect, NvOverlayFlags, NvOverlayItem, NvOverlayLayer, SceneFact,
+    EventSet, InteractionEvent, NodeId, NvLayoutRect, NvOverlayFlags, NvOverlayItem, NvOverlayLayer, SceneFact,
     NV_TOP_LAYER_STATE_HIDDEN, NV_TOP_LAYER_STATE_HOISTED, NV_TOP_LAYER_STATE_NONE,
 };
 use nativeview_engine::ext::frame::{
-    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, OVERRIDE_RECT,
-    OVERRIDE_TOP_LAYER_PROMOTE,
+    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, OVERRIDE_CLIP_RECT,
+    OVERRIDE_RECT, OVERRIDE_TOP_LAYER_PROMOTE,
 };
 use nativeview_engine::{SlotWaker, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Transaction};
 use nativeview_tables::tables::{
-    FlexDirection, Layout, Overflow, Overlay, OverlayFlags, Scroll, Visual,
+    FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, Scroll, Visual,
 };
 use nativeview_test_support::count_allocs;
-use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime, TickHookId};
 
 #[derive(Default)]
 struct Promotions {
@@ -53,6 +57,7 @@ struct Fixture {
     enc: WireEncoder,
     buf: Vec<u8>,
     hook: Arc<Mutex<Promotions>>,
+    hook_id: TickHookId,
     waker: SlotWaker,
 }
 
@@ -62,7 +67,7 @@ impl Fixture {
             .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
             .build();
         let hook = Arc::new(Mutex::new(Promotions::default()));
-        let (_, waker) = rt.add_tick_hook(Box::new(PromoteHook(Arc::clone(&hook)))).expect("hook");
+        let (hook_id, waker) = rt.add_tick_hook(Box::new(PromoteHook(Arc::clone(&hook)))).expect("hook");
         let mut f = Self {
             rt,
             store: NodeStore::new(),
@@ -70,6 +75,7 @@ impl Fixture {
             enc: WireEncoder::default(),
             buf: Vec::new(),
             hook,
+            hook_id,
             waker,
         };
         f.commit(build);
@@ -226,19 +232,33 @@ fn promoted_box_follows_rect_override_and_ancestor_scroll() {
     let ov = f.frame().overlays[0];
     assert_eq!((ov.x, ov.y, ov.width, ov.height), (base.x, 30.0, 100.0, 50.0), "scroll-shifted visual box");
 
+    let fly = NvLayoutRect { x: 40.0, y: 90.0, width: 150.0, height: 70.0 };
     let moved = NodePublishOverride {
         mask: OVERRIDE_TOP_LAYER_PROMOTE | OVERRIDE_RECT,
-        rect: NvLayoutRect { x: 40.0, y: 90.0, width: 150.0, height: 70.0 },
+        rect: fly,
         ..NodePublishOverride::new(item)
     };
     f.set(&[moved]);
     let fr = f.frame();
+    let ov = fr.overlays[0];
     assert_eq!(
-        (fr.overlays[0].x, fr.overlays[0].y, fr.overlays[0].width, fr.overlays[0].height),
-        (40.0, 60.0, 150.0, 70.0),
-        "the rect override is a layout-space rect carried by the ancestor scroll"
+        (ov.x, ov.y, ov.width, ov.height),
+        (40.0, 90.0, 150.0, 70.0),
+        "the promoted node's own rect override is viewport-space: no ancestor scroll applies"
     );
+    assert_eq!(fr.rects[item.index()], fly, "and it is the node's published rect");
     assert!(fr.moved.contains(&(item.index() as u32)) || fr.dirty.contains(&(item.index() as u32)));
+
+    // Scrolling the list it left does not drag the flying element.
+    f.rt.scroll_by(list, 0.0, 50.0).expect("scroll");
+    f.set(&[moved]);
+    let ov = f.frame().overlays[0];
+    assert_eq!((ov.x, ov.y, ov.width, ov.height), (40.0, 90.0, 150.0, 70.0));
+
+    // Back to the layout box: carried by the (now 80) ancestor scroll again.
+    f.set(&[promote(item)]);
+    let ov = f.frame().overlays[0];
+    assert_eq!((ov.x, ov.y, ov.width, ov.height), (base.x, -20.0, 100.0, 50.0));
 }
 
 #[test]
@@ -268,21 +288,122 @@ fn promotion_skips_hidden_overlay_and_display_none_subtrees_and_existing_overlay
 }
 
 #[test]
-fn several_promotions_publish_in_hook_order_after_open_overlays() {
-    let mut ids = [NodeId::NULL; 3];
+fn several_promotions_publish_in_document_order_after_open_overlays() {
+    let mut ids = [NodeId::NULL; 4];
     let mut f = Fixture::new(|tx| {
-        let (dlg, a, b) = (tx.create(), tx.create(), tx.create());
+        let (dlg, a, wrap, b) = (tx.create(), tx.create(), tx.create(), tx.create());
         sized(tx, dlg, 100.0, 100.0);
         tx.edit::<Overlay>(dlg).options(OverlayFlags::OPEN);
         sized(tx, a, 20.0, 20.0);
+        sized(tx, wrap, 40.0, 40.0);
         sized(tx, b, 30.0, 30.0);
-        tx.set_children(NodeId::ROOT, &[dlg, a, b]);
-        ids = [dlg, a, b];
+        tx.set_children(wrap, &[b]);
+        tx.set_children(NodeId::ROOT, &[dlg, a, wrap]);
+        ids = [dlg, a, wrap, b];
     });
-    let [dlg, a, b] = ids;
+    let [dlg, a, wrap, b] = ids;
     f.set(&[promote(b), promote(a), promote(b)]);
     let order: Vec<NodeId> = f.frame().overlays.iter().map(|o| o.node_id).collect();
-    assert_eq!(order, vec![dlg, b, a], "open overlays first, then promotions in hook order, deduplicated");
+    assert_eq!(order, vec![dlg, a, b], "open overlays first, then promotions in document order, deduplicated");
+    f.set(&[promote(b), promote(wrap), promote(a)]);
+    let order: Vec<NodeId> = f.frame().overlays.iter().map(|o| o.node_id).collect();
+    assert_eq!(order, vec![dlg, a, wrap, b], "an ancestor stacks below its promoted descendant");
+}
+
+#[test]
+fn switching_and_re_promoting_restores_every_previous_slot() {
+    let mut ids = (NodeId::NULL, NodeId::NULL, NodeId::NULL);
+    let mut f = Fixture::new(|tx| ids = clipped_card(tx));
+    let (_, flyer, sibling) = ids;
+    let before = f.frame().states;
+    f.set(&[promote(flyer)]);
+    f.set(&[promote(sibling)]);
+    let fr = f.frame();
+    assert_eq!(fr.states[flyer.index()], NV_TOP_LAYER_STATE_NONE, "the switched-away node is restored");
+    assert_eq!(fr.states[sibling.index()], NV_TOP_LAYER_STATE_HOISTED);
+    f.set(&[]);
+    assert_eq!(f.frame().states, before);
+    f.set(&[promote(flyer)]);
+    let fr = f.frame();
+    assert_eq!(fr.states[sibling.index()], NV_TOP_LAYER_STATE_NONE, "no stale slot survives a settle");
+    assert_eq!(fr.states[flyer.index()], NV_TOP_LAYER_STATE_HOISTED);
+}
+
+#[test]
+fn removing_a_promotion_only_hook_publishes_the_settle() {
+    let mut ids = (NodeId::NULL, NodeId::NULL, NodeId::NULL);
+    let mut f = Fixture::new(|tx| ids = clipped_card(tx));
+    let (card, flyer, _) = ids;
+    let before = f.frame();
+    f.set(&[promote(flyer)]);
+    assert_eq!(f.frame().overlays.len(), 1);
+
+    assert!(f.rt.remove_tick_hook(f.hook_id).expect("remove"));
+    assert!(f.rt.tick(0.016).expect("tick"), "removing a promoting hook schedules a cleanup publish");
+    let fr = f.frame();
+    assert!(fr.overlays.is_empty());
+    assert_eq!(fr.states, before.states);
+    assert!(fr.dirty.contains(&(flyer.index() as u32)) && fr.dirty.contains(&(card.index() as u32)));
+}
+
+#[test]
+fn hit_testing_follows_promoted_boxes_bubbling_and_clip_overrides() {
+    let mut ids = [NodeId::NULL; 4];
+    let mut f = Fixture::new(|tx| {
+        // `list` 200×100 scroller → [`filler` 200×60, `card` 200×50 (`Press`) → `thumb` 100×30,
+        // `tail` 200×400].
+        let [list, filler, card, thumb, tail] = std::array::from_fn(|_| tx.create());
+        sized(tx, list, 200.0, 100.0);
+        tx.edit::<Layout>(list).flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(list).overflow_x(Overflow::Hidden).overflow_y(Overflow::Hidden);
+        tx.edit::<Scroll>(list);
+        sized(tx, filler, 200.0, 60.0);
+        sized(tx, card, 200.0, 50.0);
+        tx.edit::<Interaction>(card).listeners(EventSet::one(InteractionEvent::Press));
+        sized(tx, thumb, 100.0, 30.0);
+        sized(tx, tail, 200.0, 400.0);
+        tx.set_children(card, &[thumb]);
+        tx.set_children(list, &[filler, card, tail]);
+        tx.set_children(NodeId::ROOT, &[list]);
+        ids = [list, card, thumb, tail];
+    });
+    let [list, card, thumb, tail] = ids;
+    // Layout: thumb y 60..90; scrolled by 70 it paints at y -10..20, above the list's top edge.
+    f.rt.scroll_by(list, 0.0, 70.0).expect("scroll");
+    f.set(&[]);
+    assert_eq!(f.rt.hit_test_painted(10.0, 15.0).expect("hit"), Some(thumb), "in flow, inside the list");
+
+    f.set(&[promote(thumb)]);
+    let ov = f.frame().overlays[0];
+    assert_eq!((ov.y, ov.height), (-10.0, 30.0));
+    assert_eq!(f.rt.hit_test_painted(10.0, 15.0).expect("hit"), Some(thumb));
+    assert_eq!(f.rt.hit_test(10.0, 15.0).expect("hit"), Some(card), "bubbles to its logical card");
+    assert_eq!(f.rt.hit_test_painted(10.0, 65.0).expect("hit"), Some(tail), "nothing at its layout box");
+
+    // A viewport-space flight rect moves the hit box with it.
+    let flying = NodePublishOverride {
+        mask: OVERRIDE_TOP_LAYER_PROMOTE | OVERRIDE_RECT,
+        rect: NvLayoutRect { x: 250.0, y: 150.0, width: 100.0, height: 30.0 },
+        ..NodePublishOverride::new(thumb)
+    };
+    f.set(&[flying]);
+    assert_eq!(f.rt.hit_test_painted(300.0, 160.0).expect("hit"), Some(thumb));
+    assert_eq!(f.rt.hit_test(300.0, 160.0).expect("hit"), Some(card));
+    assert_eq!(f.rt.hit_test_painted(10.0, 15.0).expect("hit"), Some(card), "the old box is free");
+
+    // A clip override clips hits to its window (box-local x 0..40).
+    let clipped = NodePublishOverride {
+        mask: OVERRIDE_TOP_LAYER_PROMOTE | OVERRIDE_RECT | OVERRIDE_CLIP_RECT,
+        clip_rect: NvLayoutRect { x: 0.0, y: 0.0, width: 40.0, height: 30.0 },
+        clip_radius: 0.0,
+        ..flying
+    };
+    f.set(&[clipped]);
+    assert_eq!(f.rt.hit_test_painted(270.0, 160.0).expect("hit"), Some(thumb));
+    assert_ne!(f.rt.hit_test_painted(320.0, 160.0).expect("hit"), Some(thumb), "outside the clip window");
+
+    f.set(&[]);
+    assert_ne!(f.rt.hit_test_painted(300.0, 160.0).expect("hit"), Some(thumb), "settled: back in flow");
 }
 
 #[test]

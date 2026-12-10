@@ -223,7 +223,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         free_clip_paths: &mut Vec<u16>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
-        let top_layer_box = self.top_layer_box(id, base_rect);
+        let top_layer_box = self.top_layer_box(id);
         let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(tl) = top_layer_box {
             (tl.x - base_rect.x, tl.y - base_rect.y, tl.width, tl.height, false)
         } else {

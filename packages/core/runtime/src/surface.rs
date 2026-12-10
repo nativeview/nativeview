@@ -435,14 +435,10 @@ impl SurfaceRuntime {
         // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
         let inner = unsafe { &*self.core.inner.get() };
         let store = inner.active_store();
-        let (ov, buf) = (&inner.state.publish_overrides, &inner.state.override_buffers);
-        let rects = buf.rects_active();
-        Ok(inner.state.scene.as_ref().and_then(|s| {
-            if rects || ov.has_transform_overrides() {
-                s.hit_test_where_with_overrides(store, x, y, rects, |id, b| ov.resolve_transform(id, b), |id, b| buf.resolve_rect(id, b), |id| accepts(s, store, id))
-            } else {
-                s.hit_test_where(store, x, y, |id| accepts(s, store, id))
-            }
+        let ov = inner.state.hit_overrides();
+        Ok(inner.state.scene.as_ref().and_then(|s| match ov {
+            Some(ov) => s.hit_test_where_with_overrides(store, x, y, ov, |id| accepts(s, store, id)),
+            None => s.hit_test_where(store, x, y, |id| accepts(s, store, id)),
         }))
     }
 

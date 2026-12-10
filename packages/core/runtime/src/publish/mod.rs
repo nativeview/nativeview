@@ -3,10 +3,12 @@
 
 mod cascade;
 mod commit;
+mod hit;
 mod overrides;
 mod rect_shadow;
 mod shadow;
 mod top_layer;
+pub(crate) use hit::PublishHitOverrides;
 pub(crate) use overrides::PublishOverrideBuffers;
 pub(crate) use top_layer::TopLayerShadow;
 

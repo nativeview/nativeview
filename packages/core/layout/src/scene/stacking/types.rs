@@ -348,13 +348,17 @@ impl StackingScope {
     }
 }
 
-/// Root scope of one open top-layer [`nativeview_tables::Overlay`] painted and hit-tested above the document root.
+/// Root scope of one top-layer subtree painted and hit-tested above the document root: an open
+/// [`nativeview_tables::Overlay`] or a node promoted at paint time (`OVERRIDE_TOP_LAYER_PROMOTE`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TopLayerScope {
-    /// Root [`ScopeIdx`] of this top-layer overlay subtree.
+    /// Root [`ScopeIdx`] of this top-layer subtree.
     pub scope: ScopeIdx,
-    /// Overlay root node ID.
+    /// Top-layer root node ID.
     pub node_id: NodeId,
+    /// `true` for a paint-time promoted node (not an `Overlay` root): it keeps its logical DOM
+    /// position, so hits inside it bubble past it to its document ancestors.
+    pub is_promoted: bool,
     /// `true` when this top-layer overlay is modal (blocks hits to layers behind it).
     pub is_modal: bool,
     /// Viewport scrim painted (and hit-blocking) behind this top layer, if any.

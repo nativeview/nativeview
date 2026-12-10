@@ -5,7 +5,7 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    LaidOutScene, StackingOverrides, StoreLayoutEngine, SCROLLBAR_THUMB_COLOR,
+    HitOverrides, LaidOutScene, StackingOverrides, StoreLayoutEngine, SCROLLBAR_THUMB_COLOR,
 };
 use nativeview_store::{ChangeSet, NodeStore, Rgba};
 use nativeview_tables::snapshots::VisualSnapshot;
@@ -85,6 +85,14 @@ pub trait CompositorFrameHooks: StackingOverrides {
         false
     }
 
+    /// Viewport-space rect promoted `node` is placed at directly (its own `OVERRIDE_RECT`),
+    /// replacing its layout box carried by its ancestors' scroll, sticky, and overlay offsets
+    /// ([`LaidOutScene::promoted_box`]). Consulted only for promoted nodes.
+    #[inline]
+    fn promoted_rect(&self, _node: NodeId) -> Option<LayoutRect> {
+        None
+    }
+
     /// Returns `node`'s live clip override (`OVERRIDE_CLIP_RECT`) as `(rect, corner radius)`, the
     /// rect in the node's own untransformed border-box space. It replaces any authored
     /// `clip-path` and clips the node and its subtree.
@@ -96,7 +104,7 @@ pub trait CompositorFrameHooks: StackingOverrides {
     }
 }
 
-/// Borrowed [`StackingOverrides`] adapter over any [`CompositorFrameHooks`].
+/// Borrowed [`StackingOverrides`] / [`HitOverrides`] adapter over any [`CompositorFrameHooks`].
 #[derive(Clone, Copy)]
 pub struct HookOverrides<'a, H: CompositorFrameHooks + ?Sized>(pub &'a H);
 
@@ -113,7 +121,36 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
 
     #[inline]
     fn has_clip_override(&self, id: NodeId) -> bool {
-        self.0.resolve_clip_rect(id).is_some()
+        self.0
+            .resolve_clip_rect(id)
+            .is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
+    }
+}
+
+impl<H: CompositorFrameHooks + ?Sized> HitOverrides for HookOverrides<'_, H> {
+    #[inline]
+    fn has_rect_overrides(&self) -> bool {
+        self.0.has_rect_overrides()
+    }
+
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        StackingOverrides::resolve_transform(self.0, id, base)
+    }
+
+    #[inline]
+    fn resolve_rect(&self, id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        self.0.resolve_rect(id, base)
+    }
+
+    #[inline]
+    fn promoted_rect(&self, id: NodeId) -> Option<LayoutRect> {
+        self.0.promoted_rect(id)
+    }
+
+    #[inline]
+    fn resolve_clip_rect(&self, id: NodeId) -> Option<(LayoutRect, f32)> {
+        self.0.resolve_clip_rect(id)
     }
 }
 

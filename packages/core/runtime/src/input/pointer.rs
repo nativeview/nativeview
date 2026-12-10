@@ -8,6 +8,7 @@ use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::{PointerOutcomeFlags, ScrollInputKind, ScrollTouchPhase};
 
 use crate::builder::RuntimeError;
+use crate::publish::PublishHitOverrides;
 use crate::state::RuntimeInner;
 use crate::surface::SurfaceRuntime;
 
@@ -50,9 +51,11 @@ impl RuntimeInner {
                 .input_interceptors
                 .scroll_kinds_mask()
                 .contains(ScrollEvent::Snap);
-            let has_rect_overrides = state.override_buffers.rects_active();
-            let has_overrides =
-                has_rect_overrides || state.publish_overrides.has_transform_overrides();
+            let hit_overrides = PublishHitOverrides::of(
+                &state.publish_overrides,
+                &state.override_buffers,
+                &state.top_layer_shadow,
+            );
             for ev in events.iter() {
                 if ev.is_raw_trackpad() {
                     if let Some(scene) = state.scene.as_mut() {
@@ -78,20 +81,11 @@ impl RuntimeInner {
                     }
                 } else if ev.is_raw_pointer() {
                     if let Some(scene) = state.scene.as_mut() {
-                        let res = if has_overrides {
-                            let (overrides, buf) =
-                                (&state.publish_overrides, &state.override_buffers);
-                            scene.resolve_pointer_with_overrides(
-                                store,
-                                &ev,
-                                extra_emit,
-                                has_rect_overrides,
-                                |id, base| overrides.resolve_transform(id, base),
-                                |id, base| buf.resolve_rect(id, base),
-                                &mut out,
-                            )
-                        } else {
-                            scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
+                        let res = match &hit_overrides {
+                            Some(ov) => {
+                                scene.resolve_pointer_with_overrides(store, &ev, extra_emit, ov, &mut out)
+                            }
+                            None => scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out),
                         };
                         if let Some(r) = res {
                             prepared.outcome.insert(r.outcome);

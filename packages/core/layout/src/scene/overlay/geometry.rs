@@ -102,6 +102,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.visual_rect_of_with_overrides(store, node_id, resolve_transform, |_, base| base)
     }
 
+    /// Viewport-space top-layer box of `id` promoted at paint time (`OVERRIDE_TOP_LAYER_PROMOTE`),
+    /// the one definition shared by runtime publication, the compositor, and hit-testing:
+    ///
+    /// - `own_rect` (the node's own `OVERRIDE_RECT`, sanitized) is already viewport-space and
+    ///   wins as-is: a flying element stays put while the container it left scrolls.
+    /// - Otherwise its (`resolve_rect`-overridden) layout box carried by its ancestors' scroll,
+    ///   sticky, and enclosing-overlay offsets, without transforms: where it painted before
+    ///   promotion.
+    pub fn promoted_box(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        own_rect: Option<LayoutRect>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    ) -> Option<LayoutRect> {
+        if let Some(r) = own_rect.and_then(LayoutRect::sanitized) {
+            return Some(r);
+        }
+        self.visual_rect_of_with_overrides(store, id, |_, _| None, resolve_rect)
+    }
+
     /// Like [`Self::visual_rect_of_with_transform`], also resolving live publish-time / animated
     /// layout rect overrides via `resolve_rect`.
     pub fn visual_rect_of_with_overrides(

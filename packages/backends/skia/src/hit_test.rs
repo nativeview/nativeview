@@ -6,6 +6,7 @@ use nativeview_layout::{
     ForegroundLeafHitHook, GestureEngine, LaidOutScene, PointerHitTest, PointerProbe, PointerResolution,
     ResolvedOverlay, StoreLayoutEngine, TrackpadProbe,
 };
+use nativeview_compositor::HookOverrides;
 use nativeview_store::NodeStore;
 
 use nativeview_engine::InteractionTracker;
@@ -27,47 +28,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         y: f32,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let has_rects = self.frame_hooks.has_rect_overrides();
+        let ov = HookOverrides(&self.frame_hooks);
+        let scene = self.layout_tree.scene();
         if self.scene.is_initialized() && self.scene.matches_store(store) {
-            if has_rects {
-                self.layout_tree.scene().hit_test_with_plan_and_overrides(
-                    store,
-                    self.scene.stacking_plan(),
-                    x,
-                    y,
-                    true,
-                    |id, base| self.frame_hooks.resolve_transform(id, base),
-                    |id, base| self.frame_hooks.resolve_rect(id, base),
-                    accepts,
-                )
-            } else {
-                self.layout_tree.scene().hit_test_with_plan(
-                    store,
-                    self.scene.stacking_plan(),
-                    x,
-                    y,
-                    |id, base| self.frame_hooks.resolve_transform(id, base),
-                    accepts,
-                )
-            }
-        } else if has_rects {
-            self.layout_tree.scene().hit_test_where_with_overrides(
-                store,
-                x,
-                y,
-                true,
-                |id, base| self.frame_hooks.resolve_transform(id, base),
-                |id, base| self.frame_hooks.resolve_rect(id, base),
-                accepts,
-            )
+            scene.hit_test_with_plan_and_overrides(store, self.scene.stacking_plan(), x, y, ov, accepts)
         } else {
-            self.layout_tree.scene().hit_test_where_with_transform(
-                store,
-                x,
-                y,
-                |id, base| self.frame_hooks.resolve_transform(id, base),
-                accepts,
-            )
+            scene.hit_test_where_with_overrides(store, x, y, ov, accepts)
         }
     }
 

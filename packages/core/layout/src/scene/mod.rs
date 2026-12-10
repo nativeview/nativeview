@@ -73,6 +73,7 @@ pub use scroll::extent::{
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, scrollbar_thumb_drag_offset,
     scrollbar_thumbs, shows_scrollbars,
 };
+pub use hit::{HitOverrides, TransformOverrides};
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
     BAND_CULL_MIN_ITEMS, BandAxis, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,

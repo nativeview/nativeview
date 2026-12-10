@@ -25,16 +25,6 @@ pub(super) struct RectShadow {
 }
 
 #[inline]
-fn sanitize_rect(r: NvLayoutRect) -> Option<NvLayoutRect> {
-    r.is_finite().then_some(NvLayoutRect {
-        x: r.x,
-        y: r.y,
-        width: r.width.max(0.0),
-        height: r.height.max(0.0),
-    })
-}
-
-#[inline]
 fn node_has_transform(
     store: &NodeStore,
     scene: &LaidOutScene<DynLayoutEngine>,
@@ -161,12 +151,13 @@ impl RectShadow {
             active_scratch.clear();
 
             for entry in &overrides.entries {
-                if !entry.has_rect() || !store.is_live(entry.node) || entry.node.index() >= cap {
+                if !store.is_live(entry.node) || entry.node.index() >= cap {
                     continue;
                 }
-                let Some(rect) = sanitize_rect(entry.rect) else {
+                let Some(r) = entry.rect_override() else {
                     continue;
                 };
+                let rect = NvLayoutRect { x: r.x, y: r.y, width: r.width, height: r.height };
                 let idx = entry.node.index();
                 if override_stamp[idx] != epoch {
                     override_stamp[idx] = epoch;

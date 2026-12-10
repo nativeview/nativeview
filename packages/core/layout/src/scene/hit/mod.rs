@@ -14,9 +14,13 @@ use nativeview_tables::transform::Transform2D;
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 pub(crate) mod helpers;
+mod overrides;
 mod walk;
 
+pub use overrides::{HitOverrides, TransformOverrides};
+
 use helpers::bubble_dom_ancestors;
+use overrides::HitStackingOverrides;
 use walk::PlanHitWalk;
 use super::scroll::extent::intersects_clip;
 use super::stacking::{
@@ -429,44 +433,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        self.hit_test_with_plan_and_overrides(
-            store,
-            plan,
-            x,
-            y,
-            false,
-            resolve_transform,
-            |_, base| base,
-            accepts,
-        )
+        self.hit_test_with_plan_and_overrides(store, plan, x, y, TransformOverrides(resolve_transform), accepts)
     }
 
-    /// Like [`Self::hit_test_with_plan`], also applying live publish-time / animated rect
-    /// overrides via `resolve_rect` (bypassing monotonic scroll band culling while
-    /// `has_rect_overrides` is `true` so gliding nodes never fall outside their static band).
-    #[allow(clippy::too_many_arguments)]
+    /// Like [`Self::hit_test_with_plan`], also applying live publish-time / animated overrides
+    /// `ov` ([`HitOverrides`]): rects, promoted top-layer boxes, and clip overrides. Hits inside
+    /// a promoted scope bubble on to its document ancestors (it never left the DOM).
     pub fn hit_test_with_plan_and_overrides(
         &self,
         store: &NodeStore,
         plan: &StackingPlan,
         x: f32,
         y: f32,
-        has_rect_overrides: bool,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        ov: impl HitOverrides,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let walk = PlanHitWalk {
-            scene: self,
-            store,
-            plan,
-            has_rect_overrides,
-            resolve_transform,
-            resolve_rect,
-        };
+        let walk = PlanHitWalk { scene: self, store, plan, ov };
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
-                return bubble_dom_ancestors(store, hit_box, Some(tl.node_id), &accepts);
+                let stop_at = (!tl.is_promoted).then_some(tl.node_id);
+                return bubble_dom_ancestors(store, hit_box, stop_at, &accepts);
             }
             // A modal and a non-modal backdrop scrim both block pointers to everything painted
             // below them. Only a modal makes that content inert (`is_inert_under_modal`: focus,
@@ -491,38 +477,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        self.hit_test_where_with_overrides(
-            store,
-            x,
-            y,
-            false,
-            resolve_transform,
-            |_, base| base,
-            accepts,
-        )
+        self.hit_test_where_with_overrides(store, x, y, TransformOverrides(resolve_transform), accepts)
     }
 
-    /// Like [`Self::hit_test_where_with_transform`], also resolving live publish-time / animated
-    /// layout rect overrides via `resolve_rect` (zero allocations).
-    #[allow(clippy::too_many_arguments)]
+    /// Like [`Self::hit_test_where_with_transform`], resolving every live override channel of
+    /// `ov` ([`HitOverrides`]), its promoted nodes included, on the cached plan (rebuilt only when
+    /// a transform, clip override, or promotion flips; zero allocations once warm).
     pub fn hit_test_where_with_overrides(
         &self,
         store: &NodeStore,
         x: f32,
         y: f32,
-        has_rect_overrides: bool,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        ov: impl HitOverrides,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
-        let style = SceneStackingStyleSource::new(self.style_cascade(), &resolve_transform);
+        let style = SceneStackingStyleSource::new(self.style_cascade(), HitStackingOverrides(&ov));
         let mut plan = self.stacking_cache.take();
         let needs_rebuild = self.stacking_cache_key.get() != key
             || plan.is_empty()
-            || plan.has_transform_mismatch(store, &style);
+            || plan.has_override_mismatch(store, &style, ov.promoted());
         if needs_rebuild {
-            plan.build(store, self.overlays.open_overlays(), &[], &style);
+            plan.build(store, self.overlays.open_overlays(), ov.promoted(), &style);
             self.stacking_cache_key.set(key);
             self.stacking_cache_has_tf_override.set(true);
         }
@@ -534,16 +510,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
             self.stacking_bands_epoch.set(self.layout_epoch);
         }
-        let result = self.hit_test_with_plan_and_overrides(
-            store,
-            &plan,
-            x,
-            y,
-            has_rect_overrides,
-            resolve_transform,
-            resolve_rect,
-            accepts,
-        );
+        let result = self.hit_test_with_plan_and_overrides(store, &plan, x, y, &ov, accepts);
         self.stacking_cache.set(plan);
         result
     }

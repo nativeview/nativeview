@@ -56,6 +56,8 @@ pub struct TopLayerIndex {
     transitions: Vec<NodeId>,
     generation: u64,
     recompute_count: u64,
+    /// Bumped whenever `states` may have been rewritten (recompute or clear).
+    states_epoch: u64,
     needs_rebuild: bool,
     /// Reused bitset over `NodeId::index()` (changed nodes, recompute membership, chain nodes).
     bits: Vec<u64>,
@@ -87,6 +89,7 @@ impl TopLayerIndex {
             transitions: Vec::new(),
             generation: 0,
             recompute_count: 0,
+            states_epoch: 0,
             needs_rebuild: true,
             bits: Vec::new(),
             bit_ids: Vec::new(),
@@ -141,6 +144,13 @@ impl TopLayerIndex {
         self.recompute_count
     }
 
+    /// Changes whenever [`Self::states`] may have changed (recompute or clear): a copy of the
+    /// column taken at an equal epoch (and length) is still current.
+    #[inline]
+    pub fn states_epoch(&self) -> u64 {
+        self.states_epoch
+    }
+
     /// Full ids whose state changed in the most recent recompute.
     #[inline]
     pub fn transitions(&self) -> &[NodeId] {
@@ -162,6 +172,7 @@ impl TopLayerIndex {
 
     /// Drops every state (engine reset); the next sync / refresh rebuilds.
     pub fn clear(&mut self) {
+        self.states_epoch = self.states_epoch.wrapping_add(1);
         for &id in &self.marked {
             let i = id.index();
             self.states[i] = TopLayerState::None;
@@ -324,6 +335,7 @@ impl TopLayerIndex {
     fn recompute(&mut self, store: &NodeStore, env: &DisplayEnv<'_>) -> bool {
         self.needs_rebuild = false;
         self.recompute_count = self.recompute_count.wrapping_add(1);
+        self.states_epoch = self.states_epoch.wrapping_add(1);
         self.next.clear();
         self.chains.clear();
         self.candidates.clear();

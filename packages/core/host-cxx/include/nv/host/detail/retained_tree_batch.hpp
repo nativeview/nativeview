@@ -342,7 +342,7 @@ struct BatchSyncState {
         mounted_nodes.push_back(id);
         relink.push_back(i);
         if (const uint32_t parent = box_parent(scene, i, row); parent != 0u) relink.push_back(node_index(parent));
-        top_layers_dirty = top_layers_dirty || tables.overlay.has(i);
+        top_layers_dirty = top_layers_dirty || scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED;
       } else {
         e.tag = new_tag;
         if constexpr (BatchChromeAdapter<Adapter>) {

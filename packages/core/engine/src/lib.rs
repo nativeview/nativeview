@@ -214,6 +214,34 @@ impl LayoutRect {
     pub const fn is_finite_non_empty(self) -> bool {
         self.is_finite() && self.width > 0.0 && self.height > 0.0
     }
+
+    /// The rect with `width` / `height` clamped to `>= 0.0`, or `None` when any field is
+    /// non-finite (the publish-time override contract shared by every consumer).
+    #[inline]
+    pub const fn sanitized(self) -> Option<Self> {
+        if !self.is_finite() {
+            return None;
+        }
+        Some(Self {
+            x: self.x,
+            y: self.y,
+            width: self.width.max(0.0),
+            height: self.height.max(0.0),
+        })
+    }
+
+    /// [`Self::sanitized`] rounded-rect clip `(rect, radius)` with `radius` clamped to `>= 0.0`,
+    /// or `None` when any of the five values is non-finite.
+    #[inline]
+    pub const fn sanitized_clip(self, radius: f32) -> Option<(Self, f32)> {
+        if !radius.is_finite() {
+            return None;
+        }
+        match self.sanitized() {
+            Some(r) => Some((r, radius.max(0.0))),
+            None => None,
+        }
+    }
 }
 
 /// Per-frame apply statistics returned by [`StoreBackend::commit`].

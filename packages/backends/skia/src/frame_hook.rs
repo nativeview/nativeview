@@ -126,6 +126,10 @@ pub trait SkiaFrameHook: Send + 'static {
     /// must request a full scene resync (`advance_collecting` returning `true` with no dirty node).
     fn is_top_layer_promoted(&self, _node: NodeId) -> bool { false }
 
+    /// Viewport-space rect promoted `node` is placed at directly (its own `OVERRIDE_RECT`),
+    /// replacing its layout box carried by its ancestors' scroll, sticky, and overlay offsets.
+    fn promoted_rect(&self, _node: NodeId) -> Option<LayoutRect> { None }
+
     /// Live clip override of `node` as `(rect in its own border-box space, corner radius)`,
     /// replacing any authored `clip-path`; report changed nodes as paint-dirty.
     fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> { None }
@@ -262,6 +266,11 @@ impl SkiaFrameHooks {
         self.hooks.iter().any(|(_, h)| h.has_top_layer_promotions() && h.is_top_layer_promoted(node))
     }
 
+    /// The last registered hook's viewport-space rect for promoted `node`.
+    pub fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        self.hooks.iter().rev().find_map(|(_, h)| h.promoted_rect(node))
+    }
+
     /// The last registered hook's clip override of `node`.
     pub fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
         self.hooks.iter().rev().find_map(|(_, h)| h.resolve_clip_rect(node))
@@ -294,7 +303,7 @@ impl StackingOverrides for SkiaFrameHooks {
 
     #[inline]
     fn has_clip_override(&self, id: NodeId) -> bool {
-        self.resolve_clip_rect(id).is_some()
+        self.resolve_clip_rect(id).is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
     }
 }
 
@@ -311,7 +320,7 @@ impl StackingOverrides for &SkiaFrameHooks {
 
     #[inline]
     fn has_clip_override(&self, id: NodeId) -> bool {
-        self.resolve_clip_rect(id).is_some()
+        self.resolve_clip_rect(id).is_some_and(|(r, radius)| r.sanitized_clip(radius).is_some())
     }
 }
 
@@ -324,6 +333,7 @@ impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
     #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { SkiaFrameHooks::resolve_rect(self, node, base) }
     #[inline] fn has_top_layer_promotions(&self) -> bool { SkiaFrameHooks::has_top_layer_promotions(self) }
     #[inline] fn is_top_layer_promoted(&self, node: NodeId) -> bool { SkiaFrameHooks::is_top_layer_promoted(self, node) }
+    #[inline] fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> { SkiaFrameHooks::promoted_rect(self, node) }
     #[inline] fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> { SkiaFrameHooks::resolve_clip_rect(self, node) }
 }
 

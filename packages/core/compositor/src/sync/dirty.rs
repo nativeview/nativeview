@@ -301,7 +301,7 @@ impl CompositorScene {
         cidx: ChunkIdx,
     ) -> Option<(f32, f32, bool)> {
         let base_rect = env.frame_hooks.resolve_rect(id, env.layout_scene.layout_of(id))?;
-        let top_layer_box = env.top_layer_box(id, base_rect);
+        let top_layer_box = env.top_layer_box(id);
         let (w, h) = top_layer_box
             .map_or((base_rect.width, base_rect.height), |tl| (tl.width, tl.height));
         let tf = &mut self.props.transforms[cidx.index()];
@@ -391,6 +391,16 @@ impl CompositorScene {
                 let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
                     continue;
                 };
+                if !prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some() {
+                    let is_contents = style_src.is_display_contents(env.store, id);
+                    let shape = env.resolve_clip_shape(id, is_contents, w, h);
+                    PropertyTrees::set_clip_path(
+                        &mut self.props.clip_paths,
+                        &mut self.props.free_clip_paths,
+                        &mut self.props.clips[cidx.index()],
+                        shape,
+                    );
+                }
                 let mut meta = self.chunks[cidx.index()];
                 if !prev_size_eq || meta.plugin_epoch != env.plugin_epoch_of(id) {
                     let mut style = env.layout_scene.effective_visual(env.store, id);
@@ -445,9 +455,12 @@ impl CompositorScene {
             let prev_has_clip_path = clip.has_clip_path();
             clip.radius = style.border_radius.max(0.0);
             clip.corner_curve = style.corner_curve;
+            let is_contents = style_src.is_display_contents(env.store, id);
             if !is_layout {
-                let is_contents = style_src.is_display_contents(env.store, id);
                 clip.clips_children = !is_contents && style_src.clips_overflow(env.store, id);
+            }
+            // A clip override is a rect in the border box: a resize re-derives its insets.
+            if !is_layout || (!prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some()) {
                 let shape = env.resolve_clip_shape(id, is_contents, width, height);
                 PropertyTrees::set_clip_path(
                     &mut self.props.clip_paths,

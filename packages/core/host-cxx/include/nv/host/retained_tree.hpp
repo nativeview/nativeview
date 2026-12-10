@@ -374,7 +374,7 @@ class RetainedTree {
         batch_.mounted_nodes.push_back(node.id);
         relink_.push_back(i);
         if (node.parent != 0u) relink_.push_back(node_index(node.parent));
-        top_layers_dirty_ = top_layers_dirty_ || tables.overlay.has(i);
+        top_layers_dirty_ = top_layers_dirty_ || scene.top_layer_state(node.id) == NV_TOP_LAYER_STATE_HOISTED;
       } else {
         e.tag = tag;
       }

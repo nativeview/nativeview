@@ -51,8 +51,10 @@ pub(crate) const BUCKET_NONE: u8 = u8::MAX;
 pub struct StackingPlan {
     /// Document root stacking scope, or `None` when the tree is empty/hidden.
     pub root: Option<ScopeIdx>,
-    /// Open top-layer overlay scopes in back-to-front paint order.
+    /// Top-layer scopes in back-to-front paint order: open overlays, then promoted nodes.
     pub top_layers: Vec<TopLayerScope>,
+    /// The `promoted` input of the last [`Self::build`] (back to front).
+    pub(crate) promoted: Vec<NodeId>,
     /// Flat arena of all stacking scopes referenced by [`ScopeIdx`].
     pub scopes: Vec<StackingScope>,
     /// Flat CSR array of all ordered [`StackingItem`] entries across all scopes.
@@ -93,6 +95,7 @@ impl StackingPlan {
     pub fn clear(&mut self) {
         self.root = None;
         self.top_layers.clear();
+        self.promoted.clear();
         self.scopes.clear();
         self.ordered_items.clear();
         self.clips.clear();
@@ -273,21 +276,36 @@ impl StackingPlan {
             .filter(|s| s.is_some())
     }
 
-    /// Returns `true` iff any live box in this plan disagrees with `style.has_transform(store, id)`.
-    /// Used by `LaidOutScene::hit_test_where_with_transform` to detect live animated transform
-    /// transitions (`identity <-> non-identity`) without a store commit while staying 0-alloc.
-    pub fn has_transform_mismatch<S: StackingStyleSource>(
+    /// Returns `true` iff this plan was built from another `promoted` list or any live box
+    /// disagrees with `style`'s transform or `clip-path` (incl. live clip overrides). Used by
+    /// `LaidOutScene::hit_test_where_with_overrides` to rebuild on live animated `identity <->
+    /// non-identity` transform, clip-override, or promotion flips without a store commit while
+    /// staying 0-alloc.
+    pub fn has_override_mismatch<S: StackingStyleSource>(
         &self,
         store: &NodeStore,
         style: &S,
+        promoted: &[NodeId],
     ) -> bool {
-        for sc in &self.scopes {
-            if sc.has_transform != style.has_transform(store, sc.node_id) {
+        if self.promoted != promoted {
+            return true;
+        }
+        for (s, sc) in self.scopes.iter().enumerate() {
+            let cs = self.scope_child_cs[s];
+            let own_clip_path = cs.is_some()
+                && self.clips[cs.index()].owner == sc.node_id
+                && self.clips[cs.index()].has_clip_path();
+            if sc.has_transform != style.has_transform(store, sc.node_id)
+                || own_clip_path != style.has_clip_path(store, sc.node_id)
+            {
                 return true;
             }
         }
         for item in &self.ordered_items {
-            if item.child_scope.is_none() && style.has_transform(store, item.node_id) {
+            if item.child_scope.is_none()
+                && (style.has_transform(store, item.node_id)
+                    || style.has_clip_path(store, item.node_id))
+            {
                 return true;
             }
         }

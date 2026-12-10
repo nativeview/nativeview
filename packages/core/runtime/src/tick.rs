@@ -171,6 +171,7 @@ impl SurfaceRuntime {
     pub(crate) fn remove_tick_hook_shared(&self, id: TickHookId) -> Result<bool, RuntimeError> {
         let (removed, should_wake) = self.with_write(|inner| {
             let had_overrides = inner.state.override_buffers.has_prev_overrides()
+                || inner.state.top_layer_shadow.is_active()
                 || inner.state.tick_hooks.has_publish_overrides();
             let removed = inner.state.tick_hooks.remove(id);
             let wake = removed && had_overrides;

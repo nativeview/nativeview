@@ -40,7 +40,7 @@ impl CompositorScene {
             };
             if let Some(base) =
                 env.frame_hooks.resolve_rect(node_id, env.layout_scene.layout_of(node_id))
-                && let Some(ro) = env.top_layer_box(node_id, base)
+                && let Some(ro) = env.top_layer_box(node_id)
             {
                 let tf = &mut self.props.transforms[tcidx.index()];
                 let nx = ro.x - base.x;

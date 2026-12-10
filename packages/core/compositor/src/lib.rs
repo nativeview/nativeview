@@ -91,7 +91,7 @@ pub use hooks::{
     canonical_f32, for_each_scrollbar_thumb, is_node_display_contents_effective,
     is_node_display_none_effective, is_subtree_display_none_effective, normalize_text_align,
     resolve_node_text_style, sanitize_scale, CompositorFrameHooks, CompositorPlugins,
-    NoFrameHooks, NoPlugins, PluginPaintPhase,
+    HookOverrides, NoFrameHooks, NoPlugins, PluginPaintPhase,
 };
 pub use nativeview_layout::SceneDirtyKind;
 pub use paint_op::{DisplayList, PaintOp};

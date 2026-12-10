@@ -115,6 +115,19 @@ impl ClipShape {
         Self::Polygon(pts)
     }
 
+    /// Rounded rect `(x, y, width, height)` in a `box_w x box_h` border box as an
+    /// [`ClipShape::Inset`] (insets go negative where the rect extends past the box).
+    #[inline]
+    pub const fn inset_rect(x: f32, y: f32, width: f32, height: f32, radius: f32, box_w: f32, box_h: f32) -> Self {
+        Self::Inset {
+            top: y,
+            right: box_w - (x + width),
+            bottom: box_h - (y + height),
+            left: x,
+            radius,
+        }
+    }
+
     /// Returns `true` when this shape is [`ClipShape::None`].
     #[inline]
     pub const fn is_none(&self) -> bool {

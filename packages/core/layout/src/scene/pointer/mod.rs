@@ -50,7 +50,7 @@ pub use trackpad::TrackpadProbe;
 pub use geometry::{SceneGeometry, SceneGeometryWithOverrides, SceneGeometryWithTransform};
 pub use nativeview_abi::runtime::PointerOutcomeFlags;
 
-use super::{LaidOutScene, ResolvedOverlay, TopLayerPress};
+use super::{HitOverrides, LaidOutScene, ResolvedOverlay, TopLayerPress, TransformOverrides};
 use crate::StoreLayoutEngine;
 
 /// The geometry queries the stage needs. Backends with paint-accurate state (live animated
@@ -74,73 +74,47 @@ pub trait PointerHitTest {
     }
 }
 
-/// Transform + rect overriding [`PointerHitTest`] adapter over [`LaidOutScene`] for live
-/// publish-time motion overrides (`nv.motion`).
-struct SceneOverridesHit<'a, L: StoreLayoutEngine, FT, FR> {
+/// [`PointerHitTest`] adapter over [`LaidOutScene`] resolving live publish-time overrides
+/// ([`HitOverrides`]: `nv.motion` transforms and rects, promotions, clip overrides).
+struct SceneOverridesHit<'a, L: StoreLayoutEngine, O> {
     scene: &'a LaidOutScene<L>,
-    has_rect_overrides: bool,
-    resolve_transform: FT,
-    resolve_rect: FR,
+    ov: O,
 }
 
-impl<
-        L: StoreLayoutEngine,
-        FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
-    > PointerHitTest for SceneOverridesHit<'_, L, FT, FR>
-{
+impl<L: StoreLayoutEngine, O: HitOverrides> PointerHitTest for SceneOverridesHit<'_, L, O> {
     #[inline]
     fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.scene
-            .hit_test_where_with_overrides(
-                store,
-                x,
-                y,
-                self.has_rect_overrides,
-                &self.resolve_transform,
-                &self.resolve_rect,
-                |id| self.scene.is_interaction_target(store, id),
-            )
+            .hit_test_where_with_overrides(store, x, y, &self.ov, |id| {
+                self.scene.is_interaction_target(store, id)
+            })
             .or_else(|| {
-                self.scene.hit_test_where_with_overrides(
-                    store,
-                    x,
-                    y,
-                    self.has_rect_overrides,
-                    &self.resolve_transform,
-                    &self.resolve_rect,
-                    |id| LaidOutScene::<L>::is_event_target(store, id),
-                )
+                self.scene.hit_test_where_with_overrides(store, x, y, &self.ov, |id| {
+                    LaidOutScene::<L>::is_event_target(store, id)
+                })
             })
     }
 
     #[inline]
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.scene.hit_test_where_with_overrides(
-            store,
-            x,
-            y,
-            self.has_rect_overrides,
-            &self.resolve_transform,
-            &self.resolve_rect,
-            |_| true,
-        )
+        self.scene.hit_test_where_with_overrides(store, x, y, &self.ov, |_| true)
     }
 
     #[inline]
     fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool {
-        self.scene
-            .overlay_contains_point_with_transform(store, ro, x, y, &self.resolve_transform)
+        self.scene.overlay_contains_point_with_transform(store, ro, x, y, |id, base| {
+            self.ov.resolve_transform(id, base)
+        })
     }
 
     #[inline]
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
-        (self.resolve_transform)(id, base)
+        self.ov.resolve_transform(id, base)
     }
 
     #[inline]
     fn resolve_rect(&self, id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
-        (self.resolve_rect)(id, base)
+        self.ov.resolve_rect(id, base)
     }
 }
 
@@ -369,44 +343,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
-        self.resolve_pointer_with_overrides(
-            store,
-            ev,
-            extra_emit,
-            false,
-            resolve_transform,
-            |_, base| base,
-            out,
-        )
+        self.resolve_pointer_with_overrides(store, ev, extra_emit, TransformOverrides(resolve_transform), out)
     }
 
-    /// [`Self::resolve_pointer_with_extra`] resolving both live animated / publish-time transforms
-    /// and layout rect overrides (e.g. `SurfaceRuntime`'s `RectShadow` during `anchor-fill` glide).
-    #[allow(clippy::too_many_arguments)]
+    /// [`Self::resolve_pointer_with_extra`] resolving every live publish-time override of `ov`
+    /// ([`HitOverrides`]; e.g. `SurfaceRuntime`'s `RectShadow` glides and promoted top-layer
+    /// nodes).
     pub fn resolve_pointer_with_overrides(
         &mut self,
         store: &NodeStore,
         ev: &ValidatedEvent<'_>,
         extra_emit: nativeview_abi::EventSet<InteractionEvent>,
-        has_rect_overrides: bool,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        ov: impl HitOverrides,
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
-        let hit = SceneOverridesHit {
-            scene: &*self,
-            has_rect_overrides,
-            resolve_transform: &resolve_transform,
-            resolve_rect: &resolve_rect,
-        };
-        let probe = PointerProbe::new(self, store, ev, &hit, out)?;
+        let probe = PointerProbe::new(self, store, ev, &SceneOverridesHit { scene: &*self, ov: &ov }, out)?;
         Some(self.apply_pointer_with_overrides(
             store,
             ev,
             &probe,
             extra_emit,
-            resolve_transform,
-            resolve_rect,
+            |id, base| ov.resolve_transform(id, base),
+            |id, base| ov.resolve_rect(id, base),
             out,
         ))
     }

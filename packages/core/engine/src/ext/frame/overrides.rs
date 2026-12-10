@@ -3,7 +3,8 @@
 
 use nativeview_abi::{
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TOP_LAYER_PROMOTE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_TOP_LAYER_PROMOTE,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
     NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK,
@@ -143,6 +144,30 @@ impl NodePublishOverride {
     pub const fn has_clip_rect(&self) -> bool {
         (self.mask & OVERRIDE_CLIP_RECT) != 0
     }
+
+    /// The active [`OVERRIDE_RECT`] rect, sanitized ([`crate::LayoutRect::sanitized`]): `None`
+    /// when the channel is off or any field is non-finite.
+    #[inline]
+    pub const fn rect_override(&self) -> Option<crate::LayoutRect> {
+        if !self.has_rect() {
+            return None;
+        }
+        let r = self.rect;
+        crate::LayoutRect { x: r.x, y: r.y, width: r.width, height: r.height }.sanitized()
+    }
+
+    /// The active [`OVERRIDE_CLIP_RECT`] clip as `(rect, radius)`, sanitized
+    /// ([`crate::LayoutRect::sanitized_clip`]): `None` when the channel is off or any of the five
+    /// values is non-finite.
+    #[inline]
+    pub const fn clip_override(&self) -> Option<(crate::LayoutRect, f32)> {
+        if !self.has_clip_rect() {
+            return None;
+        }
+        let r = self.clip_rect;
+        crate::LayoutRect { x: r.x, y: r.y, width: r.width, height: r.height }
+            .sanitized_clip(self.clip_radius)
+    }
 }
 
 /// Reusable grow-only buffer populated by [`super::FrameTickHook::collect_publish_overrides`]
@@ -207,6 +232,12 @@ impl ScenePublishOverrides {
         self.entries.iter().any(NodePublishOverride::has_top_layer_promote)
     }
 
+    /// Returns `true` when at least one active override clips a node (`OVERRIDE_CLIP_RECT`).
+    #[inline]
+    pub fn has_clip_overrides(&self) -> bool {
+        self.entries.iter().any(NodePublishOverride::has_clip_rect)
+    }
+
     /// Returns `true` when any active override promotes `id` into the top layer. Zero allocations.
     #[inline]
     pub fn resolve_top_layer_promoted(&self, id: NodeId) -> bool {
@@ -215,26 +246,16 @@ impl ScenePublishOverrides {
             .any(|e| e.node == id && e.has_top_layer_promote())
     }
 
-    /// Resolves `id`'s active clip override as `(border-box-space rect, corner radius)`
-    /// (last-writer-wins across hooks). Zero allocations; O(1) when empty.
+    /// Resolves `id`'s active clip override as `(border-box-space rect, corner radius)`: the last
+    /// valid ([`NodePublishOverride::clip_override`]) entry across hooks wins; non-finite entries
+    /// are skipped. Zero allocations; O(1) when empty.
     #[inline]
     pub fn resolve_clip_rect(&self, id: NodeId) -> Option<(crate::LayoutRect, f32)> {
         self.entries
             .iter()
             .rev()
-            .find(|e| e.node == id && e.has_clip_rect())
-            .map(|e| {
-                let r = e.clip_rect;
-                (
-                    crate::LayoutRect {
-                        x: r.x,
-                        y: r.y,
-                        width: r.width,
-                        height: r.height,
-                    },
-                    e.clip_radius,
-                )
-            })
+            .filter(|e| e.node == id)
+            .find_map(NodePublishOverride::clip_override)
     }
 
     /// Resolves `id`'s effective `Transform2D` layering active publish-time motion overrides
@@ -273,29 +294,22 @@ impl ScenePublishOverrides {
         out
     }
 
-    /// Resolves `id`'s active publish-time layout rect override (`NV_OVERRIDE_RECT`), layering
-    /// last-writer-wins across hooks on top of `base`. Zero allocations; O(1) when empty.
+    /// Resolves `id`'s active publish-time layout rect override (`NV_OVERRIDE_RECT`): the last
+    /// valid ([`NodePublishOverride::rect_override`]) entry across hooks wins over `base`;
+    /// non-finite entries are skipped. `base == None` yields `id`'s own override only. Zero
+    /// allocations; O(1) when empty.
     #[inline]
     pub fn resolve_rect(
         &self,
         id: NodeId,
         base: Option<crate::LayoutRect>,
     ) -> Option<crate::LayoutRect> {
-        if self.entries.is_empty() {
-            return base;
-        }
-        let mut out = base;
-        for entry in &self.entries {
-            if entry.node == id && entry.has_rect() {
-                out = Some(crate::LayoutRect {
-                    x: entry.rect.x,
-                    y: entry.rect.y,
-                    width: entry.rect.width,
-                    height: entry.rect.height,
-                });
-            }
-        }
-        out
+        self.entries
+            .iter()
+            .rev()
+            .filter(|e| e.node == id)
+            .find_map(NodePublishOverride::rect_override)
+            .or(base)
     }
 }
 

@@ -2,7 +2,9 @@
 //! a promoted child of an `overflow: hidden` card replays after every sibling with no ancestor
 //! clip on the stack and at its unchanged layout box; clearing the promotion restores the clipped
 //! in-flow paint; a clip override replays as a rounded inset `clip-path` (replacing an authored
-//! one) and updates through the incremental paint path; steady replay allocates nothing.
+//! one), updates through the incremental paint path, keeps its rect across an incremental
+//! relayout, and ignores non-finite values; a promoted node's own `OVERRIDE_RECT` is
+//! viewport-space under a scrolled ancestor; steady replay and clip animation allocate nothing.
 
 use std::cell::Cell;
 
@@ -14,7 +16,9 @@ use nativeview_compositor::{
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, StackingOverrides, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{FlexDirection, Layout, Overflow, Visual, register_core_tables};
+use nativeview_tables::tables::{
+    FlexDirection, Layout, Overflow, Scroll, Visual, register_core_tables,
+};
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{ClipShape, ClipShapeRes};
 use nativeview_test_support::count_allocs;
@@ -29,6 +33,8 @@ const SIBLING: Rgba = Rgba::rgb(22, 163, 74);
 struct Hooks {
     promoted: Cell<Option<NodeId>>,
     clip: Cell<Option<(NodeId, LayoutRect, f32)>>,
+    /// A node's own `OVERRIDE_RECT` (also its viewport-space rect while promoted).
+    rect: Cell<Option<(NodeId, LayoutRect)>>,
 }
 
 impl StackingOverrides for Hooks {
@@ -49,6 +55,15 @@ impl CompositorFrameHooks for Hooks {
     }
     fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
         self.clip.get().filter(|c| c.0 == node).map(|c| (c.1, c.2))
+    }
+    fn has_rect_overrides(&self) -> bool {
+        self.rect.get().is_some()
+    }
+    fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        self.promoted_rect(node).or(base)
+    }
+    fn promoted_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        self.rect.get().filter(|r| r.0 == node).map(|r| r.1)
     }
 }
 
@@ -112,6 +127,7 @@ struct Fixture {
     layout: LaidOutScene<TaffyStoreLayout>,
     comp: CompositorScene,
     hooks: Hooks,
+    card: NodeId,
     flyer: NodeId,
 }
 
@@ -120,10 +136,15 @@ const VIEWPORT: Viewport = Viewport { width: 300.0, height: 200.0, scale_factor:
 impl Fixture {
     /// Root → `card` (120×60 at 20,20, `overflow: hidden`) → [`flyer` 200×40, `sibling` 80×20].
     fn new(flyer_clip_path: bool) -> Self {
+        Self::build(flyer_clip_path, false)
+    }
+
+    /// [`Self::new`]; `scroller` makes `card` a vertical scroller with a 400-tall unpainted tail.
+    fn build(flyer_clip_path: bool, scroller: bool) -> Self {
         register_core_tables();
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-        let flyer = {
+        let (card, flyer) = {
             let mut tx = store.tx();
             tx.edit::<Layout>(NodeId::ROOT).padding_left(Length::points(20.0)).padding_top(Length::points(20.0));
             let (card, flyer, sibling) = (tx.create(), tx.create(), tx.create());
@@ -139,17 +160,49 @@ impl Fixture {
             if flyer_clip_path {
                 tx.edit::<Visual>(flyer).clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
             }
-            tx.set_children(card, &[flyer, sibling]);
+            if scroller {
+                let tail = tx.create();
+                tx.edit::<Layout>(tail).width(Length::points(80.0)).height(Length::points(400.0)).flex_shrink(0.0);
+                tx.edit::<Visual>(card).overflow_y(Overflow::Scroll);
+                tx.edit::<Scroll>(card);
+                tx.set_children(card, &[flyer, sibling, tail]);
+            } else {
+                tx.set_children(card, &[flyer, sibling]);
+            }
             tx.set_children(NodeId::ROOT, &[card]);
             tx.commit_into(&mut changes);
-            flyer
+            (card, flyer)
         };
         let mut layout = LaidOutScene::new(TaffyStoreLayout::new());
         layout.set_viewport(VIEWPORT);
         layout.commit_frame(&store, &changes);
-        let mut f = Self { store, layout, comp: CompositorScene::new(), hooks: Hooks::default(), flyer };
+        let mut f = Self { store, layout, comp: CompositorScene::new(), hooks: Hooks::default(), card, flyer };
         f.full_sync();
         f
+    }
+
+    /// Commits `edit`, runs layout, and syncs the compositor through its layout path.
+    fn commit(&mut self, edit: impl FnOnce(&mut nativeview_store::Transaction<'_>)) {
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = self.store.tx();
+            edit(&mut tx);
+            tx.commit_into(&mut changes);
+        }
+        self.layout.commit_frame(&self.store, &changes);
+        let Self { store, layout, comp, hooks, .. } = self;
+        comp.sync_commit(
+            &env(store, layout, hooks),
+            SyncCommitParams {
+                changes: &changes,
+                viewport: VIEWPORT,
+                viewport_dirty: false,
+                layout_ran: true,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
     }
 
     /// The full resync a hook requests when its promoted set changes.
@@ -323,4 +376,105 @@ fn steady_promoted_replay_and_rect_updates_are_zero_alloc() {
         }
     });
     assert_eq!(allocs, 0, "steady promoted + clipped replay must not allocate");
+}
+
+#[test]
+fn clip_override_keeps_its_rect_across_an_incremental_relayout() {
+    let mut f = Fixture::new(false);
+    let clip = LayoutRect { x: 10.0, y: 5.0, width: 50.0, height: 20.0 };
+    f.hooks.clip.set(Some((f.flyer, clip, 8.0)));
+    f.full_sync();
+    assert_eq!(find(&f.replay(), FLYER).clip_path.map(|c| c.1), Some([5.0, 140.0, 15.0, 10.0, 8.0]));
+
+    // 200×40 → 100×30: the clip stays (10, 5, 50, 20), so its insets follow the new box.
+    let incremental = f.comp.stats().layout_incremental_paths;
+    let flyer = f.flyer;
+    f.commit(|tx| {
+        tx.edit::<Layout>(flyer).width(Length::points(100.0)).height(Length::points(30.0));
+    });
+    assert_eq!(f.comp.stats().layout_incremental_paths, incremental + 1, "the relayout stays incremental");
+    let fly = find(&f.replay(), FLYER);
+    assert_eq!((fly.rect.width, fly.rect.height), (100.0, 30.0));
+    assert_eq!(fly.clip_path.map(|c| c.1), Some([5.0, 40.0, 5.0, 10.0, 8.0]));
+
+    // Toggling the override during a layout delta rebuilds the clip structure cleanly.
+    f.hooks.clip.set(None);
+    f.commit(|tx| {
+        tx.edit::<Layout>(flyer).width(Length::points(90.0));
+    });
+    assert_eq!(find(&f.replay(), FLYER).clip_path, None, "the settled clip leaves no clip-path behind");
+}
+
+#[test]
+fn non_finite_clip_overrides_fall_back_and_negative_sizes_clamp() {
+    let mut f = Fixture::new(true);
+    for (rect, radius) in [
+        (LayoutRect { x: f32::NAN, y: 0.0, width: 50.0, height: 20.0 }, 0.0),
+        (LayoutRect { x: 0.0, y: f32::NEG_INFINITY, width: 50.0, height: 20.0 }, 0.0),
+        (LayoutRect { x: 0.0, y: 0.0, width: 50.0, height: 20.0 }, f32::INFINITY),
+    ] {
+        f.hooks.clip.set(Some((f.flyer, rect, radius)));
+        f.full_sync();
+        let fly = find(&f.replay(), FLYER);
+        assert!(
+            fly.clip_path.is_some_and(|c| c.1[0].is_nan()),
+            "{rect:?} r={radius} keeps the authored circle: {fly:?}"
+        );
+    }
+    f.hooks.clip.set(Some((f.flyer, LayoutRect { x: 10.0, y: 5.0, width: -50.0, height: -20.0 }, -3.0)));
+    f.full_sync();
+    assert_eq!(find(&f.replay(), FLYER).clip_path.map(|c| c.1), Some([5.0, 190.0, 35.0, 10.0, 0.0]));
+}
+
+#[test]
+fn promoted_own_rect_is_viewport_space_under_a_scrolled_ancestor() {
+    let mut f = Fixture::build(false, true);
+    let layout_rect = f.flyer_rect();
+    let card = f.card;
+    let (_, sy, changed) = f.layout.set_scroll_offset_clamped(&f.store, card, 0.0, 30.0);
+    assert!(changed && sy == 30.0);
+    f.hooks.promoted.set(Some(f.flyer));
+    f.full_sync();
+    assert_eq!(
+        find(&f.replay(), FLYER).rect,
+        LayoutRect { y: layout_rect.y - 30.0, ..layout_rect },
+        "without its own rect, the promoted flyer keeps its scrolled box"
+    );
+
+    let fly_rect = LayoutRect { x: 40.0, y: 90.0, width: 150.0, height: 70.0 };
+    f.hooks.rect.set(Some((f.flyer, fly_rect)));
+    f.full_sync();
+    assert_eq!(find(&f.replay(), FLYER).rect, fly_rect, "its own rect is viewport-space");
+
+    // Scrolling the container it left does not drag the flying element.
+    f.layout.set_scroll_offset_clamped(&f.store, card, 0.0, 80.0);
+    f.full_sync();
+    assert_eq!(find(&f.replay(), FLYER).rect, fly_rect);
+}
+
+#[test]
+fn clip_animation_through_the_dirty_paint_path_is_zero_alloc() {
+    let mut f = Fixture::new(false);
+    let at = |i: usize| LayoutRect { x: (i % 7) as f32, y: 2.0, width: 60.0 + (i % 5) as f32, height: 30.0 };
+    f.hooks.clip.set(Some((f.flyer, at(0), 6.0)));
+    f.full_sync();
+    let flyer = [f.flyer];
+    let Fixture { store, layout, comp, hooks, .. } = &mut f;
+    let env = env(store, layout, hooks);
+    let mut sink = RecordingSink::default();
+    sink.fills.reserve(16);
+    for i in 0..8 {
+        hooks.clip.set(Some((flyer[0], at(i), 6.0)));
+        comp.update_dirty_paint_nodes(&env, &flyer, None);
+    }
+    let (_, allocs) = count_allocs(|| {
+        for i in 0..120 {
+            hooks.clip.set(Some((flyer[0], at(i), 6.0 + (i % 3) as f32)));
+            comp.update_dirty_paint_nodes(&env, &flyer, None);
+        }
+    });
+    assert_eq!(allocs, 0, "animating the clip rect every frame must not allocate");
+    replay_scene_into(comp, &mut sink);
+    let fly = sink.fills.iter().find(|fl| fl.color == ColorRgba::from(FLYER)).expect("flyer");
+    assert_eq!(fly.clip_path.map(|c| c.1), Some([2.0, 136.0, 8.0, 0.0, 8.0]));
 }
