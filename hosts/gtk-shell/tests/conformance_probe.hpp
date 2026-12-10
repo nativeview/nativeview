@@ -61,12 +61,32 @@ class GtkConformanceProbe final : public Suite::Probe {
     conformance_settle();
   }
 
+  /// The node's layout box in the host: GTK's real allocations up the widget chain, with each
+  /// node's own `nv.transform` taken back out (`nv.transform` moves paint, not the box). Widget
+  /// coordinates start inside the CSS border; an allocation (and its transform) at the border box.
   std::optional<typename Suite::Rect> frame(uint32_t node) override {
     GtkWidget* w = host_.widget_for_node_id(node);
     if (w == nullptr || !gtk_widget_is_visible(w)) return std::nullopt;
-    graphene_rect_t bounds{};
-    if (!gtk_widget_compute_bounds(w, host_.host_widget(), &bounds)) return std::nullopt;
-    return typename Suite::Rect{bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height};
+    GtkWidget* root = host_.host_widget();
+    graphene_rect_t own{};
+    if (!gtk_widget_compute_bounds(w, w, &own)) return std::nullopt;
+    float x = own.origin.x, y = own.origin.y;
+    for (GtkWidget* cur = w; cur != root; cur = gtk_widget_get_parent(cur)) {
+      GtkWidget* parent = gtk_widget_get_parent(cur);
+      graphene_rect_t b{};
+      if (parent == nullptr || !gtk_widget_compute_bounds(cur, cur, &b)) return std::nullopt;
+      const graphene_point_t corner = GRAPHENE_POINT_INIT(b.origin.x, b.origin.y);
+      graphene_point_t at{};
+      if (!gtk_widget_compute_point(cur, parent, &corner, &at)) return std::nullopt;
+      x += at.x - b.origin.x;
+      y += at.y - b.origin.y;
+      if (const GtkNodeView* v = gtk_internal::view_at_or_above(cur); v != nullptr && v->widget == cur) {
+        const host::Affine2D m = v->transform.matrix(v->local.width, v->local.height);
+        x -= m.tx;
+        y -= m.ty;
+      }
+    }
+    return typename Suite::Rect{x, y, own.size.width, own.size.height};
   }
 
   uint32_t hit(float x, float y) override {

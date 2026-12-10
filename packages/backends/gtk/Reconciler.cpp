@@ -197,8 +197,12 @@ void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int
       gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, alloc_w, &min_h, &nat_h, nullptr, nullptr);
       alloc_h = nat_h;
     }
-    const graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
-    GskTransform* transform = gsk_transform_translate(nullptr, &pt);
+    const GtkNodeView* cv = gtk_internal::view_at_or_above(child);
+    GskTransform* transform = cv != nullptr && cv->widget == child ? placement(*cv, x, y) : nullptr;
+    if (transform == nullptr) {
+      const graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
+      transform = gsk_transform_translate(nullptr, &pt);
+    }
     gtk_widget_allocate(child, std::max(0, alloc_w), std::max(0, alloc_h), -1, transform);
   }
 }
@@ -581,7 +585,7 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
     // position is applied afterwards, always.)
     if (moved_here || gtk_widget_get_prev_sibling(k->widget) != prev) gtk_widget_insert_after(k->widget, container, prev);
     if (is_fixed) {
-      gtk_fixed_move(GTK_FIXED(container), k->widget, static_cast<double>(k->local.x), static_cast<double>(k->local.y));
+      place_in_fixed(container, *k, k->local.x, k->local.y);
     } else {
       gtk_widget_queue_allocate(container);
     }

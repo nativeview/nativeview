@@ -103,6 +103,7 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
 void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   GtkWidget* w = v.widget;
   v.local = node.local;
+  v.transform = node.transform;
   const NvLayoutRect next_content{
       std::max(0.0f, node.content.x - v.css_border_width),
       std::max(0.0f, node.content.y - v.css_border_width),
@@ -119,7 +120,7 @@ void NvGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   GtkWidget* parent = gtk_widget_get_parent(w);
   if (parent != nullptr && parent != top_layer_fixed_) {
     if (GTK_IS_FIXED(parent)) {
-      gtk_fixed_move(GTK_FIXED(parent), w, static_cast<double>(node.local.x), static_cast<double>(node.local.y));
+      place_in_fixed(parent, v, node.local.x, node.local.y);
     } else if (gtk_internal::is_paint_fixed(parent)) {
       gtk_widget_queue_allocate(parent);
     }

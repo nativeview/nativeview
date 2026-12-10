@@ -4,6 +4,7 @@
 
 #include <nv/host/ascii.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -36,6 +37,7 @@ struct GtkNodeView {
   GtkWidget* widget = nullptr;   // owned (ref-sunk)
   GtkWidget* content = nullptr;  // where children are placed (`GtkFixed`), null for leaves
   NvLayoutRect local{};
+  host::Transform2D transform{};  // `nv.transform`, painted by `placement` about the local box
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
   float css_border_width = 0.0f;
   uint32_t border_color = 0u;
@@ -169,5 +171,30 @@ void cancel_scroll_settle(GtkNodeView& v) noexcept;
 [[nodiscard]] int px(float v) noexcept;
 
 }  // namespace gtk_internal
+
+/// Allocation transform placing `v` at `(x, y)` in its parent and painting its `nv.transform`:
+/// `T(x, y) * T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`, the reference
+/// matrix over `v.local`'s size, built from GSK primitives so it stays a 2D transform (the
+/// Cairo renderer draws a generic `gsk_transform_matrix` node as an error pink). Owned by the caller.
+inline GskTransform* placement(const GtkNodeView& v, float x, float y) {
+  const host::Transform2D& tf = v.transform;
+  graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
+  if (tf.is_identity()) return gsk_transform_translate(nullptr, &pt);
+  const float ox = tf.origin_x * std::max(0.0f, v.local.width), oy = tf.origin_y * std::max(0.0f, v.local.height);
+  pt = GRAPHENE_POINT_INIT(x + ox + tf.translate_x, y + oy + tf.translate_y);
+  GskTransform* t = gsk_transform_translate(nullptr, &pt);
+  t = gsk_transform_scale(t, tf.scale_x, tf.scale_y);
+  if (std::fabs(tf.rotate_deg) > 1e-6f) t = gsk_transform_rotate(t, tf.rotate_deg);
+  pt = GRAPHENE_POINT_INIT(-ox, -oy);
+  return gsk_transform_translate(t, &pt);
+}
+
+/// Places `v` at `(x, y)` in `GtkFixed` `parent` with its `nv.transform` (re-inserting a child
+/// resets its position, so callers re-apply after `gtk_widget_insert_after`).
+inline void place_in_fixed(GtkWidget* parent, const GtkNodeView& v, float x, float y) {
+  GskTransform* t = placement(v, x, y);
+  gtk_fixed_set_child_transform(GTK_FIXED(parent), v.widget, t);
+  gsk_transform_unref(t);
+}
 
 }  // namespace nv::gtk

@@ -431,7 +431,7 @@ void NvGtkHost::Adapter::set_top_layers(std::span<const host::TopLayerEntry<Hand
     }
     place(v->widget);
     gtk_widget_set_size_request(v->widget, px(ov.width) > 0 ? px(ov.width) : -1, px(ov.height) > 0 ? px(ov.height) : -1);
-    gtk_fixed_move(GTK_FIXED(layer), v->widget, static_cast<double>(ov.x), static_cast<double>(ov.y));
+    place_in_fixed(layer, *v, ov.x, ov.y);
     host->set_overlay_inert(*v, policy.is_inert(i));
   }
   host->active_scrim_count_ = scrims;
