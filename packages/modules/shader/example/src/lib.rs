@@ -11,6 +11,8 @@ pub mod web_mount;
 
 pub use app::ShowcaseApp;
 pub use state::{
-    ShaderMode, ShaderPalette, ShaderShowcaseParams, build_custom_shader_source,
+    ShaderMode, ShaderPalette, ShaderShowcaseParams, WeslPrismShader, build_custom_shader_source,
     build_shader_view, SHADER_HEIGHT, SHADER_WIDTH,
 };
+#[cfg(feature = "runtime-compiler")]
+pub use state::compile_live_wgsl_source;

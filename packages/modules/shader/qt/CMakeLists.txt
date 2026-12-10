@@ -15,6 +15,11 @@ if(NOT TARGET nv_shader_qt)
     SOURCES PaintComponent.cpp LIBS nv::shader_cxx
   )
 
+  find_package(Qt6 COMPONENTS OpenGL QUIET)
+  if(TARGET Qt6::OpenGL)
+    target_link_libraries(nv_shader_qt PUBLIC Qt6::OpenGL)
+  endif()
+
   option(NV_SHADER_QT_BUILD_TESTS "Build nv_shader_qt unit tests" ${PROJECT_IS_TOP_LEVEL})
   if(NV_SHADER_QT_BUILD_TESTS)
     enable_testing()

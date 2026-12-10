@@ -5,4 +5,5 @@ library;
 export 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
 export 'src/cache.dart';
+export 'src/fragment_binding.dart';
 export 'src/table_painter.dart';

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nv/shader/paint_state.hpp>
+#include <nv/shader/windows/hlsl_renderer.hpp>
 #include <nv/windows/component.hpp>
 
 #include <cstddef>
@@ -56,9 +57,23 @@ class WinShaderPaintComponent final : public nv::win::WinPaintComponent {
   /// Explicitly trims cached Direct2D bitmaps according to OS memory pressure.
   void trim_memory(NvMemoryPressureLevel level) noexcept;
 
+  /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
+  [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    return e != nullptr ? e->source_hash : 0u;
+  }
+
+  /// Returns `true` when `node_id` has a decoded custom HLSL source attached.
+  [[nodiscard]] bool has_custom_hlsl_source(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    return e != nullptr && e->row.preset == shader_cxx::ShaderPreset::Custom && e->source_view.has_value() &&
+           e->source_view->hlsl().has_value();
+  }
+
 #if defined(_WIN32)
   [[nodiscard]] size_t cached_bitmap_count() const noexcept { return cache_.size(); }
   [[nodiscard]] size_t cached_bitmap_bytes() const noexcept { return cache_.total_bytes(); }
+  [[nodiscard]] size_t cached_hlsl_program_count() const noexcept { return hlsl_renderer_.cached_program_count(); }
 #endif
 
  private:
@@ -67,13 +82,14 @@ class WinShaderPaintComponent final : public nv::win::WinPaintComponent {
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   void release_target() noexcept;
   [[nodiscard]] ID2D1Bitmap* rasterize_bitmap(ID2D1RenderTarget* rt, const shader_cxx::ShaderPaintState::Entry& entry,
-                                              uint32_t w, uint32_t h, float time_s);
+                                              uint32_t w, uint32_t h, float time_s, float scale);
 
   // `target_` holds a COM reference (`AddRef`/`Release`) so destroyed render-target addresses
   // cannot be reused and alias stale bitmaps across device-lost. Declared before `cache_` so
   // cached bitmaps are always released before the render target that owns them.
   ID2D1RenderTarget* target_ = nullptr;
   shader_cxx::ShaderSurfaceCache<ID2D1Bitmap*, D2DBitmapDeleter> cache_;
+  D3D11HlslRenderer hlsl_renderer_;
   std::vector<uint8_t> scratch_bgra_;
 #endif
 };

@@ -4,13 +4,23 @@
 use nativeview_shader::{
     ColorRgba, ShaderPreset, ShaderSource, ShaderUniformValue, ShaderUniforms, ShaderView,
 };
+use nativeview_shader_macros::include_shader;
+
+include_shader! {
+    /// Single-source multi-file WESL prism shader compiled at build time into all 6 GPU targets
+    /// (SkSL, GLSL ES 3.00, WGSL, MSL, HLSL SM 5.0, SPIR-V) with typed uniform builder methods.
+    pub struct WeslPrismShader;
+    path = "shaders/prism.wesl";
+    root = "shaders";
+    features = [vivid = true];
+}
 
 /// Logical width of the showcase shader viewport.
 pub const SHADER_WIDTH: f32 = 440.0;
 /// Logical height of the showcase shader viewport.
 pub const SHADER_HEIGHT: f32 = 260.0;
 
-/// Selectable shader modes in the showcase (all 5 built-in presets + custom multi-target source).
+/// Selectable shader modes in the showcase (all 5 built-in presets + custom multi-target sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShaderMode {
     MeshGradient,
@@ -19,17 +29,19 @@ pub enum ShaderMode {
     NoiseGrain,
     ChromaticGlass,
     CustomPlasma,
+    WeslPrism,
 }
 
 impl ShaderMode {
-    /// All 6 showcase modes in display order.
-    pub const ALL: [Self; 6] = [
+    /// All 7 showcase modes in display order.
+    pub const ALL: [Self; 7] = [
         Self::MeshGradient,
         Self::AuroraGlow,
         Self::RippleWave,
         Self::NoiseGrain,
         Self::ChromaticGlass,
         Self::CustomPlasma,
+        Self::WeslPrism,
     ];
 
     /// Short button label.
@@ -42,6 +54,7 @@ impl ShaderMode {
             Self::NoiseGrain => "Grain",
             Self::ChromaticGlass => "Glass",
             Self::CustomPlasma => "Custom",
+            Self::WeslPrism => "WESL 6x",
         }
     }
 
@@ -55,6 +68,7 @@ impl ShaderMode {
             Self::NoiseGrain => "mode-grain",
             Self::ChromaticGlass => "mode-glass",
             Self::CustomPlasma => "mode-custom",
+            Self::WeslPrism => "mode-wesl",
         }
     }
 
@@ -67,7 +81,7 @@ impl ShaderMode {
             Self::RippleWave => ShaderPreset::RippleWave,
             Self::NoiseGrain => ShaderPreset::NoiseGrain,
             Self::ChromaticGlass => ShaderPreset::ChromaticGlass,
-            Self::CustomPlasma => ShaderPreset::Custom,
+            Self::CustomPlasma | Self::WeslPrism => ShaderPreset::Custom,
         }
     }
 }
@@ -282,6 +296,12 @@ pub fn build_uniforms(params: ShaderShowcaseParams) -> ShaderUniforms {
             u.set("uColorB", ShaderUniformValue::Color(c));
             u.set("uIntensity", ShaderUniformValue::Float(params.intensity));
         }
+        ShaderMode::WeslPrism => {
+            u.set("uColorA", ShaderUniformValue::Color(a));
+            u.set("uColorB", ShaderUniformValue::Color(b));
+            u.set("uAccent", ShaderUniformValue::Color(c));
+            u.set("uIntensity", ShaderUniformValue::Float(params.intensity));
+        }
     }
     u
 }
@@ -289,6 +309,19 @@ pub fn build_uniforms(params: ShaderShowcaseParams) -> ShaderUniforms {
 /// Builds the complete [`ShaderView`] for `params`.
 #[must_use]
 pub fn build_shader_view(params: ShaderShowcaseParams) -> ShaderView {
+    if params.mode == ShaderMode::WeslPrism {
+        let (a, b, c, _, _) = params.palette.colors();
+        return WeslPrismShader::view()
+            .u_color_a_color(a)
+            .u_color_b_color(b)
+            .u_accent_color(c)
+            .u_intensity(params.intensity)
+            .time_s(params.time_s)
+            .animate(params.animate)
+            .paused(params.paused)
+            .clip_to_bounds(params.clip_to_bounds)
+            .into_view();
+    }
     let base = match params.mode {
         ShaderMode::CustomPlasma => ShaderView::custom(build_custom_shader_source()),
         other => ShaderView::preset(other.preset()),
@@ -298,4 +331,16 @@ pub fn build_shader_view(params: ShaderShowcaseParams) -> ShaderView {
         .animate(params.animate)
         .paused(params.paused)
         .clip_to_bounds(params.clip_to_bounds)
+}
+
+/// Opt-in live runtime WGSL -> 6-target [`ShaderSource`] compiler helper (enabled via the
+/// `runtime-compiler` Cargo feature for playground / live-editing demos).
+#[cfg(feature = "runtime-compiler")]
+pub fn compile_live_wgsl_source(wgsl: &str) -> Result<ShaderSource, String> {
+    let compiled = nativeview_shader_compiler::compile_wgsl(
+        wgsl,
+        &nativeview_shader_compiler::CompileOptions::default(),
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(compiled.source)
 }

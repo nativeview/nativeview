@@ -4,12 +4,16 @@
 #include <cairo.h>
 #include <nv/gtk/component.hpp>
 #include <nv/shader/paint_state.hpp>
+#include <nv/shader/uniform_packer.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace nv::shader_gtk {
+
+class GtkGlShaderRenderer;
 
 /// Destructor functor for cached `cairo_surface_t*` entries.
 struct CairoSurfaceDeleter {
@@ -26,6 +30,7 @@ class GtkShaderPaintComponent final : public nv::gtk::GtkPaintComponent {
  public:
   explicit GtkShaderPaintComponent(size_t max_entries = shader_cxx::kDefaultSurfaceCacheMaxEntries,
                                    size_t max_bytes = shader_cxx::kDefaultSurfaceCacheMaxBytes) noexcept;
+  ~GtkShaderPaintComponent() noexcept override;
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SHADER_DESC.key; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
@@ -48,15 +53,29 @@ class GtkShaderPaintComponent final : public nv::gtk::GtkPaintComponent {
   /// Explicitly trims cached Cairo surfaces according to OS memory pressure.
   void trim_memory(NvMemoryPressureLevel level) noexcept;
 
+  /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
+  [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    return e != nullptr ? e->source_hash : 0u;
+  }
+
+  /// Inspects the attached SPIR-V module header for `node_id`, if present and valid.
+  [[nodiscard]] std::optional<shader_cxx::SpirvHeaderInfo> inspect_node_spirv(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    if (e == nullptr || !e->source_view.has_value()) return std::nullopt;
+    return shader_cxx::inspect_spirv_header(*e->source_view);
+  }
+
   [[nodiscard]] size_t cached_surface_count() const noexcept { return cache_.size(); }
   [[nodiscard]] size_t cached_surface_bytes() const noexcept { return cache_.total_bytes(); }
 
  private:
   [[nodiscard]] cairo_surface_t* rasterize_surface(const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w,
-                                                   uint32_t h, float time_s) noexcept;
+                                                   uint32_t h, float time_s, float scale) noexcept;
 
   shader_cxx::ShaderPaintState state_;
   shader_cxx::ShaderSurfaceCache<cairo_surface_t*, CairoSurfaceDeleter> cache_;
+  std::unique_ptr<GtkGlShaderRenderer> gl_renderer_;
 };
 
 /// Factory creating the GTK4 `nv.shader` `PaintComponent`.

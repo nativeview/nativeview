@@ -6,6 +6,7 @@
 #include <nv/shader/evaluator.hpp>
 #include <nv/shader/paint_state.hpp>
 #include <nv/shader/source.hpp>
+#include <nv/shader/uniform_packer.hpp>
 #include <nv/shader/uniforms.hpp>
 #include "scene_helper.hpp"
 
@@ -660,6 +661,7 @@ void test_paint_state_lifecycle_and_clock() {
   CHECK(e->border_radius == 12.0f);
   CHECK(e->uniforms_view.has_value() && e->uniforms_view->float_by_hash_or(kUSpeed, 0.0f) == 1.0f);
   CHECK(e->source_view.has_value() && e->source_view->sksl().has_value());
+  CHECK(e->source_hash == e->source_view->content_hash() && e->source_hash != 0u);
   CHECK(std::fabs(e->resolved_time_s(1500u) - 1.5f) < 1e-5f);
 
   // Resource-dirty invalidation without any shader table edit re-reads uniforms & preserves running clock.
@@ -723,6 +725,121 @@ void test_paint_state_lifecycle_and_clock() {
   CHECK(state.find(nid) == nullptr);
 }
 
+void test_source_hash_uniform_packer_and_program_cache() {
+  // 1. ShaderSurfaceKey distinguishes identical presets/uniforms with different source_hash.
+  const ShaderSurfaceKey ka{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x1111u};
+  const ShaderSurfaceKey kb{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x2222u};
+  CHECK(ka != kb);
+  CHECK(ShaderSurfaceKeyHash{}(ka) != ShaderSurfaceKeyHash{}(kb));
+
+  // 2. Reflection-driven std140 packing matches Rust `ShaderReflection::pack_std140`.
+  const auto ubytes = words_to_bytes(kRustUniformWords);
+  const auto uview = ShaderUniformsView::decode(ubytes);
+  CHECK(uview.has_value());
+  if (!uview) return;
+
+  const std::vector<ReflectedUniformSlot> slots = {
+      {kBuiltinResolution, "iResolution", 0u, 8u, ReflectedUniformKind::Resolution},
+      {kBuiltinTime, "iTime", 8u, 4u, ReflectedUniformKind::Time},
+      {kBuiltinScale, "iScale", 12u, 4u, ReflectedUniformKind::Scale},
+      {uniform_name_hash("uColorA"), "uColorA", 16u, 16u, ReflectedUniformKind::Vec4},
+      {uniform_name_hash("uSpeed"), "uSpeed", 32u, 4u, ReflectedUniformKind::Float},
+      {uniform_name_hash("uMode"), "uMode", 36u, 4u, ReflectedUniformKind::Int},
+      {uniform_name_hash("uCenter"), "uCenter", 40u, 8u, ReflectedUniformKind::Vec2},
+      {uniform_name_hash("uDir"), "uDir", 48u, 12u, ReflectedUniformKind::Vec3},
+  };
+  std::array<uint8_t, 64> buf{};
+  buf.fill(0xAAu);
+  const CustomUniformInputs inputs{
+      .width = 128.0f,
+      .height = 64.0f,
+      .time_s = std::numeric_limits<float>::quiet_NaN(),  // sanitized -> 0.0f
+      .scale = -2.0f,                                     // invalid -> 1.0f
+      .uniforms = &*uview,
+  };
+  CHECK(pack_reflected_uniforms_std140(slots, 64u, inputs, std::span<uint8_t>(buf.data(), 32u)) == 0u);
+  CHECK(pack_reflected_uniforms_std140(slots, 64u, inputs, buf) == 64u);
+
+  const auto read_f32 = [&](size_t off) noexcept { return std::bit_cast<float>(nv_load_u32_le(buf.data() + off)); };
+  CHECK(read_f32(0u) == 128.0f);
+  CHECK(read_f32(4u) == 64.0f);
+  CHECK(read_f32(8u) == 0.0f);
+  CHECK(read_f32(12u) == 1.0f);
+  CHECK(std::fabs(read_f32(16u) - 1.0f) < 1e-5f);           // uColorA.r = 255/255
+  CHECK(std::fabs(read_f32(20u) - (64.0f / 255.0f)) < 1e-5f);  // uColorA.g
+  CHECK(std::fabs(read_f32(24u) - (32.0f / 255.0f)) < 1e-5f);  // uColorA.b
+  CHECK(std::fabs(read_f32(28u) - 1.0f) < 1e-5f);           // uColorA.a
+  CHECK(read_f32(32u) == 1.75f);                            // uSpeed
+  CHECK(static_cast<int32_t>(nv_load_u32_le(buf.data() + 36u)) == -7);  // uMode
+  CHECK(read_f32(40u) == 0.3f && read_f32(44u) == 0.7f);    // uCenter
+  CHECK(read_f32(48u) == 0.25f && read_f32(52u) == 0.5f && read_f32(56u) == 0.75f);  // uDir
+  CHECK(nv_load_u32_le(buf.data() + 60u) == 0u);            // zero-padded tail
+
+  // Canonical std140 packer produces 16-byte-aligned output with built-ins at offset 0.
+  std::vector<uint8_t> canonical;
+  const size_t packed = pack_custom_uniforms_std140(inputs, canonical);
+  CHECK(packed >= 16u && (packed % 16u) == 0u && canonical.size() == packed);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(canonical.data() + 0u)) == 128.0f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(canonical.data() + 12u)) == 1.0f);
+
+  // 3. ShaderProgramCache hit / miss / negative cache / LRU eviction.
+  int destroyed = 0;
+  auto deleter = [&](int& handle) noexcept {
+    if (handle != 0) {
+      ++destroyed;
+      handle = 0;
+    }
+  };
+  {
+    ShaderProgramCache<int, decltype(deleter)> pcache(2u, deleter);
+    int* out = nullptr;
+    CHECK(pcache.lookup(100u, &out) == ProgramCacheLookup::Miss && out == nullptr);
+    CHECK(pcache.insert_compiled(100u, 10) != nullptr);
+    pcache.insert_failed(200u);
+    CHECK(pcache.size() == 2u);
+    CHECK(pcache.lookup(200u, &out) == ProgramCacheLookup::Failed && out == nullptr);
+    CHECK(pcache.lookup(100u, &out) == ProgramCacheLookup::Hit && out != nullptr && *out == 10);
+    // Inserting 300u evicts LRU (200u, failed -> no destructor call).
+    CHECK(pcache.insert_compiled(300u, 30) != nullptr);
+    CHECK(destroyed == 0);
+    CHECK(pcache.lookup(200u, &out) == ProgramCacheLookup::Miss);
+    // Inserting 400u evicts 100u (compiled -> destructor called once).
+    CHECK(pcache.insert_compiled(400u, 40) != nullptr);
+    CHECK(destroyed == 1);
+  }
+  CHECK(destroyed == 3);  // 300u and 400u destroyed on scope exit.
+
+  // 4. GLSL ES 3.00 -> Desktop Core 3.30 header adapter strips standalone precision lines.
+  const std::string adapted = adapt_glsl_es300_for_desktop_core("#version 300 es\nprecision highp float;\nvoid main(){}");
+  CHECK(adapted.starts_with("#version 330 core\n"));
+  CHECK(adapted.find("precision highp float") == std::string::npos);
+  CHECK(adapted.find("void main(){}") != std::string::npos);
+
+  // 5. SPIR-V header inspection against Rust 6-target fixture.
+  const auto src_bytes = words_to_bytes(kRustSourceWords);
+  const auto src_view = ShaderSourceView::decode(src_bytes);
+  CHECK(src_view.has_value());
+  if (src_view) {
+    const auto hdr = inspect_spirv_header(*src_view);
+    CHECK(hdr.has_value() && hdr->version_major == 1u && hdr->version_minor == 3u && hdr->bound == 7u &&
+          hdr->word_count == 7u);
+  }
+
+  // 6. Premultiplied vertical-flip conversions (bottom-up straight RGBA -> top-down premul RGBA / ARGB32).
+  // 1x2 image: bottom row (y=0 in GL) = semi-transparent red (200, 100, 50, 128), top row (y=1 in GL) = opaque blue (10, 20, 240, 255).
+  const std::array<uint8_t, 8> gl_pixels = {200u, 100u, 50u, 128u, 10u, 20u, 240u, 255u};
+  std::array<uint8_t, 8> qt_rgba{};
+  std::array<uint8_t, 8> cairo_bgra{};
+  premultiply_flip_rgba_to_rgba_strided(gl_pixels.data(), 1u, 2u, qt_rgba.data(), 4u);
+  premultiply_flip_rgba_to_argb32_strided(gl_pixels.data(), 1u, 2u, cairo_bgra.data(), 4u);
+  // Top row (y=0) must be opaque blue.
+  CHECK(qt_rgba[0] == 10u && qt_rgba[1] == 20u && qt_rgba[2] == 240u && qt_rgba[3] == 255u);
+  CHECK(cairo_bgra[0] == 240u && cairo_bgra[1] == 20u && cairo_bgra[2] == 10u && cairo_bgra[3] == 255u);
+  // Bottom row (y=1) must be premultiplied red: (200*128+127)/255=100, (100*128+127)/255=50, (50*128+127)/255=25.
+  CHECK(qt_rgba[4] == 100u && qt_rgba[5] == 50u && qt_rgba[6] == 25u && qt_rgba[7] == 128u);
+  CHECK(cairo_bgra[4] == 25u && cairo_bgra[5] == 50u && cairo_bgra[6] == 100u && cairo_bgra[7] == 128u);
+}
+
 }  // namespace
 
 int main() {
@@ -732,6 +849,7 @@ int main() {
   test_cpu_evaluator_parity_with_rust();
   test_row_and_surface_cache();
   test_paint_state_lifecycle_and_clock();
+  test_source_hash_uniform_packer_and_program_cache();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_shader_core_test FAILED (%d failures)\n", g_failures);
     return EXIT_FAILURE;

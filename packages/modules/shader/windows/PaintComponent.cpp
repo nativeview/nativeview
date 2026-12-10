@@ -92,18 +92,28 @@ void WinShaderPaintComponent::bind_target(ID2D1RenderTarget* rt) noexcept {
 
 ID2D1Bitmap* WinShaderPaintComponent::rasterize_bitmap(ID2D1RenderTarget* rt,
                                                        const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w,
-                                                       uint32_t h, float time_s) {
+                                                       uint32_t h, float time_s, float scale) {
   if (rt == nullptr || w == 0u || h == 0u) return nullptr;
   const size_t pitch = static_cast<size_t>(w) * 4u;
   const size_t byte_len = pitch * static_cast<size_t>(h);
-  scratch_bgra_.resize(byte_len);
-
   const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
-  // Little-endian ARGB32 words (`(a<<24)|(r<<16)|(g<<8)|b`) lay out in memory as premultiplied
-  // BGRA8, matching `DXGI_FORMAT_B8G8R8A8_UNORM` supported by all Direct2D targets including DC/WARP.
-  if (!shader_cxx::render_preset_argb32_strided(entry.row.preset, w, h, time_s, uniforms, scratch_bgra_.data(),
-                                                pitch)) {
-    return nullptr;
+
+  bool rendered_gpu = false;
+  if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
+    if (const auto hlsl = entry.source_view->hlsl(); hlsl.has_value()) {
+      rendered_gpu = hlsl_renderer_.render_bgra_premultiplied(entry.source_hash, *hlsl, w, h, time_s, scale, uniforms,
+                                                              scratch_bgra_);
+    }
+  }
+
+  if (!rendered_gpu) {
+    scratch_bgra_.resize(byte_len);
+    // Little-endian ARGB32 words (`(a<<24)|(r<<16)|(g<<8)|b`) lay out in memory as premultiplied
+    // BGRA8, matching `DXGI_FORMAT_B8G8R8A8_UNORM` supported by all Direct2D targets including DC/WARP.
+    if (!shader_cxx::render_preset_argb32_strided(entry.row.preset, w, h, time_s, uniforms, scratch_bgra_.data(),
+                                                  pitch)) {
+      return nullptr;
+    }
   }
 
   ID2D1Bitmap* bmp = nullptr;
@@ -146,6 +156,7 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
       qtime,
       rw,
       rh,
+      entry->source_hash,
   };
 
   ID2D1Bitmap* bmp = nullptr;
@@ -153,7 +164,7 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
   if (ID2D1Bitmap** hit = cache_.find(key); hit != nullptr) {
     bmp = *hit;
   } else {
-    ID2D1Bitmap* created = rasterize_bitmap(ctx.rt, *entry, rw, rh, shader_cxx::dequantize_time_s(qtime));
+    ID2D1Bitmap* created = rasterize_bitmap(ctx.rt, *entry, rw, rh, shader_cxx::dequantize_time_s(qtime), scale);
     if (created == nullptr) return false;
     const size_t byte_cost = static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u;
     if (byte_cost <= cache_.max_bytes()) {
@@ -215,6 +226,7 @@ void WinShaderPaintComponent::clear() noexcept {
   state_.clear();
 #if defined(_WIN32)
   release_target();
+  hlsl_renderer_.reset();
   scratch_bgra_.clear();
   scratch_bgra_.shrink_to_fit();
 #endif
@@ -223,6 +235,7 @@ void WinShaderPaintComponent::clear() noexcept {
 void WinShaderPaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
   release_target();
+  hlsl_renderer_.trim_programs();
   scratch_bgra_.clear();
   scratch_bgra_.shrink_to_fit();
 #endif
@@ -232,6 +245,7 @@ void WinShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept 
 #if defined(_WIN32)
   cache_.trim_memory(level);
   if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
+    hlsl_renderer_.trim_programs();
     scratch_bgra_.clear();
     scratch_bgra_.shrink_to_fit();
   }

@@ -76,6 +76,7 @@ struct ShaderSurfaceKey {
   int64_t quantized_time = 0;
   uint32_t width = 0u;
   uint32_t height = 0u;
+  uint64_t source_hash = 0u;
 
   friend constexpr bool operator==(const ShaderSurfaceKey&, const ShaderSurfaceKey&) noexcept = default;
 };
@@ -88,6 +89,7 @@ struct ShaderSurfaceKeyHash {
     h.update_u64(static_cast<uint64_t>(k.quantized_time));
     h.update_u32(k.width);
     h.update_u32(k.height);
+    h.update_u64(k.source_hash);
     return static_cast<size_t>(h.digest());
   }
 };
@@ -212,6 +214,7 @@ class ShaderPaintState {
     uint64_t uniforms_hash = 0u;
     std::vector<uint8_t> source_bytes;
     std::optional<ShaderSourceView> source_view;
+    uint64_t source_hash = 0u;
     // Animation clock state (matches `ShaderSkiaSystem::ShaderAnimState`).
     float clock_base_time_s = 0.0f;
     double accumulated_s = 0.0;
@@ -334,9 +337,11 @@ class ShaderPaintState {
         const std::span<const uint8_t> bytes = resources.get(e.row.source_id, kSourceKind);
         if (inserted || !std::ranges::equal(bytes, e.source_bytes)) {
           e.source_view.reset();
+          e.source_hash = 0u;
           e.source_bytes.assign(bytes.begin(), bytes.end());
           if (!e.source_bytes.empty()) {
             e.source_view = ShaderSourceView::decode(e.source_bytes);
+            if (e.source_view) e.source_hash = e.source_view->content_hash();
           }
           changed = true;
         }

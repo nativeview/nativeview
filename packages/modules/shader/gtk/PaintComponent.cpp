@@ -1,5 +1,6 @@
 // `nv.shader` GTK4 `PaintComponent`: cached `CAIRO_FORMAT_ARGB32` (premultiplied BGRA on LE)
 // surfaces evaluated via `nv::shader_cxx` with rounded / G2 continuous squircle clipping.
+#include <nv/shader/gtk/gl_renderer.hpp>
 #include <nv/shader/gtk/paint_component.hpp>
 
 #include <nv/host/clock.hpp>
@@ -53,6 +54,8 @@ void clip_shader_bounds(cairo_t* cr, double w, double h, float radius, uint8_t c
 GtkShaderPaintComponent::GtkShaderPaintComponent(size_t max_entries, size_t max_bytes) noexcept
     : cache_(max_entries, max_bytes) {}
 
+GtkShaderPaintComponent::~GtkShaderPaintComponent() noexcept { clear(); }
+
 void GtkShaderPaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
                                             const host::TableReader& table, std::span<const uint32_t> dirty_owners,
                                             std::span<const uint32_t> detached_owners,
@@ -64,7 +67,29 @@ void GtkShaderPaintComponent::prepare_batch(const host::SceneReader& scene, cons
 }
 
 cairo_surface_t* GtkShaderPaintComponent::rasterize_surface(const shader_cxx::ShaderPaintState::Entry& entry,
-                                                            uint32_t w, uint32_t h, float time_s) noexcept {
+                                                            uint32_t w, uint32_t h, float time_s,
+                                                            float scale) noexcept {
+  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+
+  if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
+    if (const auto glsl = entry.source_view->glsl_es300(); glsl.has_value()) {
+      if (!gl_renderer_) {
+        try {
+          gl_renderer_ = std::make_unique<GtkGlShaderRenderer>();
+        } catch (...) {
+          gl_renderer_.reset();
+        }
+      }
+      if (gl_renderer_) {
+        if (cairo_surface_t* gpu_surf =
+                gl_renderer_->render_surface(entry.source_hash, *glsl, w, h, time_s, scale, uniforms);
+            gpu_surf != nullptr) {
+          return gpu_surf;
+        }
+      }
+    }
+  }
+
   cairo_surface_t* surface =
       cairo_image_surface_create(CAIRO_FORMAT_ARGB32, static_cast<int>(w), static_cast<int>(h));
   if (surface == nullptr || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
@@ -78,7 +103,6 @@ cairo_surface_t* GtkShaderPaintComponent::rasterize_surface(const shader_cxx::Sh
     cairo_surface_destroy(surface);
     return nullptr;
   }
-  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
   const bool ok = shader_cxx::render_preset_argb32_strided(entry.row.preset, w, h, time_s, uniforms, data,
                                                            static_cast<size_t>(stride));
   if (!ok) {
@@ -116,6 +140,7 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
       qtime,
       rw,
       rh,
+      entry->source_hash,
   };
 
   cairo_surface_t* surface = nullptr;
@@ -123,7 +148,7 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
   if (cairo_surface_t** hit = cache_.find(key); hit != nullptr) {
     surface = *hit;
   } else {
-    cairo_surface_t* rendered = rasterize_surface(*entry, rw, rh, shader_cxx::dequantize_time_s(qtime));
+    cairo_surface_t* rendered = rasterize_surface(*entry, rw, rh, shader_cxx::dequantize_time_s(qtime), scale);
     if (rendered == nullptr) return false;
     const size_t stride = static_cast<size_t>(std::max(0, cairo_image_surface_get_stride(rendered)));
     const size_t byte_cost = stride * static_cast<size_t>(rh);
@@ -171,11 +196,20 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
 void GtkShaderPaintComponent::clear() noexcept {
   state_.clear();
   cache_.clear();
+  if (gl_renderer_) gl_renderer_->reset();
 }
 
-void GtkShaderPaintComponent::prune_resources() noexcept { cache_.clear(); }
+void GtkShaderPaintComponent::prune_resources() noexcept {
+  cache_.clear();
+  if (gl_renderer_) gl_renderer_->trim_programs();
+}
 
-void GtkShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept { cache_.trim_memory(level); }
+void GtkShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept {
+  cache_.trim_memory(level);
+  if (level >= NV_MEMORY_PRESSURE_BACKGROUND && gl_renderer_) {
+    gl_renderer_->trim_programs();
+  }
+}
 
 void GtkShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept { trim_memory(level); }
 

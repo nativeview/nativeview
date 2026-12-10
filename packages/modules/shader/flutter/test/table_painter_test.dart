@@ -277,7 +277,7 @@ void main() {
     final cache = NvShaderImageCache();
     var readyA = 0;
     var readyB = 0;
-    const key = (NvShaderPreset.meshGradient, 0, 0, 16, 16);
+    const key = (NvShaderPreset.meshGradient, 0, 0, 16, 16, Key64(0, 0));
     expect(cache.resolveOrRequest(key, timeS: 0.0, onReady: () => readyA++), isNull);
     expect(cache.inFlightCount, 1);
     expect(cache.resolveOrRequest(key, timeS: 0.0, onReady: () => readyB++), isNull);
@@ -335,5 +335,160 @@ void main() {
     expect(pixelAt(px, 64, 1, 1).$4, 0, reason: 'continuous corner clips corner pixel');
     expect(pixelAt(px, 64, 32, 24), (15, 23, 42, 255));
     painter.dispose();
+  });
+
+  test('decodes 6-target ShaderSource (hlsl + spirvWords + contentHash) and invalidates cache on sourceHash change',
+      () async {
+    final shaderPainter = NvShaderTablePainter(liveTickerEnabled: false);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[shaderPainter]);
+
+    final spirvA = Uint32List.fromList(<int>[nvShaderSpirvMagic, 0x00010300, 0x00080001, 7, 0, 0x00020011, 1]);
+    final spirvB = Uint32List.fromList(<int>[nvShaderSpirvMagic, 0x00010500, 0x00080001, 13, 0, 0x00020011, 1]);
+    final srcABytes = encodeShaderSource(
+      sksl: 'half4 main(float2 p) { return half4(1.0, 0.0, 0.0, 1.0); }',
+      glslEs300: '#version 300 es\nprecision highp float;\nout vec4 fragColor;\nvoid main(){ fragColor = vec4(1,0,0,1); }',
+      wgsl: '@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }',
+      msl: 'fragment float4 fs_main() { return float4(1.0); }',
+      hlsl: 'float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1,0,0,1); }',
+      spirv: spirvA,
+    )!;
+    final srcBBytes = encodeShaderSource(
+      sksl: 'half4 main(float2 p) { return half4(0.0, 1.0, 0.0, 1.0); }',
+      hlsl: 'float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(0,1,0,1); }',
+      spirv: spirvB,
+    )!;
+
+    final viewA = NvShaderSourceView.tryDecode(srcABytes)!;
+    final viewB = NvShaderSourceView.tryDecode(srcBBytes)!;
+    expect(viewA.hlsl, contains('SV_Target'));
+    expect(viewA.spirvWords, orderedEquals(spirvA));
+    expect(viewB.spirvWords, orderedEquals(spirvB));
+    expect(viewA.contentHash, isNot(equals(viewB.contentHash)));
+
+    final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
+      10: (ShaderTable.sourceResourceKind, srcABytes),
+      11: (ShaderTable.sourceResourceKind, srcBBytes),
+    });
+
+    await rasterize(32, 32, (c) {
+      painter.paint(
+        c,
+        _shaderScene(preset: NvShaderPreset.custom, sourceId: 10, frameId: const Key64(1, 0)),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    await shaderPainter.imageCache.drainPending();
+    expect(shaderPainter.imageCacheLength, 1);
+
+    // Switching to a different custom sourceId with the same preset/uniforms/time/size MUST
+    // miss the surface cache due to distinct sourceHash!
+    await rasterize(32, 32, (c) {
+      painter.paint(
+        c,
+        _shaderScene(preset: NvShaderPreset.custom, sourceId: 11, frameId: const Key64(2, 0)),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    await shaderPainter.imageCache.drainPending();
+    expect(shaderPainter.imageCacheLength, 2);
+    painter.dispose();
+  });
+
+  test('NvFragmentShaderBinding packs built-ins and ordered custom uniform float slots and enforces LRU', () {
+    final srcABytes = encodeShaderSource(
+      glslEs300: '#version 300 es\nvoid main(){ /* shader_a */ }',
+      hlsl: 'float4 fs_main() : SV_Target { return float4(1,0,0,1); }',
+    )!;
+    final srcBBytes = encodeShaderSource(
+      glslEs300: '#version 300 es\nvoid main(){ /* shader_b */ }',
+      hlsl: 'float4 fs_main() : SV_Target { return float4(0,1,0,1); }',
+    )!;
+    final srcCBytes = encodeShaderSource(
+      glslEs300: '#version 300 es\nvoid main(){ /* shader_c */ }',
+      hlsl: 'float4 fs_main() : SV_Target { return float4(0,0,1,1); }',
+    )!;
+    final viewA = NvShaderSourceView.tryDecode(srcABytes)!;
+    final viewB = NvShaderSourceView.tryDecode(srcBBytes)!;
+    final viewC = NvShaderSourceView.tryDecode(srcCBytes)!;
+
+    final programA = NvFlutterShaderProgram(
+      uniformSlots: const <NvFlutterUniformSlot>[
+        NvFlutterUniformSlot.float('uGain', defaultValue: 0.5),
+        NvFlutterUniformSlot.vec2('uCenter', defaultX: 0.25, defaultY: 0.75),
+        NvFlutterUniformSlot.vec3('uDir', defaultX: 0.1, defaultY: 0.2, defaultZ: 0.3),
+        NvFlutterUniformSlot.color('uColorA', r: 0.0, g: 0.0, b: 0.0, a: 1.0),
+        NvFlutterUniformSlot.vec4('uExtra', defaultX: 1.0, defaultY: 2.0, defaultZ: 3.0, defaultW: 4.0),
+        NvFlutterUniformSlot.intAsFloat('uMode', defaultValue: 2),
+      ],
+    );
+    // 2 (iResolution) + 1 (iTime) + 1 (iScale) + 1 + 2 + 3 + 4 + 4 + 1 = 19 floats.
+    expect(programA.totalFloatCount, 19);
+
+    final uBytes = encodeShaderUniforms(<String, NvShaderUniformValue>{
+      'uGain': const NvShaderFloat(1.75),
+      'uCenter': const NvShaderVec2(0.3, 0.7),
+      'uDir': const NvShaderVec3(0.25, 0.5, 0.75),
+      'uColorA': NvShaderColor.rgba(255, 128, 0, 255),
+      'uMode': const NvShaderInt(-5),
+    })!;
+    final uView = NvShaderUniformsView.tryDecode(uBytes)!;
+
+    final written = Float32List(programA.totalFloatCount);
+    final count = programA.packUniformFloats(
+      (int i, double v) => written[i] = v,
+      size: const Size(320.0, 180.0),
+      timeS: double.nan, // sanitized -> 0.0
+      scale: -2.0, // invalid -> 1.0
+      uniforms: uView,
+    );
+    expect(count, 19);
+    expect(written[0], 320.0);
+    expect(written[1], 180.0);
+    expect(written[2], 0.0);
+    expect(written[3], 1.0);
+    expect(written[4], closeTo(1.75, 1e-5));
+    expect(written[5], closeTo(0.3, 1e-5));
+    expect(written[6], closeTo(0.7, 1e-5));
+    expect(written[7], closeTo(0.25, 1e-5));
+    expect(written[8], closeTo(0.5, 1e-5));
+    expect(written[9], closeTo(0.75, 1e-5));
+    expect(written[10], closeTo(1.0, 1e-5));
+    expect(written[11], closeTo(128.0 / 255.0, 1e-5));
+    expect(written[12], closeTo(0.0, 1e-5));
+    expect(written[13], closeTo(1.0, 1e-5));
+    // uExtra absent in uView -> uses declared slot defaults (1, 2, 3, 4).
+    expect(written[14], 1.0);
+    expect(written[15], 2.0);
+    expect(written[16], 3.0);
+    expect(written[17], 4.0);
+    expect(written[18], -5.0);
+
+    // Registry lookup by contentHash, name resolver fallback, and bounded LRU eviction (maxEntries=2).
+    final programB = NvFlutterShaderProgram(includeScale: false);
+    final programC = NvFlutterShaderProgram(includeTime: false, includeScale: false);
+    final binding = NvFragmentShaderBinding(
+      maxEntries: 2,
+      shaderNameResolver: (NvShaderSourceView s) => (s.glslEs300?.contains('shader_c') ?? false) ? 'plasma_c' : null,
+    );
+    binding
+      ..registerForSource(viewA, programA)
+      ..registerForSource(viewB, programB)
+      ..registerByName('plasma_c', programC);
+
+    expect(binding.hashEntryCount, 2);
+    expect(binding.resolveEntry(NvShaderPreset.custom, viewA), same(programA));
+    expect(binding.resolveEntry(NvShaderPreset.custom, viewC), same(programC));
+
+    // Registering viewC by hash evicts LRU (viewB, since viewA was just accessed).
+    binding.registerForSource(viewC, programC);
+    expect(binding.hashEntryCount, 2);
+    expect(binding.resolveEntry(NvShaderPreset.custom, viewB), isNull);
+    expect(binding.resolveEntry(NvShaderPreset.custom, viewA), same(programA));
+
+    binding.clear();
+    expect(binding.hashEntryCount, 0);
+    expect(binding.nameEntryCount, 0);
   });
 }

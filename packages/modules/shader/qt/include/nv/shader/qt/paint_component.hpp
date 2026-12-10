@@ -3,12 +3,15 @@
 
 #include <nv/qt/component.hpp>
 #include <nv/shader/paint_state.hpp>
+#include <nv/shader/qt/gl_renderer.hpp>
 
 #include <QImage>
 
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace nv::shader_qt {
 
@@ -44,15 +47,36 @@ class QtShaderPaintComponent final : public nv::qt::QtPaintComponent {
   /// Explicitly trims cached `QImage` surfaces according to OS memory pressure.
   void trim_memory(NvMemoryPressureLevel level) noexcept;
 
+  /// Installs an optional SPIR-V custom shader renderer hook (e.g. Qt 6 RHI / `QShader`).
+  void set_spirv_render_hook(SpirvRenderHook hook) noexcept { spirv_hook_ = std::move(hook); }
+
+  /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
+  [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    return e != nullptr ? e->source_hash : 0u;
+  }
+
+  /// Inspects the attached SPIR-V module header for `node_id`, if present and valid.
+  [[nodiscard]] std::optional<shader_cxx::SpirvHeaderInfo> inspect_node_spirv(uint32_t node_id) const noexcept {
+    const auto* e = state_.find(node_id);
+    if (e == nullptr || !e->source_view.has_value()) return std::nullopt;
+    return shader_cxx::inspect_spirv_header(*e->source_view);
+  }
+
   [[nodiscard]] size_t cached_surface_count() const noexcept { return cache_.size(); }
   [[nodiscard]] size_t cached_surface_bytes() const noexcept { return cache_.total_bytes(); }
 
  private:
   [[nodiscard]] QImage rasterize_image(const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w, uint32_t h,
-                                       float time_s) const;
+                                       float time_s, float scale);
 
   shader_cxx::ShaderPaintState state_;
   shader_cxx::ShaderSurfaceCache<QImage, QImageDeleter> cache_;
+  SpirvRenderHook spirv_hook_{};
+  std::vector<uint32_t> spirv_scratch_{};
+#if defined(QT_OPENGL_LIB)
+  QtGlShaderRenderer gl_renderer_;
+#endif
 };
 
 /// Factory creating the Qt 6 `nv.shader` `PaintComponent`.

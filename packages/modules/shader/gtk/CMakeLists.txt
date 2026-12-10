@@ -15,6 +15,12 @@ if(NOT TARGET nv_shader_gtk)
     SOURCES PaintComponent.cpp LIBS nv::shader_cxx
   )
 
+  pkg_check_modules(EPOXY QUIET IMPORTED_TARGET epoxy)
+  if(EPOXY_FOUND)
+    target_link_libraries(nv_shader_gtk PRIVATE PkgConfig::EPOXY)
+    target_compile_definitions(nv_shader_gtk PRIVATE NV_GTK_HAS_EPOXY=1)
+  endif()
+
   option(NV_SHADER_GTK_BUILD_TESTS "Build nv_shader_gtk unit tests" ${PROJECT_IS_TOP_LEVEL})
   if(NV_SHADER_GTK_BUILD_TESTS)
     enable_testing()

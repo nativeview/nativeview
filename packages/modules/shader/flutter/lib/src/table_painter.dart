@@ -15,6 +15,7 @@ import 'package:nativeview_flutter/web.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
 import 'cache.dart';
+import 'fragment_binding.dart';
 
 /// Optional hook returning a compiled Flutter [ui.FragmentProgram] for `(preset, source)`.
 typedef NvFragmentProgramResolver = ui.FragmentProgram? Function(
@@ -55,6 +56,7 @@ final class _ShaderAnimClock {
 final class NvShaderTablePainter extends NvTablePainter {
   NvShaderTablePainter({
     NvShaderImageCache? imageCache,
+    this.fragmentBinding,
     this.fragmentProgramResolver,
     this.fragmentShaderBinder,
     this.maxCacheEntries = 64,
@@ -80,6 +82,7 @@ final class NvShaderTablePainter extends NvTablePainter {
 
   final NvShaderImageCache imageCache;
   final bool _ownsCache;
+  final NvFragmentShaderBinding? fragmentBinding;
   final NvFragmentProgramResolver? fragmentProgramResolver;
   final NvFragmentShaderBinder? fragmentShaderBinder;
   final int maxCacheEntries;
@@ -362,19 +365,21 @@ final class NvShaderTablePainter extends NvTablePainter {
     }
 
     try {
-      final program = fragmentProgramResolver?.call(preset, source);
+      final effectiveDpr = devicePixelRatio ?? ctx.devicePixelRatio;
+      final program =
+          fragmentProgramResolver?.call(preset, source) ?? fragmentBinding?.resolveProgram(preset, source);
       if (program != null) {
-        _paintFragmentProgram(canvas, rect, nodeId, program, preset, timeS, uniforms, source);
+        _paintFragmentProgram(canvas, rect, nodeId, program, preset, timeS, effectiveDpr, uniforms, source);
         return;
       }
 
-      final effectiveDpr = devicePixelRatio ?? ctx.devicePixelRatio;
       final (w, h) = resolveRasterDimensions(rect, effectiveDpr);
       if (w <= 0 || h <= 0) return;
       final uniformVersion = (uniformsId == 0 || versions == null) ? 0 : versions.versionOf(uniformsId);
       final quantizedTime = quantizeTime(timeS);
       final renderTimeS = dequantizeTime(quantizedTime);
-      final imgKey = (preset, uniformVersion, quantizedTime, w, h);
+      final sourceHash = source?.contentHash ?? const Key64(0, 0);
+      final imgKey = (preset, uniformVersion, quantizedTime, w, h, sourceHash);
       final img = imageCache.resolveOrRequest(
         imgKey,
         timeS: renderTimeS,
@@ -428,6 +433,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     ui.FragmentProgram program,
     int preset,
     double timeS,
+    double scale,
     NvShaderUniformsView? uniforms,
     NvShaderSourceView? source,
   ) {
@@ -435,6 +441,9 @@ final class NvShaderTablePainter extends NvTablePainter {
     final binder = fragmentShaderBinder;
     if (binder != null) {
       binder(shader, rect.size, timeS, preset, uniforms, source);
+    } else if (fragmentBinding != null &&
+        fragmentBinding!.bindShader(shader, rect.size, timeS, preset, uniforms, source, scale: scale) > 0) {
+      // Bound via registered NvFlutterShaderProgram slot layout.
     } else {
       shader
         ..setFloat(0, rect.width)

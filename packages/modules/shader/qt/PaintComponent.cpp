@@ -65,10 +65,29 @@ void QtShaderPaintComponent::prepare_batch(const host::SceneReader& scene, const
 }
 
 QImage QtShaderPaintComponent::rasterize_image(const shader_cxx::ShaderPaintState::Entry& entry, uint32_t w, uint32_t h,
-                                               float time_s) const {
+                                               float time_s, float scale) {
+  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
+
+  if (entry.row.preset == shader_cxx::ShaderPreset::Custom && entry.source_view.has_value()) {
+    if (spirv_hook_ && entry.source_view->spirv_word_count() > 0u) {
+      if (const auto hdr = shader_cxx::inspect_spirv_header(*entry.source_view); hdr.has_value()) {
+        spirv_scratch_.resize(entry.source_view->spirv_word_count());
+        if (entry.source_view->copy_spirv_words(spirv_scratch_) == spirv_scratch_.size()) {
+          QImage spv_img = spirv_hook_(spirv_scratch_, *hdr, w, h, time_s, scale, uniforms);
+          if (!spv_img.isNull()) return spv_img;
+        }
+      }
+    }
+#if defined(QT_OPENGL_LIB)
+    if (const auto glsl = entry.source_view->glsl_es300(); glsl.has_value()) {
+      QImage gl_img = gl_renderer_.render_image(entry.source_hash, *glsl, w, h, time_s, scale, uniforms);
+      if (!gl_img.isNull()) return gl_img;
+    }
+#endif
+  }
+
   QImage img(static_cast<int>(w), static_cast<int>(h), QImage::Format_RGBA8888_Premultiplied);
   if (img.isNull() || img.bits() == nullptr || img.bytesPerLine() <= 0) return {};
-  const shader_cxx::ShaderUniformsView* uniforms = entry.uniforms_view ? &*entry.uniforms_view : nullptr;
   const bool ok = shader_cxx::render_preset_rgba_strided(entry.row.preset, w, h, time_s, uniforms, img.bits(),
                                                          static_cast<size_t>(img.bytesPerLine()));
   return ok ? img : QImage();
@@ -99,12 +118,13 @@ bool QtShaderPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id
       qtime,
       rw,
       rh,
+      entry->source_hash,
   };
 
   QImage transient;
   const QImage* image = cache_.find(key);
   if (image == nullptr) {
-    QImage rendered = rasterize_image(*entry, rw, rh, shader_cxx::dequantize_time_s(qtime));
+    QImage rendered = rasterize_image(*entry, rw, rh, shader_cxx::dequantize_time_s(qtime), dpr);
     if (rendered.isNull()) return false;
     const size_t byte_cost = static_cast<size_t>(std::max<qsizetype>(1, rendered.sizeInBytes()));
     if (byte_cost <= cache_.max_bytes()) {
@@ -136,11 +156,28 @@ bool QtShaderPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id
 void QtShaderPaintComponent::clear() noexcept {
   state_.clear();
   cache_.clear();
+  spirv_scratch_.clear();
+  spirv_scratch_.shrink_to_fit();
+#if defined(QT_OPENGL_LIB)
+  gl_renderer_.reset();
+#endif
 }
 
-void QtShaderPaintComponent::prune_resources() noexcept { cache_.clear(); }
+void QtShaderPaintComponent::prune_resources() noexcept {
+  cache_.clear();
+#if defined(QT_OPENGL_LIB)
+  gl_renderer_.trim_programs();
+#endif
+}
 
-void QtShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept { cache_.trim_memory(level); }
+void QtShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept {
+  cache_.trim_memory(level);
+#if defined(QT_OPENGL_LIB)
+  if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
+    gl_renderer_.trim_programs();
+  }
+#endif
+}
 
 void QtShaderPaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept { trim_memory(level); }
 

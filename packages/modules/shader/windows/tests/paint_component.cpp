@@ -26,7 +26,7 @@ void check_impl(bool cond, const char* expr, int line) {
 #define CHECK(expr) check_impl(static_cast<bool>(expr), #expr, __LINE__)
 
 void sync_component(nv::shader_windows::WinShaderPaintComponent& comp, nv::shader_test::ShaderSceneFixture& fx,
-                    std::span<const uint32_t> dirty, bool full) {
+                    std::span<const uint32_t> dirty, bool full, std::span<const uint32_t> res_dirty = {}) {
   const auto reader = fx.open_scene();
   nv::host::SceneTables tables;
   tables.bind(reader);
@@ -36,7 +36,98 @@ void sync_component(nv::shader_windows::WinShaderPaintComponent& comp, nv::shade
   nv::host::ResourceUsers res_users;
   nv::host::ResourceBinder binder(res_users, static_cast<uint16_t>(tbl->slot()));
   const nv::host::PaintInvalidator invalidator{nullptr, nullptr};
-  comp.prepare_batch(reader, tables, *tbl, dirty, {}, {}, binder, fx.resource_lookup(), invalidator, full);
+  comp.prepare_batch(reader, tables, *tbl, dirty, {}, res_dirty, binder, fx.resource_lookup(), invalidator, full);
+}
+
+std::vector<uint8_t> make_hlsl_source_bytes(std::string_view hlsl) {
+  auto push_u32 = [](std::vector<uint8_t>& out, uint32_t v) {
+    const size_t off = out.size();
+    out.resize(off + 4u);
+    nv_store_u32_le(out.data() + off, v);
+  };
+  std::vector<uint8_t> out;
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, nv::shader_cxx::kLangBitHlsl);
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, static_cast<uint32_t>(hlsl.size()));
+  out.insert(out.end(), hlsl.begin(), hlsl.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+  const uint64_t h = nv::host::xxh64(std::span<const uint8_t>(out).subspan(8u), nv::shader_cxx::kSourceKind.value);
+  nv_store_u32_le(out.data() + 0u, static_cast<uint32_t>(h & 0xFFFFFFFFu));
+  nv_store_u32_le(out.data() + 4u, static_cast<uint32_t>(h >> 32u));
+  return out;
+}
+
+void test_portable_hlsl_source_tracking_and_cbuffer_packing() {
+  using namespace nv::shader_cxx;
+  using namespace nv::shader_windows;
+
+  // 1. Source hash tracking & switch detection across custom HLSL shader updates.
+  const auto hlsl_a = make_hlsl_source_bytes("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1,0,0,1); }");
+  const auto hlsl_b = make_hlsl_source_bytes("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(0,1,0,1); }");
+  const auto view_a = ShaderSourceView::decode(hlsl_a);
+  const auto view_b = ShaderSourceView::decode(hlsl_b);
+  CHECK(view_a.has_value() && view_b.has_value());
+  if (!view_a || !view_b) return;
+  CHECK(view_a->content_hash() != view_b->content_hash());
+
+  nv::shader_test::ShaderSceneFixture fx;
+  fx.set_resource(10u, kSourceKind, hlsl_a);
+  const uint32_t nid = fx.add_shader_node({
+      .preset = ShaderPreset::Custom,
+      .source_id = 10u,
+  });
+
+  WinShaderPaintComponent comp;
+  const std::array<uint32_t, 1> dirty = {nid};
+  sync_component(comp, fx, dirty, true);
+  CHECK(comp.has_custom_hlsl_source(nid));
+  CHECK(comp.tracked_source_hash(nid) == view_a->content_hash());
+
+  // Updating resource 10u to hlsl_b updates tracked source_hash cleanly.
+  fx.set_resource(10u, kSourceKind, hlsl_b);
+  sync_component(comp, fx, {}, false, dirty);
+  CHECK(comp.has_custom_hlsl_source(nid));
+  CHECK(comp.tracked_source_hash(nid) == view_b->content_hash());
+
+  // 2. HLSL cbuffer alignment & reflected std140 packing + negative-cache state transitions.
+  CHECK(align_hlsl_cbuffer_bytes(0u) == 0u);
+  CHECK(align_hlsl_cbuffer_bytes(12u) == 16u);
+  CHECK(align_hlsl_cbuffer_bytes(16u) == 16u);
+  CHECK(align_hlsl_cbuffer_bytes(20u) == 32u);
+
+  HlslCbufferLayout layout{};
+  layout.aligned_byte_width = align_hlsl_cbuffer_bytes(20u);
+  layout.slots = {
+      {kBuiltinResolution, "iResolution", 0u, 8u, ReflectedUniformKind::Resolution},
+      {kBuiltinTime, "iTime", 8u, 4u, ReflectedUniformKind::Time},
+      {kBuiltinScale, "iScale", 12u, 4u, ReflectedUniformKind::Scale},
+      {uniform_name_hash("uGain"), "uGain", 16u, 4u, ReflectedUniformKind::Float},
+  };
+  std::vector<uint8_t> cbuf;
+  const CustomUniformInputs inputs{.width = 64.0f, .height = 32.0f, .time_s = 2.5f, .scale = 2.0f, .uniforms = nullptr};
+  CHECK(pack_hlsl_cbuffer(layout, inputs, cbuf) == 32u);
+  CHECK(cbuf.size() == 32u);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(cbuf.data() + 0u)) == 64.0f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(cbuf.data() + 4u)) == 32.0f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(cbuf.data() + 8u)) == 2.5f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(cbuf.data() + 12u)) == 2.0f);
+  CHECK(std::bit_cast<float>(nv_load_u32_le(cbuf.data() + 16u)) == 0.0f);
+
+  // 3. Program cache negative-cache transition check (mirrors D3D11HlslRenderer behavior).
+  auto noop = [](int&) noexcept {};
+  ShaderProgramCache<int, decltype(noop)> pcache(4u, noop);
+  int* found = nullptr;
+  CHECK(pcache.lookup(view_a->content_hash(), &found) == ProgramCacheLookup::Miss);
+  pcache.insert_failed(view_a->content_hash());
+  CHECK(pcache.lookup(view_a->content_hash(), &found) == ProgramCacheLookup::Failed);
+  CHECK(pcache.insert_compiled(view_b->content_hash(), 42) != nullptr);
+  CHECK(pcache.lookup(view_b->content_hash(), &found) == ProgramCacheLookup::Hit && found != nullptr && *found == 42);
 }
 
 #if defined(_WIN32)
@@ -321,6 +412,7 @@ void test_windows_non_win32_stub() {
 }  // namespace
 
 int main() {
+  test_portable_hlsl_source_tracking_and_cbuffer_packing();
 #if defined(_WIN32)
   test_windows_d2d_bgra_and_target_refcount();
 #else

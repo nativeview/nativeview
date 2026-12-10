@@ -17,6 +17,7 @@ name = "shader-showcase"
 path = "src/main.rs"
 
 [features]
+runtime-compiler = ["dep:nativeview-shader-compiler"]
 web = [
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
@@ -29,6 +30,8 @@ nativeview-abi = { path = "../../../core/abi" }
 nativeview-engine = { path = "../../../core/engine" }
 nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-shader = { path = "..", features = ["view"] }
+nativeview-shader-compiler = { path = "../compiler", optional = true }
+nativeview-shader-macros = { path = "../macros" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style" }
 nativeview-tables = { path = "../../../core/tables" }
