@@ -13,7 +13,7 @@ use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::write_f32;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_tables::tables::{Layout, Visual};
-use nativeview_tables::{BoxShape, BoxShapeRes, BoxShapeView};
+use nativeview_tables::{BoxShape, BoxShapeView};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
