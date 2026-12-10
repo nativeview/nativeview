@@ -137,10 +137,7 @@ impl<'a> AbiModel<'a> {
 
     /// Modular `nv_get_interface` vtables (`NvSurfaceApi..NvHostApi`).
     pub fn modules(&self) -> impl Iterator<Item = &'a AbiVtableDescriptor> + use<'a> {
-        self.core
-            .vtables
-            .iter()
-            .filter(|v| v.interface_id.is_some())
+        interfaces(self.core.vtables)
     }
 }
 
@@ -280,6 +277,11 @@ impl<'a> RuntimeAbiModel<'a> {
         self.vtable().methods
     }
 
+    /// App `nv_get_interface` vtables the runtime resolves (`NvTickHooksApi`).
+    pub fn interfaces(&self) -> impl Iterator<Item = &'a AbiVtableDescriptor> + use<'a> {
+        interfaces(self.file.vtables)
+    }
+
     /// Returns all non-optional method slots declared on `NvRuntimeApi`.
     pub fn required_slots(&self) -> Vec<&'a AbiMethodDescriptor> {
         self.slots().iter().filter(|m| !m.optional).collect()
@@ -294,6 +296,11 @@ impl<'a> RuntimeAbiModel<'a> {
     pub fn all_callbacks(&self) -> &[&'a str] {
         &self.all_callbacks
     }
+}
+
+/// The `nv_get_interface` vtables of `vtables` (those declaring an interface ID).
+fn interfaces(vtables: &[AbiVtableDescriptor]) -> impl Iterator<Item = &AbiVtableDescriptor> {
+    vtables.iter().filter(|v| v.interface_id.is_some())
 }
 
 /// Module name of a modular vtable (`module_name`, falling back to `name`).

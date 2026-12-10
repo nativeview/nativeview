@@ -10,6 +10,13 @@ use nv_runtime::nv_runtime_get_interface;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 
+/// Serializes every test that stages a `cdylib` (`load_app_module`, `module_load`): tests that
+/// count `StagedDylib::total_staged_loads` read a process-wide counter.
+pub fn serialize_staged_loads() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub const OK: i32 = NvRuntimeStatus::Ok as i32;
 pub const INVALID: i32 = NvRuntimeStatus::InvalidArg as i32;
 pub const UNSUPPORTED: i32 = NvRuntimeStatus::Unsupported as i32;

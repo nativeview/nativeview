@@ -4,6 +4,7 @@
 // runtime constants are web-safe and live in `nv_abi_const.generated.dart`.
 
 import 'dart:ffi' as ffi;
+{%- import "dart/_interfaces.dart" as interfaces %}
 
 import '../codec/key64.dart';
 import 'nv_abi_ffi.generated.dart';
@@ -13,6 +14,11 @@ const Key64 nvRuntimeSchemaHash = Key64({{ m.hash.lo_hex() }}, {{ m.hash.hi_hex(
 
 /// `NvRuntimeApi` function-pointer slot count.
 const int nvRuntimeApiSlotCount = {{ m.slots().len() }};
+{%- for iface in m.interfaces() %}
+
+/// `NV_IFACE_{{ spell::screaming(model::module_name(iface)) }}`: `nv_get_interface` ID of the app's `{{ iface.name }}`.
+const int nvIface{{ spell::pascal(model::module_name(iface)) }} = {{ model::interface_id(iface) }};
+{%- endfor %}
 {%- for e in m.file.enums %}
 {%- include "dart/_enum_def.dart" %}
 {%- endfor %}
@@ -78,3 +84,4 @@ bool runtimeApiSlotsComplete(ffi.Pointer<NvRuntimeApi> api) {
       {% endif %}{% endfor %};
 {%- endif %}
 }
+{%- call interfaces::interfaces(m.interfaces(), m.all_aliases(), m.file.aliases, m.all_callbacks()) %}{% endcall %}

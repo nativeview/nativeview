@@ -522,7 +522,7 @@ impl RuntimeBuilder {
             }),
         };
         let core = &runtime.core;
-        if core.with_write(|inner| Ok(inner.install_app_tick_hooks(&core.frame_waker))).unwrap_or(false) {
+        if core.with_write(|inner| Ok(inner.install_app_tick_hooks())).unwrap_or(false) {
             core.wake.trigger();
         }
         runtime

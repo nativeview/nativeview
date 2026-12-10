@@ -52,6 +52,7 @@ fn host_router_cross_thread_ingress_request_frame_and_cdylib_reload_owner_tag_is
     let fx = host_fixtures();
     let dir = Scratch::new("reload");
     let module_path = dir.0.join(format!("libhost_app.{}", dylib_ext()));
+    let _serial = crate::common::serialize_staged_loads();
     let api = get_api();
     let cfg = NvRuntimeConfig {
         surface_id: 1,

@@ -13,7 +13,7 @@ use nativeview_abi::{
     NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
-    FrameTickHook, FrameWaker, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand, TickHookId,
+    FrameTickHook, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand, TickHookId,
     TickPriority,
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
@@ -329,10 +329,14 @@ impl FrameTickHook for CAbiTickHook {
         let Some(f) = self.vtable.bind_waker else {
             return;
         };
-        let waker = self.waker.insert(Box::new(waker));
-        let wake_ctx = core::ptr::from_ref::<SlotWaker>(waker).cast_mut().cast();
-        // SAFETY: `ctx` is live; `wake_ctx` stays valid until after `destroy` returns.
+        // The previous `wake_ctx` stays valid until `bind_waker` returns, so the hook can swap
+        // it under its own lock while a concurrent wake still uses the old one.
+        let previous = self.waker.replace(Box::new(waker));
+        let wake_ctx = self.waker.as_deref().map_or(core::ptr::null_mut(), |w| core::ptr::from_ref(w).cast_mut().cast());
+        // SAFETY: `ctx` is live; `wake_ctx` (boxed, stable address) stays valid until after
+        // `destroy` returns or the next `bind_waker` returns.
         unsafe { f(self.ctx.as_ptr(), slot_wake, wake_ctx) };
+        drop(previous);
     }
 
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
@@ -384,7 +388,6 @@ unsafe fn read_vtable(hook: *const NvTickHookVtable) -> Result<NvTickHookVtable,
 /// `hook` follows [`read_vtable`]'s contract and `ctx` is the context its callbacks expect.
 unsafe fn push_c_abi_hook_locked(
     inner: &mut RuntimeInner,
-    frame_waker: &FrameWaker,
     hook: *const NvTickHookVtable,
     ctx: *mut c_void,
 ) -> Result<(TickHookId, bool), RuntimeError> {
@@ -402,7 +405,7 @@ unsafe fn push_c_abi_hook_locked(
         })
     };
     let (id, _slot, wake) =
-        SurfaceRuntime::push_scoped_locked(inner, frame_waker, priority, build, |h| h.owns_ctx = true);
+        SurfaceRuntime::push_scoped_locked(inner, priority, build, |h| h.owns_ctx = true);
     Ok((id, wake))
 }
 
@@ -413,9 +416,8 @@ pub(super) unsafe extern "C" fn rt_add_tick_hook(
     out_hook_id: *mut u64,
 ) -> i32 {
     with_runtime("nv_runtime::add_tick_hook", handle, |rt| {
-        let waker = &rt.core.frame_waker;
         // SAFETY: The `add_tick_hook` ABI contract covers `hook` and `ctx`.
-        let (id, wake) = rt.with_write(|inner| unsafe { push_c_abi_hook_locked(inner, waker, hook, ctx) })?;
+        let (id, wake) = rt.with_write(|inner| unsafe { push_c_abi_hook_locked(inner, hook, ctx) })?;
         if wake {
             rt.core.wake.trigger();
         }
@@ -428,7 +430,6 @@ pub(super) unsafe extern "C" fn rt_add_tick_hook(
 /// The runtime state an app's [`NvTickHookRegistrar`] registers into.
 struct AppHookInstaller<'a> {
     inner: &'a mut RuntimeInner,
-    frame_waker: &'a FrameWaker,
     wake: bool,
 }
 
@@ -440,7 +441,7 @@ unsafe extern "C" fn registrar_add(registrar_ctx: *mut c_void, hook: *const NvTi
         // SAFETY: `install_app_tick_hooks` passes its live installer for the synchronous install.
         let installer = unsafe { &mut *registrar_ctx.cast::<AppHookInstaller<'_>>() };
         // SAFETY: The `NvTickHookAddFn` contract covers `hook` and `ctx`.
-        match unsafe { push_c_abi_hook_locked(installer.inner, installer.frame_waker, hook, ctx) } {
+        match unsafe { push_c_abi_hook_locked(installer.inner, hook, ctx) } {
             Ok((id, wake)) => {
                 installer.inner.app_tick_hooks.push(id);
                 installer.wake |= wake;
@@ -455,16 +456,26 @@ impl RuntimeInner {
     /// Registers the attached app's own tick hooks ([`crate::app::RuntimeApp::install_tick_hooks`])
     /// right after it is attached, before its first commit; returns whether the host must be
     /// woken. [`Self::take_app`] removes them again before the app is dropped.
-    pub(crate) fn install_app_tick_hooks(&mut self, frame_waker: &FrameWaker) -> bool {
+    ///
+    /// The app is taken out of `self` only while its `install_tick_hooks` runs (the registrar
+    /// borrows `self` mutably) and is put back even when that call unwinds, so hooks it
+    /// registered before panicking stay recorded in `app_tick_hooks` and are destroyed before
+    /// the app, never after it.
+    pub(crate) fn install_app_tick_hooks(&mut self) -> bool {
         debug_assert!(self.app_tick_hooks.is_empty(), "previous app's tick hooks still registered");
         let Some(mut app) = self.app.take() else {
             return false;
         };
-        let mut installer = AppHookInstaller { inner: self, frame_waker, wake: false };
+        let mut installer = AppHookInstaller { inner: self, wake: false };
         let registrar = NvTickHookRegistrar { ctx: (&raw mut installer).cast(), add: registrar_add };
-        app.install_tick_hooks(&registrar);
+        let installed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app.install_tick_hooks(&registrar);
+        }));
         let wake = installer.wake;
         self.app = Some(app);
+        if let Err(payload) = installed {
+            std::panic::resume_unwind(payload);
+        }
         wake
     }
 }

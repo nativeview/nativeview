@@ -494,3 +494,63 @@ fn removing_last_overflow_slot_clears_stale_woken_overflow_for_future_slots() {
     }
     assert_eq!(ticks65.load(Ordering::Relaxed), 0);
 }
+
+/// A hook that ticks once per wake of the [`SlotWaker`] the registry handed it.
+struct WakeOnlyHook {
+    waker: Arc<Mutex<Option<SlotWaker>>>,
+    ticks: Arc<AtomicU32>,
+}
+
+impl FrameTickHook for WakeOnlyHook {
+    fn demand(&self) -> TickDemand {
+        TickDemand::Idle
+    }
+
+    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+        TickDemand::Idle
+    }
+
+    fn bind_waker(&mut self, waker: SlotWaker) {
+        *self.waker.lock().expect("waker") = Some(waker);
+    }
+}
+
+/// Every registration path (`from_entries_with_on_wake`, used for `RuntimeBuilder::tick_hook*`,
+/// and `push*`) binds the hook's own slot waker, which schedules exactly that hook.
+#[test]
+fn every_registration_path_binds_the_hooks_slot_waker() {
+    let on_wake_calls = Arc::new(AtomicU32::new(0));
+    let calls = Arc::clone(&on_wake_calls);
+    let hook = |ticks: &Arc<AtomicU32>| {
+        let waker = Arc::new(Mutex::new(None));
+        (Box::new(WakeOnlyHook { waker: Arc::clone(&waker), ticks: Arc::clone(ticks) }), waker)
+    };
+    let (built_ticks, pushed_ticks) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+    let (built, built_waker) = hook(&built_ticks);
+    let mut reg = FrameTickRegistry::from_entries_with_on_wake(
+        vec![(TickPriority::MOTION, built as Box<dyn FrameTickHook>)],
+        Arc::new(move || {
+            calls.fetch_add(1, Ordering::Relaxed);
+        }),
+    );
+    let (pushed, pushed_waker) = hook(&pushed_ticks);
+    let (_, pushed_slot, _) = reg.push(pushed);
+    let slot_of = |w: &Arc<Mutex<Option<SlotWaker>>>| w.lock().expect("waker").as_ref().expect("bound at registration").slot();
+    assert_eq!((slot_of(&built_waker), slot_of(&pushed_waker)), (0, pushed_slot));
+
+    let mut store = NodeStore::new();
+    let mut tick = |now_ms: u64| {
+        let mut tx = store.tx();
+        let _ = reg.tick_active(&mut tx, 0.016, now_ms);
+    };
+    tick(16);
+    assert_eq!((built_ticks.load(Ordering::Relaxed), pushed_ticks.load(Ordering::Relaxed)), (0, 0), "idle hooks never tick");
+    built_waker.lock().expect("waker").as_ref().expect("bound").wake();
+    assert_eq!(on_wake_calls.load(Ordering::Relaxed), 1, "the host wake callback fired");
+    tick(32);
+    assert_eq!((built_ticks.load(Ordering::Relaxed), pushed_ticks.load(Ordering::Relaxed)), (1, 0), "only the woken hook ticks");
+    pushed_waker.lock().expect("waker").as_ref().expect("bound").wake();
+    tick(48);
+    assert_eq!((built_ticks.load(Ordering::Relaxed), pushed_ticks.load(Ordering::Relaxed)), (1, 1));
+}

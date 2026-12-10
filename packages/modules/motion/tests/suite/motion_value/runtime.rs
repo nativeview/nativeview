@@ -316,3 +316,80 @@ fn bound_channels_override_declarative_transform_transitions_in_any_registration
     let scale = read_prop(v, node, Transform::SCALE_X).unwrap();
     assert!(scale > 1.0 && scale < 2.0, "unbound channels keep transitioning: {scale}");
 }
+
+/// Two surfaces driving one arena: each surface's hook keeps its own waker, so a second surface
+/// attaching never steals the first one's wakes and detaching it never silences the first; a
+/// `set` on a bound value at rest wakes the idle runtime.
+#[test]
+fn every_surface_driving_a_shared_arena_keeps_its_wakes() {
+    let values = MotionValues::new();
+    let counted = |rt: &mut nv_runtime::SurfaceRuntime| {
+        let wakes = Arc::new(AtomicU32::new(0));
+        let w = Arc::clone(&wakes);
+        rt.set_wake_callback(Arc::new(move || {
+            w.fetch_add(1, Ordering::Relaxed);
+        }));
+        wakes
+    };
+    let add = |rt: &mut nv_runtime::SurfaceRuntime| {
+        rt.add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
+            .expect("add hook")
+            .0
+    };
+    let (mut rt1, mut rt2) = (make_runtime(), make_runtime());
+    let (wakes1, wakes2) = (counted(&mut rt1), counted(&mut rt2));
+    let _ = add(&mut rt1);
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(80.0)).height(Length::points(40.0));
+        tx.edit::<Transform>(n).translate_x(5.0);
+        tx.commit_into(&mut changes);
+        n
+    };
+    submit_delta(&src, &changes, &mut WireEncoder::default(), &mut Vec::new(), &mut rt1);
+    let mut now = 0u64;
+    let mut settle = |rt: &mut nv_runtime::SurfaceRuntime| {
+        let settled = (0..200).any(|_| {
+            now += 8;
+            rt.tick_ex(1.0 / 120.0, now).expect("tick").demand == TickDemand::Idle
+        });
+        assert!(settled, "never settled");
+    };
+    settle(&mut rt1);
+    let x = values.create(0.0);
+    values.bind(node, MotionChannel::TranslateX, x);
+    settle(&mut rt1);
+    let wakes_of = |v: f32| {
+        let before = (wakes1.load(Ordering::Relaxed), wakes2.load(Ordering::Relaxed));
+        x.set(v);
+        (wakes1.load(Ordering::Relaxed) - before.0, wakes2.load(Ordering::Relaxed) - before.1)
+    };
+
+    let id2 = add(&mut rt2);
+    let (w1, w2) = wakes_of(10.0);
+    assert!(w1 > 0 && w2 > 0, "both surfaces woken while both are attached: {w1} {w2}");
+    // Surface 2 never ticks: its hook would prune surface 1's `NodeId`-keyed bindings (arenas
+    // are per surface); only the wake fan-out is shared here.
+    settle(&mut rt1);
+    assert!(rt2.remove_tick_hook(id2).expect("remove"), "surface 2 detaches");
+    let (w1, w2) = wakes_of(20.0);
+    assert!(w1 > 0, "surface 1 still woken after surface 2 detached");
+    assert_eq!(w2, 0, "the detached surface is never woken");
+    settle(&mut rt1);
+    let translate_x = rt1.acquire_scene().ok().and_then(|g| read_prop(g.view(), node, Transform::TRANSLATE_X));
+    assert_eq!(translate_x, Some(20.0));
+
+    let (_, allocs) = count_allocs(|| {
+        for i in 0..8 {
+            let before = wakes1.load(Ordering::Relaxed);
+            x.set(i as f32);
+            assert!(wakes1.load(Ordering::Relaxed) > before, "set wakes surface 1");
+            settle(&mut rt1);
+        }
+    });
+    assert_eq!(allocs, 0, "binding wakes and the frames they schedule allocate nothing");
+}

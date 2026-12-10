@@ -369,8 +369,11 @@ impl MotionValueArena {
         slot.tracker.record_at(value - slot.value, now_ms);
         slot.velocity = slot.tracker.velocity_at(now_ms);
         slot.set_at_s = self.time_s;
-        slot.changed |= slot.value.to_bits() != value.to_bits();
+        // `refresh` sees only changes it makes itself: a moved source is publish-dirty here.
+        let moved = slot.value.to_bits() != value.to_bits();
+        slot.changed |= moved;
         slot.value = value;
+        self.publish_dirty |= moved;
         self.notify.push(id.0);
         self.refresh(0.0);
     }

@@ -141,12 +141,11 @@ impl SurfaceRuntime {
 
     fn push_hook_locked(
         inner: &mut crate::state::RuntimeInner,
-        frame_waker: &FrameWaker,
         priority: TickPriority,
         mut hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, usize, bool) {
         let seeded = Self::seed_hook_locked(inner, hook.as_mut());
-        Self::push_seeded_locked(inner, frame_waker, priority, hook, seeded)
+        Self::push_seeded_locked(inner, priority, hook, seeded)
     }
 
     /// Seeds and registers a hook built under the held write lock. `arm_ownership` runs right
@@ -155,7 +154,6 @@ impl SurfaceRuntime {
     /// must be woken.
     pub(crate) fn push_scoped_locked<H: FrameTickHook + 'static>(
         inner: &mut crate::state::RuntimeInner,
-        frame_waker: &FrameWaker,
         priority: TickPriority,
         build: impl FnOnce() -> Box<H>,
         arm_ownership: impl FnOnce(&mut H),
@@ -163,18 +161,16 @@ impl SurfaceRuntime {
         let mut hook = build();
         let seeded = Self::seed_hook_locked(inner, hook.as_mut());
         arm_ownership(&mut hook);
-        Self::push_seeded_locked(inner, frame_waker, priority, hook, seeded)
+        Self::push_seeded_locked(inner, priority, hook, seeded)
     }
 
-    /// Hands a seeded hook its slot's [`SlotWaker`] and registers it.
+    /// Registers a seeded hook (the registry hands it its slot's [`SlotWaker`]).
     fn push_seeded_locked(
         inner: &mut crate::state::RuntimeInner,
-        frame_waker: &FrameWaker,
         priority: TickPriority,
-        mut hook: Box<dyn FrameTickHook>,
+        hook: Box<dyn FrameTickHook>,
         (extra_demand, seed_dirty): (TickDemand, bool),
     ) -> (TickHookId, usize, bool) {
-        hook.bind_waker(frame_waker.slot(inner.state.tick_hooks.next_slot()));
         let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
         if !extra_demand.is_idle() {
             inner.state.tick_hooks.merge_slot_demand(slot, extra_demand);
@@ -189,7 +185,7 @@ impl SurfaceRuntime {
     ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
         let waker = &self.core.frame_waker;
         let (id, slot, should_wake) =
-            self.with_write(|inner| Ok(Self::push_hook_locked(inner, waker, priority, hook)))?;
+            self.with_write(|inner| Ok(Self::push_hook_locked(inner, priority, hook)))?;
         if should_wake {
             self.core.wake.trigger();
         }

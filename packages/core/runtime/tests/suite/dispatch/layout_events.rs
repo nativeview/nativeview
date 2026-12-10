@@ -20,13 +20,16 @@ use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRun
 
 type LayoutLog = Arc<Mutex<Vec<(NodeId, f32, f32, f32, f32)>>>;
 
+/// The app's `on_layout(store, changes, node, x, y, width, height)` reaction; `true` re-renders.
+type OnLayout = Box<dyn FnMut(&mut NodeStore, &mut ChangeSet, NodeId, f32, f32, f32, f32) -> bool>;
+
 struct DirectLayoutApp {
     store: NodeStore,
     changes: ChangeSet,
     dirty: bool,
     renders: Arc<AtomicUsize>,
     seen: LayoutLog,
-    on_layout: Box<dyn FnMut(&mut NodeStore, &mut ChangeSet, NodeId, f32, f32, f32, f32) -> bool>,
+    on_layout: OnLayout,
 }
 
 impl DirectLayoutApp {

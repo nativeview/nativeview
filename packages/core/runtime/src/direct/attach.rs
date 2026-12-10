@@ -81,24 +81,31 @@ impl SurfaceRuntimeCore {
                 let Some(committed_direct) = guard.direct_binding.take() else {
                     return Err(RuntimeError::Poisoned);
                 };
-                let old_app = inner.take_app();
-                inner.app = Some(committed_app);
-                let hooks_wake = inner.install_app_tick_hooks(&self.frame_waker);
-                let old_binding = inner.host_binding.replace(committed_binding);
-                let old_direct = inner.direct_binding.replace(committed_direct);
+                // Commit the whole new generation (app, bindings, module attachment, owner tag)
+                // before running app code in `install_app_tick_hooks`; the outgoing generation
+                // stays parked in `outgoing`, so an unwinding install still tears it down in
+                // order and leaves `inner` consistent for `SurfaceRuntimeCore::drop`.
+                let mut outgoing = AttachAppGuard {
+                    app: inner.take_app(),
+                    host_binding: inner.host_binding.replace(committed_binding),
+                    direct_binding: inner.direct_binding.replace(committed_direct),
+                    router: &self.host_router,
+                };
                 let old_attachment = match replace_module_guard.take() {
                     Some(next_guard) => std::mem::replace(&mut inner.module_attachment, next_guard),
                     None => None,
                 };
                 inner.state.active_host_owner_tag = new_tag;
+                inner.app = Some(committed_app);
+                let hooks_wake = inner.install_app_tick_hooks();
                 let latched_window = self.host_router.on_app_attached();
                 inner.state.needs_render = true;
                 inner.state.needs_publish = !inner.state.headless;
                 Ok((
                     SwappedAppResources {
-                        old_app,
-                        old_binding,
-                        old_direct,
+                        old_app: outgoing.app.take(),
+                        old_binding: outgoing.host_binding.take(),
+                        old_direct: outgoing.direct_binding.take(),
                         old_pair,
                         should_wake: pending
                             || hooks_wake

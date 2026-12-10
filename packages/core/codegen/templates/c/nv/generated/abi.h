@@ -21,9 +21,7 @@ NV_EXTERN_C_BEGIN
 {%- endfor %}
 
 /* Modular interface IDs resolved once via `nv_get_interface(uint32_t)`. */
-{%- for iface in m.modules() %}
-#define NV_IFACE_{{ spell::screaming(model::module_name(iface)) }} {{ model::interface_id(iface) }}u /* const {{ iface.name }}* */
-{%- endfor %}
+{%- call records::interface_ids(m.modules()) %}{% endcall %}
 {% for e in m.enums() %}{% call records::enum_def(e) %}{% endcall %}{% endfor %}
 {%- call records::typedefs(m.records) %}{% endcall %}
 {% for a in m.all_aliases() %}
@@ -51,23 +49,8 @@ typedef struct NvDetailU64AlignProbe {
 #endif
 NV_STATIC_ASSERT(sizeof(void*) == 4u || sizeof(void*) == 8u, "NV supports 32-bit and 64-bit targets only");
 {%- call records::asserts(m.records) %}{% endcall %}
-{% for iface in m.modules() %}
-{%- if let Some(doc) = iface.doc %}
-/* {{ spell::one_line(doc) }} */
-{%- endif %}
-typedef struct {{ iface.name }} {
-{%- for method in iface.methods %}
-{%- if let Some(doc) = method.doc %}
-  /* {{ spell::one_line(doc) }} */
-{%- endif %}
-  {{ c::ty(m.all_aliases(), method.return_type) }} (*{{ method.name }})({{ c::fn_params(m.all_aliases(), method.params) }});
-{%- endfor %}
-} {{ iface.name }};
-NV_STATIC_ASSERT(sizeof({{ iface.name }}) == {{ iface.methods.len() }}u * sizeof(void*), "{{ iface.name }} size");
-{%- for method in iface.methods %}
-NV_STATIC_ASSERT(offsetof({{ iface.name }}, {{ method.name }}) == {{ loop.index0 }}u * sizeof(void*), "{{ iface.name }}.{{ method.name }} slot");
-{%- endfor %}
-{% endfor %}
+
+{% call records::interfaces(m.modules(), m.all_aliases()) %}{% endcall %}
 /* Single exported symbol per NV module. */
 NV_API const void* nv_get_interface(NvInterfaceId interface_id);
 

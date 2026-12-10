@@ -295,11 +295,9 @@ unsafe extern "C" fn count_wake(ctx: *mut c_void) {
     }
 }
 
-static STAGED_LOAD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn shared_dylib_multi_surface_static_parity_headless_and_atomic_reload() {
-    let _serial = STAGED_LOAD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = crate::common::serialize_staged_loads();
     let tmp = TempDirGuard::new("multi-surface-module");
     let gen1_path = compile_test_cdylib(
         tmp.path(),
@@ -471,7 +469,7 @@ fn shared_dylib_multi_surface_static_parity_headless_and_atomic_reload() {
 
 #[test]
 fn reverse_teardown_and_failed_reload_rollback_preserve_gen1() {
-    let _serial = STAGED_LOAD_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _serial = crate::common::serialize_staged_loads();
     let tmp = TempDirGuard::new("multi-surface-rollback");
     let gen1_path = compile_test_cdylib(
         tmp.path(),

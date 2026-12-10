@@ -50,3 +50,30 @@ NV_STATIC_ASSERT(offsetof({{ r.name }}, {{ f.name() }}) == {{ c::width(f.offset)
 {%- endfor %}
 #undef NV_ABI_U64_FIELD_ALIGN
 {%- endmacro -%}
+
+{#- `nv_get_interface` interface IDs and vtables (`#[nativeview_abi(interface = ..)]`). -#}
+{%- macro interface_ids(ifaces) %}
+{%- for iface in ifaces %}
+#define NV_IFACE_{{ spell::screaming(model::module_name(iface)) }} {{ model::interface_id(iface) }}u /* const {{ iface.name }}* */
+{%- endfor %}
+{%- endmacro -%}
+
+{%- macro interfaces(ifaces, aliases) %}
+{%- for iface in ifaces %}
+{%- if let Some(doc) = iface.doc %}
+/* {{ spell::one_line(doc) }} */
+{%- endif %}
+typedef struct {{ iface.name }} {
+{%- for method in iface.methods %}
+{%- if let Some(doc) = method.doc %}
+  /* {{ spell::one_line(doc) }} */
+{%- endif %}
+  {{ c::ty(aliases, method.return_type) }} (*{{ method.name }})({{ c::fn_params(aliases, method.params) }});
+{%- endfor %}
+} {{ iface.name }};
+NV_STATIC_ASSERT(sizeof({{ iface.name }}) == {{ iface.methods.len() }}u * sizeof(void*), "{{ iface.name }} size");
+{%- for method in iface.methods %}
+NV_STATIC_ASSERT(offsetof({{ iface.name }}, {{ method.name }}) == {{ loop.index0 }}u * sizeof(void*), "{{ iface.name }}.{{ method.name }} slot");
+{%- endfor %}
+{% endfor %}
+{%- endmacro -%}

@@ -150,10 +150,6 @@ impl FrameTickRegistry {
         self.push_with_priority(TickPriority::NORMAL, hook)
     }
 
-    /// The stable slot index the next pushed hook receives.
-    #[inline]
-    pub fn next_slot(&self) -> usize { self.slots.len() }
-
     /// Registers a hook at `priority` without shifting any existing slot index, returning
     /// `(id, stable_slot, initial_demand)`.
     pub fn push_with_priority(
@@ -173,13 +169,15 @@ impl FrameTickRegistry {
         self.push_with_priority_impl(priority, hook, base_ms)
     }
 
+    /// Every registration path hands the hook its slot's waker (`FrameTickHook::bind_waker`).
     fn push_with_priority_impl(
         &mut self,
         priority: TickPriority,
-        hook: Box<dyn FrameTickHook>,
+        mut hook: Box<dyn FrameTickHook>,
         base_ms: u64,
     ) -> (TickHookId, usize, TickDemand) {
         let slot = self.slots.len();
+        hook.bind_waker(self.slot_waker(slot));
         let id = self.next_id;
         self.next_id = TickHookId::new(self.next_id.raw().wrapping_add(1).max(1));
         let demand = hook.demand().normalize();

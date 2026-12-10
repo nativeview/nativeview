@@ -3,6 +3,7 @@
 // Web-safe constants live in `nv_abi_const.generated.dart`.
 
 import 'dart:ffi' as ffi;
+{%- import "dart/_interfaces.dart" as interfaces %}
 {%- for cb in m.core.callbacks %}
 {%- if let Some(doc) = cb.doc %}
 
@@ -25,22 +26,4 @@ final class {{ r.name }} extends ffi.{% if r.is_union %}Union{% else %}Struct{% 
 {%- endfor %}
 }
 {%- endfor %}
-{%- for iface in m.modules() %}
-{%- for method in iface.methods %}
-
-typedef Nv{{ spell::pascal(method.name) }}Native = {{ dart::fn_sig(m.all_aliases(), model::NO_ALIASES, m.all_callbacks(), method.params, method.return_type, false) }};
-{%- endfor %}
-{%- endfor %}
-{%- for iface in m.modules() %}
-{%- if let Some(doc) = iface.doc %}
-
-/// {{ spell::one_line(doc) }}
-{%- else %}
-
-{%- endif %}
-final class {{ iface.name }} extends ffi.Struct {
-{%- for method in iface.methods %}
-  external ffi.Pointer<ffi.NativeFunction<Nv{{ spell::pascal(method.name) }}Native>> {{ spell::camel(method.name) }};
-{%- endfor %}
-}
-{%- endfor %}
+{%- call interfaces::interfaces(m.modules(), m.all_aliases(), model::NO_ALIASES, m.all_callbacks()) %}{% endcall %}

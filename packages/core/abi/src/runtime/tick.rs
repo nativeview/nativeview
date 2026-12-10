@@ -287,7 +287,8 @@ abi_callbacks! {
     pub type NvTickHookWakeFn = unsafe extern "C" fn(wake_ctx: *mut c_void);
 
     /// Hands a C-ABI tick hook the wake callback of its runtime slot right after registration
-    /// (`wake(wake_ctx)` is valid until the hook's `destroy` returns).
+    /// (`wake(wake_ctx)` is valid until the hook's `destroy` returns). Should the runtime bind
+    /// again, the previous `wake_ctx` stays valid until that `bind_waker` call returns.
     pub type NvTickHookBindWakerFn =
         unsafe extern "C" fn(ctx: *mut c_void, wake: NvTickHookWakeFn, wake_ctx: *mut c_void);
 

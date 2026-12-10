@@ -140,6 +140,7 @@ impl Rt {
 
     fn load(&self, path: &Path, carry_state: bool) -> i32 {
         let path = path.to_str().expect("UTF-8 test path");
+        let _serial = crate::common::serialize_staged_loads();
         // SAFETY: Live handle on its owner thread; `path` outlives the call.
         unsafe { (self.api.load_app_module)(self.h, NvStrSlice::from_str(path), u32::from(carry_state)) }
     }

@@ -47,7 +47,7 @@ impl RuntimeApp for ClockApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         for ev in events.iter() {
             if ev.is_viewport() {
-                self.probe.layouts.lock().unwrap().push((ev.width(), ev.height()));
+                self.probe.layouts.lock().expect("layouts").push((ev.width(), ev.height()));
             } else if ev.is_custom() && ev.custom_name() == "arm" {
                 self.job = Job::Unarmed;
             }
@@ -64,7 +64,7 @@ impl RuntimeApp for ClockApp {
             }
             Job::At(t) if now_ms >= t => {
                 self.job = Job::Idle;
-                self.probe.fired.lock().unwrap().push(now_ms);
+                self.probe.fired.lock().expect("fired").push(now_ms);
                 true
             }
             _ => false,

@@ -63,6 +63,8 @@ impl AppTickHook for ProbeHook {
 struct ProbeApp {
     tag: &'static str,
     probe: Probe,
+    /// Panics right after registering its hook (a buggy app's `install_tick_hooks`).
+    panic_after_install: bool,
 }
 
 impl Drop for ProbeApp {
@@ -87,6 +89,7 @@ impl NvApp for ProbeApp {
     fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
         push(&self.probe.log, format!("{}:install", self.tag));
         hooks.add(Box::new(ProbeHook { tag: self.tag, probe: self.probe.clone() })).expect("add hook");
+        assert!(!self.panic_after_install, "{}: install_tick_hooks panicked", self.tag);
     }
 }
 
@@ -101,7 +104,11 @@ impl Probe {
 }
 
 fn app(tag: &'static str, probe: &Probe) -> Box<NvAppAdapter<ProbeApp>> {
-    Box::new(NvAppAdapter::new(ProbeApp { tag, probe: probe.clone() }))
+    Box::new(NvAppAdapter::new(ProbeApp { tag, probe: probe.clone(), panic_after_install: false }))
+}
+
+fn panicking_app(tag: &'static str, probe: &Probe) -> Box<NvAppAdapter<ProbeApp>> {
+    Box::new(NvAppAdapter::new(ProbeApp { tag, probe: probe.clone(), panic_after_install: true }))
 }
 
 const VIEWPORT: Viewport = Viewport { width: 200.0, height: 100.0, scale_factor: 1.0 };
@@ -116,7 +123,10 @@ fn ticks(log: &Log, tag: &str) -> usize {
 }
 
 fn position(log: &Log, entry: &str) -> usize {
-    entries(log).iter().position(|e| e == entry).unwrap_or_else(|| panic!("{entry} missing from {:?}", entries(log)))
+    let all = entries(log);
+    let at = all.iter().position(|e| e == entry);
+    assert!(at.is_some(), "{entry} missing from {all:?}");
+    at.unwrap_or_default()
 }
 
 #[test]
@@ -178,6 +188,39 @@ fn attach_and_detach_remove_the_previous_apps_hooks_before_dropping_it() {
     let installs = entries(&probe.log).iter().filter(|e| e.ends_with(":install")).count();
     let destroys = entries(&probe.log).iter().filter(|e| e.ends_with(":hook-destroyed")).count();
     assert_eq!((installs, destroys), (2, 2), "every installed hook destroyed exactly once");
+}
+
+fn assert_destroyed_once_before_app_drop(log: &Log, tag: &str) {
+    let destroyed = format!("{tag}:hook-destroyed");
+    let all = entries(log);
+    assert_eq!(all.iter().filter(|e| **e == destroyed).count(), 1, "{all:?}");
+    assert!(position(log, &destroyed) < position(log, &format!("{tag}:app-dropped")), "{all:?}");
+}
+
+#[test]
+fn panicking_install_on_attach_destroys_its_hook_before_the_app_drops() {
+    let probe = Probe::default();
+    let mut rt = runtime_with(app("gen1", &probe));
+    let attach = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = rt.attach_app(panicking_app("gen2", &probe));
+    }));
+    assert!(attach.is_err(), "the install panic propagates to the caller");
+    // The outgoing generation was torn down in order while the panic unwound.
+    assert_destroyed_once_before_app_drop(&probe.log, "gen1");
+    let all = entries(&probe.log);
+    assert!(!all.contains(&"gen2:hook-destroyed".to_owned()), "gen2's hook outlives the unwind with its app: {all:?}");
+    assert!(!all.contains(&"gen2:app-dropped".to_owned()), "gen2 stays attached until teardown: {all:?}");
+    assert!(rt.tick_ex(0.016, 16).is_err(), "the half-attached runtime is poisoned");
+    drop(rt);
+    assert_destroyed_once_before_app_drop(&probe.log, "gen2");
+}
+
+#[test]
+fn panicking_install_at_build_destroys_its_hook_before_the_app_drops() {
+    let probe = Probe::default();
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime_with(panicking_app("b", &probe))));
+    assert!(built.is_err(), "the install panic propagates out of build");
+    assert_destroyed_once_before_app_drop(&probe.log, "b");
 }
 
 /// Event log of the `cdylib` generations (`gen << 8 | event`), written through [`record`].
@@ -295,6 +338,7 @@ pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
 
 #[test]
 fn cdylib_hot_reload_destroys_gen1_hooks_before_unloading_gen1_and_installs_gen2s() {
+    let _serial = crate::common::serialize_staged_loads();
     let dir = TempDirGuard::new("nv_app_tick_hooks");
     let record_addr = record as extern "C" fn(u32, u32) as usize;
     let build = |name: &str, generation: u32| {
@@ -304,7 +348,10 @@ fn cdylib_hot_reload_destroys_gen1_hooks_before_unloading_gen1_and_installs_gen2
     let (gen1, gen2) = (build("tick_hooks_gen1", 1), build("tick_hooks_gen2", 2));
     let events = || CDYLIB_EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let at = |generation: u32, event: u32| {
-        events().iter().position(|e| *e == generation << 8 | event).unwrap_or_else(|| panic!("gen{generation} event {event} missing: {:?}", events()))
+        let all = events();
+        let at = all.iter().position(|e| *e == generation << 8 | event);
+        assert!(at.is_some(), "gen{generation} event {event} missing: {all:?}");
+        at.unwrap_or_default()
     };
     let count = |generation: u32, event: u32| events().iter().filter(|e| **e == generation << 8 | event).count();
 

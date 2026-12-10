@@ -25,6 +25,9 @@
 NV_EXTERN_C_BEGIN
 
 #define NV_RUNTIME_SCHEMA_HASH {{ m.hash.hex() }}ULL
+
+/* App interface IDs the runtime resolves through the app's `nv_get_interface(uint32_t)`. */
+{%- call records::interface_ids(m.interfaces()) %}{% endcall %}
 {%- for k in m.file.consts %}
 {%- if let Some(doc) = k.doc %}
 /* {{ spell::one_line(doc) }} */
@@ -33,9 +36,7 @@ NV_EXTERN_C_BEGIN
 {%- endfor %}
 {% for e in m.file.enums %}{% call records::enum_def(e) %}{% endcall %}{% endfor %}
 {%- call records::typedefs(m.records) %}{% endcall %}
-{%- for v in m.file.vtables %}
-typedef struct {{ v.name }} {{ v.name }};
-{%- endfor %}
+typedef struct {{ m.vtable().name }} {{ m.vtable().name }};
 {% for a in m.file.aliases %}
 {%- if let Some(doc) = a.doc %}
 /* {{ spell::one_line(doc) }} */
@@ -50,7 +51,7 @@ typedef {{ c::ty(m.all_aliases(), cb.return_type) }} (*{{ cb.name }})({{ c::fn_p
 {%- endfor %}
 {%- call records::definitions(m.records, m.all_aliases()) %}{% endcall %}
 {%- call records::asserts(m.records) %}{% endcall %}
-
+{% call records::interfaces(m.interfaces(), m.all_aliases()) %}{% endcall %}
 #define NV_RUNTIME_API_SLOT_COUNT {{ m.slots().len() }}u
 
 struct {{ m.vtable().name }} {

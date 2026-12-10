@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use nativeview_abi::{FrameId, NodeId, NvSceneView, SurfaceId, ValidatedEvents};
+use nativeview_abi::{FrameId, Key64, NodeId, NvSceneView, SurfaceId, ValidatedEvents};
 use nativeview_engine::{NvApp, TickHookRegistrar, Viewport};
 use nativeview_motion::value::{with_timing, MotionChannel};
 use nativeview_motion::{
@@ -144,8 +144,13 @@ impl Fixture {
         self.shared.scene.lock().unwrap_or_else(PoisonError::into_inner).renders
     }
 
+    #[track_caller]
     fn settle(&mut self) {
         assert!((0..2000).any(|_| self.frame() == TickDemand::Idle), "never settled");
+    }
+
+    fn handle(&self) -> DeclarativeMotionHandle {
+        self.shared.handle.lock().unwrap_or_else(PoisonError::into_inner).clone().expect("hooks installed")
     }
 }
 
@@ -236,6 +241,115 @@ fn attached_app_plays_layout_projection() {
     assert!(mid > 0.0 && mid < 40.0, "gliding between the old and new box: {mid}");
     f.settle();
     assert_eq!(f.view(|v| read_prop(v, rows[2], Transform::TRANSLATE_Y).unwrap_or(0.0)), 0.0);
+}
+
+/// A held exit on `n` (presence exit to opacity 0 after fading in to 1).
+fn held_exit(f: &mut Fixture) -> NodeId {
+    let n = f.edit(card);
+    f.settle();
+    f.edit(|tx| {
+        tx.edit::<Visual>(n).opacity(1.0);
+    });
+    f.settle();
+    f.edit(|tx| {
+        let exit = (MotionPose::new().opacity(0.0), TransitionSpec::all(50).easing(EasingCurve::Linear));
+        write_presence_motion(tx, n, PresenceMotion { exit: Some(exit), exiting: Some(ExitToken::next()), ..PresenceMotion::default() });
+    });
+    f.settle();
+    assert_eq!(f.prop(n, Visual::OPACITY), 0.0, "exit held");
+    n
+}
+
+/// `scrub_shared` / `release_shared` / `cancel_exit` from app code (a gesture handler) apply on
+/// the woken frame with no store commit, and the hook goes idle again instead of asking for
+/// frames until some commit arrives.
+#[test]
+fn handle_commands_apply_without_a_commit_and_go_idle() {
+    let mut f = Fixture::new();
+    let layout_id = |tx: &mut Transaction<'_>, n: NodeId| {
+        let spec = LayoutProjection { layout_id: Key64::of("card"), ..LayoutProjection::new(LayoutAnimMode::None) };
+        write_layout_projection(tx, n, Some(spec));
+    };
+    let thumb = f.edit(|tx| {
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(100.0)).height(Length::points(40.0));
+        layout_id(tx, n);
+        tx.set_children(NodeId::ROOT, &[n]);
+        n
+    });
+    f.settle();
+    let hero = f.edit(|tx| {
+        tx.remove(thumb);
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(300.0)).height(Length::points(200.0));
+        layout_id(tx, n);
+        tx.set_children(NodeId::ROOT, &[n]);
+        n
+    });
+    assert_eq!(f.frame(), TickDemand::NextFrame, "the shared element flies");
+    let renders = f.renders();
+    let scale = |f: &Fixture| f.view(|v| read_prop(v, hero, Transform::SCALE_X).unwrap_or(1.0));
+
+    f.handle().scrub_shared(Key64::of("card"), 0.25, (0.0, 0.0));
+    let _ = f.frame();
+    let scrubbed = scale(&f);
+    assert!(scrubbed < 0.9, "posed a quarter of the way from the 100 dp thumb: {scrubbed}");
+    for _ in 0..3 {
+        let _ = f.frame();
+        assert_eq!(scale(&f), scrubbed, "held at the scrubbed pose");
+    }
+
+    f.handle().release_shared(Key64::of("card"), 0.0, 0.0, true);
+    assert_eq!(f.frame(), TickDemand::NextFrame, "the release springs");
+    f.settle();
+    assert_eq!(scale(&f), 1.0, "landed on the hero's own box");
+
+    let n = held_exit(&mut f);
+    let renders_before_cancel = f.renders();
+    f.handle().cancel_exit(n);
+    let _ = f.frame();
+    assert_eq!(f.prop(n, Visual::OPACITY), 1.0, "authored opacity restored");
+    f.settle();
+    assert_eq!(f.renders() - renders_before_cancel, 0, "no store commit for the cancel");
+    assert!(renders > 0);
+}
+
+/// `trigger_exit` reads the node's authored targets, so over the C ABI it waits for the next
+/// commit without asking for frames meanwhile; a `cancel_exit` queued after it keeps its order.
+#[test]
+fn store_commands_wait_for_the_next_commit_without_spinning() {
+    let mut f = Fixture::new();
+    let n = f.edit(card);
+    f.settle();
+    f.edit(|tx| {
+        tx.edit::<Visual>(n).opacity(1.0);
+    });
+    f.settle();
+    let fade_out = MotionPose::new().opacity(0.0);
+    f.handle().trigger_exit(n, fade_out);
+    assert_eq!(f.frame(), TickDemand::Idle, "no frames until a commit can apply the exit");
+    assert_eq!(f.prop(n, Visual::OPACITY), 1.0);
+    // Any commit applies it.
+    let other = f.edit(|tx| {
+        let o = tx.create();
+        tx.edit::<Layout>(o).width(Length::points(20.0)).height(Length::points(20.0));
+        tx.set_children(NodeId::ROOT, &[n, o]);
+        o
+    });
+    f.settle();
+    assert_eq!(f.prop(n, Visual::OPACITY), 0.0, "exited on the commit");
+
+    f.handle().cancel_exit(n);
+    let _ = f.frame();
+    assert_eq!(f.prop(n, Visual::OPACITY), 1.0, "cancelled without a commit");
+    f.handle().trigger_exit(n, fade_out);
+    f.handle().cancel_exit(n);
+    assert_eq!(f.frame(), TickDemand::Idle, "both wait for the commit");
+    f.edit(|tx| {
+        tx.edit::<Layout>(other).width(Length::points(10.0));
+    });
+    f.settle();
+    assert_eq!(f.prop(n, Visual::OPACITY), 1.0, "the later cancel still wins");
 }
 
 #[test]

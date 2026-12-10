@@ -325,6 +325,7 @@ pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
 
 #[test]
 fn tier2_hot_reload_cancels_16_mid_flight_async_before_dlclose_and_replays_retained_events() {
+    let _serial = crate::common::serialize_staged_loads();
     let dir = std::env::temp_dir().join(format!(
         "nv_direct_hot_reload_{}",
         std::process::id()

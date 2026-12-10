@@ -64,6 +64,8 @@ pub struct DeclarativeMotionTickHook {
     settled_typography: Vec<NodeId>,
     settled_rect: Vec<NodeId>,
     command_scratch: Vec<MotionCommand>,
+    /// `Enter` / `Exit` commands a storeless (C-ABI) tick deferred to the next commit.
+    store_commands: Vec<MotionCommand>,
     publish_dirty: bool,
     projection: ProjectionEngine,
     /// Scrub / release commands waiting for the layout that creates their flight.
@@ -113,6 +115,7 @@ impl DeclarativeMotionTickHook {
             settled_typography: Vec::new(),
             settled_rect: Vec::new(),
             command_scratch: Vec::new(),
+            store_commands: Vec::new(),
             publish_dirty: false,
             projection: ProjectionEngine::with_preference(preference),
             pending_projection: Vec::new(),

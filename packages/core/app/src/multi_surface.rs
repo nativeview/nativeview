@@ -382,9 +382,10 @@ pub trait ReactiveMultiSurfaceApp: Sized + 'static {
         NvGestureDisposition::Claim
     }
 
-    /// Registers the app's own frame tick hooks on each surface's runtime (e.g.
-    /// `nativeview_motion::install_tick_hooks`); see `NvApp::install_tick_hooks`.
-    fn install_tick_hooks(_surface_id: SurfaceId, _hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {}
+    /// Registers the app's own frame tick hooks on `surface`'s runtime (e.g.
+    /// `nativeview_motion::install_tick_hooks` with the surface's `MotionValues`), inside the
+    /// surface's reactive runtime; see `NvApp::install_tick_hooks`.
+    fn install_tick_hooks(_surface: &mut ReactiveSurface, _hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {}
 }
 
 #[derive(Clone, Copy)]
@@ -520,7 +521,8 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
     }
 
     fn install_tick_hooks(&mut self, hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {
-        A::install_tick_hooks(self.inner.surface().surface_id(), hooks);
+        let _enter = self.inner.surface().runtime().enter();
+        A::install_tick_hooks(self.inner.surface_mut(), hooks);
     }
 
     fn poll_work(&mut self, waker: &Waker) -> bool {

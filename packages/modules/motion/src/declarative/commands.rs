@@ -3,6 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
+use nativeview_abi::NodeId;
+
 use crate::engine::SettledGroups;
 use crate::spring::MotionPreference;
 use crate::table::{TransitionProperty, TransitionSpec};
@@ -14,15 +16,22 @@ use super::state::{hold_groups, pose_to_override, MotionCommand};
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
-    pub(super) fn drain_commands<S: MotionSource>(&mut self, src: &S) {
+    /// Moves the handle's queued commands into `command_scratch`; `false` when none were queued.
+    fn take_queued_commands(&mut self) -> bool {
         if !self.shared.has_commands.swap(false, Ordering::AcqRel) {
-            return;
+            return false;
         }
+        let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
+        self.command_scratch.append(&mut *cmds);
+        true
+    }
+
+    /// Applies queued commands with a `NodeStore` view: first the `Enter` / `Exit` commands a
+    /// storeless tick deferred ([`Self::drain_storeless_commands`]), then newly queued ones.
+    pub(super) fn drain_commands<S: MotionSource>(&mut self, src: &S) {
         self.command_scratch.clear();
-        {
-            let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
-            self.command_scratch.append(&mut *cmds);
-        }
+        self.command_scratch.append(&mut self.store_commands);
+        let _ = self.take_queued_commands();
         let pref = self.shared.preference();
         for i in 0..self.command_scratch.len() {
             match self.command_scratch[i] {
@@ -36,28 +45,48 @@ impl DeclarativeMotionTickHook {
                         self.start_exit_on_slot(idx, to, |p| src.resolve_spec(node, p), pref);
                     }
                 }
-                MotionCommand::CancelExit { node } => {
-                    let idx = node.index();
-                    let matches_node = self
-                        .slots
-                        .get(idx)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|s| s.id == node);
-                    if matches_node {
-                        if let Some(hold) = self.take_exit_hold(idx) {
-                            self.emit_settled(node, hold_groups(Some(hold)), false);
-                        } else if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-                        {
-                            state.pending_exit_hold = None;
-                        }
-                    }
-                }
+                MotionCommand::CancelExit { node } => self.cancel_exit_on_node(node),
                 // Applied after the next layout (or tick), like Skia: a scrub sent with the
                 // event that navigates needs the flight that navigation's layout creates.
                 MotionCommand::Projection(cmd) => self.pending_projection.push(cmd),
             }
         }
         self.command_scratch.clear();
+    }
+
+    /// Applies queued commands on a tick without a `NodeStore` (the C-ABI hook): projection
+    /// scrubs / releases and `CancelExit` apply now; `Enter` / `Exit` read authored targets, so
+    /// they wait in `store_commands` for the next commit, which applies them before anything
+    /// queued later. `CancelExit` behind a deferred command waits with it to keep their order.
+    /// Deferred commands never ask for frames: the commit that applies them schedules one.
+    pub(super) fn drain_storeless_commands(&mut self) {
+        self.command_scratch.clear();
+        if !self.take_queued_commands() {
+            return;
+        }
+        for i in 0..self.command_scratch.len() {
+            match self.command_scratch[i] {
+                MotionCommand::Projection(cmd) => self.pending_projection.push(cmd),
+                MotionCommand::CancelExit { node } if self.store_commands.is_empty() => {
+                    self.cancel_exit_on_node(node);
+                }
+                cmd => self.store_commands.push(cmd),
+            }
+        }
+        self.command_scratch.clear();
+    }
+
+    /// Drops `node`'s active or held exit (`DeclarativeMotionHandle::cancel_exit`).
+    fn cancel_exit_on_node(&mut self, node: NodeId) {
+        let idx = node.index();
+        if !self.slots.get(idx).and_then(Option::as_ref).is_some_and(|s| s.id == node) {
+            return;
+        }
+        if let Some(hold) = self.take_exit_hold(idx) {
+            self.emit_settled(node, hold_groups(Some(hold)), false);
+        } else if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
+            state.pending_exit_hold = None;
+        }
     }
 
     /// Animates slot `idx` from `from` to its authored values under `resolve`.

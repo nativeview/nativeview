@@ -87,8 +87,9 @@ mod tests;
 
 struct Shared {
     arena: Mutex<MotionValueArena>,
-    /// The driving hook's waker, tagged with that hook's [`MotionValueTickHook`] id.
-    waker: Mutex<Option<(u64, DriverWaker)>>,
+    /// Every driving hook's waker, tagged with that hook's [`MotionValueTickHook`] id (one per
+    /// surface runtime driving this arena; a single entry in a single-surface app).
+    wakers: Mutex<Vec<(u64, DriverWaker)>>,
 }
 
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
@@ -132,7 +133,7 @@ impl MotionValues {
     pub fn new() -> Self {
         let shared: &'static Shared = Box::leak(Box::new(Shared {
             arena: Mutex::new(MotionValueArena::new()),
-            waker: Mutex::new(None),
+            wakers: Mutex::new(Vec::new()),
         }));
         Self { shared }
     }
@@ -156,8 +157,8 @@ impl MotionValues {
             let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
             (result, wake, done)
         };
-        if wake && let Some((_, waker)) = lock(&self.shared.waker).as_ref() {
-            waker.wake();
+        if wake {
+            self.wake_drivers(|_| true);
         }
         Self::run_completions(&mut done);
         result
@@ -212,21 +213,32 @@ impl MotionValues {
 
     /// Makes `set` / `animate` / binding changes wake the driver of hook `owner` (see
     /// `MotionValueTickHook::bind_waker`), waking it now if a frame is already pending.
+    ///
+    /// The waker is registered before the pending check, so a `set` racing with the bind either
+    /// sees the new waker or leaves pending work this check finds: no wake is lost.
     pub(crate) fn bind_waker(&self, owner: u64, waker: DriverWaker) {
-        let wake = self.with_arena_ref(|a| a.needs_frame() || a.publish_dirty);
-        let mut slot = lock(&self.shared.waker);
-        if wake {
-            waker.wake();
+        {
+            let mut wakers = lock(&self.shared.wakers);
+            match wakers.iter_mut().find(|(o, _)| *o == owner) {
+                Some(entry) => entry.1 = waker,
+                None => wakers.push((owner, waker)),
+            }
         }
-        *slot = Some((owner, waker));
+        if self.with_arena_ref(|a| a.needs_frame() || a.publish_dirty) {
+            self.wake_drivers(|o| o == owner);
+        }
     }
 
-    /// Clears the waker bound by hook `owner` (another hook's binding stays). Waits for an
+    /// Clears the waker bound by hook `owner` (other hooks' bindings stay). Waits for an
     /// in-flight wake, which runs under the same lock.
     pub(crate) fn unbind_waker(&self, owner: u64) {
-        let mut slot = lock(&self.shared.waker);
-        if slot.as_ref().is_some_and(|(o, _)| *o == owner) {
-            *slot = None;
+        lock(&self.shared.wakers).retain(|(o, _)| *o != owner);
+    }
+
+    /// Wakes every bound driver whose hook id passes `select`, under the waker lock.
+    fn wake_drivers(&self, select: impl Fn(u64) -> bool) {
+        for (_, waker) in lock(&self.shared.wakers).iter().filter(|(o, _)| select(*o)) {
+            waker.wake();
         }
     }
 

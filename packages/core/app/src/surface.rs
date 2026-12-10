@@ -57,9 +57,10 @@ pub trait ReactiveAppSpec: Sized + 'static {
     /// Optional hook invoked outside render whenever [`HostProps`] changes.
     fn on_props_changed(_surface: &mut ReactiveSurface, _props: &HostProps) {}
 
-    /// Registers the app's own frame tick hooks on each surface's runtime (e.g.
-    /// `nativeview_motion::install_tick_hooks`); see `NvApp::install_tick_hooks`.
-    fn install_tick_hooks(_surface_id: SurfaceId, _hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {}
+    /// Registers the app's own frame tick hooks on `surface`'s runtime (e.g.
+    /// `nativeview_motion::install_tick_hooks` with the surface's `MotionValues`), inside the
+    /// surface's reactive runtime; see `NvApp::install_tick_hooks`.
+    fn install_tick_hooks(_surface: &mut ReactiveSurface, _hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {}
 }
 
 /// Reusable [`NvApp`] wrapper around [`ReactiveRuntimeApp`] forwarding every C ABI lifecycle hook
@@ -199,7 +200,8 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
     }
 
     fn install_tick_hooks(&mut self, hooks: &mut nativeview_engine::TickHookRegistrar<'_>) {
-        S::install_tick_hooks(self.inner.surface().surface_id(), hooks);
+        let _enter = self.inner.surface().runtime().enter();
+        S::install_tick_hooks(self.inner.surface_mut(), hooks);
     }
 
     fn take_close_request(&mut self) -> bool {

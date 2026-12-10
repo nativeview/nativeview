@@ -188,6 +188,14 @@ pub(crate) struct RuntimeInner {
     pub(crate) state: SurfaceState,
 }
 
+impl Drop for RuntimeInner {
+    /// `app_tick_hooks` never outlive `app`: they are destroyed (running code in the app's
+    /// image) before the fields drop, whatever teardown path got here.
+    fn drop(&mut self) {
+        self.remove_app_tick_hooks();
+    }
+}
+
 impl RuntimeInner {
     #[inline]
     pub(crate) fn has_non_empty_scene(&self) -> bool {

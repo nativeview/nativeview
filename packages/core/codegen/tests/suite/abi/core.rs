@@ -76,8 +76,9 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
         first, second,
         "ABI codegen must be byte-for-byte deterministic"
     );
-    // 17 ABI + scene-fact files + 5 tables + 5 hash vectors + 3 core policy files (gesture + view-prealloc).
-    assert_eq!(first.len(), 30);
+    // 18 ABI (incl. the Java JNI contract header) + scene-fact files + 5 tables + 5 hash vectors
+    // + 3 core policy files (gesture + view-prealloc).
+    assert_eq!(first.len(), 31);
     for f in &first {
         assert!(
             !f.content.contains('\r'),
@@ -143,9 +144,10 @@ fn templates_are_lf_only_and_under_650_lines() {
             path.display()
         );
     }
-    // 50 host ABI/table/shared-value/codec/vector/conformance templates (incl. `_enum_def.dart` partial)
-    // + 15 `export_pkg/` package/manifest/anchor templates.
-    assert_eq!(files.len(), 65, "one template per generated file (plus shared partials)");
+    // 52 host ABI/table/shared-value/codec/vector/conformance templates (incl. the
+    // `_enum_def.dart` / `_interfaces.dart` partials) + 15 `export_pkg/` package/manifest/anchor
+    // templates.
+    assert_eq!(files.len(), 67, "one template per generated file (plus shared partials)");
 }
 
 #[test]

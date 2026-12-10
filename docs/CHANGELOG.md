@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## App Tick Hook Review Fixes: Unwind-Safe Install, Storeless Motion Commands, Generated `NvTickHooksApi`, Per-Surface Motion Wakers (`packages/core/{abi,codegen,engine,app,runtime}`, `packages/modules/motion`)
+
+- **Runtime**: attaching an app commits the new bindings, module attachment, and owner tag before the app's `install_tick_hooks` runs, and puts the app back even when that call panics, so hooks registered before the panic are destroyed before the app (also on `build`); the outgoing app is torn down in order while the panic unwinds. `RuntimeInner` removes app hooks on drop as well, so they never outlive the app.
+- **Engine**: `FrameTickRegistry` hands every hook its slot waker on every registration path (`RuntimeBuilder::tick_hook*`, Skia desktop and Web sessions included), replacing the runtime-only bind. A C-ABI hook keeps its previous `wake_ctx` valid until a rebind returns.
+- **Motion**: over the C ABI, `scrub_shared` / `release_shared` / `cancel_exit` apply on the woken tick without a store commit and the hook goes idle again; `trigger_enter` / `trigger_exit` (which read authored targets) wait for the next commit without asking for frames, and a `cancel_exit` queued behind them keeps its order. `MotionValues` keeps one waker per driving hook, so a second surface attaching to or detaching from a shared arena no longer steals or silences the first surface's wakes, and binding a waker can no longer miss a concurrent `set`.
+- **Codegen**: `nv_runtime_abi.generated.h` emits `NV_IFACE_TICK_HOOKS` and the full `NvTickHooksApi` (with layout asserts), and `nv_runtime_abi.generated.dart` emits `nvIfaceTickHooks` and `NvTickHooksApi`, from the same interface macros as the Core header; Dart interface slot typedefs are named `Nv<Module><Method>Native`.
+- **App**: `ReactiveAppSpec` / `ReactiveMultiSurfaceApp::install_tick_hooks(surface, hooks)` receive the `&mut ReactiveSurface` inside its reactive runtime, like `measure` / `hit_test`.
+
+---
+
 ## `BoxShape` Review Fixes: Squircle Leads, Collapsed Insets, Shared Shape Slots & Shaped Shadows on Every Host (`packages/core/{tables,style,compositor,runtime,host-cxx}`, `packages/backends/{apple,swiftui,qt,gtk,windows}`)
 
 - **Geometry** (`nativeview-tables`): asymmetric squircle corners water-fill each edge's lead budget (radii 20 + 48 on a 100 px edge drew a backwards edge); a rounded polygon inset past its inner width emits nothing instead of an inverted contour; smoothed fillets split central arcs over 90° into two cubics. `BoxShape::Path` ignores `inset_px` (documented) and `nv_box_shape_offsets_exactly` tells hosts when two offsets form a valid ring.
