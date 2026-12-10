@@ -1,0 +1,236 @@
+---
+title: "Deep Links & Universal Links"
+description: "How PendingUrlQueue delivers deep links, configuring custom URL schemes, iOS Universal Links, Android App Links, desktop single-instance IPC, and routing URLs."
+order: 2
+---
+
+# Deep Links & Universal Links
+
+Every platform host feeds incoming deep links through the same delivery contract: validate the URL, append it to a bounded FIFO queue, and emit a payload-free `url_received` wake-up.
+
+## Queue Semantics (`PendingUrlQueue`)
+
+`PendingUrlQueue` (shared across Rust, C++/JNI, Swift, and Dart) enforces four guarantees:
+
+- **Bounded capacity**: holds at most `MAX_PENDING_URLS` (`16`) entries. Pushing into a full queue evicts the oldest entry.
+- **Per-surface targeting and broadcast**: each entry targets either a specific `surface_id` or `BROADCAST_SURFACE` (`0`). `take(surface)` pops the oldest entry matching `surface` or `0`, so a broadcast link is claimed once by whichever surface drains first.
+- **Idempotent launch replay**: `enqueue_launch` (and `deliver_launch_url`) is a no-op while an identical `(target, url)` entry is still pending. This prevents cold-start intents from duplicating when a host restarts its runtime.
+- **Surface cleanup and hot reload**: `discard_surface(surface_id)` drops targeted entries when a window or Activity closes while preserving broadcast entries. Linking ops are intentionally **not** surface-scoped, so hot reloads do not discard undrained deep links.
+
+```rust
+use nativeview_linking::{PendingUrlQueue, BROADCAST_SURFACE};
+
+let mut queue = PendingUrlQueue::default();
+
+// Launch replay deduplicates while undrained:
+queue.enqueue_launch(BROADCAST_SURFACE, "  myapp://home ").unwrap();
+queue.enqueue_launch(BROADCAST_SURFACE, "myapp://home").unwrap();
+assert_eq!(queue.len(), 1);
+
+// Surface-targeted entries stay isolated while broadcast goes to the first drainer:
+queue.enqueue(2, "myapp://window-2").unwrap();
+queue.enqueue(1, "myapp://window-1").unwrap();
+
+assert_eq!(queue.take(1).as_deref(), Some("myapp://home"));
+assert_eq!(queue.take(1).as_deref(), Some("myapp://window-1"));
+assert_eq!(queue.take(1), None);
+assert_eq!(queue.take(2).as_deref(), Some("myapp://window-2"));
+```
+
+## Platform Configuration
+
+<Tabs default="iOS & macOS">
+<Tab label="iOS & macOS">
+
+### Custom URL Schemes (`Info.plist`)
+
+Register your custom scheme under `CFBundleURLTypes`:
+
+```xml
+<key>CFBundleURLTypes</key>
+<array>
+  <dict>
+    <key>CFBundleURLName</key>
+    <string>com.example.myapp</string>
+    <key>CFBundleURLSchemes</key>
+    <array>
+      <string>myapp</string>
+    </array>
+  </dict>
+</array>
+```
+
+### Universal Links (iOS & macOS)
+
+1. Add the **Associated Domains** entitlement with `applinks:example.com`.
+2. Host an `apple-app-site-association` file (no `.json` extension, served over HTTPS with `Content-Type: application/json`) at `https://example.com/.well-known/apple-app-site-association`:
+
+```json
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TEAMID1234.com.example.myapp"],
+        "components": [
+          { "/": "/items/*" },
+          { "/": "/docs/*" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Wiring `AppleLinkingHost`
+
+Forward SwiftUI `.onOpenURL`, `AppDelegate`, or `SceneDelegate` URLs into `AppleLinkingHost`:
+
+```swift
+// Runtime deep link:
+linkingHost.handleIncomingUrl(url.absoluteString)
+
+// Cold-start launch deep link (idempotent while undrained):
+linkingHost.deliverLaunchUrl(url.absoluteString)
+```
+
+In standalone macOS Rust shells (such as Skia desktop hosts) built with `features = ["native"]`, `NativeLinking::install_os_deep_link_guard` automatically registers an `NSAppleEventManager` handler for `kAEGetURL`.
+
+</Tab>
+<Tab label="Android">
+
+### Custom Schemes and Android App Links (`AndroidManifest.xml`)
+
+Add an `<intent-filter>` to your launcher `Activity`. Include `android:autoVerify="true"` for HTTPS App Links:
+
+```xml
+<intent-filter>
+  <action android:name="android.intent.action.VIEW" />
+  <category android:name="android.intent.category.DEFAULT" />
+  <category android:name="android.intent.category.BROWSABLE" />
+  <data android:scheme="myapp" />
+</intent-filter>
+
+<intent-filter android:autoVerify="true">
+  <action android:name="android.intent.action.VIEW" />
+  <category android:name="android.intent.category.DEFAULT" />
+  <category android:name="android.intent.category.BROWSABLE" />
+  <data android:scheme="https" android:host="example.com" android:pathPrefix="/items" />
+</intent-filter>
+```
+
+For verified App Links, host `https://example.com/.well-known/assetlinks.json`:
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.example.myapp",
+      "sha256_cert_fingerprints": [
+        "AA:BB:CC:..."
+      ]
+    }
+  }
+]
+```
+
+### Activity Lifecycle (`ActivityLinking`)
+
+Forward four `Activity` callbacks to `io.github.nativeview.linking.ActivityLinking`:
+
+- `ActivityLinking.onCreate(this, savedInstanceState, getIntent())` before attaching the runtime surface (ignores stale Recents intents with `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`).
+- `activityLinking.onNewIntent(intent)` when a new deep link arrives on an existing Activity.
+- `activityLinking.onSaveInstanceState(outState)` to preserve the surface ID and latest deep link across configuration changes and process death.
+- `activityLinking.onDestroy(isChangingConfigurations())` after closing the runtime surface (discards targeted entries only when the Activity is actually finishing).
+
+</Tab>
+<Tab label="Desktop (Windows, Linux, macOS)">
+
+Standalone Rust desktop hosts (enabled with `features = ["native"]`) use `NativeLinking` and `OsDeepLinkHookGuard` to receive OS deep links and forward links from second instances to the primary running instance:
+
+- **macOS**: installs a `kAEGetURL` Apple Event handler (macOS routes URLs to the existing process automatically).
+- **Windows**: creates a message-only `HWND_MESSAGE` window listening for `WM_COPYDATA` on an app-scoped channel (or `NV_LINKING_WIN_CHANNEL`).
+- **Linux**: binds a same-UID `AF_UNIX` socket under `$XDG_RUNTIME_DIR/nv-linking/<channel>.sock` (or `NV_LINKING_SOCKET_PATH`).
+
+Parse CLI arguments with `NativeLinking::parse_deep_link_uri` (which excludes flags like `--verbose` and Windows drive paths like `C:\...`), try forwarding to an existing instance, and otherwise install the guard and enqueue the launch URIs:
+
+```rust,no_run
+use std::sync::Arc;
+use nativeview_linking::NativeLinking;
+
+let channel = NativeLinking::scoped_ipc_channel("com.example.myapp");
+let launch_uris: Vec<String> = std::env::args()
+    .skip(1)
+    .filter_map(|arg| NativeLinking::parse_deep_link_uri(&arg).map(str::to_owned))
+    .collect();
+
+// If another instance is already running, forward all URIs and exit:
+if NativeLinking::try_forward_all_to_running_instance(Some(&channel), &launch_uris) {
+    return;
+}
+
+// Primary instance: install the OS inbound hook and queue launch URIs:
+let linking = Arc::new(NativeLinking::new());
+let _guard = NativeLinking::install_os_deep_link_guard_with_channel(
+    &linking,
+    Some(&channel),
+);
+linking.deliver_launch_urls(&launch_uris);
+// Keep `_guard` alive for the lifetime of the host event loop.
+```
+
+To wake your event loop immediately when a background deep link arrives, register `linking.set_wake_callback(...)` and attach your Direct-FFI push sink via `linking.set_event_sink(...)`.
+
+On **Windows** and **Linux**, register your custom URL scheme with the OS installer (Windows Registry `HKCU\Software\Classes\<scheme>\shell\open\command`, or a `.desktop` file with `MimeType=x-scheme-handler/<scheme>;` and `xdg-mime default`).
+
+</Tab>
+<Tab label="Web (WASM)">
+
+On Web, `packages/modules/linking/web/js/host.js` snapshots `location.href` once when the WASM module loads — before your app can rewrite the address bar with `history.pushState`.
+
+That initial URL is returned once by the first surface that calls `take_pending_url()`. Subsequent in-page navigation uses your web router or browser history directly rather than `url_received`.
+
+</Tab>
+</Tabs>
+
+## Routing Incoming Deep Links
+
+`nativeview-linking` delivers validated URL strings without coupling to a specific router. Drain `take_pending_url()` into a small route parser function in your app state:
+
+```rust
+use nativeview_linking::{LinkingBackend, MemoryLinking, MAX_PENDING_URLS};
+
+#[derive(Debug, PartialEq, Eq)]
+enum AppRoute {
+    Home,
+    Item(u64),
+    Unknown(String),
+}
+
+fn parse_route(url: &str) -> AppRoute {
+    if let Some(rest) = url
+        .strip_prefix("myapp://items/")
+        .or_else(|| url.strip_prefix("https://example.com/items/"))
+    {
+        if let Ok(id) = rest.split(['?', '#']).next().unwrap_or("").parse::<u64>() {
+            return AppRoute::Item(id);
+        }
+    }
+    if url == "myapp://home" {
+        return AppRoute::Home;
+    }
+    AppRoute::Unknown(url.to_owned())
+}
+
+let linking = MemoryLinking::new();
+linking.enqueue_url("https://example.com/items/99?ref=share").unwrap();
+linking.enqueue_url("myapp://home").unwrap();
+
+let routes: Vec<AppRoute> = std::iter::from_fn(|| linking.take_pending_url().unwrap())
+    .take(MAX_PENDING_URLS)
+    .map(|url| parse_route(&url))
+    .collect();
+
+assert_eq!(routes, vec![AppRoute::Item(99), AppRoute::Home]);
+```
