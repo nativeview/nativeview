@@ -2,15 +2,12 @@
 /// sanitization, mirroring `nativeview_notifications::contract` rule-for-rule.
 library;
 
-import 'dart:convert';
-
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'notifications_hybrid_types.generated.dart';
 import 'nv_notifications_policy.generated.dart';
 
 const int _maxU32 = 0xFFFFFFFF;
-const int _maxMimeBytes = 128;
 
 bool _isAsciiControl(int cp) => cp < 0x20 || cp == 0x7F;
 
@@ -65,7 +62,44 @@ bool _isForbiddenUriScheme(String uri) {
   return scheme == 'javascript' || scheme == 'vbscript' || scheme == 'data';
 }
 
-int _utf8Len(String value) => utf8.encode(value).length;
+/// `true` when [value] starts or ends with ASCII or Unicode whitespace (e.g. a `' javascript:'` or
+/// `'\u00A0vbscript:'` prefix hiding a forbidden scheme).
+bool _hasEdgeWhitespace(String value) =>
+    value.isNotEmpty &&
+    (_isUnicodeWhitespace(value.codeUnitAt(0)) ||
+        _isUnicodeWhitespace(value.codeUnitAt(value.length - 1)));
+
+/// UTF-8 byte length of [value] computed over UTF-16 code units without allocating, or `-1` when
+/// [value] contains an unpaired surrogate (which a Rust `&str` can never hold).
+int _utf8LenStrict(String value) {
+  var bytes = 0;
+  final n = value.length;
+  for (var i = 0; i < n; i++) {
+    final c = value.codeUnitAt(i);
+    if (c < 0x80) {
+      bytes += 1;
+    } else if (c < 0x800) {
+      bytes += 2;
+    } else if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 >= n) return -1;
+      final low = value.codeUnitAt(i + 1);
+      if (low < 0xDC00 || low > 0xDFFF) return -1;
+      bytes += 4;
+      i++;
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      return -1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/// `true` when [value] is well-formed UTF-16 and its UTF-8 length is within `min..=max` bytes.
+bool _utf8LenWithin(String value, int min, int max) {
+  final len = _utf8LenStrict(value);
+  return len >= min && len <= max;
+}
 
 Never _invalid(String message) =>
     throw DirectException(ModStatus.invalidArg.code, 'notification $message');
@@ -96,8 +130,8 @@ String? _sanitizeOptionalLine(String? input) {
 }
 
 void _validateIdentifier(String value, int maxBytes, String label) {
-  if (value.isEmpty || _utf8Len(value) > maxBytes) {
-    _invalid('$label must be 1..=$maxBytes UTF-8 bytes');
+  if (!_utf8LenWithin(value, 1, maxBytes)) {
+    _invalid('$label must be 1..=$maxBytes well-formed UTF-8 bytes');
   }
   if (value.runes.any(_isInvisible)) {
     _invalid('$label must not contain whitespace, control, or invisible characters');
@@ -105,25 +139,52 @@ void _validateIdentifier(String value, int maxBytes, String label) {
 }
 
 void _validateText(String value, int maxBytes, String label, {bool requireVisible = false}) {
-  if (_utf8Len(value) > maxBytes ||
+  if (!_utf8LenWithin(value, 0, maxBytes) ||
       value.contains('\u0000') ||
       (requireVisible && !_hasVisibleContent(value))) {
     _invalid(
-      '$label must be <=$maxBytes UTF-8 bytes${requireVisible ? ' with visible content' : ''} '
-      'and no NUL bytes',
+      '$label must be <=$maxBytes well-formed UTF-8 bytes'
+      '${requireVisible ? ' with visible content' : ''} and no NUL bytes',
     );
   }
 }
 
+/// Shared URI policy for deep-link URLs, attachment URIs, and Service Worker paths (mirrors Rust
+/// `is_valid_uri`).
 void _validateUri(String uri, int maxBytes, String label) {
-  if (uri.isEmpty ||
-      _utf8Len(uri) > maxBytes ||
+  if (!_utf8LenWithin(uri, 1, maxBytes) ||
       _hasDisallowedUriChars(uri) ||
+      _hasEdgeWhitespace(uri) ||
       _isForbiddenUriScheme(uri) ||
       !_hasVisibleContent(uri)) {
-    _invalid('$label must be a 1..=$maxBytes byte URI without control characters or '
-        'javascript:/vbscript:/data: schemes');
+    _invalid('$label must be a 1..=$maxBytes byte URI without control characters, '
+        'leading/trailing whitespace, or javascript:/vbscript:/data: schemes');
   }
+}
+
+/// `true` when an allowed attachment URI names a real resource: `https://` needs a non-empty host,
+/// `file://` / `asset://` need a non-empty path after leading slashes.
+bool _hasAttachmentTarget(String uri) {
+  const https = 'https://';
+  if (uri.startsWith(https)) {
+    var end = https.length;
+    while (end < uri.length) {
+      final c = uri.codeUnitAt(end);
+      if (c == 0x2F || c == 0x3F || c == 0x23) break; // '/', '?', '#'
+      end++;
+    }
+    return _hasVisibleContent(uri.substring(https.length, end));
+  }
+  for (final prefix in const ['file://', 'asset://']) {
+    if (uri.startsWith(prefix)) {
+      var start = prefix.length;
+      while (start < uri.length && uri.codeUnitAt(start) == 0x2F) {
+        start++;
+      }
+      return _hasVisibleContent(uri.substring(start));
+    }
+  }
+  return false;
 }
 
 /// Validates a notification identifier (`id`) against [NvNotificationsPolicy].
@@ -153,6 +214,8 @@ void validateNotificationBadge(int? count) {
   }
 }
 
+bool _isTimeOfDay(int hour, int minute) => hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
+
 /// Validates a delivery [NotificationTrigger] schedule.
 void validateNotificationTrigger(NotificationTrigger trigger) {
   final ok = switch (trigger.kind) {
@@ -161,9 +224,8 @@ void validateNotificationTrigger(NotificationTrigger trigger) {
     NotificationTriggerKind.delaySeconds =>
       trigger.valueI64 > 0 && (!trigger.repeats || trigger.valueI64 >= 60),
     NotificationTriggerKind.unixTimestampMs => trigger.valueI64 > 0 && !trigger.repeats,
-    NotificationTriggerKind.calendarDaily => trigger.hour <= 23 && trigger.minute <= 59,
-    NotificationTriggerKind.calendarWeekly => trigger.hour <= 23 &&
-        trigger.minute <= 59 &&
+    NotificationTriggerKind.calendarDaily => _isTimeOfDay(trigger.hour, trigger.minute),
+    NotificationTriggerKind.calendarWeekly => _isTimeOfDay(trigger.hour, trigger.minute) &&
         trigger.weekday >= 1 &&
         trigger.weekday <= 7,
   };
@@ -187,16 +249,20 @@ void validateNotificationAction(NotificationAction action) {
   }
 }
 
-/// Validates a media [NotificationAttachment] (`file://`, `asset://`, or `https://`).
+/// Validates a media [NotificationAttachment] (`file://`, `asset://`, or `https://` with a
+/// non-empty host or path).
 void validateNotificationAttachment(NotificationAttachment attachment) {
   final uri = attachment.uri;
   _validateUri(uri, NvNotificationsPolicy.maxNotificationAttachmentUriBytes, 'attachment uri');
-  if (!uri.startsWith('file://') && !uri.startsWith('asset://') && !uri.startsWith('https://')) {
-    _invalid('attachment uri must use file://, asset://, or https://');
+  if (!_hasAttachmentTarget(uri)) {
+    _invalid('attachment uri must be file://<path>, asset://<path>, or https://<host>');
   }
   if (attachment.mimeType case final mime?) {
-    if (mime.isEmpty || _utf8Len(mime) > _maxMimeBytes || _hasDisallowedUriChars(mime)) {
-      _invalid('attachment mimeType must be 1..=$_maxMimeBytes bytes without control characters');
+    const maxMime = NvNotificationsPolicy.maxNotificationMimeTypeBytes;
+    if (!_utf8LenWithin(mime, 1, maxMime) ||
+        _hasDisallowedUriChars(mime) ||
+        !_hasVisibleContent(mime)) {
+      _invalid('attachment mimeType must be 1..=$maxMime visible bytes without control characters');
     }
   }
 }
@@ -214,6 +280,19 @@ void validateNotificationData(List<NotificationDataEntry> entries) {
 /// Validates an inline reply text payload.
 void validateNotificationReply(String reply) =>
     _validateText(reply, NvNotificationsPolicy.maxNotificationReplyBytes, 'reply');
+
+/// Validates an inbound remote [PushMessageRecord] (`id`, optional `title`/`body`/`url`, `data`).
+void validatePushMessage(PushMessageRecord message) {
+  validateNotificationId(message.id);
+  if (message.title case final title?) {
+    _validateText(title, NvNotificationsPolicy.maxNotificationTitleBytes, 'push title');
+  }
+  if (message.body case final body?) {
+    _validateText(body, NvNotificationsPolicy.maxNotificationBodyBytes, 'push body');
+  }
+  if (message.url case final url?) validateNotificationUrl(url);
+  validateNotificationData(message.data);
+}
 
 /// Validates a [NotificationChannelSpec].
 void validateNotificationChannel(NotificationChannelSpec channel) {
@@ -235,20 +314,14 @@ void validateNotificationChannel(NotificationChannelSpec channel) {
 /// Validates a [PushRegisterConfig].
 void validatePushRegisterConfig(PushRegisterConfig config) {
   if (config.vapidPublicKey case final vapid?) {
-    if (vapid.isEmpty ||
-        _utf8Len(vapid) > NvNotificationsPolicy.maxNotificationPushTokenBytes ||
+    if (!_utf8LenWithin(vapid, 1, NvNotificationsPolicy.maxNotificationPushTokenBytes) ||
         _hasDisallowedUriChars(vapid) ||
         !_hasVisibleContent(vapid)) {
       _invalid('vapidPublicKey is invalid');
     }
   }
   if (config.serviceWorkerPath case final sw?) {
-    if (sw.isEmpty ||
-        _utf8Len(sw) > NvNotificationsPolicy.maxNotificationUrlBytes ||
-        _hasDisallowedUriChars(sw) ||
-        _isForbiddenUriScheme(sw)) {
-      _invalid('serviceWorkerPath is invalid');
-    }
+    _validateUri(sw, NvNotificationsPolicy.maxNotificationUrlBytes, 'serviceWorkerPath');
   }
 }
 

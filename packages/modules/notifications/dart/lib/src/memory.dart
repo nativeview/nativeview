@@ -27,10 +27,10 @@ List<T> _drain<T>(Queue<T> queue) {
 bool _isScheduled(NotificationRequest req) =>
     req.trigger != null && req.trigger!.kind != NotificationTriggerKind.immediate;
 
+/// Absolute next fire time, known only for `unixTimestampMs` triggers (`delaySeconds` is a
+/// relative offset; calendar triggers depend on the device time zone).
 int? _estimateNextFireMs(NotificationRequest req) => switch (req.trigger) {
       NotificationTrigger(kind: NotificationTriggerKind.unixTimestampMs, :final valueI64) => valueI64,
-      NotificationTrigger(kind: NotificationTriggerKind.delaySeconds, :final valueI64) =>
-        valueI64 * 1000,
       _ => null,
     };
 
@@ -220,9 +220,7 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
 
   /// Simulates an inbound remote push message.
   void simulatePushReceived(PushMessageRecord message) {
-    validateNotificationId(message.id);
-    if (message.url case final url?) validateNotificationUrl(url);
-    validateNotificationData(message.data);
+    validatePushMessage(message);
     _pushBounded(_pushMessages, message, NvNotificationsPolicy.maxNotificationPendingEvents);
   }
 

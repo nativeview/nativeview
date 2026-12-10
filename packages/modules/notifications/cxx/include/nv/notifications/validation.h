@@ -225,6 +225,161 @@ static inline int nv_notif_sanitize_body(
   return nv_notif_sanitize_utf8(src, src_len, dst, dst_cap, out_len, 1);
 }
 
+static inline int nv_notif_validate_channel_id(const uint8_t* ptr, size_t len) {
+  return nv_notif_validate_identifier(ptr, len, (size_t)NV_MAX_NOTIFICATION_CHANNEL_ID_BYTES);
+}
+
+static inline int nv_notif_validate_action_id(const uint8_t* ptr, size_t len) {
+  return nv_notif_validate_identifier(ptr, len, (size_t)NV_MAX_NOTIFICATION_ACTION_ID_BYTES);
+}
+
+/* Code points forbidden anywhere in a URI: C0/DEL/C1 controls, Bidi controls, invisible formats. */
+static inline int nv_notif_is_uri_disallowed(uint32_t cp) {
+  return (nv_notif_is_unicode_control(cp) || nv_notif_is_unicode_disallowed_control_or_bidi(cp) ||
+          nv_notif_is_zero_width_or_invisible(cp))
+             ? 1
+             : 0;
+}
+
+/* ASCII case-insensitive equality of `ptr[0..len)` with the lowercase literal `lit`. */
+static inline int nv_notif_ascii_ieq(const uint8_t* ptr, size_t len, const char* lit) {
+  size_t lit_len = strlen(lit);
+  if (len != lit_len) return 0;
+  for (size_t i = 0u; i < len; ++i) {
+    uint8_t c = ptr[i];
+    if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c + 32u);
+    if (c != (uint8_t)lit[i]) return 0;
+  }
+  return 1;
+}
+
+/* Returns 1 when the scheme before the first ':' is `javascript`, `vbscript`, or `data`. */
+static inline int nv_notif_has_forbidden_scheme(const uint8_t* ptr, size_t len) {
+  const uint8_t* colon = (const uint8_t*)memchr(ptr, ':', len);
+  if (colon == NULL) return 0;
+  size_t scheme_len = (size_t)(colon - ptr);
+  return (nv_notif_ascii_ieq(ptr, scheme_len, "javascript") ||
+          nv_notif_ascii_ieq(ptr, scheme_len, "vbscript") ||
+          nv_notif_ascii_ieq(ptr, scheme_len, "data"))
+             ? 1
+             : 0;
+}
+
+/* Shared URI policy (deep-link URLs, attachment URIs, Service Worker paths): 1..=`max_bytes`
+ * strict UTF-8, no control/Bidi/invisible characters, no leading/trailing whitespace, no
+ * `javascript:`/`vbscript:`/`data:` scheme, and at least one visible character. */
+static inline int nv_notif_validate_uri(const uint8_t* ptr, size_t len, size_t max_bytes) {
+  if (ptr == NULL || len == 0u || len > max_bytes) return 0;
+  int visible = 0;
+  uint32_t first = 0u;
+  uint32_t last = 0u;
+  size_t pos = 0u;
+  while (pos < len) {
+    const size_t start = pos;
+    uint32_t cp = 0u;
+    if (!nv_notif_decode_utf8_next(ptr, len, &pos, &cp)) return 0;
+    if (nv_notif_is_uri_disallowed(cp)) return 0;
+    if (start == 0u) first = cp;
+    last = cp;
+    if (!visible && !nv_notif_is_unicode_whitespace(cp)) visible = 1;
+  }
+  if (nv_notif_is_unicode_whitespace(first) || nv_notif_is_unicode_whitespace(last)) return 0;
+  if (nv_notif_has_forbidden_scheme(ptr, len)) return 0;
+  return visible;
+}
+
+static inline int nv_notif_validate_url(const uint8_t* ptr, size_t len) {
+  return nv_notif_validate_uri(ptr, len, (size_t)NV_MAX_NOTIFICATION_URL_BYTES);
+}
+
+static inline int nv_notif_starts_with(const uint8_t* ptr, size_t len, const char* prefix) {
+  size_t prefix_len = strlen(prefix);
+  return (len >= prefix_len && memcmp(ptr, prefix, prefix_len) == 0) ? 1 : 0;
+}
+
+/* Attachment URI: `nv_notif_validate_uri` plus a `file://` / `asset://` path or `https://` host. */
+static inline int nv_notif_validate_attachment_uri(const uint8_t* ptr, size_t len) {
+  if (!nv_notif_validate_uri(ptr, len, (size_t)NV_MAX_NOTIFICATION_ATTACHMENT_URI_BYTES)) return 0;
+  if (nv_notif_starts_with(ptr, len, "https://")) {
+    const size_t start = 8u;
+    size_t end = start;
+    while (end < len && ptr[end] != (uint8_t)'/' && ptr[end] != (uint8_t)'?' &&
+           ptr[end] != (uint8_t)'#') {
+      ++end;
+    }
+    return nv_notif_has_visible_content(ptr + start, end - start);
+  }
+  size_t start = 0u;
+  if (nv_notif_starts_with(ptr, len, "file://")) {
+    start = 7u;
+  } else if (nv_notif_starts_with(ptr, len, "asset://")) {
+    start = 8u;
+  } else {
+    return 0;
+  }
+  while (start < len && ptr[start] == (uint8_t)'/') ++start;
+  return nv_notif_has_visible_content(ptr + start, len - start);
+}
+
+static inline int nv_notif_validate_mime_type(const uint8_t* ptr, size_t len) {
+  if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_NOTIFICATION_MIME_TYPE_BYTES) return 0;
+  size_t pos = 0u;
+  while (pos < len) {
+    uint32_t cp = 0u;
+    if (!nv_notif_decode_utf8_next(ptr, len, &pos, &cp)) return 0;
+    if (nv_notif_is_uri_disallowed(cp)) return 0;
+  }
+  return nv_notif_has_visible_content(ptr, len);
+}
+
+/* `NotificationTriggerKind` wire values (single-sourced in `src/spec.rs`). */
+enum {
+  NV_NOTIF_TRIGGER_IMMEDIATE = 0,
+  NV_NOTIF_TRIGGER_DELAY_SECONDS = 1,
+  NV_NOTIF_TRIGGER_UNIX_TIMESTAMP_MS = 2,
+  NV_NOTIF_TRIGGER_CALENDAR_DAILY = 3,
+  NV_NOTIF_TRIGGER_CALENDAR_WEEKLY = 4
+};
+
+/* Mirrors Rust `validate_notification_trigger` (Apple requires repeating intervals >= 60 s). */
+static inline int nv_notif_validate_trigger(
+    uint8_t kind,
+    int64_t value_i64,
+    uint8_t hour,
+    uint8_t minute,
+    uint8_t weekday,
+    int repeats) {
+  switch (kind) {
+    case NV_NOTIF_TRIGGER_IMMEDIATE:
+      return 1;
+    case NV_NOTIF_TRIGGER_DELAY_SECONDS:
+      return (value_i64 > 0 && (!repeats || value_i64 >= 60)) ? 1 : 0;
+    case NV_NOTIF_TRIGGER_UNIX_TIMESTAMP_MS:
+      return (value_i64 > 0 && !repeats) ? 1 : 0;
+    case NV_NOTIF_TRIGGER_CALENDAR_DAILY:
+      return (hour <= 23u && minute <= 59u) ? 1 : 0;
+    case NV_NOTIF_TRIGGER_CALENDAR_WEEKLY:
+      return (hour <= 23u && minute <= 59u && weekday >= 1u && weekday <= 7u) ? 1 : 0;
+    default:
+      return 0;
+  }
+}
+
+static inline int nv_notif_validate_reply(const uint8_t* ptr, size_t len) {
+  return nv_notif_validate_text(ptr, len, (size_t)NV_MAX_NOTIFICATION_REPLY_BYTES, 0);
+}
+
+static inline int nv_notif_validate_data_entry(
+    const uint8_t* key,
+    size_t key_len,
+    const uint8_t* value,
+    size_t value_len) {
+  return (nv_notif_validate_identifier(key, key_len, (size_t)NV_MAX_NOTIFICATION_DATA_KEY_BYTES) &&
+          nv_notif_validate_text(value, value_len, (size_t)NV_MAX_NOTIFICATION_DATA_VALUE_BYTES, 0))
+             ? 1
+             : 0;
+}
+
 /* Validates all `schedule_or_show` payload fields against `NV_MAX_NOTIFICATION_*` policy caps. */
 static inline int nv_notif_validate_show_fields(
     const uint8_t* id,

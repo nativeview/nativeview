@@ -5,19 +5,20 @@ use std::sync::Mutex;
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
+    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENTS, MAX_NOTIFICATION_PENDING_LIST,
+    PendingNotificationEventQueue, PendingPushMessageQueue,
     sanitize_notification_channel_if_unchecked, sanitize_notification_request_if_unchecked,
     validate_notification_channel_id_if_unchecked, validate_notification_id,
     validate_notification_id_if_unchecked, validate_notification_reply,
-    validate_push_register_config, PendingNotificationEventQueue, PendingPushMessageQueue,
-    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENTS, MAX_NOTIFICATION_PENDING_LIST,
+    validate_push_register_config_if_unchecked,
 };
 use crate::spec::{
-    emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
-    emit_notifications_push_token_changed, ForegroundPresentation, NotificationChannelSpec,
-    NotificationEventKind, NotificationEventRecord, NotificationPermission, NotificationRequest,
-    NotificationTriggerKind, NotificationsAsyncBackend, NotificationsBackend,
-    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
-    PushRegistration, PushTransportKind,
+    ForegroundPresentation, NotificationChannelSpec, NotificationEventKind,
+    NotificationEventRecord, NotificationPermission, NotificationRequest, NotificationTriggerKind,
+    NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
+    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
+    PushTransportKind, emit_notifications_clicked, emit_notifications_dismissed,
+    emit_notifications_push_received, emit_notifications_push_token_changed,
 };
 
 struct MemoryNotificationsState {
@@ -218,12 +219,12 @@ impl MemoryNotifications {
         action_index: u32,
         reply_text: &str,
     ) -> Result<(), NvModStatus> {
-        validate_notification_reply(reply_text)?;
+        let reply = validate_notification_reply(reply_text)?;
         self.simulate_interaction(
             NotificationEventKind::Replied,
             id,
             Some(action_index),
-            Some(reply_text.to_owned()),
+            Some(reply),
         )
     }
 
@@ -233,65 +234,59 @@ impl MemoryNotifications {
     }
 
     /// Simulates the host delivering an arbitrary interaction `record` (e.g. a remote push tap
-    /// with `is_remote = true`): enqueues it for `poll_events` exactly like OS hosts do, then
-    /// emits `clicked` (clicks/replies) or `dismissed` to the bound event sink.
+    /// with `is_remote = true`): validates and normalizes it into the `poll_events` queue exactly
+    /// like OS hosts do, then emits the queued record (`clicked` for clicks/replies, `dismissed`
+    /// otherwise) to the bound event sink.
     pub fn simulate_event(&self, record: NotificationEventRecord) -> Result<(), NvModStatus> {
-        let sink = {
-            let mut st = self.lock();
-            st.events.push_record(record.clone())?;
-            st.event_sink
+        let emitted = {
+            let mut guard = self.lock();
+            let st = &mut *guard;
+            let stored = st.events.push_record(record)?;
+            st.event_sink.map(|sink| (stored.clone(), sink))
         };
-        if let Some(sink) = sink {
-            let _ = match record.kind {
-                NotificationEventKind::Clicked | NotificationEventKind::Replied => {
-                    emit_notifications_clicked(sink, SurfaceToken::NULL, record)
-                }
-                NotificationEventKind::Dismissed => {
-                    emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id)
-                }
-            };
-        }
+        emit_event(emitted);
         Ok(())
     }
 
-    /// Removes delivered notification `id` and simulates `kind` on it.
+    /// Simulates `kind` on delivered notification `id`: the event is validated and normalized by
+    /// the queue *before* `id` is removed from `active`, and the sink receives the queued record.
     fn simulate_interaction(
         &self,
         kind: NotificationEventKind,
         id: &str,
         action_index: Option<u32>,
-        reply_text: Option<String>,
+        reply_text: Option<&str>,
     ) -> Result<(), NvModStatus> {
         let valid_id = validate_notification_id(id)?;
-        let matched = {
-            let mut st = self.lock();
+        let emitted = {
+            let mut guard = self.lock();
+            let st = &mut *guard;
             let pos = st.active.iter().position(|n| n.id == valid_id);
-            pos.map(|pos| st.active.remove(pos))
-        };
-        let record = match (kind, matched) {
-            (NotificationEventKind::Dismissed, _) | (_, None) => NotificationEventRecord {
+            // Dismissals carry only the id (matching OS hosts and the `dismissed` wire event).
+            let matched = pos
+                .filter(|_| kind != NotificationEventKind::Dismissed)
+                .map(|p| &st.active[p]);
+            let action_id = matched.and_then(|req| {
+                action_index.and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone()))
+            });
+            let stored = st.events.push_record(NotificationEventRecord {
                 kind,
                 id: valid_id.to_owned(),
-                action_id: None,
+                action_id,
                 action_index,
-                reply_text,
-                url: None,
-                data: Vec::new(),
+                reply_text: reply_text.map(str::to_owned),
+                url: matched.and_then(|req| req.url.clone()),
+                data: matched.map(|req| req.data.clone()).unwrap_or_default(),
                 is_remote: false,
-            },
-            (_, Some(req)) => NotificationEventRecord {
-                kind,
-                id: valid_id.to_owned(),
-                action_id: action_index
-                    .and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone())),
-                action_index,
-                reply_text,
-                url: req.url,
-                data: req.data,
-                is_remote: false,
-            },
+            })?;
+            let emitted = st.event_sink.map(|sink| (stored.clone(), sink));
+            if let Some(p) = pos {
+                st.active.remove(p);
+            }
+            emitted
         };
-        self.simulate_event(record)
+        emit_event(emitted);
+        Ok(())
     }
 
     /// Simulates a remote push token rotation, updating the cached registration and emitting
@@ -309,16 +304,32 @@ impl MemoryNotifications {
 
     /// Simulates an inbound remote push message (foreground or silent background).
     pub fn simulate_push_received(&self, msg: PushMessageRecord) -> Result<(), NvModStatus> {
-        let sink = {
-            let mut st = self.lock();
-            st.push_messages.push_message(msg.clone())?;
-            st.event_sink
+        let emitted = {
+            let mut guard = self.lock();
+            let st = &mut *guard;
+            let stored = st.push_messages.push_message(msg)?;
+            st.event_sink.map(|sink| (stored.clone(), sink))
         };
-        if let Some(sink) = sink {
+        if let Some((msg, sink)) = emitted {
             let _ = emit_notifications_push_received(sink, SurfaceToken::NULL, msg);
         }
         Ok(())
     }
+}
+
+/// Emits a queued interaction record to its sink (`clicked` for clicks/replies, else `dismissed`).
+fn emit_event(emitted: Option<(NotificationEventRecord, NvDirectEventSink)>) {
+    let Some((record, sink)) = emitted else {
+        return;
+    };
+    let _ = match record.kind {
+        NotificationEventKind::Clicked | NotificationEventKind::Replied => {
+            emit_notifications_clicked(sink, SurfaceToken::NULL, record)
+        }
+        NotificationEventKind::Dismissed => {
+            emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id)
+        }
+    };
 }
 
 fn is_scheduled_trigger(req: &NotificationRequest) -> bool {
@@ -327,14 +338,11 @@ fn is_scheduled_trigger(req: &NotificationRequest) -> bool {
         .is_some_and(|t| t.kind != NotificationTriggerKind::Immediate)
 }
 
+/// Absolute next fire time, known only for `UnixTimestampMs` triggers (`DelaySeconds` is a relative
+/// offset and calendar triggers depend on the device time zone).
 fn estimate_next_fire_ms(req: &NotificationRequest) -> Option<i64> {
     let trigger = req.trigger.as_ref()?;
-    match trigger.kind {
-        NotificationTriggerKind::Immediate => None,
-        NotificationTriggerKind::UnixTimestampMs => Some(trigger.value_i64),
-        NotificationTriggerKind::DelaySeconds => Some(trigger.value_i64.saturating_mul(1_000)),
-        NotificationTriggerKind::CalendarDaily | NotificationTriggerKind::CalendarWeekly => None,
-    }
+    (trigger.kind == NotificationTriggerKind::UnixTimestampMs).then_some(trigger.value_i64)
 }
 
 impl NotificationsBackend for MemoryNotifications {
@@ -477,7 +485,7 @@ impl NotificationsAsyncBackend for MemoryNotifications {
         config: PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        if let Err(err) = validate_push_register_config(&config) {
+        if let Err(err) = validate_push_register_config_if_unchecked(&config) {
             on_done(Err(err));
             return None;
         }

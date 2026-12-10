@@ -1,5 +1,6 @@
 //! Bounded FIFO queues for notification interaction events and inbound remote push messages.
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use nativeview_abi::NvModStatus;
@@ -11,7 +12,18 @@ use crate::spec::{
 use crate::validate::{
     sanitize_body, validate_notification_action_id, validate_notification_data,
     validate_notification_id, validate_notification_reply, validate_notification_url,
+    validate_push_message,
 };
+
+/// Pushes `value` onto `entries`, evicting the oldest entry once [`MAX_PENDING_EVENTS`] is reached.
+#[inline]
+fn push_bounded<T>(entries: &mut VecDeque<T>, value: T) -> &T {
+    if entries.len() >= MAX_PENDING_EVENTS {
+        let _ = entries.pop_front();
+    }
+    entries.push_back(value);
+    entries.back().expect("just pushed")
+}
 
 /// Bounded FIFO queue of [`NotificationEventRecord`] entries (capacity [`MAX_PENDING_EVENTS`]).
 ///
@@ -22,8 +34,16 @@ pub struct PendingNotificationEventQueue {
 }
 
 impl PendingNotificationEventQueue {
-    /// Enqueues a rich [`NotificationEventRecord`] after validating its fields.
-    pub fn push_record(&mut self, mut record: NotificationEventRecord) -> Result<(), NvModStatus> {
+    /// Validates and normalizes `record`, enqueues it, and returns the stored record.
+    ///
+    /// Normalization clamps `action_index` to `0..MAX_NOTIFICATION_ACTIONS`, clears action fields on
+    /// `Dismissed`, clears `reply_text` unless `kind == Replied`, and strips control/Bidi characters
+    /// from reply text (zero extra allocation when already clean). Callers forwarding the event to a
+    /// push sink must emit the returned record so `poll_events` and the sink observe identical data.
+    pub fn push_record(
+        &mut self,
+        mut record: NotificationEventRecord,
+    ) -> Result<&NotificationEventRecord, NvModStatus> {
         validate_notification_id(&record.id)?;
         if let Some(action_id) = record.action_id.as_deref() {
             validate_notification_action_id(action_id)?;
@@ -33,45 +53,27 @@ impl PendingNotificationEventQueue {
         }
         validate_notification_data(&record.data)?;
 
-        record.action_index = match record.kind {
-            NotificationEventKind::Clicked | NotificationEventKind::Replied => record
-                .action_index
-                .filter(|&idx| (idx as usize) < MAX_NOTIFICATION_ACTIONS),
-            NotificationEventKind::Dismissed => None,
-        };
-        if record.kind == NotificationEventKind::Dismissed {
-            record.action_id = None;
+        match record.kind {
+            NotificationEventKind::Clicked | NotificationEventKind::Replied => {
+                record.action_index = record
+                    .action_index
+                    .filter(|&idx| (idx as usize) < MAX_NOTIFICATION_ACTIONS);
+            }
+            NotificationEventKind::Dismissed => {
+                record.action_index = None;
+                record.action_id = None;
+            }
+        }
+        if record.kind != NotificationEventKind::Replied {
             record.reply_text = None;
         }
-        if let Some(reply) = record.reply_text.take() {
-            validate_notification_reply(&reply)?;
-            record.reply_text = Some(sanitize_body(&reply).into_owned());
+        if let Some(reply) = record.reply_text.as_mut() {
+            validate_notification_reply(reply)?;
+            if let Cow::Owned(clean) = sanitize_body(reply) {
+                *reply = clean;
+            }
         }
-
-        if self.entries.len() >= MAX_PENDING_EVENTS {
-            let _ = self.entries.pop_front();
-        }
-        self.entries.push_back(record);
-        Ok(())
-    }
-
-    /// Convenience helper enqueuing a simple click or dismiss event by `id` and optional `action_index`.
-    pub fn push_event(
-        &mut self,
-        kind: NotificationEventKind,
-        id: &str,
-        action_index: Option<u32>,
-    ) -> Result<(), NvModStatus> {
-        self.push_record(NotificationEventRecord {
-            kind,
-            id: id.to_owned(),
-            action_id: None,
-            action_index,
-            reply_text: None,
-            url: None,
-            data: Vec::new(),
-            is_remote: false,
-        })
+        Ok(push_bounded(&mut self.entries, record))
     }
 
     /// Atomically drains all queued events in FIFO order.
@@ -99,18 +101,14 @@ pub struct PendingPushMessageQueue {
 }
 
 impl PendingPushMessageQueue {
-    /// Enqueues a remote push message, evicting the oldest entry on overflow.
-    pub fn push_message(&mut self, msg: PushMessageRecord) -> Result<(), NvModStatus> {
-        validate_notification_id(&msg.id)?;
-        if let Some(url) = msg.url.as_deref() {
-            validate_notification_url(url)?;
-        }
-        validate_notification_data(&msg.data)?;
-        if self.entries.len() >= MAX_PENDING_EVENTS {
-            let _ = self.entries.pop_front();
-        }
-        self.entries.push_back(msg);
-        Ok(())
+    /// Validates and enqueues a remote push message, evicting the oldest entry on overflow, and
+    /// returns the stored message.
+    pub fn push_message(
+        &mut self,
+        msg: PushMessageRecord,
+    ) -> Result<&PushMessageRecord, NvModStatus> {
+        validate_push_message(&msg)?;
+        Ok(push_bounded(&mut self.entries, msg))
     }
 
     /// Atomically drains all queued push messages in FIFO order.

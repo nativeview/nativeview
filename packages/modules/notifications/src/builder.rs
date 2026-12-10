@@ -187,16 +187,49 @@ impl NotificationAction {
         self.submit_label = Some(submit_label.into());
         self
     }
+
+    /// Marks the action as destructive (e.g. Apple red destructive style).
+    pub fn destructive(mut self, destructive: bool) -> Self {
+        self.destructive = destructive;
+        self
+    }
+
+    /// Brings the app to the foreground on activation (`false` handles it in the background).
+    pub fn foreground(mut self, foreground: bool) -> Self {
+        self.foreground = foreground;
+        self
+    }
+
+    /// Sets the placeholder text of a `TextInput` action.
+    pub fn input_placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.input_placeholder = Some(placeholder.into());
+        self
+    }
 }
 
 impl NotificationAttachment {
-    /// Creates an image attachment descriptor.
-    pub fn image(uri: impl Into<String>) -> Self {
+    /// Creates an attachment descriptor of `kind` without a MIME type hint.
+    pub fn new(uri: impl Into<String>, kind: NotificationAttachmentKind) -> Self {
         Self {
             uri: uri.into(),
-            kind: NotificationAttachmentKind::Image,
+            kind,
             mime_type: None,
         }
+    }
+
+    /// Creates an image attachment descriptor.
+    pub fn image(uri: impl Into<String>) -> Self {
+        Self::new(uri, NotificationAttachmentKind::Image)
+    }
+
+    /// Creates an audio attachment descriptor.
+    pub fn audio(uri: impl Into<String>) -> Self {
+        Self::new(uri, NotificationAttachmentKind::Audio)
+    }
+
+    /// Creates a video attachment descriptor.
+    pub fn video(uri: impl Into<String>) -> Self {
+        Self::new(uri, NotificationAttachmentKind::Video)
     }
 
     /// Sets an explicit MIME type hint (e.g. `"image/png"`).
@@ -219,6 +252,42 @@ impl NotificationChannelSpec {
             show_badge: true,
             group_id: None,
         }
+    }
+
+    /// Sets the user-visible description shown in OS notification settings.
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Sets the default urgency / importance level of the channel.
+    pub fn urgency(mut self, urgency: NotificationUrgency) -> Self {
+        self.urgency = urgency;
+        self
+    }
+
+    /// Disables channel sound when `true`.
+    pub fn silent(mut self, silent: bool) -> Self {
+        self.silent = silent;
+        self
+    }
+
+    /// Enables or disables device vibration where supported.
+    pub fn vibration(mut self, vibration: bool) -> Self {
+        self.vibration = vibration;
+        self
+    }
+
+    /// Allows or prevents notifications in this channel from contributing to app icon badges.
+    pub fn show_badge(mut self, show_badge: bool) -> Self {
+        self.show_badge = show_badge;
+        self
+    }
+
+    /// Assigns the channel to the logical channel group `group_id`.
+    pub fn group_id(mut self, group_id: impl Into<String>) -> Self {
+        self.group_id = Some(group_id.into());
+        self
     }
 }
 

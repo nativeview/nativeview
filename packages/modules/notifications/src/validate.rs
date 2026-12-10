@@ -5,20 +5,20 @@ use std::borrow::Cow;
 use nativeview_abi::NvModStatus;
 
 use crate::contract::{
-    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ACTION_ID_BYTES,
-    MAX_NOTIFICATION_ACTION_LABEL_BYTES, MAX_NOTIFICATION_ATTACHMENTS,
-    MAX_NOTIFICATION_ATTACHMENT_URI_BYTES, MAX_NOTIFICATION_BODY_BYTES,
-    MAX_NOTIFICATION_CHANNEL_DESC_BYTES, MAX_NOTIFICATION_CHANNEL_ID_BYTES,
-    MAX_NOTIFICATION_CHANNEL_NAME_BYTES, MAX_NOTIFICATION_DATA_ENTRIES,
-    MAX_NOTIFICATION_DATA_KEY_BYTES, MAX_NOTIFICATION_DATA_VALUE_BYTES,
-    MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
+    MAX_NOTIFICATION_ACTION_ID_BYTES, MAX_NOTIFICATION_ACTION_LABEL_BYTES,
+    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENT_URI_BYTES, MAX_NOTIFICATION_ATTACHMENTS,
+    MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
+    MAX_NOTIFICATION_CHANNEL_ID_BYTES, MAX_NOTIFICATION_CHANNEL_NAME_BYTES,
+    MAX_NOTIFICATION_DATA_ENTRIES, MAX_NOTIFICATION_DATA_KEY_BYTES,
+    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_MIME_TYPE_BYTES,
+    MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
     MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
     MAX_NOTIFICATION_URL_BYTES,
 };
 use crate::spec::{
     NotificationAction, NotificationActionKind, NotificationAttachment, NotificationChannelSpec,
     NotificationDataEntry, NotificationRequest, NotificationTrigger, NotificationTriggerKind,
-    PushRegisterConfig,
+    PushMessageRecord, PushRegisterConfig,
 };
 
 #[inline]
@@ -56,12 +56,7 @@ const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
 const fn is_zero_width_or_invisible_format(ch: char) -> bool {
     matches!(
         ch,
-        '\u{00AD}'
-            | '\u{034F}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200D}'
-            | '\u{2060}'
-            | '\u{FEFF}'
+        '\u{00AD}' | '\u{034F}' | '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}'
     )
 }
 
@@ -197,6 +192,45 @@ fn is_forbidden_uri_scheme(uri: &str) -> bool {
         || scheme.eq_ignore_ascii_case("data")
 }
 
+/// Returns `true` when `value` starts or ends with ASCII or Unicode whitespace (e.g. a
+/// `" javascript:"` or `"\u{00A0}vbscript:"` prefix that would hide a forbidden scheme).
+#[inline]
+fn has_edge_whitespace(value: &str) -> bool {
+    value.starts_with(char::is_whitespace) || value.ends_with(char::is_whitespace)
+}
+
+/// Shared URI policy for deep-link URLs, attachment URIs, and Service Worker paths: non-empty,
+/// `<= max_bytes`, no control/Bidi/invisible characters, no leading/trailing whitespace, no
+/// `javascript:`/`vbscript:`/`data:` scheme, and at least one visible character.
+#[inline]
+fn is_valid_uri(value: &str, max_bytes: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max_bytes
+        && !has_disallowed_uri_chars(value)
+        && !has_edge_whitespace(value)
+        && !is_forbidden_uri_scheme(value)
+        && has_visible_content(value)
+}
+
+/// Returns the attachment target after an allowed `file://`, `asset://`, or `https://` prefix.
+#[inline]
+fn attachment_target(uri: &str) -> Option<&str> {
+    ["file://", "asset://", "https://"]
+        .into_iter()
+        .find_map(|prefix| uri.strip_prefix(prefix))
+}
+
+/// Returns `true` when an attachment target names a real resource: `https://` needs a non-empty
+/// host, `file://` / `asset://` need a non-empty path after leading slashes.
+#[inline]
+fn is_valid_attachment_target(uri: &str, target: &str) -> bool {
+    if uri.starts_with("https://") {
+        let host_end = target.find(['/', '?', '#']).unwrap_or(target.len());
+        return has_visible_content(&target[..host_end]);
+    }
+    has_visible_content(target.trim_start_matches('/'))
+}
+
 /// Validates a notification identifier (`id`) with zero heap allocation on both success and failure.
 #[inline]
 pub fn validate_notification_id(id: &str) -> Result<&str, NvModStatus> {
@@ -231,39 +265,32 @@ pub fn validate_notification_id_utf8(bytes: &[u8]) -> Result<&str, NvModStatus> 
 /// Validates a deep-link URL attached to a notification (zero heap allocation).
 ///
 /// Accepts relative paths (`/...`) or explicit schemes (`myapp://...`, `https://...`) while
-/// rejecting control/Bidi/NUL characters and `javascript:`/`vbscript:`/`data:` schemes.
+/// rejecting control/Bidi/NUL characters, leading/trailing whitespace, and
+/// `javascript:`/`vbscript:`/`data:` schemes.
 #[inline]
 pub fn validate_notification_url(url: &str) -> Result<&str, NvModStatus> {
-    if url.is_empty()
-        || url.len() > MAX_NOTIFICATION_URL_BYTES
-        || has_disallowed_uri_chars(url)
-        || is_forbidden_uri_scheme(url)
-        || !has_visible_content(url)
-    {
+    if !is_valid_uri(url, MAX_NOTIFICATION_URL_BYTES) {
         return Err(NvModStatus::InvalidArg);
     }
     Ok(url)
 }
 
-/// Validates a notification media attachment URI (`file://`, `asset://`, `https://`).
+/// Validates a notification media attachment URI (`file://`, `asset://`, `https://` with a
+/// non-empty host or path).
 #[inline]
 pub fn validate_notification_attachment(att: &NotificationAttachment) -> Result<(), NvModStatus> {
-    if att.uri.is_empty()
-        || att.uri.len() > MAX_NOTIFICATION_ATTACHMENT_URI_BYTES
-        || has_disallowed_uri_chars(&att.uri)
-        || is_forbidden_uri_scheme(&att.uri)
-        || !has_visible_content(&att.uri)
-    {
+    if !is_valid_uri(&att.uri, MAX_NOTIFICATION_ATTACHMENT_URI_BYTES) {
         return Err(NvModStatus::InvalidArg);
     }
-    let allowed_scheme = att.uri.starts_with("file://")
-        || att.uri.starts_with("asset://")
-        || att.uri.starts_with("https://");
-    if !allowed_scheme {
-        return Err(NvModStatus::InvalidArg);
+    match attachment_target(&att.uri) {
+        Some(target) if is_valid_attachment_target(&att.uri, target) => {}
+        _ => return Err(NvModStatus::InvalidArg),
     }
     if let Some(mime) = att.mime_type.as_deref()
-        && (mime.is_empty() || mime.len() > 128 || has_disallowed_uri_chars(mime))
+        && (mime.is_empty()
+            || mime.len() > MAX_NOTIFICATION_MIME_TYPE_BYTES
+            || has_disallowed_uri_chars(mime)
+            || !has_visible_content(mime))
     {
         return Err(NvModStatus::InvalidArg);
     }
@@ -364,6 +391,27 @@ pub fn validate_notification_reply(reply: &str) -> Result<&str, NvModStatus> {
     Ok(reply)
 }
 
+/// Validates an inbound remote [`PushMessageRecord`] (`id`, optional `title`/`body`/`url`, and
+/// `data`) with zero heap allocation.
+#[inline]
+pub fn validate_push_message(msg: &PushMessageRecord) -> Result<(), NvModStatus> {
+    validate_notification_id(&msg.id)?;
+    if let Some(title) = msg.title.as_deref()
+        && (title.len() > MAX_NOTIFICATION_TITLE_BYTES || title.as_bytes().contains(&0))
+    {
+        return Err(NvModStatus::InvalidArg);
+    }
+    if let Some(body) = msg.body.as_deref()
+        && (body.len() > MAX_NOTIFICATION_BODY_BYTES || body.as_bytes().contains(&0))
+    {
+        return Err(NvModStatus::InvalidArg);
+    }
+    if let Some(url) = msg.url.as_deref() {
+        validate_notification_url(url)?;
+    }
+    validate_notification_data(&msg.data)
+}
+
 /// Validates a [`NotificationChannelSpec`] with zero heap allocation.
 #[inline]
 pub fn validate_notification_channel(ch: &NotificationChannelSpec) -> Result<(), NvModStatus> {
@@ -397,10 +445,7 @@ pub fn validate_push_register_config(cfg: &PushRegisterConfig) -> Result<(), NvM
         return Err(NvModStatus::InvalidArg);
     }
     if let Some(sw) = cfg.service_worker_path.as_deref()
-        && (sw.is_empty()
-            || sw.len() > MAX_NOTIFICATION_URL_BYTES
-            || has_disallowed_uri_chars(sw)
-            || is_forbidden_uri_scheme(sw))
+        && !is_valid_uri(sw, MAX_NOTIFICATION_URL_BYTES)
     {
         return Err(NvModStatus::InvalidArg);
     }

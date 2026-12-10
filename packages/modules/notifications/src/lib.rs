@@ -35,47 +35,49 @@ pub mod spec;
 pub mod validate;
 
 pub use contract::{
-    data_entry, is_in_notifications_contract_scope, sanitize_body, sanitize_notification_channel,
-    sanitize_notification_channel_if_unchecked, sanitize_notification_request,
-    sanitize_notification_request_if_unchecked, sanitize_single_line,
-    validate_notification_action, validate_notification_action_id,
+    MAX_NOTIFICATION_ACTION_ID_BYTES, MAX_NOTIFICATION_ACTION_LABEL_BYTES,
+    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENT_URI_BYTES, MAX_NOTIFICATION_ATTACHMENTS,
+    MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
+    MAX_NOTIFICATION_CHANNEL_ID_BYTES, MAX_NOTIFICATION_CHANNEL_NAME_BYTES,
+    MAX_NOTIFICATION_DATA_ENTRIES, MAX_NOTIFICATION_DATA_KEY_BYTES,
+    MAX_NOTIFICATION_DATA_VALUE_BYTES, MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_MIME_TYPE_BYTES,
+    MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_PENDING_LIST,
+    MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
+    MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
+    MAX_NOTIFICATION_URL_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY, NotificationsRules,
+    PendingNotificationEventQueue, PendingPushMessageQueue, data_entry, sanitize_body,
+    sanitize_notification_channel, sanitize_notification_channel_if_unchecked,
+    sanitize_notification_request, sanitize_notification_request_if_unchecked,
+    sanitize_single_line, validate_notification_action, validate_notification_action_id,
     validate_notification_attachment, validate_notification_channel,
     validate_notification_channel_id, validate_notification_channel_id_if_unchecked,
     validate_notification_data, validate_notification_id, validate_notification_id_if_unchecked,
     validate_notification_id_utf8, validate_notification_reply, validate_notification_request,
     validate_notification_tag, validate_notification_trigger, validate_notification_url,
-    validate_push_register_config, NotificationsRules, PendingNotificationEventQueue,
-    PendingPushMessageQueue, MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ACTION_ID_BYTES,
-    MAX_NOTIFICATION_ACTION_LABEL_BYTES, MAX_NOTIFICATION_ATTACHMENTS,
-    MAX_NOTIFICATION_ATTACHMENT_URI_BYTES, MAX_NOTIFICATION_BODY_BYTES,
-    MAX_NOTIFICATION_CHANNEL_DESC_BYTES, MAX_NOTIFICATION_CHANNEL_ID_BYTES,
-    MAX_NOTIFICATION_CHANNEL_NAME_BYTES, MAX_NOTIFICATION_DATA_ENTRIES,
-    MAX_NOTIFICATION_DATA_KEY_BYTES, MAX_NOTIFICATION_DATA_VALUE_BYTES,
-    MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_PENDING_LIST,
-    MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
-    MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
-    MAX_NOTIFICATION_URL_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY,
+    validate_push_message, validate_push_register_config,
+    validate_push_register_config_if_unchecked,
 };
 pub use memory::MemoryNotifications;
 #[cfg(feature = "native")]
 pub use native::NativeNotifications;
 pub use spec::{
-    box_notifications_host_ops, decode_notifications_clicked, decode_notifications_dismissed,
+    DirectNotificationsClient, ForegroundPresentation, NV_MOD_NOTIFICATIONS_SCHEMA_HASH,
+    NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationAction, NotificationActionKind,
+    NotificationAttachment, NotificationAttachmentKind, NotificationChannelSpec,
+    NotificationDataEntry, NotificationEventKind, NotificationEventRecord, NotificationPermission,
+    NotificationRequest, NotificationTrigger, NotificationTriggerKind, NotificationUrgency,
+    NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
+    NotificationsClickedEvent, NotificationsContract, NotificationsDismissedEvent,
+    NotificationsProvider, NotificationsPushReceivedEvent, NotificationsPushTokenChangedEvent,
+    NotificationsService, NvModNotificationsHostOps, PendingNotificationInfo, PushMessageRecord,
+    PushRegisterConfig, PushRegistration, PushTransportKind, box_notifications_host_ops,
+    decode_notifications_clicked, decode_notifications_dismissed,
     decode_notifications_push_received, decode_notifications_push_token_changed,
     emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
-    emit_notifications_push_token_changed, DirectNotificationsClient, ForegroundPresentation,
-    NotificationAction, NotificationActionKind, NotificationAttachment, NotificationAttachmentKind,
-    NotificationChannelSpec, NotificationDataEntry, NotificationEventKind, NotificationEventRecord,
-    NotificationPermission, NotificationRequest, NotificationTrigger, NotificationTriggerKind,
-    NotificationUrgency, NotificationsAsyncBackend, NotificationsBackend,
-    NotificationsCapabilities, NotificationsClickedEvent, NotificationsContract,
-    NotificationsDismissedEvent, NotificationsProvider, NotificationsPushReceivedEvent,
-    NotificationsPushTokenChangedEvent, NotificationsService, NvModNotificationsHostOps,
-    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
-    PushTransportKind, NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+    emit_notifications_push_token_changed,
 };
 
-use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_NOTIFICATIONS};
+use nativeview_host_services::{SLOT_NOTIFICATIONS, ServiceSlot, ServiceSlotId};
 
 /// Wire method ID for [`NotificationsBackend::capabilities`].
 pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_CAPABILITIES;
@@ -195,9 +197,14 @@ impl From<NotificationEventRecord> for NotificationEvent {
     }
 }
 
-impl From<NotificationEvent> for Option<NotificationEventRecord> {
+/// Converts an interaction event back into its wire record; remote push variants
+/// (`PushTokenChanged`, `PushReceived`) have no [`NotificationEventRecord`] form and are returned
+/// unchanged as the error.
+impl TryFrom<NotificationEvent> for NotificationEventRecord {
+    type Error = NotificationEvent;
+
     #[inline]
-    fn from(event: NotificationEvent) -> Self {
+    fn try_from(event: NotificationEvent) -> Result<Self, Self::Error> {
         match event {
             NotificationEvent::Clicked {
                 id,
@@ -206,7 +213,7 @@ impl From<NotificationEvent> for Option<NotificationEventRecord> {
                 url,
                 data,
                 is_remote,
-            } => Some(NotificationEventRecord {
+            } => Ok(Self {
                 kind: NotificationEventKind::Clicked,
                 id,
                 action_id,
@@ -216,7 +223,7 @@ impl From<NotificationEvent> for Option<NotificationEventRecord> {
                 data,
                 is_remote,
             }),
-            NotificationEvent::Dismissed { id } => Some(NotificationEventRecord {
+            NotificationEvent::Dismissed { id } => Ok(Self {
                 kind: NotificationEventKind::Dismissed,
                 id,
                 action_id: None,
@@ -234,7 +241,7 @@ impl From<NotificationEvent> for Option<NotificationEventRecord> {
                 url,
                 data,
                 is_remote,
-            } => Some(NotificationEventRecord {
+            } => Ok(Self {
                 kind: NotificationEventKind::Replied,
                 id,
                 action_id,
@@ -244,7 +251,10 @@ impl From<NotificationEvent> for Option<NotificationEventRecord> {
                 data,
                 is_remote,
             }),
-            NotificationEvent::PushTokenChanged(_) | NotificationEvent::PushReceived(_) => None,
+            push
+            @ (NotificationEvent::PushTokenChanged(_) | NotificationEvent::PushReceived(_)) => {
+                Err(push)
+            }
         }
     }
 }

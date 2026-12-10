@@ -33,20 +33,58 @@ inline void throw_if_status_error(int32_t rc, const char* context) {
   return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
 }
 
-inline void validate_id(std::string_view id) {
-  if (!nv_notif_validate_id(bytes_or_null(id), id.size())) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG,
-        "notification id must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
+/// Throws `NV_MOD_INVALID_ARG` with `message` unless `ok`.
+inline void require_valid(bool ok, const char* message) {
+  if (!ok) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, message);
   }
 }
 
+inline void validate_id(std::string_view id) {
+  require_valid(
+      nv_notif_validate_id(bytes_or_null(id), id.size()) != 0,
+      "notification id must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
+}
+
 inline void validate_tag(std::string_view tag) {
-  if (!nv_notif_validate_tag(bytes_or_null(tag), tag.size())) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG,
-        "notification tag must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
-  }
+  require_valid(
+      nv_notif_validate_tag(bytes_or_null(tag), tag.size()) != 0,
+      "notification tag must be 1..=128 valid UTF-8 bytes without whitespace/control/bidi");
+}
+
+inline void validate_channel_id(std::string_view id) {
+  require_valid(
+      nv_notif_validate_channel_id(bytes_or_null(id), id.size()) != 0,
+      "notification channel id must be 1..=64 valid UTF-8 bytes without whitespace/control/bidi");
+}
+
+[[nodiscard]] inline bool is_valid_text(std::string_view text, size_t max_bytes,
+                                        bool require_visible) noexcept {
+  return nv_notif_validate_text(bytes_or_null(text), text.size(), max_bytes,
+                                require_visible ? 1 : 0) != 0;
+}
+
+/// Ties the C11 `NV_NOTIF_TRIGGER_*` values in `validation.h` to the generated spec enum.
+[[nodiscard]] constexpr bool trigger_kind_matches(int c_value,
+                                                  nv::hybrid::NotificationTriggerKind kind) noexcept {
+  return c_value == static_cast<int>(kind);
+}
+static_assert(trigger_kind_matches(NV_NOTIF_TRIGGER_IMMEDIATE,
+                                   nv::hybrid::NotificationTriggerKind::Immediate));
+static_assert(trigger_kind_matches(NV_NOTIF_TRIGGER_DELAY_SECONDS,
+                                   nv::hybrid::NotificationTriggerKind::DelaySeconds));
+static_assert(trigger_kind_matches(NV_NOTIF_TRIGGER_UNIX_TIMESTAMP_MS,
+                                   nv::hybrid::NotificationTriggerKind::UnixTimestampMs));
+static_assert(trigger_kind_matches(NV_NOTIF_TRIGGER_CALENDAR_DAILY,
+                                   nv::hybrid::NotificationTriggerKind::CalendarDaily));
+static_assert(trigger_kind_matches(NV_NOTIF_TRIGGER_CALENDAR_WEEKLY,
+                                   nv::hybrid::NotificationTriggerKind::CalendarWeekly));
+
+inline void validate_trigger(const nv::hybrid::NotificationTrigger& trigger) {
+  require_valid(nv_notif_validate_trigger(static_cast<uint8_t>(trigger.kind), trigger.valueI64,
+                                          trigger.hour, trigger.minute, trigger.weekday,
+                                          trigger.repeats ? 1 : 0) != 0,
+                "notification trigger has out-of-range fields");
 }
 
 [[nodiscard]] inline std::string sanitize_single_line_str(std::string_view input) {
@@ -73,30 +111,81 @@ inline void validate_tag(std::string_view tag) {
   return out;
 }
 
-/// Zero-allocation stack-backed view of `NotificationRequest::actions`.
+/// Sanitizes optional single-line text, normalizing control-only/blank values to `nullopt`.
+[[nodiscard]] inline std::optional<std::string> sanitize_optional_line(
+    const std::optional<std::string>& input) {
+  if (!input.has_value()) return std::nullopt;
+  std::string clean = sanitize_single_line_str(*input);
+  if (!nv_notif_has_visible_content(bytes_or_null(clean), clean.size())) return std::nullopt;
+  return clean;
+}
+
+/// Zero-allocation stack-backed view of sanitized action labels.
 struct ActionSlicePack {
   std::array<const uint8_t*, NV_MAX_NOTIFICATION_ACTIONS> ptrs{};
   std::array<size_t, NV_MAX_NOTIFICATION_ACTIONS> lens{};
   size_t count = 0u;
 
-  static ActionSlicePack pack(const std::vector<std::string>& labels) {
-    if (labels.size() > NV_MAX_NOTIFICATION_ACTIONS) {
-      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification actions");
-    }
+  /// Points into `actions[i].label`; `actions` must outlive the pack and never reallocate.
+  static ActionSlicePack pack(const std::vector<nv::hybrid::NotificationAction>& actions) {
+    require_valid(actions.size() <= NV_MAX_NOTIFICATION_ACTIONS, "too many notification actions");
     ActionSlicePack out{};
-    out.count = labels.size();
+    out.count = actions.size();
     for (size_t i = 0u; i < out.count; ++i) {
-      if (!nv_notif_validate_text(
-              bytes_or_null(labels[i]), labels[i].size(),
-              NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
-        throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action label");
-      }
-      out.ptrs[i] = bytes_or_null(labels[i]);
-      out.lens[i] = labels[i].size();
+      out.ptrs[i] = bytes_or_null(actions[i].label);
+      out.lens[i] = actions[i].label.size();
     }
     return out;
   }
 };
+
+/// Validates one action (id, visible label, `TextInput`-only placeholder/submit label) and returns
+/// its sanitized copy with blank placeholder/submit label normalized to `nullopt`.
+[[nodiscard]] inline nv::hybrid::NotificationAction sanitize_action(
+    const nv::hybrid::NotificationAction& action) {
+  require_valid(nv_notif_validate_action_id(bytes_or_null(action.id), action.id.size()) != 0,
+                "invalid notification action id");
+  require_valid(is_valid_text(action.label, NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, true),
+                "invalid notification action label");
+  for (const auto* field : {&action.inputPlaceholder, &action.submitLabel}) {
+    require_valid(!field->has_value() ||
+                      is_valid_text(**field, NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, false),
+                  "invalid notification action input placeholder or submit label");
+  }
+  require_valid(action.kind != nv::hybrid::NotificationActionKind::Button ||
+                    (!action.inputPlaceholder.has_value() && !action.submitLabel.has_value()),
+                "button action must not set inputPlaceholder or submitLabel");
+  nv::hybrid::NotificationAction out = action;
+  out.label = sanitize_single_line_str(action.label);
+  out.inputPlaceholder = sanitize_optional_line(action.inputPlaceholder);
+  out.submitLabel = sanitize_optional_line(action.submitLabel);
+  return out;
+}
+
+inline void validate_attachment(const nv::hybrid::NotificationAttachment& att) {
+  require_valid(nv_notif_validate_attachment_uri(bytes_or_null(att.uri), att.uri.size()) != 0,
+                "attachment uri must be a non-empty file://, asset://, or https:// URI");
+  require_valid(!att.mimeType.has_value() ||
+                    nv_notif_validate_mime_type(bytes_or_null(*att.mimeType),
+                                                att.mimeType->size()) != 0,
+                "invalid notification attachment mimeType");
+}
+
+/// Validates bounded metadata entries and returns them with sanitized values.
+[[nodiscard]] inline std::vector<nv::hybrid::NotificationDataEntry> sanitize_data(
+    const std::vector<nv::hybrid::NotificationDataEntry>& entries) {
+  require_valid(entries.size() <= NV_MAX_NOTIFICATION_DATA_ENTRIES,
+                "too many notification data entries");
+  std::vector<nv::hybrid::NotificationDataEntry> out;
+  out.reserve(entries.size());
+  for (const auto& entry : entries) {
+    require_valid(nv_notif_validate_data_entry(bytes_or_null(entry.key), entry.key.size(),
+                                               bytes_or_null(entry.value), entry.value.size()) != 0,
+                  "invalid notification data entry");
+    out.push_back({entry.key, sanitize_body_str(entry.value)});
+  }
+  return out;
+}
 
 /// Validated & sanitized notification request owned by C++ host wrappers before calling C cores.
 struct SanitizedShowRequest {
@@ -105,79 +194,98 @@ struct SanitizedShowRequest {
   std::string body;
   std::optional<std::string> subtitle;
   std::optional<std::string> tag;
-  std::vector<std::string> action_labels;
+  std::optional<std::string> channel_id;
+  std::optional<std::string> url;
+  std::optional<nv::hybrid::NotificationTrigger> trigger;
+  std::vector<nv::hybrid::NotificationAction> action_specs;
+  std::vector<nv::hybrid::NotificationAttachment> attachments;
+  std::vector<nv::hybrid::NotificationDataEntry> data;
+  /// Label views into `action_specs` for the C cores.
   ActionSlicePack actions{};
 };
 
+/// Mirrors Rust `sanitize_notification_request`: validates every v2 field, then strips
+/// control/Bidi characters and normalizes blank optional text to `nullopt`.
 [[nodiscard]] inline SanitizedShowRequest sanitize_show_request(
     const nv::hybrid::NotificationRequest& request) {
   validate_id(request.id);
-  if (!nv_notif_validate_text(
-          bytes_or_null(request.title), request.title.size(), NV_MAX_NOTIFICATION_TITLE_BYTES, 1)) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification title");
-  }
-  if (!nv_notif_validate_text(
-          bytes_or_null(request.body), request.body.size(), NV_MAX_NOTIFICATION_BODY_BYTES, 0)) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification body");
-  }
-  if (request.subtitle.has_value() &&
-      !nv_notif_validate_text(
-          bytes_or_null(*request.subtitle), request.subtitle->size(),
-          NV_MAX_NOTIFICATION_SUBTITLE_BYTES, 0)) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification subtitle");
-  }
-  if (request.tag.has_value()) {
-    validate_tag(*request.tag);
-  }
-  if (request.actions.size() > NV_MAX_NOTIFICATION_ACTIONS) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification actions");
-  }
+  require_valid(is_valid_text(request.title, NV_MAX_NOTIFICATION_TITLE_BYTES, true),
+                "invalid notification title");
+  require_valid(is_valid_text(request.body, NV_MAX_NOTIFICATION_BODY_BYTES, false),
+                "invalid notification body");
+  require_valid(!request.subtitle.has_value() ||
+                    is_valid_text(*request.subtitle, NV_MAX_NOTIFICATION_SUBTITLE_BYTES, false),
+                "invalid notification subtitle");
+  if (request.tag.has_value()) validate_tag(*request.tag);
+  if (request.channelId.has_value()) validate_channel_id(*request.channelId);
+  require_valid(!request.url.has_value() ||
+                    nv_notif_validate_url(bytes_or_null(*request.url), request.url->size()) != 0,
+                "notification url must be a non-empty URI without control characters, edge "
+                "whitespace, or javascript:/vbscript:/data: schemes");
+  if (request.trigger.has_value()) validate_trigger(*request.trigger);
+  require_valid(request.actions.size() <= NV_MAX_NOTIFICATION_ACTIONS,
+                "too many notification actions");
+  require_valid(request.attachments.size() <= NV_MAX_NOTIFICATION_ATTACHMENTS,
+                "too many notification attachments");
+  for (const auto& att : request.attachments) validate_attachment(att);
 
   SanitizedShowRequest out{};
+  out.action_specs.reserve(request.actions.size());
+  for (size_t i = 0u; i < request.actions.size(); ++i) {
+    for (size_t j = 0u; j < i; ++j) {
+      require_valid(request.actions[j].id != request.actions[i].id,
+                    "duplicate notification action id");
+    }
+    out.action_specs.push_back(sanitize_action(request.actions[i]));
+  }
+  out.data = sanitize_data(request.data);
   out.id = request.id;
   out.title = sanitize_single_line_str(request.title);
   out.body = sanitize_body_str(request.body);
-  if (request.subtitle.has_value()) {
-    std::string clean_sub = sanitize_single_line_str(*request.subtitle);
-    if (nv_notif_has_visible_content(bytes_or_null(clean_sub), clean_sub.size())) {
-      out.subtitle = std::move(clean_sub);
-    }
-  }
-  if (request.tag.has_value()) {
-    out.tag = *request.tag;
-  }
-  out.action_labels.reserve(request.actions.size());
-  for (const auto& action : request.actions) {
-    if (!nv_notif_validate_identifier(
-            bytes_or_null(action.id), action.id.size(), NV_MAX_NOTIFICATION_ACTION_ID_BYTES)) {
-      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action id");
-    }
-    if (!nv_notif_validate_text(
-            bytes_or_null(action.label), action.label.size(),
-            NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
-      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action label");
-    }
-    out.action_labels.push_back(sanitize_single_line_str(action.label));
-  }
-  out.actions = ActionSlicePack::pack(out.action_labels);
+  out.subtitle = sanitize_optional_line(request.subtitle);
+  out.tag = request.tag;
+  out.channel_id = request.channelId;
+  out.url = request.url;
+  out.trigger = request.trigger;
+  out.attachments = request.attachments;
+  out.actions = ActionSlicePack::pack(out.action_specs);
+  return out;
+}
+
+/// Mirrors Rust `sanitize_notification_channel`: validates id/name/description/group id and returns
+/// the channel with a sanitized name and blank description normalized to `nullopt`.
+[[nodiscard]] inline nv::hybrid::NotificationChannelSpec sanitize_channel_spec(
+    const nv::hybrid::NotificationChannelSpec& channel) {
+  validate_channel_id(channel.id);
+  require_valid(is_valid_text(channel.name, NV_MAX_NOTIFICATION_CHANNEL_NAME_BYTES, true),
+                "invalid notification channel name");
+  require_valid(!channel.description.has_value() ||
+                    is_valid_text(*channel.description, NV_MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
+                                  false),
+                "invalid notification channel description");
+  if (channel.groupId.has_value()) validate_channel_id(*channel.groupId);
+  nv::hybrid::NotificationChannelSpec out = channel;
+  out.name = sanitize_single_line_str(channel.name);
+  out.description = sanitize_optional_line(channel.description);
   return out;
 }
 
 /// Thread-safe bounded FIFO event ring + optional Direct-FFI push event sink shared by Apple,
 /// Linux, and Windows C++ notification hosts.
 ///
-/// `set_event_sink` blocks until all in-flight emits on other threads return (while allowing
-/// re-entrant clears from inside `emit_fn` without self-deadlock).
+/// `set_event_sink` blocks until every in-flight emit on other threads returns, so the previous
+/// `sink_ctx` may be freed as soon as it returns. It waits on every call (a concurrent second clear
+/// must not return early while an emit started under the first sink still runs) and excludes only
+/// this thread's own emit frames, tracked per ring on a per-thread stack, so re-entrant clears from
+/// inside `emit_fn` (including via another ring: `ring_1 -> ring_2 -> ring_1.set_event_sink`)
+/// never self-deadlock.
 class PendingEventRing final {
  public:
   void set_event_sink(NvDirectEventSink sink) noexcept {
-    const size_t self_depth = (tls_owner() == this) ? tls_depth() : 0u;
+    const size_t own_emits = emits_on_this_thread();
     std::unique_lock<std::mutex> lock(mu_);
-    const bool had_prev = (sink_.emit_fn != nullptr);
     sink_ = sink;
-    if (had_prev) {
-      cv_.wait(lock, [this, self_depth]() noexcept { return in_flight_emits_ <= self_depth; });
-    }
+    cv_.wait(lock, [this, own_emits]() noexcept { return in_flight_emits_ <= own_emits; });
   }
 
   void push(uint8_t kind_raw, const uint8_t* id_ptr, size_t id_len, uint32_t action_index_raw,
@@ -186,7 +294,6 @@ class PendingEventRing final {
     if (!nv::hybrid::is_valid_NotificationEventKind(kind_raw)) return;
     try {
       const auto kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
-      std::string id_str(reinterpret_cast<const char*>(id_ptr), id_len);
       std::optional<uint32_t> action_idx;
       if ((kind == nv::hybrid::NotificationEventKind::Clicked ||
            kind == nv::hybrid::NotificationEventKind::Replied) &&
@@ -196,8 +303,10 @@ class PendingEventRing final {
       }
       nv::hybrid::NotificationEventRecord rec{};
       rec.kind = kind;
-      rec.id = id_str;
+      rec.id = std::string(reinterpret_cast<const char*>(id_ptr), id_len);
       rec.actionIndex = action_idx;
+      // Reserve the stack slot first so `EmitGuard` can never throw after `in_flight_emits_` grows.
+      active_emits().reserve(active_emits().size() + 1u);
       NvDirectEventSink sink{nullptr, nullptr};
       {
         std::lock_guard<std::mutex> lock(mu_);
@@ -213,11 +322,10 @@ class PendingEventRing final {
       if (sink.emit_fn != nullptr) {
         EmitGuard guard(*this);
         constexpr NvSurfaceToken kBroadcast{0u, 0u};
-        if (kind == nv::hybrid::NotificationEventKind::Clicked ||
-            kind == nv::hybrid::NotificationEventKind::Replied) {
+        if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, rec.id);
+        } else {
           (void)nv::hybrid::NotificationsHostRegistration::pushClicked(sink, kBroadcast, rec);
-        } else if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
-          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, id_str);
         }
       }
     } catch (...) {
@@ -241,30 +349,28 @@ class PendingEventRing final {
   }
 
  private:
-  static const PendingEventRing*& tls_owner() noexcept {
-    static thread_local const PendingEventRing* owner = nullptr;
-    return owner;
+  /// Rings whose emits are on this thread's stack, innermost last.
+  static std::vector<const PendingEventRing*>& active_emits() noexcept {
+    static thread_local std::vector<const PendingEventRing*> stack;
+    return stack;
   }
 
-  static size_t& tls_depth() noexcept {
-    static thread_local size_t depth = 0u;
-    return depth;
+  [[nodiscard]] size_t emits_on_this_thread() const noexcept {
+    size_t n = 0u;
+    for (const PendingEventRing* owner : active_emits()) {
+      if (owner == this) ++n;
+    }
+    return n;
   }
 
   struct EmitGuard final {
     PendingEventRing& ring;
-    const PendingEventRing* prev_owner;
-    size_t prev_depth;
 
-    explicit EmitGuard(PendingEventRing& r) noexcept
-        : ring(r), prev_owner(tls_owner()), prev_depth(tls_depth()) {
-      tls_owner() = &ring;
-      tls_depth() = (prev_owner == &ring) ? (prev_depth + 1u) : 1u;
-    }
+    /// Requires a reserved slot in `active_emits()` (never reallocates, never throws).
+    explicit EmitGuard(PendingEventRing& r) noexcept : ring(r) { active_emits().push_back(&ring); }
 
     ~EmitGuard() noexcept {
-      tls_owner() = prev_owner;
-      tls_depth() = prev_depth;
+      active_emits().pop_back();
       std::lock_guard<std::mutex> lock(ring.mu_);
       ring.in_flight_emits_ -= 1u;
       ring.cv_.notify_all();

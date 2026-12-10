@@ -7,14 +7,14 @@
 
 use std::cell::Cell;
 
-use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nativeview_abi::NvModStatus;
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
+pub use crate::queues::{PendingNotificationEventQueue, PendingPushMessageQueue, data_entry};
 use crate::spec::{
     NotificationChannelSpec, NotificationRequest, NotificationsContract, PushRegisterConfig,
     PushRegistration,
 };
-pub use crate::queues::{data_entry, PendingNotificationEventQueue, PendingPushMessageQueue};
 pub use crate::validate::{
     sanitize_body, sanitize_notification_channel, sanitize_notification_request,
     sanitize_single_line, validate_notification_action, validate_notification_action_id,
@@ -22,7 +22,7 @@ pub use crate::validate::{
     validate_notification_channel_id, validate_notification_data, validate_notification_id,
     validate_notification_id_utf8, validate_notification_reply, validate_notification_request,
     validate_notification_tag, validate_notification_trigger, validate_notification_url,
-    validate_push_register_config,
+    validate_push_message, validate_push_register_config,
 };
 
 nativeview_abi::nv_policy! {
@@ -84,6 +84,8 @@ nativeview_abi::nv_policy! {
     pub const MAX_NOTIFICATION_DATA_KEY_BYTES: usize = 64;
     /// Maximum UTF-8 byte length of one metadata value.
     pub const MAX_NOTIFICATION_DATA_VALUE_BYTES: usize = 512;
+    /// Maximum UTF-8 byte length of an attachment MIME type hint (e.g. `"image/png"`).
+    pub const MAX_NOTIFICATION_MIME_TYPE_BYTES: usize = 128;
     /// Maximum UTF-8 byte length of a remote push token, endpoint, or VAPID key.
     pub const MAX_NOTIFICATION_PUSH_TOKEN_BYTES: usize = 4_096;
     /// Maximum number of scheduled notifications tracked/returned by `list_pending`.
@@ -93,75 +95,107 @@ nativeview_abi::nv_policy! {
 /// Maximum number of queued click/dismiss events retained in [`PendingNotificationEventQueue`].
 pub const MAX_PENDING_EVENTS: usize = MAX_NOTIFICATION_PENDING_EVENTS;
 
-thread_local! {
-    static IN_CONTRACT_SCOPE: Cell<bool> = const { Cell::new(false) };
+/// Contract method whose argument was just validated by [`NotificationsRules`] on this thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ValidatedArg {
+    None,
+    Request,
+    Channel,
+    NotificationId,
+    ChannelId,
+    PushConfig,
 }
 
-struct ContractScopeGuard(bool);
+thread_local! {
+    static VALIDATED_ARG: Cell<ValidatedArg> = const { Cell::new(ValidatedArg::None) };
+}
+
+/// Marks the argument of one contract method as validated for the duration of `next(..)`.
+struct ContractScopeGuard(ValidatedArg);
 
 impl ContractScopeGuard {
     #[inline]
-    fn enter() -> Self {
-        let prev = IN_CONTRACT_SCOPE.with(|flag| flag.replace(true));
-        Self(prev)
+    fn enter(arg: ValidatedArg) -> Self {
+        Self(VALIDATED_ARG.with(|slot| slot.replace(arg)))
     }
 }
 
 impl Drop for ContractScopeGuard {
     #[inline]
     fn drop(&mut self) {
-        IN_CONTRACT_SCOPE.with(|flag| flag.set(self.0));
+        VALIDATED_ARG.with(|slot| slot.set(self.0));
     }
 }
 
-/// Returns `true` when executing inside a [`NotificationsRules`] contract hook on this thread,
-/// letting backend implementations skip redundant second-pass validation/sanitization.
+/// Consumes the one-shot "already validated" marker for `arg`.
+///
+/// Returns `true` only for the first backend check of the same method kind directly inside a
+/// [`NotificationsRules`] hook; nested calls (another method, another host, or a second call of the
+/// same method) observe the cleared marker and validate again.
 #[inline]
-pub fn is_in_notifications_contract_scope() -> bool {
-    IN_CONTRACT_SCOPE.with(Cell::get)
+fn take_validated(arg: ValidatedArg) -> bool {
+    VALIDATED_ARG.with(|slot| {
+        let hit = slot.get() == arg;
+        if hit {
+            slot.set(ValidatedArg::None);
+        }
+        hit
+    })
 }
 
-/// Sanitizes `req` unless the current thread is already inside [`NotificationsRules::schedule_or_show`].
+/// Sanitizes `req` unless it was just validated by [`NotificationsRules::schedule_or_show`].
 #[inline]
 pub fn sanitize_notification_request_if_unchecked(
     req: NotificationRequest,
 ) -> Result<NotificationRequest, NvModStatus> {
-    if is_in_notifications_contract_scope() {
+    if take_validated(ValidatedArg::Request) {
         Ok(req)
     } else {
         sanitize_notification_request(req)
     }
 }
 
-/// Sanitizes `ch` unless the current thread is already inside [`NotificationsRules::upsert_channel`].
+/// Sanitizes `ch` unless it was just validated by [`NotificationsRules::upsert_channel`].
 #[inline]
 pub fn sanitize_notification_channel_if_unchecked(
     ch: NotificationChannelSpec,
 ) -> Result<NotificationChannelSpec, NvModStatus> {
-    if is_in_notifications_contract_scope() {
+    if take_validated(ValidatedArg::Channel) {
         Ok(ch)
     } else {
         sanitize_notification_channel(ch)
     }
 }
 
-/// Validates `id` unless the current thread is already inside [`NotificationsRules::cancel_notification`].
+/// Validates `id` unless it was just validated by [`NotificationsRules::cancel_notification`].
 #[inline]
 pub fn validate_notification_id_if_unchecked(id: &str) -> Result<&str, NvModStatus> {
-    if is_in_notifications_contract_scope() {
+    if take_validated(ValidatedArg::NotificationId) {
         Ok(id)
     } else {
         validate_notification_id(id)
     }
 }
 
-/// Validates `channel_id` unless already inside [`NotificationsRules::delete_channel`].
+/// Validates `channel_id` unless it was just validated by [`NotificationsRules::delete_channel`].
 #[inline]
 pub fn validate_notification_channel_id_if_unchecked(id: &str) -> Result<&str, NvModStatus> {
-    if is_in_notifications_contract_scope() {
+    if take_validated(ValidatedArg::ChannelId) {
         Ok(id)
     } else {
         validate_notification_channel_id(id)
+    }
+}
+
+/// Validates `cfg` unless it was just validated by [`NotificationsRules::register_push`].
+#[inline]
+pub fn validate_push_register_config_if_unchecked(
+    cfg: &PushRegisterConfig,
+) -> Result<(), NvModStatus> {
+    if take_validated(ValidatedArg::PushConfig) {
+        Ok(())
+    } else {
+        validate_push_register_config(cfg)
     }
 }
 
@@ -177,8 +211,8 @@ impl NotificationsContract for NotificationsRules {
         request: NotificationRequest,
         mut next: impl FnMut(NotificationRequest) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        let clean = sanitize_notification_request_if_unchecked(request)?;
-        let _guard = ContractScopeGuard::enter();
+        let clean = sanitize_notification_request(request)?;
+        let _guard = ContractScopeGuard::enter(ValidatedArg::Request);
         next(clean)
     }
 
@@ -187,8 +221,8 @@ impl NotificationsContract for NotificationsRules {
         id: &str,
         mut next: impl FnMut(&str) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        let valid = validate_notification_id_if_unchecked(id)?;
-        let _guard = ContractScopeGuard::enter();
+        let valid = validate_notification_id(id)?;
+        let _guard = ContractScopeGuard::enter(ValidatedArg::NotificationId);
         next(valid)
     }
 
@@ -197,8 +231,8 @@ impl NotificationsContract for NotificationsRules {
         channel: NotificationChannelSpec,
         mut next: impl FnMut(NotificationChannelSpec) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        let clean = sanitize_notification_channel_if_unchecked(channel)?;
-        let _guard = ContractScopeGuard::enter();
+        let clean = sanitize_notification_channel(channel)?;
+        let _guard = ContractScopeGuard::enter(ValidatedArg::Channel);
         next(clean)
     }
 
@@ -207,8 +241,8 @@ impl NotificationsContract for NotificationsRules {
         channel_id: &str,
         mut next: impl FnMut(&str) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        let valid = validate_notification_channel_id_if_unchecked(channel_id)?;
-        let _guard = ContractScopeGuard::enter();
+        let valid = validate_notification_channel_id(channel_id)?;
+        let _guard = ContractScopeGuard::enter(ValidatedArg::ChannelId);
         next(valid)
     }
 
@@ -225,7 +259,7 @@ impl NotificationsContract for NotificationsRules {
             on_done(Err(err));
             return None;
         }
-        let _guard = ContractScopeGuard::enter();
+        let _guard = ContractScopeGuard::enter(ValidatedArg::PushConfig);
         next(config, on_done)
     }
 }
@@ -244,27 +278,82 @@ mod tests {
             return;
         };
         for (name, val) in [
-            ("NV_MAX_NOTIFICATION_PENDING_EVENTS", MAX_NOTIFICATION_PENDING_EVENTS),
+            (
+                "NV_MAX_NOTIFICATION_PENDING_EVENTS",
+                MAX_NOTIFICATION_PENDING_EVENTS,
+            ),
             ("NV_MAX_NOTIFICATION_ACTIONS", MAX_NOTIFICATION_ACTIONS),
             ("NV_MAX_NOTIFICATION_ID_BYTES", MAX_NOTIFICATION_ID_BYTES),
-            ("NV_MAX_NOTIFICATION_TITLE_BYTES", MAX_NOTIFICATION_TITLE_BYTES),
-            ("NV_MAX_NOTIFICATION_BODY_BYTES", MAX_NOTIFICATION_BODY_BYTES),
-            ("NV_MAX_NOTIFICATION_SUBTITLE_BYTES", MAX_NOTIFICATION_SUBTITLE_BYTES),
+            (
+                "NV_MAX_NOTIFICATION_TITLE_BYTES",
+                MAX_NOTIFICATION_TITLE_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_BODY_BYTES",
+                MAX_NOTIFICATION_BODY_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_SUBTITLE_BYTES",
+                MAX_NOTIFICATION_SUBTITLE_BYTES,
+            ),
             ("NV_MAX_NOTIFICATION_TAG_BYTES", MAX_NOTIFICATION_TAG_BYTES),
-            ("NV_MAX_NOTIFICATION_ACTION_ID_BYTES", MAX_NOTIFICATION_ACTION_ID_BYTES),
-            ("NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES", MAX_NOTIFICATION_ACTION_LABEL_BYTES),
-            ("NV_MAX_NOTIFICATION_REPLY_BYTES", MAX_NOTIFICATION_REPLY_BYTES),
-            ("NV_MAX_NOTIFICATION_ATTACHMENTS", MAX_NOTIFICATION_ATTACHMENTS),
-            ("NV_MAX_NOTIFICATION_ATTACHMENT_URI_BYTES", MAX_NOTIFICATION_ATTACHMENT_URI_BYTES),
+            (
+                "NV_MAX_NOTIFICATION_ACTION_ID_BYTES",
+                MAX_NOTIFICATION_ACTION_ID_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES",
+                MAX_NOTIFICATION_ACTION_LABEL_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_REPLY_BYTES",
+                MAX_NOTIFICATION_REPLY_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_ATTACHMENTS",
+                MAX_NOTIFICATION_ATTACHMENTS,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_ATTACHMENT_URI_BYTES",
+                MAX_NOTIFICATION_ATTACHMENT_URI_BYTES,
+            ),
             ("NV_MAX_NOTIFICATION_URL_BYTES", MAX_NOTIFICATION_URL_BYTES),
-            ("NV_MAX_NOTIFICATION_CHANNEL_ID_BYTES", MAX_NOTIFICATION_CHANNEL_ID_BYTES),
-            ("NV_MAX_NOTIFICATION_CHANNEL_NAME_BYTES", MAX_NOTIFICATION_CHANNEL_NAME_BYTES),
-            ("NV_MAX_NOTIFICATION_CHANNEL_DESC_BYTES", MAX_NOTIFICATION_CHANNEL_DESC_BYTES),
-            ("NV_MAX_NOTIFICATION_DATA_ENTRIES", MAX_NOTIFICATION_DATA_ENTRIES),
-            ("NV_MAX_NOTIFICATION_DATA_KEY_BYTES", MAX_NOTIFICATION_DATA_KEY_BYTES),
-            ("NV_MAX_NOTIFICATION_DATA_VALUE_BYTES", MAX_NOTIFICATION_DATA_VALUE_BYTES),
-            ("NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES", MAX_NOTIFICATION_PUSH_TOKEN_BYTES),
-            ("NV_MAX_NOTIFICATION_PENDING_LIST", MAX_NOTIFICATION_PENDING_LIST),
+            (
+                "NV_MAX_NOTIFICATION_CHANNEL_ID_BYTES",
+                MAX_NOTIFICATION_CHANNEL_ID_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_CHANNEL_NAME_BYTES",
+                MAX_NOTIFICATION_CHANNEL_NAME_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_CHANNEL_DESC_BYTES",
+                MAX_NOTIFICATION_CHANNEL_DESC_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_DATA_ENTRIES",
+                MAX_NOTIFICATION_DATA_ENTRIES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_DATA_KEY_BYTES",
+                MAX_NOTIFICATION_DATA_KEY_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_DATA_VALUE_BYTES",
+                MAX_NOTIFICATION_DATA_VALUE_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_MIME_TYPE_BYTES",
+                MAX_NOTIFICATION_MIME_TYPE_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES",
+                MAX_NOTIFICATION_PUSH_TOKEN_BYTES,
+            ),
+            (
+                "NV_MAX_NOTIFICATION_PENDING_LIST",
+                MAX_NOTIFICATION_PENDING_LIST,
+            ),
         ] {
             let expected = format!("#define {name} {val}u");
             assert!(

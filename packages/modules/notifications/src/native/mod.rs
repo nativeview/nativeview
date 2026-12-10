@@ -1,23 +1,24 @@
 //! Native OS notifications backend wrapping the canonical Apple (`UNUserNotificationCenter`),
 //! Linux (`org.freedesktop.Notifications` / Portal over pure `GIO`), and Windows cores.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex};
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
+    MAX_NOTIFICATION_ACTIONS, PendingNotificationEventQueue, PendingPushMessageQueue,
     sanitize_notification_channel_if_unchecked, sanitize_notification_request_if_unchecked,
     validate_notification_channel_id_if_unchecked, validate_notification_id_if_unchecked,
-    PendingNotificationEventQueue, PendingPushMessageQueue, MAX_NOTIFICATION_ACTIONS,
+    validate_push_register_config_if_unchecked,
 };
 use crate::spec::{
-    emit_notifications_clicked, emit_notifications_dismissed, ForegroundPresentation,
-    NotificationChannelSpec, NotificationEventKind, NotificationEventRecord,
-    NotificationPermission, NotificationRequest, NotificationsAsyncBackend, NotificationsBackend,
-    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
-    PushRegistration, PushTransportKind,
+    ForegroundPresentation, NotificationChannelSpec, NotificationEventKind,
+    NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
+    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
+    emit_notifications_clicked, emit_notifications_dismissed,
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -39,8 +40,16 @@ use windows as platform;
 mod tests;
 
 thread_local! {
-    static ACTIVE_SINK_OWNER: Cell<usize> = const { Cell::new(0) };
-    static ACTIVE_SINK_DEPTH: Cell<usize> = const { Cell::new(0) };
+    /// Owners (`NativeNotificationsInner` addresses) of the emits currently on this thread's stack,
+    /// innermost last. A stack (not a single slot) keeps nested cross-instance emits
+    /// (`host_1 -> host_2 -> host_1.set_event_sink(None)`) from miscounting this thread's own frames.
+    static ACTIVE_EMITS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Number of emits owned by `owner` that are on the current thread's stack.
+#[inline]
+fn emits_on_this_thread(owner: usize) -> usize {
+    ACTIVE_EMITS.with(|stack| stack.borrow().iter().filter(|&&o| o == owner).count())
 }
 
 struct EventSinkState {
@@ -48,16 +57,24 @@ struct EventSinkState {
     in_flight_emits: usize,
 }
 
+/// Pops this emit from [`ACTIVE_EMITS`] and releases its in-flight slot, waking drain waiters.
 struct EmitScopeGuard<'a> {
     inner: &'a NativeNotificationsInner,
-    prev_owner: usize,
-    prev_depth: usize,
+}
+
+impl<'a> EmitScopeGuard<'a> {
+    /// Registers an emit already counted in `in_flight_emits` on this thread's stack.
+    fn enter(inner: &'a NativeNotificationsInner) -> Self {
+        ACTIVE_EMITS.with(|stack| stack.borrow_mut().push(inner.owner_addr()));
+        Self { inner }
+    }
 }
 
 impl Drop for EmitScopeGuard<'_> {
     fn drop(&mut self) {
-        ACTIVE_SINK_OWNER.with(|o| o.set(self.prev_owner));
-        ACTIVE_SINK_DEPTH.with(|d| d.set(self.prev_depth));
+        ACTIVE_EMITS.with(|stack| {
+            let _ = stack.borrow_mut().pop();
+        });
         let mut state = self
             .inner
             .event_sink
@@ -81,24 +98,21 @@ impl NativeNotificationsInner {
         std::ptr::from_ref(self) as usize
     }
 
+    /// Replaces the push sink and blocks until every emit on other threads has returned, so the
+    /// previous `sink_ctx` may be freed as soon as this returns.
+    ///
+    /// Waits on every call (not only when a sink was present): a concurrent second clear must not
+    /// return while an emit started under the first sink is still running. Emits on this thread's
+    /// own stack (re-entrant calls from inside `emit_fn`) are excluded to avoid self-deadlock.
     pub(crate) fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
-        let self_owner = self.owner_addr();
-        let self_depth = ACTIVE_SINK_OWNER.with(|o| {
-            if o.get() == self_owner {
-                ACTIVE_SINK_DEPTH.with(Cell::get)
-            } else {
-                0
-            }
-        });
+        let own_emits = emits_on_this_thread(self.owner_addr());
         let mut state = self.event_sink.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::mem::replace(&mut state.sink, sink);
-        if prev.is_some() {
-            while state.in_flight_emits > self_depth {
-                state = self
-                    .event_sink_cond
-                    .wait(state)
-                    .unwrap_or_else(|e| e.into_inner());
-            }
+        state.sink = sink;
+        while state.in_flight_emits > own_emits {
+            state = self
+                .event_sink_cond
+                .wait(state)
+                .unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -108,30 +122,27 @@ impl NativeNotificationsInner {
         id: &str,
         action_index: Option<u32>,
     ) {
-        let clamped_action = match kind {
-            NotificationEventKind::Clicked | NotificationEventKind::Replied => action_index,
-            NotificationEventKind::Dismissed => None,
-        };
-        let record = NotificationEventRecord {
+        self.on_os_event_record(NotificationEventRecord {
             kind,
             id: id.to_owned(),
             action_id: None,
-            action_index: clamped_action,
+            action_index,
             reply_text: None,
             url: None,
             data: Vec::new(),
             is_remote: false,
-        };
-        self.on_os_event_record(record);
+        });
     }
 
+    /// Queues `record` (validated and normalized) and forwards the queued copy to the push sink.
     pub(crate) fn on_os_event_record(&self, record: NotificationEventRecord) {
-        {
+        let record = {
             let mut q = self.events.lock().unwrap_or_else(|e| e.into_inner());
-            if q.push_record(record.clone()).is_err() {
-                return;
+            match q.push_record(record) {
+                Ok(stored) => stored.clone(),
+                Err(_) => return,
             }
-        }
+        };
         let sink = {
             let mut state = self.event_sink.lock().unwrap_or_else(|e| e.into_inner());
             let Some(sink) = state.sink else {
@@ -140,18 +151,7 @@ impl NativeNotificationsInner {
             state.in_flight_emits += 1;
             sink
         };
-        let self_owner = self.owner_addr();
-        let prev_owner = ACTIVE_SINK_OWNER.with(|o| o.replace(self_owner));
-        let prev_depth = ACTIVE_SINK_DEPTH.with(|d| {
-            let prev = d.get();
-            d.set(if prev_owner == self_owner { prev + 1 } else { 1 });
-            prev
-        });
-        let _guard = EmitScopeGuard {
-            inner: self,
-            prev_owner,
-            prev_depth,
-        };
+        let _guard = EmitScopeGuard::enter(self);
         match record.kind {
             NotificationEventKind::Clicked | NotificationEventKind::Replied => {
                 let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
@@ -246,40 +246,19 @@ impl NativeNotifications {
 
 impl NotificationsBackend for NativeNotifications {
     fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        // Remote push is not wired on any native desktop/Apple leaf yet: `supports_remote_push`
+        // stays `false` and `push_transport` stays the default `PushTransportKind::None`.
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
         {
             Ok(NotificationsCapabilities {
                 supports_action_buttons: true,
                 max_actions: MAX_NOTIFICATION_ACTIONS as u8,
-                push_transport: PushTransportKind::Apns,
                 ..NotificationsCapabilities::default()
             })
         }
-        #[cfg(target_os = "linux")]
-        {
-            Ok(NotificationsCapabilities {
-                supports_action_buttons: true,
-                max_actions: MAX_NOTIFICATION_ACTIONS as u8,
-                push_transport: PushTransportKind::None,
-                ..NotificationsCapabilities::default()
-            })
-        }
-        #[cfg(target_os = "windows")]
-        {
-            Ok(NotificationsCapabilities {
-                push_transport: PushTransportKind::None,
-                ..NotificationsCapabilities::default()
-            })
-        }
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "linux",
-            target_os = "windows"
-        )))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
         {
             let _ = MAX_NOTIFICATION_ACTIONS;
-            let _ = PushTransportKind::None;
             Ok(NotificationsCapabilities::default())
         }
     }
@@ -452,10 +431,12 @@ impl NotificationsAsyncBackend for NativeNotifications {
 
     fn register_push(
         &self,
-        _config: PushRegisterConfig,
+        config: PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(Err(NvModStatus::Unsupported));
+        on_done(
+            validate_push_register_config_if_unchecked(&config).and(Err(NvModStatus::Unsupported)),
+        );
         None
     }
 
