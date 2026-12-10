@@ -67,6 +67,33 @@ pub trait CompositorFrameHooks: StackingOverrides {
     fn resolve_rect(&self, _node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
         base
     }
+
+    /// Returns `true` when any hook currently promotes a node into the top layer
+    /// (`OVERRIDE_TOP_LAYER_PROMOTE`); `false` skips every per-node promotion query.
+    #[inline]
+    fn has_top_layer_promotions(&self) -> bool {
+        false
+    }
+
+    /// Returns `true` when `node` paints as an extra top-layer root above every open overlay,
+    /// escaping ancestor clips and stacking contexts while keeping its layout rect.
+    ///
+    /// Promotion changes the stacking plan: hooks must request a full scene resync whenever the
+    /// set of promoted nodes changes.
+    #[inline]
+    fn is_top_layer_promoted(&self, _node: NodeId) -> bool {
+        false
+    }
+
+    /// Returns `node`'s live clip override (`OVERRIDE_CLIP_RECT`) as `(rect, corner radius)`, the
+    /// rect in the node's own untransformed border-box space. It replaces any authored
+    /// `clip-path` and clips the node and its subtree.
+    ///
+    /// Report a node whose clip changed as paint-dirty.
+    #[inline]
+    fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> {
+        None
+    }
 }
 
 /// Borrowed [`StackingOverrides`] adapter over any [`CompositorFrameHooks`].
@@ -82,6 +109,11 @@ impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H
     #[inline]
     fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
         StackingOverrides::resolve_opacity(self.0, id, base)
+    }
+
+    #[inline]
+    fn has_clip_override(&self, id: NodeId) -> bool {
+        self.0.resolve_clip_rect(id).is_some()
     }
 }
 

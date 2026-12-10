@@ -143,10 +143,10 @@ mod native {
                     inert: None,
                 }, |_, base| base);
             let mut plan = StackingPlan::default();
-            plan.build(&store, &[], &style);
+            plan.build(&store, &[], &[], &style);
             group.bench_function(label, |b| {
                 b.iter(|| {
-                    plan.build(&store, &[], &style);
+                    plan.build(&store, &[], &[], &style);
                     black_box(plan.ordered_items.len())
                 });
             });

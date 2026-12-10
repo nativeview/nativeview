@@ -59,6 +59,13 @@ pub trait StackingOverrides {
     fn resolve_opacity(&self, _id: NodeId, base: f32) -> f32 {
         base
     }
+
+    /// Returns `true` when a live clip override (`OVERRIDE_CLIP_RECT`) clips `id` like an
+    /// authored `clip-path`.
+    #[inline]
+    fn has_clip_override(&self, _id: NodeId) -> bool {
+        false
+    }
 }
 
 impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingOverrides for F {
@@ -174,7 +181,7 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
 
     #[inline]
     fn has_clip_path(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.style(store, id).has_clip_path
+        self.style(store, id).has_clip_path || self.overrides.has_clip_override(id)
     }
 }
 

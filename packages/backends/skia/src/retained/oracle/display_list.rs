@@ -67,7 +67,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let (layout_tree, frame_hooks, viewport) = (&self.layout_tree, &self.frame_hooks, self.viewport);
         let style_src = CompositorStackingStyleSource::new(layout_tree.scene(), frame_hooks);
         let mut plan = StackingPlan::default();
-        plan.build(store, layout_tree.scene().open_overlays(), &style_src);
+        plan.build(store, layout_tree.scene().open_overlays(), &[], &style_src);
 
         let mut resolved_text = vec![ResolvedChunkText::default(); store.capacity()];
         resolve_tree_typography(store, layout_tree, frame_hooks, NodeId::ROOT, None, &mut resolved_text, true);

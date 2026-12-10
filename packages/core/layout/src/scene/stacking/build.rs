@@ -115,10 +115,15 @@ impl StackingPlan {
 
     /// Rebuilds the entire stacking tree and clip/scroll graph in-place with **0 steady-state
     /// heap allocations** once capacity is warm.
+    ///
+    /// `promoted` lists visible nodes promoted into the top layer at paint time
+    /// (`OVERRIDE_TOP_LAYER_PROMOTE`), back to front: each paints as its own top-layer scope
+    /// above every open overlay, escaping ancestor clips and stacking contexts.
     pub fn build<S: StackingStyleSource>(
         &mut self,
         store: &NodeStore,
         open_overlays: &[ResolvedOverlay],
+        promoted: &[NodeId],
         style: &S,
     ) {
         self.clear();
@@ -144,24 +149,30 @@ impl StackingPlan {
 
         // Pass 1: Document root tree (skipping `Overlay` nodes — open ones build in Pass 2).
         if store.is_live(NodeId::ROOT) && !style.is_display_none(store, NodeId::ROOT) {
-            self.root = self.build_subtree(store, style, NodeId::ROOT, None, &mut next_tree_order);
+            self.root =
+                self.build_subtree(store, style, NodeId::ROOT, None, promoted, &mut next_tree_order);
         }
 
-        // Pass 2: Hoisted top-layer roots in document paint order. `TopLayerIndex` already
-        // resolved effective `display` (incl. `StateRules`, `@media`) on every root's chain.
-        for &ro in open_overlays {
-            if !store.is_live(ro.node) {
+        // Pass 2: Hoisted top-layer roots in document paint order (`TopLayerIndex` already
+        // resolved effective `display`, incl. `StateRules` and `@media`, on every root's chain),
+        // then paint-time promoted roots above them (never modal, no scrim).
+        let roots = open_overlays
+            .iter()
+            .map(|ro| (ro.node, ro.is_modal, ro.backdrop()))
+            .chain(promoted.iter().map(|&id| (id, false, None)));
+        for (node_id, is_modal, backdrop) in roots {
+            if !store.is_live(node_id) {
                 continue;
             }
-            if let Some(scope) =
-                self.build_subtree(store, style, ro.node, Some(ro), &mut next_tree_order)
-            {
-                self.top_layers.push(TopLayerScope {
-                    scope,
-                    node_id: ro.node,
-                    is_modal: ro.is_modal,
-                    backdrop: ro.backdrop(),
-                });
+            if let Some(scope) = self.build_subtree(
+                store,
+                style,
+                node_id,
+                Some(is_modal),
+                promoted,
+                &mut next_tree_order,
+            ) {
+                self.top_layers.push(TopLayerScope { scope, node_id, is_modal, backdrop });
             }
         }
 
@@ -257,7 +268,8 @@ impl StackingPlan {
         store: &NodeStore,
         style: &S,
         root_id: NodeId,
-        top_layer: Option<ResolvedOverlay>,
+        top_layer_modal: Option<bool>,
+        promoted: &[NodeId],
         next_tree_order: &mut u32,
     ) -> Option<ScopeIdx> {
         let mut root_scope: Option<ScopeIdx> = None;
@@ -274,7 +286,7 @@ impl StackingPlan {
             depth: 0,
             parent_clip_order: u32::MAX,
             is_root_of_pass: true,
-            is_top_layer_root: top_layer.is_some(),
+            is_top_layer_root: top_layer_modal.is_some(),
         });
 
         while let Some(frame) = self.dfs_stack.pop() {
@@ -286,7 +298,7 @@ impl StackingPlan {
             {
                 continue;
             }
-            if !frame.is_root_of_pass && store.has::<Overlay>(id) {
+            if !frame.is_root_of_pass && (store.has::<Overlay>(id) || promoted.contains(&id)) {
                 continue;
             }
 
@@ -397,7 +409,7 @@ impl StackingPlan {
             let mut scope_flags = 0u8;
             if frame.is_top_layer_root {
                 scope_flags |= SCOPE_IS_TOP_LAYER;
-                if top_layer.is_some_and(|ro| ro.is_modal) {
+                if top_layer_modal == Some(true) {
                     scope_flags |= SCOPE_IS_MODAL;
                 }
             }

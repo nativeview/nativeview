@@ -118,6 +118,18 @@ pub trait SkiaFrameHook: Send + 'static {
     /// Appends nodes whose animated layout rect changed since the last drain.
     fn take_rect_dirty(&mut self, _out: &mut Vec<NodeId>) {}
 
+    /// Returns `true` when this hook currently promotes at least one node into the top layer.
+    fn has_top_layer_promotions(&self) -> bool { false }
+
+    /// Whether `node` paints as an extra top-layer root above every open overlay, escaping
+    /// ancestor clips and stacking contexts at its layout rect. A change to the promoted set
+    /// must request a full scene resync (`advance_collecting` returning `true` with no dirty node).
+    fn is_top_layer_promoted(&self, _node: NodeId) -> bool { false }
+
+    /// Live clip override of `node` as `(rect in its own border-box space, corner radius)`,
+    /// replacing any authored `clip-path`; report changed nodes as paint-dirty.
+    fn resolve_clip_rect(&self, _node: NodeId) -> Option<(LayoutRect, f32)> { None }
+
     /// Drops all animation state (backend reset).
     fn reset(&mut self);
 }
@@ -242,6 +254,19 @@ impl SkiaFrameHooks {
         self.hooks.iter().fold(base, |r, (_, h)| h.resolve_rect(node, r))
     }
 
+    /// Whether any hook promotes at least one node into the top layer.
+    pub fn has_top_layer_promotions(&self) -> bool { self.hooks.iter().any(|(_, h)| h.has_top_layer_promotions()) }
+
+    /// Whether any hook promotes `node` into the top layer.
+    pub fn is_top_layer_promoted(&self, node: NodeId) -> bool {
+        self.hooks.iter().any(|(_, h)| h.has_top_layer_promotions() && h.is_top_layer_promoted(node))
+    }
+
+    /// The last registered hook's clip override of `node`.
+    pub fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
+        self.hooks.iter().rev().find_map(|(_, h)| h.resolve_clip_rect(node))
+    }
+
     pub(crate) fn take_rect_dirty(&mut self, out: &mut Vec<NodeId>) {
         for (_, h) in &mut self.hooks { h.take_rect_dirty(out); }
     }
@@ -266,6 +291,11 @@ impl StackingOverrides for SkiaFrameHooks {
         self.apply_visual(id, &mut snap);
         snap.opacity
     }
+
+    #[inline]
+    fn has_clip_override(&self, id: NodeId) -> bool {
+        self.resolve_clip_rect(id).is_some()
+    }
 }
 
 impl StackingOverrides for &SkiaFrameHooks {
@@ -278,6 +308,11 @@ impl StackingOverrides for &SkiaFrameHooks {
     fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
         <SkiaFrameHooks as StackingOverrides>::resolve_opacity(self, id, base)
     }
+
+    #[inline]
+    fn has_clip_override(&self, id: NodeId) -> bool {
+        self.resolve_clip_rect(id).is_some()
+    }
 }
 
 impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
@@ -287,6 +322,9 @@ impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
     #[inline] fn overrides_text_color(&self, node: NodeId) -> bool { SkiaFrameHooks::overrides_text_color(self, node) }
     #[inline] fn has_rect_overrides(&self) -> bool { SkiaFrameHooks::has_rect_overrides(self) }
     #[inline] fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> { SkiaFrameHooks::resolve_rect(self, node, base) }
+    #[inline] fn has_top_layer_promotions(&self) -> bool { SkiaFrameHooks::has_top_layer_promotions(self) }
+    #[inline] fn is_top_layer_promoted(&self, node: NodeId) -> bool { SkiaFrameHooks::is_top_layer_promoted(self, node) }
+    #[inline] fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> { SkiaFrameHooks::resolve_clip_rect(self, node) }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {

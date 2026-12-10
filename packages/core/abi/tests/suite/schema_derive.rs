@@ -203,7 +203,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 123);
+    assert_eq!(rt.consts.len(), 125);
     assert!(rt
         .consts
         .iter()
@@ -226,7 +226,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NvPublishOverride" && s.size == 80
+        AbiRecordDescriptor::Struct(s) if s.name == "NvPublishOverride" && s.size == 96
     )));
     assert!(rt.records.iter().any(|r| matches!(
         r,

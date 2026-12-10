@@ -6,7 +6,9 @@ mod commit;
 mod overrides;
 mod rect_shadow;
 mod shadow;
+mod top_layer;
 pub(crate) use overrides::PublishOverrideBuffers;
+pub(crate) use top_layer::TopLayerShadow;
 
 use nativeview_abi::table::NV_ROW_INDEX_PAGE_LEN;
 use nativeview_abi::{
@@ -51,6 +53,7 @@ impl SurfaceState {
         self.committed_store = 0;
         self.invalidate_published_view();
         self.override_buffers.reset_cache();
+        self.top_layer_shadow.reset();
         self.delta.reset();
         self.pass0_delta_carry.clear();
         self.published_scroll_containers.clear();
@@ -172,6 +175,7 @@ impl SurfaceState {
                         .default_actions
                         .kinds_mask()
                         .contains(nativeview_abi::InteractionEvent::KeyDown),
+                    top_layer_states: self.top_layer_shadow.states(scene),
                 },
                 v.node_capacity as usize,
             )
@@ -425,6 +429,14 @@ impl SurfaceState {
         self.published_overlays.clear();
         self.published_overlays
             .extend(scene.open_overlays().iter().map(|ro| ro.overlay_item()));
+        self.top_layer_shadow.apply(
+            store,
+            scene,
+            &self.publish_overrides,
+            &self.override_buffers,
+            &mut self.delta,
+            &mut self.published_overlays,
+        );
 
         let rows_slice = store.node_rows();
         let frame = crate::scene_facts::FactFrame {
@@ -435,6 +447,7 @@ impl SurfaceState {
                 .default_actions
                 .kinds_mask()
                 .contains(nativeview_abi::InteractionEvent::KeyDown),
+            top_layer_states: self.top_layer_shadow.states(scene),
         };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());

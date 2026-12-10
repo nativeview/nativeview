@@ -213,7 +213,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || plan.is_empty();
         if rebuilt {
             let style = SceneStackingStyleSource::new(self.style_cascade(), |_, base| base);
-            plan.build(store, self.overlays.open_overlays(), &style);
+            plan.build(store, self.overlays.open_overlays(), &[], &style);
             self.stacking_cache_key.set(key);
             self.stacking_cache_has_tf_override.set(false);
         }
@@ -522,7 +522,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || plan.is_empty()
             || plan.has_transform_mismatch(store, &style);
         if needs_rebuild {
-            plan.build(store, self.overlays.open_overlays(), &style);
+            plan.build(store, self.overlays.open_overlays(), &[], &style);
             self.stacking_cache_key.set(key);
             self.stacking_cache_has_tf_override.set(true);
         }

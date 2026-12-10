@@ -51,6 +51,18 @@ abi_consts! {
     pub const NV_OVERRIDE_SCALE_Y: u32 = 1 << 10;
     /// `NvPublishOverride::mask`: override only `Transform::rotate_deg` (preserving cascaded/authored other channels).
     pub const NV_OVERRIDE_ROTATE_DEG: u32 = 1 << 11;
+    /// `NvPublishOverride::mask`: paint the node (and its subtree) as an extra top-layer root above
+    /// every open overlay, escaping ancestor `overflow` clips, stacking contexts, group opacity,
+    /// and transforms without moving it in the tree or running layout. The node keeps its
+    /// published layout rect (after `NV_OVERRIDE_RECT`) carried by its ancestors' scroll and sticky
+    /// offsets; hosts see it as `NV_TOP_LAYER_STATE_HOISTED` plus one trailing `NvSceneView::overlays`
+    /// entry.
+    pub const NV_OVERRIDE_TOP_LAYER_PROMOTE: u32 = 1 << 12;
+    /// `NvPublishOverride::mask`: clip the node and its subtree to the rounded rect
+    /// `(clip_x, clip_y, clip_width, clip_height)` with corner radius `clip_radius`, in the node's
+    /// own untransformed border-box space (origin at its top-left corner). Replaces any authored
+    /// `clip-path` while active.
+    pub const NV_OVERRIDE_CLIP_RECT: u32 = 1 << 13;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
     /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
@@ -58,7 +70,7 @@ abi_consts! {
     /// `NvPublishOverride::mask`: bitmask matching either full `NV_OVERRIDE_TRANSFORM` or any per-channel transform bit.
     pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x0FA0;
     /// `NvPublishOverride::mask`: bitmask of every defined override channel.
-    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x0FFF;
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x3FFF;
 
     /// `NvScrollContainer::flags`: scroll container permits horizontal scrolling (post-cascade).
     pub const NV_SCROLL_CONTAINER_ALLOW_X: u32 = 1 << 0;
@@ -102,10 +114,10 @@ pub struct NvTickOutcome {
     pub flags: u32,
 }
 
-/// 80-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
+/// 96-byte per-node publish-time override patched into `NvSceneView` without mutating `NodeStore`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 80)]
+#[nativeview_abi(size = 96)]
 pub struct NvPublishOverride {
     /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
@@ -161,12 +173,24 @@ pub struct NvPublishOverride {
     /// Layout box height in logical pixels when [`NV_OVERRIDE_RECT`] is set.
     #[nativeview_abi(offset = 68)]
     pub rect_height: f32,
-    /// Reserved for future expansion (`0`).
+    /// Clip rect X in the node's border-box space when [`NV_OVERRIDE_CLIP_RECT`] is set.
     #[nativeview_abi(offset = 72)]
-    pub _reserved0: u32,
-    /// Reserved for future expansion (`0`).
+    pub clip_x: f32,
+    /// Clip rect Y in the node's border-box space when [`NV_OVERRIDE_CLIP_RECT`] is set.
     #[nativeview_abi(offset = 76)]
-    pub _reserved1: u32,
+    pub clip_y: f32,
+    /// Clip rect width in logical pixels when [`NV_OVERRIDE_CLIP_RECT`] is set.
+    #[nativeview_abi(offset = 80)]
+    pub clip_width: f32,
+    /// Clip rect height in logical pixels when [`NV_OVERRIDE_CLIP_RECT`] is set.
+    #[nativeview_abi(offset = 84)]
+    pub clip_height: f32,
+    /// Clip corner radius in logical pixels when [`NV_OVERRIDE_CLIP_RECT`] is set.
+    #[nativeview_abi(offset = 88)]
+    pub clip_radius: f32,
+    /// Reserved for future expansion (`0`).
+    #[nativeview_abi(offset = 92)]
+    pub _reserved: u32,
 }
 
 abi_callbacks! {
@@ -404,7 +428,7 @@ const _: () = {
     assert!(offset_of!(NvTickOutcome, next_tick_ms) == 8);
     assert!(offset_of!(NvTickOutcome, flags) == 12);
 
-    assert!(size_of::<NvPublishOverride>() == 80);
+    assert!(size_of::<NvPublishOverride>() == 96);
     assert!(align_of::<NvPublishOverride>() == 4);
     assert!(offset_of!(NvPublishOverride, node_id) == 0);
     assert!(offset_of!(NvPublishOverride, mask) == 4);
@@ -413,6 +437,8 @@ const _: () = {
     assert!(offset_of!(NvPublishOverride, origin_y) == 52);
     assert!(offset_of!(NvPublishOverride, rect_x) == 56);
     assert!(offset_of!(NvPublishOverride, rect_height) == 68);
+    assert!(offset_of!(NvPublishOverride, clip_x) == 72);
+    assert!(offset_of!(NvPublishOverride, clip_radius) == 88);
 
     assert!(size_of::<NvScrollContainer>() == 24);
     assert!(align_of::<NvScrollContainer>() == 4);

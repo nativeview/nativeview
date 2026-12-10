@@ -106,6 +106,8 @@ pub(crate) struct SurfaceState {
     pub(crate) publish_overrides: ScenePublishOverrides,
     /// Reusable shadow slabs patching [`Self::publish_overrides`] into `NvSceneView`.
     pub(crate) override_buffers: crate::publish::PublishOverrideBuffers,
+    /// Shadow `top_layer_states` fact for `OVERRIDE_TOP_LAYER_PROMOTE` nodes.
+    pub(crate) top_layer_shadow: crate::publish::TopLayerShadow,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NvTableView>,

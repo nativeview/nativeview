@@ -104,8 +104,12 @@ impl DeclarativeMotionTickHook {
                 rect_y: ov.rect.y,
                 rect_width: ov.rect.width,
                 rect_height: ov.rect.height,
-                _reserved0: 0,
-                _reserved1: 0,
+                clip_x: ov.clip_rect.x,
+                clip_y: ov.clip_rect.y,
+                clip_width: ov.clip_rect.width,
+                clip_height: ov.clip_rect.height,
+                clip_radius: ov.clip_radius,
+                _reserved: 0,
             };
             // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_override(sink_ctx, &raw const raw) };

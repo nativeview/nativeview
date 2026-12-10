@@ -86,6 +86,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
   - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NV gains vertical writing modes.
 
+- [ ] **Animation System Pillar 2B-core follow-ups (`OVERRIDE_TOP_LAYER_PROMOTE` / `OVERRIDE_CLIP_RECT` plumbing landed in core + compositor + Skia)**
+  - `OVERRIDE_CLIP_RECT` reaches the compositor and Skia only: native hosts (Apple, Android Views/Compose, Flutter, GTK, Qt, Windows) need a published per-node clip channel (scene fact or shadowed table) and a mask on the promoted view.
+  - Runtime hit-testing keeps promoted nodes inside their in-flow clip and stacking position; switch it to the promoted top-layer scope once flights become interactive (Slice 2C scrubbing).
+  - Producers: `nativeview-motion`'s `ProjectionEngine` / `MotionDriver` (Slice 2C) set both bits; Web uses `popover="manual"` + `clip-path: inset(...)` instead.
+
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The remaining 4 pure-L0 stub crates (`audio`, `fonts`, `location`, `sensors`) were deleted in Step 1 Part B because they had zero real OS implementations (`notifications`, `share`, and `web-auth` were re-introduced with real OS APIs in `packages/modules/{notifications,share,web-auth}`). Re-introduce each remaining module only when backed by real OS APIs (`audio`: low-latency SFX, mic capture, background playback with OS Now Playing / `MediaSession` lockscreen controls via CoreAudio/WASAPI/AAudio; `fonts`: CoreText/DirectWrite/Fontconfig; `location` + native Maps view: CoreLocation/FusedLocation + `MKMapView`/MapLibre/Google Maps; `sensors`: CoreMotion/SensorManager) and verified on real targets.
 

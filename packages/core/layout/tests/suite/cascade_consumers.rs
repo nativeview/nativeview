@@ -351,7 +351,7 @@ fn stacking_plan_build_visits_the_cascade_once_per_node() {
         |_, base| base,
     );
     let mut plan = StackingPlan::default();
-    plan.build(&store, &[], &style);
+    plan.build(&store, &[], &[], &style);
     // Root + 8 children: one visit each (each node's ~10 style reads share it).
     assert_eq!(counting.visits.get(), ids.len() + 1);
 }

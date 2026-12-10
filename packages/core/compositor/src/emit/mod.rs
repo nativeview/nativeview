@@ -7,7 +7,7 @@ use nativeview_layout::{
     StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
-use nativeview_tables::clip::{ClipShape, ClipShapeRes};
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, CornerCurve, OutlineOuterBox, Position, Scroll, TextContent,
@@ -15,6 +15,7 @@ use nativeview_tables::tables::{
 use nativeview_tables::transform::Transform2D;
 
 pub(crate) mod helpers;
+mod promote;
 
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{
@@ -222,9 +223,9 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         free_clip_paths: &mut Vec<u16>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
-        let resolved_overlay = self.layout_scene.resolved_overlay(id);
-        let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(ro) = resolved_overlay {
-            (ro.origin_x - base_rect.x, ro.origin_y - base_rect.y, ro.width, ro.height, false)
+        let top_layer_box = self.top_layer_box(id, base_rect);
+        let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(tl) = top_layer_box {
+            (tl.x - base_rect.x, tl.y - base_rect.y, tl.width, tl.height, false)
         } else {
             let (sx, sy) = self.layout_scene.compute_sticky_delta(self.store, id);
             (sx, sy, base_rect.width, base_rect.height, style_src.position_of(self.store, id) == Position::Sticky)
@@ -264,7 +265,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         if nativeview_layout::shows_scrollbars(self.store, id) {
             tf_node.flags |= TF_SHOW_SCROLLBARS;
         }
-        if resolved_overlay.is_some() {
+        if top_layer_box.is_some() {
             tf_node.flags |= TF_IS_TOP_LAYER;
         }
 
@@ -272,11 +273,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         clip_node.clips_children = !is_contents && style_src.clips_overflow(self.store, id);
         clip_node.radius = style.border_radius.max(0.0);
         clip_node.corner_curve = style.corner_curve;
-        let clip_shape = (!is_contents)
-            .then(|| self.layout_scene.effective_clip_path_res(self.store, id))
-            .flatten()
-            .and_then(|rid| self.store.resource::<ClipShapeRes>(rid))
-            .map(|v| v.to_owned());
+        let clip_shape = self.resolve_clip_shape(id, is_contents, eff_w, eff_h);
         PropertyTrees::set_clip_path(clip_paths, free_clip_paths, clip_node, clip_shape);
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);

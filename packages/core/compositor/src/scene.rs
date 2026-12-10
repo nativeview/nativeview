@@ -79,6 +79,9 @@ pub struct CompositorScene {
     pub(crate) props: PropertyTrees,
     pub(crate) arenas: ChunkArenas,
     pub(crate) stacking: StackingPlan,
+    /// Visible nodes promoted into the top layer by frame hooks, in document order (rebuilt by
+    /// every full tree sync; the stacking plan paints them above every open overlay).
+    pub(crate) promoted: Vec<NodeId>,
     pub(crate) stacking_store_key: (u64, u64),
     pub(crate) last_responsive_epoch: u64,
     pub(crate) last_top_layer_gen: u64,
@@ -267,6 +270,7 @@ impl CompositorScene {
         self.props.clear();
         self.arenas.clear();
         self.stacking.clear();
+        self.promoted.clear();
         self.stacking_store_key = (0, 0);
         self.last_responsive_epoch = 0;
         self.last_top_layer_gen = 0;

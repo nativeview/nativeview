@@ -7,7 +7,8 @@ use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
     NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset,
-    NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_RECT, NV_SETTLED_RECT,
+    NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
+    NV_SETTLED_RECT,
     NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
@@ -70,6 +71,15 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     if (mask & NV_OVERRIDE_RECT) != 0 && !rect_valid {
         mask &= !NV_OVERRIDE_RECT;
     }
+    let clip_valid = raw.clip_x.is_finite()
+        && raw.clip_y.is_finite()
+        && raw.clip_width.is_finite()
+        && raw.clip_height.is_finite()
+        && raw.clip_radius.is_finite();
+    if !clip_valid {
+        mask &= !NV_OVERRIDE_CLIP_RECT;
+    }
+    let clip_on = (mask & NV_OVERRIDE_CLIP_RECT) != 0;
     if raw.node_id.is_null() || mask == 0 {
         return;
     }
@@ -96,6 +106,13 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
             width: if rect_valid { raw.rect_width.max(0.0) } else { 0.0 },
             height: if rect_valid { raw.rect_height.max(0.0) } else { 0.0 },
         },
+        clip_rect: NvLayoutRect {
+            x: if clip_on { raw.clip_x } else { 0.0 },
+            y: if clip_on { raw.clip_y } else { 0.0 },
+            width: if clip_on { raw.clip_width.max(0.0) } else { 0.0 },
+            height: if clip_on { raw.clip_height.max(0.0) } else { 0.0 },
+        },
+        clip_radius: if clip_on { raw.clip_radius.max(0.0) } else { 0.0 },
     });
 }
 

@@ -33,6 +33,8 @@ pub(crate) struct FactFrame<'a> {
     pub box_kinds: &'a [u8],
     /// Whether a dynamic `KeyDown` default action (e.g. TV `on_back` router) is installed.
     pub has_keydown_default_action: bool,
+    /// The published `top_layer_states` column (the scene's own, or the promotion shadow).
+    pub top_layer_states: &'a [u8],
 }
 
 /// Reusable grow-only DFS & dedup scratch shared across derived columns (0 steady-state allocs).
@@ -118,7 +120,7 @@ enum FactSource<'a> {
 fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
     let scene = frame.scene;
     match fact {
-        SceneFact::TopLayerStates => FactSource::PerNode(column_bytes(scene.top_layer().states())),
+        SceneFact::TopLayerStates => FactSource::PerNode(frame.top_layer_states),
         SceneFact::CloseTarget => FactSource::Scalar(scene.close_request_target().map_or(0, NodeId::raw)),
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal().map_or(0, NodeId::raw)),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
@@ -129,7 +131,7 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
 }
 
 /// A one-byte-element column as bytes (`#[repr(u8)]` / `u8` elements are the fact's values).
-fn column_bytes<T>(column: &[T]) -> &[u8] {
+pub(crate) fn column_bytes<T>(column: &[T]) -> &[u8] {
     const { assert!(size_of::<T>() == 1) };
     // SAFETY: `T` is one byte wide (checked above) and plain data, and `as_ptr` is non-null and
     // aligned even for an empty slice; the bytes borrow `column`.

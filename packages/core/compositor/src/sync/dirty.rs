@@ -301,18 +301,18 @@ impl CompositorScene {
         cidx: ChunkIdx,
     ) -> Option<(f32, f32, bool)> {
         let base_rect = env.frame_hooks.resolve_rect(id, env.layout_scene.layout_of(id))?;
-        let resolved_overlay = env.layout_scene.resolved_overlay(id);
-        let (w, h) = resolved_overlay
-            .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));
+        let top_layer_box = env.top_layer_box(id, base_rect);
+        let (w, h) = top_layer_box
+            .map_or((base_rect.width, base_rect.height), |tl| (tl.width, tl.height));
         let tf = &mut self.props.transforms[cidx.index()];
         let prev_size_eq = tf.width.to_bits() == w.to_bits() && tf.height.to_bits() == h.to_bits();
         tf.base_x = base_rect.x;
         tf.base_y = base_rect.y;
         tf.width = w;
         tf.height = h;
-        if let Some(ro) = resolved_overlay {
-            tf.sticky_x = ro.origin_x - base_rect.x;
-            tf.sticky_y = ro.origin_y - base_rect.y;
+        if let Some(tl) = top_layer_box {
+            tf.sticky_x = tl.x - base_rect.x;
+            tf.sticky_y = tl.y - base_rect.y;
         } else if tf.is_sticky() {
             let (sx, sy) = env.layout_scene.compute_sticky_delta(env.store, id);
             tf.sticky_x = sx;
@@ -448,11 +448,7 @@ impl CompositorScene {
             if !is_layout {
                 let is_contents = style_src.is_display_contents(env.store, id);
                 clip.clips_children = !is_contents && style_src.clips_overflow(env.store, id);
-                let shape = (!is_contents)
-                    .then(|| env.layout_scene.effective_clip_path_res(env.store, id))
-                    .flatten()
-                    .and_then(|rid| env.store.resource::<nativeview_tables::ClipShapeRes>(rid))
-                    .map(|v| v.to_owned());
+                let shape = env.resolve_clip_shape(id, is_contents, width, height);
                 PropertyTrees::set_clip_path(
                     &mut self.props.clip_paths,
                     &mut self.props.free_clip_paths,

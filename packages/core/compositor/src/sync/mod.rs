@@ -130,8 +130,12 @@ impl CompositorScene {
     ) {
         self.stats.stacking_rebuilds += 1;
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
-        self.stacking
-            .build(env.store, env.layout_scene.open_overlays(), &style_src);
+        self.stacking.build(
+            env.store,
+            env.layout_scene.open_overlays(),
+            &self.promoted,
+            &style_src,
+        );
         for meta in &mut self.chunks {
             meta.flags &= !CHUNK_IS_REAL_SC;
         }
@@ -309,6 +313,7 @@ impl CompositorScene {
         self.props.sticky_chunks.clear();
         self.props.top_layer_chunks.clear();
         self.props.scrolls.clear();
+        self.promoted.clear();
         self.walk_scratch.clear();
         self.resort_scopes_scratch.clear();
 
@@ -397,6 +402,11 @@ impl CompositorScene {
             else {
                 continue;
             };
+            // A promoted node keeps its inherited visibility and typography: it only escapes
+            // ancestor clips and stacking contexts.
+            if !is_top_layer && id != NodeId::ROOT && env.is_promoted(id) {
+                self.promoted.push(id);
+            }
 
             let (cidx, is_new) = get_or_alloc_chunk(
                 id,

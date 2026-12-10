@@ -167,7 +167,7 @@ impl CompositorScene {
             if i >= style_dirty_len {
                 continue;
             }
-            let is_top_layer = env.layout_scene.resolved_overlay(id).is_some();
+            let is_top_layer = env.is_top_layer_root(id);
             let meta = self.chunks[cidx.index()];
             let tf = self.props.transforms[cidx.index()];
             let clip = self.props.clips[cidx.index()];

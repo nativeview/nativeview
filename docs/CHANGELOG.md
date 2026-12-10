@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animation System Pillar 2B-core — Publish-Time Top-Layer Promotion & Clip Override (`packages/core/{abi,engine,layout,runtime,compositor}`, `packages/backends/skia`, `packages/modules/motion`)
+
+- **`OVERRIDE_TOP_LAYER_PROMOTE` (`NV_OVERRIDE_TOP_LAYER_PROMOTE = 1 << 12`)**: a frame hook can lift a node above ancestor `overflow` clips, stacking contexts, siblings, and open overlays for the duration of a flight, without reparenting it, touching `NodeStore`, or running layout.
+  - Runtime (`publish/top_layer.rs`): a grow-only shadow of the `top_layer_states` fact marks promoted nodes `HOISTED` and appends one `NvOverlayItem` per node after the open overlays, so every native host hoists it through its existing top-layer path with zero host changes. The node's top-layer box is its published layout rect (after `OVERRIDE_RECT`) carried by its ancestors' scroll, sticky, and enclosing-overlay offsets. Promote and settle dirty the node and its parent (relink); a moved top-layer box marks it moved. Nodes inside `display: none` / closed overlays, open overlay roots, and the root never promote. One branch when nothing is or was promoted; `CountingAlloc == 0` for steady promoted and idle publishes.
+  - Compositor / Skia: `CompositorFrameHooks` and `SkiaFrameHook` gain `has_top_layer_promotions` / `is_top_layer_promoted`; `StackingPlan::build` takes the promoted list and paints each as its own top-layer scope after the open overlays, while the node keeps its inherited visibility and typography.
+- **`OVERRIDE_CLIP_RECT` (`NV_OVERRIDE_CLIP_RECT = 1 << 13`)**: a rounded clip rect in the node's own untransformed border-box space (`NodePublishOverride::{clip_rect, clip_radius}`) that replaces any authored `clip-path` while active. The compositor resolves it as a `ClipShape::Inset` through the existing clip-path pipeline (`StackingOverrides::has_clip_override`), and clip-only changes re-emit through the dirty paint path.
+- **ABI v20**: `NvPublishOverride` grows from 80 to 96 bytes (`clip_x`, `clip_y`, `clip_width`, `clip_height`, `clip_radius`); the C-ABI tick-hook sink drops non-finite clip rects.
+- **Verification**: runtime publication tests (hoist at the unclipped layout box with unchanged rects, settle restore, scroll + rect-override tracking, hidden-subtree rejection, hook ordering, zero-alloc), compositor replay tests (no ancestor clip on the promoted paint, paint order, restore, inset clip, incremental clip update, zero-alloc replay), and Skia CPU-raster pixel tests (promoted child paints past the parent clip; clip override cuts pixels to a rounded sub-rect).
+
+---
+
 ## Animation System Physics Foundation (Pillar 3A + 2B Physics) (`packages/core/physics`)
 
 - **Analytical Random-Access Springs**: `SpringState::eval_at(spec, t_s)` returns the exact `(value, velocity)` at any time across under-, critically-, and over-damped regimes; `step` now runs through the same closed-form `Trajectory` (`spring/closed_form.rs`) so a single `step(t)` and `eval_at(t)` are bit-identical. `SpringState::evaluate` was removed in favor of `eval_at`.

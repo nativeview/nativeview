@@ -3,7 +3,7 @@
 
 use nativeview_abi::{
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_TOP_LAYER_PROMOTE, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
     NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
     NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK,
@@ -34,6 +34,12 @@ pub const OVERRIDE_SCALE_X: u32 = NV_OVERRIDE_SCALE_X;
 pub const OVERRIDE_SCALE_Y: u32 = NV_OVERRIDE_SCALE_Y;
 /// Override only `Transform::rotate_deg`.
 pub const OVERRIDE_ROTATE_DEG: u32 = NV_OVERRIDE_ROTATE_DEG;
+/// Paint the node as an extra top-layer root, escaping ancestor clips and stacking contexts without
+/// reparenting it or running layout (`NV_OVERRIDE_TOP_LAYER_PROMOTE`).
+pub const OVERRIDE_TOP_LAYER_PROMOTE: u32 = NV_OVERRIDE_TOP_LAYER_PROMOTE;
+/// Clip the node and its subtree to [`NodePublishOverride::clip_rect`] rounded by
+/// [`NodePublishOverride::clip_radius`] (`NV_OVERRIDE_CLIP_RECT`).
+pub const OVERRIDE_CLIP_RECT: u32 = NV_OVERRIDE_CLIP_RECT;
 /// Bitmask of every `Visual` table override channel.
 pub const OVERRIDE_VISUAL_MASK: u32 = NV_OVERRIDE_VISUAL_MASK;
 /// Bitmask of fine-grained per-channel `Transform` overrides.
@@ -65,6 +71,12 @@ pub struct NodePublishOverride {
     pub transform: Transform2D,
     /// Override absolute viewport-space layout rect when [`OVERRIDE_RECT`] is set.
     pub rect: NvLayoutRect,
+    /// Clip rect when [`OVERRIDE_CLIP_RECT`] is set, in the node's own untransformed border-box
+    /// space: `(0, 0, width, height)` is the full box, and the clip moves and scales with the
+    /// node's transform like CSS `clip-path: inset(...)`.
+    pub clip_rect: NvLayoutRect,
+    /// Corner radius of [`Self::clip_rect`] in logical pixels when [`OVERRIDE_CLIP_RECT`] is set.
+    pub clip_radius: f32,
 }
 
 impl NodePublishOverride {
@@ -86,6 +98,13 @@ impl NodePublishOverride {
                 width: 0.0,
                 height: 0.0,
             },
+            clip_rect: NvLayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            },
+            clip_radius: 0.0,
         }
     }
 
@@ -111,6 +130,18 @@ impl NodePublishOverride {
     #[inline]
     pub const fn has_rect(&self) -> bool {
         (self.mask & OVERRIDE_RECT) != 0
+    }
+
+    /// Returns `true` when the node is promoted into the top layer.
+    #[inline]
+    pub const fn has_top_layer_promote(&self) -> bool {
+        (self.mask & OVERRIDE_TOP_LAYER_PROMOTE) != 0
+    }
+
+    /// Returns `true` when the node's paint is clipped to [`Self::clip_rect`].
+    #[inline]
+    pub const fn has_clip_rect(&self) -> bool {
+        (self.mask & OVERRIDE_CLIP_RECT) != 0
     }
 }
 
@@ -168,6 +199,42 @@ impl ScenePublishOverrides {
     #[inline]
     pub fn has_rect_overrides(&self) -> bool {
         self.entries.iter().any(NodePublishOverride::has_rect)
+    }
+
+    /// Returns `true` when at least one active override promotes a node into the top layer.
+    #[inline]
+    pub fn has_top_layer_promotions(&self) -> bool {
+        self.entries.iter().any(NodePublishOverride::has_top_layer_promote)
+    }
+
+    /// Returns `true` when any active override promotes `id` into the top layer. Zero allocations.
+    #[inline]
+    pub fn resolve_top_layer_promoted(&self, id: NodeId) -> bool {
+        self.entries
+            .iter()
+            .any(|e| e.node == id && e.has_top_layer_promote())
+    }
+
+    /// Resolves `id`'s active clip override as `(border-box-space rect, corner radius)`
+    /// (last-writer-wins across hooks). Zero allocations; O(1) when empty.
+    #[inline]
+    pub fn resolve_clip_rect(&self, id: NodeId) -> Option<(crate::LayoutRect, f32)> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.node == id && e.has_clip_rect())
+            .map(|e| {
+                let r = e.clip_rect;
+                (
+                    crate::LayoutRect {
+                        x: r.x,
+                        y: r.y,
+                        width: r.width,
+                        height: r.height,
+                    },
+                    e.clip_radius,
+                )
+            })
     }
 
     /// Resolves `id`'s effective `Transform2D` layering active publish-time motion overrides

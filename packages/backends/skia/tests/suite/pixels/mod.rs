@@ -6,3 +6,4 @@ mod outline;
 mod scrollbar_thumbs;
 mod semantic_tokens;
 mod stacking_parity;
+mod top_layer_promote_clip;

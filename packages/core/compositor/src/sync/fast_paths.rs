@@ -38,13 +38,13 @@ impl CompositorScene {
             else {
                 continue;
             };
-            if let Some(ro) = env.layout_scene.resolved_overlay(node_id)
-                && let Some(base) =
-                    env.frame_hooks.resolve_rect(node_id, env.layout_scene.layout_of(node_id))
+            if let Some(base) =
+                env.frame_hooks.resolve_rect(node_id, env.layout_scene.layout_of(node_id))
+                && let Some(ro) = env.top_layer_box(node_id, base)
             {
                 let tf = &mut self.props.transforms[tcidx.index()];
-                let nx = ro.origin_x - base.x;
-                let ny = ro.origin_y - base.y;
+                let nx = ro.x - base.x;
+                let ny = ro.y - base.y;
                 if tf.sticky_x.to_bits() != nx.to_bits() || tf.sticky_y.to_bits() != ny.to_bits() {
                     tf.sticky_x = nx;
                     tf.sticky_y = ny;
