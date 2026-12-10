@@ -1,0 +1,6 @@
+[app]
+name = "NV Gesture Lab"
+id = "io.github.nativeview.gestures.showcase"
+executable = "NvGestureLab"
+width = 1180
+height = 900

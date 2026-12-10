@@ -1,6 +1,6 @@
 //! CPU-Skia render of the Gesture Lab: every panel lays out inside the window, paints non-blank
 //! pixels, and a PNG of the window lands in `CARGO_TARGET_TMPDIR` for visual inspection.
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 
 use nativeview_abi::{ColorRgba, FrameId};
 use nativeview_backend_skia::SkiaBackend;

@@ -171,7 +171,8 @@ Where the callbacks come from depends on the host:
   at the first engine event instead. Either way a callback never fires twice. In this mode,
   deadlines (the long press, the double-tap window) run when the next sample reaches the surface
   and recognition does not arbitrate with the host's scrolling. Custom recognizers see the size
-  the host last laid the root out at (the surface's root trait store; `[0, 0]` without one).
+  in the surface's root trait store, which `ReactiveRuntimeApp` updates from a `Layout` event
+  for the root node (`[0, 0]` until one arrives; `libnv_runtime` does not send one yet).
 
 ## Recognizers
 

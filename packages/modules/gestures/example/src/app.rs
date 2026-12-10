@@ -6,7 +6,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, OverscrollBehavior, ScrollAxes};
 use nativeview_ui::{AppBrand, Badge, BadgeVariant, ThemeConfig, ThemeProvider, use_theme};
-use nativeview_view::{ScrollProps, View, component, view};
+use nativeview_view::{ScrollProps, View, component, use_safe_area_insets, view};
 
 use crate::panels::chrome::caption_style;
 use crate::panels::lab::{EDGE_STRIP_DP, edge_strip, lab_panel};
@@ -39,11 +39,18 @@ pub fn GestureShowcaseApp() -> impl View {
                     with: ScrollProps::new()
                         .axes(ScrollAxes::Vertical)
                         .overscroll_behavior_y(OverscrollBehavior::Contain),
-                    style: TypedStyle::col()
-                        .width_pct(100.0)
-                        .height_pct(100.0)
-                        .padding_xy(EDGE_STRIP_DP + 8.0, 20.0)
-                        .gap(16.0),
+                    // Content starts below the status bar / notch and ends above the home
+                    // indicator; the page still scrolls under them.
+                    style: move || {
+                        let insets = use_safe_area_insets();
+                        TypedStyle::col()
+                            .width_pct(100.0)
+                            .height_pct(100.0)
+                            .padding_xy(EDGE_STRIP_DP + 8.0, 20.0)
+                            .padding_top(20.0 + insets.top)
+                            .padding_bottom(20.0 + insets.bottom)
+                            .gap(16.0)
+                    },
                 ) {
                     Node(
                         style: TypedStyle::row()

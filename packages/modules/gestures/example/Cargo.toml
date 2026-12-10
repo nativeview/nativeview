@@ -41,11 +41,12 @@ nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optio
 nativeview-gestures-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Skia desktop window and headless render (iOS and Android load the app into libnv_runtime).
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))'.dev-dependencies]
 nativeview-backend-headless = { path = "../../../backends/headless" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

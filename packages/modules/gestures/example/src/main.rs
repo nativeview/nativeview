@@ -1,6 +1,6 @@
 //! `gestures-showcase`: the Gesture Lab in a Skia desktop window, or a headless render.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use nativeview_gestures_showcase::desktop;
 
@@ -21,5 +21,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 fn main() {}

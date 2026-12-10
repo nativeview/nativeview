@@ -30,8 +30,14 @@ reorder slots, the log). The panels are in `src/panels/`.
   itself from the pointer and trackpad events its gesture nodes receive. In this mode a deadline
   runs only when the next pointer sample reaches a gesture node (a single tap on the canvas
   toggles the HUD on the next touch or hover; a row lifts once the finger moves after 350 ms),
-  and gestures do not arbitrate with host scrolling. See *Composable Multi-Touch Gesture Recognizers* in
-  [docs/BACKLOG.md](../../../../docs/BACKLOG.md).
+  gestures do not arbitrate with host scrolling, and the left-edge swipe is not recognized
+  (`libnv_runtime` does not report the surface size to the app, so the edge recognizer has no
+  edge).
+- **Rendering on Apple hosts**: AppKit and UIKit do not paint authored transforms
+  (`TypedStyle::translate` / `scale` / `rotate`) or gradient backgrounds yet, so on macOS and
+  iOS the art does not move (the readouts do) and the reorder rows draw on top of each other.
+
+See *Composable Multi-Touch Gesture Recognizers* in [docs/BACKLOG.md](../../../../docs/BACKLOG.md).
 
 ## Run
 
@@ -57,6 +63,19 @@ wasm-bindgen --target web --out-dir packages/modules/gestures/example/web/pkg \
 Serve `packages/modules/gestures/example/web/` with any static HTTP server and open
 `index.html`. The page gives the mount element a flex column, so the app's full-height scroll
 view fits the window.
+
+### macOS AppKit, iOS Simulator, Android
+
+`cargo nv` builds the app library and a host shell from `nativeview.toml`:
+
+```bash
+cargo nv build packages/modules/gestures/example --shell macos   # target/nv-apps/.../NvGestureLab.app
+cargo nv build packages/modules/gestures/example -t ios-sim
+cargo nv build packages/modules/gestures/example -t android
+```
+
+Install the iOS bundle with `xcrun simctl install booted target/nv-apps/nativeview_gestures_showcase/ios-sim/NvGestureLab.app`
+and the Android APK the build prints with `adb install -r <apk>`.
 
 ### Flutter
 

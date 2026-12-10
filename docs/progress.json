@@ -920,8 +920,9 @@
         "disposition": "implement",
         "summary": "Pure-Rust (wasm32-clean) composable gesture engine: sparse 2-word nv.gesture table + nv.res.gesture_graph flat resource compiled from GestureSpec trees (Simultaneous/Exclusive/Race/Sequenced, TreePriority, GestureHandle simultaneous_with/require_to_fail/blocks), zero-allocation GestureEngineState running the 6-state FSM for tap/multi-tap, long press, pan (RNGH active/fail offsets, long-press activation, manual activation), swipe, pinch and rotate (multi-touch + trackpad Magnify/Rotate), manual recognizers driven by GestureCommands, a fixed-slot custom GestureRecognizer seam with EdgeSwipeRecognizer and TwoFingerTapRecognizer, and RuntimeGestureEngine arbitrating with the LaidOutScene core arena (scroll drag, context menu, pointer takeover), and the nativeview-gestures-web leaf (WebGestureSystem: CSS touch-action, DOM pointer / ctrl+wheel / Safari gesture* input into the same engine, lazy listeners and one coalesced timer).",
         "gaps": [
-          "No view! API yet (NodeGestureExt, automatic touch-action, ReactiveSurface dispatch): Slice 2.",
-          "Live multi-OS verification and the showcase: Slice 5."
+          "libnv_runtime hosts (AppKit, UIKit, Android, Flutter) run no gesture engine: Stage 3 deadlines wait for the next sample, no arbitration with host scrolling, and no root Layout event reaches the app, so Stage 3 custom recognizers see a [0, 0] viewport.",
+          "Apple backends do not paint authored Transform2D or gradient backgrounds, so the Gesture Lab's moved art and reorder rows do not render on macOS / iOS.",
+          "Android Emulator live run of the Gesture Lab pending (APK builds)."
         ]
       },
       {

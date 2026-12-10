@@ -7,7 +7,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 pub mod desktop;
 pub mod panels;
 pub mod state;

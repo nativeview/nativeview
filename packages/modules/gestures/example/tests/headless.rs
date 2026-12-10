@@ -4,7 +4,7 @@
 //! (the host reports the root's layout, events go through `RuntimeApp::dispatch_events`). Each
 //! scenario runs twice: with the engine installed in the scene (`install_gestures`, Skia desktop
 //! and Web) and without it (the surface recognizes, as on hosts whose runtime has no engine).
-#![cfg(not(target_arch = "wasm32"))]
+#![cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 
 use nativeview_abi::{
     EventBatchBuf, FrameId, InteractionEvent, LayoutEventInput, NV_POINTER_TYPE_MOUSE, NodeId, NvTrackpadPhase,
