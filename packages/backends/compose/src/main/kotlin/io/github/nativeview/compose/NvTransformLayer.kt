@@ -31,6 +31,7 @@ data class NvTransform(
     companion object {
         /** Node [index]'s published transform, `null` without a row or at identity. */
         fun of(s: SceneReader, t: SceneSemantics.Tables, index: Int): NvTransform? {
+            if (s.rowOf(t.transform, index) < 0) return null
             val tf = Transform2D().read(s, t.transform, index)
             if (tf.isIdentity) return null
             return NvTransform(tf.translateX, tf.translateY, tf.scaleX, tf.scaleY, tf.rotateDeg, tf.originX, tf.originY)
