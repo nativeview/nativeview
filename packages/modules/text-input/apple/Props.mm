@@ -5,6 +5,7 @@
 #endif
 
 #include <algorithm>
+#include <limits>
 
 namespace nv::text_input::apple {
 
@@ -24,12 +25,105 @@ BOOL is_text_input_composing_ime(NvPlatformView *view) {
     if ([ed isKindOfClass:[NSTextView class]]) {
       return ((NSTextView *)ed).hasMarkedText || ((NSTextView *)ed).markedRange.length > 0;
     }
+  } else if ([view isKindOfClass:[NSTextView class]]) {
+    NSTextView *tv = (NSTextView *)view;
+    return tv.hasMarkedText || tv.markedRange.length > 0;
   }
   return NO;
 #else
   if ([view isKindOfClass:[UITextField class]]) return ((UITextField *)view).markedTextRange != nil;
   if ([view isKindOfClass:[UITextView class]]) return ((UITextView *)view).markedTextRange != nil;
   return NO;
+#endif
+}
+
+NSRange nsrange_from_utf8_selection(std::string_view utf8, nv::text_input::TextSelection sel) noexcept {
+  const auto [start_u16, end_u16] = nv::text_input::text_selection_to_ordered_utf16(utf8, sel);
+  return NSMakeRange(static_cast<NSUInteger>(start_u16), static_cast<NSUInteger>(end_u16 - start_u16));
+}
+
+std::optional<nv::text_input::TextSelection> utf8_selection_from_nsrange(std::string_view utf8,
+                                                                         NSRange range) noexcept {
+  if (range.location == NSNotFound) return std::nullopt;
+  const size_t start_u16 = static_cast<size_t>(range.location);
+  const size_t len_u16 = static_cast<size_t>(range.length);
+  const size_t end_u16 = len_u16 > (std::numeric_limits<size_t>::max() - start_u16)
+                             ? std::numeric_limits<size_t>::max()
+                             : start_u16 + len_u16;
+  return nv::text_input::utf16_range_to_text_selection(utf8, start_u16, end_u16);
+}
+
+std::optional<nv::text_input::TextSelection> read_text_input_selection(NvPlatformView *view, std::string_view utf8) {
+  if (view == nil) return std::nullopt;
+#if TARGET_OS_OSX
+  if ([view isKindOfClass:[NSTextField class]]) {
+    NSText *ed = ((NSTextField *)view).currentEditor;
+    if ([ed isKindOfClass:[NSTextView class]]) {
+      return utf8_selection_from_nsrange(utf8, ((NSTextView *)ed).selectedRange);
+    }
+    return std::nullopt;
+  }
+  if ([view isKindOfClass:[NSTextView class]]) {
+    return utf8_selection_from_nsrange(utf8, ((NSTextView *)view).selectedRange);
+  }
+  return std::nullopt;
+#else
+  if ([view isKindOfClass:[UITextField class]]) {
+    UITextField *field = (UITextField *)view;
+    UITextRange *range = field.selectedTextRange;
+    if (range == nil) return std::nullopt;
+    const NSInteger s = [field offsetFromPosition:field.beginningOfDocument toPosition:range.start];
+    const NSInteger e = [field offsetFromPosition:field.beginningOfDocument toPosition:range.end];
+    const size_t s_u16 = s > 0 ? static_cast<size_t>(s) : 0u;
+    const size_t e_u16 = e > 0 ? static_cast<size_t>(e) : 0u;
+    return nv::text_input::utf16_range_to_text_selection(utf8, s_u16, e_u16);
+  }
+  if ([view isKindOfClass:[UITextView class]]) {
+    return utf8_selection_from_nsrange(utf8, ((UITextView *)view).selectedRange);
+  }
+  return std::nullopt;
+#endif
+}
+
+bool write_text_input_selection(NvPlatformView *view, std::string_view utf8, nv::text_input::TextSelection sel) {
+  if (view == nil || is_text_input_composing_ime(view)) return false;
+  const NSRange desired = nsrange_from_utf8_selection(utf8, sel);
+#if TARGET_OS_OSX
+  NSTextView *editor = nil;
+  if ([view isKindOfClass:[NSTextField class]]) {
+    NSText *ed = ((NSTextField *)view).currentEditor;
+    if ([ed isKindOfClass:[NSTextView class]]) editor = (NSTextView *)ed;
+  } else if ([view isKindOfClass:[NSTextView class]]) {
+    editor = (NSTextView *)view;
+  }
+  if (editor == nil) return false;
+  const NSUInteger total_u16 = editor.string.length;
+  const NSUInteger loc = std::min(desired.location, total_u16);
+  const NSUInteger len = std::min(desired.length, total_u16 - loc);
+  editor.selectedRange = NSMakeRange(loc, len);
+  return true;
+#else
+  if ([view isKindOfClass:[UITextField class]]) {
+    UITextField *field = (UITextField *)view;
+    const NSUInteger total_u16 = (field.text ?: @"").length;
+    const NSUInteger loc = std::min(desired.location, total_u16);
+    const NSUInteger len = std::min(desired.length, total_u16 - loc);
+    UITextPosition *s_pos = [field positionFromPosition:field.beginningOfDocument offset:static_cast<NSInteger>(loc)];
+    UITextPosition *e_pos =
+        [field positionFromPosition:field.beginningOfDocument offset:static_cast<NSInteger>(loc + len)];
+    if (s_pos == nil || e_pos == nil) return false;
+    field.selectedTextRange = [field textRangeFromPosition:s_pos toPosition:e_pos];
+    return true;
+  }
+  if ([view isKindOfClass:[UITextView class]]) {
+    UITextView *tv = (UITextView *)view;
+    const NSUInteger total_u16 = (tv.text ?: @"").length;
+    const NSUInteger loc = std::min(desired.location, total_u16);
+    const NSUInteger len = std::min(desired.length, total_u16 - loc);
+    tv.selectedRange = NSMakeRange(loc, len);
+    return true;
+  }
+  return false;
 #endif
 }
 

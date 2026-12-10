@@ -39,19 +39,22 @@ void test_generated_constants_and_hints() {
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_START == 2);
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE == 3);
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
+  static_assert(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE == 5);
 
   static_assert(NV_TEXT_INPUT_EVENT_SET_CHANGE == 1u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_SUBMIT == 2u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START == 4u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE == 8u);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE == 32u);
 
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_CHANGE) == NV_TEXT_INPUT_EVENT_SET_CHANGE);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SUBMIT) == NV_TEXT_INPUT_EVENT_SET_SUBMIT);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_START) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE);
   static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_END) == NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
-  static_assert(event_set_bit(static_cast<NvTextInputEvent>(5)) == 0u);
+  static_assert(event_set_bit(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE) == NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE);
+  static_assert(event_set_bit(static_cast<NvTextInputEvent>(6)) == 0u);
 
   static_assert(NV_INPUT_KIND_TEXT == 0u);
   static_assert(NV_INPUT_KIND_PASSWORD == 2u);
@@ -274,6 +277,34 @@ void test_text_offsets() {
   assert(crlf_utf16_offset_from_lf(emoji_lf, 4u) == 5u);
   assert(lf_utf16_offset_from_crlf(emoji_lf, 5u) == 4u);
   assert(lf_utf16_offset_from_crlf(emoji_lf, 4u) == 3u);
+
+  // Canonical UTF-8 <-> UTF-16 selection offset helpers ("a🚀你b": 9 UTF-8 bytes, 5 UTF-16 units).
+  const std::string mixed = "a\xF0\x9F\x9A\x80\xE4\xBD\xA0" "b";
+  assert(utf8_byte_to_utf16_offset(mixed, 0u) == 0u);
+  assert(utf8_byte_to_utf16_offset(mixed, 1u) == 1u);
+  assert(utf8_byte_to_utf16_offset(mixed, 2u) == 1u);  // mid-emoji clamps down
+  assert(utf8_byte_to_utf16_offset(mixed, 4u) == 1u);
+  assert(utf8_byte_to_utf16_offset(mixed, 5u) == 3u);
+  assert(utf8_byte_to_utf16_offset(mixed, 7u) == 3u);  // mid-CJK clamps down
+  assert(utf8_byte_to_utf16_offset(mixed, 8u) == 4u);
+  assert(utf8_byte_to_utf16_offset(mixed, 9u) == 5u);
+  assert(utf8_byte_to_utf16_offset(mixed, 99u) == 5u);
+
+  assert(utf16_offset_to_utf8_byte(mixed, 0u) == 0u);
+  assert(utf16_offset_to_utf8_byte(mixed, 1u) == 1u);
+  assert(utf16_offset_to_utf8_byte(mixed, 2u) == 1u);  // mid-surrogate clamps down
+  assert(utf16_offset_to_utf8_byte(mixed, 3u) == 5u);
+  assert(utf16_offset_to_utf8_byte(mixed, 4u) == 8u);
+  assert(utf16_offset_to_utf8_byte(mixed, 5u) == 9u);
+  assert(utf16_offset_to_utf8_byte(mixed, 99u) == 9u);
+
+  const auto ordered_u16 = text_selection_to_ordered_utf16(mixed, TextSelection{8u, 2u});
+  assert(ordered_u16.first == 1u && ordered_u16.second == 4u);
+  const auto roundtrip = utf16_range_to_text_selection(mixed, ordered_u16.first, ordered_u16.second);
+  assert(roundtrip == (TextSelection{1u, 8u}));
+  const auto payload = encode_selection_payload(TextSelection{8u, 1u});
+  assert(payload[0] == 8u && payload[1] == 1u && payload[2] == 1u && payload[3] == 0u && payload[4] == 0u &&
+         payload[5] == 0u);
 }
 
 void test_controlled_text_lazy_read_and_needs_publish() {

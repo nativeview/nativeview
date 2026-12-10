@@ -25,12 +25,17 @@ struct AppleTextInputNodeState {
   bool multiline = false;
   bool secure = false;
   bool base_style_synced = false;
+  bool listens_selection_change = false;
   uint32_t max_length = 0u;
+  uint32_t last_selection_gen = 0u;
   std::string last_committed;
   std::string pre_comp;
   std::string comp_text;
   std::optional<std::string> pending_app;
   std::optional<uint32_t> pending_value_gen;
+  std::optional<nv::text_input::TextSelection> last_selection;
+  std::optional<nv::text_input::TextSelection> pending_selection;
+  std::optional<uint32_t> pending_selection_gen;
   nv::apple::NodeStyle last_style{};
   std::optional<nv::text_input::DecodedTextInputSpans> last_spans;
   AppleSpansCacheKey spans_cache;
@@ -41,11 +46,19 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
 
   bool should_apply_app_text(NvAppleComponentHost *_Nullable host, uint32_t node_id,
                              NSString *_Nonnull value, uint32_t value_gen,
-                             NSString *_Nonnull shown, BOOL has_marked);
+                             NSString *_Nonnull shown, BOOL has_marked,
+                             std::optional<nv::text_input::TextSelection> live_selection = std::nullopt);
+  void sync_selection(uint32_t node_id, NvPlatformView *_Nullable view, uint32_t sel_start,
+                      uint32_t sel_end, uint32_t sel_gen, BOOL has_marked);
+  void apply_pending_selection_if_needed(uint32_t node_id, NvPlatformView *_Nullable view, BOOL has_marked);
+  void handle_selection_change(uint32_t node_id, std::optional<nv::text_input::TextSelection> selection,
+                               BOOL has_marked);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
-                   NSString *_Nullable marked_text, void (^_Nullable write_back)(NSString *_Nonnull next_text));
+                   NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection,
+                   void (^_Nullable write_back)(NSString *_Nonnull next_text));
   void handle_focus(uint32_t node_id, BOOL focused);
-  BOOL handle_submit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked);
+  BOOL handle_submit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
+                     std::optional<nv::text_input::TextSelection> selection = std::nullopt);
   void reapply_spans(uint32_t node_id, bool force = false);
   void clear_node(uint32_t node_id);
 

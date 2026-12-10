@@ -21,6 +21,10 @@ public struct NvTextInputProps: Equatable, Sendable {
     public let maxLength: Int
     public let valueGen: UInt32
     public let spansResourceId: UInt32
+    public let selectionStart: UInt32
+    public let selectionEnd: UInt32
+    public let selectionGen: UInt32
+    public let listensSelectionChange: Bool
 
     public init(
         value: String,
@@ -34,7 +38,11 @@ public struct NvTextInputProps: Equatable, Sendable {
         autofill: NativeViewTextInputApple.NvAutofillHint? = nil,
         maxLength: Int = 0,
         valueGen: UInt32 = 0,
-        spansResourceId: UInt32 = 0
+        spansResourceId: UInt32 = 0,
+        selectionStart: UInt32 = 0,
+        selectionEnd: UInt32 = 0,
+        selectionGen: UInt32 = 0,
+        listensSelectionChange: Bool = false
     ) {
         self.value = value
         self.placeholder = placeholder
@@ -48,6 +56,10 @@ public struct NvTextInputProps: Equatable, Sendable {
         self.maxLength = maxLength
         self.valueGen = valueGen
         self.spansResourceId = secure ? 0 : spansResourceId
+        self.selectionStart = selectionStart
+        self.selectionEnd = selectionEnd
+        self.selectionGen = selectionGen
+        self.listensSelectionChange = listensSelectionChange
     }
 
     public var hintInput: NvTextInputHintInput {
@@ -85,7 +97,15 @@ public struct NvTextInputProps: Equatable, Sendable {
             autofill: autofillRaw.flatMap(NativeViewTextInputApple.NvAutofillHint.init(rawValue:)),
             maxLength: Int(table.u32(row, NvTextInputTables.TextInput.maxLength) ?? 0),
             valueGen: table.u32(row, NvTextInputTables.TextInput.valueGen) ?? 0,
-            spansResourceId: secure ? 0 : (table.resource(row, NvTextInputTables.TextInput.spans) ?? 0)
+            spansResourceId: secure ? 0 : (table.resource(row, NvTextInputTables.TextInput.spans) ?? 0),
+            selectionStart: table.u32(row, NvTextInputTables.TextInput.selectionStart) ?? 0,
+            selectionEnd: table.u32(row, NvTextInputTables.TextInput.selectionEnd) ?? 0,
+            selectionGen: table.u32(row, NvTextInputTables.TextInput.selectionGen) ?? 0,
+            listensSelectionChange: table.hasEvent(
+                row,
+                eventsWord: NvTextInputTables.TextInput.eventsWord,
+                bit: NvTextInputTables.TextInput.Listeners.selectionChange
+            )
         )
     }
 }
@@ -351,6 +371,20 @@ public extension NvSceneStore {
                   let row = tables.row(table, index)
             else { return nil }
             return table.u32(row, NvTextInputTables.TextInput.valueGen) ?? 0
+        } ?? nil
+    }
+
+    /// Reads the latest app-published `(selection, selection_gen)` for `nodeId` (if still live).
+    func textInputSelection(for nodeId: NodeId) -> (selection: NvTextSelection, selectionGen: UInt32)? {
+        withTables { tables -> (NvTextSelection, UInt32)? in
+            guard let index = tables.scene.index(of: nodeId),
+                  let table = tables.scene.table(key: NvTextInputTables.TextInput.key),
+                  let row = tables.row(table, index)
+            else { return nil }
+            let start = table.u32(row, NvTextInputTables.TextInput.selectionStart) ?? 0
+            let end = table.u32(row, NvTextInputTables.TextInput.selectionEnd) ?? 0
+            let gen = table.u32(row, NvTextInputTables.TextInput.selectionGen) ?? 0
+            return (NvTextSelection(anchor: start, focus: end), gen)
         } ?? nil
     }
 }

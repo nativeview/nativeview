@@ -628,6 +628,7 @@ void test_styled_spans_clamping_appkit_and_password_suppression() {
 }  // namespace
 
 void run_apple_text_input_lifecycle_tests();
+void run_apple_text_input_selection_tests();
 
 int main() {
   @autoreleasepool {
@@ -638,6 +639,7 @@ int main() {
     test_live_app_ime_uaf_transform_submit_focus_and_detach();
     test_styled_spans_clamping_appkit_and_password_suppression();
     run_apple_text_input_lifecycle_tests();
+    run_apple_text_input_selection_tests();
     std::printf("apple_text_input_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

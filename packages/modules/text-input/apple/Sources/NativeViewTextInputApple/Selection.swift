@@ -1,0 +1,119 @@
+import Foundation
+
+/// Sentinel written into `NvEvent.p2` when `p0..p1` carry an explicit ``NvTextSelection``
+/// (`[anchorUtf8, focusUtf8, 1, 0, 0, 0]`).
+public let nvTextInputEventSelectionPresent: UInt32 = 1
+
+/// Directional UTF-8 byte selection range inside an `nv.text_input` buffer.
+///
+/// `anchor` is the fixed end where the selection started and `focus` is the active caret end.
+/// Apple `NSRange` / `UITextRange` widgets do not track selection direction, so native reads
+/// produce ordered `(location, location + length)` with `anchor <= focus`.
+public struct NvTextSelection: Equatable, Hashable, Sendable {
+    public let anchor: UInt32
+    public let focus: UInt32
+
+    public init(anchor: UInt32, focus: UInt32) {
+        self.anchor = anchor
+        self.focus = focus
+    }
+
+    /// Creates a collapsed caret selection at UTF-8 byte offset `offset`.
+    public static func collapsed(_ offset: UInt32) -> NvTextSelection {
+        NvTextSelection(anchor: offset, focus: offset)
+    }
+
+    public var isCollapsed: Bool { anchor == focus }
+
+    /// Returns ordered `(min, max)` selection with `anchor <= focus`.
+    public var ordered: NvTextSelection {
+        anchor <= focus ? self : NvTextSelection(anchor: focus, focus: anchor)
+    }
+
+    /// Floors `byteOffset` down to a valid UTF-8 scalar boundary inside `text`
+    /// (matching Rust `str::floor_char_boundary(byteOffset.min(text.utf8.count))`).
+    public static func floorUtf8CharBoundary(in text: String, byteOffset: Int) -> Int {
+        let utf8 = text.utf8
+        let total = utf8.count
+        guard total > 0, byteOffset > 0 else { return 0 }
+        var pos = min(byteOffset, total)
+        if pos == total { return total }
+        var idx = utf8.index(utf8.startIndex, offsetBy: pos)
+        while pos > 0 && (utf8[idx] & 0xC0) == 0x80 {
+            utf8.formIndex(before: &idx)
+            pos -= 1
+        }
+        return pos
+    }
+
+    /// Clamps both `anchor` and `focus` down to valid UTF-8 scalar boundaries inside `text`.
+    public func clamped(in text: String) -> NvTextSelection {
+        let a = Self.floorUtf8CharBoundary(in: text, byteOffset: Int(clamping: anchor))
+        let f = Self.floorUtf8CharBoundary(in: text, byteOffset: Int(clamping: focus))
+        return NvTextSelection(anchor: UInt32(a), focus: UInt32(f))
+    }
+
+    /// Converts a UTF-8 byte offset in `text` into a UTF-16 code-unit offset.
+    /// Out-of-bounds or mid-codepoint offsets clamp down via ``floorUtf8CharBoundary(in:byteOffset:)``.
+    public static func utf8ByteToUtf16Offset(in text: String, byteOffset: Int) -> Int {
+        let clamped = floorUtf8CharBoundary(in: text, byteOffset: byteOffset)
+        guard clamped > 0 else { return 0 }
+        let utf8 = text.utf8
+        var bytePos = 0
+        var u16Pos = 0
+        var idx = utf8.startIndex
+        while bytePos < clamped && idx < utf8.endIndex {
+            let lead = utf8[idx]
+            let stepBytes = lead < 0x80 ? 1 : (lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4))
+            let take = min(stepBytes, clamped - bytePos)
+            u16Pos += (stepBytes == 4 && take == 4) ? 2 : 1
+            utf8.formIndex(&idx, offsetBy: take)
+            bytePos += take
+        }
+        return u16Pos
+    }
+
+    /// Converts a UTF-16 code-unit offset in `text` into a canonical UTF-8 byte offset.
+    /// Mid-surrogate offsets clamp down to the scalar's start byte; out-of-bounds clamp to `text.utf8.count`.
+    public static func utf16OffsetToUtf8Byte(in text: String, utf16Offset: Int) -> Int {
+        guard utf16Offset > 0 else { return 0 }
+        let utf8 = text.utf8
+        let totalBytes = utf8.count
+        var bytePos = 0
+        var u16Pos = 0
+        var idx = utf8.startIndex
+        while bytePos < totalBytes && idx < utf8.endIndex {
+            if u16Pos >= utf16Offset { return bytePos }
+            let lead = utf8[idx]
+            let stepBytes = lead < 0x80 ? 1 : (lead < 0xE0 ? 2 : (lead < 0xF0 ? 3 : 4))
+            let take = min(stepBytes, totalBytes - bytePos)
+            let units = (stepBytes == 4 && take == 4) ? 2 : 1
+            if u16Pos + units > utf16Offset {
+                return bytePos
+            }
+            u16Pos += units
+            utf8.formIndex(&idx, offsetBy: take)
+            bytePos += take
+        }
+        return totalBytes
+    }
+
+    /// Converts this directional UTF-8 selection into an ordered, clamped UTF-16 `NSRange` within `text`.
+    public func toUtf16Range(in text: String) -> NSRange {
+        let a = Self.utf8ByteToUtf16Offset(in: text, byteOffset: Int(clamping: anchor))
+        let f = Self.utf8ByteToUtf16Offset(in: text, byteOffset: Int(clamping: focus))
+        let lo = min(a, f)
+        let hi = max(a, f)
+        return NSRange(location: lo, length: hi - lo)
+    }
+
+    /// Converts a UTF-16 `NSRange` within `text` into a canonical UTF-8 ``NvTextSelection``,
+    /// returning `nil` when `range.location == NSNotFound` or negative.
+    public static func fromUtf16Range(_ range: NSRange, in text: String) -> NvTextSelection? {
+        guard range.location != NSNotFound, range.location >= 0, range.length >= 0 else { return nil }
+        let endU16 = range.location <= Int.max - range.length ? range.location + range.length : Int.max
+        let startUtf8 = utf16OffsetToUtf8Byte(in: text, utf16Offset: range.location)
+        let endUtf8 = utf16OffsetToUtf8Byte(in: text, utf16Offset: endU16)
+        return NvTextSelection(anchor: UInt32(startUtf8), focus: UInt32(endUtf8))
+    }
+}

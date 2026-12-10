@@ -242,6 +242,7 @@ add_test(NAME apple_image_plugin_test COMMAND nv_apple_image_plugin_test)
 add_executable(nv_apple_text_input_plugin_test
   "${NV_MODULES_DIR}/text-input/apple/Tests/plugin.mm"
   "${NV_MODULES_DIR}/text-input/apple/Tests/lifecycle.mm"
+  "${NV_MODULES_DIR}/text-input/apple/Tests/selection.mm"
 )
 target_compile_options(nv_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_text_input_plugin_test PRIVATE nv::text_input_apple nv_test_macos_shell)

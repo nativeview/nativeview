@@ -112,6 +112,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
     public var frameId: UInt64 = 1
     public var sceneEpoch: UInt32 = 1
     public var dispatchedBatches: [[NativeViewSwiftUI.NvEvent]] = []
+    public var dispatchedRecords: [[EventRecord]] = []
     public var onDispatchEvents: (([NativeViewSwiftUI.NvEvent]) -> Void)?
 
     private var pinned: [UnsafeMutableRawPointer] = []
@@ -138,6 +139,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         frameId = 1
         sceneEpoch = 1
         dispatchedBatches = []
+        dispatchedRecords = []
         onDispatchEvents = nil
     }
 
@@ -332,6 +334,12 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         a.dispatch_events = { _, batch, ch in
             ch?.pointee = 0
             if let reader = try? EventBatchReader.validate(batch: batch) {
+                var recs: [EventRecord] = []
+                recs.reserveCapacity(reader.count)
+                for i in 0..<reader.count {
+                    if let rec = reader.record(at: i) { recs.append(rec) }
+                }
+                NvSwiftUISceneDouble.shared.dispatchedRecords.append(recs)
                 let events = reader.decodeEvents()
                 NvSwiftUISceneDouble.shared.dispatchedBatches.append(events)
                 NvSwiftUISceneDouble.shared.onDispatchEvents?(events)

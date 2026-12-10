@@ -119,6 +119,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 appliedState: &coordinator.appliedSpans
             )
         }
+        coordinator.syncSelection(in: field, props: props, hasMarked: hasMarked)
     }
 
     func applyMultilineProps(to tv: UITextView, coordinator: Coordinator) {
@@ -174,6 +175,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 appliedState: &coordinator.appliedSpans
             )
         }
+        coordinator.syncSelection(in: tv, props: props, hasMarked: hasMarked)
     }
 
     @MainActor
@@ -260,6 +262,53 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             tv.selectedRange = NSRange(location: clampedLoc, length: min(prev.length, utf16Len - clampedLoc))
         }
 
+        static func readSelection(from field: UITextField) -> NvTextSelection? {
+            guard let range = field.selectedTextRange else { return nil }
+            let text = field.text ?? ""
+            let start = max(0, field.offset(from: field.beginningOfDocument, to: range.start))
+            let end = max(0, field.offset(from: field.beginningOfDocument, to: range.end))
+            return NvTextSelection.fromUtf16Range(NSRange(location: min(start, end), length: abs(end - start)), in: text)
+        }
+
+        @discardableResult
+        static func writeSelection(_ selection: NvTextSelection, to field: UITextField) -> Bool {
+            let text = field.text ?? ""
+            let range = selection.toUtf16Range(in: text)
+            let utf16Len = (text as NSString).length
+            let loc = min(range.location, utf16Len)
+            let len = min(range.length, utf16Len - loc)
+            guard let start = field.position(from: field.beginningOfDocument, offset: loc),
+                  let end = field.position(from: field.beginningOfDocument, offset: loc + len)
+            else { return false }
+            field.selectedTextRange = field.textRange(from: start, to: end)
+            return true
+        }
+
+        static func writeSelection(_ selection: NvTextSelection, to tv: UITextView) {
+            let text = tv.text ?? ""
+            let range = selection.toUtf16Range(in: text)
+            let utf16Len = (text as NSString).length
+            let loc = min(range.location, utf16Len)
+            tv.selectedRange = NSRange(location: loc, length: min(range.length, utf16Len - loc))
+        }
+
+        func syncSelection(in field: UITextField, props: NvTextInputProps, hasMarked: Bool) {
+            let req = NvTextSelection(anchor: props.selectionStart, focus: props.selectionEnd)
+            guard let target = state.shouldApplyAppSelection(
+                req, selectionGen: props.selectionGen, currentShownText: field.text ?? "", hasMarkedText: hasMarked
+            ) else { return }
+            let applied = state.withHostWrite { Self.writeSelection(target, to: field) }
+            if !applied { state.deferUnappliedSelection(target) }
+        }
+
+        func syncSelection(in tv: UITextView, props: NvTextInputProps, hasMarked: Bool) {
+            let req = NvTextSelection(anchor: props.selectionStart, focus: props.selectionEnd)
+            guard let target = state.shouldApplyAppSelection(
+                req, selectionGen: props.selectionGen, currentShownText: tv.text ?? "", hasMarkedText: hasMarked
+            ) else { return }
+            state.withHostWrite { Self.writeSelection(target, to: tv) }
+        }
+
         private func emit(_ actions: [NvTextInputAction]) {
             dispatchTextInputActions(actions, nodeId: descriptor.id, controller: controller)
         }
@@ -295,12 +344,31 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             }
         }
 
-        func textFieldDidBeginEditing(_ textField: UITextField) { emit(state.handleFocusChange(true)) }
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            emit(state.handleFocusChange(true))
+            let hasMarked = textField.markedTextRange != nil
+            if let pending = state.takePendingSelection(currentShownText: textField.text ?? "", hasMarkedText: hasMarked) {
+                let applied = state.withHostWrite { Self.writeSelection(pending, to: textField) }
+                if !applied { state.deferUnappliedSelection(pending) }
+            }
+        }
 
         func textFieldDidEndEditing(_ textField: UITextField) {
             let wasComposing = state.isComposing
             emit(state.handleFocusChange(false))
             if wasComposing { reapplySpans(force: true) }
+        }
+
+        func textFieldDidChangeSelection(_ textField: UITextField) {
+            guard !state.isWritingFromHost, textField.markedTextRange == nil else { return }
+            if state.isComposing {
+                onTextFieldEditingChanged(textField)
+                return
+            }
+            guard let sel = Self.readSelection(from: textField) else { return }
+            emit(state.handleUserSelectionChange(
+                sel, hasMarkedText: false, listensSelectionChange: descriptor.props.listensSelectionChange
+            ))
         }
 
         private func shouldAllowReplacement(
@@ -337,22 +405,33 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
-                writeText: { Self.writePreservingSelection($0, to: field) }
+                currentSelection: { Self.readSelection(from: field) },
+                readSelection: { self.controller.store.textInputSelection(for: self.descriptor.id) },
+                writeText: { Self.writePreservingSelection($0, to: field) },
+                writeSelection: { Self.writeSelection($0, to: field) }
             )
             if wasComposing && !hasMarked { reapplySpans(force: true) }
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
             guard !descriptor.props.readOnly, !descriptor.props.disabled else { return false }
+            let hasMarked = textField.markedTextRange != nil
+            let sel = !hasMarked ? Self.readSelection(from: textField) : nil
             let actions = state.handleSubmitActions(
-                currentText: textField.text ?? "", hasMarkedText: textField.markedTextRange != nil
+                currentText: textField.text ?? "", hasMarkedText: hasMarked, selection: sel
             )
             guard !actions.isEmpty else { return false }
             emit(actions)
             return true
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) { emit(state.handleFocusChange(true)) }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            emit(state.handleFocusChange(true))
+            let hasMarked = textView.markedTextRange != nil
+            if let pending = state.takePendingSelection(currentShownText: textView.text ?? "", hasMarkedText: hasMarked) {
+                state.withHostWrite { Self.writeSelection(pending, to: textView) }
+            }
+        }
 
         func textViewDidEndEditing(_ textView: UITextView) {
             let wasComposing = state.isComposing
@@ -368,8 +447,15 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard state.isComposing, textView.markedTextRange == nil else { return }
-            textViewDidChange(textView)
+            guard !state.isWritingFromHost, textView.markedTextRange == nil else { return }
+            if state.isComposing {
+                textViewDidChange(textView)
+                return
+            }
+            guard let sel = NvTextSelection.fromUtf16Range(textView.selectedRange, in: textView.text ?? "") else { return }
+            emit(state.handleUserSelectionChange(
+                sel, hasMarkedText: false, listensSelectionChange: descriptor.props.listensSelectionChange
+            ))
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -387,9 +473,15 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
+                currentSelection: { NvTextSelection.fromUtf16Range(textView.selectedRange, in: textView.text ?? "") },
+                readSelection: { self.controller.store.textInputSelection(for: self.descriptor.id) },
                 writeText: { [weak self] next in
                     Self.writePreservingSelection(next, to: textView)
                     self?.placeholderLabel?.isHidden = !next.isEmpty || (self?.descriptor.props.placeholder.isEmpty ?? true)
+                },
+                writeSelection: { sel in
+                    Self.writeSelection(sel, to: textView)
+                    return true
                 }
             )
             if wasComposing && !hasMarked { reapplySpans(force: true) }

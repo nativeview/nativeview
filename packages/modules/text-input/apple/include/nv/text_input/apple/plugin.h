@@ -3,6 +3,8 @@
 #import <nv/apple/table_plugin.h>
 #import <nv/text_input/apple/hints.h>
 
+#include <nv/text_input/offsets.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -23,7 +25,26 @@ struct TextInputProps {
   uint8_t input_mode{NV_INPUT_MODE_TEXT};
   std::optional<uint8_t> autofill{std::nullopt};
   uint32_t max_length{0u};
+  uint32_t selection_start{0u};
+  uint32_t selection_end{0u};
+  uint32_t selection_gen{0u};
 };
+
+/// Converts a canonical UTF-8 `TextSelection` into an ordered, clamped UTF-16 `NSRange` within `utf8`.
+NSRange nsrange_from_utf8_selection(std::string_view utf8, nv::text_input::TextSelection sel) noexcept;
+
+/// Converts a UTF-16 `NSRange` within `utf8` into a canonical UTF-8 `TextSelection`, clamping
+/// mid-surrogate and out-of-bounds indices safely (`std::nullopt` when `location == NSNotFound`).
+std::optional<nv::text_input::TextSelection> utf8_selection_from_nsrange(std::string_view utf8, NSRange range) noexcept;
+
+/// Reads the live caret/selection from a native Apple text input as canonical UTF-8 byte offsets.
+std::optional<nv::text_input::TextSelection> read_text_input_selection(NvPlatformView *_Nullable view,
+                                                                       std::string_view utf8);
+
+/// Applies a canonical UTF-8 `TextSelection` to a live native Apple text input (`false` when
+/// composing IME or when an unfocused `NSTextField` has no active field editor).
+bool write_text_input_selection(NvPlatformView *_Nullable view, std::string_view utf8,
+                                nv::text_input::TextSelection sel);
 
 /// `YES` while a native text input (`NSTextField`/`UITextField`/`UITextView`) has active IME composition.
 BOOL is_text_input_composing_ime(NvPlatformView *_Nullable view);

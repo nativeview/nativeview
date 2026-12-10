@@ -31,6 +31,10 @@
 @implementation NvAppleTextInputDelegate {
   std::weak_ptr<nv::text_input::apple::TextInputPluginState> _state;
   uint32_t _nodeId;
+#if TARGET_OS_OSX
+  __weak NSTextField *_observedField;
+  __weak NSTextView *_observedEditor;
+#endif
 }
 
 - (instancetype)initWithState:(std::weak_ptr<nv::text_input::apple::TextInputPluginState>)state
@@ -42,7 +46,16 @@
   return self;
 }
 
+- (void)dealloc {
+#if TARGET_OS_OSX
+  [self _stopObservingFieldEditor];
+#endif
+}
+
 - (void)invalidate {
+#if TARGET_OS_OSX
+  [self _stopObservingFieldEditor];
+#endif
   _state.reset();
   _nodeId = 0u;
 }
@@ -53,13 +66,75 @@
 
 #if TARGET_OS_OSX
 
+- (void)_stopObservingFieldEditor {
+  if (_observedEditor != nil) {
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:NSTextViewDidChangeSelectionNotification
+                                                  object:_observedEditor];
+  } else {
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:NSTextViewDidChangeSelectionNotification
+                                                  object:nil];
+  }
+  _observedEditor = nil;
+  _observedField = nil;
+}
+
+- (void)_startObservingFieldEditor:(NSTextView *)editor forField:(NSTextField *)field {
+  [self _stopObservingFieldEditor];
+  if (editor == nil || field == nil) return;
+  _observedField = field;
+  _observedEditor = editor;
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(_handleFieldEditorSelectionChanged:)
+                                               name:NSTextViewDidChangeSelectionNotification
+                                             object:editor];
+}
+
+- (void)_handleFieldEditorSelectionChanged:(NSNotification *)note {
+  if (_nodeId == 0u) return;
+  NSTextView *editor = [note.object isKindOfClass:[NSTextView class]] ? (NSTextView *)note.object : nil;
+  NSTextField *field = _observedField;
+  if (editor == nil || field == nil || editor != _observedEditor) return;
+  if (field.currentEditor != nil && field.currentEditor != editor) return;
+  const auto st = _state.lock();
+  if (!st) return;
+  const BOOL hasMarked = editor.hasMarkedText || editor.markedRange.length > 0;
+  if (hasMarked) return;
+  if (st->is_composing(_nodeId)) {
+    __weak NSTextField *weakField = field;
+    NSString *curText = field.stringValue ?: @"";
+    const std::string curUtf8 = curText.UTF8String ?: "";
+    const auto sel = nv::text_input::apple::utf8_selection_from_nsrange(curUtf8, editor.selectedRange);
+    st->handle_edit(_nodeId, curText, NO, nil, sel, ^(NSString *nextText) {
+      if (weakField != nil) nv::text_input::apple::write_text_input_preserving_selection(weakField, nextText);
+    });
+    return;
+  }
+  NSString *edText = editor.string ?: @"";
+  const std::string utf8 = edText.UTF8String ?: "";
+  const auto sel = nv::text_input::apple::utf8_selection_from_nsrange(utf8, editor.selectedRange);
+  st->handle_selection_change(_nodeId, sel, NO);
+}
+
 - (void)controlTextDidBeginEditing:(NSNotification *)obj {
-  (void)obj;
   [self notifyFocus:YES];
+  if (![obj.object isKindOfClass:[NSTextField class]] || _nodeId == 0u) return;
+  NSTextField *field = (NSTextField *)obj.object;
+  id rawEditor = obj.userInfo[@"NSFieldEditor"] ?: field.currentEditor;
+  NSTextView *editor = [rawEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)rawEditor : nil;
+  if (editor != nil) {
+    [self _startObservingFieldEditor:editor forField:field];
+    if (const auto st = _state.lock()) {
+      const BOOL hasMarked = editor.hasMarkedText || editor.markedRange.length > 0;
+      st->apply_pending_selection_if_needed(_nodeId, editor, hasMarked);
+    }
+  }
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)obj {
   (void)obj;
+  [self _stopObservingFieldEditor];
   [self notifyFocus:NO];
 }
 
@@ -72,15 +147,21 @@
   NSTextView *editor = [rawEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)rawEditor : nil;
   BOOL hasMarked = NO;
   NSString *markedText = nil;
+  NSString *fieldText = field.stringValue ?: @"";
+  std::optional<nv::text_input::TextSelection> sel;
   if (editor != nil) {
     const NSRange r = editor.markedRange;
     hasMarked = editor.hasMarkedText || r.length > 0;
     if (hasMarked && r.location != NSNotFound && r.location + r.length <= editor.string.length) {
       markedText = [editor.string substringWithRange:r];
     }
+    if (!hasMarked) {
+      const std::string utf8 = fieldText.UTF8String ?: "";
+      sel = nv::text_input::apple::utf8_selection_from_nsrange(utf8, editor.selectedRange);
+    }
   }
   __weak NSTextField *weakField = field;
-  st->handle_edit(_nodeId, field.stringValue ?: @"", hasMarked, markedText, ^(NSString *nextText) {
+  st->handle_edit(_nodeId, fieldText, hasMarked, markedText, sel, ^(NSString *nextText) {
     if (weakField != nil) nv::text_input::apple::write_text_input_preserving_selection(weakField, nextText);
   });
 }
@@ -94,7 +175,13 @@
   const auto st = _state.lock();
   if (!st) return NO;
   const BOOL hasMarked = textView != nil && (textView.hasMarkedText || textView.markedRange.length > 0);
-  return st->handle_submit(_nodeId, field.stringValue ?: @"", hasMarked);
+  NSString *fieldText = field.stringValue ?: @"";
+  std::optional<nv::text_input::TextSelection> sel;
+  if (textView != nil && !hasMarked) {
+    const std::string utf8 = fieldText.UTF8String ?: "";
+    sel = nv::text_input::apple::utf8_selection_from_nsrange(utf8, textView.selectedRange);
+  }
+  return st->handle_submit(_nodeId, fieldText, hasMarked, sel);
 }
 
 #else
@@ -126,15 +213,23 @@
   if (!st || _nodeId == 0u) return;
   UITextRange *marked = field.markedTextRange;
   NSString *markedText = marked != nil ? [field textInRange:marked] : nil;
+  NSString *curText = field.text ?: @"";
+  std::optional<nv::text_input::TextSelection> sel;
+  if (marked == nil) {
+    const std::string utf8 = curText.UTF8String ?: "";
+    sel = nv::text_input::apple::read_text_input_selection(field, utf8);
+  }
   __weak UITextField *weakField = field;
-  st->handle_edit(_nodeId, field.text ?: @"", marked != nil, markedText, ^(NSString *nextText) {
+  st->handle_edit(_nodeId, curText, marked != nil, markedText, sel, ^(NSString *nextText) {
     if (weakField != nil) nv::text_input::apple::write_text_input_preserving_selection(weakField, nextText);
   });
 }
 
 - (void)textFieldDidBeginEditing:(UITextField *)textField {
-  (void)textField;
   [self notifyFocus:YES];
+  if (const auto st = _state.lock(); st && _nodeId != 0u) {
+    st->apply_pending_selection_if_needed(_nodeId, textField, textField.markedTextRange != nil);
+  }
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
@@ -142,10 +237,31 @@
   [self notifyFocus:NO];
 }
 
+- (void)textFieldDidChangeSelection:(UITextField *)textField {
+  if (textField.markedTextRange != nil || _nodeId == 0u) return;
+  const auto st = _state.lock();
+  if (!st) return;
+  if (st->is_composing(_nodeId)) {
+    [self handleTextFieldChanged:textField];
+    return;
+  }
+  NSString *curText = textField.text ?: @"";
+  const std::string utf8 = curText.UTF8String ?: "";
+  const auto sel = nv::text_input::apple::read_text_input_selection(textField, utf8);
+  st->handle_selection_change(_nodeId, sel, NO);
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
   const auto st = _state.lock();
   if (!st || _nodeId == 0u) return NO;
-  return st->handle_submit(_nodeId, textField.text ?: @"", textField.markedTextRange != nil);
+  const BOOL hasMarked = textField.markedTextRange != nil;
+  NSString *curText = textField.text ?: @"";
+  std::optional<nv::text_input::TextSelection> sel;
+  if (!hasMarked) {
+    const std::string utf8 = curText.UTF8String ?: "";
+    sel = nv::text_input::apple::read_text_input_selection(textField, utf8);
+  }
+  return st->handle_submit(_nodeId, curText, hasMarked, sel);
 }
 
 - (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
@@ -153,8 +269,10 @@
 }
 
 - (void)textViewDidBeginEditing:(UITextView *)textView {
-  (void)textView;
   [self notifyFocus:YES];
+  if (const auto st = _state.lock(); st && _nodeId != 0u) {
+    st->apply_pending_selection_if_needed(_nodeId, textView, textView.markedTextRange != nil);
+  }
 }
 
 - (void)textViewDidEndEditing:(UITextView *)textView {
@@ -164,7 +282,16 @@
 
 - (void)textViewDidChangeSelection:(UITextView *)textView {
   if (textView.markedTextRange != nil || _nodeId == 0u) return;
-  if (const auto st = _state.lock(); st && st->is_composing(_nodeId)) [self textViewDidChange:textView];
+  const auto st = _state.lock();
+  if (!st) return;
+  if (st->is_composing(_nodeId)) {
+    [self textViewDidChange:textView];
+    return;
+  }
+  NSString *curText = textView.text ?: @"";
+  const std::string utf8 = curText.UTF8String ?: "";
+  const auto sel = nv::text_input::apple::read_text_input_selection(textView, utf8);
+  st->handle_selection_change(_nodeId, sel, NO);
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
@@ -175,8 +302,14 @@
   if (!st || _nodeId == 0u) return;
   UITextRange *marked = textView.markedTextRange;
   NSString *markedText = marked != nil ? [textView textInRange:marked] : nil;
+  NSString *curText = textView.text ?: @"";
+  std::optional<nv::text_input::TextSelection> sel;
+  if (marked == nil) {
+    const std::string utf8 = curText.UTF8String ?: "";
+    sel = nv::text_input::apple::read_text_input_selection(textView, utf8);
+  }
   __weak UITextView *weakTv = textView;
-  st->handle_edit(_nodeId, textView.text ?: @"", marked != nil, markedText, ^(NSString *nextText) {
+  st->handle_edit(_nodeId, curText, marked != nil, markedText, sel, ^(NSString *nextText) {
     UITextView *strongTv = weakTv;
     if (strongTv == nil) return;
     nv::text_input::apple::write_text_input_preserving_selection(strongTv, nextText);
@@ -276,6 +409,9 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     props.input_mode = static_cast<uint8_t>(row.bits(NV_TABLE_TEXT_INPUT_INPUT_MODE));
     if (const auto af = row.opt_bits(NV_TABLE_TEXT_INPUT_AUTOFILL)) props.autofill = static_cast<uint8_t>(*af);
     props.max_length = row.bits(NV_TABLE_TEXT_INPUT_MAX_LENGTH);
+    props.selection_start = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_START);
+    props.selection_end = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
+    props.selection_gen = row.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
 
     auto &st = state_->nodes[ctx.node_id];
     st.view = view;
@@ -284,6 +420,8 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     st.disabled = props.disabled;
     st.multiline = props.multiline;
     st.max_length = props.max_length;
+    st.listens_selection_change =
+        (row.events(NV_TABLE_TEXT_INPUT_EVENTS_WORD) & NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE) != 0u;
 
     NSString *next_val = nv::apple::nsstring_from_utf8_or_empty(props.value);
 #if TARGET_OS_OSX
@@ -295,8 +433,13 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
 #endif
     const uint32_t value_gen = row.bits(NV_TABLE_TEXT_INPUT_VALUE_GEN);
     const BOOL has_marked = is_text_input_composing_ime(view);
+    std::optional<nv::text_input::TextSelection> live_sel;
+    if (!has_marked && st.composing) {
+      const std::string shown_utf8 = shown.UTF8String ?: "";
+      live_sel = read_text_input_selection(view, shown_utf8);
+    }
     const bool should_write =
-        state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, value_gen, shown, has_marked);
+        state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, value_gen, shown, has_marked, live_sel);
     auto live_it = state_->nodes.find(ctx.node_id);
     if (live_it == state_->nodes.end()) return;
     {
@@ -357,6 +500,8 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
                                node_st.spans_cache);
       }
     }
+    state_->sync_selection(ctx.node_id, view, props.selection_start, props.selection_end, props.selection_gen,
+                           is_text_input_composing_ime(view));
     apply_text_input_accessibility(view, ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr, props);
   }
 

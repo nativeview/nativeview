@@ -211,6 +211,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 appliedState: &coordinator.appliedSpans
             )
         }
+        coordinator.syncSelection(in: field, editor: editor, props: props, hasMarked: hasMarked)
     }
 
     func applyMultilineProps(to tv: NvPlatformNSTextView, coordinator: Coordinator) {
@@ -261,6 +262,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 appliedState: &coordinator.appliedSpans
             )
         }
+        coordinator.syncSelection(in: tv, props: props, hasMarked: hasMarked)
     }
 
     @MainActor
@@ -272,6 +274,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
         let state = NvControlledTextState()
         weak var textField: NSTextField?
         weak var textView: NvPlatformNSTextView?
+        private weak var observedFieldEditor: NSTextView?
         private var pendingSilentReconcile = false
 
         init(descriptor: NvTextInputDescriptor, controller: NvSurfaceController) {
@@ -279,7 +282,36 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             self.controller = controller
         }
 
+        deinit {
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        private func stopObservingFieldEditor() {
+            if let editor = observedFieldEditor {
+                NotificationCenter.default.removeObserver(
+                    self, name: NSTextView.didChangeSelectionNotification, object: editor
+                )
+            } else {
+                NotificationCenter.default.removeObserver(
+                    self, name: NSTextView.didChangeSelectionNotification, object: nil
+                )
+            }
+            observedFieldEditor = nil
+        }
+
+        private func startObservingFieldEditor(_ editor: NSTextView) {
+            stopObservingFieldEditor()
+            observedFieldEditor = editor
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(fieldEditorDidChangeSelection(_:)),
+                name: NSTextView.didChangeSelectionNotification,
+                object: editor
+            )
+        }
+
         func teardown() {
+            stopObservingFieldEditor()
             textField?.delegate = nil
             textView?.delegate = nil
             textView?.onMarkedTextChanged = nil
@@ -335,6 +367,33 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             tv.setSelectedRange(NSRange(location: clampedLoc, length: min(prevSel.length, utf16Len - clampedLoc)))
         }
 
+        static func writeSelection(_ selection: NvTextSelection, to editor: NSTextView) {
+            let range = selection.toUtf16Range(in: editor.string)
+            let utf16Len = (editor.string as NSString).length
+            let loc = min(range.location, utf16Len)
+            editor.setSelectedRange(NSRange(location: loc, length: min(range.length, utf16Len - loc)))
+        }
+
+        func syncSelection(in field: NSTextField, editor: NSTextView?, props: NvTextInputProps, hasMarked: Bool) {
+            let req = NvTextSelection(anchor: props.selectionStart, focus: props.selectionEnd)
+            guard let target = state.shouldApplyAppSelection(
+                req, selectionGen: props.selectionGen, currentShownText: field.stringValue, hasMarkedText: hasMarked
+            ) else { return }
+            if let editor {
+                state.withHostWrite { Self.writeSelection(target, to: editor) }
+            } else {
+                state.deferUnappliedSelection(target)
+            }
+        }
+
+        func syncSelection(in tv: NSTextView, props: NvTextInputProps, hasMarked: Bool) {
+            let req = NvTextSelection(anchor: props.selectionStart, focus: props.selectionEnd)
+            guard let target = state.shouldApplyAppSelection(
+                req, selectionGen: props.selectionGen, currentShownText: tv.string, hasMarkedText: hasMarked
+            ) else { return }
+            state.withHostWrite { Self.writeSelection(target, to: tv) }
+        }
+
         private func emit(_ actions: [NvTextInputAction]) {
             dispatchTextInputActions(actions, nodeId: descriptor.id, controller: controller)
         }
@@ -382,12 +441,43 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             }
         }
 
-        func controlTextDidBeginEditing(_ obj: Notification) { emit(state.handleFocusChange(true)) }
+        func controlTextDidBeginEditing(_ obj: Notification) {
+            emit(state.handleFocusChange(true))
+            guard let field = obj.object as? NSTextField ?? textField else { return }
+            let editor = (obj.userInfo?["NSFieldEditor"] as? NSTextView) ?? (field.currentEditor() as? NSTextView)
+            if let editor {
+                startObservingFieldEditor(editor)
+                let hasMarked = markedText(in: editor).hasMarked
+                if let pending = state.takePendingSelection(currentShownText: editor.string, hasMarkedText: hasMarked) {
+                    state.withHostWrite { Self.writeSelection(pending, to: editor) }
+                }
+            }
+        }
 
         func controlTextDidEndEditing(_ obj: Notification) {
+            stopObservingFieldEditor()
             emit(state.handleFocusChange(false))
             // Field editor detaches on blur; re-apply styled spans onto `NSTextField.attributedStringValue` (#10, #14b).
             reapplySpans(force: true)
+        }
+
+        @objc func fieldEditorDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? NSTextView,
+                  let field = textField,
+                  editor === observedFieldEditor,
+                  field.currentEditor() == nil || (field.currentEditor() as? NSTextView) === editor,
+                  !state.isWritingFromHost
+            else { return }
+            let marked = markedText(in: editor)
+            guard !marked.hasMarked else { return }
+            if state.isComposing {
+                handleTextFieldEdit(field, editor: editor)
+                return
+            }
+            guard let sel = NvTextSelection.fromUtf16Range(editor.selectedRange(), in: editor.string) else { return }
+            emit(state.handleUserSelectionChange(
+                sel, hasMarkedText: false, listensSelectionChange: descriptor.props.listensSelectionChange
+            ))
         }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -408,7 +498,17 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
-                writeText: { Self.writePreservingSelection($0, to: field, editor: editor) }
+                currentSelection: {
+                    guard let ed = editor ?? (field.currentEditor() as? NSTextView) else { return nil }
+                    return NvTextSelection.fromUtf16Range(ed.selectedRange(), in: field.stringValue)
+                },
+                readSelection: { self.controller.store.textInputSelection(for: self.descriptor.id) },
+                writeText: { Self.writePreservingSelection($0, to: field, editor: editor) },
+                writeSelection: { sel in
+                    guard let ed = editor ?? (field.currentEditor() as? NSTextView) else { return false }
+                    Self.writeSelection(sel, to: ed)
+                    return true
+                }
             )
             if wasComposing && !marked.hasMarked {
                 reapplySpans(force: true)
@@ -421,13 +521,24 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                   !descriptor.props.readOnly, !descriptor.props.disabled
             else { return false }
             let marked = markedText(in: textView)
-            let actions = state.handleSubmitActions(currentText: field.stringValue, hasMarkedText: marked.hasMarked)
+            let sel = !marked.hasMarked ? NvTextSelection.fromUtf16Range(textView.selectedRange(), in: field.stringValue) : nil
+            let actions = state.handleSubmitActions(
+                currentText: field.stringValue, hasMarkedText: marked.hasMarked, selection: sel
+            )
             guard !actions.isEmpty else { return false }
             emit(actions)
             return true
         }
 
-        func textDidBeginEditing(_ notification: Notification) { emit(state.handleFocusChange(true)) }
+        func textDidBeginEditing(_ notification: Notification) {
+            emit(state.handleFocusChange(true))
+            if let tv = notification.object as? NSTextView ?? textView {
+                let hasMarked = markedText(in: tv).hasMarked
+                if let pending = state.takePendingSelection(currentShownText: tv.string, hasMarkedText: hasMarked) {
+                    state.withHostWrite { Self.writeSelection(pending, to: tv) }
+                }
+            }
+        }
 
         func textDidEndEditing(_ notification: Notification) {
             let wasComposing = state.isComposing
@@ -444,10 +555,19 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let tv = notification.object as? NSTextView, state.isComposing else { return }
+            guard let tv = notification.object as? NSTextView else { return }
             if let ptv = tv as? NvPlatformNSTextView, ptv.isInInsertText { return }
+            guard !state.isWritingFromHost else { return }
             let marked = markedText(in: tv)
-            if !marked.hasMarked { handleTextViewEdit(tv) }
+            guard !marked.hasMarked else { return }
+            if state.isComposing {
+                handleTextViewEdit(tv)
+                return
+            }
+            guard let sel = NvTextSelection.fromUtf16Range(tv.selectedRange(), in: tv.string) else { return }
+            emit(state.handleUserSelectionChange(
+                sel, hasMarkedText: false, listensSelectionChange: descriptor.props.listensSelectionChange
+            ))
         }
 
         func handleTextViewEdit(_ tv: NSTextView) {
@@ -462,7 +582,13 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
                 readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
-                writeText: { Self.writePreservingSelection($0, to: tv) }
+                currentSelection: { NvTextSelection.fromUtf16Range(tv.selectedRange(), in: tv.string) },
+                readSelection: { self.controller.store.textInputSelection(for: self.descriptor.id) },
+                writeText: { Self.writePreservingSelection($0, to: tv) },
+                writeSelection: { sel in
+                    Self.writeSelection(sel, to: tv)
+                    return true
+                }
             )
             if wasComposing && !marked.hasMarked {
                 reapplySpans(force: true)
