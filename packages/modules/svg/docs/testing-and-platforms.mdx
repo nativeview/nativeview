@@ -1,0 +1,128 @@
+---
+title: "Testing & Platform Hosts"
+description: "Register nativeview-svg host plugins across Skia, Web, Apple, Android, Windows, Linux, and Flutter; review the supported SVG subset and safety caps; and test SVGs headlessly."
+order: 3
+---
+
+# Testing & Platform Hosts
+
+## 1. Registering Host Plugins
+
+`nativeview-svg` itself is a pure-spec crate with zero backend dependencies. Each host shell registers its corresponding SVG leaf plugin once at startup:
+
+<Tabs>
+  <Tab label="Skia Desktop">
+Register `SvgSkiaSystem` on `ShellSkiaBackend` inside your `DesktopHostBridge::configure_backend` implementation:
+
+```rust,ignore
+use nativeview_backend_skia_desktop::{DesktopHostBridge, ShellSkiaBackend};
+use nativeview_svg_skia::SvgSkiaSystem;
+
+// Inside DesktopHostBridge::configure_backend(&self, backend: &mut ShellSkiaBackend):
+backend.register_table_system(SvgSkiaSystem);
+```
+
+`SvgSkiaSystem` records each `(content_hash, tint)` pair once into `SvgCache::global()` (default 512 entries / 4 MiB, automatically registered as a weak participant on `MemoryPressureHub::global()`).
+  </Tab>
+  <Tab label="Web (WASM)">
+Register `SvgWebSystem` on `WebTableRegistry` when mounting your reactive app:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn mount_app(container_id: &str) -> Result<nativeview_backend_web_runtime::WebSurfaceController, wasm_bindgen::JsValue> {
+    use nativeview_backend_web::WebTableRegistry;
+    use nativeview_backend_web_runtime::mount_reactive_app_with;
+    use nativeview_svg_web::SvgWebSystem;
+
+    mount_reactive_app_with(MyApp::new, container_id, |reg: &mut WebTableRegistry| {
+        reg.register(SvgWebSystem);
+    })
+}
+```
+
+`SvgWebSystem` caches serialized `<svg>` markup by `content_hash`, applies `Svg::tint` via the `--nv-svg-tint` CSS custom property without rewriting inner HTML, and scopes `<defs>` IDs per `NodeId`.
+  </Tab>
+  <Tab label="Apple & SwiftUI">
+Link the CMake target `nv::svg_apple` (`<nv/svg/apple/plugin.h>`, factory `nv::svg::apple::make_svg_paint_component`) for AppKit/UIKit hosts, or import `NativeViewSvgSwiftUI` (`NvSvgPictureRenderer`) and `NativeViewSvgApple` (`NvSvgPathView`, `NvSvgModel`) in SwiftUI hosts. Both share the CoreGraphics + CoreImage renderer in `NativeViewSvgAppleCore`.
+  </Tab>
+  <Tab label="Android & Compose">
+Register `NvSvgAndroidComponent` (`io.github.nativeview.modules.svg`) in Android Views hosts or `NvSvgComposeComponent` (`io.github.nativeview.modules.svg.compose`) in Jetpack Compose hosts.
+  </Tab>
+  <Tab label="Windows, GTK4 & Qt 6">
+Link the platform CMake target and register its paint component factory:
+
+- **Windows (Direct2D 1.1)**: target `nv::svg_windows`, header `<nv/svg/windows/paint_component.hpp>`, factory `nv::svg_windows::make_svg_paint_component`.
+- **Linux GTK4 (Cairo)**: target `nv::svg_gtk`, header `<nv/svg/gtk/paint_component.hpp>`, factory `nv::svg_gtk::make_svg_paint_component`.
+- **Linux Qt 6 (`QPainter`)**: target `nv::svg_qt`, header `<nv/svg/qt/paint_component.hpp>`, factory `nv::svg_qt::make_svg_paint_component`.
+  </Tab>
+  <Tab label="Dart & Flutter">
+Depend on `nativeview_svg_flutter` (which re-exports the pure-Dart `nativeview_svg_dart` decoder) and paint `nv.res.svg_picture` bytes with `NvSvgPicturePainter`.
+  </Tab>
+</Tabs>
+
+## 2. Supported SVG Subset & Safety Caps
+
+`SvgPicture::from_markup` and `svg_picture!` intentionally reject features that cannot be represented accurately across all native vector backends rather than producing silent approximations:
+
+- **Supported**: `<svg>` (`viewBox` or numeric `width`/`height`), `<g>`, `<defs>`, `<use href="#id">`, `<path>`, `<rect>` (including `rx`/`ry`), `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`, `<linearGradient>` & `<radialGradient>` (`userSpaceOnUse` and `objectBoundingBox`, `href`/`xlink:href`, `gradientTransform`, `spreadMethod`, `<stop>`), `<clipPath>` (`userSpaceOnUse`), `<filter>` (`<feGaussianBlur>`, `<feDropShadow>`), `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`, `fill-rule`, `fill-opacity`, `stroke-opacity`, `opacity`, `color` / `currentColor`, 2D `transform`, and inline `style="..."`. Compile-time `svg_picture!` also supports CSS `<style>` blocks, `<symbol>`, and Figma filter graphs via host-only `usvg` lowering.
+- **Rejected with an explicit error**: `<text>`, `<image>`, `<mask>`, `<pattern>`, `<foreignObject>`, non-normal `mix-blend-mode`, strokes under anisotropic transforms, unsupported filter primitives (such as `<feTurbulence>`), and XML DTDs.
+
+All untrusted or decoded inputs are bounded by hard caps before allocation or GPU recording:
+
+| Constant | Limit | Enforced On |
+| :--- | :--- | :--- |
+| `MAX_SVG_SHAPES` | `4096` | Painted shapes per `SvgPicture` |
+| `MAX_SVG_CMDS` | `65536` | Path commands per `VectorShape` |
+| `MAX_SVG_OPS` | `1_048_576` (`1 << 20`) | Total flat stream ops per `SvgPicture` |
+| `MAX_SVG_MARKUP_BYTES` | `1_048_576` (`1 MiB`) | Input size for `SvgPicture::from_markup` (`markup` feature) |
+| `MAX_SVG_PATH_INPUT_BYTES` | `262_144` (`256 KiB`) | Input size for `parse_svg_path_data` |
+| `MAX_SVG_PATH_COMMANDS` | `16_384` | Commands emitted by `parse_svg_path_data` |
+| `MAX_SVG_GRADIENT_STOPS` | `64` | Stops per gradient |
+| `MAX_SVG_DASH_PAIRS` | `16` | `(on, off)` pairs per `StrokeDash` |
+| `MAX_SVG_SCOPE_DEPTH` | `32` | Nested clip and layer scopes |
+| `MAX_SVG_FILTER_SIGMA` | `256.0` | Maximum Gaussian blur / drop-shadow `sigma` |
+
+## 3. Headless & Unit Testing
+
+You can test SVG authoring, flat-stream integrity, tint resolution, and inline HTML output in standard `cargo test` without a window, browser, or GPU. `SvgPicture::validate` verifies op counts, finite coordinates, valid paint flags, and the embedded XXH64 `content_hash`—rejecting truncated or tampered payloads before they can enter any host cache:
+
+```rust
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, ValidatedWords};
+use nativeview_svg::{ColorRgba, Svg, SvgPicture};
+
+fn main() {
+    let pic = SvgPicture::from_paths(24.0, 24.0, &["M4 12 L20 12"]);
+
+    // 1. Round-trip through NodeStore and verify flat resource validation.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<Svg>(node)
+        .picture(Some(&pic))
+        .tint(Some(Rgba::rgb(14, 165, 233)))
+        .mirror_directional(true);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Svg>(node).expect("Svg row");
+    assert!(row.mirror_directional());
+    let view = store.resource::<SvgPicture>(row.picture()).expect("interned picture");
+    assert_eq!(view.content_hash(), pic.content_hash);
+    assert_eq!(view.to_owned(), pic);
+
+    // 2. Verify flat-word validation rejects tampered hashes.
+    let mut words = Vec::new();
+    assert!(pic.write_words(&mut words));
+    assert!(ValidatedWords::<SvgPicture>::try_new(&words).is_some());
+
+    let mut tampered = words.clone();
+    tampered[1] ^= 1; // flip bit in content_hash
+    assert!(!SvgPicture::validate(&tampered));
+
+    // 3. Assert deterministic inline HTML output.
+    let html = pic.to_inline_svg_html(24.0, 24.0, Some(ColorRgba::rgb(14, 165, 233)));
+    assert!(html.contains("fill=\"#0ea5e9\""));
+}
+```
+
+For pixel-level verification on CPU Skia, see `packages/modules/svg/skia/tests/golden.rs` and `packages/modules/svg/example/tests/skia_render.rs`.

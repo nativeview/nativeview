@@ -1,0 +1,85 @@
+---
+title: "SVG (nativeview-svg)"
+description: "Vector SVG primitive for Native View Engine: compile-time baking, runtime markup parsing, currentColor tinting, gradients, clips, filters, RTL mirroring, and native rendering across all hosts."
+order: 0
+---
+
+# SVG (`nativeview-svg`)
+
+`nativeview-svg` renders resolution-independent vector graphics across every Native View Engine host. You author or bake an immutable, content-hashed `SvgPicture` once, attach it to a node through the `Svg` table (`nv.svg`), and each platform leaf replays the same validated flat op-stream onto its native vector API.
+
+Use `nativeview-svg` for icons, brand marks, and vector illustrations. For curated icon packs built on top of `SvgPicture`, see `nativeview-icons`; for bitmaps (PNG, JPEG, WebP), see `nativeview-image`; for frame-by-frame imperative 2D drawing, see `nativeview-canvas`.
+
+## Quickstart
+
+Build an `SvgPicture` from SVG path data, attach it to an `Svg` node in `NodeStore` with a `currentColor` tint, and emit an inline `<svg>` fragment:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_svg::{ColorRgba, Svg, SvgPicture};
+
+fn main() {
+    let check = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
+    assert_eq!(check.shape_count(), 1);
+    assert!(check.has_current_color());
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let icon = tx.create();
+    tx.set_children(NodeId::ROOT, &[icon]);
+    tx.edit::<Svg>(icon)
+        .picture(Some(&check))
+        .tint(Some(Rgba::rgb(34, 197, 94)));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let html = check.to_inline_svg_html(24.0, 24.0, Some(ColorRgba::rgb(34, 197, 94)));
+    assert!(html.contains("viewBox=\"0 0 24 24\""));
+    assert!(html.contains("#22c55e"));
+}
+```
+
+## Capabilities
+
+- **Compile-time SVG baking** (`nativeview-svg-macros::svg_picture!`): lowers `.svg` files at build time into `const` static-word `SvgPicture` values with zero runtime XML parsing and zero heap allocation on construction.
+- **Runtime XML parsing** (feature `markup`): `SvgPicture::from_markup` parses static `<svg>` documents (shapes, groups, `<defs>`, `<use>`, linear/radial gradients, `<clipPath>`, `<feGaussianBlur>`, `<feDropShadow>`, dashed strokes, 2D transforms) and returns a typed `SvgMarkupError` for anything outside the supported subset.
+- **Programmatic vector geometry**: construct `VectorShape` and hierarchical `SvgItem` trees (`Shape`, `Clip`, `Layer`) directly, or parse SVG `d="..."` strings with `parse_svg_path_data`.
+- **`currentColor` tinting and RTL mirroring**: `Svg::tint` tints only `Paint::CurrentColor` paints (preserving authored opacity) while leaving fixed colors untouched; `Svg::mirror_directional` flips directional icons under RTL layouts.
+- **Resource decoder chain and layout hooks**: `SvgPicture::decode` integrates with `nativeview-resources` via `svg_decoders()`; the opt-in `layout` feature adds `SvgMeasureHook` and `SvgHitTestHook` for replaced-element sizing from `viewBox`.
+- **Deterministic XSS-safe inline `<svg>` output**: `to_inline_svg_html` and `write_svg_children_into` emit sanitized `<svg>` markup with content-hashed `<defs>` prefixes.
+
+## Supported Platforms
+
+Every host replays the same canonical flat word stream (`SVG_PICTURE_CODEC_DESC`) with matching `xMidYMid meet` viewBox scaling, winding rules, gradients, stroke dashes, clips, and isolated filter layers.
+
+| Platform / Host | Leaf Package / Target | Native Rendering API | Notes |
+| :--- | :--- | :--- | :--- |
+| **Skia Desktop** | `nativeview-svg-skia` (`SvgSkiaSystem`) | `skia-safe` `Picture` + `SvgCache` | Records resolution-independent `Picture`s in viewBox space; auto-registers `SvgCache::global()` with `MemoryPressureHub`. |
+| **Web (WASM) & SSR** | `nativeview-svg-web` (`SvgWebSystem`) | Inline `<svg>` DOM + `--nv-svg-tint` | Updates tint via CSS variable without rewriting `<svg>` inner HTML; prefixes `<defs>` IDs per node to prevent DOM collisions. |
+| **macOS & iOS** | `NativeViewSvgApple` / `NativeViewSvgAppleCore` / `NativeViewSvgSwiftUI` | CoreGraphics + CoreImage filters (`NvSvgPictureRenderer`, `NvSvgPathView`) | Shared CoreGraphics renderer used by both AppKit/UIKit and SwiftUI (`GraphicsContext.withCGContext`). |
+| **Android Views** | `io.github.nativeview.modules.svg` (`NvSvgAndroidComponent`) | `android.graphics.Path` & `Canvas` | Supports `EVEN_ODD` / `WINDING` fills, gradients, dashes, clips, and offscreen filter layers. |
+| **Jetpack Compose** | `io.github.nativeview.modules.svg.compose` (`NvSvgComposeComponent`) | Compose `DrawScope` (`NvSvgPainter`) | Captures immutable `NvSvgSnapshot` per frame and delegates path replay to the shared Android decoder. |
+| **Windows** | `nv::svg_windows` (`make_svg_paint_component`) | Direct2D 1.1 (`ID2D1PathGeometry` + D2D effects) | Hardware-accelerated geometry, gradients, custom dashes, clips, and blur/drop-shadow effects. |
+| **Linux (GTK4)** | `nv::svg_gtk` (`make_svg_paint_component`) | Cairo (`cairo_t`) | Raises quadratic curves to exact cubics; supports gradients, dashes, nested clips, and isolated filter layers. |
+| **Linux (Qt 6)** | `nv::svg_qt` (`make_svg_paint_component`) | `QPainterPath` & `QPainter` | Shared across Qt Widgets and Qt Quick. |
+| **Dart & Flutter** | `nativeview_svg_dart` + `nativeview_svg_flutter` | `dart:ui` `Path` & `Canvas` (`NvSvgPicturePainter`) | Pure-Dart streaming decoder paired with a reusable Flutter `CustomPainter` / table painter. |
+| **Headless / Tests** | `nativeview-svg` (+ `nativeview-svg-skia`) | `NodeStore`, `FlatResource`, CPU Skia | Validate flat streams, test `Paint::resolve` and `from_markup` errors, or render headless RGBA buffers in `cargo test`. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & Authoring"
+    href="/modules/svg/getting-started"
+    description="Feature flags, compile-time svg_picture! baking, runtime from_markup parsing, path helpers, resource decoders, and view! integration."
+  />
+  <Card
+    title="Coloring, Sizing & Effects"
+    href="/modules/svg/styling-and-effects"
+    description="currentColor tinting rules, viewBox aspect-fit, layout hooks, RTL mirroring, gradients, dashed strokes, clips, and filter layers."
+  />
+  <Card
+    title="Testing & Platform Hosts"
+    href="/modules/svg/testing-and-platforms"
+    description="Registering Skia, Web, and native host plugins, supported SVG subset and safety caps, and headless unit testing."
+  />
+</Cards>

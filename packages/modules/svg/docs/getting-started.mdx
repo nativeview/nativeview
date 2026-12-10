@@ -1,0 +1,153 @@
+---
+title: "Getting Started & Authoring"
+description: "Add nativeview-svg to your crate, bake SVG files at compile time with svg_picture!, parse runtime markup, decode resource bytes, and wire Svg into view! components."
+order: 1
+---
+
+# Getting Started & Authoring
+
+## 1. Add the Dependency
+
+Add `nativeview-svg` to your app crate's `Cargo.toml`. By default, `nativeview-svg` has no XML parser and no backend dependencies:
+
+```toml
+[dependencies]
+nativeview-svg = { workspace = true }
+# Optional: compile-time SVG baking (host proc-macro only; never linked into app or WASM bundles)
+nativeview-svg-macros = { workspace = true }
+```
+
+### Feature Flags
+
+| Feature | Enables | When to enable |
+| :--- | :--- | :--- |
+| *(default)* | `Svg` table, `SvgPicture`, `SvgPictureView`, `VectorShape`, `SvgItem`, `parse_svg_path_data`, `SvgFlatResourceDecoder`, inline `<svg>` emission | Always included; sufficient when baking icons with `svg_picture!` or constructing paths in Rust. |
+| `markup` | `SvgPicture::from_markup`, `SvgMarkupResourceDecoder`, `SvgMarkupError`, `MAX_SVG_MARKUP_BYTES` (pulls in `roxmltree`) | Enable only if your app parses dynamic `<svg>` strings at runtime. |
+| `layout` | `SvgMeasureHook` and `SvgHitTestHook` for `LaidOutScene` | Enable in layout/host crates that measure `Svg` nodes from their `viewBox`. |
+| `proc-macro` | `macro_support` token builders | Internal helper used by `nativeview-svg-macros` and `nativeview-icons-macros`. |
+
+## 2. Bake SVG Files at Compile Time
+
+For static icons and illustrations checked into your repository, use `nativeview_svg_macros::svg_picture!` with a path relative to your crate's `Cargo.toml`:
+
+```rust,ignore
+use nativeview_svg::SvgPicture;
+use nativeview_svg_macros::svg_picture;
+
+pub const CHECK_ICON: SvgPicture = svg_picture!("assets/icons/check.svg");
+pub const HERO_CARD: SvgPicture = svg_picture!("assets/illustrations/card.svg");
+```
+
+At compile time, `svg_picture!` runs `SvgPicture::from_markup` on the fast path and falls back to host-only `usvg` lowering for CSS `<style>` blocks, `<symbol>`, complex `<use>` trees, gradient inheritance, and Figma drop-shadow/blur filter graphs. It validates the resulting flat op-stream and embeds a static `&'static [u32]` slice so your binary never ships an XML parser or `usvg`. Editing the `.svg` file automatically triggers a rebuild, and unsupported elements (`<text>`, `<image>`, `<mask>`, `<pattern>`, non-normal `mix-blend-mode`) fail at compile time with the file path and reason.
+
+<Callout kind="info" title="Keep runtime bundles lean">
+Prefer `svg_picture!` over enabling the `markup` feature for bundled assets. `const` pictures constructed with `svg_picture!` borrow static words with zero decode, zero rehash, and zero heap allocation.
+</Callout>
+
+## 3. Parse SVG Markup at Runtime
+
+When your app loads `<svg>` XML dynamically (for example from a user file or network response), enable `features = ["markup"]` and call `SvgPicture::from_markup`:
+
+```rust
+use nativeview_svg::{SvgMarkupError, SvgPicture};
+
+fn parse_icon(xml: &str) -> Result<SvgPicture, SvgMarkupError> {
+    SvgPicture::from_markup(xml)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M8 12.5l2.5 2.5L16 9.5" fill="none" stroke="currentColor" stroke-width="2"/>
+    </svg>"##;
+
+    let pic = parse_icon(svg)?;
+    assert_eq!(pic.view_box, (0.0, 0.0, 24.0, 24.0));
+    assert_eq!(pic.shape_count(), 2);
+    assert!(pic.has_current_color());
+
+    // Unsupported elements return a typed error instead of silently dropping content.
+    let err = parse_icon(r#"<svg viewBox="0 0 24 24"><text>hi</text></svg>"#).unwrap_err();
+    assert_eq!(err, SvgMarkupError::UnsupportedElement("text".into()));
+    Ok(())
+}
+```
+
+`SvgMarkupError` distinguishes every failure mode (`TooLarge`, `CoordinateOutOfRange`, `Xml`, `NotSvg`, `MissingViewBox`, `UnsupportedElement`, `UnsupportedAttribute`, `InvalidValue`) so you can show an actionable message or fall back cleanly.
+
+## 4. Build from Path Strings or Decode Bytes
+
+For compact inline icons without XML overhead, use `SvgPicture::from_paths` (filled `currentColor`), `SvgPicture::from_stroked_paths` (stroked `currentColor`), or `parse_svg_path_data` directly. `parse_svg_path_data` supports all SVG 1.1/2 path commands (`M/m`, `L/l`, `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `A/a`, `Z/z`), implicit repeats, and compact arc flags, and stops cleanly without panicking on malformed input.
+
+To decode raw bytes—either little-endian flat `nv.res.svg_picture` word buffers or (with `markup`) `<svg>` XML—call `SvgPicture::decode`, which routes through the process-wide `svg_decoders()` `DecoderChain`:
+
+```rust
+use nativeview_store::FlatResource;
+use nativeview_svg::{parse_svg_path_data, SvgPicture, VectorPathCmd};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cmds = parse_svg_path_data("M2 12 L10 20 L22 4");
+    assert_eq!(
+        cmds,
+        vec![
+            VectorPathCmd::MoveTo(2.0, 12.0),
+            VectorPathCmd::LineTo(10.0, 20.0),
+            VectorPathCmd::LineTo(22.0, 4.0),
+        ]
+    );
+
+    let pic = SvgPicture::from_paths(24.0, 24.0, &["M2 2 L22 2 L12 22 Z"]);
+    let mut words = Vec::new();
+    assert!(pic.write_words(&mut words));
+
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let decoded = SvgPicture::decode(&bytes)?;
+    assert_eq!(decoded, pic);
+    Ok(())
+}
+```
+
+## 5. Wire `Svg` into a `view!` Component
+
+Attach an `SvgPicture` to any node in a `view!` component using `table_effect`. Keep `picture` updates in a separate `table_effect` from `tint` and `mirror_directional` updates so changing a theme color or RTL direction does not dirty `Svg::PICTURE` or rewrite the SVG DOM on Web:
+
+```rust,ignore
+use nativeview_reactive::LocalSignal;
+use nativeview_store::Rgba;
+use nativeview_style::TypedStyle;
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_view::{View, component, table_effect, view};
+
+#[component]
+pub fn StatusIcon(picture: SvgPicture, is_active: LocalSignal<bool>) -> impl View {
+    let picture_effect = table_effect(
+        move || picture.clone(),
+        |tx, node, pic| {
+            tx.edit::<Svg>(node).picture(Some(pic));
+        },
+    );
+
+    let style_effect = table_effect(
+        move || is_active.get(),
+        |tx, node, active| {
+            let tint = if *active {
+                Some(Rgba::rgb(34, 197, 94))
+            } else {
+                None // inherits the node's Typography::color
+            };
+            tx.edit::<Svg>(node)
+                .tint(tint)
+                .mirror_directional(false);
+        },
+    );
+
+    view! {
+        Node(
+            style: TypedStyle::new().width(24.0).height(24.0),
+            modifiers: (picture_effect, style_effect),
+        )
+    }
+}
+```
+
+For tinting rules, `viewBox` sizing, gradients, clips, and filter layers, continue to [Coloring, Sizing & Effects](/modules/svg/styling-and-effects).

@@ -1,0 +1,132 @@
+---
+title: "Coloring, Sizing & Effects"
+description: "Control currentColor tinting, viewBox aspect-fit scaling, intrinsic layout hooks, RTL directional mirroring, gradients, dashed strokes, clips, and filter layers in nativeview-svg."
+order: 2
+---
+
+# Coloring, Sizing & Effects
+
+## 1. `currentColor` Tinting vs. Fixed Colors
+
+Every shape fill or stroke uses `Paint`:
+
+- `Paint::Color(ColorRgba)` paints a fixed RGBA color and ignores `Svg::tint`.
+- `Paint::CurrentColor { alpha }` (or `Paint::CURRENT_COLOR` for `alpha: 255`) resolves dynamically from `Svg::tint`. When `Svg::tint` is `None`, hosts inherit the node's resolved text color (`Typography::color`), defaulting to opaque black when unset.
+
+When a tint is applied to `Paint::CurrentColor { alpha }`, every native host computes the alpha channel identically as `(tint.a * alpha + 127) / 255`. A tint never adds a fill or stroke to a shape that did not author one, and pictures where `has_current_color()` is `false` are cached as tint-invariant across all tints.
+
+```rust
+use nativeview_svg::{ColorRgba, Paint, VectorPathCmd, VectorShape};
+
+fn main() {
+    let tint = ColorRgba::rgba(32, 96, 192, 204);
+
+    // Fixed color ignores tint; currentColor keeps its authored opacity (153 / 255 ≈ 60%).
+    let badge = VectorShape::filled(
+        vec![VectorPathCmd::MoveTo(0.0, 0.0), VectorPathCmd::LineTo(12.0, 12.0), VectorPathCmd::Close],
+        Paint::CurrentColor { alpha: 153 },
+    )
+    .with_stroke(ColorRgba::rgb(255, 128, 0), 1.5);
+
+    let (fill, stroke) = badge.effective_colors(Some(tint));
+    assert_eq!(fill, Some(ColorRgba::rgba(32, 96, 192, 122)));
+    assert_eq!(stroke, Some(ColorRgba::rgb(255, 128, 0)));
+}
+```
+
+## 2. Sizing, `viewBox` Aspect-Fit, and RTL Mirroring
+
+Hosts scale every `SvgPicture` from its `viewBox` `(min_x, min_y, width, height)` into the node's layout rectangle using uniform SVG `xMidYMid meet` aspect-fit (preserving aspect ratio and centering within the box, clipped to the node viewport). You can compute the exact `(scale, offset_x, offset_y)` transform yourself with `SvgPicture::view_box_transform`:
+
+```rust
+use nativeview_svg::SvgPicture;
+
+fn main() {
+    let pic = SvgPicture::from_paths(24.0, 12.0, &["M0 0 H24 V12 Z"]);
+    let (scale, ox, oy) = pic.view_box_transform(0.0, 0.0, 48.0, 48.0).expect("drawable box");
+    assert_eq!(scale, 2.0);
+    assert_eq!(ox, 0.0);
+    assert_eq!(oy, 12.0);
+}
+```
+
+### Intrinsic Replaced-Element Sizing (`layout` feature)
+
+When a node does not specify explicit `width` and `height` in `Layout`, enable the `layout` feature and register `SvgMeasureHook` and `SvgHitTestHook` on `LaidOutScene`. `SvgMeasureHook` reads the picture's `viewBox` dimensions directly from `NodeStore` with zero allocations and applies CSS replaced-element aspect-ratio transfer; swapping `Svg::picture` automatically triggers incremental relayout.
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::NvTable;
+use nativeview_svg::{Svg, SvgHitTestHook, SvgMeasureHook};
+
+let mut scene = LaidOutScene::default();
+scene.register_measure_hook(Svg::slot(), Arc::new(SvgMeasureHook));
+scene.register_hit_test_hook(Svg::slot(), Arc::new(SvgHitTestHook));
+```
+
+### RTL Directional Mirroring
+
+Set `tx.edit::<Svg>(node).mirror_directional(true)` on directional glyphs (back arrows, chevrons, list bullets) so hosts flip the graphic horizontally under RTL layouts (`Direction::Rtl` / `[dir=rtl]`). Leave it `false` (the default) for symmetric icons, checkmarks, and illustrations.
+
+## 3. Gradients, Dashed Strokes, Clips, and Filter Layers
+
+Beyond flat shapes, `SvgPicture::from_items` supports hierarchical `SvgItem` trees with:
+
+- **Linear and radial gradients** (`LinearGradient`, `RadialGradient`, `GradientStop`, `SpreadMethod`, `Affine2D`) on fills (`VectorShape::filled_gradient`, `with_fill_gradient`) or strokes (`VectorShape::stroked_gradient`, `with_stroke_gradient`).
+- **Dashed strokes** (`StrokeDash::new(pairs, offset)`) plus `StrokeCap` (`Round`, `Butt`, `Square`), `StrokeJoin` (`Round`, `Miter`, `Bevel`), and `FillRule` (`NonZero`, `EvenOdd`).
+- **Clip scopes** (`SvgItem::Clip { path, fill_rule, children }`) and **isolated compositing/filter layers** (`SvgItem::Layer { effect, children }`) supporting opacity, Gaussian blur, and `DropShadow` via `LayerEffect`.
+
+```rust
+use std::sync::Arc;
+use nativeview_svg::{
+    Affine2D, ColorRgba, DropShadow, FillRule, GradientStop, LayerEffect, LinearGradient, Paint,
+    SpreadMethod, StrokeCap, StrokeDash, SvgItem, SvgPicture, VectorShape, parse_svg_path_data,
+};
+
+fn main() {
+    let gradient = LinearGradient {
+        x1: 0.0,
+        y1: 0.0,
+        x2: 64.0,
+        y2: 64.0,
+        stops: Arc::from([
+            GradientStop::new(0.0, ColorRgba::rgb(56, 189, 248)),
+            GradientStop::new(1.0, ColorRgba::rgb(99, 102, 241)),
+        ]),
+        spread: SpreadMethod::Pad,
+        transform: Affine2D::IDENTITY,
+    };
+
+    let card = VectorShape::filled_gradient(
+        parse_svg_path_data("M4 4 H60 V60 H4 Z"),
+        gradient,
+    )
+    .with_stroke(Paint::CURRENT_COLOR, 2.0)
+    .with_stroke_cap(StrokeCap::Butt)
+    .with_stroke_dash(StrokeDash::new(vec![(6.0, 3.0)], 0.0));
+
+    let shadowed = SvgItem::Layer {
+        effect: LayerEffect::drop_shadow(DropShadow {
+            dx: 0.0,
+            dy: 4.0,
+            sigma: 3.0,
+            color: ColorRgba::rgba(15, 23, 42, 96),
+        }),
+        children: Arc::from([SvgItem::Clip {
+            path: Arc::from(parse_svg_path_data("M2 2 H62 V62 H2 Z")),
+            fill_rule: FillRule::NonZero,
+            children: Arc::from([SvgItem::Shape(card)]),
+        }]),
+    };
+
+    let pic = SvgPicture::from_items((0.0, 0.0, 64.0, 64.0), vec![shadowed]);
+    assert!(pic.has_defs());
+    assert!(pic.has_current_color());
+    assert_eq!(pic.shape_count(), 1);
+}
+```
+
+## 4. Inline `<svg>` HTML Emission
+
+When generating static HTML, SSR output, or emails, use `to_inline_svg_html(width, height, tint)` for a self-contained `<svg>` string, or `write_svg_children_into` / `write_svg_children_current_color_into` to append child elements into an existing buffer. When `pic.has_defs()` is `true`, `<defs>` IDs are automatically prefixed with `nv-<content_hash>` (or a caller-provided sanitized prefix via `write_svg_children_with_prefix_into`) so multiple SVGs on the same HTML page never collide.
