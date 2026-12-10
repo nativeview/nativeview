@@ -1,6 +1,6 @@
 //! Per-tag hero ownership stack and flight settlement helpers for [`super::HeroStore`].
 
-use nativeview_physics::{FlipTransform, HeroFlight, HeroRect, SpringSpec};
+use nativeview_physics::{FlipTransform, FlipFlight4D, HeroRect, SpringSpec};
 
 use super::HeroTag;
 
@@ -35,6 +35,17 @@ pub(super) fn clamp_back_progress(bp: f32) -> f32 {
     }
 }
 
+/// Releases `flight` with a normalized progress velocity (progress/s, e.g. from a swipe-back
+/// gesture), converted into the equivalent center velocity along the from→to path so
+/// [`FlipFlight4D::release`] derives the matching size and radius rates.
+fn release_with_progress_velocity(flight: &mut FlipFlight4D, progress_per_s: f32, commit: bool) {
+    let rate = if progress_per_s.is_finite() { progress_per_s } else { 0.0 };
+    let (from, to) = (flight.from_rect(), flight.to_rect());
+    let vx = rate * ((to.x + 0.5 * to.width) - (from.x + 0.5 * from.width));
+    let vy = rate * ((to.y + 0.5 * to.height) - (from.y + 0.5 * from.height));
+    flight.release(vx, vy, commit);
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HeroOwner {
     pub(super) mount_id: u64,
@@ -49,8 +60,8 @@ pub(super) struct HeroEntry {
     pub(super) departed_seq: u64,
     pub(super) last_rect: Option<HeroRect>,
     pub(super) source_rect: Option<HeroRect>,
-    pub(super) flight: Option<HeroFlight>,
-    pub(super) settled_reversed: Option<HeroFlight>,
+    pub(super) flight: Option<FlipFlight4D>,
+    pub(super) settled_reversed: Option<FlipFlight4D>,
     pub(super) spec: SpringSpec,
     pub(super) visual_gen: u64,
 }
@@ -90,7 +101,7 @@ impl HeroEntry {
     }
 
     #[inline]
-    pub(super) fn visual_flight(&self) -> Option<&HeroFlight> {
+    pub(super) fn visual_flight(&self) -> Option<&FlipFlight4D> {
         self.flight.as_ref().or(self.settled_reversed.as_ref())
     }
 
@@ -139,7 +150,7 @@ impl HeroEntry {
             self.flight = None;
             return None;
         }
-        let flight = HeroFlight::new(from, to, spec);
+        let flight = FlipFlight4D::new(from, to, spec);
         let tf = flight.sample();
         self.flight = Some(flight);
         self.mark_visual_changed(clock);
@@ -153,11 +164,11 @@ impl HeroEntry {
         let Some(mut flight) = self.flight.take() else {
             return false;
         };
-        if flight.target_progress() >= 0.5 {
+        if flight.is_forward() {
             self.last_rect = Some(flight.to_rect());
             self.settled_reversed = None;
         } else {
-            let _ = flight.scrub(0.0);
+            let _ = flight.scrub(0.0, (0.0, 0.0));
             self.last_rect = Some(flight.from_rect());
             self.settled_reversed = Some(flight);
         }
@@ -166,7 +177,7 @@ impl HeroEntry {
     }
 
     fn finish_or_mark(&mut self, clock: &mut u64) {
-        if self.flight.as_ref().is_some_and(HeroFlight::is_settled) {
+        if self.flight.as_ref().is_some_and(FlipFlight4D::is_settled) {
             let _ = self.settle_flight(clock);
         } else {
             self.mark_visual_changed(clock);
@@ -191,7 +202,7 @@ impl HeroEntry {
         let Some(flight) = self.flight.as_mut() else {
             return false;
         };
-        flight.release(velocity_per_s, commit);
+        release_with_progress_velocity(flight, velocity_per_s, commit);
         self.finish_or_mark(clock);
         true
     }
@@ -199,7 +210,7 @@ impl HeroEntry {
     pub(super) fn scrub_return_entry(&mut self, bp: f32, clock: &mut u64) -> Option<FlipTransform> {
         let p = 1.0 - bp;
         if let Some(flight) = self.flight.as_mut() {
-            let tf = flight.scrub(p);
+            let tf = flight.scrub(p, (0.0, 0.0));
             self.mark_visual_changed(clock);
             return Some(tf);
         }
@@ -212,8 +223,8 @@ impl HeroEntry {
             return None;
         }
         self.settled_reversed = None;
-        let mut flight = HeroFlight::new(from, to, self.spec);
-        let tf = flight.scrub(p);
+        let mut flight = FlipFlight4D::new(from, to, self.spec);
+        let tf = flight.scrub(p, (0.0, 0.0));
         self.flight = Some(flight);
         self.mark_visual_changed(clock);
         Some(tf)

@@ -358,12 +358,12 @@ fn scroll_and_view_timelines_match_css_scroll_driven_ranges_and_edge_cases() {
 }
 
 #[test]
-fn hero_flight_flip_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
-    use nativeview_physics::{HeroFlight, HeroRect, SpringSpec};
+fn flip_flight_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
+    use nativeview_physics::{FlipFlight4D, HeroRect, SpringSpec};
 
     let from = HeroRect::new(20.0, 60.0, 100.0, 100.0, 16.0);
     let to = HeroRect::new(0.0, 0.0, 400.0, 200.0, 0.0);
-    let mut flight = HeroFlight::new(from, to, SpringSpec::snappy());
+    let mut flight = FlipFlight4D::new(from, to, SpringSpec::snappy());
 
     // At t = 0: FLIP maps `to` (center 200,100; 400x200) onto `from` (center 70,110; 100x100).
     let start = flight.sample();
@@ -379,9 +379,12 @@ fn hero_flight_flip_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
         let _ = flight.step(1.0 / 60.0);
     }
     let vel_before = flight.velocity();
-    assert!(vel_before > 0.0, "flight should have positive forward velocity mid-air");
+    assert!(
+        vel_before[0] > 0.0 && vel_before[1] < 0.0 && vel_before[2] > 0.0 && vel_before[3] > 0.0,
+        "flight should move toward `to` mid-air: {vel_before:?}"
+    );
     flight.reverse();
-    assert_eq!(flight.target_progress(), 0.0);
+    assert!(!flight.is_forward());
     assert_eq!(flight.velocity(), vel_before, "mid-flight reversal must preserve exact live velocity");
     while !flight.is_settled() {
         let _ = flight.step(1.0 / 60.0);
@@ -391,17 +394,17 @@ fn hero_flight_flip_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
     assert!((returned.scale_x - 0.25).abs() < 1e-3);
 
     // Interactive swipe-back scrub -> release with forward velocity settles cleanly to identity.
-    let mid = flight.scrub(0.5);
+    let mid = flight.scrub(0.5, (0.0, 0.0));
     assert!(!flight.is_settled(), "scrubbing flight is never settled");
     assert!((mid.border_radius - 8.0).abs() < 1e-3);
-    flight.release(2.0, true);
+    flight.release(260.0, -20.0, true);
     while !flight.is_settled() {
         let _ = flight.step(1.0 / 60.0);
     }
     assert!(flight.sample().is_identity(), "settled forward flight must reach identity FLIP transform");
 
     // Reduced motion snaps instantaneously without intermediate spring motion.
-    let mut rm = HeroFlight::new(from, to, SpringSpec::bouncy()).with_reduced_motion(true);
+    let mut rm = FlipFlight4D::new(from, to, SpringSpec::bouncy()).with_reduced_motion(true);
     assert!(rm.is_settled());
     assert!(rm.sample().is_identity());
     rm.reverse();

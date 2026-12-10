@@ -100,7 +100,7 @@ pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin}
 pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
-pub use hero::{FlipTransform, HeroFlight, HeroRect, HeroStore, HeroTag, SpringSpec};
+pub use hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
 pub use linking_drain::{
     drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
     NV_MOD_LINKING_SERVICE_ID,
@@ -139,7 +139,7 @@ pub mod prelude {
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
-    pub use crate::hero::{FlipTransform, HeroFlight, HeroRect, HeroStore, HeroTag, SpringSpec};
+    pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
     pub use crate::linking_drain::{
         drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
         NV_MOD_LINKING_SERVICE_ID,

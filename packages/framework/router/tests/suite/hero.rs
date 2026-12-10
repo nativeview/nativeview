@@ -193,12 +193,18 @@ fn hero_store_handles_mid_flight_interruption_retarget_scrub_reverse_and_ownersh
     let after_retarget = store
         .on_layout("card", b_id, HeroRect::new(240.0, 120.0, 320.0, 220.0, 0.0), None)
         .expect("retargeted");
-    assert_approx(
-        after_retarget.progress,
-        before_retarget.progress,
-        1e-5,
-        "retarget preserves spring progress",
-    );
+    // The live flying rect is continuous across the retarget (zero teleportation); only the
+    // FLIP base moves to the new layout box and progress is re-projected onto from -> new_to.
+    let (b, a) = (before_retarget.current_rect, after_retarget.current_rect);
+    for (x, y, label) in [
+        (a.x, b.x, "retarget keeps live x"),
+        (a.y, b.y, "retarget keeps live y"),
+        (a.width, b.width, "retarget keeps live width"),
+        (a.height, b.height, "retarget keeps live height"),
+    ] {
+        assert_approx(x, y, 1e-3, label);
+    }
+    assert!(after_retarget.progress > 0.0 && after_retarget.progress < before_retarget.progress);
 
     // Mid-flight unmount snapshots exact live interpolated rect (zero teleportation!).
     let mid_rect = after_retarget.current_rect;

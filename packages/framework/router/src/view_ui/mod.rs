@@ -514,7 +514,7 @@ pub mod prelude {
         BackGestureState, Hero, HeroRegistry, Link, ModalHost, NavDriver, Navigator, Outlet,
         RouteRenderer, RouterProvider, TabNavigator, Tabs, WebHistoryNavDriver,
     };
-    pub use crate::hero::{FlipTransform, HeroFlight, HeroRect, HeroStore, HeroTag, SpringSpec};
+    pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
     pub use crate::gesture::{
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };

@@ -1,7 +1,7 @@
 //! Zero-allocation shared-element (Hero) transition store ([`HeroStore`]).
 //!
 //! Tracks laid-out [`HeroRect`] snapshots, overlapping mount ownership stacks, and interruptible
-//! [`HeroFlight`] spring solvers keyed by [`HeroTag`] across route transitions, modal overlays,
+//! [`FlipFlight4D`] spring solvers keyed by [`HeroTag`] across route transitions, modal overlays,
 //! mid-flight reversals, live layout retargets, interactive gesture scrubbing, and
 //! `prefers-reduced-motion`.
 
@@ -9,7 +9,7 @@ mod entry;
 
 use std::borrow::Cow;
 
-pub use nativeview_physics::{FlipTransform, HeroFlight, HeroRect, SpringSpec};
+pub use nativeview_physics::{FlipTransform, FlipFlight4D, HeroRect, SpringSpec};
 
 use entry::{
     clamp_back_progress, rect_is_valid, rects_effectively_equal, HeroEntry, HeroOwner,
@@ -21,7 +21,7 @@ pub type HeroTag = Cow<'static, str>;
 /// Default maximum number of ownerless departed tag snapshots retained before LRU eviction.
 pub const DEFAULT_MAX_DEPARTED_ENTRIES: usize = 64;
 
-/// Pure, `wasm32`-clean registry of shared-element snapshots and active [`HeroFlight`] solvers.
+/// Pure, `wasm32`-clean registry of shared-element snapshots and active [`FlipFlight4D`] solvers.
 #[derive(Debug, Clone)]
 pub struct HeroStore {
     entries: Vec<HeroEntry>,
@@ -283,7 +283,7 @@ impl HeroStore {
         }
     }
 
-    /// Imperatively begins a [`HeroFlight`] from the previously recorded rectangle for `tag`.
+    /// Imperatively begins a [`FlipFlight4D`] from the previously recorded rectangle for `tag`.
     pub fn begin_flight(
         &mut self,
         tag: impl Into<HeroTag>,
@@ -371,7 +371,7 @@ impl HeroStore {
     pub fn scrub(&mut self, tag: &str, progress: f32) -> Option<FlipTransform> {
         let idx = self.find_index(tag)?;
         let entry = &mut self.entries[idx];
-        let tf = entry.flight.as_mut()?.scrub(progress);
+        let tf = entry.flight.as_mut()?.scrub(progress, (0.0, 0.0));
         entry.mark_visual_changed(&mut self.visual_clock);
         Some(tf)
     }
@@ -381,7 +381,7 @@ impl HeroStore {
         let mut any = false;
         for entry in &mut self.entries {
             if let Some(flight) = entry.flight.as_mut() {
-                let _ = flight.scrub(progress);
+                let _ = flight.scrub(progress, (0.0, 0.0));
                 entry.mark_visual_changed(&mut self.visual_clock);
                 any = true;
             }
@@ -433,7 +433,7 @@ impl HeroStore {
     pub fn transform(&self, tag: &str) -> Option<FlipTransform> {
         self.entries[self.find_index(tag)?]
             .visual_flight()
-            .map(HeroFlight::sample)
+            .map(FlipFlight4D::sample)
     }
 
     /// Returns the live [`FlipTransform`] for `(tag, mount_id)` ONLY when `mount_id` owns `tag`.
@@ -441,7 +441,7 @@ impl HeroStore {
     pub fn transform_for_mount(&self, tag: &str, mount_id: u64) -> Option<FlipTransform> {
         let entry = &self.entries[self.find_index(tag)?];
         (entry.active_owner() == Some(mount_id))
-            .then(|| entry.visual_flight().map(HeroFlight::sample))
+            .then(|| entry.visual_flight().map(FlipFlight4D::sample))
             .flatten()
     }
 

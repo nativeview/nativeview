@@ -8,7 +8,7 @@ use nativeview_physics::{
     alpha_compensated_crossfade, compensated_border_radius, evaluate_keyframes,
     inverse_child_scale, pressure_to_stroke_width, sample_decay_waapi_stops,
     sample_spring_waapi_stops, FlipFlight4D, WaapiStop, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
-    DecayState, EasingCurve, FlipTransform, HeroFlight, HeroRect, KeyframeStop,
+    DecayState, EasingCurve, FlipTransform, HeroRect, KeyframeStop,
     PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, PredictedTouchSample,
     RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, TouchInputPredictor,
@@ -41,7 +41,6 @@ const _: () = {
     assert_copy::<KeyframeStop>();
     assert_copy::<HeroRect>();
     assert_copy::<FlipTransform>();
-    assert_copy::<HeroFlight>();
     assert_copy::<FlipFlight4D>();
     assert_copy::<WaapiStop>();
     assert_copy::<StylusSample>();
@@ -181,27 +180,10 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
             acc += vt.progress(black_box(400.0), 120.0, 350.0, 500.0);
         }
 
-        // 8. Interruptible FLIP HeroFlight (step, reverse, scrub, release).
+        // 8. 4-axis FlipFlight4D: step, 3-way retarget, scroll shift, scrub + release, reverse,
+        // analytical eval_at, and distortion-correction helpers.
         let from = HeroRect::new(16.0, 40.0, 80.0, 80.0, 12.0);
         let to = HeroRect::new(0.0, 0.0, 390.0, 260.0, 0.0);
-        let mut flight = HeroFlight::new(from, to, SpringSpec::snappy());
-        for i in 0..90 {
-            if i == 15 {
-                flight.reverse();
-            }
-            if i == 30 {
-                let _ = flight.scrub(0.45);
-                flight.release(1.8, true);
-            }
-            let tf = flight.step(black_box(1.0 / 120.0));
-            acc += tf.translate_x + tf.scale_x + tf.border_radius;
-            if flight.is_settled() {
-                break;
-            }
-        }
-
-        // 8b. 4-axis FlipFlight4D: step, 3-way retarget, scroll shift, scrub + release, reverse,
-        // analytical eval_at, and distortion-correction helpers.
         let c = HeroRect::new(220.0, 520.0, 120.0, 120.0, 60.0);
         let mut flight4 = FlipFlight4D::new(from, to, SpringSpec::bouncy());
         for i in 0..240 {
@@ -227,7 +209,7 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
         }
         acc += flight4.settle_duration_s();
 
-        // 8c. Analytical eval_at / settle durations and WAAPI keyframe sampling into stack buffers.
+        // 8b. Analytical eval_at / settle durations and WAAPI keyframe sampling into stack buffers.
         let mut stops = [WaapiStop::default(); 64];
         for spec in [SpringSpec::bouncy(), SpringSpec::from_omega(18.0), SpringSpec::stiff()] {
             let st = SpringState::with_velocity(0.0, black_box(600.0), 100.0);

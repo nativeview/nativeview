@@ -87,7 +87,7 @@ pub use easing::{CubicBezier, EasingCurve, StepPosition};
 pub use flip_4d::{
     alpha_compensated_crossfade, compensated_border_radius, inverse_child_scale, FlipFlight4D,
 };
-pub use hero_flip::{FlipTransform, HeroFlight, HeroRect};
+pub use hero_flip::{FlipTransform, HeroRect};
 pub use rubber_band::{RubberBandSpec, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
 pub use scroll_timeline::{
     evaluate_keyframes, KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange,
