@@ -1,0 +1,153 @@
+import 'package:nativeview_notifications_dart/nativeview_notifications_dart.dart';
+import 'package:test/test.dart';
+
+import 'support.dart';
+
+void main() {
+  group('validateNotificationEvent', () {
+    const data = <NotificationDataEntry>[
+      NotificationDataEntry(key: 'thread', value: 'line1\nline2')
+    ];
+
+    test('accepts every well-formed kind', () {
+      validateNotificationEvent(notificationEvent(
+        NotificationEventKind.clicked,
+        'chat-1',
+        actionId: 'open',
+        actionIndex: NvNotificationsPolicy.maxNotificationActions - 1,
+        url: 'myapp://chat/1',
+        data: data,
+        isRemote: true,
+      ));
+      validateNotificationEvent(notificationEvent(
+        NotificationEventKind.replied,
+        'chat-1',
+        actionId: 'reply',
+        actionIndex: 1,
+        replyText: 'multi\nline',
+      ));
+      validateNotificationEvent(
+          notificationEvent(NotificationEventKind.replied, 'chat-1', replyText: ''));
+      validateNotificationEvent(notificationEvent(NotificationEventKind.dismissed, 'chat-1'));
+      validateNotificationEvent(
+          notificationEvent(NotificationEventKind.clicked, 'chat-1', actionId: 'open'));
+    });
+
+    test('rejects malformed fields and fields the kind never carries', () {
+      for (final bad in <NotificationEventRecord>[
+        notificationEvent(NotificationEventKind.clicked, 'has space'),
+        notificationEvent(NotificationEventKind.clicked, ''),
+        notificationEvent(NotificationEventKind.clicked, 'ok', actionId: 'bad id'),
+        notificationEvent(NotificationEventKind.clicked, 'ok', actionIndex: -1),
+        notificationEvent(
+          NotificationEventKind.clicked,
+          'ok',
+          actionIndex: NvNotificationsPolicy.maxNotificationActions,
+        ),
+        notificationEvent(NotificationEventKind.clicked, 'ok', replyText: 'not a reply'),
+        notificationEvent(NotificationEventKind.replied, 'ok', replyText: 'nul\u0000'),
+        notificationEvent(
+          NotificationEventKind.replied,
+          'ok',
+          replyText: 'r' * (NvNotificationsPolicy.maxNotificationReplyBytes + 1),
+        ),
+        notificationEvent(NotificationEventKind.clicked, 'ok', url: 'javascript:alert(1)'),
+        notificationEvent(NotificationEventKind.clicked, 'ok', url: ' myapp://x'),
+        notificationEvent(NotificationEventKind.dismissed, 'ok', actionId: 'open'),
+        notificationEvent(NotificationEventKind.dismissed, 'ok', actionIndex: 0),
+        notificationEvent(NotificationEventKind.dismissed, 'ok', url: 'myapp://x'),
+        notificationEvent(NotificationEventKind.dismissed, 'ok', data: data),
+        notificationEvent(
+          NotificationEventKind.clicked,
+          'ok',
+          data: const <NotificationDataEntry>[NotificationDataEntry(key: 'bad key', value: 'v')],
+        ),
+        notificationEvent(
+          NotificationEventKind.clicked,
+          'ok',
+          data: List<NotificationDataEntry>.generate(
+            NvNotificationsPolicy.maxNotificationDataEntries + 1,
+            (i) => NotificationDataEntry(key: 'k$i', value: 'v'),
+          ),
+        ),
+      ]) {
+        expect(() => validateNotificationEvent(bad), throwsInvalid, reason: '$bad');
+      }
+    });
+  });
+
+  test('validatePushRegistration bounds tokens and Web Push keys', () {
+    PushRegistration reg(String token, {String? p256dh, String? auth}) => PushRegistration(
+          transport: PushTransportKind.webPush,
+          token: token,
+          webPushP256dh: p256dh,
+          webPushAuth: auth,
+          sandbox: false,
+        );
+    validatePushRegistration(reg('a1b2c3'));
+    validatePushRegistration(reg('https://push.example/ep/1', p256dh: 'BPx-key', auth: 'auth_1'));
+    for (final bad in <PushRegistration>[
+      reg(''),
+      reg('   '),
+      reg('tok\u0000en'),
+      reg('tok\u202Een'),
+      reg('t' * (NvNotificationsPolicy.maxNotificationPushTokenBytes + 1)),
+      reg('ok', p256dh: ''),
+      reg('ok', auth: '\u200B'),
+      reg('lone \uD800'),
+    ]) {
+      expect(() => validatePushRegistration(bad), throwsInvalid, reason: bad.token);
+    }
+  });
+
+  test('validatePendingNotification checks id, title, and channel', () {
+    PendingNotificationInfo info({String id = 'p-1', String title = 'T', String? channelId}) =>
+        PendingNotificationInfo(
+          id: id,
+          title: title,
+          channelId: channelId,
+          nextFireUnixMs: null,
+          repeats: false,
+        );
+    validatePendingNotification(info(channelId: 'orders'));
+    validatePendingNotification(info(title: ''));
+    expect(() => validatePendingNotification(info(id: 'bad id')), throwsInvalid);
+    expect(() => validatePendingNotification(info(channelId: 'bad channel')), throwsInvalid);
+    expect(
+      () => validatePendingNotification(
+        info(title: 't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1)),
+      ),
+      throwsInvalid,
+    );
+  });
+
+  test('sanitizeNotificationChannel keeps name and description single-line like validate.rs', () {
+    final clean = sanitizeNotificationChannel(notificationChannel(
+      'orders',
+      'Orders\u202E\n',
+      description: 'Order\tupdates\u0007\nfor you',
+      groupId: 'shop',
+    ));
+    expect(clean.name, 'Orders');
+    expect(clean.description, 'Orderupdatesfor you');
+    expect(clean.groupId, 'shop');
+    expect(
+        sanitizeNotificationChannel(notificationChannel('x', 'X', description: ' \u0007 '))
+            .description,
+        isNull);
+    for (final bad in <NotificationChannelSpec>[
+      notificationChannel('bad id', 'X'),
+      notificationChannel('x', ' \u200B '),
+      notificationChannel('x', 'n' * (NvNotificationsPolicy.maxNotificationChannelNameBytes + 1)),
+      notificationChannel('x', 'X', description: 'nul\u0000'),
+      notificationChannel(
+        'x',
+        'X',
+        description: 'd' * (NvNotificationsPolicy.maxNotificationChannelDescBytes + 1),
+      ),
+      notificationChannel('x', 'X', groupId: 'bad group'),
+    ]) {
+      expect(() => sanitizeNotificationChannel(bad), throwsInvalid, reason: bad.name);
+    }
+  });
+}

@@ -294,6 +294,56 @@ void validatePushMessage(PushMessageRecord message) {
   validateNotificationData(message.data);
 }
 
+/// Validates a [NotificationEventRecord] produced by a host: a valid `id`, and action, reply, url,
+/// and metadata fields that are well-formed and present only on the kinds that carry them
+/// (dismissals carry the id only; `replyText` belongs to replies).
+void validateNotificationEvent(NotificationEventRecord event) {
+  validateNotificationId(event.id);
+  final isDismiss = event.kind == NotificationEventKind.dismissed;
+  if (event.actionId case final actionId?) {
+    if (isDismiss) _invalid('dismiss event must not carry actionId');
+    validateNotificationActionId(actionId);
+  }
+  if (event.actionIndex case final index?) {
+    if (isDismiss || index < 0 || index >= NvNotificationsPolicy.maxNotificationActions) {
+      _invalid('event actionIndex $index is out of range');
+    }
+  }
+  if (event.replyText case final reply?) {
+    if (event.kind != NotificationEventKind.replied) _invalid('only reply events carry replyText');
+    validateNotificationReply(reply);
+  }
+  if (event.url case final url?) {
+    if (isDismiss) _invalid('dismiss event must not carry url');
+    validateNotificationUrl(url);
+  }
+  if (isDismiss && event.data.isNotEmpty) _invalid('dismiss event must not carry data');
+  validateNotificationData(event.data);
+}
+
+/// Validates a [PushRegistration] reported by a host (non-empty bounded token without control
+/// characters; Web Push keys likewise when present).
+void validatePushRegistration(PushRegistration registration) {
+  void key(String value, String label) {
+    if (!_utf8LenWithin(value, 1, NvNotificationsPolicy.maxNotificationPushTokenBytes) ||
+        _hasDisallowedUriChars(value) ||
+        !_hasVisibleContent(value)) {
+      _invalid('push $label is invalid');
+    }
+  }
+
+  key(registration.token, 'token');
+  if (registration.webPushP256dh case final p256dh?) key(p256dh, 'p256dh');
+  if (registration.webPushAuth case final auth?) key(auth, 'auth');
+}
+
+/// Validates a [PendingNotificationInfo] reported by a host.
+void validatePendingNotification(PendingNotificationInfo info) {
+  validateNotificationId(info.id);
+  _validateText(info.title, NvNotificationsPolicy.maxNotificationTitleBytes, 'pending title');
+  if (info.channelId case final channelId?) validateNotificationChannelId(channelId);
+}
+
 /// Validates a [NotificationChannelSpec].
 void validateNotificationChannel(NotificationChannelSpec channel) {
   validateNotificationChannelId(channel.id);

@@ -2,34 +2,125 @@
 #import <FlutterMacOS/FlutterMacOS.h>
 #import <Foundation/Foundation.h>
 
+#import "../Classes/Events.h"
 #import "../Classes/Plugin.h"
-#import <nv/notifications/apple/core.h>
-#import <nv/notifications/nv_notifications_policy.generated.h>
+#import "Support.h"
 
-static int gFailures = 0;
+/* Private plugin state exercised by the tests. */
+@interface NvNotificationsFlutterPlugin ()
+@property(nonatomic, strong) NvNotificationsEventBox *eventBox;
+- (nullable id)trackReply:(FlutterResult)result;
+@end
 
-static void expectCond(BOOL cond, NSString *msg, int line) {
-    if (!cond) {
-        fprintf(stderr, "FAIL [Runtime.m:%d] %s\n", line, msg.UTF8String);
-        gFailures += 1;
-    }
+static void testCapabilitiesAndPermission(NvNotificationsFlutterPlugin *plugin) {
+    NvHybridNotificationsCapabilitiesView caps;
+    FlutterStandardTypedData *raw = invokeSync(plugin, @"capabilities", nil);
+    EXPECT([raw isKindOfClass:[FlutterStandardTypedData class]] &&
+               nv_hybrid_notifications_decode_notifications_capabilities_exact(raw.data.bytes, raw.data.length, &caps),
+           @"capabilities returns wire NotificationsCapabilities");
+    EXPECT(caps.supports_scheduling && caps.supports_action_buttons && caps.supports_inline_reply &&
+               caps.supports_attachments && caps.supports_app_badge && caps.supports_foreground_policy,
+           @"macOS core renders schedules, actions, replies, attachments, badges, foreground policy");
+    EXPECT(caps.supports_remote_push && caps.push_transport == NV_HYBRID_PUSH_TRANSPORT_KIND_APNS,
+           @"macOS advertises APNs remote push");
+    EXPECT(!caps.supports_channels && !caps.supports_sandboxed_portal, @"no channels or portal on Apple");
+    EXPECT(caps.max_actions == NV_MAX_NOTIFICATION_ACTIONS && caps.max_attachments == NV_MAX_NOTIFICATION_ATTACHMENTS,
+           @"caps mirror policy limits");
+
+    id perm = invokeSync(plugin, @"checkPermission", nil);
+    EXPECT([perm isEqual:@(NV_NOTIFICATIONS_PERM_NOT_DETERMINED)], @"unbundled checkPermission is NOT_DETERMINED");
+    expectStatus(invokeSync(plugin, @"requestPermission", nil), NV_MOD_UNSUPPORTED, @"unbundled requestPermission");
 }
-#define EXPECT(cond, msg) expectCond((cond), (msg), __LINE__)
 
-static id invokeSync(NvNotificationsFlutterPlugin *plugin, NSString *method, id args) {
-    __block id output = nil;
-    __block BOOL done = NO;
-    FlutterMethodCall *call = [FlutterMethodCall methodCallWithMethodName:method arguments:args];
-    [plugin handleMethodCall:call result:^(id res) {
-        output = res;
-        done = YES;
-    }];
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
-    while (!done && [deadline timeIntervalSinceNow] > 0.0) {
-        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+static void testRequestDecoding(NvNotificationsFlutterPlugin *plugin) {
+    FlutterStandardTypedData *valid = encodeRequest(@"order-1", @"Order shipped", 2, NO);
+    NSData *bytes = valid.data;
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", valid), NV_MOD_UNSUPPORTED,
+                 @"valid request reaches the core (unbundled center)");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", @{@"id" : @"x", @"title" : @"T"}), NV_MOD_CODEC,
+                 @"legacy map payload is a codec error");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", nil), NV_MOD_CODEC, @"missing payload");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", typed([bytes subdataWithRange:NSMakeRange(0, bytes.length - 1)])),
+                 NV_MOD_CODEC, @"truncated payload");
+    NSMutableData *trailing = [bytes mutableCopy];
+    [trailing appendBytes:"\0" length:1];
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", typed(trailing)), NV_MOD_CODEC, @"trailing bytes");
+
+    NSString *longId = [@"" stringByPaddingToLength:NV_MAX_NOTIFICATION_ID_BYTES + 1 withString:@"a" startingAtIndex:0];
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", encodeRequest(longId, @"T", 0, NO)), NV_MOD_INVALID_ARG,
+                 @"oversized id");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", encodeRequest(@"has space", @"T", 0, NO)), NV_MOD_INVALID_ARG,
+                 @"whitespace id");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", encodeRequest(@"ok", @" \u200B ", 0, NO)), NV_MOD_INVALID_ARG,
+                 @"invisible title");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", encodeRequest(@"ok", @"T", NV_MAX_NOTIFICATION_ACTIONS + 1, NO)),
+                 NV_MOD_INVALID_ARG, @"too many actions");
+    expectStatus(invokeSync(plugin, @"scheduleOrShow", encodeRequest(@"ok", @"T", 0, YES)), NV_MOD_INVALID_ARG,
+                 @"out-of-range calendar trigger");
+
+    expectStatus(invokeSync(plugin, @"cancelNotification", @42), NV_MOD_INVALID_ARG, @"non-string cancel id");
+    expectStatus(invokeSync(plugin, @"cancelNotification", @""), NV_MOD_INVALID_ARG, @"empty cancel id");
+    expectStatus(invokeSync(plugin, @"cancelNotification", @"order-1"), NV_MOD_UNSUPPORTED, @"valid cancel id");
+    expectStatus(invokeSync(plugin, @"upsertChannel", typed([NSData data])), NV_MOD_UNSUPPORTED, @"no Apple channels");
+    expectStatus(invokeSync(plugin, @"deleteChannel", @"orders"), NV_MOD_UNSUPPORTED, @"no Apple channels");
+    EXPECT(invokeSync(plugin, @"bogus", nil) == FlutterMethodNotImplemented, @"unknown method");
+}
+
+static void testStrictScalarsAndConfigs(NvNotificationsFlutterPlugin *plugin) {
+    NSArray *badBadges = @[ @2.5, @2.0, @(-1.0f), @YES, @NO, @(-1), @((long long)UINT32_MAX + 1), @(ULLONG_MAX), @"3", @[] ];
+    for (id badge in badBadges) {
+        expectStatus(invokeSync(plugin, @"setBadgeCount", badge), NV_MOD_INVALID_ARG,
+                     [NSString stringWithFormat:@"badge %@ (%s) rejected", badge,
+                                                [badge respondsToSelector:@selector(objCType)] ? [badge objCType] : "?"]);
     }
-    EXPECT(done, ([NSString stringWithFormat:@"method %@ completed", method]));
-    return output;
+    for (id badge in @[ @0, @7, @((long long)UINT32_MAX), [NSNull null] ]) {
+        expectStatus(invokeSync(plugin, @"setBadgeCount", badge), NV_MOD_UNSUPPORTED,
+                     [NSString stringWithFormat:@"badge %@ parsed and forwarded", badge]);
+    }
+    expectStatus(invokeSync(plugin, @"setBadgeCount", nil), NV_MOD_UNSUPPORTED, @"nil badge clears");
+
+    const uint8_t presentation[4] = {1u, 0u, 1u, 1u};
+    expectStatus(invokeSync(plugin, @"setForegroundPresentation", typed([NSData dataWithBytes:presentation length:4])),
+                 NV_MOD_UNSUPPORTED, @"valid presentation reaches the core");
+    const uint8_t badBool[4] = {2u, 0u, 0u, 0u};
+    expectStatus(invokeSync(plugin, @"setForegroundPresentation", typed([NSData dataWithBytes:badBool length:4])),
+                 NV_MOD_CODEC, @"non-0/1 bool byte");
+    expectStatus(invokeSync(plugin, @"setForegroundPresentation", typed([NSData dataWithBytes:presentation length:3])),
+                 NV_MOD_CODEC, @"short presentation");
+
+    expectStatus(invokeSync(plugin, @"registerPush", encodePushConfig(nil, nil, YES)), NV_MOD_UNSUPPORTED,
+                 @"unbundled registerPush completes UNSUPPORTED");
+    expectStatus(invokeSync(plugin, @"registerPush", encodePushConfig(@" \u200B", nil, NO)), NV_MOD_INVALID_ARG,
+                 @"invisible VAPID key");
+    expectStatus(invokeSync(plugin, @"registerPush", encodePushConfig(nil, @" javascript:x", NO)), NV_MOD_INVALID_ARG,
+                 @"script service worker path");
+    expectStatus(invokeSync(plugin, @"registerPush", @"config"), NV_MOD_CODEC, @"non-bytes push config");
+    expectStatus(invokeSync(plugin, @"unregisterPush", nil), NV_MOD_UNSUPPORTED, @"unbundled unregisterPush");
+    EXPECT(invokeSync(plugin, @"currentPushRegistration", nil) == nil, @"no registration yet");
+    expectStatus(invokeSync(plugin, @"listPending", nil), NV_MOD_UNSUPPORTED, @"unbundled listPending");
+    expectStatus(invokeSync(plugin, @"listDelivered", nil), NV_MOD_UNSUPPORTED, @"unbundled listDelivered");
+}
+
+static void testDetachFailsPendingReplies(void) {
+    NvNotificationsFlutterPlugin *plugin = [[NvNotificationsFlutterPlugin alloc] initWithChannel:nil eventChannel:nil];
+    __block id pendingReply = nil;
+    __block int replies = 0;
+    EXPECT([plugin trackReply:^(id value) {
+               pendingReply = value;
+               replies += 1;
+           }] != nil,
+           @"pending reply tracked");
+    [plugin detach];
+    spinMainUntil(^BOOL { return replies > 0; });
+    EXPECT(replies == 1, @"pending reply answered exactly once on detach");
+    expectStatus(pendingReply, NV_MOD_NULL_HANDLE, @"pending reply fails with NV_-10");
+    expectStatus(invokeSync(plugin, @"checkPermission", nil), NV_MOD_NULL_HANDLE, @"calls after detach");
+    __block int lateReplies = 0;
+    EXPECT([plugin trackReply:^(id value) {
+               (void)value;
+               lateReplies += 1;
+           }] == nil && lateReplies == 1,
+           @"tracking after detach replies NV_-10 immediately");
 }
 
 int main(int argc, const char *argv[]) {
@@ -37,239 +128,24 @@ int main(int argc, const char *argv[]) {
     (void)argv;
     @autoreleasepool {
         (void)[NSApplication sharedApplication];
+        EXPECT([[NvNotificationsFlutterPlugin channelName] isEqualToString:@"io.github.nativeview.notifications/host"],
+               @"method channel name");
+        EXPECT([[NvNotificationsFlutterPlugin eventsChannelName] isEqualToString:@"io.github.nativeview.notifications/events"],
+               @"event channel name");
+        EXPECT(![NvNotificationsFlutterPlugin isBundled], @"CLI test binary is detected as unbundled");
 
-        EXPECT([[NvNotificationsFlutterPlugin channelName]
-                   isEqualToString:@"io.github.nativeview.notifications/host"],
-               @"channelName matches contract");
-        EXPECT(![NvNotificationsFlutterPlugin isBundled],
-               @"CLI runtime test binary is safely detected as unbundled");
-
-        NvNotificationsFlutterPlugin *plugin = [[NvNotificationsFlutterPlugin alloc] initWithChannel:nil];
-
-        // 1. Unbundled checkPermission succeeds with NOT_DETERMINED (0) without aborting.
-        id checkRes = invokeSync(plugin, @"checkPermission", nil);
-        EXPECT([checkRes isKindOfClass:[NSNumber class]] &&
-                   [(NSNumber *)checkRes unsignedCharValue] == NV_NOTIFICATIONS_PERM_NOT_DETERMINED,
-               @"unbundled checkPermission returns NOT_DETERMINED");
-
-        // 2. Unbundled requestPermission returns NV_-2 (UNSUPPORTED).
-        id reqPermRes = invokeSync(plugin, @"requestPermission", nil);
-        EXPECT([reqPermRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)reqPermRes).code isEqualToString:@"NV_-2"],
-               @"unbundled requestPermission returns NV_-2");
-
-        // 3. Validation errors return NV_-4 before touching OS center.
-        NSMutableString *oversizedId = [NSMutableString string];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ID_BYTES + 1u; ++i) {
-            [oversizedId appendString:@"a"];
-        }
-        id badIdRes = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": oversizedId,
-            @"title": @"Hello",
-            @"body": @"World",
-        });
-        EXPECT([badIdRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badIdRes).code isEqualToString:@"NV_-4"],
-               @"oversized id rejected with NV_-4");
-
-        NSMutableArray<NSDictionary *> *tooManyActions = [NSMutableArray array];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTIONS + 1u; ++i) {
-            [tooManyActions addObject:@{
-                @"id": [NSString stringWithFormat:@"act-%zu", i],
-                @"label": [NSString stringWithFormat:@"Act%zu", i],
-            }];
-        }
-        id badActionsRes = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"valid-id",
-            @"title": @"Hello",
-            @"body": @"World",
-            @"actions": tooManyActions,
-        });
-        EXPECT([badActionsRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badActionsRes).code isEqualToString:@"NV_-4"],
-               @"actions > policy cap rejected with NV_-4");
-
-        NSMutableString *oversizedActionId = [NSMutableString string];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_ID_BYTES + 1u; ++i) [oversizedActionId appendString:@"i"];
-        NSArray<NSArray *> *invalidActionLists = @[
-            @[ @"Open" ],                                                    // legacy string entry
-            @[ @{@"label": @"Open"} ],                                      // missing id
-            @[ @{@"id": @"", @"label": @"Open"} ],                          // empty id
-            @[ @{@"id": @"has space", @"label": @"Open"} ],                 // whitespace id
-            @[ @{@"id": oversizedActionId, @"label": @"Open"} ],            // oversized id
-            @[ @{@"id": @"dup", @"label": @"One"}, @{@"id": @"dup", @"label": @"Two"} ],
-            @[ @{@"id": @"blank", @"label": @" \u200B "} ],                 // invisible label
-            @[ @{@"id": @"k", @"label": @"Open", @"kind": @2} ],            // unknown kind
-            @[ @{@"id": @"k", @"label": @"Open", @"kind": @YES} ],          // boolean kind
-            @[ @{@"id": @"f", @"label": @"Open", @"foreground": @1} ],      // non-boolean flag
-            @[ @{@"id": @"b", @"label": @"Open", @"kind": @0, @"inputPlaceholder": @"x"} ],
-            @[ @{@"id": @"t", @"label": @"Reply", @"kind": @1, @"submitLabel": @3} ],
-        ];
-        for (NSArray *actions in invalidActionLists) {
-            id res = invokeSync(plugin, @"scheduleOrShow", @{
-                @"id": @"valid-id", @"title": @"Hello", @"actions": actions,
-            });
-            EXPECT([res isKindOfClass:[FlutterError class]] &&
-                       [((FlutterError *)res).code isEqualToString:@"NV_-4"],
-                   @"invalid action entry rejected with NV_-4");
-        }
-        id badActionsType = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"valid-id", @"title": @"Hello", @"actions": @{@"id": @"a"},
-        });
-        EXPECT([badActionsType isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badActionsType).code isEqualToString:@"NV_-4"],
-               @"non-list actions rejected with NV_-4");
-
-        id badUrgencyBool = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"valid-id",
-            @"title": @"Hello",
-            @"urgency": @YES,
-        });
-        EXPECT([badUrgencyBool isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badUrgencyBool).code isEqualToString:@"NV_-4"],
-               @"boolean urgency rejected with NV_-4");
-
-        // Policy byte caps for title, body, subtitle, tag, and action labels.
-        NSMutableString *oversizedTitle = [NSMutableString string];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_TITLE_BYTES + 1u; ++i) [oversizedTitle appendString:@"t"];
-        id badTitleRes = invokeSync(plugin, @"scheduleOrShow", @{@"id": @"ok", @"title": oversizedTitle});
-        EXPECT([badTitleRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badTitleRes).code isEqualToString:@"NV_-4"],
-               @"oversized title rejected with NV_-4");
-
-        NSMutableString *oversizedBody = [NSMutableString string];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_BODY_BYTES + 1u; ++i) [oversizedBody appendString:@"b"];
-        id badBodyRes = invokeSync(plugin, @"scheduleOrShow", @{@"id": @"ok", @"title": @"Hi", @"body": oversizedBody});
-        EXPECT([badBodyRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badBodyRes).code isEqualToString:@"NV_-4"],
-               @"oversized body rejected with NV_-4");
-
-        NSMutableString *oversizedLabel = [NSMutableString string];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u; ++i) [oversizedLabel appendString:@"a"];
-        id badLabelRes = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"ok", @"title": @"Hi", @"actions": @[ @{@"id": @"long", @"label": oversizedLabel} ]
-        });
-        EXPECT([badLabelRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)badLabelRes).code isEqualToString:@"NV_-4"],
-               @"oversized action label rejected with NV_-4");
-
-        // Invalid OS event IDs are filtered on ingress before entering event ring.
-        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"bad id with space" actionIndex:0u];
-        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"bidi\u202Eid" actionIndex:0u];
-        EXPECT(((NSArray *)invokeSync(plugin, @"pollEvents", nil)).count == 0u,
-               @"invalid event IDs filtered on ingress");
-
-        // 4. Valid scheduleOrShow, cancelNotification, cancelAll in unbundled binary return NV_-2.
-        id showRes = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"deploy-1",
-            @"title": @"Deploy Complete",
-            @"body": @"All green",
-            @"subtitle": @"Prod",
-            @"tag": @"deploys",
-            @"urgency": @(NV_NOTIFICATIONS_URGENCY_CRITICAL),
-            @"silent": @NO,
-            @"actions": @[
-                @{@"id": @"open", @"label": @"Open", @"kind": @0, @"destructive": @NO, @"foreground": @YES,
-                  @"inputPlaceholder": [NSNull null], @"submitLabel": [NSNull null]},
-                @{@"id": @"reply", @"label": @"Reply", @"kind": @1, @"destructive": @NO, @"foreground": @NO,
-                  @"inputPlaceholder": @"Message", @"submitLabel": @"Send"},
-            ],
-        });
-        EXPECT([showRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)showRes).code isEqualToString:@"NV_-2"],
-               @"unbundled scheduleOrShow returns NV_-2");
-
-        id cancelBadRes = invokeSync(plugin, @"cancelNotification", @{@"id": @"has space"});
-        EXPECT([cancelBadRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)cancelBadRes).code isEqualToString:@"NV_-4"],
-               @"whitespace cancelNotification id rejected with NV_-4");
-
-        id cancelRes = invokeSync(plugin, @"cancelNotification", @{@"id": @"deploy-1"});
-        EXPECT([cancelRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)cancelRes).code isEqualToString:@"NV_-2"],
-               @"unbundled cancelNotification returns NV_-2");
-
-        id cancelAllRes = invokeSync(plugin, @"cancelAll", nil);
-        EXPECT([cancelAllRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)cancelAllRes).code isEqualToString:@"NV_-2"],
-               @"unbundled cancelAll returns NV_-2");
-
-        // 5. Event ring FIFO drain & bounded overflow eviction at NV_MAX_NOTIFICATION_PENDING_EVENTS.
-        NSArray *initialEvents = invokeSync(plugin, @"pollEvents", nil);
-        EXPECT([initialEvents isKindOfClass:[NSArray class]] && initialEvents.count == 0u,
-               @"initial pollEvents is empty");
-
-        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"n-1" actionIndex:NV_NOTIFICATIONS_NO_ACTION_INDEX];
-        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_CLICKED id:@"n-2" actionIndex:1u];
-        [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_DISMISSED id:@"n-3" actionIndex:NV_NOTIFICATIONS_NO_ACTION_INDEX];
-        NSArray *drained = invokeSync(plugin, @"pollEvents", nil);
-        EXPECT(drained.count == 3u, @"pollEvents returns 3 queued events");
-        EXPECT([drained[0][@"id"] isEqualToString:@"n-1"] && drained[0][@"actionIndex"] == [NSNull null],
-               @"body click has null actionIndex");
-        EXPECT([drained[1][@"id"] isEqualToString:@"n-2"] && [drained[1][@"actionIndex"] isEqual:@1],
-               @"action click preserves actionIndex=1");
-        EXPECT([drained[2][@"id"] isEqualToString:@"n-3"] &&
-                   [drained[2][@"kind"] isEqual:@(NV_NOTIFICATIONS_EVENT_DISMISSED)],
-               @"dismiss event preserved");
-        NSArray *afterDrain = invokeSync(plugin, @"pollEvents", nil);
-        EXPECT(afterDrain.count == 0u, @"pollEvents drains atomically");
-
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_PENDING_EVENTS + 5u; ++i) {
-            [plugin recordEventKind:NV_NOTIFICATIONS_EVENT_DISMISSED
-                                 id:[NSString stringWithFormat:@"ev-%zu", i]
-                        actionIndex:NV_NOTIFICATIONS_NO_ACTION_INDEX];
-        }
-        NSArray *capped = invokeSync(plugin, @"pollEvents", nil);
-        EXPECT(capped.count == (NSUInteger)NV_MAX_NOTIFICATION_PENDING_EVENTS,
-               @"event ring capped at NV_MAX_NOTIFICATION_PENDING_EVENTS");
-        EXPECT([capped.firstObject[@"id"] isEqualToString:@"ev-5"],
-               @"oldest 5 events evicted on overflow");
-
-        // 6. Unknown method returns FlutterMethodNotImplemented.
-        id unimpl = invokeSync(plugin, @"nonExistentMethod", nil);
-        EXPECT(unimpl == FlutterMethodNotImplemented,
-               @"unknown method returns FlutterMethodNotImplemented");
-
-        // 7. Pending requestPermission FlutterResult fails with NV_-10 on detach (P1-6),
-        // and concurrent handleMethodCall vs detach completes safely (P0-2).
-        __block id pendingPermResult = nil;
-        __block int pendingPermCount = 0;
-        [plugin registerPendingPermissionForTesting:^(id res) {
-            pendingPermResult = res;
-            pendingPermCount += 1;
-        }];
-
-        // Concurrent checkPermission calls while detaching must never UAF `_core`.
-        dispatch_group_t grp = dispatch_group_create();
-        for (int i = 0; i < 8; ++i) {
-            dispatch_group_async(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                FlutterMethodCall *c = [FlutterMethodCall methodCallWithMethodName:@"checkPermission" arguments:nil];
-                [plugin handleMethodCall:c result:^(id res) { (void)res; }];
-            });
-        }
-
+        NvNotificationsFlutterPlugin *plugin = [[NvNotificationsFlutterPlugin alloc] initWithChannel:nil eventChannel:nil];
+        testCapabilitiesAndPermission(plugin);
+        testRequestDecoding(plugin);
+        testStrictScalarsAndConfigs(plugin);
+        runEventTests(plugin.eventBox, plugin);
         [plugin detach];
-        [plugin detach]; // idempotent
-        dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);
-
-        NSDate *permDeadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
-        while (pendingPermCount == 0 && [permDeadline timeIntervalSinceNow] > 0.0) {
-            [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        }
-        EXPECT(pendingPermCount == 1 && [pendingPermResult isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)pendingPermResult).code isEqualToString:@"NV_-10"],
-               @"detach fails pending requestPermission result once with NV_-10");
-
-        id detachedRes = invokeSync(plugin, @"checkPermission", nil);
-        EXPECT([detachedRes isKindOfClass:[FlutterError class]] &&
-                   [((FlutterError *)detachedRes).code isEqualToString:@"NV_-10"],
-               @"detached plugin returns NV_-10");
-
-        if (gFailures > 0) {
-            fprintf(stderr, "NotificationsDarwinRuntimeTests: %d failure(s)\n", gFailures);
-            return 1;
-        }
-        printf("NotificationsDarwinRuntimeTests: ALL PASSED\n");
-        return 0;
+        testDetachFailsPendingReplies();
     }
+    if (gFailures > 0) {
+        fprintf(stderr, "notifications Darwin runtime tests: %d failure(s)\n", gFailures);
+        return 1;
+    }
+    printf("notifications Darwin runtime tests passed\n");
+    return 0;
 }

@@ -1,30 +1,18 @@
 #import "Plugin.h"
-#import "Args.h"
 
-#import <nv/notifications/apple/core.h>
-#import <nv/notifications/nv_notifications_policy.generated.h>
-#import <nv/notifications/validation.h>
+#import "Events.h"
+#import "Request.h"
+#import "Wire.h"
 
-#import <os/lock.h>
 #import <pthread.h>
-#import <stdlib.h>
-#import <string.h>
 
 #if !__has_feature(objc_arc)
 #error "Plugin.m requires ARC (-fobjc-arc)"
 #endif
 
 static NSString *const kNvNotificationsChannelName = @"io.github.nativeview.notifications/host";
-static const int32_t kNvStatusInvalidArg = NV_NOTIFICATIONS_APPLE_INVALID_ARG;
-static const int32_t kNvStatusNullHandle = -10;
 
-static FlutterError *nvMakeError(int32_t status, NSString *message) {
-    return [FlutterError errorWithCode:[NSString stringWithFormat:@"NV_%d", status]
-                               message:message
-                               details:nil];
-}
-
-static void nvRunOnMain(void (^work)(void)) {
+static void nvRunOnMain(dispatch_block_t work) {
     if ([NSThread isMainThread]) {
         work();
     } else {
@@ -32,87 +20,15 @@ static void nvRunOnMain(void (^work)(void)) {
     }
 }
 
-@interface NvNotificationsEventBox : NSObject {
-    os_unfair_lock _lock;
-    NSMutableArray<NSDictionary<NSString *, id> *> *_events;
-}
-- (void)pushKind:(uint8_t)kind
-              id:(NSString *)notificationId
-     actionIndex:(uint32_t)actionIndex
-        actionId:(nullable NSString *)actionId;
-- (NSArray<NSDictionary<NSString *, id> *> *)drain;
-@end
-
-@implementation NvNotificationsEventBox
-
-- (instancetype)init {
-    self = [super init];
-    if (self != nil) {
-        _lock = OS_UNFAIR_LOCK_INIT;
-        _events = [NSMutableArray array];
-    }
-    return self;
-}
-
-- (void)pushKind:(uint8_t)kind
-              id:(NSString *)notificationId
-     actionIndex:(uint32_t)actionIndex
-        actionId:(nullable NSString *)actionId {
-    if (!nvIsValidIdentifier(notificationId, (size_t)NV_MAX_NOTIFICATION_ID_BYTES)) return;
-    /* Inline replies surface as clicks on their action until the Flutter leaf models replies. */
-    if (kind == NV_NOTIFICATIONS_EVENT_REPLIED) kind = NV_NOTIFICATIONS_EVENT_CLICKED;
-    if (kind != NV_NOTIFICATIONS_EVENT_CLICKED && kind != NV_NOTIFICATIONS_EVENT_DISMISSED) return;
-    id actionIdVal = (kind == NV_NOTIFICATIONS_EVENT_CLICKED && actionId != nil) ? [actionId copy] : [NSNull null];
-    id actionVal = (kind == NV_NOTIFICATIONS_EVENT_CLICKED &&
-                    actionIndex != NV_NOTIFICATIONS_NO_ACTION_INDEX &&
-                    actionIndex < (uint32_t)NV_MAX_NOTIFICATION_ACTIONS)
-                       ? @(actionIndex)
-                       : [NSNull null];
-    NSDictionary<NSString *, id> *record = @{
-        @"kind": @(kind),
-        @"id": [notificationId copy],
-        @"actionIndex": actionVal,
-        @"actionId": actionIdVal,
-    };
-    os_unfair_lock_lock(&_lock);
-    NSUInteger cap = (NSUInteger)NV_MAX_NOTIFICATION_PENDING_EVENTS;
-    if (cap > 0u && _events.count >= cap) {
-        NSUInteger overflow = _events.count - cap + 1u;
-        [_events removeObjectsInRange:NSMakeRange(0u, overflow)];
-    }
-    [_events addObject:record];
-    os_unfair_lock_unlock(&_lock);
-}
-
-- (NSArray<NSDictionary<NSString *, id> *> *)drain {
-    os_unfair_lock_lock(&_lock);
-    NSArray<NSDictionary<NSString *, id> *> *out = [_events copy];
-    [_events removeAllObjects];
-    os_unfair_lock_unlock(&_lock);
-    return out;
-}
-
-@end
-
 @class NvNotificationsFlutterPlugin;
 
-@interface NvNotificationsPermBox : NSObject
+/** One in-flight async core call (`requestPermission` / `registerPush`) awaiting its callback. */
+@interface NvNotificationsPendingReply : NSObject
 @property(nonatomic, weak) NvNotificationsFlutterPlugin *plugin;
-@property(nonatomic, copy) FlutterResult result;
-@property(nonatomic, assign) BOOL replied;
-- (instancetype)initWithPlugin:(NvNotificationsFlutterPlugin *)plugin result:(FlutterResult)result;
+@property(nonatomic, copy, nullable) FlutterResult result;
 @end
 
-@implementation NvNotificationsPermBox
-- (instancetype)initWithPlugin:(NvNotificationsFlutterPlugin *)plugin result:(FlutterResult)result {
-    self = [super init];
-    if (self != nil) {
-        _plugin = plugin;
-        _result = [result copy];
-        _replied = NO;
-    }
-    return self;
-}
+@implementation NvNotificationsPendingReply
 @end
 
 @interface NvNotificationsFlutterPlugin () {
@@ -121,59 +37,108 @@ static void nvRunOnMain(void (^work)(void)) {
     NvNotificationsAppleHost *_core;
     NSUInteger _inFlightCalls;
     BOOL _detached;
-    NSMutableSet<NvNotificationsPermBox *> *_pendingPerms;
+    NSMutableSet<NvNotificationsPendingReply *> *_pending;
 }
-@property(nonatomic, weak) FlutterMethodChannel *channel;
+@property(nonatomic, strong, nullable) FlutterMethodChannel *channel;
+@property(nonatomic, strong, nullable) FlutterEventChannel *eventChannel;
 @property(nonatomic, strong) NvNotificationsEventBox *eventBox;
-- (void)completePendingPermBox:(NvNotificationsPermBox *)box
-                        status:(int32_t)status
-                    permission:(uint8_t)permission;
+- (nullable FlutterResult)takeReply:(NvNotificationsPendingReply *)reply;
 @end
 
-static NSString *nvFlutterString(NvNotificationsAppleStr s) {
-    if (s.ptr == NULL || s.len == 0u) return nil;
-    return [[NSString alloc] initWithBytes:s.ptr length:s.len encoding:NSUTF8StringEncoding];
+static void nvFinishReply(NvNotificationsPendingReply *reply, id value) {
+    NvNotificationsFlutterPlugin *plugin = reply.plugin;
+    FlutterResult result = plugin != nil ? [plugin takeReply:reply] : nil;
+    if (result != nil) nvRunOnMain(^{ result(value); });
 }
 
-static void nvFlutterNotificationsOnEvent(void *ctx, const NvNotificationsAppleEvent *ev) {
-    if (ctx == NULL || ev == NULL || !nv_notif_validate_id(ev->id.ptr, ev->id.len)) return;
-    @autoreleasepool {
-        NvNotificationsEventBox *box = (__bridge NvNotificationsEventBox *)ctx;
-        NSString *notifId = nvFlutterString(ev->id);
-        NSString *actionId = nvFlutterString(ev->action_id);
-        if (actionId != nil &&
-            !nvIsValidIdentifier(actionId, (size_t)NV_MAX_NOTIFICATION_ACTION_ID_BYTES)) {
-            actionId = nil;
-        }
-        if (notifId != nil && notifId.length > 0u) {
-            [box pushKind:ev->kind id:notifId actionIndex:ev->action_index actionId:actionId];
-        }
-    }
-}
-
-static NvNotificationsAppleStr nvFlutterSlice(id value) {
-    NvNotificationsAppleStr out = {NULL, 0u};
-    if (![value isKindOfClass:[NSString class]]) return out;
-    out.ptr = (const uint8_t *)[(NSString *)value UTF8String];
-    out.len = (size_t)[(NSString *)value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-    return out;
-}
-
-static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t permission) {
+static void nvPermissionDone(void *ctx, int32_t status, uint8_t permission) {
     if (ctx == NULL) return;
     @autoreleasepool {
-        NvNotificationsPermBox *box = (NvNotificationsPermBox *)CFBridgingRelease(ctx);
-        NvNotificationsFlutterPlugin *plugin = box.plugin;
-        if (plugin != nil) {
-            [plugin completePendingPermBox:box status:status permission:permission];
+        NvNotificationsPendingReply *reply = (NvNotificationsPendingReply *)CFBridgingRelease(ctx);
+        nvFinishReply(reply, status == NV_NOTIFICATIONS_APPLE_OK
+                                 ? (id)@(permission)
+                                 : nvFlutterError(status, @"Apple notifications requestPermission failed"));
+    }
+}
+
+static void nvRegisterDone(void *ctx, int32_t status, NvNotificationsAppleStr tokenHex, uint8_t sandbox) {
+    if (ctx == NULL) return;
+    @autoreleasepool {
+        NvNotificationsPendingReply *reply = (NvNotificationsPendingReply *)CFBridgingRelease(ctx);
+        FlutterStandardTypedData *registration =
+            status == NV_NOTIFICATIONS_APPLE_OK ? nvEncodeApnsRegistration(tokenHex, sandbox) : nil;
+        if (registration != nil) {
+            [reply.plugin.eventBox storeRegistration:registration];
+            nvFinishReply(reply, registration);
+        } else {
+            int32_t failure = status == NV_NOTIFICATIONS_APPLE_OK ? NV_NOTIFICATIONS_APPLE_IO_ERROR : status;
+            nvFinishReply(reply, nvFlutterError(failure, @"Apple notifications registerPush failed"));
         }
     }
+}
+
+static void nvCollectPending(void *ctx, const NvNotificationsApplePending *pending) {
+    if (ctx == NULL || pending == NULL || !nv_notif_validate_id(pending->id.ptr, pending->id.len)) return;
+    NvHybridPendingNotificationInfoView view;
+    memset(&view, 0, sizeof(view));
+    view.id = nvWireStr(pending->id);
+    view.title = nvWireStr(pending->title);
+    view.has_channel_id = nvKeepIf(pending->channel_id, nv_notif_validate_channel_id, &view.channel_id);
+    view.has_next_fire_unix_ms = pending->next_fire_unix_ms >= 0;
+    view.next_fire_unix_ms = view.has_next_fire_unix_ms ? pending->next_fire_unix_ms : 0;
+    view.repeats = pending->repeats != 0u;
+    NvC11WireWriter writer;
+    nv_c11_writer_init(&writer);
+    FlutterStandardTypedData *item =
+        nvFinishWire(&writer, nv_hybrid_notifications_encode_pending_notification_info(&writer, &view));
+    if (item != nil) [(__bridge NSMutableArray *)ctx addObject:item];
+}
+
+static void nvCollectDelivered(void *ctx, NvNotificationsAppleStr notificationId) {
+    if (ctx == NULL || !nv_notif_validate_id(notificationId.ptr, notificationId.len)) return;
+    NSString *value = [[NSString alloc] initWithBytes:notificationId.ptr
+                                               length:notificationId.len
+                                             encoding:NSUTF8StringEncoding];
+    if (value != nil) [(__bridge NSMutableArray *)ctx addObject:value];
+}
+
+static FlutterStandardTypedData *nvEncodeCapabilities(void) {
+    NvNotificationsAppleCapabilities caps;
+    nv_notifications_apple_capabilities(&caps);
+    NvHybridNotificationsCapabilitiesView view;
+    memset(&view, 0, sizeof(view));
+    view.supports_scheduling = caps.supports_scheduling != 0u;
+    view.supports_repeating_schedule = caps.supports_repeating_schedule != 0u;
+    view.supports_action_buttons = caps.supports_action_buttons != 0u;
+    view.supports_inline_reply = caps.supports_inline_reply != 0u;
+    view.supports_attachments = caps.supports_attachments != 0u;
+    view.supports_app_badge = caps.supports_app_badge != 0u;
+    view.supports_remote_push = caps.supports_remote_push != 0u;
+    view.supports_silent_push = caps.supports_silent_push != 0u;
+    view.supports_foreground_policy = caps.supports_foreground_policy != 0u;
+    view.max_actions = caps.max_actions;
+    view.max_attachments = caps.max_attachments;
+    view.push_transport = caps.push_transport;
+    NvC11WireWriter writer;
+    nv_c11_writer_init(&writer);
+    return nvFinishWire(&writer, nv_hybrid_notifications_encode_notifications_capabilities(&writer, &view));
+}
+
+/** Replies with `nil` on `OK`, `NV_<status>` otherwise. */
+static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method) {
+    result(status == NV_NOTIFICATIONS_APPLE_OK
+               ? nil
+               : nvFlutterError(status, [NSString stringWithFormat:@"Apple notifications %@ failed", method]));
 }
 
 @implementation NvNotificationsFlutterPlugin
 
 + (NSString *)channelName {
     return kNvNotificationsChannelName;
+}
+
++ (NSString *)eventsChannelName {
+    return kNvNotificationsEventsChannelName;
 }
 
 + (BOOL)isBundled {
@@ -186,45 +151,39 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
 #else
     id<FlutterBinaryMessenger> messenger = registrar.messenger;
 #endif
-    FlutterMethodChannel *channel =
-        [FlutterMethodChannel methodChannelWithName:kNvNotificationsChannelName
-                                    binaryMessenger:messenger];
-    NvNotificationsFlutterPlugin *instance =
-        [[NvNotificationsFlutterPlugin alloc] initWithChannel:channel];
+    FlutterMethodChannel *channel = [FlutterMethodChannel methodChannelWithName:kNvNotificationsChannelName
+                                                                binaryMessenger:messenger];
+    FlutterEventChannel *events = [FlutterEventChannel eventChannelWithName:kNvNotificationsEventsChannelName
+                                                            binaryMessenger:messenger];
+    NvNotificationsFlutterPlugin *instance = [[NvNotificationsFlutterPlugin alloc] initWithChannel:channel
+                                                                                       eventChannel:events];
     [registrar addMethodCallDelegate:instance channel:channel];
 }
 
 - (instancetype)init {
-    return [self initWithChannel:nil];
+    return [self initWithChannel:nil eventChannel:nil];
 }
 
-- (instancetype)initWithChannel:(FlutterMethodChannel * _Nullable)channel {
+- (instancetype)initWithChannel:(FlutterMethodChannel *)channel eventChannel:(FlutterEventChannel *)eventChannel {
     self = [super init];
     if (self != nil) {
         pthread_mutex_init(&_stateLock, NULL);
         pthread_cond_init(&_stateCond, NULL);
-        _channel = channel;
+        _pending = [NSMutableSet set];
         _eventBox = [[NvNotificationsEventBox alloc] init];
-        _pendingPerms = [NSMutableSet set];
-        _inFlightCalls = 0u;
-        _detached = NO;
-        NvNotificationsAppleCallbacks callbacks = {
-            (__bridge void *)_eventBox, nvFlutterNotificationsOnEvent, NULL, NULL};
+        _channel = channel;
+        _eventChannel = eventChannel;
+        NvNotificationsAppleCallbacks callbacks = [_eventBox coreCallbacks];
         _core = nv_notifications_apple_create(&callbacks);
+        [eventChannel setStreamHandler:_eventBox];
     }
     return self;
 }
 
 - (void)dealloc {
-    [self teardownCore];
+    [self detach];
     pthread_cond_destroy(&_stateCond);
     pthread_mutex_destroy(&_stateLock);
-    FlutterMethodChannel *ch = _channel;
-    if (ch != nil) {
-        nvRunOnMain(^{
-            [ch setMethodCallHandler:nil];
-        });
-    }
 }
 
 - (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
@@ -233,93 +192,59 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
 }
 
 - (void)detach {
-    [self teardownCore];
-    FlutterMethodChannel *ch = _channel;
-    _channel = nil;
-    if (ch != nil) {
-        nvRunOnMain(^{
-            [ch setMethodCallHandler:nil];
-        });
-    }
-}
-
-- (void)teardownCore {
-    NvNotificationsAppleHost *coreToDestroy = NULL;
-    NSMutableArray<FlutterResult> *cancelledResults = [NSMutableArray array];
-
+    NvNotificationsAppleHost *core = NULL;
+    NSMutableArray<FlutterResult> *orphaned = [NSMutableArray array];
     pthread_mutex_lock(&_stateLock);
     _detached = YES;
-    coreToDestroy = _core;
+    core = _core;
     _core = NULL;
-    while (_inFlightCalls > 0u) {
-        pthread_cond_wait(&_stateCond, &_stateLock);
+    while (_inFlightCalls > 0u) pthread_cond_wait(&_stateCond, &_stateLock);
+    for (NvNotificationsPendingReply *reply in _pending) {
+        if (reply.result != nil) [orphaned addObject:reply.result];
+        reply.result = nil;
     }
-    for (NvNotificationsPermBox *box in _pendingPerms) {
-        if (!box.replied) {
-            box.replied = YES;
-            if (box.result != nil) {
-                [cancelledResults addObject:box.result];
-                box.result = nil;
-            }
-        }
-    }
-    [_pendingPerms removeAllObjects];
+    [_pending removeAllObjects];
     pthread_mutex_unlock(&_stateLock);
 
-    if (coreToDestroy != NULL) {
-        nv_notifications_apple_destroy(coreToDestroy);
-    }
-    if (cancelledResults.count > 0u) {
+    /* Blocks until in-flight core callbacks return; pending `register_push` complete first. */
+    if (core != NULL) nv_notifications_apple_destroy(core);
+    [_eventBox close];
+    FlutterMethodChannel *channel = _channel;
+    FlutterEventChannel *eventChannel = _eventChannel;
+    _channel = nil;
+    _eventChannel = nil;
+    if (channel != nil || eventChannel != nil || orphaned.count > 0u) {
         nvRunOnMain(^{
-            for (FlutterResult res in cancelledResults) {
-                res(nvMakeError(kNvStatusNullHandle, @"Notifications plugin detached"));
+            [channel setMethodCallHandler:nil];
+            [eventChannel setStreamHandler:nil];
+            for (FlutterResult result in orphaned) {
+                result(nvFlutterError(NV_MOD_NULL_HANDLE, @"Notifications plugin detached"));
             }
         });
     }
 }
 
-- (void)completePendingPermBox:(NvNotificationsPermBox *)box
-                        status:(int32_t)status
-                    permission:(uint8_t)permission {
-    FlutterResult result = nil;
+- (nullable FlutterResult)takeReply:(NvNotificationsPendingReply *)reply {
     pthread_mutex_lock(&_stateLock);
-    [_pendingPerms removeObject:box];
-    if (!box.replied) {
-        box.replied = YES;
-        result = box.result;
-        box.result = nil;
-    }
+    FlutterResult result = reply.result;
+    reply.result = nil;
+    [_pending removeObject:reply];
     pthread_mutex_unlock(&_stateLock);
-
-    if (result == nil) return;
-    nvRunOnMain(^{
-        if (status == NV_NOTIFICATIONS_APPLE_OK) {
-            result(@(permission));
-        } else {
-            result(nvMakeError(status, @"Apple notifications requestPermission failed"));
-        }
-    });
+    return result;
 }
 
-- (void)recordEventKind:(uint8_t)kind
-                     id:(NSString *)notificationId
-            actionIndex:(uint32_t)actionIndex {
-    [_eventBox pushKind:kind id:notificationId actionIndex:actionIndex];
-}
-
-- (void)registerPendingPermissionForTesting:(FlutterResult)result {
-    NvNotificationsPermBox *box = [[NvNotificationsPermBox alloc] initWithPlugin:self result:result];
+/** Tracks `result` for an async core call; nil (after replying `NV_-10`) once detached. */
+- (nullable NvNotificationsPendingReply *)trackReply:(FlutterResult)result {
+    NvNotificationsPendingReply *reply = [[NvNotificationsPendingReply alloc] init];
+    reply.plugin = self;
+    reply.result = result;
     pthread_mutex_lock(&_stateLock);
-    BOOL isDetached = _detached;
-    if (!isDetached) {
-        [_pendingPerms addObject:box];
-    }
+    BOOL detached = _detached;
+    if (!detached) [_pending addObject:reply];
     pthread_mutex_unlock(&_stateLock);
-    if (isDetached && result != nil) {
-        nvRunOnMain(^{
-            result(nvMakeError(kNvStatusNullHandle, @"Notifications plugin detached"));
-        });
-    }
+    if (!detached) return reply;
+    result(nvFlutterError(NV_MOD_NULL_HANDLE, @"Notifications plugin detached"));
+    return nil;
 }
 
 - (void)handleMethodCall:(FlutterMethodCall *)call result:(FlutterResult)result {
@@ -330,14 +255,12 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
         _inFlightCalls += 1u;
     }
     pthread_mutex_unlock(&_stateLock);
-
     if (core == NULL) {
-        result(nvMakeError(kNvStatusNullHandle, @"Notifications plugin detached"));
+        result(nvFlutterError(NV_MOD_NULL_HANDLE, @"Notifications plugin detached"));
         return;
     }
-
     @try {
-        [self dispatchMethodCall:call core:core result:result];
+        [self dispatch:call.method arguments:call.arguments core:core result:result];
     } @finally {
         pthread_mutex_lock(&_stateLock);
         _inFlightCalls -= 1u;
@@ -346,245 +269,77 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
     }
 }
 
-- (void)dispatchMethodCall:(FlutterMethodCall *)call
-                      core:(NvNotificationsAppleHost *)core
-                    result:(FlutterResult)result {
-    NSString *method = call.method;
-    NSDictionary *args = [call.arguments isKindOfClass:[NSDictionary class]]
-                             ? (NSDictionary *)call.arguments
-                             : @{};
-
-    if ([method isEqualToString:@"checkPermission"]) {
-        uint8_t perm = NV_NOTIFICATIONS_PERM_NOT_DETERMINED;
-        int32_t rc = nv_notifications_apple_check_permission(core, &perm);
+- (void)dispatch:(NSString *)method
+       arguments:(id)args
+            core:(NvNotificationsAppleHost *)core
+          result:(FlutterResult)result {
+    if ([method isEqualToString:@"capabilities"]) {
+        result(nvEncodeCapabilities());
+    } else if ([method isEqualToString:@"checkPermission"]) {
+        uint8_t permission = NV_NOTIFICATIONS_PERM_NOT_DETERMINED;
+        int32_t rc = nv_notifications_apple_check_permission(core, &permission);
+        result(rc == NV_NOTIFICATIONS_APPLE_OK ? (id)@(permission)
+                                               : nvFlutterError(rc, @"Apple notifications checkPermission failed"));
+    } else if ([method isEqualToString:@"requestPermission"]) {
+        NvNotificationsPendingReply *reply = [self trackReply:result];
+        if (reply != nil) {
+            nv_notifications_apple_request_permission(core, nvPermissionDone, (void *)CFBridgingRetain(reply));
+        }
+    } else if ([method isEqualToString:@"scheduleOrShow"]) {
+        nvReplyStatus(result, nvShowWireRequest(core, args), method);
+    } else if ([method isEqualToString:@"cancelNotification"]) {
+        NSData *notificationId = [args isKindOfClass:[NSString class]]
+                                     ? [(NSString *)args dataUsingEncoding:NSUTF8StringEncoding]
+                                     : nil;
+        int32_t rc = notificationId == nil
+                         ? NV_NOTIFICATIONS_APPLE_INVALID_ARG
+                         : nv_notifications_apple_cancel(core, notificationId.bytes, notificationId.length);
+        nvReplyStatus(result, rc, method);
+    } else if ([method isEqualToString:@"cancelAll"]) {
+        nvReplyStatus(result, nv_notifications_apple_cancel_all(core), method);
+    } else if ([method isEqualToString:@"listPending"]) {
+        NSMutableArray<FlutterStandardTypedData *> *items = [NSMutableArray array];
+        int32_t rc = nv_notifications_apple_list_pending(core, nvCollectPending, (__bridge void *)items);
+        result(rc == NV_NOTIFICATIONS_APPLE_OK ? (id)items : nvFlutterError(rc, @"Apple notifications listPending failed"));
+    } else if ([method isEqualToString:@"listDelivered"]) {
+        NSMutableArray<NSString *> *ids = [NSMutableArray array];
+        int32_t rc = nv_notifications_apple_list_delivered(core, nvCollectDelivered, (__bridge void *)ids);
+        result(rc == NV_NOTIFICATIONS_APPLE_OK ? (id)ids : nvFlutterError(rc, @"Apple notifications listDelivered failed"));
+    } else if ([method isEqualToString:@"upsertChannel"] || [method isEqualToString:@"deleteChannel"]) {
+        result(nvFlutterError(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, @"Apple platforms have no notification channels"));
+    } else if ([method isEqualToString:@"setBadgeCount"]) {
+        bool present = false;
+        uint32_t count = 0u;
+        /* Counts above `INT32_MAX` saturate (the largest badge `NSInteger`-backed APIs accept). */
+        int32_t rc = nvParseOptionalU32(args, &present, &count)
+                         ? nv_notifications_apple_set_badge_count(core, present ? 1u : 0u, MIN(count, (uint32_t)INT32_MAX))
+                         : NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+        nvReplyStatus(result, rc, method);
+    } else if ([method isEqualToString:@"setForegroundPresentation"]) {
+        nvReplyStatus(result, nvSetWirePresentation(core, args), method);
+    } else if ([method isEqualToString:@"registerPush"]) {
+        uint8_t provisional = 0u;
+        int32_t rc = nvParseWirePushConfig(args, &provisional);
         if (rc != NV_NOTIFICATIONS_APPLE_OK) {
-            result(nvMakeError(rc, @"Apple notifications checkPermission failed"));
-        } else {
-            result(@(perm));
-        }
-        return;
-    }
-
-    if ([method isEqualToString:@"requestPermission"]) {
-        NvNotificationsPermBox *box = [[NvNotificationsPermBox alloc] initWithPlugin:self result:result];
-        pthread_mutex_lock(&_stateLock);
-        BOOL isDetached = _detached;
-        if (!isDetached) {
-            [_pendingPerms addObject:box];
-        }
-        pthread_mutex_unlock(&_stateLock);
-        if (isDetached) {
-            result(nvMakeError(kNvStatusNullHandle, @"Notifications plugin detached"));
+            nvReplyStatus(result, rc, method);
             return;
         }
-        void *ctx = (void *)CFBridgingRetain(box);
-        nv_notifications_apple_request_permission(core, nvFlutterNotificationsPermDone, ctx);
-        return;
-    }
-
-    if ([method isEqualToString:@"scheduleOrShow"]) {
-        [self handleScheduleOrShow:args core:core result:result];
-        return;
-    }
-
-    if ([method isEqualToString:@"cancelNotification"]) {
-        [self handleCancelNotification:args core:core result:result];
-        return;
-    }
-
-    if ([method isEqualToString:@"cancelAll"]) {
-        int32_t rc = nv_notifications_apple_cancel_all(core);
-        if (rc != NV_NOTIFICATIONS_APPLE_OK) {
-            result(nvMakeError(rc, @"Apple notifications cancelAll failed"));
-        } else {
-            result(nil);
+        NvNotificationsPendingReply *reply = [self trackReply:result];
+        if (reply != nil) {
+            nv_notifications_apple_register_push(core, provisional, nvRegisterDone, (void *)CFBridgingRetain(reply));
         }
-        return;
-    }
-
-    if ([method isEqualToString:@"pollEvents"]) {
-        result([_eventBox drain]);
-        return;
-    }
-
-    result(FlutterMethodNotImplemented);
-}
-
-- (void)handleScheduleOrShow:(NSDictionary *)args
-                        core:(NvNotificationsAppleHost *)core
-                      result:(FlutterResult)result {
-    id rawId = args[@"id"];
-    id rawTitle = args[@"title"];
-    id rawBody = args[@"body"];
-    id rawSubtitle = args[@"subtitle"];
-    id rawTag = args[@"tag"];
-    id rawUrgency = args[@"urgency"];
-    id rawSilent = args[@"silent"];
-    id rawActions = args[@"actions"];
-
-    if (![rawId isKindOfClass:[NSString class]] ||
-        !nvIsValidIdentifier((NSString *)rawId, (size_t)NV_MAX_NOTIFICATION_ID_BYTES)) {
-        result(nvMakeError(kNvStatusInvalidArg, @"invalid notification id"));
-        return;
-    }
-    NSData *idData = nvUtf8DataStrict((NSString *)rawId);
-    NSData *titleData = [rawTitle isKindOfClass:[NSString class]]
-                            ? nvValidateAndSanitizeText(
-                                  (NSString *)rawTitle,
-                                  (size_t)NV_MAX_NOTIFICATION_TITLE_BYTES,
-                                  YES,
-                                  NO)
-                            : nil;
-    if (titleData == nil) {
-        result(nvMakeError(kNvStatusInvalidArg, @"invalid notification title"));
-        return;
-    }
-
-    NSData *bodyData = [NSData data];
-    if (rawBody != nil && ![rawBody isKindOfClass:[NSNull class]]) {
-        bodyData = [rawBody isKindOfClass:[NSString class]]
-                       ? nvValidateAndSanitizeText(
-                             (NSString *)rawBody,
-                             (size_t)NV_MAX_NOTIFICATION_BODY_BYTES,
-                             NO,
-                             YES)
-                       : nil;
-        if (bodyData == nil) {
-            result(nvMakeError(kNvStatusInvalidArg, @"invalid notification body"));
-            return;
-        }
-    }
-
-    NSData *subtitleData = nil;
-    if (rawSubtitle != nil && ![rawSubtitle isKindOfClass:[NSNull class]]) {
-        NSData *cleanSub = [rawSubtitle isKindOfClass:[NSString class]]
-                               ? nvValidateAndSanitizeText(
-                                     (NSString *)rawSubtitle,
-                                     (size_t)NV_MAX_NOTIFICATION_SUBTITLE_BYTES,
-                                     NO,
-                                     NO)
-                               : nil;
-        if (cleanSub == nil) {
-            result(nvMakeError(kNvStatusInvalidArg, @"invalid notification subtitle"));
-            return;
-        }
-        if (nv_notif_has_visible_content((const uint8_t *)cleanSub.bytes, (size_t)cleanSub.length)) {
-            subtitleData = cleanSub;
-        }
-    }
-
-    NSData *tagData = nil;
-    if (rawTag != nil && ![rawTag isKindOfClass:[NSNull class]]) {
-        if (![rawTag isKindOfClass:[NSString class]] ||
-            !nvIsValidIdentifier((NSString *)rawTag, (size_t)NV_MAX_NOTIFICATION_TAG_BYTES)) {
-            result(nvMakeError(kNvStatusInvalidArg, @"invalid notification tag"));
-            return;
-        }
-        tagData = nvUtf8DataStrict((NSString *)rawTag);
-    }
-
-    uint8_t urgency = NV_NOTIFICATIONS_URGENCY_NORMAL;
-    if (rawUrgency != nil && ![rawUrgency isKindOfClass:[NSNull class]]) {
-        if (![rawUrgency isKindOfClass:[NSNumber class]] || nvIsBooleanNumber(rawUrgency)) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification urgency must be an integer"));
-            return;
-        }
-        NSInteger u = [(NSNumber *)rawUrgency integerValue];
-        if (u < (NSInteger)NV_NOTIFICATIONS_URGENCY_LOW ||
-            u > (NSInteger)NV_NOTIFICATIONS_URGENCY_CRITICAL) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification urgency out of range"));
-            return;
-        }
-        urgency = (uint8_t)u;
-    }
-
-    uint8_t silent = 0u;
-    if (rawSilent != nil && ![rawSilent isKindOfClass:[NSNull class]]) {
-        if (!nvIsBooleanNumber(rawSilent)) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification silent must be a boolean"));
-            return;
-        }
-        silent = [(NSNumber *)rawSilent boolValue] ? 1u : 0u;
-    }
-
-    NSMutableArray<NSDictionary *> *actionDicts = [NSMutableArray array];
-    if (rawActions != nil && ![rawActions isKindOfClass:[NSNull class]]) {
-        if (![rawActions isKindOfClass:[NSArray class]]) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification actions must be a list"));
-            return;
-        }
-        NSArray *list = (NSArray *)rawActions;
-        if (list.count > (NSUInteger)NV_MAX_NOTIFICATION_ACTIONS) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification actions exceeded policy cap"));
-            return;
-        }
-        NSMutableSet<NSString *> *seenIds = [NSMutableSet setWithCapacity:list.count];
-        for (id entry in list) {
-            if (nvParseActionLabel(entry, seenIds) == nil) {
-                result(nvMakeError(kNvStatusInvalidArg, @"invalid notification action"));
-                return;
-            }
-            [actionDicts addObject:(NSDictionary *)entry];
-        }
-    }
-
-    /* The shared core re-validates and sanitizes every field. */
-    NvNotificationsAppleAction actions[NV_MAX_NOTIFICATION_ACTIONS];
-    memset(actions, 0, sizeof(actions));
-    size_t actionCount = (size_t)actionDicts.count;
-    for (size_t i = 0u; i < actionCount; ++i) {
-        NSDictionary *a = actionDicts[i];
-        actions[i].id = nvFlutterSlice(a[@"id"]);
-        actions[i].label = nvFlutterSlice(a[@"label"]);
-        actions[i].input_placeholder = nvFlutterSlice(a[@"inputPlaceholder"]);
-        actions[i].submit_label = nvFlutterSlice(a[@"submitLabel"]);
-        id kind = a[@"kind"];
-        actions[i].kind = [kind isKindOfClass:[NSNumber class]] ? (uint8_t)[kind integerValue] : 0u;
-        actions[i].destructive = [a[@"destructive"] isKindOfClass:[NSNumber class]] && [a[@"destructive"] boolValue];
-        actions[i].foreground = [a[@"foreground"] isKindOfClass:[NSNumber class]] && [a[@"foreground"] boolValue];
-    }
-
-    NvNotificationsAppleShowRequest req;
-    memset(&req, 0, sizeof(req));
-    req.id = (NvNotificationsAppleStr){(const uint8_t *)idData.bytes, (size_t)idData.length};
-    req.title = (NvNotificationsAppleStr){(const uint8_t *)titleData.bytes, (size_t)titleData.length};
-    req.body = (NvNotificationsAppleStr){(const uint8_t *)bodyData.bytes, (size_t)bodyData.length};
-    if (subtitleData != nil && subtitleData.length > 0u) {
-        req.subtitle = (NvNotificationsAppleStr){(const uint8_t *)subtitleData.bytes, (size_t)subtitleData.length};
-    }
-    if (tagData != nil && tagData.length > 0u) {
-        req.tag = (NvNotificationsAppleStr){(const uint8_t *)tagData.bytes, (size_t)tagData.length};
-    }
-    req.urgency = urgency;
-    req.silent = silent;
-    req.actions = actionCount > 0u ? actions : NULL;
-    req.action_count = actionCount;
-
-    int32_t rc = nv_notifications_apple_show(core, &req);
-    if (rc != NV_NOTIFICATIONS_APPLE_OK) {
-        result(nvMakeError(rc, @"Apple notifications scheduleOrShow failed"));
+    } else if ([method isEqualToString:@"unregisterPush"]) {
+        int32_t rc = nv_notifications_apple_unregister_push(core);
+        if (rc == NV_NOTIFICATIONS_APPLE_OK) [_eventBox clearRegistration];
+        nvReplyStatus(result, rc, method);
+    } else if ([method isEqualToString:@"currentPushRegistration"]) {
+        result([_eventBox currentRegistration]);
+    } else if ([method isEqualToString:@"pollEvents"]) {
+        result([_eventBox drainEvents]);
+    } else if ([method isEqualToString:@"pollPushMessages"]) {
+        result([_eventBox drainPushMessages]);
     } else {
-        result(nil);
-    }
-}
-
-- (void)handleCancelNotification:(NSDictionary *)args
-                            core:(NvNotificationsAppleHost *)core
-                          result:(FlutterResult)result {
-    id rawId = args[@"id"];
-    if (![rawId isKindOfClass:[NSString class]] ||
-        !nvIsValidIdentifier((NSString *)rawId, (size_t)NV_MAX_NOTIFICATION_ID_BYTES)) {
-        result(nvMakeError(kNvStatusInvalidArg, @"invalid notification id"));
-        return;
-    }
-    NSData *idData = nvUtf8DataStrict((NSString *)rawId);
-    int32_t rc = nv_notifications_apple_cancel(core,
-                                               (const uint8_t *)idData.bytes,
-                                               (size_t)idData.length);
-    if (rc != NV_NOTIFICATIONS_APPLE_OK) {
-        result(nvMakeError(rc, @"Apple notifications cancelNotification failed"));
-    } else {
-        result(nil);
+        result(FlutterMethodNotImplemented);
     }
 }
 

@@ -52,6 +52,28 @@ uint8_t nv_notifications_apple_is_bundled(void) {
   }
 }
 
+void nv_notifications_apple_capabilities(NvNotificationsAppleCapabilities* out) {
+  if (out == NULL) return;
+#if TARGET_OS_TV || TARGET_OS_WATCH
+  const uint8_t remote_push = 0u;
+#else
+  const uint8_t remote_push = 1u;
+#endif
+  memset(out, 0, sizeof(*out));
+  out->supports_scheduling = 1u;
+  out->supports_repeating_schedule = 1u;
+  out->supports_action_buttons = 1u;
+  out->supports_inline_reply = 1u;
+  out->supports_attachments = 1u;
+  out->supports_app_badge = 1u;
+  out->supports_remote_push = remote_push;
+  out->supports_silent_push = remote_push;
+  out->supports_foreground_policy = 1u;
+  out->max_actions = (uint8_t)NV_MAX_NOTIFICATION_ACTIONS;
+  out->max_attachments = (uint8_t)NV_MAX_NOTIFICATION_ATTACHMENTS;
+  out->push_transport = remote_push ? (uint8_t)NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS : 0u;
+}
+
 /* ARC-exception-safe thin `@try` wrappers: zero strong locals inside `@try`. */
 UNUserNotificationCenter* nvn_center(void) {
   if (!nv_notifications_apple_is_bundled()) return nil;

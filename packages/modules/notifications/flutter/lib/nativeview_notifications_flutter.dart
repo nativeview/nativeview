@@ -8,4 +8,6 @@ library;
 
 export 'package:nativeview_notifications_dart/web.dart';
 
+export 'src/codec.dart';
+export 'src/events.dart';
 export 'src/plugin.dart';

@@ -127,14 +127,15 @@ class AndroidNotificationsHost(
         sink = null
     }
 
-    /** Forwards [Activity.onRequestPermissionsResult] to complete pending permission requests. */
+    /**
+     * Forwards [Activity.onRequestPermissionsResult] to complete pending permission requests;
+     * `true` when [requestCode] belonged to one of this host's requests.
+     */
     fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
-    ) {
-        nativeHost.onRequestPermissionsResult(requestCode, permissions, grantResults)
-    }
+    ): Boolean = nativeHost.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
     /** Dispatches the `clicked` event of a notification launch intent once (see [NativeNotificationsHost.handleLaunchIntent]). */
     fun handleLaunchIntent(intent: Intent?): Boolean = nativeHost.handleLaunchIntent(intent)

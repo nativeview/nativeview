@@ -44,6 +44,9 @@ extern "C" {
 /* Sentinel for body click / dismissal (no action button index). */
 #define NV_NOTIFICATIONS_NO_ACTION_INDEX 0xFFFFFFFFu
 
+/* Matches `PushTransportKind::Apns`. */
+#define NV_NOTIFICATIONS_PUSH_TRANSPORT_APNS 1u
+
 /* `ForegroundPresentation` bit flags for `nv_notifications_apple_set_foreground_presentation`. */
 #define NV_NOTIFICATIONS_FG_BANNER 0x1u
 #define NV_NOTIFICATIONS_FG_SOUND 0x2u
@@ -52,6 +55,7 @@ extern "C" {
 
 #ifdef NV_NOTIFICATIONS_APPLE_RUST_BUILD
 #define nv_notifications_apple_is_bundled nv_notifications_apple_rs_is_bundled
+#define nv_notifications_apple_capabilities nv_notifications_apple_rs_capabilities
 #define nv_notifications_apple_install nv_notifications_apple_rs_install
 #define nv_notifications_apple_create nv_notifications_apple_rs_create
 #define nv_notifications_apple_destroy nv_notifications_apple_rs_destroy
@@ -171,6 +175,23 @@ typedef struct NvNotificationsApplePending {
   uint8_t repeats;
 } NvNotificationsApplePending;
 
+/* Features this core renders on the running OS (mirrors `NotificationsCapabilities`; Apple has no
+ * user-configurable channels and no sandboxed portal). */
+typedef struct NvNotificationsAppleCapabilities {
+  uint8_t supports_scheduling;
+  uint8_t supports_repeating_schedule;
+  uint8_t supports_action_buttons;
+  uint8_t supports_inline_reply;
+  uint8_t supports_attachments;
+  uint8_t supports_app_badge;
+  uint8_t supports_remote_push;
+  uint8_t supports_silent_push;
+  uint8_t supports_foreground_policy;
+  uint8_t max_actions;
+  uint8_t max_attachments;
+  uint8_t push_transport;
+} NvNotificationsAppleCapabilities;
+
 typedef void (*nv_notifications_apple_event_cb)(void* ctx, const NvNotificationsAppleEvent* ev);
 /* `token_hex` is the lowercase hex APNs device token. */
 typedef void (*nv_notifications_apple_push_token_cb)(
@@ -200,6 +221,10 @@ typedef void (*nv_notifications_apple_delivered_cb)(void* ctx, NvNotificationsAp
 
 /* Returns 1 when the current process has a valid `NSBundle.mainBundle.bundleIdentifier`, 0 otherwise. */
 uint8_t nv_notifications_apple_is_bundled(void);
+
+/* Writes the feature set of this core on the running OS (remote push is unavailable on tvOS and
+ * watchOS). Every Apple host leaf (Swift, Rust, Flutter) reports these values. */
+void nv_notifications_apple_capabilities(NvNotificationsAppleCapabilities* out);
 
 /* Installs the process-wide `UNUserNotificationCenterDelegate` now. Call from
  * `application(_:didFinishLaunchingWithOptions:)` (or the SwiftUI `App` initializer) so a tap that

@@ -144,12 +144,31 @@ pub(super) struct RawCallbacks {
     pub(super) on_push_message: unsafe extern "C" fn(*mut c_void, *const RawPushMessage),
 }
 
+/// `NvNotificationsAppleCapabilities`.
+#[repr(C)]
+#[derive(Default)]
+pub(super) struct RawCapabilities {
+    pub(super) supports_scheduling: u8,
+    pub(super) supports_repeating_schedule: u8,
+    pub(super) supports_action_buttons: u8,
+    pub(super) supports_inline_reply: u8,
+    pub(super) supports_attachments: u8,
+    pub(super) supports_app_badge: u8,
+    pub(super) supports_remote_push: u8,
+    pub(super) supports_silent_push: u8,
+    pub(super) supports_foreground_policy: u8,
+    pub(super) max_actions: u8,
+    pub(super) max_attachments: u8,
+    pub(super) push_transport: u8,
+}
+
 pub(super) type PermDoneCb = unsafe extern "C" fn(ctx: *mut c_void, status: i32, perm: u8);
 pub(super) type RegisterDoneCb =
     unsafe extern "C" fn(ctx: *mut c_void, status: i32, token: RawStr, sandbox: u8);
 
 unsafe extern "C" {
     pub(super) fn nv_notifications_apple_rs_is_bundled() -> u8;
+    pub(super) fn nv_notifications_apple_rs_capabilities(out: *mut RawCapabilities);
     pub(super) fn nv_notifications_apple_rs_create(
         cbs: *const RawCallbacks,
     ) -> *mut NvNotificationsAppleHost;

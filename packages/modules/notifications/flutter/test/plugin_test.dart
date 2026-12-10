@@ -2,603 +2,283 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_host/ffi.dart' show nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_notifications_flutter/ffi.dart';
 
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+import 'support.dart';
 
-  const methodChannel = MethodChannel(nvNotificationsFlutterChannelName);
-
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, null);
-  });
-
-  test('all 6 MethodChannel operations round-trip through FlutterNotificationsAdapter and host', () async {
-    final calls = <MethodCall>[];
-    var permission = NotificationPermission.notDetermined.rawValue;
-    final active = <String, Map<Object?, Object?>>{};
-    final pendingEvents = <Map<String, Object?>>[];
-
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      calls.add(call);
-      switch (call.method) {
-        case 'checkPermission':
-          return permission;
-        case 'requestPermission':
-          permission = NotificationPermission.granted.rawValue;
-          return permission;
-        case 'scheduleOrShow':
-          final args = call.arguments as Map<Object?, Object?>;
-          active[args['id']! as String] = args;
-          return null;
-        case 'cancelNotification':
-          final args = call.arguments as Map<Object?, Object?>;
-          active.remove(args['id']! as String);
-          return null;
-        case 'cancelAll':
-          active.clear();
-          return null;
-        case 'pollEvents':
-          final out = List<Map<String, Object?>>.from(pendingEvents);
-          pendingEvents.clear();
-          return out;
-        default:
-          throw MissingPluginException('unknown ${call.method}');
-      }
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS);
-    final host = DartNotificationsHost(adapter: adapter);
-    final client = NotificationsClient(host);
-
-    // 1. checkPermission (async & primed sync).
-    expect(await adapter.checkPermissionAsync(), NotificationPermission.notDetermined);
-    expect(client.checkPermission(), NotificationPermission.notDetermined);
-    await adapter.flushPending();
-
-    // 2. requestPermission (async updates cache for checkPermissionSync).
-    expect(await client.requestPermission(requestId: 1), NotificationPermission.granted);
-    expect(client.checkPermission(), NotificationPermission.granted);
-    await adapter.flushPending();
-
-    // 3. scheduleOrShow (async & sync via host).
-    final req = notificationRequest(
-      'deploy-1',
-      'Deploy Ready',
-      body: 'All targets succeeded',
-      subtitle: 'Production',
-      tag: 'deploys',
+NotificationRequest _chat(String id, {NotificationTrigger? trigger, String? channelId}) =>
+    notificationRequest(
+      id,
+      'Chat\u202E message',
+      body: 'Hi\u0007 there\nsecond line',
+      subtitle: '  ',
+      tag: 'chats',
+      channelId: channelId,
       urgency: NotificationUrgency.critical,
       silent: true,
+      badge: 3,
+      url: 'myapp://chat/$id',
+      trigger: trigger,
       actions: <NotificationAction>[
-        notificationButton('open', 'Open'),
+        notificationButton('like', 'Like', foreground: false),
         notificationTextInput('reply', 'Reply', placeholder: 'Message'),
       ],
+      attachments: const <NotificationAttachment>[
+        NotificationAttachment(uri: 'file:///tmp/a.png', kind: NotificationAttachmentKind.image, mimeType: 'image/png'),
+      ],
+      data: const <NotificationDataEntry>[NotificationDataEntry(key: 'thread', value: '42')],
     );
-    await adapter.scheduleOrShowAsync(req);
-    expect(active['deploy-1']?['title'], 'Deploy Ready');
-    expect(active['deploy-1']?['subtitle'], 'Production');
-    expect(active['deploy-1']?['tag'], 'deploys');
-    expect(active['deploy-1']?['urgency'], NotificationUrgency.critical.rawValue);
-    expect(active['deploy-1']?['silent'], isTrue);
-    expect(active['deploy-1']?['actions'], <Map<String, Object?>>[
-      <String, Object?>{
-        'id': 'open',
-        'label': 'Open',
-        'kind': NotificationActionKind.button.rawValue,
-        'destructive': false,
-        'foreground': true,
-        'inputPlaceholder': null,
-        'submitLabel': null,
-      },
-      <String, Object?>{
-        'id': 'reply',
-        'label': 'Reply',
-        'kind': NotificationActionKind.textInput.rawValue,
-        'destructive': false,
-        'foreground': false,
-        'inputPlaceholder': 'Message',
-        'submitLabel': 'Send',
-      },
-    ]);
 
-    client.scheduleOrShow(notificationRequest(
-      'deploy-2',
-      'Second Alert',
-      body: 'Body 2',
-      urgency: NotificationUrgency.low,
-    ));
-    await adapter.flushPending();
-    expect(active.keys, containsAll(<String>['deploy-1', 'deploy-2']));
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FakeNativeHost native;
+  late FlutterNotificationsAdapter adapter;
 
-    // 4. cancelNotification.
-    await adapter.cancelNotificationAsync('deploy-1');
-    expect(active.containsKey('deploy-1'), isFalse);
-    expect(active.containsKey('deploy-2'), isTrue);
-
-    // 5. cancelAll.
-    client.cancelAll();
-    await adapter.flushPending();
-    expect(active, isEmpty);
-
-    // 6. pollEvents (async direct + sync ring drain after refresh).
-    pendingEvents.addAll(<Map<String, Object?>>[
-      <String, Object?>{
-        'kind': NotificationEventKind.clicked.rawValue,
-        'id': 'deploy-1',
-        'actionIndex': 1,
-        'actionId': 'reply',
-      },
-      <String, Object?>{
-        'kind': NotificationEventKind.replied.rawValue,
-        'id': 'deploy-1',
-        'actionIndex': 1,
-      },
-      <String, Object?>{
-        'kind': NotificationEventKind.dismissed.rawValue,
-        'id': 'deploy-2',
-        'actionIndex': 2,
-        'actionId': 'stale',
-      },
-    ]);
-    final polled = await adapter.pollEventsAsync();
-    expect(polled.map((e) => e.kind), <NotificationEventKind>[
-      NotificationEventKind.clicked,
-      NotificationEventKind.replied,
-      NotificationEventKind.dismissed,
-    ]);
-    expect(polled.map((e) => e.id), <String>['deploy-1', 'deploy-1', 'deploy-2']);
-    expect(polled.map((e) => e.actionIndex), <int?>[1, 1, null]);
-    expect(polled.map((e) => e.actionId), <String?>['reply', null, null]);
-    expect(polled.every((e) => !e.isRemote && e.data.isEmpty), isTrue);
-    expect(await adapter.pollEventsAsync(), isEmpty);
-
-    pendingEvents.add(<String, Object?>{
-      'kind': NotificationEventKind.clicked.rawValue,
-      'id': 'sync-ev',
-      'actionIndex': null,
-    });
-    expect(client.pollEvents(), isEmpty); // triggers background poll
-    await adapter.flushPending();
-    final syncEvents = client.pollEvents();
-    expect(syncEvents.length, 1);
-    expect(syncEvents.single.id, 'sync-ev');
-    await adapter.flushPending();
-
-    expect(
-      calls.map((c) => c.method),
-      containsAll(<String>[
-        'checkPermission',
-        'requestPermission',
-        'scheduleOrShow',
-        'cancelNotification',
-        'cancelAll',
-        'pollEvents',
-      ]),
-    );
+  setUp(() {
+    native = FakeNativeHost()..install();
+    adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
   });
+  tearDown(uninstallFakes);
 
-  test('createFlutterNotificationsHost falls back gracefully on unsupported platforms and MissingPluginException', () async {
-    // Unsupported platform (Linux/Windows) delegates directly to UnsupportedNotificationsAdapter.
-    final linuxHost = createFlutterNotificationsHost(platformOverride: TargetPlatform.linux);
-    final surface = nvSurfaceToken();
-    final validReq = notificationRequest(
-      'n-1',
-      'Title',
-      body: 'Body',
-    );
-
-    expect(
-      () => linuxHost.checkPermission(surface),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      linuxHost.requestPermission(surface),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    expect(
-      () => linuxHost.scheduleOrShow(surface, validReq),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    expect(
-      () => linuxHost.cancelNotification(surface, 'n-1'),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    expect(
-      () => linuxHost.cancelAll(surface),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    expect(
-      () => linuxHost.pollEvents(surface),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-
-    // Supported platform (iOS) with MissingPluginException falls back cleanly to UnsupportedNotificationsAdapter.
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      throw MissingPluginException('not registered');
-    });
-
-    final missingAdapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS);
-    await expectLater(
-      missingAdapter.checkPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      missingAdapter.requestPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      missingAdapter.scheduleOrShowAsync(validReq),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      missingAdapter.cancelNotificationAsync('n-1'),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      missingAdapter.cancelAllAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    await expectLater(
-      missingAdapter.pollEventsAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-
-    // Once MissingPluginException is observed, sync calls fall back immediately without throwing async errors.
-    expect(
-      () => missingAdapter.checkPermissionSync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-
-    // Unmocked TestDefaultBinaryMessenger (no handler registered) also falls back cleanly.
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, null);
-    final unmockedAdapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS);
-    await expectLater(
-      unmockedAdapter.requestPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-    expect(
-      () => unmockedAdapter.pollEventsSync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-  });
-
-  test('PlatformException status mapping and corrupted payload codec errors', () async {
-    var mode = 'permDenied';
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      switch (mode) {
-        case 'permDenied':
-          throw PlatformException(code: 'NV_${ModStatus.permissionDenied.code}', message: 'denied');
-        case 'detached':
-          throw PlatformException(code: 'NV_${ModStatus.nullHandle.code}', message: 'detached');
-        case 'symbolic':
-          throw PlatformException(code: 'UNAVAILABLE', message: 'unbundled');
-        case 'badPerm':
-          return 99;
-        case 'tooManyEvents':
-          return List<Map<String, Object?>>.generate(
-            NvNotificationsPolicy.maxNotificationPendingEvents + 1,
-            (i) => <String, Object?>{
-              'kind': NotificationEventKind.dismissed.rawValue,
-              'id': 'ev-$i',
-              'actionIndex': null,
-            },
-          );
-        case 'badActionId':
-          return <Map<String, Object?>>[
-            <String, Object?>{
-              'kind': NotificationEventKind.clicked.rawValue,
-              'id': 'ev-bad-act-id',
-              'actionIndex': 0,
-              'actionId': 'has space',
-            },
-          ];
-        case 'nonStringActionId':
-          return <Map<String, Object?>>[
-            <String, Object?>{
-              'kind': NotificationEventKind.clicked.rawValue,
-              'id': 'ev-bad-act-id',
-              'actionIndex': 0,
-              'actionId': 7,
-            },
-          ];
-        case 'badActionIndex':
-          return <Map<String, Object?>>[
-            <String, Object?>{
-              'kind': NotificationEventKind.clicked.rawValue,
-              'id': 'ev-bad-act',
-              'actionIndex': NvNotificationsPolicy.maxNotificationActions,
-            },
-          ];
-        default:
-          return null;
-      }
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
-    final req = notificationRequest(
-      'n-1',
-      'Title',
-      body: 'Body',
-    );
-
-    mode = 'permDenied';
-    await expectLater(
-      adapter.scheduleOrShowAsync(req),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
-    );
-
-    mode = 'detached';
-    await expectLater(
-      adapter.checkPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.nullHandle.code)),
-    );
-
-    mode = 'symbolic';
-    await expectLater(
-      adapter.requestPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-
-    mode = 'badPerm';
-    await expectLater(
-      adapter.checkPermissionAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
-    );
-
-    mode = 'tooManyEvents';
-    await expectLater(
-      adapter.pollEventsAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
-    );
-
-    for (final m in <String>['badActionIndex', 'badActionId', 'nonStringActionId']) {
-      mode = m;
-      await expectLater(
-        adapter.pollEventsAsync(),
-        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
-        reason: m,
-      );
-    }
-  });
-
-  test('NvNotificationsPolicy validation rejects invalid requests client-side before channel calls', () async {
-    var invoked = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      invoked++;
-      return null;
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
-
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'x' * (NvNotificationsPolicy.maxNotificationIdBytes + 1),
-        'Title',
-        body: 'Body',
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'ok-id',
-        'Title',
-        body: 'Body',
-        actions: List<NotificationAction>.generate(
-          NvNotificationsPolicy.maxNotificationActions + 1,
-          (i) => notificationButton('act-$i', 'Act $i'),
-        ),
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'ok-id',
-        '  \u200B  ',
-        body: 'Body',
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-
-    await expectLater(
-      adapter.cancelNotificationAsync('bad id'),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-
-    // Newly single-sourced policy byte caps enforced client-side before channel calls.
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'ok-id',
-        't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
-        body: 'Body',
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'ok-id',
-        'Title',
-        body: 'b' * (NvNotificationsPolicy.maxNotificationBodyBytes + 1),
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-    await expectLater(
-      adapter.scheduleOrShowAsync(notificationRequest(
-        'ok-id',
-        'Title',
-        body: 'Body',
-        actions: <NotificationAction>[notificationButton('long', 'l' * (NvNotificationsPolicy.maxNotificationActionLabelBytes + 1))],
-      )),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
-    );
-
-    expect(invoked, 0);
-  });
-
-  test('pollEventsSync followed immediately by pollEventsAsync preserves strict FIFO ordering', () async {
-    var callNum = 0;
-    final firstPollGate = Completer<List<Map<String, Object?>>>();
-
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      if (call.method == 'pollEvents') {
-        callNum += 1;
-        if (callNum == 1) {
-          return firstPollGate.future;
-        }
-        return <Map<String, Object?>>[
-          <String, Object?>{
-            'kind': NotificationEventKind.clicked.rawValue,
-            'id': 'ev-2',
-            'actionIndex': null,
-          },
-        ];
-      }
-      return null;
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS);
-    // Start background sync poll (returns empty synchronously, leaves call #1 in flight).
-    expect(adapter.pollEventsSync(), isEmpty);
-    // Immediately call pollEventsAsync BEFORE call #1 completes.
-    final asyncFuture = adapter.pollEventsAsync();
-
-    // Yield microtasks so pollEventsAsync is queued behind call #1 — call #2 must NOT have fired yet.
-    await Future<void>.delayed(Duration.zero);
-    expect(callNum, 1);
-
-    // Complete call #1 with ev-1; pollEventsAsync must drain [ev-1, ev-2] in strict FIFO order.
-    firstPollGate.complete(<Map<String, Object?>>[
-      <String, Object?>{
-        'kind': NotificationEventKind.clicked.rawValue,
-        'id': 'ev-1',
-        'actionIndex': 0,
-      },
-    ]);
-    final ordered = await asyncFuture;
-    expect(callNum, 2);
-    expect(ordered.map((e) => e.id).toList(), <String>['ev-1', 'ev-2']);
-    expect(ordered.first.actionIndex, 0);
-    await adapter.flushPending();
-  });
-
-  test('cold-start MissingPluginException on sync methods routes cleanly without prior async call', () async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      throw MissingPluginException('plugin not registered');
-    });
-
-    // 1. Fresh adapter with default UnsupportedNotificationsAdapter: first sync call reports
-    //    MissingPluginException -> Unsupported via onAsyncError (never unhandled) and latches
-    //    unavailable mode so subsequent sync calls throw DirectException(unsupported) synchronously.
-    final asyncErrors = <Object>[];
-    final coldUnsupported = FlutterNotificationsAdapter(
-      platformOverride: TargetPlatform.android,
-      onAsyncError: (err, _) => asyncErrors.add(err),
-    );
-    expect(coldUnsupported.checkPermissionSync(), NotificationPermission.notDetermined);
-    await coldUnsupported.flushPending();
-    expect(asyncErrors.length, 1);
-    expect(
-      asyncErrors.single,
-      isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code),
-    );
-    expect(
-      () => coldUnsupported.checkPermissionSync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
-    );
-
-    // 2. Fresh adapter with stateful fallback: cold-start sync calls replay cleanly into fallback.
-    final memFallback = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
-    final coldFallback = FlutterNotificationsAdapter(
-      platformOverride: TargetPlatform.iOS,
-      fallback: memFallback,
-    );
-    final req = notificationRequest(
-      'cold-1',
-      'Cold Start',
-      body: 'Delivered to fallback',
-    );
-    coldFallback.scheduleOrShowSync(req);
-    await coldFallback.flushPending();
-    expect(memFallback.activeNotifications.map((n) => n.id).toList(), <String>['cold-1']);
-    // Subsequent sync call hits fallback synchronously.
-    expect(coldFallback.checkPermissionSync(), NotificationPermission.granted);
-  });
-
-  test('v2 methods not yet bridged report Unsupported on native platforms and delegate to fallback otherwise', () async {
-    var invoked = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      invoked++;
-      return null;
-    });
-    final unsupported =
-        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code));
-    final invalid =
-        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code));
-
-    final native = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
-    final caps = native.capabilitiesSync();
-    expect(caps.supportsActionButtons, isTrue);
+  test('every v2 method round-trips through the wire codec', () async {
+    final caps = await adapter.capabilitiesAsync();
+    expect(caps.supportsInlineReply && caps.supportsChannels && caps.supportsRemotePush, isTrue);
     expect(caps.maxActions, NvNotificationsPolicy.maxNotificationActions);
-    expect(caps.supportsRemotePush, isFalse);
-    expect(() => native.listPendingSync(), unsupported);
-    expect(() => native.listDeliveredSync(), unsupported);
-    expect(() => native.upsertChannelSync(notificationChannel('ops', 'Ops')), unsupported);
-    expect(() => native.deleteChannelSync('ops'), unsupported);
-    expect(() => native.setBadgeCountSync(3), unsupported);
-    expect(() => native.setForegroundPresentationSync(foregroundPresentationAll), unsupported);
-    await expectLater(native.registerPushAsync(pushRegisterConfig()), unsupported);
-    await expectLater(native.unregisterPushAsync(), unsupported);
-    expect(native.currentPushRegistrationSync(), isNull);
-    expect(native.pollPushMessagesSync(), isEmpty);
-    // Validation still runs first.
-    expect(() => native.deleteChannelSync('bad id'), invalid);
-    expect(() => native.setBadgeCountSync(-1), invalid);
-    await expectLater(native.registerPushAsync(pushRegisterConfig(vapidPublicKey: '')), invalid);
-    expect(invoked, 0);
+    expect(await adapter.checkPermissionAsync(), NotificationPermission.granted);
+    expect(await adapter.requestPermissionAsync(), NotificationPermission.granted);
 
-    final mem = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
-    final web = FlutterNotificationsAdapter(platformOverride: TargetPlatform.linux, fallback: mem);
-    final host = DartNotificationsHost(adapter: web);
-    final client = NotificationsClient(host);
-    expect(client.capabilities().supportsChannels, isTrue);
-    client.upsertChannel(notificationChannel('ops', 'Ops'));
-    expect(mem.channels.single.id, 'ops');
-    client.setBadgeCount(4);
-    expect(mem.badgeCount, 4);
-    client.setForegroundPresentation(foregroundPresentationSuppressed);
-    expect(mem.foregroundPresentation.playSound, isFalse);
-    expect((await client.registerPush(pushRegisterConfig())).token, 'memory-push-token-1');
-    expect(client.currentPushRegistration(), isNotNull);
-    await client.unregisterPush();
-    expect(client.currentPushRegistration(), isNull);
-    client.scheduleOrShow(notificationRequest(
-      'mem-1',
-      'Fallback',
-      url: '/inbox',
-      actions: <NotificationAction>[notificationButton('open', 'Open')],
+    await adapter.upsertChannelAsync(notificationChannel('orders', 'Orders\n', description: 'Order\tupdates'));
+    expect(native.memory.channels.single.name, 'Orders');
+    expect(native.memory.channels.single.description, 'Orderupdates');
+
+    await adapter.scheduleOrShowAsync(_chat('chat-1', channelId: 'orders'));
+    final sent = native.memory.activeNotifications.single;
+    expect(sent.title, 'Chat message', reason: 'sanitized before encoding');
+    expect(sent.body, 'Hi there\nsecond line');
+    expect(sent.subtitle, isNull, reason: 'blank subtitle normalized');
+    expect(sent.actions.map((a) => a.id), <String>['like', 'reply']);
+    expect(sent.actions[1].kind, NotificationActionKind.textInput);
+    expect(sent.attachments.single.mimeType, 'image/png');
+    expect(sent.data.single.value, '42');
+    expect(sent.url, 'myapp://chat/chat-1');
+    expect(native.memory.badgeCount, 3);
+
+    final daily = NotificationTrigger(
+      kind: NotificationTriggerKind.calendarWeekly,
+      valueI64: 0,
+      hour: 9,
+      minute: 30,
+      weekday: 1,
+      repeats: true,
+      exact: true,
+    );
+    await adapter.scheduleOrShowAsync(_chat('weekly', trigger: daily));
+    final at = DateTime.now().millisecondsSinceEpoch + 60000;
+    await adapter.scheduleOrShowAsync(_chat(
+      'at',
+      trigger: NotificationTrigger(
+        kind: NotificationTriggerKind.unixTimestampMs,
+        valueI64: at,
+        hour: 0,
+        minute: 0,
+        weekday: 0,
+        repeats: false,
+        exact: false,
+      ),
     ));
-    expect(client.listDelivered(), <String>['mem-1']);
-    expect(client.listPending(), isEmpty);
-    mem.simulateClick('mem-1', actionIndex: 0);
-    final ev = client.pollEvents().single;
-    expect(ev.actionId, 'open');
-    expect(ev.url, '/inbox');
-    expect(client.pollPushMessages(), isEmpty);
-    client.deleteChannel('ops');
-    expect(mem.channels, isEmpty);
-    expect(invoked, 0);
+    final pending = await adapter.listPendingAsync();
+    expect(pending.map((p) => p.id), <String>['weekly', 'at']);
+    expect(pending.first.repeats, isTrue);
+    expect(pending.last.nextFireUnixMs, at);
+    expect(native.memory.pendingNotifications.first.trigger!.exact, isTrue);
+    expect(await adapter.listDeliveredAsync(), <String>['chat-1']);
+
+    await adapter.setBadgeCountAsync(0xFFFFFFFF);
+    expect(native.memory.badgeCount, 0xFFFFFFFF);
+    await adapter.setBadgeCountAsync(null);
+    expect(native.memory.badgeCount, isNull);
+    await adapter.setForegroundPresentationAsync(foregroundPresentationSuppressed);
+    expect(native.memory.foregroundPresentation.showBanner, isFalse);
+    expect(native.memory.foregroundPresentation.addToList, isFalse);
+
+    final reg = await adapter.registerPushAsync(pushRegisterConfig(requestProvisional: true));
+    expect(reg.token, 'memory-push-token-1');
+    expect(adapter.currentPushRegistrationSync(), reg, reason: 'cache updated by registerPush');
+    expect((await adapter.currentPushRegistrationAsync())?.token, reg.token);
+    await adapter.unregisterPushAsync();
+    expect(await adapter.currentPushRegistrationAsync(), isNull);
+
+    native.memory.simulateReply('chat-1', 1, 'On my\u202E way');
+    final events = await adapter.pollEventsAsync();
+    expect(events.single.kind, NotificationEventKind.replied);
+    expect(events.single.actionId, 'reply');
+    expect(events.single.replyText, 'On my way');
+    expect(events.single.url, 'myapp://chat/chat-1');
+    expect(events.single.data.single.key, 'thread');
+
+    native.memory.simulatePushReceived(const PushMessageRecord(
+      id: 'push-1',
+      title: 'Hello',
+      body: null,
+      url: 'myapp://inbox',
+      silent: true,
+      data: <NotificationDataEntry>[NotificationDataEntry(key: 'k', value: 'v')],
+      receivedUnixMs: 99,
+    ));
+    final pushes = await adapter.pollPushMessagesAsync();
+    expect(pushes.single.url, 'myapp://inbox');
+    expect(pushes.single.receivedUnixMs, 99);
+    expect(await adapter.pollPushMessagesAsync(), isEmpty);
+
+    await adapter.cancelNotificationAsync('weekly');
+    await adapter.deleteChannelAsync('orders');
+    await adapter.cancelAllAsync();
+    expect(native.memory.pendingNotifications, isEmpty);
+    expect(native.memory.channels, isEmpty);
+    expect(native.methods.toSet(), containsAll(<String>[
+      'capabilities', 'checkPermission', 'requestPermission', 'scheduleOrShow', 'cancelNotification',
+      'cancelAll', 'listPending', 'listDelivered', 'upsertChannel', 'deleteChannel', 'setBadgeCount',
+      'setForegroundPresentation', 'registerPush', 'unregisterPush', 'currentPushRegistration',
+      'pollEvents', 'pollPushMessages',
+    ]));
+  });
+
+  test('arguments are validated before any channel call', () async {
+    final rejections = <Future<void> Function()>[
+      () => adapter.scheduleOrShowAsync(notificationRequest('bad id', 'T')),
+      () => adapter.scheduleOrShowAsync(notificationRequest('ok', ' \u200B ')),
+      () => adapter.scheduleOrShowAsync(notificationRequest('ok', 'T', url: 'javascript:alert(1)')),
+      () => adapter.scheduleOrShowAsync(notificationRequest('ok', 'T', actions: List.generate(
+            NvNotificationsPolicy.maxNotificationActions + 1,
+            (i) => notificationButton('a$i', 'A$i'),
+          ))),
+      () => adapter.cancelNotificationAsync(''),
+      () => adapter.upsertChannelAsync(notificationChannel('x', 'X', description: 'nul\u0000')),
+      () => adapter.deleteChannelAsync('bad channel'),
+      () => adapter.setBadgeCountAsync(-1),
+      () => adapter.setBadgeCountAsync(0x100000000),
+      () => adapter.registerPushAsync(pushRegisterConfig(serviceWorkerPath: ' javascript:x')),
+    ];
+    for (final call in rejections) {
+      await expectLater(call(), throwsStatus(ModStatus.invalidArg));
+    }
+    expect(() => adapter.scheduleOrShowSync(notificationRequest('bad id', 'T')), throwsStatus(ModStatus.invalidArg));
+    expect(() => adapter.upsertChannelSync(notificationChannel('x', '')), throwsStatus(ModStatus.invalidArg));
+    expect(native.calls, isEmpty);
+  });
+
+  test('native errors and malformed replies map to DirectException', () async {
+    native.memory.permission = NotificationPermission.denied;
+    await expectLater(adapter.scheduleOrShowAsync(_chat('c')), throwsStatus(ModStatus.permissionDenied));
+
+    final corrupt = <String, Object?>{
+      'capabilities': Uint8List.fromList(<int>[1, 2]),
+      'checkPermission': 9,
+      'listPending': <Object?>['not bytes'],
+      'listDelivered': <Object?>['bad id'],
+      'currentPushRegistration': wire(const PushRegistration(
+        transport: PushTransportKind.apns,
+        token: '',
+        webPushP256dh: null,
+        webPushAuth: null,
+        sandbox: false,
+      ).encodeWire),
+      'pollEvents': <Object?>[
+        wire(notificationEvent(NotificationEventKind.dismissed, 'x', url: 'myapp://x').encodeWire),
+      ],
+      'pollPushMessages': List<Object?>.filled(NvNotificationsPolicy.maxNotificationPendingEvents + 1, null),
+    };
+    corrupt.forEach((method, reply) => native.overrides[method] = (_) => reply);
+    await expectLater(adapter.capabilitiesAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.checkPermissionAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.listPendingAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.listDeliveredAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.currentPushRegistrationAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.pollEventsAsync(), throwsStatus(ModStatus.codec));
+    await expectLater(adapter.pollPushMessagesAsync(), throwsStatus(ModStatus.codec));
+
+    final capsBytes = wire(native.memory.capabilitiesSync().encodeWire);
+    native.overrides['capabilities'] = (_) => Uint8List.fromList(<int>[...capsBytes, 0]);
+    await expectLater(adapter.capabilitiesAsync(), throwsStatus(ModStatus.codec), reason: 'trailing byte');
+    native.overrides['setBadgeCount'] = (_) => throw PlatformException(code: 'NV_-2', message: 'no badge');
+    await expectLater(adapter.setBadgeCountAsync(1), throwsStatus(ModStatus.unsupported));
+  });
+
+  test('sync methods serve caches, dispatch writes in the background, and report async errors', () async {
+    final errors = <Object>[];
+    adapter = FlutterNotificationsAdapter(
+      platformOverride: TargetPlatform.iOS,
+      onAsyncError: (e, _) => errors.add(e),
+    );
+    expect(adapter.capabilitiesSync().supportsScheduling, isFalse, reason: 'unprimed');
+    await adapter.primeCache();
+    expect(adapter.capabilitiesSync().supportsScheduling, isTrue);
+    expect(adapter.checkPermissionSync(), NotificationPermission.granted);
+
+    adapter.scheduleOrShowSync(_chat('s-1'));
+    adapter.upsertChannelSync(notificationChannel('ops', 'Ops'));
+    adapter.setBadgeCountSync(5);
+    adapter.setForegroundPresentationSync(foregroundPresentationAll);
+    expect(adapter.listDeliveredSync(), isEmpty, reason: 'stale until refreshed');
+    await adapter.flushPending();
+    expect(adapter.listDeliveredSync(), <String>['s-1']);
+    expect(native.memory.channels.single.id, 'ops');
+    expect(native.memory.badgeCount, 5);
+
+    adapter.deleteChannelSync('ops');
+    adapter.cancelNotificationSync('s-1');
+    adapter.cancelAllSync();
+    native.memory.permission = NotificationPermission.denied;
+    adapter.scheduleOrShowSync(_chat('s-2'));
+    await adapter.flushPending();
+    expect(native.memory.channels, isEmpty);
+    expect(errors.single, isA<DirectException>().having((e) => e.statusCode, 'status', ModStatus.permissionDenied.code));
+  });
+
+  test('unsupported platforms and a missing plugin delegate to the fallback adapter', () async {
+    final memory = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
+    final linux = FlutterNotificationsAdapter(fallback: memory, platformOverride: TargetPlatform.linux);
+    final host = DartNotificationsHost(adapter: linux);
+    final client = NotificationsClient(host);
+    client.scheduleOrShow(_chat('l-1'));
+    client.upsertChannel(notificationChannel('ops', 'Ops'));
+    expect(client.listDelivered(), <String>['l-1']);
+    expect(client.capabilities().supportsChannels, isTrue);
+    expect(await client.registerPush(pushRegisterConfig()), isA<PushRegistration>());
+    expect(native.calls, isEmpty);
+    await expectLater(linux.clicked.isEmpty, completion(isTrue));
+
+    messenger.setMockMethodCallHandler(hostChannel, null);
+    final missing = createFlutterNotificationsHost(fallback: memory, platformOverride: TargetPlatform.android);
+    final adapter2 = missing.adapter as FlutterNotificationsAdapter;
+    expect(await adapter2.checkPermissionAsync(), NotificationPermission.granted);
+    adapter2.setBadgeCountSync(4);
+    expect(memory.badgeCount, 4, reason: 'latched fallback runs synchronously');
+    expect(adapter2.listPendingSync(), isEmpty);
+  });
+
+  test('a sync poll followed by an async poll delivers each record once in FIFO order', () async {
+    for (final id in <String>['e-1', 'e-2']) {
+      await adapter.scheduleOrShowAsync(_chat(id));
+    }
+    native.memory.simulateClick('e-1', actionIndex: 0);
+    expect(adapter.pollEventsSync(), isEmpty, reason: 'first sync poll only starts the fetch');
+    native.memory.simulateDismiss('e-2');
+    final drained = await adapter.pollEventsAsync();
+    expect(drained.map((e) => e.id), <String>['e-1', 'e-2']);
+    expect(drained.first.actionId, 'like');
+    expect(adapter.pollEventsSync(), isEmpty);
+    await adapter.flushPending();
+    expect(adapter.pollEventsSync(), isEmpty);
+
+    native.memory.simulatePushReceived(const PushMessageRecord(
+      id: 'p-1', title: null, body: null, url: null, silent: true,
+      data: <NotificationDataEntry>[], receivedUnixMs: 1,
+    ));
+    expect(adapter.pollPushMessagesSync(), isEmpty);
+    await adapter.flushPending();
+    expect(adapter.pollPushMessagesSync().single.id, 'p-1');
+    unawaited(adapter.flushPending());
   });
 }

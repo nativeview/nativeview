@@ -11,24 +11,19 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Darwin (iOS & macOS) Flutter notifications plugin bridging
- * `io.github.nativeview.notifications/host` directly to `NativeViewNotificationsAppleCore`
- * (`nv_notifications_apple_*`) with zero duplicated OS notification logic.
+ * `io.github.nativeview.notifications/host` (methods) and `io.github.nativeview.notifications/events`
+ * (push events) directly to `NativeViewNotificationsAppleCore` (`nv_notifications_apple_*`).
+ * Spec structs cross the channels as their generated wire encoding.
  */
 @interface NvNotificationsFlutterPlugin : NSObject <FlutterPlugin>
 
 + (NSString *)channelName;
++ (NSString *)eventsChannelName;
 + (BOOL)isBundled;
 
-- (instancetype)initWithChannel:(FlutterMethodChannel * _Nullable)channel NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithChannel:(FlutterMethodChannel *_Nullable)channel
+                   eventChannel:(FlutterEventChannel *_Nullable)eventChannel NS_DESIGNATED_INITIALIZER;
 - (void)detach;
-
-/** Records an event into the bounded FIFO ring (used by native unit tests to verify overflow/drain). */
-- (void)recordEventKind:(uint8_t)kind
-                     id:(NSString *)notificationId
-            actionIndex:(uint32_t)actionIndex;
-
-/** Tracks a synthetic pending permission result (used by native tests to verify detach cleanup). */
-- (void)registerPendingPermissionForTesting:(FlutterResult)result;
 
 @end
 

@@ -425,19 +425,23 @@ unsafe extern "C" fn collect_delivered(ctx: *mut c_void, id: RawStr) {
 
 impl PlatformHost for OsHost {
     fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
+        let mut raw = RawCapabilities::default();
+        // SAFETY: the core fully writes the caller-owned struct before returning.
+        unsafe { nv_notifications_apple_rs_capabilities(&raw mut raw) };
         Ok(NotificationsCapabilities {
-            supports_scheduling: true,
-            supports_repeating_schedule: true,
-            supports_action_buttons: true,
-            supports_inline_reply: true,
-            supports_attachments: true,
-            supports_app_badge: true,
-            supports_remote_push: true,
-            supports_silent_push: true,
-            supports_foreground_policy: true,
-            max_actions: MAX_NOTIFICATION_ACTIONS as u8,
-            max_attachments: MAX_NOTIFICATION_ATTACHMENTS as u8,
-            push_transport: PushTransportKind::Apns,
+            supports_scheduling: raw.supports_scheduling != 0,
+            supports_repeating_schedule: raw.supports_repeating_schedule != 0,
+            supports_action_buttons: raw.supports_action_buttons != 0,
+            supports_inline_reply: raw.supports_inline_reply != 0,
+            supports_attachments: raw.supports_attachments != 0,
+            supports_app_badge: raw.supports_app_badge != 0,
+            supports_remote_push: raw.supports_remote_push != 0,
+            supports_silent_push: raw.supports_silent_push != 0,
+            supports_foreground_policy: raw.supports_foreground_policy != 0,
+            max_actions: raw.max_actions,
+            max_attachments: raw.max_attachments,
+            push_transport: PushTransportKind::from_repr(raw.push_transport)
+                .unwrap_or(PushTransportKind::None),
             ..NotificationsCapabilities::default()
         })
     }

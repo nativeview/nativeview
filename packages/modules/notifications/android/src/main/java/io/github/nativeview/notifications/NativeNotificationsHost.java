@@ -186,13 +186,17 @@ public final class NativeNotificationsHost {
         }
     }
 
-    /** Completes a pending {@link #requestPermission(Activity, int, PermissionCallback)} request. */
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    /**
+     * Completes a pending {@link #requestPermission(Activity, int, PermissionCallback)} request.
+     * Returns {@code true} when {@code requestCode} belonged to one of this host's requests.
+     */
+    public boolean onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         final PermissionCallback callback;
         synchronized (permLock) {
             callback = pendingPermCallbacks.remove(requestCode);
         }
-        if (callback == null || disposed) return;
+        if (callback == null) return false;
+        if (disposed) return true;
         boolean granted = false;
         if (permissions != null && grantResults != null) {
             final int len = Math.min(permissions.length, grantResults.length);
@@ -202,6 +206,7 @@ public final class NativeNotificationsHost {
             }
         }
         callback.onPermissionResult(granted ? checkPermission(null) : PERM_DENIED);
+        return true;
     }
 
     private boolean wasPermissionRequested() {

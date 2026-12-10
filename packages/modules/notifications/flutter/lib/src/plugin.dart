@@ -1,5 +1,5 @@
 /// Flutter [NotificationsPlatformAdapter] bridging `io.github.nativeview.notifications/host`
-/// directly to `NativeViewNotificationsAppleCore` (iOS/macOS) and `NativeNotificationsHost`
+/// directly to `NativeViewNotificationsAppleCore` (iOS/macOS) and `AndroidNotificationsHost`
 /// (Android), with fallback to [UnsupportedNotificationsAdapter] on unsupported platforms or when
 /// the native plugin is unavailable.
 ///
@@ -7,13 +7,16 @@
 library;
 
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:nativeview_flutter/platform_errors.dart' show nvMapPlatformException;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_notifications_dart/web.dart';
+
+import 'codec.dart';
+import 'events.dart';
+import 'poll_buffer.dart';
 
 /// Default Flutter MethodChannel name for the native notifications plugin.
 const String nvNotificationsFlutterChannelName = 'io.github.nativeview.notifications/host';
@@ -36,31 +39,37 @@ bool _isNativePluginPlatform(TargetPlatform platform) =>
         platform == TargetPlatform.iOS ||
         platform == TargetPlatform.macOS);
 
+void _ignore(Object? _) {}
+
 /// Flutter [NotificationsPlatformAdapter] over `MethodChannel('io.github.nativeview.notifications/host')`.
 ///
-/// - On Android, iOS, and macOS, invokes the native platform plugin directly.
-/// - On unsupported platforms (Web, Linux, Windows, Fuchsia) or when the plugin throws
+/// - On Android, iOS, and macOS, invokes the native platform plugin. Every spec struct crosses the
+///   channel as its generated wire encoding; decoded host values are re-checked against
+///   [NvNotificationsPolicy].
+/// - On unsupported platforms (Web, Linux, Windows) or when the plugin throws
 ///   [MissingPluginException], delegates to [fallback] ([UnsupportedNotificationsAdapter] by default).
-/// - Validates all identifiers, requests, and decoded events strictly against [NvNotificationsPolicy].
-/// - Serializes all `pollEvents` channel calls (sync background refreshes and [pollEventsAsync])
-///   so events are always delivered in strict FIFO order.
-/// - Cold-start synchronous methods on a supported platform cannot synchronously await a
-///   [MethodChannel]; on the first call before [primeCache] or any `*Async()` call, a missing
-///   native plugin triggers [MissingPluginException] asynchronously (delegating to [fallback],
-///   reporting any fallback error to [onAsyncError], and latching unavailable mode so subsequent
-///   sync calls delegate to [fallback] synchronously). Call [primeCache] or prefer `*Async()`
-///   methods when deterministic cold-start probing is required.
+/// - Prefer the `*Async` methods. The synchronous [NotificationsPlatformAdapter] methods cannot
+///   await a [MethodChannel]: reads return the last value fetched by [primeCache] or an earlier
+///   call and refresh it in the background; writes validate synchronously and dispatch in the
+///   background (errors go to [onAsyncError]; [flushPending] awaits them).
+/// - `pollEvents` / `pollPushMessages` calls are serialized so records are delivered exactly once
+///   in FIFO order across sync and async callers.
+/// - [clicked], [dismissed], [pushTokenChanged], and [pushReceived] stream push events from the
+///   native plugin's [EventChannel].
 final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter {
   FlutterNotificationsAdapter({
     MethodChannel channel = const MethodChannel(nvNotificationsFlutterChannelName),
+    EventChannel eventChannel = const EventChannel(nvNotificationsFlutterEventsChannelName),
     NotificationsPlatformAdapter fallback = const UnsupportedNotificationsAdapter(),
     TargetPlatform? platformOverride,
     this.onAsyncError,
   })  : _channel = channel,
+        _events = NotificationsEventStream(eventChannel),
         _fallback = fallback,
         _platformOverride = platformOverride;
 
   final MethodChannel _channel;
+  final NotificationsEventStream _events;
   final NotificationsPlatformAdapter _fallback;
   final TargetPlatform? _platformOverride;
 
@@ -68,9 +77,13 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
   final NotificationsAsyncErrorHandler? onAsyncError;
 
   final Set<Future<void>> _pendingCalls = <Future<void>>{};
-  final Queue<NotificationEventRecord> _bufferedEvents = Queue<NotificationEventRecord>();
-  Future<void> _pollChain = Future<void>.value();
+  final PollBuffer<NotificationEventRecord> _eventBuffer = PollBuffer<NotificationEventRecord>();
+  final PollBuffer<PushMessageRecord> _pushBuffer = PollBuffer<PushMessageRecord>();
+  NotificationsCapabilities _cachedCapabilities = notificationsCapabilities();
   NotificationPermission _cachedPermission = NotificationPermission.notDetermined;
+  List<PendingNotificationInfo> _cachedPending = const <PendingNotificationInfo>[];
+  List<String> _cachedDelivered = const <String>[];
+  PushRegistration? _cachedRegistration;
   bool _pluginUnavailable = false;
 
   /// Underlying [MethodChannel] (`io.github.nativeview.notifications/host` by default).
@@ -79,12 +92,37 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
   /// Maps a Flutter [PlatformException] (`NV_<status>` or symbolic code) back to [DirectException].
   static DirectException mapPlatformException(PlatformException e) => nvMapPlatformException(e);
 
-  bool get _isSupportedPlatform => _isNativePluginPlatform(_platformOverride ?? defaultTargetPlatform);
+  bool get _isSupportedPlatform =>
+      _isNativePluginPlatform(_platformOverride ?? defaultTargetPlatform);
 
   bool get _canUseChannel =>
-      _isSupportedPlatform &&
-      !_pluginUnavailable &&
-      _isServicesBindingInitialized();
+      _isSupportedPlatform && !_pluginUnavailable && _isServicesBindingInitialized();
+
+  // ---- Push event streams -------------------------------------------------------------------
+
+  /// Notification body clicks, action taps, and inline replies.
+  Stream<NotificationsClickedEvent> get clicked =>
+      _isSupportedPlatform ? _events.clicked : const Stream<NotificationsClickedEvent>.empty();
+
+  /// Notification dismissals.
+  Stream<NotificationsDismissedEvent> get dismissed =>
+      _isSupportedPlatform ? _events.dismissed : const Stream<NotificationsDismissedEvent>.empty();
+
+  /// Push token registrations and rotations (the current registration is replayed on listen).
+  /// Also refreshes the registration returned by [currentPushRegistrationSync].
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _isSupportedPlatform
+      ? _events.pushTokenChanged.map((e) {
+          _cachedRegistration = e.registration;
+          return e;
+        })
+      : const Stream<NotificationsPushTokenChangedEvent>.empty();
+
+  /// Remote push payloads received in the foreground or woken in the background.
+  Stream<NotificationsPushReceivedEvent> get pushReceived => _isSupportedPlatform
+      ? _events.pushReceived
+      : const Stream<NotificationsPushReceivedEvent>.empty();
+
+  // ---- Channel plumbing ---------------------------------------------------------------------
 
   Future<T> _invokeChannel<T>(
     Future<T> Function() op,
@@ -105,12 +143,26 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     }
   }
 
+  /// Invokes [method] with [args], decoding the raw reply with [decode]; delegates to [fallback]
+  /// when the native plugin is unavailable.
+  Future<T> _invoke<T>(
+    String method,
+    Object? args,
+    T Function(Object? raw) decode,
+    FutureOr<T> Function() fallback,
+  ) =>
+      _invokeChannel<T>(
+        () async => decode(await _channel.invokeMethod<Object?>(method, args)),
+        fallback,
+      );
+
+  Future<void> _invokeVoid(String method, Object? args, void Function() fallback) =>
+      _invoke<void>(method, args, _ignore, fallback);
+
   void _trackBackground(Future<void> op) {
     late final Future<void> tracked;
     tracked = op.then<void>(
-      (_) {
-        _pendingCalls.remove(tracked);
-      },
+      (_) => _pendingCalls.remove(tracked),
       onError: (Object err, StackTrace st) {
         _pendingCalls.remove(tracked);
         onAsyncError?.call(err, st);
@@ -120,134 +172,32 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     unawaited(tracked);
   }
 
-  Future<void> _runSerializedPoll(Future<void> Function() task) {
-    final next = _pollChain.then<void>((_) => task());
-    _pollChain = next.catchError((Object _, StackTrace __) {});
-    return next;
+  /// Synchronous read: delegates to [fallback] without the plugin, otherwise returns [cached] and
+  /// refreshes it in the background.
+  T _syncRead<T>(T cached, Future<Object?> Function() refresh, T Function() fallback) {
+    if (!_canUseChannel) return fallback();
+    _trackBackground(refresh().then<void>(_ignore));
+    return cached;
   }
 
-  void _enqueueBufferedEvents(Iterable<NotificationEventRecord> records) {
-    const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
-    for (final rec in records) {
-      while (_bufferedEvents.length >= cap) {
-        _bufferedEvents.removeFirst();
-      }
-      _bufferedEvents.addLast(rec);
+  /// Synchronous write of an already validated value: runs [fallback] without the plugin,
+  /// otherwise dispatches [send] in the background.
+  void _syncWrite(Future<void> Function() send, void Function() fallback) {
+    if (!_canUseChannel) {
+      fallback();
+      return;
     }
+    _trackBackground(send());
   }
 
-  static NotificationPermission _decodePermission(Object? raw, String method) {
-    if (raw is! int) {
-      throw DirectException(ModStatus.codec.code, '$method returned non-integer permission');
-    }
-    try {
-      return NotificationPermission.fromRaw(raw);
-    } on ArgumentError {
-      throw DirectException(ModStatus.codec.code, '$method returned invalid permission $raw');
-    }
+  /// Hydrates the capability, permission, and push registration caches read by the sync methods.
+  Future<void> primeCache() async {
+    await Future.wait<Object?>(<Future<Object?>>[
+      capabilitiesAsync(),
+      checkPermissionAsync(),
+      currentPushRegistrationAsync(),
+    ]);
   }
-
-  static List<NotificationEventRecord> _decodeEvents(List<Object?>? raw) {
-    if (raw == null || raw.isEmpty) {
-      return const <NotificationEventRecord>[];
-    }
-    const maxPending = NvNotificationsPolicy.maxNotificationPendingEvents;
-    if (raw.length > maxPending) {
-      throw DirectException(
-        ModStatus.codec.code,
-        'pollEvents exceeded $maxPending pending events',
-      );
-    }
-    final out = <NotificationEventRecord>[];
-    for (final entry in raw) {
-      if (entry is! Map<Object?, Object?>) {
-        throw DirectException(ModStatus.codec.code, 'pollEvents returned non-map event record');
-      }
-      final rawKind = entry['kind'];
-      final rawId = entry['id'];
-      final rawActionIndex = entry['actionIndex'];
-      final rawActionId = entry['actionId'];
-      if (rawKind is! int || rawId is! String) {
-        throw DirectException(ModStatus.codec.code, 'pollEvents event missing valid kind or id');
-      }
-      final NotificationEventKind kind;
-      try {
-        kind = NotificationEventKind.fromRaw(rawKind);
-      } on ArgumentError {
-        throw DirectException(ModStatus.codec.code, 'pollEvents returned invalid kind $rawKind');
-      }
-      try {
-        validateNotificationId(rawId);
-      } on DirectException catch (e) {
-        throw DirectException(ModStatus.codec.code, e.message);
-      }
-      final isDismiss = kind == NotificationEventKind.dismissed;
-      int? actionIndex;
-      if (rawActionIndex != null) {
-        if (rawActionIndex is! int ||
-            rawActionIndex < 0 ||
-            rawActionIndex >= NvNotificationsPolicy.maxNotificationActions) {
-          throw DirectException(
-            ModStatus.codec.code,
-            'pollEvents returned invalid actionIndex $rawActionIndex',
-          );
-        }
-        actionIndex = isDismiss ? null : rawActionIndex;
-      }
-      String? actionId;
-      if (rawActionId != null) {
-        if (rawActionId is! String) {
-          throw DirectException(ModStatus.codec.code, 'pollEvents returned non-string actionId');
-        }
-        try {
-          validateNotificationActionId(rawActionId);
-        } on DirectException catch (e) {
-          throw DirectException(ModStatus.codec.code, e.message);
-        }
-        actionId = isDismiss ? null : rawActionId;
-      }
-      out.add(notificationEvent(kind, rawId, actionId: actionId, actionIndex: actionIndex));
-    }
-    return out;
-  }
-
-  static Map<String, Object?> _encodeRequest(NotificationRequest request) => <String, Object?>{
-        'id': request.id,
-        'title': request.title,
-        'body': request.body,
-        'subtitle': request.subtitle,
-        'tag': request.tag,
-        'urgency': request.urgency.rawValue,
-        'silent': request.silent,
-        'actions': <Map<String, Object?>>[
-          for (final action in request.actions)
-            <String, Object?>{
-              'id': action.id,
-              'label': action.label,
-              'kind': action.kind.rawValue,
-              'destructive': action.destructive,
-              'foreground': action.foreground,
-              'inputPlaceholder': action.inputPlaceholder,
-              'submitLabel': action.submitLabel,
-            },
-        ],
-      };
-
-  /// Queries OS notification permission asynchronously and updates the synchronous cache.
-  Future<NotificationPermission> checkPermissionAsync() async {
-    final perm = await _invokeChannel<NotificationPermission>(
-      () async {
-        final raw = await _channel.invokeMethod<int>('checkPermission');
-        return _decodePermission(raw, 'checkPermission');
-      },
-      _fallback.checkPermissionSync,
-    );
-    _cachedPermission = perm;
-    return perm;
-  }
-
-  /// Hydrates the cached permission state from the OS plugin.
-  Future<NotificationPermission> primeCache() => checkPermissionAsync();
 
   /// Waits for all in-flight channel calls dispatched from synchronous methods to settle.
   Future<void> flushPending() async {
@@ -256,200 +206,274 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     }
   }
 
-  /// Validates and displays/schedules [request] asynchronously over the platform channel.
-  Future<void> scheduleOrShowAsync(NotificationRequest request) async {
-    final clean = sanitizeNotificationRequest(request);
-    await _invokeChannel<void>(
-      () => _channel.invokeMethod<void>('scheduleOrShow', _encodeRequest(clean)),
-      () => _fallback.scheduleOrShowSync(clean),
-    );
-  }
+  // ---- Capabilities & permission ------------------------------------------------------------
 
-  /// Validates [id] and cancels that notification asynchronously over the platform channel.
+  /// Queries the native capabilities and updates the [capabilitiesSync] cache.
+  Future<NotificationsCapabilities> capabilitiesAsync() async => _cachedCapabilities =
+      await _invoke('capabilities', null, _decodeCapabilities, _fallback.capabilitiesSync);
+
+  static NotificationsCapabilities _decodeCapabilities(Object? raw) =>
+      decodeNotificationsWire(raw, NotificationsCapabilities.decodeWire, 'capabilities');
+
+  /// Queries OS notification permission and updates the [checkPermissionSync] cache.
+  Future<NotificationPermission> checkPermissionAsync() async => _cachedPermission = await _invoke(
+        'checkPermission',
+        null,
+        (raw) => decodeNotificationPermission(raw, 'checkPermission'),
+        _fallback.checkPermissionSync,
+      );
+
+  @override
+  Future<NotificationPermission> requestPermissionAsync() async =>
+      _cachedPermission = await _invoke(
+        'requestPermission',
+        null,
+        (raw) => decodeNotificationPermission(raw, 'requestPermission'),
+        _fallback.requestPermissionAsync,
+      );
+
+  /// Capabilities from the last [capabilitiesAsync] / [primeCache] (all features off before).
+  @override
+  NotificationsCapabilities capabilitiesSync() =>
+      _syncRead(_cachedCapabilities, capabilitiesAsync, _fallback.capabilitiesSync);
+
+  @override
+  NotificationPermission checkPermissionSync() =>
+      _syncRead(_cachedPermission, checkPermissionAsync, _fallback.checkPermissionSync);
+
+  // ---- Posting & cancellation ---------------------------------------------------------------
+
+  Future<void> _sendRequest(NotificationRequest clean) => _invokeVoid(
+        'scheduleOrShow',
+        encodeNotificationsWire(clean.encodeWire),
+        () => _fallback.scheduleOrShowSync(clean),
+      );
+
+  Future<void> _sendCancel(String id) =>
+      _invokeVoid('cancelNotification', id, () => _fallback.cancelNotificationSync(id));
+
+  Future<void> _sendCancelAll() => _invokeVoid('cancelAll', null, _fallback.cancelAllSync);
+
+  /// Validates, sanitizes, and displays or schedules [request].
+  Future<void> scheduleOrShowAsync(NotificationRequest request) async =>
+      _sendRequest(sanitizeNotificationRequest(request));
+
+  /// Validates [id] and cancels that pending or delivered notification.
   Future<void> cancelNotificationAsync(String id) async {
     validateNotificationId(id);
-    await _invokeChannel<void>(
-      () => _channel.invokeMethod<void>('cancelNotification', <String, Object?>{'id': id}),
-      () => _fallback.cancelNotificationSync(id),
-    );
+    return _sendCancel(id);
   }
 
-  /// Cancels all notifications asynchronously over the platform channel.
-  Future<void> cancelAllAsync() => _invokeChannel<void>(
-        () => _channel.invokeMethod<void>('cancelAll'),
-        _fallback.cancelAllSync,
-      );
-
-  /// Atomically drains queued click and dismiss events from the native plugin in strict FIFO order,
-  /// awaiting any previously dispatched background sync poll before draining native events.
-  Future<List<NotificationEventRecord>> pollEventsAsync() {
-    final completer = Completer<List<NotificationEventRecord>>();
-    unawaited(
-      _runSerializedPoll(() async {
-        try {
-          final remote = await _invokeChannel<List<NotificationEventRecord>>(
-            () async {
-              final raw = await _channel.invokeListMethod<Object?>('pollEvents');
-              return _decodeEvents(raw);
-            },
-            _fallback.pollEventsSync,
-          );
-          if (_bufferedEvents.isEmpty) {
-            completer.complete(remote);
-            return;
-          }
-          const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
-          final combined = <NotificationEventRecord>[..._bufferedEvents, ...remote];
-          _bufferedEvents.clear();
-          completer.complete(
-            combined.length > cap ? combined.sublist(combined.length - cap) : combined,
-          );
-        } on Object catch (err, st) {
-          completer.completeError(err, st);
-        }
-      }),
-    );
-    return completer.future;
-  }
-
-  /// Native plugins (Android `NotificationManager`, Apple `UNUserNotificationCenter`) render
-  /// action buttons today; scheduling, channels, badges, and push are not yet bridged.
-  @override
-  NotificationsCapabilities capabilitiesSync() {
-    if (!_canUseChannel) {
-      return _fallback.capabilitiesSync();
-    }
-    return notificationsCapabilities(
-      supportsActionButtons: true,
-      maxActions: NvNotificationsPolicy.maxNotificationActions,
-    );
-  }
-
-  Never _notBridged(String method) => throw DirectException(
-        ModStatus.unsupported.code,
-        '$method is not bridged by the Flutter notifications plugin',
-      );
-
-  @override
-  List<PendingNotificationInfo> listPendingSync() =>
-      _canUseChannel ? _notBridged('listPending') : _fallback.listPendingSync();
-
-  @override
-  List<String> listDeliveredSync() =>
-      _canUseChannel ? _notBridged('listDelivered') : _fallback.listDeliveredSync();
-
-  @override
-  void upsertChannelSync(NotificationChannelSpec channel) => _canUseChannel
-      ? _notBridged('upsertChannel')
-      : _fallback.upsertChannelSync(sanitizeNotificationChannel(channel));
-
-  @override
-  void deleteChannelSync(String channelId) {
-    validateNotificationChannelId(channelId);
-    _canUseChannel ? _notBridged('deleteChannel') : _fallback.deleteChannelSync(channelId);
-  }
-
-  @override
-  void setBadgeCountSync(int? count) {
-    validateNotificationBadge(count);
-    _canUseChannel ? _notBridged('setBadgeCount') : _fallback.setBadgeCountSync(count);
-  }
-
-  @override
-  void setForegroundPresentationSync(ForegroundPresentation policy) => _canUseChannel
-      ? _notBridged('setForegroundPresentation')
-      : _fallback.setForegroundPresentationSync(policy);
-
-  @override
-  Future<PushRegistration> registerPushAsync(PushRegisterConfig config) async {
-    validatePushRegisterConfig(config);
-    return _canUseChannel ? _notBridged('registerPush') : _fallback.registerPushAsync(config);
-  }
-
-  @override
-  Future<void> unregisterPushAsync() async =>
-      _canUseChannel ? _notBridged('unregisterPush') : _fallback.unregisterPushAsync();
-
-  @override
-  PushRegistration? currentPushRegistrationSync() =>
-      _canUseChannel ? null : _fallback.currentPushRegistrationSync();
-
-  @override
-  List<PushMessageRecord> pollPushMessagesSync() =>
-      _canUseChannel ? const <PushMessageRecord>[] : _fallback.pollPushMessagesSync();
-
-  @override
-  NotificationPermission checkPermissionSync() {
-    if (!_canUseChannel) {
-      return _fallback.checkPermissionSync();
-    }
-    _trackBackground(checkPermissionAsync().then<void>((_) {}));
-    return _cachedPermission;
-  }
-
-  @override
-  Future<NotificationPermission> requestPermissionAsync() async {
-    final perm = await _invokeChannel<NotificationPermission>(
-      () async {
-        final raw = await _channel.invokeMethod<int>('requestPermission');
-        return _decodePermission(raw, 'requestPermission');
-      },
-      _fallback.requestPermissionAsync,
-    );
-    _cachedPermission = perm;
-    return perm;
-  }
+  /// Cancels every pending and delivered notification of this app.
+  Future<void> cancelAllAsync() => _sendCancelAll();
 
   @override
   void scheduleOrShowSync(NotificationRequest request) {
     final clean = sanitizeNotificationRequest(request);
-    if (!_canUseChannel) {
-      _fallback.scheduleOrShowSync(clean);
-      return;
-    }
-    _trackBackground(scheduleOrShowAsync(clean));
+    _syncWrite(() => _sendRequest(clean), () => _fallback.scheduleOrShowSync(clean));
   }
 
   @override
   void cancelNotificationSync(String id) {
     validateNotificationId(id);
-    if (!_canUseChannel) {
-      _fallback.cancelNotificationSync(id);
-      return;
-    }
-    _trackBackground(cancelNotificationAsync(id));
+    _syncWrite(() => _sendCancel(id), () => _fallback.cancelNotificationSync(id));
   }
 
   @override
-  void cancelAllSync() {
-    if (!_canUseChannel) {
-      _fallback.cancelAllSync();
-      return;
-    }
-    _trackBackground(cancelAllAsync());
+  void cancelAllSync() => _syncWrite(_sendCancelAll, _fallback.cancelAllSync);
+
+  // ---- Pending & delivered listings ---------------------------------------------------------
+
+  /// Lists scheduled, not-yet-delivered notifications and updates the [listPendingSync] cache.
+  Future<List<PendingNotificationInfo>> listPendingAsync() async => _cachedPending = await _invoke(
+        'listPending',
+        null,
+        (raw) => decodeNotificationsWireList(
+          raw,
+          PendingNotificationInfo.decodeWire,
+          'listPending',
+          maxItems: NvNotificationsPolicy.maxNotificationPendingList,
+          validate: validatePendingNotification,
+        ),
+        _fallback.listPendingSync,
+      );
+
+  /// Lists delivered notification ids and updates the [listDeliveredSync] cache.
+  Future<List<String>> listDeliveredAsync() async => _cachedDelivered = await _invoke(
+        'listDelivered',
+        null,
+        decodeNotificationIds,
+        _fallback.listDeliveredSync,
+      );
+
+  @override
+  List<PendingNotificationInfo> listPendingSync() =>
+      _syncRead(_cachedPending, listPendingAsync, _fallback.listPendingSync);
+
+  @override
+  List<String> listDeliveredSync() =>
+      _syncRead(_cachedDelivered, listDeliveredAsync, _fallback.listDeliveredSync);
+
+  // ---- Channels, badge, foreground presentation ---------------------------------------------
+
+  Future<void> _sendChannel(NotificationChannelSpec clean) => _invokeVoid(
+        'upsertChannel',
+        encodeNotificationsWire(clean.encodeWire),
+        () => _fallback.upsertChannelSync(clean),
+      );
+
+  Future<void> _sendDeleteChannel(String channelId) => _invokeVoid(
+        'deleteChannel',
+        channelId,
+        () => _fallback.deleteChannelSync(channelId),
+      );
+
+  Future<void> _sendBadge(int? count) =>
+      _invokeVoid('setBadgeCount', count, () => _fallback.setBadgeCountSync(count));
+
+  Future<void> _sendPresentation(ForegroundPresentation policy) => _invokeVoid(
+        'setForegroundPresentation',
+        encodeNotificationsWire(policy.encodeWire),
+        () => _fallback.setForegroundPresentationSync(policy),
+      );
+
+  /// Validates, sanitizes (single-line `name` and `description`, blank description dropped), and
+  /// creates or updates [channel].
+  Future<void> upsertChannelAsync(NotificationChannelSpec channel) async =>
+      _sendChannel(sanitizeNotificationChannel(channel));
+
+  /// Validates [channelId] and deletes that channel.
+  Future<void> deleteChannelAsync(String channelId) async {
+    validateNotificationChannelId(channelId);
+    return _sendDeleteChannel(channelId);
   }
 
+  /// Sets (or clears with `null` / `0`) the app icon badge.
+  Future<void> setBadgeCountAsync(int? count) async {
+    validateNotificationBadge(count);
+    return _sendBadge(count);
+  }
+
+  /// Configures how notifications are presented while the app is in the foreground.
+  Future<void> setForegroundPresentationAsync(ForegroundPresentation policy) =>
+      _sendPresentation(policy);
+
+  @override
+  void upsertChannelSync(NotificationChannelSpec channel) {
+    final clean = sanitizeNotificationChannel(channel);
+    _syncWrite(() => _sendChannel(clean), () => _fallback.upsertChannelSync(clean));
+  }
+
+  @override
+  void deleteChannelSync(String channelId) {
+    validateNotificationChannelId(channelId);
+    _syncWrite(() => _sendDeleteChannel(channelId), () => _fallback.deleteChannelSync(channelId));
+  }
+
+  @override
+  void setBadgeCountSync(int? count) {
+    validateNotificationBadge(count);
+    _syncWrite(() => _sendBadge(count), () => _fallback.setBadgeCountSync(count));
+  }
+
+  @override
+  void setForegroundPresentationSync(ForegroundPresentation policy) => _syncWrite(
+        () => _sendPresentation(policy),
+        () => _fallback.setForegroundPresentationSync(policy),
+      );
+
+  // ---- Remote push --------------------------------------------------------------------------
+
+  static PushRegistration _decodeRegistration(Object? raw, String what) => decodeNotificationsWire(
+        raw,
+        PushRegistration.decodeWire,
+        what,
+        validate: validatePushRegistration,
+      );
+
+  @override
+  Future<PushRegistration> registerPushAsync(PushRegisterConfig config) async {
+    validatePushRegisterConfig(config);
+    final registration = await _invoke(
+      'registerPush',
+      encodeNotificationsWire(config.encodeWire),
+      (raw) => _decodeRegistration(raw, 'registerPush'),
+      () => _fallback.registerPushAsync(config),
+    );
+    _cachedRegistration = registration;
+    return registration;
+  }
+
+  @override
+  Future<void> unregisterPushAsync() async {
+    await _invokeVoid('unregisterPush', null, () => _fallback.unregisterPushAsync());
+    _cachedRegistration = null;
+  }
+
+  /// Reads the active push registration and updates the [currentPushRegistrationSync] cache.
+  Future<PushRegistration?> currentPushRegistrationAsync() async =>
+      _cachedRegistration = await _invoke(
+        'currentPushRegistration',
+        null,
+        (raw) => raw == null ? null : _decodeRegistration(raw, 'currentPushRegistration'),
+        _fallback.currentPushRegistrationSync,
+      );
+
+  @override
+  PushRegistration? currentPushRegistrationSync() => _syncRead(
+        _cachedRegistration,
+        currentPushRegistrationAsync,
+        _fallback.currentPushRegistrationSync,
+      );
+
+  // ---- Polling ------------------------------------------------------------------------------
+
+  Future<List<NotificationEventRecord>> _fetchEvents() => _invoke(
+        'pollEvents',
+        null,
+        (raw) => decodeNotificationsWireList(
+          raw,
+          NotificationEventRecord.decodeWire,
+          'pollEvents',
+          maxItems: NvNotificationsPolicy.maxNotificationPendingEvents,
+          validate: validateNotificationEvent,
+        ),
+        _fallback.pollEventsSync,
+      );
+
+  Future<List<PushMessageRecord>> _fetchPushMessages() => _invoke(
+        'pollPushMessages',
+        null,
+        (raw) => decodeNotificationsWireList(
+          raw,
+          PushMessageRecord.decodeWire,
+          'pollPushMessages',
+          maxItems: NvNotificationsPolicy.maxNotificationPendingEvents,
+          validate: validatePushMessage,
+        ),
+        _fallback.pollPushMessagesSync,
+      );
+
+  /// Drains queued click, reply, and dismiss events in FIFO order (records buffered by an earlier
+  /// [pollEventsSync] first).
+  Future<List<NotificationEventRecord>> pollEventsAsync() => _eventBuffer.drainAsync(_fetchEvents);
+
+  /// Drains queued inbound remote push messages in FIFO order.
+  Future<List<PushMessageRecord>> pollPushMessagesAsync() =>
+      _pushBuffer.drainAsync(_fetchPushMessages);
+
+  /// Returns the events buffered by the previous call and fetches the next batch in the background.
   @override
   List<NotificationEventRecord> pollEventsSync() {
-    if (!_canUseChannel) {
-      return _fallback.pollEventsSync();
-    }
-    final drained = _bufferedEvents.isEmpty
-        ? const <NotificationEventRecord>[]
-        : _bufferedEvents.toList(growable: false);
-    _bufferedEvents.clear();
-    _trackBackground(
-      _runSerializedPoll(() async {
-        final records = await _invokeChannel<List<NotificationEventRecord>>(
-          () async {
-            final raw = await _channel.invokeListMethod<Object?>('pollEvents');
-            return _decodeEvents(raw);
-          },
-          _fallback.pollEventsSync,
-        );
-        _enqueueBufferedEvents(records);
-      }),
-    );
-    return drained;
+    if (!_canUseChannel) return _fallback.pollEventsSync();
+    return _eventBuffer.drainSync(_fetchEvents, _trackBackground);
+  }
+
+  /// Returns the push messages buffered by the previous call and fetches the next batch in the
+  /// background.
+  @override
+  List<PushMessageRecord> pollPushMessagesSync() {
+    if (!_canUseChannel) return _fallback.pollPushMessagesSync();
+    return _pushBuffer.drainSync(_fetchPushMessages, _trackBackground);
   }
 }

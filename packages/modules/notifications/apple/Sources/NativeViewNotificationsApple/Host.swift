@@ -103,24 +103,21 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
 
     public func capabilities(surface: NvSurfaceToken) throws -> NotificationsCapabilities {
         _ = surface
-        #if os(watchOS) || os(tvOS)
-        let remotePush = false
-        #else
-        let remotePush = true
-        #endif
+        var caps = NvNotificationsAppleCapabilities()
+        nv_notifications_apple_capabilities(&caps)
         return NotificationsCapabilities(
-            supportsScheduling: true,
-            supportsRepeatingSchedule: true,
-            supportsActionButtons: true,
-            supportsInlineReply: true,
-            supportsAttachments: true,
-            supportsAppBadge: true,
-            supportsRemotePush: remotePush,
-            supportsSilentPush: remotePush,
-            supportsForegroundPolicy: true,
-            maxActions: UInt8(NV_MAX_NOTIFICATION_ACTIONS),
-            maxAttachments: UInt8(NV_MAX_NOTIFICATION_ATTACHMENTS),
-            pushTransport: .apns
+            supportsScheduling: caps.supports_scheduling != 0,
+            supportsRepeatingSchedule: caps.supports_repeating_schedule != 0,
+            supportsActionButtons: caps.supports_action_buttons != 0,
+            supportsInlineReply: caps.supports_inline_reply != 0,
+            supportsAttachments: caps.supports_attachments != 0,
+            supportsAppBadge: caps.supports_app_badge != 0,
+            supportsRemotePush: caps.supports_remote_push != 0,
+            supportsSilentPush: caps.supports_silent_push != 0,
+            supportsForegroundPolicy: caps.supports_foreground_policy != 0,
+            maxActions: caps.max_actions,
+            maxAttachments: caps.max_attachments,
+            pushTransport: PushTransportKind(rawValue: caps.push_transport) ?? .none
         )
     }
 
