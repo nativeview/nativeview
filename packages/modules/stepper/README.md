@@ -1,8 +1,20 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-stepper`
 
-Standalone capability module defining the `nv.stepper` node table (`Stepper`), bounded/wrapping step helpers (`normalize_stepper_bounds`, `clamp_stepper_value`, `step_stepper_value`, `can_decrement`, `can_increment`, `resolve_stepper_nav_key`), `StepperEvent` (`Change`, `Commit`), cross-host `STEPPER_POLICY`, and opt-in `StepperMeasureHook` (`feature = "layout"`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-stepper.svg)](https://crates.io/crates/nativeview-stepper)
+[![docs.rs](https://docs.rs/nativeview-stepper/badge.svg)](https://docs.rs/nativeview-stepper)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Usage
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+
+[Docs](https://nativeview.org/docs/modules/stepper) · [API Reference](https://docs.rs/nativeview-stepper) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/stepper)
+
+Semantic native stepper primitive (`nv.stepper`), [`StepperEvent`](https://docs.rs/nativeview-stepper/latest/nativeview_stepper/?search=StepperEvent) ABI, bounded/wrapping step
+math, single-source default theme policy ([`policy::STEPPER_POLICY`](https://docs.rs/nativeview-stepper/latest/nativeview_stepper/?search=policy%3A%3ASTEPPER_POLICY)), and opt-in intrinsic
+layout measurement (`StepperMeasureHook` behind `feature = "layout"`).
+
+# Quickstart
 
 ```rust
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
@@ -44,3 +56,13 @@ assert_eq!(
     Some((StepperEvent::Change, 3.0))
 );
 ```
+
+# Platform Support & Guides
+
+Host adapters cover macOS (`NSStepper`), iOS/visionOS (`UIStepper`), SwiftUI, Web/SSR, Skia,
+Windows (Win32 + Direct2D), GTK4, Qt Widgets/Quick, Android Views, Jetpack Compose, Flutter,
+and headless Rust tests. See `docs/index.mdx` for full guides, recipes, and platform details.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).
