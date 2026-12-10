@@ -1,5 +1,6 @@
 //! Section 6: Motion, Graphics & Resilience — interactive `SpringSpec` (`snappy`/`gentle`/
-//! `bouncy`/`stiff`) + `TransitionSpec` respecting `ReducedMotion`, live `Canvas` (`NV_DRAW1`)
+//! `bouncy`/`stiff`) + `TransitionSpec` respecting `ReducedMotion`, the animation system card
+//! (`Presence`, shared elements, keyframes, `MotionValue` + `Timeline`), live `Canvas` (`NV_DRAW1`)
 //! sparkline & bar chart, and live `UiErrorBoundary` subtree error catch + Retry recovery.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -19,6 +20,7 @@ use nativeview_ui::{
 use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::animation_card::AnimationCard;
 use crate::sections::camera_card::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
@@ -385,6 +387,9 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+
+            // Presence, shared elements, keyframes, MotionValues & Timeline
+            AnimationCard(handle: handle)
 
             // Live Camera Preview, Photo Capture & Video Recording Showcase
             CameraShowcaseCard()

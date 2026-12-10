@@ -23,6 +23,7 @@ web = [
     "dep:nativeview-date-picker-web",
     "dep:nativeview-image-web",
     "dep:nativeview-linking-web",
+    "dep:nativeview-motion-web",
     "dep:nativeview-progress-web",
     "dep:nativeview-segmented-control-web",
     "dep:nativeview-select-web",
@@ -48,6 +49,7 @@ nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
+nativeview-motion-web = { workspace = true, optional = true }
 nativeview-progress-web = { workspace = true, optional = true }
 nativeview-segmented-control-web = { workspace = true, optional = true }
 nativeview-select-web = { workspace = true, optional = true }
@@ -74,7 +76,7 @@ nativeview-view = { version = "0.1.0", path = "../../packages/core/view", featur
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-markdown = { workspace = true }
-nativeview-motion = { workspace = true }
+nativeview-motion = { workspace = true, features = ["style", "view"] }
 nativeview-ui = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
