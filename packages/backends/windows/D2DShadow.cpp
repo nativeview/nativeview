@@ -113,7 +113,7 @@ ShadowShape cast_shape(const host::BoxShadow& s, float width, float height, floa
                        s.inset ? bw + s.spread_radius : -s.spread_radius};
   }
   const host::BoxShadowShape sh = host::box_shadow_shape(s, width, height, radius);
-  return ShadowShape{Rect{sh.x, sh.y, sh.width, sh.height}, sh.radius};
+  return ShadowShape{Rect{sh.x, sh.y, sh.width, sh.height}, sh.radius, {}, 0.0f};
 }
 
 /// The graph of shadow `s` for a `width` x `height` box at the origin (`box`: the box's border
