@@ -1,13 +1,15 @@
 //! Keyed and recycled row builders, `FlowSpacers` / `PositionedCanvas` bodies, and item style
 //! helpers used by [`super::list::VirtualList`].
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{Display, Position};
-use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show};
+use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, table_effect};
 
 use crate::estimator::ItemType;
 use crate::layout::{Axis, Direction, NavDirection, PositioningMode};
@@ -15,7 +17,7 @@ use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::aria::{AriaConfig, build_item_aria_modifiers};
 use crate::view::controller::VirtualListController;
-use crate::view::engine_types::MountedItemInit;
+use crate::view::engine::types::MountedItemInit;
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlot, RecycledSlotSignals};
 
 #[allow(clippy::too_many_arguments)]
@@ -116,21 +118,49 @@ pub(crate) fn build_keyed_rows(
             });
 
             if auto_measure {
-                node = node.on_layout(move |cx| {
-                    let ev = cx.event();
-                    let now_ms = ev.timestamp().0 / 1_000;
-                    let idx = untrack(|| row_sigs.index.get());
-                    let ls = untrack(|| row_sigs.load_state.get());
-                    ctrl.on_item_layout(
-                        idx,
-                        key,
-                        row_sigs.item_type,
-                        ev.width(),
-                        ev.height(),
-                        ls,
-                        now_ms,
-                    );
-                });
+                if use_lazy_show {
+                    let committed_ls = Rc::new(Cell::new(init.load_state));
+                    let committed_write = Rc::clone(&committed_ls);
+                    let load_sig = row_sigs.load_state;
+                    node = node.with(table_effect(
+                        move || load_sig.get(),
+                        move |_, _, &ls| committed_write.set(ls),
+                    ));
+                    node = node.on_layout(move |cx| {
+                        let ls = untrack(|| row_sigs.load_state.get());
+                        if committed_ls.get() != ls {
+                            return;
+                        }
+                        let ev = cx.event();
+                        let now_ms = ev.timestamp().0 / 1_000;
+                        let idx = untrack(|| row_sigs.index.get());
+                        ctrl.on_item_layout(
+                            idx,
+                            key,
+                            row_sigs.item_type,
+                            ev.width(),
+                            ev.height(),
+                            ls,
+                            now_ms,
+                        );
+                    });
+                } else {
+                    node = node.on_layout(move |cx| {
+                        let ev = cx.event();
+                        let now_ms = ev.timestamp().0 / 1_000;
+                        let idx = untrack(|| row_sigs.index.get());
+                        let ls = untrack(|| row_sigs.load_state.get());
+                        ctrl.on_item_layout(
+                            idx,
+                            key,
+                            row_sigs.item_type,
+                            ev.width(),
+                            ev.height(),
+                            ls,
+                            now_ms,
+                        );
+                    });
+                }
             }
 
             if let Some(on_sel) = on_select {
@@ -189,9 +219,9 @@ pub(crate) fn build_recycled_slots(
             on_cleanup(move || ctrl.unregister_recycled_slot(slot_id));
 
             let public_slot = slot_sigs.as_public();
+            let idx_sig = slot_sigs.index;
             let content: AnyView = if use_lazy_show {
                 let load_sig = slot_sigs.load_state;
-                let idx_sig = slot_sigs.index;
                 Show::new(
                     move || load_sig.get() == ItemLoadState::Loading,
                     move || {
@@ -205,7 +235,8 @@ pub(crate) fn build_recycled_slots(
                 .fallback(move || match render_recycled_item {
                     Some(cb) => cb.call(public_slot),
                     None => match render_item {
-                        Some(cb) => cb.call(untrack(|| idx_sig.get())),
+                        Some(cb) => ForKeyed::new(move || vec![idx_sig.get()], move |i| cb.call(i))
+                            .into_any_view(),
                         None => Node::new().into_any_view(),
                     },
                 })
@@ -214,7 +245,8 @@ pub(crate) fn build_recycled_slots(
                 match render_recycled_item {
                     Some(cb) => cb.call(public_slot),
                     None => match render_item {
-                        Some(cb) => cb.call(init.index),
+                        Some(cb) => ForKeyed::new(move || vec![idx_sig.get()], move |i| cb.call(i))
+                            .into_any_view(),
                         None => Node::new().into_any_view(),
                     },
                 }
@@ -245,22 +277,40 @@ pub(crate) fn build_recycled_slots(
             });
 
             if auto_measure {
+                let committed = Rc::new(Cell::new((init.active, init.epoch, init.load_state)));
+                let committed_write = Rc::clone(&committed);
+                node = node.with(table_effect(
+                    move || {
+                        (
+                            slot_sigs.active.get(),
+                            slot_sigs.epoch.get(),
+                            slot_sigs.load_state.get(),
+                        )
+                    },
+                    move |_, _, &st| committed_write.set(st),
+                ));
                 node = node.on_layout(move |cx| {
-                    if !untrack(|| slot_sigs.active.get()) {
+                    let cur = untrack(|| {
+                        (
+                            slot_sigs.active.get(),
+                            slot_sigs.epoch.get(),
+                            slot_sigs.load_state.get(),
+                        )
+                    });
+                    if !cur.0 || committed.get() != cur {
                         return;
                     }
                     let ev = cx.event();
                     let now_ms = ev.timestamp().0 / 1_000;
                     let idx = untrack(|| slot_sigs.index.get());
                     let key = untrack(|| slot_sigs.key.get());
-                    let ls = untrack(|| slot_sigs.load_state.get());
                     ctrl.on_item_layout(
                         idx,
                         key,
                         slot_sigs.item_type,
                         ev.width(),
                         ev.height(),
-                        ls,
+                        cur.2,
                         now_ms,
                     );
                 });
@@ -368,6 +418,7 @@ fn spacer_style(axis: Axis, main_px: f32) -> TypedStyle {
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn item_wrapper_style(
     axis: Axis,
     positioning: PositioningMode,

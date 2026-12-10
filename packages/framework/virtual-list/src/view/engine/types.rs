@@ -1,5 +1,5 @@
 //! Internal signal bundles, callback containers, and zero-allocation catalog/key resolution
-//! helpers shared between `engine_ops` and `controller`.
+//! helpers shared between `engine::ops` and `controller`.
 
 use core::ops::Range;
 
@@ -8,6 +8,7 @@ use nativeview_reactive::{Callback, LocalSignal, untrack};
 use crate::anchor::RevealPhase;
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{ItemCatalog, ItemSpanProvider};
+use crate::px::Px16Sum;
 use crate::recycle::SlotId;
 use crate::scroll_helpers::{EdgeEvents, ViewabilityEvent};
 use crate::size_model::ItemLoadState;
@@ -15,9 +16,8 @@ use crate::sticky::StickyHeaderPlacement;
 
 /// Monotonic non-zero scroll command sequence helper.
 #[inline]
-pub(crate) fn next_nonzero_seq(seq: u32) -> u32 {
-    let next = seq.wrapping_add(1);
-    if next == 0 { 1 } else { next }
+pub(crate) fn advance_scroll_seq(seq: u32) -> u32 {
+    seq.wrapping_add(1).max(1)
 }
 
 /// Sanitizes an `f64` offset to finite non-negative logical pixels.
@@ -78,7 +78,7 @@ pub(crate) struct ControllerSignals {
     pub visible_keys: LocalSignal<Vec<ItemKey>>,
     pub slot_order: LocalSignal<Vec<SlotId>>,
     pub sticky_placements: LocalSignal<Vec<StickyHeaderPlacement>>,
-    pub sticky_scroll_px: LocalSignal<f32>,
+    pub sticky_scroll_px16: LocalSignal<Px16Sum>,
 }
 
 /// Optional user callbacks wired from [`super::list::VirtualList`] into the controller.

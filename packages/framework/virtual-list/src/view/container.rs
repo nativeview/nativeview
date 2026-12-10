@@ -19,7 +19,7 @@ use crate::layout::{Axis, Direction, NavDirection, PositioningMode, ScrollAlign}
 use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::controller::VirtualListController;
-use crate::view::engine_types::{ControllerCallbacks, ScrollCommand, SpacerSnapshot};
+use crate::view::engine::types::{ControllerCallbacks, ScrollCommand, SpacerSnapshot};
 use crate::view::lifecycle::{LifecycleMode, RecycledSlot};
 use crate::view::rows::{
     build_flow_spacers_body, build_keyed_rows, build_positioned_canvas_body, build_recycled_slots,
@@ -164,7 +164,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         selection_enabled.then(|| local_selected.read_only());
 
     let use_lazy_show = get_load_state.is_some() || args.render_placeholder.is_some();
-    let auto_measure_items = cfg.fixed_item_size.is_none() && !has_get_item_size;
+    let auto_measure_items = !ctrl.has_fixed_item_size() && !has_get_item_size;
 
     let rows_view: AnyView = match eff_lifecycle {
         LifecycleMode::Keyed => build_keyed_rows(
@@ -302,7 +302,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             }
             let merged = nv_style.with(|extra| base.merge_opt(extra.as_ref()));
             let styled = merged.overflow_anchor(OverflowAnchor::None);
-            if reveal == RevealPhase::Settling {
+            if reveal == RevealPhase::Settling && signals.item_count.get() > 0 {
                 styled.opacity(0.0)
             } else {
                 styled
@@ -343,17 +343,13 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             ctrl.tick(now_ms);
         })
         .on_pointer(InteractionEvent::PointerDown, move |_| {
-            ctrl.set_user_scroll_state(UserScrollState::Dragging);
+            ctrl.on_pointer_down();
         })
         .on_pointer(InteractionEvent::PointerUp, move |_| {
-            if ctrl.user_scroll_state() == UserScrollState::Dragging {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
+            ctrl.on_pointer_up_or_cancel();
         })
         .on_pointer(InteractionEvent::PointerCancel, move |_| {
-            if ctrl.user_scroll_state() == UserScrollState::Dragging {
-                ctrl.set_user_scroll_state(UserScrollState::Idle);
-            }
+            ctrl.on_pointer_up_or_cancel();
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {

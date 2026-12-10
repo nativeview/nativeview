@@ -352,7 +352,7 @@ impl Sliver {
                 };
                 let mut layout = GridLayout::synced(cfg, &sizes, viewport_cross_px16);
                 if let Some(cb) = col_span_cb {
-                    let p = crate::view::engine_types::CallbackSpanProvider { cb };
+                    let p = crate::view::engine::types::CallbackSpanProvider { cb };
                     layout.set_spans_from_provider(&p, &sizes);
                 }
                 (SliverKind::Grid { layout, sizes }, None)
@@ -392,7 +392,7 @@ impl Sliver {
                 };
                 let mut layout = MasonryLayout::synced(cfg, &sizes, viewport_cross_px16);
                 if let Some(cb) = col_span_cb {
-                    let p = crate::view::engine_types::CallbackSpanProvider { cb };
+                    let p = crate::view::engine::types::CallbackSpanProvider { cb };
                     layout.set_spans_from_provider(&p, &sizes);
                 }
                 (SliverKind::Masonry { layout, sizes }, None)

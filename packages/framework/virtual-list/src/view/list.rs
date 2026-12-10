@@ -21,7 +21,7 @@ use crate::view::aria::AriaConfig;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::container::{VirtualScrollMountArgs, mount_virtual_scroll_view};
 use crate::view::controller::VirtualListController;
-use crate::view::engine_types::ControllerCallbacks;
+use crate::view::engine::types::ControllerCallbacks;
 use crate::view::lifecycle::{LifecycleMode, RecycledSlot};
 
 /// Headless virtualized list component built directly over [`crate`]'s sans-IO engine.

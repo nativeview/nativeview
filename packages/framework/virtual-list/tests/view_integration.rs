@@ -683,9 +683,27 @@ fn horizontal_and_rtl_list_sets_axes_requested_scroll_x_and_virtual_total_width(
     h.surface.in_root_scope(|| ctrl.scroll_to_offset(640.0));
     h.render();
     let sr2 = h.scroll_row(scroller);
-    assert_eq!(sr2.requested_scroll_x(), Some(640.0));
+    // W3C / Core / Web RTL horizontal scrollLeft uses negative offsets `[-max_x, 0.0]`.
+    assert_eq!(sr2.requested_scroll_x(), Some(-640.0));
     assert_eq!(sr2.requested_scroll_y(), None);
     assert!(sr2.requested_scroll_seq() > 0);
+
+    // Host RTL user scroll emits negative `ev.x()` which maps to positive logical scroll offset.
+    h.dispatch_scroll(scroller, -1200.0, 0.0, 16);
+    let (rtl_offset, rtl_range) = h.surface.in_root_scope(|| {
+        (
+            untrack(|| ctrl.scroll_offset().get()),
+            untrack(|| ctrl.visible_range().get()),
+        )
+    });
+    assert!(
+        (rtl_offset - 1200.0).abs() < 0.5,
+        "RTL negative host scroll -1200 must map to +1200 logical offset, got {rtl_offset}"
+    );
+    assert!(
+        rtl_range.contains(&15),
+        "RTL scroll to 1200px (15 * 80px) must mount index 15, got {rtl_range:?}"
+    );
 
     // RTL keyboard navigation: ArrowLeft advances forward (0 -> 1), ArrowRight goes backward (1 -> 0).
     h.dispatch_key(scroller, "ArrowLeft");

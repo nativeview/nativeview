@@ -7,7 +7,7 @@ use nativeview_reactive::untrack;
 use crate::anchor::{AnchorAction, AnchorEngine, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
 use crate::layout::{
-    Axis, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem, PositioningMode,
+    Axis, Direction, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem,
     ViewportGeometry, VirtualLayout, VisibleWindow,
 };
 use crate::px::{Px16, Px16Sum};
@@ -18,9 +18,9 @@ use crate::scroll_helpers::{
 use crate::size_model::{ItemLoadState, SizeModel, SizeModelConfig};
 use crate::sticky::{StickyHeaderEngine, StickyHeaderPlacement, StickySpec};
 use crate::view::config::VirtualListControllerConfig;
-use crate::view::engine_types::{
+use crate::view::engine::types::{
     CallbackCatalog, CallbackSpanProvider, ControllerCallbacks, ControllerSignals,
-    DeferredCallbacks, ScrollCommand, SpacerSnapshot, next_nonzero_seq, resolve_key_index,
+    DeferredCallbacks, ScrollCommand, advance_scroll_seq, resolve_key_index,
 };
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
@@ -48,6 +48,7 @@ pub(crate) struct ControllerEngine {
     pub text_scale_q: u16,
     pub last_scroll_ms: u64,
     pub synthetic_ms: u64,
+    pub drag_moved_since_down: bool,
     pub last_emitted_visual_scroll: Option<Px16Sum>,
     pub last_emitted_prefetch: Range<usize>,
     pub req_seq: u32,
@@ -110,6 +111,7 @@ impl ControllerEngine {
             text_scale_q: 100,
             last_scroll_ms: 0,
             synthetic_ms: 0,
+            drag_moved_since_down: false,
             last_emitted_visual_scroll: None,
             last_emitted_prefetch: 0..0,
             req_seq: 0,
@@ -173,6 +175,7 @@ impl ControllerEngine {
         if self.fixed_item_size_px16 == next {
             return;
         }
+        self.config.fixed_item_size = fixed;
         self.fixed_item_size_px16 = next;
         if let Some(px) = next {
             let len = self.sizes.len();
@@ -323,8 +326,7 @@ impl ControllerEngine {
             _ => 0,
         };
 
-        if matches!(trigger, ReconcileTrigger::Tick)
-            && self.anchor.session().user_state == UserScrollState::Flinging
+        if self.anchor.session().user_state == UserScrollState::Flinging
             && now_ms.saturating_sub(self.last_scroll_ms) >= FLING_SETTLE_MS
         {
             self.anchor.set_user_state(UserScrollState::Idle);
@@ -360,19 +362,44 @@ impl ControllerEngine {
             AnchorAction::None
         };
 
-        if self.fixed_item_size_px16.is_some()
+        let known_sizes =
+            self.fixed_item_size_px16.is_some() || self.callbacks.get_item_size.is_some();
+        if known_sizes
             && self.anchor.reveal_phase() == RevealPhase::Settling
             && self.viewport_main_px16.raw() > 0
+            && !self.sizes.is_empty()
         {
-            let second = self.anchor.reconcile(
-                self.layout.as_ref(),
-                &self.sizes,
-                ReconcileTrigger::Tick,
-                now_ms,
-                |k, hint| resolve_key_index(&catalog, k, hint, 0),
-            );
-            if matches!(action, AnchorAction::None) {
-                action = second;
+            for _ in 0..6 {
+                if self.callbacks.get_item_size.is_some() && self.sizes.len() > 1024 {
+                    let probe_scroll = self.anchor.session().scroll_clamped();
+                    let probe_vp = ViewportGeometry::new(
+                        probe_scroll,
+                        self.viewport_main_px16,
+                        self.viewport_cross_px16,
+                        Px16::ZERO,
+                        Px16::ZERO,
+                    );
+                    let probe_win = self.layout.compute_visible(
+                        &self.sizes,
+                        &catalog,
+                        &probe_vp,
+                        &mut self.visible_buf,
+                    );
+                    self.hydrate_range(probe_win.start_index, probe_win.end_index);
+                }
+                let step_action = self.anchor.reconcile(
+                    self.layout.as_ref(),
+                    &self.sizes,
+                    ReconcileTrigger::Tick,
+                    now_ms,
+                    |k, hint| resolve_key_index(&catalog, k, hint, 0),
+                );
+                if matches!(step_action, AnchorAction::Adjust { .. }) {
+                    action = step_action;
+                }
+                if self.anchor.reveal_phase() == RevealPhase::Revealed {
+                    break;
+                }
             }
         }
 
@@ -381,28 +408,7 @@ impl ControllerEngine {
             .update_metrics(total_logical, self.viewport_main_px16);
 
         let logical_scroll = self.anchor.session().scroll_clamped();
-        let visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
-
-        let emit_cmd = force_scroll_cmd || matches!(action, AnchorAction::Adjust { .. });
-        let next_scroll_cmd = if emit_cmd {
-            self.req_seq = next_nonzero_seq(self.req_seq);
-            self.last_emitted_visual_scroll = Some(visual_scroll);
-            let target_f32 = visual_scroll.to_f32();
-            match self.layout.axis() {
-                Axis::Vertical => ScrollCommand {
-                    req_x: None,
-                    req_y: Some(target_f32),
-                    seq: self.req_seq,
-                },
-                Axis::Horizontal => ScrollCommand {
-                    req_x: Some(target_f32),
-                    req_y: None,
-                    seq: self.req_seq,
-                },
-            }
-        } else {
-            untrack(|| signals.scroll_cmd.get())
-        };
+        let mut visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
 
         let (ov_before, ov_after) = self.velocity.overscan_px16(&self.config.overscan);
         let vp_geom = ViewportGeometry::new(
@@ -434,7 +440,7 @@ impl ControllerEngine {
                 let updated_total = self.layout.total_extent(&self.sizes);
                 self.coord_mapper
                     .update_metrics(updated_total, self.viewport_main_px16);
-                let _ = self.coord_mapper.logical_to_visual(logical_scroll);
+                visual_scroll = self.coord_mapper.logical_to_visual(logical_scroll);
                 window = self.layout.compute_visible(
                     &self.sizes,
                     &catalog,
@@ -443,6 +449,35 @@ impl ControllerEngine {
                 );
             }
         }
+
+        let emit_cmd = force_scroll_cmd || matches!(action, AnchorAction::Adjust { .. });
+        let next_scroll_cmd = if emit_cmd {
+            self.req_seq = advance_scroll_seq(self.req_seq);
+            self.last_emitted_visual_scroll = Some(visual_scroll);
+            let target_f32 = visual_scroll.to_f32();
+            match self.layout.axis() {
+                Axis::Vertical => ScrollCommand {
+                    req_x: None,
+                    req_y: Some(target_f32),
+                    seq: self.req_seq,
+                },
+                Axis::Horizontal => {
+                    let signed_x =
+                        if self.layout.direction() == Direction::Rtl && target_f32 > 0.0 {
+                            -target_f32
+                        } else {
+                            target_f32
+                        };
+                    ScrollCommand {
+                        req_x: Some(signed_x),
+                        req_y: None,
+                        seq: self.req_seq,
+                    }
+                }
+            }
+        } else {
+            untrack(|| signals.scroll_cmd.get())
+        };
 
         if !self.visible_buf.is_empty() {
             self.anchor.capture_anchor(&self.visible_buf);
@@ -469,57 +504,6 @@ impl ControllerEngine {
             next_scroll_cmd,
         );
         deferred
-    }
-
-    fn compute_spacer_snapshot(
-        &self,
-        window: &VisibleWindow,
-        align_end_px16: Px16Sum,
-    ) -> SpacerSnapshot {
-        let visual_extent = self.coord_mapper.visual_extent();
-        let (visual_leading, visual_trailing) = if self.coord_mapper.is_compressed() {
-            let raw_lead = self
-                .coord_mapper
-                .item_logical_to_visual(window.leading_spacer_px16)
-                .saturating_add(align_end_px16);
-            let max_lead = visual_extent.saturating_sub(window.rendered_extent_px16);
-            let lead = raw_lead.min(max_lead);
-            let trail = visual_extent
-                .saturating_sub(lead)
-                .saturating_sub(window.rendered_extent_px16);
-            (lead, trail)
-        } else {
-            (
-                window.leading_spacer_px16.saturating_add(align_end_px16),
-                window.trailing_spacer_px16,
-            )
-        };
-        let visual_total_with_align = visual_extent.saturating_add(align_end_px16);
-        SpacerSnapshot {
-            leading_px: visual_leading.to_f32(),
-            trailing_px: visual_trailing.to_f32(),
-            visual_total_px: visual_total_with_align.to_f32(),
-            rendered_px: window.rendered_extent_px16.to_f32(),
-            align_end_px: align_end_px16.to_f32(),
-        }
-    }
-
-    fn sync_render_stack(&mut self) {
-        let _ = self.render_stack.sync(&self.visible_buf);
-        self.pooled_ids_buf.clear();
-        self.render_stack
-            .collect_pooled_ids(&mut self.pooled_ids_buf);
-
-        self.next_slot_order_buf.clear();
-        for slot in self.render_stack.active_slots() {
-            self.next_slot_order_buf.push(slot.slot_id);
-        }
-        for &pooled_id in &self.pooled_ids_buf {
-            self.next_slot_order_buf.push(pooled_id);
-        }
-        if self.layout.positioning() == PositioningMode::PositionedCanvas {
-            self.next_slot_order_buf.sort_unstable();
-        }
     }
 
     fn compute_sticky_headers(&mut self, catalog: &CallbackCatalog, logical_scroll: Px16Sum) {

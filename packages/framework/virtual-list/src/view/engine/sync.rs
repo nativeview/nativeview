@@ -1,15 +1,15 @@
 //! Reactive signal commit and mounted row/slot synchronization methods for
-//! [`super::engine_ops::ControllerEngine`].
+//! [`super::ops::ControllerEngine`].
 
 use nativeview_reactive::{batch, untrack};
 
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, Direction, PlacedItem, VisibleWindow};
+use crate::layout::{Axis, Direction, PlacedItem, PositioningMode, VisibleWindow};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
-use crate::view::engine_ops::ControllerEngine;
-use crate::view::engine_types::{
+use crate::view::engine::ops::ControllerEngine;
+use crate::view::engine::types::{
     ControllerSignals, MountedItemInit, ScrollCommand, SpacerSnapshot,
 };
 
@@ -88,9 +88,8 @@ impl ControllerEngine {
                     cur.extend_from_slice(&self.sticky_buf);
                 });
             }
-            let scroll_f32 = logical_scroll.to_f32();
-            if (untrack(|| signals.sticky_scroll_px.get()) - scroll_f32).abs() > 1e-4 {
-                signals.sticky_scroll_px.set(scroll_f32);
+            if untrack(|| signals.sticky_scroll_px16.get()) != logical_scroll {
+                signals.sticky_scroll_px16.set(logical_scroll);
             }
         });
     }
@@ -102,13 +101,41 @@ impl ControllerEngine {
         axis: Axis,
         dir: Direction,
     ) -> f32 {
-        let base = if self.coord_mapper.is_compressed() {
-            self.coord_mapper
-                .item_logical_to_visual(item.main_offset_px16)
+        if self.coord_mapper.is_compressed() {
+            let vis_logical = self
+                .coord_mapper
+                .item_logical_to_visual(item.main_offset_px16);
+            if (axis, dir) == (Axis::Horizontal, Direction::Rtl) {
+                self.coord_mapper
+                    .visual_extent()
+                    .saturating_sub(vis_logical)
+                    .saturating_sub_px16(item.main_size_px16)
+                    .to_f32()
+            } else {
+                vis_logical.saturating_add(align_end_px16).to_f32()
+            }
         } else {
-            item.visual_main_offset(self.last_window.total_extent_px16, axis, dir)
-        };
-        base.saturating_add(align_end_px16).to_f32()
+            let base = item.visual_main_offset(self.last_window.total_extent_px16, axis, dir);
+            if (axis, dir) == (Axis::Horizontal, Direction::Rtl) {
+                base.to_f32()
+            } else {
+                base.saturating_add(align_end_px16).to_f32()
+            }
+        }
+    }
+
+    #[inline]
+    fn item_explicit_cross_size(&self, item: &PlacedItem) -> f32 {
+        let cross_sz = item.cross_size_px16.to_f32();
+        let vp_cross = self.viewport_cross_px16.to_f32();
+        if cross_sz > 0.0
+            && (item.cross_offset_px16.raw() > 0
+                || (vp_cross > 0.0 && (cross_sz - vp_cross).abs() > 0.5))
+        {
+            cross_sz
+        } else {
+            0.0
+        }
     }
 
     fn sync_keyed_row_signals(
@@ -131,7 +158,7 @@ impl ControllerEngine {
                 if (untrack(|| row_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
                     row_sigs.cross_offset.set(cross_off);
                 }
-                let cross_sz = placed.cross_size_px16.to_f32();
+                let cross_sz = self.item_explicit_cross_size(placed);
                 if (untrack(|| row_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
                     row_sigs.cross_size.set(cross_sz);
                 }
@@ -201,7 +228,7 @@ impl ControllerEngine {
                 if (untrack(|| slot_sigs.cross_offset.get()) - cross_off).abs() > 1e-4 {
                     slot_sigs.cross_offset.set(cross_off);
                 }
-                let cross_sz = placed.cross_size_px16.to_f32();
+                let cross_sz = self.item_explicit_cross_size(placed);
                 if (untrack(|| slot_sigs.cross_size.get()) - cross_sz).abs() > 1e-4 {
                     slot_sigs.cross_size.set(cross_sz);
                 }
@@ -250,7 +277,7 @@ impl ControllerEngine {
             active: true,
             main_offset,
             cross_offset: placed.cross_offset_px16.to_f32(),
-            cross_size: placed.cross_size_px16.to_f32(),
+            cross_size: self.item_explicit_cross_size(placed),
             fixed_main_size: self.fixed_main_for_index(placed.index),
             load_state: self.load_state_for(placed.index),
         })
@@ -281,22 +308,77 @@ impl ControllerEngine {
                 active: true,
                 main_offset,
                 cross_offset: placed.cross_offset_px16.to_f32(),
-                cross_size: placed.cross_size_px16.to_f32(),
+                cross_size: self.item_explicit_cross_size(placed),
                 fixed_main_size: self.fixed_main_for_index(assigned.index),
                 load_state: self.load_state_for(assigned.index),
             };
         }
+        let (pooled_type, pooled_epoch) = self
+            .render_stack
+            .pooled_slot_meta(slot_id)
+            .unwrap_or((ItemType::DEFAULT, 0));
         MountedItemInit {
             index: 0,
             key: ItemKey(0),
-            item_type: ItemType::DEFAULT,
-            epoch: 0,
+            item_type: pooled_type,
+            epoch: u64::from(pooled_epoch),
             active: false,
             main_offset: 0.0,
             cross_offset: 0.0,
-            cross_size: self.viewport_cross_px16.to_f32(),
+            cross_size: 0.0,
             fixed_main_size: self.fixed_item_size_px16.map(Px16::to_f32),
             load_state: ItemLoadState::Ready,
+        }
+    }
+
+    pub(crate) fn compute_spacer_snapshot(
+        &self,
+        window: &VisibleWindow,
+        align_end_px16: Px16Sum,
+    ) -> SpacerSnapshot {
+        let visual_extent = self.coord_mapper.visual_extent();
+        let (visual_leading, visual_trailing) = if self.coord_mapper.is_compressed() {
+            let raw_lead = self
+                .coord_mapper
+                .item_logical_to_visual(window.leading_spacer_px16)
+                .saturating_add(align_end_px16);
+            let max_lead = visual_extent.saturating_sub(window.rendered_extent_px16);
+            let lead = raw_lead.min(max_lead);
+            let trail = visual_extent
+                .saturating_sub(lead)
+                .saturating_sub(window.rendered_extent_px16);
+            (lead, trail)
+        } else {
+            (
+                window.leading_spacer_px16.saturating_add(align_end_px16),
+                window.trailing_spacer_px16,
+            )
+        };
+        let visual_total_with_align = visual_extent.saturating_add(align_end_px16);
+        SpacerSnapshot {
+            leading_px: visual_leading.to_f32(),
+            trailing_px: visual_trailing.to_f32(),
+            visual_total_px: visual_total_with_align.to_f32(),
+            rendered_px: window.rendered_extent_px16.to_f32(),
+            align_end_px: align_end_px16.to_f32(),
+        }
+    }
+
+    pub(crate) fn sync_render_stack(&mut self) {
+        let _ = self.render_stack.sync(&self.visible_buf);
+        self.pooled_ids_buf.clear();
+        self.render_stack
+            .collect_pooled_ids(&mut self.pooled_ids_buf);
+
+        self.next_slot_order_buf.clear();
+        for slot in self.render_stack.active_slots() {
+            self.next_slot_order_buf.push(slot.slot_id);
+        }
+        for &pooled_id in &self.pooled_ids_buf {
+            self.next_slot_order_buf.push(pooled_id);
+        }
+        if self.layout.positioning() == PositioningMode::PositionedCanvas {
+            self.next_slot_order_buf.sort_unstable();
         }
     }
 }

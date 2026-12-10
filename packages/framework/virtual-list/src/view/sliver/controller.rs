@@ -14,7 +14,7 @@ use crate::sliver::{
     ActiveSliver, SliverCoordinator, SliverKind, SliverPlacedItem, SliverStickyPlacement,
 };
 use crate::sticky::StickyMode;
-use crate::view::engine_types::{CallbackSpanProvider, ScrollCommand, sanitize_nonneg_f64};
+use crate::view::engine::types::{CallbackSpanProvider, ScrollCommand, sanitize_nonneg_f64};
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,

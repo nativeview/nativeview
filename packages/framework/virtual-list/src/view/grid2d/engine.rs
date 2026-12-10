@@ -6,7 +6,7 @@ use nativeview_reactive::{LocalSignal, batch, untrack};
 
 use crate::layout::{CellCoord, CellPin, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D};
 use crate::px::{Px16, Px16Sum};
-use crate::view::engine_types::{ScrollCommand, next_nonzero_seq};
+use crate::view::engine::types::{ScrollCommand, advance_scroll_seq};
 use crate::view::grid2d::controller::Grid2DControllerConfig;
 
 #[derive(Clone, Copy, Debug)]
@@ -157,7 +157,7 @@ impl Grid2DEngine {
         }
 
         let next_cmd = if emit_scroll_cmd {
-            self.req_seq = next_nonzero_seq(self.req_seq);
+            self.req_seq = advance_scroll_seq(self.req_seq);
             self.last_emitted_scroll = Some((self.scroll_x_px16, self.scroll_y_px16));
             ScrollCommand {
                 req_x: Some(self.scroll_x_px16.to_f32()),

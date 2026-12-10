@@ -11,13 +11,13 @@ use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
 
 use crate::anchor::{InitialAnchor, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::ItemKey;
-use crate::layout::{ItemCatalog, NavDirection, ScrollAlign, VirtualLayout};
+use crate::layout::{NavDirection, ScrollAlign, VirtualLayout};
 use crate::px::Px16Sum;
 use crate::recycle::AssignedSlot;
 use crate::size_model::ItemLoadState;
 use crate::view::config::VirtualListControllerConfig;
-use crate::view::engine_ops::ControllerEngine;
-use crate::view::engine_types::{
+use crate::view::engine::ops::ControllerEngine;
+use crate::view::engine::types::{
     ControllerSignals, ScrollCommand, SpacerSnapshot, sanitize_nonneg_f64,
 };
 
@@ -84,7 +84,7 @@ impl VirtualListController {
             visible_keys: LocalSignal::new(Vec::with_capacity(64)),
             slot_order: LocalSignal::new(Vec::with_capacity(64)),
             sticky_placements: LocalSignal::new(Vec::with_capacity(8)),
-            sticky_scroll_px: LocalSignal::new(0.0),
+            sticky_scroll_px16: LocalSignal::new(Px16Sum::ZERO),
         };
         Self {
             engine: StoredValue::new(engine_val),
@@ -339,16 +339,12 @@ impl VirtualListController {
     pub fn invalidate_item(self, key: ItemKey) {
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(0);
-            let _ = eng.sizes.cache_mut().remove(key);
             if let Some(idx) = eng.resolve_key(key, 0, 0) {
-                let est = eng.sizes.default_estimate();
-                let item_type = eng.catalog().item_type(idx);
-                let _ =
-                    eng.sizes
-                        .record_measurement(idx, key, item_type, est, ItemLoadState::Loading);
-                eng.sizes.set_load_state(idx, ItemLoadState::Ready);
+                let _ = eng.sizes.clear_measurement(idx, key);
                 let budget = eng.chunk_budget();
                 let _ = eng.layout.on_item_measured(idx, &eng.sizes, budget);
+            } else {
+                let _ = eng.sizes.cache_mut().remove(key);
             }
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Measurement, now, false)
         });

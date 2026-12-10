@@ -8,7 +8,7 @@ use crate::layout::{
     CellCoord, CellPin, Direction, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
 };
 use crate::px::{Px16, Px16Sum};
-use crate::view::engine_types::{ScrollCommand, sanitize_nonneg_f64};
+use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::grid2d::engine::{CellSignals, Grid2DEngine, Grid2DSignals};
 
 /// Configuration for [`VirtualGrid2DController::new`].

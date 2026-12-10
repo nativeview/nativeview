@@ -29,7 +29,7 @@ use crate::anchor::UserScrollState;
 use crate::layout::{Axis, Direction};
 use crate::sticky::StickyMode;
 use crate::view::aria::{AriaConfig, build_container_aria};
-use crate::view::engine_types::ScrollCommand;
+use crate::view::engine::types::ScrollCommand;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, build_sliver_sticky_overlay,
 };

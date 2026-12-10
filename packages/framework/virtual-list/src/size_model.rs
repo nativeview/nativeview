@@ -328,6 +328,13 @@ impl SizeModel {
         true
     }
 
+    /// Clears any cached and in-tree measurement for `(index, key)`, reverting `index` to its
+    /// dynamic estimate so the next layout pass re-measures cleanly.
+    pub fn clear_measurement(&mut self, index: usize, key: ItemKey) -> bool {
+        let _ = self.cache.remove(key);
+        self.tree.clear_measured(index)
+    }
+
     /// Read-only access to the underlying [`FenwickSizeTree`].
     #[inline(always)]
     pub fn tree(&self) -> &FenwickSizeTree {

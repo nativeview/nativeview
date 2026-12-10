@@ -12,8 +12,8 @@ use crate::sliver::{
     SliverAnchorSnapshot, SliverCatalogProvider, SliverCoordinator, SliverCoordinatorConfig,
     SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
 };
-use crate::view::engine_types::{
-    CallbackCatalog, ScrollCommand, next_nonzero_seq, resolve_key_index,
+use crate::view::engine::types::{
+    CallbackCatalog, ScrollCommand, advance_scroll_seq, resolve_key_index,
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
@@ -250,7 +250,7 @@ impl SliverEngine {
         }
 
         let next_cmd = if emit_scroll_cmd {
-            self.req_seq = next_nonzero_seq(self.req_seq);
+            self.req_seq = advance_scroll_seq(self.req_seq);
             self.last_emitted_scroll = Some(self.scroll_px16);
             let target = self.scroll_px16.to_f32();
             match self.config.axis {

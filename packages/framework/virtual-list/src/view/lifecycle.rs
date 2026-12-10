@@ -80,7 +80,7 @@ pub fn use_recycling_state<T: 'static>(
             }
         });
         if recycled {
-            state.set(init());
+            state.set(untrack(&init));
         }
     });
     state

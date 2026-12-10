@@ -23,7 +23,7 @@ use nativeview_view::{
 
 use crate::layout::{Axis, CellCoord, CellPin, Direction, NavDirection, ScrollAlign};
 use crate::view::aria::{AriaConfig, build_container_aria};
-use crate::view::engine_types::ScrollCommand;
+use crate::view::engine::types::ScrollCommand;
 use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
 use crate::view::rows::key_to_nav_direction;
 

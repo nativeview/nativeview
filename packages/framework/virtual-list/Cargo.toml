@@ -56,6 +56,10 @@ name = "view_integration"
 required-features = ["view"]
 
 [[test]]
+name = "view_regressions"
+required-features = ["view"]
+
+[[test]]
 name = "view_zero_alloc"
 required-features = ["view"]
 

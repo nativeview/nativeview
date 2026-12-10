@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use nativeview_reactive::{Callback, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Position, Transform};
+use nativeview_tables::tables::{Display, PointerEvents, Position, Transform};
 use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, table_effect};
 
 use crate::estimator::ItemKey;
 use crate::layout::{Axis, Direction};
+use crate::px::PX16_SCALE;
 use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::controller::VirtualListController;
 
@@ -34,7 +35,7 @@ pub(crate) fn build_sticky_overlay(
     let direction = cfg.direction;
     let signals = controller.signals();
     let placements_sig = signals.sticky_placements;
-    let scroll_px_sig = signals.sticky_scroll_px;
+    let scroll_px16_sig = signals.sticky_scroll_px16;
 
     let pinned_keys = Memo::new(move || {
         placements_sig.with(|list| list.iter().map(|p| p.key).collect::<Vec<ItemKey>>())
@@ -90,7 +91,7 @@ pub(crate) fn build_sticky_overlay(
                 match p {
                     Some(pl) => {
                         let depth_z = 1i32.saturating_add(i32::from(pl.stack_depth));
-                        base.z_index(depth_z)
+                        base.z_index(depth_z).pointer_events(PointerEvents::Auto)
                     }
                     None => base.display(Display::None),
                 }
@@ -100,8 +101,8 @@ pub(crate) fn build_sticky_overlay(
                     let Some(pl) = placement_memo.get() else {
                         return 0.0f32;
                     };
-                    let scroll_px = scroll_px_sig.get();
-                    pl.pinned_offset_px16.to_f32() - scroll_px
+                    let scroll_px16 = scroll_px16_sig.get();
+                    (pl.pinned_offset_px16.signed_diff(scroll_px16) as f32) / (PX16_SCALE as f32)
                 },
                 move |tx, node, &rel| match axis {
                     Axis::Vertical => {
@@ -133,7 +134,8 @@ pub(crate) fn build_sticky_overlay(
                 .inset_left_px(0.0)
                 .inset_right_px(0.0)
                 .inset_bottom_px(0.0)
-                .z_index(1);
+                .z_index(1)
+                .pointer_events(PointerEvents::None);
             if has_any {
                 base
             } else {

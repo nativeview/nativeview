@@ -2,19 +2,23 @@
 
 use crate::anchor::{ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::Axis;
+use crate::layout::{Axis, Direction, ItemCatalog};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::sticky::StickySpec;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::controller::VirtualListController;
-use crate::view::engine_types::{ControllerCallbacks, ControllerSignals, MountedItemInit};
+use crate::view::engine::types::{ControllerCallbacks, ControllerSignals, MountedItemInit};
 use crate::view::lifecycle::{KeyedRowSignals, RecycledSlotSignals};
 
 impl VirtualListController {
     pub(crate) fn config(self) -> VirtualListControllerConfig {
         self.engine.with(|eng| eng.config)
+    }
+
+    pub(crate) fn has_fixed_item_size(self) -> bool {
+        self.engine.with(|eng| eng.fixed_item_size_px16.is_some())
     }
 
     pub(crate) fn signals(self) -> ControllerSignals {
@@ -93,20 +97,62 @@ impl VirtualListController {
         deferred.flush();
     }
 
+    pub(crate) fn on_pointer_down(self) {
+        self.engine.with_mut(|eng| {
+            eng.drag_moved_since_down = false;
+            eng.anchor.set_user_state(UserScrollState::Dragging);
+        });
+    }
+
+    pub(crate) fn on_pointer_up_or_cancel(self) {
+        let deferred = self.engine.with_mut(|eng| {
+            if eng.anchor.session().user_state != UserScrollState::Dragging {
+                return Default::default();
+            }
+            let moved = eng.drag_moved_since_down;
+            eng.drag_moved_since_down = false;
+            if moved {
+                eng.anchor.set_user_state(UserScrollState::Flinging);
+                Default::default()
+            } else {
+                let now = eng.now_or_step(0);
+                eng.anchor.set_user_state(UserScrollState::Idle);
+                eng.velocity.reset();
+                eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
+            }
+        });
+        deferred.flush();
+    }
+
     pub(crate) fn on_host_scroll(self, visual_offset_px: f64, now_ms: u64) {
         let deferred = self.engine.with_mut(|eng| {
             let now = eng.now_or_step(now_ms);
-            let signed_px = if visual_offset_px.is_finite() {
+            let raw_px = if visual_offset_px.is_finite() {
                 visual_offset_px
             } else {
                 0.0
+            };
+            let signed_px = if eng.layout.axis() == Axis::Horizontal
+                && eng.layout.direction() == Direction::Rtl
+            {
+                -raw_px
+            } else {
+                raw_px
             };
             if eng.anchor.session().user_state == UserScrollState::Idle
                 && let Some(emitted) = eng.last_emitted_visual_scroll
             {
                 let cur_vis = Px16Sum::from_f64(signed_px.max(0.0));
-                if cur_vis.abs_diff(emitted).raw() <= Px16::HYSTERESIS.raw() as u64 {
+                if cur_vis.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw()) {
                     eng.last_emitted_visual_scroll = None;
+                    if eng.anchor.reveal_phase() == RevealPhase::Settling {
+                        return eng.reconcile_and_sync(
+                            self.signals,
+                            ReconcileTrigger::Tick,
+                            now,
+                            false,
+                        );
+                    }
                     return Default::default();
                 }
             }
@@ -127,8 +173,18 @@ impl VirtualListController {
                 Px16Sum(logical_signed_px16 as u64)
             };
             let _ = eng.velocity.record(clamped_logical, now);
-            let user_state = eng.anchor.session().user_state;
-            eng.anchor.on_user_scroll(user_state, logical_signed_px16);
+            let prev_signed = eng.anchor.session().scroll_signed_px16;
+            let moved = logical_signed_px16 != prev_signed;
+            let cur_state = eng.anchor.session().user_state;
+            if cur_state == UserScrollState::Dragging && moved {
+                eng.drag_moved_since_down = true;
+            }
+            let next_state = if cur_state == UserScrollState::Idle && moved {
+                UserScrollState::Flinging
+            } else {
+                cur_state
+            };
+            eng.anchor.on_user_scroll(next_state, logical_signed_px16);
             eng.reconcile_and_sync(self.signals, ReconcileTrigger::Tick, now, false)
         });
         deferred.flush();
@@ -149,6 +205,9 @@ impl VirtualListController {
             if eng.fixed_item_size_px16.is_some() || eng.callbacks.get_item_size.is_some() {
                 return Default::default();
             }
+            if index >= eng.sizes.len() || eng.catalog().key(index) != key {
+                return Default::default();
+            }
             let measured_px = match eng.layout.axis() {
                 Axis::Vertical => height,
                 Axis::Horizontal => width,
@@ -163,7 +222,11 @@ impl VirtualListController {
                 Px16::from_f32_item(measured_px),
                 load_state,
             );
-            if !outcome.changed && eng.anchor.reveal_phase() == RevealPhase::Revealed {
+            if !outcome.changed
+                && eng.anchor.reveal_phase() == RevealPhase::Revealed
+                && !eng.anchor.is_scroll_to_active()
+                && !eng.anchor.is_web_lock_active()
+            {
                 return Default::default();
             }
             if outcome.changed {

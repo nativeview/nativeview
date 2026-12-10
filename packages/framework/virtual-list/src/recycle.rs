@@ -177,6 +177,16 @@ impl RenderStack {
         }
     }
 
+    /// Returns `(item_type, recycle_epoch)` if `slot_id` currently resides in the retired free pool.
+    pub fn pooled_slot_meta(&self, slot_id: SlotId) -> Option<(ItemType, u32)> {
+        for &(item_type, ref pool) in &self.free_pools {
+            if let Some(entry) = pool.iter().find(|e| e.slot_id == slot_id) {
+                return Some((item_type, entry.recycle_epoch));
+            }
+        }
+        None
+    }
+
     /// Empties all free pools while keeping active slots intact.
     pub fn clear_pool(&mut self) {
         for (_, pool) in &mut self.free_pools {
