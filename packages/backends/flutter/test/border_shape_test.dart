@@ -302,5 +302,69 @@ void main() {
       final built = sb2.build();
       built.dispose();
     });
+
+    test('collapsed inner path (border >= min(w, h) / 2) hides clipped children and inset shadows', () async {
+      // `BoxShape::Capsule`: the kernel emits no inner path once the inset reaches half the box.
+      final capsule = Uint8List.fromList([3, 0, 0, 0]);
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 160, 120));
+      final card = b.node(const Rect.fromLTWH(20, 20, 120, 60), parent: root);
+      final child = b.node(const Rect.fromLTWH(20, 20, 120, 60), parent: card);
+      _fill(b, root, packRgba(255, 255, 255));
+      _fill(b, child, packRgba(0, 255, 0));
+      b
+        ..bits(visualShape, card, VisualTable.borderShape, 30)
+        ..bits(visualShape, card, VisualTable.boxShadows, 31)
+        // Translucent border: anything painted below it (child, inset shadow) would show through.
+        ..bits(visualShape, card, VisualTable.borderColor, packRgba(0, 0, 255, 64))
+        ..f32(visualShape, card, VisualTable.borderWidth, 30.0)
+        ..bits(visualShape, card, VisualTable.overflowX, NvOverflow.clip)
+        ..bits(visualShape, card, VisualTable.overflowY, NvOverflow.clip);
+      final payloads = <int, (Key64, Uint8List)>{
+        30: (VisualTable.borderShapeResourceKind, capsule),
+        31: (
+          VisualTable.boxShadowsResourceKind,
+          encodeBoxShadows([
+            NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 0, color: packRgba(255, 0, 0), inset: true),
+          ]),
+        ),
+      };
+      expect(resolver.resolve(capsule, 0, 0, 120, 60, 30,
+          moveTo: (_, __) {}, lineTo: (_, __) {}, cubicTo: (_, __, ___, ____, _____, ______) {}, close: () {}),
+          isFalse, reason: 'the kernel collapses a 30px inset of a 60px-high box');
+      final px = await _paint(b, resolver, payloads: payloads);
+      for (var y = 20; y < 80; y += 2) {
+        for (var x = 20; x < 140; x += 2) {
+          final (r, g, _, _) = pixelAt(px, 160, x, y);
+          expect(g > 200 && r < 100, isFalse, reason: 'no green child pixel at ($x, $y)');
+          expect(r > 200 && g < 100, isFalse, reason: 'no red inset-shadow pixel at ($x, $y)');
+        }
+      }
+      // Border still paints (translucent blue over white) in the capsule body.
+      final (r, g, bl, _) = pixelAt(px, 160, 80, 50);
+      expect(bl, 255);
+      expect(r, lessThan(255));
+      expect(g, lessThan(255));
+    });
+
+    test('NvBoxShapePaths caches by content, evicts least recently used, and resets per resolver', () {
+      final cache = NvBoxShapePaths(capacity: 2);
+      final a = _encodeCheckBadgeCutoutCard();
+      const rect = Rect.fromLTWH(0, 0, 160, 120);
+      final p1 = cache.resolve(resolver, a, rect);
+      expect(p1, isNotNull);
+      expect(identical(cache.resolve(resolver, Uint8List.fromList(a), rect), p1), isTrue,
+          reason: 'equal content from a fresh payload view hits');
+      a[a.length - 1] ^= 0x01; // mutating the caller's bytes never corrupts the cached key
+      expect(identical(cache.resolve(resolver, _encodeCheckBadgeCutoutCard(), rect), p1), isTrue);
+      expect(cache.resolve(resolver, Uint8List.fromList([3, 0, 0, 0]), rect, insetPx: 60), isNull,
+          reason: 'collapsed capsule inset caches null');
+      final p2 = cache.resolve(resolver, _encodeCheckBadgeCutoutCard(), const Rect.fromLTWH(0, 0, 80, 60));
+      expect(cache.length, 2);
+      expect(identical(cache.resolve(resolver, _encodeCheckBadgeCutoutCard(), const Rect.fromLTWH(0, 0, 80, 60)), p2), isTrue);
+      expect(identical(cache.resolve(resolver, _encodeCheckBadgeCutoutCard(), rect), p1), isFalse,
+          reason: 'evicted entry resolves anew');
+      expect(cache.resolve(null, _encodeCheckBadgeCutoutCard(), rect), isNull);
+    });
   });
 }

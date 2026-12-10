@@ -111,6 +111,69 @@ Path? nvBoxShapePath(NvBoxShapeResolver? resolver, Uint8List bytes, Rect rect, {
   return ok ? p : null;
 }
 
+/// Bounded cache of resolved `nv.res.box_shape` paths keyed by shape content, rect, and inset.
+///
+/// Cached [Path]s are never mutated, so they are safe to retain in layers (`pushClipPath`);
+/// steady frames resolve nothing and allocate no [Path] or path-sink tear-offs.
+final class NvBoxShapePaths {
+  NvBoxShapePaths({this.capacity = 128});
+
+  final int capacity;
+  final Map<_ShapeKey, Path?> _paths = <_ShapeKey, Path?>{};
+  NvBoxShapeResolver? _resolver;
+
+  int get length => _paths.length;
+
+  /// [nvBoxShapePath], cached; `null` when inactive, invalid, or collapsed by [insetPx].
+  Path? resolve(NvBoxShapeResolver? resolver, Uint8List bytes, Rect rect, {double insetPx = 0.0}) {
+    if (resolver == null) return null;
+    if (!identical(resolver, _resolver)) {
+      _paths.clear();
+      _resolver = resolver;
+    }
+    final key = _ShapeKey(bytes, rect, insetPx);
+    if (_paths.containsKey(key)) {
+      // Re-insert: most recently used entries survive eviction.
+      final hit = _paths.remove(key);
+      return _paths[key] = hit;
+    }
+    if (_paths.length >= capacity) _paths.remove(_paths.keys.first);
+    return _paths[_ShapeKey.owned(key)] = nvBoxShapePath(resolver, bytes, rect, insetPx: insetPx);
+  }
+}
+
+final class _ShapeKey {
+  _ShapeKey(this.bytes, this.rect, this.inset) : hash = Object.hash(rect, inset, _contentHash(bytes));
+  _ShapeKey.owned(_ShapeKey k) : bytes = Uint8List.fromList(k.bytes), rect = k.rect, inset = k.inset, hash = k.hash;
+
+  final Uint8List bytes;
+  final Rect rect;
+  final double inset;
+  final int hash;
+
+  static int _contentHash(Uint8List b) {
+    var h = b.length;
+    for (var i = 0; i < b.length; i++) {
+      h = 0x1fffffff & (h * 31 + b[i]);
+    }
+    return h;
+  }
+
+  @override
+  int get hashCode => hash;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! _ShapeKey || other.hash != hash || other.rect != rect || other.inset != inset) return false;
+    final a = bytes, b = other.bytes;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+}
+
 /// Builds a [Path] for decoded [NvClipShapeView] inside [rect].
 Path nvClipShapePath(Rect rect, NvClipShapeView s) {
   final p = Path();
@@ -165,6 +228,19 @@ final class NvSceneEffectsPainter {
   final Paint _grad = Paint()..isAntiAlias = true;
   final Paint _fadeMask = Paint()..blendMode = BlendMode.dstIn;
 
+  /// Resolved `border_shape` paths shared by the scene painter and these effects.
+  final NvBoxShapePaths shapes = NvBoxShapePaths();
+
+  /// Scratch for shadow clip / ring paths: drawn straight onto a canvas (which copies them),
+  /// never retained by a layer, so one instance is rebuilt per shadow.
+  final Path _scratch = Path();
+
+  Path _evenOddRectMinus(Rect outer, Path hole) => _scratch
+    ..reset()
+    ..fillType = PathFillType.evenOdd
+    ..addRect(outer)
+    ..addPath(hole, Offset.zero);
+
   void paintFadingEdgeMask(
     Canvas canvas,
     Rect rect, {
@@ -199,7 +275,7 @@ final class NvSceneEffectsPainter {
         if ((rgba >>> 24) == 0) continue;
         final blur = shadows.blurRadius(i);
         final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-        final shadowPath = nvBoxShapePath(
+        final shadowPath = shapes.resolve(
           boxShapes,
           shapeBytes,
           rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
@@ -208,12 +284,8 @@ final class NvSceneEffectsPainter {
         if (shadowPath == null) continue;
         final reach = sigma * 3.0 + 2.0;
         final outerClip = shadowPath.getBounds().inflate(reach).expandToInclude(rect);
-        final outside = Path()
-          ..fillType = PathFillType.evenOdd
-          ..addRect(outerClip)
-          ..addPath(shapePath, Offset.zero);
         canvas.save();
-        canvas.clipPath(outside);
+        canvas.clipPath(_evenOddRectMinus(outerClip, shapePath));
         _shadow
           ..color = nvColor(rgba)
           ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
@@ -346,7 +418,7 @@ final class NvSceneEffectsPainter {
         if ((rgba >>> 24) == 0) continue;
         final blur = shadows.blurRadius(i);
         final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
-        final holePath = nvBoxShapePath(
+        final holePath = shapes.resolve(
           boxShapes,
           shapeBytes,
           rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
@@ -362,14 +434,10 @@ final class NvSceneEffectsPainter {
         } else {
           final outset = sigma * 4.0 + 4.0;
           final outerRect = rect.expandToInclude(holePath.getBounds()).inflate(outset);
-          final ring = Path()
-            ..fillType = PathFillType.evenOdd
-            ..addRect(outerRect)
-            ..addPath(holePath, Offset.zero);
           _shadow
             ..color = nvColor(rgba)
             ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
-          canvas.drawPath(ring, _shadow);
+          canvas.drawPath(_evenOddRectMinus(outerRect, holePath), _shadow);
           _shadow.maskFilter = null;
         }
         canvas.restore();
@@ -474,7 +542,7 @@ final class NvSceneEffectsPainter {
     final off = rawOff.isFinite ? rawOff : 0.0;
     final mid = off + ow * 0.5;
     if (borderShapeBytes != null && boxShapes != null) {
-      final path = nvBoxShapePath(boxShapes, borderShapeBytes, rect, insetPx: -mid);
+      final path = shapes.resolve(boxShapes, borderShapeBytes, rect, insetPx: -mid);
       if (path == null) return;
       outlinePaint
         ..strokeWidth = ow

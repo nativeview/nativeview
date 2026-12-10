@@ -257,7 +257,7 @@ final class NvScenePainter {
     final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
     final borderShapeBytes = vr >= 0 ? _borderShapeBytes(v!, vr) : null;
     final borderShapePath = (borderShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
-        ? nvBoxShapePath(_boxShapes, borderShapeBytes, rect) : null;
+        ? _effects.shapes.resolve(_boxShapes, borderShapeBytes, rect) : null;
     final continuous = borderShapePath == null && vr >= 0 && v!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous && radius > 0.0;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final shapePath = borderShapePath ?? (continuous ? nvBoxPath(rect, radius, true) : null);
@@ -266,15 +266,20 @@ final class NvScenePainter {
         ? nvClipShapePath(rect, clipShape) : null;
     final style = inherited.resolve(s, _typo, index);
 
+    // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
+    // it: there is no padding box, so inset shadows and clipped children paint nothing.
     Path? innerShapePath;
+    var innerResolved = false;
     Path? resolveInnerShapePath() {
       if (borderShapePath == null || borderShapeBytes == null) return shapePath;
-      if (innerShapePath != null) return innerShapePath;
+      if (innerResolved) return innerShapePath;
+      innerResolved = true;
       final bw = v!.f32(vr, VisualTable.borderWidth);
       return innerShapePath = (bw.isFinite && bw > 0.0)
-          ? (nvBoxShapePath(_boxShapes, borderShapeBytes, rect, insetPx: bw) ?? borderShapePath)
+          ? _effects.shapes.resolve(_boxShapes, borderShapeBytes, rect, insetPx: bw)
           : borderShapePath;
     }
+    final innerCollapsed = borderShapePath != null && resolveInnerShapePath() == null;
 
     void paintContent() {
       if (!hidden && rect.width > 0 && rect.height > 0) {
@@ -285,7 +290,7 @@ final class NvScenePainter {
         }
         final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
         if (vr >= 0 && !skipBoxChrome) _paintBackground(v!, vr, rect, rrect, shapePath);
-        if (shadows != null) {
+        if (shadows != null && !innerCollapsed) {
           _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows,
               innerShapePath: borderShapePath != null ? resolveInnerShapePath() : null,
               shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
@@ -364,6 +369,8 @@ final class NvScenePainter {
 
         if (!t.clipsChildren(index)) {
           paintKidsWithFade();
+        } else if (innerCollapsed) {
+          // No padding box to show clipped children in.
         } else if (_paintingContext case final pc?) {
           final childClip = resolveInnerShapePath();
           if (childClip != null) {
