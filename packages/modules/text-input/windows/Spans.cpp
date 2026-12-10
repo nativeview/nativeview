@@ -97,7 +97,7 @@ bool ensure_richedit_loaded() noexcept {
 
 void configure_richedit_hwnd(HWND hwnd, COLORREF bg) noexcept {
   if (hwnd == nullptr) return;
-  ::SendMessageW(hwnd, EM_SETEVENTMASK, 0, ENM_CHANGE);
+  ::SendMessageW(hwnd, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
   ::SendMessageW(hwnd, EM_SETTEXTMODE, TM_RICHTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE, 0);
   ::SendMessageW(hwnd, EM_SETBKGNDCOLOR, 0, static_cast<LPARAM>(bg));
 }

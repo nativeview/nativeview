@@ -15,9 +15,13 @@ void test_core_first_include_order() {
   static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 17u);
   static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
+  static_assert(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE == 5);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
+  static_assert(NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE == 32u);
   static_assert(nv::text_input::event_set_bit(NV_TEXT_INPUT_EVENT_COMPOSITION_END) ==
                 NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
+  static_assert(nv::text_input::event_set_bit(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE) ==
+                NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE);
   static_assert(nv::text_input::effective_input_mode(NV_INPUT_MODE_TEXT, NV_INPUT_KIND_EMAIL) ==
                 NV_INPUT_MODE_EMAIL);
   assert(NV_TABLE_TEXT_INPUT_DESC.words == 17u);

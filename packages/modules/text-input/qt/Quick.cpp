@@ -1,6 +1,7 @@
 // `nv.text_input` Qt Quick `NativeViewComponent` plugin (`QQuickPaintedItem`).
 #include <nv/text_input/qt/component.hpp>
 #include <nv/text_input/qt/spans.hpp>
+#include "Selection.hpp"
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/quick_item.hpp>
@@ -16,6 +17,7 @@
 #include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QPainter>
 #include <QQuickPaintedItem>
 #include <QString>
@@ -38,6 +40,7 @@ using nv::qt::QtQuickNativeViewComponent;
 using nv::qt::QtQuickSyncContext;
 using nv::qt::QtTextStyle;
 using nv::text_input::ControlledAnswer;
+using nv::text_input::ControlledSelection;
 using nv::text_input::ControlledText;
 using nv::text_input::TextInputSnapshot;
 
@@ -88,12 +91,26 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
       disabled_ = disabled;
       dirty = true;
     }
+    listens_selection_change_ = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+    bool sel_dirty = false;
     if (!composing_ && preedit_.isEmpty()) {
       if (control_.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return edit_.toStdString(); })) {
         const auto write = control_.host_write();
         edit_ = nv::qt::scene_string(snap.value, multiline_);
         caret_ = static_cast<int>(edit_.size());
+        anchor_ = caret_;
         dirty = true;
+      }
+      if (selection_.should_apply(snap.selection_gen)) {
+        const std::string displayed = edit_.toStdString();
+        const auto clamped =
+            nv::text_input::clamp_selection({snap.selection_start, snap.selection_end}, displayed);
+        const auto [a16, f16] = utf16_selection_from_utf8(displayed, clamped);
+        anchor_ = a16;
+        caret_ = f16;
+        selection_.record_applied(snap.selection_gen, clamped);
+        dirty = true;
+        sel_dirty = true;
       }
     }
     if (snap.spans_res != 0u || spans_.active) {
@@ -109,11 +126,12 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
       update_display_properties();
       update();
     }
-    if ((hints_changed || im_enabled_changed) && (focused_ || hasActiveFocus())) {
+    if ((hints_changed || im_enabled_changed || sel_dirty) && (focused_ || hasActiveFocus())) {
       if (QInputMethod* im = QGuiApplication::inputMethod()) {
         Qt::InputMethodQueries queries;
         if (hints_changed) queries |= Qt::ImHints;
         if (im_enabled_changed) queries |= Qt::ImEnabled;
+        if (sel_dirty) queries |= Qt::ImCursorPosition | Qt::ImAnchorPosition;
         im->update(queries);
       }
     }
@@ -128,7 +146,14 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
 
   void on_focus() {
     focused_ = true;
-    caret_ = static_cast<int>(edit_.size());
+    if (selection_.last_selection_gen() == 0u) {
+      caret_ = static_cast<int>(edit_.size());
+      anchor_ = caret_;
+    } else {
+      const int len = static_cast<int>(edit_.size());
+      caret_ = std::clamp(caret_, 0, len);
+      anchor_ = std::clamp(anchor_, 0, len);
+    }
     update();
   }
 
@@ -163,6 +188,16 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
     }
     const QFontMetricsF fm(style.font);
     const qreal line = fm.height();
+    const int anchor = std::clamp(anchor_, 0, static_cast<int>(shown.size()));
+    if (focused_ && anchor != caret && preedit_.isEmpty() && !multiline_) {
+      const int lo = std::min(anchor, caret);
+      const int hi = std::max(anchor, caret);
+      QColor sel_bg = style.color;
+      sel_bg.setAlphaF(std::max(0.15f, style.color.alphaF() * 0.25f));
+      const qreal sx0 = content.left() + fm.horizontalAdvance(shown.left(lo));
+      const qreal sx1 = content.left() + fm.horizontalAdvance(shown.left(hi));
+      p->fillRect(QRectF(sx0, content.top(), std::max(0.0, sx1 - sx0), line), sel_bg);
+    }
     if (!preedit_.isEmpty()) {
       const qreal x0 = content.left() + fm.horizontalAdvance(shown.left(caret));
       p->fillRect(QRectF(x0, content.top() + line - 1.0, fm.horizontalAdvance(preedit_), 1.0), style.color);
@@ -178,8 +213,8 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
     switch (query) {
       case Qt::ImEnabled: return !read_only_ && !disabled_;
       case Qt::ImSurroundingText: return QVariant(edit_);
-      case Qt::ImCursorPosition:
-      case Qt::ImAnchorPosition: return QVariant(caret_);
+      case Qt::ImCursorPosition: return QVariant(caret_);
+      case Qt::ImAnchorPosition: return QVariant(anchor_);
       case Qt::ImHints:
         return static_cast<int>(resolve_input_method_hints(secure_, multiline_, effective_mode_));
       case Qt::ImCursorRectangle: {
@@ -202,6 +237,8 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   }
 
   void apply_edit(const QString& text, int caret);
+  void emit_selection_change();
+  void set_user_selection(int anchor, int caret);
 
   QtQuickTextInputComponent* owner_;
   QtHost* host_;
@@ -212,10 +249,12 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   bool read_only_ = false;
   bool disabled_ = false;
   bool focused_ = false;
+  bool listens_selection_change_ = false;
   uint32_t max_length_ = 0u;
   QString placeholder_;
   QString edit_;
   int caret_ = 0;
+  int anchor_ = 0;
   QString preedit_;
   bool composing_ = false;
   bool pending_change_after_compose_ = false;
@@ -224,6 +263,7 @@ class NvQtQuickTextInputItem final : public QQuickPaintedItem {
   AppliedQtSpans spans_;
   nv::qt::TextLayoutCache layout_cache_;
   ControlledText control_;
+  ControlledSelection selection_;
   std::atomic<uint64_t> paint_count_{0u};
 
   friend class QtQuickTextInputComponent;
@@ -357,6 +397,26 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
   std::unordered_map<QQuickItem*, NvQtQuickTextInputItem*> by_item_;
 };
 
+void NvQtQuickTextInputItem::emit_selection_change() {
+  if (host_ == nullptr || owner_ == nullptr || composing_ || !preedit_.isEmpty() || !listens_selection_change_) return;
+  const std::string utf8 = edit_.toStdString();
+  const auto sel = utf8_selection_from_utf16(utf8, anchor_, caret_);
+  if (!selection_.on_host_selection(sel)) return;
+  (void)host_->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
+                                    nv::text_input::make_selection_payload(sel));
+}
+
+void NvQtQuickTextInputItem::set_user_selection(int anchor, int caret) {
+  const int len = static_cast<int>(edit_.size());
+  anchor_ = std::clamp(anchor, 0, len);
+  caret_ = std::clamp(caret, 0, len);
+  update();
+  if (QInputMethod* im = QGuiApplication::inputMethod()) {
+    im->update(Qt::ImCursorPosition | Qt::ImAnchorPosition);
+  }
+  emit_selection_change();
+}
+
 void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
   if (host_ == nullptr || owner_ == nullptr) return;
   QString next = text;
@@ -365,19 +425,25 @@ void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
   }
   edit_ = next;
   caret_ = std::clamp(caret, 0, static_cast<int>(next.size()));
+  anchor_ = caret_;
   update_display_properties();
   update();
-  QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
+  QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
 
   const uint32_t id = id_;
   QtHost* host = host_;
   QtQuickTextInputComponent* owner = owner_;
   const auto alive = host->alive_token();
   const std::string utf8 = next.toStdString();
-  (void)nv::text_input::dispatch_controlled_edit<NvQtQuickTextInputItem>(
+  const auto sel = utf8_selection_from_utf16(utf8, anchor_, caret_);
+  selection_.record_emitted(sel);
+  const auto sel_payload = nv::text_input::make_selection_payload(sel);
+  const uint32_t prev_sel_gen = selection_.last_selection_gen();
+  const auto res = nv::text_input::dispatch_controlled_edit<NvQtQuickTextInputItem>(
       control_, utf8,
       [&](std::string_view sent) {
-        return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent);
+        return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u,
+                                               sel_payload);
       },
       [&]() -> ControlledAnswer<NvQtQuickTextInputItem> {
         if (!alive->load(std::memory_order_acquire) || host->is_paired()) return {};
@@ -388,10 +454,23 @@ void NvQtQuickTextInputItem::apply_edit(const QString& text, int caret) {
       [](NvQtQuickTextInputItem& dst, std::string_view value) {
         dst.edit_ = nv::qt::scene_string(value, dst.multiline_);
         dst.caret_ = std::min(dst.caret_, static_cast<int>(dst.edit_.size()));
+        dst.anchor_ = dst.caret_;
         dst.update_display_properties();
         dst.update();
-        QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
+        QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
       });
+  if (res.written && alive->load(std::memory_order_acquire)) {
+    if (NvQtQuickTextInputItem* cur = owner->find_by_id(id);
+        cur != nullptr && cur->selection_.last_selection_gen() != prev_sel_gen &&
+        cur->selection_.last_selection_gen() != 0u) {
+      const std::string displayed = cur->edit_.toStdString();
+      const auto clamped = nv::text_input::clamp_selection(cur->selection_.last_selection(), displayed);
+      const auto [a16, f16] = utf16_selection_from_utf8(displayed, clamped);
+      cur->anchor_ = a16;
+      cur->caret_ = f16;
+      cur->update();
+    }
+  }
 }
 
 void NvQtQuickTextInputItem::on_blur() {
@@ -418,43 +497,45 @@ void NvQtQuickTextInputItem::on_blur() {
 
 void NvQtQuickTextInputItem::keyPressEvent(QKeyEvent* event) {
   if (event == nullptr) return;
-  if (read_only_ || disabled_) {
+  if (disabled_) {
     event->accept();
     return;
   }
   QString text = edit_;
-  const int caret = std::clamp(caret_, 0, static_cast<int>(text.size()));
+  const int len = static_cast<int>(text.size());
+  const int caret = std::clamp(caret_, 0, len);
+  const int anchor = std::clamp(anchor_, 0, len);
+  const int sel_lo = std::min(anchor, caret);
+  const int sel_hi = std::max(anchor, caret);
+  int next_anchor = anchor, next_caret = caret;
+  if (resolve_quick_nav_key(*event, text, anchor, caret, next_anchor, next_caret)) {
+    set_user_selection(next_anchor, next_caret);
+    event->accept();
+    return;
+  }
+  if (read_only_) {
+    event->accept();
+    return;
+  }
   switch (event->key()) {
-    case Qt::Key_Left:
-      caret_ = std::max(0, caret - 1);
-      update();
-      event->accept();
-      return;
-    case Qt::Key_Right:
-      caret_ = std::min(static_cast<int>(text.size()), caret + 1);
-      update();
-      event->accept();
-      return;
-    case Qt::Key_Home:
-      caret_ = 0;
-      update();
-      event->accept();
-      return;
-    case Qt::Key_End:
-      caret_ = static_cast<int>(text.size());
-      update();
-      event->accept();
-      return;
     case Qt::Key_Backspace:
-      if (caret > 0) {
-        text.remove(caret - 1, 1);
-        apply_edit(text, caret - 1);
+      if (sel_lo != sel_hi) {
+        text.remove(sel_lo, sel_hi - sel_lo);
+        apply_edit(text, sel_lo);
+      } else if (caret > 0) {
+        const int prev = step_utf16_left(text, caret);
+        text.remove(prev, caret - prev);
+        apply_edit(text, prev);
       }
       event->accept();
       return;
     case Qt::Key_Delete:
-      if (caret < text.size()) {
-        text.remove(caret, 1);
+      if (sel_lo != sel_hi) {
+        text.remove(sel_lo, sel_hi - sel_lo);
+        apply_edit(text, sel_lo);
+      } else if (caret < len) {
+        const int next = step_utf16_right(text, caret);
+        text.remove(caret, next - caret);
         apply_edit(text, caret);
       }
       event->accept();
@@ -462,8 +543,9 @@ void NvQtQuickTextInputItem::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
       if (multiline_) {
-        text.insert(caret, QChar(u'\n'));
-        apply_edit(text, caret + 1);
+        if (sel_lo != sel_hi) text.remove(sel_lo, sel_hi - sel_lo);
+        text.insert(sel_lo, QChar(u'\n'));
+        apply_edit(text, sel_lo + 1);
       } else if (host_ != nullptr) {
         (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id_, NV_TEXT_INPUT_EVENT_SUBMIT,
                                                text.toStdString());
@@ -477,8 +559,9 @@ void NvQtQuickTextInputItem::keyPressEvent(QKeyEvent* event) {
     event->ignore();
     return;
   }
-  text.insert(caret, typed);
-  apply_edit(text, caret + static_cast<int>(typed.size()));
+  if (sel_lo != sel_hi) text.remove(sel_lo, sel_hi - sel_lo);
+  text.insert(sel_lo, typed);
+  apply_edit(text, sel_lo + static_cast<int>(typed.size()));
   event->accept();
 }
 
@@ -529,10 +612,11 @@ void NvQtQuickTextInputItem::inputMethodEvent(QInputMethodEvent* event) {
     if (now_composing) {
       cur->edit_ = text;
       cur->caret_ = next_caret;
+      cur->anchor_ = next_caret;
       cur->pending_change_after_compose_ = true;
       cur->update_display_properties();
       cur->update();
-      QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition);
+      QGuiApplication::inputMethod()->update(Qt::ImSurroundingText | Qt::ImCursorPosition | Qt::ImAnchorPosition);
       return;
     }
     cur->pending_change_after_compose_ = false;

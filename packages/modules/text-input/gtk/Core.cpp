@@ -1,5 +1,6 @@
 // `nv.text_input` GTK4 `NativeViewComponent` plugin (`GtkEntry` / `GtkTextView`).
 #include <nv/text_input/gtk/component.hpp>
+#include "Helpers.hpp"
 #include "Spans.hpp"
 
 #include <nv/text_input/controlled.hpp>
@@ -24,85 +25,9 @@ using nv::gtk::GtkNativeViewComponent;
 using nv::gtk::GtkNodeSemantics;
 using nv::gtk::NvGtkHost;
 using nv::text_input::ControlledAnswer;
+using nv::text_input::ControlledSelection;
 using nv::text_input::ControlledText;
 using nv::text_input::TextInputSnapshot;
-
-GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::SceneTables& tables,
-                               uint32_t index, bool is_search) noexcept {
-  if (const NvNodeRow* row = scene.row(index)) {
-    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
-      if (const auto r = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE)) {
-        return nv::gtk::aria_role_to_gtk(static_cast<uint8_t>(*r));
-      }
-    }
-  }
-  return is_search ? GTK_ACCESSIBLE_ROLE_SEARCH_BOX : GTK_ACCESSIBLE_ROLE_TEXT_BOX;
-}
-
-GtkInputPurpose resolve_input_purpose(const TextInputSnapshot& snap) noexcept {
-  if (snap.effective_secure()) return GTK_INPUT_PURPOSE_PASSWORD;
-  switch (snap.effective_mode()) {
-    case NV_INPUT_MODE_EMAIL: return GTK_INPUT_PURPOSE_EMAIL;
-    case NV_INPUT_MODE_TEL: return GTK_INPUT_PURPOSE_PHONE;
-    case NV_INPUT_MODE_URL: return GTK_INPUT_PURPOSE_URL;
-    case NV_INPUT_MODE_NUMERIC: return GTK_INPUT_PURPOSE_DIGITS;
-    case NV_INPUT_MODE_DECIMAL: return GTK_INPUT_PURPOSE_NUMBER;
-    default: return GTK_INPUT_PURPOSE_FREE_FORM;
-  }
-}
-
-GtkIMContext* find_widget_im_context(GtkWidget* widget, bool multiline) noexcept {
-  if (widget == nullptr) return nullptr;
-  GtkWidget* owner = widget;
-  if (!multiline) {
-    if (GtkEditable* del = gtk_editable_get_delegate(GTK_EDITABLE(widget)); del != nullptr && GTK_IS_WIDGET(del)) {
-      owner = GTK_WIDGET(del);
-    }
-  }
-  GListModel* controllers = gtk_widget_observe_controllers(owner);
-  if (controllers == nullptr) return nullptr;
-  GtkIMContext* found = nullptr;
-  const guint n = g_list_model_get_n_items(controllers);
-  for (guint i = 0u; i < n; ++i) {
-    gpointer item = g_list_model_get_item(controllers, i);
-    if (item != nullptr) {
-      if (GTK_IS_EVENT_CONTROLLER_KEY(item)) {
-        if (GtkIMContext* im = gtk_event_controller_key_get_im_context(GTK_EVENT_CONTROLLER_KEY(item))) {
-          found = im;
-        }
-      }
-      g_object_unref(item);
-      if (found != nullptr) break;
-    }
-  }
-  g_object_unref(controllers);
-  return found;
-}
-
-std::string read_widget_text(GtkWidget* widget, bool multiline) {
-  if (widget == nullptr) return {};
-  if (multiline) {
-    GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget));
-    GtkTextIter start, end;
-    gtk_text_buffer_get_bounds(buf, &start, &end);
-    gchar* raw = gtk_text_buffer_get_text(buf, &start, &end, FALSE);
-    std::string out = raw != nullptr ? raw : "";
-    g_free(raw);
-    return out;
-  }
-  const char* raw = gtk_editable_get_text(GTK_EDITABLE(widget));
-  return raw != nullptr ? raw : "";
-}
-
-void write_widget_text(GtkWidget* widget, bool multiline, std::string_view text) {
-  if (widget == nullptr) return;
-  const std::string value(text);
-  if (multiline) {
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(widget)), value.c_str(), -1);
-  } else {
-    gtk_editable_set_text(GTK_EDITABLE(widget), value.c_str());
-  }
-}
 
 class GtkTextInputComponent final : public GtkNativeViewComponent {
  public:
@@ -115,13 +40,17 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     bool secure = false;
     bool disabled = false;
     bool read_only = false;
+    bool listens_selection_change = false;
     uint32_t spans_res = 0u;
     AppliedGtkSpans spans;
     gulong changed_handler = 0u;
     gulong activate_handler = 0u;
+    gulong cursor_handler = 0u;
+    gulong bound_handler = 0u;
     gulong realize_handler = 0u;
     GtkIMContext* im_context = nullptr;
     ControlledText text;
+    ControlledSelection selection;
     std::string preedit;
     bool composing = false;
     bool pending_change_after_compose = false;
@@ -176,11 +105,18 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       field->widget = w;
       field->multiline = multiline;
       if (multiline) {
-        field->changed_handler = g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w)), "changed",
-                                                  host::to_gcallback(&on_buffer_changed), field.get());
+        GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
+        field->changed_handler =
+            g_signal_connect(buf, "changed", host::to_gcallback(&on_buffer_changed), field.get());
+        field->cursor_handler =
+            g_signal_connect(buf, "mark-set", host::to_gcallback(&on_buffer_mark_set), field.get());
       } else {
         field->changed_handler = g_signal_connect(w, "changed", host::to_gcallback(&on_entry_changed), field.get());
         field->activate_handler = g_signal_connect(w, "activate", host::to_gcallback(&on_entry_activate), field.get());
+        field->cursor_handler =
+            g_signal_connect(w, "notify::cursor-position", host::to_gcallback(&on_entry_selection), field.get());
+        field->bound_handler =
+            g_signal_connect(w, "notify::selection-bound", host::to_gcallback(&on_entry_selection), field.get());
       }
       attach_im_context(*field);
       by_widget_[w] = field.get();
@@ -212,6 +148,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       f.disabled = disabled;
       f.read_only = snap.read_only;
       f.secure = snap.effective_secure();
+      f.listens_selection_change = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
       f.spans_res = snap.spans_res;
 
       const GtkInputPurpose purpose = resolve_input_purpose(snap);
@@ -263,6 +200,16 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
                                                [&] { return read_widget_text(f.widget, f.multiline); })) {
           const auto write = f.text.host_write();
           write_widget_text(f.widget, f.multiline, snap.value);
+        }
+        if (f.selection.should_apply(snap.selection_gen)) {
+          const std::string displayed = read_widget_text(f.widget, f.multiline);
+          const auto clamped =
+              nv::text_input::clamp_selection({snap.selection_start, snap.selection_end}, displayed);
+          {
+            const auto write = f.text.host_write();
+            write_gtk_selection(f.widget, f.multiline, displayed, clamped);
+          }
+          f.selection.record_applied(snap.selection_gen, read_gtk_selection(f.widget, f.multiline, displayed));
         }
         sync_field_spans(f);
       }
@@ -364,6 +311,15 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       g_signal_handler_disconnect(source, f.changed_handler);
       f.changed_handler = 0u;
     }
+    if (f.cursor_handler != 0u && f.widget != nullptr) {
+      GObject* source = f.multiline ? G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(f.widget))) : G_OBJECT(f.widget);
+      g_signal_handler_disconnect(source, f.cursor_handler);
+      f.cursor_handler = 0u;
+    }
+    if (f.bound_handler != 0u && f.widget != nullptr) {
+      g_signal_handler_disconnect(f.widget, f.bound_handler);
+      f.bound_handler = 0u;
+    }
     if (f.activate_handler != 0u && f.widget != nullptr) {
       g_signal_handler_disconnect(f.widget, f.activate_handler);
       f.activate_handler = 0u;
@@ -416,14 +372,18 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   void edit_text(Field& f) {
     if (f.host == nullptr) return;
     const std::string current = read_widget_text(f.widget, f.multiline);
+    const auto sel = read_gtk_selection(f.widget, f.multiline, current);
+    f.selection.record_emitted(sel);
+    const auto sel_payload = nv::text_input::make_selection_payload(sel);
+    const uint32_t prev_sel_gen = f.selection.last_selection_gen();
     const uint32_t id = f.id;
     NvGtkHost* host = f.host;
     const auto alive = host->alive_token();
-    (void)nv::text_input::dispatch_controlled_edit<Field>(
+    const auto res = nv::text_input::dispatch_controlled_edit<Field>(
         f.text, current,
         [&](std::string_view sent) {
           return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent);
+                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u, sel_payload);
         },
         [&]() -> ControlledAnswer<Field> {
           if (!alive->load(std::memory_order_acquire) || host->is_paired()) return {};
@@ -432,6 +392,28 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
           return {cur, &cur->text, cur->text.app_value()};
         },
         [](Field& dst, std::string_view value) { write_widget_text(dst.widget, dst.multiline, value); });
+    if (res.written && alive->load(std::memory_order_acquire)) {
+      if (Field* cur = find_by_id(id);
+          cur != nullptr && cur->selection.last_selection_gen() != prev_sel_gen &&
+          cur->selection.last_selection_gen() != 0u) {
+        const std::string displayed = read_widget_text(cur->widget, cur->multiline);
+        const auto clamped = nv::text_input::clamp_selection(cur->selection.last_selection(), displayed);
+        const auto write = cur->text.host_write();
+        write_gtk_selection(cur->widget, cur->multiline, displayed, clamped);
+      }
+    }
+  }
+
+  void handle_selection_changed(Field& f) {
+    if (f.text.writing() || f.composing || f.preedit_ended_awaiting_commit || !f.listens_selection_change ||
+        f.host == nullptr || f.host->is_syncing()) {
+      return;
+    }
+    const std::string displayed = read_widget_text(f.widget, f.multiline);
+    const auto sel = read_gtk_selection(f.widget, f.multiline, displayed);
+    if (!f.selection.on_host_selection(sel)) return;
+    (void)f.host->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
+                                       nv::text_input::make_selection_payload(sel));
   }
 
   void flush_pending_preedit_end(uint32_t id) {
@@ -587,6 +569,15 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   static void on_entry_activate(GtkEntry*, gpointer data) {
     auto* f = static_cast<Field*>(data);
     f->owner->handle_activate(*f);
+  }
+  static void on_entry_selection(GObject*, GParamSpec*, gpointer data) {
+    auto* f = static_cast<Field*>(data);
+    f->owner->handle_selection_changed(*f);
+  }
+  static void on_buffer_mark_set(GtkTextBuffer* buf, const GtkTextIter*, GtkTextMark* mark, gpointer data) {
+    if (mark != gtk_text_buffer_get_insert(buf) && mark != gtk_text_buffer_get_selection_bound(buf)) return;
+    auto* f = static_cast<Field*>(data);
+    f->owner->handle_selection_changed(*f);
   }
   static void on_realize(GtkWidget*, gpointer data) {
     auto* f = static_cast<Field*>(data);

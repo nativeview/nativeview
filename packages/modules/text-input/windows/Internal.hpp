@@ -37,6 +37,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   struct Field {
     nv::text_input::TextInputSnapshot snap;
     nv::text_input::ControlledText control;
+    nv::text_input::ControlledSelection selection;
     AppliedWinSpans spans;
     bool composing = false;
     bool pending_change_after_compose = false;
@@ -115,8 +116,14 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   void update_hwnd(uint32_t node_id, Field& f, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame,
                    float scale);
   void sync_field_spans(uint32_t node_id, Field& f, bool force_apply = false);
+  [[nodiscard]] nv::text_input::TextSelection read_control_selection(const Field& f,
+                                                                     std::string_view displayed_lf) const noexcept;
+  void apply_control_selection(Field& f, std::string_view displayed_lf, nv::text_input::TextSelection clamped) noexcept;
+  void sync_controlled_selection(Field& f);
+  void maybe_emit_selection_change(uint32_t id, HWND control);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);
+  bool on_notify(LPARAM lparam);
   HBRUSH on_ctl_color(HDC dc, HWND control);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);

@@ -1,4 +1,4 @@
-// Portable text and UTF-16/CRLF selection offset helpers shared by text-input leaves and tests.
+// Portable text, selection, and UTF-8/UTF-16/UTF-32/CRLF offset helpers shared by text-input leaves and tests.
 #pragma once
 
 #include <algorithm>
@@ -31,14 +31,95 @@ namespace nv::text_input {
   return out;
 }
 
+/// Returns the byte length of the UTF-8 code point starting at `pos`, clamped to `utf8.size()`.
+[[nodiscard]] constexpr size_t utf8_codepoint_len(std::string_view utf8, size_t pos) noexcept {
+  if (pos >= utf8.size()) return 0u;
+  const auto lead = static_cast<unsigned char>(utf8[pos]);
+  size_t step = 1u;
+  if ((lead & 0x80u) == 0u) {
+    step = 1u;
+  } else if ((lead & 0xE0u) == 0xC0u) {
+    step = 2u;
+  } else if ((lead & 0xF0u) == 0xE0u) {
+    step = 3u;
+  } else if ((lead & 0xF8u) == 0xF0u) {
+    step = 4u;
+  }
+  return std::min(step, utf8.size() - pos);
+}
+
+/// Floors `byte_offset` down to a valid UTF-8 code-point boundary in `utf8` (matching Rust
+/// `str::floor_char_boundary(byte_offset.min(utf8.len()))`).
+[[nodiscard]] constexpr size_t floor_utf8_char_boundary(std::string_view utf8, size_t byte_offset) noexcept {
+  size_t idx = std::min(byte_offset, utf8.size());
+  while (idx > 0u && idx < utf8.size() && (static_cast<unsigned char>(utf8[idx]) & 0xC0u) == 0x80u) {
+    --idx;
+  }
+  return idx;
+}
+
+/// Converts a UTF-8 byte offset in `utf8` to a UTF-16 code-unit offset with zero allocations.
+/// Out-of-bounds or mid-codepoint offsets clamp down via `floor_utf8_char_boundary`.
+[[nodiscard]] constexpr size_t utf8_byte_to_utf16_offset(std::string_view utf8, size_t byte_offset) noexcept {
+  const size_t clamped = floor_utf8_char_boundary(utf8, byte_offset);
+  size_t i = 0u, u16 = 0u;
+  while (i < clamped) {
+    const size_t step = utf8_codepoint_len(utf8, i);
+    if (step == 0u || i + step > clamped) break;
+    u16 += (step == 4u ? 2u : 1u);
+    i += step;
+  }
+  return u16;
+}
+
+/// Converts a UTF-16 code-unit offset in `utf8` to a canonical UTF-8 byte offset with zero
+/// allocations. Mid-surrogate offsets clamp down to the scalar's start byte; out-of-bounds clamp
+/// to `utf8.size()`.
+[[nodiscard]] constexpr size_t utf16_offset_to_utf8_byte(std::string_view utf8, size_t utf16_offset) noexcept {
+  size_t i = 0u, u16 = 0u;
+  while (i < utf8.size()) {
+    if (u16 >= utf16_offset) return i;
+    const size_t step = utf8_codepoint_len(utf8, i);
+    const size_t units = (step == 4u ? 2u : 1u);
+    if (u16 + units > utf16_offset) return i;
+    u16 += units;
+    i += step;
+  }
+  return utf8.size();
+}
+
+/// Converts a UTF-8 byte offset in `utf8` into a Unicode scalar-value (`char` / UTF-32) index.
+/// Out-of-bounds and mid-codepoint offsets clamp down via `floor_utf8_char_boundary`.
+[[nodiscard]] constexpr size_t utf8_byte_to_char_index(std::string_view utf8, size_t byte_offset) noexcept {
+  const size_t clamped = floor_utf8_char_boundary(utf8, byte_offset);
+  size_t i = 0u, chars = 0u;
+  while (i < clamped) {
+    const size_t step = utf8_codepoint_len(utf8, i);
+    if (step == 0u || i + step > clamped) break;
+    ++chars;
+    i += step;
+  }
+  return chars;
+}
+
+/// Converts a Unicode scalar-value (`char` / UTF-32) index in `utf8` into a UTF-8 byte offset.
+/// Out-of-bounds indices clamp to `utf8.size()`.
+[[nodiscard]] constexpr size_t char_index_to_utf8_byte(std::string_view utf8, size_t char_index) noexcept {
+  size_t i = 0u, chars = 0u;
+  while (i < utf8.size() && chars < char_index) {
+    i += utf8_codepoint_len(utf8, i);
+    ++chars;
+  }
+  return i;
+}
+
 /// Converts a Unicode scalar-value index in UTF-8 `utf8` into a UTF-16 code-unit offset.
-[[nodiscard]] inline size_t utf16_offset_for_char_index(std::string_view utf8, size_t target_chars) noexcept {
+[[nodiscard]] constexpr size_t utf16_offset_for_char_index(std::string_view utf8, size_t target_chars) noexcept {
   size_t i = 0u, chars = 0u, u16 = 0u;
   while (i < utf8.size() && chars < target_chars) {
-    const auto lead = static_cast<unsigned char>(utf8[i]);
-    const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
+    const size_t step = utf8_codepoint_len(utf8, i);
     u16 += step == 4u ? 2u : 1u;
-    i += std::min(step, utf8.size() - i);
+    i += step;
     ++chars;
   }
   return u16;
@@ -46,7 +127,7 @@ namespace nv::text_input {
 
 /// Maps a UTF-16 offset in `\n`-normalized `lf_utf8` to the UTF-16 offset in a Win32 multiline
 /// `EDIT` control whose bare `\n` line breaks are expanded to `\r\n`.
-[[nodiscard]] inline size_t crlf_utf16_offset_from_lf(std::string_view lf_utf8, size_t lf_u16) noexcept {
+[[nodiscard]] constexpr size_t crlf_utf16_offset_from_lf(std::string_view lf_utf8, size_t lf_u16) noexcept {
   size_t i = 0u, cur_lf = 0u, cur_crlf = 0u;
   while (i < lf_utf8.size() && cur_lf < lf_u16) {
     const auto lead = static_cast<unsigned char>(lf_utf8[i]);
@@ -56,12 +137,12 @@ namespace nv::text_input {
       ++i;
       continue;
     }
-    const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
+    const size_t step = utf8_codepoint_len(lf_utf8, i);
     const size_t units = step == 4u ? 2u : 1u;
     const size_t take = std::min(units, lf_u16 - cur_lf);
     cur_lf += take;
     cur_crlf += take;
-    i += std::min(step, lf_utf8.size() - i);
+    i += step;
   }
   return cur_crlf;
 }
@@ -69,7 +150,7 @@ namespace nv::text_input {
 /// Inverse of `crlf_utf16_offset_from_lf`: maps a Win32 multiline `EDIT` `EM_GETSEL` UTF-16 offset
 /// back to the UTF-16 offset in `\n`-normalized `lf_utf8` (an index between `\r` and `\n` snaps
 /// cleanly before `\n`).
-[[nodiscard]] inline size_t lf_utf16_offset_from_crlf(std::string_view lf_utf8, size_t crlf_u16) noexcept {
+[[nodiscard]] constexpr size_t lf_utf16_offset_from_crlf(std::string_view lf_utf8, size_t crlf_u16) noexcept {
   size_t i = 0u, cur_lf = 0u, cur_crlf = 0u;
   while (i < lf_utf8.size() && cur_crlf < crlf_u16) {
     const auto lead = static_cast<unsigned char>(lf_utf8[i]);
@@ -80,14 +161,29 @@ namespace nv::text_input {
       ++i;
       continue;
     }
-    const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
+    const size_t step = utf8_codepoint_len(lf_utf8, i);
     const size_t units = step == 4u ? 2u : 1u;
     const size_t take = std::min(units, crlf_u16 - cur_crlf);
     cur_lf += take;
     cur_crlf += take;
-    i += std::min(step, lf_utf8.size() - i);
+    i += step;
   }
   return cur_lf;
+}
+
+/// Converts a UTF-8 byte offset in `\n`-normalized `lf_utf8` to a Win32 control UTF-16 offset
+/// (`crlf = true` for plain multiline Win32 `EDIT`, `false` for single-line `EDIT` / `RICHEDIT50W`).
+[[nodiscard]] constexpr size_t utf8_byte_to_win32_utf16(std::string_view lf_utf8, size_t byte_offset,
+                                                        bool crlf) noexcept {
+  const size_t lf_u16 = utf8_byte_to_utf16_offset(lf_utf8, byte_offset);
+  return crlf ? crlf_utf16_offset_from_lf(lf_utf8, lf_u16) : lf_u16;
+}
+
+/// Converts a Win32 control UTF-16 offset back to a UTF-8 byte offset in `\n`-normalized `lf_utf8`.
+[[nodiscard]] constexpr size_t win32_utf16_to_utf8_byte(std::string_view lf_utf8, size_t ctrl_u16,
+                                                        bool crlf) noexcept {
+  const size_t lf_u16 = crlf ? lf_utf16_offset_from_crlf(lf_utf8, ctrl_u16) : ctrl_u16;
+  return utf16_offset_to_utf8_byte(lf_utf8, lf_u16);
 }
 
 /// Sentinel written into `NvEvent::payload[2]` when `payload[0..2]` carry an explicit
@@ -100,6 +196,8 @@ struct TextSelection {
   uint32_t focus = 0u;
 
   [[nodiscard]] constexpr bool is_collapsed() const noexcept { return anchor == focus; }
+  [[nodiscard]] constexpr uint32_t min_offset() const noexcept { return anchor <= focus ? anchor : focus; }
+  [[nodiscard]] constexpr uint32_t max_offset() const noexcept { return anchor <= focus ? focus : anchor; }
 
   [[nodiscard]] constexpr TextSelection ordered() const noexcept {
     return anchor <= focus ? *this : TextSelection{focus, anchor};
@@ -113,55 +211,12 @@ struct TextSelection {
   return {sel.anchor, sel.focus, kTextInputEventSelectionPresent, 0u, 0u, 0u};
 }
 
-/// Floors `byte_offset` down to a valid UTF-8 code-point boundary in `utf8` (matching Rust
-/// `str::floor_char_boundary(byte_offset.min(utf8.len()))`).
-[[nodiscard]] constexpr size_t floor_utf8_char_boundary(std::string_view utf8, size_t byte_offset) noexcept {
-  size_t idx = std::min(byte_offset, utf8.size());
-  while (idx > 0u && idx < utf8.size() && (static_cast<unsigned char>(utf8[idx]) & 0xC0u) == 0x80u) {
-    --idx;
-  }
-  return idx;
-}
-
 /// Clamps both `anchor` and `focus` of `sel` down to valid UTF-8 scalar boundaries in `utf8`.
 [[nodiscard]] constexpr TextSelection clamp_text_selection(std::string_view utf8, TextSelection sel) noexcept {
   return TextSelection{
       static_cast<uint32_t>(floor_utf8_char_boundary(utf8, sel.anchor)),
       static_cast<uint32_t>(floor_utf8_char_boundary(utf8, sel.focus)),
   };
-}
-
-/// Converts a UTF-8 byte offset in `utf8` to a UTF-16 code-unit offset with zero allocations.
-/// Out-of-bounds or mid-codepoint offsets clamp down via `floor_utf8_char_boundary`.
-[[nodiscard]] constexpr size_t utf8_byte_to_utf16_offset(std::string_view utf8, size_t byte_offset) noexcept {
-  const size_t clamped = floor_utf8_char_boundary(utf8, byte_offset);
-  size_t i = 0u, u16 = 0u;
-  while (i < clamped) {
-    const auto lead = static_cast<unsigned char>(utf8[i]);
-    const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
-    const size_t take = std::min(step, clamped - i);
-    u16 += (step == 4u && take == 4u) ? 2u : 1u;
-    i += take;
-  }
-  return u16;
-}
-
-/// Converts a UTF-16 code-unit offset in `utf8` to a canonical UTF-8 byte offset with zero
-/// allocations. Mid-surrogate offsets clamp down to the scalar's start byte; out-of-bounds clamp
-/// to `utf8.size()`.
-[[nodiscard]] constexpr size_t utf16_offset_to_utf8_byte(std::string_view utf8, size_t utf16_offset) noexcept {
-  size_t i = 0u, u16 = 0u;
-  while (i < utf8.size()) {
-    if (u16 >= utf16_offset) return i;
-    const auto lead = static_cast<unsigned char>(utf8[i]);
-    const size_t step = (lead & 0x80u) == 0u ? 1u : (lead & 0xE0u) == 0xC0u ? 2u : (lead & 0xF0u) == 0xE0u ? 3u : 4u;
-    const size_t take = std::min(step, utf8.size() - i);
-    const size_t units = (step == 4u && take == 4u) ? 2u : 1u;
-    if (u16 + units > utf16_offset) return i;
-    u16 += units;
-    i += take;
-  }
-  return utf8.size();
 }
 
 /// Converts a directional UTF-8 `TextSelection` into ordered UTF-16 `[start_u16, end_u16]`.

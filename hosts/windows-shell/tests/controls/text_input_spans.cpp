@@ -117,6 +117,16 @@ void test_windows_text_input_spans_binding_updates_and_password() {
   w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SPANS, 0u);
   flush(host);
   NV_CHECK(nv::text_input_windows::text_input_spans(tree, kInput) == nullptr);
+
+  // Selection table fields + `SelectionChange` event listener bit decode cleanly into `TextInputSnapshot`.
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 3u);
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 7u);
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 2u);
+  events(w, kInput, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE});
+  flush(host);
+  const auto* snap_sel = nv::text_input_windows::text_input_snapshot(tree, kInput);
+  NV_CHECK(snap_sel != nullptr && snap_sel->selection_start == 3u && snap_sel->selection_end == 7u &&
+           snap_sel->selection_gen == 2u && snap_sel->wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE));
 }
 
 void test_windows_sync_win_spans_empty_clamp_and_crlf() {

@@ -279,32 +279,131 @@ void test_text_offsets() {
   assert(lf_utf16_offset_from_crlf(emoji_lf, 4u) == 3u);
 
   // Canonical UTF-8 <-> UTF-16 selection offset helpers ("a🚀你b": 9 UTF-8 bytes, 5 UTF-16 units).
-  const std::string mixed = "a\xF0\x9F\x9A\x80\xE4\xBD\xA0" "b";
-  assert(utf8_byte_to_utf16_offset(mixed, 0u) == 0u);
-  assert(utf8_byte_to_utf16_offset(mixed, 1u) == 1u);
-  assert(utf8_byte_to_utf16_offset(mixed, 2u) == 1u);  // mid-emoji clamps down
-  assert(utf8_byte_to_utf16_offset(mixed, 4u) == 1u);
-  assert(utf8_byte_to_utf16_offset(mixed, 5u) == 3u);
-  assert(utf8_byte_to_utf16_offset(mixed, 7u) == 3u);  // mid-CJK clamps down
-  assert(utf8_byte_to_utf16_offset(mixed, 8u) == 4u);
-  assert(utf8_byte_to_utf16_offset(mixed, 9u) == 5u);
-  assert(utf8_byte_to_utf16_offset(mixed, 99u) == 5u);
+  const std::string apple_mixed = "a\xF0\x9F\x9A\x80\xE4\xBD\xA0" "b";
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 0u) == 0u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 1u) == 1u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 2u) == 1u);  // mid-emoji clamps down
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 4u) == 1u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 5u) == 3u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 7u) == 3u);  // mid-CJK clamps down
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 8u) == 4u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 9u) == 5u);
+  assert(utf8_byte_to_utf16_offset(apple_mixed, 99u) == 5u);
 
-  assert(utf16_offset_to_utf8_byte(mixed, 0u) == 0u);
-  assert(utf16_offset_to_utf8_byte(mixed, 1u) == 1u);
-  assert(utf16_offset_to_utf8_byte(mixed, 2u) == 1u);  // mid-surrogate clamps down
-  assert(utf16_offset_to_utf8_byte(mixed, 3u) == 5u);
-  assert(utf16_offset_to_utf8_byte(mixed, 4u) == 8u);
-  assert(utf16_offset_to_utf8_byte(mixed, 5u) == 9u);
-  assert(utf16_offset_to_utf8_byte(mixed, 99u) == 9u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 0u) == 0u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 1u) == 1u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 2u) == 1u);  // mid-surrogate clamps down
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 3u) == 5u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 4u) == 8u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 5u) == 9u);
+  assert(utf16_offset_to_utf8_byte(apple_mixed, 99u) == 9u);
 
-  const auto ordered_u16 = text_selection_to_ordered_utf16(mixed, TextSelection{8u, 2u});
+  const auto ordered_u16 = text_selection_to_ordered_utf16(apple_mixed, TextSelection{8u, 2u});
   assert(ordered_u16.first == 1u && ordered_u16.second == 4u);
-  const auto roundtrip = utf16_range_to_text_selection(mixed, ordered_u16.first, ordered_u16.second);
+  const auto roundtrip = utf16_range_to_text_selection(apple_mixed, ordered_u16.first, ordered_u16.second);
   assert(roundtrip == (TextSelection{1u, 8u}));
   const auto payload = encode_selection_payload(TextSelection{8u, 1u});
   assert(payload[0] == 8u && payload[1] == 1u && payload[2] == 1u && payload[3] == 0u && payload[4] == 0u &&
          payload[5] == 0u);
+
+  // UTF-8 byte <-> UTF-16 code-unit & char-index round-trips across ASCII, 2-byte, 3-byte, 4-byte emoji.
+  // "aé漢😀\nb":
+  //   'a'   byte [0,1)   u16 [0,1)  char 0
+  //   'é'   byte [1,3)   u16 [1,2)  char 1
+  //   '漢'  byte [3,6)   u16 [2,3)  char 2
+  //   '😀'  byte [6,10)  u16 [3,5)  char 3  (surrogate pair)
+  //   '\n'  byte [10,11) u16 [5,6)  char 4  (CRLF u16 [5,7))
+  //   'b'   byte [11,12) u16 [6,7)  char 5  (CRLF u16 [7,8))
+  const std::string mixed = "a\xC3\xA9\xE6\xBC\xA2\xF0\x9F\x98\x80\nb";
+  assert(mixed.size() == 12u);
+  // Exact boundary round-trips (UTF-8 <-> UTF-16).
+  assert(utf8_byte_to_utf16_offset(mixed, 0u) == 0u && utf16_offset_to_utf8_byte(mixed, 0u) == 0u);
+  assert(utf8_byte_to_utf16_offset(mixed, 1u) == 1u && utf16_offset_to_utf8_byte(mixed, 1u) == 1u);
+  assert(utf8_byte_to_utf16_offset(mixed, 3u) == 2u && utf16_offset_to_utf8_byte(mixed, 2u) == 3u);
+  assert(utf8_byte_to_utf16_offset(mixed, 6u) == 3u && utf16_offset_to_utf8_byte(mixed, 3u) == 6u);
+  assert(utf8_byte_to_utf16_offset(mixed, 10u) == 5u && utf16_offset_to_utf8_byte(mixed, 5u) == 10u);
+  assert(utf8_byte_to_utf16_offset(mixed, 11u) == 6u && utf16_offset_to_utf8_byte(mixed, 6u) == 11u);
+  assert(utf8_byte_to_utf16_offset(mixed, 12u) == 7u && utf16_offset_to_utf8_byte(mixed, 7u) == 12u);
+  // Mid-codepoint & mid-surrogate & out-of-bounds clamping.
+  assert(floor_utf8_char_boundary(mixed, 2u) == 1u);
+  assert(floor_utf8_char_boundary(mixed, 5u) == 3u);
+  assert(floor_utf8_char_boundary(mixed, 8u) == 6u);
+  assert(floor_utf8_char_boundary(mixed, 999u) == 12u);
+  assert(utf8_byte_to_utf16_offset(mixed, 8u) == 3u);   // mid-emoji clamps down to emoji start
+  assert(utf16_offset_to_utf8_byte(mixed, 4u) == 6u);   // mid-surrogate clamps down to emoji start
+  assert(utf8_byte_to_utf16_offset(mixed, 99u) == 7u);  // OOB clamps to end
+  assert(utf16_offset_to_utf8_byte(mixed, 99u) == 12u);
+  // UTF-8 <-> char index round-trips & clamping.
+  assert(utf8_byte_to_char_index(mixed, 0u) == 0u && char_index_to_utf8_byte(mixed, 0u) == 0u);
+  assert(utf8_byte_to_char_index(mixed, 3u) == 2u && char_index_to_utf8_byte(mixed, 2u) == 3u);
+  assert(utf8_byte_to_char_index(mixed, 8u) == 3u);  // mid-emoji clamps to char 3
+  assert(utf8_byte_to_char_index(mixed, 10u) == 4u && char_index_to_utf8_byte(mixed, 4u) == 10u);
+  assert(utf8_byte_to_char_index(mixed, 12u) == 6u && char_index_to_utf8_byte(mixed, 6u) == 12u);
+  assert(char_index_to_utf8_byte(mixed, 99u) == 12u);
+  // Win32 CRLF <-> UTF-8 byte round-trips (plain multiline EDIT vs single-line/RichEdit).
+  assert(utf8_byte_to_win32_utf16(mixed, 10u, true) == 5u && win32_utf16_to_utf8_byte(mixed, 5u, true) == 10u);
+  assert(utf8_byte_to_win32_utf16(mixed, 11u, true) == 7u && win32_utf16_to_utf8_byte(mixed, 7u, true) == 11u);
+  assert(utf8_byte_to_win32_utf16(mixed, 12u, true) == 8u && win32_utf16_to_utf8_byte(mixed, 8u, true) == 12u);
+  assert(win32_utf16_to_utf8_byte(mixed, 6u, true) == 10u);  // between \r and \n snaps before \n
+  assert(win32_utf16_to_utf8_byte(mixed, 4u, true) == 6u);   // mid-surrogate snaps before emoji
+  assert(utf8_byte_to_win32_utf16(mixed, 11u, false) == 6u && win32_utf16_to_utf8_byte(mixed, 6u, false) == 11u);
+  // Empty string edge case.
+  assert(utf8_byte_to_utf16_offset("", 5u) == 0u && utf16_offset_to_utf8_byte("", 5u) == 0u);
+  assert(utf8_byte_to_char_index("", 5u) == 0u && char_index_to_utf8_byte("", 5u) == 0u);
+}
+
+void test_controlled_selection_sync_and_echo_suppression() {
+  // Payload codec distinguishes explicit (0, 0) from zero-filled legacy payload.
+  const std::array<uint32_t, 6> empty_payload{};
+  assert(!decode_selection_payload(empty_payload).has_value());
+  const auto p00 = make_selection_payload(0u, 0u);
+  assert(p00[0] == 0u && p00[1] == 0u && p00[2] == kTextInputEventSelectionPresent);
+  const auto d00 = decode_selection_payload(p00);
+  assert(d00.has_value() && d00->anchor == 0u && d00->focus == 0u && d00->is_collapsed());
+  const auto p_rev = ControlledSelection::make_selection_payload(10u, 3u);
+  const auto d_rev = decode_selection_payload(p_rev);
+  assert(d_rev.has_value() && d_rev->anchor == 10u && d_rev->focus == 3u && !d_rev->is_collapsed());
+  assert(d_rev->min_offset() == 3u && d_rev->max_offset() == 10u);
+
+  // Clamping directional selection onto UTF-8 boundaries.
+  const std::string emoji = "a\xF0\x9F\x98\x80z";  // [0,1) 'a', [1,5) '😀', [5,6) 'z'
+  const TextSelection clamped = clamp_selection({4u, 99u}, emoji);
+  assert(clamped.anchor == 1u && clamped.focus == 6u);
+
+  // `ControlledSelection`: selection_gen == 0 is host-owned; non-zero change triggers once.
+  ControlledSelection cs;
+  assert(!cs.should_apply(0u));
+  assert(cs.on_host_selection(0u, 0u));    // first explicit (0, 0) emits once
+  assert(!cs.on_host_selection(0u, 0u));   // duplicate suppressed
+  assert(cs.on_host_selection(1u, 5u));
+  assert(!cs.on_host_selection(1u, 5u));   // duplicate suppressed
+  assert(cs.on_host_selection(5u, 1u));    // direction flip (backward) emits!
+
+  // Controlled apply updates gen + echo baseline, suppressing immediate native echo.
+  assert(cs.should_apply(1u));
+  cs.record_applied(1u, 2u, 4u);
+  assert(cs.last_selection_gen() == 1u);
+  assert(!cs.should_apply(1u));            // same gen -> do not re-apply
+  assert(!cs.on_host_selection(2u, 4u));   // echo of programmatic apply -> suppressed!
+  assert(cs.on_host_selection(4u, 4u));    // user moves caret away -> emitted!
+
+  // Returning to host-owned (`selection_gen == 0`) resets gen so `0 -> 1` re-triggers later.
+  assert(!cs.should_apply(0u));
+  assert(cs.last_selection_gen() == 0u);
+  assert(cs.should_apply(1u));
+  cs.record_applied(1u, 0u, 0u);
+  assert(!cs.on_host_selection(0u, 0u));
+
+  // `record_emitted` (from atomic `Change` payload) suppresses trailing duplicate `SelectionChange`.
+  cs.record_emitted(6u, 6u);
+  assert(!cs.on_host_selection(6u, 6u));
+  assert(cs.on_host_selection(6u, 3u));
+
+  // Wraparound `UINT32_MAX -> 1u`.
+  assert(cs.should_apply(UINT32_MAX));
+  cs.record_applied(UINT32_MAX, 1u, 1u);
+  assert(!cs.should_apply(UINT32_MAX));
+  assert(cs.should_apply(1u));
 }
 
 void test_controlled_text_lazy_read_and_needs_publish() {
@@ -382,7 +481,7 @@ void test_text_input_state_decoder_and_subtags() {
   // Row 0 -> node 1: full feature row (multiline=false, secure=false, search, autofill=username, min/max).
   init_row(0u);
   words[0u * NV_TABLE_TEXT_INPUT_WORDS + NV_TABLE_TEXT_INPUT_EVENTS_WORD] =
-      NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_SUBMIT;
+      NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_SUBMIT | NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE;
   set_str(0u, NV_TABLE_TEXT_INPUT_VALUE, 0u, 5u);
   set_str(0u, NV_TABLE_TEXT_INPUT_PLACEHOLDER, 5u, 11u);
   set_str(0u, NV_TABLE_TEXT_INPUT_PATTERN, 16u, 8u);
@@ -394,6 +493,9 @@ void test_text_input_state_decoder_and_subtags() {
   set_bits(0u, NV_TABLE_TEXT_INPUT_MIN_LENGTH, 2u);
   set_bits(0u, NV_TABLE_TEXT_INPUT_MAX_LENGTH, 32u);
   set_bits(0u, NV_TABLE_TEXT_INPUT_VALUE_GEN, 7u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_SELECTION_START, 1u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_SELECTION_END, 4u);
+  set_bits(0u, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 3u);
 
   // Row 1 -> node 2: multiline + secure=false -> effective_multiline=true.
   init_row(1u);
@@ -458,7 +560,9 @@ void test_text_input_state_decoder_and_subtags() {
   assert(s1.effective_mode() == NV_INPUT_MODE_SEARCH);
   assert(s1.autofill.has_value() && *s1.autofill == NV_AUTOFILL_HINT_USERNAME);
   assert(s1.min_length == 2u && s1.max_length == 32u && s1.value_gen == 7u);
-  assert(s1.wants(NV_TEXT_INPUT_EVENT_CHANGE) && s1.wants(NV_TEXT_INPUT_EVENT_SUBMIT));
+  assert(s1.selection_start == 1u && s1.selection_end == 4u && s1.selection_gen == 3u);
+  assert(s1.wants(NV_TEXT_INPUT_EVENT_CHANGE) && s1.wants(NV_TEXT_INPUT_EVENT_SUBMIT) &&
+         s1.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE));
   assert(!s1.wants(NV_TEXT_INPUT_EVENT_COMPOSITION_START));
 
   TextInputSnapshot s2;
@@ -520,6 +624,7 @@ int main() {
   test_controlled_text_value_gen();
   test_dispatch_controlled_edit_all_outcomes();
   test_text_offsets();
+  test_controlled_selection_sync_and_echo_suppression();
   test_controlled_text_lazy_read_and_needs_publish();
   test_text_input_state_decoder_and_subtags();
   test_spans_wire_decoder();

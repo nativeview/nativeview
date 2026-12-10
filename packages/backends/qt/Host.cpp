@@ -400,10 +400,10 @@ bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, std::span<
 }
 
 bool QtHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id,
-                                       std::string_view text, uint32_t flags) {
+                                       std::string_view text, uint32_t flags, std::array<uint32_t, 6> words) {
   if (syncing_) return false;
   const auto alive = alive_;
-  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags);
+  const bool changed = session_->dispatch_table_event_text(table, node_id, event_id, text, flags, words);
   if (alive->load(std::memory_order_acquire)) (void)sync();
   return changed;
 }

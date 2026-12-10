@@ -8,6 +8,8 @@
 // host writes are never reported as user edits.
 #pragma once
 
+#include "nv/text_input/selection.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

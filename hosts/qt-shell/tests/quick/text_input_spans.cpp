@@ -105,6 +105,67 @@ void test_qt_quick_text_input_spans_pixels_and_password() {
   NV_CHECK(!region_has_pixel(img3, item.nodeRect(kInput), is_cyan));
 }
 
+void test_qt_quick_text_input_selection() {
+  constexpr uint32_t kInput = 2u;
+  // "Hi 🚀 code": [0..3) "Hi ", [3..7) "🚀" (u16 [3..5)), [7..8) " ", [8..12) "code" (u16 [6..10)).
+  const std::string kText = "Hi \xF0\x9F\x9A\x80 code";
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kInput);
+  size_node(w, kInput, 240.0f, 36.0f);
+  w.set_bool(kInput, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_bool(kInput, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
+  (void)w.set_str(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, kText);
+  subscribe(w, kInput, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE});
+  const uint32_t kids[] = {kInput};
+  w.set_children(1u, kids);
+
+  app.on_event = [](ScriptedApp& a, const RecordedEvent& e) {
+    if (ti::is_text_input_event(e.ev, NV_TEXT_INPUT_EVENT_CHANGE)) {
+      (void)a.w.set_str(e.ev.node, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, e.text);
+    }
+  };
+
+  QuickHarness q(QSize(280, 100));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  q.window.requestActivate();
+  spin();
+
+  q.click(q.center(kInput));
+  NV_CHECK(item.focusedNodeId() == kInput);
+
+  // 1. Controlled `selection_gen` backward across emoji, zero echo.
+  app.events.clear();
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 12u);  // u16 10
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 3u);     // u16 3
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 1u);
+  flush(item.host());
+  NV_CHECK(item.inputMethodQuery(Qt::ImAnchorPosition).toInt() == 10);
+  NV_CHECK(item.inputMethodQuery(Qt::ImCursorPosition).toInt() == 3);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kInput) == 0u);
+
+  // 2. Shift+Right steps over the full surrogate pair ("🚀": u16 3 -> 5, byte 3 -> 7) and emits `SelectionChange`.
+  q.key(Qt::Key_Right, QString(), Qt::ShiftModifier);
+  NV_CHECK(item.inputMethodQuery(Qt::ImAnchorPosition).toInt() == 10);
+  NV_CHECK(item.inputMethodQuery(Qt::ImCursorPosition).toInt() == 5);
+  const auto* sel_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+  NV_CHECK(sel_ev != nullptr && sel_ev->ev.node == kInput);
+  NV_CHECK(sel_ev->ev.payload[0] == 12u && sel_ev->ev.payload[1] == 7u &&
+           sel_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+
+  // 3. Typing replaces selected range [7..12) (" code") with "!" and attaches caret [8, 8, 1] on `Change`.
+  q.type(QStringLiteral("!"));
+  NV_CHECK(item.nodeText(kInput) == "Hi \xF0\x9F\x9A\x80!");
+  const auto* ch_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
+  NV_CHECK(ch_ev != nullptr && ch_ev->ev.node == kInput && ch_ev->text == "Hi \xF0\x9F\x9A\x80!");
+  NV_CHECK(ch_ev->ev.payload[0] == 8u && ch_ev->ev.payload[1] == 8u &&
+           ch_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -112,5 +173,6 @@ void test_qt_quick_text_input_spans_pixels_and_password() {
 void nv_test_qt_quick_text_input_spans() {
 #if NV_MOD_TEXT_INPUT
   test_qt_quick_text_input_spans_pixels_and_password();
+  test_qt_quick_text_input_selection();
 #endif
 }

@@ -164,7 +164,7 @@ class QtHost {
   }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
-                                 uint32_t flags = 0u);
+                                 uint32_t flags = 0u, std::array<uint32_t, 6> words = {});
   bool dispatch_focus(uint32_t node_id, bool focused);
   bool dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u);

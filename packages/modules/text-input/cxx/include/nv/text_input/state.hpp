@@ -70,7 +70,10 @@ struct TextInputSnapshot {
   uint32_t min_length = 0u;
   uint32_t max_length = 0u;
   uint32_t value_gen = 0u;
-  uint32_t spans_res = 0u;  // `nv.res.text_input_spans` resource ID (`0` = none)
+  uint32_t spans_res = 0u;        // `nv.res.text_input_spans` resource ID (`0` = none)
+  uint32_t selection_start = 0u;  // programmatic selection anchor (UTF-8 byte offset)
+  uint32_t selection_end = 0u;    // programmatic selection focus / active caret (UTF-8 byte offset)
+  uint32_t selection_gen = 0u;    // `0` = host-owned; bump to apply `(selection_start, selection_end)`
 
   [[nodiscard]] constexpr bool wants(NvTextInputEvent ev) const noexcept {
     return (events & event_set_bit(ev)) != 0u;
@@ -121,6 +124,9 @@ struct TextInputSnapshot {
   out.max_length = r.opt_u32(NV_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u);
   out.value_gen = r.bits(NV_TABLE_TEXT_INPUT_VALUE_GEN);
   out.spans_res = r.bits(NV_TABLE_TEXT_INPUT_SPANS);
+  out.selection_start = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_START);
+  out.selection_end = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_END);
+  out.selection_gen = r.bits(NV_TABLE_TEXT_INPUT_SELECTION_GEN);
   return true;
 }
 

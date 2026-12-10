@@ -13,6 +13,6 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_text_input_windows ALIAS nv::text_input_windows TOOLKIT WINDOWS
-  SOURCES Component.cpp EditControl.cpp Spans.cpp LIBS nv::text_input_cxx
+  SOURCES Component.cpp EditControl.cpp Selection.cpp Spans.cpp LIBS nv::text_input_cxx
   WIN32_LIBS comctl32 imm32 user32 gdi32 d2d1 dwrite
 )

@@ -1,6 +1,7 @@
 // `nv.text_input` Qt Widgets `NativeViewComponent` plugin (`QLineEdit` / `QPlainTextEdit`).
 #include <nv/text_input/qt/component.hpp>
 #include <nv/text_input/qt/spans.hpp>
+#include "Selection.hpp"
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
@@ -38,6 +39,7 @@ using nv::qt::QtTextStyle;
 using nv::qt::QtWidgetNativeViewComponent;
 using nv::qt::QtWidgetSyncContext;
 using nv::text_input::ControlledAnswer;
+using nv::text_input::ControlledSelection;
 using nv::text_input::ControlledText;
 using nv::text_input::TextInputSnapshot;
 
@@ -82,6 +84,7 @@ struct WidgetField {
   NvTextInputSpanHighlighter* highlighter = nullptr;
   bool multiline = false;
   bool secure = false;
+  bool listens_selection_change = false;
   uint32_t spans_res = 0u;
   AppliedQtSpans spans;
   uint32_t max_length = 0u;
@@ -91,6 +94,7 @@ struct WidgetField {
   NvLayoutRect last_content{};
   bool style_synced = false;
   ControlledText control;
+  ControlledSelection selection;
   bool composing = false;
   bool in_ime = false;
   bool pending_change_after_compose = false;
@@ -107,6 +111,21 @@ void write_field_text(WidgetField& f, std::string_view text) {
     f.line->setText(nv::qt::scene_string(text));
   } else if (f.text_edit != nullptr) {
     f.text_edit->setPlainText(nv::qt::scene_string(text, true));
+  }
+}
+
+nv::text_input::TextSelection read_field_selection(const WidgetField& f, std::string_view displayed_utf8) {
+  if (f.line != nullptr) return read_line_edit_selection(*f.line, displayed_utf8);
+  if (f.text_edit != nullptr) return read_plain_edit_selection(*f.text_edit, displayed_utf8);
+  return {};
+}
+
+void write_field_selection(WidgetField& f, std::string_view displayed_utf8, nv::text_input::TextSelection clamped) {
+  const auto write = f.control.host_write();
+  if (f.line != nullptr) {
+    write_line_edit_selection(*f.line, displayed_utf8, clamped);
+  } else if (f.text_edit != nullptr) {
+    write_plain_edit_selection(*f.text_edit, displayed_utf8, clamped);
   }
 }
 
@@ -226,6 +245,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       const QString placeholder = nv::qt::scene_string(snap.placeholder);
       const bool secure = snap.effective_secure();
       f->secure = secure;
+      f->listens_selection_change = snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
       f->spans_res = snap.spans_res;
       const Qt::InputMethodHints im_hints =
           resolve_input_method_hints(secure, snap.effective_multiline(), snap.effective_mode());
@@ -238,7 +258,10 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         constexpr uint32_t kQtMaxLength = 32767u;
         const int max_len = static_cast<int>(
             snap.max_length > 0u ? std::min(snap.max_length, kQtMaxLength) : kQtMaxLength);
-        if (e.maxLength() != max_len) e.setMaxLength(max_len);
+        if (e.maxLength() != max_len) {
+          const auto write = f->control.host_write();
+          e.setMaxLength(max_len);
+        }
         if (e.isReadOnly() != snap.read_only) e.setReadOnly(snap.read_only);
         const Qt::Alignment align = (style.justify ? Qt::AlignLeft : style.align) | Qt::AlignVCenter;
         if (e.alignment() != align) e.setAlignment(align);
@@ -265,6 +288,13 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       if (!f->composing) {
         if (f->control.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return read_field_text(*f); })) {
           write_field_text(*f, snap.value);
+        }
+        if (f->selection.should_apply(snap.selection_gen)) {
+          const std::string displayed = read_field_text(*f);
+          const auto clamped =
+              nv::text_input::clamp_selection({snap.selection_start, snap.selection_end}, displayed);
+          write_field_selection(*f, displayed, clamped);
+          f->selection.record_applied(snap.selection_gen, read_field_selection(*f, displayed));
         }
         sync_field_spans(*f);
       }
@@ -320,14 +350,18 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         f.text_edit->moveCursor(QTextCursor::End);
       }
     }
+    const auto sel = read_field_selection(f, current);
+    f.selection.record_emitted(sel);
+    const auto sel_payload = nv::text_input::make_selection_payload(sel);
+    const uint32_t prev_sel_gen = f.selection.last_selection_gen();
     const uint32_t id = f.id;
     QtHost* host = f.host;
     const auto alive = host->alive_token();
-    (void)nv::text_input::dispatch_controlled_edit<WidgetField>(
+    const auto res = nv::text_input::dispatch_controlled_edit<WidgetField>(
         f.control, current,
         [&](std::string_view sent) {
           return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent);
+                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u, sel_payload);
         },
         [&]() -> ControlledAnswer<WidgetField> {
           if (!alive->load(std::memory_order_acquire) || host->is_paired()) return {};
@@ -336,6 +370,24 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
           return {cur, &cur->control, cur->control.app_value()};
         },
         write_field_text);
+    if (res.written && alive->load(std::memory_order_acquire)) {
+      if (WidgetField* cur = find_by_id(id);
+          cur != nullptr && cur->selection.last_selection_gen() != prev_sel_gen &&
+          cur->selection.last_selection_gen() != 0u) {
+        const std::string displayed = read_field_text(*cur);
+        const auto clamped = nv::text_input::clamp_selection(cur->selection.last_selection(), displayed);
+        write_field_selection(*cur, displayed, clamped);
+      }
+    }
+  }
+
+  void on_selection_changed(WidgetField& f) {
+    if (f.host == nullptr || f.composing || f.in_ime || f.control.writing() || !f.listens_selection_change) return;
+    const std::string displayed = read_field_text(f);
+    const auto sel = read_field_selection(f, displayed);
+    if (!f.selection.on_host_selection(sel)) return;
+    (void)f.host->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
+                                       nv::text_input::make_selection_payload(sel));
   }
 
   void on_submit(WidgetField& f) {
@@ -533,6 +585,12 @@ NvTextInputLineEdit::NvTextInputLineEdit(WidgetField* field, QWidget* parent)
   connect(this, &QLineEdit::returnPressed, this, [this] {
     if (field_ != nullptr && !field_->composing) field_->owner->on_submit(*field_);
   });
+  connect(this, &QLineEdit::cursorPositionChanged, this, [this](int, int) {
+    if (field_ != nullptr) field_->owner->on_selection_changed(*field_);
+  });
+  connect(this, &QLineEdit::selectionChanged, this, [this] {
+    if (field_ != nullptr) field_->owner->on_selection_changed(*field_);
+  });
 }
 
 void NvTextInputLineEdit::paintEvent(QPaintEvent* event) {
@@ -553,6 +611,12 @@ NvTextInputPlainEdit::NvTextInputPlainEdit(WidgetField* field, QWidget* parent)
     if (field_ != nullptr && !field_->composing && !field_->in_ime && !field_->control.writing()) {
       field_->owner->on_text_edited(*field_);
     }
+  });
+  connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
+    if (field_ != nullptr) field_->owner->on_selection_changed(*field_);
+  });
+  connect(this, &QPlainTextEdit::selectionChanged, this, [this] {
+    if (field_ != nullptr) field_->owner->on_selection_changed(*field_);
   });
 }
 

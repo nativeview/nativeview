@@ -270,6 +270,134 @@ void test_qt_widgets_crlf_and_overflowing_line_edit() {
   NV_CHECK(!nv::text_input_qt::sync_qt_spans(false, 900u, &*decoded_oob, "hi", font, qt_state));
 }
 
+void test_qt_widgets_selection_tracking_and_controlled_gen() {
+  constexpr uint32_t kLine = 2u, kNotes = 3u, kQuiet = 4u;
+  // "Hi 🚀 code": UTF-8 [0..3) "Hi ", [3..7) "🚀" (u16 [3..5)), [7..8) " ", [8..12) "code" (u16 [6..10)).
+  const std::string kSingle = "Hi \xF0\x9F\x9A\x80 code";
+  // "Bold 🚀\n漢 code": UTF-8 [0..5) "Bold ", [5..9) "🚀" (u16 [5..7)), [9..10) "\n" (u16 [7..8)),
+  // [10..13) "漢" (u16 [8..9)), [13..14) " ", [14..18) "code" (u16 [10..14)).
+  const std::string kMulti = "Bold \xF0\x9F\x9A\x80\n\xE6\xBC\xA2 code";
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+
+  w.create(kLine);
+  size_node(w, kLine, 260.0f, 36.0f);
+  (void)w.set_str(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, kSingle);
+  subscribe(w, kLine, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE});
+
+  w.create(kNotes);
+  size_node(w, kNotes, 260.0f, 80.0f);
+  w.set_bool(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_MULTILINE, true);
+  (void)w.set_str(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, kMulti);
+  subscribe(w, kNotes, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE});
+
+  w.create(kQuiet);
+  size_node(w, kQuiet, 200.0f, 36.0f);
+  (void)w.set_str(kQuiet, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "quiet");
+  subscribe(w, kQuiet, {NV_TEXT_INPUT_EVENT_CHANGE});
+
+  const uint32_t kids[] = {kLine, kNotes, kQuiet};
+  w.set_children(1u, kids);
+
+  app.on_event = [](ScriptedApp& a, const RecordedEvent& e) {
+    if (ti::is_text_input_event(e.ev, NV_TEXT_INPUT_EVENT_CHANGE)) {
+      (void)a.w.set_str(e.ev.node, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, e.text);
+    }
+  };
+
+  NvQtWidget widget(QtHostConfig{.width = 320.0f, .height = 220.0f});
+  QtHost& host = widget.host();
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  spin();
+
+  auto* line = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kLine));
+  auto* notes = dynamic_cast<QPlainTextEdit*>(widget.nativeWidgetForNodeId(kNotes));
+  auto* quiet = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kQuiet));
+  NV_CHECK(line != nullptr && notes != nullptr && quiet != nullptr);
+
+  // 1. Controlled `selection_gen` on `QLineEdit`: forward & backward directional + mid-emoji clamp, zero echo.
+  app.events.clear();
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 0u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 7u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 1u);
+  flush(host);
+  NV_CHECK(line->selectionStart() == 0 && line->selectionLength() == 5 && line->cursorPosition() == 5);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == 0u);
+
+  // Backward selection: anchor = byte 12 (u16 10), focus = byte 3 (u16 3).
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 12u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 3u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 2u);
+  flush(host);
+  NV_CHECK(line->selectionStart() == 3 && line->selectionLength() == 7 && line->cursorPosition() == 3);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == 0u);
+
+  // Mid-emoji byte clamp `(5, 99)` -> `(3, 12)` (u16 3..10).
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 5u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 99u);
+  w.set(kLine, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 3u);
+  flush(host);
+  NV_CHECK(line->selectionStart() == 3 && line->selectionLength() == 7 && line->cursorPosition() == 10);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == 0u);
+
+  // 2. User selection on `QLineEdit` emits directional `SelectionChange` in UTF-8 bytes & deduplicates.
+  line->setSelection(6, -3);  // anchor u16 6 (byte 8), focus u16 3 (byte 3)
+  const auto* l_sel = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+  NV_CHECK(l_sel != nullptr && l_sel->ev.node == kLine);
+  NV_CHECK(l_sel->ev.payload[0] == 8u && l_sel->ev.payload[1] == 3u &&
+           l_sel->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+  const size_t l_cnt = app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine);
+  line->setSelection(6, -3);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == l_cnt);
+
+  // Non-listening line edit emits zero `SelectionChange`.
+  quiet->setSelection(1, 3);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kQuiet) == 0u);
+
+  // 3. User key typing on `QLineEdit` attaches post-edit caret on `Change` payload.
+  line->setCursorPosition(10);  // end of "Hi 🚀 code"
+  QKeyEvent bang(QEvent::KeyPress, Qt::Key_Exclam, Qt::NoModifier, QStringLiteral("!"));
+  QCoreApplication::sendEvent(line, &bang);
+  const auto* l_ch = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
+  NV_CHECK(l_ch != nullptr && l_ch->ev.node == kLine && l_ch->text == (kSingle + "!"));
+  NV_CHECK(l_ch->ev.payload[0] == 13u && l_ch->ev.payload[1] == 13u &&
+           l_ch->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+
+  // 4. Multiline `QPlainTextEdit`: controlled backward `selection_gen`, user `QTextCursor`, and edit payload.
+  app.events.clear();
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 14u);  // u16 10
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 5u);     // u16 5
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 1u);
+  flush(host);
+  NV_CHECK(notes->textCursor().anchor() == 10 && notes->textCursor().position() == 5);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kNotes) == 0u);
+
+  QTextCursor cur = notes->textCursor();
+  cur.setPosition(5, QTextCursor::MoveAnchor);   // byte 5
+  cur.setPosition(9, QTextCursor::KeepAnchor);   // u16 9 = byte 13 (after 漢)
+  notes->setTextCursor(cur);
+  const auto* m_sel = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
+  NV_CHECK(m_sel != nullptr && m_sel->ev.node == kNotes);
+  NV_CHECK(m_sel->ev.payload[0] == 5u && m_sel->ev.payload[1] == 13u &&
+           m_sel->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+
+  // Atomic `value` + `value_gen` + `selection_gen` sync.
+  app.events.clear();
+  (void)w.set_str(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "x\xF0\x9F\x9A\x80y");
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE_GEN, 1u);
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, 1u);
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, 5u);
+  w.set(kNotes, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, 2u);
+  flush(host);
+  NV_CHECK(notes->textCursor().anchor() == 1 && notes->textCursor().position() == 3);
+  NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kNotes) == 0u);
+  widget.hide();
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -279,5 +407,6 @@ void nv_test_qt_text_input_spans() {
   test_qt_widgets_multiline_highlighter_emoji_and_undo_clean();
   test_qt_widgets_single_line_pixels_and_password_suppression();
   test_qt_widgets_crlf_and_overflowing_line_edit();
+  test_qt_widgets_selection_tracking_and_controlled_gen();
 #endif
 }

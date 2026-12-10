@@ -32,8 +32,6 @@ using nv::win::NvWinVisualTree;
 using nv::win::PaintFrame;
 using nv::win::Rect;
 using nv::win::TextPaint;
-using nv::win::WinA11yActionKind;
-using nv::win::WinNativeA11yAction;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
@@ -175,6 +173,13 @@ bool WinTextInputComponent::handle_parent_message(WinNativeSyncContext& ctx, uin
     }
     return false;
   }
+  if (msg == WM_NOTIFY) {
+    if (on_notify(static_cast<LPARAM>(lparam))) {
+      if (out_result != nullptr) *out_result = 0;
+      return true;
+    }
+    return false;
+  }
   if (msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORSTATIC) {
     if (HBRUSH br = on_ctl_color(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam))) {
       if (out_result != nullptr) *out_result = reinterpret_cast<intptr_t>(br);
@@ -183,82 +188,6 @@ bool WinTextInputComponent::handle_parent_message(WinNativeSyncContext& ctx, uin
     return false;
   }
   return false;
-}
-
-bool WinTextInputComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id,
-                                               const WinNativeA11yAction& action) {
-  host_ = ctx.host;
-  if (host_ == nullptr) return false;
-  const auto it = fields_.find(node_id);
-  if (it == fields_.end()) return false;
-  const auto comp_alive = alive_;
-  const auto host_alive = host_->alive_token();
-  const TextInputSnapshot& s = it->second.snap;
-  const bool multiline = s.effective_multiline();
-  switch (action.kind) {
-    case WinA11yActionKind::SetValue:
-      if (s.read_only) return true;
-      (void)host_->dispatch_table_event_text(
-          NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE,
-          multiline ? std::string(action.text) : nv::text_input::sanitize_single_line(action.text));
-      return true;
-    case WinA11yActionKind::SetNumericValue:
-      if (const std::string formatted = nv::text_input::format_numeric_value(action.numeric_value);
-          !formatted.empty()) {
-        (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE,
-                                               formatted);
-      }
-      return true;
-    case WinA11yActionKind::ReplaceSelectedText: {
-      if (s.read_only) return true;
-      const std::string replacement =
-          multiline ? std::string(action.text) : nv::text_input::sanitize_single_line(action.text);
-      const std::wstring wcur = host::utf8_to_wstring_lossy(s.value);
-      size_t lo = wcur.size(), hi = wcur.size();
-      const bool crlf = multiline && !it->second.is_rich;
-      if (HWND edit = it->second.hwnd; edit != nullptr && ::IsWindow(edit)) {
-        DWORD s0 = 0u, s1 = 0u;
-        ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&s0), reinterpret_cast<LPARAM>(&s1));
-        const size_t raw_lo = std::min(s0, s1), raw_hi = std::max(s0, s1);
-        lo = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_lo) : raw_lo, wcur.size());
-        hi = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_hi) : raw_hi, wcur.size());
-      }
-      std::wstring wnext;
-      wnext.append(wcur.data(), lo);
-      wnext.append(host::utf8_to_wstring_lossy(replacement));
-      wnext.append(wcur.data() + hi, wcur.size() - hi);
-      if (ctx.on_focus != nullptr) {
-        if (!ctx.on_focus(ctx.window_user, node_id) || !comp_alive->load(std::memory_order_acquire) ||
-            !host_alive->load(std::memory_order_acquire) || host_ == nullptr ||
-            fields_.find(node_id) == fields_.end()) {
-          return true;
-        }
-      }
-      (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE,
-                                             host::wstring_to_utf8_or_empty(wnext));
-      return true;
-    }
-    case WinA11yActionKind::SetTextSelection: {
-      const bool crlf = multiline && !it->second.is_rich;
-      const size_t a16_lf = nv::text_input::utf16_offset_for_char_index(s.value, action.anchor_char);
-      const size_t f16_lf = nv::text_input::utf16_offset_for_char_index(s.value, action.focus_char);
-      const size_t a16 = crlf ? nv::text_input::crlf_utf16_offset_from_lf(s.value, a16_lf) : a16_lf;
-      const size_t f16 = crlf ? nv::text_input::crlf_utf16_offset_from_lf(s.value, f16_lf) : f16_lf;
-      if (ctx.on_focus != nullptr) {
-        if (!ctx.on_focus(ctx.window_user, node_id) || !comp_alive->load(std::memory_order_acquire) ||
-            !host_alive->load(std::memory_order_acquire) || host_ == nullptr) {
-          return true;
-        }
-      }
-      if (const auto cur = fields_.find(node_id);
-          cur != fields_.end() && cur->second.hwnd != nullptr && ::IsWindow(cur->second.hwnd)) {
-        ::SendMessageW(cur->second.hwnd, EM_SETSEL, static_cast<WPARAM>(std::min(a16, f16)),
-                       static_cast<LPARAM>(std::max(a16, f16)));
-      }
-      return true;
-    }
-    default: return false;
-  }
 }
 
 void WinTextInputComponent::destroy_hwnd(Field& f) noexcept {
@@ -322,6 +251,7 @@ void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNod
     ::SetWindowTextW(f.hwnd, to_control_text(f.snap.value).c_str());
     text_written = true;
   }
+  if (!f.composing) sync_controlled_selection(f);
   if (!f.is_rich && f.placeholder != f.snap.placeholder) {
     f.placeholder = f.snap.placeholder;
     const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
@@ -411,13 +341,19 @@ void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
   if (host_ == nullptr) return;
   const auto it = fields_.find(id);
   if (it == fields_.end() || it->second.control.writing()) return;
+  const std::string current = read_control_text_win32(control);
+  const auto sel = read_control_selection(it->second, current);
+  it->second.selection.record_emitted(sel);
+  const auto sel_payload = nv::text_input::make_selection_payload(sel);
+  const uint32_t prev_sel_gen = it->second.selection.last_selection_gen();
   NvWinHost* const host = host_;
   const auto host_alive = host->alive_token();
   const auto comp_alive = alive_;
-  (void)nv::text_input::dispatch_controlled_edit<Field>(
-      it->second.control, read_control_text_win32(control),
-      [host, id](std::string_view sent) {
-        return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent);
+  const auto res = nv::text_input::dispatch_controlled_edit<Field>(
+      it->second.control, current,
+      [host, id, sel_payload](std::string_view sent) {
+        return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u,
+                                               sel_payload);
       },
       [this, id, host, host_alive, comp_alive]() -> ControlledAnswer<Field> {
         if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) ||
@@ -433,6 +369,16 @@ void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
         const int end = ::GetWindowTextLengthW(field.hwnd);
         ::SendMessageW(field.hwnd, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
       });
+  if (res.written && comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire)) {
+    if (const auto cur = fields_.find(id);
+        cur != fields_.end() && cur->second.hwnd != nullptr &&
+        cur->second.selection.last_selection_gen() != prev_sel_gen &&
+        cur->second.selection.last_selection_gen() != 0u) {
+      const std::string displayed = read_control_text_win32(cur->second.hwnd);
+      const auto clamped = nv::text_input::clamp_selection(cur->second.selection.last_selection(), displayed);
+      apply_control_selection(cur->second, displayed, clamped);
+    }
+  }
 }
 
 bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
@@ -585,8 +531,25 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
         (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, flags, mk.key_code);
         if (!node_alive()) return 0;
       }
+      if (const auto cur = self->fields_.find(id); cur != self->fields_.end() && !cur->second.is_rich) {
+        const LRESULT res = ::DefSubclassProc(hwnd, msg, wparam, lparam);
+        if (node_alive()) self->maybe_emit_selection_change(id, hwnd);
+        return res;
+      }
       break;
     }
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_MOUSEMOVE:
+      if (msg != WM_MOUSEMOVE || (wparam & MK_LBUTTON) != 0) {
+        if (it != self->fields_.end() && !it->second.is_rich) {
+          const LRESULT res = ::DefSubclassProc(hwnd, msg, wparam, lparam);
+          if (node_alive()) self->maybe_emit_selection_change(id, hwnd);
+          return res;
+        }
+      }
+      break;
     case WM_KEYUP:
     case WM_SYSKEYUP:
       if (self->host_ != nullptr) {
