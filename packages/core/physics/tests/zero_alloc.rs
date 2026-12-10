@@ -5,7 +5,9 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_physics::{
-    evaluate_keyframes, pressure_to_stroke_width, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
+    alpha_compensated_crossfade, compensated_border_radius, evaluate_keyframes,
+    inverse_child_scale, pressure_to_stroke_width, sample_decay_waapi_stops,
+    sample_spring_waapi_stops, FlipFlight4D, WaapiStop, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
     DecayState, EasingCurve, FlipTransform, HeroFlight, HeroRect, KeyframeStop,
     PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, PredictedTouchSample,
     RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition,
@@ -40,6 +42,8 @@ const _: () = {
     assert_copy::<HeroRect>();
     assert_copy::<FlipTransform>();
     assert_copy::<HeroFlight>();
+    assert_copy::<FlipFlight4D>();
+    assert_copy::<WaapiStop>();
     assert_copy::<StylusSample>();
     assert_copy::<PredictedStylusSample>();
     assert_copy::<StylusPredictorConfig>();
@@ -195,6 +199,48 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
                 break;
             }
         }
+
+        // 8b. 4-axis FlipFlight4D: step, 3-way retarget, scroll shift, scrub + release, reverse,
+        // analytical eval_at, and distortion-correction helpers.
+        let c = HeroRect::new(220.0, 520.0, 120.0, 120.0, 60.0);
+        let mut flight4 = FlipFlight4D::new(from, to, SpringSpec::bouncy());
+        for i in 0..240 {
+            match i {
+                10 => flight4.retarget_to(black_box(c)),
+                20 => flight4.shift_by(black_box(-12.0), black_box(40.0)),
+                30 => {
+                    let _ = flight4.scrub(0.6, (black_box(18.0), -6.0));
+                    flight4.release(black_box(900.0), black_box(-300.0), true);
+                }
+                45 => flight4.reverse(),
+                _ => {}
+            }
+            let tf = flight4.step(black_box(1.0 / 120.0));
+            let (eval_tf, vel) = flight4.eval_at(black_box(0.05));
+            let (ix, iy) = inverse_child_scale(tf.scale_x, tf.scale_y);
+            let (rx, ry) = compensated_border_radius(tf.border_radius, tf.scale_x, tf.scale_y);
+            let (src, dst) = alpha_compensated_crossfade(tf.progress);
+            acc += eval_tf.translate_x + vel[0] + ix + iy + rx + ry + src + dst;
+            if flight4.is_settled() {
+                break;
+            }
+        }
+        acc += flight4.settle_duration_s();
+
+        // 8c. Analytical eval_at / settle durations and WAAPI keyframe sampling into stack buffers.
+        let mut stops = [WaapiStop::default(); 64];
+        for spec in [SpringSpec::bouncy(), SpringSpec::from_omega(18.0), SpringSpec::stiff()] {
+            let st = SpringState::with_velocity(0.0, black_box(600.0), 100.0);
+            let (x, v) = st.eval_at(&spec, black_box(0.137));
+            let (n, d) = sample_spring_waapi_stops(&st, &spec, &mut stops);
+            acc += x + v + st.settle_duration_s(&spec) + d + stops[n / 2].value;
+        }
+        let fling = DecayState::new(0.0, black_box(2400.0));
+        let decay = DecaySpec::apple();
+        let (x, v) = fling.eval_at(&decay, black_box(0.3));
+        let (xc, _) = fling.eval_at_clamped(&decay, black_box(0.3), -200.0, 200.0);
+        let (n, d) = sample_decay_waapi_stops(&fling, &decay, Some((-200.0, 200.0)), &mut stops);
+        acc += x + v + xc + d + stops[n - 1].value + fling.settle_duration_s(&decay);
 
         // 9. 240 Hz stylus stroke prediction, W3C tilt geometry, pressure shaping & palm rejection.
         let mut predictor = StylusStrokePredictor::default();

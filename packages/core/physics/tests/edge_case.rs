@@ -14,8 +14,8 @@ fn spring_from_raw_sanitization_matches_new_and_extreme_constructors_stay_finite
     assert_eq!(raw.damping_ratio(), new.damping_ratio());
     assert_eq!(raw.settle_duration_s(), new.settle_duration_s());
     assert_eq!(
-        SpringState::new(0.0, 100.0).evaluate(&raw, 0.016),
-        SpringState::new(0.0, 100.0).evaluate(&new, 0.016)
+        SpringState::new(0.0, 100.0).eval_at(&raw, 0.016),
+        SpringState::new(0.0, 100.0).eval_at(&new, 0.016)
     );
 
     // Extreme high omega must never overflow stiffness to Inf and keeps zeta = 1.
@@ -68,7 +68,7 @@ fn negative_nan_inf_dt_are_safe_noops_across_solvers() {
     let spring = SpringSpec::snappy();
     let s = SpringState::with_velocity(12.0, 34.0, 100.0);
     for bad_dt in [-1.0_f32, -0.0, 0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert_eq!(s.evaluate(&spring, bad_dt), (12.0, 34.0));
+        assert_eq!(s.eval_at(&spring, bad_dt), (12.0, 34.0));
     }
 
     let decay = DecaySpec::apple();

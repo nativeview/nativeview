@@ -6,9 +6,13 @@
 //! never diverge, explode, or drift, while mid-flight [`SpringState::retarget`] preserves exact
 //! live velocity.
 
+mod closed_form;
+
 use std::f64::consts::TAU;
 
-use crate::{non_negative_or, positive_or};
+pub(crate) use closed_form::Trajectory;
+
+use crate::{finite_or, non_negative_or, positive_or};
 
 /// Default positional threshold below which a spring is considered settled.
 pub const DEFAULT_REST_DISPLACEMENT: f32 = 1e-3;
@@ -22,7 +26,10 @@ const MAX_OMEGA: f64 = 1e18;
 const MIN_RESPONSE_S: f64 = 0.01;
 const MAX_RESPONSE_S: f64 = 600.0;
 const MAX_DAMPING_RATIO: f64 = 1e10;
-const CRITICAL_EPS: f64 = 1e-6;
+/// Lower clamp for an active spring's settle duration in seconds.
+const MIN_SETTLE_S: f64 = 0.01;
+/// Upper clamp for any settle duration in seconds.
+const MAX_SETTLE_S: f64 = 10.0;
 
 /// Physical spring parameters for an interruptible damped harmonic oscillator.
 ///
@@ -197,6 +204,15 @@ impl SpringSpec {
         )
     }
 
+    /// Sanitized `(rest_displacement, rest_velocity)` settle thresholds.
+    #[inline]
+    fn rest_thresholds(&self) -> (f32, f32) {
+        (
+            positive_or(self.rest_displacement, DEFAULT_REST_DISPLACEMENT),
+            positive_or(self.rest_velocity, DEFAULT_REST_VELOCITY),
+        )
+    }
+
     /// Natural angular frequency `omega_0 = sqrt(stiffness / mass)` in rad/s.
     #[inline]
     pub fn angular_frequency(&self) -> f32 {
@@ -217,22 +233,20 @@ impl SpringSpec {
     /// to `[0.01, 10]`.
     pub fn settle_duration_s(&self) -> f32 {
         const LN_1E3: f64 = 6.907_755_278_982_137;
-        const MIN_SECS: f64 = 0.01;
-        const MAX_SECS: f64 = 10.0;
         let (m, k, c) = self.physical();
         let omega = (k / m).sqrt();
         let zeta = c / (2.0 * (k * m).sqrt());
         if zeta <= 0.0 {
-            return MAX_SECS as f32;
+            return MAX_SETTLE_S as f32;
         }
-        let max_tau = MAX_SECS * omega;
+        let max_tau = MAX_SETTLE_S * omega;
         let tau = if zeta < 1.0 {
             // Smooth, globally log-concave upper envelope matching `(1 + tau) e^-tau` at
             // `zeta -> 1-` with near-matched slope:
             // `E(tau) = e^(-zeta * tau) * (1 + zeta * tau / sqrt(1 + 0.5 * (1 - zeta^2) * tau^2))`.
             let tau0 = LN_1E3 / zeta;
             if tau0 >= max_tau {
-                return MAX_SECS as f32;
+                return MAX_SETTLE_S as f32;
             }
             let d2 = 0.5 * (1.0 - zeta * zeta);
             let mut tau = tau0;
@@ -259,7 +273,7 @@ impl SpringSpec {
             let r1 = 1.0 / (zeta + s);
             let tau0 = LN_1E3 / r1;
             if tau0 >= max_tau {
-                return MAX_SECS as f32;
+                return MAX_SETTLE_S as f32;
             }
             let mut tau = tau0;
             for _ in 0..8 {
@@ -279,7 +293,7 @@ impl SpringSpec {
             }
             tau
         };
-        (tau / omega).clamp(MIN_SECS, MAX_SECS) as f32
+        (tau / omega).clamp(MIN_SETTLE_S, MAX_SETTLE_S) as f32
     }
 }
 
@@ -351,91 +365,104 @@ impl SpringState {
         if !self.value.is_finite() || !self.velocity.is_finite() || !self.target.is_finite() {
             return true;
         }
-        let rest_d = positive_or(spec.rest_displacement, DEFAULT_REST_DISPLACEMENT);
-        let rest_v = positive_or(spec.rest_velocity, DEFAULT_REST_VELOCITY);
+        let (rest_d, rest_v) = spec.rest_thresholds();
         (self.value - self.target).abs() <= rest_d && self.velocity.abs() <= rest_v
     }
 
-    /// Evaluates the closed-form displacement `(x, v)` relative to `target` at elapsed time `t`
-    /// in `f64`, returning `(displacement, velocity, omega0)`.
+    /// Copy with a non-finite `target` sanitized to `0.0` (the same repair [`Self::step`] applies).
     #[inline]
-    fn evaluate_f64(spec: &SpringSpec, x0: f64, v0: f64, t: f64) -> (f64, f64, f64) {
-        let (m, k, c) = spec.physical();
-        let omega0 = (k / m).sqrt();
-        let zeta = c / (2.0 * (k * m).sqrt());
+    fn sanitized(&self) -> Self {
+        Self {
+            target: finite_or(self.target, 0.0),
+            ..*self
+        }
+    }
 
-        let (x, v) = if zeta < 1.0 - CRITICAL_EPS {
-            // Underdamped: decaying sinusoid.
-            let alpha = zeta * omega0;
-            let omega_d = omega0 * (1.0 - zeta * zeta).sqrt();
-            let decay = (-alpha * t).exp();
-            let a = x0;
-            let b = (v0 + alpha * x0) / omega_d;
-            let (sin_wt, cos_wt) = (omega_d * t).sin_cos();
-            let x = decay * (a * cos_wt + b * sin_wt);
-            let v = decay
-                * ((b * omega_d - a * alpha) * cos_wt - (a * omega_d + b * alpha) * sin_wt);
-            (x, v)
-        } else if (zeta - 1.0).abs() <= CRITICAL_EPS {
-            // Critically damped: fastest monotonic settle with zero oscillation.
-            let decay = (-omega0 * t).exp();
-            let a = x0;
-            let b = v0 + omega0 * x0;
-            let x = decay * (a + b * t);
-            let v = decay * (b - omega0 * (a + b * t));
-            (x, v)
-        } else {
-            // Overdamped: sum of two strictly negative real exponentials.
-            // Rationalize r1 to avoid catastrophic cancellation at high damping ratios.
-            let sqrt_term = (zeta * zeta - 1.0).sqrt();
-            let gamma = omega0 * sqrt_term;
-            let r1 = -omega0 / (zeta + sqrt_term);
-            let r2 = -omega0 * (zeta + sqrt_term);
-            let inv_2gamma = 0.5 / gamma;
-            let c1 = (v0 - r2 * x0) * inv_2gamma;
-            let c2 = (r1 * x0 - v0) * inv_2gamma;
-            let e1 = (r1 * t).exp();
-            let e2 = (r2 * t).exp();
-            let x = c1 * e1 + c2 * e2;
-            let v = c1 * r1 * e1 + c2 * r2 * e2;
-            (x, v)
+    /// Closed-form trajectory of `self` (displacement relative to `target`) under `spec`.
+    #[inline]
+    pub(crate) fn trajectory(&self, spec: &SpringSpec) -> Trajectory {
+        Trajectory::new(
+            spec.physical(),
+            f64::from(self.value) - f64::from(self.target),
+            f64::from(self.velocity),
+        )
+    }
+
+    /// Evaluates the exact analytical `(value, velocity)` at `t_s` seconds from now without
+    /// mutating `self`.
+    ///
+    /// Bit-identical to the state a single [`Self::step`]`(spec, t_s)` produces (before its f32
+    /// ULP-stall guard), across under-, critically-, and over-damped regimes: an already-settled
+    /// state or a settled result snaps to `(target, 0.0)`, and every
+    /// `t_s >= `[`Self::settle_duration_s`] snaps. Non-positive or non-finite `t_s` returns the
+    /// current `(value, velocity)` unchanged; a non-finite state snaps to its (sanitized) target.
+    ///
+    /// Web hosts use this to recover the exact live position and velocity from a WAAPI
+    /// animation's `currentTime` when interrupting mid-flight.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_physics::{SpringSpec, SpringState};
+    ///
+    /// let spec = SpringSpec::bouncy();
+    /// let state = SpringState::with_velocity(0.0, 250.0, 100.0);
+    /// let (value, velocity) = state.eval_at(&spec, 0.12);
+    ///
+    /// let mut stepped = state;
+    /// stepped.step(&spec, 0.12);
+    /// assert_eq!((value, velocity), (stepped.value, stepped.velocity));
+    /// assert_eq!(state.eval_at(&spec, state.settle_duration_s(&spec)), (100.0, 0.0));
+    /// ```
+    pub fn eval_at(&self, spec: &SpringSpec, t_s: f32) -> (f32, f32) {
+        let s = self.sanitized();
+        if s.is_settled(spec) {
+            return (s.target, 0.0);
+        }
+        if !t_s.is_finite() || t_s <= 0.0 {
+            return (s.value, s.velocity);
+        }
+        let (x, v) = s.trajectory(spec).at(f64::from(t_s));
+        let (rest_d, rest_v) = spec.rest_thresholds();
+        let next = Self {
+            value: (f64::from(s.target) + x) as f32,
+            velocity: v as f32,
+            target: s.target,
         };
-        (x, v, omega0)
-    }
-
-    /// Evaluates `(value, velocity)` after `dt_s` seconds without mutating `self`.
-    #[inline]
-    pub fn evaluate(&self, spec: &SpringSpec, dt_s: f32) -> (f32, f32) {
-        let target = if self.target.is_finite() { self.target } else { 0.0 };
-        if !self.value.is_finite() || !self.velocity.is_finite() {
-            return (target, 0.0);
-        }
-        if !dt_s.is_finite() || dt_s <= 0.0 {
-            return (self.value, self.velocity);
-        }
-        let target_f64 = f64::from(target);
-        let x0 = f64::from(self.value) - target_f64;
-        let v0 = f64::from(self.velocity);
-        let (x, v, _) = Self::evaluate_f64(spec, x0, v0, f64::from(dt_s));
-        let next_val = (target_f64 + x) as f32;
-        let next_vel = v as f32;
-        if !next_val.is_finite() || !next_vel.is_finite() {
-            (target, 0.0)
+        if (x.abs() <= f64::from(rest_d) && v.abs() <= f64::from(rest_v)) || next.is_settled(spec) {
+            (s.target, 0.0)
         } else {
-            (next_val, next_vel)
+            (next.value, next.velocity)
         }
     }
 
-    /// Advances the spring analytically by `dt_s` seconds under `spec`, snapping cleanly to
-    /// `(target, 0.0)` once settled. Returns `true` when settled after this step.
+    /// Exact time in seconds until this spring settles within `spec`'s rest thresholds,
+    /// accounting for both the current displacement and the current velocity.
+    ///
+    /// Computed from conservative closed-form decay envelopes of `|x(t)|` and `|v(t)|`, so
+    /// [`Self::eval_at`] returns `(target, 0.0)` for every `t >= settle_duration_s`. Returns
+    /// `0.0` when already settled (or non-finite); otherwise clamped to `[0.01, 10.0]` (an
+    /// undamped or extremely soft spring reports `10.0` while still moving).
+    pub fn settle_duration_s(&self, spec: &SpringSpec) -> f32 {
+        let s = self.sanitized();
+        if s.is_settled(spec) {
+            return 0.0;
+        }
+        let (rest_d, rest_v) = spec.rest_thresholds();
+        let t = s
+            .trajectory(spec)
+            .settle_time(f64::from(rest_d), f64::from(rest_v), MAX_SETTLE_S);
+        // Round up so `eval_at(settle_duration_s)` lands on or after the envelope crossing.
+        let t_f32 = t as f32;
+        let t_f32 = if f64::from(t_f32) < t { t_f32.next_up() } else { t_f32 };
+        t_f32.clamp(MIN_SETTLE_S as f32, MAX_SETTLE_S as f32)
+    }
+
+    /// Advances the spring analytically by `dt_s` seconds under `spec` (via [`Self::eval_at`]),
+    /// snapping cleanly to `(target, 0.0)` once settled. Returns `true` when settled after this
+    /// step.
     pub fn step(&mut self, spec: &SpringSpec, dt_s: f32) -> bool {
-        if !self.target.is_finite() {
-            self.target = 0.0;
-        }
-        if !self.value.is_finite() || !self.velocity.is_finite() {
-            self.snap_to_target();
-            return true;
-        }
+        self.target = finite_or(self.target, 0.0);
         if self.is_settled(spec) {
             self.snap_to_target();
             return true;
@@ -443,31 +470,17 @@ impl SpringState {
         if !dt_s.is_finite() || dt_s <= 0.0 {
             return false;
         }
-
-        let target = f64::from(self.target);
-        let x0 = f64::from(self.value) - target;
-        let v0 = f64::from(self.velocity);
-        let (x, v, omega0) = Self::evaluate_f64(spec, x0, v0, f64::from(dt_s));
-
         let prev_val = self.value;
-        let next_val = (target + x) as f32;
-        let next_vel = v as f32;
-        if !next_val.is_finite() || !next_vel.is_finite() {
-            self.snap_to_target();
-            return true;
-        }
-        self.value = next_val;
-        self.velocity = next_vel;
+        (self.value, self.velocity) = self.eval_at(spec, dt_s);
 
         // Guard against f32 ULP limit cycles at high target magnitudes + tiny `dt` (e.g. 1000Hz)
-        // where `v * dt` rounds below half an ULP while the analytic spring is decaying toward
-        // `target` within `max(rest_displacement, 64 * eps * |target|)`.
-        let rest_d = positive_or(spec.rest_displacement, DEFAULT_REST_DISPLACEMENT);
+        // where `v * dt` rounds below half an ULP while the remaining oscillation amplitude is
+        // within `max(rest_displacement, 64 * eps * |target|)`.
+        let (rest_d, _) = spec.rest_thresholds();
         let ulp_tol = rest_d.max(self.target.abs() * f32::EPSILON * 64.0);
-        let ulp_stalled = next_val == prev_val
-            && x.abs() <= x0.abs()
-            && (next_val - self.target).abs() <= ulp_tol
-            && (f64::from(next_vel).abs() / omega0) <= f64::from(ulp_tol);
+        let ulp_stalled = self.value == prev_val
+            && (self.value - self.target).abs() <= ulp_tol
+            && self.velocity.abs() / spec.angular_frequency() <= ulp_tol;
 
         if self.is_settled(spec) || ulp_stalled {
             self.snap_to_target();

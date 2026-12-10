@@ -2,7 +2,7 @@
 //! exact boundary hit-time intersection, projected stopping distance, and snap-target launch
 //! velocity inversion.
 
-use crate::positive_or;
+use crate::{finite_or, positive_or};
 
 /// Default Apple-style per-millisecond deceleration factor (`0.998`).
 pub const DEFAULT_DECELERATION_PER_MS: f32 = 0.998;
@@ -270,24 +270,119 @@ impl DecayState {
         self.velocity.abs() < eps
     }
 
-    /// Advances the decay state analytically by `dt_s` seconds, clamping initial velocity to
-    /// `[-spec.max_velocity, spec.max_velocity]`. Returns `true` once settled.
+    /// Exact closed-form time in seconds until `|v(t)|` decays to `spec.stop_velocity_eps`
+    /// (velocity clamped to `spec.max_velocity` first), or `0.0` when already settled.
+    #[inline]
+    pub fn settle_duration_s(&self, spec: &DecaySpec) -> f32 {
+        if self.is_settled(spec) {
+            0.0
+        } else {
+            spec.stop_time_s(self.velocity)
+        }
+    }
+
+    /// Evaluates the exact analytical `(value, velocity)` at `t_s` seconds from now without
+    /// mutating `self`.
+    ///
+    /// The trajectory stops exactly at [`Self::settle_duration_s`]: every
+    /// `t_s >= settle_duration_s` returns `(value + projected_distance, 0.0)`, so the resting
+    /// position is independent of frame timing and equals [`DecaySpec::projected_distance`].
+    /// Non-positive or non-finite `t_s` returns the current state (velocity clamped to
+    /// `spec.max_velocity`); a settled state returns `(value, 0.0)` and a non-finite `value`
+    /// returns `(0.0, 0.0)`.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use nativeview_physics::{DecaySpec, DecayState};
+    ///
+    /// let spec = DecaySpec::apple();
+    /// let fling = DecayState::new(0.0, 1500.0);
+    /// let (mid, velocity) = fling.eval_at(&spec, 0.25);
+    /// assert!(mid > 0.0 && velocity > 0.0 && velocity < 1500.0);
+    ///
+    /// let (rest, v_rest) = fling.eval_at(&spec, fling.settle_duration_s(&spec));
+    /// assert!((rest - spec.projected_distance(1500.0)).abs() < 1e-3 && v_rest == 0.0);
+    /// ```
+    pub fn eval_at(&self, spec: &DecaySpec, t_s: f32) -> (f32, f32) {
+        if !self.value.is_finite() {
+            return (0.0, 0.0);
+        }
+        if self.is_settled(spec) {
+            return (self.value, 0.0);
+        }
+        if !t_s.is_finite() || t_s <= 0.0 {
+            return spec.evaluate(self.value, self.velocity, 0.0);
+        }
+        let t_stop = spec.stop_time_s(self.velocity);
+        if t_s >= t_stop {
+            (spec.evaluate(self.value, self.velocity, t_stop).0, 0.0)
+        } else {
+            spec.evaluate(self.value, self.velocity, t_s)
+        }
+    }
+
+    /// [`Self::eval_at`] constrained to `[min, max]`: the trajectory stops dead at the first
+    /// boundary it reaches (exact closed-form hit time via [`DecaySpec::time_to_reach`]).
+    ///
+    /// A start position outside the range snaps to the nearest bound with zero velocity. NaN
+    /// bounds are treated as unbounded, swapped bounds are reordered, and infinite bounds behave
+    /// like [`Self::eval_at`].
+    pub fn eval_at_clamped(&self, spec: &DecaySpec, t_s: f32, min: f32, max: f32) -> (f32, f32) {
+        let (lo, hi) = sanitize_range(min, max);
+        let value = finite_or(self.value, 0.0);
+        if !(lo..=hi).contains(&value) || !self.value.is_finite() {
+            return (value.clamp(lo, hi), 0.0);
+        }
+        match self.boundary_hit(spec, lo, hi) {
+            Some((t_hit, bound)) if t_s.is_finite() && t_s >= t_hit => (bound, 0.0),
+            _ => {
+                let (x, v) = self.eval_at(spec, t_s);
+                (x.clamp(lo, hi), v)
+            }
+        }
+    }
+
+    /// `(duration_s, resting_value)` of [`Self::eval_at_clamped`] over the sanitized `[lo, hi]`.
+    pub(crate) fn clamped_rest(&self, spec: &DecaySpec, lo: f32, hi: f32) -> (f32, f32) {
+        let value = finite_or(self.value, 0.0);
+        if !(lo..=hi).contains(&value) || !self.value.is_finite() {
+            return (0.0, value.clamp(lo, hi));
+        }
+        if let Some((t_hit, bound)) = self.boundary_hit(spec, lo, hi) {
+            return (t_hit, bound);
+        }
+        let t = self.settle_duration_s(spec);
+        (t, self.eval_at(spec, t).0.clamp(lo, hi))
+    }
+
+    /// First `(t_hit, bound)` where the free trajectory reaches `lo`/`hi` before stopping.
+    fn boundary_hit(&self, spec: &DecaySpec, lo: f32, hi: f32) -> Option<(f32, f32)> {
+        if self.is_settled(spec) {
+            return None;
+        }
+        let bound = if self.velocity > 0.0 { hi } else { lo };
+        let t_hit = spec.time_to_reach(self.value, self.velocity, bound)?;
+        (t_hit <= self.settle_duration_s(spec)).then_some((t_hit, bound))
+    }
+
+    /// Advances the decay state analytically by `dt_s` seconds via [`Self::eval_at`] (initial
+    /// velocity clamped to `[-spec.max_velocity, spec.max_velocity]`, stopping exactly at the
+    /// projected resting position). Returns `true` once settled.
     pub fn step(&mut self, spec: &DecaySpec, dt_s: f32) -> bool {
         if !self.value.is_finite() {
             self.value = 0.0;
             self.velocity = 0.0;
             return true;
         }
-        if !self.velocity.is_finite() || self.is_settled(spec) {
+        if self.is_settled(spec) {
             self.velocity = 0.0;
             return true;
         }
         if !dt_s.is_finite() || dt_s <= 0.0 {
             return false;
         }
-        let (next_x, next_v) = spec.evaluate(self.value, self.velocity, dt_s);
-        self.value = next_x;
-        self.velocity = next_v;
+        (self.value, self.velocity) = self.eval_at(spec, dt_s);
         if self.is_settled(spec) {
             self.velocity = 0.0;
             true
@@ -295,6 +390,14 @@ impl DecayState {
             false
         }
     }
+}
+
+/// Sanitizes a clamp range: NaN bounds become unbounded and swapped bounds are reordered.
+#[inline]
+pub(crate) fn sanitize_range(min: f32, max: f32) -> (f32, f32) {
+    let lo = if min.is_nan() { f32::NEG_INFINITY } else { min };
+    let hi = if max.is_nan() { f32::INFINITY } else { max };
+    if lo <= hi { (lo, hi) } else { (hi, lo) }
 }
 
 #[inline]

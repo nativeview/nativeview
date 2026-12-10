@@ -57,15 +57,25 @@ assert!(CubicBezier::EASE_OUT.evaluate(0.5) > 0.5);
 ## Architecture & Key Types
 
 - [`SpringSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringSpec) & [`SpringState`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringState) — Analytical damped harmonic oscillator covering
-  under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting.
+  under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting,
+  random-access evaluation ([`SpringState::eval_at`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringState%3A%3Aeval_at)), and exact settle time
+  ([`SpringState::settle_duration_s`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringState%3A%3Asettle_duration_s)).
 - [`DecaySpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecaySpec) & [`DecayState`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecayState) — Exponential scroll deceleration with exact boundary
-  intersection ([`DecaySpec::time_to_reach`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecaySpec%3A%3Atime_to_reach)) and snap-target launch velocity inversion.
+  intersection ([`DecaySpec::time_to_reach`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecaySpec%3A%3Atime_to_reach)), snap-target launch velocity inversion, and
+  random-access evaluation ([`DecayState::eval_at`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecayState%3A%3Aeval_at), [`DecayState::eval_at_clamped`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecayState%3A%3Aeval_at_clamped)).
+- [`WaapiStop`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=WaapiStop), [`sample_spring_waapi_stops`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=sample_spring_waapi_stops) & [`sample_decay_waapi_stops`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=sample_decay_waapi_stops) — Allocation-free
+  Web Animations keyframe sampling of spring and decay trajectories.
+- [`FlipFlight4D`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=FlipFlight4D), [`HeroRect`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=HeroRect) & [`FlipTransform`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=FlipTransform) — 4-axis spring-driven shared-element /
+  FLIP flights with mid-flight retargeting, scroll shifting, and gesture scrubbing, plus
+  [`inverse_child_scale`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=inverse_child_scale), [`compensated_border_radius`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=compensated_border_radius), and [`alpha_compensated_crossfade`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=alpha_compensated_crossfade).
 - [`RubberBandSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=RubberBandSpec) — Asymptotic overscroll resistance with exact forward/inverse mapping.
 - [`SmoothWheelSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SmoothWheelSpec) — Step-size-invariant exponential smoothing for discrete wheel detents.
 - [`VelocityTracker`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTracker) & [`VelocityTrackerConfig`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTrackerConfig) — Zero-allocation EMA gesture velocity
   estimator.
 - [`EasingCurve`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=EasingCurve), [`CubicBezier`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=CubicBezier), & [`StepPosition`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=StepPosition) — CSS timing functions and normalized
   spring curves.
+- [`StylusStrokePredictor`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=StylusStrokePredictor) & [`PalmRejectionFilter`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=PalmRejectionFilter) — Zero-allocation 240 Hz stylus ink
+  prediction, W3C tilt/azimuth geometry, pressure shaping, and palm rejection.
 
 ## License
 

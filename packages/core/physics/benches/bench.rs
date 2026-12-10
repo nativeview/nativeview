@@ -9,8 +9,9 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_physics::{
-        CubicBezier, DecaySpec, DecayState, EasingCurve, RubberBandSpec, SmoothWheelSpec,
-        SpringSpec, SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig,
+        sample_decay_waapi_stops, sample_spring_waapi_stops, CubicBezier, DecaySpec, DecayState,
+        EasingCurve, FlipFlight4D, HeroRect, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+        SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig, WaapiStop,
     };
 
     fn bench_physics(c: &mut Criterion) {
@@ -101,7 +102,64 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_physics);
+    fn bench_analytical(c: &mut Criterion) {
+        let bouncy = SpringSpec::bouncy();
+        let over = SpringSpec::from_damping_ratio(2.0, 0.35);
+        let launched = SpringState::with_velocity(0.0, 900.0, 100.0);
+
+        c.bench_function("physics_spring_eval_at", |b| {
+            b.iter(|| black_box(launched).eval_at(black_box(&bouncy), black_box(0.137)));
+        });
+        c.bench_function("physics_spring_settle_duration_underdamped", |b| {
+            b.iter(|| black_box(launched).settle_duration_s(black_box(&bouncy)));
+        });
+        c.bench_function("physics_spring_settle_duration_overdamped", |b| {
+            b.iter(|| black_box(launched).settle_duration_s(black_box(&over)));
+        });
+        c.bench_function("physics_spring_waapi_stops_64", |b| {
+            let mut stops = [WaapiStop::default(); 64];
+            b.iter(|| {
+                let (n, d) = sample_spring_waapi_stops(&black_box(launched), &bouncy, &mut stops);
+                black_box((n, d, stops[n - 1]))
+            });
+        });
+
+        let decay = DecaySpec::apple();
+        let fling = DecayState::new(0.0, 2400.0);
+        c.bench_function("physics_decay_eval_at_clamped", |b| {
+            b.iter(|| black_box(fling).eval_at_clamped(&decay, black_box(0.3), -200.0, 200.0));
+        });
+        c.bench_function("physics_decay_waapi_stops_24", |b| {
+            let mut stops = [WaapiStop::default(); 24];
+            b.iter(|| {
+                let (n, d) = sample_decay_waapi_stops(&black_box(fling), &decay, None, &mut stops);
+                black_box((n, d, stops[n - 1]))
+            });
+        });
+
+        let from = HeroRect::new(16.0, 40.0, 80.0, 80.0, 12.0);
+        let to = HeroRect::new(0.0, 0.0, 390.0, 260.0, 0.0);
+        let mid = HeroRect::new(220.0, 520.0, 120.0, 120.0, 60.0);
+        c.bench_function("physics_flip4d_120_frames_with_retarget", |b| {
+            b.iter(|| {
+                let mut flight = FlipFlight4D::new(from, to, SpringSpec::snappy());
+                for i in 0..120 {
+                    if i == 20 {
+                        flight.retarget_to(mid);
+                    }
+                    black_box(flight.step(black_box(1.0 / 120.0)));
+                }
+                black_box(flight.velocity())
+            });
+        });
+        c.bench_function("physics_flip4d_eval_at", |b| {
+            let mut flight = FlipFlight4D::new(from, to, SpringSpec::snappy());
+            flight.step(0.05);
+            b.iter(|| black_box(flight).eval_at(black_box(0.08)));
+        });
+    }
+
+    criterion_group!(benches, bench_physics, bench_analytical);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

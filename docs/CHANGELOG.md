@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animation System Physics Foundation (Pillar 3A + 2B Physics) (`packages/core/physics`)
+
+- **Analytical Random-Access Springs**: `SpringState::eval_at(spec, t_s)` returns the exact `(value, velocity)` at any time across under-, critically-, and over-damped regimes; `step` now runs through the same closed-form `Trajectory` (`spring/closed_form.rs`) so a single `step(t)` and `eval_at(t)` are bit-identical. `SpringState::evaluate` was removed in favor of `eval_at`.
+- **Exact State Settle Time**: `SpringState::settle_duration_s(spec)` accounts for both displacement and velocity using conservative closed-form envelopes (continuous across `zeta = 1`, at most ~16 % above the brute-force settle time in tests) solved with safeguarded Newton; `eval_at` snaps to `(target, 0.0)` for every `t >= settle_duration_s`.
+- **Analytical Decay**: `DecayState::eval_at`, `settle_duration_s`, and `eval_at_clamped(min, max)` (stops dead at the exact boundary hit time). `DecayState::step` now stops at the exact projected resting position, so the final value no longer depends on frame rate.
+- **Allocation-Free WAAPI Samplers**: `WaapiStop`, `sample_spring_waapi_stops`, and `sample_decay_waapi_stops` write keyframe stops into caller buffers (`(count, duration_s)`), with stop counts adapting to the oscillation count and placement equidistributing linear-playback error (`sqrt|x''|` density on a graded stack quadrature grid), keeping WAAPI linear playback within 0.5 % of the analytic curve.
+- **`FlipFlight4D`**: 4-axis (`center_x`, `center_y`, `width`, `height`) + corner-radius spring flight with velocity-preserving `retarget_to` (3-way `A -> B -> C`), `shift_by` for scrolling containers, `scrub(progress, drag_offset)` / `release(vx, vy, commit)` with exact finger velocity, `reverse`, `with_reduced_motion`, analytical `eval_at(t_s) -> (FlipTransform, [vx, vy, vw, vh])`, and `settle_duration_s`.
+- **Distortion Correction**: `inverse_child_scale`, elliptical `compensated_border_radius`, and `alpha_compensated_crossfade` (combined coverage stays `1.0` in either stacking order).
+- **Verification**: new `tests/analytical.rs` and `tests/flip_4d.rs` (regime parity, NaN/Inf/negative-dt, zero-extent rects, 3-way retarget, scroll shift, scrub/release, WAAPI-vs-`eval_at` parity, `currentTime` interruption recovery), `CountingAlloc == 0` coverage for every new API, criterion benches, and `wasm32-unknown-unknown` check.
+
+---
+
 ## Animation System Pillar 1 — Slice 1A: Shared Motion Engine (`packages/modules/motion`, `packages/modules/motion/skia`, [docs/design/animation-system.md](./design/animation-system.md))
 
 - **`nativeview_motion::engine`**: generic `ChannelAnim<V>` (`ScalarAnim` / `ColorAnim` / `TransformAnim`) replaces the three hand-copied spring/timed channel kinds; `NodeChannels` (mask-driven retarget + grouped step for background, border color, radius, opacity, text color, transform) and `RectChannels` (anchored rect axes) hold the retarget/step state machine once.

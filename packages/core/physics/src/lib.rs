@@ -41,9 +41,17 @@
 //! ## Architecture & Key Types
 //!
 //! - [`SpringSpec`] & [`SpringState`] — Analytical damped harmonic oscillator covering
-//!   under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting.
+//!   under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting,
+//!   random-access evaluation ([`SpringState::eval_at`]), and exact settle time
+//!   ([`SpringState::settle_duration_s`]).
 //! - [`DecaySpec`] & [`DecayState`] — Exponential scroll deceleration with exact boundary
-//!   intersection ([`DecaySpec::time_to_reach`]) and snap-target launch velocity inversion.
+//!   intersection ([`DecaySpec::time_to_reach`]), snap-target launch velocity inversion, and
+//!   random-access evaluation ([`DecayState::eval_at`], [`DecayState::eval_at_clamped`]).
+//! - [`WaapiStop`], [`sample_spring_waapi_stops`] & [`sample_decay_waapi_stops`] — Allocation-free
+//!   Web Animations keyframe sampling of spring and decay trajectories.
+//! - [`FlipFlight4D`], [`HeroRect`] & [`FlipTransform`] — 4-axis spring-driven shared-element /
+//!   FLIP flights with mid-flight retargeting, scroll shifting, and gesture scrubbing, plus
+//!   [`inverse_child_scale`], [`compensated_border_radius`], and [`alpha_compensated_crossfade`].
 //! - [`RubberBandSpec`] — Asymptotic overscroll resistance with exact forward/inverse mapping.
 //! - [`SmoothWheelSpec`] — Step-size-invariant exponential smoothing for discrete wheel detents.
 //! - [`VelocityTracker`] & [`VelocityTrackerConfig`] — Zero-allocation EMA gesture velocity
@@ -60,6 +68,7 @@
 
 mod decay;
 mod easing;
+mod flip_4d;
 mod hero_flip;
 mod rubber_band;
 mod scroll_timeline;
@@ -68,12 +77,16 @@ mod spring;
 mod stylus;
 mod velocity;
 mod vrr;
+mod waapi;
 
 pub use decay::{
     DecaySpec, DecayState, DecelerationPerMs, DEFAULT_DECELERATION_PER_MS, DEFAULT_MAX_VELOCITY,
     DEFAULT_STOP_VELOCITY_EPS,
 };
 pub use easing::{CubicBezier, EasingCurve, StepPosition};
+pub use flip_4d::{
+    alpha_compensated_crossfade, compensated_border_radius, inverse_child_scale, FlipFlight4D,
+};
 pub use hero_flip::{FlipTransform, HeroFlight, HeroRect};
 pub use rubber_band::{RubberBandSpec, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
 pub use scroll_timeline::{
@@ -90,6 +103,7 @@ pub use vrr::{
     PredictedTouchSample, TouchInputPredictor, TouchInputPredictorConfig, VrrFramePacer,
     VrrFramePacerConfig, VrrFrameRateRange, VrrTier,
 };
+pub use waapi::{sample_decay_waapi_stops, sample_spring_waapi_stops, WaapiStop};
 
 #[inline]
 pub(crate) fn positive_or(v: f32, fallback: f32) -> f32 {
