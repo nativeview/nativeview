@@ -1,10 +1,11 @@
-//! Pluggable, zero-allocation scroll physics engine for [Native View Engine](https://docs.rs/nativeview).
+//! Pluggable, zero-allocation scroll physics engine for [Native View Engine](https://nativeview.org).
 //!
-//! `nativeview-scroll-physics` drives inertial fling decay, asymptotic rubber-band overscroll,
-//! smooth discrete mouse-wheel easing, momentum chaining across nested containers, and snap-point
-//! targeting (`PageSnap`, `FixedExtentSnap`, `DetentSnap`) on top of closed-form solvers in
+//! `nativeview-scroll-physics` implements `nativeview_layout::ScrollPhysicsEngine` to drive
+//! inertial fling deceleration, asymptotic rubber-band overscroll, smooth discrete mouse-wheel
+//! easing, momentum chaining across nested containers, and snap-point settling (`PageSnap`,
+//! `FixedExtentSnap`, `DetentSnap`) on top of closed-form solvers in
 //! [`nativeview-physics`](https://docs.rs/nativeview-physics). Idle scroll containers pay **0 bytes**
-//! of state; only up to [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating or stretched containers
+//! of state; up to [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating or stretched containers
 //! live in the fixed-capacity [`PooledScrollPhysics`] pool.
 //!
 //! ![NativeView Scroll Decay and Overscroll Physics](https://nativeview.org/assets/docs/module-physics.svg)
@@ -21,38 +22,49 @@
 //!     SpringReturn,
 //! };
 //!
-//! // Ready-to-install platform preset (Apple, Android, Windows, or Linux).
-//! let engine = PlatformScrollPhysics::apple();
-//! assert_eq!(engine.profile(), ScrollPhysicsProfile::Apple);
+//! fn main() {
+//!     // Ready-to-install platform preset (Apple, Android, Windows, or Linux).
+//!     let engine = PlatformScrollPhysics::apple();
+//!     assert_eq!(engine.profile(), ScrollPhysicsProfile::Apple);
 //!
-//! // Or compose a custom bottom-sheet physics behavior with inline detents.
-//! let sheet = ComposedScrollBehavior::new()
-//!     .with_boundary(RubberBandBoundary::default())
-//!     .with_fling(ExponentialDecayFling::default())
-//!     .with_snap(DetentSnap::new(&[0.0, 280.0, 640.0]))
-//!     .with_wheel(InstantWheel)
-//!     .with_spring(SpringReturn::apple());
+//!     // Or compose a bottom-sheet behavior with inline detents.
+//!     let sheet = ComposedScrollBehavior::new()
+//!         .with_boundary(RubberBandBoundary::default())
+//!         .with_fling(ExponentialDecayFling::default())
+//!         .with_snap(DetentSnap::new(&[0.0, 280.0, 640.0]))
+//!         .with_wheel(InstantWheel)
+//!         .with_spring(SpringReturn::apple());
 //!
-//! let target = sheet.snap_target(SnapQuery {
-//!     position: 240.0,
-//!     velocity: 120.0,
-//!     projected_position: 310.0,
-//!     viewport: 640.0,
-//!     max_offset: 640.0,
-//! });
-//! assert_eq!(target, Some(280.0));
+//!     let target = sheet.snap_target(SnapQuery {
+//!         position: 240.0,
+//!         velocity: 120.0,
+//!         projected_position: 310.0,
+//!         viewport: 640.0,
+//!         max_offset: 640.0,
+//!     });
+//!     assert_eq!(target, Some(280.0));
+//! }
 //! ```
 //!
-//! ## Key Types & Functions
+//! ## Platform Support
 //!
-//! - [`PooledScrollPhysics`] & [`PlatformScrollPhysics`] — zero-allocation fixed-pool
-//!   `ScrollPhysicsEngine` parameterized by any [`ScrollBehavior`].
+//! Pure-Rust engine with no platform FFI dependencies; plugs into any host or headless test running
+//! `LaidOutScene` (including `SkiaBackend` on macOS, iOS, Android, Windows, and Linux) and compiles
+//! cleanly to `wasm32`. On macOS, `synthetic_momentum` defaults to `false` so AppKit native
+//! trackpad momentum is not doubled.
+//!
+//! ## Key Types & Guides
+//!
+//! - [`PooledScrollPhysics`] & [`PlatformScrollPhysics`] — fixed-pool `ScrollPhysicsEngine`
+//!   parameterized by any [`ScrollBehavior`].
 //! - [`ScrollPhysicsProfile`] — tuned presets for `Apple`, `Android`, `Windows`, and `Linux`.
 //! - [`ComposedScrollBehavior`] — static combinator for [`BoundaryPhysics`], [`FlingPhysics`],
 //!   [`SnapPhysics`], [`WheelPhysics`], and [`SpringReturn`].
 //! - [`ScrollPhysics`] (`nv.scroll_physics`) — sparse per-container override table (`0 B` when absent).
 //! - [`install_platform_scroll_physics`] — installs [`PlatformScrollPhysics::platform_default`] onto
 //!   a `LaidOutScene`.
+//! - Full guides: `docs/index.mdx`, `docs/getting-started.mdx`,
+//!   `docs/behaviors-and-overrides.mdx`, and `docs/testing-and-platforms.mdx`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -85,4 +97,19 @@ pub use table::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
 #[inline]
 pub fn install_platform_scroll_physics<L: StoreLayoutEngine>(scene: &mut LaidOutScene<L>) {
     scene.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/behaviors-and-overrides.mdx")]
+    mod behaviors_and_overrides {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

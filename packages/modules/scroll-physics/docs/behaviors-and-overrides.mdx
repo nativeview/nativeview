@@ -1,0 +1,137 @@
+---
+title: "Custom Behaviors & Per-Container Overrides"
+description: "Compose BoundaryPhysics, FlingPhysics, SnapPhysics, and WheelPhysics decorators, attach sparse nv.scroll_physics overrides, and use rubber-band math directly."
+order: 2
+---
+
+# Custom Behaviors & Per-Container Overrides
+
+`nativeview-scroll-physics` supports customization at three levels:
+
+1. **Surface-wide behavior composition** via `ComposedScrollBehavior` + `PooledScrollPhysics`.
+2. **Per-container sparse overrides** via the `ScrollPhysics` (`nv.scroll_physics`) table.
+3. **Full engine replacement** by implementing `nativeview_layout::ScrollPhysicsEngine`.
+
+## Composing a `ScrollBehavior`
+
+`ComposedScrollBehavior<B, F, S, W>` combines four orthogonal policies plus a return spring and wheel line step:
+
+| Aspect | Trait | Built-in Implementations |
+| :--- | :--- | :--- |
+| **Boundary** | `BoundaryPhysics` | `RubberBandBoundary(RubberBandSpec)` (bounce on by default), `ExplicitRubberBandBoundary(RubberBandSpec)` (bounce only when requested), `ClampBoundary` (hard clamp) |
+| **Fling** | `FlingPhysics` | `ExponentialDecayFling(DecaySpec)`, `NoFling` |
+| **Snap** | `SnapPhysics` | `FreeScroll`, `PageSnap`, `FixedExtentSnap::new(item_extent, leading_offset)`, `DetentSnap::new(&[...])` |
+| **Wheel** | `WheelPhysics` | `SmoothWheel(SmoothWheelSpec)`, `InstantWheel` |
+| **Spring** | `SpringReturn` | `SpringReturn::apple()` (`18.0 rad/s`), `SpringReturn::standard()` (`20.0 rad/s`), `SpringReturn::from_omega(omega)` |
+
+Start with `ComposedScrollBehavior::new()` (Apple defaults: `RubberBandBoundary`, `ExponentialDecayFling`, `FreeScroll`, `SmoothWheel`, `SpringReturn::apple()`), chain `.with_*()` builders, and call `.into_engine()` to wrap it in a `PooledScrollPhysics` engine:
+
+```rust
+use nativeview_physics::DecaySpec;
+use nativeview_scroll_physics::{
+    ClampBoundary, ComposedScrollBehavior, DetentSnap, ExponentialDecayFling, FixedExtentSnap,
+    InstantWheel, MAX_DETENT_STOPS, PageSnap, ScrollBehavior, SnapQuery, SpringReturn,
+};
+
+fn main() {
+    // 1. Paging carousel with hard clamping and instant mouse-wheel steps.
+    let carousel_engine = ComposedScrollBehavior::new()
+        .with_boundary(ClampBoundary)
+        .with_fling(ExponentialDecayFling(DecaySpec::apple()))
+        .with_snap(PageSnap)
+        .with_wheel(InstantWheel)
+        .with_spring(SpringReturn::standard())
+        .with_px_per_line(40.0)
+        .into_engine();
+    assert_eq!(carousel_engine.active_count(), 0);
+
+    // 2. Uniform item list snapping to 80 pt rows with a 20 pt header inset.
+    let picker = ComposedScrollBehavior::new().with_snap(FixedExtentSnap::new(80.0, 20.0));
+    let target = picker.snap_target(SnapQuery {
+        position: 140.0,
+        velocity: 0.0,
+        projected_position: 145.0,
+        viewport: 240.0,
+        max_offset: 800.0,
+    });
+    assert_eq!(target, Some(180.0));
+
+    // 3. Bottom sheet with up to MAX_DETENT_STOPS (8) inline detents (sorted automatically).
+    assert_eq!(MAX_DETENT_STOPS, 8);
+    let detents = DetentSnap::new(&[600.0, 0.0, 260.0]);
+    assert_eq!(detents.stops(), &[0.0, 260.0, 600.0]);
+}
+```
+
+<Callout type="note">
+`DetentSnap::new` filters out non-finite or negative values, sorts the remaining stops ascending, and truncates past `MAX_DETENT_STOPS` (`8`) so it remains `Copy` with zero heap allocation.
+</Callout>
+
+## Per-Container Overrides (`nv.scroll_physics`)
+
+When most containers on a screen should follow the surface's default engine but one nested container needs different rules (for example, a clamped paging carousel inside a bouncing vertical feed), attach a `ScrollPhysics` row to that node. Containers without a row pay 0 bytes.
+
+| Field | Type | Default / Inherit Sentinel | Effect |
+| :--- | :--- | :--- | :--- |
+| `boundary` | `ScrollBoundaryMode` | `Inherit` | `Clamp` disables bounce; `Bounce` enables bounce (unless `OverscrollBehavior::None`). |
+| `snap_mode` | `ScrollSnapMode` | `Inherit` | `None` disables snap (even if `Scroll::paging(true)` is set); `Page` snaps to viewport multiples; `FixedExtent` snaps to `snap_extent`. |
+| `snap_extent` | `f32` | `0.0` (`<= 0.0` = viewport) | Item spacing in logical px when `snap_mode == FixedExtent`. |
+| `deceleration_per_ms` | `f32` | `0.0` (`<= 0.0` or `>= 1.0` = inherit) | Per-millisecond exponential decay factor in `(0.0, 1.0)`. |
+| `spring_omega` | `f32` | `0.0` (`<= 0.0` = inherit) | Natural angular frequency (rad/s) for overscroll return and snap springs. |
+| `wheel_smooth_tau` | `f32` | `-1.0` (`< 0.0` = inherit) | Smooth-wheel time constant in seconds; `0.0` disables wheel smoothing for that container. |
+
+### Resolution Precedence
+
+- **Bounce**: `OverscrollBehavior::None` always disables rubber-band bounce. Otherwise `ScrollBoundaryMode::Clamp` disables it, `ScrollBoundaryMode::Bounce` enables it, and `Inherit` uses the surface `ScrollBehavior` plus `Scroll::bounce`.
+- **Snap**: `ScrollSnapMode::None` disables snapping even when `Scroll::paging(true)` is set. `ScrollSnapMode::Inherit` automatically uses `PageSnap` when `Scroll::paging(true)` is set, and falls back to `ScrollBehavior::snap_target` otherwise.
+- **Reduced motion**: `LaidOutScene::set_scroll_reduced_motion(true)` disables smooth-wheel easing regardless of `wheel_smooth_tau` and snaps directly to resolved snap targets on release.
+
+```rust
+use nativeview_scroll_physics::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let carousel = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<ScrollPhysics>(node)
+            .boundary(ScrollBoundaryMode::Clamp)
+            .snap_mode(ScrollSnapMode::Page)
+            .spring_omega(24.0)
+            .wheel_smooth_tau(0.0);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let row = store.try_row::<ScrollPhysics>(carousel).expect("override row");
+    assert_eq!(row.boundary(), ScrollBoundaryMode::Clamp);
+    assert_eq!(row.snap_mode(), ScrollSnapMode::Page);
+    assert_eq!(row.wheel_smooth_tau(), 0.0);
+}
+```
+
+## Direct Rubber-Band Curve Helpers
+
+If you draw custom overscroll indicators or pull-to-refresh headers, use `rubber_band_forward` and `rubber_band_inverse` to match the exact Apple asymptotic curve (`sign(raw) * c * |raw| * D / (D + c * |raw|)`) used internally:
+
+```rust
+use nativeview_scroll_physics::{rubber_band_forward, rubber_band_inverse};
+
+fn main() {
+    let viewport = 400.0;
+    let visual = rubber_band_forward(160.0, viewport);
+    assert!(visual > 0.0 && visual < viewport);
+
+    let recovered = rubber_band_inverse(visual, viewport);
+    assert!((recovered - 160.0).abs() < 1e-2);
+}
+```
+
+## Implementing a Custom `ScrollBehavior` or `ScrollPhysicsEngine`
+
+- Implement `ScrollBehavior` (which requires `Send`) when you want custom snap logic or dynamic parameters while reusing `PooledScrollPhysics`'s fixed-capacity pool, velocity tracking, chaining, and `nv.scroll_physics` resolution.
+- Implement `nativeview_layout::ScrollPhysicsEngine` directly and pass `Box::new(my_engine)` to `scene.set_scroll_physics(...)` if you want to replace the integrator entirely (for example, a custom RK4 spring-damper).

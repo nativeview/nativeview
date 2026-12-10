@@ -1,0 +1,161 @@
+---
+title: "Getting Started"
+description: "Install nativeview-scroll-physics, pick a platform profile, step scroll frames on LaidOutScene or SkiaBackend, and attach per-container overrides in view!."
+order: 1
+---
+
+# Getting Started
+
+This guide walks through adding `nativeview-scroll-physics`, installing it onto a scene or desktop Skia backend, stepping scroll animations, and configuring per-container overrides from a `view!` component.
+
+## 1. Add the Dependency
+
+```toml
+[dependencies]
+nativeview-scroll-physics = "0.1"
+```
+
+## 2. Choose a Platform Profile
+
+`PlatformScrollPhysics` is a type alias for `PooledScrollPhysics<ScrollPhysicsProfile>`. Call `PlatformScrollPhysics::platform_default()` to match the compile target, or pick a specific profile (`apple()`, `android()`, `windows()`, `linux()`). You can also switch profiles at runtime with `engine.set_profile(...)`.
+
+| Profile | `deceleration_per_ms()` | `spring_omega()` | `wheel_smooth_tau()` | `px_per_line()` | `rubber_band_default()` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `Apple` | `0.998` | `18.0 rad/s` | `0.055 s` | `40.0 px` | `true` |
+| `Android` | `0.997` | `20.0 rad/s` | `0.065 s` | `40.0 px` | `true` |
+| `Windows` | `0.996` | `20.0 rad/s` | `0.075 s` | `48.0 px` | `false` |
+| `Linux` | `0.996` | `20.0 rad/s` | `0.065 s` | `40.0 px` | `false` |
+
+## 3. Install on `LaidOutScene` and Step Frames
+
+`install_platform_scroll_physics` installs `PlatformScrollPhysics::platform_default()` onto any `LaidOutScene<L>`. Once installed, feed scroll input through `apply_scroll_chain` and advance active animations each frame with `step_scroll_physics`:
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, ScrollInputKind, TaffyStoreLayout};
+use nativeview_scroll_physics::install_platform_scroll_physics;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout, Scroll, ScrollAxes, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let scroller = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let content = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(400.0));
+        tx.edit::<Layout>(sc)
+            .width(Length::points(320.0))
+            .height(Length::points(400.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(content)
+            .width(Length::points(320.0))
+            .height(Length::points(1600.0))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[content]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        sc
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 320.0,
+        height: 400.0,
+        scale_factor: 1.0,
+    });
+    install_platform_scroll_physics(&mut scene);
+    scene.commit_frame(&store, &changes);
+
+    // Apply a discrete mouse-wheel step (120 logical px down).
+    let out = scene.apply_scroll_chain(
+        &store,
+        scroller,
+        0.0,
+        120.0,
+        ScrollInputKind::DiscreteLines,
+    );
+    assert!(out.any_visual_changed);
+
+    // Advance the smooth-wheel animation at 60 Hz until settled.
+    for _ in 0..120 {
+        let (active, _changed) = scene.step_scroll_physics(&store, 1.0 / 60.0);
+        if !active {
+            break;
+        }
+    }
+
+    assert!((scene.scroll_offset(scroller).1 - 120.0).abs() < 1.0);
+}
+```
+
+## 4. Wire into a Skia Desktop App
+
+In a `nativeview-backend-skia-desktop` app, install scroll physics inside `DesktopHostBridge::configure_backend`:
+
+```rust,no_run
+use std::sync::Arc;
+use nativeview_backend_skia_desktop::{CoreHostServices, DesktopHostBridge, ShellSkiaBackend};
+use nativeview_scroll_physics::install_platform_scroll_physics;
+
+pub struct MyDesktopBridge {
+    core: Arc<CoreHostServices>,
+}
+
+impl DesktopHostBridge for MyDesktopBridge {
+    fn core_services(&self) -> &Arc<CoreHostServices> {
+        &self.core
+    }
+
+    fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+        install_platform_scroll_physics(backend.layout_tree_mut().scene_mut());
+    }
+}
+```
+
+## 5. Attach Per-Container Overrides in `view!`
+
+Inside a `view!` component, combine `ScrollProps` with `table_effect` to attach a sparse `ScrollPhysics` (`nv.scroll_physics`) row to a specific scroll container:
+
+```rust,ignore
+use nativeview_scroll_physics::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{OverscrollBehavior, ScrollAxes};
+use nativeview_view::{ModifierList, ScrollProps, View, component, table_effect, view};
+
+#[component]
+pub fn PagingCarousel() -> impl View {
+    let mut modifiers = ModifierList::new();
+    modifiers.push(
+        ScrollProps::new()
+            .axes(ScrollAxes::Horizontal)
+            .overscroll_behavior_x(OverscrollBehavior::Contain),
+    );
+    modifiers.push(table_effect(
+        || (),
+        |tx, node, _| {
+            tx.edit::<ScrollPhysics>(node)
+                .boundary(ScrollBoundaryMode::Bounce)
+                .snap_mode(ScrollSnapMode::Page)
+                .spring_omega(20.0);
+        },
+    ));
+
+    view! {
+        Node(
+            with: modifiers,
+            style: TypedStyle::new().flex_row().width_pct(100.0).height_px(240.0),
+        ) {
+            // Carousel pages...
+        }
+    }
+}
+```
+
+See [Custom Behaviors & Per-Container Overrides](/modules/scroll-physics/behaviors-and-overrides) for all decorator types and override resolution rules.
