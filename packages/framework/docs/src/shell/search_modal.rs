@@ -37,8 +37,13 @@ fn SearchModalShortcuts() -> impl View {
     }
 }
 
-/// Orders hits so every page's hits are contiguous (pages in order of their best hit), keeping
-/// relevance order within a page. Selection indices follow this display order.
+/// A hit on a heading section, as opposed to the page itself.
+fn is_heading_hit(hit: &SearchHit) -> bool {
+    !hit.anchor.is_empty() && hit.section != hit.title
+}
+
+/// Orders hits so every page's hits are contiguous (pages in order of their best hit), the page
+/// hit first, then heading hits in relevance order. Selection indices follow this display order.
 fn group_by_page(hits: Vec<SearchHit>) -> Vec<SearchHit> {
     let mut pages: Vec<(String, Vec<SearchHit>)> = Vec::new();
     for hit in hits {
@@ -47,7 +52,13 @@ fn group_by_page(hits: Vec<SearchHit>) -> Vec<SearchHit> {
             None => pages.push((hit.route.clone(), vec![hit])),
         }
     }
-    pages.into_iter().flat_map(|(_, group)| group).collect()
+    pages
+        .into_iter()
+        .flat_map(|(_, mut group)| {
+            group.sort_by_key(is_heading_hit);
+            group
+        })
+        .collect()
 }
 
 /// Renders `text` with case-insensitive query match highlights via [`search_match_segments`].
@@ -115,7 +126,7 @@ fn open_hit(state: DocsState, hit: &SearchHit) {
 /// and an `↵` hint while selected. Selection repaints instantly (no transition).
 fn hit_row(state: DocsState, idx: usize, count: usize, hit: SearchHit, query: &str) -> AnyView {
     let is_sel = move || idx == state.search_selected().min(count - 1);
-    let is_heading = !hit.anchor.is_empty() && hit.section != hit.title;
+    let is_heading = is_heading_hit(&hit);
     let label = if is_heading { hit.section.clone() } else { hit.title.clone() };
     let excerpt = (!hit.excerpt.is_empty()).then(|| {
         HighlightedSearchText::new(
@@ -192,11 +203,7 @@ fn results_list(state: DocsState, hits: Vec<SearchHit>, query: &str) -> AnyView 
                 .style(TypedStyle::new().width_pct(100.0).flex_col().align_items(FlexAlign::Center).gap(4.0).padding_xy(16.0, 36.0))
                 .child(Text(msg).style(move || {
                     let theme = use_theme();
-                    text(theme.typography.ui.size, 500, theme.text.primary)
-                }))
-                .child(Text("Try a shorter or different keyword.").style(move || {
-                    let theme = use_theme();
-                    text(theme.typography.label.size, 400, theme.text.secondary)
+                    text(theme.typography.ui.size, 500, theme.text.secondary)
                 })),
         );
     }
@@ -205,10 +212,16 @@ fn results_list(state: DocsState, hits: Vec<SearchHit>, query: &str) -> AnyView 
     for (idx, hit) in hits.into_iter().enumerate() {
         if last_route.as_deref() != Some(hit.route.as_str()) {
             last_route = Some(hit.route.clone());
-            let heading = hit.title.clone();
-            views.push(AnyView::new(Text(heading).style(move || {
-                eyebrow(&use_theme()).padding_left(10.0).padding_top(if idx == 0 { 4.0 } else { 12.0 }).padding_bottom(4.0)
-            })));
+            // `group_by_page` leads with the page hit, which already names the page: only a group
+            // of heading hits gets the page title above it.
+            if is_heading_hit(&hit) {
+                let heading = hit.title.clone();
+                views.push(AnyView::new(Text(heading).style(move || {
+                    eyebrow(&use_theme()).padding_left(10.0).padding_top(if idx == 0 { 4.0 } else { 12.0 }).padding_bottom(4.0)
+                })));
+            } else if idx > 0 {
+                views.push(AnyView::new(Node::new().style(TypedStyle::new().height_px(8.0).flex_shrink(0.0))));
+            }
         }
         views.push(hit_row(state, idx, count, hit, query));
     }
@@ -405,7 +418,7 @@ mod tests {
             route: route.into(),
             title: route.into(),
             section: section.into(),
-            anchor: String::new(),
+            anchor: if section.is_empty() { String::new() } else { format!("s{section}") },
             excerpt: String::new(),
             score: 0.0,
         }
@@ -417,5 +430,13 @@ mod tests {
         let order: Vec<_> = grouped.iter().map(|h| h.section.as_str()).collect();
         assert_eq!(order, ["1", "3", "2", "4", "5"]);
         assert!(group_by_page(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn page_hit_leads_its_group_ahead_of_better_ranked_headings() {
+        let grouped = group_by_page(vec![hit("/a", "1"), hit("/b", ""), hit("/a", "2"), hit("/a", ""), hit("/b", "3")]);
+        let order: Vec<_> = grouped.iter().map(|h| (h.route.as_str(), h.section.as_str())).collect();
+        assert_eq!(order, [("/a", ""), ("/a", "1"), ("/a", "2"), ("/b", ""), ("/b", "3")]);
+        assert!(!is_heading_hit(&grouped[0]) && is_heading_hit(&grouped[1]));
     }
 }

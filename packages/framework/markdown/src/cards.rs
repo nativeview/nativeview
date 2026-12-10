@@ -29,31 +29,6 @@ pub fn card_columns(requested: Option<i64>) -> u8 {
     })
 }
 
-/// Splits a trailing crate tag off a card title: `"Button (nativeview-button)"` ->
-/// `("Button", Some("nativeview-button"))`. Only a lowercase crate-like identifier containing
-/// `-` or `_` counts as a tag, so prose parentheticals such as `"(Beta)"` stay in the title.
-pub fn split_crate_tag(title: &str) -> (&str, Option<&str>) {
-    let trimmed = title.trim_end();
-    let Some(body) = trimmed.strip_suffix(')') else {
-        return (title, None);
-    };
-    let Some(open) = body.rfind(" (") else {
-        return (title, None);
-    };
-    let tag = &body[open + 2..];
-    let crate_like = tag.contains(['-', '_'])
-        && tag.starts_with(|c: char| c.is_ascii_lowercase())
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
-    let head = body[..open].trim_end();
-    if crate_like && !head.is_empty() {
-        (head, Some(tag))
-    } else {
-        (title, None)
-    }
-}
-
 fn equal_tracks(cols: u8) -> Vec<GridTrack> {
     // `minmax(0, 1fr)` keeps long words or code from widening one track past its share.
     vec![GridTrack::Repeat(
@@ -100,8 +75,7 @@ pub fn CardsGridView(
                 .href
                 .and_then(|raw| resolve_safe_link(host.as_ref(), &raw).map(|r| (raw, r)));
             let has_href = link.is_some();
-            let (title, crate_tag) = split_crate_tag(&card.title);
-            let (title, crate_tag) = (title.to_owned(), crate_tag.map(str::to_owned));
+            let title = card.title;
 
             let icon_view = card.icon.map(|icon_txt| {
                 Node::new()
@@ -131,21 +105,6 @@ pub fn CardsGridView(
                         .font_size(theme.typography.ui.size)
                         .color(theme.text.tertiary)
                 })
-            });
-            let tag_view = crate_tag.map(|tag| {
-                Node::new()
-                    .style(TypedStyle::new().flex_row())
-                    .child(Text(tag).style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .padding_xy(6.0, 1.0)
-                            .radius(5.0)
-                            .bg(theme.surface.subtle)
-                            .border(1.0, theme.border.subtle)
-                            .font_family(theme.typography.code.family.css())
-                            .font_size(theme.typography.caption.size)
-                            .color(theme.text.secondary)
-                    }))
             });
             let desc_view = card.description.map(|desc| {
                 Text(desc).style(move || {
@@ -211,7 +170,6 @@ pub fn CardsGridView(
                         }))
                         .child(arrow_view),
                 )
-                .child(tag_view)
                 .child(desc_view)
                 .child(blocks_view);
 
@@ -239,19 +197,7 @@ pub fn CardsGridView(
 
 #[cfg(test)]
 mod tests {
-    use super::{card_columns, split_crate_tag};
-
-    #[test]
-    fn crate_tags_split_only_for_crate_like_parentheticals() {
-        assert_eq!(
-            split_crate_tag("Button & Pressable (nativeview-button)"),
-            ("Button & Pressable", Some("nativeview-button"))
-        );
-        assert_eq!(split_crate_tag("Store (my_crate) "), ("Store", Some("my_crate")));
-        for plain in ["Charts (Beta)", "Plain", "(nativeview-x)", "Odd (nv x-y)", "A (Nv-ui)", "B ()"] {
-            assert_eq!(split_crate_tag(plain), (plain, None), "{plain}");
-        }
-    }
+    use super::card_columns;
 
     #[test]
     fn columns_default_to_two_and_clamp_to_one_through_four() {

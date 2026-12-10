@@ -266,16 +266,10 @@ fn tile_and_card_presses_open_module_pages() {
     let mut h = InteractiveHarness::mount("/docs/modules");
     h.press("modules-overview-motion");
     assert!(h.maybe_find("modules-overview-grid").is_none());
-    assert!(
-        h.text_of("docs-article")
-            .contains("Motion (nativeview-motion)")
-    );
+    assert_eq!(h.text_of("docs-page-title"), "Motion");
 
     let mut h = InteractiveHarness::mount("/docs/modules");
     h.press("modules-directory-card-haptics");
     assert!(h.maybe_find("modules-directory").is_none());
-    assert!(
-        h.text_of("docs-article")
-            .contains("Haptics (nativeview-haptics)")
-    );
+    assert_eq!(h.text_of("docs-page-title"), "Haptics");
 }

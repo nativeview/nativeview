@@ -1,11 +1,11 @@
-//! `<Cards cols>` / `:::cards{cols}` CSS Grid layout, crate-tag chips, and interaction states.
+//! `<Cards cols>` / `:::cards{cols}` CSS Grid layout and interaction states.
 
 use nativeview_markdown::MarkdownView;
 use nativeview_tables::TestIdExt;
 
-use crate::rich_text_support::{mount, text_node, web_ssr};
+use crate::rich_text_support::{mount, web_ssr};
 
-const TWO: &str = "<Cards cols={2}>\n  <Card title=\"Button (nativeview-button)\" href=\"/b\" description=\"Press.\" />\n  <Card title=\"Toggle\" href=\"/t\" />\n  <Card title=\"Slider\" />\n</Cards>\n";
+const TWO: &str = "<Cards cols={2}>\n  <Card title=\"Button\" href=\"/b\" description=\"Press.\" />\n  <Card title=\"Toggle\" href=\"/t\" />\n  <Card title=\"Slider\" />\n</Cards>\n";
 
 fn card_rects(width: f32, src: &'static str) -> Vec<(f32, f32, f32)> {
     let (surface, backend) = mount(width, move || MarkdownView::new(src.to_owned()));
@@ -36,15 +36,6 @@ fn cards_fill_requested_columns_and_collapse_below_768() {
     let three: &'static str = "<Cards cols={3}>\n  <Card title=\"A\" />\n  <Card title=\"B\" />\n  <Card title=\"C\" />\n</Cards>\n";
     let row = card_rects(1000.0, three);
     assert!(row.iter().all(|r| r.1 == row[0].1), "three columns share one row: {row:?}");
-}
-
-#[test]
-fn crate_tag_renders_as_separate_chip() {
-    let (surface, _backend) = mount(1000.0, || MarkdownView::new(TWO.to_owned()));
-    let store = surface.store();
-    let title = text_node(store, "Button");
-    let chip = text_node(store, "nativeview-button");
-    assert_ne!(title, chip);
 }
 
 #[test]

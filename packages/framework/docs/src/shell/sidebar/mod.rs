@@ -23,7 +23,7 @@ use crate::render::{focusable_mod, scroll_y};
 use crate::route::DocsRoute;
 use crate::state::{navigate_to, use_docs_state, DocsState};
 use crate::tokens::{
-    above_indicator, active_fill, eyebrow, quiet_row, sliding_fill, surface, text, DESKTOP_MIN_PX,
+    above_indicator, active_fill, quiet_row, sliding_fill, surface, text, DESKTOP_MIN_PX,
     DRAWER_WIDTH, ROW_RADIUS, SIDEBAR_WIDTH,
 };
 
@@ -90,7 +90,6 @@ fn mobile_sections(state: DocsState) -> Option<impl View> {
             .collect();
         Node::new()
             .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_bottom(12.0))
-            .child(Text("Sections").style(move || eyebrow(&use_theme()).padding_xy(10.0, 4.0)))
             .children(rows)
             .child(Separator::new().nv_style(TypedStyle::new().margin_top(10.0)))
     })

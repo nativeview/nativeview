@@ -38,7 +38,7 @@ pub use code_block::{
     AmbientCodeHighlighter, CodeBlockView, HighlightedCodeView,
 };
 pub use components::{ComponentBlockView, InlineComponentView};
-pub use cards::{split_crate_tag, CardsGridView};
+pub use cards::CardsGridView;
 pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveView};
 pub use editor::{
     active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,

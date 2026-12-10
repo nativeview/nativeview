@@ -1,10 +1,10 @@
 view-signals = "view! & Signals"
 styling = "Styling & Theming"
 shapes = "Shapes, Cutouts & Clipping"
-ui-components = { title = "UI Components (nativeview-ui)", badge = "15" }
+ui-components = { title = "UI Components", badge = "15" }
 native-controls = { title = "Native OS Controls", badge = "11" }
-routing = "Routing (nativeview-router)"
-native-sdk = "Host Capabilities (packages/modules)"
+routing = "Routing"
+native-sdk = "Host Capabilities"
 multi-window = "Multi-Window Lifecycle"
 local-first-crdt = "Local-First Storage & CRDTs"
 canvas-draw1 = "Vector Canvas (NV_DRAW1)"
