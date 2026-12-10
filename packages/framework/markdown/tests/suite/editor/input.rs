@@ -5,14 +5,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{EventFlags, SurfaceId};
+use nativeview_abi::{
+    EventFlags, InteractionEvent, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH, SurfaceId,
+};
 use nativeview_markdown::{MarkdownInput, MarkdownInputMode};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
-use super::harness::{Harness, Log, PRIMARY, editor, last};
+use super::harness::{Harness, Log, PRIMARY, editor, last, mention_editor};
 use super::ops::{caret, sel};
 
 #[test]
@@ -185,15 +187,7 @@ fn shortcuts_cover_formats_history_and_submit_without_breaking_typing() {
 fn mention_list_is_keyboard_navigable_with_aria_state() {
     let log = Log::default();
     let l = Rc::clone(&log);
-    let mut h = Harness::new(move || {
-        editor("", &l).mention_provider(Some(Rc::new(|q: &str| {
-            ["alice", "bob", "carol"]
-                .into_iter()
-                .filter(|n| n.starts_with(q))
-                .map(str::to_owned)
-                .collect()
-        })))
-    });
+    let mut h = Harness::new(move || mention_editor(&l));
     assert_eq!(h.a11y("ed-textarea").expanded(), Some(AriaTriState::False));
     h.type_text("Hi @", caret(4));
     assert!(h.store().get_by_test_id("ed-mentions").is_ok());
@@ -236,6 +230,51 @@ fn mention_list_is_keyboard_navigable_with_aria_state() {
     h.type_text("Hi @carol @alice @c", caret(19));
     h.press("ed-mention-carol");
     assert_eq!(last(&log), "Hi @carol @alice @carol ");
+}
+
+#[test]
+fn mention_options_keep_their_nodes_and_complete_on_the_first_tap() {
+    let log = Log::default();
+    let l = Rc::clone(&log);
+    let mut h = Harness::new(move || mention_editor(&l));
+    let handles = ["alice", "bob", "carol"];
+    let nodes = |h: &Harness| handles.map(|n| h.id(&format!("ed-mention-{n}")));
+    let selected = |h: &Harness, n: &str| h.a11y(&format!("ed-mention-{n}")).selected();
+    h.type_text("@", caret(1));
+    let mounted = nodes(&h);
+    // Hover and arrow keys move the highlight without remounting a single option.
+    h.pointer_enter("ed-mention-carol");
+    assert_eq!(selected(&h, "carol"), Some(AriaTriState::True));
+    assert_eq!(nodes(&h), mounted, "hover keeps the option nodes");
+    h.key("ArrowDown", EventFlags::EMPTY);
+    assert_eq!(selected(&h, "alice"), Some(AriaTriState::True));
+    assert_eq!(selected(&h, "carol"), Some(AriaTriState::False));
+    assert_eq!(nodes(&h), mounted, "arrow keys keep the option nodes");
+    // A mouse click on a non-active option: the enter that makes it active must not tear down
+    // the node the following down / up / press target.
+    h.tap("ed-mention-bob", NV_POINTER_TYPE_MOUSE);
+    assert_eq!(last(&log), "@bob ");
+    assert!(h.store().get_by_test_id("ed-mentions").is_err());
+
+    // A touch enter is not a hover: the highlight stays, and the tap completes its own option.
+    h.type_text("@bob @", caret(6));
+    let mounted = nodes(&h);
+    let before = handles.map(|n| selected(&h, n));
+    h.pointer(
+        "ed-mention-carol",
+        NV_POINTER_TYPE_TOUCH,
+        &[InteractionEvent::PointerEnter],
+        false,
+    );
+    assert_eq!(
+        handles.map(|n| selected(&h, n)),
+        before,
+        "touch enter moves no highlight"
+    );
+    assert_eq!(nodes(&h), mounted);
+    h.tap("ed-mention-carol", NV_POINTER_TYPE_TOUCH);
+    assert_eq!(last(&log), "@bob @carol ");
+    assert_eq!(h.row().1, caret(12));
 }
 
 #[test]
@@ -318,17 +357,28 @@ fn preview_task_checkboxes_edit_the_source_as_undoable_commands() {
 fn split_textarea_fills_its_pane_when_the_preview_is_taller() {
     // A preview taller than the 140 pt textarea minimum stretches the split row; the textarea must
     // fill its pane instead of leaving the source clipped above blank space.
-    let source = (0..24).map(|i| format!("- [ ] item {i}\n")).collect::<String>();
+    let source = (0..24)
+        .map(|i| format!("- [ ] item {i}\n"))
+        .collect::<String>();
     let log: Log = Rc::new(RefCell::new(Vec::new()));
     let h = Harness::new(move || editor(&source, &log).initial_mode(MarkdownInputMode::Split));
     let (_, pane_h) = h.size("ed-textarea", true);
     let (_, area_h) = h.size("ed-textarea", false);
-    assert!(pane_h > 300.0, "preview should stretch the split row, got {pane_h}");
-    assert!((area_h - pane_h).abs() < 0.5, "textarea {area_h} must fill its pane {pane_h}");
+    assert!(
+        pane_h > 300.0,
+        "preview should stretch the split row, got {pane_h}"
+    );
+    assert!(
+        (area_h - pane_h).abs() < 0.5,
+        "textarea {area_h} must fill its pane {pane_h}"
+    );
 
     // A short source keeps the textarea minimum in Write mode.
     let log: Log = Rc::new(RefCell::new(Vec::new()));
     let h = Harness::new(move || editor("short", &log).initial_mode(MarkdownInputMode::Write));
     let (_, area_h) = h.size("ed-textarea", false);
-    assert!((139.5..200.0).contains(&area_h), "write-mode textarea keeps its minimum, got {area_h}");
+    assert!(
+        (139.5..200.0).contains(&area_h),
+        "write-mode textarea keeps its minimum, got {area_h}"
+    );
 }

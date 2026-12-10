@@ -12,8 +12,8 @@ use nativeview_tables::TestIdExt;
 use nativeview_text_input_skia::geometry::raw_text_input_value;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::kitchen_sink_e2e_tests::{click_test_id, ensure_visible_in_viewport};
-use super::{write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
+use super::e2e::{click_test_id, ensure_visible_in_viewport};
+use crate::window::{write_pixel_buffer_png, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
 
 type Session = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 

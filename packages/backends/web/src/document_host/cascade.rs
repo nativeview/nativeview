@@ -29,20 +29,32 @@ export function nv_adopt_sheets(doc, sheets) {
   }
 }
 export function nv_insert_rule(sheet, cssText) {
-  try { sheet.insertRule(cssText, sheet.cssRules.length); return; } catch (_) {}
+  try { sheet.insertRule(cssText, sheet.cssRules.length); } catch (_) {}
+}
+export function nv_insert_block(sheet, cssText) {
+  let rules;
   try {
     const scratch = new CSSStyleSheet();
     scratch.replaceSync(cssText);
-    for (const rule of scratch.cssRules) sheet.insertRule(rule.cssText, sheet.cssRules.length);
-  } catch (_) {}
+    rules = scratch.cssRules;
+  } catch (_) {
+    return;
+  }
+  for (const rule of rules) {
+    try { sheet.insertRule(rule.cssText, sheet.cssRules.length); } catch (_) {}
+  }
 }
 ")]
 extern "C" {
     fn nv_adopt_sheets(doc: &web_sys::Document, sheets: &Array) -> bool;
-    /// Appends `css_text` to `sheet`. `insertRule` parses exactly one rule, so a multi-rule block
-    /// (a module's `push_at_rule` stylesheet) that it rejects is split by the browser's own parser
-    /// through a scratch sheet; rules the browser cannot parse are dropped, as in a `<style>`.
+    /// Appends the single compiled rule `css_text` to `sheet` (dropped when the browser rejects
+    /// it).
     fn nv_insert_rule(sheet: &web_sys::CssStyleSheet, css_text: &str);
+    /// Appends every rule of the top-level block `css_text` (one or more rules, e.g. a module's
+    /// `push_at_rule` stylesheet) to `sheet`, split by the browser's own parser through a scratch
+    /// sheet. Each rule is inserted on its own, so one the browser rejects (unknown syntax, or an
+    /// ordering-restricted rule such as `@import`) drops only itself, as in a `<style>`.
+    fn nv_insert_block(sheet: &web_sys::CssStyleSheet, css_text: &str);
 }
 
 /// 16 lowercase hex digits of `rule`'s `xxh64`: the cascade's dedup key.
@@ -56,8 +68,25 @@ fn rule_key(rule: &str) -> JsValue {
     JsValue::from_str(std::str::from_utf8(&buf).unwrap_or_default())
 }
 
+/// `rules` whose `xxh64` key is not yet in the document's cascade, recording each key.
+fn fresh<'a>(seen: &'a js_sys::Set, rules: &'a [String]) -> impl Iterator<Item = &'a String> {
+    rules.iter().filter(move |rule| {
+        let key = rule_key(rule);
+        !seen.has(&key) && {
+            seen.add(&key);
+            true
+        }
+    })
+}
+
 /// Inserts compiled rules into the document's single NV cascade, mounting it on first use.
-pub(crate) fn flush_document_styles(doc: &web_sys::Document, tiers: [&[String]; SHEET_COUNT - 1]) {
+/// `blocks` (top-level multi-rule CSS) go into the structural tier ahead of its single compiled
+/// rules; every compiled `tiers` entry must be exactly one rule.
+pub(crate) fn flush_document_styles(
+    doc: &web_sys::Document,
+    blocks: &[String],
+    tiers: [&[String]; SHEET_COUNT - 1],
+) {
     let host = document_host(doc);
     let mut sheets = host.sheets();
     if sheets.is_null() || sheets.is_undefined() {
@@ -68,21 +97,23 @@ pub(crate) fn flush_document_styles(doc: &web_sys::Document, tiers: [&[String]; 
     let adopted = sheets.dyn_ref::<Array>();
     for (i, rules) in tiers.iter().enumerate() {
         let tier = i + 1;
-        let fresh = rules.iter().filter(|rule| {
-            let key = rule_key(rule);
-            !seen.has(&key) && {
-                seen.add(&key);
-                true
-            }
-        });
+        let blocks: &[String] = if tier == 1 { blocks } else { &[] };
         match adopted {
             Some(list) => {
                 let sheet: web_sys::CssStyleSheet = list.get(tier as u32).unchecked_into();
-                for rule in fresh {
+                for block in fresh(&seen, blocks) {
+                    nv_insert_block(&sheet, block);
+                }
+                for rule in fresh(&seen, rules) {
                     nv_insert_rule(&sheet, rule);
                 }
             }
-            None => append_fallback_rules(doc, &host, FALLBACK_TIERS[tier], fresh),
+            None => append_fallback_rules(
+                doc,
+                &host,
+                FALLBACK_TIERS[tier],
+                fresh(&seen, blocks).chain(fresh(&seen, rules)),
+            ),
         }
     }
 }
@@ -222,4 +253,57 @@ fn append_fallback_rules<'a>(
         }
     };
     let _ = el.append_child(&doc.create_text_node(&batch));
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+    use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+    use super::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn structural_rules(doc: &web_sys::Document) -> Vec<String> {
+        let sheets: Array = document_host(doc).sheets().unchecked_into();
+        let sheet: web_sys::CssStyleSheet = sheets.get(1).unchecked_into();
+        let rules = js_sys::Reflect::get(&sheet, &"cssRules".into()).expect("cssRules");
+        Array::from(&rules)
+            .iter()
+            .filter_map(|r| js_sys::Reflect::get(&r, &"cssText".into()).ok()?.as_string())
+            .collect()
+    }
+
+    #[wasm_bindgen_test]
+    fn blocks_insert_rule_by_rule_and_compiled_rules_stay_single() {
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let none: &[String] = &[];
+        let tiers = |structural| {
+            [structural, none, none, none, none, none, none, none, none, none, none]
+        };
+        let first = [".nv-t-first { color: red; }".to_owned()];
+        flush_document_styles(&doc, &[], tiers(&first));
+        // `@namespace` parses at the top of the scratch sheet but `insertRule` rejects it after
+        // style rules; the rules behind it in the block still land.
+        let blocks = [
+            "@namespace svg url(http://www.w3.org/2000/svg); .nv-t-a { color: red; } \
+             @keyframes nv-t-k { to { opacity: 0; } } .nv-t-b { color: blue; }"
+                .to_owned(),
+        ];
+        // A compiled tier entry is exactly one rule: a multi-rule text is rejected whole.
+        let compiled = [
+            "@layer nv-s { .nv-t-c { color: green; } }".to_owned(),
+            ".nv-t-d { color: red; } .nv-t-e { color: blue; }".to_owned(),
+        ];
+        flush_document_styles(&doc, &blocks, tiers(&compiled));
+        // Dedup: the same block flushed again inserts nothing.
+        flush_document_styles(&doc, &blocks, tiers(none));
+        let rules = structural_rules(&doc);
+        let has = |needle: &str| rules.iter().filter(|r| r.contains(needle)).count();
+        assert_eq!(has("@namespace"), 0, "{rules:?}");
+        for sel in [".nv-t-first", ".nv-t-a", "@keyframes nv-t-k", ".nv-t-b", ".nv-t-c"] {
+            assert_eq!(has(sel), 1, "{sel} in {rules:?}");
+        }
+        assert_eq!(has(".nv-t-d") + has(".nv-t-e"), 0, "{rules:?}");
+        assert_eq!(rules.len(), 5, "{rules:?}");
+    }
 }

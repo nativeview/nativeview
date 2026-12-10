@@ -12,8 +12,8 @@ use nativeview_tables::TestIdExt;
 use nativeview_test_support::rgb_l1;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::kitchen_sink_e2e_tests::{click_test_id, ensure_visible_in_viewport};
-use super::{DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
+use super::e2e::{click_test_id, ensure_visible_in_viewport};
+use crate::window::{DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
 
 #[test]
 fn kitchen_sink_skia_inspector_forms_and_theme_dogfood_e2e() {
@@ -200,7 +200,7 @@ fn kitchen_sink_skia_mobile_and_dynamic_type_wheel_scroll_over_chrome_and_reset(
 
 #[test]
 fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
-    use super::write_pixel_buffer_png;
+    use crate::window::write_pixel_buffer_png;
     use nativeview_backend_skia::PixelBuffer;
 
     let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);

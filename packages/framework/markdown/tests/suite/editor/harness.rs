@@ -97,24 +97,59 @@ impl Harness {
 
     /// A mouse pointer entering `test_id`.
     pub(super) fn pointer_enter(&mut self, test_id: &str) {
+        self.pointer(
+            test_id,
+            NV_POINTER_TYPE_MOUSE,
+            &[InteractionEvent::PointerEnter],
+            false,
+        );
+    }
+
+    /// A complete `pointer_type` tap on `test_id` across host frames: enter, down, then up with
+    /// the host-recognized press.
+    pub(super) fn tap(&mut self, test_id: &str, pointer_type: u8) {
+        use InteractionEvent::{PointerDown, PointerEnter, PointerUp};
+        self.pointer(
+            test_id,
+            pointer_type,
+            &[PointerEnter, PointerDown, PointerUp],
+            true,
+        );
+    }
+
+    /// `events` from a `pointer_type` pointer on `test_id`, one host frame each, all targeting
+    /// the node resolved up front (as a host keeps the native view under the pointer); `press`
+    /// joins the last event's frame.
+    pub(super) fn pointer(
+        &mut self,
+        test_id: &str,
+        pointer_type: u8,
+        events: &[InteractionEvent],
+        press: bool,
+    ) {
         let node = self.id(test_id);
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_pointer(PointerEventInput {
-            surface: SurfaceId::ROOT,
-            node,
-            timestamp: TimestampUs::ZERO,
-            event: InteractionEvent::PointerEnter,
-            x: 2.0,
-            y: 2.0,
-            pointer_id: 1,
-            buttons: 0,
-            pointer_type: NV_POINTER_TYPE_MOUSE,
-            primary: true,
-            flags: EventFlags::EMPTY,
-            norm: None,
-        });
-        self.surface.dispatch_events(batch.as_validated());
-        self.commit();
+        for (i, &event) in events.iter().enumerate() {
+            let mut batch = EventBatchBuf::with_capacity(2, 0);
+            batch.push_pointer(PointerEventInput {
+                surface: SurfaceId::ROOT,
+                node,
+                timestamp: TimestampUs::ZERO,
+                event,
+                x: 2.0,
+                y: 2.0,
+                pointer_id: 1,
+                buttons: u16::from(event == InteractionEvent::PointerDown),
+                pointer_type,
+                primary: true,
+                flags: EventFlags::EMPTY,
+                norm: None,
+            });
+            if press && i + 1 == events.len() {
+                batch.push_press(SurfaceId::ROOT, node, TimestampUs::ZERO, 2.0, 2.0);
+            }
+            self.surface.dispatch_events(batch.as_validated());
+            self.commit();
+        }
     }
 
     pub(super) fn press(&mut self, test_id: &str) {
@@ -188,6 +223,17 @@ pub(super) fn editor(initial: &str, log: &Log) -> MarkdownInput {
         .initial_value(initial.to_owned())
         .id_prefix("ed".to_owned())
         .on_change(move |v: String| log.borrow_mut().push(v))
+}
+
+/// An editor suggesting `alice`, `bob` and `carol` for `@` queries they start with.
+pub(super) fn mention_editor(log: &Log) -> MarkdownInput {
+    editor("", log).mention_provider(Some(Rc::new(|q: &str| {
+        ["alice", "bob", "carol"]
+            .into_iter()
+            .filter(|n| n.starts_with(q))
+            .map(str::to_owned)
+            .collect()
+    })))
 }
 
 pub(super) fn last(log: &Log) -> String {

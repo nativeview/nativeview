@@ -432,7 +432,7 @@ pub(crate) trait RetagElementSink {
     fn set_attr(&self, name: &str, value: &str);
     fn set_inner_html(&self, html: &str);
     #[cfg(target_arch = "wasm32")]
-    fn append_decoration_el(&self, el: &web_sys::Element);
+    fn append_decoration_el(&self, _el: &web_sys::Element) {}
     #[cfg(not(target_arch = "wasm32"))]
     fn append_decoration_tag(&self, _tag: &str) {}
 }

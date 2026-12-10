@@ -13,20 +13,10 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::AriaTriState;
 use nativeview_text_input::TextInputEventBufExt;
 
-use super::harness::{Harness, Log, editor, last};
+use super::harness::{Harness, Log, editor, last, mention_editor};
 use super::ops::{caret, sel};
 
 const PLAIN: EventFlags = EventFlags::EMPTY;
-
-fn mention_editor(log: &Log) -> MarkdownInput {
-    editor("", log).mention_provider(Some(Rc::new(|q: &str| {
-        ["alice", "bob", "carol"]
-            .into_iter()
-            .filter(|n| n.starts_with(q))
-            .map(str::to_owned)
-            .collect()
-    })))
-}
 
 fn open(h: &Harness) -> bool {
     h.store().get_by_test_id("ed-mentions").is_ok()

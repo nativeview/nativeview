@@ -15,6 +15,7 @@ use crate::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
 struct MockEl {
     attrs: RefCell<Vec<(String, String)>>,
     inner_html: RefCell<Vec<String>>,
+    #[cfg(not(target_arch = "wasm32"))]
     decorations: RefCell<Vec<String>>,
 }
 impl RetagElementSink for MockEl {
@@ -26,6 +27,7 @@ impl RetagElementSink for MockEl {
     fn set_inner_html(&self, html: &str) {
         self.inner_html.borrow_mut().push(html.to_owned());
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn append_decoration_tag(&self, tag: &str) {
         self.decorations.borrow_mut().push(tag.to_owned());
     }
@@ -691,6 +693,8 @@ fn non_realize_tag_transitions_update_mirror_and_step5_inline_retag_replays_plug
     assert_eq!(sync_calls, 1, "Step-5 inline_retagged must dispatch sync_retagged_element");
 }
 
+// Native-only: decorations reach the mock through `set_decoration_mirror` tags.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn decoration_child_replays_onto_freshly_retagged_element() {
     struct DecoSys;

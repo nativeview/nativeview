@@ -73,6 +73,10 @@ pub struct StyleSheetCache {
     pub(crate) media_seen: HashSet<String>,
     pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
     pub(crate) state_seen: HashSet<String>,
+    /// Pending top-level blocks ([`ResolvedNodeStyle::push_at_rule`] / `@keyframes`), each one or
+    /// more complete rules; the only cascade input split into rules by the browser's parser.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_blocks: Vec<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_structural: Vec<String>,
     #[cfg(target_arch = "wasm32")]
@@ -124,7 +128,7 @@ impl StyleSheetCache {
         for tier in &mut self.state { tier.clear(); }
         self.state_seen.clear();
         #[cfg(target_arch = "wasm32")]
-        { self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); }
+        { self.pending_blocks.clear(); self.pending_structural.clear(); self.pending_media.clear(); self.pending_state = Default::default(); }
     }
 
     /// Returns the total number of distinct CSS rules currently cached.
@@ -261,7 +265,7 @@ impl StyleSheetCache {
         self.structural_known.insert(Rc::clone(&key));
         let rule_css = rule_css.into_owned();
         #[cfg(target_arch = "wasm32")]
-        self.pending_structural.push(rule_css.clone());
+        self.pending_blocks.push(rule_css.clone());
         self.keyframes.push((key, rule_css));
     }
 

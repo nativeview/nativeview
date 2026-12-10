@@ -17,7 +17,7 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::tables::Scroll;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::{DesktopSession, RuntimeAppDesktopBridge};
+use crate::window::{DesktopSession, RuntimeAppDesktopBridge};
 
 type KitchenSinkSession = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 
@@ -51,7 +51,7 @@ fn visible_band(session: &KitchenSinkSession, id: NodeId) -> (f32, f32, Option<N
 
 /// Wheel-scrolls `tid`'s innermost scroll ancestor until `tid`'s center lies inside its visible
 /// clip band (not merely the window), so clicks never land on chrome occluding a clipped node.
-pub(super) fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
+pub(in crate::window) fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
     for _ in 0..12 {
         let (id, r) = visual_rect(session, tid);
         let (top, bottom, scroll) = visible_band(session, id);
@@ -85,7 +85,7 @@ fn visual_rect_of_id(session: &KitchenSinkSession, id: NodeId) -> LayoutRect {
 /// Clicks `tid`'s center after asserting the topmost hit box there is `tid` or a descendant: a
 /// click landing on occluding chrome fails here with a precise message instead of a downstream
 /// symptom (regression guard for clicks on nodes clipped by their scroll container).
-pub(super) fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
+pub(in crate::window) fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
     let (id, r) = ensure_visible_in_viewport(session, tid);
     let (cx, cy) = (r.x + r.width * 0.5, r.y + r.height * 0.5);
     let store = session.store();
@@ -112,7 +112,7 @@ fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done(session) {
         assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
-        if super::DesktopApp::poll_async_work(session.app_mut()) {
+        if crate::window::DesktopApp::poll_async_work(session.app_mut()) {
             session.render_and_rasterize().expect("async frame");
         } else {
             std::thread::sleep(std::time::Duration::from_millis(5));

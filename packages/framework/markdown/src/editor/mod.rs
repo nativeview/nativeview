@@ -219,7 +219,7 @@ pub fn MarkdownInput(
                 mentions_editor.clone(),
             );
             let has_mentions = mentions_editor.is_some();
-            let is_open = Rc::new(move || m_open.as_ref().is_some_and(|m| m.matched().is_some()));
+            let is_open = Rc::new(move || m_open.as_ref().is_some_and(Mentions::is_open));
             let (is_open_exp, is_open_ctl) = (Rc::clone(&is_open), is_open);
             let pfx_ctl = Rc::clone(&pfx);
             // Change and SelectionChange are handled directly so a change and the selection the

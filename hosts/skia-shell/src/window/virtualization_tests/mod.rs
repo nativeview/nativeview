@@ -18,7 +18,7 @@ use nativeview_tables::tables::{DebugId, TextContent};
 use nativeview_tables::TestIdExt;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::kitchen_sink_e2e_tests::{click_test_id, ensure_visible_in_viewport};
+use super::kitchen_sink::e2e::{click_test_id, ensure_visible_in_viewport};
 use super::{write_pixel_buffer_png, DesktopSession, RuntimeAppDesktopBridge};
 use nativeview_backend_skia::PixelBuffer;
 

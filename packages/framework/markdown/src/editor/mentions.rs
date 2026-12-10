@@ -4,10 +4,10 @@
 
 use std::rc::Rc;
 
+use nativeview_abi::{InteractionEvent, NV_POINTER_TYPE_TOUCH};
 use nativeview_hash::xxh64;
-use nativeview_reactive::{LocalSignal, Memo, create_effect};
+use nativeview_reactive::{LocalSignal, Memo, create_effect, untrack};
 use nativeview_style::StyleSpec;
-use nativeview_abi::InteractionEvent;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_text_input::TextSelection;
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, table_fn};
@@ -66,7 +66,8 @@ pub fn apply_mention_completion(
 /// Identity of an `@query`: its `@` byte index and the `xxh64` of the query text.
 type QueryKey = (usize, u64);
 
-/// The `@query` at a collapsed caret with its suggestions (`at..caret` is the query range).
+/// The `@query` at a collapsed caret with its suggestions (`at..caret` is the query range): the
+/// identity of an open listbox, which remounts only when this changes (never on the active option).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Suggestions {
     key: QueryKey,
@@ -102,14 +103,11 @@ struct MentionNav {
     dismissed: bool,
 }
 
-/// An open suggestion list for the `@query` at `at..caret`.
+/// An open suggestion list and its active (highlighted) option.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MentionMatch {
-    key: QueryKey,
-    pub at: usize,
-    pub caret: usize,
-    pub items: Vec<String>,
-    pub active: usize,
+struct MentionMatch {
+    list: Suggestions,
+    active: usize,
 }
 
 /// The open list for `found` under `nav` (`None` without suggestions or when dismissed).
@@ -119,10 +117,7 @@ fn open_list(found: &Suggestions, nav: MentionNav) -> Option<MentionMatch> {
         return None;
     }
     Some(MentionMatch {
-        key: found.key,
-        at: found.at,
-        caret: found.caret,
-        items: found.items.clone(),
+        list: found.clone(),
         active: if same {
             nav.index % found.items.len()
         } else {
@@ -138,6 +133,10 @@ pub(crate) struct Mentions {
     nav: LocalSignal<MentionNav>,
     /// The open suggestion list at the editor caret.
     open: Memo<Option<MentionMatch>>,
+    /// `open` without its active option: the listbox's mount key.
+    list: Memo<Option<Suggestions>>,
+    /// Index of the active option while the list is open.
+    active: Memo<Option<usize>>,
 }
 
 impl Mentions {
@@ -162,16 +161,20 @@ impl Mentions {
             let nav = nav.get();
             found.with(|f| f.as_ref().and_then(|f| open_list(f, nav)))
         });
+        let list = Memo::new(move || open.with(|o| o.as_ref().map(|m| m.list.clone())));
+        let active = Memo::new(move || open.with(|o| o.as_ref().map(|m| m.active)));
         Self {
             provider,
             nav,
             open,
+            list,
+            active,
         }
     }
 
-    /// Reactive open suggestion list at the editor's caret.
-    pub(crate) fn matched(&self) -> Option<MentionMatch> {
-        self.open.get()
+    /// Reactive: whether the suggestion list is open at the editor's caret.
+    pub(crate) fn is_open(&self) -> bool {
+        self.active.with(Option::is_some)
     }
 
     /// The completion for an `Enter` / `Tab` the host inserted at caret `s` of `prev` without a
@@ -182,9 +185,9 @@ impl Mentions {
         let m = open_list(&found, self.nav.peek())?;
         Some(apply_mention_completion(
             prev,
-            m.at,
-            m.caret,
-            &m.items[m.active],
+            m.list.at,
+            m.list.caret,
+            &m.list.items[m.active],
         ))
     }
 
@@ -194,9 +197,9 @@ impl Mentions {
         let Some(m) = self.open.peek() else {
             return false;
         };
-        let len = m.items.len();
+        let len = m.list.items.len();
         let mut nav = MentionNav {
-            key: Some(m.key),
+            key: Some(m.list.key),
             index: m.active,
             dismissed: false,
         };
@@ -205,7 +208,7 @@ impl Mentions {
             "ArrowUp" => nav.index = (m.active + len - 1) % len,
             "Escape" => nav.dismissed = true,
             "Enter" | "Tab" => {
-                Self::pick(state, &m, &m.items[m.active]);
+                Self::pick(state, &m.list, &m.list.items[m.active]);
                 return true;
             }
             _ => return false,
@@ -217,19 +220,23 @@ impl Mentions {
         true
     }
 
-    /// Makes `index` of the open list `m` the active option: the pointer and the arrow keys
-    /// move one highlight (and `aria-activedescendant`), never two.
-    fn set_active(&self, m: &MentionMatch, index: usize) {
-        if m.active != index {
+    /// Makes `index` of the open list the active option: the pointer and the arrow keys move one
+    /// highlight (and `aria-activedescendant`), never two.
+    fn set_active(&self, index: usize) {
+        let key = untrack(|| {
+            self.open
+                .with(|o| o.as_ref().filter(|m| m.active != index).map(|m| m.list.key))
+        });
+        if let Some(key) = key {
             self.nav.set(MentionNav {
-                key: Some(m.key),
+                key: Some(key),
                 index,
                 dismissed: false,
             });
         }
     }
 
-    fn pick(state: EditorState, m: &MentionMatch, handle: &str) {
+    fn pick(state: EditorState, m: &Suggestions, handle: &str) {
         let edit = state
             .text
             .with_untracked(|t| apply_mention_completion(t, m.at, m.caret, handle));
@@ -242,7 +249,9 @@ pub(crate) fn option_id(prefix: &str, index: usize) -> String {
     format!("{prefix}-mention-opt-{index}")
 }
 
-/// Renders the suggestion listbox (`role="listbox"` of `role="option"` rows).
+/// Renders the suggestion listbox (`role="listbox"` of `role="option"` rows). It remounts only
+/// when the query or its items change: moving the active option (arrow keys, mouse hover) only
+/// updates each row's `aria-selected` and class, so a press in progress is never torn down.
 pub(crate) fn mention_listbox(
     mentions: Mentions,
     state: EditorState,
@@ -250,10 +259,10 @@ pub(crate) fn mention_listbox(
     class: impl Fn() -> StyleSpec + Clone + 'static,
     option_class: impl Fn(bool) -> StyleSpec + Clone + 'static,
 ) -> impl View {
-    let m2 = mentions.clone();
+    let list = mentions.list;
     Match::new(
-        move || m2.matched(),
-        move |open: &Option<MentionMatch>| {
+        move || list.get(),
+        move |open: &Option<Suggestions>| {
             let Some(m) = open.clone() else {
                 return AnyView::empty();
             };
@@ -263,28 +272,32 @@ pub(crate) fn mention_listbox(
                 .iter()
                 .enumerate()
                 .map(|(i, handle)| {
-                    let active = i == m.active;
+                    let active = mentions.active;
+                    let is_active = move || active.get() == Some(i);
                     let (m_row, handle_row) = (Rc::clone(&m), handle.clone());
-                    let (m_hover, mentions_hover) = (Rc::clone(&m), mentions.clone());
+                    let mentions_hover = mentions.clone();
                     let option_class = option_class.clone();
                     AnyView::new(
                         Node::new()
                             .debug_id(option_id(&prefix, i))
                             .test_id(format!("{prefix}-mention-{handle}"))
                             .data_slot("md-input-mention-option")
-                            .aria(AriaProps::new().role(AriaRole::Option).selected(Some(
-                                if active {
+                            .aria(AriaProps::new().role(AriaRole::Option).selected(move || {
+                                Some(if is_active() {
                                     AriaTriState::True
                                 } else {
                                     AriaTriState::False
-                                },
-                            )))
+                                })
+                            }))
                             .with(table_fn(|tx, n| {
                                 tx.edit::<Interaction>(n).keep_focus_on_press(true);
                             }))
-                            .class(move || option_class(active))
-                            .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                                mentions_hover.set_active(&m_hover, i);
+                            .class(move || option_class(is_active()))
+                            .on_pointer(InteractionEvent::PointerEnter, move |cx| {
+                                // A touch has no hover: its enter precedes the tap itself.
+                                if cx.event().pointer_type() != NV_POINTER_TYPE_TOUCH {
+                                    mentions_hover.set_active(i);
+                                }
                             })
                             .on_press(move |_| Mentions::pick(state, &m_row, &handle_row))
                             .child(Text(format!("@{handle}"))),
@@ -311,5 +324,5 @@ pub(crate) fn mention_listbox(
 
 /// `aria-activedescendant` for the editor while the list is open.
 pub(crate) fn active_descendant(mentions: &Mentions, prefix: &str) -> Option<String> {
-    mentions.matched().map(|m| option_id(prefix, m.active))
+    mentions.active.get().map(|i| option_id(prefix, i))
 }
