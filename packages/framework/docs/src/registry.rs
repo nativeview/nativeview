@@ -245,6 +245,7 @@ pub fn default_component_registry() -> ComponentRegistry {
             .with_prop(PropSchema::optional("default", MdxPropType::String))
             .with_prop(PropSchema::optional("id", MdxPropType::String))
             .with_prop(PropSchema::optional("group", MdxPropType::String))
+            .with_child_ref("default", "Tab", "label")
             .allow_children(true),
     );
 

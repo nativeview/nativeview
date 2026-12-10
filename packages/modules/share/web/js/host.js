@@ -70,17 +70,15 @@ function hasDisallowedControls(str, allowMultiline) {
 function isAllowedShareUrl(url) {
   if (!url || utf8ByteLength(url) > NvSharePolicy.maxShareUrlBytes) return false;
   if (hasDisallowedControls(url, false)) return false;
-  for (let i = 0; i < url.length; i += 1) {
-    if (/\s/.test(url[i])) return false;
-  }
+  if (/\s/.test(url)) return false;
   const lower = url.toLowerCase();
-  if (lower.startsWith('https://')) {
-    return url.length > 8 && !'/?#'.includes(url[8]);
+  for (const scheme of ['https://', 'http://']) {
+    if (lower.startsWith(scheme)) {
+      const authorityStart = url.charAt(scheme.length);
+      return authorityStart !== '' && !'/?#'.includes(authorityStart);
+    }
   }
-  if (lower.startsWith('http://')) {
-    return url.length > 7 && !'/?#'.includes(url[7]);
-  }
-  if (lower.startsWith('mailto:')) return url.length > 7;
+  if (lower.startsWith('mailto:')) return url.length > 'mailto:'.length;
   return false;
 }
 

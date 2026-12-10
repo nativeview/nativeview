@@ -146,7 +146,30 @@ test('navigator.share resolves to Completed and maps AbortError/NotAllowedError 
         (err) => err.code === rt.InvalidArg,
       );
 
-      for (const badUrl of ['https:///', 'http://?q=1', 'https://#frag']) {
+      for (const goodUrl of ['HTTPS://Example.org/a?b#c', 'http://x', 'mailto:a@b.c']) {
+        const shared = await host.share({
+          title: null,
+          text: null,
+          url: goodUrl,
+          filePaths: [],
+          subject: null,
+        });
+        assert.equal(shared.outcome, 1, goodUrl);
+        assert.equal(calls.at(-1).url, goodUrl);
+      }
+
+      for (const badUrl of [
+        'https:///',
+        'http://?q=1',
+        'https://#frag',
+        'https://',
+        'http://',
+        'mailto:',
+        'https://a b',
+        'https://a\u00a0b',
+        'https://a\tb',
+        'ftp://x',
+      ]) {
         await assert.rejects(
           () =>
             host.share({

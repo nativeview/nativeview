@@ -400,6 +400,53 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
 }
 
 #[test]
+fn validator_requires_child_refs_to_name_a_direct_child() {
+    let mut registry = ComponentRegistry::new();
+    registry.register(
+        ComponentSchema::new("Tabs")
+            .with_prop(PropSchema::optional("default", MdxPropType::String))
+            .with_child_ref("default", "Tab", "label"),
+    );
+    registry.register(
+        ComponentSchema::new("Tab").with_prop(PropSchema::required("label", MdxPropType::String)),
+    );
+
+    let tabs = |default: &str| {
+        format!(
+            "# T\n\n<Tabs{default}>\n  <Tab label=\"Apple & Android\">\nA\n  </Tab>\n  <Tab label=\"Web\">\n<Tabs>\n  <Tab label=\"Inner\">\nI\n  </Tab>\n</Tabs>\n  </Tab>\n</Tabs>\n"
+        )
+    };
+    let mut src = SiteSource::new();
+    src.insert("ok.mdx", tabs(" default=\"Apple & Android\""));
+    src.insert("ok-second.mdx", tabs(" default=\"Web\""));
+    src.insert("none.mdx", tabs(""));
+    src.insert("slug.mdx", tabs(" default=\"apple-android\""));
+    // A grandchild `<Tab>` is not a direct child of the outer `<Tabs>`.
+    src.insert("nested.mdx", tabs(" default=\"Inner\""));
+
+    let (_site, diags) = compile_site_with_validation(&src, &CompileOptions::default(), &registry);
+    let unresolved: Vec<_> = diags
+        .iter()
+        .filter(|d| d.kind == DiagnosticKind::UnresolvedChildRef)
+        .collect();
+    assert_eq!(
+        unresolved
+            .iter()
+            .map(|d| d.file.as_str())
+            .collect::<Vec<_>>(),
+        ["nested.mdx", "slug.mdx"],
+        "{diags:#?}"
+    );
+    let slug = unresolved[1];
+    assert_eq!((slug.line, slug.column), (3, 7));
+    assert!(
+        slug.message.contains(r#"["Apple & Android", "Web"]"#),
+        "{}",
+        slug.message
+    );
+}
+
+#[test]
 fn syntax_highlighter_covers_all_required_languages() {
     let core_cases: &[(&str, &str, MdxTokenKind)] = &[
         ("rust", "#[inline]\npub fn run() { println!(\"hi\", 42); /* c */ }", MdxTokenKind::Macro),

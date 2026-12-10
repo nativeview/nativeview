@@ -118,7 +118,7 @@ pub use search::{
 };
 pub use stream::{StreamDelta, StreamOptions, StreamingMarkdownParser};
 pub use validate::{
-    ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
+    ChildPropRef, ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
     DocsDiagnostic, PropSchema, MdxPropType, validate_meta_manifests, validate_site,
 };
 

@@ -12,16 +12,19 @@ order: 3
 
 `define_routes!` is a pure `macro_rules!` DSL implementing the `Routable` trait — parsing static segments, typed path parameters (`:id`), wildcard tails (`*rest`), and `QueryParams` with zero `syn`/`quote` build overhead:
 
-```rust title="Declarative route enum with typed params and query strings" highlight="4-11"
+```rust title="Declarative route enum with typed params and query strings" highlight="3-17"
 use nativeview_router::prelude::*;
 
 define_routes! {
-    #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum AppRoute {
         #[route("/")]
         Home,
         #[route("/issues/:id")]
-        IssueDetail { id: u64 },
+        IssueDetail {
+            id: u64,
+            #[query]
+            tab: Option<String>,
+        },
         #[route("/docs/*slug")]
         DocPage { slug: String },
         #[route("/settings/profile")]
@@ -29,10 +32,12 @@ define_routes! {
     }
 }
 
-let route = AppRoute::from_uri("/issues/42?tab=activity").unwrap();
-assert_eq!(route, AppRoute::IssueDetail { id: 42 });
-assert_eq!(route.to_uri(), "/issues/42");
+let route = AppRoute::parse_uri("/issues/42?tab=activity").unwrap();
+assert_eq!(route, AppRoute::IssueDetail { id: 42, tab: Some("activity".into()) });
+assert_eq!(route.to_path(), "/issues/42?tab=activity");
 ```
+
+`define_routes!` derives `Debug`, `Clone`, `PartialEq`, and `Eq` on the generated enum, so do not add your own `#[derive(...)]` for those traits. Path parameters parse through `FromStr`: `parse_uri("/issues/abc")` returns `None` because `abc` is not a `u64`.
 
 ## Stack, Tabs, Modals & Navigation Guards
 
@@ -48,7 +53,7 @@ Wrap your root tree in `RouterProvider` (or `Tabs` for per-tab stacks), render t
 ```rust title="Mounting RouterProvider, Link, and Outlet"
 RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
     AppRoute::Home => Text("Workspace Home").into_any_view(),
-    AppRoute::IssueDetail { id } => Text(format!("Issue #{id}")).into_any_view(),
+    AppRoute::IssueDetail { id, .. } => Text(format!("Issue #{id}")).into_any_view(),
     AppRoute::DocPage { slug } => Text(format!("Doc: {slug}")).into_any_view(),
     AppRoute::ProfileSettings => Text("Settings").into_any_view(),
 })
@@ -58,7 +63,7 @@ RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
             Node::new()
                 .style(TypedStyle::row().gap(12.0))
                 .child(Link::new(AppRoute::Home, Text("Home")))
-                .child(Link::new(AppRoute::IssueDetail { id: 42 }, Text("Issue #42"))),
+                .child(Link::new(AppRoute::IssueDetail { id: 42, tab: None }, Text("Issue #42"))),
         )
         .child(Outlet),
 )
@@ -95,7 +100,7 @@ Experiment with stack pushes, pops, modal sheets, guarded redirects, and deep-li
 
 `RouterChannelBridge` binds `RouterState` / `TabRouterState` onto `nativeview_interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`, topic `"navigation"`) using the binary **`NavPacket`** wire codec (`packages/framework/router/src/nav_codec.rs`, minimum 24 bytes):
 
-- **Header:** `magic("NV_NAV\0")` (8 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
+- **Header:** `magic("NV_NAV\0\0")` (8 B) + `version(u8 = 1)` + `action(u8)` + `flags(u8: CAN_GO_BACK | CAN_GO_FORWARD | IS_MODAL)` + `reserved(u8 = 0)` + `stack_depth(u32)` + `active_tab_index(u32)` + `uri_len(u16)` + `uri_utf8` + `tab_id_len(u16)` + `tab_id_utf8`.
 - **Zero-copy decode (`NavPacketRef<'a>`)** — Native hosts (iOS `UINavigationController`, Android predictive back gesture, desktop title bars, or browser shells) inspect `can_go_back` and the current URI without allocating strings, and push inbound hardware-back or deep-link commands back into Rust over the same channel.
 
 ## Web History API Adapter (`nativeview-router::web`)
