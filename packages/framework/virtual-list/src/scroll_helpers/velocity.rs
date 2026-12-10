@@ -107,6 +107,14 @@ impl VelocityTracker {
 
     /// Pushes a scroll sample `(offset_px16, time_ms)` and returns signed velocity (`px/s`).
     pub fn record(&mut self, offset_px16: Px16Sum, time_ms: u64) -> f32 {
+        if self.len > 0 {
+            let prev_idx = (self.head as usize + VELOCITY_SAMPLES - 1) % VELOCITY_SAMPLES;
+            let prev = self.samples[prev_idx];
+            if time_ms < prev.time_ms || time_ms.saturating_sub(prev.time_ms) > 250 {
+                self.len = 0;
+                self.head = 0;
+            }
+        }
         let slot = self.head as usize;
         self.samples[slot] = ScrollSample {
             offset_px16,

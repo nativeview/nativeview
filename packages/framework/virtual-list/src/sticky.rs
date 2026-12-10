@@ -244,7 +244,7 @@ impl StickyHeaderEngine {
         let mut chain = [0usize; MAX_LEVELS];
         let mut chain_len = 0usize;
 
-        let mut min_level = u16::MAX;
+        let mut min_level: Option<u16> = None;
         let mut scan = anchor_pos + 1;
         while scan > 0 {
             scan -= 1;
@@ -252,16 +252,19 @@ impl StickyHeaderEngine {
             if spec.index >= len {
                 continue;
             }
-            if spec.level < min_level {
+            if min_level.is_none_or(|m| spec.level < m) {
                 if chain_len < MAX_LEVELS {
                     chain[chain_len] = scan;
                     chain_len += 1;
                 }
-                min_level = spec.level;
-                if min_level == 0 {
+                min_level = Some(spec.level);
+                if spec.level == 0 {
                     break;
                 }
             }
+        }
+        if chain_len == 0 {
+            return;
         }
         // Reverse `chain[..chain_len]` so level 0 is first.
         chain[..chain_len].reverse();

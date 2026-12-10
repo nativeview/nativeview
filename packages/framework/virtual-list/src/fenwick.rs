@@ -179,6 +179,12 @@ impl FenwickSizeTree {
 
         let est = u64::from(default_estimate.0);
         let gap = u64::from(gap_px16.0);
+        let total_gaps = (len.saturating_sub(1) as u64).saturating_mul(gap);
+        let total = self.total_extent(default_estimate).0.saturating_add(total_gaps);
+        if target_px16.0 >= total {
+            return (len, Px16Sum(total));
+        }
+
         let mut idx = 0usize;
         let mut acc_explicit = 0u64;
         let mut acc_default = 0u64;
@@ -186,8 +192,8 @@ impl FenwickSizeTree {
         let mut step = highest_power_of_two(len);
         while step > 0 {
             let next = idx + step;
-            if next <= len {
-                let cand_explicit = acc_explicit + self.bit_explicit[next];
+            if next < len {
+                let cand_explicit = acc_explicit.saturating_add(self.bit_explicit[next]);
                 let cand_default = acc_default + u64::from(self.bit_default[next]);
                 let cand_sum = cand_explicit
                     .saturating_add(cand_default.saturating_mul(est))
@@ -204,12 +210,6 @@ impl FenwickSizeTree {
         let base_offset = acc_explicit
             .saturating_add(acc_default.saturating_mul(est))
             .saturating_add((idx as u64).saturating_mul(gap));
-
-        if idx >= len {
-            let total_gaps = (len.saturating_sub(1) as u64).saturating_mul(gap);
-            let total = self.total_extent(default_estimate).0.saturating_add(total_gaps);
-            return (len, Px16Sum(total));
-        }
 
         (idx, Px16Sum(base_offset))
     }

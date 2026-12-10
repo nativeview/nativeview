@@ -243,10 +243,8 @@ fn handle_resize_entries(
 
     let mut changed: Vec<(NodeId, web_sys::Element, f32, f32)> = Vec::new();
     {
-        let Ok(mut guard) = shared.try_borrow_mut() else {
-            return;
-        };
-        let state = sinks.state.borrow();
+        let Ok(mut guard) = shared.try_borrow_mut() else { return; };
+        let Ok(state) = sinks.state.try_borrow() else { return; };
         if !state.want_layout_observer() {
             return;
         }

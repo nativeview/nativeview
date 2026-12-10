@@ -5,6 +5,7 @@
 //! routine measurement updates never emit scroll-offset yanks. Sizes are recorded silently and
 //! anchor reconciliation waits for idle (or explicit structural prepend when configured).
 
+mod steps;
 pub mod types;
 
 pub use types::{
@@ -14,7 +15,7 @@ pub use types::{
 };
 
 use crate::estimator::ItemKey;
-use crate::layout::{IndexCatalog, PlacedItem, ScrollAlign, VirtualLayout};
+use crate::layout::{PlacedItem, ScrollAlign, VirtualLayout};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
 
@@ -168,7 +169,10 @@ impl AnchorEngine {
             self.stuck_to_end = false;
         } else if self.config.stick_to_end.enabled && !self.session.is_bouncing() {
             let dist = self.session.distance_from_end();
-            if dist <= Px16Sum::from_px16(self.config.stick_to_end.threshold_px16) {
+            if (delta > 0
+                && dist <= Px16Sum::from_px16(self.config.stick_to_end.threshold_px16))
+                || dist == Px16Sum::ZERO
+            {
                 self.stuck_to_end = true;
             }
         }
@@ -312,12 +316,19 @@ impl AnchorEngine {
 
         // 2. Pre-reveal InitialAnchor convergence.
         if self.reveal_phase == RevealPhase::Settling {
-            return self.step_initial_anchor(layout, sizes, current_scroll, max_scroll);
+            return self.step_initial_anchor(
+                layout,
+                sizes,
+                prev_scroll_signed,
+                current_scroll,
+                max_scroll,
+            );
         }
 
         // 3. Programmatic multi-step scroll_to_index (only when Idle).
         if self.session.user_state == UserScrollState::Idle
-            && let Some(action) = self.step_scroll_to(layout, sizes, current_scroll, max_scroll)
+            && let Some(action) =
+                self.step_scroll_to(layout, sizes, prev_scroll_signed, current_scroll, max_scroll)
         {
             return action;
         }
@@ -342,6 +353,9 @@ impl AnchorEngine {
             );
         }
 
+        let shrunk_past_max =
+            prev_scroll_signed > 0 && (prev_scroll_signed as u64) > max_scroll.raw();
+
         // 5. Un-inverted chat StickToEnd (appends & streaming tail growth).
         if self.config.stick_to_end.enabled && self.stuck_to_end {
             let should_follow = match trigger {
@@ -351,7 +365,7 @@ impl AnchorEngine {
                 }
                 _ => false,
             };
-            if should_follow && max_scroll != current_scroll {
+            if should_follow && (max_scroll != current_scroll || shrunk_past_max) {
                 return self.emit_adjust(
                     max_scroll,
                     prev_scroll_signed,
@@ -395,6 +409,14 @@ impl AnchorEngine {
                             ..lock
                         });
                     }
+                    if shrunk_past_max {
+                        return self.emit_adjust(
+                            max_scroll,
+                            prev_scroll_signed,
+                            max_scroll,
+                            AdjustmentReason::NativeClampShrink,
+                        );
+                    }
                     return AnchorAction::None;
                 }
                 self.web_lock = None;
@@ -437,184 +459,6 @@ impl AnchorEngine {
         }
 
         // 8. Predicted native clamp compensation when content shrinks past current scroll.
-        if prev_scroll_signed > 0 && (prev_scroll_signed as u64) > max_scroll.raw() {
-            return self.emit_adjust(
-                max_scroll,
-                prev_scroll_signed,
-                max_scroll,
-                AdjustmentReason::NativeClampShrink,
-            );
-        }
-
-        AnchorAction::None
-    }
-
-    fn step_initial_anchor<L: VirtualLayout + ?Sized>(
-        &mut self,
-        layout: &L,
-        sizes: &SizeModel,
-        current_scroll: Px16Sum,
-        max_scroll: Px16Sum,
-    ) -> AnchorAction {
-        let target = match self.config.initial_anchor {
-            InitialAnchor::Start => {
-                self.reveal_phase = RevealPhase::Revealed;
-                return AnchorAction::None;
-            }
-            InitialAnchor::End => max_scroll,
-            InitialAnchor::Index(idx, align) => layout
-                .scroll_target_for_index(
-                    idx,
-                    align,
-                    sizes,
-                    self.session.viewport_main_px16,
-                    current_scroll,
-                )
-                .unwrap_or(Px16Sum::ZERO),
-        };
-
-        if target.abs_diff(current_scroll) > Px16Sum::from_px16(Px16::MIN_ITEM)
-            && self.initial_steps < 6
-        {
-            self.initial_steps += 1;
-            self.initial_quiet_passes = 0;
-            return self.emit_adjust(
-                target,
-                self.session.scroll_signed_px16,
-                max_scroll,
-                AdjustmentReason::InitialAnchor,
-            );
-        }
-
-        self.initial_quiet_passes += 1;
-        if self.initial_quiet_passes >= 1 || self.initial_steps >= 6 {
-            self.reveal_phase = RevealPhase::Revealed;
-            if matches!(self.config.initial_anchor, InitialAnchor::End)
-                && self.config.stick_to_end.enabled
-            {
-                self.stuck_to_end = true;
-            }
-        }
-        AnchorAction::None
-    }
-
-    fn step_scroll_to<L: VirtualLayout + ?Sized>(
-        &mut self,
-        layout: &L,
-        sizes: &SizeModel,
-        current_scroll: Px16Sum,
-        max_scroll: Px16Sum,
-    ) -> Option<AnchorAction> {
-        let mut st = self.scroll_to?;
-        let Some(target) = layout.scroll_target_for_index(
-            st.index,
-            st.align,
-            sizes,
-            self.session.viewport_main_px16,
-            current_scroll,
-        ) else {
-            self.scroll_to = None;
-            return None;
-        };
-
-        let within_tol = target.abs_diff(current_scroll) <= Px16Sum::from_px16(st.tolerance_px16);
-        if (within_tol && sizes.is_measured(st.index)) || st.steps_taken >= st.max_steps {
-            self.scroll_to = None;
-            return None;
-        }
-
-        st.steps_taken += 1;
-        self.scroll_to = Some(st);
-        if target == current_scroll {
-            return Some(AnchorAction::None);
-        }
-        Some(self.emit_adjust(
-            target,
-            self.session.scroll_signed_px16,
-            max_scroll,
-            AdjustmentReason::ScrollToIndex,
-        ))
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn apply_mvcp<L, F>(
-        &mut self,
-        layout: &L,
-        sizes: &SizeModel,
-        current_scroll: Px16Sum,
-        prev_scroll_signed: i64,
-        max_scroll: Px16Sum,
-        resolve_key: &F,
-        reason: AdjustmentReason,
-    ) -> AnchorAction
-    where
-        L: VirtualLayout + ?Sized,
-        F: Fn(ItemKey, usize) -> Option<usize>,
-    {
-        let Some(anchor) = self.anchor else {
-            return AnchorAction::None;
-        };
-        let Some((new_idx, desired)) =
-            self.compute_anchor_target(layout, sizes, anchor, resolve_key)
-        else {
-            return AnchorAction::None;
-        };
-        let clamped_target = desired.min(max_scroll);
-        if let Some(a) = &mut self.anchor {
-            a.last_index = new_idx;
-        }
-        if clamped_target == current_scroll {
-            return AnchorAction::None;
-        }
-        self.emit_adjust(clamped_target, prev_scroll_signed, max_scroll, reason)
-    }
-
-    fn compute_anchor_target<L, F>(
-        &self,
-        layout: &L,
-        sizes: &SizeModel,
-        anchor: AnchorSnapshot,
-        resolve_key: &F,
-    ) -> Option<(usize, Px16Sum)>
-    where
-        L: VirtualLayout + ?Sized,
-        F: Fn(ItemKey, usize) -> Option<usize>,
-    {
-        let new_idx = resolve_key(anchor.key, anchor.last_index)?;
-        let catalog = IndexCatalog::new(sizes.len());
-        let frame = layout.item_frame(new_idx, sizes, &catalog, Px16::ZERO)?;
-        let edge = if anchor.anchor_end_edge {
-            frame.main_end_px16()
-        } else {
-            frame.main_offset_px16
-        };
-        let desired = edge.apply_signed_delta(anchor.edge_offset_px16.saturating_neg());
-        Some((new_idx, desired))
-    }
-
-    fn emit_adjust(
-        &mut self,
-        target: Px16Sum,
-        prev_scroll_signed: i64,
-        max_scroll: Px16Sum,
-        reason: AdjustmentReason,
-    ) -> AnchorAction {
-        let target_signed = target.raw().min(i64::MAX as u64) as i64;
-        let delta = target_signed.saturating_sub(prev_scroll_signed);
-        let native_clamped = if prev_scroll_signed <= 0 {
-            0i64
-        } else {
-            (prev_scroll_signed as u64)
-                .min(max_scroll.raw())
-                .min(i64::MAX as u64) as i64
-        };
-        let clamped_delta = target_signed.saturating_sub(native_clamped);
-        self.session.scroll_signed_px16 = target_signed;
-        AnchorAction::Adjust {
-            target_scroll_px16: target,
-            delta_px16: delta,
-            clamped_delta_px16: clamped_delta,
-            reason,
-        }
+        self.clamp_if_shrunk(shrunk_past_max, prev_scroll_signed, max_scroll)
     }
 }

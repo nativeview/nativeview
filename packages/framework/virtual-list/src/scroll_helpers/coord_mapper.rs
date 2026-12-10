@@ -21,6 +21,7 @@ pub struct CoordMapper {
     viewport_main_px16: Px16,
     page_logical_origin: Px16Sum,
     page_visual_origin: Px16Sum,
+    page_span_active: Px16Sum,
 }
 
 impl CoordMapper {
@@ -34,6 +35,7 @@ impl CoordMapper {
             viewport_main_px16: Px16::ZERO,
             page_logical_origin: Px16Sum::ZERO,
             page_visual_origin: Px16Sum::ZERO,
+            page_span_active: Px16Sum::ZERO,
         }
     }
 
@@ -55,16 +57,40 @@ impl CoordMapper {
             viewport_main_px16: Px16::ZERO,
             page_logical_origin: Px16Sum::ZERO,
             page_visual_origin: Px16Sum::ZERO,
+            page_span_active: Px16Sum::ZERO,
         }
     }
 
     /// Updates total logical extent and viewport size.
     pub fn update_metrics(&mut self, total_extent_px16: Px16Sum, viewport_main_px16: Px16) {
+        let was_compressed = self.is_compressed();
         self.total_extent_px16 = total_extent_px16;
         self.viewport_main_px16 = viewport_main_px16;
         if !self.is_compressed() {
             self.page_logical_origin = Px16Sum::ZERO;
             self.page_visual_origin = Px16Sum::ZERO;
+            self.page_span_active = Px16Sum::ZERO;
+            return;
+        }
+        let max_vis = self.max_visual_scroll();
+        let max_log = self.max_logical_scroll();
+        let target_span = self.effective_page_span(max_vis).min(max_log);
+        if !was_compressed
+            || self.page_logical_origin > max_log
+            || self.page_visual_origin > max_vis
+        {
+            self.page_logical_origin = Px16Sum::ZERO;
+            self.page_visual_origin = Px16Sum::ZERO;
+            self.page_span_active = target_span;
+        } else {
+            let max_rem = max_log
+                .saturating_sub(self.page_logical_origin)
+                .min(max_vis.saturating_sub(self.page_visual_origin));
+            self.page_span_active = if self.page_span_active.raw() == 0 {
+                target_span.min(max_rem)
+            } else {
+                self.page_span_active.min(target_span).min(max_rem)
+            };
         }
     }
 
@@ -100,10 +126,11 @@ impl CoordMapper {
 
     /// Maps a host visual scroll offset to a logical scroll offset.
     ///
-    /// Inside the active local page (`[page_visual_origin, page_visual_origin + page_span]`),
-    /// the mapping is strictly 1:1 lossless. When jumping outside the active page (e.g. thumb
-    /// scrub across 10M rows), proportionally maps `[0, max_visual]` to `[0, max_logical]` and
-    /// re-centers the local 1:1 page around the new position.
+    /// Inside the active local page (`[page_visual_origin, page_visual_origin + page_span_active]`),
+    /// the mapping is strictly 1:1 lossless. Outside the active page, piecewise-linear scaling
+    /// maps `[0, page_visual_origin]` <-> `[0, page_logical_origin]` and
+    /// `[page_vis_end, max_visual]` <-> `[page_log_end, max_logical]` continuously and
+    /// monotonically before recentering the local 1:1 page around `(logical, clamped_vis)`.
     pub fn visual_to_logical(&mut self, visual_scroll: Px16Sum) -> Px16Sum {
         if !self.is_compressed() {
             return visual_scroll.min(self.max_logical_scroll());
@@ -113,8 +140,7 @@ impl CoordMapper {
         let clamped_vis = visual_scroll.min(max_vis);
 
         if clamped_vis == Px16Sum::ZERO {
-            self.page_logical_origin = Px16Sum::ZERO;
-            self.page_visual_origin = Px16Sum::ZERO;
+            self.recenter_page(Px16Sum::ZERO, Px16Sum::ZERO);
             return Px16Sum::ZERO;
         }
         if clamped_vis == max_vis {
@@ -122,30 +148,34 @@ impl CoordMapper {
             return max_log;
         }
 
-        let effective_span = self.effective_page_span(max_vis);
-        let page_vis_end = self.page_visual_origin.saturating_add(effective_span);
-        if clamped_vis >= self.page_visual_origin && clamped_vis <= page_vis_end {
-            let local = clamped_vis.saturating_sub(self.page_visual_origin);
-            let logical = self.page_logical_origin.saturating_add(local);
-            if logical <= max_log {
-                return logical;
-            }
+        let v0 = self.page_visual_origin;
+        let l0 = self.page_logical_origin;
+        let span = self.page_span_active;
+        let v1 = v0.saturating_add(span);
+        let l1 = l0.saturating_add(span);
+
+        if clamped_vis >= v0 && clamped_vis <= v1 {
+            let local = clamped_vis.saturating_sub(v0);
+            return l0.saturating_add(local).min(max_log);
         }
 
-        // Proportionally map thumb jump across full logical range using u128 arithmetic.
-        let logical_raw = if max_vis.raw() == 0 {
-            0
+        let logical = if clamped_vis < v0 {
+            Px16Sum(scale_u64(clamped_vis.raw(), v0.raw(), l0.raw()))
         } else {
-            ((u128::from(clamped_vis.raw()) * u128::from(max_log.raw()))
-                / u128::from(max_vis.raw())) as u64
-        };
-        let logical = Px16Sum(logical_raw).min(max_log);
+            let dv = clamped_vis.saturating_sub(v1).raw();
+            let vis_rem = max_vis.saturating_sub(v1).raw();
+            let log_rem = max_log.saturating_sub(l1).raw();
+            l1.saturating_add(Px16Sum(scale_u64(dv, vis_rem, log_rem)))
+        }
+        .min(max_log);
+
         self.recenter_page(logical, clamped_vis);
         logical
     }
 
-    /// Maps a logical scroll offset to a host visual scroll offset, re-centering the active
-    /// 1:1 page when needed so subsequent local scrolls remain lossless.
+    /// Maps a logical scroll offset to a host visual scroll offset, keeping the mapping strictly
+    /// monotonic and continuous across page boundaries and recentering the active 1:1 page when
+    /// crossing outside it.
     pub fn logical_to_visual(&mut self, logical_scroll: Px16Sum) -> Px16Sum {
         if !self.is_compressed() {
             return logical_scroll.min(self.max_logical_scroll());
@@ -155,8 +185,7 @@ impl CoordMapper {
         let clamped_log = logical_scroll.min(max_log);
 
         if clamped_log == Px16Sum::ZERO {
-            self.page_logical_origin = Px16Sum::ZERO;
-            self.page_visual_origin = Px16Sum::ZERO;
+            self.recenter_page(Px16Sum::ZERO, Px16Sum::ZERO);
             return Px16Sum::ZERO;
         }
         if clamped_log == max_log {
@@ -164,23 +193,27 @@ impl CoordMapper {
             return max_vis;
         }
 
-        let effective_span = self.effective_page_span(max_vis);
-        let page_log_end = self.page_logical_origin.saturating_add(effective_span);
-        if clamped_log >= self.page_logical_origin && clamped_log <= page_log_end {
-            let local = clamped_log.saturating_sub(self.page_logical_origin);
-            let visual = self.page_visual_origin.saturating_add(local);
-            if visual <= max_vis {
-                return visual;
-            }
+        let v0 = self.page_visual_origin;
+        let l0 = self.page_logical_origin;
+        let span = self.page_span_active;
+        let v1 = v0.saturating_add(span);
+        let l1 = l0.saturating_add(span);
+
+        if clamped_log >= l0 && clamped_log <= l1 {
+            let local = clamped_log.saturating_sub(l0);
+            return v0.saturating_add(local).min(max_vis);
         }
 
-        let visual_raw = if max_log.raw() == 0 {
-            0
+        let visual = if clamped_log < l0 {
+            Px16Sum(scale_u64(clamped_log.raw(), l0.raw(), v0.raw()))
         } else {
-            ((u128::from(clamped_log.raw()) * u128::from(max_vis.raw()))
-                / u128::from(max_log.raw())) as u64
-        };
-        let visual = Px16Sum(visual_raw).min(max_vis);
+            let dl = clamped_log.saturating_sub(l1).raw();
+            let log_rem = max_log.saturating_sub(l1).raw();
+            let vis_rem = max_vis.saturating_sub(v1).raw();
+            v1.saturating_add(Px16Sum(scale_u64(dl, log_rem, vis_rem)))
+        }
+        .min(max_vis);
+
         self.recenter_page(clamped_log, visual);
         visual
     }
@@ -196,14 +229,40 @@ impl CoordMapper {
     }
 
     fn effective_page_span(&self, max_vis: Px16Sum) -> Px16Sum {
+        if max_vis.raw() == 0 {
+            return Px16Sum::ZERO;
+        }
         let quarter = Px16Sum(max_vis.raw() / 4).max(Px16Sum::from_px16(self.viewport_main_px16));
-        self.page_span_px16.min(quarter).max(Px16Sum::from_px_u64(1))
+        self.page_span_px16
+            .min(quarter)
+            .min(max_vis)
+            .max(Px16Sum::from_px_u64(1).min(max_vis))
     }
 
     fn recenter_page(&mut self, logical: Px16Sum, visual: Px16Sum) {
-        let half = Px16Sum(self.effective_page_span(self.max_visual_scroll()).raw() / 2);
-        let shift = half.min(logical).min(visual);
-        self.page_logical_origin = logical.saturating_sub(shift);
-        self.page_visual_origin = visual.saturating_sub(shift);
+        let max_vis = self.max_visual_scroll();
+        let max_log = self.max_logical_scroll();
+        let span = self.effective_page_span(max_vis).min(max_log);
+        let half = Px16Sum(span.raw() / 2);
+        let max_back = logical.min(visual);
+        let max_fwd = max_log
+            .saturating_sub(logical)
+            .min(max_vis.saturating_sub(visual));
+        let mut back = half.min(max_back);
+        let fwd = span.saturating_sub(back).min(max_fwd);
+        let leftover = span.saturating_sub(back.saturating_add(fwd));
+        back = back.saturating_add(leftover).min(max_back);
+        self.page_logical_origin = logical.saturating_sub(back);
+        self.page_visual_origin = visual.saturating_sub(back);
+        self.page_span_active = back.saturating_add(fwd);
+    }
+}
+
+#[inline]
+fn scale_u64(offset: u64, src_span: u64, dst_span: u64) -> u64 {
+    if src_span == 0 || dst_span == 0 {
+        0
+    } else {
+        ((u128::from(offset) * u128::from(dst_span)) / u128::from(src_span)) as u64
     }
 }

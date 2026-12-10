@@ -151,7 +151,7 @@ impl<E> LayoutObservationMap<E> {
 
         // 4. Cold-start fallback: if subscribers already existed in `live_elements` prior to this
         //    commit without appearing in `changes` (e.g. post-hydration adoption), seed them once.
-        if was_empty && self.entries.is_empty() {
+        if was_empty && self.entries.len() < state.non_root_layout_listener_count() as usize {
             visit_all_live(&mut |id, el| {
                 if id != NodeId::ROOT
                     && store.is_live(id)
@@ -480,5 +480,20 @@ mod tests {
         assert_eq!(ops.disconnected_count, 2);
         assert!(map.is_empty());
         assert_eq!(ops.unobserved.last().copied(), Some((c, 300)));
+
+        // Partial cold-start: pre-existing live subscriber `c` + newly created subscriber `d`
+        // must BOTH be observed on the cold-start sync pass.
+        let d = {
+            let mut tx = store.tx();
+            let d = tx.create();
+            tx.set_children(NodeId::ROOT, &[c, d]);
+            tx.edit::<Layout>(d).listeners(EventSet::one(LayoutEvent::Layout));
+            tx.commit_into(&mut changes);
+            d
+        };
+        els.insert(d, 400);
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert!(ops.active);
+        assert_eq!(map.len(), 2, "cold-start fallback must adopt pre-existing subscriber alongside newly created one");
     }
 }
