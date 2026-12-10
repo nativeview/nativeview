@@ -18,6 +18,8 @@ struct TrackedTable {
     slot: TableSlot,
     events_word: u8,
     counts: [u32; 32],
+    /// Number of live nodes with a non-zero listener mask on this table.
+    any_count: u32,
     /// Dense node-index-indexed shadow of each live node's last observed `events_word` mask.
     masks: Vec<u32>,
 }
@@ -28,6 +30,7 @@ impl TrackedTable {
             slot,
             events_word,
             counts: [0; 32],
+            any_count: 0,
             masks: Vec::new(),
         }
     }
@@ -122,6 +125,16 @@ impl SurfaceEventTracker {
         if node_index < t.masks.len() {
             t.masks[node_index] = new_mask;
         }
+        if old_mask == 0 && new_mask != 0 {
+            t.any_count += 1;
+        } else if old_mask != 0 && new_mask == 0 {
+            debug_assert!(
+                t.any_count > 0,
+                "SurfaceEventTracker: any_count underflow for slot {:?}",
+                t.slot
+            );
+            t.any_count = t.any_count.saturating_sub(1);
+        }
         let mut added = new_mask & !old_mask;
         while added != 0 {
             let bit = added.trailing_zeros() as usize;
@@ -199,10 +212,82 @@ impl SurfaceEventTracker {
         }
     }
 
+    /// Updates refcounts strictly for table `T` from `changes` against `store`, invoking
+    /// `on_mask_change(node_id, old_mask, new_mask)` whenever a node's mask on `T` changes.
+    ///
+    /// Ignores unrelated event tables in `changes` (avoiding shadow-mask allocations for other
+    /// tables) and also inspects `changes.created` when `changes.table(T::slot())` is absent so
+    /// synthetic cold-start `ChangeSet`s register initial listeners cleanly.
+    pub fn sync_table<T: HasEvents>(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        mut on_mask_change: impl FnMut(NodeId, u32, u32),
+    ) {
+        let slot = T::slot();
+        let ew = T::DESC.events_word;
+        let Some(t_idx) = self.ensure_tracked(slot, ew) else {
+            return;
+        };
+        let t = &mut self.tables[t_idx];
+        let mut noop = |_, _, _| {};
+        for &id in &changes.removed {
+            let idx = id.index();
+            let old = t.masks.get(idx).copied().unwrap_or(0);
+            if old != 0 {
+                Self::apply_mask_delta(t, idx, 0, &mut noop);
+                on_mask_change(id, old, 0);
+            }
+        }
+        if let Some(tc) = changes.table(slot) {
+            let ev_bit = 1u32 << ew;
+            for &id in &tc.detached {
+                let idx = id.index();
+                let old = t.masks.get(idx).copied().unwrap_or(0);
+                if old != 0 {
+                    Self::apply_mask_delta(t, idx, 0, &mut noop);
+                    on_mask_change(id, old, 0);
+                }
+            }
+            for (id, dirty_mask) in tc.iter() {
+                if (dirty_mask & ev_bit) == 0 {
+                    continue;
+                }
+                let new_mask = store
+                    .words(id, slot)
+                    .and_then(|w| w.get(ew as usize).copied())
+                    .unwrap_or(0);
+                let idx = id.index();
+                let old = t.masks.get(idx).copied().unwrap_or(0);
+                if old != new_mask {
+                    Self::apply_mask_delta(t, idx, new_mask, &mut noop);
+                    on_mask_change(id, old, new_mask);
+                }
+            }
+        } else if !changes.created.is_empty() {
+            for &id in &changes.created {
+                if !store.is_live(id) {
+                    continue;
+                }
+                let new_mask = store
+                    .words(id, slot)
+                    .and_then(|w| w.get(ew as usize).copied())
+                    .unwrap_or(0);
+                let idx = id.index();
+                let old = t.masks.get(idx).copied().unwrap_or(0);
+                if old != new_mask {
+                    Self::apply_mask_delta(t, idx, new_mask, &mut noop);
+                    on_mask_change(id, old, new_mask);
+                }
+            }
+        }
+    }
+
     /// Silently zeroes all active counts and per-node masks (retains allocated capacity).
     pub fn reset(&mut self) {
         for t in &mut self.tables {
             t.counts = [0; 32];
+            t.any_count = 0;
             t.masks.fill(0);
         }
     }
@@ -241,6 +326,18 @@ impl SurfaceEventTracker {
     #[inline]
     pub fn has_active(&self, slot: TableSlot, event: EventId) -> bool {
         self.active_count(slot, event) > 0
+    }
+
+    /// Number of unique live nodes currently subscribed to any event on table `T`.
+    #[inline]
+    pub fn active_nodes_of<T: HasEvents>(&self) -> u32 {
+        self.table_ref(T::slot()).map_or(0, |t| t.any_count)
+    }
+
+    /// Whether at least one live node is subscribed to any event on table `T`.
+    #[inline]
+    pub fn has_any_of<T: HasEvents>(&self) -> bool {
+        self.active_nodes_of::<T>() > 0
     }
 
     /// Whether at least one live node is subscribed to typed `event` on table `T`.

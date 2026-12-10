@@ -54,7 +54,7 @@ pub struct ScrollEventInput {
     pub content_height: f32,
 }
 
-/// Input fields for pushing a [`LayoutEvent::Layout`] geometry event.
+/// Input fields for pushing a [`LayoutEvent::Layout`] or [`LayoutEvent::Resize`] geometry event.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutEventInput {
     /// Target surface identifier.
@@ -354,6 +354,38 @@ impl EventBatchBuf {
                 ],
             },
             LayoutEvent::Layout,
+            &[],
+        );
+    }
+
+    /// Pushes a size-only [`LayoutEvent::Resize`] event using the same `NvLayoutEvent` payload
+    /// layout with `(0.0, 0.0, width, height)`.
+    #[inline]
+    pub fn push_resize(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        width: f32,
+        height: f32,
+    ) {
+        self.push_event(
+            TableEventInput {
+                table: NV_TABLE_LAYOUT,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: [
+                    0.0f32.to_bits(),
+                    0.0f32.to_bits(),
+                    width.to_bits(),
+                    height.to_bits(),
+                    0,
+                    0,
+                ],
+            },
+            LayoutEvent::Resize,
             &[],
         );
     }

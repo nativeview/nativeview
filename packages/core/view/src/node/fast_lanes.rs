@@ -550,11 +550,14 @@ macro_rules! impl_element_builders {
 
             /// Registers a layout-change (`LayoutEvent::Layout`) listener on this node.
             #[inline]
-            pub fn on_layout(
-                self,
-                handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
-            ) -> Self {
+            pub fn on_layout(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
                 self.on_event::<Layout>(LayoutEvent::Layout, handler)
+            }
+
+            /// Registers a size-only (`LayoutEvent::Resize`) listener on this node (skips `(x, y)` shifts / Web readbacks).
+            #[inline]
+            pub fn on_resize(self, handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static) -> Self {
+                self.on_event::<Layout>(LayoutEvent::Resize, handler)
             }
 
             /// Opts this node into receiving surface-wide keyboard events when `enabled` is `true`.

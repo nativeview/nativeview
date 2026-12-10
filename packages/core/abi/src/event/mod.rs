@@ -376,8 +376,11 @@ pub enum ScrollEvent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[nativeview_abi(name = "NvLayoutEvent", c_prefix = "NV_LAYOUT_EVENT_")]
 pub enum LayoutEvent {
-    /// Resolved node box geometry changed after layout.
+    /// Resolved node box geometry `(x, y, width, height)` changed after layout.
     Layout = 0,
+    /// Resolved node box size `(width, height)` changed (skips pure `(x, y)` shifts on native
+    /// and skips `getBoundingClientRect` readbacks on Web).
+    Resize = 1,
 }
 
 /// Events emitted by the `DragDrop` table (`nv.drag_drop`).

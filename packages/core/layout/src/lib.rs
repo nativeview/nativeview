@@ -120,7 +120,7 @@ pub use scene::{
     ItemOutsetPads, SceneGeometry, ScopeBand, TabOrderPolicy, CS_CLIPS, CS_HAS_SCROLL,
     CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks,
     CommitOutcome, InteractionChange, InstantScrollPhysics, ItemCount, ItemPaintPhase,
-    LaidOutScene, NoCommitHooks, OverlayState, PressOutcome, ResolvedOverlay,
+    LAYOUT_HYSTERESIS_PX, LaidOutScene, NoCommitHooks, OverlayState, PressOutcome, ResolvedOverlay,
     SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL,
     SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
     ScopeKind, AxisAnchorTarget, ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome,

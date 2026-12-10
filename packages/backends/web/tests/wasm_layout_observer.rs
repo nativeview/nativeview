@@ -71,6 +71,21 @@ fn drain_layout_events(backend: &mut WebBackend) -> Vec<(NodeId, f32, f32, f32, 
         .collect()
 }
 
+fn drain_all_layout_events(
+    backend: &mut WebBackend,
+) -> Vec<(NodeId, LayoutEvent, f32, f32, f32, f32)> {
+    let mut batch = EventBatchBuf::new();
+    backend.drain_events(&mut batch);
+    batch
+        .as_validated()
+        .iter()
+        .filter_map(|e| {
+            let kind = e.layout_event()?;
+            Some((e.node(), kind, e.x(), e.y(), e.width(), e.height()))
+        })
+        .collect()
+}
+
 #[wasm_bindgen_test]
 async fn layout_observer_stays_idle_without_non_root_subscribers() {
     let container = make_mount_container("nv-wasm-lo-idle");
@@ -285,6 +300,119 @@ async fn layout_observer_mount_growth_retag_unsubscribe_and_reset() {
     assert!(!backend.has_layout_observer(), "reset() must disconnect and drop ResizeObserver");
     assert_eq!(backend.layout_observer_count(), 0);
 
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn resize_only_observer_skips_get_bounding_client_rect_and_disconnects() {
+    let container = make_mount_container("nv-wasm-lo-resize-zero-gbr");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = WebBackend::mount_into(container.clone());
+
+    // Spy on `Element.prototype.getBoundingClientRect` to verify zero readbacks for Resize-only nodes.
+    let install_spy = js_sys::Function::new_no_args(
+        r#"
+        window.__nvOrigGbr = Element.prototype.getBoundingClientRect;
+        window.__nvGbrCount = 0;
+        Element.prototype.getBoundingClientRect = function() {
+            window.__nvGbrCount += 1;
+            return window.__nvOrigGbr.call(this);
+        };
+        "#,
+    );
+    let read_spy = js_sys::Function::new_no_args("return window.__nvGbrCount || 0;");
+    let restore_spy = js_sys::Function::new_no_args(
+        r#"
+        if (window.__nvOrigGbr) {
+            Element.prototype.getBoundingClientRect = window.__nvOrigGbr;
+            delete window.__nvOrigGbr;
+            delete window.__nvGbrCount;
+        }
+        "#,
+    );
+    let _ = install_spy.call0(&wasm_bindgen::JsValue::NULL);
+
+    let measured = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Layout>(n)
+            .width(Length::points(200.0))
+            .height(Length::points(52.0))
+            .padding_left(Length::points(12.0))
+            .padding_right(Length::points(12.0))
+            .padding_top(Length::points(8.0))
+            .padding_bottom(Length::points(8.0))
+            .listeners(EventSet::one(LayoutEvent::Resize));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("mount resize-only node");
+    assert!(backend.has_layout_observer());
+    assert_eq!(backend.layout_observer_count(), 1);
+
+    wait_frames(3).await;
+    let initial = drain_all_layout_events(&mut backend);
+    let gbr_after_mount = read_spy
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(-1.0);
+    assert_eq!(
+        gbr_after_mount, 0.0,
+        "Resize-only initial observation must perform ZERO getBoundingClientRect calls, saw {gbr_after_mount}"
+    );
+    assert_eq!(initial.len(), 1, "expected 1 initial Resize event, got {initial:?}");
+    let (id, kind, x, y, w, h) = initial[0];
+    assert_eq!(id, measured);
+    assert_eq!(kind, LayoutEvent::Resize);
+    assert_eq!((x, y), (0.0, 0.0), "Resize event must carry zeroed (0, 0) origin");
+    assert!((w - 200.0).abs() <= 1.0, "expected border-box width ~200, got {w}");
+    assert!((h - 52.0).abs() <= 1.0, "expected border-box height ~52, got {h}");
+
+    // Dynamic growth delivers updated Resize with ZERO getBoundingClientRect calls.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(measured).height(Length::points(96.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("grow resize-only node");
+    wait_frames(3).await;
+    let grown = drain_all_layout_events(&mut backend);
+    let gbr_after_grow = read_spy
+        .call0(&wasm_bindgen::JsValue::NULL)
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(-1.0);
+    assert_eq!(
+        gbr_after_grow, 0.0,
+        "Resize-only growth must perform ZERO getBoundingClientRect calls, saw {gbr_after_grow}"
+    );
+    assert!(
+        grown.iter().any(|&(nid, kind, x, y, w, h)| {
+            nid == measured
+                && kind == LayoutEvent::Resize
+                && x == 0.0
+                && y == 0.0
+                && (w - 200.0).abs() <= 1.0
+                && (h - 96.0).abs() <= 1.0
+        }),
+        "expected updated Resize ~200x96 with origin (0,0), got {grown:?}"
+    );
+
+    // Unsubscribing drops observer cleanly (1 -> 0).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(measured).listeners(EventSet::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("unsubscribe resize-only node");
+    assert!(!backend.has_layout_observer(), "1 -> 0 Resize unsubscribe must disconnect observer");
+    assert_eq!(backend.layout_observer_count(), 0);
+
+    let _ = restore_spy.call0(&wasm_bindgen::JsValue::NULL);
     drop(backend);
     container.remove();
 }

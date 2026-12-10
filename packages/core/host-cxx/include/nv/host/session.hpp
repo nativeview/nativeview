@@ -123,6 +123,15 @@ struct EventFactory {
     ev.payload[3] = std::bit_cast<uint32_t>(height);
     return ev;
   }
+
+  [[nodiscard]] NvEvent resize(uint32_t node, float width, float height) const noexcept {
+    NvEvent ev = base(NV_TABLE_LAYOUT, node, NV_LAYOUT_EVENT_RESIZE);
+    ev.payload[0] = std::bit_cast<uint32_t>(0.0f);
+    ev.payload[1] = std::bit_cast<uint32_t>(0.0f);
+    ev.payload[2] = std::bit_cast<uint32_t>(width);
+    ev.payload[3] = std::bit_cast<uint32_t>(height);
+    return ev;
+  }
 };
 
 class HostSession {

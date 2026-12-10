@@ -32,7 +32,7 @@ fn nv_event_and_batch_layout_contracts() {
 fn event_enum_and_event_set_operations_and_bitor() {
     assert_eq!(InteractionEvent::COUNT, 17);
     assert_eq!(ScrollEvent::COUNT, 2);
-    assert_eq!(LayoutEvent::COUNT, 1);
+    assert_eq!(LayoutEvent::COUNT, 2);
 
     let set = InteractionEvent::Press | InteractionEvent::KeyDown | InteractionEvent::Wheel;
     assert_eq!(set.len(), 3);
@@ -60,6 +60,11 @@ fn event_enum_and_event_set_operations_and_bitor() {
     assert_eq!(snap_set.len(), 2);
     assert!(snap_set.contains(ScrollEvent::Snap));
     assert_eq!(ScrollEvent::from_event_id(EventId(ScrollEvent::COUNT as u32)), None);
+    let layout_set = LayoutEvent::Layout | LayoutEvent::Resize;
+    assert_eq!(layout_set.len(), 2);
+    assert!(layout_set.contains(LayoutEvent::Layout));
+    assert!(layout_set.contains(LayoutEvent::Resize));
+    assert_eq!(LayoutEvent::from_event_id(EventId(LayoutEvent::COUNT as u32)), None);
     assert_eq!(
         InteractionEvent::from_event_id(EventId(InteractionEvent::COUNT as u32)),
         None
@@ -127,6 +132,18 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     assert_eq!(e2.table(), TEST_TEXT_TABLE);
     assert_eq!(e2.event(), EventId(0));
     assert_eq!(e2.text(), "hello 你好");
+
+    let mut resize_buf = EventBatchBuf::with_capacity(1, 0);
+    resize_buf.push_resize(s, n, TimestampUs(62), 320.0, 96.0);
+    let resize_ev = resize_buf.as_validated().get(0).unwrap();
+    assert_eq!(resize_ev.table(), NV_TABLE_LAYOUT);
+    assert_eq!(resize_ev.layout_event(), Some(LayoutEvent::Resize));
+    assert_eq!((resize_ev.x(), resize_ev.y(), resize_ev.width(), resize_ev.height()), (0.0, 0.0, 320.0, 96.0));
+    assert_eq!(EventBatchBuf::decode_wire(&resize_buf.to_wire_bytes()).unwrap(), resize_buf);
+
+    let e5 = view.get(5).unwrap();
+    assert_eq!(e5.layout_event(), Some(LayoutEvent::Layout));
+    assert_eq!((e5.x(), e5.y(), e5.width(), e5.height()), (4.0, 8.0, 120.0, 48.0));
 
     let e6 = view.get(6).unwrap();
     assert_eq!(e6.interaction(), Some(InteractionEvent::KeyDown));

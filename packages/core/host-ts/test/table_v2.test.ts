@@ -302,6 +302,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
   assert.equal(LayoutTable.eventsWord, 0);
   assert.equal(ScrollTable.eventsWord, 0);
   assert.equal(NV_LAYOUT_EVENT.LAYOUT, 0);
+  assert.equal(NV_LAYOUT_EVENT.RESIZE, 1);
   assert.equal(NV_SCROLL_EVENT.SCROLL, 0);
   assert.equal(NV_SCROLL_EVENT.SNAP, 1);
 });

@@ -90,6 +90,7 @@ public enum ScrollEventId: UInt32, Sendable, CaseIterable {
 /// Table-scoped event discriminant for `nv.layout` (`NvLayoutEvent`).
 public enum LayoutEventId: UInt32, Sendable, CaseIterable {
     case layout = 0
+    case resize = 1
 
     /// Corresponding bit in `NvTables.Layout.eventsWord` (`NvLayoutEventSet`).
     public var eventBit: UInt32 { UInt32(1) << rawValue }

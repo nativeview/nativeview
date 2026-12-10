@@ -148,7 +148,7 @@ pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) track_mutations: bool,
     pub(crate) last_mutations: Vec<HeadlessMutation>,
     pub(crate) pending_events: EventBatchBuf,
-    pub(crate) pending_layout_entries: Vec<(NodeId, LayoutRect)>,
+    pub(crate) pending_layout_entries: Vec<(NodeId, LayoutRect, nativeview_abi::EventSet<nativeview_abi::LayoutEvent>)>,
     pub(crate) pending_layout_slots: Vec<u32>,
     pub(crate) walk_stack: Vec<(NodeId, usize)>,
 }

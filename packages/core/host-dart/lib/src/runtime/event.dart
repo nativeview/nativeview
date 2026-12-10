@@ -344,6 +344,26 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
+  const RuntimeEvent.resize(
+    int nodeId,
+    double width,
+    double height, {
+    int surfaceId = 0,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) : this(
+          table: nvTableLayout,
+          event: 1, // NvLayoutEvent.resize
+          surfaceId: surfaceId,
+          nodeId: nodeId,
+          x: 0.0,
+          y: 0.0,
+          width: width,
+          height: height,
+          timestampUs: timestampUs,
+          timestamp: timestamp,
+        );
+
   /// Generic table event for any module-defined `EventEnum` with optional raw binary [data].
   const RuntimeEvent.table(
     Key64 table,

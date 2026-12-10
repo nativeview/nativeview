@@ -1,20 +1,21 @@
-//! Cross-target per-node `LayoutEvent::Layout` observation tracker and sub-pixel hysteresis filter.
+//! Cross-target per-node `LayoutEvent::Layout` / `LayoutEvent::Resize` observation tracker and
+//! sub-pixel hysteresis filter.
 //!
 //! Keeps all listener-diffing, retag swap, unmount cleanup, lazy `0 -> 1` / `1 -> 0` observer
 //! lifecycle, and `0.25px` fractional-DPI hysteresis in pure Rust so it is shared identically
 //! between native unit tests and the `wasm32` [`web_sys::ResizeObserver`] driver.
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{LayoutEvent, NodeId};
+use nativeview_abi::{EventSet, LayoutEvent, NodeId};
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::tables::Layout;
 
 use crate::events::WebEventState;
 
-/// Sub-pixel hysteresis threshold in CSS/logical pixels: subsequent observations with
-/// `|new_w - old_w| < 0.25 && |new_h - old_h| < 0.25` are suppressed so fractional DPI never
-/// oscillates. The initial measurement for a newly observed node always emits.
-pub const LAYOUT_HYSTERESIS_PX: f32 = 0.25;
+/// Sub-pixel hysteresis threshold in CSS/logical pixels shared with [`nativeview_layout`]:
+/// subsequent observations with `|new_w - old_w| < 0.25 && |new_h - old_h| < 0.25` are suppressed
+/// so fractional DPI never oscillates. The initial measurement for a newly observed node always emits.
+pub const LAYOUT_HYSTERESIS_PX: f32 = nativeview_layout::LAYOUT_HYSTERESIS_PX;
 
 /// Sanitizes a raw `(width, height)` measurement: rejects non-finite values and clamps negative
 /// dimensions to `0.0`.
@@ -55,6 +56,7 @@ pub(crate) trait LayoutObserverOps {
 pub(crate) struct ObservedNode<E> {
     pub(crate) el: E,
     pub(crate) last_size: Option<(f32, f32)>,
+    pub(crate) listeners: EventSet<LayoutEvent>,
 }
 
 /// Pure observation map tracking which live non-root nodes are currently observed and their last
@@ -153,11 +155,9 @@ impl<E> LayoutObservationMap<E> {
         //    commit without appearing in `changes` (e.g. post-hydration adoption), seed them once.
         if was_empty && self.entries.len() < state.non_root_layout_listener_count() as usize {
             visit_all_live(&mut |id, el| {
-                if id != NodeId::ROOT
-                    && store.is_live(id)
-                    && state.listens::<Layout>(id, LayoutEvent::Layout)
-                {
-                    self.observe_element(ops, id, el);
+                if id != NodeId::ROOT && store.is_live(id) && state.listens_any_layout(id) {
+                    let listeners = state.tracker.listeners_of::<Layout>(id);
+                    self.observe_element(ops, id, el, listeners);
                 }
             });
         }
@@ -186,9 +186,10 @@ impl<E> LayoutObservationMap<E> {
         if id == NodeId::ROOT {
             return;
         }
-        if store.is_live(id) && state.listens::<Layout>(id, LayoutEvent::Layout) {
+        if store.is_live(id) && state.listens_any_layout(id) {
+            let listeners = state.tracker.listeners_of::<Layout>(id);
             if let Some(el) = lookup(id) {
-                self.observe_element(ops, id, el);
+                self.observe_element(ops, id, el, listeners);
             } else {
                 self.unobserve_id(ops, id);
             }
@@ -202,13 +203,30 @@ impl<E> LayoutObservationMap<E> {
         ops: &mut O,
         id: NodeId,
         el: E,
+        listeners: EventSet<LayoutEvent>,
     ) {
         if let Some(existing) = self.entries.get_mut(&id) {
+            let added_bits = listeners.raw() & !existing.listeners.raw();
+            existing.listeners = listeners;
             if ops.same_element(&existing.el, &el) {
+                // If a new layout event kind (`Layout` or `Resize`) was added while the other
+                // was already active, re-arm observation so the new listener receives an initial emit.
+                if added_bits != 0 {
+                    existing.last_size = None;
+                    ops.unobserve(id, &existing.el);
+                    if ops.ensure_observer() {
+                        ops.observe(id, &existing.el);
+                    } else {
+                        self.entries.remove(&id);
+                    }
+                }
                 return;
             }
             // Element was retagged in place: unobserve the old DOM element and observe the fresh
-            // one while keeping `last_size` so identical-size retags avoid spurious re-renders.
+            // one while keeping `last_size` (unless a new listener kind was also added).
+            if added_bits != 0 {
+                existing.last_size = None;
+            }
             ops.unobserve(id, &existing.el);
             if ops.ensure_observer() {
                 ops.observe(id, &el);
@@ -227,6 +245,7 @@ impl<E> LayoutObservationMap<E> {
             ObservedNode {
                 el,
                 last_size: None,
+                listeners,
             },
         );
     }
@@ -325,7 +344,7 @@ mod tests {
         let mut map = LayoutObservationMap::<u32>::default();
         let mut ops = MockOps::default();
         let id = NodeId::from_raw(2).expect("valid NodeId");
-        map.observe_element(&mut ops, id, 10);
+        map.observe_element(&mut ops, id, 10, EventSet::one(LayoutEvent::Layout));
         assert_eq!(map.record_measurement(id, 100.0, 50.0), Some((100.0, 50.0)));
         assert_eq!(map.record_measurement(id, 100.10, 50.05), None);
         assert_eq!(map.record_measurement(id, 100.20, 50.10), None);
@@ -495,5 +514,88 @@ mod tests {
         sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
         assert!(ops.active);
         assert_eq!(map.len(), 2, "cold-start fallback must adopt pre-existing subscriber alongside newly created one");
+    }
+
+    #[test]
+    fn resize_only_and_dual_subscribers_never_double_count_and_disconnect_cleanly() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut state = WebEventState::new();
+        let mut map = LayoutObservationMap::<u32>::default();
+        let mut ops = MockOps::default();
+        let mut els = HashMap::default();
+
+        let child = {
+            let mut tx = store.tx();
+            let c = tx.create();
+            tx.set_children(NodeId::ROOT, &[c]);
+            // ROOT listening to both Layout and Resize must keep per-node observer idle.
+            tx.edit::<Layout>(NodeId::ROOT)
+                .listeners(LayoutEvent::Layout | LayoutEvent::Resize);
+            tx.commit_into(&mut changes);
+            c
+        };
+        els.insert(NodeId::ROOT, 1);
+        els.insert(child, 2);
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert_eq!(state.non_root_layout_listener_count(), 0);
+        assert!(!state.want_layout_observer());
+        assert!(!ops.active);
+
+        // Subscribe child to Resize only -> observer activates, count == 1.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(child)
+                .listeners(EventSet::one(LayoutEvent::Resize));
+            tx.commit_into(&mut changes);
+        }
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert_eq!(state.non_root_layout_listener_count(), 1);
+        assert!(state.want_layout_observer());
+        assert!(ops.active);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.record_measurement(child, 140.0, 48.0), Some((140.0, 48.0)));
+
+        // Upgrade child to BOTH Layout | Resize -> count MUST remain 1 (no double counting!),
+        // and adding Layout resets hysteresis baseline + re-arms observation.
+        let prev_obs = ops.observed.len();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(child)
+                .listeners(LayoutEvent::Layout | LayoutEvent::Resize);
+            tx.commit_into(&mut changes);
+        }
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert_eq!(state.non_root_layout_listener_count(), 1, "dual Layout|Resize node must not double-count");
+        assert!(ops.active);
+        assert_eq!(map.len(), 1);
+        assert_eq!(ops.observed.len(), prev_obs + 1, "adding Layout must re-arm observation");
+        assert_eq!(map.record_measurement(child, 140.0, 48.0), Some((140.0, 48.0)));
+
+        // Drop Layout while keeping Resize -> observer stays active, count == 1.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(child)
+                .listeners(EventSet::one(LayoutEvent::Resize));
+            tx.commit_into(&mut changes);
+        }
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert_eq!(state.non_root_layout_listener_count(), 1);
+        assert!(ops.active);
+        assert_eq!(map.len(), 1);
+
+        // Drop Resize -> total non-root observers drop to 0 and observer immediately disconnects.
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(child).listeners(EventSet::EMPTY);
+            tx.commit_into(&mut changes);
+        }
+        sync_step(&mut map, &mut ops, &store, &changes, &mut state, &[], &els);
+        assert_eq!(state.non_root_layout_listener_count(), 0);
+        assert!(!state.want_layout_observer());
+        assert!(!ops.active);
+        assert_eq!(ops.disconnected_count, 1);
+        assert!(map.is_empty());
     }
 }

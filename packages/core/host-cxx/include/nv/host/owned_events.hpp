@@ -346,6 +346,15 @@ class OwnedEvents {
     return push_raw(ev);
   }
 
+  bool push_resize(uint32_t surface, uint32_t node, uint64_t ts, float width, float height) {
+    NvEvent ev = make_base(NV_TABLE_LAYOUT, surface, node, ts, NV_LAYOUT_EVENT_RESIZE);
+    ev.payload[0] = std::bit_cast<uint32_t>(0.0f);
+    ev.payload[1] = std::bit_cast<uint32_t>(0.0f);
+    ev.payload[2] = std::bit_cast<uint32_t>(width);
+    ev.payload[3] = std::bit_cast<uint32_t>(height);
+    return push_raw(ev);
+  }
+
   /// Appends an `nv.custom` named event (`name` + raw binary `data`), rejecting non-UTF-8 `name`.
   bool push_custom(uint32_t surface, uint32_t node, uint64_t ts, std::string_view name,
                    std::span<const uint8_t> data = {}, uint32_t flags = 0u) {

@@ -526,6 +526,9 @@ export class EventBatchBuilder {
   pushLayout(surface: number, node: number, timestamp: Key64, x: number, y: number, width: number, height: number): void {
     this.pushTableEvent(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.LAYOUT, 0, [f32ToBits(x), f32ToBits(y), f32ToBits(width), f32ToBits(height), 0, 0]);
   }
+  pushResize(surface: number, node: number, timestamp: Key64, width: number, height: number): void {
+    this.pushTableEvent(NV_TABLE_LAYOUT, surface, node, timestamp, NV_LAYOUT_EVENT.RESIZE, 0, [f32ToBits(0), f32ToBits(0), f32ToBits(width), f32ToBits(height), 0, 0]);
+  }
   pushCustom(surface: number, node: number, timestamp: Key64, name: string, data: Uint8Array = EMPTY_BYTES, flags = 0): void {
     requireWellFormed(name);
     const nameBytes = name.length === 0 ? EMPTY_BYTES : UTF8_ENCODER.encode(name);

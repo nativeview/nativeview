@@ -44,7 +44,7 @@ enum class NodeKind : uint8_t { View, Text, Scroll };
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NvLayoutEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NV_LAYOUT_EVENT_LAYOUT) ? (uint32_t{1} << id) : 0u;
+  return id <= static_cast<uint32_t>(NV_LAYOUT_EVENT_RESIZE) ? (uint32_t{1} << id) : 0u;
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NvDragDropEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);

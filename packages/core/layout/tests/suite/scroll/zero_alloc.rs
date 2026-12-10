@@ -318,6 +318,185 @@ fn push_changed_layout_events_dedup_and_wide_tree_zero_alloc() {
 }
 
 #[test]
+fn layout_resize_zero_listener_skip_translation_suppression_and_zero_alloc() {
+    use std::cell::Cell;
+    use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, SurfaceId, TimestampUs};
+    use nativeview_engine::LayoutRect;
+    use nativeview_layout::StoreLayoutEngine;
+
+    struct CountingFallbackEngine {
+        inner: TaffyStoreLayout,
+        layout_of_calls: Cell<usize>,
+    }
+    impl StoreLayoutEngine for CountingFallbackEngine {
+        fn name(&self) -> &'static str {
+            "counting-fallback"
+        }
+        fn set_text_measurer(&mut self, m: std::sync::Arc<dyn nativeview_layout::TextMeasurer>) {
+            self.inner.set_text_measurer(m);
+        }
+        fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+            self.inner.sync_changes(store, changes);
+        }
+        fn compute_layout(&mut self, store: &NodeStore, root: NodeId, vp: Viewport) -> bool {
+            self.inner.compute_layout(store, root, vp)
+        }
+        fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+            self.layout_of_calls.set(self.layout_of_calls.get() + 1);
+            self.inner.layout_of(id)
+        }
+        fn reset(&mut self) {
+            self.inner.reset();
+        }
+        fn top_layer(&self) -> &nativeview_layout::TopLayerIndex {
+            self.inner.top_layer()
+        }
+        fn changed_rects(&self) -> Option<&[NodeId]> {
+            None
+        }
+    }
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (top, resize_only, both, layout_only) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(600.0))
+            .flex_direction(FlexDirection::Column);
+        let top = tx.create();
+        let resize_only = tx.create();
+        let both = tx.create();
+        let layout_only = tx.create();
+        tx.edit::<Layout>(top).width(Length::points(400.0)).height(Length::points(40.0));
+        tx.edit::<Layout>(resize_only).width(Length::points(200.0)).height(Length::points(50.0));
+        tx.edit::<Layout>(both).width(Length::points(180.0)).height(Length::points(60.0));
+        tx.edit::<Layout>(layout_only).width(Length::points(160.0)).height(Length::points(30.0));
+        tx.set_children(NodeId::ROOT, &[top, resize_only, both, layout_only]);
+        tx.commit_into(&mut changes);
+        (top, resize_only, both, layout_only)
+    };
+
+    // (a) Zero listeners on a `changed_rects() == None` engine: O(1) early return, zero tree walk, 0 allocs.
+    let mut fallback_scene = LaidOutScene::new(CountingFallbackEngine {
+        inner: TaffyStoreLayout::new(),
+        layout_of_calls: Cell::new(0),
+    });
+    fallback_scene.set_viewport(Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 });
+    fallback_scene.commit_frame(&store, &changes);
+    fallback_scene.layout_engine().layout_of_calls.set(0);
+    let mut out = EventBatchBuf::with_capacity(32, 0);
+    let (emitted0, allocs0) = count_allocs(|| {
+        fallback_scene.push_changed_layout_events(
+            &store,
+            &changes,
+            SurfaceId::ROOT,
+            TimestampUs::ZERO,
+            &mut out,
+        )
+    });
+    assert_eq!(emitted0, 0);
+    assert_eq!(allocs0, 0, "0-listener early exit must be 0-alloc");
+    assert_eq!(
+        fallback_scene.layout_engine().layout_of_calls.get(),
+        0,
+        "0-listener fallback must perform zero tree walks / layout_of lookups"
+    );
+
+    // Subscribe listeners on a normal Taffy scene.
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(resize_only).listeners(EventSet::one(LayoutEvent::Resize));
+        tx.edit::<Layout>(both).listeners(LayoutEvent::Layout | LayoutEvent::Resize);
+        tx.edit::<Layout>(layout_only).listeners(EventSet::one(LayoutEvent::Layout));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    let initial = scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+    assert_eq!(initial, 4, "initial emit: resize_only(Resize) + both(Layout+Resize) + layout_only(Layout)");
+    let evs: Vec<_> = out.as_validated().iter().map(|e| (e.node(), e.layout_event(), e.x(), e.y(), e.width(), e.height())).collect();
+    assert!(evs.contains(&(resize_only, Some(LayoutEvent::Resize), 0.0, 0.0, 200.0, 50.0)));
+    assert!(evs.contains(&(both, Some(LayoutEvent::Layout), 0.0, 90.0, 180.0, 60.0)));
+    assert!(evs.contains(&(both, Some(LayoutEvent::Resize), 0.0, 0.0, 180.0, 60.0)));
+    assert!(evs.contains(&(layout_only, Some(LayoutEvent::Layout), 0.0, 150.0, 160.0, 30.0)));
+
+    // Warm up `layout_emit_marks` with one incremental layout pass before measuring steady-state 0-alloc.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top).height(Length::points(50.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    assert_eq!(
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out),
+        2
+    );
+
+    // (b) Grow `top` height from 50 -> 100: shifts `resize_only`, `both`, and `layout_only` down
+    //     in Y without changing their (w, h). `Layout` emits, `Resize` MUST NOT emit!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top).height(Length::points(100.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    let (shift_emitted, shift_allocs) = count_allocs(|| {
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out)
+    });
+    assert_eq!(shift_emitted, 2, "pure Y translation must emit only Layout for `both` and `layout_only`");
+    assert_eq!(shift_allocs, 0, "steady-state shift dispatch must be 0-alloc");
+    let shift_evs: Vec<_> = out.as_validated().iter().map(|e| (e.node(), e.layout_event(), e.y())).collect();
+    assert!(shift_evs.contains(&(both, Some(LayoutEvent::Layout), 150.0)));
+    assert!(shift_evs.contains(&(layout_only, Some(LayoutEvent::Layout), 210.0)));
+    assert!(
+        shift_evs.iter().all(|(_, kind, _)| *kind != Some(LayoutEvent::Resize)),
+        "translation-only shift must suppress LayoutEvent::Resize: {shift_evs:?}"
+    );
+
+    // (c) Resizing `resize_only` (h: 50 -> 72) and `both` (w: 180 -> 210) emits Resize + Layout, 0-alloc.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(resize_only).height(Length::points(72.0));
+        tx.edit::<Layout>(both).width(Length::points(210.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    let (resize_emitted, resize_allocs) = count_allocs(|| {
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out)
+    });
+    assert_eq!(resize_allocs, 0, "steady-state Resize dispatch must be 0-alloc");
+    assert_eq!(resize_emitted, 4, "resize_only(Resize) + both(Layout+Resize) + layout_only(Layout shifted)");
+    let res_evs: Vec<_> = out.as_validated().iter().map(|e| (e.node(), e.layout_event(), e.x(), e.y(), e.width(), e.height())).collect();
+    assert!(res_evs.contains(&(resize_only, Some(LayoutEvent::Resize), 0.0, 0.0, 200.0, 72.0)));
+    assert!(res_evs.contains(&(both, Some(LayoutEvent::Resize), 0.0, 0.0, 210.0, 60.0)));
+    assert!(res_evs.contains(&(both, Some(LayoutEvent::Layout), 0.0, 172.0, 210.0, 60.0)));
+
+    // (d) Unsubscribing all listeners restores O(1) zero-listener skip.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(resize_only).listeners(EventSet::EMPTY);
+        tx.edit::<Layout>(both).listeners(EventSet::EMPTY);
+        tx.edit::<Layout>(layout_only).listeners(EventSet::EMPTY);
+        tx.edit::<Layout>(top).height(Length::points(20.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    out.clear();
+    assert_eq!(
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out),
+        0
+    );
+}
+
+#[test]
 fn responsive_media_scroll_axes_updates_taffy_overflow() {
     use nativeview_store::RowPatch;
     use nativeview_tables::media::{MediaEnv, MediaQuery, ResponsiveRule};

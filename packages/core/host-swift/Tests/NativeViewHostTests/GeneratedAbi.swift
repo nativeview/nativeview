@@ -75,6 +75,7 @@ final class GeneratedAbiTests: XCTestCase {
         XCTAssertEqual(ScrollEventId.scroll.eventBit, NvScrollEventSet.scroll)
         XCTAssertEqual(ScrollEventId.snap.eventBit, NvScrollEventSet.snap)
         XCTAssertEqual(LayoutEventId.layout.eventBit, NvLayoutEventSet.layout)
+        XCTAssertEqual(LayoutEventId.resize.eventBit, NvLayoutEventSet.resize)
     }
 
     func testGeneratedStrAndOptionalFieldsReadCorrectly() throws {

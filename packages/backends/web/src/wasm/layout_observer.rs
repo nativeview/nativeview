@@ -1,10 +1,12 @@
 //! Lazy single-instance `wasm32` [`web_sys::ResizeObserver`] delivering batched per-node
-//! `LayoutEvent::Layout` geometry through [`WebBackend`]'s event sink.
+//! `LayoutEvent::Layout` and size-only `LayoutEvent::Resize` geometry through [`WebBackend`]'s
+//! event sink.
 //!
 //! Strictly obeys `[INV:web-no-dom-readback]`: maps `ResizeObserverEntry.target` back to its
 //! [`NodeId`] via a Rust-owned `js_sys::WeakMap` (zero DOM attribute/dataset reads), extracts
 //! border-box `(width, height)` from `entry.border_box_size()` with `entry.content_rect()`
-//! fallback, and reads clean post-layout surface-relative `(x, y)` before any DOM writes.
+//! fallback, and reads `getBoundingClientRect()` **only** for `LayoutEvent::Layout` subscribers
+//! (`LayoutEvent::Resize`-only nodes perform zero `getBoundingClientRect` calls).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -47,7 +49,7 @@ impl Drop for ActiveResizeObserver {
 }
 
 /// Owns a single lazy [`web_sys::ResizeObserver`] allocated strictly while at least one live
-/// non-root DOM element subscribes to `LayoutEvent::Layout`.
+/// non-root DOM element subscribes to `LayoutEvent::Layout` or `LayoutEvent::Resize`.
 #[derive(Default)]
 pub(crate) struct LayoutObserver {
     mount_root: Option<web_sys::Element>,
@@ -241,7 +243,17 @@ fn handle_resize_entries(
         return;
     }
 
-    let mut changed: Vec<(NodeId, web_sys::Element, f32, f32)> = Vec::new();
+    struct PendingEntry {
+        id: NodeId,
+        target: Option<web_sys::Element>,
+        width: f32,
+        height: f32,
+        want_layout: bool,
+        want_resize: bool,
+    }
+
+    let mut changed: Vec<PendingEntry> = Vec::new();
+    let mut any_want_layout = false;
     {
         let Ok(mut guard) = shared.try_borrow_mut() else { return; };
         let Ok(state) = sinks.state.try_borrow() else { return; };
@@ -267,7 +279,12 @@ fn handle_resize_entries(
             else {
                 continue;
             };
-            if id == NodeId::ROOT || !state.listens::<Layout>(id, LayoutEvent::Layout) {
+            if id == NodeId::ROOT {
+                continue;
+            }
+            let want_layout = state.listens::<Layout>(id, LayoutEvent::Layout);
+            let want_resize = state.listens::<Layout>(id, LayoutEvent::Resize);
+            if !want_layout && !want_resize {
                 continue;
             }
             if !map.get(id).is_some_and(|obs| obs.el.is_same_node(Some(&target))) {
@@ -275,7 +292,15 @@ fn handle_resize_entries(
             }
             let (raw_w, raw_h) = extract_entry_size(&entry);
             if let Some((w, h)) = map.record_measurement(id, raw_w, raw_h) {
-                changed.push((id, target, w, h));
+                any_want_layout |= want_layout;
+                changed.push(PendingEntry {
+                    id,
+                    target: want_layout.then_some(target),
+                    width: w,
+                    height: h,
+                    want_layout,
+                    want_resize,
+                });
             }
         }
     }
@@ -285,27 +310,58 @@ fn handle_resize_entries(
     }
 
     // Read-only phase on the browser's freshly laid-out tree (zero DOM writes -> zero reflow):
-    // resolve surface-relative `(x, y)` once per changed entry before delivering the batch.
-    let root_rect = mount_root.get_bounding_client_rect();
-    let (root_x, root_y) = sanitize_layout_origin(root_rect.left() as f32, root_rect.top() as f32);
-    let mut batch_items: Vec<(NodeId, f32, f32, f32, f32)> = Vec::with_capacity(changed.len());
-    for (id, target, w, h) in changed {
-        let r = target.get_bounding_client_rect();
-        let (x, y) = sanitize_layout_origin(r.left() as f32 - root_x, r.top() as f32 - root_y);
-        batch_items.push((id, x, y, w, h));
+    // call `getBoundingClientRect()` strictly for `LayoutEvent::Layout` subscribers.
+    // `LayoutEvent::Resize`-only nodes read `(w, h)` directly from `borderBoxSize` with zero calls.
+    let (root_x, root_y) = if any_want_layout {
+        let root_rect = mount_root.get_bounding_client_rect();
+        sanitize_layout_origin(root_rect.left() as f32, root_rect.top() as f32)
+    } else {
+        (0.0, 0.0)
+    };
+    struct BatchItem {
+        node: NodeId,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        want_layout: bool,
+        want_resize: bool,
+    }
+    let mut batch_items: Vec<BatchItem> = Vec::with_capacity(changed.len());
+    for item in changed {
+        let (x, y) = if let Some(target) = item.target {
+            let r = target.get_bounding_client_rect();
+            sanitize_layout_origin(r.left() as f32 - root_x, r.top() as f32 - root_y)
+        } else {
+            (0.0, 0.0)
+        };
+        batch_items.push(BatchItem {
+            node: item.id,
+            x,
+            y,
+            width: item.width,
+            height: item.height,
+            want_layout: item.want_layout,
+            want_resize: item.want_resize,
+        });
     }
 
     sinks.emit(|q, surface, timestamp| {
-        for (node, x, y, width, height) in batch_items {
-            q.push_layout(LayoutEventInput {
-                surface,
-                node,
-                timestamp,
-                x,
-                y,
-                width,
-                height,
-            });
+        for item in batch_items {
+            if item.want_layout {
+                q.push_layout(LayoutEventInput {
+                    surface,
+                    node: item.node,
+                    timestamp,
+                    x: item.x,
+                    y: item.y,
+                    width: item.width,
+                    height: item.height,
+                });
+            }
+            if item.want_resize {
+                q.push_resize(surface, item.node, timestamp, item.width, item.height);
+            }
         }
     });
 }

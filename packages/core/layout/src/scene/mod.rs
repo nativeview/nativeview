@@ -14,6 +14,7 @@ mod focus_traversal;
 mod hit;
 mod hooks;
 mod interaction;
+mod layout_events;
 mod light;
 mod overlay;
 pub mod pointer;
@@ -37,8 +38,8 @@ use std::sync::Arc;
 use nativeview_engine::drag::DragPayloadRegistry;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Interaction, Scroll};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, SurfaceEventTracker};
+use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll};
 
 use crate::{
     HeuristicTextMeasurer, LeafHitTestHook, LeafMeasureHook,
@@ -54,6 +55,7 @@ pub use focus_traversal::{
 };
 pub use pointer::SceneGeometry;
 pub use interaction::InteractionChange;
+pub use layout_events::LAYOUT_HYSTERESIS_PX;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
@@ -123,6 +125,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_emit_marks: Vec<u32>,
     pub(crate) layout_emit_epoch: u32,
     pub(crate) layout_dfs_scratch: Vec<NodeId>,
+    pub(crate) layout_listeners: SurfaceEventTracker,
+    pub(crate) last_resize_sizes: Vec<(f32, f32)>,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) focus_policy: Box<dyn FocusTraversalPolicy>,
     pub(crate) focus_scratch: FocusTraversalScratch,
@@ -171,6 +175,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Wraps `layout` and installs `text_measurer` into it.
     pub fn with_text_measurer(mut layout: L, text_measurer: Arc<dyn TextMeasurer>) -> Self {
         layout.set_text_measurer(Arc::clone(&text_measurer));
+        let mut layout_listeners = SurfaceEventTracker::new();
+        layout_listeners.track::<NvLayout>();
         Self {
             layout,
             viewport: Viewport::default(),
@@ -199,6 +205,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_emit_marks: Vec::new(),
             layout_emit_epoch: 0,
             layout_dfs_scratch: Vec::new(),
+            layout_listeners,
+            last_resize_sizes: Vec::new(),
             focus_dfs_scratch: Vec::new(),
             focus_policy: Box::new(TabOrderPolicy),
             focus_scratch: FocusTraversalScratch::default(),
@@ -283,6 +291,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.overlays.clear();
         self.scroll_bounds_cache.get_mut().reset();
+        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
         LaidOutScene {
             layout: next,
             viewport: self.viewport,
@@ -311,6 +320,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_emit_marks: self.layout_emit_marks,
             layout_emit_epoch: self.layout_emit_epoch,
             layout_dfs_scratch: self.layout_dfs_scratch,
+            layout_listeners: self.layout_listeners,
+            last_resize_sizes: self.last_resize_sizes,
             focus_dfs_scratch: self.focus_dfs_scratch,
             focus_policy: self.focus_policy,
             focus_scratch: self.focus_scratch,
@@ -342,6 +353,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().reset();
         self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.commit_changed_override = None;
+        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
     }
 
     /// Absolute (surface-space) rect of `id` from the latest layout pass.
@@ -437,6 +449,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.bump_interaction_epoch();
         }
         self.sync_a11y_state_epoch(store, changes);
+        self.sync_layout_listeners(store, changes);
         self.layout
             .sync_changes_with_interaction(store, changes, Some(&self.interaction));
         let cascade = cascade_of(&self.layout, &self.interaction);
@@ -519,6 +532,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout_emit_marks.clear();
         self.layout_emit_epoch = 0;
         self.layout_dfs_scratch.clear();
+        self.layout_listeners.reset();
+        self.last_resize_sizes.fill(layout_events::UNEMITTED_RESIZE_SIZE);
         self.focus_dfs_scratch.clear();
         self.focus_scratch.clear();
         self.last_focus_transition = None;

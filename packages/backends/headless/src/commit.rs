@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use nativeview_abi::table::effect;
-use nativeview_abi::TimestampUs;
+use nativeview_abi::{LayoutEvent, LayoutEventInput, TimestampUs};
 use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
@@ -75,16 +75,18 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let entries = &mut self.pending_layout_entries;
         let slots = &mut self.pending_layout_slots;
         self.scene
-            .for_each_changed_layout_listener(store, changes, |id, rect| {
+            .for_each_changed_layout_listener(store, changes, |id, rect, events| {
                 let idx = id.index();
                 if slots.len() <= idx {
                     slots.resize(store.capacity().max(idx + 1), 0);
                 }
                 let slot = slots[idx];
                 if slot != 0 {
-                    entries[(slot - 1) as usize] = (id, rect);
+                    let entry = &mut entries[(slot - 1) as usize];
+                    entry.1 = rect;
+                    entry.2 |= events;
                 } else {
-                    entries.push((id, rect));
+                    entries.push((id, rect, events));
                     slots[idx] = entries.len() as u32;
                 }
             });
@@ -162,13 +164,32 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
             self.pending_events.clear();
         }
         if !self.pending_layout_entries.is_empty() {
-            for (id, r) in self.pending_layout_entries.drain(..) {
+            for (id, r, events) in self.pending_layout_entries.drain(..) {
                 if id != NodeId::NULL {
                     let idx = id.index();
                     if idx < self.pending_layout_slots.len() {
                         self.pending_layout_slots[idx] = 0;
                     }
-                    out.push_layout(nativeview_abi::LayoutEventInput { surface: self.surface_id, node: id, timestamp: TimestampUs::ZERO, x: r.x, y: r.y, width: r.width, height: r.height });
+                    if events.contains(LayoutEvent::Layout) {
+                        out.push_layout(LayoutEventInput {
+                            surface: self.surface_id,
+                            node: id,
+                            timestamp: TimestampUs::ZERO,
+                            x: r.x,
+                            y: r.y,
+                            width: r.width,
+                            height: r.height,
+                        });
+                    }
+                    if events.contains(LayoutEvent::Resize) {
+                        out.push_resize(
+                            self.surface_id,
+                            id,
+                            TimestampUs::ZERO,
+                            r.width.max(0.0),
+                            r.height.max(0.0),
+                        );
+                    }
                 }
             }
         }
