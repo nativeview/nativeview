@@ -31,6 +31,16 @@ pub(super) enum MotionCommand {
     Projection(ProjectionCommand),
 }
 
+impl MotionCommand {
+    /// The node an `Enter` / `Exit` / `CancelExit` targets.
+    pub(super) const fn node(&self) -> Option<NodeId> {
+        match *self {
+            Self::Enter { node, .. } | Self::Exit { node, .. } | Self::CancelExit { node } => Some(node),
+            Self::Projection(_) => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SharedMotionControl {
     pub(super) reduced_motion: AtomicBool,

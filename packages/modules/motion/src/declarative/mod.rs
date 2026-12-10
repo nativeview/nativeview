@@ -597,6 +597,8 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.pending_projection.clear();
         self.tree = projection::TreeCache::default();
         self.proj_emitted.clear();
+        // Deferred `Enter` / `Exit` of the discarded scene would hit recycled `NodeId`s.
+        self.store_commands.clear();
         self.publish_dirty = false;
     }
 }

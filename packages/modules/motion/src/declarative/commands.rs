@@ -57,7 +57,8 @@ impl DeclarativeMotionTickHook {
     /// Applies queued commands on a tick without a `NodeStore` (the C-ABI hook): projection
     /// scrubs / releases and `CancelExit` apply now; `Enter` / `Exit` read authored targets, so
     /// they wait in `store_commands` for the next commit, which applies them before anything
-    /// queued later. `CancelExit` behind a deferred command waits with it to keep their order.
+    /// queued later. `CancelExit` behind a deferred command for the same node waits with it to
+    /// keep their order; one for any other node applies now.
     /// Deferred commands never ask for frames: the commit that applies them schedules one.
     pub(super) fn drain_storeless_commands(&mut self) {
         self.command_scratch.clear();
@@ -67,7 +68,7 @@ impl DeclarativeMotionTickHook {
         for i in 0..self.command_scratch.len() {
             match self.command_scratch[i] {
                 MotionCommand::Projection(cmd) => self.pending_projection.push(cmd),
-                MotionCommand::CancelExit { node } if self.store_commands.is_empty() => {
+                MotionCommand::CancelExit { node } if !self.store_commands.iter().any(|c| c.node() == Some(node)) => {
                     self.cancel_exit_on_node(node);
                 }
                 cmd => self.store_commands.push(cmd),
@@ -171,5 +172,54 @@ impl DeclarativeMotionTickHook {
             self.publish_dirty = true;
             self.mark_exit_hold_slot(idx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_engine::FrameTickHook;
+
+    use super::super::state::MotionCommand;
+    use super::super::DeclarativeMotionTickHook;
+    use crate::MotionPose;
+    use nativeview_abi::NodeId;
+
+    fn node(raw: u32) -> NodeId {
+        NodeId::from_raw(raw).unwrap()
+    }
+
+    fn deferred(hook: &DeclarativeMotionTickHook) -> Vec<(&'static str, NodeId)> {
+        hook.store_commands
+            .iter()
+            .map(|c| match *c {
+                MotionCommand::Enter { node, .. } => ("enter", node),
+                MotionCommand::Exit { node, .. } => ("exit", node),
+                MotionCommand::CancelExit { node } => ("cancel", node),
+                MotionCommand::Projection(_) => ("projection", NodeId::NULL),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn storeless_cancel_exit_waits_only_behind_its_own_nodes_commands() {
+        let mut hook = DeclarativeMotionTickHook::new();
+        let handle = hook.handle();
+        handle.trigger_exit(node(4), MotionPose::default());
+        handle.cancel_exit(node(9));
+        handle.cancel_exit(node(4));
+        hook.drain_storeless_commands();
+        assert_eq!(deferred(&hook), [("exit", node(4)), ("cancel", node(4))], "node 9's cancel applies now");
+    }
+
+    #[test]
+    fn scene_reset_drops_commands_deferred_from_the_previous_scene() {
+        let mut hook = DeclarativeMotionTickHook::new();
+        let handle = hook.handle();
+        handle.trigger_enter(node(4), MotionPose::default());
+        handle.trigger_exit(node(5), MotionPose::default());
+        hook.drain_storeless_commands();
+        assert_eq!(deferred(&hook).len(), 2);
+        hook.on_scene_reset();
+        assert!(deferred(&hook).is_empty(), "recycled ids of the next scene never receive them");
     }
 }

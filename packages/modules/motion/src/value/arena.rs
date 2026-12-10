@@ -396,9 +396,13 @@ impl MotionValueArena {
         slot.anim_serial = serial;
         let active = animation.start(slot.value, slot.velocity, preference);
         slot.tracker.reset();
-        slot.changed |= slot.value.to_bits() != active.value().to_bits();
+        // `refresh` sees only changes it makes itself: a start that moves the value (an instant
+        // or reduced-motion animation lands on its target here) is publish-dirty, as in `set`.
+        let moved = slot.value.to_bits() != active.value().to_bits();
+        slot.changed |= moved;
         (slot.value, slot.velocity) = (active.value(), active.velocity());
         slot.anim = Some(active);
+        self.publish_dirty |= moved;
         self.callbacks[id.index()] = on_complete;
         self.notify.push(id.0);
         self.refresh(0.0);
@@ -475,8 +479,10 @@ impl MotionValueArena {
             && let Some(anim) = slot.anim.as_mut()
         {
             anim.seek(t);
+            let moved = slot.value.to_bits() != anim.value().to_bits();
             (slot.value, slot.velocity) = (anim.value(), anim.velocity());
-            slot.changed = true;
+            slot.changed |= moved;
+            self.publish_dirty |= moved;
         }
     }
 

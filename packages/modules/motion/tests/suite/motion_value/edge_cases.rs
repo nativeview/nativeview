@@ -317,3 +317,25 @@ fn set_preference_notifies_each_trajectory_once() {
     assert_eq!(total, notified.len(), "no duplicate trajectory notifications");
     assert!(notified.contains(&x.id()) && notified.contains(&y.id()));
 }
+
+#[test]
+fn instant_animations_of_an_idle_bound_value_publish_their_target() {
+    // Reduced motion (and a 0 ms timing) lands `animate` on its target at once: nothing is left
+    // to tick, so the start itself must mark the value for publishing or an idle runtime never
+    // shows it.
+    for (preference, animation) in [
+        (REDUCE, with_timing(50.0, 1000, EasingCurve::Linear)),
+        (FULL, with_timing(50.0, 0, EasingCurve::Linear)),
+    ] {
+        let values = MotionValues::new();
+        values.set_preference(preference);
+        let x = values.create(0.0);
+        values.bind(NodeId::from_raw(4).unwrap(), MotionChannel::TranslateX, x);
+        let mut hook = MotionValueTickHook::new(values);
+        let _ = hook.take_publish_dirty();
+        x.animate(animation);
+        assert_eq!(x.get(), 50.0, "{preference:?}: the animation snaps to its target");
+        assert_eq!(hook.demand(), TickDemand::NextFrame, "{preference:?}: the idle runtime wakes for the publish frame");
+        assert!(hook.take_publish_dirty(), "{preference:?}: the snapped value publishes");
+    }
+}
