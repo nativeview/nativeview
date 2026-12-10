@@ -2,6 +2,7 @@
 //! pointer-drift validation, and per-frame publish of rows, rects, slabs, tables, and resources.
 
 mod cascade;
+mod commit;
 mod overrides;
 mod rect_shadow;
 mod shadow;
@@ -51,6 +52,7 @@ impl SurfaceState {
         self.invalidate_published_view();
         self.override_buffers.reset_cache();
         self.delta.reset();
+        self.pass0_delta_carry.clear();
         self.published_scroll_containers.clear();
         self.scroll_containers_epoch = None;
         self.published_facts.reset_derived();
@@ -311,7 +313,30 @@ impl SurfaceState {
         layout_flags: u32,
         now_ms: Option<u64>,
     ) {
+        self.pass0_delta_carry.clear();
+        self.publish_scene_with_carry(
+            store,
+            resources,
+            changes,
+            laid_out,
+            laid_out,
+            layout_flags,
+            now_ms,
+        );
+    }
+
+    pub(crate) fn publish_scene_with_carry(
+        &mut self,
+        store: &NodeStore,
+        resources: PublishedResources,
+        changes: &ChangeSet,
+        laid_out: bool,
+        latest_layout_ran: bool,
+        layout_flags: u32,
+        now_ms: Option<u64>,
+    ) {
         if self.scene.is_none() {
+            self.pass0_delta_carry.clear();
             self.needs_publish = false;
             return;
         }
@@ -321,13 +346,21 @@ impl SurfaceState {
             .unwrap_or(0);
         {
             let scene = self.scene.as_mut().expect("checked scene.is_some()");
-            self.delta.record(store, changes, scene, laid_out);
+            self.delta.record_with_carry(
+                store,
+                changes,
+                scene,
+                laid_out,
+                latest_layout_ran,
+                &self.pass0_delta_carry,
+            );
             if laid_out && !self.tick_hooks.is_empty() {
                 let (rects, box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
                 self.tick_hooks
                     .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
             }
         }
+        self.pass0_delta_carry.clear();
         if !self.tick_hooks.is_empty() {
             self.refresh_scroll_containers(store, laid_out || !changes.is_empty());
         }

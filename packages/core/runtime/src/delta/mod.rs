@@ -26,6 +26,9 @@
 //! committed `@container` env), and the `Interaction` row owners when the scene's
 //! `interaction_epoch` moved (pseudo-state). A relayout no longer resolves every slot.
 
+mod carry;
+pub(crate) use carry::Pass0DeltaCarry;
+
 use nativeview_abi::table::effect;
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
@@ -106,12 +109,27 @@ impl SceneDelta {
     /// Records one committed frame of `scene`. Rects are re-read only when `laid_out`
     /// (otherwise every rect is unchanged). Hoisted top-layer roots publish their absolute rect
     /// as their local box (their containing block is the viewport).
+    #[cfg(test)]
     pub(crate) fn record(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
         scene: &LaidOutScene<DynLayoutEngine>,
         laid_out: bool,
+    ) {
+        self.record_with_carry(store, changes, scene, laid_out, laid_out, &Pass0DeltaCarry::default());
+    }
+
+    /// Records one published frame, merging any Pass-0 incremental sets in `carry` when a
+    /// bounded 2-pass layout-feedback relayout ran a second `commit_frame` before publish.
+    pub(crate) fn record_with_carry(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        scene: &LaidOutScene<DynLayoutEngine>,
+        laid_out: bool,
+        latest_layout_ran: bool,
+        carry: &Pass0DeltaCarry,
     ) {
         let paragraphs = scene.paragraphs();
         let cap = store.capacity();
@@ -164,37 +182,31 @@ impl SceneDelta {
                 self.removed.push(id.raw());
             }
         }
-        self.record_box_kinds(store, changes, scene);
+        self.record_carry_paragraphs(store, cap, carry);
+        self.record_box_kinds(store, changes, scene, carry);
         self.mark_top_layer_transitions(store, scene);
 
         if !laid_out {
             return;
         }
         self.rects_epoch = self.rects_epoch.wrapping_add(1).max(1);
-        let Some(changed_rects) = self.rects_hydrated.then(|| scene.changed_rects()).flatten()
-        else {
+        let latest_rects = latest_layout_ran.then(|| scene.changed_rects());
+        let needs_full_scan = !self.rects_hydrated
+            || (carry.active && carry.full_rect_scan)
+            || matches!(latest_rects, Some(None));
+        if needs_full_scan {
             for idx in 1..cap {
                 self.update_rect_slot(store, scene, idx);
             }
             self.rects_hydrated = true;
             return;
-        };
+        }
         self.incremental_rect_passes += 1;
-        let default_rect = NvLayoutRect::default();
-        for &id in changed_rects {
-            let idx = id.index();
-            let prev = self.rects.get(idx).copied().unwrap_or(default_rect);
-            self.update_rect_slot(store, scene, idx);
-            let next = self.rects.get(idx).copied().unwrap_or(default_rect);
-            let origin_or_presence_changed = prev.x.to_bits() != next.x.to_bits()
-                || prev.y.to_bits() != next.y.to_bits()
-                || same_bits(&prev, &default_rect) != same_bits(&next, &default_rect);
-            if origin_or_presence_changed {
-                self.update_children_through_contents(store, scene, id);
-                if scene.layout_of(id).is_none() {
-                    self.clear_unlaid_descendants(store, scene, id);
-                }
-            }
+        if carry.active && carry.layout_ran {
+            self.record_changed_rect_slice(store, scene, &carry.changed_rects);
+        }
+        if let Some(Some(changed_rects)) = latest_rects {
+            self.record_changed_rect_slice(store, scene, changed_rects);
         }
         for &id in changes
             .created
@@ -224,77 +236,14 @@ impl SceneDelta {
                 self.update_rect_slot(store, scene, id.index());
             }
         }
-    }
-
-    /// Updates `rects`/`locals` for `parent`'s non-inline children, descending through any
-    /// `display: contents` wrapper whose zero rect tracks its box ancestor's origin (0-alloc).
-    fn update_children_through_contents(
-        &mut self,
-        store: &NodeStore,
-        scene: &LaidOutScene<DynLayoutEngine>,
-        parent: NodeId,
-    ) {
-        if !store.is_live(parent) || store.is_inline_context_root(parent) {
-            return;
-        }
-        self.inherit_stack.clear();
-        self.inherit_stack.extend_from_slice(store.children(parent));
-        while let Some(child) = self.inherit_stack.pop() {
-            if store.is_inline(child) {
-                continue;
-            }
-            let cidx = child.index();
-            self.update_rect_slot(store, scene, cidx);
-            if self.box_kinds.get(cidx).copied() == Some(NV_BOX_KIND_CONTENTS)
-                && !store.is_inline_context_root(child)
-            {
-                self.inherit_stack.extend_from_slice(store.children(child));
-            }
-        }
-    }
-
-    /// Clears published `rects`/`locals` across descendants of a live node that is no longer
-    /// reached by layout (detached, reparented under an already-detached ancestor, or hidden).
-    /// Stops at laid-out children (e.g. under a live `display: contents` wrapper) and deduplicates
-    /// via `rect_stamp`.
-    fn clear_unlaid_descendants(
-        &mut self,
-        store: &NodeStore,
-        scene: &LaidOutScene<DynLayoutEngine>,
-        root: NodeId,
-    ) {
-        if root == NodeId::ROOT
-            || !store.is_live(root)
-            || scene.layout_of(root).is_some()
-            || store.is_inline_context_root(root)
-            || store.children(root).is_empty()
-        {
-            return;
-        }
-        self.inherit_stack.clear();
-        self.inherit_stack.extend_from_slice(store.children(root));
-        while let Some(desc) = self.inherit_stack.pop() {
-            let idx = desc.index();
-            if idx >= self.rects.len()
-                || !store.is_live(desc)
-                || store.is_inline(desc)
-                || self.rect_stamp[idx] == self.epoch
-                || scene.layout_of(desc).is_some()
-            {
-                continue;
-            }
-            self.update_rect_slot(store, scene, idx);
-            if !store.is_inline_context_root(desc) {
-                self.inherit_stack.extend_from_slice(store.children(desc));
-            }
-        }
+        self.record_carry_para_rects(store, scene, carry);
     }
 
     /// Updates published `rects[idx]` and `locals[idx]` once per frame (deduplicated via
     /// `rect_stamp`), resetting dead and inline slots to default so reused or promoted slots
     /// compare against nothing.
     #[inline]
-    fn update_rect_slot(
+    pub(super) fn update_rect_slot(
         &mut self,
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
@@ -333,6 +282,7 @@ impl SceneDelta {
         store: &NodeStore,
         changes: &ChangeSet,
         scene: &LaidOutScene<DynLayoutEngine>,
+        carry: &Pass0DeltaCarry,
     ) {
         let cascade = scene.style_cascade();
         let effective_box = |id| cascade.effective_box(store, id);
@@ -362,6 +312,15 @@ impl SceneDelta {
                 .inline_to_box_transitions()
                 .iter()
                 .chain(paras.box_to_inline_transitions())
+            {
+                self.refresh_box_kind(store, id, effective_box);
+            }
+        }
+        if carry.active {
+            for &id in carry
+                .para_inline_to_box
+                .iter()
+                .chain(&carry.para_box_to_inline)
             {
                 self.refresh_box_kind(store, id, effective_box);
             }
@@ -591,7 +550,7 @@ impl SceneDelta {
     }
 
     #[inline]
-    fn mark(&mut self, idx: usize, content: bool) {
+    pub(super) fn mark(&mut self, idx: usize, content: bool) {
         let dirty_tag = self.epoch;
         let moved_tag = self.epoch + 1;
         let cur = self.stamp[idx];

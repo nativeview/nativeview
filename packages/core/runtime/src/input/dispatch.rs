@@ -1,9 +1,11 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents};
+use nativeview_abi::{
+    EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs, ValidatedEvents,
+};
 use nativeview_engine::ext::input::{DefaultAction, Disposition};
 use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
-use nativeview_store::NodeStore;
+use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::tables::Scroll;
 
 use super::{
@@ -31,6 +33,38 @@ fn sync_focus_batch(
 }
 
 impl RuntimeInner {
+    /// Collects changed per-node `LayoutEvent::Layout` rects from the latest `commit_frame` and
+    /// dispatches them through the runtime input funnel. Returns `true` when the attached app
+    /// dirtied state. Zero steady-state allocations once scratch buffers are warm.
+    pub(crate) fn dispatch_changed_layout_events(
+        &mut self,
+        changes: &ChangeSet,
+        surface_id: SurfaceId,
+        now_ms: u64,
+    ) -> bool {
+        if self.app.is_none() || self.state.scene.is_none() {
+            return false;
+        }
+        let mut batch = std::mem::take(&mut self.state.layout_event_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_ms.saturating_mul(1_000));
+        {
+            let (store, _, state) = self.split_store_and_state();
+            if let Some(scene) = state.scene.as_mut() {
+                scene.push_changed_layout_events(store, changes, surface_id, ts, &mut batch);
+            }
+        }
+        let dirty = if batch.is_empty() {
+            false
+        } else {
+            let outcome = self.dispatch_app_events_with_outcome(surface_id, batch.as_validated());
+            self.state.needs_publish |= outcome.scene_dirty;
+            outcome.dirty
+        };
+        self.state.layout_event_scratch = batch;
+        dirty
+    }
+
     /// Dispatches `events` through the complete runtime input funnel (pointer norms,
     /// `InputInterceptor`s, attached app, static #0 `CloseRequestAction`, dynamic
     /// `DefaultAction`s #1..N, and non-recursive synthetic follow-up). Zero steady-state

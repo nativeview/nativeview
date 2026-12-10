@@ -8,10 +8,9 @@ use nativeview_layout::{LaidOutScene, ScrollPhysicsEngine};
 
 use nativeview_abi::SurfaceId;
 
-use crate::app::AppFrame;
-use crate::builder::{RuntimeError, Timer};
+use crate::builder::RuntimeError;
 use crate::host_router::RuntimeHostRouter;
-use crate::state::{changes_affect_layout, RuntimeInner, MAX_RENDER_PUMPS};
+use crate::state::{changes_affect_layout, RuntimeInner};
 use crate::surface::SurfaceRuntime;
 
 /// Result of one [`SurfaceRuntime::tick_ex`] pass.
@@ -398,49 +397,8 @@ impl RuntimeInner {
             self.state.needs_render = true;
         }
 
-        let mut pumps = 0usize;
-        while self.state.needs_render && pumps < MAX_RENDER_PUMPS {
-            let Some(ref mut app) = self.app else {
-                self.state.needs_render = false;
-                break;
-            };
-            self.state.needs_render = false;
-            pumps += 1;
-            let next_frame = self.state.frame_id.next();
-            let has_direct_store = app.direct_store().is_some();
-            let t_rec = Timer::start();
-            match app.render_frame(next_frame) {
-                AppFrame::Clean => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                }
-                AppFrame::Direct { changes } => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                    if !has_direct_store {
-                        return Err(RuntimeError::InvalidArg(
-                            "AppFrame::Direct returned by app without direct_store()",
-                        ));
-                    }
-                    Self::record_changes(&mut self.state.merged_changes, &mut has_changes, changes);
-                    self.state.needs_publish = true;
-                }
-                AppFrame::Wire(bytes) => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                    if !bytes.is_empty() {
-                        Self::apply_wire_into(
-                            &mut self.replica_store,
-                            &mut self.state,
-                            bytes,
-                            false,
-                            true,
-                            &mut has_changes,
-                        )?;
-                    }
-                }
-            }
-            if app.poll_async_work() {
-                self.state.needs_render = true;
-            }
-        }
+        let next_frame = self.state.frame_id.next();
+        self.pump_app_renders(next_frame, &mut has_changes)?;
 
         let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
             self.drain_pair_frames(&mut has_changes)
@@ -508,7 +466,7 @@ impl RuntimeInner {
         }
         self.tick_gesture_events(surface_id, now_ms, stepped_scroll_physics);
 
-        let layout_invalidated = self.state.intrinsic_size_dirty
+        let mut layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
 
@@ -522,7 +480,8 @@ impl RuntimeInner {
                 false
             }
         } else if has_changes || self.state.needs_publish {
-            self.commit_and_publish(has_changes, Some(now_ms));
+            layout_invalidated |=
+                self.commit_and_publish_for_tick(has_changes, surface_id, now_ms)?;
             true
         } else {
             false
@@ -537,7 +496,7 @@ impl RuntimeInner {
         if let Some(scene) = self.state.scene.as_ref() {
             demand = demand.merge(scene.gesture_demand(now_ms));
         }
-        let app_dirty = self.state.needs_render && self.app.is_some();
+        let app_dirty = (self.state.needs_render && self.app.is_some()) || self.state.needs_publish;
         if scroll_physics_active || remaining_work || app_dirty || self.state.tick_hooks.has_pending_wakes() {
             demand = demand.merge(TickDemand::NextFrame);
         }

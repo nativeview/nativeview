@@ -162,6 +162,11 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
         .app(Box::new(LayoutOrderApp { frame: Some(wire), buf: Vec::new(), log: log_app }))
         .build();
     let _ = rt.tick(0.0).expect("layout tick");
+    {
+        let mut entries = log.lock().expect("log");
+        assert_eq!(*entries, vec![(PLAIN, "layout", (320.0, 180.0))]);
+        entries.clear();
+    }
 
     let mut buf = EventBatchBuf::new();
     pointer(&mut buf, PLAIN, InteractionEvent::PointerDown, 160.0, 90.0, EventFlags::EMPTY);

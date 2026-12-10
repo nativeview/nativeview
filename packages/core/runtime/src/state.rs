@@ -13,7 +13,7 @@ use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore, TableSlot};
 
 use nativeview_engine::ext::frame::{FrameTickRegistry, ScenePublishOverrides};
-use crate::app::RuntimeApp;
+use crate::app::{AppFrame, RuntimeApp};
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
 use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
@@ -44,6 +44,10 @@ const _: () = {
 /// Upper bound on synchronous `render_frame -> poll_async_work` pumps within a single `tick()`.
 pub(crate) const MAX_RENDER_PUMPS: usize = 4;
 
+/// Upper bound on synchronous `commit_frame -> LayoutEvent::Layout -> render_frame` passes before
+/// publishing a single `NvSceneView` (Pass 0 + at most 1 follow-up Pass 1).
+pub(crate) const MAX_LAYOUT_FEEDBACK_PASSES: usize = 2;
+
 /// Upper bound on paired inbound wire events drained in a single `tick()` to prevent UI starvation.
 const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 
@@ -68,6 +72,8 @@ pub(crate) struct SurfaceState {
     /// Reused batch of the events core gestures emit between samples (long press, fling
     /// `Scroll` events).
     pub(crate) gesture_scratch: nativeview_abi::EventBatchBuf,
+    /// Reused batch of per-node `LayoutEvent::Layout` notifications collected post-`commit_frame`.
+    pub(crate) layout_event_scratch: nativeview_abi::EventBatchBuf,
     /// Live OS gesture settings (`set_gesture_settings`, resolved against `GESTURE_POLICY`).
     pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
     /// `NvSceneView::scene_epoch`: bumped by every scene reset.
@@ -80,7 +86,11 @@ pub(crate) struct SurfaceState {
     pub(crate) wire_changes: ChangeSet,
     pub(crate) hook_changes: ChangeSet,
     pub(crate) merged_changes: ChangeSet,
+    /// Reused `ChangeSet` for Pass 1 of same-frame layout-feedback relayout (0-alloc once warm).
+    pub(crate) pass1_changes: ChangeSet,
     pub(crate) empty_changes: ChangeSet,
+    /// Snapshot of Pass 0's incremental rect/paragraph sets carried into `publish_scene_with_carry`.
+    pub(crate) pass0_delta_carry: crate::delta::Pass0DeltaCarry,
     /// `None` when `headless == true` (zero layout engine / scene allocation).
     pub(crate) scene: Option<LaidOutScene<DynLayoutEngine>>,
     /// Host-registered C-ABI leaf-measurement hooks keyed by `Key64` for static + dynamic slots.
@@ -327,6 +337,58 @@ impl RuntimeInner {
             count_wire_bytes,
             has_changes,
         )
+    }
+
+    /// Runs up to `MAX_RENDER_PUMPS` synchronous `render_frame -> poll_async_work` pumps on the
+    /// attached app, recording mutations into `self.state.merged_changes`.
+    pub(crate) fn pump_app_renders(
+        &mut self,
+        next_frame: FrameId,
+        has_changes: &mut bool,
+    ) -> Result<(), RuntimeError> {
+        let mut pumps = 0usize;
+        while self.state.needs_render && pumps < MAX_RENDER_PUMPS {
+            let Some(ref mut app) = self.app else {
+                self.state.needs_render = false;
+                break;
+            };
+            self.state.needs_render = false;
+            pumps += 1;
+            let has_direct_store = app.direct_store().is_some();
+            let t_rec = Timer::start();
+            match app.render_frame(next_frame) {
+                AppFrame::Clean => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                }
+                AppFrame::Direct { changes } => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                    if !has_direct_store {
+                        return Err(RuntimeError::InvalidArg(
+                            "AppFrame::Direct returned by app without direct_store()",
+                        ));
+                    }
+                    Self::record_changes(&mut self.state.merged_changes, has_changes, changes);
+                    self.state.needs_publish = true;
+                }
+                AppFrame::Wire(bytes) => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                    if !bytes.is_empty() {
+                        Self::apply_wire_into(
+                            &mut self.replica_store,
+                            &mut self.state,
+                            bytes,
+                            false,
+                            true,
+                            has_changes,
+                        )?;
+                    }
+                }
+            }
+            if app.poll_async_work() {
+                self.state.needs_render = true;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn commit_and_publish(&mut self, has_changes: bool, now_ms: Option<u64>) {
