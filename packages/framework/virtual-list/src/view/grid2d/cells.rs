@@ -5,7 +5,7 @@ use std::sync::Arc;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaRole, AriaTriState, Display, Interaction, Overflow, Position, Transform,
+    AriaRole, AriaTriState, Display, Interaction, Overflow, PointerEvents, Position, Transform,
 };
 use nativeview_view::{
     AnyView, AriaProps, ForKeyed, IntoAnyView, ModifierList, Node, table_effect,
@@ -14,7 +14,7 @@ use nativeview_view::{
 use crate::layout::{CellCoord, CellPin};
 use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
-use crate::view::grid2d::engine::CellSignals;
+use crate::view::grid2d::engine::{CellBand, CellSignals};
 
 #[derive(Clone, Copy)]
 pub(crate) struct CellRenderContext {
@@ -28,6 +28,7 @@ pub(crate) struct CellRenderContext {
 }
 
 pub(crate) fn build_cell_band(
+    band: CellBand,
     keys_sig: LocalSignal<Vec<CellCoord>>,
     ctx: CellRenderContext,
     aria: &AriaConfig,
@@ -44,8 +45,8 @@ pub(crate) fn build_cell_band(
                 width: LocalSignal::new(rw),
                 height: LocalSignal::new(rh),
             };
-            ctx.ctrl.register_cell(coord, cell_sigs);
-            on_cleanup(move || ctx.ctrl.unregister_cell(coord));
+            ctx.ctrl.register_cell(band, coord, cell_sigs);
+            on_cleanup(move || ctx.ctrl.unregister_cell(band, coord));
 
             let content = match ctx.render_cell {
                 Some(cb) => cb.call((coord, pin)),
@@ -63,7 +64,8 @@ pub(crate) fn build_cell_band(
                 let mut s = TypedStyle::new()
                     .position(Position::Absolute)
                     .inset_left_px(cell_sigs.x.get())
-                    .inset_top_px(cell_sigs.y.get());
+                    .inset_top_px(cell_sigs.y.get())
+                    .pointer_events(PointerEvents::Auto);
                 if !auto_c {
                     s = s.width_px(cell_sigs.width.get());
                 }
@@ -102,16 +104,50 @@ pub(crate) fn build_frozen_overlays(
     base_id: Option<Arc<str>>,
 ) -> AnyView {
     let signals = ctx.ctrl.signals();
+    let pad_t = ctx.ctrl.padding_top_px();
+    let pad_l = ctx.ctrl.padding_left_px();
 
-    let fr_cells = build_cell_band(signals.frozen_row_keys, ctx, aria, base_id.clone());
-    let fc_cells = build_cell_band(signals.frozen_col_keys, ctx, aria, base_id.clone());
-    let corner_cells = build_cell_band(signals.frozen_corner_keys, ctx, aria, base_id.clone());
+    let fr_cells = build_cell_band(
+        CellBand::FrozenRow,
+        signals.frozen_row_keys,
+        ctx,
+        aria,
+        base_id.clone(),
+    );
+    let fc_cells = build_cell_band(
+        CellBand::FrozenCol,
+        signals.frozen_col_keys,
+        ctx,
+        aria,
+        base_id.clone(),
+    );
+    let corner_cells = build_cell_band(
+        CellBand::FrozenCorner,
+        signals.frozen_corner_keys,
+        ctx,
+        aria,
+        base_id.clone(),
+    );
 
-    // Frozen row overlay: pinned vertically at top, translated horizontally by `-scroll_x`.
+    // Frozen row overlay: pinned vertically at top, clipped right of frozen columns so scrolled
+    // headers never bleed behind the corner, translated horizontally by `-(scroll_x + clip_left)`.
     let fr_inner = Node::new()
-        .style(TypedStyle::new().position(Position::Relative))
+        .style(
+            TypedStyle::new()
+                .position(Position::Relative)
+                .pointer_events(PointerEvents::None),
+        )
         .with(table_effect(
-            move || -(signals.scroll_x.get() as f32),
+            move || {
+                let sx = signals.scroll_x.get() as f32;
+                let fc_ext = signals.frozen_cols_extent.get();
+                let clip_left = if fc_ext > 0.0 {
+                    (pad_l - sx).max(0.0) + fc_ext
+                } else {
+                    0.0
+                };
+                -(sx + clip_left)
+            },
             |tx, node, &tx_px| {
                 tx.edit::<Transform>(node).translate_x(tx_px);
             },
@@ -124,15 +160,27 @@ pub(crate) fn build_frozen_overlays(
     fr_band = fr_band
         .style(move || {
             let h = signals.frozen_rows_extent.get();
+            let fc_ext = signals.frozen_cols_extent.get();
+            let sx = signals.scroll_x.get() as f32;
+            let sy = signals.scroll_y.get() as f32;
+            let vp_w = signals.viewport_width.get();
+            let has_fr = signals.frozen_row_keys.with(|k| !k.is_empty());
+            let band_top = (pad_t - sy).max(0.0);
+            let clip_left = if fc_ext > 0.0 {
+                (pad_l - sx).max(0.0) + fc_ext
+            } else {
+                0.0
+            };
             let base = TypedStyle::new()
                 .position(Position::Absolute)
-                .inset_top_px(0.0)
-                .inset_left_px(0.0)
+                .inset_top_px(band_top)
+                .inset_left_px(clip_left)
                 .inset_right_px(0.0)
                 .height_px(h)
                 .overflow(Overflow::Hidden)
-                .z_index(2);
-            if h > 0.0 {
+                .z_index(2)
+                .pointer_events(PointerEvents::None);
+            if h > 0.0 && has_fr && (vp_w <= 0.0 || clip_left < vp_w) {
                 base
             } else {
                 base.display(Display::None)
@@ -140,11 +188,25 @@ pub(crate) fn build_frozen_overlays(
         })
         .child(fr_inner);
 
-    // Frozen column overlay: pinned horizontally at left, translated vertically by `-scroll_y`.
+    // Frozen column overlay: pinned horizontally at left, clipped below frozen rows so scrolled
+    // columns never bleed behind the corner, translated vertically by `-(scroll_y + clip_top)`.
     let fc_inner = Node::new()
-        .style(TypedStyle::new().position(Position::Relative))
+        .style(
+            TypedStyle::new()
+                .position(Position::Relative)
+                .pointer_events(PointerEvents::None),
+        )
         .with(table_effect(
-            move || -(signals.scroll_y.get() as f32),
+            move || {
+                let sy = signals.scroll_y.get() as f32;
+                let fr_ext = signals.frozen_rows_extent.get();
+                let clip_top = if fr_ext > 0.0 {
+                    (pad_t - sy).max(0.0) + fr_ext
+                } else {
+                    0.0
+                };
+                -(sy + clip_top)
+            },
             |tx, node, &ty_px| {
                 tx.edit::<Transform>(node).translate_y(ty_px);
             },
@@ -157,15 +219,27 @@ pub(crate) fn build_frozen_overlays(
     fc_band = fc_band
         .style(move || {
             let w = signals.frozen_cols_extent.get();
+            let fr_ext = signals.frozen_rows_extent.get();
+            let sx = signals.scroll_x.get() as f32;
+            let sy = signals.scroll_y.get() as f32;
+            let vp_h = signals.viewport_height.get();
+            let has_fc = signals.frozen_col_keys.with(|k| !k.is_empty());
+            let band_left = (pad_l - sx).max(0.0);
+            let clip_top = if fr_ext > 0.0 {
+                (pad_t - sy).max(0.0) + fr_ext
+            } else {
+                0.0
+            };
             let base = TypedStyle::new()
                 .position(Position::Absolute)
-                .inset_top_px(0.0)
+                .inset_top_px(clip_top)
                 .inset_bottom_px(0.0)
-                .inset_left_px(0.0)
+                .inset_left_px(band_left)
                 .width_px(w)
                 .overflow(Overflow::Hidden)
-                .z_index(2);
-            if w > 0.0 {
+                .z_index(2)
+                .pointer_events(PointerEvents::None);
+            if w > 0.0 && has_fc && (vp_h <= 0.0 || clip_top < vp_h) {
                 base
             } else {
                 base.display(Display::None)
@@ -182,15 +256,21 @@ pub(crate) fn build_frozen_overlays(
         .style(move || {
             let w = signals.frozen_cols_extent.get();
             let h = signals.frozen_rows_extent.get();
+            let sx = signals.scroll_x.get() as f32;
+            let sy = signals.scroll_y.get() as f32;
+            let has_corner = signals.frozen_corner_keys.with(|k| !k.is_empty());
+            let band_top = (pad_t - sy).max(0.0);
+            let band_left = (pad_l - sx).max(0.0);
             let base = TypedStyle::new()
                 .position(Position::Absolute)
-                .inset_top_px(0.0)
-                .inset_left_px(0.0)
+                .inset_top_px(band_top)
+                .inset_left_px(band_left)
                 .width_px(w)
                 .height_px(h)
                 .overflow(Overflow::Hidden)
-                .z_index(3);
-            if w > 0.0 && h > 0.0 {
+                .z_index(3)
+                .pointer_events(PointerEvents::None);
+            if w > 0.0 && h > 0.0 && has_corner {
                 base
             } else {
                 base.display(Display::None)

@@ -210,6 +210,17 @@ impl SliverCoordinator {
             return None;
         }
 
+        let chosen_sliver = if anchor_end_edge {
+            buffers.active_slivers.last().copied()
+        } else {
+            buffers
+                .active_slivers
+                .iter()
+                .copied()
+                .find(|s| s.global_end_px16() > scroll_offset_px16)
+                .or_else(|| buffers.active_slivers.first().copied())
+        };
+
         if !buffers.items.is_empty() {
             let chosen = if anchor_end_edge {
                 buffers.items.last().copied()
@@ -220,7 +231,16 @@ impl SliverCoordinator {
                     .copied()
                     .find(|it| it.global_main_end_px16() > scroll_offset_px16)
             };
-            if let Some(it) = chosen {
+            // Only anchor on an item if no earlier (or later, when anchoring the end edge)
+            // non-item sliver (`Box`/`StickyHeader`) occupies the target viewport boundary first.
+            let sliver_precedes_item = match (chosen_sliver, chosen) {
+                (Some(sl), Some(it)) if !anchor_end_edge => sl.sliver_index < it.sliver_index,
+                (Some(sl), Some(it)) if anchor_end_edge => sl.sliver_index > it.sliver_index,
+                _ => false,
+            };
+            if let Some(it) = chosen
+                && !sliver_precedes_item
+            {
                 let edge = if anchor_end_edge {
                     it.global_main_end_px16()
                 } else {
@@ -236,16 +256,7 @@ impl SliverCoordinator {
             }
         }
 
-        let chosen = if anchor_end_edge {
-            buffers.active_slivers.last().copied()?
-        } else {
-            buffers
-                .active_slivers
-                .iter()
-                .copied()
-                .find(|s| s.global_end_px16() > scroll_offset_px16)
-                .or_else(|| buffers.active_slivers.first().copied())?
-        };
+        let chosen = chosen_sliver?;
         let edge = if anchor_end_edge {
             chosen.global_end_px16()
         } else {

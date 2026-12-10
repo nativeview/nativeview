@@ -236,7 +236,10 @@ pub fn SliverScrollView(
             let ev = cx.event();
             let offset = match eff_axis {
                 Axis::Vertical => f64::from(ev.y()),
-                Axis::Horizontal => f64::from(ev.x()),
+                Axis::Horizontal => match eff_dir {
+                    Direction::Ltr => f64::from(ev.x()),
+                    Direction::Rtl => -f64::from(ev.x()),
+                },
             };
             ctrl.on_host_scroll(offset);
         })

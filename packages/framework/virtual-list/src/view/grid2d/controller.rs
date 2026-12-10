@@ -9,7 +9,7 @@ use crate::layout::{
 };
 use crate::px::{Px16, Px16Sum};
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
-use crate::view::grid2d::engine::{CellSignals, Grid2DEngine, Grid2DSignals};
+use crate::view::grid2d::engine::{CellBand, CellSignals, Grid2DEngine, Grid2DSignals};
 
 /// Configuration for [`VirtualGrid2DController::new`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -214,7 +214,7 @@ impl VirtualGrid2DController {
             };
             eng.scroll_x_px16 = tx;
             eng.scroll_y_px16 = ty;
-            eng.sync(self.signals, true);
+            eng.sync(self.signals, true, true);
         });
     }
 
@@ -223,7 +223,7 @@ impl VirtualGrid2DController {
         self.engine.with_mut(|eng| {
             eng.scroll_x_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             eng.scroll_y_px16 = Px16Sum::from_f64(sanitize_nonneg_f64(y));
-            eng.sync(self.signals, true);
+            eng.sync(self.signals, true, true);
         });
     }
 
@@ -238,7 +238,7 @@ impl VirtualGrid2DController {
                 .set_row_height(row, Px16::from_f32_item(height_px))
                 .is_some()
             {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -247,7 +247,7 @@ impl VirtualGrid2DController {
     pub fn clear_row_height(self, row: usize) {
         self.engine.with_mut(|eng| {
             if eng.layout.clear_row_height(row) {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -263,7 +263,7 @@ impl VirtualGrid2DController {
                 .set_col_width(col, Px16::from_f32_item(width_px))
                 .is_some()
             {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -272,25 +272,33 @@ impl VirtualGrid2DController {
     pub fn clear_col_width(self, col: usize) {
         self.engine.with_mut(|eng| {
             if eng.layout.clear_col_width(col) {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
 
-    /// Updates row and column counts.
+    /// Updates row and column counts while preserving measurements for surviving rows/columns.
     pub fn set_dimensions(self, row_count: usize, col_count: usize) {
         self.engine.with_mut(|eng| {
             let mut changed = false;
-            if eng.layout.row_count() != row_count {
-                eng.layout.reset_rows(row_count);
+            let cur_rows = eng.layout.row_count();
+            if row_count > cur_rows {
+                eng.layout.append_rows(row_count - cur_rows);
+                changed = true;
+            } else if row_count < cur_rows {
+                eng.layout.remove_rows(row_count, cur_rows - row_count);
                 changed = true;
             }
-            if eng.layout.col_count() != col_count {
-                eng.layout.reset_cols(col_count);
+            let cur_cols = eng.layout.col_count();
+            if col_count > cur_cols {
+                eng.layout.append_cols(col_count - cur_cols);
+                changed = true;
+            } else if col_count < cur_cols {
+                eng.layout.remove_cols(col_count, cur_cols - col_count);
                 changed = true;
             }
             if changed {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -301,7 +309,7 @@ impl VirtualGrid2DController {
             let cfg = eng.layout.config();
             if cfg.frozen_rows != frozen_rows || cfg.frozen_cols != frozen_cols {
                 eng.layout.set_frozen(frozen_rows, frozen_cols);
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -363,19 +371,39 @@ impl VirtualGrid2DController {
         self.engine.with(|eng| eng.layout.config().direction)
     }
 
+    pub(crate) fn padding_top_px(self) -> f32 {
+        self.engine
+            .with(|eng| eng.layout.config().padding_top_px16.to_f32())
+    }
+
+    pub(crate) fn padding_left_px(self) -> f32 {
+        self.engine
+            .with(|eng| eng.layout.config().padding_left_px16.to_f32())
+    }
+
     pub(crate) fn on_viewport_layout(self, width: f32, height: f32) {
-        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        let has_w = width.is_finite() && width > 0.0;
+        let has_h = height.is_finite() && height > 0.0;
+        if !has_w && !has_h {
             return;
         }
         self.engine.with_mut(|eng| {
-            let nw = Px16::from_f32(width);
-            let nh = Px16::from_f32(height);
+            let nw = if has_w {
+                Px16::from_f32(width)
+            } else {
+                eng.viewport_width_px16
+            };
+            let nh = if has_h {
+                Px16::from_f32(height)
+            } else {
+                eng.viewport_height_px16
+            };
             if nw == eng.viewport_width_px16 && nh == eng.viewport_height_px16 {
                 return;
             }
             eng.viewport_width_px16 = nw;
             eng.viewport_height_px16 = nh;
-            eng.sync(self.signals, false);
+            eng.sync(self.signals, false, true);
         });
     }
 
@@ -384,7 +412,7 @@ impl VirtualGrid2DController {
             let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
             if let Some((ex, ey)) = eng.last_emitted_scroll {
-                let tol = u64::from(Px16::HYSTERESIS.raw());
+                let tol = u64::from(Px16::from_px_u32(1).raw());
                 if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
                     eng.last_emitted_scroll = None;
                     return;
@@ -396,7 +424,7 @@ impl VirtualGrid2DController {
             }
             eng.scroll_x_px16 = nx;
             eng.scroll_y_px16 = ny;
-            eng.sync(self.signals, false);
+            eng.sync(self.signals, false, false);
         });
     }
 
@@ -430,7 +458,7 @@ impl VirtualGrid2DController {
                 }
             }
             if changed {
-                eng.sync(self.signals, false);
+                eng.sync(self.signals, false, true);
             }
         });
     }
@@ -455,19 +483,27 @@ impl VirtualGrid2DController {
         })
     }
 
-    pub(crate) fn register_cell(self, coord: CellCoord, sigs: CellSignals) {
+    pub(crate) fn register_cell(self, band: CellBand, coord: CellCoord, sigs: CellSignals) {
         self.engine.with_mut(|eng| {
-            if let Some(existing) = eng.mounted_cells.iter_mut().find(|(c, _)| *c == coord) {
-                existing.1 = sigs;
+            if let Some(existing) = eng
+                .mounted_cells
+                .iter_mut()
+                .find(|(b, c, _)| *b == band && *c == coord)
+            {
+                existing.2 = sigs;
             } else {
-                eng.mounted_cells.push((coord, sigs));
+                eng.mounted_cells.push((band, coord, sigs));
             }
         });
     }
 
-    pub(crate) fn unregister_cell(self, coord: CellCoord) {
+    pub(crate) fn unregister_cell(self, band: CellBand, coord: CellCoord) {
         let _ = self.engine.try_write(|eng| {
-            if let Some(pos) = eng.mounted_cells.iter().position(|(c, _)| *c == coord) {
+            if let Some(pos) = eng
+                .mounted_cells
+                .iter()
+                .position(|(b, c, _)| *b == band && *c == coord)
+            {
                 eng.mounted_cells.swap_remove(pos);
             }
         });

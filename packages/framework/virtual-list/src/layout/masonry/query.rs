@@ -324,6 +324,11 @@ impl VirtualLayout for MasonryLayout {
                 }
                 let main_start = rect.main_offset_px16;
                 let main_end = rect.main_end_px16();
+                let c0 = (rect.col_start as usize).min(self.active_columns.saturating_sub(1));
+                let c1 = c0.saturating_add(rect.col_span as usize).min(self.active_columns);
+                if (c0..c1).any(|c| self.col_has_item[c] && main_start < self.col_bottoms[c]) {
+                    continue;
+                }
                 let intersects = if empty_range {
                     main_end >= range_start && main_start <= range_end
                 } else {

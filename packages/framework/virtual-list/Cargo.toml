@@ -71,5 +71,9 @@ required-features = ["view"]
 name = "view_grid2d_and_slivers"
 required-features = ["view"]
 
+[[test]]
+name = "view_s3b_edge_cases"
+required-features = ["view"]
+
 [lints]
 workspace = true

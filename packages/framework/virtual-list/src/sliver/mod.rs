@@ -352,8 +352,21 @@ impl SliverCoordinator {
             SliverKind::Box { .. } | SliverKind::StickyHeader { .. } => {
                 return MeasurementOutcome::default();
             }
-            SliverKind::Linear { sizes, .. } | SliverKind::Custom { sizes, .. } => {
+            SliverKind::Linear { sizes, .. } => {
                 sizes.record_measurement(item_index, key, item_type, measured_px16, load_state)
+            }
+            SliverKind::Custom { layout, sizes } => {
+                let out = sizes.record_measurement(
+                    item_index,
+                    key,
+                    item_type,
+                    measured_px16,
+                    load_state,
+                );
+                if out.changed {
+                    let _ = layout.on_item_measured(item_index, sizes, 0);
+                }
+                out
             }
             SliverKind::Grid { layout, sizes } => {
                 let out = sizes.record_measurement(

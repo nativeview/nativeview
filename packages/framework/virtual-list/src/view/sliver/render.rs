@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use nativeview_reactive::{LocalSignal, Memo, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Position, Transform};
+use nativeview_tables::tables::{Display, PointerEvents, Position, Transform};
 use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, table_effect};
 
 use crate::estimator::ItemKey;
@@ -58,7 +58,7 @@ pub(crate) fn build_sliver_boxes(
                     };
                 }
                 if box_sigs.is_pinned.get() {
-                    s = s.opacity(0.0);
+                    s = s.opacity(0.0).pointer_events(PointerEvents::None);
                 }
                 s
             });
@@ -201,6 +201,7 @@ pub(crate) fn build_sliver_sticky_overlay(
                     level: 0,
                     stack_depth: 0,
                 });
+            let is_fixed = ctrl.is_sticky_fixed_extent(sliver_key);
             let content = ctrl.render_sticky_overlay_view(init_placement);
             let mut node = Node::new();
             if let Some(ref base) = item_base_id {
@@ -208,27 +209,42 @@ pub(crate) fn build_sliver_sticky_overlay(
             }
             node.style(move || {
                 let p = placement_memo.get();
-                let base = match axis {
+                let mut base = match axis {
                     Axis::Vertical => TypedStyle::new()
                         .position(Position::Absolute)
                         .inset_top_px(0.0)
                         .inset_left_px(0.0)
-                        .inset_right_px(0.0),
+                        .inset_right_px(0.0)
+                        .pointer_events(PointerEvents::Auto),
                     Axis::Horizontal => match direction {
                         Direction::Ltr => TypedStyle::new()
                             .position(Position::Absolute)
                             .inset_top_px(0.0)
                             .inset_bottom_px(0.0)
-                            .inset_left_px(0.0),
+                            .inset_left_px(0.0)
+                            .pointer_events(PointerEvents::Auto),
                         Direction::Rtl => TypedStyle::new()
                             .position(Position::Absolute)
                             .inset_top_px(0.0)
                             .inset_bottom_px(0.0)
-                            .inset_right_px(0.0),
+                            .inset_right_px(0.0)
+                            .pointer_events(PointerEvents::Auto),
                     },
                 };
                 match p {
-                    Some(pl) => base.z_index(2i32.saturating_add(i32::from(pl.stack_depth))),
+                    Some(pl) => {
+                        if is_fixed && pl.extent_px16.raw() > 0 {
+                            let ext = pl.extent_px16.to_f32();
+                            base = match axis {
+                                Axis::Vertical => base.height_px(ext),
+                                Axis::Horizontal => base.width_px(ext),
+                            };
+                        }
+                        // Shallower headers (`stack_depth = 0`) stay above deeper nested headers so
+                        // pushed sub-headers slide underneath their enclosing parent header.
+                        let z = 32i32.saturating_sub(i32::from(pl.stack_depth)).max(2);
+                        base.z_index(z)
+                    }
                     None => base.display(Display::None),
                 }
             })
@@ -268,7 +284,8 @@ pub(crate) fn build_sliver_sticky_overlay(
                 .inset_left_px(0.0)
                 .inset_right_px(0.0)
                 .inset_bottom_px(0.0)
-                .z_index(2);
+                .z_index(2)
+                .pointer_events(PointerEvents::None);
             if has_any {
                 base
             } else {

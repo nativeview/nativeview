@@ -14,7 +14,7 @@ use crate::sliver::{
     ActiveSliver, SliverCoordinator, SliverKind, SliverPlacedItem, SliverStickyPlacement,
 };
 use crate::sticky::StickyMode;
-use crate::view::engine::types::{CallbackSpanProvider, ScrollCommand, sanitize_nonneg_f64};
+use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,
@@ -147,7 +147,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
-            eng.sync(self.signals, true);
+            eng.sync(self.signals, true, true);
         });
     }
 
@@ -175,7 +175,7 @@ impl SliverController {
                 return;
             };
             eng.scroll_px16 = target;
-            eng.sync(self.signals, true);
+            eng.sync(self.signals, true, true);
         });
     }
 
@@ -188,7 +188,7 @@ impl SliverController {
                 .total_extent()
                 .saturating_sub_px16(eng.viewport_main_px16);
             eng.scroll_px16 = Px16Sum::from_f64(clamped).min(max);
-            eng.sync(self.signals, true);
+            eng.sync(self.signals, true, true);
         });
     }
 
@@ -206,7 +206,7 @@ impl SliverController {
                 return false;
             }
             let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit);
+            eng.sync(self.signals, emit, true);
             true
         })
     }
@@ -272,7 +272,7 @@ impl SliverController {
                 }
                 eng.specs.push(render);
             }
-            eng.sync(self.signals, false);
+            eng.sync(self.signals, false, false);
         });
     }
 
@@ -308,43 +308,10 @@ impl SliverController {
             eng.viewport_cross_px16 = new_cross;
 
             if cross_changed {
-                let count = eng.coordinator.sliver_count();
-                for i in 0..count {
-                    let span_cb = match eng.specs.get(i) {
-                        Some(SliverRenderSpec::Items { get_col_span, .. }) => *get_col_span,
-                        _ => None,
-                    };
-                    let mut changed = false;
-                    if let Some(kind) = eng.coordinator.sliver_mut(i) {
-                        match kind {
-                            SliverKind::Grid { layout, sizes } => {
-                                if layout.set_columns_for_width(new_cross, sizes) {
-                                    if let Some(cb) = span_cb {
-                                        let p = CallbackSpanProvider { cb };
-                                        layout.set_spans_from_provider(&p, sizes);
-                                    }
-                                    changed = true;
-                                }
-                            }
-                            SliverKind::Masonry { layout, sizes } => {
-                                if layout.set_columns_for_width(new_cross, sizes) {
-                                    if let Some(cb) = span_cb {
-                                        let p = CallbackSpanProvider { cb };
-                                        layout.set_spans_from_provider(&p, sizes);
-                                    }
-                                    changed = true;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    if changed {
-                        let _ = eng.coordinator.sync_sliver_extent(i);
-                    }
-                }
+                eng.resize_slivers_for_cross_axis(new_cross);
             }
             let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit);
+            eng.sync(self.signals, emit, true);
         });
     }
 
@@ -353,7 +320,7 @@ impl SliverController {
             let next = Px16Sum::from_f64(sanitize_nonneg_f64(offset_px));
             if eng.user_state == UserScrollState::Idle
                 && let Some(emitted) = eng.last_emitted_scroll
-                && next.abs_diff(emitted).raw() <= u64::from(Px16::HYSTERESIS.raw())
+                && next.abs_diff(emitted).raw() <= u64::from(Px16::from_px_u32(1).raw())
             {
                 eng.last_emitted_scroll = None;
                 return;
@@ -363,7 +330,7 @@ impl SliverController {
                 return;
             }
             eng.scroll_px16 = next;
-            eng.sync(self.signals, false);
+            eng.sync(self.signals, false, false);
         });
     }
 
@@ -406,7 +373,7 @@ impl SliverController {
                 return;
             }
             let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit);
+            eng.sync(self.signals, emit, true);
         });
     }
 
@@ -447,8 +414,23 @@ impl SliverController {
                 return;
             }
             let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit);
+            eng.sync(self.signals, emit, true);
         });
+    }
+
+    pub(crate) fn is_sticky_fixed_extent(self, sliver_key: ItemKey) -> bool {
+        self.engine.with(|eng| {
+            let Some(idx) = eng.sliver_index_by_key(sliver_key) else {
+                return false;
+            };
+            matches!(
+                eng.specs.get(idx),
+                Some(SliverRenderSpec::StickyHeader {
+                    fixed_extent: true,
+                    ..
+                })
+            )
+        })
     }
 
     pub(crate) fn initial_box_info(self, sliver_key: ItemKey) -> (f32, Option<f32>, bool, bool) {

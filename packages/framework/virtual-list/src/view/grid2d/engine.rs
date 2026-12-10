@@ -4,10 +4,33 @@ use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, batch, untrack};
 
-use crate::layout::{CellCoord, CellPin, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D};
+use crate::layout::{
+    CellCoord, CellPin, Direction, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D,
+};
 use crate::px::{Px16, Px16Sum};
 use crate::view::engine::types::{ScrollCommand, advance_scroll_seq};
 use crate::view::grid2d::controller::Grid2DControllerConfig;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellBand {
+    Body,
+    FrozenRow,
+    FrozenCol,
+    FrozenCorner,
+}
+
+impl CellBand {
+    #[inline(always)]
+    pub(crate) const fn matches_pin(self, pin: CellPin) -> bool {
+        matches!(
+            (self, pin),
+            (Self::Body, CellPin::Scrollable)
+                | (Self::FrozenRow, CellPin::FrozenRow)
+                | (Self::FrozenCol, CellPin::FrozenCol)
+                | (Self::FrozenCorner, CellPin::FrozenCorner)
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CellSignals {
@@ -54,7 +77,7 @@ pub(crate) struct Grid2DEngine {
     next_fr_keys: Vec<CellCoord>,
     next_fc_keys: Vec<CellCoord>,
     next_corner_keys: Vec<CellCoord>,
-    pub mounted_cells: Vec<(CellCoord, CellSignals)>,
+    pub mounted_cells: Vec<(CellBand, CellCoord, CellSignals)>,
     pub last_window: VisibleWindow2D,
 }
 
@@ -100,19 +123,22 @@ impl Grid2DEngine {
     }
 
     pub(crate) fn cell_render_xy(&self, cell: &PlacedCell) -> (f32, f32) {
+        let cfg = self.layout.config();
+        let pad_t = Px16Sum::from_px16(cfg.padding_top_px16);
+        let pad_l = Px16Sum::from_px16(cfg.padding_left_px16);
         match cell.pin {
             CellPin::Scrollable => (cell.x_px16.to_f32(), cell.y_px16.to_f32()),
             CellPin::FrozenRow => (
                 cell.x_px16.to_f32(),
-                cell.pinned_y_px16.signed_diff(self.scroll_y_px16) as f32 / 16.0,
+                cell.y_px16.saturating_sub(pad_t).to_f32(),
             ),
             CellPin::FrozenCol => (
-                cell.pinned_x_px16.signed_diff(self.scroll_x_px16) as f32 / 16.0,
+                cell.x_px16.saturating_sub(pad_l).to_f32(),
                 cell.y_px16.to_f32(),
             ),
             CellPin::FrozenCorner => (
-                cell.pinned_x_px16.signed_diff(self.scroll_x_px16) as f32 / 16.0,
-                cell.pinned_y_px16.signed_diff(self.scroll_y_px16) as f32 / 16.0,
+                cell.x_px16.saturating_sub(pad_l).to_f32(),
+                cell.y_px16.saturating_sub(pad_t).to_f32(),
             ),
         }
     }
@@ -125,8 +151,19 @@ impl Grid2DEngine {
             .copied()
     }
 
-    pub(crate) fn sync(&mut self, signals: Grid2DSignals, emit_scroll_cmd: bool) {
+    pub(crate) fn sync(
+        &mut self,
+        signals: Grid2DSignals,
+        emit_scroll_cmd: bool,
+        allow_clamp_emit: bool,
+    ) {
+        let prev_x = self.scroll_x_px16;
+        let prev_y = self.scroll_y_px16;
         self.clamp_scroll();
+        let clamped = allow_clamp_emit
+            && self.viewport_width_px16.raw() > 0
+            && self.viewport_height_px16.raw() > 0
+            && (self.scroll_x_px16 != prev_x || self.scroll_y_px16 != prev_y);
         let vp = Viewport2D::new(
             self.scroll_x_px16,
             self.scroll_y_px16,
@@ -156,11 +193,15 @@ impl Grid2DEngine {
             }
         }
 
-        let next_cmd = if emit_scroll_cmd {
+        let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
             self.last_emitted_scroll = Some((self.scroll_x_px16, self.scroll_y_px16));
+            let req_x = match self.layout.config().direction {
+                Direction::Ltr => self.scroll_x_px16.to_f32(),
+                Direction::Rtl => -self.scroll_x_px16.to_f32(),
+            };
             ScrollCommand {
-                req_x: Some(self.scroll_x_px16.to_f32()),
+                req_x: Some(req_x),
                 req_y: Some(self.scroll_y_px16.to_f32()),
                 seq: self.req_seq,
             }
@@ -222,8 +263,10 @@ impl Grid2DEngine {
                 signals.scroll_cmd.set(next_cmd);
             }
 
-            for &(coord, sigs) in &self.mounted_cells {
-                if let Some(cell) = self.find_placed(coord) {
+            for &(band, coord, sigs) in &self.mounted_cells {
+                if let Some(cell) = self.find_placed(coord)
+                    && band.matches_pin(cell.pin)
+                {
                     let (rx, ry) = self.cell_render_xy(&cell);
                     let rw = cell.width_px16.to_f32();
                     let rh = cell.height_px16.to_f32();

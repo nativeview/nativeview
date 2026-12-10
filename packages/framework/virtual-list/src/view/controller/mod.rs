@@ -393,7 +393,12 @@ impl VirtualListController {
 
     /// Resolves keyboard navigation from `current` in `dir`.
     pub fn navigate(self, current: usize, dir: NavDirection) -> Option<usize> {
-        self.engine.with(|eng| eng.navigate(current, dir))
+        self.engine.with_mut(|eng| {
+            if eng.layout.is_dirty() {
+                let _ = eng.layout.recompute_chunk(&eng.sizes, 0);
+            }
+            eng.navigate(current, dir)
+        })
     }
 
     /// Returns the current effective size (measured or estimated) of `index` in logical pixels.

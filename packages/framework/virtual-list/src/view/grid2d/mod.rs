@@ -25,6 +25,7 @@ use crate::layout::{Axis, CellCoord, CellPin, Direction, NavDirection, ScrollAli
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
 use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
+use crate::view::grid2d::engine::CellBand;
 use crate::view::rows::key_to_nav_direction;
 
 #[inline]
@@ -171,7 +172,9 @@ pub fn VirtualGrid2D(
             let c = cc.unwrap_or_else(|| signals.col_count.get());
             ctrl.set_dimensions(r, c);
         }
-        if let (Some(w), Some(h)) = (pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get())) {
+        let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
+        let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
+        if w > 0.0 || h > 0.0 {
             ctrl.on_viewport_layout(w, h);
         }
     });
@@ -186,7 +189,9 @@ pub fn VirtualGrid2D(
         }
     });
     create_effect(move || {
-        if let (Some(w), Some(h)) = (pos_finite(vp_w_ov.get()), pos_finite(vp_h_ov.get())) {
+        let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
+        let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
+        if w > 0.0 || h > 0.0 {
             ctrl.on_viewport_layout(w, h);
         }
     });
@@ -215,7 +220,13 @@ pub fn VirtualGrid2D(
         on_select_cell,
     };
 
-    let body_cells = build_cell_band(signals.body_keys, ctx, &aria, base_id.clone());
+    let body_cells = build_cell_band(
+        CellBand::Body,
+        signals.body_keys,
+        ctx,
+        &aria,
+        base_id.clone(),
+    );
     let mut canvas = Node::new();
     if let Some(ref id) = base_id {
         canvas = canvas.test_id(format!("{id}-canvas"));
@@ -295,7 +306,11 @@ pub fn VirtualGrid2D(
         })
         .on_scroll(move |cx| {
             let ev = cx.event();
-            ctrl.on_host_scroll(f64::from(ev.x()), f64::from(ev.y()));
+            let x = match eff_dir {
+                Direction::Ltr => f64::from(ev.x()),
+                Direction::Rtl => -f64::from(ev.x()),
+            };
+            ctrl.on_host_scroll(x, f64::from(ev.y()));
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {

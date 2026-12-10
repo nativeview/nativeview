@@ -246,8 +246,15 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             move || signals.spacers.get(),
             move |tx, node, &sp: &SpacerSnapshot| match eff_axis {
                 Axis::Vertical => {
+                    // PositionedCanvas already places items at full absolute `inset_top_px(main_offset)`
+                    // inside a `visual_total_px` canvas; setting `virtual_top_spacer` would double-subtract
+                    // `leading_px` in `ScrollOffsets::visual_shift_with`.
+                    let top_spacer = match eff_positioning {
+                        PositioningMode::FlowSpacers => Some(sp.leading_px),
+                        PositioningMode::PositionedCanvas => None,
+                    };
                     tx.edit::<Scroll>(node)
-                        .virtual_top_spacer(Some(sp.leading_px))
+                        .virtual_top_spacer(top_spacer)
                         .virtual_total_height(Some(sp.visual_total_px))
                         .virtual_total_width(None);
                 }

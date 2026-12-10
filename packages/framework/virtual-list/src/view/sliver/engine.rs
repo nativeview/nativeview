@@ -5,7 +5,7 @@ use core::ops::Range;
 use nativeview_reactive::{LocalSignal, batch, untrack};
 
 use crate::anchor::UserScrollState;
-use crate::estimator::{ItemKey, ItemType};
+use crate::estimator::{ItemKey, ItemType, LayoutSignature};
 use crate::layout::{Axis, Direction, ItemCatalog, ViewportGeometry};
 use crate::px::{Px16, Px16Sum};
 use crate::sliver::{
@@ -13,7 +13,7 @@ use crate::sliver::{
     SliverKind, SliverSlice, SliverSliceBuffers, SliverStickyPlacement,
 };
 use crate::view::engine::types::{
-    CallbackCatalog, ScrollCommand, advance_scroll_seq, resolve_key_index,
+    CallbackCatalog, CallbackSpanProvider, ScrollCommand, advance_scroll_seq, resolve_key_index,
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
@@ -209,10 +209,125 @@ impl SliverEngine {
         false
     }
 
-    pub(crate) fn sync(&mut self, signals: SliverSignals, emit_scroll_cmd: bool) {
+    pub(crate) fn resize_slivers_for_cross_axis(&mut self, new_cross: Px16) {
+        let count = self.coordinator.sliver_count();
+        let axis_u8 = self.config.axis.as_u8();
+        let vp_main = self.viewport_main_px16;
+        for i in 0..count {
+            let (span_cb, is_auto_measured) = match self.specs.get(i) {
+                Some(SliverRenderSpec::Items {
+                    get_col_span,
+                    fixed_item_size,
+                    ..
+                }) => (*get_col_span, fixed_item_size.is_none()),
+                _ => (None, false),
+            };
+            let mut extent_dirty = false;
+            if let Some(kind) = self.coordinator.sliver_mut(i) {
+                match kind {
+                    SliverKind::Linear { layout, sizes } => {
+                        if is_auto_measured {
+                            let sig = LayoutSignature::compute(
+                                new_cross,
+                                100,
+                                1,
+                                layout.config().gap_px16,
+                                axis_u8,
+                            );
+                            if sizes.set_layout_signature(sig) {
+                                extent_dirty = true;
+                            }
+                        }
+                    }
+                    SliverKind::Grid { layout, sizes } => {
+                        let cols_changed = layout.set_columns_for_width(new_cross, sizes);
+                        let sig_changed = if is_auto_measured {
+                            let cols_u16 = layout.active_columns().min(u16::MAX as usize) as u16;
+                            let sig = LayoutSignature::compute(
+                                new_cross,
+                                100,
+                                cols_u16,
+                                layout.config().main_gap_px16,
+                                axis_u8,
+                            );
+                            sizes.set_layout_signature(sig)
+                        } else {
+                            false
+                        };
+                        if cols_changed && let Some(cb) = span_cb {
+                            let p = CallbackSpanProvider { cb };
+                            layout.set_spans_from_provider(&p, sizes);
+                        } else if sig_changed {
+                            layout.sync(sizes);
+                        }
+                        extent_dirty = cols_changed || sig_changed;
+                    }
+                    SliverKind::Masonry { layout, sizes } => {
+                        let cols_changed = layout.set_columns_for_width(new_cross, sizes);
+                        let sig_changed = if is_auto_measured {
+                            let cols_u16 = layout.active_columns().min(u16::MAX as usize) as u16;
+                            let sig = LayoutSignature::compute(
+                                new_cross,
+                                100,
+                                cols_u16,
+                                layout.config().main_gap_px16,
+                                axis_u8,
+                            );
+                            sizes.set_layout_signature(sig)
+                        } else {
+                            false
+                        };
+                        if cols_changed && let Some(cb) = span_cb {
+                            let p = CallbackSpanProvider { cb };
+                            layout.set_spans_from_provider(&p, sizes);
+                        } else if sig_changed {
+                            layout.sync(sizes);
+                        }
+                        extent_dirty = cols_changed || sig_changed;
+                    }
+                    SliverKind::Custom { layout, sizes } => {
+                        let (cols_changed, _) =
+                            layout.on_cross_axis_resize(new_cross, sizes, None, 0, vp_main);
+                        let sig_changed = if is_auto_measured {
+                            let cols_u16 = layout.active_columns().min(u16::MAX as usize) as u16;
+                            let sig = LayoutSignature::compute(
+                                new_cross,
+                                100,
+                                cols_u16,
+                                Px16::ZERO,
+                                axis_u8,
+                            );
+                            sizes.set_layout_signature(sig)
+                        } else {
+                            false
+                        };
+                        if sig_changed {
+                            layout.sync_sizes(sizes);
+                        }
+                        extent_dirty = cols_changed || sig_changed;
+                    }
+                    SliverKind::Box { .. } | SliverKind::StickyHeader { .. } => {}
+                }
+            }
+            if extent_dirty {
+                let _ = self.coordinator.sync_sliver_extent(i);
+            }
+        }
+    }
+
+    pub(crate) fn sync(
+        &mut self,
+        signals: SliverSignals,
+        emit_scroll_cmd: bool,
+        allow_clamp_emit: bool,
+    ) {
         let total = self.coordinator.total_extent();
         let max_scroll = total.saturating_sub_px16(self.viewport_main_px16);
+        let prev_scroll = self.scroll_px16;
         self.scroll_px16 = self.scroll_px16.min(max_scroll);
+        let clamped = allow_clamp_emit
+            && self.viewport_main_px16.raw() > 0
+            && self.scroll_px16 != prev_scroll;
 
         self.sliver_lens_scratch.clear();
         for i in 0..self.coordinator.sliver_count() {
@@ -249,7 +364,7 @@ impl SliverEngine {
             });
         }
 
-        let next_cmd = if emit_scroll_cmd {
+        let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
             self.last_emitted_scroll = Some(self.scroll_px16);
             let target = self.scroll_px16.to_f32();
@@ -259,11 +374,17 @@ impl SliverEngine {
                     req_y: Some(target),
                     seq: self.req_seq,
                 },
-                Axis::Horizontal => ScrollCommand {
-                    req_x: Some(target),
-                    req_y: None,
-                    seq: self.req_seq,
-                },
+                Axis::Horizontal => {
+                    let signed = match self.config.direction {
+                        Direction::Ltr => target,
+                        Direction::Rtl => -target,
+                    };
+                    ScrollCommand {
+                        req_x: Some(signed),
+                        req_y: None,
+                        seq: self.req_seq,
+                    }
+                }
             }
         } else {
             untrack(|| signals.scroll_cmd.get())
@@ -313,6 +434,20 @@ impl SliverEngine {
                     );
                     if (untrack(|| sigs.main_offset.get()) - off).abs() > 1e-4 {
                         sigs.main_offset.set(off);
+                    }
+                    let next_fixed = match self.specs.get(active.sliver_index) {
+                        Some(
+                            SliverRenderSpec::Box {
+                                fixed_extent: true, ..
+                            }
+                            | SliverRenderSpec::StickyHeader {
+                                fixed_extent: true, ..
+                            },
+                        ) => Some(active.extent_px16.to_f32()),
+                        _ => None,
+                    };
+                    if untrack(|| sigs.fixed_extent.get()) != next_fixed {
+                        sigs.fixed_extent.set(next_fixed);
                     }
                     let pinned = self
                         .buffers
