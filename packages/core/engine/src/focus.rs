@@ -323,6 +323,15 @@ pub fn snapshot_focus_anchor<O: SemanticStyleOracle + ?Sized>(
             == Some(0);
 }
 
+/// Node reached from `anc` (`trail.last()`'s parent) by descending the recorded child indices
+/// of `trail` (innermost first), or `None` when the current tree is shallower or narrower.
+fn node_at_trail_path(store: &NodeStore, anc: NodeId, trail: &[(NodeId, usize)]) -> Option<NodeId> {
+    trail
+        .iter()
+        .rev()
+        .try_fold(anc, |cur, &(_, idx)| store.children(cur).get(idx).copied())
+}
+
 fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
@@ -342,7 +351,7 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
     {
         return Some(prev);
     }
-    for &(anc, old_idx) in &anchor.trail {
+    for (depth, &(anc, old_idx)) in anchor.trail.iter().enumerate() {
         if !store.is_live(anc)
             || oracle.is_subtree_display_none(store, anc)
             || is_subtree_closed_overlay(store, anc)
@@ -350,6 +359,13 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
             || !is_within_subtree(store, anc, scope_root)
         {
             continue;
+        }
+        // A re-rendered subtree (a keyless `Match` rebuild) puts the focused node's replacement
+        // at the same child-index path below the surviving ancestor: keep focus on it.
+        if let Some(same) = node_at_trail_path(store, anc, &anchor.trail[..=depth])
+            && is_focusable_node(store, oracle, same)
+        {
+            return Some(same);
         }
         let children = store.children(anc);
         let split = old_idx.min(children.len());
