@@ -161,7 +161,35 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
     NvNotificationsFlutterPlugin *instance = [[NvNotificationsFlutterPlugin alloc] initWithChannel:channel
                                                                                        eventChannel:events];
     [registrar addMethodCallDelegate:instance channel:channel];
+#if TARGET_OS_IPHONE
+    /* APNs token / remote push callbacks reach the core through the Flutter app delegate. */
+    [registrar addApplicationDelegate:instance];
+#endif
 }
+
+#if TARGET_OS_IPHONE
+- (void)application:(UIApplication *)application
+    didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
+    (void)application;
+    nv_notifications_apple_push_did_register((const uint8_t *)deviceToken.bytes, (size_t)deviceToken.length);
+}
+
+- (void)application:(UIApplication *)application
+    didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+    (void)application;
+    nv_notifications_apple_push_did_fail((int32_t)error.code);
+}
+
+- (BOOL)application:(UIApplication *)application
+    didReceiveRemoteNotification:(NSDictionary *)userInfo
+          fetchCompletionHandler:(void (^)(UIBackgroundFetchResult result))completionHandler {
+    (void)application;
+    /* Claim (and complete) only payloads the core turned into a `pushReceived` event. */
+    if (nv_notifications_apple_push_did_receive(userInfo) == 0u) return NO;
+    completionHandler(UIBackgroundFetchResultNewData);
+    return YES;
+}
+#endif
 
 - (instancetype)init {
     return [self initWithChannel:nil eventChannel:nil];
