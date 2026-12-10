@@ -3,6 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
+pub mod keyframes_card;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 pub mod state;

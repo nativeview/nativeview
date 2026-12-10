@@ -22,7 +22,7 @@ use crate::state::{MotionPreset, StagePose};
 /// Default desktop window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 720;
 /// Default desktop window height in logical pixels.
-pub const WINDOW_HEIGHT: u32 = 460;
+pub const WINDOW_HEIGHT: u32 = 600;
 
 /// Cropped straight RGBA8 pixel buffer of the laid-out `motion-stage-frame` interior.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +126,25 @@ pub fn crop_stage_interior(full_rgba: &[u8], rect: LayoutRect) -> Result<StageFr
     })
 }
 
+/// Renders and crops strictly to the interior of the node carrying `test_id`.
+pub fn render_test_id_interior(
+    surface: &mut ReactiveSurface,
+    backend: &mut SkiaBackend,
+    cpu: &mut CpuSkiaSurface,
+    frame_id: FrameId,
+    test_id: &str,
+) -> Result<StageFrame, String> {
+    let full = render_full_rgba(surface, backend, cpu, frame_id)?;
+    let node = surface
+        .store()
+        .find_by_test_id(test_id)
+        .ok_or_else(|| format!("{test_id} not found"))?;
+    let rect = backend
+        .visual_rect_of(surface.store(), node)
+        .ok_or_else(|| format!("{test_id} has no laid-out rect"))?;
+    crop_stage_interior(&full, rect)
+}
+
 /// Renders and crops strictly to the `motion-stage-frame` interior.
 pub fn render_stage_interior(
     surface: &mut ReactiveSurface,
@@ -133,15 +152,7 @@ pub fn render_stage_interior(
     cpu: &mut CpuSkiaSurface,
     frame_id: FrameId,
 ) -> Result<StageFrame, String> {
-    let full = render_full_rgba(surface, backend, cpu, frame_id)?;
-    let stage = surface
-        .store()
-        .find_by_test_id("motion-stage-frame")
-        .ok_or_else(|| "motion-stage-frame not found".to_string())?;
-    let rect = backend
-        .visual_rect_of(surface.store(), stage)
-        .ok_or_else(|| "motion-stage-frame has no laid-out rect".to_string())?;
-    crop_stage_interior(&full, rect)
+    render_test_id_interior(surface, backend, cpu, frame_id, "motion-stage-frame")
 }
 
 /// Dispatches a synthetic press on the node carrying `test_id`.
@@ -177,6 +188,10 @@ pub fn run_headless_smoke() -> Result<SmokeReport, String> {
     let mut surface = create_showcase_surface();
     let (mut backend, mut cpu) = create_headless_motion_backend()?;
     let mut frame = FrameId(1);
+    let _ = render_stage_interior(&mut surface, &mut backend, &mut cpu, frame)?;
+    frame = frame.next();
+    // Stop the infinite keyframe tiles so the stage alone decides when frames go idle.
+    let _ = press_test_id(&mut surface, "kf-toggle-play")?;
 
     let rest = render_stage_interior(&mut surface, &mut backend, &mut cpu, frame)?;
     frame = frame.next();

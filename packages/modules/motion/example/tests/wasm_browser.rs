@@ -78,3 +78,78 @@ fn motion_web_showcase_mounts_emits_css_transitions_and_tears_down() {
     assert_eq!(mount.child_element_count(), 0);
     mount.remove();
 }
+
+/// All CSS rules of every stylesheet in `document`, flattening `@layer` blocks, as `cssText`.
+fn all_css_rules(document: &web_sys::Document) -> Vec<String> {
+    fn walk(list: &web_sys::CssRuleList, out: &mut Vec<String>) {
+        for i in 0..list.length() {
+            let Some(rule) = list.item(i) else { continue };
+            if let Some(grouping) = rule.dyn_ref::<web_sys::CssGroupingRule>() {
+                out.push(rule.css_text());
+                walk(&grouping.css_rules().expect("nested rules"), out);
+            } else {
+                out.push(rule.css_text());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let sheets = document.style_sheets();
+    for i in 0..sheets.length() {
+        let Some(sheet) = sheets.item(i).and_then(|s| s.dyn_into::<web_sys::CssStyleSheet>().ok()) else {
+            continue;
+        };
+        if let Ok(rules) = sheet.css_rules() {
+            walk(&rules, &mut out);
+        }
+    }
+    out
+}
+
+#[wasm_bindgen_test]
+fn keyframe_presets_and_starting_style_compile_to_live_css() {
+    let window = web_sys::window().expect("window");
+    let document = window.document().expect("document");
+    let mount = document.create_element("div").expect("mount div");
+    mount.set_id("motion-kf-root");
+    document.body().expect("body").append_child(&mount).expect("append");
+    let handle = nativeview_motion_showcase::web_mount::mount_motion_showcase("motion-kf-root")
+        .expect("mount_motion_showcase");
+
+    for id in ["kf-spin", "kf-pulse", "kf-bounce", "kf-ping", "kf-custom"] {
+        let tile = document
+            .query_selector(&format!("[data-testid=\"{id}\"] > *"))
+            .expect("query tile")
+            .unwrap_or_else(|| panic!("{id} tile"));
+        let cs = window.get_computed_style(&tile).expect("cs").expect("cs present");
+        let name = cs.get_property_value("animation-name").expect("animation-name");
+        assert!(name.starts_with("nv-kf-") || name.starts_with('_'), "{id}: animation-name `{name}`");
+        let count = cs.get_property_value("animation-iteration-count").expect("count");
+        assert_eq!(count, "infinite", "{id}");
+    }
+    let rules = all_css_rules(&document);
+    assert!(rules.iter().any(|r| r.starts_with("@keyframes") && r.contains("rotate(360deg)")), "spin keyframes");
+    assert!(rules.iter().any(|r| r.contains("prefers-reduced-motion")), "reduced-motion overrides");
+
+    let mount_btn = document
+        .query_selector("[data-testid=\"kf-mount\"]")
+        .expect("query mount")
+        .expect("mount button")
+        .dyn_into::<web_sys::HtmlElement>()
+        .expect("HtmlElement");
+    mount_btn.click();
+    handle.flush();
+    let card = document
+        .query_selector("[data-testid=\"kf-entry-card\"]")
+        .expect("query card")
+        .expect("entry card mounted");
+    let rules = all_css_rules(&document);
+    assert!(
+        rules.iter().any(|r| r.starts_with("@starting-style") && r.contains("opacity: 0")),
+        "@starting-style rule present: {rules:?}"
+    );
+    let cs = window.get_computed_style(&card).expect("cs").expect("cs present");
+    assert_ne!(cs.get_property_value("transition-duration").expect("duration"), "0s");
+
+    drop(handle);
+    mount.remove();
+}

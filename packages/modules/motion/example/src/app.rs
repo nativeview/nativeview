@@ -11,6 +11,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
 
+use crate::keyframes_card::KeyframesCard;
 use crate::state::{MotionPreset, StagePose};
 
 /// Root interactive `view!` component exercising declarative `nv.motion` transitions.
@@ -98,7 +99,7 @@ pub fn MotionShowcaseApp() -> impl View {
                     let theme = use_theme();
                     TypedStyle::col()
                         .width_px(720.0)
-                        .height_px(460.0)
+                        .height_px(600.0)
                         .padding(16.0)
                         .gap(12.0)
                         .bg(theme.surface.base)
@@ -141,7 +142,7 @@ pub fn MotionShowcaseApp() -> impl View {
                 }
 
                 Text(
-                    "Declarative nv.motion transitions across Skia MotionDriver and Web CSS linear() springs.",
+                    "Declarative nv.motion transitions, @keyframes, and @starting-style across Skia MotionDriver and Web CSS.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
@@ -186,6 +187,8 @@ pub fn MotionShowcaseApp() -> impl View {
                         )
                     }
                 }
+
+                KeyframesCard()
 
                 Node(
                     style: TypedStyle::row()
