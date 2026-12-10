@@ -103,6 +103,13 @@ void test_about_pivot() {
   CHECK((Affine2D::translation(3, 4) * Affine2D::translation(-3, -4)).is_identity());
 }
 
+void test_inverse_map() {
+  const Affine2D m = read_row(12, -4, 1.5f, 0.5f, 30, 0.25f, 0.75f).matrix(80, 40);
+  float x = 0.0f, y = 0.0f;
+  CHECK(m.inverse_map(m.a * 17 + m.c * 33 + m.tx, m.b * 17 + m.d * 33 + m.ty, x, y) && near(x, 17) && near(y, 33));
+  CHECK(!read_row(0, 0, 0, 1, 0, 0.5f, 0.5f).matrix(80, 40).inverse_map(10, 10, x, y));
+}
+
 }  // namespace
 
 int main() {
@@ -112,6 +119,7 @@ int main() {
   test_origin_and_translate_compose();
   test_sealing();
   test_about_pivot();
+  test_inverse_map();
   if (g_failures != 0) {
     fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

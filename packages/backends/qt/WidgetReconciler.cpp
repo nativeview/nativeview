@@ -3,7 +3,6 @@
 #include <nv/qt/widget_internal.hpp>
 
 #include <QGraphicsEffect>
-#include <QGraphicsOpacityEffect>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
@@ -394,10 +393,12 @@ void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
   mark_scroll_extent(v.widget->parentWidget());  // a child's box moves its parent's extent
   if (v.scroll != nullptr) scroll_dirty_.insert(&v);  // the viewport may have resized
   v.local = node.local;
+  v.transform = node.transform;
   if (!v.top_layer) {
     v.widget->setGeometry(pixel_rect(node.local));
     if (v.scroll != nullptr) v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
   }
+  sync_layer_effect(v);  // the transform's origin follows the box
 }
 
 void NvQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node) {
@@ -419,17 +420,8 @@ void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node
   }
   v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
   if (parent != nullptr) v.widget->setVisible(v.visible);
-  const float opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
-  auto* effect = qobject_cast<QGraphicsOpacityEffect*>(v.widget->graphicsEffect());
-  if (opacity >= 0.999f) {
-    if (effect != nullptr) v.widget->setGraphicsEffect(nullptr);
-  } else {
-    if (effect == nullptr) {
-      effect = new QGraphicsOpacityEffect(v.widget);
-      v.widget->setGraphicsEffect(effect);
-    }
-    effect->setOpacity(static_cast<qreal>(opacity));
-  }
+  v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
+  sync_layer_effect(v);
 }
 
 void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) {
@@ -446,18 +438,8 @@ void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) 
   apply_box(v, node);
   if (v.shadow == nullptr) return;
   v.shadow->setVisible(parent != nullptr && v.visible);
-  auto* effect = qobject_cast<QGraphicsOpacityEffect*>(v.widget->graphicsEffect());
   v.shadow->setWindowOpacity(1.0);
-  if (effect != nullptr) {
-    auto* shadow_effect = qobject_cast<QGraphicsOpacityEffect*>(v.shadow->graphicsEffect());
-    if (shadow_effect == nullptr) {
-      shadow_effect = new QGraphicsOpacityEffect(v.shadow);
-      v.shadow->setGraphicsEffect(shadow_effect);
-    }
-    shadow_effect->setOpacity(effect->opacity());
-  } else {
-    v.shadow->setGraphicsEffect(nullptr);
-  }
+  sync_layer_effect(v);
 }
 
 // Modifier `PaintComponent`s draw on `NvQtNodeWidget` frames (`NativeKind::Node` / `Scroll`);

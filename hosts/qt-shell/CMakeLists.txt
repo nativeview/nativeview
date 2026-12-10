@@ -175,6 +175,7 @@ if(TARGET nv::backend_qt_quick)
     tests/quick/components.cpp
     tests/quick/button.cpp
     tests/quick/leaf_measure_pointer_parity.cpp
+    tests/quick/transform.cpp
   )
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
   nv_use_app_module_fixtures(nv_qt_quick_test nv_qt_fixture)

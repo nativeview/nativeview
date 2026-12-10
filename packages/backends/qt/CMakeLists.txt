@@ -16,6 +16,7 @@ if(NOT TARGET nv_backend_qt)
     include/nv/qt/widget.hpp
     Widget.cpp
     CustomWidgets.cpp
+    LayerEffect.cpp
     WidgetReconciler.cpp
     WidgetTopLayer.cpp
     include/nv/qt/window_manager.hpp

@@ -120,6 +120,10 @@ class NvQtForegroundWidget final : public QWidget {
   QtNodeView* view_;
 };
 
+/// Installs, updates or removes the `QGraphicsEffect` painting `v`'s opacity and `nv.transform`
+/// on its widget and outer-shadow sibling (LayerEffect.cpp).
+void sync_layer_effect(QtNodeView& v);
+
 /// Outer box shadows of a node, a sibling stacked right below it (a widget cannot paint outside
 /// its own rect). Transparent for input.
 class NvQtShadowWidget final : public QWidget {
@@ -150,6 +154,8 @@ struct QtNodeView {
   NvQtForegroundWidget* foreground = nullptr;  // optional `PaintLayer::Foreground` overlay above children
 
   NvLayoutRect local{};
+  host::Transform2D transform{};  // `nv.transform` and opacity, painted by `sync_layer_effect`
+  float opacity = 1.0f;
   int32_t z = 0;
   uint32_t order = 0u;  // index in the parent's scene children
   bool visible = true;

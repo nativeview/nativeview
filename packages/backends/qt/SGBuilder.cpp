@@ -322,12 +322,21 @@ NodeSG& ensure(RootSG& root, QuickNodeView& v, SceneGraphStats& stats) {
   return *v.sg;
 }
 
+/// `v`'s node matrix: its box at `pos` in the parent, then its `nv.transform` (the reference
+/// matrix over the box) in its own coordinates.
+QMatrix4x4 placement(const QuickNodeView& v, QPointF pos) {
+  QMatrix4x4 m;
+  m.translate(static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+  if (v.transform.is_identity()) return m;
+  const host::Affine2D a = v.transform.matrix(static_cast<float>(v.local.width()), static_cast<float>(v.local.height()));
+  return m * QMatrix4x4(a.a, a.c, 0.0f, a.tx, a.b, a.d, 0.0f, a.ty, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+}
+
 /// Returns `false` while `v`'s raster is stale (see `update_visual`).
 bool update_node(RootSG& root, QuickNodeView& v, QQuickWindow& window, SceneGraphStats& stats) {
   NodeSG& sg = ensure(root, v, stats);
-  QMatrix4x4 m;
   const QPointF pos = v.top_layer ? v.top_layer_pos : v.local.topLeft();
-  m.translate(static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+  const QMatrix4x4 m = placement(v, pos);
   if (sg.matrix() != m) sg.setMatrix(m);
   const qreal opacity = v.visible ? v.opacity : 0.0;
   if (sg.opacity->opacity() != opacity) sg.opacity->setOpacity(opacity);
@@ -413,8 +422,7 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NvQtQuickItem::Impl& impl, QQuickWi
       }
       if (ov.view->sg == nullptr && !update_node(*root, *ov.view, window, stats)) stale.push_back(ov.view);
       if (ov.view->sg != nullptr) {
-        QMatrix4x4 m;
-        m.translate(ov.item.x, ov.item.y);
+        const QMatrix4x4 m = placement(*ov.view, QPointF(ov.item.x, ov.item.y));
         if (ov.view->sg->matrix() != m) ov.view->sg->setMatrix(m);
         if (QSGNode* old = ov.view->sg->parent(); old != nullptr) old->removeChildNode(ov.view->sg);
         root->top_layer_container->appendChildNode(ov.view->sg);

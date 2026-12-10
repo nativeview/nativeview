@@ -57,7 +57,13 @@ bool passes_border_shape(const QuickNodeView& v, QPointF local) noexcept {
 QuickNodeView* pick_in(QuickNodeView& parent, QPointF p) {
   for (QuickNodeView* v : topmost_first(parent)) {
     if (!v->visible) continue;
-    const QPointF local = p - v->local.topLeft();
+    QPointF local = p - v->local.topLeft();
+    if (!v->transform.is_identity()) {  // hit where it paints: through the inverse `nv.transform`
+      const host::Affine2D m = v->transform.matrix(static_cast<float>(v->local.width()), static_cast<float>(v->local.height()));
+      float x = 0.0f, y = 0.0f;
+      if (!m.inverse_map(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y)) continue;
+      local = QPointF(x, y);
+    }
     if (!passes_clip_path(*v, local)) continue;
     const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= v->local.width() &&
                         local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0 &&

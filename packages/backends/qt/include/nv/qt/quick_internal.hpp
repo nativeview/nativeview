@@ -46,6 +46,7 @@ struct QuickNodeView {
   int32_t z = 0;
 
   QRectF local;  // relative to the parent's box (before its scroll offset)
+  host::Transform2D transform;  // `nv.transform`, composed into the node's `QSGTransformNode`
   bool top_layer = false;
   QPointF top_layer_pos;  // viewport origin when hoisted as an open top-layer overlay
   NodePaint paint;

@@ -32,6 +32,16 @@ struct Affine2D {
                     a * inner.c + c * inner.d,         b * inner.c + d * inner.d,
                     a * inner.tx + c * inner.ty + tx,  b * inner.tx + d * inner.ty + ty};
   }
+  /// The point mapping to `(x, y)` (`affine_inverse_map_point`): `false` for a singular matrix
+  /// (a zero scale), which hit-tests nothing.
+  [[nodiscard]] bool inverse_map(float x, float y, float& out_x, float& out_y) const noexcept {
+    const float det = a * d - b * c;
+    if (!std::isfinite(det) || std::fabs(det) < 1e-8f) return false;
+    const float dx = x - tx, dy = y - ty;
+    out_x = (d * dx - c * dy) / det;
+    out_y = (-b * dx + a * dy) / det;
+    return std::isfinite(out_x) && std::isfinite(out_y);
+  }
   [[nodiscard]] static Affine2D translation(float x, float y) noexcept { return Affine2D{1.0f, 0.0f, 0.0f, 1.0f, x, y}; }
   /// The same mapping expressed around pivot `(px, py)` instead of the box origin:
   /// `T(-p) * M * T(p)` (a `CALayer` / `QQuickItem` transform applied about its anchor).

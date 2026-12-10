@@ -612,6 +612,7 @@ void test_shadow_bounds() {
 void nv_test_qt_quick_text_input_spans();
 void nv_test_qt_quick_components();
 void nv_test_qt_quick_button();
+void nv_test_qt_quick_transform();
 void nv_test_qt_quick_leaf_measure_pointer_parity();
 
 int main(int argc, char** argv) {
@@ -631,6 +632,7 @@ int main(int argc, char** argv) {
   nv_test_qt_quick_svg();
   nv_test_qt_quick_components();
   nv_test_qt_quick_button();
+  nv_test_qt_quick_transform();
   nv_test_qt_quick_leaf_measure_pointer_parity();
   std::cout << "nv_qt_quick_test: ok\n";
   return 0;

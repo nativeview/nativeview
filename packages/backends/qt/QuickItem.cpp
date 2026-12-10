@@ -323,6 +323,7 @@ void NvQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry
   const QRectF content = qrect(node.content);
   const bool repaint = local.size() != v.local.size() || content != v.paint.content_box;
   v.local = local;
+  v.transform = node.transform;
   v.paint.content_box = content;
   if (repaint) {
     bump_paint(v);  // re-rasterized at the new size (text re-wraps in the new content box)
@@ -336,6 +337,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   const QRectF local = qrect(node.local);
   if (local.size() != v.local.size()) repaint = true;
   v.local = local;
+  v.transform = node.transform;
   if (v.parent != nullptr && v.z != node.visual.z_index) {  // paint order of the siblings changed
     mark_children_dirty(*v.parent);
     mark_dirty(*v.parent);
