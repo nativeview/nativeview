@@ -8,7 +8,7 @@ plugins {
 group = "io.github.nativeview"
 
 val nvNotificationsFlutterLocalDev =
-    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+    providers.gradleProperty("nativeviewLocalDev").orNull?.toBoolean() == true
 
 val nvNotificationsStandaloneGradleTest =
     findProperty("nativeviewStandaloneGradleTest")?.toString()?.toBoolean() == true
@@ -47,8 +47,18 @@ configure<LibraryExtension> {
     }
 
     if (nvNotificationsFlutterLocalDev) {
-        // The compiled-in host's receivers (actions, alarms, boot) and POST_NOTIFICATIONS.
-        sourceSets.getByName("main").manifest.srcFile("../../android/src/main/AndroidManifest.xml")
+        // Compile the capability's Android sources and host-java straight from the repo checkout.
+        // Source-set directories (not `variant.sources`) reach every compiler: AGP 9 built-in Kotlin
+        // with or without product flavors, and KGP on AGP 8, which never reads `sources.kotlin`.
+        sourceSets.getByName("main") {
+            kotlin.directories += "../../android/src/main/kotlin"
+            java.directories += listOf(
+                "../../android/src/main/java",
+                "../../../../core/host-java/src/main/java",
+            )
+            // The compiled-in host's receivers (actions, alarms, boot) and POST_NOTIFICATIONS.
+            manifest.srcFile("../../android/src/main/AndroidManifest.xml")
+        }
     }
 
     testOptions {
@@ -69,17 +79,6 @@ configure<LibraryExtension> {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
-if (nvNotificationsFlutterLocalDev) {
-    // Compile the capability's Android sources and host-java straight from the repo checkout.
-    androidComponents.onVariants { variant ->
-        listOf(
-            "../../android/src/main/java",
-            "../../android/src/main/kotlin",
-            "../../../../core/host-java/src/main/java",
-        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
     }
 }
 

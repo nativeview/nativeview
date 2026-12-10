@@ -1,13 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.SEND" />
-            <data android:mimeType="*/*" />
-        </intent>
-        <intent>
-            <action android:name="android.intent.action.SEND_MULTIPLE" />
-            <data android:mimeType="*/*" />
-        </intent>
-    </queries>
-</manifest>
+<!-- `<queries>` come from nativeview-share-android's manifest (merged from the dependency, or used
+     directly as this plugin's manifest in nativeviewLocalDev builds). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

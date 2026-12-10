@@ -8,7 +8,7 @@ plugins {
 group = "io.github.nativeview"
 
 val nvShareFlutterLocalDev =
-    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+    providers.gradleProperty("nativeviewLocalDev").orNull?.toBoolean() == true
 
 val nvShareStandaloneGradleTest =
     findProperty("nativeviewStandaloneGradleTest")?.toString()?.toBoolean() == true
@@ -46,6 +46,21 @@ configure<LibraryExtension> {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    if (nvShareFlutterLocalDev) {
+        // Compile the capability's Android sources and host-java straight from the repo checkout.
+        // Source-set directories (not `variant.sources`) reach every compiler: AGP 9 built-in Kotlin
+        // with or without product flavors, and KGP on AGP 8, which never reads `sources.kotlin`.
+        sourceSets.getByName("main") {
+            kotlin.directories += "../../android/src/main/kotlin"
+            java.directories += listOf(
+                "../../android/src/main/java",
+                "../../../../core/host-java/src/main/java",
+            )
+            // The compiled-in host's ACTION_SEND / ACTION_SEND_MULTIPLE `<queries>`.
+            manifest.srcFile("../../android/src/main/AndroidManifest.xml")
+        }
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -63,17 +78,6 @@ configure<LibraryExtension> {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
-    }
-}
-
-if (nvShareFlutterLocalDev) {
-    // Compile the capability's Android sources and host-java straight from the repo checkout.
-    androidComponents.onVariants { variant ->
-        listOf(
-            "../../android/src/main/java",
-            "../../android/src/main/kotlin",
-            "../../../../core/host-java/src/main/java",
-        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
     }
 }
 

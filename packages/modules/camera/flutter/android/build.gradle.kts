@@ -7,7 +7,7 @@ plugins {
 }
 
 val nvCameraFlutterLocalDev =
-    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+    providers.gradleProperty("nativeviewLocalDev").orNull?.toBoolean() == true
 
 val nvCameraFlutterVersion: String = providers.gradleProperty("nativeviewVersion").orNull
     ?.takeIf { it.isNotBlank() }
@@ -35,6 +35,16 @@ configure<LibraryExtension> {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    if (nvCameraFlutterLocalDev) {
+        // Compile the capability's Android sources and host-java straight from the repo checkout.
+        // Source-set directories (not `variant.sources`) reach every compiler: AGP 9 built-in Kotlin
+        // with or without product flavors, and KGP on AGP 8, which never reads `sources.kotlin`.
+        sourceSets.getByName("main") {
+            kotlin.directories += "../../android/src/main/kotlin"
+            java.directories += "../../../../core/host-java/src/main/java"
+        }
+    }
 }
 
 kotlin {
@@ -44,16 +54,9 @@ kotlin {
 }
 
 if (nvCameraFlutterLocalDev) {
-    // Compile the capability's Android sources and host-java straight from the repo checkout.
-    androidComponents.onVariants { variant ->
-        listOf(
-            "../../android/src/main/kotlin",
-            "../../../../core/host-java/src/main/java",
-        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
-    }
     // Flutter renders live camera preview via TextureRegistry.SurfaceProducer, not Compose.
     tasks.withType<KotlinCompile>().configureEach {
-        exclude("**/AndroidCameraPreviewBinders.kt")
+        exclude("**/io/github/nativeview/camera/AndroidCameraPreviewBinders.kt")
     }
 }
 

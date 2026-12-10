@@ -9,7 +9,7 @@ plugins {
 group = "io.github.nativeview"
 
 val nvWebViewFlutterLocalDev =
-    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+    providers.gradleProperty("nativeviewLocalDev").orNull?.toBoolean() == true
 
 val nvWebViewStandaloneGradleTest =
     findProperty("nativeviewStandaloneGradleTest")?.toString()?.toBoolean() == true
@@ -47,6 +47,19 @@ configure<LibraryExtension> {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    if (nvWebViewFlutterLocalDev) {
+        // Compile the capability's Android sources and host-java straight from the repo checkout.
+        // Source-set directories (not `variant.sources`) reach every compiler: AGP 9 built-in Kotlin
+        // with or without product flavors, and KGP on AGP 8, which never reads `sources.kotlin`.
+        sourceSets.getByName("main") {
+            kotlin.directories += "../../android/src/main/kotlin"
+            java.directories += listOf(
+                "../../android/src/main/java",
+                "../../../../core/host-java/src/main/java",
+            )
+        }
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -69,14 +82,6 @@ kotlin {
 }
 
 if (nvWebViewFlutterLocalDev) {
-    // Compile the capability's Android sources and host-java straight from the repo checkout.
-    androidComponents.onVariants { variant ->
-        listOf(
-            "../../android/src/main/kotlin",
-            "../../android/src/main/java",
-            "../../../../core/host-java/src/main/java",
-        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
-    }
     // Flutter hosts WebView via PlatformView rather than nativeview-backend-android's Component binder.
     tasks.withType<KotlinCompile>().configureEach {
         exclude("**/io/github/nativeview/webview/Component.kt")
