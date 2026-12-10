@@ -49,6 +49,24 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **TV, Watch & Spatial Platform Backends — Physical On-Device Tizen/webOS Follow-Ups (`f08be669` landed)**
   - Engine (`nativeview-tv`), backend key interceptor, `nativeview-tv-web` controller, Kitchen Sink `?tv=1` / `#nv-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad.mjs`), Android TV Activity Back/Gamepad-B forwarding (Robolectric verified), and Apple TV `tvOS` remote/Menu/spatial-focus tests + `AppleTVSimulator` SDK compile checks are landed; remaining: physical on-device Tizen/webOS hardware validation.
 
+- [ ] **Per-Side Borders, Border Styles & Per-Corner Radii**
+  - Extend `Visual` (or add a sparse border table to keep `Visual` compact) with independent per-side border widths/colors (`top`/`right`/`bottom`/`left`), non-solid border styles (`dashed`, `dotted`), and independent per-corner radii (`top-left`/`top-right`/`bottom-right`/`bottom-left`) across `TypedStyle`, `tw!`/`class:`, Web CSS, Skia, C++20/GTK4/Qt 6/Windows, Apple AppKit/UIKit/SwiftUI, Android Views/Compose, and Dart/Flutter.
+
+- [ ] **Element Visual Effects & 3D / Skew Transforms**
+  - Add element-level CSS `filter` (`blur`, `drop-shadow`, `grayscale`, `brightness`, `saturate`), `mix-blend-mode`, alpha/luminance `mask-image`, `conic-gradient`, arbitrary SVG path `clip-path: path(...)`, and 3D/skew transforms (`skew`, `perspective`, `rotateX`/`rotateY`, `translateZ`, `backface-visibility`) with all-platform host parity.
+
+- [ ] **Cross-Platform Selectable Text (`SelectionArea`)**
+  - Wire `Typography::user_select` beyond Web and Apple (`AppKit`/`UIKit`) onto Skia, Android/Compose, GTK4, Qt 6, Windows, and Flutter, and add a cross-paragraph selection controller supporting drag selection across multiple `text {}` nodes, word/line double/triple click, selection highlight rects, touch selection handles, and `Cmd/Ctrl+C` clipboard copy.
+
+- [ ] **Inline Embedded Widgets in Text (`WidgetSpan`) & OpenType Feature Tags**
+  - Extend `Typography` and `ParagraphStore` with OpenType `font-feature-settings` (`tnum`, `liga`, `zero`, `ss01`, etc., alongside existing `font_variations`) and inline embedded widget boxes (`Display::InlineBlock` / `WidgetSpan`) flowing inside wrapping text paragraphs across all hosts.
+
+- [ ] **Composable Multi-Touch Gesture Recognizers**
+  - Extend `GestureArena` beyond its closed 4-member `CoreRecognizer` (`Tap`, `CapturePan`, `ScrollDrag`, `ContextMenu`) + standalone `PinchTransformRecognizer` with `DoubleTap`, `Swipe`/`Fling`, two-finger `Rotate`, simultaneous vs. exclusive gesture composition, and an extension seam for custom recognizers.
+
+- [ ] **Layout `subgrid` & Runtime `calc()` / `min()` / `max()` / `clamp()`**
+  - Wire CSS `subgrid` and dynamic layout-time math expressions (`calc()`, `min()`, `max()`, `clamp()`) through core `Layout` tables and native Taffy/Yoga layout engines.
+
 ---
 
 ## P1 — UI & OS Capability Maturity (from [progress.json](./progress.json))
@@ -67,7 +85,29 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NV gains vertical writing modes.
 
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
-  - The remaining 4 pure-L0 stub crates (`audio`, `fonts`, `location`, `sensors`) were deleted in Step 1 Part B because they had zero real OS implementations (`notifications`, `share`, and `web-auth` were re-introduced with real OS APIs in `packages/modules/{notifications,share,web-auth}`). Re-introduce each remaining module only when backed by real OS APIs (CoreAudio/WASAPI/AAudio, CoreText/DirectWrite/Fontconfig, CoreLocation/FusedLocation, CoreMotion/SensorManager) and verified on real targets.
+  - The remaining 4 pure-L0 stub crates (`audio`, `fonts`, `location`, `sensors`) were deleted in Step 1 Part B because they had zero real OS implementations (`notifications`, `share`, and `web-auth` were re-introduced with real OS APIs in `packages/modules/{notifications,share,web-auth}`). Re-introduce each remaining module only when backed by real OS APIs (`audio`: low-latency SFX, mic capture, background playback with OS Now Playing / `MediaSession` lockscreen controls via CoreAudio/WASAPI/AAudio; `fonts`: CoreText/DirectWrite/Fontconfig; `location` + native Maps view: CoreLocation/FusedLocation + `MKMapView`/MapLibre/Google Maps; `sensors`: CoreMotion/SensorManager) and verified on real targets.
+
+- [ ] **Production OS Capabilities — Permissions, Biometrics, Connectivity, Remote Push, Drag-Out, Printing, Vector Animation & Lifecycle**
+  - **Unified `permissions` module**: single cross-platform API to check/request/observe OS permissions (`camera`, `microphone`, `location`, `notifications`, `photos`, `contacts`, `bluetooth`) + `open_app_settings()`, replacing duplicated per-platform permission wiring in `camera` and `notifications`.
+  - **Biometrics & Passkeys (`biometrics`)**: Face ID / Touch ID (`LocalAuthentication`), Android `BiometricPrompt`, Windows Hello, Linux `fprintd`/polkit, and native WebAuthn/Passkeys integration alongside `secure-store` and `web-auth`.
+  - **Network Reachability (`network`)**: reactive online/offline, Wi-Fi/cellular/ethernet, and metered/constrained connectivity state (`NWPathMonitor`, `ConnectivityManager`, `navigator.onLine`) for offline-first `nativeview-sync` apps.
+  - **Remote Push Notifications**: extend `packages/modules/notifications` (currently local-only) with APNs / FCM / Web Push device-token registration, silent background push, and tap-to-deep-link routing into `nativeview-router`.
+  - **System Cross-App Drag-Out**: native OS drag source (`NSDraggingSession`, Win32 `DoDragDrop`, Android `startDragAndDrop`, `gtk_drag_source`) with custom drag preview for dragging files, images, and text out of NativeView into external OS apps.
+  - **Native Printing & Print Preview**: OS print dialogs and paginated output (`NSPrintOperation`, `UIPrintInteractionController`, Android `PrintManager`, Win32 `PrintDlg`, `window.print()`).
+  - **Vector Animation (`lottie` / `rive`)**: designer-authored vector animation playback module across all hosts.
+  - **App Lifecycle & Distribution Hooks**: background task scheduling (`BGTaskScheduler` / `WorkManager`), auto-update hooks (Sparkle / WinSparkle / Play In-App Updates), crash/ANR symbolication hooks, and In-App Purchases (StoreKit 2 / Play Billing).
+
+- [ ] **Auto-Measured Dynamic `VirtualList`, Masonry & 2D Slivers**
+  - Add automatic post-layout row-height measurement feedback into `VirtualList`'s `FenwickHeightTree` (paired with `ScrollMaintain` so prepends and dynamic height changes never jump without caller-estimated heights), plus horizontal, masonry, and 2D virtualized grid support.
+
+- [ ] **WYSIWYG / Block Rich-Text Editor Primitive**
+  - Build an editable rich-text / block editor primitive in `nativeview-ui` supporting inline styled runs, links, mentions, embedded blocks, IME composition across formatted runs, HTML/Markdown clipboard paste, and undo/redo (complementary to source-mode `MarkdownInput`).
+
+- [ ] **Developer Experience — IDE/LSP, Standalone DevTools, Public UI Testing SDK & Starter Templates**
+  - **IDE / LSP extension (`view!`, `class:`, `tw!`, `recipe!`)**: language server and VS Code / Zed / Neovim integration reusing `nativeview-style-syntax` for class and semantic-token autocomplete, hover resolved-value previews, inline color swatches, and instant typo diagnostics.
+  - **Detached Remote DevTools App**: standalone DevTools UI attaching over WebSocket to any live host (iOS, Android, Desktop, Web) for live `NodeStore` tree + computed style/token editing, reactive `Signal`/`Memo`/`Effect` dependency graph ("why did this re-run?"), frame-time/layout/paint/GPU flamegraphs, texture/font atlas memory diagnostics, and side-by-side internal vs. OS accessibility tree inspection.
+  - **Public App-Developer UI Testing SDK (`nv test` / `TestDriver`)**: ergonomic public test driver with semantic queries (`find_by_role`, `find_by_label`, `find_by_text`, `find_by_test_id`), user input actions (`tap`, `double_tap`, `drag`, `scroll`, `type_text`, `press_key`), deterministic virtual clock for `motion` springs and timers, built-in `nativeview_ui::audit` WCAG/a11y assertions, and cross-host golden diffing.
+  - **Opinionated `nv new` Starter Templates**: runnable templates for desktop workspace, mobile consumer, and fullstack SSR apps exercising real modules end-to-end.
 
 - [ ] **Native `WebView` & `VideoPlayer` Desktop Runtime QA (Windows / Linux GTK / Qt)**
   - Real adapters are landed in `packages/modules/{webview,video}/{gtk,qt,windows}` (`WebKitGTK 6.0` / `GStreamer 1.0`, `Qt6WebEngineWidgets` / `Qt6MultimediaWidgets`, dynamic `WebView2Loader.dll` / `mfplay.dll` COM) with ASan/UBSan C++20/GTK4/Qt 6/portable-Windows tests and MinGW-w64 GCC 16 `-Wall -Wextra -Werror` cross-compilation (`6bf4f7e2a`, `e1fc32a5b`). Remaining work is live runtime execution on a Linux desktop with `webkitgtk-6.0`/`gstreamer-1.0`/`Qt6WebEngineWidgets`/`Qt6MultimediaWidgets` installed and on Windows (`samuel-pc`) with live Edge WebView2 / Media Foundation runtimes.
@@ -109,6 +149,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Desktop TurboModule & host-component import (`nv codegen import-rn`)**: emit Rust/C++ adapters for `react-native-gpui` TurboModules (`react-native-gpui-modules`) without booting Hermes/JS, and wire `nv.native_component` slot factories when hosted inside `react-native-gpui`.
   - **Optional standalone GPUI backend (demand-gated)**: evaluate a standalone `StoreBackend` / `NvSceneView` GPUI host only if a real user workload justifies full all-platform module-leaf parity (`canvas`, `svg`, `charts`, `blur`, `video`, `text-input`, `inspector`, `gpu-canvas`) and `Placement-Growth` approval.
   - **Pre-design upstream inspection (completed)**: inspected `streetwriters/Loom` (`0.89.0-rc.4`, alpha, MIT: Android & iOS first-class, desktop via `GpuiLoomHost` macOS-only so far, consumes stock Fabric `ComponentDescriptorRegistry` via `LoomCompatNode`, Itanium-RTTI `isPlainCodegenComponent` caveat on MSVC) and `streetwriters/react-native-gpui` (`0.87.0-alpha.6`, git-only `gpui-fast` fork, Rust 1.98+ MSRV; forbids `measured: true` + `container: true` together so foreign RN child-slot islands use `NativeRoot` + `NativeSlot`; pure-Rust `rn-gpui-module` depends only on `futures` with zero Hermes/C++/`gpui-fast`, unlocking ~18 desktop OS TurboModules). Confirmed standalone GPUI backend stays strictly demand-gated due to upstream alpha churn, unverified Windows/Linux Loom builds, and full module-leaf parity cost.
+
+- [ ] **GPU Renderer Evolution — Skia PSO Warmup & Pure-Rust `wgpu` / Vello Evaluation**
+  - Add startup Skia shader/PSO warmup and persistent pipeline caching to eliminate first-frame Metal/Vulkan/DX12 hitches, and evaluate a pure-Rust GPU backend (`wgpu` / Vello) long-term for smaller binaries and zero C++ toolchain friction.
+
+- [ ] **Web WASM Bundle Size & Route-Level Code Splitting**
+  - Add automated WASM bundle-size budgets in `nv build --target web` along with route-level lazy chunking and streaming SSR island hydration splitting so large web apps keep initial downloads small.
 
 ---
 
