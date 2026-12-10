@@ -146,6 +146,16 @@ pub struct GestureCore {
     viewport: [f32; 2],
     block_menu: bool,
     stale: bool,
+    /// The surface the engine's command queue is published for (view-layer manual gestures).
+    published: Option<SurfaceId>,
+}
+
+impl Drop for GestureCore {
+    fn drop(&mut self) {
+        if let Some(surface) = self.published {
+            self.engine.commands().unpublish(surface);
+        }
+    }
 }
 
 impl GestureCore {
@@ -161,6 +171,7 @@ impl GestureCore {
             viewport: [0.0; 2],
             block_menu: false,
             stale: false,
+            published: None,
         }
     }
 
@@ -271,6 +282,12 @@ impl GestureCore {
         hit: Option<NodeId>,
         f: impl FnOnce(&mut GestureEngineState, &mut WebGestureHost<'_>),
     ) {
+        if self.published != Some(surface) {
+            if let Some(old) = self.published.replace(surface) {
+                self.engine.commands().unpublish(old);
+            }
+            self.engine.commands().publish(surface);
+        }
         let Self {
             scene,
             engine,
