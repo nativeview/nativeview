@@ -1,6 +1,6 @@
 name: nativeview_media_picker_dart
 description: >-
-  Direct-FFI MediaPicker host leaf for Dart/Flutter (serviceId 0x0021).
+  Direct-FFI MediaPicker host leaf for Dart/Flutter (serviceId 0x0022).
 version: 0.1.0
 publish_to: none
 

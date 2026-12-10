@@ -31,7 +31,7 @@ fn sample_photo(id: &str) -> PickedMedia {
 
 #[test]
 fn slot_and_table_contract() {
-    assert_eq!(SLOT_MEDIA_PICKER.raw(), 14);
+    assert_eq!(SLOT_MEDIA_PICKER.raw(), 15);
     assert_eq!(
         MediaPicker::DESC.events_word,
         nativeview_abi::table::NO_VAL_WORD

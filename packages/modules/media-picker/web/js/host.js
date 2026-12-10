@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * Browser implementation of the `MediaPicker` hybrid module (`impl = "host"`, `0x0021`).
+ * Browser implementation of the `MediaPicker` hybrid module (`impl = "host"`, `0x0022`).
  *
  * - Tier 1 modal zero-permission photo/video selection: `<input type="file" accept="..." multiple?>`
  * - Tier 1 zero-permission system camera sheet: `<input type="file" accept="image/*|video/*" capture="environment|user">`

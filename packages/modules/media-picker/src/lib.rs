@@ -1,5 +1,5 @@
 //! Zero-permission native photo/video picker, embedded inline picker view, and system camera
-//! capture (`packages/modules/media-picker`, `NV_MOD_MEDIA_PICKER_SERVICE_ID = 0x0021`,
+//! capture (`packages/modules/media-picker`, `NV_MOD_MEDIA_PICKER_SERVICE_ID = 0x0022`,
 //! `SLOT_MEDIA_PICKER`).
 //!
 //! Splits media picking into two composable tiers:

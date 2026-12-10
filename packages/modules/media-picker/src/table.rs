@@ -2,7 +2,7 @@
 //! (`"nv.media_picker"`, 0 commands, 0 table events).
 //!
 //! All picker lifecycle, modal selection, system camera capture, continuous deselection, and
-//! push events live on the Direct-FFI control plane (`src/spec.rs`, `0x0021`). This table
+//! push events live on the Direct-FFI control plane (`src/spec.rs`, `0x0022`). This table
 //! carries only the presentation binding (`picker_id`, `border_radius_dp`, `interactive`).
 
 use nativeview_store::NvTable;
