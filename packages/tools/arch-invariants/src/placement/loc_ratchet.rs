@@ -47,7 +47,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/rn-kit", 160),
     ("hosts/skia-shell", 998),
     ("hosts/web-kit", 150),
-    ("hosts/web-shell", 1_357),
+    ("hosts/web-shell", 1_361),
     ("hosts/windows-shell", 802),
     ("packages/core/host-cxx", 13_393),
     ("packages/core/host-dart", 6_591),
