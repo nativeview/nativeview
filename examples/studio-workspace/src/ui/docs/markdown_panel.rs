@@ -16,12 +16,12 @@ use nativeview_markdown::{
 };
 use nativeview_reactive::{LocalSignal, untrack};
 use nativeview_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant};
-use nativeview_view::{AnyView, Match, Prop, View, component, view};
+use nativeview_view::{AnyView, Match, ModifierList, Prop, View, component, view};
 
 use super::{doc_pill_class, doc_pill_style};
 use crate::direct_host;
 use crate::ui::store::{StudioStore, use_studio};
-use crate::ui::style::use_studio_style;
+use crate::ui::style::{scroll_mod, use_studio_style};
 
 /// Display mode of [`DocMarkdownPanel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,9 +151,14 @@ pub(super) fn DocMarkdownPanel(compact: Prop<bool>) -> impl View {
         Card(
             variant: CardVariant::Outlined,
             test_id: "doc-markdown-preview",
-            class: "w-full shrink-0 p-2 gap-1.5 bg-sunken rounded-md border border-accent-foreground",
+            // Bounded and scrollable: a long document's split editor never pushes Apply and the
+            // block list out of the fixed-height workspace column.
+            with: ModifierList::new().with(scroll_mod()),
+            class: "w-full shrink min-h-[160px] max-h-[65%] p-2 gap-1.5 bg-sunken rounded-md border border-accent-foreground",
             nv_style: move || use_studio_style().xray_control(),
         ) {
+            // Natural-height content scrolled by the bounded card (never squeezed by it).
+            Node(class: "w-full shrink-0 flex-col gap-1.5") {
             Node(class: "w-full flex-row justify-between items-center gap-1.5") {
                 Text(
                     move || mode.get().heading(),
@@ -236,8 +241,10 @@ pub(super) fn DocMarkdownPanel(compact: Prop<bool>) -> impl View {
                                     ) {
                                         "Revert"
                                     }
+                                    // Emphasis comes from the active pill (accent fill); a
+                                    // `Primary` label is dark ink made for the bright primary fill.
                                     Button(
-                                        variant: ButtonVariant::Primary,
+                                        variant: ButtonVariant::Secondary,
                                         size: ButtonSize::Sm,
                                         test_id: "doc-md-apply",
                                         accessibility_label: "Apply Markdown source to document blocks",
@@ -254,6 +261,7 @@ pub(super) fn DocMarkdownPanel(compact: Prop<bool>) -> impl View {
                     )),
                 },
             )}
+            }
         }
     }
 }

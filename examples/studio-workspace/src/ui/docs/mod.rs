@@ -230,7 +230,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
             Node(
                 test_id: "docs-blocks-list",
                 with: scroll_mod(),
-                class: "w-full flex-1 flex-col gap-2",
+                class: "w-full flex-1 min-h-[120px] flex-col gap-2",
                 style: move || use_studio_style().xray_row(),
             ) {
                 {For::new(
