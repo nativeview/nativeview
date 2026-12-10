@@ -188,7 +188,7 @@ fn cove_cards_svg_parses_and_rasterizes_through_usvg_and_tiny_skia() {
     let mut has_coral = false;
     let mut has_pearl = false;
     let mut has_dark_dot = false;
-    for px in data.chunks_exact(4) {
+    for &px in data.as_chunks::<4>().0 {
         let (r, g, b, a) = (px[0], px[1], px[2], px[3]);
         if a > 200 {
             non_transparent += 1;
