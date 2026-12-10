@@ -3,10 +3,7 @@
 /// sync/echo tracker ([NvControlledSelection]) for `nv.text_input` (VM + `dart2js` safe).
 library;
 
-/// Sentinel written into `payload[2]` when `payload[0..2]` carry an explicit [NvTextSelection]
-/// (`[anchorUtf8, focusUtf8, 1, 0, 0, 0]`), distinguishing explicit `(0, 0)` caret reports from
-/// zero-filled legacy payloads.
-const int nvTextInputEventSelectionPresent = 1;
+import 'nv_text_input_selection_policy.generated.dart';
 
 /// Directional UTF-8 byte selection range inside an `nv.text_input` buffer.
 ///
@@ -76,21 +73,22 @@ final class NvTextSelection {
 }
 
 /// Encodes [selection] into the 6-word inline `NvEvent` payload
-/// (`[anchorUtf8, focusUtf8, nvTextInputEventSelectionPresent, 0, 0, 0]`).
+/// (`[anchorUtf8, focusUtf8, NvTextInputSelectionPolicy.textInputEventSelectionPresent, 0, 0, 0]`).
 List<int> encodeTextInputSelectionPayload(NvTextSelection selection) => <int>[
       selection.anchor & 0xFFFFFFFF,
       selection.focus & 0xFFFFFFFF,
-      nvTextInputEventSelectionPresent,
+      NvTextInputSelectionPolicy.textInputEventSelectionPresent,
       0,
       0,
       0,
     ];
 
 /// Decodes an explicit [NvTextSelection] from a 6-word inline `NvEvent` payload, returning `null`
-/// when [payload] is absent, shorter than 3 words, or `payload[2] != nvTextInputEventSelectionPresent`.
+/// when [payload] is absent, shorter than 3 words, or `payload[2]` is not
+/// [NvTextInputSelectionPolicy.textInputEventSelectionPresent].
 NvTextSelection? decodeTextInputSelectionPayload(List<int>? payload) {
   if (payload == null || payload.length < 3) return null;
-  if ((payload[2] & 0xFFFFFFFF) != nvTextInputEventSelectionPresent) return null;
+  if ((payload[2] & 0xFFFFFFFF) != NvTextInputSelectionPolicy.textInputEventSelectionPresent) return null;
   return NvTextSelection(payload[0] & 0xFFFFFFFF, payload[1] & 0xFFFFFFFF);
 }
 

@@ -62,7 +62,7 @@ void test_payload_codec_and_clamp() {
   const std::array<uint32_t, 6> zero_filled{};
   assert(!decode_selection_payload(zero_filled).has_value());
   const auto p00 = encode_selection_payload({0u, 0u});
-  assert(p00[0] == 0u && p00[1] == 0u && p00[2] == kTextInputEventSelectionPresent);
+  assert(p00[0] == 0u && p00[1] == 0u && p00[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
   const auto d00 = decode_selection_payload(p00);
   assert(d00.has_value() && d00->is_collapsed() && d00->anchor == 0u);
   const auto d_rev = decode_selection_payload(encode_selection_payload({10u, 3u}));

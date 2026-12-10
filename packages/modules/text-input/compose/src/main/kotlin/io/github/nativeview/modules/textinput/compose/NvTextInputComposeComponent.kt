@@ -35,6 +35,7 @@ import io.github.nativeview.modules.textinput.NvControlledText
 import io.github.nativeview.modules.textinput.NvTextInputHints
 import io.github.nativeview.modules.textinput.NvTextInputSelection
 import io.github.nativeview.modules.textinput.NvTextInputSpans
+import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputMode
 
@@ -244,7 +245,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     nodeId = node.id,
                     p0 = selScratch[0],
                     p1 = selScratch[1],
-                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                    p2 = NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT,
                 )
             }
         }
@@ -316,7 +317,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     text = typed,
                     p0 = anchorUtf8,
                     p1 = focusUtf8,
-                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                    p2 = NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT,
                 )
                 val verdictSnap = controller.scene[node.id]?.component as? NvTextInputSnapshot
                 val verdict = verdictSnap?.value ?: typed
@@ -352,7 +353,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     text = typed,
                     p0 = anchorUtf8,
                     p1 = focusUtf8,
-                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                    p2 = NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT,
                 )
                 typed
             }

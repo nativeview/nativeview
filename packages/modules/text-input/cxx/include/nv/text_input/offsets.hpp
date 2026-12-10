@@ -12,6 +12,8 @@
 #include <string_view>
 #include <utility>
 
+#include "nv/text_input/nv_text_input_selection_policy.generated.h"
+
 namespace nv::text_input {
 
 /// Locale-independent decimal formatting for assistive `SetNumericValue`; returns empty for NaN/Inf.
@@ -187,10 +189,6 @@ namespace nv::text_input {
   return utf16_offset_to_utf8_byte(lf_utf8, lf_u16);
 }
 
-/// Sentinel written into `NvEvent::payload[2]` when `payload[0..2]` carry an explicit
-/// `TextSelection` (`[anchor_utf8, focus_utf8, 1, 0, 0, 0]`).
-inline constexpr uint32_t kTextInputEventSelectionPresent = 1u;
-
 /// Directional UTF-8 byte selection range inside a `nv.text_input` buffer.
 struct TextSelection {
   uint32_t anchor = 0u;
@@ -209,14 +207,14 @@ struct TextSelection {
 
 /// Encodes `sel` into the 6-word inline event payload `[anchor, focus, 1, 0, 0, 0]`.
 [[nodiscard]] constexpr std::array<uint32_t, 6> encode_selection_payload(TextSelection sel) noexcept {
-  return {sel.anchor, sel.focus, kTextInputEventSelectionPresent, 0u, 0u, 0u};
+  return {sel.anchor, sel.focus, NV_TEXT_INPUT_EVENT_SELECTION_PRESENT, 0u, 0u, 0u};
 }
 
 /// Decodes an explicit `TextSelection` from a 6-word inline event payload, returning `std::nullopt`
-/// when `payload[2] != kTextInputEventSelectionPresent`.
+/// when `payload[2] != NV_TEXT_INPUT_EVENT_SELECTION_PRESENT`.
 [[nodiscard]] constexpr std::optional<TextSelection> decode_selection_payload(
     const std::array<uint32_t, 6>& payload) noexcept {
-  if (payload[2u] != kTextInputEventSelectionPresent) return std::nullopt;
+  if (payload[2u] != NV_TEXT_INPUT_EVENT_SELECTION_PRESENT) return std::nullopt;
   return TextSelection{payload[0u], payload[1u]};
 }
 

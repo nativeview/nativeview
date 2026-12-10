@@ -11,6 +11,7 @@ import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
+import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -108,7 +109,7 @@ class NvTextInputAndroidSelectionTest {
         assertEquals(s1.id(4), ev.node(0))
         assertEquals(9, ev.payloadU32(0, 0)) // anchor = end of "b" (9 UTF-8 bytes)
         assertEquals(1, ev.payloadU32(0, 1)) // focus = after "a" (1 UTF-8 byte)
-        assertEquals(NvTextInputSelection.SELECTION_PRESENT, ev.payloadU32(0, 2))
+        assertEquals(NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, ev.payloadU32(0, 2))
         assertEquals(0, ev.payloadU32(0, 3))
         assertEquals(0, ev.bytesLen(0))
 
@@ -152,7 +153,7 @@ class NvTextInputAndroidSelectionTest {
         val userSel = host.rings.last()
         assertEquals(5, userSel.payloadU32(0, 0))
         assertEquals(5, userSel.payloadU32(0, 1))
-        assertEquals(NvTextInputSelection.SELECTION_PRESENT, userSel.payloadU32(0, 2))
+        assertEquals(NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, userSel.payloadU32(0, 2))
 
         apply(
             scene(
@@ -214,7 +215,7 @@ class NvTextInputAndroidSelectionTest {
         assertEquals("a\uD83D\uDE00!", changes.single().text(0))
         assertEquals(6, changes.single().payloadU32(0, 0))
         assertEquals(6, changes.single().payloadU32(0, 1))
-        assertEquals(NvTextInputSelection.SELECTION_PRESENT, changes.single().payloadU32(0, 2))
+        assertEquals(NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, changes.single().payloadU32(0, 2))
         assertEquals("post-edit selection already carried on Change; no duplicate SelectionChange", 0, selChanges.size)
     }
 

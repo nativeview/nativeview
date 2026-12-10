@@ -79,7 +79,7 @@ size_t count(const ScriptedApp& app, NvTextInputEvent kind, uint32_t id) {
 
 bool payload_is(const h::testing::RecordedEvent* e, uint32_t anchor, uint32_t focus) {
   return e != nullptr && e->ev.payload[0] == anchor && e->ev.payload[1] == focus &&
-         e->ev.payload[2] == ti::kTextInputEventSelectionPresent;
+         e->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT;
 }
 
 void test_edit_and_richedit_selection_round_trips() {

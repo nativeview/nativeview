@@ -35,7 +35,7 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvTables
-import io.github.nativeview.modules.textinput.NvTextInputSelection
+import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -207,7 +207,7 @@ class NvTextInputComposeSelectionTest {
         assertEquals(1, selEvents.size)
         assertEquals(5, selEvents.single().payloadU32(0, 0)) // u16 3 -> byte 5 (after emoji)
         assertEquals(1, selEvents.single().payloadU32(0, 1)) // u16 1 -> byte 1 (after 'x')
-        assertEquals(NvTextInputSelection.SELECTION_PRESENT, selEvents.single().payloadU32(0, 2))
+        assertEquals(NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, selEvents.single().payloadU32(0, 2))
         assertEquals(0, selEvents.single().bytesLen(0))
 
         // Unchanged selection_gen leaves user selection intact.
@@ -260,7 +260,7 @@ class NvTextInputComposeSelectionTest {
         assertEquals("a\uD83D\uDE00!", change.text(0))
         assertEquals(6, change.payloadU32(0, 0))
         assertEquals(6, change.payloadU32(0, 1))
-        assertEquals(NvTextInputSelection.SELECTION_PRESENT, change.payloadU32(0, 2))
+        assertEquals(NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, change.payloadU32(0, 2))
         assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
     }
 

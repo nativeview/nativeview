@@ -349,7 +349,7 @@ void test_qt_widgets_selection_tracking_and_controlled_gen() {
   const auto* l_sel = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
   NV_CHECK(l_sel != nullptr && l_sel->ev.node == kLine);
   NV_CHECK(l_sel->ev.payload[0] == 8u && l_sel->ev.payload[1] == 3u &&
-           l_sel->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           l_sel->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
   const size_t l_cnt = app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine);
   line->setSelection(6, -3);
   NV_CHECK(app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kLine) == l_cnt);
@@ -365,7 +365,7 @@ void test_qt_widgets_selection_tracking_and_controlled_gen() {
   const auto* l_ch = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
   NV_CHECK(l_ch != nullptr && l_ch->ev.node == kLine && l_ch->text == (kSingle + "!"));
   NV_CHECK(l_ch->ev.payload[0] == 13u && l_ch->ev.payload[1] == 13u &&
-           l_ch->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           l_ch->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // 4. Multiline `QPlainTextEdit`: controlled backward `selection_gen`, user `QTextCursor`, and edit payload.
   app.events.clear();
@@ -383,7 +383,7 @@ void test_qt_widgets_selection_tracking_and_controlled_gen() {
   const auto* m_sel = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
   NV_CHECK(m_sel != nullptr && m_sel->ev.node == kNotes);
   NV_CHECK(m_sel->ev.payload[0] == 5u && m_sel->ev.payload[1] == 13u &&
-           m_sel->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           m_sel->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // Atomic `value` + `value_gen` + `selection_gen` sync.
   app.events.clear();

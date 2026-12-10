@@ -1,8 +1,9 @@
 import Foundation
 
-/// Sentinel written into `NvEvent.p2` when `p0..p1` carry an explicit ``NvTextSelection``
-/// (`[anchorUtf8, focusUtf8, 1, 0, 0, 0]`).
-public let nvTextInputEventSelectionPresent: UInt32 = 1
+/// `NvEvent.p2` word typed view of the generated
+/// ``NvTextInputSelectionPolicy/textInputEventSelectionPresent`` sentinel, written when `p0..p1`
+/// carry an explicit ``NvTextSelection`` (`[anchorUtf8, focusUtf8, 1, 0, 0, 0]`).
+public let nvTextInputEventSelectionPresent = UInt32(NvTextInputSelectionPolicy.textInputEventSelectionPresent)
 
 /// Directional UTF-8 byte selection range inside an `nv.text_input` buffer.
 ///

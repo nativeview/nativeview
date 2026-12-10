@@ -18,6 +18,7 @@ import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.Utf8;
+import io.github.nativeview.modules.textinput.generated.NvTextInputSelectionPolicy;
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput;
 
 import java.nio.ByteBuffer;
@@ -108,7 +109,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 final int focusUtf8 = state.selScratch[1];
                 state.host.send(r -> r.tableEvent(
                         TextInput.KEY, TextInput.Event.SELECTION_CHANGE, nodeId, nowUs(), 0,
-                        anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, null));
+                        anchorUtf8, focusUtf8, NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, 0, 0, 0, null));
             }
         });
         edit.setOnEditorActionListener((v, actionId, event) -> {
@@ -333,7 +334,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             try {
                 st.host.send(r -> r.tableEventText(
                         TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0,
-                        anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, text));
+                        anchorUtf8, focusUtf8, NvTextInputSelectionPolicy.TEXT_INPUT_EVENT_SELECTION_PRESENT, 0, 0, 0, text));
             } finally {
                 st.awaitingVerdict = false;
             }

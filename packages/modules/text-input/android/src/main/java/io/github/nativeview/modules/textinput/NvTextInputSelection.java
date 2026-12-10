@@ -12,14 +12,6 @@ package io.github.nativeview.modules.textinput;
  * atomically after any {@code value}/{@code valueGen} sync while suppressing echo loops.
  */
 public final class NvTextInputSelection {
-    /**
-     * Sentinel written into {@code payload[2]} on {@code TextInput.Event.SELECTION_CHANGE} and
-     * {@code TextInput.Event.CHANGE} when {@code payload[0..1]} carry an explicit selection
-     * ({@code [anchor_utf8, focus_utf8, 1, 0, 0, 0]}). Matches Rust
-     * {@code TEXT_INPUT_EVENT_SELECTION_PRESENT}.
-     */
-    public static final int SELECTION_PRESENT = 1;
-
     private int lastSelectionGen;
     private boolean hasLastSelection;
     private int lastAnchorUtf8;

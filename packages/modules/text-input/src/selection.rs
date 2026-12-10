@@ -1,11 +1,35 @@
 //! Canonical UTF-8 selection coordinates ([`TextSelection`]), zero-allocation UTF-8 ↔ UTF-16
 //! offset conversions, and inline event payload codecs for `nv.text_input`.
 
-/// Sentinel written into `TableEventInput::payload[2]` when `payload[0..2]` carry an explicit
-/// [`TextSelection`] (`[anchor_utf8, focus_utf8, 1, 0, 0, 0]`).
-///
-/// Distinguishes explicit `(0, 0)` caret reports from legacy zero-filled `[0; 6]` payloads.
-pub const TEXT_INPUT_EVENT_SELECTION_PRESENT: u32 = 1;
+use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+
+nativeview_abi::nv_policy! {
+    /// Inline event payload layout for `nv.text_input` selection reports.
+    pub policy TEXT_INPUT_SELECTION_POLICY = "text-input-selection" in PolicyHome::Module("text-input"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/text-input/cxx/include/nv/text_input/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/text-input/apple/Sources/NativeViewTextInputApple/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/text-input/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/text-input/dart/lib/",
+        },
+    ];
+    /// Sentinel written into `TableEventInput::payload[2]` when `payload[0..2]` carry an explicit
+    /// [`TextSelection`] (`[anchor_utf8, focus_utf8, 1, 0, 0, 0]`).
+    ///
+    /// Distinguishes an explicit `(0, 0)` caret report from a zero-filled `[0; 6]` payload
+    /// (no selection reported).
+    pub const TEXT_INPUT_EVENT_SELECTION_PRESENT: u32 = 1;
+}
 
 /// Directional UTF-8 byte selection range inside a `TextInput` buffer.
 ///

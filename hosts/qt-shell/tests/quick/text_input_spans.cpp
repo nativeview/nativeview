@@ -156,7 +156,7 @@ void test_qt_quick_text_input_selection() {
   const auto* sel_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
   NV_CHECK(sel_ev != nullptr && sel_ev->ev.node == kInput);
   NV_CHECK(sel_ev->ev.payload[0] == 12u && sel_ev->ev.payload[1] == 7u &&
-           sel_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           sel_ev->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // 3. Typing replaces selected range [7..12) (" code") with "!" and attaches caret [8, 8, 1] on `Change`.
   q.type(QStringLiteral("!"));
@@ -164,7 +164,7 @@ void test_qt_quick_text_input_selection() {
   const auto* ch_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
   NV_CHECK(ch_ev != nullptr && ch_ev->ev.node == kInput && ch_ev->text == "Hi \xF0\x9F\x9A\x80!");
   NV_CHECK(ch_ev->ev.payload[0] == 8u && ch_ev->ev.payload[1] == 8u &&
-           ch_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           ch_ev->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 }
 
 

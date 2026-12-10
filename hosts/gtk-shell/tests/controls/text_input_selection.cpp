@@ -36,7 +36,7 @@ std::pair<int, int> view_bound_insert(GtkTextBuffer* buf) {
 
 bool payload_is(const h::testing::RecordedEvent* e, uint32_t anchor, uint32_t focus) {
   return e != nullptr && e->ev.payload[0] == anchor && e->ev.payload[1] == focus &&
-         e->ev.payload[2] == ti::kTextInputEventSelectionPresent;
+         e->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT;
 }
 
 void add_input(ScriptedApp& app, uint32_t id, std::string_view value, bool multiline) {
@@ -171,7 +171,7 @@ void test_controlled_selection_entry_and_text_view() {
   const auto* sel_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
   NV_CHECK(sel_ev != nullptr && sel_ev->ev.node == kEntry);
   NV_CHECK(sel_ev->ev.payload[0] == 8u && sel_ev->ev.payload[1] == 3u &&
-           sel_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           sel_ev->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
   // Repeating identical selection is deduplicated.
   const size_t sc_before = app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kEntry);
   gtk_editable_select_region(GTK_EDITABLE(entry), 3, 5);
@@ -194,7 +194,7 @@ void test_controlled_selection_entry_and_text_view() {
   const auto* ch_ev = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
   NV_CHECK(ch_ev != nullptr && ch_ev->ev.node == kEntry && ch_ev->text == (kSingle + "!"));
   NV_CHECK(ch_ev->ev.payload[0] == 13u && ch_ev->ev.payload[1] == 13u &&
-           ch_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           ch_ev->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // 6. Multiline `GtkTextView`: controlled directional forward & backward selection_gen, zero echo.
   app.events.clear();
@@ -216,7 +216,7 @@ void test_controlled_selection_entry_and_text_view() {
   const auto* m_sel = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE);
   NV_CHECK(m_sel != nullptr && m_sel->ev.node == kNotes);
   NV_CHECK(m_sel->ev.payload[0] == 5u && m_sel->ev.payload[1] == 13u &&
-           m_sel->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           m_sel->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // 7b. User edit on `GtkTextBuffer` attaches exact post-edit caret atomically on `Change`.
   GtkTextIter end_it;
@@ -226,7 +226,7 @@ void test_controlled_selection_entry_and_text_view() {
   const auto* m_ch = app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE);
   NV_CHECK(m_ch != nullptr && m_ch->ev.node == kNotes && m_ch->text == (kMulti + "!"));
   NV_CHECK(m_ch->ev.payload[0] == 19u && m_ch->ev.payload[1] == 19u &&
-           m_ch->ev.payload[2] == ti::kTextInputEventSelectionPresent);
+           m_ch->ev.payload[2] == NV_TEXT_INPUT_EVENT_SELECTION_PRESENT);
 
   // 8. Atomic `value` + `value_gen` + `selection_gen` applies selection AFTER value sync.
   app.events.clear();

@@ -439,7 +439,7 @@ void _runTextInputSelectionSuite(TextInputCheck c) {
   c.eq(payload.length, 6, 'payload length 6');
   c.eq(payload[0], 8, 'payload[0] anchor');
   c.eq(payload[1], 1, 'payload[1] focus');
-  c.eq(payload[2], nvTextInputEventSelectionPresent, 'payload[2] present sentinel');
+  c.eq(payload[2], NvTextInputSelectionPolicy.textInputEventSelectionPresent, 'payload[2] present sentinel');
   c.eq(payload[3], 0, 'payload[3]');
   c.eq(payload[4], 0, 'payload[4]');
   c.eq(payload[5], 0, 'payload[5]');
