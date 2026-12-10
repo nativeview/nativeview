@@ -246,3 +246,25 @@ async fn waapi_driver_handles_later_tracks_transform_groups_missing_nodes_and_di
     assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px;translate:10px 0px"));
     root.remove();
 }
+
+#[wasm_bindgen_test]
+async fn tracks_of_an_element_that_left_the_dom_are_cancelled_on_the_next_change() {
+    let document = web_sys::window().expect("browser").document().expect("browser");
+    let root = document.create_element("div").expect("browser");
+    document.body().expect("browser").append_child(&root).expect("browser");
+    let node = NodeId::new(21, 0);
+    let el = mount(&root, node, "width:10px;height:10px");
+    let values = MotionValues::new();
+    install_motion_value_driver(values, Some(root.clone()));
+    let fade = values.create(0.0);
+    values.bind(node, MotionChannel::Opacity, fade);
+    fade.animate(with_timing(1.0, 5_000, EasingCurve::Linear));
+    assert_eq!((animations(&el), holds(&el)), (1, 1), "a track over the held resting value");
+    // The element leaves the DOM; the next trajectory change finds no element and defers. The
+    // replaced run must not keep animating (or keep its `finish` listener on) the detached node.
+    el.remove();
+    fade.animate(with_timing(0.0, 5_000, EasingCurve::Linear));
+    assert_eq!((animations(&el), holds(&el)), (0, 0), "the dropped run cancelled its WAAPI animations");
+    sleep_ms(50).await;
+    root.remove();
+}

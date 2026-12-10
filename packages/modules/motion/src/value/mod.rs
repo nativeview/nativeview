@@ -285,7 +285,12 @@ impl MotionValues {
         if value.values != *self {
             return;
         }
-        self.with_arena(|a| a.unbind_value(node, channel, value.id));
+        self.with_arena(|a| {
+            // A stale handle never unbinds the live value that recycled its slot.
+            if a.is_live(value.id, value.generation) {
+                a.unbind_value(node, channel, value.id);
+            }
+        });
     }
 }
 

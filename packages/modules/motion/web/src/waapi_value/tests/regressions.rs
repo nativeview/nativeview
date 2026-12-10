@@ -107,3 +107,12 @@ fn nested_reversed_repeats_jump_velocity_at_the_turn() {
     assert!(turn, "a same-offset velocity jump: {frames:?}");
     assert_chain_tracks_native(&active, &velocity, 1.0, 0.5, &[0.5, 1.0]);
 }
+
+#[test]
+fn non_finite_spring_targets_compile_onto_the_sanitized_curve() {
+    // The player settles a NaN-target spring on 0; the compiled stops must follow that curve.
+    let anim = with_spring(f32::NAN, SpringSpec::bouncy()).with_velocity(120.0);
+    let plan = assert_tracks_native(anim, (80.0, 0.0), 3.0, 3.0);
+    assert!(plan.tracks[0].keyframes.iter().all(|k| scalar(k.value).is_finite()));
+    assert_eq!(plan.end, Some(WaapiValue::Scalar(0.0)));
+}

@@ -262,6 +262,7 @@ impl MotionValueArena {
     /// source must be live at `source_generation`. A disposed or recycled source yields a frozen
     /// value (see [`Self::create_detached`]) of what `kind` derives from a source reading `0`.
     pub fn derive(&mut self, kind: ValueKind, source_generation: u32) -> (MotionValueId, u32) {
+        self.sync_clock();
         match kind.source().map(MotionValueId) {
             Some(src) if self.is_live(src, source_generation) => {
                 let initial = if matches!(kind, ValueKind::Spring { .. }) { self.value(src) } else { 0.0 };
@@ -419,6 +420,7 @@ impl MotionValueArena {
         if self.preference == preference {
             return;
         }
+        self.sync_clock();
         self.preference = preference;
         let before = self.notify.len();
         for &idx in &self.order {
@@ -559,6 +561,9 @@ impl MotionValueArena {
         if self.notify.is_empty() {
             return;
         }
+        // One notification per value, however many changes queued it (in place, no allocation).
+        self.notify.sort_unstable();
+        self.notify.dedup();
         if let Some(mut observer) = self.observer.take() {
             for i in 0..self.notify.len() {
                 observer.trajectory_changed(self, MotionValueId(self.notify[i]));

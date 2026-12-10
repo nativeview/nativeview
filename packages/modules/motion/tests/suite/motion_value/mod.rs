@@ -298,6 +298,8 @@ fn tick_hook_publishes_bindings_and_idles_at_rest() {
     assert!(out.entries.iter().all(|e| e.node != a));
     assert!(out.settled_transform.contains(&a));
 
+    // Nothing runs and nothing waits to publish: switching to reduced motion needs no frame.
+    let _ = hook.take_publish_dirty();
     assert_eq!(hook.set_reduced_motion(true), TickDemand::Idle);
     x.animate(with_timing(0.0, 500, EasingCurve::Linear));
     assert_eq!(x.get(), 0.0, "reduced motion applies through the hook");

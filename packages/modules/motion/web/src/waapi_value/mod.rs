@@ -523,8 +523,9 @@ impl Compiler<'_> {
             return push(out, Sample { t: t0, v, vel });
         }
         match self.node(idx) {
-            AnimationNode::Spring { target, spec, .. } => {
-                let state = SpringState::with_velocity(span.start, span.start_velocity, target);
+            AnimationNode::Spring { spec, .. } => {
+                // `span.end` is the sanitized target the player settles on.
+                let state = SpringState::with_velocity(span.start, span.start_velocity, span.end);
                 let mut stops = [WaapiStop::default(); SPRING_STOPS];
                 let (n, _) = sample_spring_waapi_stops(&state, &spec, &mut stops);
                 for stop in &stops[..n] {

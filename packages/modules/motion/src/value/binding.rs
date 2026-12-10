@@ -120,6 +120,7 @@ impl MotionValueArena {
     /// channels take derived color values and scalar channels take scalar values; a mismatched
     /// or disposed value is rejected (`false`).
     pub fn bind(&mut self, node: NodeId, channel: MotionChannel, id: MotionValueId) -> bool {
+        self.sync_clock();
         let Some(kind) = self.kind(id) else {
             return false;
         };
@@ -133,6 +134,9 @@ impl MotionValueArena {
             Err(i) => self.bindings.insert(i, binding),
         }
         self.released.retain(|&(n, c)| (n, c) != (node, channel));
+        // A settled value bound to a live node publishes on the next frame (Skia reads `changed`).
+        self.slots[id.index()].changed = true;
+        self.publish_dirty = true;
         self.notify_binding(node, channel, true);
         true
     }
@@ -349,7 +353,7 @@ impl FrameTickHook for MotionValueTickHook {
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         let needs = self.values.with_arena(|a| {
             a.set_preference(MotionPreference::from_reduced_motion(reduced));
-            a.needs_frame()
+            a.needs_frame() || a.publish_dirty
         });
         demand_of(needs)
     }

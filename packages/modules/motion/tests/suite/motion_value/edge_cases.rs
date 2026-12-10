@@ -252,3 +252,68 @@ fn completion_callbacks_that_start_nothing_let_the_hook_idle() {
     assert!(hook.take_publish_dirty(), "the final value still publishes with that frame");
     assert_eq!(hook.demand(), TickDemand::Idle);
 }
+
+#[test]
+fn a_stale_handle_never_unbinds_the_value_that_recycled_its_slot() {
+    let values = MotionValues::new();
+    let node = NodeId::from_raw(5).unwrap();
+    let old = values.create(1.0);
+    old.dispose();
+    let fresh = values.create(2.0);
+    assert_eq!(fresh.id(), old.id(), "the slot is recycled");
+    values.bind(node, MotionChannel::TranslateX, fresh);
+    values.unbind_value(node, MotionChannel::TranslateX, old);
+    let bound = values.with_arena_ref(|a| a.bindings_of(node).iter().map(|b| b.value).collect::<Vec<_>>());
+    assert_eq!(bound, [fresh.id().0], "the live binding survives the stale unbind");
+    values.unbind_value(node, MotionChannel::TranslateX, fresh);
+    assert!(values.with_arena_ref(|a| a.bindings_of(node).is_empty()));
+}
+
+#[test]
+fn binding_a_settled_value_marks_it_for_publishing() {
+    let values = MotionValues::new();
+    let node = NodeId::from_raw(9).unwrap();
+    let x = values.create(7.0);
+    let mut hook = MotionValueTickHook::new(values);
+    let drained = |values: MotionValues| {
+        let mut out = Vec::new();
+        values.with_arena(|a| a.drain_changed(|n, c| out.push((n, c))));
+        out
+    };
+    let _ = drained(values);
+    let _ = hook.take_publish_dirty();
+    values.bind(node, MotionChannel::TranslateX, x);
+    assert!(hook.take_publish_dirty(), "native hosts publish the new binding on the next frame");
+    assert_eq!(drained(values), [(node, MotionChannel::TranslateX)], "Skia routes the newly bound settled value");
+}
+
+#[test]
+fn reduced_motion_snapping_schedules_the_publish_frame() {
+    let values = MotionValues::new();
+    let x = values.create(0.0);
+    values.bind(NodeId::from_raw(4).unwrap(), MotionChannel::TranslateX, x);
+    let mut hook = MotionValueTickHook::new(values);
+    x.animate(with_timing(50.0, 1000, EasingCurve::Linear));
+    let _ = hook.take_publish_dirty();
+    assert_eq!(hook.set_reduced_motion(true), TickDemand::NextFrame, "the snapped value must publish");
+    assert_eq!((x.get(), x.is_animating()), (50.0, false));
+    assert!(hook.take_publish_dirty());
+}
+
+#[test]
+fn set_preference_notifies_each_trajectory_once() {
+    let values = MotionValues::new();
+    let log = observed(values);
+    let x = values.create(0.0);
+    let y = values.create(0.0);
+    x.animate(with_timing(10.0, 1000, EasingCurve::Linear));
+    y.animate(with_spring(10.0, SpringSpec::gentle()));
+    log.lock().unwrap().clear();
+    values.set_preference(REDUCE);
+    let mut notified = log.lock().unwrap().clone();
+    let total = notified.len();
+    notified.sort_by_key(|id| id.0);
+    notified.dedup();
+    assert_eq!(total, notified.len(), "no duplicate trajectory notifications");
+    assert!(notified.contains(&x.id()) && notified.contains(&y.id()));
+}

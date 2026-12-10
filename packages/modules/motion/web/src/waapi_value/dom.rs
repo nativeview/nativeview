@@ -49,12 +49,20 @@ struct Running {
 
 impl Running {
     fn cancel(self) {
+        drop(self);
+    }
+}
+
+/// Dropping a `Running` (cancelled, replaced, or discarded on an early return) detaches its
+/// `finish` listener and cancels every WAAPI animation it owns.
+impl Drop for Running {
+    fn drop(&mut self) {
         if self.on_finish.is_some()
             && let Some(last) = self.tracks.last()
         {
             last.set_onfinish(None);
         }
-        for anim in self.tracks.into_iter().chain(self.hold) {
+        for anim in self.tracks.drain(..).chain(self.hold.take()) {
             anim.cancel();
         }
     }
@@ -286,6 +294,8 @@ impl Driver {
             self.defer(node, channel);
             return;
         };
+        // Applied now: `refresh_root` must not apply it again from the deferred list.
+        self.pending.retain(|&p| p != (node, channel));
         if let Some(group) = transform_group(channel) {
             self.compose(node, group, &el);
         }
@@ -345,6 +355,7 @@ impl Driver {
         let values = self.values;
         enqueue_macrotask(std::ptr::from_ref(&RETRY_OWNER) as usize, move || {
             values.with_arena(|a| {
+                a.sync_clock();
                 with_driver(values, |d| {
                     d.retry_queued = false;
                     d.retry_pending(a);
