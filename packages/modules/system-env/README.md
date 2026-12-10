@@ -8,51 +8,43 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-system-env) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/system-env)
+[Docs](https://nativeview.org/docs/modules/system-env) · [API Reference](https://docs.rs/nativeview-system-env) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/system-env)
 
-Live system theme ([`ThemeSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=ThemeSnapshot)) and locale ([`LocaleSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=LocaleSnapshot)) capability module
-for [Native View Engine](https://docs.rs/nativeview).
+Live system theme ([`ThemeSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=ThemeSnapshot)), accessibility, display scaling, and locale
+([`LocaleSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=LocaleSnapshot)) capability module for [Native View Engine](https://docs.rs/nativeview).
 
-`nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
-appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and
-timezone through:
-- Lock-free [`ServiceSlots`](https://docs.rs/nativeview-host-services/latest/nativeview_host_services/?search=ServiceSlots) dispatch (`SLOT_SYSTEM_ENV`).
-- Wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=NvModSystemEnvHostOps) / [`DirectSystemEnvClient`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=DirectSystemEnvClient)).
-- Zero-serialization typed updates with retained replay via [`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge) and
-  [`TypedEventBus`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=TypedEventBus).
-- Pure-Rust POSIX/BCP-47 locale and Linux text-scale parsers ([`parse_locale_tag`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=parse_locale_tag),
-  [`parse_linux_text_scale`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=parse_linux_text_scale)) plus deterministic [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) for headless tests.
+Query OS appearance (light/dark), contrast, reduced motion, reduced transparency, accent color,
+typography scale, display backing scale, BCP-47 locale, text direction, 24-hour clock, and
+timezone, and observe live retained updates across Apple (macOS/iOS/watchOS), Android, Web
+(`nativeview-system-env-web`), Windows, Linux (XDG Portal / GTK4 / Qt6), Dart/Flutter, and
+headless [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) tests.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
-  <img alt="Native View Engine Platform Host Integration" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
-</picture>
+Full guides live in `packages/modules/system-env/docs/` (installation, `view!` / `TypedStyle`
+recipes, `wasm32` wiring, threading, and platform nuances).
 
 ## Quick Start
-
-Publish and observe live system theme and locale snapshots through [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) and
-[`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge):
 
 ```rust
 use nativeview_host_services::TypedEventBus;
 use nativeview_system_env::{
-    parse_locale_tag, ColorScheme, MemorySystemEnv, SystemEnvBridge, TextDirection, ThemeSnapshot,
+    parse_locale_tag, ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBridge,
+    TextDirection, ThemeSnapshot,
 };
 
 let env = MemorySystemEnv::new();
 let bus = TypedEventBus::new();
 
-// Update the in-memory theme and publish a retained snapshot onto the event bus.
 let dark = ThemeSnapshot {
     color_scheme: Some(ColorScheme::Dark),
+    contrast: ContrastLevel::High,
     reduced_motion: true,
+    font_scale_x1000: 1250,
     ..ThemeSnapshot::default()
 };
 env.set_theme_and_publish(&bus, dark);
 assert_eq!(env.theme().color_scheme, Some(ColorScheme::Dark));
+assert_eq!(env.theme().font_scale(), 1.25);
 
-// Parse POSIX or BCP-47 locale identifiers into a normalized snapshot.
 let locale = parse_locale_tag("ar_EG.UTF-8", Some("Africa/Cairo".into()), true);
 assert_eq!(locale.tag, "ar-EG");
 assert_eq!(locale.text_direction, TextDirection::Rtl);
@@ -62,16 +54,17 @@ assert_eq!(locale.text_direction, TextDirection::Rtl);
 
 | Feature | Enables |
 | :--- | :--- |
-| `spec` *(default)* | Pure-Rust ABI types, codecs, [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv), [`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge), and parsers. |
-| `native` | Links the canonical Apple/Win32/Linux OS cores and exposes `native::NativeSystemEnv`. |
+| `spec` *(default)* | Pure-Rust ABI types, codecs, [`DirectSystemEnvClient`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=DirectSystemEnvClient), [`SystemEnvService`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvService), [`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge), [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv), and parsers. Links no OS libraries. |
+| `native` | Links the Apple (AppKit/UIKit), Win32, and Linux (GIO Portal / fallback) OS cores and exposes `native::NativeSystemEnv`. Enable in host binaries only. |
 
-## Key Types & Modules
+## Platform Summary
 
-- [`ThemeSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=ThemeSnapshot) & [`RawThemeSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=RawThemeSnapshot) — 12-byte `#[repr(C)]` POD theme/accessibility snapshot.
-- [`LocaleSnapshot`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=LocaleSnapshot) & [`TextDirection`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=TextDirection) — normalized BCP-47 language/region, clock, and timezone info.
-- [`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge) & [`SystemEnvEvent`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvEvent) — zero-serialization [`TypedEventBus`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=TypedEventBus) publisher and subscriber helpers.
-- [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) — deterministic in-memory [`SystemEnvBackend`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBackend) for tests and headless surfaces.
-- [`spec`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=spec) — generated hybrid C-ABI contract, host ops table, and event codecs.
+- **Apple**: AppKit / UIKit (`AppleSystemEnvHost`, `NativeSystemEnv`).
+- **Android**: `Configuration`, `UiModeManager`, `DisplayMetrics`, `DateFormat` (`AndroidSystemEnvHost`).
+- **Web**: `matchMedia`, `devicePixelRatio`, font probe, `navigator.language`, `Intl` (`nativeview-system-env-web`).
+- **Windows**: Registry Personalize/Accessibility, `SystemParametersInfoW`, DWM, `GetDpiForWindow` (`NativeSystemEnv`, `windows/Core.cpp`).
+- **Linux**: XDG Desktop Portal (`gio-2.0`) or env/`settings.ini` fallback, plus GTK4 and Qt6 hosts.
+- **Tests**: deterministic in-memory [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv).
 
 ## License
 

@@ -1,0 +1,197 @@
+---
+title: "Live Events, Theme & Locale"
+description: "Work with ThemeSnapshot, LocaleSnapshot, SystemEnvBridge retained replay, view! and TypedStyle theming recipes, and wasm32 vs native wiring."
+order: 2
+---
+
+# Live Events, Theme & Locale
+
+## Working with `ThemeSnapshot`
+
+`ThemeSnapshot` is a 12-byte `#[repr(C)]` `Copy` struct whose layout matches `RawThemeSnapshot` byte-for-byte. Use `font_scale()` and `scale_factor()` for floating-point layout math, and `clamp_font_scale_x1000` when sanitizing user or OS scale factors into `[500, 3500]` (`0.5x..=3.5x`).
+
+```rust
+use nativeview_system_env::{
+    clamp_font_scale_x1000, ColorScheme, ContrastLevel, ThemeSnapshot,
+    FONT_SCALE_DEFAULT_X1000, FONT_SCALE_MAX_X1000, FONT_SCALE_MIN_X1000,
+    THEME_SNAPSHOT_REPR_C_LEN,
+};
+
+fn main() {
+    let snap = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        reduced_transparency: false,
+        accent_rgba: 0x10B9_81FF,
+        font_scale_x1000: clamp_font_scale_x1000(1.25),
+        scale_factor_x100: 200,
+    };
+
+    assert_eq!(snap.font_scale(), 1.25);
+    assert_eq!(snap.scale_factor(), 2.0);
+    assert_eq!(clamp_font_scale_x1000(f64::NAN), FONT_SCALE_DEFAULT_X1000);
+    assert_eq!(clamp_font_scale_x1000(0.1), FONT_SCALE_MIN_X1000);
+    assert_eq!(clamp_font_scale_x1000(8.0), FONT_SCALE_MAX_X1000);
+
+    // Encode and decode the 12-byte C-ABI POD representation with zero heap allocation.
+    let bytes: [u8; THEME_SNAPSHOT_REPR_C_LEN] = snap.to_repr_c_bytes();
+    let decoded = ThemeSnapshot::from_repr_c_bytes(&bytes).expect("valid 12-byte snapshot");
+    assert_eq!(decoded, snap);
+}
+```
+
+<Callout kind="info" title="Zero font_scale_x1000 fallback">
+If a host reports `font_scale_x1000 == 0`, `ThemeSnapshot::font_scale()` returns `1.0` rather than clamping to `0.5`.
+</Callout>
+
+## Working with `LocaleSnapshot` and Parsers
+
+`LocaleSnapshot` (also exported as the alias `LocaleInfo`) carries the normalized BCP-47 tag, language, region, writing direction (`TextDirection::Ltr` or `TextDirection::Rtl`), 24-hour clock flag, and timezone.
+
+- `parse_locale_tag(raw, timezone, uses_24h_clock)` normalizes POSIX (`de_DE.UTF-8`, `ar_EG@euro`, `C`, `POSIX`) and BCP-47 (`he-IL`, `es-419`) identifiers. RTL direction is inferred for `ar`, `he`, `iw`, `fa`, `ur`, `ps`, `yi`, and `dv`.
+- `parse_linux_text_scale(env_nv, env_gtk, settings_ini)` resolves Linux text scaling in priority order: `NV_TEXT_SCALE` -> `GTK_TEXT_SCALE` -> `gtk-xft-dpi` in `[Settings]` -> `1000`.
+- `encode_locale_changed_event` and `decode_locale_changed_event` encode/decode `LocaleSnapshot` push payloads on the wire.
+
+```rust
+use nativeview_system_env::{
+    decode_locale_changed_event, encode_locale_changed_event, parse_linux_text_scale,
+    parse_locale_tag, TextDirection,
+};
+
+fn main() {
+    let rtl = parse_locale_tag("he_IL.UTF-8", Some("Asia/Jerusalem".into()), true);
+    assert_eq!(rtl.tag, "he-IL");
+    assert_eq!(rtl.language, "he");
+    assert_eq!(rtl.region, "IL");
+    assert_eq!(rtl.text_direction, TextDirection::Rtl);
+    assert!(rtl.uses_24h_clock);
+
+    // Round-trip a locale change event payload.
+    let wire = encode_locale_changed_event(&rtl).expect("encode locale event");
+    let decoded = decode_locale_changed_event(&wire).expect("decode locale event");
+    assert_eq!(decoded, rtl);
+
+    // Linux text scale priority: NV_TEXT_SCALE > GTK_TEXT_SCALE > gtk-xft-dpi > 1000.
+    let ini = "[Settings]\ngtk-xft-dpi = 147456\n";
+    assert_eq!(parse_linux_text_scale(None, None, Some(ini)), 1500);
+    assert_eq!(parse_linux_text_scale(Some("1.75"), Some("1.25"), Some(ini)), 1750);
+}
+```
+
+## Retained Replay with `SystemEnvBridge`
+
+`SystemEnvBridge` connects a `SystemEnvBackend` to a `TypedEventBus` without byte serialization:
+
+- `sync_from_backend(&backend, &bus)` queries both theme and locale and publishes retained snapshots.
+- `publish_theme` / `publish_locale` update the retained snapshot and also append `SystemEnvEvent` to the bus pull queue.
+- `publish_theme_snapshot` / `publish_locale_snapshot` update retained state and notify live subscribers without growing the pull queue (useful when no consumer drains `SystemEnvEvent`).
+- `subscribe_theme(bus, replay_retained, handler)` and `subscribe_locale(bus, replay_retained, handler)` immediately invoke `handler` with the latest retained snapshot when `replay_retained` is `true`.
+- `subscribe_events(bus, handler)` receives both `SystemEnvEvent::ThemeChanged` and `SystemEnvEvent::LocaleChanged`.
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_host_services::TypedEventBus;
+use nativeview_system_env::{
+    ColorScheme, MemorySystemEnv, SystemEnvBridge, SystemEnvEvent, ThemeSnapshot,
+};
+
+fn main() {
+    let mem = MemorySystemEnv::new();
+    let bus = TypedEventBus::new();
+    let bridge = SystemEnvBridge::new();
+
+    // Seed initial retained snapshots from the backend.
+    let _ = bridge.sync_from_backend(&mem, &bus).expect("initial sync");
+
+    // Late subscriber with replay_retained = true gets the current snapshot immediately.
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen);
+    let _sub = SystemEnvBridge::subscribe_theme(&bus, true, move |snap| {
+        seen_clone.lock().unwrap().push(snap.color_scheme);
+    });
+
+    // Combined event stream receives live updates.
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let events_clone = Arc::clone(&events);
+    let _ev_sub = SystemEnvBridge::subscribe_events(&bus, move |ev| {
+        if matches!(ev, SystemEnvEvent::ThemeChanged(_)) {
+            events_clone.lock().unwrap().push(());
+        }
+    });
+
+    let dark = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        ..ThemeSnapshot::default()
+    };
+    mem.set_theme_and_publish(&bus, dark);
+
+    assert_eq!(*seen.lock().unwrap(), vec![Some(ColorScheme::Light), Some(ColorScheme::Dark)]);
+    assert_eq!(events.lock().unwrap().len(), 1);
+}
+```
+
+## Adapting `view!` and `TypedStyle` to System Preferences
+
+Map `ThemeSnapshot` and `LocaleSnapshot` onto `nativeview_ui::ThemeProvider` and `TypedStyle` so your UI responds immediately to dark mode, high contrast, reduced motion, font scaling, and RTL locales:
+
+```rust,ignore
+use nativeview_style::TypedStyle;
+use nativeview_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, ThemeSnapshot};
+use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
+use nativeview_view::{view, View};
+
+pub fn themed_card(theme: ThemeSnapshot, locale: LocaleSnapshot) -> impl View {
+    let appearance = match theme.color_scheme {
+        Some(ColorScheme::Dark) => Appearance::Dark,
+        _ => Appearance::Light,
+    };
+    let config = ThemeConfig::new(AppBrand::Default, appearance);
+    let border_width = if theme.contrast == ContrastLevel::High { 2.0 } else { 1.0 };
+    let body_font_px = 14.0 * theme.font_scale();
+    let is_rtl = locale.text_direction == TextDirection::Rtl;
+
+    let card_style = TypedStyle::new()
+        .padding(16.0)
+        .border_width(border_width)
+        .border_radius(10.0);
+
+    view! {
+        ThemeProvider(config: config) {
+            View(style: card_style) {
+                Text(
+                    format!(
+                        "Locale {} ({}) • font {:.0}px • reduced motion: {}",
+                        locale.tag,
+                        if is_rtl { "RTL" } else { "LTR" },
+                        body_font_px,
+                        theme.reduced_motion,
+                    )
+                )
+            }
+        }
+    }
+}
+```
+
+## `wasm32` vs Native Wiring
+
+`NativeSystemEnv` compiles on `wasm32`, but returns default snapshots there because browser APIs live in `nativeview-system-env-web`. Gate your host wiring with `#[cfg(target_arch = "wasm32")]`:
+
+```rust,ignore
+use nativeview_system_env::SystemEnvEvent;
+
+#[cfg(target_arch = "wasm32")]
+pub fn start_env_observer(on_event: impl Fn(SystemEnvEvent) + 'static) {
+    let observation = nativeview_system_env_web::observe(on_event)
+        .expect("subscribe to browser matchMedia/Intl observer");
+    // Keep `observation` alive for the lifetime of the view or session.
+    std::mem::forget(observation);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn query_native_snapshot() -> nativeview_system_env::ThemeSnapshot {
+    use nativeview_system_env::{NativeSystemEnv, SystemEnvBackend as _, ThemeSnapshot};
+    ThemeSnapshot::from(NativeSystemEnv::new().get_theme().unwrap_or_default())
+}
+```

@@ -1,0 +1,91 @@
+---
+title: "System Environment (nativeview-system-env)"
+description: "Query and observe live OS color scheme, contrast, reduced motion, reduced transparency, accent color, font scale, display scale factor, locale, text direction, 24-hour clock, and timezone across Apple, Android, Web, Windows, and Linux."
+order: 0
+---
+
+# System Environment (`nativeview-system-env`)
+
+`nativeview-system-env` reads live operating-system appearance, accessibility, display scaling, and regional preferences and pushes change events to your app as the user switches dark mode, contrast, reduced motion, text size, display DPI, language, or timezone.
+
+Use it when your app needs to adapt styling, motion, typography, or formatting to the host OS. Pair it with `nativeview-ui` (`ThemeProvider` / `ThemeConfig`) to drive component themes, `nativeview-style` (`TypedStyle`) for conditional layout and motion rules, and `nativeview-app` (`use_direct_host` / `use_direct_event`) inside `view!` components.
+
+## 10-Second Quickstart
+
+Paste this into `src/main.rs` to query theme and locale state, publish retained updates on `TypedEventBus`, and parse a POSIX/BCP-47 locale tag:
+
+```rust
+use nativeview_host_services::TypedEventBus;
+use nativeview_system_env::{
+    parse_locale_tag, ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBridge,
+    TextDirection, ThemeSnapshot,
+};
+
+fn main() {
+    let env = MemorySystemEnv::new();
+    let bus = TypedEventBus::new();
+
+    // Update the theme and publish a retained snapshot to subscribers.
+    let dark = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        font_scale_x1000: 1250,
+        ..ThemeSnapshot::default()
+    };
+    env.set_theme_and_publish(&bus, dark);
+
+    let current = env.theme();
+    assert_eq!(current.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(current.font_scale(), 1.25);
+
+    // Normalize a POSIX or BCP-47 locale tag into a LocaleSnapshot.
+    let locale = parse_locale_tag("ar_EG.UTF-8", Some("Africa/Cairo".into()), true);
+    assert_eq!(locale.tag, "ar-EG");
+    assert_eq!(locale.text_direction, TextDirection::Rtl);
+
+    let retained = bus.retained::<ThemeSnapshot>().expect("retained theme snapshot");
+    assert!(retained.reduced_motion);
+}
+```
+
+## Capabilities
+
+- **Theme & display accessibility (`ThemeSnapshot`)**: OS color scheme (`Light`, `Dark`, or `None` when unspecified), contrast level (`Standard` or `High`), reduced motion, reduced transparency, packed `0xRRGGBBAA` accent color, typography scale (`font_scale_x1000` / `font_scale()`), and display backing scale (`scale_factor_x100` / `scale_factor()`).
+- **Locale & regional settings (`LocaleSnapshot`)**: normalized BCP-47 tag (`en-US`, `ar-EG`), ISO-639 language, ISO-3166/UN-M.49 region, writing direction (`TextDirection::Ltr` / `TextDirection::Rtl`), 24-hour clock preference, and timezone string.
+- **Live retained change events**: `theme_changed` and `locale_changed` events delivered through `DirectSystemEnvClient` / `use_direct_event`, or in-process via `SystemEnvBridge` and `TypedEventBus` with retained snapshot replay for late subscribers.
+- **Pure-Rust parsers**: `parse_locale_tag` for POSIX/BCP-47 strings and `parse_linux_text_scale` for Linux environment overrides and GTK `settings.ini`, plus `clamp_font_scale_x1000`.
+- **Deterministic headless testing**: `MemorySystemEnv` implements `SystemEnvBackend` with in-memory mutation helpers and listeners so UI and unit tests run without OS state.
+
+## Supported Platforms
+
+| Platform | Theme & Display APIs | Locale & Timezone APIs | Live Change Events | Notes & Boundaries |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `NSApp.effectiveAppearance` (or `AppleInterfaceStyle` when headless), `NSWorkspace` accessibility flags, `NSColor.controlAccentColor`, `NSFont.preferredFontForTextStyle`, `NSScreen.mainScreen.backingScaleFactor` | `NSLocale.autoupdatingCurrentLocale`, `preferredLanguages`, `characterDirectionForLanguage`, `NSDateFormatter` (`"j"`), `NSTimeZone.localTimeZone` | Yes (`AppleSystemEnvHost` observes KVO + workspace/distributed notifications) | `NativeSystemEnv` dispatches to the main queue when `NSApp` is active; headless CLI tests read directly without deadlocking. |
+| **iOS / watchOS** | `UITraitCollection` (key window), `UIAccessibility*`, `UIColor.tintColor`, `UIFontMetrics`, `UIWindowScene.screen.scale` (watchOS: dark + `WKInterfaceDevice.screenScale`) | Same `NSLocale` / `NSTimeZone` core as macOS | Yes (`AppleSystemEnvHost`) | watchOS reports dark scheme and screen scale; other flags use defaults. |
+| **Android** | `Configuration.uiMode`, `UiModeManager.contrast` (API 34+), `Settings.Global.ANIMATOR_DURATION_SCALE`, Material accent attribute, `Configuration.fontScale`, `DisplayMetrics.density` | `Configuration.locales`, `TextUtils.getLayoutDirectionFromLocale`, `DateFormat.is24HourFormat`, `TimeZone.getDefault()` | Yes (forward Activity `onConfigurationChanged` to `AndroidSystemEnvHost.onConfigurationChanged`) | `reducedTransparency` is always `false`; high contrast requires Android 14 (API 34+). |
+| **Web (`wasm32`)** | `matchMedia` (`prefers-color-scheme`, `prefers-contrast`, `prefers-reduced-motion`, `prefers-reduced-transparency`, `forced-colors`), `devicePixelRatio`, hidden font-size probe (plus Safari `-apple-system-body`) | `navigator.language`, `Intl.Locale` / `Intl.DateTimeFormat` | Yes (`nativeview-system-env-web` watches media queries, DPR, font probe `ResizeObserver`, and `languagechange`) | Browsers do not expose an OS accent color (defaults to `#007AFF`). Use `nativeview-system-env-web`, not `NativeSystemEnv`, on `wasm32`. |
+| **Windows** | Registry `AppsUseLightTheme` & `EnableTransparency`, `SPI_GETHIGHCONTRAST`, `SPI_GETCLIENTAREAANIMATION`, `DwmGetColorizationColor`, `TextScaleFactor`, `GetDpiForWindow` / `GetDpiForSystem` | `GetUserDefaultLocaleName`, `GetLocaleInfoEx` (`LOCALE_SSHORTTIME`), `GetDynamicTimeZoneInformation` | Yes (Windows host listens to `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_DWMCOLORIZATIONCOLORCHANGED`, `WM_DPICHANGED`) | Timezone returns the Windows `TimeZoneKeyName` (e.g. `Pacific Standard Time`), not an IANA name. |
+| **Linux (GIO / GTK / Qt)** | XDG Desktop Portal `org.freedesktop.portal.Settings` (color scheme, contrast, accent) + `GTK_THEME` / `NV_TEXT_SCALE` / `GTK_TEXT_SCALE` / `settings.ini`; GTK4 (`GtkSettings`) and Qt6 (`QStyleHints` / `QAccessibilityHints` / `QScreen`) hosts | `LC_ALL` / `LC_MESSAGES` / `LANG`, `nl_langinfo`, `TZ` (or `QLocale` / `QTimeZone` in Qt) | Yes (Portal D-Bus `SettingChanged`, `GtkSettings` signals, Qt `QStyleHints` & `QScreen` signals) | Without `gio-2.0` at build time, `NativeSystemEnv` falls back to `GTK_THEME`, `NV_TEXT_SCALE`/`GTK_TEXT_SCALE`/`settings.ini`, and `LC_*`/`LANG`/`TZ`. |
+| **Dart / Flutter** | `DartSystemEnvHost` over a `SystemEnvSnapshotProvider` (defaults to `PlatformSystemEnvProvider`) | `Platform.localeName`, `DateTime.now().timeZoneName` | Yes (`notifyThemeChanged`, `notifyLocaleChanged`, `emitCurrentSnapshots`) | `PlatformSystemEnvProvider` probes locale via `dart:io` only; supply a custom provider (e.g. from Flutter `MediaQuery`) for live theme values. Web builds import `package:nativeview_system_env_dart/web.dart`. |
+| **Headless / Tests** | `MemorySystemEnv` | `MemorySystemEnv` | Yes (`add_listener`, `set_theme_and_publish`, `set_locale_and_publish`) | Deterministic in-memory state; zero OS dependencies. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & Quickstart"
+    href="/modules/system-env/getting-started"
+    description="Add the crate, choose spec vs native features, wire platform hosts, and resolve DirectSystemEnvClient in a view! component."
+  />
+  <Card
+    title="Live Events, Theme & Locale"
+    href="/modules/system-env/events-and-styling"
+    description="Use ThemeSnapshot, LocaleSnapshot, SystemEnvBridge, TypedStyle/ThemeProvider recipes, and cfg(target_arch = wasm32) wiring."
+  />
+  <Card
+    title="Testing & Platform Details"
+    href="/modules/system-env/testing-and-platforms"
+    description="Drive headless tests with MemorySystemEnv, understand main-thread and concurrency guarantees, and review per-OS caveats."
+  />
+</Cards>
