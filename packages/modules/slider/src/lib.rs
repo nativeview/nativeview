@@ -1,16 +1,72 @@
-//! Semantic native slider schema (`nv.slider`), [`SliderEvent`] ABI, and pure-Rust range math
-//! for [Native View Engine](https://docs.rs/nativeview).
+//! Semantic native slider schema (`nv.slider`), [`SliderEvent`] ABI, range math, cross-host
+//! policy, and opt-in layout measurement for [Native View Engine](https://docs.rs/nativeview).
 //!
 //! `nativeview-slider` is a pure-spec capability module with zero backend or UI-kit dependencies.
-//! It defines the [`Slider`] word table (`#[derive(NvTable)]`), [`SliderEvent`] (`Change`,
-//! `Commit`), [`SliderEventBufExt`], [`policy::SLIDER_POLICY`], and opt-in `SliderMeasureHook`
-//! (`feature = "layout"`).
+//! Use it directly when building custom runtimes, host plugins, or headless tests, or use
+//! `NativeSlider` in `nativeview-ui` for `view!` apps.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_slider::{
+//!     Slider, SliderEvent, SliderEventBufExt, SliderValue, slider_event_value, slider_fraction,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//!
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!
+//!     SliderValue {
+//!         value: 50.0,
+//!         min: 0.0,
+//!         max: 100.0,
+//!         step: 5.0,
+//!         disabled: false,
+//!         vertical: false,
+//!         label: "Volume".to_owned(),
+//!         tint: Some(Rgba::rgb(37, 99, 235)),
+//!     }
+//!     .write(&mut tx, node);
+//!     tx.edit::<Slider>(node)
+//!         .listen(SliderEvent::Change)
+//!         .listen(SliderEvent::Commit);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<Slider>(node).expect("slider row");
+//!     assert!((slider_fraction(row.value(), row.min(), row.max()) - 0.5).abs() < 1e-6);
+//!
+//!     let mut events = EventBatchBuf::new();
+//!     events.push_slider_change(SurfaceId::ROOT, node, TimestampUs(100), 65.0);
+//!     let ev = events.as_validated();
+//!     assert_eq!(slider_event_value(&ev.get(0).expect("event")), Some((SliderEvent::Change, 65.0)));
+//! }
+//! ```
+//!
+//! # Platforms
+//!
+//! Platform leaves live alongside this crate for Web (`<input type="range">`), Skia (paint-only),
+//! macOS (`NSSlider`), iOS (`UISlider`), SwiftUI (`Slider`), Android (`SeekBar` and Jetpack
+//! Compose `Slider`), Windows (Win32 `TRACKBAR_CLASSW` + Direct2D fallback), Linux (`GtkScale`),
+//! Qt (`QSlider` + Qt Quick paint-only), and Flutter (`Slider.adaptive`). Enable `feature = "layout"`
+//! for zero-allocation intrinsic sizing via `SliderMeasureHook`.
+//!
+//! For full guides, platform details, recipes, and troubleshooting, see the
+//! [Slider module documentation](https://nativeview.org/docs/modules/slider).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+}
 
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
