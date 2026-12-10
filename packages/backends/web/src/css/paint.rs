@@ -141,10 +141,9 @@ pub(super) fn write_patch_typography_css(
     }
 }
 
+/// `visual` is the patched Visual `(words, write mask)` when the patch touches the table.
 pub(super) fn write_patch_corner_and_clip_css(
-    vw: &[nativeview_store::Word],
-    vm: &[u32],
-    has_v: bool,
+    visual: Option<(&[nativeview_store::Word], &[u32])>,
     clip_id: Option<nativeview_store::ResourceId>,
     border_shape_id: Option<nativeview_store::ResourceId>,
     store: Option<&NodeStore>,
@@ -152,13 +151,14 @@ pub(super) fn write_patch_corner_and_clip_css(
     out: &mut String,
 ) {
     let has_border_shape_patch = border_shape_id.is_some();
-    if !has_border_shape_patch && has_v && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
+    let (vw, vm) = visual.unwrap_or_default();
+    if !has_border_shape_patch && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
         out.push_str(match Visual::CORNER_CURVE.get(vw) {
             CornerCurve::Continuous => "corner-shape:squircle;",
             CornerCurve::Circular => "corner-shape:round;",
         });
     }
-    if has_v && nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
+    if nativeview_store::prop_written(vm, Visual::COLOR_SCHEME) {
         out.push_str(match Visual::COLOR_SCHEME.get(vw) {
             ColorSchemeHint::Auto => "color-scheme:inherit;",
             ColorSchemeHint::Light => "color-scheme:light;",
@@ -167,7 +167,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     }
     if let (Some(store), Some(rid)) = (store, border_shape_id) {
         let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
-        write_border_shape_patch_decls(shape, ShapePatchCtx::new(has_v.then_some(vm), clip_id.is_some(), node), out);
+        write_border_shape_patch_decls(shape, ShapePatchCtx::new(visual.map(|(_, m)| m), clip_id.is_some(), node), out);
     }
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {

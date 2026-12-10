@@ -256,9 +256,7 @@ fn emit_row_patch_decls(
         crate::css::write_background_decl(&fill, true, out);
     }
     super::paint::write_patch_corner_and_clip_css(
-        t.vw,
-        t.vm,
-        t.has_v,
+        t.has_v.then_some((t.vw, t.vm)),
         t.clip_path_id,
         t.border_shape_id,
         store,
