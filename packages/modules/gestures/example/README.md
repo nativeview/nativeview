@@ -30,8 +30,7 @@ reorder slots, the log). The panels are in `src/panels/`.
   itself from the pointer and trackpad events its gesture nodes receive. In this mode a deadline
   runs only when the next pointer sample reaches a gesture node (a single tap on the canvas
   toggles the HUD on the next touch or hover; a row lifts once the finger moves after 350 ms),
-  gestures do not arbitrate with host scrolling, and the left-edge swipe is not recognized because
-  custom recognizers get no surface size. See *Composable Multi-Touch Gesture Recognizers* in
+  and gestures do not arbitrate with host scrolling. See *Composable Multi-Touch Gesture Recognizers* in
   [docs/BACKLOG.md](../../../../docs/BACKLOG.md).
 
 ## Run

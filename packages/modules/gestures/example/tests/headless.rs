@@ -1,22 +1,23 @@
 //! End-to-end Gesture Lab tests on `HeadlessBackend`: raw touch and trackpad samples resolve
 //! through the laid-out scene exactly as a host sends them, and every panel is checked through
-//! the text it shows. Each scenario runs twice: with the engine installed in the scene
-//! (`install_gestures`, Skia desktop and Web) and without it (the surface recognizes, as on hosts
-//! that load the app through `nv_get_interface`).
+//! the text it shows. The app runs as `ReactiveRuntimeApp`, the way `nv_get_interface` hosts run it
+//! (the host reports the root's layout, events go through `RuntimeApp::dispatch_events`). Each
+//! scenario runs twice: with the engine installed in the scene (`install_gestures`, Skia desktop
+//! and Web) and without it (the surface recognizes, as on hosts whose runtime has no engine).
 #![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_abi::{
-    EventBatchBuf, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE, NvTrackpadPhase, RawPointerInput, SurfaceId,
-    TimestampUs,
+    EventBatchBuf, FrameId, InteractionEvent, LayoutEventInput, NV_POINTER_TYPE_MOUSE, NodeId, NvTrackpadPhase,
+    RawPointerInput, SurfaceId, TimestampUs,
 };
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
-use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_gestures_showcase::create_gestures_surface;
+use nativeview_engine::{LayoutRect, RuntimeApp, StoreBackend, Viewport};
+use nativeview_gestures_showcase::GestureShowcaseApp;
 use nativeview_gestures_showcase::state::{LIFT_MS, REORDER_PITCH};
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Interaction, TextContent, TouchAction};
-use nativeview_view::ReactiveSurface;
 
 use InteractionEvent::{PointerDown as Down, PointerMove as Move, PointerUp as Up};
 
@@ -30,9 +31,11 @@ enum Stage {
 
 const BOTH: [Stage; 2] = [Stage::Engine, Stage::Surface];
 
+const SIZE: [f32; 2] = [1180.0, 900.0];
+
 struct Lab {
     stage: Stage,
-    surface: ReactiveSurface,
+    app: ReactiveRuntimeApp,
     backend: HeadlessBackend,
     frame: u64,
 }
@@ -40,27 +43,44 @@ struct Lab {
 impl Lab {
     fn new(stage: Stage) -> Self {
         let mut backend = HeadlessBackend::new();
-        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 1180.0, height: 900.0, scale_factor: 1.0 });
+        backend.set_viewport(SurfaceId::ROOT, Viewport { width: SIZE[0], height: SIZE[1], scale_factor: 1.0 });
         if stage == Stage::Engine {
             let _ = nativeview_gestures::install_gestures(backend.scene_mut());
         }
-        let mut lab = Self { stage, surface: create_gestures_surface(), backend, frame: 0 };
+        let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, GestureShowcaseApp::new);
+        let mut lab = Self { stage, app, backend, frame: 0 };
         lab.commit();
+        // The host reports the root's size, as after every layout.
+        let mut layout = EventBatchBuf::new();
+        layout.push_layout(LayoutEventInput {
+            surface: SurfaceId::ROOT,
+            node: NodeId::ROOT,
+            timestamp: TimestampUs::ZERO,
+            x: 0.0,
+            y: 0.0,
+            width: SIZE[0],
+            height: SIZE[1],
+        });
+        lab.deliver(&layout);
         lab
     }
 
     fn commit(&mut self) {
         self.frame += 1;
-        self.surface.commit_to(FrameId(self.frame), &mut self.backend).expect("commit frame");
+        self.app.surface_mut().commit_to(FrameId(self.frame), &mut self.backend).expect("commit frame");
     }
 
     fn deliver(&mut self, out: &EventBatchBuf) {
-        let _ = self.surface.dispatch_events(out.as_validated());
+        let _ = RuntimeApp::dispatch_events(&mut self.app, out.as_validated());
         self.commit();
     }
 
+    fn store(&self) -> &nativeview_store::NodeStore {
+        self.app.surface().store()
+    }
+
     fn rect(&self, test_id: &str) -> LayoutRect {
-        let id = self.surface.store().get_by_test_id(test_id).expect(test_id);
+        let id = self.store().get_by_test_id(test_id).expect(test_id);
         self.backend.layout_of(id).expect("laid out")
     }
 
@@ -70,18 +90,18 @@ impl Lab {
     }
 
     fn text(&self, test_id: &str) -> String {
-        let id = self.surface.store().get_by_test_id(test_id).expect(test_id);
-        self.surface.store().try_row::<TextContent>(id).map(|r| r.text().to_owned()).unwrap_or_default()
+        let id = self.store().get_by_test_id(test_id).expect(test_id);
+        self.store().try_row::<TextContent>(id).map(|r| r.text().to_owned()).unwrap_or_default()
     }
 
     fn touch_action(&self, test_id: &str) -> TouchAction {
-        let id = self.surface.store().get_by_test_id(test_id).expect(test_id);
-        self.surface.store().try_row::<Interaction>(id).map_or(TouchAction::AUTO, |r| r.touch_action())
+        let id = self.store().get_by_test_id(test_id).expect(test_id);
+        self.store().try_row::<Interaction>(id).map_or(TouchAction::AUTO, |r| r.touch_action())
     }
 
     /// One touch sample at `ms`, then a frame when the scene asks for one.
     fn touch(&mut self, kind: InteractionEvent, id: u32, ms: u64, [x, y]: [f32; 2]) {
-        let (_, out) = self.backend.dispatch_touch(self.surface.store(), kind, id, x, y, ms * 1_000);
+        let (_, out) = self.backend.dispatch_touch(self.app.surface().store(), kind, id, x, y, ms * 1_000);
         self.deliver(&out);
         if !self.backend.scene().gesture_demand(ms).is_idle() {
             self.tick(ms);
@@ -91,7 +111,7 @@ impl Lab {
     /// A frame at `ms` (the engine's deadlines).
     fn tick(&mut self, ms: u64) {
         let mut out = EventBatchBuf::new();
-        let _ = self.backend.tick_gestures(self.surface.store(), ms, &mut out);
+        let _ = self.backend.tick_gestures(self.app.surface().store(), ms, &mut out);
         self.deliver(&out);
     }
 
@@ -118,7 +138,7 @@ impl Lab {
         });
         let mut out = EventBatchBuf::new();
         let ev = raw.as_validated().get(0).expect("one sample");
-        let _ = self.backend.dispatch_pointer(self.surface.store(), &ev, &mut out);
+        let _ = self.backend.dispatch_pointer(self.app.surface().store(), &ev, &mut out);
         self.deliver(&out);
     }
 
@@ -136,7 +156,7 @@ impl Lab {
     }
 
     fn trackpad(&mut self, magnify: bool, ms: u64, at: [f32; 2], delta: f32, phase: NvTrackpadPhase) {
-        let store = self.surface.store();
+        let store = self.app.surface().store();
         let (_, out) = if magnify {
             self.backend.dispatch_magnify(store, at[0], at[1], delta, phase, ms * 1_000)
         } else {
@@ -150,7 +170,7 @@ impl Lab {
     }
 
     fn press(&mut self, test_id: &str) {
-        press_test_id(&mut self.surface, test_id).expect(test_id);
+        press_test_id(self.app.surface_mut(), test_id).expect(test_id);
         self.commit();
     }
 }
@@ -274,7 +294,7 @@ fn single_tap_waits_for_the_double_tap_window_and_double_tap_resets() {
 fn vertical_drags_scroll_the_list_and_horizontal_drags_dismiss_cards() {
     for stage in BOTH {
         let mut lab = Lab::new(stage);
-        let list = lab.surface.store().get_by_test_id("swipe-list").expect("swipe-list");
+        let list = lab.store().get_by_test_id("swipe-list").expect("swipe-list");
 
         // Vertical drag: the pan fails after 6 dp and the list scrolls.
         let a = lab.center("swipe-card-1");
@@ -378,9 +398,7 @@ fn manual_pad_activates_at_the_threshold_and_two_finger_taps_count() {
 
 #[test]
 fn edge_swipe_strip_recognizes_inward_drags_and_the_log_stays_bounded() {
-    // Surface recognition gives custom recognizers a `[0, 0]` viewport, so the edge swipe needs
-    // the engine (docs/BACKLOG.md, composable gestures: Stage 3 gaps).
-    for stage in [Stage::Engine] {
+    for stage in BOTH {
         let mut lab = Lab::new(stage);
         let strip = lab.rect("lab-edge-strip");
         let start = [strip.x + 4.0, 400.0];

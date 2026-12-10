@@ -7,4 +7,5 @@ mod compose;
 mod finalize;
 mod manual;
 mod touch_action;
+mod viewport;
 mod zero_alloc;

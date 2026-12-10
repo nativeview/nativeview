@@ -12,7 +12,8 @@
 //!   pointer and trackpad events its gesture nodes subscribe to. The first Stage 2 event turns
 //!   this off for the surface, so callbacks never fire twice. Stage 3 runs deadlines (long press,
 //!   the double-tap window) when the next sample arrives, does not arbitrate with the host's
-//!   scrolling, and reports a `[0, 0]` viewport to custom recognizers.
+//!   scrolling, and reports the viewport of the surface's root trait store (the size the host
+//!   last laid the root out at) to custom recognizers.
 //!
 //! ```
 //! use nativeview_gestures::SwipeDirection;
@@ -117,6 +118,7 @@ impl Modifier for GestureModifier {
             return;
         };
         let scope: ScopeId = current_scope_id();
+        state.bind_traits();
         let (id, needs) = state.attach(cx.tx(), node, self.priority, self.gesture, scope);
 
         let st = Rc::clone(&state);

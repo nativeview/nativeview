@@ -19,12 +19,13 @@ default = []
 # `RuntimeGestureEngine` (`nativeview_layout::GestureEngine`) and `install_gestures`.
 layout = ["dep:nativeview-layout"]
 # `view!` authoring: callback-bearing `Gesture`s and `NodeGestureExt` on `nativeview-view` nodes.
-view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-interop"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-interop = { workspace = true, optional = true, features = ["reactive"] }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }

@@ -18,6 +18,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
+use nativeview_interop::traits::{ContainerSize, ReactiveTraitStore, use_trait_store};
 use nativeview_reactive::{
     ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
 };
@@ -73,6 +74,8 @@ pub(crate) struct Needs {
 #[derive(Default)]
 struct Inner {
     nodes: NodeSlotTable<NodeRecord>,
+    /// The surface's root trait store: its `ContainerSize` is the viewport the host reported.
+    traits: Option<ReactiveTraitStore>,
     next_entry: u32,
     /// The host scene runs an engine (its events arrived).
     stage2: bool,
@@ -201,6 +204,7 @@ struct ViewHost<'a> {
     store: &'a NodeStore,
     surface: SurfaceId,
     hit: Option<NodeId>,
+    viewport: [f32; 2],
 }
 
 impl GestureHost for ViewHost<'_> {
@@ -214,7 +218,7 @@ impl GestureHost for ViewHost<'_> {
         self.hit
     }
     fn viewport(&self) -> [f32; 2] {
-        [0.0; 2]
+        self.viewport
     }
     fn scroll_pending(&self, _key: PointerKey) -> bool {
         false
@@ -254,7 +258,27 @@ fn sample_of(ev: &ValidatedEvent<'_>) -> Option<Sample> {
     }))
 }
 
+impl Inner {
+    /// The viewport the host last reported (`[0, 0]` before the first layout, or without a
+    /// root trait store).
+    fn viewport(&self) -> [f32; 2] {
+        self.traits.as_ref().map_or([0.0; 2], |t| {
+            let size = t.peek::<ContainerSize>();
+            [size.width, size.height]
+        })
+    }
+}
+
 impl ViewGestures {
+    /// Keeps the surface's root trait store (from the mounting scope's context) for the
+    /// viewport custom recognizers see.
+    pub(crate) fn bind_traits(&self) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.traits.is_none() {
+            inner.traits = use_trait_store();
+        }
+    }
+
     /// Attaches `gesture` to `node`, returning its entry id and what it needs.
     pub(crate) fn attach(
         &self,
@@ -381,6 +405,7 @@ impl ViewGestures {
                 store,
                 surface: ev.surface(),
                 hit: None,
+                viewport: inner.viewport(),
             };
             inner.local.tick(&mut host, now_ms, &mut out);
             host.hit = Some(ev.node()).filter(|n| !n.is_null());
@@ -409,6 +434,7 @@ impl ViewGestures {
                 store,
                 surface: ev.surface(),
                 hit: None,
+                viewport: inner.viewport(),
             };
             inner
                 .local

@@ -4562,6 +4562,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-gestures",
  "nativeview-hash",
+ "nativeview-interop",
  "nativeview-layout",
  "nativeview-physics",
  "nativeview-reactive",

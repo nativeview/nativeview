@@ -165,8 +165,9 @@ Where the callbacks come from depends on the host:
 - On a host scene without the engine, the surface recognizes the gestures itself from the
   pointer and trackpad events its gesture nodes subscribe to. The first engine event switches
   this off for the surface, so a callback never fires twice. In this mode, deadlines (the long
-  press, the double-tap window) run when the next sample reaches the surface, recognition does
-  not arbitrate with the host's scrolling, and custom recognizers see a `[0, 0]` viewport.
+  press, the double-tap window) run when the next sample reaches the surface and recognition does
+  not arbitrate with the host's scrolling. Custom recognizers see the size the host last laid
+  the root out at (the surface's root trait store; `[0, 0]` without one).
 
 ## Recognizers
 
