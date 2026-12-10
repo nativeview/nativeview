@@ -1,5 +1,5 @@
 /// Zero-copy decoder, validator, and canonical encoder for `nv.res.shader_source` flat resources
-/// (matching `packages/modules/shader/src/source.rs`).
+/// (matching `packages/modules/shader/src/source/`).
 library;
 
 import 'dart:typed_data';
@@ -9,34 +9,54 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'nv_shader_policy.generated.dart';
 import 'nv_shader_tables.generated.dart';
 
-/// Maximum UTF-8 byte length permitted per shading language target in one `ShaderSource`.
+/// Maximum UTF-8 byte length permitted per text shading language target in one `ShaderSource`.
 const int nvMaxShaderSourceBytes = NvShaderPolicy.maxShaderSourceBytes;
+
+/// Maximum binary byte length permitted for an aligned SPIR-V payload in one `ShaderSource`.
+const int nvMaxShaderSpirvBytes = NvShaderPolicy.maxShaderSpirvBytes;
+
+/// Maximum 32-bit word count permitted for an aligned SPIR-V payload in one `ShaderSource`.
+const int nvMaxShaderSpirvWords = nvMaxShaderSpirvBytes >>> 2;
+
+/// Little-endian SPIR-V binary magic word (`0x07230203`).
+const int nvShaderSpirvMagic = NvShaderPolicy.shaderSpirvMagic;
+
+/// Minimum SPIR-V module header length in 32-bit words.
+const int nvShaderSpirvMinWords = NvShaderPolicy.shaderSpirvMinWords;
 
 const int _bitSksl = 1 << 0;
 const int _bitGlslEs300 = 1 << 1;
 const int _bitWgsl = 1 << 2;
 const int _bitMsl = 1 << 3;
-const int _allLangMask = _bitSksl | _bitGlslEs300 | _bitWgsl | _bitMsl;
+const int _bitHlsl = 1 << 4;
+const int _bitSpirv = 1 << 5;
+const int _allLangMask =
+    _bitSksl | _bitGlslEs300 | _bitWgsl | _bitMsl | _bitHlsl | _bitSpirv;
 
 /// Target shading language supported by Native View Engine renderers.
 enum NvShaderLanguage {
   sksl(1, 'sksl'),
   glslEs300(2, 'glsl-es300'),
   wgsl(3, 'wgsl'),
-  msl(4, 'msl');
+  msl(4, 'msl'),
+  hlsl(5, 'hlsl'),
+  spirv(6, 'spirv');
 
   const NvShaderLanguage(this.wireValue, this.token);
   final int wireValue;
   final String token;
 }
 
-/// Validation failure returned by [validateShaderText].
+/// Validation failure returned by [validateShaderText], [validateSpirvWords], and
+/// [validateSpirvBytes].
 enum NvShaderValidationError {
   empty,
   tooLarge,
   disallowedControlChar,
   unbalancedDelimiters,
   missingEntryPoint,
+  invalidSpirv,
+  binaryTargetNotText,
 }
 
 bool _isDisallowedControlByte(int b) =>
@@ -67,6 +87,7 @@ bool _matchesIdentToken(Uint8List bytes, int start, int i, int end, List<int> to
 }
 
 const List<int> _tokMain = <int>[0x6D, 0x61, 0x69, 0x6E]; // "main"
+const List<int> _tokFsMain = <int>[0x66, 0x73, 0x5F, 0x6D, 0x61, 0x69, 0x6E]; // "fs_main"
 const List<int> _tokFragment = <int>[0x66, 0x72, 0x61, 0x67, 0x6D, 0x65, 0x6E, 0x74]; // "fragment"
 const List<int> _tokStitchable = <int>[0x73, 0x74, 0x69, 0x74, 0x63, 0x68, 0x61, 0x62, 0x6C, 0x65]; // "stitchable"
 
@@ -95,9 +116,74 @@ bool _matchesMslStitchableAttr(Uint8List bytes, int i, int end) {
   return end - j >= 2 && bytes[j] == 0x5D && bytes[j + 1] == 0x5D; // "]]"
 }
 
+int _langBit(NvShaderLanguage lang) => switch (lang) {
+      NvShaderLanguage.sksl => _bitSksl,
+      NvShaderLanguage.glslEs300 => _bitGlslEs300,
+      NvShaderLanguage.wgsl => _bitWgsl,
+      NvShaderLanguage.msl => _bitMsl,
+      NvShaderLanguage.hlsl => _bitHlsl,
+      NvShaderLanguage.spirv => _bitSpirv,
+    };
+
+/// Validates an aligned SPIR-V 32-bit word stream matching Rust `validate_spirv_words`.
+NvShaderValidationError? validateSpirvWords(List<int> words) {
+  if (words.isEmpty) {
+    return NvShaderValidationError.empty;
+  }
+  if (words.length > nvMaxShaderSpirvWords) {
+    return NvShaderValidationError.tooLarge;
+  }
+  if (words.length < nvShaderSpirvMinWords) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  if (words is! Uint32List) {
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w < 0 || w > 0xFFFFFFFF) {
+        return NvShaderValidationError.invalidSpirv;
+      }
+    }
+  }
+  if (words[0] != nvShaderSpirvMagic || words[3] == 0 || words[4] != 0) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  return null;
+}
+
+/// Validates a 4-byte-aligned little-endian SPIR-V byte slice matching Rust `validate_spirv_bytes`.
+NvShaderValidationError? validateSpirvBytes(Uint8List bytes, [int start = 0, int? end]) {
+  final hi = end ?? bytes.length;
+  if (start < 0 || hi < start || hi > bytes.length) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  final len = hi - start;
+  if (len == 0) {
+    return NvShaderValidationError.empty;
+  }
+  if ((len & 3) != 0) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  if (len > nvMaxShaderSpirvBytes) {
+    return NvShaderValidationError.tooLarge;
+  }
+  if (len < nvShaderSpirvMinWords * 4) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  final magic = read32LE(bytes, start);
+  final bound = read32LE(bytes, start + 12);
+  final schema = read32LE(bytes, start + 16);
+  if (magic != nvShaderSpirvMagic || bound == 0 || schema != 0) {
+    return NvShaderValidationError.invalidSpirv;
+  }
+  return null;
+}
+
 /// Validates a custom shader source string matching Rust `validate_shader_text` (size bounds,
 /// control-char check, comment-aware delimiter balance, and target entry point presence).
 NvShaderValidationError? validateShaderText(NvShaderLanguage lang, String src) {
+  if (lang == NvShaderLanguage.spirv) {
+    return NvShaderValidationError.binaryTargetNotText;
+  }
   if (src.isEmpty) {
     return NvShaderValidationError.empty;
   }
@@ -116,6 +202,9 @@ NvShaderValidationError? _validateShaderUtf8Bytes(
   int start,
   int end,
 ) {
+  if (lang == NvShaderLanguage.spirv) {
+    return NvShaderValidationError.binaryTargetNotText;
+  }
   final len = end - start;
   if (len == 0) {
     return NvShaderValidationError.empty;
@@ -193,6 +282,9 @@ NvShaderValidationError? _validateShaderUtf8Bytes(
         NvShaderLanguage.wgsl => b == 0x40 && _matchesWgslFragmentAttr(bytes, i, end),
         NvShaderLanguage.msl => (b == 0x5B && _matchesMslStitchableAttr(bytes, i, end)) ||
             (b == 0x66 && _matchesIdentToken(bytes, start, i, end, _tokFragment)),
+        NvShaderLanguage.hlsl => (b == 0x6D && _matchesIdentToken(bytes, start, i, end, _tokMain)) ||
+            (b == 0x66 && _matchesIdentToken(bytes, start, i, end, _tokFsMain)),
+        NvShaderLanguage.spirv => false,
       };
     }
 
@@ -229,7 +321,7 @@ final class NvShaderSourceView {
   /// Validates [bytes] without allocating decoded strings.
   static bool validate(Uint8List bytes) {
     final byteLen = bytes.length;
-    if (byteLen < 28 || (byteLen & 3) != 0) {
+    if (byteLen < 36 || (byteLen & 3) != 0) {
       return false;
     }
     final wordCount = byteLen >>> 2;
@@ -237,37 +329,58 @@ final class NvShaderSourceView {
     if (mask == 0 || (mask & ~_allLangMask) != 0) {
       return false;
     }
-    final l0 = read32LE(bytes, 12);
-    final l1 = read32LE(bytes, 16);
-    final l2 = read32LE(bytes, 20);
-    final l3 = read32LE(bytes, 24);
+    final spirvWc = read32LE(bytes, 12);
+    if ((mask & _bitSpirv) != 0) {
+      if (spirvWc < nvShaderSpirvMinWords || spirvWc > nvMaxShaderSpirvWords) {
+        return false;
+      }
+    } else if (spirvWc != 0) {
+      return false;
+    }
+    final packWordOffset = 4 + spirvWc;
+    if (wordCount < packWordOffset + 5) {
+      return false;
+    }
+    if (spirvWc > 0) {
+      if (validateSpirvBytes(bytes, 16, 16 + (spirvWc << 2)) != null) {
+        return false;
+      }
+    }
+    final packBase = packWordOffset << 2;
+    final l0 = read32LE(bytes, packBase + 0);
+    final l1 = read32LE(bytes, packBase + 4);
+    final l2 = read32LE(bytes, packBase + 8);
+    final l3 = read32LE(bytes, packBase + 12);
+    final l4 = read32LE(bytes, packBase + 16);
     if (l0 > nvMaxShaderSourceBytes ||
         l1 > nvMaxShaderSourceBytes ||
         l2 > nvMaxShaderSourceBytes ||
-        l3 > nvMaxShaderSourceBytes) {
+        l3 > nvMaxShaderSourceBytes ||
+        l4 > nvMaxShaderSourceBytes) {
       return false;
     }
-    final totalBytes = l0 + l1 + l2 + l3;
+    final totalBytes = l0 + l1 + l2 + l3 + l4;
     final payloadWords = (totalBytes + 3) >>> 2;
-    if (wordCount != 7 + payloadWords) {
+    if (wordCount != packWordOffset + 5 + payloadWords) {
       return false;
     }
-    const payloadStart = 28;
+    final payloadStart = packBase + 20;
     for (var p = payloadStart + totalBytes; p < byteLen; p++) {
       if (bytes[p] != 0) {
         return false;
       }
     }
-    final lens = <int>[l0, l1, l2, l3];
-    const bits = <int>[_bitSksl, _bitGlslEs300, _bitWgsl, _bitMsl];
+    final lens = <int>[l0, l1, l2, l3, l4];
+    const bits = <int>[_bitSksl, _bitGlslEs300, _bitWgsl, _bitMsl, _bitHlsl];
     const langs = <NvShaderLanguage>[
       NvShaderLanguage.sksl,
       NvShaderLanguage.glslEs300,
       NvShaderLanguage.wgsl,
       NvShaderLanguage.msl,
+      NvShaderLanguage.hlsl,
     ];
     var off = payloadStart;
-    for (var idx = 0; idx < 4; idx++) {
+    for (var idx = 0; idx < 5; idx++) {
       final len = lens[idx];
       final end = off + len;
       if ((mask & bits[idx]) != 0) {
@@ -294,13 +407,41 @@ final class NvShaderSourceView {
 
   int get languageMask => read32LE(_bytes, 8);
 
+  int get spirvWordCount => read32LE(_bytes, 12);
+
+  bool has(NvShaderLanguage lang) => (languageMask & _langBit(lang)) != 0;
+
+  /// Zero-copy unmodifiable byte view over the attached SPIR-V binary payload, or `null`.
+  Uint8List? get spirvBytes {
+    if ((languageMask & _bitSpirv) == 0) return null;
+    final count = spirvWordCount;
+    return Uint8List.sublistView(_bytes, 16, 16 + (count << 2)).asUnmodifiableView();
+  }
+
+  /// Unmodifiable 32-bit word view over the attached SPIR-V binary payload (zero-copy when
+  /// 4-byte aligned on little-endian hosts), or `null` if not attached.
+  Uint32List? get spirvWords {
+    if ((languageMask & _bitSpirv) == 0) return null;
+    final count = spirvWordCount;
+    final byteOffset = _bytes.offsetInBytes + 16;
+    if ((byteOffset & 3) == 0 && Endian.host == Endian.little) {
+      return Uint32List.view(_bytes.buffer, byteOffset, count).asUnmodifiableView();
+    }
+    final out = Uint32List(count);
+    for (var i = 0; i < count; i++) {
+      out[i] = read32LE(_bytes, 16 + (i << 2));
+    }
+    return out.asUnmodifiableView();
+  }
+
   String? _readSlot(int bit, int slot) {
     if ((languageMask & bit) == 0) return null;
-    var off = 28;
+    final packBase = (4 + spirvWordCount) << 2;
+    var off = packBase + 20;
     for (var i = 0; i < slot; i++) {
-      off += read32LE(_bytes, 12 + i * 4);
+      off += read32LE(_bytes, packBase + i * 4);
     }
-    final len = read32LE(_bytes, 12 + slot * 4);
+    final len = read32LE(_bytes, packBase + slot * 4);
     return decodeUtf8PreserveBom(Uint8List.sublistView(_bytes, off, off + len));
   }
 
@@ -308,12 +449,15 @@ final class NvShaderSourceView {
   String? get glslEs300 => _readSlot(_bitGlslEs300, 1);
   String? get wgsl => _readSlot(_bitWgsl, 2);
   String? get msl => _readSlot(_bitMsl, 3);
+  String? get hlsl => _readSlot(_bitHlsl, 4);
 
   String? forLanguage(NvShaderLanguage lang) => switch (lang) {
         NvShaderLanguage.sksl => sksl,
         NvShaderLanguage.glslEs300 => glslEs300,
         NvShaderLanguage.wgsl => wgsl,
         NvShaderLanguage.msl => msl,
+        NvShaderLanguage.hlsl => hlsl,
+        NvShaderLanguage.spirv => null,
       };
 }
 
@@ -324,12 +468,30 @@ Uint8List? encodeShaderSource({
   String? glslEs300,
   String? wgsl,
   String? msl,
+  String? hlsl,
+  List<int>? spirv,
+  Uint8List? spirvBytes,
 }) {
+  if (spirv != null && spirvBytes != null) {
+    return null;
+  }
   var mask = 0;
+  var spirvWc = 0;
+  if (spirv != null) {
+    if (validateSpirvWords(spirv) != null) return null;
+    mask |= _bitSpirv;
+    spirvWc = spirv.length;
+  } else if (spirvBytes != null) {
+    if (validateSpirvBytes(spirvBytes) != null) return null;
+    mask |= _bitSpirv;
+    spirvWc = spirvBytes.length >>> 2;
+  }
+
   Uint8List? b0;
   Uint8List? b1;
   Uint8List? b2;
   Uint8List? b3;
+  Uint8List? b4;
 
   Uint8List? check(String? text, NvShaderLanguage lang, int bit) {
     if (text == null) return null;
@@ -354,6 +516,10 @@ Uint8List? encodeShaderSource({
     b3 = check(msl, NvShaderLanguage.msl, _bitMsl);
     if (b3 == null) return null;
   }
+  if (hlsl != null) {
+    b4 = check(hlsl, NvShaderLanguage.hlsl, _bitHlsl);
+    if (b4 == null) return null;
+  }
   if (mask == 0) {
     return null;
   }
@@ -362,17 +528,30 @@ Uint8List? encodeShaderSource({
   final l1 = b1?.length ?? 0;
   final l2 = b2?.length ?? 0;
   final l3 = b3?.length ?? 0;
-  final totalBytes = l0 + l1 + l2 + l3;
+  final l4 = b4?.length ?? 0;
+  final totalBytes = l0 + l1 + l2 + l3 + l4;
   final payloadWords = (totalBytes + 3) >>> 2;
-  final out = Uint8List((7 + payloadWords) << 2);
+  final packWordOffset = 4 + spirvWc;
+  final out = Uint8List((packWordOffset + 5 + payloadWords) << 2);
 
   write32LE(out, 8, mask);
-  write32LE(out, 12, l0);
-  write32LE(out, 16, l1);
-  write32LE(out, 20, l2);
-  write32LE(out, 24, l3);
+  write32LE(out, 12, spirvWc);
+  if (spirv != null) {
+    for (var i = 0; i < spirvWc; i++) {
+      write32LE(out, 16 + (i << 2), spirv[i]);
+    }
+  } else if (spirvBytes != null) {
+    out.setRange(16, 16 + spirvBytes.length, spirvBytes);
+  }
 
-  var off = 28;
+  final packBase = packWordOffset << 2;
+  write32LE(out, packBase + 0, l0);
+  write32LE(out, packBase + 4, l1);
+  write32LE(out, packBase + 8, l2);
+  write32LE(out, packBase + 12, l3);
+  write32LE(out, packBase + 16, l4);
+
+  var off = packBase + 20;
   if (b0 != null) {
     out.setRange(off, off + l0, b0);
     off += l0;
@@ -387,6 +566,10 @@ Uint8List? encodeShaderSource({
   }
   if (b3 != null) {
     out.setRange(off, off + l3, b3);
+    off += l3;
+  }
+  if (b4 != null) {
+    out.setRange(off, off + l4, b4);
   }
 
   final hash = (Xxh64Hasher(ShaderTable.sourceResourceKind)..update(out, 8, out.length)).digest();

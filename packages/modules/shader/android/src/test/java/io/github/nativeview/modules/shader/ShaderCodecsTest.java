@@ -176,28 +176,79 @@ public class ShaderCodecsTest {
                 ShaderSource.ValidationError.EMPTY,
                 ShaderSource.validateText(ShaderSource.LANG_SKSL, "   \t\r\n "));
 
+        // HLSL accepts `main` or `fs_main` outside comments, rejects comment-only / substring matches.
+        assertNull(ShaderSource.validateText(
+                ShaderSource.LANG_HLSL,
+                "// main() {\n/* fs_main ( */\nfloat4 fs_main(float4 p : SV_Position) : SV_Target { return 1; }"));
+        assertNull(ShaderSource.validateText(
+                ShaderSource.LANG_HLSL,
+                "float4 main(float4 p : SV_Position) : SV_Target { return 1; }"));
+        assertEquals(
+                ShaderSource.ValidationError.MISSING_ENTRY_POINT,
+                ShaderSource.validateText(
+                        ShaderSource.LANG_HLSL,
+                        "// main()\n/* fs_main */\nfloat4 fs_main_helper() { return 1; }"));
+        assertEquals(
+                ShaderSource.ValidationError.UNBALANCED_DELIMITERS,
+                ShaderSource.validateText(ShaderSource.LANG_HLSL, "float4 main() { return 1;"));
+        assertEquals(
+                ShaderSource.ValidationError.BINARY_TARGET_NOT_TEXT,
+                ShaderSource.validateText(ShaderSource.LANG_SPIRV, "void main() {}"));
+
+        final int[] spirv = {ShaderSource.SPIRV_MAGIC, 0x00010300, 0x00080001, 7, 0, 0x00020011, 1};
+        assertNull(ShaderSource.validateSpirvWords(spirv));
+        assertEquals(ShaderSource.ValidationError.EMPTY, ShaderSource.validateSpirvWords(new int[0]));
+        assertEquals(ShaderSource.ValidationError.INVALID_SPIRV, ShaderSource.validateSpirvWords(new int[] {ShaderSource.SPIRV_MAGIC, 0, 0, 1}));
+        assertEquals(ShaderSource.ValidationError.INVALID_SPIRV, ShaderSource.validateSpirvWords(new int[] {0xDEADBEEF, 0, 0, 1, 0}));
+        assertEquals(ShaderSource.ValidationError.INVALID_SPIRV, ShaderSource.validateSpirvWords(new int[] {ShaderSource.SPIRV_MAGIC, 0, 0, 0, 0}));
+        assertEquals(ShaderSource.ValidationError.INVALID_SPIRV, ShaderSource.validateSpirvWords(new int[] {ShaderSource.SPIRV_MAGIC, 0, 0, 1, 1}));
+        assertEquals(ShaderSource.ValidationError.INVALID_SPIRV, ShaderSource.validateSpirvBytes(new byte[19], 0, 19));
+        final int[] hugeSpv = new int[ShaderSource.MAX_SPIRV_WORDS + 1];
+        hugeSpv[0] = ShaderSource.SPIRV_MAGIC;
+        hugeSpv[3] = 1;
+        assertEquals(ShaderSource.ValidationError.TOO_LARGE, ShaderSource.validateSpirvWords(hugeSpv));
+
         final byte[] encoded = new ShaderSource.Builder()
                 .sksl("half4 main(float2 p) { return half4(1.0); }")
                 .glslEs300("#version 300 es\nvoid main() {}")
                 .wgsl("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
                 .msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+                .hlsl("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }")
+                .spirv(spirv)
                 .encode();
         assertNotNull(encoded);
         final ShaderSource.View view = ShaderSource.View.tryDecode(encoded);
         assertNotNull(view);
+        assertEquals(0xCA1076BEEC3A0C3AL, view.contentHash());
         assertTrue(view.sksl().contains("main"));
         assertTrue(view.glslEs300().contains("#version 300 es"));
         assertTrue(view.wgsl().contains("@fragment"));
         assertTrue(view.msl().contains("[[stitchable]]"));
+        assertTrue(view.hlsl().contains("fs_main"));
+        assertArrayEquals(spirv, view.spirvWords());
+        assertEquals(spirv.length, view.spirvWordCount());
+        assertEquals(spirv.length * 4, view.spirvByteBuffer().remaining());
+        assertTrue(view.has(ShaderSource.LANG_HLSL));
+        assertTrue(view.has(ShaderSource.LANG_SPIRV));
+        assertNull(view.forLanguage(ShaderSource.LANG_SPIRV));
 
         assertNull(new ShaderSource.Builder().encode());
         assertNull(new ShaderSource.Builder().sksl("   ").encode());
         assertNull(new ShaderSource.Builder().sksl("half4 main(float2 p) {").encode());
+        assertNull(new ShaderSource.Builder().spirv(new int[] {ShaderSource.SPIRV_MAGIC, 0, 0, 0, 0}).encode());
+        assertNull(new ShaderSource.Builder().spirvBytes(new byte[19]).encode());
 
         // Bad mask clearing a non-empty slot rejected even with valid hash
         final byte[] badMask = encoded.clone();
-        ByteBuffer.wrap(badMask).order(ByteOrder.LITTLE_ENDIAN).putInt(8, 0x07);
+        ByteBuffer.wrap(badMask).order(ByteOrder.LITTLE_ENDIAN).putInt(8, 0x1F);
         assertFalse(ShaderSource.validate(rehashSource(badMask), 0, badMask.length));
+
+        // Non-zero spirvWordCount with BIT_SPIRV unset rejected even with valid hash
+        final byte[] textOnly = new ShaderSource.Builder().hlsl("float4 main() { return 1; }").encode();
+        assertNotNull(textOnly);
+        final byte[] badSpvWc = textOnly.clone();
+        ByteBuffer.wrap(badSpvWc).order(ByteOrder.LITTLE_ENDIAN).putInt(12, 5);
+        assertFalse(ShaderSource.validate(rehashSource(badSpvWc), 0, badSpvWc.length));
     }
 
     /** Exact wire words produced by Rust `nativeview_shader::ShaderUniforms::write_words`. */
@@ -219,16 +270,20 @@ public class ShaderCodecsTest {
         0x00000001, 0x42000000, 0x00000006, 0x61635375, 0x0000656C,
     };
 
-    /** Exact wire words produced by Rust `nativeview_shader::ShaderSource::write_words`. */
+    /** Exact 6-target wire words produced by Rust `nativeview_shader::ShaderSource::write_words`. */
     static final int[] RUST_SOURCE_WORDS = {
-        0xACF555D1, 0x3BB679BD, 0x0000000F, 0x0000002B, 0x0000001E, 0x0000004B, 0x00000038, 0x666C6168,
-        0x616D2034, 0x66286E69, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
-        0x29302E31, 0x237D203B, 0x73726576, 0x206E6F69, 0x20303033, 0x760A7365, 0x2064696F, 0x6E69616D,
-        0x7B202928, 0x7266407D, 0x656D6761, 0x6620746E, 0x7366206E, 0x69616D5F, 0x2029286E, 0x40203E2D,
-        0x61636F6C, 0x6E6F6974, 0x20293028, 0x34636576, 0x3233663C, 0x207B203E, 0x75746572, 0x76206E72,
-        0x3C346365, 0x3E323366, 0x302E3128, 0x7D203B29, 0x74735B5B, 0x68637469, 0x656C6261, 0x68205D5D,
-        0x34666C61, 0x66286620, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E, 0x2834666C,
-        0x68302E31, 0x7D203B29,
+        0xEC3A0C3A, 0xCA1076BE, 0x0000003F, 0x00000007, 0x07230203, 0x00010300, 0x00080001, 0x00000007,
+        0x00000000, 0x00020011, 0x00000001, 0x0000002B, 0x0000001E, 0x0000004B, 0x00000038, 0x0000005B,
+        0x666C6168, 0x616D2034, 0x66286E69, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E,
+        0x2834666C, 0x29302E31, 0x237D203B, 0x73726576, 0x206E6F69, 0x20303033, 0x760A7365, 0x2064696F,
+        0x6E69616D, 0x7B202928, 0x7266407D, 0x656D6761, 0x6620746E, 0x7366206E, 0x69616D5F, 0x2029286E,
+        0x40203E2D, 0x61636F6C, 0x6E6F6974, 0x20293028, 0x34636576, 0x3233663C, 0x207B203E, 0x75746572,
+        0x76206E72, 0x3C346365, 0x3E323366, 0x302E3128, 0x7D203B29, 0x74735B5B, 0x68637469, 0x656C6261,
+        0x68205D5D, 0x34666C61, 0x66286620, 0x74616F6C, 0x29702032, 0x72207B20, 0x72757465, 0x6168206E,
+        0x2834666C, 0x68302E31, 0x7D203B29, 0x616F6C66, 0x66203474, 0x616D5F73, 0x66286E69, 0x74616F6C,
+        0x6F702034, 0x203A2073, 0x505F5653, 0x7469736F, 0x296E6F69, 0x53203A20, 0x61545F56, 0x74656772,
+        0x72207B20, 0x72757465, 0x6C66206E, 0x3474616F, 0x302E3128, 0x2E30202C, 0x30202C30, 0x202C302E,
+        0x29302E31, 0x007D203B,
     };
 
     static byte[] wordsToBytes(int[] words) {
@@ -258,10 +313,25 @@ public class ShaderCodecsTest {
         final byte[] sBytes = wordsToBytes(RUST_SOURCE_WORDS);
         final ShaderSource.View sv = ShaderSource.View.tryDecode(sBytes);
         assertNotNull(sv);
-        assertEquals(0x3BB679BDACF555D1L, sv.contentHash());
+        assertEquals(0xCA1076BEEC3A0C3AL, sv.contentHash());
         assertEquals("half4 main(float2 p) { return half4(1.0); }", sv.sksl());
         assertEquals("#version 300 es\nvoid main() {}", sv.glslEs300());
         assertEquals("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }", sv.wgsl());
         assertEquals("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }", sv.msl());
+        assertEquals("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }", sv.hlsl());
+        assertArrayEquals(
+                new int[] {0x07230203, 0x00010300, 0x00080001, 0x00000007, 0x00000000, 0x00020011, 0x00000001},
+                sv.spirvWords());
+
+        // Java builder emits bit-for-bit identical wire bytes to Rust.
+        final byte[] javaEncoded = new ShaderSource.Builder()
+                .sksl("half4 main(float2 p) { return half4(1.0); }")
+                .glslEs300("#version 300 es\nvoid main() {}")
+                .wgsl("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
+                .msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+                .hlsl("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }")
+                .spirv(new int[] {0x07230203, 0x00010300, 0x00080001, 0x00000007, 0x00000000, 0x00020011, 0x00000001})
+                .encode();
+        assertArrayEquals(sBytes, javaEncoded);
     }
 }

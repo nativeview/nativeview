@@ -5,7 +5,7 @@
 //! - [`ShaderUniforms`] (`nv.res.shader_uniforms`): canonical `xxh64`-sorted, finite-sanitized
 //!   typed uniform buffer with zero-allocation [`ShaderUniformsView`] iteration.
 //! - [`ShaderSource`] (`nv.res.shader_source`): validated multi-target custom shader bundle
-//!   (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`).
+//!   (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and aligned binary `SPIR-V`).
 //! - [`ShaderPreset`] & [`lower_preset`]: single-source multi-target lowering plus deterministic
 //!   zero-allocation CPU reference evaluation ([`eval_preset_rgba`], [`render_preset_rgba_buffer`]).
 
@@ -37,8 +37,9 @@ pub use presets::{
     U_INTENSITY, U_PRIMARY, U_SCALE, U_SECONDARY, U_SPEED, U_TINT,
 };
 pub use source::{
-    MAX_SHADER_SOURCE_BYTES, ShaderLanguage, ShaderSource, ShaderSourceView, ShaderValidationError,
-    validate_shader_text,
+    MAX_SHADER_SOURCE_BYTES, MAX_SHADER_SPIRV_BYTES, SHADER_SPIRV_MAGIC, SHADER_SPIRV_MIN_WORDS,
+    ShaderLanguage, ShaderSource, ShaderSourceView, ShaderValidationError, validate_shader_text,
+    validate_spirv_bytes, validate_spirv_words,
 };
 pub use uniforms::{
     MAX_SHADER_UNIFORMS, MAX_UNIFORM_NAME_BYTES, ShaderUniformEntry, ShaderUniformRef,

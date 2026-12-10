@@ -1,6 +1,6 @@
 //! Validated multi-target custom shader source bundle (`FlatResource`: `"nv.res.shader_source"`).
 
-use core::fmt;
+mod validate;
 
 use nativeview_abi::Key64;
 use nativeview_hash::xxh64_words;
@@ -9,13 +9,27 @@ use nativeview_store::{
     write_fixed_str_pack,
 };
 
-pub use crate::policy::MAX_SHADER_SOURCE_BYTES;
+pub use crate::policy::{
+    MAX_SHADER_SOURCE_BYTES, MAX_SHADER_SPIRV_BYTES, SHADER_SPIRV_MAGIC, SHADER_SPIRV_MIN_WORDS,
+};
+pub use validate::{
+    ShaderValidationError, validate_shader_text, validate_spirv_bytes, validate_spirv_words,
+};
+
+use validate::MAX_SHADER_SPIRV_WORDS;
 
 const BIT_SKSL: u32 = 1 << 0;
 const BIT_GLSL_ES300: u32 = 1 << 1;
 const BIT_WGSL: u32 = 1 << 2;
 const BIT_MSL: u32 = 1 << 3;
-const ALL_LANG_MASK: u32 = BIT_SKSL | BIT_GLSL_ES300 | BIT_WGSL | BIT_MSL;
+const BIT_HLSL: u32 = 1 << 4;
+const BIT_SPIRV: u32 = 1 << 5;
+const ALL_LANG_MASK: u32 =
+    BIT_SKSL | BIT_GLSL_ES300 | BIT_WGSL | BIT_MSL | BIT_HLSL | BIT_SPIRV;
+
+const HEADER_WORDS: usize = 4;
+const TEXT_TARGET_COUNT: usize = 5;
+const MIN_WORDS: usize = HEADER_WORDS + TEXT_TARGET_COUNT;
 
 /// Target shading language supported by Native View Engine renderers.
 #[repr(u8)]
@@ -29,6 +43,10 @@ pub enum ShaderLanguage {
     Wgsl = 3,
     /// Apple Metal Shading Language (`[[stitchable]]` / SwiftUI `Shader`).
     Msl = 4,
+    /// Direct3D High-Level Shading Language (HLSL / DXIL / D2D effect shader).
+    Hlsl = 5,
+    /// Standard Portable Intermediate Representation (binary aligned 32-bit SPIR-V words).
+    Spirv = 6,
 }
 
 impl ShaderLanguage {
@@ -40,44 +58,22 @@ impl ShaderLanguage {
             Self::GlslEs300 => "glsl-es300",
             Self::Wgsl => "wgsl",
             Self::Msl => "msl",
+            Self::Hlsl => "hlsl",
+            Self::Spirv => "spirv",
         }
     }
-}
 
-/// Validation failure returned by [`validate_shader_text`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShaderValidationError {
-    /// Source string is empty or whitespace-only.
-    Empty,
-    /// Source exceeds [`MAX_SHADER_SOURCE_BYTES`].
-    TooLarge,
-    /// Source contains a NUL byte or disallowed ASCII control character.
-    DisallowedControlChar,
-    /// Parentheses or curly braces are unbalanced.
-    UnbalancedDelimiters,
-    /// Missing required entry-point token for the target shading language.
-    MissingEntryPoint,
-}
-
-impl fmt::Display for ShaderValidationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    #[inline]
+    const fn mask_bit(self) -> u32 {
         match self {
-            Self::Empty => f.write_str("shader source is empty"),
-            Self::TooLarge => f.write_str("shader source exceeds maximum byte limit"),
-            Self::DisallowedControlChar => {
-                f.write_str("shader source contains NUL or disallowed control byte")
-            }
-            Self::UnbalancedDelimiters => f.write_str("shader source has unbalanced braces/parens"),
-            Self::MissingEntryPoint => f.write_str("shader source is missing target entry point"),
+            Self::Sksl => BIT_SKSL,
+            Self::GlslEs300 => BIT_GLSL_ES300,
+            Self::Wgsl => BIT_WGSL,
+            Self::Msl => BIT_MSL,
+            Self::Hlsl => BIT_HLSL,
+            Self::Spirv => BIT_SPIRV,
         }
     }
-}
-
-impl core::error::Error for ShaderValidationError {}
-
-#[inline]
-const fn is_disallowed_control_byte(b: u8) -> bool {
-    b == 0 || (b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t')) || b == 0x7F
 }
 
 #[inline]
@@ -89,175 +85,11 @@ pub(crate) const fn read_packed_u64_header(words: &[u32]) -> u64 {
     }
 }
 
-#[inline]
-fn matches_ident_token(bytes: &[u8], i: usize, token: &[u8]) -> bool {
-    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    if !bytes[i..].starts_with(token) {
-        return false;
-    }
-    let before_ok = i == 0 || !is_id(bytes[i - 1]);
-    let after_ok = bytes
-        .get(i + token.len())
-        .is_none_or(|&next| !is_id(next));
-    before_ok && after_ok
-}
-
-#[inline]
-fn matches_wgsl_fragment_attr(bytes: &[u8], i: usize) -> bool {
-    if bytes.get(i) != Some(&b'@') {
-        return false;
-    }
-    let mut j = i + 1;
-    while let Some(&b) = bytes.get(j) {
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-            j += 1;
-        } else {
-            break;
-        }
-    }
-    bytes[j..].starts_with(b"fragment")
-        && bytes
-            .get(j + b"fragment".len())
-            .is_none_or(|&next| !(next.is_ascii_alphanumeric() || next == b'_'))
-}
-
-#[inline]
-fn matches_msl_stitchable_attr(bytes: &[u8], i: usize) -> bool {
-    if !bytes[i..].starts_with(b"[[") {
-        return false;
-    }
-    let mut j = i + 2;
-    while let Some(&b) = bytes.get(j) {
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-            j += 1;
-        } else {
-            break;
-        }
-    }
-    if !bytes[j..].starts_with(b"stitchable") {
-        return false;
-    }
-    j += b"stitchable".len();
-    while let Some(&b) = bytes.get(j) {
-        if matches!(b, b' ' | b'\t' | b'\r' | b'\n') {
-            j += 1;
-        } else {
-            break;
-        }
-    }
-    bytes[j..].starts_with(b"]]")
-}
-
-/// Validates a custom shader source string for basic safety, size bounds, balanced delimiters
-/// outside comments, and identifier-bounded target entry-point presence outside comments.
-///
-/// Performs a single zero-allocation pass over `src`, skipping `//` line comments and `/* ... */`
-/// block comments (including nested `/* /* */ */` block comments for [`ShaderLanguage::Wgsl`]).
-pub fn validate_shader_text(
-    lang: ShaderLanguage,
-    src: &str,
-) -> Result<(), ShaderValidationError> {
-    if src.trim().is_empty() {
-        return Err(ShaderValidationError::Empty);
-    }
-    if src.len() > MAX_SHADER_SOURCE_BYTES {
-        return Err(ShaderValidationError::TooLarge);
-    }
-    let bytes = src.as_bytes();
-    let mut i = 0usize;
-    let mut paren_depth: i32 = 0;
-    let mut brace_depth: i32 = 0;
-    let mut in_line_comment = false;
-    let mut block_depth: usize = 0;
-    let mut has_entry = false;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if is_disallowed_control_byte(b) {
-            return Err(ShaderValidationError::DisallowedControlChar);
-        }
-
-        if in_line_comment {
-            if b == b'\n' {
-                in_line_comment = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if block_depth > 0 {
-            if lang == ShaderLanguage::Wgsl && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-                block_depth += 1;
-                i += 2;
-                continue;
-            }
-            if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                block_depth -= 1;
-                i += 2;
-                continue;
-            }
-            i += 1;
-            continue;
-        }
-
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            in_line_comment = true;
-            i += 2;
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            block_depth = 1;
-            i += 2;
-            continue;
-        }
-
-        match b {
-            b'(' => paren_depth += 1,
-            b')' => {
-                paren_depth -= 1;
-                if paren_depth < 0 {
-                    return Err(ShaderValidationError::UnbalancedDelimiters);
-                }
-            }
-            b'{' => brace_depth += 1,
-            b'}' => {
-                brace_depth -= 1;
-                if brace_depth < 0 {
-                    return Err(ShaderValidationError::UnbalancedDelimiters);
-                }
-            }
-            _ => {}
-        }
-
-        if !has_entry {
-            has_entry = match lang {
-                ShaderLanguage::Sksl | ShaderLanguage::GlslEs300 => {
-                    b == b'm' && matches_ident_token(bytes, i, b"main")
-                }
-                ShaderLanguage::Wgsl => b == b'@' && matches_wgsl_fragment_attr(bytes, i),
-                ShaderLanguage::Msl => {
-                    (b == b'[' && matches_msl_stitchable_attr(bytes, i))
-                        || (b == b'f' && matches_ident_token(bytes, i, b"fragment"))
-                }
-            };
-        }
-
-        i += 1;
-    }
-
-    if block_depth != 0 || paren_depth != 0 || brace_depth != 0 {
-        return Err(ShaderValidationError::UnbalancedDelimiters);
-    }
-    if !has_entry {
-        return Err(ShaderValidationError::MissingEntryPoint);
-    }
-    Ok(())
-}
-
 /// Multi-target custom shader source bundle (`FlatResource`: `"nv.res.shader_source"`).
 ///
-/// Authors may supply one target (for example [`ShaderSource::sksl`]) or attach multiple backend
-/// translations onto one deduplicated resource.
+/// Authors may supply one target (for example [`ShaderSource::sksl`] or [`ShaderSource::spirv`])
+/// or attach up to 6 backend translations (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and
+/// 4-byte-aligned binary `SPIR-V`) onto one deduplicated resource.
 ///
 /// # Built-in Uniform, Coordinate-Space, and Alpha Contract
 ///
@@ -272,8 +104,8 @@ pub fn validate_shader_text(
 ///     the backing-to-logical ratio (`backing_w / logical_w`, i.e., clamped DPR). Divide by
 ///     `iScale` for DPR-independent pixel lengths or compute top-left UVs as
 ///     `vec2(gl_FragCoord.x / iResolution.x, 1.0 - gl_FragCoord.y / iResolution.y)`.
-///   - **WGSL / MSL**: fragment position has origin `(0, 0)` at top-left; `iResolution` matches
-///     the fragment coordinate space.
+///   - **WGSL / MSL / HLSL / SPIR-V**: fragment position has origin `(0, 0)` at top-left;
+///     `iResolution` matches the fragment coordinate space.
 /// - `iTime` (`float` / `f32`): Elapsed time in seconds (`Shader::time_s` plus live elapsed time
 ///   when `SHADER_FLAG_ANIMATE` is active and not `SHADER_FLAG_PAUSED`).
 /// - `iScale` (`float` / `f32`, optional): Coordinate-to-logical pixel scale factor (`1.0` on
@@ -287,6 +119,8 @@ pub struct ShaderSource {
     glsl_es300: Option<String>,
     wgsl: Option<String>,
     msl: Option<String>,
+    hlsl: Option<String>,
+    spirv: Option<Vec<u32>>,
 }
 
 impl ShaderSource {
@@ -298,6 +132,8 @@ impl ShaderSource {
             glsl_es300: None,
             wgsl: None,
             msl: None,
+            hlsl: None,
+            spirv: None,
         }
     }
 
@@ -323,6 +159,25 @@ impl ShaderSource {
     #[inline]
     pub fn msl(src: impl Into<String>) -> Self {
         Self::new().with_msl(src)
+    }
+
+    /// Creates a bundle containing HLSL source (Windows Direct3D / Direct2D).
+    #[inline]
+    pub fn hlsl(src: impl Into<String>) -> Self {
+        Self::new().with_hlsl(src)
+    }
+
+    /// Creates a bundle containing aligned 32-bit SPIR-V binary words (Vulkan / Impeller / wgpu).
+    #[inline]
+    pub fn spirv(words: impl Into<Vec<u32>>) -> Self {
+        Self::new().with_spirv(words)
+    }
+
+    /// Creates a bundle from little-endian SPIR-V bytes, returning `None` if `bytes` fails
+    /// [`validate_spirv_bytes`] (unaligned, invalid header, or out of bounds).
+    #[inline]
+    pub fn spirv_bytes(bytes: &[u8]) -> Option<Self> {
+        Self::new().with_spirv_bytes(bytes)
     }
 
     /// Attaches or replaces the SkSL target source.
@@ -353,7 +208,53 @@ impl ShaderSource {
         self
     }
 
-    /// Returns the source attached for `lang`, if present.
+    /// Attaches or replaces the HLSL target source.
+    #[inline]
+    pub fn with_hlsl(mut self, src: impl Into<String>) -> Self {
+        self.hlsl = Some(src.into());
+        self
+    }
+
+    /// Attaches or replaces the aligned 32-bit SPIR-V binary word stream.
+    #[inline]
+    pub fn with_spirv(mut self, words: impl Into<Vec<u32>>) -> Self {
+        self.spirv = Some(words.into());
+        self
+    }
+
+    /// Decodes little-endian SPIR-V bytes and attaches them, returning `None` if `bytes` fails
+    /// [`validate_spirv_bytes`].
+    pub fn with_spirv_bytes(mut self, bytes: &[u8]) -> Option<Self> {
+        validate_spirv_bytes(bytes).ok()?;
+        let mut words = Vec::with_capacity(bytes.len() / 4);
+        for chunk in bytes.chunks_exact(4) {
+            words.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+        }
+        self.spirv = Some(words);
+        Some(self)
+    }
+
+    /// Returns the attached SPIR-V binary words, if present.
+    #[inline]
+    pub fn spirv_words(&self) -> Option<&[u32]> {
+        self.spirv.as_deref()
+    }
+
+    /// Returns `true` when `lang` is attached to this source bundle.
+    #[inline]
+    pub fn has_language(&self, lang: ShaderLanguage) -> bool {
+        match lang {
+            ShaderLanguage::Sksl => self.sksl.is_some(),
+            ShaderLanguage::GlslEs300 => self.glsl_es300.is_some(),
+            ShaderLanguage::Wgsl => self.wgsl.is_some(),
+            ShaderLanguage::Msl => self.msl.is_some(),
+            ShaderLanguage::Hlsl => self.hlsl.is_some(),
+            ShaderLanguage::Spirv => self.spirv.is_some(),
+        }
+    }
+
+    /// Returns the text source attached for `lang`, if present (always `None` for
+    /// [`ShaderLanguage::Spirv`]; use [`Self::spirv_words`]).
     #[inline]
     pub fn for_language(&self, lang: ShaderLanguage) -> Option<&str> {
         match lang {
@@ -361,10 +262,13 @@ impl ShaderSource {
             ShaderLanguage::GlslEs300 => self.glsl_es300.as_deref(),
             ShaderLanguage::Wgsl => self.wgsl.as_deref(),
             ShaderLanguage::Msl => self.msl.as_deref(),
+            ShaderLanguage::Hlsl => self.hlsl.as_deref(),
+            ShaderLanguage::Spirv => None,
         }
     }
 
-    /// Validates every attached target source via [`validate_shader_text`].
+    /// Validates every attached text target via [`validate_shader_text`] and any attached SPIR-V
+    /// payload via [`validate_spirv_words`].
     pub fn validate_targets(&self) -> Result<(), ShaderValidationError> {
         let mut any = false;
         if let Some(s) = self.sksl.as_deref() {
@@ -381,6 +285,14 @@ impl ShaderSource {
         }
         if let Some(s) = self.msl.as_deref() {
             validate_shader_text(ShaderLanguage::Msl, s)?;
+            any = true;
+        }
+        if let Some(s) = self.hlsl.as_deref() {
+            validate_shader_text(ShaderLanguage::Hlsl, s)?;
+            any = true;
+        }
+        if let Some(w) = self.spirv.as_deref() {
+            validate_spirv_words(w)?;
             any = true;
         }
         if !any {
@@ -411,15 +323,25 @@ impl FlatResource for ShaderSource {
         if self.msl.is_some() {
             mask |= BIT_MSL;
         }
+        if self.hlsl.is_some() {
+            mask |= BIT_HLSL;
+        }
+        let spirv_slice = self.spirv.as_deref().unwrap_or(&[]);
+        if self.spirv.is_some() {
+            mask |= BIT_SPIRV;
+        }
         let start = out.len();
         out.push(0); // content_hash_lo
         out.push(0); // content_hash_hi
         out.push(mask);
+        out.push(spirv_slice.len() as u32);
+        out.extend_from_slice(spirv_slice);
         let strs = [
             self.sksl.as_deref().unwrap_or(""),
             self.glsl_es300.as_deref().unwrap_or(""),
             self.wgsl.as_deref().unwrap_or(""),
             self.msl.as_deref().unwrap_or(""),
+            self.hlsl.as_deref().unwrap_or(""),
         ];
         if !write_fixed_str_pack(out, strs, MAX_SHADER_SOURCE_BYTES) {
             out.truncate(start);
@@ -432,15 +354,32 @@ impl FlatResource for ShaderSource {
     }
 
     fn validate(words: &[u32]) -> bool {
-        if words.len() < 7 {
+        if words.len() < MIN_WORDS {
             return false;
         }
         let mask = words[2];
         if mask == 0 || (mask & !ALL_LANG_MASK) != 0 {
             return false;
         }
-        let pack = &words[3..];
-        if !validate_fixed_str_pack::<4>(pack, MAX_SHADER_SOURCE_BYTES) {
+        let spirv_wc = words[3] as usize;
+        if (mask & BIT_SPIRV) != 0 {
+            if spirv_wc < SHADER_SPIRV_MIN_WORDS || spirv_wc > MAX_SHADER_SPIRV_WORDS {
+                return false;
+            }
+        } else if spirv_wc != 0 {
+            return false;
+        }
+        let Some(pack_start) = HEADER_WORDS.checked_add(spirv_wc) else {
+            return false;
+        };
+        if words.len() < pack_start + TEXT_TARGET_COUNT {
+            return false;
+        }
+        if spirv_wc > 0 && validate_spirv_words(&words[HEADER_WORDS..pack_start]).is_err() {
+            return false;
+        }
+        let pack = &words[pack_start..];
+        if !validate_fixed_str_pack::<TEXT_TARGET_COUNT>(pack, MAX_SHADER_SOURCE_BYTES) {
             return false;
         }
         let targets = [
@@ -448,10 +387,11 @@ impl FlatResource for ShaderSource {
             (BIT_GLSL_ES300, ShaderLanguage::GlslEs300, 1usize),
             (BIT_WGSL, ShaderLanguage::Wgsl, 2usize),
             (BIT_MSL, ShaderLanguage::Msl, 3usize),
+            (BIT_HLSL, ShaderLanguage::Hlsl, 4usize),
         ];
         for (bit, lang, idx) in targets {
-            // SAFETY: `validate_fixed_str_pack::<4>` verified UTF-8 and bounds above.
-            let text = unsafe { read_fixed_str_pack_unchecked::<4>(pack, idx) };
+            // SAFETY: `validate_fixed_str_pack::<5>` verified UTF-8 and bounds above.
+            let text = unsafe { read_fixed_str_pack_unchecked::<TEXT_TARGET_COUNT>(pack, idx) };
             if (mask & bit) != 0 {
                 if validate_shader_text(lang, text).is_err() {
                     return false;
@@ -487,14 +427,22 @@ impl<'a> ShaderSourceView<'a> {
         self.0
     }
 
+    /// Returns `true` when `lang` is present in this validated source bundle.
+    #[inline]
+    pub const fn has(self, lang: ShaderLanguage) -> bool {
+        self.0.len() >= MIN_WORDS && (self.0[2] & lang.mask_bit()) != 0
+    }
+
     #[inline]
     fn target_str(self, bit: u32, idx: usize) -> Option<&'a str> {
-        if self.0.len() < 7 || (self.0[2] & bit) == 0 {
+        if self.0.len() < MIN_WORDS || (self.0[2] & bit) == 0 {
             return None;
         }
+        let pack_start = HEADER_WORDS.saturating_add(self.0[3] as usize);
+        let pack = self.0.get(pack_start..)?;
         // SAFETY: `ShaderSourceView` is built from `ValidatedWords<ShaderSource>`, whose
-        // `validate` ran `validate_fixed_str_pack::<4>(&words[3..], ...)`.
-        Some(unsafe { read_fixed_str_pack_unchecked::<4>(&self.0[3..], idx) })
+        // `validate` ran `validate_fixed_str_pack::<5>(&words[4 + spirv_wc..], ...)`.
+        Some(unsafe { read_fixed_str_pack_unchecked::<TEXT_TARGET_COUNT>(pack, idx) })
     }
 
     /// SkSL source string, if attached.
@@ -521,7 +469,24 @@ impl<'a> ShaderSourceView<'a> {
         self.target_str(BIT_MSL, 3)
     }
 
-    /// Returns the source string for `lang`, if present.
+    /// HLSL source string, if attached.
+    #[inline]
+    pub fn hlsl(self) -> Option<&'a str> {
+        self.target_str(BIT_HLSL, 4)
+    }
+
+    /// Zero-copy aligned 32-bit SPIR-V binary words, if attached.
+    #[inline]
+    pub fn spirv_words(self) -> Option<&'a [u32]> {
+        if self.0.len() < MIN_WORDS || (self.0[2] & BIT_SPIRV) == 0 {
+            return None;
+        }
+        let wc = self.0[3] as usize;
+        self.0.get(HEADER_WORDS..HEADER_WORDS.saturating_add(wc))
+    }
+
+    /// Returns the text source string for `lang`, if present (always `None` for
+    /// [`ShaderLanguage::Spirv`]; use [`Self::spirv_words`]).
     #[inline]
     pub fn for_language(self, lang: ShaderLanguage) -> Option<&'a str> {
         match lang {
@@ -529,6 +494,8 @@ impl<'a> ShaderSourceView<'a> {
             ShaderLanguage::GlslEs300 => self.glsl_es300(),
             ShaderLanguage::Wgsl => self.wgsl(),
             ShaderLanguage::Msl => self.msl(),
+            ShaderLanguage::Hlsl => self.hlsl(),
+            ShaderLanguage::Spirv => None,
         }
     }
 
@@ -539,6 +506,8 @@ impl<'a> ShaderSourceView<'a> {
             glsl_es300: self.glsl_es300().map(str::to_owned),
             wgsl: self.wgsl().map(str::to_owned),
             msl: self.msl().map(str::to_owned),
+            hlsl: self.hlsl().map(str::to_owned),
+            spirv: self.spirv_words().map(<[u32]>::to_vec),
         }
     }
 }

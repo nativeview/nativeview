@@ -75,11 +75,14 @@ std::vector<uint8_t> make_single_float_uniform(std::string_view name, uint32_t f
   return out;
 }
 
-std::vector<uint8_t> make_source_bytes(uint32_t mask, std::array<std::string_view, 4> strs) {
+std::vector<uint8_t> make_source_bytes(uint32_t mask, std::array<std::string_view, 5> strs,
+                                       std::span<const uint32_t> spirv = {}) {
   std::vector<uint8_t> out;
   push_u32(out, 0u);
   push_u32(out, 0u);
   push_u32(out, mask);
+  push_u32(out, static_cast<uint32_t>(spirv.size()));
+  for (const uint32_t w : spirv) push_u32(out, w);
   for (const auto s : strs) push_u32(out, static_cast<uint32_t>(s.size()));
   for (const auto s : strs) out.insert(out.end(), s.begin(), s.end());
   while ((out.size() & 3u) != 0u) out.push_back(0u);
@@ -106,16 +109,20 @@ constexpr std::array<uint32_t, 117> kRustUniformWords = {
     0x00000001u, 0x42000000u, 0x00000006u, 0x61635375u, 0x0000656Cu,
 };
 
-// Ground-truth wire words produced by Rust `nativeview_shader::ShaderSource::write_words`.
-constexpr std::array<uint32_t, 58> kRustSourceWords = {
-    0xACF555D1u, 0x3BB679BDu, 0x0000000Fu, 0x0000002Bu, 0x0000001Eu, 0x0000004Bu, 0x00000038u, 0x666C6168u,
-    0x616D2034u, 0x66286E69u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu, 0x2834666Cu,
-    0x29302E31u, 0x237D203Bu, 0x73726576u, 0x206E6F69u, 0x20303033u, 0x760A7365u, 0x2064696Fu, 0x6E69616Du,
-    0x7B202928u, 0x7266407Du, 0x656D6761u, 0x6620746Eu, 0x7366206Eu, 0x69616D5Fu, 0x2029286Eu, 0x40203E2Du,
-    0x61636F6Cu, 0x6E6F6974u, 0x20293028u, 0x34636576u, 0x3233663Cu, 0x207B203Eu, 0x75746572u, 0x76206E72u,
-    0x3C346365u, 0x3E323366u, 0x302E3128u, 0x7D203B29u, 0x74735B5Bu, 0x68637469u, 0x656C6261u, 0x68205D5Du,
-    0x34666C61u, 0x66286620u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu, 0x2834666Cu,
-    0x68302E31u, 0x7D203B29u,
+// Ground-truth 6-target wire words produced by Rust `nativeview_shader::ShaderSource::write_words`.
+constexpr std::array<uint32_t, 90> kRustSourceWords = {
+    0xEC3A0C3Au, 0xCA1076BEu, 0x0000003Fu, 0x00000007u, 0x07230203u, 0x00010300u, 0x00080001u, 0x00000007u,
+    0x00000000u, 0x00020011u, 0x00000001u, 0x0000002Bu, 0x0000001Eu, 0x0000004Bu, 0x00000038u, 0x0000005Bu,
+    0x666C6168u, 0x616D2034u, 0x66286E69u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu,
+    0x2834666Cu, 0x29302E31u, 0x237D203Bu, 0x73726576u, 0x206E6F69u, 0x20303033u, 0x760A7365u, 0x2064696Fu,
+    0x6E69616Du, 0x7B202928u, 0x7266407Du, 0x656D6761u, 0x6620746Eu, 0x7366206Eu, 0x69616D5Fu, 0x2029286Eu,
+    0x40203E2Du, 0x61636F6Cu, 0x6E6F6974u, 0x20293028u, 0x34636576u, 0x3233663Cu, 0x207B203Eu, 0x75746572u,
+    0x76206E72u, 0x3C346365u, 0x3E323366u, 0x302E3128u, 0x7D203B29u, 0x74735B5Bu, 0x68637469u, 0x656C6261u,
+    0x68205D5Du, 0x34666C61u, 0x66286620u, 0x74616F6Cu, 0x29702032u, 0x72207B20u, 0x72757465u, 0x6168206Eu,
+    0x2834666Cu, 0x68302E31u, 0x7D203B29u, 0x616F6C66u, 0x66203474u, 0x616D5F73u, 0x66286E69u, 0x74616F6Cu,
+    0x6F702034u, 0x203A2073u, 0x505F5653u, 0x7469736Fu, 0x296E6F69u, 0x53203A20u, 0x61545F56u, 0x74656772u,
+    0x72207B20u, 0x72757465u, 0x6C66206Eu, 0x3474616Fu, 0x302E3128u, 0x2E30202Cu, 0x30202C30u, 0x202C302Eu,
+    0x29302E31u, 0x007D203Bu,
 };
 
 void test_uniforms_decode_and_lookup() {
@@ -263,19 +270,59 @@ void test_uniforms_malformed_rejection() {
 
 void test_source_decode_and_validation() {
   const auto bytes = words_to_bytes(kRustSourceWords);
-  const auto view = ShaderSourceView::decode(bytes);
+  const auto view = ShaderSourceView::try_decode(bytes);
   CHECK(view.has_value());
   if (!view) return;
 
-  CHECK(view->content_hash() == 0x3BB679BDACF555D1ULL);
+  // Also verify aligned `std::span<const uint32_t>` overload.
+  const auto word_view = ShaderSourceView::try_decode(std::span<const uint32_t>(kRustSourceWords));
+  CHECK(word_view.has_value());
+  CHECK(word_view->content_hash() == 0xCA1076BEEC3A0C3AULL);
+
+  CHECK(view->content_hash() == 0xCA1076BEEC3A0C3AULL);
   CHECK(view->mask() == kAllLangMask);
+  CHECK(view->has(ShaderLanguage::Sksl));
+  CHECK(view->has(ShaderLanguage::GlslEs300));
+  CHECK(view->has(ShaderLanguage::Wgsl));
+  CHECK(view->has(ShaderLanguage::Msl));
+  CHECK(view->has(ShaderLanguage::Hlsl));
+  CHECK(view->has(ShaderLanguage::Spirv));
   CHECK(view->sksl() == std::optional<std::string_view>("half4 main(float2 p) { return half4(1.0); }"));
   CHECK(view->glsl_es300() == std::optional<std::string_view>("#version 300 es\nvoid main() {}"));
   CHECK(view->wgsl() ==
         std::optional<std::string_view>("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }"));
   CHECK(view->msl() == std::optional<std::string_view>("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }"));
+  CHECK(view->hlsl() == std::optional<std::string_view>(
+                            "float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }"));
+  CHECK(view->for_language(ShaderLanguage::Hlsl) == view->hlsl());
+  CHECK(!view->for_language(ShaderLanguage::Spirv).has_value());
 
-  // Comment-aware delimiter & entry point checks.
+  constexpr std::array<uint32_t, 7> kExpectedSpirv = {
+      kShaderSpirvMagic, 0x00010300u, 0x00080001u, 0x00000007u, 0x00000000u, 0x00020011u, 0x00000001u};
+  const auto spv = view->spirv_words();
+  CHECK(spv.size() == kExpectedSpirv.size());
+  CHECK(view->spirv_word_count() == kExpectedSpirv.size());
+  CHECK(view->spirv_bytes().size() == kExpectedSpirv.size() * 4u);
+  // Zero-copy pointer inside the backing buffer.
+  CHECK(reinterpret_cast<const uint8_t*>(spv.data()) == bytes.data() + 16u);
+  for (size_t i = 0u; i < kExpectedSpirv.size(); ++i) {
+    CHECK(spv[i] == kExpectedSpirv[i]);
+  }
+
+  // Verify C++ encoder helper reproduces the exact same 90-word Rust fixture & content hash!
+  const auto rebuilt = make_source_bytes(
+      kAllLangMask,
+      {
+          "half4 main(float2 p) { return half4(1.0); }",
+          "#version 300 es\nvoid main() {}",
+          "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+          "[[stitchable]] half4 f(float2 p) { return half4(1.0h); }",
+          "float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }",
+      },
+      kExpectedSpirv);
+  CHECK(rebuilt == bytes);
+
+  // Comment-aware delimiter & entry point checks (including HLSL & SPIR-V binary target rejection).
   CHECK(validate_shader_text(ShaderLanguage::Sksl,
                              "// smiley :) { not open\n/* ( { */\nhalf4 main(float2 p) { return half4(1.0); }"));
   CHECK(validate_shader_text(ShaderLanguage::Wgsl,
@@ -285,7 +332,45 @@ void test_source_decode_and_validation() {
   CHECK(!validate_shader_text(ShaderLanguage::GlslEs300, "/* void main() {} */ void main_helper() {}"));
   CHECK(!validate_shader_text(ShaderLanguage::Msl, "// [[stitchable]]\nhalf4 fragment_helper() {}"));
   CHECK(validate_shader_text(ShaderLanguage::Msl, "fragment half4 my_frag(float2 p) { return half4(1.0h); }"));
+  CHECK(validate_shader_text(ShaderLanguage::Hlsl, "float4 main(float4 p : SV_Position) : SV_Target { return 1; }"));
+  CHECK(validate_shader_text(ShaderLanguage::Hlsl, "// main() {\nfloat4 fs_main() : SV_Target { return 1; }"));
+  CHECK(!validate_shader_text(ShaderLanguage::Hlsl, "// main()\n/* fs_main */\nfloat4 fs_main_helper() { return 1; }"));
+  CHECK(!validate_shader_text(ShaderLanguage::Hlsl, "float4 main() { return 1;"));
+  CHECK(!validate_shader_text(ShaderLanguage::Spirv, "void main() {}"));
   CHECK(!validate_shader_text(ShaderLanguage::Sksl, std::string_view("// \0\nhalf4 main() {}", 19u)));
+
+  // SPIR-V word/byte validation edge cases.
+  CHECK(validate_spirv_words(kExpectedSpirv));
+  CHECK(validate_spirv_bytes(view->spirv_bytes()));
+  CHECK(!validate_spirv_words({}));
+  const std::array<uint32_t, 4> kShortSpv = {kShaderSpirvMagic, 0x00010000u, 0u, 1u};
+  CHECK(!validate_spirv_words(kShortSpv));
+  const std::array<uint32_t, 5> kBadMagic = {0xDEADBEEFu, 0x00010000u, 0u, 1u, 0u};
+  CHECK(!validate_spirv_words(kBadMagic));
+  const std::array<uint32_t, 5> kZeroBound = {kShaderSpirvMagic, 0x00010000u, 0u, 0u, 0u};
+  CHECK(!validate_spirv_words(kZeroBound));
+  const std::array<uint32_t, 5> kBadSchema = {kShaderSpirvMagic, 0x00010000u, 0u, 1u, 1u};
+  CHECK(!validate_spirv_words(kBadSchema));
+  CHECK(!validate_spirv_bytes(view->spirv_bytes().subspan(0u, view->spirv_bytes().size() - 1u)));
+  {
+    std::vector<uint32_t> huge(kMaxShaderSpirvWords + 1u, 0u);
+    huge[0] = kShaderSpirvMagic;
+    huge[3] = 1u;
+    CHECK(!validate_spirv_words(huge));
+  }
+
+  // SPIR-V-only bundle decodes cleanly.
+  {
+    const auto spv_only = make_source_bytes(kLangBitSpirv, {"", "", "", "", ""}, kExpectedSpirv);
+    const auto spv_view = ShaderSourceView::try_decode(spv_only);
+    CHECK(spv_view.has_value());
+    if (spv_view) {
+      CHECK(spv_view->has(ShaderLanguage::Spirv));
+      CHECK(!spv_view->has(ShaderLanguage::Sksl));
+      CHECK(spv_view->spirv_words().size() == kExpectedSpirv.size());
+      CHECK(!spv_view->hlsl().has_value());
+    }
+  }
 
   // Malformed source wire payloads rejected.
   {
@@ -294,21 +379,44 @@ void test_source_decode_and_validation() {
     CHECK(!ShaderSourceView::decode(spoofed).has_value());
   }
   {
+    // Truncation at every byte boundary rejected.
+    for (size_t cut = 0u; cut < bytes.size(); ++cut) {
+      CHECK(!ShaderSourceView::decode(std::span<const uint8_t>(bytes.data(), cut)).has_value());
+    }
+  }
+  {
     // Masked-out target carries non-empty string -> rejected.
-    auto bad_mask = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }",
-                                                     "#version 300 es\nvoid main() {}", "", ""});
+    auto bad_mask = make_source_bytes(
+        kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "#version 300 es\nvoid main() {}", "", "", ""});
     CHECK(!ShaderSourceView::decode(bad_mask).has_value());
+  }
+  {
+    // Non-zero spirv_word_count when BIT_SPIRV unset -> rejected.
+    auto bad_spv_wc = make_source_bytes(kLangBitHlsl, {"", "", "", "", "float4 main() { return 1; }"});
+    nv_store_u32_le(bad_spv_wc.data() + 3u * 4u, 5u);
+    stamp_hash(bad_spv_wc, kSourceKind);
+    CHECK(!ShaderSourceView::decode(bad_spv_wc).has_value());
+  }
+  {
+    // Corrupted SPIR-V magic/bound/schema on wire -> rejected even with recomputed hash.
+    for (const auto [w_idx, bad_val] :
+         std::array<std::pair<size_t, uint32_t>, 3>{{{4u, 0x12345678u}, {7u, 0u}, {8u, 1u}}}) {
+      auto corrupt = bytes;
+      nv_store_u32_le(corrupt.data() + w_idx * 4u, bad_val);
+      stamp_hash(corrupt, kSourceKind);
+      CHECK(!ShaderSourceView::decode(corrupt).has_value());
+    }
   }
   {
     // Lying length -> rejected.
     auto lying = bytes;
-    nv_store_u32_le(lying.data() + 3u * 4u, 9999u);
+    nv_store_u32_le(lying.data() + 11u * 4u, 9999u);
     stamp_hash(lying, kSourceKind);
     CHECK(!ShaderSourceView::decode(lying).has_value());
   }
   {
     // Non-zero trailing pad byte -> rejected.
-    auto bad_pad = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", ""});
+    auto bad_pad = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", "", ""});
     bad_pad.back() = 0xFFu;
     stamp_hash(bad_pad, kSourceKind);
     CHECK(!ShaderSourceView::decode(bad_pad).has_value());
@@ -476,7 +584,7 @@ void test_paint_state_lifecycle_and_clock() {
   nv::shader_test::ShaderSceneFixture fx;
   const auto uniforms_v1 = make_single_float_uniform("uSpeed", std::bit_cast<uint32_t>(1.0f));
   const auto uniforms_v2 = make_single_float_uniform("uSpeed", std::bit_cast<uint32_t>(3.5f));
-  const auto source_v1 = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", ""});
+  const auto source_v1 = make_source_bytes(kLangBitSksl, {"half4 main(float2 p) { return half4(1.0); }", "", "", "", ""});
   fx.set_resource(10u, kUniformsKind, uniforms_v1);
   fx.set_resource(20u, kSourceKind, source_v1);
 

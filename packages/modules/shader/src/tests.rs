@@ -195,6 +195,39 @@ fn shader_source_comment_aware_validation_and_entry_point_boundaries() {
         Ok(())
     );
 
+    // HLSL accepts `main` or `fs_main` outside comments, rejects comment-only / substring matches.
+    assert_eq!(
+        validate_shader_text(
+            ShaderLanguage::Hlsl,
+            "// main() {\n/* fs_main ( */\nfloat4 fs_main(float4 p : SV_Position) : SV_Target { return float4(1,0,0,1); }"
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_shader_text(
+            ShaderLanguage::Hlsl,
+            "float4 main(float4 p : SV_Position) : SV_Target { return float4(1.0); }"
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        validate_shader_text(
+            ShaderLanguage::Hlsl,
+            "// float4 main() {}\n/* float4 fs_main() {} */\nfloat4 fs_main_helper() { return float4(1.0); }"
+        ),
+        Err(ShaderValidationError::MissingEntryPoint)
+    );
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Hlsl, "float4 main() { return float4(1.0);"),
+        Err(ShaderValidationError::UnbalancedDelimiters)
+    );
+
+    // Binary SPIR-V target rejected cleanly by text validator.
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Spirv, "void main() {}"),
+        Err(ShaderValidationError::BinaryTargetNotText)
+    );
+
     // Control char inside comments is still rejected.
     assert_eq!(
         validate_shader_text(ShaderLanguage::Sksl, "// \0\nhalf4 main(float2 p) {}"),
@@ -203,22 +236,163 @@ fn shader_source_comment_aware_validation_and_entry_point_boundaries() {
 }
 
 #[test]
-fn shader_source_roundtrip() {
+fn shader_source_roundtrip_all_six_targets_and_spirv_validation() {
+    let spirv_words: [u32; 7] = [
+        SHADER_SPIRV_MAGIC,
+        0x0001_0300,
+        0x0008_0001,
+        0x0000_0007,
+        0x0000_0000,
+        0x0002_0011,
+        0x0000_0001,
+    ];
     let src = ShaderSource::sksl("half4 main(float2 p) { return half4(1.0); }")
         .with_glsl_es300("#version 300 es\nvoid main() {}")
         .with_wgsl("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
-        .with_msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }");
+        .with_msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+        .with_hlsl("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }")
+        .with_spirv(spirv_words.to_vec());
+
+    for lang in [
+        ShaderLanguage::Sksl,
+        ShaderLanguage::GlslEs300,
+        ShaderLanguage::Wgsl,
+        ShaderLanguage::Msl,
+        ShaderLanguage::Hlsl,
+        ShaderLanguage::Spirv,
+    ] {
+        assert!(src.has_language(lang), "expected {lang:?}");
+    }
+    assert_eq!(src.spirv_words(), Some(spirv_words.as_slice()));
+    assert_eq!(src.for_language(ShaderLanguage::Spirv), None);
+    assert!(src.for_language(ShaderLanguage::Hlsl).is_some());
 
     let mut words = Vec::new();
     assert!(src.write_words(&mut words));
-    let vw = ValidatedWords::<ShaderSource>::try_new(&words).expect("valid source");
+    let vw = ValidatedWords::<ShaderSource>::try_new(&words).expect("valid 6-target source");
     let view = ShaderSource::view(vw);
+    assert_eq!(words.len(), 90);
+    assert_eq!(view.content_hash(), 0xCA10_76BE_EC3A_0C3A);
     assert_eq!(view.to_owned(), src);
     assert!(view.sksl().is_some());
     assert!(view.glsl_es300().is_some());
     assert!(view.wgsl().is_some());
     assert!(view.msl().is_some());
+    assert!(view.hlsl().is_some());
+    assert_eq!(view.spirv_words(), Some(spirv_words.as_slice()));
+    assert_eq!(view.for_language(ShaderLanguage::Hlsl), view.hlsl());
+    assert_eq!(view.for_language(ShaderLanguage::Spirv), None);
+    for lang in [
+        ShaderLanguage::Sksl,
+        ShaderLanguage::GlslEs300,
+        ShaderLanguage::Wgsl,
+        ShaderLanguage::Msl,
+        ShaderLanguage::Hlsl,
+        ShaderLanguage::Spirv,
+    ] {
+        assert!(view.has(lang), "view missing {lang:?}");
+    }
 
+    // SPIR-V-only source roundtrips cleanly via both `spirv` and `spirv_bytes`.
+    let spirv_le_bytes: Vec<u8> = spirv_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    assert_eq!(validate_spirv_words(&spirv_words), Ok(()));
+    assert_eq!(validate_spirv_bytes(&spirv_le_bytes), Ok(()));
+    let from_bytes = ShaderSource::spirv_bytes(&spirv_le_bytes).expect("valid spirv bytes");
+    assert_eq!(from_bytes, ShaderSource::spirv(spirv_words.to_vec()));
+    assert!(from_bytes.has_language(ShaderLanguage::Spirv));
+    assert!(!from_bytes.has_language(ShaderLanguage::Sksl));
+    let mut spv_only_words = Vec::new();
+    assert!(from_bytes.write_words(&mut spv_only_words));
+    let spv_view = ShaderSource::view(
+        ValidatedWords::<ShaderSource>::try_new(&spv_only_words).expect("spirv-only valid"),
+    );
+    assert_eq!(spv_view.spirv_words(), Some(spirv_words.as_slice()));
+    assert_eq!(spv_view.sksl(), None);
+    assert_eq!(spv_view.hlsl(), None);
+
+    // SPIR-V validation edge cases.
+    assert_eq!(validate_spirv_words(&[]), Err(ShaderValidationError::Empty));
+    assert_eq!(validate_spirv_bytes(&[]), Err(ShaderValidationError::Empty));
+    assert_eq!(
+        validate_spirv_words(&[SHADER_SPIRV_MAGIC, 0x0001_0000, 0, 1]),
+        Err(ShaderValidationError::InvalidSpirv)
+    );
+    assert_eq!(
+        validate_spirv_words(&[0xDEAD_BEEF, 0x0001_0000, 0, 1, 0]),
+        Err(ShaderValidationError::InvalidSpirv)
+    );
+    assert_eq!(
+        validate_spirv_words(&[SHADER_SPIRV_MAGIC, 0x0001_0000, 0, 0, 0]),
+        Err(ShaderValidationError::InvalidSpirv)
+    );
+    assert_eq!(
+        validate_spirv_words(&[SHADER_SPIRV_MAGIC, 0x0001_0000, 0, 1, 1]),
+        Err(ShaderValidationError::InvalidSpirv)
+    );
+    // Unaligned byte length rejected.
+    assert_eq!(
+        validate_spirv_bytes(&spirv_le_bytes[..spirv_le_bytes.len() - 1]),
+        Err(ShaderValidationError::InvalidSpirv)
+    );
+    assert!(ShaderSource::spirv_bytes(&spirv_le_bytes[..19]).is_none());
+    // Oversize SPIR-V (> 256 KiB = 65536 words) rejected.
+    let mut huge = vec![0u32; (MAX_SHADER_SPIRV_BYTES / 4) + 1];
+    huge[0] = SHADER_SPIRV_MAGIC;
+    huge[3] = 1;
+    assert_eq!(validate_spirv_words(&huge), Err(ShaderValidationError::TooLarge));
+    let huge_bytes = vec![0u8; MAX_SHADER_SPIRV_BYTES + 4];
+    assert_eq!(validate_spirv_bytes(&huge_bytes), Err(ShaderValidationError::TooLarge));
+
+    // Malformed wire buffers rejected cleanly.
+    let rehash = |buf: &mut [u32]| {
+        let h = nativeview_hash::xxh64_words(&buf[2..], ShaderSource::KIND.0);
+        buf[0] = h as u32;
+        buf[1] = (h >> 32) as u32;
+    };
+
+    // Corrupted content hash rejected.
+    let mut bad_hash = words.clone();
+    bad_hash[0] ^= 1;
+    assert!(!ShaderSource::validate(&bad_hash));
+
+    // Every truncation rejected.
+    for cut in 0..words.len() {
+        assert!(!ShaderSource::validate(&words[..cut]), "cut={cut}");
+    }
+
+    // Trailing word rejected even with valid hash.
+    let mut trailing = words.clone();
+    trailing.push(0);
+    rehash(&mut trailing);
+    assert!(!ShaderSource::validate(&trailing));
+
+    // Non-zero spirv_word_count when BIT_SPIRV is unset rejected even with valid hash.
+    let mut text_only = Vec::new();
+    assert!(ShaderSource::hlsl("float4 main() { return float4(1.0); }").write_words(&mut text_only));
+    assert_eq!(text_only[3], 0);
+    let mut bad_spv_wc = text_only.clone();
+    bad_spv_wc[3] = 5;
+    rehash(&mut bad_spv_wc);
+    assert!(!ShaderSource::validate(&bad_spv_wc));
+
+    // BIT_SPIRV cleared while SPIR-V words remain rejected even with valid hash.
+    let mut cleared_spv_bit = words.clone();
+    cleared_spv_bit[2] &= !(1 << 5);
+    rehash(&mut cleared_spv_bit);
+    assert!(!ShaderSource::validate(&cleared_spv_bit));
+
+    // Corrupted SPIR-V magic / bound / schema on wire rejected even with valid hash.
+    for (word_idx, bad_val) in [(4usize, 0x1234_5678u32), (7usize, 0u32), (8usize, 99u32)] {
+        let mut corrupt = words.clone();
+        corrupt[word_idx] = bad_val;
+        rehash(&mut corrupt);
+        assert!(
+            !ShaderSource::validate(&corrupt),
+            "corrupt SPIR-V word[{word_idx}]=0x{bad_val:08x} must be rejected"
+        );
+    }
+
+    // Invalid builders rejected.
     let mut scratch = Vec::new();
     assert!(!ShaderSource::new().write_words(&mut scratch));
     assert!(!ShaderSource::sksl("   ").write_words(&mut scratch));
@@ -230,6 +404,8 @@ fn shader_source_roundtrip() {
             .write_words(&mut scratch)
     );
     assert!(!ShaderSource::sksl("half4 helper() { return half4(1.0); }").write_words(&mut scratch));
+    assert!(!ShaderSource::hlsl("float4 helper() { return float4(1.0); }").write_words(&mut scratch));
+    assert!(!ShaderSource::spirv(vec![SHADER_SPIRV_MAGIC, 0, 0, 0, 0]).write_words(&mut scratch));
 }
 
 #[test]

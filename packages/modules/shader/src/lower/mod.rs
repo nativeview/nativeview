@@ -26,5 +26,6 @@ pub const fn lower_preset(preset: ShaderPreset, lang: ShaderLanguage) -> Option<
         ShaderLanguage::GlslEs300 => glsl::lower(preset),
         ShaderLanguage::Wgsl => wgsl::lower(preset),
         ShaderLanguage::Msl => msl::lower(preset),
+        ShaderLanguage::Hlsl | ShaderLanguage::Spirv => None,
     }
 }

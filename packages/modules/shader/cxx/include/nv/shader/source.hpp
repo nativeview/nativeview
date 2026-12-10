@@ -1,14 +1,17 @@
 // Zero-copy `nv.res.shader_source` flat-word decoder & validator (`nv::shader_cxx`).
 //
-// Wire layout matches `packages/modules/shader/src/source.rs` bit-for-bit:
+// Wire layout matches `packages/modules/shader/src/source/` bit-for-bit:
 //   word[0]: content_hash_lo  (xxh64 of words[2..] seeded with `Key64::of("nv.res.shader_source")`)
 //   word[1]: content_hash_hi
-//   word[2]: lang_mask        (non-zero subset of SKSL | GLSL_ES300 | WGSL | MSL)
-//   word[3..7]: [len_sksl, len_glsl_es300, len_wgsl, len_msl]
-//   word[7..]: concatenated UTF-8 bytes of the 4 strings, zero-padded to a 4-byte boundary.
+//   word[2]: lang_mask        (non-zero subset of SKSL | GLSL_ES300 | WGSL | MSL | HLSL | SPIRV)
+//   word[3]: spirv_word_count (0 iff BIT_SPIRV unset; otherwise SHADER_SPIRV_MIN_WORDS..=MAX_SHADER_SPIRV_BYTES/4)
+//   word[4 .. 4 + spirv_word_count]: aligned little-endian SPIR-V `uint32_t` words
+//   word[4 + spirv_word_count .. 4 + spirv_word_count + 5]: [len_sksl, len_glsl_es300, len_wgsl, len_msl, len_hlsl]
+//   word[4 + spirv_word_count + 5 ..]: concatenated UTF-8 bytes of the 5 strings, zero-padded to a 4-byte boundary.
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -28,14 +31,25 @@ namespace nv::shader_cxx {
 inline constexpr host::Key64 kSourceKind = host::Key64::of("nv.res.shader_source");
 static_assert(kSourceKind.value == NV_TABLE_SHADER_SOURCE_RESOURCE_KIND);
 
-/// Maximum UTF-8 byte length permitted per shading language target.
+/// Maximum UTF-8 byte length permitted per text shading language target.
 inline constexpr size_t kMaxShaderSourceBytes = NV_MAX_SHADER_SOURCE_BYTES;
+/// Maximum binary byte length permitted for an aligned SPIR-V payload.
+inline constexpr size_t kMaxShaderSpirvBytes = NV_MAX_SHADER_SPIRV_BYTES;
+/// Maximum number of 32-bit words permitted for an aligned SPIR-V payload.
+inline constexpr size_t kMaxShaderSpirvWords = kMaxShaderSpirvBytes / 4u;
+/// Little-endian SPIR-V binary magic word (`0x07230203`).
+inline constexpr uint32_t kShaderSpirvMagic = NV_SHADER_SPIRV_MAGIC;
+/// Minimum SPIR-V module header length in 32-bit words.
+inline constexpr size_t kShaderSpirvMinWords = NV_SHADER_SPIRV_MIN_WORDS;
 
 inline constexpr uint32_t kLangBitSksl = 1u << 0u;
 inline constexpr uint32_t kLangBitGlslEs300 = 1u << 1u;
 inline constexpr uint32_t kLangBitWgsl = 1u << 2u;
 inline constexpr uint32_t kLangBitMsl = 1u << 3u;
-inline constexpr uint32_t kAllLangMask = kLangBitSksl | kLangBitGlslEs300 | kLangBitWgsl | kLangBitMsl;
+inline constexpr uint32_t kLangBitHlsl = 1u << 4u;
+inline constexpr uint32_t kLangBitSpirv = 1u << 5u;
+inline constexpr uint32_t kAllLangMask =
+    kLangBitSksl | kLangBitGlslEs300 | kLangBitWgsl | kLangBitMsl | kLangBitHlsl | kLangBitSpirv;
 
 /// Target shading language matching `nativeview_shader::ShaderLanguage`.
 enum class ShaderLanguage : uint8_t {
@@ -43,6 +57,8 @@ enum class ShaderLanguage : uint8_t {
   GlslEs300 = 2u,
   Wgsl = 3u,
   Msl = 4u,
+  Hlsl = 5u,
+  Spirv = 6u,
 };
 
 namespace source_detail {
@@ -89,10 +105,40 @@ namespace source_detail {
   return src.size() - j >= 2u && src[j] == ']' && src[j + 1u] == ']';
 }
 
+[[nodiscard]] constexpr uint32_t lang_bit(ShaderLanguage lang) noexcept {
+  switch (lang) {
+    case ShaderLanguage::Sksl: return kLangBitSksl;
+    case ShaderLanguage::GlslEs300: return kLangBitGlslEs300;
+    case ShaderLanguage::Wgsl: return kLangBitWgsl;
+    case ShaderLanguage::Msl: return kLangBitMsl;
+    case ShaderLanguage::Hlsl: return kLangBitHlsl;
+    case ShaderLanguage::Spirv: return kLangBitSpirv;
+  }
+  return 0u;
+}
+
 }  // namespace source_detail
+
+/// Validates a SPIR-V binary word stream matching `nativeview_shader::validate_spirv_words`.
+[[nodiscard]] inline bool validate_spirv_words(std::span<const uint32_t> words) noexcept {
+  if (words.size() < kShaderSpirvMinWords || words.size() > kMaxShaderSpirvWords) return false;
+  return words[0] == kShaderSpirvMagic && words[3] != 0u && words[4] == 0u;
+}
+
+/// Validates a 4-byte-aligned little-endian SPIR-V byte slice matching `nativeview_shader::validate_spirv_bytes`.
+[[nodiscard]] inline bool validate_spirv_bytes(std::span<const uint8_t> bytes) noexcept {
+  if ((bytes.size() & 3u) != 0u) return false;
+  const size_t wc = bytes.size() / 4u;
+  if (wc < kShaderSpirvMinWords || wc > kMaxShaderSpirvWords) return false;
+  const uint32_t magic = nv_load_u32_le(bytes.data() + 0u);
+  const uint32_t bound = nv_load_u32_le(bytes.data() + 12u);
+  const uint32_t schema = nv_load_u32_le(bytes.data() + 16u);
+  return magic == kShaderSpirvMagic && bound != 0u && schema == 0u;
+}
 
 /// Single-pass zero-allocation validator matching `nativeview_shader::validate_shader_text`.
 [[nodiscard]] inline bool validate_shader_text(ShaderLanguage lang, std::string_view src) noexcept {
+  if (lang == ShaderLanguage::Spirv) return false;
   if (src.empty() || src.size() > kMaxShaderSourceBytes) return false;
   bool any_non_ws = false;
   for (const char ch : src) {
@@ -169,6 +215,12 @@ namespace source_detail {
           has_entry = ((b == '[') && source_detail::matches_msl_stitchable_attr(src, i)) ||
                       ((b == 'f') && source_detail::matches_ident_token(src, i, "fragment"));
           break;
+        case ShaderLanguage::Hlsl:
+          has_entry = ((b == 'm') && source_detail::matches_ident_token(src, i, "main")) ||
+                      ((b == 'f') && source_detail::matches_ident_token(src, i, "fs_main"));
+          break;
+        case ShaderLanguage::Spirv:
+          return false;
       }
     }
     ++i;
@@ -182,38 +234,54 @@ class ShaderSourceView {
  public:
   /// Validates and wraps raw `nv.res.shader_source` little-endian flat-word bytes with zero allocations.
   [[nodiscard]] static std::optional<ShaderSourceView> decode(std::span<const uint8_t> bytes) noexcept {
-    if ((bytes.size() & 3u) != 0u || bytes.size() < 28u) return std::nullopt;
+    if ((bytes.size() & 3u) != 0u || bytes.size() < 36u) return std::nullopt;
     const size_t word_count = bytes.size() / 4u;
     const auto read_u32 = [&](size_t w) noexcept { return nv_load_u32_le(bytes.data() + w * 4u); };
 
     const uint32_t mask = read_u32(2u);
     if (mask == 0u || (mask & ~kAllLangMask) != 0u) return std::nullopt;
 
-    std::array<size_t, 4> lens{};
+    const size_t spirv_wc = static_cast<size_t>(read_u32(3u));
+    if ((mask & kLangBitSpirv) != 0u) {
+      if (spirv_wc < kShaderSpirvMinWords || spirv_wc > kMaxShaderSpirvWords) return std::nullopt;
+    } else if (spirv_wc != 0u) {
+      return std::nullopt;
+    }
+
+    const size_t pack_word_off = 4u + spirv_wc;
+    if (word_count < pack_word_off + 5u) return std::nullopt;
+
+    if (spirv_wc > 0u) {
+      if (!validate_spirv_bytes(bytes.subspan(16u, spirv_wc * 4u))) return std::nullopt;
+    }
+
+    std::array<size_t, 5> lens{};
     size_t total_bytes = 0u;
-    for (size_t i = 0u; i < 4u; ++i) {
-      const size_t len = read_u32(3u + i);
+    for (size_t i = 0u; i < 5u; ++i) {
+      const size_t len = read_u32(pack_word_off + i);
       if (len > kMaxShaderSourceBytes) return std::nullopt;
       lens[i] = len;
       total_bytes += len;
     }
 
     const size_t payload_words = (total_bytes + 3u) / 4u;
-    if (word_count != 7u + payload_words) return std::nullopt;
+    if (word_count != pack_word_off + 5u + payload_words) return std::nullopt;
 
     const size_t rem = total_bytes & 3u;
     if (rem != 0u) {
       const uint32_t pad_mask = ~((uint32_t{1} << (rem * 8u)) - 1u);
-      if ((read_u32(7u + payload_words - 1u) & pad_mask) != 0u) return std::nullopt;
+      if ((read_u32(pack_word_off + 5u + payload_words - 1u) & pad_mask) != 0u) return std::nullopt;
     }
 
-    constexpr std::array<uint32_t, 4> kBits = {kLangBitSksl, kLangBitGlslEs300, kLangBitWgsl, kLangBitMsl};
-    constexpr std::array<ShaderLanguage, 4> kLangs = {
-        ShaderLanguage::Sksl, ShaderLanguage::GlslEs300, ShaderLanguage::Wgsl, ShaderLanguage::Msl};
+    constexpr std::array<uint32_t, 5> kBits = {
+        kLangBitSksl, kLangBitGlslEs300, kLangBitWgsl, kLangBitMsl, kLangBitHlsl};
+    constexpr std::array<ShaderLanguage, 5> kLangs = {
+        ShaderLanguage::Sksl, ShaderLanguage::GlslEs300, ShaderLanguage::Wgsl,
+        ShaderLanguage::Msl, ShaderLanguage::Hlsl};
 
-    std::array<std::string_view, 4> slices{};
-    size_t off = 28u;
-    for (size_t i = 0u; i < 4u; ++i) {
+    std::array<std::string_view, 5> slices{};
+    size_t off = (pack_word_off + 5u) * 4u;
+    for (size_t i = 0u; i < 5u; ++i) {
       const uint8_t* ptr = bytes.data() + off;
       const size_t len = lens[i];
       if (len > 0u && nv_utf8_valid(ptr, len) == 0) return std::nullopt;
@@ -231,12 +299,33 @@ class ShaderSourceView {
     const uint64_t computed_hash = host::xxh64(bytes.subspan(8u), kSourceKind.value);
     if (stored_hash != computed_hash) return std::nullopt;
 
-    return ShaderSourceView(bytes, stored_hash, mask, slices);
+    return ShaderSourceView(bytes, stored_hash, mask, spirv_wc, slices);
+  }
+
+  /// Validates and wraps a 4-byte-aligned `nv.res.shader_source` word slice with zero allocations.
+  [[nodiscard]] static std::optional<ShaderSourceView> decode(std::span<const uint32_t> words) noexcept {
+    static_assert(std::endian::native == std::endian::little, "nv::shader_cxx requires little-endian host");
+    return decode(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(words.data()), words.size() * 4u));
+  }
+
+  /// Alias for `decode(std::span<const uint8_t>)`.
+  [[nodiscard]] static std::optional<ShaderSourceView> try_decode(std::span<const uint8_t> bytes) noexcept {
+    return decode(bytes);
+  }
+
+  /// Alias for `decode(std::span<const uint32_t>)`.
+  [[nodiscard]] static std::optional<ShaderSourceView> try_decode(std::span<const uint32_t> words) noexcept {
+    return decode(words);
   }
 
   [[nodiscard]] uint64_t content_hash() const noexcept { return content_hash_; }
   [[nodiscard]] uint32_t mask() const noexcept { return mask_; }
   [[nodiscard]] std::span<const uint8_t> bytes() const noexcept { return bytes_; }
+  [[nodiscard]] size_t spirv_word_count() const noexcept { return spirv_word_count_; }
+
+  [[nodiscard]] bool has(ShaderLanguage lang) const noexcept {
+    return (mask_ & source_detail::lang_bit(lang)) != 0u;
+  }
 
   [[nodiscard]] std::optional<std::string_view> sksl() const noexcept {
     return (mask_ & kLangBitSksl) != 0u ? std::optional<std::string_view>(slices_[0]) : std::nullopt;
@@ -250,6 +339,24 @@ class ShaderSourceView {
   [[nodiscard]] std::optional<std::string_view> msl() const noexcept {
     return (mask_ & kLangBitMsl) != 0u ? std::optional<std::string_view>(slices_[3]) : std::nullopt;
   }
+  [[nodiscard]] std::optional<std::string_view> hlsl() const noexcept {
+    return (mask_ & kLangBitHlsl) != 0u ? std::optional<std::string_view>(slices_[4]) : std::nullopt;
+  }
+
+  /// Zero-copy byte span over the attached SPIR-V binary payload (empty if not attached).
+  [[nodiscard]] std::span<const uint8_t> spirv_bytes() const noexcept {
+    if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u) return {};
+    return bytes_.subspan(16u, spirv_word_count_ * 4u);
+  }
+
+  /// Zero-copy 4-byte-aligned word span over the attached SPIR-V binary payload (empty if not attached
+  /// or if the backing byte buffer was not 4-byte aligned).
+  [[nodiscard]] std::span<const uint32_t> spirv_words() const noexcept {
+    if ((mask_ & kLangBitSpirv) == 0u || spirv_word_count_ == 0u) return {};
+    const uint8_t* ptr = bytes_.data() + 16u;
+    if ((reinterpret_cast<uintptr_t>(ptr) & (alignof(uint32_t) - 1u)) != 0u) return {};
+    return {reinterpret_cast<const uint32_t*>(ptr), spirv_word_count_};
+  }
 
   [[nodiscard]] std::optional<std::string_view> for_language(ShaderLanguage lang) const noexcept {
     switch (lang) {
@@ -257,19 +364,26 @@ class ShaderSourceView {
       case ShaderLanguage::GlslEs300: return glsl_es300();
       case ShaderLanguage::Wgsl: return wgsl();
       case ShaderLanguage::Msl: return msl();
+      case ShaderLanguage::Hlsl: return hlsl();
+      case ShaderLanguage::Spirv: return std::nullopt;
     }
     return std::nullopt;
   }
 
  private:
   ShaderSourceView(std::span<const uint8_t> bytes, uint64_t content_hash, uint32_t mask,
-                   std::array<std::string_view, 4> slices) noexcept
-      : bytes_(bytes), content_hash_(content_hash), mask_(mask), slices_(slices) {}
+                   size_t spirv_word_count, std::array<std::string_view, 5> slices) noexcept
+      : bytes_(bytes),
+        content_hash_(content_hash),
+        mask_(mask),
+        spirv_word_count_(spirv_word_count),
+        slices_(slices) {}
 
   std::span<const uint8_t> bytes_{};
   uint64_t content_hash_ = 0u;
   uint32_t mask_ = 0u;
-  std::array<std::string_view, 4> slices_{};
+  size_t spirv_word_count_ = 0u;
+  std::array<std::string_view, 5> slices_{};
 };
 
 }  // namespace nv::shader_cxx

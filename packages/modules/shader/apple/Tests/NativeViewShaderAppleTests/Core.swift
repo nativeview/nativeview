@@ -176,16 +176,20 @@ final class ShaderAppleCoreTests: XCTestCase {
             0x0000_0001, 0x3FA0_0000, 0x0000_000A, 0x746E_4975, 0x6973_6E65, 0x0000_7974, 0xD92B_C90A, 0xE753_B061,
             0x0000_0001, 0x4200_0000, 0x0000_0006, 0x6163_5375, 0x0000_656C,
         ]
-        // Exact wire words emitted by Rust `nativeview_shader::ShaderSource::write_words`.
+        // Exact 6-target wire words emitted by Rust `nativeview_shader::ShaderSource::write_words`.
         let rustSourceWords: [UInt32] = [
-            0xACF5_55D1, 0x3BB6_79BD, 0x0000_000F, 0x0000_002B, 0x0000_001E, 0x0000_004B, 0x0000_0038, 0x666C_6168,
-            0x616D_2034, 0x6628_6E69, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E, 0x2834_666C,
-            0x2930_2E31, 0x237D_203B, 0x7372_6576, 0x206E_6F69, 0x2030_3033, 0x760A_7365, 0x2064_696F, 0x6E69_616D,
-            0x7B20_2928, 0x7266_407D, 0x656D_6761, 0x6620_746E, 0x7366_206E, 0x6961_6D5F, 0x2029_286E, 0x4020_3E2D,
-            0x6163_6F6C, 0x6E6F_6974, 0x2029_3028, 0x3463_6576, 0x3233_663C, 0x207B_203E, 0x7574_6572, 0x7620_6E72,
-            0x3C34_6365, 0x3E32_3366, 0x302E_3128, 0x7D20_3B29, 0x7473_5B5B, 0x6863_7469, 0x656C_6261, 0x6820_5D5D,
-            0x3466_6C61, 0x6628_6620, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E, 0x2834_666C,
-            0x6830_2E31, 0x7D20_3B29,
+            0xEC3A_0C3A, 0xCA10_76BE, 0x0000_003F, 0x0000_0007, 0x0723_0203, 0x0001_0300, 0x0008_0001, 0x0000_0007,
+            0x0000_0000, 0x0002_0011, 0x0000_0001, 0x0000_002B, 0x0000_001E, 0x0000_004B, 0x0000_0038, 0x0000_005B,
+            0x666C_6168, 0x616D_2034, 0x6628_6E69, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E,
+            0x2834_666C, 0x2930_2E31, 0x237D_203B, 0x7372_6576, 0x206E_6F69, 0x2030_3033, 0x760A_7365, 0x2064_696F,
+            0x6E69_616D, 0x7B20_2928, 0x7266_407D, 0x656D_6761, 0x6620_746E, 0x7366_206E, 0x6961_6D5F, 0x2029_286E,
+            0x4020_3E2D, 0x6163_6F6C, 0x6E6F_6974, 0x2029_3028, 0x3463_6576, 0x3233_663C, 0x207B_203E, 0x7574_6572,
+            0x7620_6E72, 0x3C34_6365, 0x3E32_3366, 0x302E_3128, 0x7D20_3B29, 0x7473_5B5B, 0x6863_7469, 0x656C_6261,
+            0x6820_5D5D, 0x3466_6C61, 0x6628_6620, 0x7461_6F6C, 0x2970_2032, 0x7220_7B20, 0x7275_7465, 0x6168_206E,
+            0x2834_666C, 0x6830_2E31, 0x7D20_3B29, 0x616F_6C66, 0x6620_3474, 0x616D_5F73, 0x6628_6E69, 0x7461_6F6C,
+            0x6F70_2034, 0x203A_2073, 0x505F_5653, 0x7469_736F, 0x296E_6F69, 0x5320_3A20, 0x6154_5F56, 0x7465_6772,
+            0x7220_7B20, 0x7275_7465, 0x6C66_206E, 0x3474_616F, 0x302E_3128, 0x2E30_202C, 0x3020_2C30, 0x202C_302E,
+            0x2930_2E31, 0x007D_203B,
         ]
 
         func wordsToBytes(_ words: [UInt32]) -> [UInt8] {
@@ -205,12 +209,29 @@ final class ShaderAppleCoreTests: XCTestCase {
                 XCTFail("Expected Rust ShaderSource vector to decode")
                 return
             }
-            XCTAssertEqual(sv.contentHash, 0x3BB6_79BD_ACF5_55D1)
+            XCTAssertEqual(sv.contentHash, 0xCA10_76BE_EC3A_0C3A)
             XCTAssertEqual(sv.sksl, "half4 main(float2 p) { return half4(1.0); }")
             XCTAssertEqual(sv.glslEs300, "#version 300 es\nvoid main() {}")
             XCTAssertEqual(sv.wgsl, "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
             XCTAssertEqual(sv.msl, "[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+            XCTAssertEqual(sv.hlsl, "float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }")
+            XCTAssertEqual(sv.spirvWords, [0x0723_0203, 0x0001_0300, 0x0008_0001, 0x0000_0007, 0x0000_0000, 0x0002_0011, 0x0000_0001])
+            XCTAssertEqual(sv.spirvWordCount, 7)
+            XCTAssertTrue(sv.has(.hlsl))
+            XCTAssertTrue(sv.has(.spirv))
+            XCTAssertNil(sv.source(for: .spirv))
         }
+
+        // Verify Swift `encode` produces the EXACT same 90-word payload & contentHash as Rust!
+        let swiftEncoded = try XCTUnwrap(NvShaderSourceView.encode(
+            sksl: "half4 main(float2 p) { return half4(1.0); }",
+            glslEs300: "#version 300 es\nvoid main() {}",
+            wgsl: "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }",
+            msl: "[[stitchable]] half4 f(float2 p) { return half4(1.0h); }",
+            hlsl: "float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }",
+            spirv: [0x0723_0203, 0x0001_0300, 0x0008_0001, 0x0000_0007, 0x0000_0000, 0x0002_0011, 0x0000_0001]
+        ))
+        XCTAssertEqual(swiftEncoded, sBytes)
 
         // Exact pixel samples emitted by Rust `nativeview_shader::eval_preset_rgba(..., None)`.
         let defaultSamples: [(NvShaderPreset, Float, Float, Float, (UInt8, UInt8, UInt8, UInt8))] = [
@@ -277,8 +298,12 @@ final class ShaderAppleCoreTests: XCTestCase {
         let glsl = "void main() { fragColor = vec4(1.0); }"
         let wgsl = "/* /* nested */ */ @fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }"
         let msl = "[[stitchable]] half4 my_fx(float2 position) { return half4(1.0h); }"
+        let hlsl = "float4 main(float4 pos : SV_Position) : SV_Target { return float4(1.0); }"
+        let spirv: [UInt32] = [NvShaderSourceView.spirvMagic, 0x0001_0300, 0, 5, 0]
 
-        let bytes = try XCTUnwrap(NvShaderSourceView.encode(sksl: sksl, glslEs300: glsl, wgsl: wgsl, msl: msl))
+        let bytes = try XCTUnwrap(NvShaderSourceView.encode(
+            sksl: sksl, glslEs300: glsl, wgsl: wgsl, msl: msl, hlsl: hlsl, spirv: spirv
+        ))
         bytes.withUnsafeBytes { raw in
             guard let view = NvShaderSourceView(bytes: raw) else {
                 XCTFail("Expected multi-target ShaderSource to validate")
@@ -288,15 +313,45 @@ final class ShaderAppleCoreTests: XCTestCase {
             XCTAssertEqual(view.glslEs300, glsl)
             XCTAssertEqual(view.wgsl, wgsl)
             XCTAssertEqual(view.msl, msl)
+            XCTAssertEqual(view.hlsl, hlsl)
+            XCTAssertEqual(view.spirvWords, spirv)
+            XCTAssertEqual(view.spirvBytes?.count, spirv.count * 4)
             XCTAssertEqual(view.source(for: .msl), msl)
+            XCTAssertEqual(view.source(for: .hlsl), hlsl)
+            XCTAssertNil(view.source(for: .spirv))
+            XCTAssertTrue(view.has(.hlsl))
+            XCTAssertTrue(view.has(.spirv))
         }
 
-        // Reject missing entry points, comment-hidden entry points, unbalanced delimiters, NUL bytes, forged hash
+        // SPIR-V-only bundle roundtrips cleanly.
+        let spvOnly = try XCTUnwrap(NvShaderSourceView.encode(spirv: spirv))
+        spvOnly.withUnsafeBytes { raw in
+            guard let view = NvShaderSourceView(bytes: raw) else {
+                XCTFail("Expected SPIR-V-only ShaderSource to validate")
+                return
+            }
+            XCTAssertTrue(view.has(.spirv))
+            XCTAssertFalse(view.has(.sksl))
+            XCTAssertEqual(view.spirvWords, spirv)
+            XCTAssertNil(view.sksl)
+        }
+
+        // Reject missing entry points, comment-hidden entry points, unbalanced delimiters, NUL bytes, bad SPIR-V, forged hash
         XCTAssertNil(NvShaderSourceView.encode())
         XCTAssertNil(NvShaderSourceView.encode(msl: "// fragment\n/* [[stitchable]] */\nhalf4 helper() { return half4(1.0h); }"))
         XCTAssertNil(NvShaderSourceView.encode(msl: "fragment half4 f() { return half4(1.0h);"))
         XCTAssertNil(NvShaderSourceView.encode(msl: "fragment half4 f() { return half4(1.0h); }\0"))
         XCTAssertNil(NvShaderSourceView.encode(sksl: "half4 main_helper() { return half4(1.0); }"))
+        XCTAssertNil(NvShaderSourceView.encode(hlsl: "// main()\n/* fs_main */\nfloat4 fs_main_helper() { return 1; }"))
+        XCTAssertNil(NvShaderSourceView.encode(hlsl: "float4 main() { return 1;"))
+        XCTAssertNil(NvShaderSourceView.encode(spirv: []))
+        XCTAssertNil(NvShaderSourceView.encode(spirv: [NvShaderSourceView.spirvMagic, 0, 0, 1]))
+        XCTAssertNil(NvShaderSourceView.encode(spirv: [0xDEAD_BEEF, 0, 0, 1, 0]))
+        XCTAssertNil(NvShaderSourceView.encode(spirv: [NvShaderSourceView.spirvMagic, 0, 0, 0, 0]))
+        XCTAssertNil(NvShaderSourceView.encode(spirv: [NvShaderSourceView.spirvMagic, 0, 0, 1, 1]))
+        XCTAssertFalse("void main() {}".utf8.withContiguousStorageIfAvailable { buf in
+            NvShaderSourceView.validateShaderBytes(UnsafeRawBufferPointer(buf), language: .spirv)
+        } ?? true)
 
         var forged = bytes
         forged[0] ^= 0x01
@@ -304,13 +359,21 @@ final class ShaderAppleCoreTests: XCTestCase {
             XCTAssertNil(NvShaderSourceView(bytes: raw))
         }
 
-        // Corrupt high-bit length words in Source wire payload (watchOS 32-bit Int trap regression)
+        // Corrupt high-bit length and spirv_word_count words (watchOS 32-bit Int trap regression)
         for badLen in [UInt32(0x8000_0000), UInt32(0xFFFF_FFFF)] {
             var badBytes: [UInt8] = []
-            for w: UInt32 in [0, 0, NvShaderSourceView.bitMsl, 0, 0, 0, badLen] {
+            for w: UInt32 in [0, 0, NvShaderSourceView.bitMsl, 0, 0, 0, 0, badLen, 0] {
                 withUnsafeBytes(of: w.littleEndian) { badBytes.append(contentsOf: $0) }
             }
             badBytes.withUnsafeBytes { raw in
+                XCTAssertNil(NvShaderSourceView(bytes: raw))
+            }
+
+            var badSpvWc: [UInt8] = []
+            for w: UInt32 in [0, 0, NvShaderSourceView.bitSpirv, badLen, 0, 0, 0, 0, 0] {
+                withUnsafeBytes(of: w.littleEndian) { badSpvWc.append(contentsOf: $0) }
+            }
+            badSpvWc.withUnsafeBytes { raw in
                 XCTAssertNil(NvShaderSourceView(bytes: raw))
             }
         }

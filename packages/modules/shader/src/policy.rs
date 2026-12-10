@@ -32,6 +32,12 @@ nativeview_abi::nv_policy! {
     pub const MAX_UNIFORM_NAME_BYTES: usize = 64;
     /// Maximum UTF-8 byte length permitted per shading language target in one `ShaderSource`.
     pub const MAX_SHADER_SOURCE_BYTES: usize = 64 * 1024;
+    /// Maximum binary byte length permitted for an aligned SPIR-V payload in one `ShaderSource`.
+    pub const MAX_SHADER_SPIRV_BYTES: usize = 256 * 1024;
+    /// Little-endian SPIR-V binary magic word (`0x0723_0203`).
+    pub const SHADER_SPIRV_MAGIC: u32 = 0x0723_0203;
+    /// Minimum SPIR-V module header length in 32-bit words (magic, version, generator, bound, schema).
+    pub const SHADER_SPIRV_MIN_WORDS: usize = 5;
     /// Flag bit requesting continuous animation (`iTime` advances each frame when not paused).
     pub const SHADER_FLAG_ANIMATE: u32 = 1 << 0;
     /// Flag bit clipping shader output to the node's bounds and `Visual::border_radius`.

@@ -134,3 +134,57 @@ fn wgsl_uniform_pack_and_comment_aware_validation_zero_alloc() {
         "WGSL packing + comment-aware validation must allocate 0 times: {stats:?}"
     );
 }
+
+#[test]
+fn shader_source_six_target_view_and_validators_zero_alloc() {
+    use nativeview_shader::{
+        SHADER_SPIRV_MAGIC, ShaderLanguage, ShaderSource, validate_shader_text,
+        validate_spirv_bytes, validate_spirv_words,
+    };
+
+    let spirv_words: [u32; 7] = [
+        SHADER_SPIRV_MAGIC,
+        0x0001_0300,
+        0x0008_0001,
+        0x0000_0007,
+        0x0000_0000,
+        0x0002_0011,
+        0x0000_0001,
+    ];
+    let spirv_bytes: Vec<u8> = spirv_words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let src = ShaderSource::sksl("half4 main(float2 p) { return half4(1.0); }")
+        .with_glsl_es300("#version 300 es\nvoid main() {}")
+        .with_wgsl("@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }")
+        .with_msl("[[stitchable]] half4 f(float2 p) { return half4(1.0h); }")
+        .with_hlsl("float4 fs_main(float4 pos : SV_Position) : SV_Target { return float4(1.0, 0.0, 0.0, 1.0); }")
+        .with_spirv(spirv_words.to_vec());
+
+    let mut words = Vec::new();
+    assert!(src.write_words(&mut words));
+
+    let (checksum, stats) = measure_allocs(|| {
+        let vw = ValidatedWords::<ShaderSource>::try_new(&words).expect("valid");
+        let view = ShaderSource::view(vw);
+        let sk = view.sksl().expect("sksl");
+        let gl = view.glsl_es300().expect("glsl");
+        let wg = view.wgsl().expect("wgsl");
+        let ms = view.msl().expect("msl");
+        let hl = view.hlsl().expect("hlsl");
+        let spv = view.spirv_words().expect("spirv");
+        assert!(view.has(ShaderLanguage::Hlsl));
+        assert!(view.has(ShaderLanguage::Spirv));
+        assert_eq!(view.for_language(ShaderLanguage::Hlsl), Some(hl));
+        assert_eq!(view.for_language(ShaderLanguage::Spirv), None);
+        validate_shader_text(ShaderLanguage::Hlsl, hl).expect("hlsl");
+        validate_spirv_words(spv).expect("spirv words");
+        validate_spirv_bytes(&spirv_bytes).expect("spirv bytes");
+        view.content_hash()
+            ^ (sk.len() + gl.len() + wg.len() + ms.len() + hl.len() + spv.len()) as u64
+    });
+
+    assert_ne!(checksum, 0);
+    assert_eq!(
+        stats.allocs, 0,
+        "ShaderSourceView validation + 6-target accessors must allocate 0 times: {stats:?}"
+    );
+}
