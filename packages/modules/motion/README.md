@@ -90,6 +90,98 @@ With `feature = "style"`, `tw!("animate-spin")` / `TypedStyle::animate_spin()` a
 adds `.transition(...)`, `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`,
 and `.scroll_animation(...)` to `nativeview_view::Node`.
 
+Enter / exit animations, layout animations, and shared elements (`feature = "view"`):
+[`Presence`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Presence) keeps a removed child mounted while its `.exiting(...)` animation plays, `.layout()`
+animates a node from its previous layout box (FLIP), and two nodes with the same `layout_id`
+fly between each other when one replaces the other.
+
+```rust
+use nativeview_motion::projection::{LayoutGroup, SharedContentMode, SharedElementConfig, SharedLayer};
+use nativeview_motion::{FadeOut, NodeMotionExt, Presence, PresenceMode, SlideInUp};
+use nativeview_reactive::Signal;
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    // `layout_id`s below are scoped to this group.
+    LayoutGroup::provide("gallery");
+    let open = Signal::new(true);
+    Node::new()
+        // Mounted while `open`; hiding it plays `FadeOut` before it unmounts.
+        .child(Presence::show(PresenceMode::Sync, open, || {
+            Node::new().entering(SlideInUp::new()).exiting(FadeOut::new())
+        }))
+        // Animates its position and size whenever a layout pass moves it.
+        .child(Node::new().layout())
+        // A photo that flies (in the top layer, cropped, never stretched) to or from any other
+        // node with the id "photo-1".
+        .child(Node::new().layout_id_with(
+            "photo-1",
+            SharedElementConfig::new().content(SharedContentMode::ClipMorph),
+        ))
+        // A tab indicator that stays underneath the tab labels while it moves between tabs.
+        .child(Node::new().layout_id_with(
+            "tab-pill",
+            SharedElementConfig::new().layer(SharedLayer::InPlace),
+        ))
+});
+```
+
+Motion values, drag, and choreography (`feature = "view"`, plus `gestures` for `.drag(..)`):
+a [`MotionValue`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValue) animates node channels without re-rendering, a drag moves motion values with
+rubber banding, momentum, and snap points, and a [`Timeline`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Timeline) schedules animations of several
+values.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_motion::value::{
+    use_derived_color, use_motion_value, with_spring, with_timing, ColorMapping, Extrapolation,
+};
+use nativeview_motion::{
+    DecaySpec, DragAxis, DragConfig, EasingCurve, NodeMotionExt, RubberBandSpec, SpringSpec,
+    StaggerFrom, Timeline,
+};
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    // A knob dragged along x in [0, 240] that settles on one of three detents.
+    let (x, y) = (use_motion_value(0.0), use_motion_value(0.0));
+    let knob = DragConfig::new()
+        .axis(DragAxis::X)
+        .bounds_x(0.0, 240.0)
+        .elastic(Some(RubberBandSpec::apple()))
+        .momentum(Some(DecaySpec::apple()))
+        .snap_points_x([0.0, 120.0, 240.0]);
+    let tint = use_derived_color(
+        x,
+        ColorMapping::interpolate(
+            &[0.0, 240.0],
+            &[ColorRgba::rgb(37, 99, 235), ColorRgba::rgb(16, 185, 129)],
+            Extrapolation::Clamp,
+        ),
+    );
+
+    // Four bars rising one after another, then settling from the last one.
+    let bars: Vec<_> = (0..4).map(|_| use_motion_value(0.25)).collect();
+    let timeline = Timeline::new()
+        .stagger_to(&bars, 60, StaggerFrom::First, |_| with_spring(1.0, SpringSpec::bouncy()))
+        .wait(150)
+        .stagger_to(&bars, 40, StaggerFrom::Last, |_| with_timing(0.25, 300, EasingCurve::EaseInOut));
+    assert!(timeline.total_duration_ms() > 150 + 3 * 40 + 300);
+    // `timeline.play()` from an event handler; `timeline.stop()` freezes every bar.
+
+    let mut row = Node::new().child(Node::new().motion_bg(tint).drag(knob, x, y));
+    for &height in &bars {
+        row = row.child(Node::new().motion_scale_y(height));
+    }
+    row
+});
+```
+
+Hosts play all of it without per-host code: `DeclarativeMotionTickHook` and
+[`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook) on `SurfaceRuntime`, `nativeview-motion-skia` (`MotionDriver`,
+`MotionValueSkiaHook`) on Skia, and `nativeview-motion-web` (CSS, `@keyframes`, and Web
+Animations, with no `requestAnimationFrame` loop) in the browser.
+
 ## Key Types & Modules
 
 - [`Motion`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Motion) (`nv.motion`), [`Transitions`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Transitions), [`TransitionSpec`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TransitionSpec), & [`TransitionProperty`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TransitionProperty) —
@@ -122,6 +214,14 @@ and `.scroll_animation(...)` to `nativeview_view::Node`.
   `DragController::handle_pan` takes `nativeview-gestures` pan events and
   `EdgeSwipeScrubController` scrubs a shared-element flight from an edge swipe; with `view` +
   `gestures`, `.drag(..)` / `.edge_swipe_scrub(..)` attach them to a node.
+- [`presence`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=presence) — [`Presence`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Presence) (`Sync` / `Wait` / `PopLayout`), the `.entering(...)` /
+  `.exiting(...)` presets ([`FadeIn`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=FadeIn), [`SlideInUp`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SlideInUp), [`ZoomIn`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ZoomIn), [`ScaleIn`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ScaleIn) and their exit
+  counterparts, custom poses, keyframes), and settled-exit reporting.
+- [`projection`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=projection) — layout animations (`.layout()`, `.layout_position()`,
+  `.layout_preserve_aspect()`) and shared elements (`.layout_id(..)`, [`SharedElementConfig`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SharedElementConfig):
+  [`SharedContentMode`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SharedContentMode), [`SharedTransitionMode`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SharedTransitionMode), [`SharedLayer`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SharedLayer), reduced-motion mode,
+  departed TTL) run by [`ProjectionEngine`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ProjectionEngine), with `LayoutGroup` scoping and scrub / release
+  commands for interactive transitions.
 - [`choreography`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=choreography) — [`stagger`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=stagger) delays and [`Timeline`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Timeline) schedules over motion values.
 - [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
 
