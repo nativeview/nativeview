@@ -17,6 +17,8 @@
 
 namespace nv::qt {
 
+struct BoxVisual;
+
 /// A cleared premultiplied canvas for a shadow of logical `size` wanted at `dpr` device pixels per
 /// unit: at most 4096 device pixels per axis (a larger area gets a lower `scale`). Paint into it
 /// with `QPainter::scale(scale, scale)` (never through a device pixel ratio: QPainter treats one
@@ -47,6 +49,12 @@ void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
 
 /// Paints the inset shadows cast into the padding box `box` (rounded by `radius`), clipped to it.
 void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span<const host::BoxShadow> shadows);
+
+/// Outer shadows of a box: along its `border_shape` when it has one, else its rounded rect.
+void paint_box_outer_shadows(QPainter& p, const QRectF& box, const BoxVisual& v);
+
+/// Inset shadows of a box cast into its padding box/shape (the border box minus the border).
+void paint_box_inset_shadows(QPainter& p, const QRectF& box, const BoxVisual& v);
 
 /// Blurred masks rendered so far on this thread (a cache miss renders one; tests pin reuse).
 [[nodiscard]] size_t shadow_masks_rendered() noexcept;

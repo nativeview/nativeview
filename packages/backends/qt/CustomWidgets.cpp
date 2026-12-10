@@ -351,7 +351,7 @@ void NvQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
 void NvQtShadowWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
   const QRectF local = box_.translated(-QPointF(pos()));
-  paint_outer_shadows(p, local, visual_.radius, visual_.shadows);
+  paint_box_outer_shadows(p, local, visual_);
   paint_outer_box_outline(p, QRectF(rect()), local, visual_);
 }
 

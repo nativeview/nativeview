@@ -196,19 +196,7 @@ void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v) {
       p.restore();
     }
   }
-  if (!v.has_inset_shadow()) return;
-  // CSS: inset shadows are cast inside the padding box (the border box minus the border).
-  const qreal bw = v.has_border() ? std::min(v.border_width, std::min(box.width(), box.height()) * 0.5) : 0.0;
-  if (v.has_border_shape()) {
-    const QPainterPath inner = box_shape_path(box, v.border_shape_bytes, static_cast<float>(bw));
-    if (inner.isEmpty()) return;
-    p.save();
-    p.setClipPath(inner, Qt::IntersectClip);
-    paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), 0.0, v.shadows);
-    p.restore();
-    return;
-  }
-  paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), std::max(0.0, v.radius - bw), v.shadows);
+  if (v.has_inset_shadow()) paint_box_inset_shadows(p, box, v);
 }
 
 void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {

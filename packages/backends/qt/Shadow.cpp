@@ -187,7 +187,107 @@ std::optional<QRectF> paint_blurred(QPainter& p, const QRectF& shape, qreal radi
   return QRectF(QPointF(px.dst[0], py.dst[0]), QPointF(px.dst[px.spans], py.dst[py.spans]));
 }
 
+/// Paints `path` blurred by `sigma` logical units in `color`, or for `inset` the color everywhere
+/// around the blurred `path` within `area`. Arbitrary shapes have no nine-patch: the blur renders
+/// once over the path's (or `area`'s) bounds, at most `kMaxShadowPixels` per axis.
+bool paint_blurred_path(QPainter& p, const QPainterPath& path, qreal sigma, uint32_t color, bool inset,
+                        const QRectF& area = {}) {
+  const qreal margin = 3.0 * sigma;
+  const QRectF bounds =
+      inset ? area.adjusted(-1.0, -1.0, 1.0, 1.0) : path.boundingRect().adjusted(-margin, -margin, margin, margin);
+  if (!(bounds.width() > 0.0) || !(bounds.height() > 0.0)) return false;
+  const qreal scale = std::min({device_ratio(p), kMaxShadowPixels / bounds.width(), kMaxShadowPixels / bounds.height()});
+  if (!std::isfinite(scale) || !(scale > 0.0)) return false;
+  const QSize pixels(static_cast<int>(std::ceil(bounds.width() * scale)), static_cast<int>(std::ceil(bounds.height() * scale)));
+  QTransform to_pixels;
+  to_pixels.scale(scale, scale);
+  to_pixels.translate(-bounds.left(), -bounds.top());
+  QImage coverage = blurred_coverage(pixels, to_pixels.map(path), sigma * scale);
+  if (coverage.isNull()) return false;
+  QImage mask;
+  if (inset) {
+    mask = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+    if (mask.isNull()) return false;
+    mask.fill(qcolor(color));
+    QPainter mp(&mask);
+    mp.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    mp.drawImage(0, 0, coverage);
+  } else {
+    mask = std::move(coverage);
+    QPainter mp(&mask);
+    mp.setCompositionMode(QPainter::CompositionMode_SourceIn);
+    mp.fillRect(mask.rect(), qcolor(color));
+  }
+  p.save();
+  p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+  p.drawImage(QRectF(bounds.topLeft(), QSizeF(pixels.width() / scale, pixels.height() / scale)), mask);
+  p.restore();
+  return true;
+}
+
+/// Outer shadows of a `border_shape` box: the shape grown by the spread, offset and blurred,
+/// never under the shape itself.
+void paint_outer_shape_shadows(QPainter& p, const QRectF& box, std::span<const uint8_t> shape,
+                               std::span<const host::BoxShadow> shadows) {
+  const QPainterPath body = box_shape_path(box, shape, 0.0f);
+  if (body.isEmpty()) return;
+  for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {
+    const host::BoxShadow& s = *it;
+    if (!paints_box_shadow(s, false)) continue;
+    const QPainterPath cast = box_shape_path(box, shape, -s.spread_radius).translated(s.offset_x, s.offset_y);
+    if (cast.isEmpty()) continue;
+    const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
+    const qreal reach = s.blur_radius * host::kBoxShadowExtentPerBlur + 1.0;
+    QPainterPath outside;
+    outside.setFillRule(Qt::OddEvenFill);
+    outside.addRect(cast.boundingRect().adjusted(-reach, -reach, reach, reach).united(box));
+    outside.addPath(body);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setClipPath(outside, Qt::IntersectClip);
+    if (!(sigma > 0.0) || !paint_blurred_path(p, cast, sigma, s.color, false)) p.fillPath(cast, qcolor(s.color));
+    p.restore();
+  }
+}
+
+/// Inset shadows of a `border_shape` box, cast into its padding shape (`border_width` inset).
+void paint_inset_shape_shadows(QPainter& p, const QRectF& box, std::span<const uint8_t> shape, qreal border_width,
+                               std::span<const host::BoxShadow> shadows) {
+  const QPainterPath padding = box_shape_path(box, shape, static_cast<float>(border_width));
+  if (padding.isEmpty()) return;
+  for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {
+    const host::BoxShadow& s = *it;
+    if (!paints_box_shadow(s, true)) continue;
+    const QPainterPath hole = box_shape_path(box, shape, static_cast<float>(border_width + s.spread_radius))
+                                  .translated(s.offset_x, s.offset_y);
+    const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setClipPath(padding, Qt::IntersectClip);
+    if (hole.isEmpty() || !(sigma > 0.0) || !paint_blurred_path(p, hole, sigma, s.color, true, box)) {
+      QPainterPath solid;
+      solid.setFillRule(Qt::OddEvenFill);
+      solid.addRect(box);
+      if (!hole.isEmpty()) solid.addPath(hole);
+      p.fillPath(solid, qcolor(s.color));
+    }
+    p.restore();
+  }
+}
+
 }  // namespace
+
+void paint_box_outer_shadows(QPainter& p, const QRectF& box, const BoxVisual& v) {
+  if (v.has_border_shape()) paint_outer_shape_shadows(p, box, v.border_shape_bytes, v.shadows);
+  else paint_outer_shadows(p, box, v.radius, v.shadows);
+}
+
+void paint_box_inset_shadows(QPainter& p, const QRectF& box, const BoxVisual& v) {
+  // CSS: inset shadows are cast inside the padding box (the border box minus the border).
+  const qreal bw = v.has_border() ? std::min(v.border_width, std::min(box.width(), box.height()) * 0.5) : 0.0;
+  if (v.has_border_shape()) paint_inset_shape_shadows(p, box, v.border_shape_bytes, bw, v.shadows);
+  else paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), std::max(0.0, v.radius - bw), v.shadows);
+}
 
 size_t shadow_masks_rendered() noexcept { return t_masks_rendered; }
 
