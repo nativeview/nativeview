@@ -174,9 +174,10 @@ int32_t nv_notifications_win_set_badge(NvNotificationsWinHost* host,
                                        uint32_t count);
 
 /* Blocks (up to 30 s, holding no host lock) while WNS creates a channel; `cb` receives the
- * channel URI. Raw notifications pushed to the channel then reach `on_push` until
- * `unregister_push`, reconfiguration, or destroy. Returns `NV_MOD_CANCELLED` after `nv_notifications_win_cancel_push(request_id)`,
- * reconfiguration, or destroy. `request_id` must be non-zero. */
+ * channel URI. Raw notifications pushed to the channel then reach `on_push` (which also stops
+ * Windows from starting a background task for them) until `unregister_push`, reconfiguration, or
+ * destroy. Returns `NV_MOD_CANCELLED` after `nv_notifications_win_cancel_push(request_id)`,
+ * `unregister_push`, reconfiguration, or destroy. `request_id` must be non-zero. */
 int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host,
                                            uint64_t request_id,
                                            nv_notifications_win_id_cb cb,

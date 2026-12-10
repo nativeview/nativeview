@@ -49,8 +49,9 @@ static int j_hex4(const uint8_t* p, uint32_t* out) {
   return 1;
 }
 
-/* Scans a string (cursor on `"`): escapes and strict UTF-8 are validated here, so `j_unescape`
- * only ever sees well-formed spans. */
+/* Scans a string (cursor on `"`): escapes, surrogate pairing, and strict UTF-8 are validated here,
+ * so a malformed string anywhere (even in an ignored member) makes the payload plain text and
+ * `j_unescape` only ever sees well-formed spans. */
 static int j_string(NvJson* j, NvJsonValue* v) {
   j->pos += 1u;
   v->kind = NV_J_STRING;
@@ -69,6 +70,17 @@ static int j_string(NvJson* j, NvJsonValue* v) {
       if (e == 'u') {
         uint32_t unit = 0u;
         if (j->pos + 6u > j->len || !j_hex4(j->s + j->pos + 2u, &unit)) return 0;
+        if (unit >= 0xDC00u && unit <= 0xDFFFu) return 0; /* lone low surrogate */
+        if (unit >= 0xD800u && unit <= 0xDBFFu) {
+          /* A high surrogate must be followed directly by an escaped low surrogate. */
+          const uint8_t* next = j->s + j->pos + 6u;
+          uint32_t low = 0u;
+          if (j->pos + 12u > j->len || next[0] != '\\' || next[1] != 'u' ||
+              !j_hex4(next + 2u, &low) || low < 0xDC00u || low > 0xDFFFu) {
+            return 0;
+          }
+          j->pos += 6u;
+        }
         j->pos += 6u;
       } else if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' ||
                  e == 'r' || e == 't') {
@@ -225,9 +237,9 @@ static size_t utf8_encode(uint32_t cp, uint8_t* out) {
   return 4u;
 }
 
-/* Decodes a scanned string span into `out` (never longer than the span). Unpaired surrogates
- * fail; `\u0000` decodes and is rejected later by the NUL-free text policies. */
-static int j_unescape(const uint8_t* s, size_t start, size_t end, uint8_t* out, size_t* out_len) {
+/* Decodes a string span `j_string` validated into `out` (never longer than the span) and returns
+ * the decoded length. `\u0000` decodes and is rejected later by the NUL-free text policies. */
+static size_t j_unescape(const uint8_t* s, size_t start, size_t end, uint8_t* out) {
   size_t w = 0u;
   size_t i = start;
   while (i < end) {
@@ -246,20 +258,15 @@ static int j_unescape(const uint8_t* s, size_t start, size_t end, uint8_t* out, 
     uint32_t cp = 0u;
     (void)j_hex4(s + i + 2u, &cp);
     i += 6u;
-    if (cp >= 0xDC00u && cp <= 0xDFFFu) return 0;
     if (cp >= 0xD800u && cp <= 0xDBFFu) {
       uint32_t low = 0u;
-      if (i + 6u > end || s[i] != '\\' || s[i + 1u] != 'u' || !j_hex4(s + i + 2u, &low) ||
-          low < 0xDC00u || low > 0xDFFFu) {
-        return 0;
-      }
+      (void)j_hex4(s + i + 2u, &low);
       cp = 0x10000u + ((cp - 0xD800u) << 10) + (low - 0xDC00u);
       i += 6u;
     }
     w += utf8_encode(cp, out + w);
   }
-  *out_len = w;
-  return 1;
+  return w;
 }
 
 /* ---- payload mapping ---- */
@@ -304,7 +311,10 @@ static NvNotifCStr put_text(NvWinPushPayload* p, const uint8_t* text, size_t len
 
 /* Text form of a scalar (`scratch` holds the decoded string); 0 for null / objects / arrays. */
 static int scalar_text(NvPushDecoder* d, const NvJsonValue* v, uint8_t* scratch, size_t* len) {
-  if (v->kind == NV_J_STRING) return j_unescape(d->src, v->start, v->end, scratch, len);
+  if (v->kind == NV_J_STRING) {
+    *len = j_unescape(d->src, v->start, v->end, scratch);
+    return 1;
+  }
   if (v->kind != NV_J_NUMBER && v->kind != NV_J_TRUE && v->kind != NV_J_FALSE) return 0;
   *len = v->end - v->start;
   memcpy(scratch, d->src + v->start, *len);
@@ -315,31 +325,38 @@ static int key_is(const uint8_t* key, size_t len, const char* lit) {
   return len == strlen(lit) && memcmp(key, lit, len) == 0;
 }
 
+/* Adds one scalar member as a data entry. Values are control/Bidi-stripped like bodies (line
+ * breaks and tabs kept) so remote controls never reach the app. */
 static void add_data(NvPushDecoder* d, const uint8_t* key, size_t key_len,
                      const NvJsonValue* value, uint8_t* scratch) {
   NvWinPushPayload* p = d->out;
+  size_t raw_len = 0u;
   size_t value_len = 0u;
+  uint8_t* value_dst = p->arena + p->arena_len;
   if (p->msg.data_count >= NV_MAX_NOTIFICATION_DATA_ENTRIES ||
-      !scalar_text(d, value, scratch, &value_len) ||
-      !nv_notif_validate_data_entry(key, key_len, scratch, value_len)) {
+      !scalar_text(d, value, scratch, &raw_len) ||
+      !nv_notif_sanitize_body(scratch, raw_len, value_dst, sizeof(p->arena) - p->arena_len,
+                              &value_len) ||
+      !nv_notif_validate_data_entry(key, key_len, value_dst, value_len)) {
     return;
   }
   for (size_t i = 0u; i < p->msg.data_count; ++i) {
     if (p->data[i].key.len == key_len && memcmp(p->data[i].key.ptr, key, key_len) == 0) return;
   }
+  /* Commit the sanitized value already written at the arena tail, then the key. */
   NvNotifCDataEntry* entry = &p->data[p->msg.data_count];
+  entry->value.ptr = value_len > 0u ? value_dst : NULL;
+  entry->value.len = value_len;
+  p->arena_len += value_len;
   entry->key = arena_put(p, key, key_len);
-  entry->value = arena_put(p, scratch, value_len);
-  if (entry->key.len == key_len && entry->value.len == value_len) p->msg.data_count += 1u;
+  if (entry->key.len == key_len) p->msg.data_count += 1u;
 }
 
 static int on_data_member(void* ctx, const NvJsonValue* key, const NvJsonValue* value) {
   NvPushDecoder* d = (NvPushDecoder*)ctx;
   uint8_t* scratch = d->out->scratch;
-  size_t key_len = 0u;
-  if (j_unescape(d->src, key->start, key->end, scratch, &key_len)) {
-    add_data(d, scratch, key_len, value, scratch + key_len);
-  }
+  const size_t key_len = j_unescape(d->src, key->start, key->end, scratch);
+  add_data(d, scratch, key_len, value, scratch + key_len);
   return 1;
 }
 
@@ -347,8 +364,7 @@ static int on_top_member(void* ctx, const NvJsonValue* key, const NvJsonValue* v
   NvPushDecoder* d = (NvPushDecoder*)ctx;
   NvWinPushPayload* p = d->out;
   uint8_t* scratch = p->scratch;
-  size_t key_len = 0u;
-  if (!j_unescape(d->src, key->start, key->end, scratch, &key_len)) return 1;
+  const size_t key_len = j_unescape(d->src, key->start, key->end, scratch);
   uint8_t* text = scratch + key_len;
   size_t text_len = 0u;
   if (key_is(scratch, key_len, "data") && value->kind == NV_J_OBJECT) {

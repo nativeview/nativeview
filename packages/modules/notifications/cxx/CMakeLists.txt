@@ -65,13 +65,15 @@ nv_notifications_c_test(nv_notifications_win_validate_test
 nv_notifications_c_test(nv_notifications_win_push_payload_test
   ../windows/push_payload.c ../windows/tests/push_payload.c)
 
+find_package(Threads REQUIRED)
+
 # C++ tests over `cxx/include/nv/notifications/*.hpp` (warnings as errors, ASan/UBSan off MSVC).
 function(nv_notifications_cxx_test name source)
   add_executable(${name} ${source})
   set_target_properties(${name} PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(${name} PRIVATE nv::host_cxx ${ARGN})
+  target_link_libraries(${name} PRIVATE nv::host_cxx Threads::Threads ${ARGN})
   if(MSVC)
     target_compile_options(${name} PRIVATE /utf-8 /W4 /WX /Zc:__cplusplus /permissive- /EHsc)
   else()
@@ -93,7 +95,9 @@ nv_notifications_cxx_test(nv_notifications_host_helpers_test tests/host_helpers.
 # `AppleNotificationsHost` on an unbundled CLI, through the module's own Apple leaf target.
 if(APPLE)
   enable_language(OBJC OBJCXX)
-  add_subdirectory(.. notifications-module)
+  if(NOT TARGET nv::notifications_apple)
+    add_subdirectory(.. notifications-module)
+  endif()
   nv_notifications_cxx_test(nv_notifications_apple_host_test tests/apple_host.cpp
     nv::notifications_apple)
 endif()

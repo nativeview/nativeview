@@ -118,6 +118,20 @@ static void test_data_rules(void) {
   CHECK(decode("{\"data\":\"7\"}") && g_p->msg.data_count == 1u &&
         str_eq(g_p->msg.data[0].key, "data") && str_eq(g_p->msg.data[0].value, "7"));
 
+  /* Values lose C0 / DEL / C1 controls and Bidi overrides (escaped or raw) but keep LF / tab. */
+  CHECK(decode("{\"data\":{\"a\":\"x\\u0007y\\u007fz\\u0085!\","
+               "\"b\":\"l1\\nl2\\tt\\r\",\"c\":\"\xE2\x80\xAE" "evil\\u2066\"}}"));
+  CHECK(g_p->msg.data_count == 3u);
+  CHECK(str_eq(g_p->msg.data[0].value, "xyz!"));
+  CHECK(str_eq(g_p->msg.data[1].value, "l1\nl2\tt"));
+  CHECK(str_eq(g_p->msg.data[2].value, "evil") && all_inside());
+  /* A value that is only controls becomes empty, which is still a valid entry. */
+  CHECK(decode("{\"data\":{\"k\":\"\\u0001\"}}") && g_p->msg.data_count == 1u &&
+        g_p->msg.data[0].value.len == 0u);
+  /* Top-level scalars are sanitized the same way. */
+  CHECK(decode("{\"k\":\"a\\u001bb\"}") && g_p->msg.data_count == 1u &&
+        str_eq(g_p->msg.data[0].value, "ab"));
+
   /* Duplicate keys: first wins. Invalid keys and oversized / NUL values are skipped. */
   CHECK(decode("{\"data\":{\"k\":\"1\",\"k\":\"2\",\"bad key\":\"x\",\"z\":\"\\u0000\"}}"));
   CHECK(g_p->msg.data_count == 1u && str_eq(g_p->msg.data[0].value, "1"));
@@ -214,13 +228,19 @@ static void test_fallback_and_rejects(void) {
       "{\"a\":tru}",        "{'a':1}",                    "[1,2]",      "{\"a\":\"\\x\"}",
       "{\"a\":\"\\ud800\"}", "{\"a\":\"\\udc00\"}",        "{\"a\":\"\\ud800\\u0041\"}",
       "{\"a\":\"tab\there\"}", "{\"a\" 1}",              "{",
+      /* An unpaired surrogate anywhere, even beside valid fields or in an ignored member. */
+      "{\"title\":\"ok\",\"bad\":\"\\ud800\"}", "{\"nested\":{\"x\":\"\\ud800\"},\"title\":\"ok\"}",
+      "{\"title\":\"ok\",\"arr\":[\"\\udfff\"]}", "{\"title\":\"\\ud83d\\u0041ok\"}",
+      "{\"title\":\"\\ud83d\"}",          "{\"data\":{\"k\":\"\\ude00\"},\"body\":\"b\"}",
+      "{\"\\ud800\":\"key\"}",
   };
   for (size_t i = 0u; i < sizeof(kText) / sizeof(kText[0]); ++i) {
     CHECK(decode(kText[i]));
+    /* Delivered verbatim (nothing here needs sanitizing) as a silent body. */
     CHECK(g_p->msg.silent == 1u && absent(g_p->msg.title) && absent(g_p->msg.url) &&
-          g_p->msg.data_count == 0u && str_eq(g_p->msg.id, "wns-7"));
+          g_p->msg.data_count == 0u && str_eq(g_p->msg.id, "wns-7") &&
+          str_eq(g_p->msg.body, kText[i]));
   }
-  CHECK(decode("{\"title\":\"x\",}") && str_eq(g_p->msg.body, "{\"title\":\"x\",}"));
 
   /* Nesting beyond the depth cap is not JSON (bounded recursion). */
   static char deep[256];

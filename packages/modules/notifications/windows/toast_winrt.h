@@ -39,8 +39,9 @@ NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, NvNotifCPush
                                   void* ctx);
 void nv_toast_sink_retain(NvToastSink* sink);
 void nv_toast_sink_release(NvToastSink* sink);
-/* Delivers one push message (never under a lock; dropped once the sink is closed). */
-void nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg);
+/* Delivers one push message (never under a lock). Returns 1 when a push callback received it, 0
+ * when it was dropped (sink closed, no push callback, or nesting cap). */
+int nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg);
 /* Stops delivery; blocks until callbacks in flight on *other* threads return, so it may be called
  * from inside an event callback. */
 void nv_toast_sink_close(NvToastSink* sink);

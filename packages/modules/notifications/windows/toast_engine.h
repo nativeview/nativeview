@@ -30,6 +30,8 @@ struct NvToastEngine {
   /* `PushNotificationReceived` registration on `push_channel` (valid when `push_has_token`). */
   int64_t push_token;
   int push_has_token;
+  /* Bumped by `unregister_push`: a registration that started before it never publishes. */
+  uint64_t push_unregister_gen;
   /* Manual-reset: `stop_event` on shutdown, `push_cancel` for the in-flight WNS request. */
   HANDLE stop_event;
   HANDLE push_cancel;

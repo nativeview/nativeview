@@ -119,11 +119,13 @@ static void nv_toast_sink_emit(NvToastSink* sink, const NvNotificationsWinEvent*
   sink_leave(sink);
 }
 
-void nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg) {
+int nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg) {
   NvSinkCall call;
-  if (!sink_enter(sink, &call)) return;
-  if (call.push_cb != NULL) call.push_cb(call.ctx, msg);
+  if (!sink_enter(sink, &call)) return 0;
+  const int handled = call.push_cb != NULL;
+  if (handled) call.push_cb(call.ctx, msg);
   sink_leave(sink);
+  return handled;
 }
 
 /* Fills `ev` from decoded activation arguments. */
