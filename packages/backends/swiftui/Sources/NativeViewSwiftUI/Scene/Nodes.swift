@@ -112,7 +112,7 @@ public struct NvTextStyle: Equatable, Sendable {
 /// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.
 public struct NvRuntimeTables {
     public let scene: NvScene
-    public let layout, visual, typography, text, scroll, accessibility, interaction: TableReader?
+    public let layout, visual, typography, text, scroll, accessibility, interaction, transform: TableReader?
     public let boundComponents: BoundComponentSlots?
     private let resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)?
 
@@ -131,6 +131,7 @@ public struct NvRuntimeTables {
         scroll = scene.table(key: NvTables.Scroll.key)
         accessibility = scene.table(key: NvTables.Accessibility.key)
         interaction = scene.table(key: NvTables.Interaction.key)
+        transform = scene.table(key: NvTables.Transform.key)
     }
 
     public init(scene: NvScene, components: NvSwiftUIComponentRegistry?, resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)? = nil) {
@@ -267,6 +268,11 @@ public struct NvRuntimeTables {
         return v.isFinite ? CGFloat(v) : 0
     }
     public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NvTables.Visual.opacity) } ?? 1))) }
+    /// The node's sealed `nv.transform` (identity without a row).
+    public func transform2D(_ i: Int) -> NvTransform2D {
+        guard let transform, let r = row(transform, i) else { return .identity }
+        return NvTransform2D(transform, row: r)
+    }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NvTables.Visual.zIndex) } ?? 0 }
 
     /// True when the node is effectively `display: none` (the runtime's `box_kinds` fact: the full

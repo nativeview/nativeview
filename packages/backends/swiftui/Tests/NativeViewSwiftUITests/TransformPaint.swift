@@ -1,0 +1,78 @@
+import CoreGraphics
+import Foundation
+import NativeViewHost
+import SwiftUI
+import XCTest
+@testable import NativeViewSwiftUI
+
+private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
+
+/// `NvSceneRenderer` paints `nv.transform` with the reference matrix
+/// (`T(origin) * T(t) * S(scale) * R(deg) * T(-origin)`, clockwise, Y down) over the node's box,
+/// its descendants included: the `paint/transform` host-conformance scene, rendered offscreen.
+final class NvTransformPaintTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        MockRuntime.shared.reset()
+    }
+
+    private func pixel(_ image: CGImage, _ x: Int, _ y: Int) -> (r: UInt8, g: UInt8, b: UInt8) {
+        var px = [UInt8](repeating: 0, count: 4)
+        let ctx = CGContext(data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+        ctx.draw(image, in: CGRect(x: -CGFloat(x), y: -CGFloat(image.height - 1 - y), width: CGFloat(image.width), height: CGFloat(image.height)))
+        return (px[0], px[1], px[2])
+    }
+
+    private func transform(_ s: inout SceneBuilder, _ id: NodeId, tx: Float = 0, ty: Float = 0, sx: Float = 1, sy: Float = 1,
+                           deg: Float = 0, ox: Float = 0.5, oy: Float = 0.5) {
+        typealias T = NvTables.Transform
+        s.sparse(T.key, words: T.words, defaults: T.defaults, id) {
+            SceneBuilder.put(&$0, T.translateX, tx); SceneBuilder.put(&$0, T.translateY, ty)
+            SceneBuilder.put(&$0, T.scaleX, sx); SceneBuilder.put(&$0, T.scaleY, sy)
+            SceneBuilder.put(&$0, T.rotateDeg, deg)
+            SceneBuilder.put(&$0, T.originX, ox); SceneBuilder.put(&$0, T.originY, oy)
+        }
+    }
+
+    @MainActor
+    func testPaintsRotateScaleTranslateAndNestedTransforms() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let spin = s.node(parent: root, rect: CGRect(x: 40, y: 40, width: 80, height: 40))
+        let scaled = s.node(parent: root, rect: CGRect(x: 200, y: 40, width: 40, height: 40))
+        let dot = s.node(parent: scaled, rect: CGRect(x: 220, y: 60, width: 10, height: 10))
+        let moved = s.node(parent: root, rect: CGRect(x: 40, y: 150, width: 40, height: 40))
+        s.setChildren(root, [spin, scaled, moved])
+        s.setChildren(scaled, [dot])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(240, 240, 240)) }
+        s.visual(spin) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(220, 38, 38)) }
+        s.visual(scaled) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(22, 163, 74)) }
+        s.visual(dot) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
+        s.visual(moved) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(37, 99, 235)) }
+        transform(&s, spin, deg: 90)
+        transform(&s, scaled, sx: 2, sy: 2, ox: 0, oy: 0)
+        transform(&s, moved, tx: 100, ty: 10, sy: 0.5, oy: 1)
+        MockRuntime.shared.scenesBySurface[70] = s
+        let c = try NvSurfaceController(surfaceId: 70, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 320, height: 240)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+
+        func isRed(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.r > 200 && p.g < 60 }
+        func isBg(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.r > 230 && p.g > 230 && p.b > 230 && p.r < 250 }
+        func isGreen(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.g > 140 && p.r < 60 }
+        func isWhite(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.r > 250 && p.g > 250 && p.b > 250 }
+        func isBlue(_ p: (r: UInt8, g: UInt8, b: UInt8)) -> Bool { p.b > 200 && p.r < 60 }
+        // 90deg about (80, 60): paints 60..100 x 20..100.
+        XCTAssertTrue(isRed(pixel(img, 80, 30)) && isRed(pixel(img, 80, 90)), "rotated box covers its rotated extent")
+        XCTAssertTrue(isBg(pixel(img, 50, 60)) && isBg(pixel(img, 110, 60)), "rotated box leaves its layout extent")
+        // scale(2) about the top-left corner carries the child too.
+        XCTAssertTrue(isGreen(pixel(img, 270, 110)) && isGreen(pixel(img, 225, 65)), "scaled parent")
+        XCTAssertTrue(isWhite(pixel(img, 250, 90)), "child composes the parent's scale")
+        // translate(100, 10) scaleY(0.5) about the bottom edge: 140..180 x 180..200.
+        XCTAssertTrue(isBlue(pixel(img, 160, 190)) && isBg(pixel(img, 160, 175)) && isBg(pixel(img, 60, 170)), "translate + bottom-anchored scaleY")
+    }
+}

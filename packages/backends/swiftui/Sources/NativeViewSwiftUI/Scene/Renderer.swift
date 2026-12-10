@@ -181,6 +181,13 @@ public enum NvSceneRenderer {
         if opacity < 1 { ctx.opacity *= opacity }
 
         let rect = t.rect(i)
+        let transform = t.transform2D(i)
+        if !transform.isIdentity {
+            // The node's paint matrix in surface coordinates (its own box, shadows, outline and
+            // descendants), exactly as Skia / Flutter / the Web compose `nv.transform`.
+            let m = transform.matrix(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
+            ctx.concatenate(CGAffineTransform(a: CGFloat(m.a), b: CGFloat(m.b), c: CGFloat(m.c), d: CGFloat(m.d), tx: CGFloat(m.tx), ty: CGFloat(m.ty)))
+        }
         let hasArea = rect.width > 0 && rect.height > 0
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
