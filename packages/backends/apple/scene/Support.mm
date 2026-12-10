@@ -295,13 +295,8 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
   const bool clipPathChanged = !init || cached->clipPath != style.clip_path;
-  if (boxChanged || clipPathChanged) {
-    cached->clipPath = style.clip_path;
-    apply_clip_path_mask(layer, style.clip_path, box);
-  }
-  // `clip-path` clips the node's own paint too, so with one the shaped paint stays inside the
-  // mask (children then clip to the border box, the border painted under them); without one the
-  // paint moves below the masked node and children clip to the padding shape.
+  if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path, box);
+  // A `clip-path` keeps the shaped paint inside the mask; without one it moves below the node.
   const bool hasClipPath = style.clip_path.has_value() && style.clip_path->active();
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
     apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
@@ -334,6 +329,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
+  cached->clipPath = style.clip_path;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
   cached->backgroundGradient = style.background_gradient;

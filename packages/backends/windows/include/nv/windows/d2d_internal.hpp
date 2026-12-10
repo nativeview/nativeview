@@ -4,6 +4,10 @@
 #include <nv/host/box_shape.hpp>
 #include <nv/windows/host_window.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 namespace nv::win::d2d_internal {
 
 [[nodiscard]] inline D2D1_RECT_F to_d2d(const Rect& r) noexcept { return D2D1::RectF(r.x, r.y, r.right(), r.bottom()); }
@@ -25,6 +29,45 @@ namespace nv::win::d2d_internal {
   }
   const auto srgb = host::wide_color_to_srgb_gamut_mapped(c);
   return D2D1::ColorF(srgb[0], srgb[1], srgb[2], srgb[3] * alpha);
+}
+
+/// CSS `linear-gradient` / `radial-gradient` brush on `rt` over the border box `r` (null when it
+/// cannot be created). Linear: the gradient line spans the box corners along `angle_deg` (0 = up).
+/// Radial: an ellipse with radii `radius * w/2`, `radius * h/2` around the normalized center.
+[[nodiscard]] inline Microsoft::WRL::ComPtr<ID2D1Brush> gradient_brush(ID2D1RenderTarget* rt,
+                                                                      const host::BackgroundFill& f, const Rect& r) {
+  if (rt == nullptr || f.stops.empty()) return nullptr;
+  std::vector<D2D1_GRADIENT_STOP> stops;
+  stops.reserve(f.stops.size());
+  for (const auto& s : f.stops) stops.push_back(D2D1::GradientStop(std::clamp(s.offset, 0.0f, 1.0f), to_d2d(s.color)));
+  Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+  if (FAILED(rt->CreateGradientStopCollection(stops.data(), static_cast<UINT32>(stops.size()), &collection))) {
+    return nullptr;
+  }
+  Microsoft::WRL::ComPtr<ID2D1Brush> brush;
+  if (f.kind == host::BackgroundFill::Kind::Radial) {
+    const D2D1_POINT_2F center = D2D1::Point2F(r.x + f.center_x * r.width, r.y + f.center_y * r.height);
+    Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> radial;
+    if (SUCCEEDED(rt->CreateRadialGradientBrush(
+            D2D1::RadialGradientBrushProperties(center, D2D1::Point2F(0.0f, 0.0f), f.radius * 0.5f * r.width,
+                                                f.radius * 0.5f * r.height),
+            collection.Get(), &radial))) {
+      brush = radial;
+    }
+  } else {
+    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+    const float dx = std::sin(f.angle_deg * kDegToRad), dy = -std::cos(f.angle_deg * kDegToRad);
+    const float half = 0.5f * (std::fabs(r.width * dx) + std::fabs(r.height * dy));
+    const float cx = r.x + 0.5f * r.width, cy = r.y + 0.5f * r.height;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> linear;
+    if (SUCCEEDED(rt->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx * half, cy - dy * half),
+                                                D2D1::Point2F(cx + dx * half, cy + dy * half)),
+            collection.Get(), &linear))) {
+      brush = linear;
+    }
+  }
+  return brush;
 }
 
 /// Builds an `ID2D1PathGeometry` from flat `nv.res.box_shape` bytes anchored at `r` with

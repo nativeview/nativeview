@@ -358,50 +358,12 @@ class Painter {
     fill_brush(r, radius, continuous, {}, brush_);
   }
 
-  /// CSS `linear-gradient` / `radial-gradient` brush over the border box `r` (null when it cannot
-  /// be created). Linear: the gradient line spans the box corners along `angle_deg` (0 = up).
-  /// Radial: an ellipse with radii `radius * w/2`, `radius * h/2` around the normalized center.
-  Microsoft::WRL::ComPtr<ID2D1Brush> gradient_brush(const host::BackgroundFill& f, const Rect& r) {
-    if (f.stops.empty()) return nullptr;
-    std::vector<D2D1_GRADIENT_STOP> stops;
-    stops.reserve(f.stops.size());
-    for (const auto& s : f.stops) stops.push_back(D2D1::GradientStop(std::clamp(s.offset, 0.0f, 1.0f), to_d2d(s.color)));
-    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
-    if (FAILED(rt_->CreateGradientStopCollection(stops.data(), static_cast<UINT32>(stops.size()), &collection))) {
-      return nullptr;
-    }
-    Microsoft::WRL::ComPtr<ID2D1Brush> brush;
-    if (f.kind == host::BackgroundFill::Kind::Radial) {
-      const D2D1_POINT_2F center = D2D1::Point2F(r.x + f.center_x * r.width, r.y + f.center_y * r.height);
-      Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> radial;
-      if (SUCCEEDED(rt_->CreateRadialGradientBrush(
-              D2D1::RadialGradientBrushProperties(center, D2D1::Point2F(0.0f, 0.0f), f.radius * 0.5f * r.width,
-                                                  f.radius * 0.5f * r.height),
-              collection.Get(), &radial))) {
-        brush = radial;
-      }
-    } else {
-      constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-      const float dx = std::sin(f.angle_deg * kDegToRad), dy = -std::cos(f.angle_deg * kDegToRad);
-      const float half = 0.5f * (std::fabs(r.width * dx) + std::fabs(r.height * dy));
-      const float cx = r.x + 0.5f * r.width, cy = r.y + 0.5f * r.height;
-      Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> linear;
-      if (SUCCEEDED(rt_->CreateLinearGradientBrush(
-              D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx * half, cy - dy * half),
-                                                  D2D1::Point2F(cx + dx * half, cy + dy * half)),
-              collection.Get(), &linear))) {
-        brush = linear;
-      }
-    }
-    return brush;
-  }
-
   /// The box's background (gradient, wide-gamut or sRGB solid) in its border shape or rounded rect.
   void paint_background(const WinNodeVisual& n, const Rect& r, float radius, bool continuous) {
     const std::span<const uint8_t> shape =
         n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
     if (n.background_gradient.has_value()) {
-      if (const auto brush = gradient_brush(*n.background_gradient, r)) {
+      if (const auto brush = d2d_internal::gradient_brush(rt_, *n.background_gradient, r)) {
         fill_brush(r, radius, continuous, shape, brush.Get());
         return;
       }
