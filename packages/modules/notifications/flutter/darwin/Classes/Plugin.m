@@ -149,11 +149,16 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
 }
 
 + (void)didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
+    /* Anything but bytes (a bridged Swift value of the wrong type) fails pending registrations. */
+    if (![deviceToken isKindOfClass:[NSData class]]) {
+        nv_notifications_apple_push_did_register(NULL, 0u);
+        return;
+    }
     nv_notifications_apple_push_did_register((const uint8_t *)deviceToken.bytes, (size_t)deviceToken.length);
 }
 
 + (void)didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
-    nv_notifications_apple_push_did_fail((int32_t)error.code);
+    nv_notifications_apple_push_did_fail([error isKindOfClass:[NSError class]] ? (int32_t)error.code : 0);
 }
 
 + (BOOL)didReceiveRemoteNotification:(NSDictionary *)userInfo {

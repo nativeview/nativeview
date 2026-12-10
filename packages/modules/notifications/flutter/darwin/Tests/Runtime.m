@@ -153,6 +153,9 @@ static void testApnsForwarding(void) {
     [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:[NSData data]];
     NSMutableData *oversized = [NSMutableData dataWithLength:NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES / 2u + 1u];
     [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:oversized];
+    /* Wrong-typed objects (e.g. bridged from Swift `Any`) are rejected, not messaged. */
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)@"0abc00ff"];
+    [NvNotificationsFlutterPlugin didFailToRegisterForRemoteNotificationsWithError:(NSError *)@[ @1 ]];
     [NvNotificationsFlutterPlugin didFailToRegisterForRemoteNotificationsWithError:nil];
     [NvNotificationsFlutterPlugin
         didFailToRegisterForRemoteNotificationsWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:3000 userInfo:nil]];

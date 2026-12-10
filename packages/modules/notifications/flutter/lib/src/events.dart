@@ -87,7 +87,7 @@ final class _RoutedError {
 /// `pushTokenChanged` registration is retained and replayed to each new [pushTokenChanged]
 /// listener (the same registration is never delivered twice in a row to one listener).
 final class NotificationsEventStream {
-  NotificationsEventStream(this.channel, {this.onToken, this.onUnroutableError});
+  NotificationsEventStream(this.channel, {this.onToken, this.onUnroutableError, this.onMissingPlugin});
 
   /// Underlying [EventChannel] (`io.github.nativeview.notifications/events` by default).
   final EventChannel channel;
@@ -98,8 +98,11 @@ final class NotificationsEventStream {
   /// Receives decode failures of events without a recognizable name.
   final void Function(Object error, StackTrace stackTrace)? onUnroutableError;
 
+  /// Called instead of reporting a [MissingPluginException] from the native side to the streams.
+  final void Function()? onMissingPlugin;
+
   StreamSubscription<dynamic>? _native;
-  NotificationsPushTokenChangedEvent? _retainedToken;
+  PushRegistration? _retained;
 
   late final StreamController<Object> _controller = StreamController<Object>.broadcast(
     onListen: () => _native = channel.receiveBroadcastStream().listen(_onRaw, onError: _onNativeError),
@@ -111,17 +114,17 @@ final class NotificationsEventStream {
   );
 
   /// The retained registration replayed to new [pushTokenChanged] listeners.
-  PushRegistration? get retainedRegistration => _retainedToken?.registration;
+  PushRegistration? get retainedRegistration => _retained;
 
   /// Forgets the retained registration (after unregistering from push).
-  void clearRetainedRegistration() => _retainedToken = null;
+  void clearRetainedRegistration() => _retained = null;
 
   void _onRaw(dynamic raw) {
     final name = raw is List<Object?> && raw.isNotEmpty && raw[0] is String ? raw[0]! as String : null;
     try {
       final event = decodeNotificationsChannelEvent(raw);
       if (event is NotificationsPushTokenChangedEvent) {
-        _retainedToken = event;
+        _retained = event.registration;
         onToken?.call(event.registration);
       }
       _controller.add(event);
@@ -141,6 +144,11 @@ final class NotificationsEventStream {
   }
 
   void _onNativeError(Object error, StackTrace st) {
+    final missing = onMissingPlugin;
+    if (error is MissingPluginException && missing != null) {
+      missing();
+      return;
+    }
     final mapped = switch (error) {
       PlatformException() => nvMapPlatformException(error),
       MissingPluginException(:final message) =>
@@ -168,22 +176,8 @@ final class NotificationsEventStream {
 
   Stream<NotificationsPushReceivedEvent> get pushReceived => _typed(nvNotificationsEventPushReceived);
 
-  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
-      Stream<NotificationsPushTokenChangedEvent>.multi((listener) {
-        PushRegistration? last;
-        void deliver(NotificationsPushTokenChangedEvent event) {
-          if (last != null && samePushRegistration(last!, event.registration)) return;
-          last = event.registration;
-          listener.add(event);
-        }
-
-        final retained = _retainedToken;
-        if (retained != null) deliver(retained);
-        final sub = _typed<NotificationsPushTokenChangedEvent>(nvNotificationsEventPushTokenChanged)
-            .listen(deliver, onError: listener.addError, onDone: listener.close);
-        listener
-          ..onCancel = sub.cancel
-          ..onPause = sub.pause
-          ..onResume = sub.resume;
-      }, isBroadcast: true);
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => retainedPushTokenStream(
+        () => _retained,
+        _typed<NotificationsPushTokenChangedEvent>(nvNotificationsEventPushTokenChanged),
+      );
 }

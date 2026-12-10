@@ -32,6 +32,47 @@ private func trackedAction(_ json: String, _ action: String) -> (UInt32?, Bool) 
     return (idx == NV_NOTIFICATIONS_NO_ACTION_INDEX ? nil : idx, fg != 0)
 }
 
+@_silgen_name("nvn_auth_request_for_testing")
+private func authRequestForTesting(
+    _ provisional: UInt8,
+    _ start: @convention(c) (UnsafeMutableRawPointer?, UInt8) -> Void,
+    _ done: @convention(c) (UnsafeMutableRawPointer?, Int32, UInt8) -> Void,
+    _ ctx: UnsafeMutableRawPointer?
+)
+
+@_silgen_name("nvn_auth_settle")
+private func authSettle(_ status: Int32, _ perm: UInt8)
+
+/// What the coalescing broker did: prompts it started and answers per caller (`ctx` = caller id).
+private final class AuthLog: @unchecked Sendable {
+    static let shared = AuthLog()
+    let lock = NSLock()
+    var starts: [UInt8] = []
+    var answers: [Int: (Int32, UInt8)] = [:]
+    /// Caller id whose answer requests another prompt (re-entrancy), with its `provisional` flag.
+    var reenter: (id: Int, provisional: UInt8, as: Int)?
+
+    func reset() { lock.withLock { starts = []; answers = [:]; reenter = nil } }
+}
+
+private func authRequest(_ id: Int, provisional: Bool) {
+    authRequestForTesting(
+        provisional ? 1 : 0,
+        { _, p in AuthLog.shared.lock.withLock { AuthLog.shared.starts.append(p) } },
+        { ctx, status, perm in
+            let id = Int(bitPattern: ctx)
+            let again = AuthLog.shared.lock.withLock { () -> (Int, UInt8)? in
+                AuthLog.shared.answers[id] = (status, perm)
+                guard let r = AuthLog.shared.reenter, r.id == id else { return nil }
+                AuthLog.shared.reenter = nil
+                return (r.as, r.provisional)
+            }
+            if let (next, p) = again { authRequest(next, provisional: p != 0) }
+        },
+        UnsafeMutableRawPointer(bitPattern: id)
+    )
+}
+
 /// Sink whose `emit_fn` runs an arbitrary closure (re-entrancy and teardown scenarios).
 private final class ClosureSink: @unchecked Sendable {
     let lock = NSLock()
@@ -92,6 +133,9 @@ final class AppleNotificationsRegressionTests: XCTestCase {
         XCTAssertEqual(authorizationOutcome(0, 0, authorized), granted)
         XCTAssertEqual(authorizationOutcome(1, 0, authorized), granted)
         XCTAssertEqual(authorizationOutcome(0, 0, provisional), prov)
+        XCTAssertEqual(authorizationOutcome(1, 1, provisional), prov)
+        // A full request granted while the snapshot still says provisional is a full grant.
+        XCTAssertEqual(authorizationOutcome(1, 0, provisional), granted)
         // A real denial stays denied; an unanswered prompt stays not determined.
         XCTAssertEqual(authorizationOutcome(0, 0, denied), deniedPerm)
         XCTAssertEqual(authorizationOutcome(0, 0, notDetermined), UInt8(NV_NOTIFICATIONS_PERM_NOT_DETERMINED))
@@ -104,6 +148,56 @@ final class AppleNotificationsRegressionTests: XCTestCase {
         XCTAssertEqual(authorizationOutcome(1, 1, authorized), granted)
         // Unknown future statuses never turn a grant into a denial.
         XCTAssertEqual(authorizationOutcome(1, 0, 99), granted)
+    }
+
+    func testOverlappingAuthorizationRequestsShareOnePrompt() {
+        let log = AuthLog.shared
+        log.reset()
+        let ok = NV_NOTIFICATIONS_APPLE_OK
+        let granted = UInt8(NV_NOTIFICATIONS_PERM_GRANTED)
+        let prov = UInt8(NV_NOTIFICATIONS_PERM_PROVISIONAL)
+
+        // Three full requests overlap: one prompt, one answer for all three.
+        authRequest(1, provisional: false)
+        authRequest(2, provisional: false)
+        // A provisional request queues behind the full prompt, as does a second one.
+        authRequest(3, provisional: true)
+        authRequest(4, provisional: false)
+        authRequest(5, provisional: true)
+        XCTAssertEqual(log.lock.withLock { log.starts }, [0])
+        XCTAssertTrue(log.lock.withLock { log.answers.isEmpty })
+
+        // Caller 2's answer re-enters with a full request: it queues behind the provisional prompt.
+        log.lock.withLock { log.reenter = (id: 2, provisional: 0, as: 6) }
+        authSettle(ok, granted)
+        log.lock.withLock {
+            XCTAssertEqual(log.answers.keys.sorted(), [1, 2, 4])
+            XCTAssertTrue(log.answers.values.allSatisfy { $0 == (ok, granted) })
+            XCTAssertEqual(log.starts, [0, 1], "the queued provisional prompt starts next")
+        }
+
+        authSettle(ok, prov)
+        log.lock.withLock {
+            XCTAssertEqual(log.answers[3]?.1, prov)
+            XCTAssertEqual(log.answers[5]?.1, prov)
+            XCTAssertNil(log.answers[6])
+            XCTAssertEqual(log.starts, [0, 1, 0], "the re-entrant full request gets its own prompt")
+        }
+
+        authSettle(NV_NOTIFICATIONS_APPLE_IO_ERROR, UInt8(NV_NOTIFICATIONS_PERM_DENIED))
+        log.lock.withLock {
+            XCTAssertEqual(log.answers[6]?.0, NV_NOTIFICATIONS_APPLE_IO_ERROR)
+            XCTAssertEqual(log.answers.count, 6)
+        }
+
+        // Idle again: a late settle answers nobody, and the next request starts a fresh prompt.
+        authSettle(ok, granted)
+        XCTAssertEqual(log.lock.withLock { log.answers.count }, 6)
+        authRequest(7, provisional: true)
+        XCTAssertEqual(log.lock.withLock { log.starts }, [0, 1, 0, 1])
+        authSettle(ok, prov)
+        XCTAssertEqual(log.lock.withLock { log.answers[7]?.1 }, prov)
+        log.reset()
     }
 
     func testTrackedActionIndexAndForegroundFlag() {

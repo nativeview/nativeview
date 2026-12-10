@@ -26,7 +26,7 @@ NS_ASSUME_NONNULL_BEGIN
  * plugin hook for them, so it calls these from its own
  * `application:didRegisterForRemoteNotificationsWithDeviceToken:` and siblings:
  *
- *     override func application(_ app: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+ *     func application(_ app: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
  *         NvNotificationsFlutterPlugin.didRegisterForRemoteNotifications(deviceToken: token)
  *     }
  */

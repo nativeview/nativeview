@@ -48,6 +48,9 @@
 #define nvn_request_authorization nvn_rs_request_authorization
 #define nvn_authorization_outcome nvn_rs_authorization_outcome
 #define nvn_tracked_action nvn_rs_tracked_action
+#define nvn_auth_request nvn_rs_auth_request
+#define nvn_auth_settle nvn_rs_auth_settle
+#define nvn_auth_request_for_testing nvn_rs_auth_request_for_testing
 #define nvn_tracked_action_for_testing nvn_rs_tracked_action_for_testing
 #define nvn_refresh_permission nvn_rs_refresh_permission
 #define nvn_center_error_status nvn_rs_center_error_status
@@ -175,9 +178,21 @@ void nvn_bridge_listen(void);
 /* Recomputes `nv_notifications_apple_push_capable()` on the main thread. */
 void nvn_refresh_push_capable(void);
 
+typedef void (^NvnAuthDone)(int32_t status, uint8_t perm);
+typedef void (^NvnAuthStart)(BOOL provisional);
 /* Requests `alert | sound | badge` (+ `provisional`) authorization; `done(status, perm)` runs once
- * with the authorization status the OS recorded after the answer. */
-void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, uint8_t perm));
+ * with the authorization status the OS recorded after the answer. Overlapping requests share one
+ * prompt (see `nvn_auth_request`). */
+void nvn_request_authorization(BOOL provisional, NvnAuthDone done);
+/* Joins the active prompt when it has the same `provisional` flag, queues behind it otherwise, and
+ * calls `start(provisional)` (outside the lock) when a new prompt must be shown. */
+void nvn_auth_request(BOOL provisional, NvnAuthDone done, NvnAuthStart start);
+/* Answers every caller of the active prompt, then starts the next queued one. */
+void nvn_auth_settle(int32_t status, uint8_t perm);
+typedef void (*nvn_auth_test_start_fn)(void* ctx, uint8_t provisional);
+typedef void (*nvn_auth_test_done_fn)(void* ctx, int32_t status, uint8_t perm);
+void nvn_auth_request_for_testing(uint8_t provisional, nvn_auth_test_start_fn start, nvn_auth_test_done_fn done,
+                                  void* ctx);
 /* `NV_NOTIFICATIONS_PERM_*` a successful authorization request reports, given its `granted` answer
  * and the `UNAuthorizationStatus` read right after it (`status < 0`: settings unavailable). */
 uint8_t nvn_authorization_outcome(uint8_t granted, uint8_t provisional, int64_t status);

@@ -28,7 +28,8 @@ class DartNotificationsHost extends HybridNotificationsHost {
   final Set<int> _cancelledTombstones = <int>{};
   NvDirectEventSink? _sink;
   void Function(Object error, StackTrace stackTrace)? _onEventError;
-  List<StreamSubscription<Object>> _forwarding = const <StreamSubscription<Object>>[];
+  List<StreamSubscription<Object>> _forwarding = <StreamSubscription<Object>>[];
+  int _forwardGen = 0;
   bool _disposed = false;
 
   NotificationsPlatformAdapter get adapter => _adapter;
@@ -46,8 +47,9 @@ class DartNotificationsHost extends HybridNotificationsHost {
 
   /// Forwards the adapter's live events to [sink] (e.g. `RuntimeApi.directEventSink`), broadcast to
   /// every surface, until [detachEventSink] or [dispose]. Attaching again replaces the previous
-  /// sink. Live events that fail to decode and emits the sink rejects go to [onError] (dropped when
-  /// `null`); the poll queues hold every event either way.
+  /// sink. Live events that fail to decode, fail to encode, or that the sink rejects go to
+  /// [onError] (dropped when `null`); the poll queues hold every event either way. When an adapter
+  /// stream throws on subscribe, the sink is detached and the error rethrown.
   void attachEventSink(
     NvDirectEventSink sink, {
     void Function(Object error, StackTrace stackTrace)? onError,
@@ -71,18 +73,29 @@ class DartNotificationsHost extends HybridNotificationsHost {
     detachEventSink();
   }
 
+  /// Ends the current forwarding generation: late events of its subscriptions are ignored.
   void _cancelForwarding() {
+    _forwardGen++;
     final subs = _forwarding;
-    _forwarding = const <StreamSubscription<Object>>[];
-    for (final sub in subs) {
-      unawaited(sub.cancel());
-    }
+    _forwarding = <StreamSubscription<Object>>[];
+    subs.forEach(_cancelQuietly);
+  }
+
+  /// A failing adapter `cancel` leaves nothing to clean up; keep it out of the zone's error handler.
+  static void _cancelQuietly(StreamSubscription<Object> sub) {
+    try {
+      unawaited(sub.cancel().then<void>((_) {}, onError: (Object _) {}));
+    } on Object catch (_) {}
   }
 
   /// (Re)subscribes to the current adapter's live events; one subscription per stream, so an event
-  /// is emitted once however often the sink or adapter is swapped.
+  /// is emitted once however often the sink or adapter is swapped. A re-entrant detach, dispose, or
+  /// re-attach while subscribing (an adapter stream calling back synchronously) ends this
+  /// generation; its subscriptions are cancelled, never leaked.
   void _forward() {
     _cancelForwarding();
+    final gen = _forwardGen;
+    final subs = _forwarding;
     StreamSubscription<Object> pipe<E extends Object>(
       Stream<E> stream,
       int Function(NvDirectEventSink sink, NvSurfaceToken target, E event) emit,
@@ -90,24 +103,42 @@ class DartNotificationsHost extends HybridNotificationsHost {
         stream.listen(
           (event) {
             final sink = _sink;
-            if (sink == null) return;
-            final rc = emit(sink, nvSurfaceToken(), event);
-            if (rc < 0) {
-              _onEventError?.call(
-                DirectException(rc, 'event sink rejected ${event.runtimeType}'),
-                StackTrace.current,
-              );
+            if (gen != _forwardGen || sink == null) return;
+            final onError = _onEventError;
+            try {
+              final rc = emit(sink, nvSurfaceToken(), event);
+              if (rc < 0) {
+                onError?.call(DirectException(rc, 'event sink rejected ${event.runtimeType}'), StackTrace.current);
+              }
+            } on Object catch (error, st) {
+              onError?.call(error, st);
             }
           },
-          onError: (Object error, StackTrace st) => _onEventError?.call(error, st),
+          onError: (Object error, StackTrace st) {
+            if (gen == _forwardGen) _onEventError?.call(error, st);
+          },
         );
     final adapter = _adapter;
-    _forwarding = <StreamSubscription<Object>>[
-      pipe(adapter.clicked, emitNotificationsClicked),
-      pipe(adapter.dismissed, emitNotificationsDismissed),
-      pipe(adapter.pushTokenChanged, emitNotificationsPushTokenChanged),
-      pipe(adapter.pushReceived, emitNotificationsPushReceived),
+    final opens = <StreamSubscription<Object> Function()>[
+      () => pipe(adapter.clicked, emitNotificationsClicked),
+      () => pipe(adapter.dismissed, emitNotificationsDismissed),
+      () => pipe(adapter.pushTokenChanged, emitNotificationsPushTokenChanged),
+      () => pipe(adapter.pushReceived, emitNotificationsPushReceived),
     ];
+    try {
+      for (final open in opens) {
+        final sub = open();
+        if (gen != _forwardGen) {
+          _cancelQuietly(sub);
+          return;
+        }
+        subs.add(sub);
+      }
+    } on Object {
+      // A throwing adapter stream: nothing is forwarded and the sink is detached.
+      if (gen == _forwardGen) detachEventSink();
+      rethrow;
+    }
   }
 
   /// Number of currently in-flight async requests tracked by `requestId`.

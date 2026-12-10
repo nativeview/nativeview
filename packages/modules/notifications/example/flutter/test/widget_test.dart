@@ -135,7 +135,9 @@ void main() {
 
     await _tap(tester, find.byKey(const Key('sim-push')));
     expect(_textContaining('Push push-1 · title "Inbox" · url showcase://inbox · data unread=2'), findsOneWidget);
-    expect(native.calls, isEmpty, reason: 'simulator never touches the native channel');
+    // The app keeps its native event subscriptions in simulator mode; their one-time plugin probe
+    // (`capabilities`) is the only native call.
+    expect(native.methods, everyElement('capabilities'), reason: 'simulator actions never reach the plugin');
   });
 
   testWidgets('presets sync the composer and the simulator fires pending items', (tester) async {

@@ -75,6 +75,7 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     _eventChannel,
     onToken: (registration) => _cachedRegistration = registration,
     onUnroutableError: (error, st) => onAsyncError?.call(error, st),
+    onMissingPlugin: _markPluginUnavailable,
   );
   final NotificationsPlatformAdapter _fallback;
   final TargetPlatform? _platformOverride;
@@ -91,6 +92,9 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
   List<String> _cachedDelivered = const <String>[];
   PushRegistration? _cachedRegistration;
   bool _pluginUnavailable = false;
+  bool _pluginConfirmed = false;
+  bool _probed = false;
+  final StreamController<void> _pluginLost = StreamController<void>.broadcast(sync: true);
 
   /// Underlying [MethodChannel] (`io.github.nativeview.notifications/host` by default).
   MethodChannel get channel => _channel;
@@ -106,29 +110,73 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   // ---- Push event streams -------------------------------------------------------------------
 
-  // The fallback's live events off the native platforms and once a missing native plugin has been
-  // detected.
+  /// Latches a missing native plugin: later calls use the fallback, and live listeners move from
+  /// the EventChannel to the fallback's streams.
+  void _markPluginUnavailable() {
+    if (_pluginUnavailable) return;
+    _pluginUnavailable = true;
+    _pluginLost.add(null);
+  }
+
+  /// [native] while the plugin is usable, [fallback] otherwise. A listener bound to [native] is
+  /// rebound to [fallback] once the plugin turns out to be missing. Flutter's EventChannel only
+  /// logs a missing plugin, so the first native listener probes it with a `capabilities` call.
+  Stream<T> _live<T>(Stream<T> Function() native, Stream<T> Function() fallback) =>
+      Stream<T>.multi((listener) {
+        StreamSubscription<T>? sub;
+        StreamSubscription<void>? lost;
+        void bind(Stream<T> source) {
+          sub = source.listen(listener.addSync, onError: listener.addErrorSync, onDone: listener.closeSync);
+          if (listener.isPaused) sub!.pause();
+        }
+
+        if (_canUseChannel) {
+          bind(native());
+          lost = _pluginLost.stream.listen((_) {
+            unawaited(lost?.cancel());
+            lost = null;
+            unawaited(sub?.cancel());
+            bind(fallback());
+          });
+          if (!_pluginConfirmed && !_probed) {
+            _probed = true;
+            _trackBackground(capabilitiesAsync().then<void>(_ignore));
+          }
+        } else {
+          bind(fallback());
+        }
+        listener
+          ..onCancel = () {
+            unawaited(lost?.cancel());
+            return sub?.cancel();
+          }
+          ..onPause = () {
+            sub?.pause();
+          }
+          ..onResume = () {
+            sub?.resume();
+          };
+      }, isBroadcast: true);
 
   /// Notification body clicks, action taps, and inline replies.
   @override
-  Stream<NotificationsClickedEvent> get clicked => _canUseChannel ? _events.clicked : _fallback.clicked;
+  Stream<NotificationsClickedEvent> get clicked => _live(() => _events.clicked, () => _fallback.clicked);
 
   /// Notification dismissals.
   @override
-  Stream<NotificationsDismissedEvent> get dismissed =>
-      _canUseChannel ? _events.dismissed : _fallback.dismissed;
+  Stream<NotificationsDismissedEvent> get dismissed => _live(() => _events.dismissed, () => _fallback.dismissed);
 
   /// Push token registrations and rotations. Every new listener first receives the latest
   /// registration (retained until [unregisterPushAsync]). Also refreshes the registration returned
   /// by [currentPushRegistrationSync].
   @override
   Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
-      _canUseChannel ? _events.pushTokenChanged : _fallback.pushTokenChanged;
+      _live(() => _events.pushTokenChanged, () => _fallback.pushTokenChanged);
 
   /// Remote push payloads received in the foreground or woken in the background.
   @override
   Stream<NotificationsPushReceivedEvent> get pushReceived =>
-      _canUseChannel ? _events.pushReceived : _fallback.pushReceived;
+      _live(() => _events.pushReceived, () => _fallback.pushReceived);
 
   // ---- Channel plumbing ---------------------------------------------------------------------
 
@@ -141,10 +189,10 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     }
     try {
       final value = await op();
-      _pluginUnavailable = false;
+      _pluginConfirmed = true;
       return value;
     } on MissingPluginException {
-      _pluginUnavailable = true;
+      _markPluginUnavailable();
       return await onUnavailable();
     } on PlatformException catch (e) {
       throw nvMapPlatformException(e);

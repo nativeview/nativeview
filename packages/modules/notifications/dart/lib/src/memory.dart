@@ -380,8 +380,10 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   @override
   Stream<NotificationsDismissedEvent> get dismissed => _dismissed.stream;
 
+  /// Registrations and rotations; each new listener first receives the current registration.
   @override
-  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _tokens.stream;
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
+      retainedPushTokenStream(() => _pushRegistration, _tokens.stream);
 
   @override
   Stream<NotificationsPushReceivedEvent> get pushReceived => _pushes.stream;

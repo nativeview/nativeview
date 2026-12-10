@@ -9,6 +9,7 @@ import 'notifications_hybrid_types.generated.dart';
 
 export 'builders.dart';
 export 'memory.dart';
+export 'streams.dart';
 export 'validation.dart';
 
 /// Platform notifications backend bound by a Dart/Flutter host.

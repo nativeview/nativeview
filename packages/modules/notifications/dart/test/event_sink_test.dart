@@ -19,14 +19,49 @@ final class _StreamAdapter implements NotificationsPlatformAdapter {
   @override
   Stream<NotificationsClickedEvent> get clicked => clickedCtl.stream;
 
-  @override
-  Stream<NotificationsDismissedEvent> get dismissed => dismissedCtl.stream;
+  /// Runs synchronously when the host subscribes to [dismissed] (re-entrancy probes).
+  void Function()? onDismissedSubscribe;
+
+  /// Makes subscribing to [pushTokenChanged] throw.
+  bool tokensThrow = false;
 
   @override
-  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => tokensCtl.stream;
+  Stream<NotificationsDismissedEvent> get dismissed => Stream<NotificationsDismissedEvent>.multi((listener) {
+        onDismissedSubscribe?.call();
+        final sub = dismissedCtl.stream.listen(listener.add, onError: listener.addError);
+        listener.onCancel = sub.cancel;
+      }, isBroadcast: true);
+
+  @override
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged {
+    if (tokensThrow) throw StateError('token stream unavailable');
+    return tokensCtl.stream;
+  }
 
   @override
   Stream<NotificationsPushReceivedEvent> get pushReceived => pushesCtl.stream;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// [_StreamAdapter] with a replaced [clicked] stream.
+final class _DelegatingClicks implements NotificationsPlatformAdapter {
+  _DelegatingClicks(this.inner, this.clicked);
+
+  final _StreamAdapter inner;
+
+  @override
+  final Stream<NotificationsClickedEvent> clicked;
+
+  @override
+  Stream<NotificationsDismissedEvent> get dismissed => inner.dismissed;
+
+  @override
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => inner.pushTokenChanged;
+
+  @override
+  Stream<NotificationsPushReceivedEvent> get pushReceived => inner.pushReceived;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -258,6 +293,132 @@ void main() {
     await pumpEventQueue();
     expect(capture.events, isEmpty);
     adapterHost.dispose();
+  });
+
+  test('a throwing emit (unencodable event) goes to onError; forwarding continues', () async {
+    final adapter = _StreamAdapter();
+    final adapterHost = DartNotificationsHost(adapter: adapter);
+    final errors = <Object>[];
+    try {
+      adapterHost.attachEventSink(capture.sink, onError: (e, _) => errors.add(e));
+      // A lone surrogate cannot be encoded as UTF-8.
+      adapter.clickedCtl.add(NotificationsClickedEvent(
+        event: notificationEvent(NotificationEventKind.clicked, 'ok', url: 'myapp://\uD800'),
+      ));
+      adapter.dismissedCtl.add(const NotificationsDismissedEvent(id: 'after'));
+      await pumpEventQueue();
+      expect(errors, hasLength(1));
+      expect(errors.single, isNot(isA<DirectException>()), reason: 'the encoder threw, the sink never ran');
+      expect(capture.clicked, isEmpty);
+      expect(capture.dismissed, <String>['after']);
+    } finally {
+      adapterHost.dispose();
+    }
+  });
+
+  test('a stream that throws on subscribe cancels the subscriptions already made', () {
+    final adapter = _StreamAdapter()..tokensThrow = true;
+    final adapterHost = DartNotificationsHost(adapter: adapter);
+    expect(() => adapterHost.attachEventSink(capture.sink), throwsStateError);
+    expect(adapter.hasListeners, isFalse, reason: 'clicked and dismissed were unsubscribed');
+    expect(adapterHost.hasEventSink, isFalse);
+
+    // A working adapter attaches again normally.
+    adapter.tokensThrow = false;
+    adapterHost.attachEventSink(capture.sink);
+    expect(adapter.clickedCtl.hasListener && adapter.pushesCtl.hasListener, isTrue);
+    adapterHost.dispose();
+    expect(adapter.hasListeners, isFalse);
+  });
+
+  test('a synchronous re-entrant detach or dispose while subscribing leaks nothing', () async {
+    for (final reenter in <void Function(DartNotificationsHost)>[
+      (h) => h.detachEventSink(),
+      (h) => h.dispose(),
+    ]) {
+      final adapter = _StreamAdapter();
+      final adapterHost = DartNotificationsHost(adapter: adapter);
+      adapter.onDismissedSubscribe = () => reenter(adapterHost);
+      adapterHost.attachEventSink(capture.sink);
+      await pumpEventQueue();
+      expect(adapter.hasListeners, isFalse);
+      expect(adapterHost.hasEventSink, isFalse);
+      adapter.clickedCtl.add(NotificationsClickedEvent(event: notificationEvent(NotificationEventKind.clicked, 'x')));
+      adapter.dismissedCtl.add(const NotificationsDismissedEvent(id: 'x'));
+      await pumpEventQueue();
+      expect(capture.events, isEmpty);
+      adapterHost.dispose();
+    }
+  });
+
+  test('a re-entrant re-attach while subscribing keeps exactly one subscription per stream', () async {
+    final adapter = _StreamAdapter();
+    final adapterHost = DartNotificationsHost(adapter: adapter);
+    var reentered = false;
+    adapter.onDismissedSubscribe = () {
+      if (reentered) return;
+      reentered = true;
+      adapterHost.attachEventSink(capture.sink);
+    };
+    try {
+      adapterHost.attachEventSink(capture.sink);
+      adapter.dismissedCtl.add(const NotificationsDismissedEvent(id: 'once'));
+      adapter.pushesCtl.add(NotificationsPushReceivedEvent(message: _push('once')));
+      await pumpEventQueue();
+      expect(capture.dismissed, <String>['once']);
+      expect(capture.pushes.map((m) => m.id), <String>['once']);
+    } finally {
+      adapterHost.dispose();
+    }
+    expect(adapter.hasListeners, isFalse);
+  });
+
+  test('a failing adapter cancel does not surface as an uncaught error', () async {
+    // A single-subscription stream hands its `onCancel` future to `cancel()`.
+    final failing = StreamController<NotificationsClickedEvent>(
+      onCancel: () => Future<void>.error(StateError('cancel failed')),
+    );
+    final adapter = _StreamAdapter();
+    final adapterHost = DartNotificationsHost(adapter: _DelegatingClicks(adapter, failing.stream));
+    adapterHost.attachEventSink(capture.sink);
+    adapterHost.detachEventSink();
+    await pumpEventQueue();
+    adapterHost.dispose();
+  });
+
+  test('every new sink receives the retained registration once', () async {
+    final surface = nvSurfaceToken();
+    await host.registerPush(surface, pushRegisterConfig());
+    host.attachEventSink(capture.sink);
+    await pumpEventQueue();
+    expect(capture.tokens.map((r) => r.token), <String>['memory-push-token-1']);
+
+    final next = NotificationsEventCapture();
+    try {
+      host.attachEventSink(next.sink);
+      await pumpEventQueue();
+      expect(next.tokens.map((r) => r.token), <String>['memory-push-token-1'], reason: 'replayed on attach');
+      // Re-registering the same token is not a rotation; a new token is.
+      await host.registerPush(surface, pushRegisterConfig());
+      host.simulatePushTokenRotation(_reg);
+      await pumpEventQueue();
+      expect(next.tokens.map((r) => r.token), <String>['memory-push-token-1', 'a1b2c3']);
+      expect(capture.tokens, hasLength(1), reason: 'the replaced sink sees nothing more');
+    } finally {
+      host.detachEventSink();
+      next.close();
+    }
+
+    await host.unregisterPush(surface);
+    final third = NotificationsEventCapture();
+    try {
+      host.attachEventSink(third.sink);
+      await pumpEventQueue();
+      expect(third.tokens, isEmpty, reason: 'nothing retained after unregistering');
+    } finally {
+      host.detachEventSink();
+      third.close();
+    }
   });
 
   test('the unsupported default adapter attaches and emits nothing', () async {

@@ -163,6 +163,65 @@ void main() {
     }
   });
 
+  test('a plugin found missing after attach moves the sink to the fallback live events', () async {
+    // The EventChannel answers, but the MethodChannel has no native handler.
+    messenger.setMockMethodCallHandler(hostChannel, null);
+    final memory = InMemoryNotificationsAdapter();
+    final errors = <Object>[];
+    final probed = createFlutterNotificationsHost(
+      platformOverride: TargetPlatform.android,
+      fallback: memory,
+      onAsyncError: (e, _) => errors.add(e),
+    );
+    try {
+      probed.attachEventSink(capture.sink);
+      // The first live listener probes the plugin; MissingPluginException rebinds every stream.
+      await pumpEventQueue();
+      expect(source.cancels, source.listens, reason: 'the native subscription is released');
+      memory
+        ..simulateDismiss('fallback-1')
+        ..simulatePushReceived(const PushMessageRecord(
+          id: 'fallback-push',
+          title: null,
+          body: null,
+          url: null,
+          data: <NotificationDataEntry>[],
+          receivedUnixMs: 1,
+          silent: true,
+        ));
+      await pumpEventQueue();
+      expect(capture.dismissed, <String>['fallback-1']);
+      expect(capture.pushes.single.id, 'fallback-push');
+      expect(errors, isEmpty, reason: 'a missing plugin is a fallback, not an error');
+
+      // Re-attaching binds straight to the fallback.
+      probed.attachEventSink(capture.sink);
+      memory.simulateDismiss('fallback-2');
+      await pumpEventQueue();
+      expect(capture.dismissed, <String>['fallback-1', 'fallback-2']);
+    } finally {
+      probed.dispose();
+    }
+  });
+
+  test('a MethodChannel call that finds the plugin missing rebinds an existing listener', () async {
+    final memory = InMemoryNotificationsAdapter();
+    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS, fallback: memory);
+    final dismissed = <String>[];
+    final sub = adapter.dismissed.listen((e) => dismissed.add(e.id));
+    await pumpEventQueue();
+    source.send(nvNotificationsEventDismissed, 'native-1');
+    await pumpEventQueue();
+
+    messenger.setMockMethodCallHandler(hostChannel, null);
+    await adapter.checkPermissionAsync();
+    memory.simulateDismiss('fallback-1');
+    source.sink?.success(<Object?>[nvNotificationsEventDismissed, 'native-late']);
+    await pumpEventQueue();
+    expect(dismissed, <String>['native-1', 'fallback-1']);
+    await sub.cancel();
+  });
+
   test('off the native platforms the fallback adapter feeds the sink', () async {
     final memory = InMemoryNotificationsAdapter();
     final desktop = createFlutterNotificationsHost(platformOverride: TargetPlatform.linux, fallback: memory);

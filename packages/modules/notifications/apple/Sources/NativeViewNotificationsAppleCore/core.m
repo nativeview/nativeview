@@ -156,7 +156,7 @@ uint32_t nvn_tracked_action(NSDictionary* user_info, NSString* action, BOOL* for
   id flags = user_info[NVN_KEY_ACTION_FOREGROUND];
   if ([flags isKindOfClass:[NSArray class]] && idx < [(NSArray*)flags count]) {
     id flag = ((NSArray*)flags)[idx];
-    if ([flag isKindOfClass:[NSNumber class]]) *foreground = [(NSNumber*)flag boolValue];
+    if (foreground != NULL && [flag isKindOfClass:[NSNumber class]]) *foreground = [(NSNumber*)flag boolValue];
   }
   return (uint32_t)idx;
 }
@@ -360,18 +360,91 @@ int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, 
   }
 }
 
+static BOOL nvn_is_ephemeral(int64_t status) {
+#if TARGET_OS_IPHONE && !TARGET_OS_TV
+  if (@available(iOS 14.0, *)) return status == (int64_t)UNAuthorizationStatusEphemeral;
+#endif
+  (void)status;
+  return NO;
+}
+
 uint8_t nvn_authorization_outcome(uint8_t granted, uint8_t provisional, int64_t status) {
   uint8_t recorded = status >= 0 ? nvn_map_auth_status((UNAuthorizationStatus)status) : NV_NOTIFICATIONS_PERM_DENIED;
   if (granted == 0u) return recorded;
-  /* A grant the settings snapshot does not reflect yet still counts. */
-  if (recorded == NV_NOTIFICATIONS_PERM_GRANTED || recorded == NV_NOTIFICATIONS_PERM_PROVISIONAL) return recorded;
-  return provisional != 0u ? NV_NOTIFICATIONS_PERM_PROVISIONAL : NV_NOTIFICATIONS_PERM_GRANTED;
+  /* A full grant wins; provisional stands only for a provisional request or an App Clip's
+   * ephemeral authorization, otherwise the snapshot lags a full grant that still counts. */
+  if (recorded == NV_NOTIFICATIONS_PERM_GRANTED) return NV_NOTIFICATIONS_PERM_GRANTED;
+  return (provisional != 0u || nvn_is_ephemeral(status)) ? NV_NOTIFICATIONS_PERM_PROVISIONAL
+                                                         : NV_NOTIFICATIONS_PERM_GRANTED;
 }
 
-void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, uint8_t perm)) {
+/* ---- prompt coalescing ------------------------------------------------------------------- */
+
+/* One authorization prompt runs at a time. Callers with the active prompt's `provisional` flag
+ * share its answer; callers with the other flag queue and share the next prompt. */
+static pthread_mutex_t g_auth_mu = PTHREAD_MUTEX_INITIALIZER;
+static BOOL g_auth_active = NO;
+static BOOL g_auth_provisional = NO;
+static NSMutableArray<NvnAuthDone>* g_auth_waiters = nil;
+/* `@[@(provisional), done, start]` entries waiting for the next prompt. */
+static NSMutableArray<NSArray*>* g_auth_queued = nil;
+
+void nvn_auth_request(BOOL provisional, NvnAuthDone done, NvnAuthStart start) {
+  BOOL begin = NO;
+  pthread_mutex_lock(&g_auth_mu);
+  if (!g_auth_active) {
+    g_auth_active = YES;
+    g_auth_provisional = provisional;
+    g_auth_waiters = [NSMutableArray arrayWithObject:[done copy]];
+    begin = YES;
+  } else if (g_auth_provisional == provisional) {
+    [g_auth_waiters addObject:[done copy]];
+  } else {
+    if (g_auth_queued == nil) g_auth_queued = [NSMutableArray array];
+    [g_auth_queued addObject:@[ @(provisional), [done copy], [start copy] ]];
+  }
+  pthread_mutex_unlock(&g_auth_mu);
+  if (begin) start(provisional);
+}
+
+void nvn_auth_settle(int32_t status, uint8_t perm) {
+  NvnAuthStart next = nil;
+  BOOL next_provisional = NO;
+  pthread_mutex_lock(&g_auth_mu);
+  NSArray<NvnAuthDone>* answered = g_auth_waiters ?: @[];
+  g_auth_waiters = nil;
+  if (g_auth_queued.count > 0u) {
+    NSArray* head = g_auth_queued.firstObject;
+    next_provisional = [(NSNumber*)head[0] boolValue];
+    next = head[2];
+    NSIndexSet* same = [g_auth_queued indexesOfObjectsPassingTest:^BOOL(NSArray* e, NSUInteger i, BOOL* stop) {
+      (void)i;
+      (void)stop;
+      return [(NSNumber*)e[0] boolValue] == next_provisional;
+    }];
+    g_auth_waiters = [NSMutableArray array];
+    for (NSArray* e in [g_auth_queued objectsAtIndexes:same]) [g_auth_waiters addObject:e[1]];
+    [g_auth_queued removeObjectsAtIndexes:same];
+    g_auth_provisional = next_provisional;
+  } else {
+    g_auth_active = NO;
+  }
+  pthread_mutex_unlock(&g_auth_mu);
+  for (NvnAuthDone done in answered) done(status, perm);
+  if (next != nil) next(next_provisional);
+}
+
+void nvn_auth_request_for_testing(uint8_t provisional, nvn_auth_test_start_fn start, nvn_auth_test_done_fn done,
+                                  void* ctx) {
+  nvn_auth_request(provisional != 0u, ^(int32_t status, uint8_t perm) { done(ctx, status, perm); },
+                   ^(BOOL p) { start(ctx, p ? 1u : 0u); });
+}
+
+/* Shows the prompt and settles every coalesced caller with the status the OS recorded. */
+static void nvn_auth_prompt(BOOL provisional) {
   UNUserNotificationCenter* center = nvn_center();
   if (center == nil) {
-    done(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
+    nvn_auth_settle(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
     return;
   }
   UNAuthorizationOptions opts =
@@ -383,22 +456,31 @@ void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, ui
   }
   void (^handler)(BOOL, NSError*) = ^(BOOL granted, NSError* error) {
     if (error != nil) {
-      done(NV_NOTIFICATIONS_APPLE_IO_ERROR, NV_NOTIFICATIONS_PERM_DENIED);
+      nvn_auth_settle(NV_NOTIFICATIONS_APPLE_IO_ERROR, NV_NOTIFICATIONS_PERM_DENIED);
       return;
     }
-    /* Overlapping requests answered by one prompt (iOS 27) report `granted == NO` without an error
-     * to every caller but one; settle each caller on the status the OS actually recorded. */
+    /* A prompt overlapping one from another copy of this core (SwiftPM and Cargo each coalesce
+     * their own) may get `granted == NO` without an error on iOS 27 although the user allowed;
+     * settle on the status the OS actually recorded. */
     void (^settle)(UNNotificationSettings*) = ^(UNNotificationSettings* settings) {
       uint8_t perm = nvn_authorization_outcome(granted ? 1u : 0u, provisional ? 1u : 0u,
                                                settings != nil ? (int64_t)settings.authorizationStatus : -1);
       nvn_cache_perm(perm);
-      done(NV_NOTIFICATIONS_APPLE_OK, perm);
+      nvn_auth_settle(NV_NOTIFICATIONS_APPLE_OK, perm);
     };
     if (!nvn_try(^{ [center getNotificationSettingsWithCompletionHandler:settle]; })) settle(nil);
   };
   if (!nvn_try(^{ [center requestAuthorizationWithOptions:opts completionHandler:handler]; })) {
-    done(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
+    nvn_auth_settle(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
   }
+}
+
+void nvn_request_authorization(BOOL provisional, NvnAuthDone done) {
+  if (nvn_center() == nil) {
+    done(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);
+    return;
+  }
+  nvn_auth_request(provisional, done, ^(BOOL p) { nvn_auth_prompt(p); });
 }
 
 uint64_t nv_notifications_apple_request_permission(
