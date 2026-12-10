@@ -113,7 +113,9 @@ adb install -r packages/modules/notifications/example/android/build/outputs/apk/
 
 ## Flutter
 
-Standalone Flutter showcase in `packages/modules/notifications/example/flutter/` depending on `nativeview_notifications_flutter` and `nativeview_notifications_dart`. Because the repository omits generated Flutter platform runner scaffolding, run `flutter create --platforms=macos .` (or your target platform) once locally before `flutter run`:
+Standalone Flutter showcase in `packages/modules/notifications/example/flutter/` depending on `nativeview_notifications_flutter`. It shows the host capabilities, requests permission, sends notifications with a deep-link URL, metadata, action buttons, and an inline reply, schedules them with a delay trigger (listed through `listPendingAsync`), creates a channel, sets the badge, toggles the foreground presentation, registers for push, and logs every tap, reply, dismissal, push message, and token change with its `actionId`, `replyText`, `url`, `data`, and remote flag. Events arrive on the plugin's event streams (`clicked`, `dismissed`, `pushReceived`, `pushTokenChanged`), which wake a `pollEventsAsync` / `pollPushMessagesAsync` drain so each record is logged once. The "In-memory simulator" mode runs the same UI against `InMemoryNotificationsAdapter`.
+
+The repository omits generated Flutter platform runners, so run `flutter create --platforms=macos .` (or your target platform) once locally before `flutter run`:
 
 ```bash
 cd packages/modules/notifications/example/flutter

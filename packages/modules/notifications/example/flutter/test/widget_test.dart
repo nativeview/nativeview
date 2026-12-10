@@ -2,259 +2,136 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_notifications_flutter/nativeview_notifications_flutter.dart';
+import 'package:nativeview_notifications_flutter/testing.dart';
 import 'package:notifications_showcase_flutter/main.dart';
 
-Future<void> _scrollAndTap(WidgetTester tester, Finder finder) async {
+const _host = MethodChannel(nvNotificationsFlutterChannelName);
+const _events = EventChannel(nvNotificationsFlutterEventsChannelName);
+
+TestDefaultBinaryMessenger get _messenger => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
 
-void main() {
-  const methodChannel = MethodChannel(nvNotificationsFlutterChannelName);
+Finder _textContaining(String text) => find.byWidgetPredicate(
+      (w) => (w is Text && (w.data ?? '').contains(text)) || (w is SelectableText && (w.data ?? '').contains(text)),
+    );
 
+void main() {
+  late InMemoryNotificationsChannel native;
+  MockStreamHandlerEventSink? eventSink;
+
+  setUp(() {
+    native = InMemoryNotificationsChannel(permission: NotificationPermission.notDetermined);
+    _messenger.setMockMethodCallHandler(_host, native.handle);
+    _messenger.setMockStreamHandler(
+      _events,
+      MockStreamHandler.inline(
+        onListen: (_, sink) {
+          eventSink = sink;
+        },
+        onCancel: (_) {
+          eventSink = null;
+        },
+      ),
+    );
+  });
   tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, null);
+    _messenger.setMockMethodCallHandler(_host, null);
+    _messenger.setMockStreamHandler(_events, null);
   });
 
-  testWidgets('exercises FlutterNotificationsAdapter over MethodChannel end-to-end', (tester) async {
-    var permission = NotificationPermission.notDetermined.rawValue;
-    final active = <String, Map<Object?, Object?>>{};
-    final pendingEvents = <Map<String, Object?>>[];
-
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      switch (call.method) {
-        case 'checkPermission':
-          return permission;
-        case 'requestPermission':
-          permission = NotificationPermission.granted.rawValue;
-          return permission;
-        case 'scheduleOrShow':
-          final args = call.arguments as Map<Object?, Object?>;
-          active[args['id']! as String] = args;
-          return null;
-        case 'cancelNotification':
-          final args = call.arguments as Map<Object?, Object?>;
-          active.remove(args['id']! as String);
-          return null;
-        case 'cancelAll':
-          active.clear();
-          return null;
-        case 'pollEvents':
-          final out = List<Map<String, Object?>>.from(pendingEvents);
-          pendingEvents.clear();
-          return out;
-        default:
-          throw MissingPluginException('unknown ${call.method}');
-      }
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS);
-    final controller = NotificationsShowcaseController(adapter: adapter);
+  Future<NotificationsShowcaseController> pumpApp(WidgetTester tester, {NotificationsDriverMode? mode}) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    addTearDown(tester.view.resetPhysicalSize);
+    final controller = NotificationsShowcaseController(
+      native: FlutterNotificationsAdapter(platformOverride: TargetPlatform.android),
+      initialMode: mode ?? NotificationsDriverMode.nativePlugin,
+    );
     addTearDown(controller.dispose);
-
     await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
     await tester.pumpAndSettle();
+    expect(controller.lastError, isNull);
+    return controller;
+  }
 
+  testWidgets('native plugin flow: capabilities, permission, send, schedule, settings, push, events', (tester) async {
+    await pumpApp(tester);
     expect(find.text('Permission: Not Determined'), findsOneWidget);
+    expect(find.text('Up to 4 actions, 4 attachments · push transport: custom'), findsOneWidget);
 
-    // 1. Request permission -> Granted.
-    await _scrollAndTap(tester, find.byKey(const Key('btn-request-permission')));
+    await _tap(tester, find.byKey(const Key('btn-request-permission')));
     expect(find.text('Permission: Granted'), findsOneWidget);
 
-    // 2. Send notification using form defaults (includes 2 action buttons).
-    await _scrollAndTap(tester, find.byKey(const Key('btn-send')));
-    expect(active['notif-1']?['title'], 'Build Finished');
-    expect(_actionField(active['notif-1'], 'id'), <Object?>['open', 'dismiss']);
-    expect(_actionField(active['notif-1'], 'label'), <Object?>['Open', 'Dismiss']);
-    expect(_actionField(active['notif-1'], 'foreground'), <Object?>[true, false]);
-    expect(find.text('Active: 1'), findsOneWidget);
-    // In Native Plugin mode, synthetic Click/Dismiss simulation buttons are not shown.
-    expect(find.byKey(const Key('sim-click-notif-1')), findsNothing);
-    expect(find.byKey(const Key('sim-dismiss-notif-1')), findsNothing);
+    // Compose with deep link + metadata + inline reply, on the showcase channel.
+    await _tap(tester, find.byKey(const Key('btn-create-channel')));
+    expect(native.memory.channels.single.id, kShowcaseChannelId);
+    await _tap(tester, find.byKey(const Key('switch-channel')));
+    await _tap(tester, find.byKey(const Key('btn-send')));
+    final sent = native.memory.activeNotifications.single;
+    expect(sent.url, 'showcase://builds/1');
+    expect(sent.channelId, kShowcaseChannelId);
+    expect(sent.data.map((e) => '${e.key}=${e.value}'), <String>['build=1', 'branch=main']);
+    expect(sent.actions.map((a) => a.id), <String>['like', 'open', 'reply']);
+    expect(find.byKey(const Key('delivered-notif-1')), findsOneWidget);
 
-    // 3. Post multi-action preset (4 actions = NvNotificationsPolicy.maxNotificationActions).
-    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
-    expect(_actionField(active['notif-actions'], 'label'), <Object?>['Reply', 'Approve', 'Open Diff', 'Mute']);
-    expect(_actionField(active['notif-actions'], 'id'), <Object?>['reply', 'approve', 'open-diff', 'mute']);
-    expect(
-      _actionField(active['notif-actions'], 'kind'),
-      <Object?>[
-        NotificationActionKind.textInput.rawValue,
-        NotificationActionKind.button.rawValue,
-        NotificationActionKind.button.rawValue,
-        NotificationActionKind.button.rawValue,
-      ],
-    );
-    expect(_actionField(active['notif-actions'], 'inputPlaceholder').first, 'Write a reply');
-    expect(_actionField(active['notif-actions'], 'destructive').last, isTrue);
-    expect(find.text('Active: 2'), findsOneWidget);
+    // A preset with a real OS trigger shows up in listPending.
+    await _tap(tester, find.byKey(const Key('preset-reminder')));
+    expect(native.memory.pendingNotifications.single.trigger!.valueI64, 10);
+    expect(find.byKey(const Key('pending-reminder-standup')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('cancel-reminder-standup')));
+    expect(native.memory.pendingNotifications, isEmpty);
 
-    // 4. Cancel single notification by ID button.
-    await _scrollAndTap(tester, find.byKey(const Key('cancel-notif-1')));
-    expect(active.containsKey('notif-1'), isFalse);
-    expect(active.containsKey('notif-actions'), isTrue);
-    expect(find.text('Active: 1'), findsOneWidget);
+    // Badge, foreground presentation, push registration.
+    await _tap(tester, find.byKey(const Key('btn-badge-5')));
+    expect(native.memory.badgeCount, 5);
+    expect(find.text('Badge: 5'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('fg-banner')));
+    expect(native.memory.foregroundPresentation.showBanner, isFalse);
+    expect(native.memory.foregroundPresentation.playSound, isTrue);
+    await _tap(tester, find.byKey(const Key('btn-register-push')));
+    expect(find.text('Push: custom memory-push-token-1'), findsOneWidget);
 
-    // 5. Enqueue clicked (with actionIndex) & dismissed events and poll into live event log.
-    pendingEvents.addAll(<Map<String, Object?>>[
-      <String, Object?>{
-        'kind': NotificationEventKind.clicked.rawValue,
-        'id': 'notif-actions',
-        'actionIndex': 1,
-        'actionId': 'approve',
-      },
-      <String, Object?>{
-        'kind': NotificationEventKind.dismissed.rawValue,
-        'id': 'notif-1',
-        'actionIndex': null,
-      },
-    ]);
-    await _scrollAndTap(tester, find.byKey(const Key('btn-poll-events')));
-    expect(find.text('Events: 2'), findsOneWidget);
-    expect(find.text('#1 Clicked notif-actions (action approve)'), findsOneWidget);
-    expect(find.text('#2 Dismissed notif-1'), findsOneWidget);
-    expect(find.text('Active: 0'), findsOneWidget);
-
-    // 6. Send preset then Cancel All.
-    await _scrollAndTap(tester, find.byKey(const Key('preset-critical')));
-    expect(active.containsKey('notif-critical'), isTrue);
-    await _scrollAndTap(tester, find.byKey(const Key('btn-cancel-all')));
-    expect(active, isEmpty);
-    expect(find.text('Active: 0'), findsOneWidget);
-  });
-
-  testWidgets('policy validation rejects invalid/oversized payloads before channel calls', (tester) async {
-    var channelCalls = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      if (call.method == 'checkPermission') {
-        return NotificationPermission.granted.rawValue;
-      }
-      channelCalls += 1;
-      return null;
-    });
-
-    final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.iOS);
-    final controller = NotificationsShowcaseController(adapter: adapter);
-    addTearDown(controller.dispose);
-
-    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
+    // An inline reply arrives: the clicked stream event triggers a drain into the log.
+    native.memory.simulateReply('notif-1', 2, 'On my way');
+    eventSink!.success(<Object?>['clicked', encodeNotificationsWire(notificationEvent(
+      NotificationEventKind.replied,
+      'notif-1',
+    ).encodeWire)]);
+    // EventChannel messages from the mock stream handler arrive outside the fake-async zone.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await tester.pumpAndSettle();
-
-    // Invalid ID with whitespace.
-    await _scrollAndTap(tester, find.byKey(const Key('probe-invalid-id')));
-    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
-    expect(find.textContaining('must not contain whitespace'), findsOneWidget);
-
-    // Oversized title (> NvNotificationsPolicy.maxNotificationTitleBytes).
-    await _scrollAndTap(tester, find.byKey(const Key('probe-oversized-title')));
-    expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
     expect(
-      find.textContaining('<=${NvNotificationsPolicy.maxNotificationTitleBytes} UTF-8 bytes'),
+      _textContaining('Replied notif-1 · action reply (#2) · reply "On my way" · url showcase://builds/1 · '
+          'data build=1, branch=main'),
       findsOneWidget,
     );
 
-    // Too many actions (> NvNotificationsPolicy.maxNotificationActions).
-    await _scrollAndTap(tester, find.byKey(const Key('probe-too-many-actions')));
+    // Policy probes are rejected client-side.
+    await _tap(tester, find.byKey(const Key('probe-script-url')));
     expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
-    expect(
-      find.textContaining('at most ${NvNotificationsPolicy.maxNotificationActions} entries'),
-      findsOneWidget,
-    );
-
-    expect(channelCalls, 0);
+    expect(_textContaining('Error (-4)'), findsOneWidget);
   });
 
-  testWidgets('delayed notification schedules, fires, and leaves zero pending timers on dispose',
-      (tester) async {
-    final memory = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
-    final controller = NotificationsShowcaseController(adapter: memory);
-    var controllerDisposed = false;
-    addTearDown(() {
-      if (!controllerDisposed) {
-        controller.dispose();
-      }
-    });
+  testWidgets('in-memory simulator drives taps, replies, dismissals, and pushes', (tester) async {
+    final controller = await pumpApp(tester, mode: NotificationsDriverMode.inMemorySimulator);
+    controller.memory.permission = NotificationPermission.granted;
+    await _tap(tester, find.byKey(const Key('preset-chat')));
+    expect(find.byKey(const Key('delivered-chat-alex')), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('sim-click-chat-alex')));
+    expect(_textContaining('Clicked chat-alex · action like (#0) · url showcase://chat/alex · data thread=alex'),
+        findsOneWidget);
 
-    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
-    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('preset-chat')));
+    await _tap(tester, find.byKey(const Key('sim-reply-chat-alex')));
+    expect(_textContaining('reply "Sounds good"'), findsOneWidget);
 
-    // Trigger 2-second delayed preset.
-    await _scrollAndTap(tester, find.byKey(const Key('preset-delayed')));
-    expect(find.text('Scheduled: 1'), findsOneWidget);
-    expect(memory.activeNotifications, isEmpty);
-
-    // Advance fake clock past 2 seconds -> notification delivers cleanly.
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
-    expect(find.text('Scheduled: 0'), findsOneWidget);
-    expect(find.text('Active: 1'), findsOneWidget);
-    expect(memory.activeNotifications.single.id, 'notif-delayed');
-
-    // Simulate click action #0 via UI button and confirm event log update.
-    await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-delayed')));
-    expect(find.text('Events: 1'), findsOneWidget);
-    expect(find.text('#1 Clicked notif-delayed (action snooze)'), findsOneWidget);
-
-    // Schedule another delayed notification and dispose widget tree -> no pending timer assertion.
-    await _scrollAndTap(tester, find.byKey(const Key('preset-delayed')));
-    expect(find.text('Scheduled: 1'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-    controllerDisposed = true;
-    controller.dispose();
-  });
-
-  testWidgets('driver mode toggle gates Click/Dismiss simulation and preset swaps dispose safely',
-      (tester) async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(methodChannel, (call) async {
-      if (call.method == 'checkPermission') {
-        return NotificationPermission.granted.rawValue;
-      }
-      if (call.method == 'scheduleOrShow') {
-        return null;
-      }
-      return null;
-    });
-
-    final controller = NotificationsShowcaseController(
-      adapter: FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS),
-    );
-    addTearDown(controller.dispose);
-
-    await tester.pumpWidget(NotificationsShowcaseApp(controller: controller));
-    await tester.pumpAndSettle();
-
-    // Native Plugin mode hides simulation buttons.
-    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
-    expect(find.byKey(const Key('sim-click-notif-actions')), findsNothing);
-    expect(find.byKey(const Key('sim-dismiss-notif-actions')), findsNothing);
-
-    // Switch to In-Memory Simulator via the explicit mode toggle.
-    await _scrollAndTap(tester, find.text('In-Memory Simulator'));
-    expect(controller.driverMode, NotificationsDriverMode.inMemorySimulator);
-    expect(controller.simulator, isNotNull);
-
-    // Rapidly swap presets with 4 actions -> 0 actions -> 4 actions -> 0 actions to exercise deferred disposal.
-    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
-    await _scrollAndTap(tester, find.byKey(const Key('preset-normal')));
-    await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
-    await _scrollAndTap(tester, find.byKey(const Key('preset-critical')));
-    await tester.pumpAndSettle();
-
-    // Simulation buttons now appear and actually record Click/Dismiss events.
-    expect(find.byKey(const Key('sim-click-notif-actions')), findsOneWidget);
-    expect(find.byKey(const Key('sim-dismiss-notif-normal')), findsOneWidget);
-    await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-actions')));
-    await _scrollAndTap(tester, find.byKey(const Key('sim-dismiss-notif-normal')));
-    expect(find.text('#1 Clicked notif-actions (action reply)'), findsOneWidget);
-    expect(find.text('#2 Dismissed notif-normal'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('sim-push')));
+    expect(_textContaining('Push push-1 · title "Inbox" · url showcase://inbox · data unread=2'), findsOneWidget);
+    expect(native.calls, isEmpty, reason: 'simulator never touches the native channel');
   });
 }
-
-List<Object?> _actionField(Map<Object?, Object?>? request, String field) =>
-    <Object?>[for (final a in request!['actions']! as List<Object?>) (a! as Map<Object?, Object?>)[field]];
