@@ -146,4 +146,61 @@ final class NativeViewTextInputSelectionTests: XCTestCase {
             XCTAssertEqual(selRec.p3, 0)
         }
     }
+
+    func testPreservedUtf16RangeSnapsToComposedCharacters() {
+        // Mid-surrogate caret snaps back; a selection ending mid-emoji widens to the whole emoji.
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 2, length: 0), in: "a🚀"), NSRange(location: 1, length: 0))
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 2, length: 2), in: "a🚀🚀"), NSRange(location: 1, length: 4))
+        // Out of bounds clamps to the end; boundaries stay put; graphemes (e + U+0301) are atomic.
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 6, length: 3), in: "🚀"), NSRange(location: 2, length: 0))
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 3, length: 1), in: "a🚀bc"), NSRange(location: 3, length: 1))
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 1, length: 0), in: "e\u{301}x"), NSRange(location: 0, length: 0))
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: NSNotFound, length: 0), in: "ab"), NSRange(location: 2, length: 0))
+        XCTAssertEqual(NvTextSelection.preservedUtf16Range(NSRange(location: 1, length: Int.max), in: "abc"), NSRange(location: 1, length: 2))
+    }
+
+    /// A synchronous app rejects an edit and requests a caret while the `.textChange` is still
+    /// being dispatched (an in-dispatch re-render): the request waits for the verdict and then
+    /// clamps against the restored text instead of the rejected one.
+    func testSyncRejectedEditDefersInDispatchSelectionUntilVerdict() {
+        let state = NvControlledTextState()
+        _ = state.shouldApplyAppValue("hello", valueGen: 0, currentShownText: "hello", hasMarkedText: false)
+        var shown = ""
+        var written: [NvTextSelection] = []
+        state.processNativeEdit(
+            currentText: "",
+            hasMarkedText: false,
+            markedText: nil,
+            maxLength: 0,
+            isSynchronous: true,
+            dispatch: { _ in
+                // In-dispatch re-render: the field still shows the rejected "".
+                XCTAssertNil(state.shouldApplyAppSelection(
+                    NvTextSelection.collapsed(3), selectionGen: 1, currentShownText: shown, hasMarkedText: false
+                ))
+            },
+            readAppValue: { "hello" },
+            readValueGen: { 0 },
+            currentSelection: { .collapsed(UInt32(shown.utf8.count)) },
+            readSelection: { (NvTextSelection.collapsed(3), 1) },
+            writeText: { shown = $0 },
+            writeSelection: { written.append($0); return true }
+        )
+        XCTAssertEqual(shown, "hello")
+        XCTAssertEqual(written, [.collapsed(3)])
+        XCTAssertEqual(state.lastSelectionGen, 1)
+        XCTAssertEqual(state.lastSelection, .collapsed(3))
+    }
+
+    func testRecordHostSelectionResetsEchoBaseline() {
+        let state = NvControlledTextState()
+        XCTAssertEqual(state.handleUserSelectionChange(.collapsed(2), hasMarkedText: false, listensSelectionChange: true),
+                       [.selectionChange(.collapsed(2))])
+        state.recordHostSelection(NvTextSelection(anchor: 3, focus: 1))
+        XCTAssertEqual(state.lastSelection, NvTextSelection(anchor: 1, focus: 3))
+        XCTAssertEqual(state.handleUserSelectionChange(.collapsed(2), hasMarkedText: false, listensSelectionChange: true),
+                       [.selectionChange(.collapsed(2))])
+        state.recordHostSelection(nil)
+        XCTAssertNil(state.lastSelection)
+    }
 }

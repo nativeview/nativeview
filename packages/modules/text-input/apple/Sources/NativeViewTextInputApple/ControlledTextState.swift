@@ -117,6 +117,9 @@ public final class NvControlledTextState {
     private var pendingValueGen: UInt32?
     private var pendingSelection: NvTextSelection?
     private var pendingSelectionGen: UInt32?
+    /// A synchronous `.textChange` dispatch is in flight: controlled selections published during
+    /// it wait (as pending) until the verdict text is final.
+    private var isAwaitingVerdict = false
 
     public init() {}
 
@@ -148,7 +151,7 @@ public final class NvControlledTextState {
     ///
     /// Returns the clamped ``NvTextSelection`` to apply when `selectionGen` advances to a new
     /// non-zero value while not composing IME; returns `nil` when host-owned (`0`), unchanged,
-    /// or deferred during active IME composition.
+    /// or deferred (unclamped) during active IME composition or a synchronous edit verdict.
     public func shouldApplyAppSelection(
         _ selection: NvTextSelection,
         selectionGen: UInt32,
@@ -164,7 +167,7 @@ public final class NvControlledTextState {
         if selectionGen == lastSelectionGen {
             return nil
         }
-        if hasMarkedText || isComposing {
+        if hasMarkedText || isComposing || isAwaitingVerdict {
             pendingSelection = selection
             pendingSelectionGen = selectionGen
             return nil
@@ -195,6 +198,13 @@ public final class NvControlledTextState {
         let clamped = raw.clamped(in: currentShownText)
         lastSelection = clamped.ordered
         return clamped
+    }
+
+    /// Re-reads the native caret after a host text write as the echo baseline (`nil` when the
+    /// control has no readable selection), so a later user move back to the pre-write offset is
+    /// not swallowed as an echo.
+    public func recordHostSelection(_ selection: NvTextSelection?) {
+        lastSelection = selection?.ordered
     }
 
     /// Processes a native selection change notification, suppressing host-write echoes, IME
@@ -358,31 +368,36 @@ public final class NvControlledTextState {
             if case .textChange = $0 { return true }
             return false
         }
-        if !actions.isEmpty { dispatch(actions) }
-        if isSynchronous, emittedTextChange, !hasMarkedText,
-           let answer = readAppValue()
-        {
+        let awaitVerdict = isSynchronous && emittedTextChange && !hasMarkedText
+        if !actions.isEmpty {
+            isAwaitingVerdict = awaitVerdict
+            dispatch(actions)
+            isAwaitingVerdict = false
+        }
+        if awaitVerdict {
             var finalText = current
-            if let writeBack = reconcileSynchronousAnswer(
-                appValue: answer,
-                valueGen: readValueGen?(),
-                hasMarkedText: false
-            ) {
-                finalText = writeBack
-                withHostWrite { writeText(writeBack) }
+            if let answer = readAppValue() {
+                if let writeBack = reconcileSynchronousAnswer(
+                    appValue: answer,
+                    valueGen: readValueGen?(),
+                    hasMarkedText: false
+                ) {
+                    finalText = writeBack
+                    withHostWrite { writeText(writeBack) }
+                    recordHostSelection(currentSelection?())
+                }
+                if let selInfo = readSelection?(),
+                   let target = shouldApplyAppSelection(
+                       selInfo.selection,
+                       selectionGen: selInfo.selectionGen,
+                       currentShownText: finalText,
+                       hasMarkedText: false
+                   )
+                {
+                    apply(target, writeSelection)
+                }
             }
-            if let selInfo = readSelection?(),
-               let target = shouldApplyAppSelection(
-                   selInfo.selection,
-                   selectionGen: selInfo.selectionGen,
-                   currentShownText: finalText,
-                   hasMarkedText: false
-               ),
-               let writeSelection
-            {
-                let applied = withHostWrite { writeSelection(target) }
-                if !applied { deferUnappliedSelection(target) }
-            }
+            flushPendingSelection(finalText: finalText, writeSelection)
             return
         }
         if !hasMarkedText, !emittedTextChange {
@@ -394,16 +409,25 @@ public final class NvControlledTextState {
                 if shouldApplyAppValue(deferred, valueGen: deferredGen, currentShownText: current, hasMarkedText: false) {
                     finalText = deferred
                     withHostWrite { writeText(deferred) }
+                    recordHostSelection(currentSelection?())
                 }
             }
-            if pendingSelectionGen != nil,
-               let target = takePendingSelection(currentShownText: finalText, hasMarkedText: false),
-               let writeSelection
-            {
-                let applied = withHostWrite { writeSelection(target) }
-                if !applied { deferUnappliedSelection(target) }
-            }
+            flushPendingSelection(finalText: finalText, writeSelection)
         }
+    }
+
+    /// Applies a deferred controlled `selection_gen` against `finalText` once the edit settled.
+    private func flushPendingSelection(finalText: String, _ writeSelection: ((NvTextSelection) -> Bool)?) {
+        guard pendingSelectionGen != nil,
+              let target = takePendingSelection(currentShownText: finalText, hasMarkedText: false)
+        else { return }
+        apply(target, writeSelection)
+    }
+
+    private func apply(_ target: NvTextSelection, _ writeSelection: ((NvTextSelection) -> Bool)?) {
+        guard let writeSelection else { return }
+        let applied = withHostWrite { writeSelection(target) }
+        if !applied { deferUnappliedSelection(target) }
     }
 
     /// Reconciles a synchronous app's post-dispatch value (and optional explicit reset `valueGen`):

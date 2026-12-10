@@ -22,6 +22,10 @@
 #include <string>
 #include <vector>
 
+/// Focus helpers driving a live `NSWindow` (defined in `selection.mm`).
+void focus_text_field(NSTextField *field);
+void blur_text_field(NSTextField *field);
+
 namespace {
 
 void check_true(bool cond, const char *expr, int line) {
@@ -55,16 +59,6 @@ RCTNvMacComponentView *make_text_input_view() {
   RCTNvMacComponentView *v = make_view();
   [v registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
   return v;
-}
-
-void fire_did_begin(NSTextField *field) {
-  [field.delegate controlTextDidBeginEditing:[NSNotification notificationWithName:NSControlTextDidBeginEditingNotification
-                                                                           object:field]];
-}
-
-void fire_did_end(NSTextField *field) {
-  [field.delegate controlTextDidEndEditing:[NSNotification notificationWithName:NSControlTextDidEndEditingNotification
-                                                                         object:field]];
 }
 
 void fire_did_change(NSTextField *field, NSTextView *editor = nil) {
@@ -463,7 +457,7 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
 
   // Focus + blur mid-composition emits atomic [CompositionEnd(""), Blur] in one batch.
   LiveTextInputApp::batches.clear();
-  fire_did_begin(f2);
+  focus_text_field(f2);
   EXPECT(LiveTextInputApp::batches.size() == 1u &&
          LiveTextInputApp::batches[0][0].table == NV_TABLE_INTERACTION &&
          LiveTextInputApp::batches[0][0].kind == NV_INTERACTION_EVENT_FOCUS);
@@ -472,14 +466,14 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   f2.stringValue = @"SNAP!q";
   fire_did_change(f2, ed);
   LiveTextInputApp::batches.clear();
-  fire_did_end(f2);
+  blur_text_field(f2);
   EXPECT(LiveTextInputApp::batches.size() == 1u && LiveTextInputApp::batches[0].size() == 2u);
   EXPECT(LiveTextInputApp::batches[0][0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END);
   EXPECT(LiveTextInputApp::batches[0][1].table == NV_TABLE_INTERACTION &&
          LiveTextInputApp::batches[0][1].kind == NV_INTERACTION_EVENT_BLUR);
 
   // Detach while focused + composing defers atomic [CompositionEnd(""), Blur] off-reconcile.
-  fire_did_begin(f2);
+  focus_text_field(f2);
   [ed setMarkedText:@"w" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(5, 0)];
   f2.stringValue = @"SNAP!w";
   fire_did_change(f2, ed);
@@ -619,9 +613,9 @@ void test_styled_spans_clamping_appkit_and_password_suppression() {
   EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:0u effectiveRange:nullptr] != nil);
   EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:8u effectiveRange:nullptr] == nil);
   // Focus + simulate field editor wipe + blur -> blur re-applies styled spans cleanly (#10, #14b).
-  fire_did_begin(live_field);
+  focus_text_field(live_field);
   live_field.stringValue = [NSString stringWithUTF8String:utf8.c_str()];
-  fire_did_end(live_field);
+  blur_text_field(live_field);
   EXPECT([live_field.attributedStringValue attribute:NSUnderlineStyleAttributeName atIndex:0u effectiveRange:nullptr] != nil);
 }
 

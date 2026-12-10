@@ -133,7 +133,8 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             applyMultilineProps(to: tv, coordinator: context.coordinator)
             content = scroll
         } else {
-            let field = descriptor.props.secure ? NSSecureTextField(frame: .zero) : NSTextField(frame: .zero)
+            let field: NSTextField = descriptor.props.secure
+                ? NvPlatformNSSecureTextField(frame: .zero) : NvPlatformNSTextField(frame: .zero)
             field.isBordered = false
             field.drawsBackground = false
             field.focusRingType = .none
@@ -197,6 +198,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: field, editor: editor)
             }
+            coordinator.state.recordHostSelection(
+                editor.flatMap { NvTextSelection.fromUtf16Range($0.selectedRange(), in: field.stringValue) }
+            )
             coordinator.appliedSpans = nil
         }
         let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
@@ -212,6 +216,8 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             )
         }
         coordinator.syncSelection(in: field, editor: editor, props: props, hasMarked: hasMarked)
+        // The field editor may already be attached (focused before this update).
+        if editor != nil { coordinator.fieldEditorDidAttach(field) }
     }
 
     func applyMultilineProps(to tv: NvPlatformNSTextView, coordinator: Coordinator) {
@@ -250,6 +256,7 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
+            coordinator.state.recordHostSelection(NvTextSelection.fromUtf16Range(tv.selectedRange(), in: tv.string))
             coordinator.appliedSpans = nil
         }
         let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
@@ -266,7 +273,9 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate, NvTextInputPlatformCoordinator {
+    final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate, NvFieldEditorHooks,
+        NvTextInputPlatformCoordinator
+    {
         var descriptor: NvTextInputDescriptor
         var lastApplied: NvTextInputDescriptor?
         var appliedSpans: NvAppliedSpansState?
@@ -353,18 +362,14 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             let prevSel = editor?.selectedRange()
             field.stringValue = text
             if let editor, let sel = prevSel {
-                let utf16Len = (text as NSString).length
-                let clampedLoc = min(sel.location, utf16Len)
-                editor.setSelectedRange(NSRange(location: clampedLoc, length: min(sel.length, utf16Len - clampedLoc)))
+                editor.setSelectedRange(NvTextSelection.preservedUtf16Range(sel, in: text))
             }
         }
 
         static func writePreservingSelection(_ text: String, to tv: NSTextView) {
             let prevSel = tv.selectedRange()
             tv.string = text
-            let utf16Len = (text as NSString).length
-            let clampedLoc = min(prevSel.location, utf16Len)
-            tv.setSelectedRange(NSRange(location: clampedLoc, length: min(prevSel.length, utf16Len - clampedLoc)))
+            tv.setSelectedRange(NvTextSelection.preservedUtf16Range(prevSel, in: text))
         }
 
         static func writeSelection(_ selection: NvTextSelection, to editor: NSTextView) {
@@ -441,31 +446,35 @@ internal struct NvMacTextInputRepresentable: NSViewRepresentable, NvTextInputPla
             }
         }
 
-        func controlTextDidBeginEditing(_ obj: Notification) {
+        /// Focus (click, Tab, `makeFirstResponder`, read-only selection) attached the field editor:
+        /// observes it, emits focus, and applies a deferred controlled selection or reports the live one.
+        func fieldEditorDidAttach(_ field: NSTextField) {
+            guard let editor = field.currentEditor() as? NSTextView, editor !== observedFieldEditor else { return }
+            startObservingFieldEditor(editor)
             emit(state.handleFocusChange(true))
-            guard let field = obj.object as? NSTextField ?? textField else { return }
-            let editor = (obj.userInfo?["NSFieldEditor"] as? NSTextView) ?? (field.currentEditor() as? NSTextView)
-            if let editor {
-                startObservingFieldEditor(editor)
-                let hasMarked = markedText(in: editor).hasMarked
-                if let pending = state.takePendingSelection(currentShownText: editor.string, hasMarkedText: hasMarked) {
-                    state.withHostWrite { Self.writeSelection(pending, to: editor) }
-                }
+            let hasMarked = markedText(in: editor).hasMarked
+            if let pending = state.takePendingSelection(currentShownText: editor.string, hasMarkedText: hasMarked) {
+                state.withHostWrite { Self.writeSelection(pending, to: editor) }
+            } else if let sel = NvTextSelection.fromUtf16Range(editor.selectedRange(), in: editor.string) {
+                emit(state.handleUserSelectionChange(
+                    sel, hasMarkedText: hasMarked, listensSelectionChange: descriptor.props.listensSelectionChange
+                ))
             }
         }
 
-        func controlTextDidEndEditing(_ obj: Notification) {
+        func fieldEditorDidDetach(_ field: NSTextField) {
             stopObservingFieldEditor()
             emit(state.handleFocusChange(false))
-            // Field editor detaches on blur; re-apply styled spans onto `NSTextField.attributedStringValue` (#10, #14b).
+            // The cell draws its own value again; re-apply styled spans onto `attributedStringValue` (#10, #14b).
             reapplySpans(force: true)
         }
 
         @objc func fieldEditorDidChangeSelection(_ notification: Notification) {
+            // The window's field editor is shared by every field: only report it while attached to ours.
             guard let editor = notification.object as? NSTextView,
                   let field = textField,
                   editor === observedFieldEditor,
-                  field.currentEditor() == nil || (field.currentEditor() as? NSTextView) === editor,
+                  (field.currentEditor() as? NSTextView) === editor,
                   !state.isWritingFromHost
             else { return }
             let marked = markedText(in: editor)

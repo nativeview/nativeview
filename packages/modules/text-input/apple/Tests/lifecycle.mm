@@ -15,6 +15,9 @@
 #include <string>
 #include <vector>
 
+/// Focuses `field` through a live `NSWindow` as a click or Tab does (defined in `selection.mm`).
+void focus_text_field(NSTextField *field);
+
 namespace {
 
 uint32_t f32_bits(float v) noexcept { return std::bit_cast<uint32_t>(v); }
@@ -80,11 +83,6 @@ class CountingTextInputPlugin final : public nv::apple::NativeViewComponent {
  private:
   std::shared_ptr<nv::apple::NativeViewComponent> inner_;
 };
-
-void fire_did_begin(NSTextField *field) {
-  [field.delegate controlTextDidBeginEditing:[NSNotification notificationWithName:NSControlTextDidBeginEditingNotification
-                                                                           object:field]];
-}
 
 void fire_did_change(NSTextField *field, NSTextView *editor = nil) {
   NSDictionary *info = editor != nil ? @{@"NSFieldEditor" : editor} : nil;
@@ -517,7 +515,7 @@ void test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard() {
   EXPECT(plugin->is_view_focused(fA));
 
   // Focus + compose on fA, then clearNativeNodeViews while app dirties on blur (Finding #3).
-  fire_did_begin(fA);
+  focus_text_field(fA);
   NSTextView *ed = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 100, 24)];
   ed.string = @"a";
   [ed setMarkedText:@"x" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(1, 0)];
@@ -545,7 +543,7 @@ void test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard() {
   // Teardown suppresses deferred events so a destroyed session never ticks (Finding #3).
   NSTextField *fA2 = (NSTextField *)[v nativeViewForNodeId:DirtyOnBlurApp::kInputA];
   EXPECT(fA2 != nil);
-  fire_did_begin(fA2);
+  focus_text_field(fA2);
   DirtyOnBlurApp::blur_events = 0;
   DirtyOnBlurApp::batch_count = 0;
   [v.nvHost teardownSession];

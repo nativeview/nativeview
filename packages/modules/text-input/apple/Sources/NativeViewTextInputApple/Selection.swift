@@ -116,4 +116,23 @@ public struct NvTextSelection: Equatable, Hashable, Sendable {
         let endUtf8 = utf16OffsetToUtf8Byte(in: text, utf16Offset: endU16)
         return NvTextSelection(anchor: UInt32(startUtf8), focus: UInt32(endUtf8))
     }
+
+    /// Clamps a UTF-16 caret/selection captured before a host text write into the written `text`
+    /// and snaps it onto composed-character boundaries, so a preserved offset never lands between
+    /// a surrogate pair (or inside a grapheme) of shorter or differently shaped text. The start
+    /// snaps back to its character's start, a non-empty selection's end forward to its character's end.
+    public static func preservedUtf16Range(_ range: NSRange, in text: String) -> NSRange {
+        let ns = text as NSString
+        let len = ns.length
+        guard range.location != NSNotFound else { return NSRange(location: len, length: 0) }
+        var start = min(max(range.location, 0), len)
+        var end = max(range.length, 0) > len - start ? len : start + max(range.length, 0)
+        if start < len { start = ns.rangeOfComposedCharacterSequence(at: start).location }
+        guard range.length > 0 else { return NSRange(location: start, length: 0) }
+        if end < len {
+            let around = ns.rangeOfComposedCharacterSequence(at: end)
+            if around.location != end { end = NSMaxRange(around) }
+        }
+        return NSRange(location: start, length: max(end, start) - start)
+    }
 }

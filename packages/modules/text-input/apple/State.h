@@ -26,6 +26,9 @@ struct AppleTextInputNodeState {
   bool secure = false;
   bool base_style_synced = false;
   bool listens_selection_change = false;
+  /// A synchronous `Change` dispatch is in flight: controlled `selection_gen` updates published
+  /// during it wait (as `pending_selection`) until the verdict text is final.
+  bool awaiting_verdict = false;
   uint32_t max_length = 0u;
   uint32_t last_selection_gen = 0u;
   std::string last_committed;
@@ -51,6 +54,12 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   void sync_selection(uint32_t node_id, NvPlatformView *_Nullable view, uint32_t sel_start,
                       uint32_t sel_end, uint32_t sel_gen, BOOL has_marked);
   void apply_pending_selection_if_needed(uint32_t node_id, NvPlatformView *_Nullable view, BOOL has_marked);
+  /// Re-reads the native caret after a host text write as the echo baseline (`last_selection`),
+  /// so a later user move back to the pre-write offset is not swallowed as an echo.
+  void record_selection_baseline(uint32_t node_id, NvPlatformView *_Nullable view);
+  /// The field editor attached (focus by click, Tab, `makeFirstResponder:`, read-only selection):
+  /// emits focus, applies a deferred controlled selection, else reports the live selection.
+  void handle_editor_attached(uint32_t node_id, NvPlatformView *_Nullable view);
   void handle_selection_change(uint32_t node_id, std::optional<nv::text_input::TextSelection> selection,
                                BOOL has_marked);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,

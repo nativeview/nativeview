@@ -156,8 +156,8 @@ final class NativeViewTextInputSwiftUISelectionTests: XCTestCase {
         XCTAssertEqual(tv.selectedRange(), NSRange(location: 6, length: 1))
         XCTAssertTrue(d.dispatchedRecords.isEmpty)
 
-        // 2. Single-line NSTextField: unfocused selection_gen=1 defers until field editor attaches,
-        //    then field-editor selection moves emit SelectionChange.
+        // 2. Single-line NSTextField: unfocused selection_gen=1 defers until focus attaches the
+        //    field editor (no keystroke needed), then field-editor selection moves emit SelectionChange.
         let hostSingle = NSHostingView(rootView: comp.makeView(descriptor: overlays1[1], controller: controller))
         hostSingle.frame = NSRect(x: 0, y: 0, width: 200, height: 36)
         hostSingle.layoutSubtreeIfNeeded()
@@ -167,14 +167,10 @@ final class NativeViewTextInputSwiftUISelectionTests: XCTestCase {
             styleMask: [.titled], backing: .buffered, defer: false
         )
         win.contentView = hostSingle
+        d.dispatchedRecords.removeAll()
         XCTAssertTrue(win.makeFirstResponder(field))
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
-        let singleCoord = try XCTUnwrap(field.delegate as? NvMacTextInputRepresentable.Coordinator)
-        d.dispatchedRecords.removeAll()
-        singleCoord.controlTextDidBeginEditing(
-            Notification(name: NSControl.textDidBeginEditingNotification, object: field, userInfo: ["NSFieldEditor": editor])
-        )
-        // Pending [1, 5] ('🚀') -> UTF-16 [1, 2] applied on begin editing with zero SelectionChange echo.
+        // Pending [1, 5] ('🚀') -> UTF-16 [1, 2] applied on focus with zero SelectionChange echo.
         XCTAssertEqual(editor.selectedRange(), NSRange(location: 1, length: 2))
         XCTAssertTrue(d.dispatchedRecords.flatMap { $0 }.allSatisfy {
             $0.event != NvTextInputTables.TextInput.Event.selectionChange.rawValue
@@ -207,8 +203,7 @@ final class NativeViewTextInputSwiftUISelectionTests: XCTestCase {
         editor.setSelectedRange(NSRange(location: 3, length: 0))
         XCTAssertTrue(d.dispatchedRecords.isEmpty)
 
-        singleCoord.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
-        _ = win
+        XCTAssertTrue(win.makeFirstResponder(nil))
     }
     #endif
 }

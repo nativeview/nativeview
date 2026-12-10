@@ -106,6 +106,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: field)
             }
+            coordinator.state.recordHostSelection(Coordinator.readSelection(from: field))
             coordinator.appliedSpans = nil
         }
         let spans = resolveEffectiveSpans(descriptor: descriptor, store: controller.store)
@@ -162,6 +163,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
+            coordinator.state.recordHostSelection(NvTextSelection.fromUtf16Range(tv.selectedRange, in: tv.text ?? ""))
             coordinator.appliedSpans = nil
             coordinator.placeholderLabel?.isHidden = !props.value.isEmpty || props.placeholder.isEmpty
         }
@@ -243,11 +245,12 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
             }
             field.text = text
             if let (rawStart, rawEnd) = prevOffsets {
-                let utf16Len = (text as NSString).length
-                let startOff = max(0, min(rawStart, utf16Len))
-                let endOff = max(startOff, min(rawEnd, utf16Len))
-                if let s = field.position(from: field.beginningOfDocument, offset: startOff),
-                   let e = field.position(from: field.beginningOfDocument, offset: endOff)
+                let start = max(0, rawStart)
+                let sel = NvTextSelection.preservedUtf16Range(
+                    NSRange(location: start, length: max(rawEnd, start) - start), in: text
+                )
+                if let s = field.position(from: field.beginningOfDocument, offset: sel.location),
+                   let e = field.position(from: field.beginningOfDocument, offset: NSMaxRange(sel))
                 {
                     field.selectedTextRange = field.textRange(from: s, to: e)
                 }
@@ -257,9 +260,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputP
         static func writePreservingSelection(_ text: String, to tv: UITextView) {
             let prev = tv.selectedRange
             tv.text = text
-            let utf16Len = (text as NSString).length
-            let clampedLoc = min(prev.location, utf16Len)
-            tv.selectedRange = NSRange(location: clampedLoc, length: min(prev.length, utf16Len - clampedLoc))
+            tv.selectedRange = NvTextSelection.preservedUtf16Range(prev, in: text)
         }
 
         static func readSelection(from field: UITextField) -> NvTextSelection? {

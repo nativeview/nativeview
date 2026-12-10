@@ -61,6 +61,24 @@ NSRect input_text_rect(NSRect bounds, CGRect content, CGFloat inset, NSFont *fon
     if (CGRectEqualToRect(cell.nvContentBox, contentBox)) return;                            \
     cell.nvContentBox = contentBox;                                                          \
     [self setNeedsDisplay:YES];                                                               \
+  }                                                                                           \
+  -(BOOL)acceptsFirstResponder {                                                              \
+    return !self.refusesFirstResponder && self.isEnabled && self.isSelectable;               \
+  }                                                                                           \
+  -(BOOL)becomeFirstResponder {                                                               \
+    if (![super becomeFirstResponder]) return NO;                                             \
+    id delegate = self.delegate;                                                              \
+    if ([delegate respondsToSelector:@selector(nvInputFieldDidAttachEditor:)]) {              \
+      [(id<NvInputFieldDelegate>)delegate nvInputFieldDidAttachEditor:self];                  \
+    }                                                                                         \
+    return YES;                                                                               \
+  }                                                                                           \
+  -(void)textDidEndEditing : (NSNotification *)note {                                         \
+    [super textDidEndEditing:note];                                                           \
+    id delegate = self.delegate;                                                              \
+    if ([delegate respondsToSelector:@selector(nvInputFieldDidDetachEditor:)]) {              \
+      [(id<NvInputFieldDelegate>)delegate nvInputFieldDidDetachEditor:self];                  \
+    }                                                                                         \
   }
 
 @interface NvInputCell : NSTextFieldCell

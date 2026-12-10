@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Apple Text-Input Focus & Selection Fixes (`packages/modules/text-input/{apple,swiftui}`)
+
+- **macOS focus without a keystroke**: `NvInputTextField` / `NvSecureInputTextField` (AppKit plugin) and the new `NvPlatformNSTextField` / `NvPlatformNSSecureTextField` (SwiftUI) report field-editor attach from `becomeFirstResponder` and detach after `textDidEndEditing:`. Click, Tab, and `makeFirstResponder:` now emit `Focus`, start `SelectionChange` tracking, report the live selection, and apply a controlled `selection_gen` published while unfocused. Previously all of this waited for `controlTextDidBeginEditing:`, which AppKit sends only on the first text mutation.
+- **Read-only fields**: a selectable read-only `NSTextField` accepts first responder (like a web `readonly` input), so it can be focused and its selection emits `SelectionChange`; its text stays uneditable.
+- **Styled spans survive real blur**: spans are re-applied after the cell takes its value back from the field editor, instead of in `controlTextDidEndEditing:`, where the cell overwrote them.
+- **Synchronous edit verdicts**: a controlled `selection_gen` published while a synchronous `Change` is being dispatched is held unclamped and applied against the text the app settles on (e.g. a rejected edit restoring `"hello"` keeps the requested caret `3` instead of clamping it to the rejected `""`). Applies to the AppKit/UIKit plugin and `NvControlledTextState`.
+- **Echo baselines after host writes**: programmatic `value` writes and edit write-backs re-read the native caret as the `SelectionChange` echo baseline, so a user move back to the pre-write offset is reported.
+- **Submit after a silent IME end**: the commit consumes a `selection_gen` deferred during composition even when no live selection is available.
+- **Caret preservation**: preserving the caret across a host text write snaps to composed-character boundaries (never between surrogates or inside a grapheme) on AppKit, UIKit, and SwiftUI (`NvTextSelection.preservedUtf16Range`).
+- **Verification**: live `NSWindow` + `makeFirstResponder:` tests in `nv_apple_text_input_plugin_test` (ASan/UBSan, `-Werror`) and `NativeViewTextInputSwiftUIFocusTests`; synthetic `controlTextDidBeginEditing:` calls were removed from the AppKit tests.
+
+---
+
 ## Composable Gestures Slice 0: Trackpad Input ABI, Gesture Event ABI & `GestureEngine` Seam (`packages/core/{abi,engine,layout,runtime,codegen,host-cxx,host-swift,host-java,host-dart,host-ts}`, `packages/backends/{skia,headless}`)
 
 Design: [docs/design/composable-gestures.md](./design/composable-gestures.md).

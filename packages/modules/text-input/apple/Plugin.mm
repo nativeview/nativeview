@@ -16,14 +16,18 @@
 #include <utility>
 
 #if TARGET_OS_OSX
-@interface NvAppleTextInputDelegate : NSObject <NSTextFieldDelegate>
+@interface NvAppleTextInputDelegate : NSObject <NvInputFieldDelegate>
 #else
 @interface NvAppleTextInputDelegate : NSObject <UITextFieldDelegate, UITextViewDelegate>
 #endif
 - (instancetype)initWithState:(std::weak_ptr<nv::text_input::apple::TextInputPluginState>)state
                        nodeId:(uint32_t)nodeId;
 - (void)invalidate;
-#if !TARGET_OS_OSX
+#if TARGET_OS_OSX
+/// Starts tracking `field`'s field editor once it is attached and not yet observed.
+- (void)nvInputFieldDidAttachEditor:(NSTextField *)field;
+- (void)nvInputFieldDidDetachEditor:(NSTextField *)field;
+#else
 - (void)handleTextFieldChanged:(UITextField *)field;
 #endif
 @end
@@ -95,8 +99,8 @@
   if (_nodeId == 0u) return;
   NSTextView *editor = [note.object isKindOfClass:[NSTextView class]] ? (NSTextView *)note.object : nil;
   NSTextField *field = _observedField;
-  if (editor == nil || field == nil || editor != _observedEditor) return;
-  if (field.currentEditor != nil && field.currentEditor != editor) return;
+  // The window's field editor is shared by every field: only report it while attached to ours.
+  if (editor == nil || field == nil || editor != _observedEditor || field.currentEditor != editor) return;
   const auto st = _state.lock();
   if (!st) return;
   const BOOL hasMarked = editor.hasMarkedText || editor.markedRange.length > 0;
@@ -117,23 +121,15 @@
   st->handle_selection_change(_nodeId, sel, NO);
 }
 
-- (void)controlTextDidBeginEditing:(NSNotification *)obj {
-  [self notifyFocus:YES];
-  if (![obj.object isKindOfClass:[NSTextField class]] || _nodeId == 0u) return;
-  NSTextField *field = (NSTextField *)obj.object;
-  id rawEditor = obj.userInfo[@"NSFieldEditor"] ?: field.currentEditor;
-  NSTextView *editor = [rawEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)rawEditor : nil;
-  if (editor != nil) {
-    [self _startObservingFieldEditor:editor forField:field];
-    if (const auto st = _state.lock()) {
-      const BOOL hasMarked = editor.hasMarkedText || editor.markedRange.length > 0;
-      st->apply_pending_selection_if_needed(_nodeId, editor, hasMarked);
-    }
-  }
+- (void)nvInputFieldDidAttachEditor:(NSTextField *)field {
+  NSTextView *editor = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
+  if (editor == nil || _nodeId == 0u || (editor == _observedEditor && field == _observedField)) return;
+  [self _startObservingFieldEditor:editor forField:field];
+  if (const auto st = _state.lock()) st->handle_editor_attached(_nodeId, field);
 }
 
-- (void)controlTextDidEndEditing:(NSNotification *)obj {
-  (void)obj;
+- (void)nvInputFieldDidDetachEditor:(NSTextField *)field {
+  (void)field;
   [self _stopObservingFieldEditor];
   [self notifyFocus:NO];
 }
@@ -445,7 +441,10 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     {
       const auto scope = live_it->second.controlled.host_write();
       apply_text_input_props(view, props, should_write);
-      if (should_write) live_it->second.spans_cache.invalidate();
+    }
+    if (should_write) {
+      live_it->second.spans_cache.invalidate();
+      state_->record_selection_baseline(ctx.node_id, view);
     }
 
     if (ctx.view_data != nullptr) {
@@ -503,6 +502,12 @@ class TextInputViewComponent final : public nv::apple::NativeViewComponent {
     state_->sync_selection(ctx.node_id, view, props.selection_start, props.selection_end, props.selection_gen,
                            is_text_input_composing_ime(view));
     apply_text_input_accessibility(view, ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr, props);
+#if TARGET_OS_OSX
+    // The field editor may already be attached (focused before this node's first update).
+    if (auto it = delegates_.find(ctx.node_id); it != delegates_.end() && [view isKindOfClass:[NSTextField class]]) {
+      [it->second nvInputFieldDidAttachEditor:(NSTextField *)view];
+    }
+#endif
   }
 
   void destroy_view(NvPlatformView *_Nonnull view, uint32_t node_id) override {
