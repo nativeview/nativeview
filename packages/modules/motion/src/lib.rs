@@ -4,10 +4,12 @@
 //! `nativeview-motion` is a pure-spec capability module with zero backend or platform dependencies.
 //! It provides closed-form spring physics ([`SpringSpec`] / [`SpringState`]), time-driven eased
 //! transitions ([`TimedTransition`]), the zero-idle-CPU [`MotionClock`] track slab, premultiplied
-//! color and 2D transform interpolation, the published [`Motion`] (`nv.motion`) table with its flat
-//! [`Transitions`] resource, and the zero-allocation [`DeclarativeMotionTickHook`] driver for
-//! native hosts (`nativeview-motion-web` compiles transitions to CSS; `nativeview-motion-skia` and
-//! native shells drive them via `SurfaceRuntime`).
+//! color and 2D transform interpolation, and the published [`Motion`] (`nv.motion`) table with its
+//! flat resources: [`Transitions`] (CSS `transition`), [`Animations`] (CSS `@keyframes` +
+//! `animation`), [`StartingPose`] (CSS `@starting-style`), and [`ScrollAnimations`]. The
+//! zero-allocation [`DeclarativeMotionTickHook`] plays them on native hosts through
+//! `SurfaceRuntime`, `nativeview-motion-skia` on Skia, and `nativeview-motion-web` compiles them
+//! to CSS.
 //!
 //! ![nativeview-motion Declarative Spring and Compositor Tracks](https://nativeview.org/assets/docs/module-motion.svg)
 //!
@@ -47,19 +49,54 @@
 //! tx.commit_into(&mut ChangeSet::default());
 //! ```
 //!
+//! Play a keyframe animation and enter from a starting pose when the node is created:
+//!
+//! ```rust
+//! use nativeview_motion::{
+//!     write_animations, write_starting_pose, write_transitions, AnimationSpec, MotionPose,
+//!     TransitionSpec,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let spinner = tx.create();
+//! let card = tx.create();
+//! tx.set_children(NodeId::ROOT, &[spinner, card]);
+//! write_animations(&mut tx, spinner, &[AnimationSpec::spin()]);
+//! write_transitions(&mut tx, card, &[TransitionSpec::all(200)]);
+//! write_starting_pose(&mut tx, card, Some(MotionPose::new().opacity(0.0)));
+//! tx.commit_into(&mut ChangeSet::default());
+//! ```
+//!
+//! With `feature = "style"`, `tw!("animate-spin")` / `TypedStyle::animate_spin()` and
+//! `starting:*` utilities lower to the same fields; with `feature = "view"`, `view_ext::NodeMotionExt`
+//! adds `.transition(...)`, `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`,
+//! and `.scroll_animation(...)` to `nativeview_view::Node`.
+//!
 //! ## Key Types & Modules
 //!
 //! - [`Motion`] (`nv.motion`), [`Transitions`], [`TransitionSpec`], & [`TransitionProperty`] —
 //!   declarative transitions published through `NodeStore` (7 `u32` words per spec).
+//! - [`AnimationSpec`], [`KeyframeStep`], [`Animations`], [`AnimationTiming`], &
+//!   [`evaluate_animation`] — `@keyframes` with delay, fractional or infinite iteration counts,
+//!   direction, fill mode, play state, per-step easing, percent translations, and a
+//!   [`ReducedMotionBehavior`] (`InstantEnd`, `Pause`, `FadeOnly`, `Keep`). Built-in presets:
+//!   [`AnimationSpec::spin`], [`AnimationSpec::pulse`], [`AnimationSpec::bounce`],
+//!   [`AnimationSpec::ping`]. Replacing an animation restarts it only when its `id` changes.
+//! - [`StartingPose`] & [`MotionPose`] — a node created with a starting pose shows it on its first
+//!   frame and transitions to its authored values under its [`Transitions`].
 //! - [`MotionClock`], [`MotionTrack`], [`TimedTransition`], & [`MotionKey`] — zero-idle-CPU sorted
 //!   animation slab with mid-flight velocity-preserving retargeting.
 //! - [`SpringSpec`], [`SpringState`], [`EasingCurve`], & [`MotionPreference`] — closed-form spring
 //!   and cubic-bezier/step easing with `prefers-reduced-motion` support.
-//! - [`DeclarativeMotionTickHook`], [`DeclarativeMotionHandle`], [`MotionPose`], &
-//!   [`MotionRuntimeTickHook`] — `FrameTickHook` adapters for `SurfaceRuntime`.
+//! - [`DeclarativeMotionTickHook`], [`DeclarativeMotionHandle`], & [`MotionRuntimeTickHook`] —
+//!   `FrameTickHook` adapters for `SurfaceRuntime`.
 //! - [`engine`] — the channel state machine shared by [`DeclarativeMotionTickHook`] and the Skia
-//!   `MotionDriver`: [`engine::NodeChannels`] (colors, radius, opacity, transform) and
-//!   [`engine::RectChannels`] (anchored layout rect), keeping spring velocity across retargets.
+//!   `MotionDriver`: [`engine::NodeChannels`] (colors, radius, opacity, transform),
+//!   [`engine::RectChannels`] (anchored layout rect), and [`engine::KeyframePlayer`]
+//!   (`@keyframes` clocks), keeping spring velocity across retargets and allocating nothing per
+//!   frame.
 //! - [`c_api`] — C-ABI vtable entry points for native host shells.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]

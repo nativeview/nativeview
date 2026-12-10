@@ -17,24 +17,27 @@ struct Entry {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KeyframeStore {
     nodes: HashMap<NodeId, Entry>,
+    /// Nodes whose keyframe channels changed outside a frame step (resource redefinitions),
+    /// flushed into the dirty lists by [`Self::flush_dirty`].
+    pending: Vec<(NodeId, ChannelMask)>,
 }
 
-/// Pushes `id` into the dirty list matching `channels` (composite-only vs. paint).
+/// Pushes `id` into `paint_dirty` when `channels` holds a paint channel and into
+/// `composite_dirty` when it holds `opacity` / `transform` (both for mixed sets).
 fn push_dirty(
     id: NodeId,
     channels: ChannelMask,
     composite_dirty: &mut Option<&mut Vec<NodeId>>,
     paint_dirty: &mut Option<&mut Vec<NodeId>>,
 ) {
-    if channels.is_empty() {
-        return;
+    if !channels.without(ChannelMask::COMPOSITE).is_empty()
+        && let Some(out) = paint_dirty.as_deref_mut()
+    {
+        out.push(id);
     }
-    let out = if channels.without(ChannelMask::COMPOSITE).is_empty() {
-        composite_dirty.as_deref_mut()
-    } else {
-        paint_dirty.as_deref_mut()
-    };
-    if let Some(out) = out {
+    if !channels.and(ChannelMask::COMPOSITE).is_empty()
+        && let Some(out) = composite_dirty.as_deref_mut()
+    {
         out.push(id);
     }
 }
@@ -77,17 +80,28 @@ impl KeyframeStore {
         if change.moved { before.union(after) } else { change.ended }
     }
 
-    /// Re-syncs every animated node after resource redefinitions (no state change for nodes
-    /// whose words are unchanged).
+    /// Re-syncs every animated node after resource redefinitions or releases (no state change
+    /// for nodes whose words are unchanged), recording the channels to repaint.
     pub(crate) fn sync_all(&mut self, store: &NodeStore, pref: MotionPreference) {
         for (&id, e) in &mut self.nodes {
             let words = store
                 .try_row::<Motion>(id)
                 .and_then(|m| store.resource::<Animations>(m.animations()))
                 .map_or(&[][..], |v| v.words());
-            let _ = e.player.set_words(words, pref);
+            let before = e.player.visible();
+            if e.player.set_words(words, pref).moved {
+                self.pending.push((id, before.union(e.player.visible())));
+            }
         }
         self.nodes.retain(|_, e| !e.player.is_empty());
+    }
+
+    /// Moves channels recorded by [`Self::sync_all`] into the dirty lists.
+    pub(crate) fn flush_dirty(&mut self, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>) {
+        let (mut c, mut p) = (Some(composite_dirty), Some(paint_dirty));
+        for (id, channels) in self.pending.drain(..) {
+            push_dirty(id, channels, &mut c, &mut p);
+        }
     }
 
     /// Advances every running player by `dt_s` (zero allocations); returns whether any painted

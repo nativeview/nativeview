@@ -106,8 +106,7 @@ impl DeclarativeMotionTickHook {
         let (mask, end) = to.split(cur);
         let _ = state.channels.retarget(mask, true, &cur, &end, |p| src.resolve_spec(id, p), pref);
 
-        let has_active = state.has_active();
-        let new_hold = if has_active {
+        let new_hold = if state.transitions_active() {
             state.pending_exit_hold = Some(to);
             None
         } else {
@@ -117,6 +116,7 @@ impl DeclarativeMotionTickHook {
             state.pending_exit_hold = None;
             held
         };
+        let has_active = state.has_active();
         let now = state.published_groups();
         let ended = SettledGroups {
             visual: had.visual && !now.visual,
@@ -129,10 +129,10 @@ impl DeclarativeMotionTickHook {
             self.mark_active_slot(idx);
         } else {
             self.clear_active_slot(idx);
-            if new_hold.is_some() {
-                self.publish_dirty = true;
-                self.mark_exit_hold_slot(idx);
-            }
+        }
+        if new_hold.is_some() {
+            self.publish_dirty = true;
+            self.mark_exit_hold_slot(idx);
         }
     }
 }

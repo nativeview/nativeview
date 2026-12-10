@@ -194,11 +194,15 @@ fn multiple_animations_dedupe_keyframes_and_springs_get_fallbacks() {
         compile(&[AnimationSpec::pulse()]).class_name,
         compile(&[AnimationSpec::pulse().direction(AnimationDirection::Reverse)]).class_name
     );
-    // The restart id is not part of the CSS (only the keyframes content is).
+    // The restart id names the keyframes: a new id with identical steps gets a new
+    // `@keyframes` name (the browser restarts it, like the native engine), the same id shares it.
     let renamed = AnimationSpec::with_id(Key64::of("other"), 2000, AnimationSpec::pulse().keyframes)
         .easing(EasingCurve::CubicBezier(0.4, 0.0, 0.6, 1.0))
         .infinite();
-    assert_eq!(compile(&[renamed]).class_name, compile(&[AnimationSpec::pulse()]).class_name);
+    let (a, b) = (compile(&[renamed]), compile(&[AnimationSpec::pulse()]));
+    assert_eq!(a.keyframes[0].1, b.keyframes[0].1, "same body");
+    assert_ne!(a.keyframes[0].0, b.keyframes[0].0, "different id -> different @keyframes name");
+    assert_ne!(a.class_name, b.class_name);
 }
 
 #[test]

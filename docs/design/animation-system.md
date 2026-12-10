@@ -49,7 +49,8 @@ Authoring Surface (packages/modules/motion + view! modifiers + thin Motion/Prese
 NodeStore Sparse Table `nv.motion` (packages/modules/motion)
   ├─ transitions:       Res<Transitions>        (existing, 7 words/spec)
   ├─ scroll_animations: Res<ScrollAnimations>   (existing)
-  ├─ animations:        Res<KeyframesList>      (NEW: declarative @keyframes + play_state/iteration/direction/fill)
+  ├─ animations:        Res<Animations>         (declarative @keyframes + play_state/iteration/direction/fill)
+  ├─ starting_pose:     Res<StartingPose>       (@starting-style mount entry pose)
   └─ layout_flags:      MotionLayoutSpec        (NEW: 1-2 words: layout/position/preserve_aspect/layout_id Key64/enter-exit pose)
          │
          ├───────────────────────────────────────────────────────────┐
@@ -95,7 +96,7 @@ Before Slice 1A, `MotionDriver` reimplemented visual/transform transitions with 
 - `NodeChannels`: a node's background, border color, corner radius, opacity, text color, and transform channels, retargeted by `ChannelMask` (state changes, `MotionPose` enter/exit) and stepped together with paint/composite/settle-group reporting.
 - `RectChannels`: 4-axis anchored layout rect (`retarget`, `shift`, `cancel_unspecified`).
 - `DeclarativeMotionTickHook` (sync, enter/exit commands, layout) and Skia `MotionDriver` (visual, transform, `layout_rect.rs`) both drive these; Skia clears the start deferral immediately because it paints the start value in the commit frame.
-- Node tracking stays per adapter: the hook keeps dense slots and publishes `ScenePublishOverrides` (exit holds, scroll-driven values, C-ABI sources), while Skia receives state-rule-resolved `NodeTargets` and applies values at paint time. Slice 1B extends `NodeChannels` with keyframe tracks so both adapters gain `@keyframes` at once.
+- Node tracking stays per adapter: the hook keeps dense slots and publishes `ScenePublishOverrides` (exit holds, scroll-driven values, C-ABI sources), while Skia receives state-rule-resolved `NodeTargets` and applies values at paint time. Slice 1B adds `engine::KeyframePlayer` next to `NodeChannels`, so both adapters gained `@keyframes` at once.
 
 ### 3.2 Declarative `@keyframes` (`nv.res.animations`)
 
@@ -122,11 +123,20 @@ Animatable keyframe channels: `opacity`, `background`, `border_color`, `text_col
 - **Web compilation**: Content-addressed `@keyframes nv-kf-<8hex> { ... }` + `.nv-a-<8hex> { animation: ... }` in `MotionWebSystem`, deduplicated by resource words, with `@media (prefers-reduced-motion:reduce)` handling. Zero JS!
 - **Native/Skia execution**: Evaluated inside `MotionEngine::tick` with zero heap allocations; `Paused` and settled `Forwards` animations report `TickDemand::Idle` while retaining their held override.
 
+**Shipped in Slice 1B** — `nativeview_motion::keyframes` + `engine::KeyframePlayer`:
+
+- Evaluation follows CSS per-property semantics: each channel group (opacity, background, border color, text color, border radius, transform) interpolates between the steps that set it; missing `0%`/`100%` steps take the underlying value; the transform is one group whose unset axes keep the authored transform. Web emits every transform keyframe as a full `translate() scale() rotate()` list with explicit authored endpoints, so both sides interpolate the same numbers.
+- `TranslateUnit::Percent` resolves translations against the node's laid-out box (hook: cached layout rects; Skia: `after_layout`), so `animate-bounce` moves by 25 % of the node height like Tailwind.
+- `ReducedMotionBehavior::InstantEnd` shows the final pose only for finite, forwards-filling animations and removes the rest; `Pause` freezes the clock; `FadeOnly` keeps only opacity; `Keep` plays unchanged. Web mirrors each in `@media (prefers-reduced-motion:reduce)`.
+- Several animations stack in list order: each sees the previous result as its underlying value.
+
 ### 3.3 Automatic `@starting-style` Mount Entry
 
 - When a node carrying `starting:*` (`MotionStyleSpec::has_starting_pose()`) is newly created:
   - **Web**: `MotionWebSystem` emits a native CSS `@starting-style { .nv-ss-<hash> { opacity: ...; transform: ...; } }` rule — zero JS!
   - **Native/Skia**: `MotionEngine::on_commit` detects newly created nodes with a starting pose on `nv.motion` and seeds their initial channel state on frame 0 (before first publish — zero flash!), transitioning immediately to the authored target using the node's `TransitionSpec`.
+
+**Shipped in Slice 1C**: the pose lives in `nv.motion`'s `starting_pose` (`StartingPose`, any `MotionPose` channel). `MotionStyleSpec::starting_*` lowers into it through `apply_motion_style`, which writes only the `nv.motion` fields whose lowered value changed (transitions, animations, starting pose), so styles never clobber fields set by `NodeMotionExt` or other code. Only nodes in the commit's `created` list enter; adding a starting pose to an existing node does not replay the entry. The Web rule is `@starting-style{.nv-ss-<hash>.nv-ss-<hash>{...}}` (doubled class so it wins over the node's own rule in the same layer).
 
 ---
 
@@ -266,8 +276,8 @@ Each pillar ships as small, independently landable, verified slices:
 
 ### Pillar 1 — Unified Engine, `@keyframes` & `@starting-style`
 - **Slice 1A** (shipped): shared `nativeview_motion::engine` channel state machine (`ChannelAnim`, `NodeChannels`, `RectChannels`) under `DeclarativeMotionTickHook` and `nativeview-motion-skia::MotionDriver` (Skia mid-flight spring velocity preservation, hook↔driver trajectory parity tests, `CountingAlloc == 0` guards).
-- **Slice 1B**: Add `Keyframes` / `AnimationSpec` (`nv.res.animations`), `tw!` `animate-{spin,pulse,bounce,ping}`, `MotionEngine` keyframe stepping, and Web `@keyframes` compilation.
-- **Slice 1C**: Automatic `@starting-style` (Web CSS + Native/Skia frame-0 entry), `NodeMotionExt` modifiers, and live visual verification across Skia + Web Chrome CDP + macOS/iOS/Android/Flutter.
+- **Slice 1B** (shipped): `AnimationSpec` / `KeyframeStep` / `Animations` (`nv.res.animations`) in `nativeview_motion::keyframes`, `tw!` `animate-{spin,pulse,bounce,ping}` playback, `engine::KeyframePlayer` stepping shared by the hook and Skia `MotionDriver`, and Web `@keyframes` compilation (`nativeview-motion-web::compile_animations`).
+- **Slice 1C** (shipped): automatic `@starting-style` (`StartingPose` on `nv.motion`; Web `@starting-style` rule, native/Skia frame-0 entry in `on_commit` / `after_commit`), `NodeMotionExt` modifiers (`feature = "view"`), and the motion showcase keyframes card. Remaining live dogfooding on macOS/iOS/Android/Flutter is tracked in `docs/BACKLOG.md`.
 
 ### Pillar 2 — `Presence`, Universal FLIP & 100%-Correct Shared Element Transitions
 - **Slice 2A**: `Presence` (`Sync` / `Wait` / `PopLayout`) + re-entry interruption + entering/exiting presets (`Fade`, `Slide`, `Zoom`, custom `Keyframe`) on Native/Skia & Web WAAPI `animation.finished`.

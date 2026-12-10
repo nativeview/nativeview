@@ -225,8 +225,10 @@ pub fn compile_animations(
         return None;
     }
     let mut keyframes: Vec<(String, String)> = Vec::new();
-    let mut intern = |body: String| {
-        let name = format_plugin_class(naming, "nv-kf-", &[body.as_bytes()]);
+    // The animation `id` is part of the name: a new `id` with identical keyframes gets a new
+    // `@keyframes` name, so the browser restarts it exactly like the native engine does.
+    let mut intern = |id: u64, body: String| {
+        let name = format_plugin_class(naming, "nv-kf-", &[&id.to_le_bytes(), body.as_bytes()]);
         if !keyframes.iter().any(|(n, _)| *n == name) {
             keyframes.push((name.clone(), body));
         }
@@ -236,11 +238,12 @@ pub fn compile_animations(
     let mut fades = Vec::with_capacity(specs.len());
     for spec in specs.iter() {
         // A spec without channels still occupies its list slot (like an empty CSS `@keyframes`).
-        names.push(intern(keyframes_body(spec, &authored, ALL_BITS).unwrap_or_default()));
+        let id = spec.id().0;
+        names.push(intern(id, keyframes_body(spec, &authored, ALL_BITS).unwrap_or_default()));
         let fade = (spec.reduced_motion() == ReducedMotionBehavior::FadeOnly)
             .then(|| keyframes_body(spec, &authored, KeyframeChannel::Opacity.bit()))
             .flatten()
-            .map(&mut intern);
+            .map(|body| intern(id, body));
         fades.push(fade);
     }
 

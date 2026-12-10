@@ -24,6 +24,8 @@ const MAX_STEPS: usize = 64;
 const HEADER_WORDS: usize = 12;
 const STEP_WORDS: usize = 16;
 const STEP_VALUES: usize = 6;
+/// Largest valid encoding: the count word plus `MAX_ANIMATIONS` full specs.
+const MAX_WORDS: usize = 1 + MAX_ANIMATIONS * (HEADER_WORDS + MAX_STEPS * STEP_WORDS);
 const CHANNEL_MASK: u32 = (1 << KeyframeChannel::ALL.len()) - 1;
 const STEP_HAS_EASING: u32 = 1 << 15;
 const FLAGS_KNOWN: u32 = 0xFF;
@@ -184,9 +186,9 @@ impl<'a> AnimationSpecView<'a> {
     #[inline]
     pub fn timing(self) -> AnimationTiming {
         AnimationTiming {
-            duration_s: self.header[2] as f32 / 1000.0,
-            delay_s: self.header[3] as f32 / 1000.0,
-            iterations: f32::from_bits(self.header[4]),
+            duration_s: f64::from(self.header[2]) / 1000.0,
+            delay_s: f64::from(self.header[3]) / 1000.0,
+            iterations: f64::from(f32::from_bits(self.header[4])),
             direction: self.direction(),
             fill_mode: self.fill_mode(),
         }
@@ -352,7 +354,7 @@ impl<'a> AnimationsView<'a> {
     /// words (clears `out` and returns `false` otherwise). 0 allocations once `out` is warm.
     pub fn copy_validated_bytes_into(bytes: &[u8], out: &mut Vec<u32>) -> bool {
         out.clear();
-        if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(4) || bytes.len() / 4 > MAX_WORDS {
             return false;
         }
         out.extend(bytes.as_chunks::<4>().0.iter().map(|&b| u32::from_ne_bytes(b)));

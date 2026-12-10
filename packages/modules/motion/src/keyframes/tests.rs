@@ -12,7 +12,7 @@ use crate::spring::MotionPreference;
 const FULL: MotionPreference = MotionPreference::Full;
 const REDUCE: MotionPreference = MotionPreference::Reduce;
 
-fn timing(dir: AnimationDirection, fill: AnimationFillMode, n: f32) -> AnimationTiming {
+fn timing(dir: AnimationDirection, fill: AnimationFillMode, n: f64) -> AnimationTiming {
     AnimationTiming { duration_s: 1.0, delay_s: 0.5, iterations: n, direction: dir, fill_mode: fill }
 }
 
@@ -58,16 +58,16 @@ fn timing_resolves_delay_fill_iterations_and_directions() {
     assert!(near(alt_rev.progress_at(1.75).unwrap(), 0.25));
     assert_eq!(alt_rev.progress_at(9.0), Some(0.0));
 
-    let inf = timing(Normal, F::None, f32::INFINITY);
+    let inf = timing(Normal, F::None, f64::INFINITY);
     assert!(!inf.is_finished(1e9) && inf.end_s().is_infinite());
     assert!(near(inf.progress_at(1000.75).unwrap(), 0.25));
 
     let zero = AnimationTiming { duration_s: 0.0, ..timing(Normal, F::Forwards, 3.0) };
     assert_eq!(zero.progress_at(0.6), Some(1.0), "zero duration jumps to the end");
-    let zero_inf = AnimationTiming { iterations: f32::INFINITY, ..zero };
+    let zero_inf = AnimationTiming { iterations: f64::INFINITY, ..zero };
     assert_eq!(zero_inf.progress_at(0.6), Some(0.0));
     assert_eq!(timing(Normal, F::Both, 0.0).progress_at(9.0), Some(0.0), "zero count");
-    assert_eq!(t.progress_at(f32::NAN), None, "NaN time is the start (inside the delay)");
+    assert_eq!(t.progress_at(f64::NAN), None, "NaN time is the start (inside the delay)");
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn transform_group_keeps_unset_axes_and_resolves_percent_translation() {
 }
 
 #[test]
-fn colors_and_radius_interpolate_and_clamp() {
+fn colors_and_radius_interpolate_and_clamp_steps_before_interpolating() {
     let spec = AnimationSpec::new(
         "c",
         100,
@@ -229,6 +229,11 @@ fn colors_and_radius_interpolate_and_clamp() {
     assert_eq!(v.background, ColorRgba::rgb(100, 50, 25));
     assert_eq!(v.border_radius, 0.0);
     assert_eq!(v.opacity, 1.0);
+    let half = AnimationSpec::new("h", 100, [KeyframeStep::at(0.0).opacity(3.0), KeyframeStep::at(1.0).opacity(0.0)])
+        .easing(EasingCurve::Linear);
+    let w = words_of(&[half]);
+    let (v, _) = evaluate_animation(view(&w).get(0).unwrap(), 0.5, ChannelValues::default(), [0.0; 2], u16::MAX);
+    assert!(near(v.opacity, 0.5), "3.0 clamps to 1.0 before interpolating, like CSS");
     assert!(mask.contains(Channel::Background) && mask.contains(Channel::BorderRadius));
 }
 
@@ -334,4 +339,44 @@ fn later_animations_win_and_see_earlier_results() {
     let mut p = player(&[a, b], FULL);
     p.step(0.5);
     assert!(near(opacity(&p), 0.6), "b interpolates from a's value (its underlying) to 1.0");
+}
+
+#[test]
+fn infinite_clocks_keep_frame_precision_after_days() {
+    // Two days into an infinite 1 s spin, a 120 Hz frame still advances the pose (an `f32`
+    // clock stops moving by 8.3 ms steps after ~36 h).
+    let t = AnimationSpec::spin().timing();
+    let start = 2.0 * 86_400.0 + 0.25;
+    let a = t.progress_at(start).unwrap();
+    let b = t.progress_at(start + 1.0 / 120.0).unwrap();
+    assert!(near(a, 0.25) && (b - a - 1.0 / 120.0).abs() < 1e-4, "{a} -> {b}");
+    let huge = AnimationTiming { iterations: 1e30, ..timing(AnimationDirection::Alternate, AnimationFillMode::Forwards, 1.0) };
+    assert!(huge.progress_at(1e12).is_some(), "huge finite counts never overflow");
+}
+
+#[test]
+fn player_empty_list_matches_no_animations_and_any_id_is_a_valid_restart_key() {
+    let mut p = KeyframePlayer::default();
+    assert!(!p.set_words(&[0], FULL).moved);
+    assert!(p.is_empty(), "`[0]` is no animations");
+    // `Key64(0)` is a regular id: its clock survives a duration change.
+    let zero = |ms| {
+        AnimationSpec::with_id(Key64(0), ms, [KeyframeStep::at(0.0).opacity(0.0), KeyframeStep::at(1.0).opacity(1.0)])
+            .easing(EasingCurve::Linear)
+    };
+    let mut p = player(&[zero(1000)], FULL);
+    p.step(0.5);
+    p.set_words(&words_of(&[zero(2000)]), FULL);
+    assert!(near(opacity(&p), 0.25), "Key64(0) keeps its clock");
+}
+
+#[test]
+fn delay_frames_do_not_report_motion() {
+    let delayed = AnimationSpec::new("d", 100, [KeyframeStep::at(1.0).opacity(0.0)]).delay_ms(500);
+    let mut p = player(&[delayed], FULL);
+    for _ in 0..10 {
+        let change = p.step(1.0 / 120.0);
+        assert!(!change.moved, "nothing visible changes inside the delay");
+    }
+    assert!(p.is_running());
 }

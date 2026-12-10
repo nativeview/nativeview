@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animation System Pillar 1 Slices 1B + 1C — `@keyframes`, `@starting-style`, `NodeMotionExt` (`packages/modules/motion{,/skia,/web}`, `packages/backends/web`)
+
+- **`@keyframes` (`nv.res.animations`)**: `AnimationSpec` / `KeyframeStep` with delay, fractional or infinite iteration counts, direction, fill mode, play state, per-step easing, percent translations, and `ReducedMotionBehavior` (`InstantEnd`, `Pause`, `FadeOnly`, `Keep`). Ten channels: opacity, background, border color, text color, border radius, translate x/y, scale x/y, rotation. The flat `Animations` resource is validated and read zero-copy. A clock is kept while the animation `id` stays the same, and a new `id` restarts it.
+- **One engine everywhere**: `engine::KeyframePlayer` drives `DeclarativeMotionTickHook` (every native host, including the C-ABI commit-view path) and Skia `MotionDriver`. Paused, filled, and reduced-motion poses are held at `TickDemand::Idle`, and the steady state performs zero allocations (`CountingAlloc` guards at 120 Hz, running and paused).
+- **`animate-*` plays**: `tw!("animate-spin|pulse|bounce|ping")` / `TypedStyle::animate_*()` lower to `AnimationSpec::{spin, pulse, bounce, ping}`. `apply_motion_style` now writes transitions, animations, and starting pose independently, so changing only `animate-*` or `starting:*` is never skipped.
+- **Automatic `@starting-style`**: `starting:*` (or any `MotionPose`) is stored as `nv.motion`'s `starting_pose`. A created node shows it on its first frame and transitions to its authored values, with no `trigger_enter` call on native, Skia, or Web.
+- **Web CSS, no `requestAnimationFrame`**: content-addressed `@keyframes nv-kf-<hash>` plus `.nv-a-<hash>{animation:...}` rules, with spring `linear()` easings and `cubic-bezier` fallbacks. Transform keyframes are full `translate() scale() rotate()` lists with authored endpoints, so `rotate(360deg)` spins rather than collapsing to a matrix. `@media (prefers-reduced-motion:reduce)` rules apply per behaviour, and `@starting-style{.nv-ss-<hash>.nv-ss-<hash>{...}}` handles mount entry. `nativeview-backend-web` gains `ResolvedNodeStyle::push_starting_style_class_rule` and layers any wrapped at-rule.
+- **`view!` modifiers**: `NodeMotionExt` (`feature = "view"`) adds `.transition(...)`, `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`, and `.scroll_animation(...)` to `Node` / `LeafNode`. They accept a static spec, an array, a list resource, or a reactive source.
+- **Slice 1A review fixes**:
+  - `RectChannels::retarget` now reports stopped axes.
+  - Transform targets are finite-checked.
+  - Delayed springs that are already at rest are dropped.
+  - Timed colour frames that round to the same RGBA no longer mark nodes dirty.
+  - Skia `apply_visual` no longer evaluates the transform.
+
+---
+
 ## Notifications v2 Slice 3 — Web Service Worker, Web Push, Badge & Session Scheduling (`packages/modules/notifications/{web,example}`)
 
 - **Service Worker delivery**: `js/host.js` adopts the page's active Service Worker registration and shows notifications with `registration.showNotification` (action buttons up to `Notification.maxActions`, image attachments, `requireInteraction` for `Critical`), falling back to `new Notification(...)` without a worker; Android Chrome pages reach the controlling worker when the constructor is forbidden. `capabilities()` now reports action buttons, attachments, badge, and Web Push from what is live.

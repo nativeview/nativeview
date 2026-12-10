@@ -467,7 +467,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 responsive_detached: resp_det,
             },
         );
-        if !changes.resources_defined.is_empty() {
+        if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
             if !self.scroll_driven_slots.is_empty() {
                 self.refresh_all_scroll_specs(store);
             }

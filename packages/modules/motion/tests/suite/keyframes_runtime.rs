@@ -18,6 +18,7 @@ use nativeview_test_support::count_allocs;
 use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
 
 struct Harness {
+    handle: nativeview_motion::DeclarativeMotionHandle,
     now_ms: u64,
     rt: SurfaceRuntime,
     src: NodeStore,
@@ -35,7 +36,7 @@ impl Harness {
             .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook))
             .expect("add hook");
         handle.bind_waker(waker);
-        Self { now_ms: 0, rt, src: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() }
+        Self { handle, now_ms: 0, rt, src: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() }
     }
 
     fn commit(&mut self, f: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> NodeId) -> NodeId {
@@ -312,4 +313,25 @@ fn c_abi_keyframes_and_starting_pose_cross_the_commit_view() {
     rt.submit_delta(&src, &changes, &mut enc, &mut buf);
     let o = rt.tick_ex(1.0 / 60.0, 2000);
     assert_eq!(o.demand, NV_TICK_DEMAND_IDLE);
+}
+
+#[test]
+fn exit_hold_installs_while_an_infinite_keyframe_animation_runs() {
+    let mut h = Harness::new();
+    let node = h.commit(|tx| {
+        let n = boxed(tx);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_transitions(tx, n, &[TransitionSpec::new(TransitionProperty::Opacity, 100).easing(EasingCurve::Linear)]);
+        write_animations(tx, n, &[AnimationSpec::spin()]);
+        n
+    });
+    let _ = h.advance(20);
+    h.handle.trigger_exit(node, MotionPose::new().opacity(0.0));
+    let _ = h.advance(150);
+    assert!(h.read(node, Visual::OPACITY).unwrap().abs() < 1e-4, "exit pose held");
+    let rot_a = h.read(node, Transform::ROTATE_DEG).unwrap();
+    let o = h.advance(100);
+    assert_eq!(o.demand, TickDemand::NextFrame, "the spin keeps running");
+    assert!(h.read(node, Visual::OPACITY).unwrap().abs() < 1e-4, "hold survives keyframe frames");
+    assert!((h.read(node, Transform::ROTATE_DEG).unwrap() - rot_a).abs() > 1.0, "spin still advances");
 }

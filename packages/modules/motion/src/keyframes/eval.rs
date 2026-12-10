@@ -121,9 +121,10 @@ pub fn evaluate_animation(
         }
         mask = mask.with(channel);
         match channel {
+            // Like CSS computed values, step values clamp before interpolating.
             Channel::Opacity => {
-                let v = sample_group(spec, p, bits, base.opacity, scalar(KeyframeChannel::Opacity));
-                base.opacity = v.clamp(0.0, 1.0);
+                let at = scalar(KeyframeChannel::Opacity);
+                base.opacity = sample_group(spec, p, bits, base.opacity, |i| at(i).clamp(0.0, 1.0));
             }
             Channel::Background => {
                 base.background = sample_group(spec, p, bits, base.background, color(KeyframeChannel::Background));
@@ -136,8 +137,8 @@ pub fn evaluate_animation(
                 base.text_color = sample_group(spec, p, bits, base.text_color, color(KeyframeChannel::TextColor));
             }
             Channel::BorderRadius => {
-                let v = sample_group(spec, p, bits, base.border_radius, scalar(KeyframeChannel::BorderRadius));
-                base.border_radius = v.max(0.0);
+                let at = scalar(KeyframeChannel::BorderRadius);
+                base.border_radius = sample_group(spec, p, bits, base.border_radius, |i| at(i).max(0.0));
             }
             Channel::Transform => {
                 let under = base.transform;

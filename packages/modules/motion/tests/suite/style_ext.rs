@@ -555,4 +555,14 @@ fn style_lowering_keeps_animations_written_by_other_sources() {
     };
     assert_eq!(collect_node_animations(&store, node), vec![AnimationSpec::ping()]);
     assert_eq!(collect_node_transitions(&store, node).len(), 3);
+
+    // An explicit `animate-none` (like `transition-none`) clears animations from any writer,
+    // even on the first application.
+    {
+        let mut tx = store.tx();
+        TypedStyle::new().transition_colors().animate_none().apply_to_tx(&mut tx, node);
+        tx.commit_into(&mut changes);
+    }
+    assert!(collect_node_animations(&store, node).is_empty(), "animate-none clears");
+    assert_eq!(collect_node_transitions(&store, node).len(), 3, "transitions kept");
 }

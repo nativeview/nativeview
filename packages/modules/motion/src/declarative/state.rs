@@ -258,7 +258,14 @@ impl NodeMotionState {
 
     #[inline]
     pub(super) fn has_active(&self) -> bool {
-        self.channels.has_active() || self.rect.is_active() || self.keyframes.is_running()
+        self.transitions_active() || self.keyframes.is_running()
+    }
+
+    /// Whether a transition channel or the rect is still moving (an exit hold waits for these,
+    /// never for keyframe animations, which may run forever).
+    #[inline]
+    pub(super) fn transitions_active(&self) -> bool {
+        self.channels.has_active() || self.rect.is_active()
     }
 
     /// Settle groups whose overrides this node currently publishes (animations or exit hold).
@@ -353,7 +360,7 @@ impl NodeMotionState {
         let rect_settled = rect_finished && !self.rect.is_active();
 
         if let Some(exit_pose) = self.pending_exit_hold
-            && !self.has_active()
+            && !self.transitions_active()
         {
             let hold = pose_to_override(self.id, exit_pose);
             self.exit_hold = Some(hold);

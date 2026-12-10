@@ -162,16 +162,38 @@ impl Lowered {
 
 /// Writes every `nv.motion` field whose lowered value differs between `prev` and `next`, so a
 /// style never clobbers fields it does not set (e.g. animations attached by `NodeMotionExt`).
-fn write_lowered(prev: &Lowered, next: &Lowered, tx: &mut Transaction<'_>, node: NodeId) {
-    if prev.transitions() != next.transitions() {
+/// `clear` forces the explicitly disabled fields (`transition-none`, `animate-none`) to be
+/// written even when `prev` did not set them.
+fn write_lowered(prev: &Lowered, next: &Lowered, clear: Disabled, tx: &mut Transaction<'_>, node: NodeId) {
+    if clear.transitions || prev.transitions() != next.transitions() {
         write_transitions(tx, node, next.transitions());
     }
-    if prev.animation != next.animation {
+    if clear.animations || prev.animation != next.animation {
         let spec = next.animation.and_then(preset_animation);
         write_animations(tx, node, spec.as_slice());
     }
     if prev.starting_pose != next.starting_pose {
         write_starting_pose(tx, node, next.starting_pose);
+    }
+}
+
+/// `nv.motion` fields a style explicitly disables (`transition-none`, `animate-none`) and that
+/// the node currently carries.
+#[derive(Clone, Copy, Default)]
+struct Disabled {
+    transitions: bool,
+    animations: bool,
+}
+
+impl Disabled {
+    fn of(spec: &MotionStyleSpec, tx: &Transaction<'_>, node: NodeId) -> Self {
+        let Some(row) = tx.store().try_row::<Motion>(node) else {
+            return Self::default();
+        };
+        Self {
+            transitions: matches!(spec.target, Some(TransitionTarget::None)) && !row.transitions().is_none(),
+            animations: matches!(spec.animation, Some(AnimationPreset::None)) && !row.animations().is_none(),
+        }
     }
 }
 
@@ -184,18 +206,13 @@ fn apply_motion_style(
     if prev == Some(spec) {
         return;
     }
-    let mut before = Lowered::of(prev);
-    let next = Lowered::of(Some(spec));
-    // `transition-none` clears transitions written by an earlier style layer or commit.
-    if matches!(spec.target, Some(TransitionTarget::None)) && tx.store().has::<Motion>(node) {
-        before.transition_count = usize::from(next.transition_count == 0);
-    }
-    write_lowered(&before, &next, tx, node);
+    let clear = Disabled::of(spec, tx, node);
+    write_lowered(&Lowered::of(prev), &Lowered::of(Some(spec)), clear, tx, node);
 }
 
 fn clear_motion_style(spec: &MotionStyleSpec, tx: &mut Transaction<'_>, node: NodeId) {
     if tx.store().has::<Motion>(node) {
-        write_lowered(&Lowered::of(Some(spec)), &Lowered::of(None), tx, node);
+        write_lowered(&Lowered::of(Some(spec)), &Lowered::of(None), Disabled::default(), tx, node);
     }
 }
 

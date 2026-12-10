@@ -233,7 +233,9 @@ impl SkiaFrameHook for MotionDriver {
                 self.untrack(id);
             }
         }
-        if !self.keyframes.is_empty() && !changes.resources_defined.is_empty() {
+        if !self.keyframes.is_empty()
+            && (!changes.resources_defined.is_empty() || !changes.resources_released.is_empty())
+        {
             self.keyframes.sync_all(store, self.preference);
         }
         let total_res_changed =
@@ -354,7 +356,7 @@ impl SkiaFrameHook for MotionDriver {
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
         changes.table(Motion::slot()).is_some()
-            || (!self.scroll_anims.is_empty()
+            || ((!self.scroll_anims.is_empty() || !self.keyframes.is_empty())
                 && (!changes.resources_defined.is_empty()
                     || !changes.resources_released.is_empty()))
     }
@@ -414,6 +416,7 @@ impl SkiaFrameHook for MotionDriver {
         self.rect_glides
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
         self.keyframes.sync_layout(layout_of, composite_dirty);
+        self.keyframes.flush_dirty(composite_dirty, paint_dirty);
         if !scroll_only {
             self.scroll_anims.sync_layout(
                 store,

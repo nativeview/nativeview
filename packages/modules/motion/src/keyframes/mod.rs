@@ -542,9 +542,9 @@ impl AnimationSpec {
     #[inline]
     pub fn timing(&self) -> AnimationTiming {
         AnimationTiming {
-            duration_s: self.duration_ms.0 as f32 / 1000.0,
-            delay_s: self.delay_ms.0 as f32 / 1000.0,
-            iterations: self.iteration_count.as_f32(),
+            duration_s: f64::from(self.duration_ms.0) / 1000.0,
+            delay_s: f64::from(self.delay_ms.0) / 1000.0,
+            iterations: f64::from(self.iteration_count.as_f32()),
             direction: self.direction,
             fill_mode: self.fill_mode,
         }

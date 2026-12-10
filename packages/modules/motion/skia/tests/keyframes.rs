@@ -9,7 +9,7 @@ use nativeview_backend_skia::SkiaBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_motion::{
     write_animations, write_starting_pose, write_transitions, AnimationPlayState, AnimationSpec,
-    EasingCurve, MotionPose, TransitionProperty, TransitionSpec,
+    EasingCurve, KeyframeStep, MotionPose, TransitionProperty, TransitionSpec,
 };
 use nativeview_motion_skia::MotionDriver;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
@@ -181,4 +181,28 @@ fn keyframe_ticks_allocate_nothing_while_running_or_paused() {
         }
     });
     assert_eq!(allocs, 0, "paused keyframe frames must not allocate");
+}
+
+#[test]
+fn mixed_paint_and_composite_keyframes_update_both_tiers() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut f, nodes) = Fixture::new(|tx| {
+        let n = sized(tx, 40.0);
+        tx.edit::<Visual>(n).opacity(1.0);
+        let spec = AnimationSpec::new(
+            "mixed",
+            1000,
+            [KeyframeStep::at(1.0).opacity(0.0).background(nativeview_abi::ColorRgba::rgb(255, 0, 0))],
+        )
+        .easing(EasingCurve::Linear);
+        write_animations(tx, n, &[spec]);
+        vec![n]
+    });
+    let n = nodes[0];
+    f.advance(500);
+    let op = f.opacity(n);
+    assert!((op - 0.5).abs() < 0.01, "composite tier follows a mixed animation, got {op}");
+    let bg = f.backend.animated_style(&f.store, n).expect("style").background;
+    // Transparent -> red interpolates premultiplied: halfway is red at half alpha.
+    assert!(bg.r == 255 && (i32::from(bg.a) - 128).abs() <= 2, "paint tier follows too, got {bg:?}");
 }

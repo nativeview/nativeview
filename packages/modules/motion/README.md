@@ -16,10 +16,12 @@ Physics-driven springs, eased transitions, and declarative animations (`nv.motio
 `nativeview-motion` is a pure-spec capability module with zero backend or platform dependencies.
 It provides closed-form spring physics ([`SpringSpec`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SpringSpec) / [`SpringState`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SpringState)), time-driven eased
 transitions ([`TimedTransition`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TimedTransition)), the zero-idle-CPU [`MotionClock`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionClock) track slab, premultiplied
-color and 2D transform interpolation, the published [`Motion`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Motion) (`nv.motion`) table with its flat
-[`Transitions`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Transitions) resource, and the zero-allocation [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook) driver for
-native hosts (`nativeview-motion-web` compiles transitions to CSS; `nativeview-motion-skia` and
-native shells drive them via `SurfaceRuntime`).
+color and 2D transform interpolation, and the published [`Motion`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Motion) (`nv.motion`) table with its
+flat resources: [`Transitions`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Transitions) (CSS `transition`), [`Animations`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Animations) (CSS `@keyframes` +
+`animation`), [`StartingPose`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=StartingPose) (CSS `@starting-style`), and [`ScrollAnimations`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ScrollAnimations). The
+zero-allocation [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook) plays them on native hosts through
+`SurfaceRuntime`, `nativeview-motion-skia` on Skia, and `nativeview-motion-web` compiles them
+to CSS.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-motion-dark.svg">
@@ -63,19 +65,54 @@ write_transitions(
 tx.commit_into(&mut ChangeSet::default());
 ```
 
+Play a keyframe animation and enter from a starting pose when the node is created:
+
+```rust
+use nativeview_motion::{
+    write_animations, write_starting_pose, write_transitions, AnimationSpec, MotionPose,
+    TransitionSpec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let spinner = tx.create();
+let card = tx.create();
+tx.set_children(NodeId::ROOT, &[spinner, card]);
+write_animations(&mut tx, spinner, &[AnimationSpec::spin()]);
+write_transitions(&mut tx, card, &[TransitionSpec::all(200)]);
+write_starting_pose(&mut tx, card, Some(MotionPose::new().opacity(0.0)));
+tx.commit_into(&mut ChangeSet::default());
+```
+
+With `feature = "style"`, `tw!("animate-spin")` / `TypedStyle::animate_spin()` and
+`starting:*` utilities lower to the same fields; with `feature = "view"`, `view_ext::NodeMotionExt`
+adds `.transition(...)`, `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`,
+and `.scroll_animation(...)` to `nativeview_view::Node`.
+
 ## Key Types & Modules
 
 - [`Motion`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Motion) (`nv.motion`), [`Transitions`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Transitions), [`TransitionSpec`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TransitionSpec), & [`TransitionProperty`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TransitionProperty) —
   declarative transitions published through `NodeStore` (7 `u32` words per spec).
+- [`AnimationSpec`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationSpec), [`KeyframeStep`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=KeyframeStep), [`Animations`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Animations), [`AnimationTiming`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationTiming), &
+  [`evaluate_animation`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=evaluate_animation) — `@keyframes` with delay, fractional or infinite iteration counts,
+  direction, fill mode, play state, per-step easing, percent translations, and a
+  [`ReducedMotionBehavior`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ReducedMotionBehavior) (`InstantEnd`, `Pause`, `FadeOnly`, `Keep`). Built-in presets:
+  [`AnimationSpec::spin`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationSpec%3A%3Aspin), [`AnimationSpec::pulse`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationSpec%3A%3Apulse), [`AnimationSpec::bounce`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationSpec%3A%3Abounce),
+  [`AnimationSpec::ping`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=AnimationSpec%3A%3Aping). Replacing an animation restarts it only when its `id` changes.
+- [`StartingPose`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=StartingPose) & [`MotionPose`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionPose) — a node created with a starting pose shows it on its first
+  frame and transitions to its authored values under its [`Transitions`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Transitions).
 - [`MotionClock`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionClock), [`MotionTrack`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionTrack), [`TimedTransition`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=TimedTransition), & [`MotionKey`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionKey) — zero-idle-CPU sorted
   animation slab with mid-flight velocity-preserving retargeting.
 - [`SpringSpec`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SpringSpec), [`SpringState`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=SpringState), [`EasingCurve`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=EasingCurve), & [`MotionPreference`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionPreference) — closed-form spring
   and cubic-bezier/step easing with `prefers-reduced-motion` support.
-- [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook), [`DeclarativeMotionHandle`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionHandle), [`MotionPose`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionPose), &
-  [`MotionRuntimeTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionRuntimeTickHook) — `FrameTickHook` adapters for `SurfaceRuntime`.
+- [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook), [`DeclarativeMotionHandle`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionHandle), & [`MotionRuntimeTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionRuntimeTickHook) —
+  `FrameTickHook` adapters for `SurfaceRuntime`.
 - [`engine`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine) — the channel state machine shared by [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook) and the Skia
-  `MotionDriver`: [`engine::NodeChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine::NodeChannels) (colors, radius, opacity, transform) and
-  [`engine::RectChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine::RectChannels) (anchored layout rect), keeping spring velocity across retargets.
+  `MotionDriver`: [`engine::NodeChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine%3A%3ANodeChannels) (colors, radius, opacity, transform),
+  [`engine::RectChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine%3A%3ARectChannels) (anchored layout rect), and [`engine::KeyframePlayer`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine%3A%3AKeyframePlayer)
+  (`@keyframes` clocks), keeping spring velocity across retargets and allocating nothing per
+  frame.
 - [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
 
 ## License

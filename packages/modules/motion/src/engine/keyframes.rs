@@ -15,11 +15,14 @@ use super::node::{ChannelMask, ChannelValues};
 
 const ALL_BITS: u16 = KeyframeChannel::ALL_BITS;
 
+/// One animation's clock. `f64` seconds keep sub-frame precision for infinite animations.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Clock {
     id: Key64,
-    elapsed_s: f32,
+    elapsed_s: f64,
 }
+
+const _: () = assert!(core::mem::size_of::<Clock>() == 16);
 
 /// What one animation contributes under the current preference.
 #[derive(Debug, Clone, Copy)]
@@ -32,14 +35,15 @@ struct Effect {
     running: bool,
 }
 
-fn effect_of(spec: AnimationSpecView<'_>, elapsed_s: f32, pref: MotionPreference) -> Effect {
+fn effect_of(spec: AnimationSpecView<'_>, elapsed_s: f64, pref: MotionPreference) -> Effect {
     let timing = spec.timing();
     let channels = spec.channel_mask();
     let (t, filter, advances) = if pref.is_reduced() {
         match spec.reduced_motion() {
+            // Finite animations jump to their end (visible only when they fill forwards);
+            // infinite ones are removed. `nativeview-motion-web` applies the same rule.
             ReducedMotionBehavior::InstantEnd => {
-                let end = timing.end_s();
-                let progress = end.is_finite().then(|| timing.progress_at(end)).flatten();
+                let progress = (!timing.is_infinite()).then(|| timing.progress_at(timing.end_s())).flatten();
                 return Effect { progress, filter: ALL_BITS, running: false };
             }
             ReducedMotionBehavior::Pause => (elapsed_s, ALL_BITS, false),
@@ -115,6 +119,8 @@ impl KeyframePlayer {
     /// Animations whose `id` was already playing keep their clock; new ids start at `0`.
     /// Allocates only when the list grows.
     pub fn set_words(&mut self, words: &[u32], pref: MotionPreference) -> KeyframeChange {
+        // An empty list (`[0]`) is the same as no animations.
+        let words = if words == [0] { &[][..] } else { words };
         if self.words == words && self.pref == pref {
             return KeyframeChange::default();
         }
@@ -129,12 +135,8 @@ impl KeyframePlayer {
             let view = AnimationsView::from_validated(&self.words);
             for spec in view.iter() {
                 let id = spec.id();
-                let kept = self.previous.iter_mut().find(|c| c.id == id).map(|c| {
-                    // Each previous clock continues at most one animation.
-                    let elapsed = c.elapsed_s;
-                    c.id = Key64(0);
-                    elapsed
-                });
+                // Each previous clock continues at most one animation.
+                let kept = self.previous.iter().position(|c| c.id == id).map(|i| self.previous.remove(i).elapsed_s);
                 self.clocks.push(Clock { id, elapsed_s: kept.unwrap_or(0.0) });
             }
             self.previous.clear();
@@ -177,20 +179,25 @@ impl KeyframePlayer {
         self.percent = percent;
     }
 
-    /// Advances every running clock by `dt_s` seconds.
+    /// Advances every running clock by `dt_s` seconds. `moved` is set only when a visible
+    /// animation's sampled progress changed (frames spent inside a delay or a held fill do not
+    /// republish).
     pub fn step(&mut self, dt_s: f32) -> KeyframeChange {
         if !self.running || !(dt_s.is_finite() && dt_s > 0.0) {
             return KeyframeChange::default();
         }
         let view = AnimationsView::from_validated(&self.words);
+        let mut moved = false;
         for (spec, clock) in view.iter().zip(self.clocks.iter_mut()) {
-            if effect_of(spec, clock.elapsed_s, self.pref).running {
-                clock.elapsed_s += dt_s;
+            let before = effect_of(spec, clock.elapsed_s, self.pref);
+            if before.running {
+                clock.elapsed_s += f64::from(dt_s);
+                moved |= effect_of(spec, clock.elapsed_s, self.pref).progress != before.progress;
             }
         }
         let before = self.visible;
         self.refresh();
-        KeyframeChange { moved: true, ended: before.without(self.visible) }
+        KeyframeChange { moved: moved || before != self.visible, ended: before.without(self.visible) }
     }
 
     /// `base` with every channel in `only` that an animation currently writes replaced, in list
