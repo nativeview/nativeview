@@ -111,6 +111,7 @@ nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-example-kitchen-sink-app = { workspace = true }
+nativeview-ui = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
 
