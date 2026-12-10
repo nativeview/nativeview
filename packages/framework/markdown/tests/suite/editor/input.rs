@@ -313,3 +313,22 @@ fn preview_task_checkboxes_edit_the_source_as_undoable_commands() {
     h.press("ed-undo");
     assert_eq!(last(&log), "- [ ] a\n```\n- [ ] code\n```\n- [ ] 🚀 b");
 }
+
+#[test]
+fn split_textarea_fills_its_pane_when_the_preview_is_taller() {
+    // A preview taller than the 140 pt textarea minimum stretches the split row; the textarea must
+    // fill its pane instead of leaving the source clipped above blank space.
+    let source = (0..24).map(|i| format!("- [ ] item {i}\n")).collect::<String>();
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let h = Harness::new(move || editor(&source, &log).initial_mode(MarkdownInputMode::Split));
+    let (_, pane_h) = h.size("ed-textarea", true);
+    let (_, area_h) = h.size("ed-textarea", false);
+    assert!(pane_h > 300.0, "preview should stretch the split row, got {pane_h}");
+    assert!((area_h - pane_h).abs() < 0.5, "textarea {area_h} must fill its pane {pane_h}");
+
+    // A short source keeps the textarea minimum in Write mode.
+    let log: Log = Rc::new(RefCell::new(Vec::new()));
+    let h = Harness::new(move || editor("short", &log).initial_mode(MarkdownInputMode::Write));
+    let (_, area_h) = h.size("ed-textarea", false);
+    assert!((139.5..200.0).contains(&area_h), "write-mode textarea keeps its minimum, got {area_h}");
+}

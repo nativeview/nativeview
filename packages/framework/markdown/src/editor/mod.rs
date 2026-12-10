@@ -301,8 +301,11 @@ pub fn MarkdownInput(
                         })))
                         .nv_style(move || {
                             let theme = use_theme();
+                            // Fills its pane, which a split row stretches to the preview's height;
+                            // longer sources scroll inside the textarea.
                             let mut st = TypedStyle::new()
                                 .width_pct(100.0)
+                                .flex_grow(1.0)
                                 .min_height_px(theme.scaled_control_px(140.0))
                                 .padding(theme.scaled_control_px(10.0))
                                 .font_size(theme.typography.code.size)

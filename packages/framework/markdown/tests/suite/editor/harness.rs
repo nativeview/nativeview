@@ -135,6 +135,16 @@ impl Harness {
         (!ids.is_empty()).then_some(ids)
     }
 
+    /// Laid-out `(width, height)` of the node with `test_id` (or its parent with `parent`).
+    pub(super) fn size(&self, test_id: &str, parent: bool) -> (f32, f32) {
+        let mut id = self.id(test_id);
+        if parent {
+            id = self.store().parent(id).expect("parent");
+        }
+        let r = self.backend.layout_of(id).expect("laid out");
+        (r.width, r.height)
+    }
+
     pub(super) fn text_of(&self, test_id: &str) -> String {
         let mut out = String::new();
         let mut stack = vec![self.id(test_id)];
