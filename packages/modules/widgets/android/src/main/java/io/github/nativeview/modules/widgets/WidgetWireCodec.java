@@ -301,6 +301,168 @@ public final class WidgetWireCodec {
         return new WidgetTypes.HttpActionCompletion(opId, reloadKind, httpStatus, errKind, body);
     }
 
+    public static byte[] encodeLiveActivityStartRequest(WidgetTypes.LiveActivityStartRequest req) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putStr(req.kind);
+        w.putStr(req.instanceId);
+        w.putU64(req.rev);
+        w.putBytes(req.stateBytes());
+        putOptI64(w, req.staleDateEpochS);
+        w.putF64(req.relevanceScore);
+        putOptLiveActivitySummary(w, req.summary);
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.LiveActivityStartRequest decodeLiveActivityStartRequest(byte[] bytes) {
+        if (bytes == null) {
+            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityStartRequest wire bytes");
+        }
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final String kind = r.readStr();
+        final String instanceId = r.readStr();
+        final long rev = r.readU64();
+        final byte[] stateBytes = r.readBytes();
+        final Long staleDateEpochS = readOptI64(r);
+        final double relevanceScore = r.readF64();
+        final WidgetTypes.LiveActivitySummary summary = readOptLiveActivitySummary(r);
+        r.requireEnd();
+        return new WidgetTypes.LiveActivityStartRequest(
+                kind, instanceId, rev, stateBytes, staleDateEpochS, relevanceScore, summary);
+    }
+
+    public static byte[] encodeLiveActivityUpdateRequest(WidgetTypes.LiveActivityUpdateRequest req) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putStr(req.activityId);
+        w.putU64(req.rev);
+        w.putBytes(req.stateBytes());
+        putOptI64(w, req.staleDateEpochS);
+        w.putF64(req.relevanceScore);
+        putOptLiveActivitySummary(w, req.summary);
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.LiveActivityUpdateRequest decodeLiveActivityUpdateRequest(byte[] bytes) {
+        if (bytes == null) {
+            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityUpdateRequest wire bytes");
+        }
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final String activityId = r.readStr();
+        final long rev = r.readU64();
+        final byte[] stateBytes = r.readBytes();
+        final Long staleDateEpochS = readOptI64(r);
+        final double relevanceScore = r.readF64();
+        final WidgetTypes.LiveActivitySummary summary = readOptLiveActivitySummary(r);
+        r.requireEnd();
+        return new WidgetTypes.LiveActivityUpdateRequest(
+                activityId, rev, stateBytes, staleDateEpochS, relevanceScore, summary);
+    }
+
+    public static byte[] encodeLiveActivityEndRequest(WidgetTypes.LiveActivityEndRequest req) {
+        final WireCodec.Writer w = new WireCodec.Writer();
+        w.putStr(req.activityId);
+        w.putU64(req.finalRev);
+        w.putBytes(req.finalStateBytes());
+        w.putU8(req.dismissalPolicy);
+        putOptI64(w, req.dismissAfterEpochS);
+        putOptLiveActivitySummary(w, req.summary);
+        return w.toByteArray();
+    }
+
+    public static WidgetTypes.LiveActivityEndRequest decodeLiveActivityEndRequest(byte[] bytes) {
+        if (bytes == null) {
+            throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "null LiveActivityEndRequest wire bytes");
+        }
+        final WireCodec.Reader r = new WireCodec.Reader(bytes);
+        final String activityId = r.readStr();
+        final long finalRev = r.readU64();
+        final byte[] finalStateBytes = r.readBytes();
+        final int dismissalPolicy = r.readU8();
+        if (!WidgetTypes.LiveActivityDismissalPolicy.isValid(dismissalPolicy)) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "invalid LiveActivityDismissalPolicy: " + dismissalPolicy);
+        }
+        final Long dismissAfterEpochS = readOptI64(r);
+        final WidgetTypes.LiveActivitySummary summary = readOptLiveActivitySummary(r);
+        r.requireEnd();
+        return new WidgetTypes.LiveActivityEndRequest(
+                activityId, finalRev, finalStateBytes, dismissalPolicy, dismissAfterEpochS, summary);
+    }
+
+    private static void putOptLiveActivitySummary(WireCodec.Writer w, WidgetTypes.LiveActivitySummary summary) {
+        if (summary == null) {
+            w.putBool(false);
+            return;
+        }
+        w.putBool(true);
+        w.putStr(summary.title);
+        putOptStr(w, summary.subtitle);
+        putOptStr(w, summary.shortCriticalText);
+        if (summary.progress != null) {
+            w.putBool(true);
+            w.putF32(summary.progress);
+        } else {
+            w.putBool(false);
+        }
+        if (summary.accentRgba != null) {
+            w.putBool(true);
+            w.putU32(summary.accentRgba);
+        } else {
+            w.putBool(false);
+        }
+        if (summary.segments.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "live activity segments exceed cap: " + summary.segments.size());
+        }
+        w.putU32(summary.segments.size());
+        for (WidgetTypes.LiveActivitySegment seg : summary.segments) {
+            w.putU32(seg.length);
+            w.putU32(seg.colorRgba);
+        }
+    }
+
+    private static WidgetTypes.LiveActivitySummary readOptLiveActivitySummary(WireCodec.Reader r) {
+        r.enterDepth();
+        try {
+            if (!r.readBool()) {
+                return null;
+            }
+            final String title = r.readStr();
+            final String subtitle = readOptStr(r);
+            final String shortCriticalText = readOptStr(r);
+            final Float progress = r.readBool() ? r.readF32() : null;
+            final Integer accentRgba = r.readBool() ? r.readU32() : null;
+            final int segCount = readBoundedCount(r, 8);
+            final List<WidgetTypes.LiveActivitySegment> segments = new ArrayList<>(Math.min(segCount, 64));
+            for (int i = 0; i < segCount; i++) {
+                final int length = r.readU32();
+                final int colorRgba = r.readU32();
+                segments.add(new WidgetTypes.LiveActivitySegment(length, colorRgba));
+            }
+            return new WidgetTypes.LiveActivitySummary(
+                    title, subtitle, shortCriticalText, progress, accentRgba, segments);
+        } finally {
+            r.leaveDepth();
+        }
+    }
+
+    private static void putOptI64(WireCodec.Writer w, Long value) {
+        if (value != null) {
+            w.putBool(true);
+            w.putI64(value);
+        } else {
+            w.putBool(false);
+        }
+    }
+
+    private static Long readOptI64(WireCodec.Reader r) {
+        r.enterDepth();
+        try {
+            return r.readBool() ? r.readI64() : null;
+        } finally {
+            r.leaveDepth();
+        }
+    }
+
     private static void putOpId(WireCodec.Writer w, WidgetTypes.OpId opId) {
         w.putU64(opId.hlcNs);
         w.putU32(opId.logicalSeq);

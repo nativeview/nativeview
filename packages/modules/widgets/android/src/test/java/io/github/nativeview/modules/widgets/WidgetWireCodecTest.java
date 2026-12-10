@@ -130,4 +130,75 @@ public final class WidgetWireCodecTest {
         assertThrows(IllegalArgumentException.class, () -> new WidgetTypes.HttpActionCompletion(
                 WidgetTypes.OpId.ZERO, "todos", 200, 99, new byte[0]));
     }
+
+    @Test
+    public void liveActivityRequestsAndSummaryRoundtripAndRejectMalformedWire() {
+        assertEquals(0xFF2563EB, WidgetTypes.packedRgbaToArgb(0x2563EBFF));
+        assertEquals(0x80F59E0B, WidgetTypes.packedRgbaToArgb(0xF59E0B80));
+        assertEquals(0x00000000, WidgetTypes.packedRgbaToArgb(0x00000000));
+
+        final WidgetTypes.LiveActivitySummary summary = new WidgetTypes.LiveActivitySummary(
+                "Golden Hour",
+                "Sunset in 24 min",
+                "24m",
+                0.72f,
+                0xF59E0BFF,
+                Arrays.asList(
+                        new WidgetTypes.LiveActivitySegment(65, 0x2563EBFF),
+                        new WidgetTypes.LiveActivitySegment(35, 0xE2E8F0FF)));
+
+        final WidgetTypes.LiveActivityStartRequest start = new WidgetTypes.LiveActivityStartRequest(
+                "daytime", "home", 1L, new byte[] {1, 2, 3}, 1700003600L, 90.5, summary);
+        final WidgetTypes.LiveActivityStartRequest decStart =
+                WidgetWireCodec.decodeLiveActivityStartRequest(WidgetWireCodec.encodeLiveActivityStartRequest(start));
+        assertEquals("daytime", decStart.kind);
+        assertEquals("home", decStart.instanceId);
+        assertEquals(1L, decStart.rev);
+        assertArrayEquals(new byte[] {1, 2, 3}, decStart.stateBytes());
+        assertEquals(Long.valueOf(1700003600L), decStart.staleDateEpochS);
+        assertEquals(90.5, decStart.relevanceScore);
+        assertEquals(summary, decStart.summary);
+
+        final WidgetTypes.LiveActivityUpdateRequest update = new WidgetTypes.LiveActivityUpdateRequest(
+                "daytime:home", 2L, new byte[] {4, 5}, null, 50.0, null);
+        final WidgetTypes.LiveActivityUpdateRequest decUpdate =
+                WidgetWireCodec.decodeLiveActivityUpdateRequest(WidgetWireCodec.encodeLiveActivityUpdateRequest(update));
+        assertEquals("daytime:home", decUpdate.activityId);
+        assertEquals(2L, decUpdate.rev);
+        assertArrayEquals(new byte[] {4, 5}, decUpdate.stateBytes());
+        assertNull(decUpdate.staleDateEpochS);
+        assertNull(decUpdate.summary);
+
+        for (int policy : new int[] {
+                WidgetTypes.LiveActivityDismissalPolicy.DEFAULT,
+                WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE,
+                WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE}) {
+            final Long dismissAt = policy == WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE ? 1700007200L : null;
+            final WidgetTypes.LiveActivityEndRequest end = new WidgetTypes.LiveActivityEndRequest(
+                    "daytime:home", 3L, new byte[] {9}, policy, dismissAt, summary);
+            final WidgetTypes.LiveActivityEndRequest decEnd =
+                    WidgetWireCodec.decodeLiveActivityEndRequest(WidgetWireCodec.encodeLiveActivityEndRequest(end));
+            assertEquals("daytime:home", decEnd.activityId);
+            assertEquals(3L, decEnd.finalRev);
+            assertArrayEquals(new byte[] {9}, decEnd.finalStateBytes());
+            assertEquals(policy, decEnd.dismissalPolicy);
+            assertEquals(dismissAt, decEnd.dismissAfterEpochS);
+            assertEquals(summary, decEnd.summary);
+        }
+
+        // Invalid dismissal policy discriminant (3) is rejected with CODEC error.
+        final byte[] badEnd = WidgetWireCodec.encodeLiveActivityEndRequest(new WidgetTypes.LiveActivityEndRequest(
+                "a", 1L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.DEFAULT, null, null));
+        // Layout: u32(1) + 'a' (5B) + u64(8B) + u32(0) (4B) = offset 17 is dismissal_policy u8.
+        badEnd[17] = 3;
+        final io.github.nativeview.host.WireCodec.DirectException ex = assertThrows(
+                io.github.nativeview.host.WireCodec.DirectException.class,
+                () -> WidgetWireCodec.decodeLiveActivityEndRequest(badEnd));
+        assertEquals(io.github.nativeview.host.WireCodec.ModStatus.CODEC.code, ex.statusCode());
+
+        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class,
+                () -> WidgetWireCodec.decodeLiveActivityStartRequest(null));
+        assertThrows(io.github.nativeview.host.WireCodec.DirectException.class,
+                () -> WidgetWireCodec.decodeLiveActivityUpdateRequest(new byte[] {1, 2}));
+    }
 }

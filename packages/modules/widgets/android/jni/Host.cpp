@@ -5,12 +5,14 @@
 
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/host/jni.hpp>
+#include <nv/host/wire_codec.hpp>
 #include <nv/widgets/WidgetsHybridSpec.generated.hpp>
 
 #include <charconv>
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,7 +31,11 @@ class WidgetsHostJavaBridge {
     reload_ = env->GetStaticMethodID(cls, "reloadTimelinesFromNative", "(J[B)I");
     active_ = env->GetStaticMethodID(cls, "activeWidgetsFromNative", "(J)[Ljava/lang/String;");
     dir_ = env->GetStaticMethodID(cls, "sharedContainerDirFromNative", "(J)Ljava/lang/String;");
-    if (reload_ == nullptr || active_ == nullptr || dir_ == nullptr) {
+    start_live_ = env->GetStaticMethodID(cls, "startLiveActivityFromNative", "(J[B[I)Ljava/lang/String;");
+    update_live_ = env->GetStaticMethodID(cls, "updateLiveActivityFromNative", "(J[B)I");
+    end_live_ = env->GetStaticMethodID(cls, "endLiveActivityFromNative", "(J[B)I");
+    if (reload_ == nullptr || active_ == nullptr || dir_ == nullptr ||
+        start_live_ == nullptr || update_live_ == nullptr || end_live_ == nullptr) {
       env->ExceptionClear();
       return false;
     }
@@ -129,7 +135,103 @@ class WidgetsHostJavaBridge {
     return dir;
   }
 
+  std::string start_live_activity(uint64_t surface_token, std::span<const uint8_t> req_wire) {
+    JNIEnv* env = nullptr;
+    jclass cls = nullptr;
+    jmethodID mid = nullptr;
+    if (!acquire(env, cls, start_live_, mid)) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
+    }
+    jbyteArray req_arr = to_byte_array(env, req_wire);
+    if (req_arr == nullptr) {
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to allocate request wire byte array");
+    }
+    jintArray status_arr = env->NewIntArray(1);
+    if (status_arr == nullptr) {
+      env->DeleteLocalRef(req_arr);
+      env->ExceptionClear();
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to allocate status int array");
+    }
+    const jint init_status = NV_MOD_INTERNAL_ERROR;
+    env->SetIntArrayRegion(status_arr, 0, 1, &init_status);
+
+    auto* j_res = static_cast<jstring>(
+        env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token), req_arr, status_arr));
+    env->DeleteLocalRef(req_arr);
+
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      env->DeleteLocalRef(status_arr);
+      if (j_res != nullptr) env->DeleteLocalRef(j_res);
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "startLiveActivityFromNative threw exception");
+    }
+
+    jint status = NV_MOD_INTERNAL_ERROR;
+    env->GetIntArrayRegion(status_arr, 0, 1, &status);
+    env->DeleteLocalRef(status_arr);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      if (j_res != nullptr) env->DeleteLocalRef(j_res);
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "startLiveActivityFromNative status read failed");
+    }
+
+    std::string text;
+    if (j_res != nullptr) {
+      text = nv::host::jni::utf8_of(env, j_res);
+      env->DeleteLocalRef(j_res);
+    }
+    if (status < 0) {
+      throw nv::host::DirectError(
+          static_cast<int32_t>(status),
+          text.empty() ? "NvWidgetsHost.startLiveActivity failed" : text);
+    }
+    return text;
+  }
+
+  int32_t update_live_activity(uint64_t surface_token, std::span<const uint8_t> req_wire) noexcept {
+    return call_live_status_method(surface_token, update_live_, req_wire);
+  }
+
+  int32_t end_live_activity(uint64_t surface_token, std::span<const uint8_t> req_wire) noexcept {
+    return call_live_status_method(surface_token, end_live_, req_wire);
+  }
+
  private:
+  static jbyteArray to_byte_array(JNIEnv* env, std::span<const uint8_t> bytes) noexcept {
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(bytes.size()));
+    if (arr == nullptr) {
+      env->ExceptionClear();
+      return nullptr;
+    }
+    if (!bytes.empty()) {
+      env->SetByteArrayRegion(
+          arr, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(arr);
+        return nullptr;
+      }
+    }
+    return arr;
+  }
+
+  int32_t call_live_status_method(
+      uint64_t surface_token, jmethodID target_mid, std::span<const uint8_t> req_wire) noexcept {
+    JNIEnv* env = nullptr;
+    jclass cls = nullptr;
+    jmethodID mid = nullptr;
+    if (!acquire(env, cls, target_mid, mid)) return NV_MOD_UNSUPPORTED;
+    jbyteArray req_arr = to_byte_array(env, req_wire);
+    if (req_arr == nullptr) return NV_MOD_INTERNAL_ERROR;
+    const jint rc = env->CallStaticIntMethod(cls, mid, static_cast<jlong>(surface_token), req_arr);
+    env->DeleteLocalRef(req_arr);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      return NV_MOD_INTERNAL_ERROR;
+    }
+    return static_cast<int32_t>(rc);
+  }
+
   bool acquire(JNIEnv*& env_out, jclass& cls_out, jmethodID src_mid, jmethodID& mid_out) noexcept {
     JavaVM* vm = nullptr;
     {
@@ -149,6 +251,9 @@ class WidgetsHostJavaBridge {
   jmethodID reload_ = nullptr;
   jmethodID active_ = nullptr;
   jmethodID dir_ = nullptr;
+  jmethodID start_live_ = nullptr;
+  jmethodID update_live_ = nullptr;
+  jmethodID end_live_ = nullptr;
 };
 
 class AndroidWidgetsHost final : public nv::hybrid::HybridWidgetsHostHost {
@@ -166,16 +271,36 @@ class AndroidWidgetsHost final : public nv::hybrid::HybridWidgetsHostHost {
     return java.shared_container_dir(surface.surface_id);
   }
 
-  std::string startLiveActivity(NvSurfaceToken, const nv::hybrid::LiveActivityStartRequest&) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "Live Activities are unsupported on Android");
+  std::string startLiveActivity(
+      NvSurfaceToken surface, const nv::hybrid::LiveActivityStartRequest& req) override {
+    nv::host::WireWriter w;
+    req.encode_wire(w);
+    if (!w.ok()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "failed to encode LiveActivityStartRequest");
+    }
+    return java.start_live_activity(surface.surface_id, w.bytes());
   }
 
-  void updateLiveActivity(NvSurfaceToken, const nv::hybrid::LiveActivityUpdateRequest&) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "Live Activities are unsupported on Android");
+  void updateLiveActivity(
+      NvSurfaceToken surface, const nv::hybrid::LiveActivityUpdateRequest& req) override {
+    nv::host::WireWriter w;
+    req.encode_wire(w);
+    if (!w.ok()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "failed to encode LiveActivityUpdateRequest");
+    }
+    const int32_t rc = java.update_live_activity(surface.surface_id, w.bytes());
+    if (rc < 0) throw nv::host::DirectError(rc, "NvWidgetsHost.updateLiveActivity failed");
   }
 
-  void endLiveActivity(NvSurfaceToken, const nv::hybrid::LiveActivityEndRequest&) override {
-    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "Live Activities are unsupported on Android");
+  void endLiveActivity(
+      NvSurfaceToken surface, const nv::hybrid::LiveActivityEndRequest& req) override {
+    nv::host::WireWriter w;
+    req.encode_wire(w);
+    if (!w.ok()) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "failed to encode LiveActivityEndRequest");
+    }
+    const int32_t rc = java.end_live_activity(surface.surface_id, w.bytes());
+    if (rc < 0) throw nv::host::DirectError(rc, "NvWidgetsHost.endLiveActivity failed");
   }
 
   WidgetsHostJavaBridge java;

@@ -29,11 +29,22 @@ public final class NvWidgetsHost {
     private static volatile boolean nativeRegistered;
 
     private final Context appContext;
+    private final NvLiveUpdateManager liveUpdateManager;
 
     public NvWidgetsHost(Context context) {
+        this(context, new NvLiveUpdateManager(context));
+    }
+
+    public NvWidgetsHost(Context context, NvLiveUpdateManager liveUpdateManager) {
         Objects.requireNonNull(context, "context");
         final Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
+        this.liveUpdateManager = Objects.requireNonNull(liveUpdateManager, "liveUpdateManager");
+    }
+
+    /** Returns the Android Live Updates manager backing this host's Live Activity methods. */
+    public NvLiveUpdateManager liveUpdateManager() {
+        return liveUpdateManager;
     }
 
     /** Registers this host with {@code libnv_runtime} via {@code Host.cpp}. */
@@ -137,22 +148,25 @@ public final class NvWidgetsHost {
         return resolveSharedContainerDir(appContext);
     }
 
-    /** Live Activities are iOS ActivityKit-only; Android reports honest {@code UNSUPPORTED}. */
+    /** Starts an Android Live Update (API 36+ {@code Notification.ProgressStyle} or ongoing fallback). */
     public String startLiveActivity(long surfaceToken, byte[] requestWireBytes) {
-        throw new WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code, "Live Activities are unsupported on Android");
+        final WidgetTypes.LiveActivityStartRequest req =
+                WidgetWireCodec.decodeLiveActivityStartRequest(requestWireBytes);
+        return liveUpdateManager.startLiveActivity(req);
     }
 
-    /** Live Activities are iOS ActivityKit-only; Android reports honest {@code UNSUPPORTED}. */
+    /** Updates an active Android Live Update notification in place. */
     public void updateLiveActivity(long surfaceToken, byte[] requestWireBytes) {
-        throw new WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code, "Live Activities are unsupported on Android");
+        final WidgetTypes.LiveActivityUpdateRequest req =
+                WidgetWireCodec.decodeLiveActivityUpdateRequest(requestWireBytes);
+        liveUpdateManager.updateLiveActivity(req);
     }
 
-    /** Live Activities are iOS ActivityKit-only; Android reports honest {@code UNSUPPORTED}. */
+    /** Ends an active Android Live Update notification honoring its dismissal policy. */
     public void endLiveActivity(long surfaceToken, byte[] requestWireBytes) {
-        throw new WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code, "Live Activities are unsupported on Android");
+        final WidgetTypes.LiveActivityEndRequest req =
+                WidgetWireCodec.decodeLiveActivityEndRequest(requestWireBytes);
+        liveUpdateManager.endLiveActivity(req);
     }
 
     // ---- JNI bridge to Host.cpp (generated HybridWidgetsHostHost) -----------------
@@ -197,5 +211,54 @@ public final class NvWidgetsHost {
     static String sharedContainerDirFromNative(long surfaceToken) {
         final NvWidgetsHost host = registeredHost;
         return host == null ? null : host.sharedContainerDir(surfaceToken);
+    }
+
+    /**
+     * JNI entry point for {@code Host.cpp}: writes {@code NvModStatus} into {@code outStatus[0]} and returns
+     * the assigned {@code activity_id} on success, or an error message on failure.
+     */
+    static String startLiveActivityFromNative(long surfaceToken, byte[] requestWireBytes, int[] outStatus) {
+        final NvWidgetsHost host = registeredHost;
+        if (host == null) {
+            if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.UNSUPPORTED.code;
+            return "NvWidgetsHost is not registered";
+        }
+        try {
+            final String activityId = host.startLiveActivity(surfaceToken, requestWireBytes);
+            if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.OK.code;
+            return activityId;
+        } catch (WireCodec.DirectException e) {
+            if (outStatus != null && outStatus.length > 0) outStatus[0] = e.statusCode();
+            return e.getMessage();
+        } catch (Throwable t) {
+            if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.INTERNAL_ERROR.code;
+            return t.getMessage();
+        }
+    }
+
+    static int updateLiveActivityFromNative(long surfaceToken, byte[] requestWireBytes) {
+        final NvWidgetsHost host = registeredHost;
+        if (host == null) return WireCodec.ModStatus.UNSUPPORTED.code;
+        try {
+            host.updateLiveActivity(surfaceToken, requestWireBytes);
+            return WireCodec.ModStatus.OK.code;
+        } catch (WireCodec.DirectException e) {
+            return e.statusCode();
+        } catch (Throwable t) {
+            return WireCodec.ModStatus.INTERNAL_ERROR.code;
+        }
+    }
+
+    static int endLiveActivityFromNative(long surfaceToken, byte[] requestWireBytes) {
+        final NvWidgetsHost host = registeredHost;
+        if (host == null) return WireCodec.ModStatus.UNSUPPORTED.code;
+        try {
+            host.endLiveActivity(surfaceToken, requestWireBytes);
+            return WireCodec.ModStatus.OK.code;
+        } catch (WireCodec.DirectException e) {
+            return e.statusCode();
+        } catch (Throwable t) {
+            return WireCodec.ModStatus.INTERNAL_ERROR.code;
+        }
     }
 }

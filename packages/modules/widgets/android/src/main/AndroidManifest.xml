@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Normal (non-runtime) permission enabling Android 16+ promoted Live Update notifications. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+
     <application>
         <receiver
             android:name=".NvWidgetActionReceiver"

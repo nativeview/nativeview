@@ -20,6 +20,14 @@ public final class WidgetTypes {
     /** Maximum serialized byte length of a canonical {@code WidgetActionPayload} resource. */
     public static final int MAX_ACTION_PAYLOAD_BYTES = 4_096;
 
+    /** Maximum byte length of {@code LiveActivityStartRequest.state_bytes} / {@code final_state_bytes}. */
+    public static final int MAX_LIVE_ACTIVITY_STATE_BYTES = 2_400;
+
+    /** Converts a spec-packed {@code 0xRRGGBBAA} color into Android {@code 0xAARRGGBB}. */
+    public static int packedRgbaToArgb(int rgba) {
+        return ((rgba & 0xFF) << 24) | ((rgba >>> 8) & 0x00FF_FFFF);
+    }
+
     /** {@code WidgetStyle::style_flags} bits matching {@code nativeview_widgets::tables}. */
     public static final int WIDGET_STYLE_ACCENTABLE = 1 << 0;
     public static final int WIDGET_STYLE_PRIVACY_SENSITIVE = 1 << 1;
@@ -373,6 +381,185 @@ public final class WidgetTypes {
         public String toString() {
             return "ActiveWidgetInfo{kind=" + kind + ", family=" + family
                     + ", instanceId=" + instanceId + ", configId=" + configId + '}';
+        }
+    }
+
+    /** Dismissal timing policy matching {@code WidgetsHostSpec::LiveActivityDismissalPolicy}. */
+    public static final class LiveActivityDismissalPolicy {
+        private LiveActivityDismissalPolicy() {}
+
+        public static final int DEFAULT = 0;
+        public static final int IMMEDIATE = 1;
+        public static final int AFTER_DATE = 2;
+
+        public static boolean isValid(int value) {
+            return value == DEFAULT || value == IMMEDIATE || value == AFTER_DATE;
+        }
+    }
+
+    /** One colored progress segment matching {@code WidgetsHostSpec::LiveActivitySegment}. */
+    public static final class LiveActivitySegment {
+        public final int length;
+        public final int colorRgba;
+
+        public LiveActivitySegment(int length, int colorRgba) {
+            this.length = length;
+            this.colorRgba = colorRgba;
+        }
+
+        public int toAndroidArgb() {
+            return packedRgbaToArgb(colorRgba);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof LiveActivitySegment)) return false;
+            final LiveActivitySegment other = (LiveActivitySegment) o;
+            return length == other.length && colorRgba == other.colorRgba;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(length, colorRgba);
+        }
+    }
+
+    /** Structured summary matching {@code WidgetsHostSpec::LiveActivitySummary}. */
+    public static final class LiveActivitySummary {
+        public final String title;
+        public final String subtitle;
+        public final String shortCriticalText;
+        public final Float progress;
+        public final Integer accentRgba;
+        public final List<LiveActivitySegment> segments;
+
+        public LiveActivitySummary(
+                String title,
+                String subtitle,
+                String shortCriticalText,
+                Float progress,
+                Integer accentRgba,
+                List<LiveActivitySegment> segments) {
+            this.title = Objects.requireNonNull(title, "title");
+            this.subtitle = subtitle;
+            this.shortCriticalText = shortCriticalText;
+            this.progress = progress;
+            this.accentRgba = accentRgba;
+            this.segments = segments == null
+                    ? Collections.emptyList()
+                    : Collections.unmodifiableList(new ArrayList<>(segments));
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof LiveActivitySummary)) return false;
+            final LiveActivitySummary other = (LiveActivitySummary) o;
+            return title.equals(other.title)
+                    && Objects.equals(subtitle, other.subtitle)
+                    && Objects.equals(shortCriticalText, other.shortCriticalText)
+                    && Objects.equals(progress, other.progress)
+                    && Objects.equals(accentRgba, other.accentRgba)
+                    && segments.equals(other.segments);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(title, subtitle, shortCriticalText, progress, accentRgba, segments);
+        }
+    }
+
+    /** Request matching {@code WidgetsHostSpec::LiveActivityStartRequest}. */
+    public static final class LiveActivityStartRequest {
+        public final String kind;
+        public final String instanceId;
+        public final long rev;
+        private final byte[] stateBytes;
+        public final Long staleDateEpochS;
+        public final double relevanceScore;
+        public final LiveActivitySummary summary;
+
+        public LiveActivityStartRequest(
+                String kind,
+                String instanceId,
+                long rev,
+                byte[] stateBytes,
+                Long staleDateEpochS,
+                double relevanceScore,
+                LiveActivitySummary summary) {
+            this.kind = Objects.requireNonNull(kind, "kind");
+            this.instanceId = Objects.requireNonNull(instanceId, "instanceId");
+            this.rev = rev;
+            this.stateBytes = stateBytes == null ? new byte[0] : stateBytes.clone();
+            this.staleDateEpochS = staleDateEpochS;
+            this.relevanceScore = relevanceScore;
+            this.summary = summary;
+        }
+
+        public byte[] stateBytes() {
+            return stateBytes.clone();
+        }
+    }
+
+    /** Request matching {@code WidgetsHostSpec::LiveActivityUpdateRequest}. */
+    public static final class LiveActivityUpdateRequest {
+        public final String activityId;
+        public final long rev;
+        private final byte[] stateBytes;
+        public final Long staleDateEpochS;
+        public final double relevanceScore;
+        public final LiveActivitySummary summary;
+
+        public LiveActivityUpdateRequest(
+                String activityId,
+                long rev,
+                byte[] stateBytes,
+                Long staleDateEpochS,
+                double relevanceScore,
+                LiveActivitySummary summary) {
+            this.activityId = Objects.requireNonNull(activityId, "activityId");
+            this.rev = rev;
+            this.stateBytes = stateBytes == null ? new byte[0] : stateBytes.clone();
+            this.staleDateEpochS = staleDateEpochS;
+            this.relevanceScore = relevanceScore;
+            this.summary = summary;
+        }
+
+        public byte[] stateBytes() {
+            return stateBytes.clone();
+        }
+    }
+
+    /** Request matching {@code WidgetsHostSpec::LiveActivityEndRequest}. */
+    public static final class LiveActivityEndRequest {
+        public final String activityId;
+        public final long finalRev;
+        private final byte[] finalStateBytes;
+        public final int dismissalPolicy;
+        public final Long dismissAfterEpochS;
+        public final LiveActivitySummary summary;
+
+        public LiveActivityEndRequest(
+                String activityId,
+                long finalRev,
+                byte[] finalStateBytes,
+                int dismissalPolicy,
+                Long dismissAfterEpochS,
+                LiveActivitySummary summary) {
+            if (!LiveActivityDismissalPolicy.isValid(dismissalPolicy)) {
+                throw new IllegalArgumentException("invalid LiveActivityDismissalPolicy: " + dismissalPolicy);
+            }
+            this.activityId = Objects.requireNonNull(activityId, "activityId");
+            this.finalRev = finalRev;
+            this.finalStateBytes = finalStateBytes == null ? new byte[0] : finalStateBytes.clone();
+            this.dismissalPolicy = dismissalPolicy;
+            this.dismissAfterEpochS = dismissAfterEpochS;
+            this.summary = summary;
+        }
+
+        public byte[] finalStateBytes() {
+            return finalStateBytes.clone();
         }
     }
 }

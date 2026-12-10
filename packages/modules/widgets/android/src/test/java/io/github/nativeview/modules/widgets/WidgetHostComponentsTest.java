@@ -204,7 +204,7 @@ public final class WidgetHostComponentsTest {
 
     @Test
     @Config(sdk = 24)
-    public void widgetsHostProvidesContainerDirColdProcessDiscoveryAndUnsupportedLiveActivities() {
+    public void widgetsHostProvidesContainerDirColdProcessDiscoveryAndLiveActivityLifecycle() {
         final Context ctx = RuntimeEnvironment.getApplication();
         final ComponentName comp = new ComponentName(ctx, TestTodosWidgetProvider.class);
         NvWidgetConfigStore.registerProvider(ctx, comp, "todos");
@@ -217,17 +217,36 @@ public final class WidgetHostComponentsTest {
         assertTrue(dir.endsWith(File.separator + "nativeview-widgets"));
         assertTrue(new File(dir).isDirectory());
 
-        // Live Activities honestly throw DirectException(UNSUPPORTED).
-        for (Runnable call : Arrays.<Runnable>asList(
-                () -> host.startLiveActivity(0L, new byte[0]),
-                () -> host.updateLiveActivity(0L, new byte[0]),
-                () -> host.endLiveActivity(0L, new byte[0]))) {
-            try {
-                call.run();
-                fail("expected DirectException(UNSUPPORTED)");
-            } catch (WireCodec.DirectException e) {
-                assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode());
-            }
+        // Start, update, and immediately end a Live Activity over wire bytes on API 24 fallback.
+        final WidgetTypes.LiveActivitySummary summary = new WidgetTypes.LiveActivitySummary(
+                "Delivery", "2 stops away", "5m", 0.5f, 0x2563EBFF, Collections.emptyList());
+        final String activityId = host.startLiveActivity(
+                0L,
+                WidgetWireCodec.encodeLiveActivityStartRequest(new WidgetTypes.LiveActivityStartRequest(
+                        "delivery", "order-42", 1L, new byte[] {1, 2}, null, 80.0, summary)));
+        assertEquals("delivery:order-42", activityId);
+        assertTrue(host.liveUpdateManager().isActive(activityId));
+
+        host.updateLiveActivity(
+                0L,
+                WidgetWireCodec.encodeLiveActivityUpdateRequest(new WidgetTypes.LiveActivityUpdateRequest(
+                        activityId, 2L, new byte[] {1, 2, 3}, null, 90.0,
+                        new WidgetTypes.LiveActivitySummary(
+                                "Delivery", "Arriving now", "1m", 0.9f, 0x2563EBFF, Collections.emptyList()))));
+        assertTrue(host.liveUpdateManager().isActive(activityId));
+
+        host.endLiveActivity(
+                0L,
+                WidgetWireCodec.encodeLiveActivityEndRequest(new WidgetTypes.LiveActivityEndRequest(
+                        activityId, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null)));
+        assertFalse(host.liveUpdateManager().isActive(activityId));
+
+        // Malformed wire bytes fail with CODEC error.
+        try {
+            host.startLiveActivity(0L, new byte[0]);
+            fail("expected DirectException(CODEC)");
+        } catch (WireCodec.DirectException e) {
+            assertEquals(WireCodec.ModStatus.CODEC.code, e.statusCode());
         }
     }
 

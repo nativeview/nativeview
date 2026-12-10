@@ -18,7 +18,7 @@ val nvEnableWidgetsNativeBuild =
 
 android {
     namespace = "io.github.nativeview.modules.widgets"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
