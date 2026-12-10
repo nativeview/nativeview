@@ -11,5 +11,6 @@ mod safe_area;
 #[cfg(not(target_arch = "wasm32"))]
 mod scroll_spy_and_copy_reset;
 mod site;
+mod table_layout;
 #[cfg(not(target_arch = "wasm32"))]
 mod zero_alloc;

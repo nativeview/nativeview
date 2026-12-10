@@ -1,0 +1,71 @@
+//! Standalone CommonMark, GFM, MDX, incremental streaming Markdown, and native Markdown editor
+//! components for Native View Engine.
+//!
+//! `nativeview-markdown` renders `nativeview-mdx` ASTs onto `nativeview-view` + `nativeview-ui`
+//! with compile-time `recipe!` slot styling ([`MarkdownRecipeTheme`], [`MarkdownThemeProvider`])
+//! and an optional ambient [`MarkdownHostContext`] extension seam for host shells such as
+//! `nativeview-docs`. Re-exported from the `nativeview` umbrella crate as `nativeview::markdown`
+//! behind the `markdown` feature.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+pub mod blocks;
+pub mod code_block;
+pub mod components;
+pub mod directives;
+pub mod editor;
+pub mod host;
+pub mod html;
+pub mod inlines;
+pub mod math;
+pub mod recipes;
+pub mod theme;
+pub mod view;
+
+pub use nativeview_mdx::{CodeHighlighter, LimnHighlighter};
+
+pub use blocks::BlocksView;
+pub use code_block::{
+    has_ambient_code_highlighter, has_matching_ambient_code_highlighter,
+    has_mutable_ambient_code_highlighter, highlight_with_ambient_highlighter,
+    provide_ambient_code_highlighter, provide_defer_code_highlighting,
+    provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
+    AmbientCodeHighlighter, CodeBlockView, HighlightedCodeView,
+};
+pub use components::{ComponentBlockView, InlineComponentView};
+pub use directives::{CalloutView, CardsGridView, DirectiveBlockView, StepsView, TabsDirectiveView};
+pub use editor::{
+    active_mention_query, apply_markdown_format, apply_mention_completion,
+    highlight_markdown_spans, MarkdownEditorHistory, MarkdownFormatAction, MarkdownHistorySnapshot,
+    MarkdownInput, MarkdownInputMode, MarkdownMentionProvider, MarkdownSelection,
+    DEFAULT_MAX_HISTORY,
+};
+pub use host::{
+    provide_markdown_host_context, try_use_markdown_host_context, MarkdownHost,
+    MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
+};
+pub use html::{
+    data_slot_mod, focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod,
+    html_semantic, scroll_y,
+};
+pub use inlines::{inlines_plain_text, DefaultInlineCodeView, InlinesView};
+pub use math::{InlineMathView, MathBlockView};
+pub use recipes::{
+    try_use_markdown_recipe_theme, use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
+    CalloutRecipeResolved, CalloutRecipeSlots, CalloutSlots, CodeBlockRecipe, CodeBlockRecipeProps,
+    CodeBlockRecipeResolved, CodeBlockRecipeSlots, CodeBlockSlots, MarkdownInputRecipe,
+    MarkdownInputRecipeProps, MarkdownInputRecipeResolved, MarkdownInputRecipeSlots,
+    MarkdownInputSlots, MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseRecipeResolved,
+    MarkdownProseRecipeSlots, MarkdownProseSlots, MarkdownRecipeResolver, MarkdownRecipeTheme,
+    MarkdownThemeProvider,
+};
+pub use theme::{callout_tone, syntax_color, CalloutTone};
+pub use view::{
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
+    StreamingMarkdownHandle, StreamingMarkdownView,
+};

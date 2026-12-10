@@ -1,5 +1,5 @@
 //! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables,
-//! blockquotes, rules).
+//! blockquotes, rules, code blocks, math, directives, and MDX components).
 
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::{Block, ListItem, MdxTableAlign};
@@ -12,26 +12,32 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
 
-use crate::render::code_block::CodeBlockView;
-use crate::render::components::ComponentBlockView;
-use crate::render::directives::DirectiveBlockView;
-use crate::render::inlines::InlinesView;
-use crate::render::math::MathBlockView;
-use crate::render::{focusable_mod, html_data_attrs};
-use crate::hooks::try_use_docs_state;
-use crate::render::markdown::{
+use crate::code_block::CodeBlockView;
+use crate::components::ComponentBlockView;
+use crate::directives::DirectiveBlockView;
+use crate::host::try_use_markdown_host_context;
+use crate::html::{data_slot_mod, focusable_mod, html_data_attrs};
+use crate::inlines::InlinesView;
+use crate::math::MathBlockView;
+use crate::recipes::{
+    resolve_prose_slots, try_use_markdown_recipe_theme, try_use_prose_slot_overrides,
+};
+use crate::view::{
     dispatch_anchor_link, dispatch_markdown_link_context, try_use_markdown_callbacks,
 };
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
 #[component]
-pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> impl View {
+pub fn BlocksView(
+    /// Ordered block AST nodes.
+    blocks: Vec<Block>,
+    /// Stable prefix for generated child scope keys and test IDs.
+    scope_prefix: String,
+) -> impl View {
     let children: Vec<AnyView> = blocks
         .into_iter()
         .enumerate()
-        .map(|(idx, block)| {
-            AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}")))
-        })
+        .map(|(idx, block)| AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}"))))
         .collect();
     Node::new()
         .style(move || {
@@ -45,7 +51,10 @@ pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> impl View {
 
 #[component]
 fn BlockView(block: Block, scope_key: String) -> impl View {
-    let state = try_use_docs_state();
+    let host = try_use_markdown_host_context();
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let slot_overrides = try_use_prose_slot_overrides();
+
     if let Some(custom) = try_use_markdown_callbacks().and_then(|c| c.render_custom_block(&block)) {
         return custom;
     }
@@ -65,9 +74,10 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
             let anchor_href = format!("#{id}");
             let anchor_id = id.clone();
             let anchor_tid = format!("docs-heading-anchor-{id}");
-            let heading_attrs = is_toc_heading.then(|| {
-                html_data_attrs(vec![("docs-heading-id".to_owned(), id.clone())])
-            });
+            let host_for_anchor = host.clone();
+            let host_for_layout = host;
+            let heading_attrs = is_toc_heading
+                .then(|| html_data_attrs(vec![("docs-heading-id".to_owned(), id.clone())]));
             let anchor_view = is_toc_heading.then(|| {
                 let ctx_href = anchor_href.clone();
                 let ctx_label = heading_text.clone();
@@ -92,7 +102,7 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
                         )
                     })
                     .on_press(move |_| {
-                        dispatch_anchor_link(state, anchor_id.clone());
+                        dispatch_anchor_link(host_for_anchor.as_ref(), &anchor_id);
                     })
                     .on_context_menu(move |cx| {
                         dispatch_markdown_link_context(
@@ -116,27 +126,23 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
             let mut container = Node::new()
                 .test_id(tid)
                 .debug_id(id)
+                .data_slot("md-heading")
                 .aria(
                     AriaProps::new()
                         .role(AriaRole::Heading)
                         .label(heading_text)
                         .level(clamped),
                 )
-                .style(
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_col()
-                        .gap(6.0)
-                        .padding_y(top_pad),
-                );
+                .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).heading)
+                .style(TypedStyle::new().padding_y(top_pad));
             if let Some(attrs) = heading_attrs {
                 container = container.with(attrs);
             }
             if let Some(hid) = layout_heading_id {
                 container = container.on_layout(move |cx| {
-                if let Some(s) = state {
-                    s.record_heading_layout(&hid, cx.event().y());
-                }
+                    if let Some(h) = host_for_layout.as_ref() {
+                        h.on_heading_layout(&hid, cx.event().y());
+                    }
                 });
             }
             AnyView::new(
@@ -177,7 +183,8 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
         }
         Block::Paragraph { content, .. } => AnyView::new(
             Node::new()
-                .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0))
+                .data_slot("md-paragraph")
+                .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).paragraph)
                 .child(
                     InlinesView::new(content)
                         .font_size(move || use_theme().typography.docs_body.size.round() as u32)
@@ -198,45 +205,44 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
             rows,
             ..
         } => AnyView::new(TableView::new(alignments, headers, rows, scope_key)),
-        Block::Blockquote { blocks, .. } => AnyView::new(
-            Node::new()
-                .aria(AriaProps::new().role(AriaRole::Region))
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .min_width_px(0.0)
-                        .flex_row()
-                        .gap(theme.scaled_control_px(12.0))
-                        .padding_xy(
-                            theme.scaled_control_px(14.0),
-                            theme.scaled_control_px(10.0),
-                        )
-                        .radius(6.0)
-                        .bg(theme.surface.base)
-                        .border(1.0, theme.border.default)
-                })
-                .child(Node::new().style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .width_px(3.0)
-                        .flex_shrink(0.0)
-                        .radius(2.0)
-                        .bg(theme.status.info.text)
-                }))
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_grow(1.0)
-                                .min_width_px(0.0)
-                                .flex_col()
-                                .gap(8.0),
-                        )
-                        .child(BlocksView::new(blocks, format!("{scope_key}-bq"))),
-                ),
+        Block::Blockquote { blocks, .. } => {
+            let ov_accent = slot_overrides.clone();
+            AnyView::new(
+                Node::new()
+                    .data_slot("md-blockquote")
+                    .aria(AriaProps::new().role(AriaRole::Region))
+                    .class(move || {
+                        resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).blockquote
+                    })
+                    .child(
+                        Node::new()
+                            .data_slot("md-blockquote-accent")
+                            .class(move || {
+                                resolve_prose_slots(recipe_theme, ov_accent.as_ref())
+                                    .blockquote_accent
+                            }),
+                    )
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_grow(1.0)
+                                    .min_width_px(0.0)
+                                    .flex_col()
+                                    .gap(8.0),
+                            )
+                            .child(BlocksView::new(blocks, format!("{scope_key}-bq"))),
+                    ),
+            )
+        }
+        Block::ThematicBreak { .. } => AnyView::new(
+            Separator::new()
+                .margin(6.0)
+                .with(data_slot_mod("md-thematic-break"))
+                .class(move || {
+                    resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).thematic_break
+                }),
         ),
-        Block::ThematicBreak { .. } => AnyView::new(Separator::new().margin(6.0)),
         Block::Directive(dir) => AnyView::new(DirectiveBlockView::new(dir, scope_key)),
         Block::Component(comp) => AnyView::new(ComponentBlockView::new(comp, scope_key)),
     }
@@ -244,6 +250,9 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
 
 #[component]
 fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> impl View {
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let slot_overrides = try_use_prose_slot_overrides();
+
     let item_views: Vec<AnyView> = items
         .into_iter()
         .enumerate()
@@ -262,34 +271,37 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
                     AriaTriState::False
                 }
             });
+            let ov_item = slot_overrides.clone();
+            let ov_marker = slot_overrides.clone();
             AnyView::new(
                 Node::new()
+                    .data_slot("md-list-item")
                     .aria(
                         AriaProps::new()
                             .role(AriaRole::ListItem)
                             .checked(checked_aria),
                     )
-                    .style(move || {
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .align_items(FlexAlign::FlexStart)
-                            .gap(use_theme().scaled_control_px(10.0))
-                    })
-                    .child(Text(marker).style(move || {
-                        let theme = use_theme();
-                        let marker_color = match checked {
-                            Some(true) => theme.status.success.text,
-                            Some(false) => theme.text.secondary,
-                            None => theme.status.accent.text,
-                        };
-                        TypedStyle::new()
-                            .font_size(theme.typography.body.size)
-                            .font_weight(600)
-                            .line_height_ratio(theme.typography.docs_body.line_height)
-                            .color(marker_color)
-                            .min_width_px(theme.scaled_control_px(18.0))
-                    }))
+                    .class(move || resolve_prose_slots(recipe_theme, ov_item.as_ref()).list_item)
+                    .child(
+                        Text(marker)
+                            .data_slot("md-list-marker")
+                            .class(move || {
+                                resolve_prose_slots(recipe_theme, ov_marker.as_ref()).list_marker
+                            })
+                            .style(move || {
+                                let theme = use_theme();
+                                let marker_color = match checked {
+                                    Some(true) => theme.status.success.text,
+                                    Some(false) => theme.text.secondary,
+                                    None => theme.status.accent.text,
+                                };
+                                TypedStyle::new()
+                                    .font_size(theme.typography.body.size)
+                                    .line_height_ratio(theme.typography.docs_body.line_height)
+                                    .color(marker_color)
+                                    .min_width_px(theme.scaled_control_px(18.0))
+                            }),
+                    )
                     .child(
                         Node::new()
                             .style(
@@ -309,14 +321,9 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
         .collect();
 
     Node::new()
+        .data_slot("md-list")
         .aria(AriaProps::new().role(AriaRole::List))
-        .style(
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_col()
-                .gap(8.0)
-                .padding_x(4.0),
-        )
+        .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).list)
         .children(item_views)
 }
 
@@ -411,6 +418,3 @@ fn TableView(
         .nv_style(table_style)
         .children(sections)
 }
-
-#[cfg(test)]
-mod tests;

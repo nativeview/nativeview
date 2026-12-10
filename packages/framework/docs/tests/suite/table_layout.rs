@@ -9,7 +9,7 @@ use nativeview_store::{Length, NodeId};
 use nativeview_tables::tables::{DebugId, Layout};
 use nativeview_web_html_web::register_web_html_systems;
 
-use crate::{
+use nativeview_docs::{
     create_docs_surface_with_viewport, default_component_registry, DocsHostServices,
     DocsSiteConfig, DocsViewport, PlaygroundRegistry,
 };

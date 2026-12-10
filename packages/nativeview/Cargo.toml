@@ -11,7 +11,7 @@ keywords = ["gui", "ui", "cross-platform", "reactive", "native"]
 categories = ["gui", "web-programming", "rendering"]
 
 [package.metadata.docs.rs]
-features = ["fullstack", "headless", "docs", "tv", "rpc-wire", "rpc-web", "rpc-wasip2", "sync-web", "sync-server", "codegen"]
+features = ["fullstack", "headless", "markdown", "markdown-math", "docs", "tv", "rpc-wire", "rpc-web", "rpc-wasip2", "sync-web", "sync-server", "codegen"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [[example]]
@@ -256,10 +256,21 @@ fullstack = [
     "sync",
 ]
 
-docs = [
+markdown = [
     "ui",
-    "router",
+    "dep:nativeview-markdown",
     "dep:nativeview-mdx",
+]
+
+markdown-math = [
+    "markdown",
+    "nativeview-markdown/math",
+    "dep:nativeview-math",
+]
+
+docs = [
+    "markdown",
+    "router",
     "dep:nativeview-docs",
     "dep:nativeview-island",
     "dep:nativeview-clipboard",
@@ -283,6 +294,8 @@ full = [
     "headless",
     "desktop",
     "gpu-canvas-skia",
+    "markdown",
+    "markdown-math",
     "docs",
     "tv",
     "rpc-wire",
@@ -332,6 +345,8 @@ nativeview-http-hyper = { workspace = true, optional = true }
 nativeview-http-wasip2 = { workspace = true, optional = true }
 nativeview-http-web = { workspace = true, optional = true }
 nativeview-i18n = { workspace = true, optional = true }
+nativeview-markdown = { workspace = true, optional = true }
+nativeview-math = { workspace = true, optional = true }
 nativeview-mdx = { workspace = true, optional = true }
 nativeview-query = { workspace = true, optional = true }
 nativeview-query-view = { workspace = true, optional = true }

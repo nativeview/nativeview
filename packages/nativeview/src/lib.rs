@@ -90,7 +90,8 @@
 //! | `query` | Flat-SoA reactive query cache, optimistic layers, and `NV0Q` hydration | [`query`](https://docs.rs/nativeview-query), [`query_view`](https://docs.rs/nativeview-query-view) |
 //! | `sync` / `sync-web` / `sync-server` | Sans-I/O CRDT [`SyncDoc`](https://docs.rs/nativeview-sync) rooms and zero-alloc presence | [`sync`](https://docs.rs/nativeview-sync), [`sync_view`](https://docs.rs/nativeview-sync-view), [`sync_web`](https://docs.rs/nativeview-sync-web), [`sync_server`](https://docs.rs/nativeview-sync-server) |
 //! | `fullstack` | Convenience preset: `ui` + `router` + `rpc` + `query` + `ssr` + `sync` | All fullstack modules |
-//! | `docs` | Documentation site shell & MDX/syntax highlighting | [`docs`](https://docs.rs/nativeview-docs), [`mdx`](https://docs.rs/nativeview-mdx) |
+//! | `markdown` / `markdown-math` | Standalone Markdown/MDX views, streaming renderer, native editor, optional LaTeX math | [`markdown`](https://docs.rs/nativeview-markdown), [`mdx`](https://docs.rs/nativeview-mdx) |
+//! | `docs` | Documentation site shell & MDX/syntax highlighting | [`docs`](https://docs.rs/nativeview-docs), [`markdown`](https://docs.rs/nativeview-markdown), [`mdx`](https://docs.rs/nativeview-mdx) |
 //! | `tv` | 2D geometric spatial D-Pad / Gamepad focus engine | [`modules::tv`](https://docs.rs/nativeview-tv) |
 //! | `codegen` | Third-party hybrid module authoring and 6-language ABI codegen | [`codegen`](https://docs.rs/nativeview-codegen) |
 //! | `full` | All Wave 1 library features combined | Everything |
@@ -234,8 +235,14 @@ pub use nativeview_sync_server as sync_server;
 /// Documentation site shell, navigation sidebar, and search UI components.
 #[cfg(feature = "docs")]
 pub use nativeview_docs as docs;
+/// Standalone CommonMark/GFM/MDX views, streaming renderer, and native Markdown editor.
+#[cfg(feature = "markdown")]
+pub use nativeview_markdown as markdown;
+/// Opt-in pure-Rust LaTeX math parser, spoken-text labels, and `MathView` component.
+#[cfg(feature = "markdown-math")]
+pub use nativeview_math as math;
 /// Pure-Rust CommonMark / GFM / MDX parser and syntax highlighter.
-#[cfg(feature = "docs")]
+#[cfg(any(feature = "markdown", feature = "docs"))]
 pub use nativeview_mdx as mdx;
 
 /// Rendering and host backends enabled by Cargo features (`headless`, `desktop`, `web`).

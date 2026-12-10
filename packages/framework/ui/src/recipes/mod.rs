@@ -337,6 +337,20 @@ impl_recipe_theme_builders! {
     toast => (with_toast_recipe, extend_toast, ToastRecipeProps, ToastRecipeSlots, "[`crate::ToastViewport`]"),
 }
 
+/// Installs a `LocalSignal<T>` in the current reactive scope and keeps it synced when `prop` is
+/// reactive. Shared by [`RecipeThemeProvider`] and downstream recipe theme providers.
+pub fn provide_reactive_theme_signal<T: Clone + 'static>(prop: Prop<T>) {
+    let reactive = prop.is_reactive();
+    let initial = untrack(|| prop.get());
+    let sig = LocalSignal::new(initial);
+    provide_context(sig);
+    if reactive {
+        create_effect(move || {
+            sig.set(prop.get());
+        });
+    }
+}
+
 /// Provides a swappable [`RecipeTheme`] to its descendant subtree without touching component call
 /// sites.
 #[component]
@@ -344,15 +358,7 @@ pub fn RecipeThemeProvider(
     #[prop(default)] theme: Prop<RecipeTheme>,
     children: AnyView,
 ) -> impl View {
-    let reactive = theme.is_reactive();
-    let initial = untrack(|| theme.get());
-    let sig = LocalSignal::new(initial);
-    provide_context(sig);
-    if reactive {
-        create_effect(move || {
-            sig.set(theme.get());
-        });
-    }
+    provide_reactive_theme_signal(theme);
     children
 }
 
@@ -371,7 +377,7 @@ pub fn try_use_recipe_theme() -> Option<LocalSignal<RecipeTheme>> {
 /// Helper merging an optional consumer slot override and optional root `class` on top of a recipe
 /// slot [`StyleSpec`] left-to-right via O(1) [`StyleSpec::merge`].
 #[inline]
-pub(crate) fn merge_slot_and_class(
+pub fn merge_slot_and_class(
     recipe_slot: StyleSpec,
     slot_override: StyleSpec,
     class_override: StyleSpec,

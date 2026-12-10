@@ -28,7 +28,7 @@ use nativeview_view::{
 };
 
 use crate::api_view::ApiPageView;
-use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle};
+use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle, DocsMarkdownHostProvider};
 use crate::route::DocsRoute;
 use crate::state::use_docs_state;
 
@@ -300,10 +300,12 @@ pub fn DocsShell() -> impl View {
 
     ThemeProvider::new()
         .theme(move || state.theme())
-        .children(ShortcutProvider::new().children((
-            DocsGlobalShortcuts::new(),
-            DocsShellRoot::new(),
-        )))
+        .children(
+            DocsMarkdownHostProvider::new(state).children(ShortcutProvider::new().children((
+                DocsGlobalShortcuts::new(),
+                DocsShellRoot::new(),
+            ))),
+        )
 }
 
 #[cfg(test)]

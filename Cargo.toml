@@ -59,6 +59,7 @@ members = [
     "packages/framework/i18n",
     "packages/framework/math",
     "packages/framework/mdx",
+    "packages/framework/markdown",
     "packages/framework/docs",
     "packages/framework/vault",
     "packages/tools/abi-codegen",
@@ -305,6 +306,7 @@ nativeview-sync-server = { version = "0.1.0", path = "packages/framework/sync-se
 nativeview-i18n = { version = "0.1.0", path = "packages/framework/i18n" }
 nativeview-math = { version = "0.1.0", path = "packages/framework/math" }
 nativeview-mdx = { version = "0.1.0", path = "packages/framework/mdx" }
+nativeview-markdown = { version = "0.1.0", path = "packages/framework/markdown" }
 nativeview-docs = { version = "0.1.0", path = "packages/framework/docs" }
 nativeview-vault = { path = "packages/framework/vault" }
 nativeview-backend-headless = { version = "0.1.0", path = "packages/backends/headless" }

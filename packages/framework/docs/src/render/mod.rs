@@ -1,22 +1,33 @@
-//! Complete `nativeview-mdx` AST → `nativeview-view` renderer (`DocsArticle`, blocks, inlines,
-//! code blocks, directives, and declarative MDX components).
+//! Documentation article renderer (`DocsArticle`), `DocsMarkdownHostProvider`, `LiveDemoView`,
+//! and re-exports of the shared `nativeview-markdown` AST renderers.
 
-pub mod blocks;
-pub mod code_block;
-pub mod components;
-pub mod directives;
-pub mod inlines;
+pub mod host;
 pub mod live_demo;
-pub mod markdown;
-pub mod math;
 
-pub use blocks::BlocksView;
-pub use code_block::{CodeBlockView, HighlightedCodeView};
-pub use components::{ComponentBlockView, InlineComponentView};
-pub use directives::DirectiveBlockView;
-pub use inlines::InlinesView;
+pub use nativeview_markdown::{
+    blocks, code_block, components, directives, inlines, math, BlocksView, CodeBlockView,
+    ComponentBlockView, DirectiveBlockView, HighlightedCodeView, InlineComponentView,
+    InlineMathView, InlinesView, MathBlockView,
+};
+
+/// Re-export of standalone Markdown views and editor components from `nativeview-markdown`.
+pub mod markdown {
+    pub use nativeview_markdown::editor;
+    pub use nativeview_markdown::editor::{
+        active_mention_query, apply_markdown_format, apply_mention_completion,
+        highlight_markdown_spans, MarkdownEditorHistory, MarkdownFormatAction,
+        MarkdownHistorySnapshot, MarkdownInput, MarkdownInputMode, MarkdownMentionProvider,
+        MarkdownSelection, DEFAULT_MAX_HISTORY,
+    };
+    pub use nativeview_markdown::view::{
+        try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+        MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
+        StreamingMarkdownHandle, StreamingMarkdownView,
+    };
+}
+
+pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
 pub use live_demo::LiveDemoView;
-pub use math::{InlineMathView, MathBlockView};
 pub use markdown::{
     active_mention_query, apply_markdown_format, apply_mention_completion,
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
@@ -25,84 +36,29 @@ pub use markdown::{
     MarkdownMentionProvider, MarkdownSelection, MarkdownView, StreamingMarkdownHandle,
     StreamingMarkdownView,
 };
+pub(crate) use nativeview_markdown::html::{
+    focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod, scroll_y,
+};
 
+use nativeview_markdown::{provide_markdown_host_context, try_use_markdown_host_context};
 use nativeview_mdx::{Block, CompiledPage};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction, ScrollAxes};
+use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Separator};
-use nativeview_view::{
-    component, table_effect, table_fn, AnyModifier, AriaProps, IntoProp, Node, ScrollProps, Text,
-    View,
-};
-use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
+use nativeview_view::{component, AriaProps, Node, Text, View};
 
 use crate::shell::Breadcrumbs;
 use crate::state::use_docs_state;
-
-#[inline]
-pub(crate) fn html_semantic(element: SemanticElement) -> AnyModifier {
-    AnyModifier::new(table_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node).element(Some(element));
-    }))
-}
-
-#[inline]
-pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> AnyModifier {
-    AnyModifier::new(table_fn(move |tx, node| {
-        if !pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(&DataAttrList::from_pairs(pairs)));
-        } else if tx.store().has::<HtmlDataAttrs>(node) {
-            tx.detach::<HtmlDataAttrs>(node);
-        }
-    }))
-}
-
-#[inline]
-pub(crate) fn html_data_attrs_reactive<M>(
-    prop: impl IntoProp<Vec<(String, String)>, M>,
-) -> AnyModifier {
-    AnyModifier::new(table_effect(prop, |tx, node, pairs| {
-        if !pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(&DataAttrList::from_pairs(pairs.clone())));
-        } else if tx.store().has::<HtmlDataAttrs>(node) {
-            tx.detach::<HtmlDataAttrs>(node);
-        }
-    }))
-}
-
-/// Emits `data-nv-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
-/// native browser navigation without being swallowed by hydrated `Press` click interception.
-#[inline]
-pub(crate) fn html_hard_nav_mod(hard_nav: bool) -> AnyModifier {
-    if hard_nav {
-        html_data_attrs(vec![("nv-hard-nav".to_owned(), "true".to_owned())])
-    } else {
-        AnyModifier::new(())
-    }
-}
-
-/// Marks a pressable node as keyboard-focusable (`Interaction::focusable = true`).
-#[inline]
-pub(crate) fn focusable_mod() -> AnyModifier {
-    AnyModifier::new(table_fn(|tx, node| {
-        tx.edit::<Interaction>(node).focusable(true);
-    }))
-}
-
-/// Standard vertical scroll container modifier.
-#[inline]
-pub(crate) fn scroll_y() -> ScrollProps {
-    ScrollProps::new().axes(ScrollAxes::Vertical)
-}
 
 /// Renders a compiled MDX page inside an `AriaRole::Article` semantic container.
 #[component]
 pub fn DocsArticle(page: CompiledPage) -> impl View {
     let state = use_docs_state();
+    if try_use_markdown_host_context().is_none() {
+        provide_markdown_host_context(DocsMarkdownHost::context(state));
+    }
     let public_route = state.with_untracked(|s| s.config.docs_route_for_content(&page.route));
 
     // Avoid duplicating an H1 when the page's first block already repeats `page.title`.

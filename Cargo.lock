@@ -3090,6 +3090,8 @@ dependencies = [
  "nativeview-island",
  "nativeview-layout",
  "nativeview-linking",
+ "nativeview-markdown",
+ "nativeview-math",
  "nativeview-mdx",
  "nativeview-media-fit",
  "nativeview-module-build",
@@ -4148,7 +4150,7 @@ dependencies = [
  "nativeview-island",
  "nativeview-linking",
  "nativeview-linking-web",
- "nativeview-math",
+ "nativeview-markdown",
  "nativeview-mdx",
  "nativeview-reactive",
  "nativeview-router",
@@ -5093,6 +5095,33 @@ dependencies = [
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-markdown"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-accessibility-web",
+ "nativeview-backend-headless",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-island",
+ "nativeview-linking",
+ "nativeview-math",
+ "nativeview-mdx",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
  "nativeview-workspace-hack",
 ]
 

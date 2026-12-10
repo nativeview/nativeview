@@ -10,8 +10,9 @@ use syn::visit::{self, Visit};
 
 use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
-const AUDITED_DIRS: [&str; 2] = [
+const AUDITED_DIRS: [&str; 3] = [
     "packages/framework/ui/src/components",
+    "packages/framework/markdown/src",
     "packages/framework/docs/src",
 ];
 

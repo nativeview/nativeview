@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-09",
+  "updated": "2026-12-10",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -367,6 +367,12 @@
         "level": "L3",
         "disposition": "keep",
         "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, zero-dep dynamic Windows icu.dll ICU4C backend (shared icu_common cache/key/parser, udatpg hour-cycle pattern resolution, live-verified 47/47 on Windows icu.dll 72.1), Android NDK libicu.so system_locale + zero-dep AndroidIcuOps C-ABI / JNI bridge to real Android android.icu.* formatters (packages/framework/i18n/android, Robolectric SDK 34 + NDK C11 -Werror + aarch64-linux-android verified), cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench."
+      },
+      {
+        "id": "markdown",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Standalone CommonMark/GFM/MDX renderer, incremental StreamingMarkdownView + StreamingMarkdownHandle, native MarkdownInput editor (toolbar, shortcuts, bounded undo/redo, @mentions, live syntax spans), compile-time recipe! slot theming (MarkdownRecipeTheme + MarkdownThemeProvider), opt-in math feature, and MarkdownHostContext extension seam."
       },
       {
         "id": "math",

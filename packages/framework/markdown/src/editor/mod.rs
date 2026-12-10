@@ -1,29 +1,31 @@
 //! Native zero-WebView [`MarkdownInput`] editor built on `nativeview-ui`'s native `TextInput`,
-//! formatting toolbar, keyboard shortcuts, live `@mention` suggestions, and [`super::MarkdownView`].
+//! formatting toolbar, keyboard shortcuts, live `@mention` suggestions, and
+//! [`crate::MarkdownView`].
 
 pub mod highlight;
 pub mod ops;
-#[cfg(test)]
-mod tests;
 
 use std::rc::Rc;
 
-use nativeview_abi::{EventFlags, FlexAlign, FlexJustify};
+use nativeview_abi::EventFlags;
 use nativeview_reactive::{Callback, LocalSignal};
-use nativeview_style::TypedStyle;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
-use nativeview_tables::tables::{AriaRole, FlexWrap};
-use nativeview_ui::{
-    use_theme, Button, ButtonSize, ButtonVariant, Separator, TextInput,
-};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Show, Text, View};
+use nativeview_tables::tables::AriaRole;
+use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant, Separator, TextInput};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, Show, Text, View};
 
 pub use highlight::highlight_markdown_spans;
 pub use ops::{
     active_mention_query, apply_markdown_format, apply_mention_completion, MarkdownEditorHistory,
     MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownSelection, DEFAULT_MAX_HISTORY,
 };
-use super::{MarkdownCallbacks, MarkdownView};
+
+use crate::recipes::{
+    merge_slot_and_class, try_use_markdown_recipe_theme, MarkdownInputRecipe,
+    MarkdownInputRecipeProps, MarkdownInputSlots,
+};
+use crate::view::{MarkdownCallbacks, MarkdownView};
 
 /// Display layout mode for [`MarkdownInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,6 +139,12 @@ pub fn MarkdownInput(
     /// Prefix for stable `test_id`s on toolbar buttons, editor input, and preview pane.
     #[prop(default = "md-input".to_owned())]
     id_prefix: String,
+    /// Optional utility class overrides applied to the editor root container.
+    #[prop(default)]
+    class: Prop<StyleSpec>,
+    /// Optional per-slot recipe overrides.
+    #[prop(default)]
+    slots: MarkdownInputSlots,
     /// Invoked whenever the Markdown output changes (typing, formatting, mention, or undo/redo).
     #[prop(optional, strip_option, into)]
     on_change: Option<Callback<String>>,
@@ -148,7 +156,28 @@ pub fn MarkdownInput(
     let history_sig = LocalSignal::new(MarkdownEditorHistory::new(initial_value));
     let mode_sig = LocalSignal::new(initial_mode);
     let direction = direction.into_copy();
+    let class_copy = class.into_copy();
+    let recipe_theme = try_use_markdown_recipe_theme();
     let prefix = Rc::new(id_prefix);
+    let MarkdownInputSlots {
+        root: slot_root,
+        toolbar: slot_toolbar,
+        toolbar_group: slot_toolbar_group,
+        mode_group: slot_mode_group,
+        editor_pane: slot_editor_pane,
+        preview_pane: slot_preview_pane,
+        mentions_bar: slot_mentions_bar,
+    } = slots;
+
+    let resolve_input = move || {
+        let props = MarkdownInputRecipeProps {
+            mode: mode_sig.get(),
+        };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.input)(&props)),
+            None => MarkdownInputRecipe.resolve_slots(&props),
+        }
+    };
 
     let toolbar_view = show_toolbar.then(|| {
         let pfx = Rc::clone(&prefix);
@@ -245,38 +274,23 @@ pub fn MarkdownInput(
 
         Node::new()
             .test_id(format!("{}-toolbar", pfx))
+            .data_slot("md-input-toolbar")
             .aria(AriaProps::new().role(AriaRole::Group).label("Markdown formatting"))
-            .style(move || {
-                let theme = use_theme();
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .align_items(FlexAlign::Center)
-                    .gap(theme.scaled_control_px(6.0))
-                    .padding_xy(theme.scaled_control_px(8.0), theme.scaled_control_px(6.0))
-                    .bg(theme.surface.subtle)
-            })
+            .class(move || resolve_input().toolbar.merge(slot_toolbar.clone()))
             .child(
                 Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .align_items(FlexAlign::Center)
-                            .gap(4.0),
-                    )
+                    .data_slot("md-input-toolbar-group")
+                    .class(move || {
+                        resolve_input()
+                            .toolbar_group
+                            .merge(slot_toolbar_group.clone())
+                    })
                     .children(actions),
             )
             .child(
                 Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .gap(4.0),
-                    )
+                    .data_slot("md-input-mode-group")
+                    .class(move || resolve_input().mode_group.merge(slot_mode_group.clone()))
                     .children(mode_views),
             )
     });
@@ -301,6 +315,7 @@ pub fn MarkdownInput(
                 }
                 let at_idx = *at_idx;
                 let cursor = *cursor;
+                let sl_mentions = slot_mentions_bar.clone();
                 let pills: Vec<AnyView> = items
                     .iter()
                     .map(|handle| {
@@ -333,17 +348,13 @@ pub fn MarkdownInput(
                 AnyView::new(
                     Node::new()
                         .test_id(format!("{}-mentions", pfx))
-                        .aria(AriaProps::new().role(AriaRole::ListBox).label("Mention suggestions"))
-                        .style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .gap(4.0)
-                                .padding_xy(theme.scaled_control_px(8.0), 4.0)
-                                .bg(theme.surface.raised)
-                        })
+                        .data_slot("md-input-mentions")
+                        .aria(
+                            AriaProps::new()
+                                .role(AriaRole::ListBox)
+                                .label("Mention suggestions"),
+                        )
+                        .class(move || resolve_input().mentions_bar.merge(sl_mentions.clone()))
                         .children(pills),
                 )
             },
@@ -355,18 +366,19 @@ pub fn MarkdownInput(
     let cbs_preview = callbacks;
 
     let editor_pane = Show::new(
-        move || matches!(mode_sig.get(), MarkdownInputMode::Write | MarkdownInputMode::Split),
+        move || {
+            matches!(
+                mode_sig.get(),
+                MarkdownInputMode::Write | MarkdownInputMode::Split
+            )
+        },
         move || {
             let input_tid = format!("{}-textarea", pfx_editor);
             let ph = placeholder.clone();
+            let sl_editor = slot_editor_pane.clone();
             Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .min_width_px(0.0)
-                        .width_pct(100.0)
-                        .flex_col(),
-                )
+                .data_slot("md-input-editor-pane")
+                .class(move || resolve_input().editor_pane.merge(sl_editor.clone()))
                 .child(
                     TextInput::new()
                         .test_id(input_tid)
@@ -469,20 +481,19 @@ pub fn MarkdownInput(
     );
 
     let preview_pane = Show::new(
-        move || matches!(mode_sig.get(), MarkdownInputMode::Preview | MarkdownInputMode::Split),
+        move || {
+            matches!(
+                mode_sig.get(),
+                MarkdownInputMode::Preview | MarkdownInputMode::Split
+            )
+        },
         move || {
             let prev_tid = format!("{}-preview", pfx_preview);
             let prev_scope = format!("{}-preview", pfx_preview);
+            let sl_preview = slot_preview_pane.clone();
             Node::new()
-                .style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .min_width_px(0.0)
-                        .width_pct(100.0)
-                        .padding(theme.scaled_control_px(10.0))
-                        .bg(theme.surface.base)
-                })
+                .data_slot("md-input-preview-pane")
+                .class(move || resolve_input().preview_pane.merge(sl_preview.clone()))
                 .child(
                     MarkdownView::new(move || text_sig.get())
                         .callbacks(cbs_preview.clone())
@@ -495,15 +506,9 @@ pub fn MarkdownInput(
 
     Node::new()
         .test_id(format!("{}-root", prefix))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .radius(theme.radius.md)
-                .border(1.0, theme.border.default)
-                .bg(theme.surface.base)
+        .data_slot("md-input")
+        .class(move || {
+            merge_slot_and_class(resolve_input().root, slot_root.clone(), class_copy.get())
         })
         .child(toolbar_view)
         .child(show_toolbar.then(Separator::new))

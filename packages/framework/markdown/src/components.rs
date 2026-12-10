@@ -11,14 +11,20 @@ use nativeview_ui::use_theme;
 use nativeview_view::{component, AnyView, Node, Text, View};
 use nativeview_web_html::SemanticElement;
 
-use crate::render::blocks::BlocksView;
-use crate::render::directives::{CalloutView, CardsGridView, StepsView, TabsDirectiveView};
-use crate::render::html_semantic;
-use crate::render::live_demo::LiveDemoView;
+use crate::blocks::BlocksView;
+use crate::directives::{
+    render_demo_block, CalloutView, CardsGridView, StepsView, TabsDirectiveView,
+};
+use crate::html::html_semantic;
 
 /// Renders a block-level declarative `<Component ... />` MDX tag.
 #[component]
-pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> impl View {
+pub fn ComponentBlockView(
+    /// Parsed MDX component node.
+    comp: ComponentNode,
+    /// Stable scope key for child test IDs.
+    scope_key: String,
+) -> impl View {
     match comp.name.as_str() {
         "Callout" => {
             let kind = prop_str(&comp, "kind")
@@ -108,7 +114,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> impl View {
                 .unwrap_or(IslandTrigger::Visible);
             let height = prop_int(&comp, "height").and_then(|v| u32::try_from(v).ok());
             let code_override = prop_str(&comp, "code").map(str::to_string);
-            AnyView::new(LiveDemoView::new(
+            render_demo_block(
                 id,
                 hydrate,
                 height,
@@ -116,7 +122,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> impl View {
                 code_override,
                 comp.children,
                 scope_key,
-            ))
+            )
         }
         "CodeGroup" => {
             let default_label = prop_str(&comp, "default").map(str::to_string);
@@ -222,7 +228,10 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> impl View {
 
 /// Renders inline MDX components (`<Badge />`, `<Kbd />`).
 #[component]
-pub fn InlineComponentView(comp: ComponentNode) -> impl View {
+pub fn InlineComponentView(
+    /// Parsed inline MDX component node.
+    comp: ComponentNode,
+) -> impl View {
     match comp.name.as_str() {
         "Badge" => {
             let label = prop_str(&comp, "label").unwrap_or("Badge").to_string();
@@ -239,9 +248,11 @@ pub fn InlineComponentView(comp: ComponentNode) -> impl View {
                     "success" | "tip" => tinted(st.success),
                     "warning" => tinted(st.warning),
                     "danger" | "error" => tinted(st.danger),
-                    "muted" | "neutral" => {
-                        (theme.surface.subtle, theme.border.default, theme.text.secondary)
-                    }
+                    "muted" | "neutral" => (
+                        theme.surface.subtle,
+                        theme.border.default,
+                        theme.text.secondary,
+                    ),
                     _ => tinted(st.accent),
                 }
             };

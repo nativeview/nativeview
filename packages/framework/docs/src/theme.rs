@@ -4,12 +4,11 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use nativeview_abi::ColorRgba;
 use nativeview_clipboard::ClipboardService;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
-use nativeview_mdx::{CalloutKind, MdxTokenKind};
+pub use nativeview_markdown::theme::{callout_tone, syntax_color, CalloutTone};
 use nativeview_system_env::{SystemEnvService, ThemeSnapshot};
-use nativeview_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
+use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeMode};
 
 /// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nativeview-docs`.
 #[derive(Clone, Default)]
@@ -125,46 +124,4 @@ pub const fn snapshot_appearance(snapshot: &ThemeSnapshot, fallback_dark: bool) 
 
 const fn fallback_appearance(fallback_dark: bool) -> Appearance {
     if fallback_dark { Appearance::DARK } else { Appearance::LIGHT }
-}
-
-/// Foreground color of an MDX syntax token.
-pub const fn syntax_color(syntax: &Syntax, kind: MdxTokenKind) -> ColorRgba {
-    match kind {
-        MdxTokenKind::Plain => syntax.plain,
-        MdxTokenKind::Keyword => syntax.keyword,
-        MdxTokenKind::TypeName => syntax.type_name,
-        MdxTokenKind::StringLit => syntax.string,
-        MdxTokenKind::Comment => syntax.comment,
-        MdxTokenKind::Number => syntax.number,
-        MdxTokenKind::Function => syntax.function,
-        MdxTokenKind::Macro => syntax.macro_name,
-        MdxTokenKind::Attribute => syntax.attribute,
-        MdxTokenKind::Punctuation => syntax.punctuation,
-        MdxTokenKind::DiffAdd => syntax.diff_add,
-        MdxTokenKind::DiffDel => syntax.diff_del,
-    }
-}
-
-/// Semantic tone plus badge label and glyph for a `:::callout` / `<Callout>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CalloutTone {
-    /// Semantic surface, border, and foreground color bundle.
-    pub colors: Tone,
-    /// Uppercase badge text (e.g. `"TIP"`, `"WARNING"`).
-    pub label: &'static str,
-    /// Leading indicator glyph.
-    pub icon: &'static str,
-}
-
-/// Resolves the semantic [`CalloutTone`] for `kind` from `theme`.
-pub const fn callout_tone(theme: &Theme, kind: CalloutKind) -> CalloutTone {
-    let s = &theme.status;
-    let (colors, label, icon) = match kind {
-        CalloutKind::Tip => (s.success, "TIP", "✦"),
-        CalloutKind::Info => (s.info, "INFO", "i"),
-        CalloutKind::Warning => (s.warning, "WARNING", "!"),
-        CalloutKind::Danger => (s.danger, "DANGER", "×"),
-        CalloutKind::Note => (s.accent, "NOTE", "•"),
-    };
-    CalloutTone { colors, label, icon }
 }

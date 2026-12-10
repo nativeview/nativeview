@@ -3,6 +3,11 @@ use std::rc::Rc;
 
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_markdown::{
+    active_mention_query, apply_markdown_format, apply_mention_completion,
+    highlight_markdown_spans, MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput,
+    MarkdownInputMode, MarkdownSelection,
+};
 use nativeview_store::{FlatResource, NodeStore, ResourceId};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
@@ -11,12 +16,6 @@ use nativeview_text_input::{
 };
 use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeProvider};
 use nativeview_view::ReactiveSurface;
-
-use super::{
-    active_mention_query, apply_markdown_format, apply_mention_completion, highlight_markdown_spans,
-    MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput, MarkdownInputMode,
-    MarkdownSelection,
-};
 
 fn collect_text(store: &NodeStore) -> String {
     let mut out = String::new();
@@ -45,7 +44,6 @@ fn press_id(surface: &mut ReactiveSurface, test_id: &str) {
 
 #[test]
 fn markdown_format_handles_inline_toggle_utf8_boundaries_blocks_and_links() {
-    // 1. Inline wrap & toggle-unwrap (both outer and inner markers).
     let (s1, sel1) = apply_markdown_format(
         "Hello world",
         MarkdownSelection::new(6, 11),
@@ -58,7 +56,6 @@ fn markdown_format_handles_inline_toggle_utf8_boundaries_blocks_and_links() {
     assert_eq!(s2, "Hello world");
     assert_eq!(sel2, MarkdownSelection::new(6, 11));
 
-    // Inner-marker selection unwrap (`**world**` selected verbatim).
     let (s3, _) = apply_markdown_format(
         "Hello **world**",
         MarkdownSelection::new(6, 15),
@@ -66,16 +63,14 @@ fn markdown_format_handles_inline_toggle_utf8_boundaries_blocks_and_links() {
     );
     assert_eq!(s3, "Hello world");
 
-    // 2. UTF-8 multi-byte emoji / Arabic mid-char offsets never panic.
     let emoji = "🚀 مرحبا";
     let (se, _) = apply_markdown_format(
         emoji,
-        MarkdownSelection::new(1, 3), // inside 4-byte 🚀
+        MarkdownSelection::new(1, 3),
         MarkdownFormatAction::InlineCode,
     );
     assert!(se.contains('`'));
 
-    // 3. Heading switching replaces `#` cleanly and toggles off when repeated.
     let (h1, hs1) = apply_markdown_format(
         "# Title",
         MarkdownSelection::collapsed(3),
@@ -85,7 +80,6 @@ fn markdown_format_handles_inline_toggle_utf8_boundaries_blocks_and_links() {
     let (h2, _) = apply_markdown_format(&h1, hs1, MarkdownFormatAction::Heading(2));
     assert_eq!(h2, "Title");
 
-    // 4. Multiline ordered list + toggle off.
     let (ol, ol_sel) = apply_markdown_format(
         "Alpha\nBeta",
         MarkdownSelection::new(0, 10),
@@ -95,7 +89,6 @@ fn markdown_format_handles_inline_toggle_utf8_boundaries_blocks_and_links() {
     let (plain, _) = apply_markdown_format(&ol, ol_sel, MarkdownFormatAction::OrderedList);
     assert_eq!(plain, "Alpha\nBeta");
 
-    // 5. Link detects URL selection vs label selection.
     let (lnk_url, lnk_sel) = apply_markdown_format(
         "https://nativeview.org",
         MarkdownSelection::new(0, 22),
@@ -127,13 +120,12 @@ fn mention_query_completion_and_bounded_history_undo_redo() {
     assert!(!hist.can_undo());
     hist.push("v1".to_owned(), MarkdownSelection::collapsed(2));
     hist.push("v2".to_owned(), MarkdownSelection::collapsed(2));
-    hist.push("v3".to_owned(), MarkdownSelection::collapsed(2)); // evicts v0 (limit=3)
+    hist.push("v3".to_owned(), MarkdownSelection::collapsed(2));
     assert_eq!(hist.current().text, "v3");
     assert_eq!(hist.undo().unwrap().text, "v2");
     assert_eq!(hist.undo().unwrap().text, "v1");
     assert!(hist.undo().is_none());
     assert_eq!(hist.redo().unwrap().text, "v2");
-    // Pushing after undo clears redo branch (`v3`).
     hist.push("v2b".to_owned(), MarkdownSelection::collapsed(3));
     assert!(!hist.can_redo());
     assert_eq!(hist.current().text, "v2b");
@@ -179,12 +171,10 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
         "Hello"
     );
 
-    // 1. Heading toolbar button transforms current line -> `## Hello`.
     press_id(&mut surface, "ed-fmt-h2");
     surface.commit_to(FrameId(2), &mut backend).expect("frame 2");
     assert_eq!(changes.borrow().last().map(String::as_str), Some("## Hello"));
 
-    // 2. Undo restores `Hello`, Redo restores `## Hello`.
     press_id(&mut surface, "ed-undo");
     surface.commit_to(FrameId(3), &mut backend).expect("frame 3");
     assert_eq!(changes.borrow().last().map(String::as_str), Some("Hello"));
@@ -192,7 +182,6 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
     surface.commit_to(FrameId(4), &mut backend).expect("frame 4");
     assert_eq!(changes.borrow().last().map(String::as_str), Some("## Hello"));
 
-    // 3. Typing `@al` via TextInputEvent::Change surfaces `@alice` mention pill; clicking completes it.
     let mut change_ev = EventBatchBuf::with_capacity(1, 32);
     change_ev.push_text_change(SurfaceId::ROOT, ta_id, TimestampUs(10), "## Hello\n\nHi @al");
     surface.dispatch_events(change_ev.as_validated());
@@ -206,9 +195,16 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
         Some("## Hello\n\nHi @alice ")
     );
 
-    // 4. Cmd+B keyboard shortcut inserts `**bold text**`.
     let mut kb = EventBatchBuf::with_capacity(1, 8);
-    kb.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: ta_id, timestamp: TimestampUs(20), key: "b", code: "KeyB", flags: EventFlags::MOD_META, key_code: 0 });
+    kb.push_key_down(nativeview_abi::KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: ta_id,
+        timestamp: TimestampUs(20),
+        key: "b",
+        code: "KeyB",
+        flags: EventFlags::MOD_META,
+        key_code: 0,
+    });
     surface.dispatch_events(kb.as_validated());
     surface.commit_to(FrameId(7), &mut backend).expect("frame 7");
     assert_eq!(
@@ -216,7 +212,6 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
         Some("## Hello\n\nHi @alice **bold text**")
     );
 
-    // 5. Switch to Split mode -> mounts live `<MarkdownView>` alongside `<TextInput>`.
     press_id(&mut surface, "ed-mode-split");
     surface.commit_to(FrameId(8), &mut backend).expect("frame 8");
     assert!(surface.store().get_by_test_id("ed-textarea").is_ok());
@@ -226,7 +221,6 @@ fn markdown_input_drives_toolbar_shortcuts_mentions_undo_and_live_preview() {
     assert!(rendered.contains("Hi @alice "));
     assert!(rendered.contains("bold text"));
 
-    // 6. Switch to Preview mode -> hides textarea, keeps live `<MarkdownView>`.
     press_id(&mut surface, "ed-mode-preview");
     surface.commit_to(FrameId(9), &mut backend).expect("frame 9");
     assert!(surface.store().get_by_test_id("ed-textarea").is_err());
@@ -248,47 +242,37 @@ fn highlight_markdown_spans_covers_blocks_inline_utf8_and_wire_decode_parity() {
     let spans = highlight_markdown_spans(doc, &Theme::DARK);
     assert!(!spans.is_empty());
 
-    // Every span must have valid UTF-8 char boundaries and strictly non-overlapping ascending order.
     let mut prev_end = 0u32;
     let mut slices: Vec<&str> = Vec::new();
     for (idx, sp) in spans.as_slice().iter().enumerate() {
         assert!(sp.start_byte < sp.end_byte, "empty span at {idx}");
-        assert!(
-            idx == 0 || sp.start_byte >= prev_end,
-            "overlapping/unsorted span at {idx}: prev_end={prev_end}, start={}",
-            sp.start_byte
-        );
+        assert!(idx == 0 || sp.start_byte >= prev_end);
         let s = sp.start_byte as usize;
         let e = sp.end_byte as usize;
-        assert!(doc.is_char_boundary(s), "start {s} not UTF-8 boundary");
-        assert!(doc.is_char_boundary(e), "end {e} not UTF-8 boundary");
+        assert!(doc.is_char_boundary(s));
+        assert!(doc.is_char_boundary(e));
         slices.push(&doc[s..e]);
         prev_end = sp.end_byte;
     }
 
-    assert!(slices.contains(&"#"), "{slices:?}");
-    assert!(slices.contains(&"🚀 Heading مرحبا"), "{slices:?}");
-    assert!(slices.contains(&">"), "{slices:?}");
-    assert!(slices.contains(&"**bold**"), "{slices:?}");
-    assert!(slices.contains(&"*italic*"), "{slices:?}");
-    assert!(slices.contains(&"~~strike~~"), "{slices:?}");
-    assert!(slices.contains(&"`code`"), "{slices:?}");
-    assert!(slices.contains(&"[docs]"), "{slices:?}");
-    assert!(slices.contains(&"(https://nv.org)"), "{slices:?}");
-    assert!(slices.contains(&"@alice"), "{slices:?}");
-    assert!(slices.contains(&"[x]"), "{slices:?}");
-    assert!(slices.contains(&"@bob_2"), "{slices:?}");
-    assert!(slices.contains(&"1."), "{slices:?}");
-    assert!(slices.contains(&"```rust"), "{slices:?}");
-    assert!(slices.contains(&"let x = \"你好\";"), "{slices:?}");
-    assert!(slices.contains(&"```"), "{slices:?}");
-    // Email address must NOT be misidentified as a `@mention`.
-    assert!(
-        !slices.iter().any(|s| s.contains("@example")),
-        "email address must not produce @mention span: {slices:?}"
-    );
+    assert!(slices.contains(&"#"));
+    assert!(slices.contains(&"🚀 Heading مرحبا"));
+    assert!(slices.contains(&">"));
+    assert!(slices.contains(&"**bold**"));
+    assert!(slices.contains(&"*italic*"));
+    assert!(slices.contains(&"~~strike~~"));
+    assert!(slices.contains(&"`code`"));
+    assert!(slices.contains(&"[docs]"));
+    assert!(slices.contains(&"(https://nv.org)"));
+    assert!(slices.contains(&"@alice"));
+    assert!(slices.contains(&"[x]"));
+    assert!(slices.contains(&"@bob_2"));
+    assert!(slices.contains(&"1."));
+    assert!(slices.contains(&"```rust"));
+    assert!(slices.contains(&"let x = \"你好\";"));
+    assert!(slices.contains(&"```"));
+    assert!(!slices.iter().any(|s| s.contains("@example")));
 
-    // Wire encode -> validate -> zero-alloc TextInputSpansView::decode parity.
     let mut words = Vec::new();
     assert!(spans.write_words(&mut words));
     let view = TextInputSpansView::decode(&words).expect("valid wire decode");
@@ -320,15 +304,14 @@ fn markdown_input_wires_live_reactive_spans_into_text_input_node() {
         .store()
         .try_row::<TextInputTable>(ta_id)
         .expect("text input row");
-    assert_ne!(row.spans(), ResourceId::NONE, "MarkdownInput must attach live spans");
+    assert_ne!(row.spans(), ResourceId::NONE);
     let view1 = surface
         .store()
         .resource::<TextInputSpans>(row.spans())
         .expect("spans resource");
-    assert!(view1.len() >= 4, "expected heading + bold + inline code spans, got {}", view1.len());
+    assert!(view1.len() >= 4);
     let hash1 = view1.content_hash();
 
-    // Editing text reactively recomputes spans in Write & Split modes.
     let mut change_ev = EventBatchBuf::with_capacity(1, 32);
     change_ev.push_text_change(SurfaceId::ROOT, ta_id, TimestampUs(10), "Plain unstyled text");
     surface.dispatch_events(change_ev.as_validated());
@@ -337,11 +320,7 @@ fn markdown_input_wires_live_reactive_spans_into_text_input_node() {
         .store()
         .try_row::<TextInputTable>(ta_id)
         .expect("row2");
-    assert_eq!(
-        row2.spans(),
-        ResourceId::NONE,
-        "plain Markdown with zero formatting should clear spans resource"
-    );
+    assert_eq!(row2.spans(), ResourceId::NONE);
 
     let mut change_ev2 = EventBatchBuf::with_capacity(1, 64);
     change_ev2.push_text_change(SurfaceId::ROOT, ta_id, TimestampUs(20), "Hi @alice ~~old~~");
@@ -386,13 +365,9 @@ fn highlight_markdown_spans_is_linear_on_pathological_unclosed_delimiters() {
     let start = Instant::now();
     let spans = highlight_markdown_spans(&pathological, &Theme::DARK);
     let elapsed = start.elapsed();
-    assert!(spans.is_empty(), "all delimiters are unclosed");
-    assert!(
-        elapsed.as_secs_f64() < 1.0,
-        "pathological unclosed delimiters must run in linear time, took {elapsed:?}"
-    );
+    assert!(spans.is_empty());
+    assert!(elapsed.as_secs_f64() < 1.0);
 
-    // Ensure a leading whitespace-followed `** ` does NOT suppress a valid later `**bold**` on the same line.
     let mixed = "** not-open **real** and ~~ not-open ~~gone~~ and `a` ``b``";
     let mixed_spans = highlight_markdown_spans(mixed, &Theme::DARK);
     let slices: Vec<&str> = mixed_spans

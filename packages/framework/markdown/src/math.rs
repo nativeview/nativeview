@@ -1,4 +1,4 @@
-//! Display (`$$...$$`) and inline (`$...$`) LaTeX math renderers for `nativeview-docs`.
+//! Display (`$$...$$`) and inline (`$...$`) LaTeX math renderers for `nativeview-markdown`.
 //!
 //! When the opt-in `math` Cargo feature is enabled, renders native `nativeview_math::MathView`
 //! components with spoken-text screen-reader labels (`AriaRole::Image`) and theme/Dynamic Type
@@ -22,6 +22,10 @@ use nativeview_view::{
     component, table_fn, AnyModifier, AriaProps, Node, Prop, ScrollProps, Text, View,
 };
 
+use crate::recipes::{
+    resolve_prose_slots, try_use_markdown_recipe_theme, try_use_prose_slot_overrides,
+};
+
 #[inline]
 fn margin_x_auto() -> AnyModifier {
     AnyModifier::new(table_fn(|tx, node| {
@@ -33,29 +37,27 @@ fn margin_x_auto() -> AnyModifier {
 
 /// Renders a block-level display LaTeX equation (`Block::Math`).
 #[component]
-pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
+pub fn MathBlockView(
+    /// Raw LaTeX expression.
+    latex: String,
+    /// Stable scope key for test IDs.
+    scope_key: String,
+) -> impl View {
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let slot_overrides = try_use_prose_slot_overrides();
+
     #[cfg(feature = "math")]
     {
         let view_tid = format!("docs-math-view-{scope_key}");
         Node::new()
             .test_id(format!("docs-math-block-{scope_key}"))
+            .data_slot("md-math-block")
             .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
+            .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).math_block)
             .style(move || {
-                let theme = use_theme();
                 TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
                     .direction(LayoutDirection::Ltr)
                     .overflow_x(Overflow::Auto)
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-                    .padding_xy(
-                        theme.scaled_control_px(14.0),
-                        theme.scaled_control_px(10.0),
-                    )
-                    .radius(8.0)
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.border.default)
             })
             .child(
                 Node::new()
@@ -70,7 +72,8 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
                     .child(Match::new(
                         move || {
                             let theme = use_theme();
-                            let size_bits = (theme.typography.docs_body.size * 1.15).round().to_bits();
+                            let size_bits =
+                                (theme.typography.docs_body.size * 1.15).round().to_bits();
                             (theme.text.primary, size_bits)
                         },
                         move |&(color, size_bits): &(ColorRgba, u32)| {
@@ -90,24 +93,14 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
     {
         Node::new()
             .test_id(format!("docs-math-block-{scope_key}"))
+            .data_slot("md-math-block")
             .aria(AriaProps::new().role(AriaRole::Code).label(latex.clone()))
             .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
+            .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).math_block)
             .style(move || {
-                let theme = use_theme();
                 TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
                     .direction(LayoutDirection::Ltr)
                     .overflow_x(Overflow::Auto)
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-                    .padding_xy(
-                        theme.scaled_control_px(14.0),
-                        theme.scaled_control_px(10.0),
-                    )
-                    .radius(8.0)
-                    .bg(theme.surface.subtle)
-                    .border(1.0, theme.border.default)
             })
             .child(
                 Node::new()
@@ -136,9 +129,13 @@ pub fn MathBlockView(latex: String, scope_key: String) -> impl View {
 /// Renders an inline LaTeX math span (`Inline::Math`).
 #[component]
 pub fn InlineMathView(
+    /// Raw LaTeX expression.
     latex: String,
+    /// Inherited font size in points.
     font_size: Prop<u32>,
+    /// Optional explicit foreground color override.
     color_override: Option<ColorRgba>,
+    /// Whether the span is nested inside a link and should adopt link foreground color.
     use_link_color: bool,
 ) -> impl View {
     let font_size = font_size.into_copy();
@@ -155,6 +152,7 @@ pub fn InlineMathView(
     #[cfg(feature = "math")]
     {
         Node::new()
+            .data_slot("md-math-inline")
             .style(
                 TypedStyle::new()
                     .direction(LayoutDirection::Ltr)
@@ -179,6 +177,7 @@ pub fn InlineMathView(
     {
         Text(latex)
             .test_id("docs-inline-math")
+            .data_slot("md-math-inline")
             .aria(AriaProps::new().role(AriaRole::Code))
             .style(move || {
                 let theme = use_theme();

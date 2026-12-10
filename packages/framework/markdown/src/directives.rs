@@ -1,28 +1,105 @@
 //! Fenced `:::` directives (`callout`, `tabs`, `steps`, `cards`, `demo`, and custom directives).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_island::IslandTrigger;
 use nativeview_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
-use nativeview_style::TypedStyle;
+use nativeview_reactive::LocalSignal;
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     link_href_modifier, use_theme, with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Node, Prop, Text, View};
 
-use crate::render::blocks::BlocksView;
-use crate::render::live_demo::LiveDemoView;
-use crate::render::{focusable_mod, html_data_attrs, html_hard_nav_mod};
-use crate::route::DocsRoute;
-use nativeview_reactive::LocalSignal;
-use crate::hooks::try_use_docs_state;
-use crate::render::markdown::dispatch_markdown_link;
+use crate::blocks::BlocksView;
+use crate::host::{try_use_markdown_host_context, ResolvedMarkdownLink};
+use crate::html::{focusable_mod, html_data_attrs, html_hard_nav_mod};
+use crate::recipes::{
+    merge_slot_and_class, try_use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
+    CalloutSlots,
+};
 use crate::theme::callout_tone;
+use crate::view::dispatch_markdown_link;
+
+/// Shared demo dispatcher used by both `DirectiveBlock::Demo` and `<LiveDemo />`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_demo_block(
+    id: String,
+    hydrate: IslandTrigger,
+    height: Option<u32>,
+    title: Option<String>,
+    code_override: Option<String>,
+    fallback_blocks: Vec<Block>,
+    scope_key: String,
+) -> AnyView {
+    if let Some(view) = try_use_markdown_host_context().and_then(|host| {
+        host.render_demo(
+            id.clone(),
+            hydrate,
+            height,
+            title.clone(),
+            code_override.clone(),
+            fallback_blocks.clone(),
+            scope_key.clone(),
+        )
+    }) {
+        return view;
+    }
+
+    let heading = title.unwrap_or_else(|| format!("Live Demo: {id}"));
+    let body: AnyView = if fallback_blocks.is_empty() {
+        AnyView::new(
+            Text(format!("Interactive demo '{id}' requires a registered host demo provider."))
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.ui.size)
+                        .color(theme.text.secondary)
+                }),
+        )
+    } else {
+        AnyView::new(BlocksView::new(
+            fallback_blocks,
+            format!("{scope_key}-demo-fallback"),
+        ))
+    };
+
+    AnyView::new(
+        Node::new()
+            .test_id(format!("docs-demo-{id}"))
+            .aria(AriaProps::new().role(AriaRole::Region).label(heading.clone()))
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_col()
+                    .gap(8.0)
+                    .padding(14.0)
+                    .radius(10.0)
+                    .border(1.0, theme.border.default)
+                    .bg(theme.surface.base)
+            })
+            .child(Text(heading).style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .font_weight(700)
+                    .color(theme.text.primary)
+            }))
+            .child(body),
+    )
+}
 
 /// Renders any fenced `:::` [`DirectiveBlock`].
 #[component]
-pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> impl View {
+pub fn DirectiveBlockView(
+    /// Parsed directive AST node.
+    directive: DirectiveBlock,
+    /// Stable scope key for child test IDs and tab groups.
+    scope_key: String,
+) -> impl View {
     match directive {
         DirectiveBlock::Callout {
             kind,
@@ -42,9 +119,7 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> impl 
             title,
             blocks,
             ..
-        } => AnyView::new(LiveDemoView::new(
-            id, hydrate, height, title, None, blocks, scope_key,
-        )),
+        } => render_demo_block(id, hydrate, height, title, None, blocks, scope_key),
         DirectiveBlock::Custom { name, blocks, .. } => AnyView::new(
             Node::new()
                 .style(move || {
@@ -73,71 +148,74 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> impl 
 /// Shared callout component used by both `:::callout` directives and `<Callout>` MDX tags.
 #[component]
 pub fn CalloutView(
+    /// Semantic callout tone (`Tip`, `Info`, `Warning`, `Danger`, `Note`).
     kind: CalloutKind,
+    /// Optional explicit heading overriding the default uppercase label.
     title: Option<String>,
+    /// Nested body blocks inside the callout.
     blocks: Vec<Block>,
+    /// Stable scope key for test IDs.
     scope_key: String,
+    /// Optional utility class overrides applied to the callout root.
+    #[prop(default)]
+    class: Prop<StyleSpec>,
+    /// Optional per-slot recipe overrides.
+    #[prop(default)]
+    slots: CalloutSlots,
 ) -> impl View {
     let default_heading = callout_tone(&nativeview_ui::Theme::LIGHT, kind)
         .label
         .to_owned();
     let heading = title.unwrap_or(default_heading);
     let icon = callout_tone(&nativeview_ui::Theme::LIGHT, kind).icon;
+    let class_copy = class.into_copy();
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let CalloutSlots {
+        root: slot_root,
+        accent: slot_accent,
+        header: slot_header,
+        icon_badge: slot_icon_badge,
+        title: slot_title,
+        body: slot_body,
+    } = slots;
+
+    let resolve_callout = move || {
+        let props = CalloutRecipeProps { kind };
+        match recipe_theme {
+            Some(sig) => sig.with(|rt| (rt.callout)(&props)),
+            None => CalloutRecipe.resolve_slots(&props),
+        }
+    };
 
     Node::new()
         .test_id(format!("docs-callout-{scope_key}"))
+        .data_slot("md-callout")
         .aria(AriaProps::new().role(AriaRole::Region))
         .with(html_data_attrs(vec![(
             "callout-kind".to_owned(),
             kind.as_str().to_owned(),
         )]))
-        .style(move || {
-            let theme = use_theme();
-            let tone = callout_tone(&theme, kind);
-            TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .gap(12.0)
-                .padding(14.0)
-                .radius(10.0)
-                .bg(tone.colors.subtle)
-                .border(1.0, tone.colors.border)
+        .class(move || {
+            merge_slot_and_class(resolve_callout().root, slot_root.clone(), class_copy.get())
         })
-        .child(Node::new().style(move || {
-            let theme = use_theme();
-            let tone = callout_tone(&theme, kind);
-            TypedStyle::new()
-                .width_px(3.0)
-                .flex_shrink(0.0)
-                .radius(2.0)
-                .bg(tone.colors.border)
-        }))
         .child(
             Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .min_width_px(0.0)
-                        .flex_col()
-                        .gap(8.0),
-                )
+                .data_slot("md-callout-accent")
+                .class(move || resolve_callout().accent.merge(slot_accent.clone())),
+        )
+        .child(
+            Node::new()
+                .data_slot("md-callout-body")
+                .class(move || resolve_callout().body.merge(slot_body.clone()))
                 .child(
                     Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(8.0),
-                        )
+                        .data_slot("md-callout-header")
+                        .class(move || resolve_callout().header.merge(slot_header.clone()))
                         .child(
                             Node::new()
-                                .style(move || {
-                                    let theme = use_theme();
-                                    let tone = callout_tone(&theme, kind);
-                                    TypedStyle::new()
-                                        .padding_xy(6.0, 1.0)
-                                        .radius(4.0)
-                                        .border(1.0, tone.colors.border)
+                                .data_slot("md-callout-icon")
+                                .class(move || {
+                                    resolve_callout().icon_badge.merge(slot_icon_badge.clone())
                                 })
                                 .child(Text(icon).style(move || {
                                     let theme = use_theme();
@@ -148,14 +226,15 @@ pub fn CalloutView(
                                         .color(tone.colors.text)
                                 })),
                         )
-                        .child(Text(heading).style(move || {
-                            let theme = use_theme();
-                            let tone = callout_tone(&theme, kind);
-                            TypedStyle::new()
-                                .font_size(theme.typography.ui.size)
-                                .font_weight(700)
-                                .color(tone.colors.text)
-                        })),
+                        .child(
+                            Text(heading)
+                                .data_slot("md-callout-title")
+                                .class(move || resolve_callout().title.merge(slot_title.clone()))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new().font_size(theme.typography.ui.size)
+                                }),
+                        ),
                 )
                 .child(BlocksView::new(blocks, format!("{scope_key}-callout"))),
         )
@@ -165,11 +244,14 @@ pub fn CalloutView(
 /// with full WAI-ARIA `ArrowLeft`/`ArrowRight`/`Home`/`End` roving focus.
 #[component]
 pub fn TabsDirectiveView(
+    /// Ordered tab definitions.
     items: Vec<TabItem>,
+    /// Persistence group key (shared via [`crate::MarkdownHostContext`] when available).
     group_key: String,
+    /// Optional initial active tab label.
     default_label: Option<String>,
 ) -> impl View {
-    let state = try_use_docs_state();
+    let host = try_use_markdown_host_context();
     if items.is_empty() {
         return AnyView::empty();
     }
@@ -182,6 +264,8 @@ pub fn TabsDirectiveView(
     let group_for_value = group_key.clone();
     let fallback_for_value = fallback_label.clone();
     let group_for_change = group_key;
+    let host_for_value = host.clone();
+    let host_for_change = host;
 
     let triggers: Vec<AnyView> = items
         .iter()
@@ -220,18 +304,21 @@ pub fn TabsDirectiveView(
     AnyView::new(
         TabsRoot::new()
             .value(move || {
-                Some(state.map_or_else(
-                    || local_tab.get(),
-                    |s| s.active_tab(&group_for_value, &fallback_for_value),
-                ))
+                Some(
+                    host_for_value
+                        .as_ref()
+                        .and_then(|h| h.active_tab(&group_for_value, &fallback_for_value))
+                        .unwrap_or_else(|| local_tab.get()),
+                )
             })
             .default_value(fallback_label)
             .id_prefix(format!("docs-tabs-{clean_key}"))
             .test_id(format!("docs-tabs-{clean_key}"))
             .on_change(move |next: String| {
-                if let Some(s) = state {
-                    s.set_active_tab(group_for_change.clone(), next);
-                } else {
+                if !host_for_change
+                    .as_ref()
+                    .is_some_and(|h| h.set_active_tab(&group_for_change, next.clone()))
+                {
                     local_tab.set(next);
                 }
             })
@@ -241,7 +328,14 @@ pub fn TabsDirectiveView(
 
 /// Numbered vertical steps shared by `:::steps` and `<Steps>`.
 #[component]
-pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> impl View {
+pub fn StepsView(
+    /// Ordered step items.
+    items: Vec<StepItem>,
+    /// Starting step index (typically `1`).
+    start: usize,
+    /// Stable scope key for test IDs.
+    scope_key: String,
+) -> impl View {
     let step_views: Vec<AnyView> = items
         .into_iter()
         .enumerate()
@@ -320,9 +414,13 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> impl 
 
 /// Responsive cards grid shared by `:::cards`, `<Cards>`, and `<Card>`.
 #[component]
-pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
-    let state = try_use_docs_state();
-    let config = state.map(|s| s.config());
+pub fn CardsGridView(
+    /// Card items to display.
+    items: Vec<CardItem>,
+    /// Stable scope key for test IDs.
+    scope_key: String,
+) -> impl View {
+    let host = try_use_markdown_host_context();
 
     let grid_style = TypedStyle::new()
         .width_pct(100.0)
@@ -335,23 +433,17 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
         .into_iter()
         .enumerate()
         .map(|(idx, card)| {
-            let target = config.as_ref().and_then(|cfg| {
-                card.href.as_deref().and_then(|h| {
-                    DocsRoute::parse_link_target(h)
-                        .map(|(r, a)| (r.map(|rt| cfg.docs_route_for_content(rt.as_str())), a))
-                })
+            let resolved = card.href.as_deref().map(|h| {
+                host.as_ref()
+                    .map(|ctx| ctx.resolve_link(h))
+                    .unwrap_or_else(|| ResolvedMarkdownLink::external(h.to_owned()))
             });
-            let resolved_href = card.href.as_deref().map(|h| match (&config, &target) {
-                (Some(cfg), Some((Some(r), Some(a)))) => {
-                    format!("{}#{a}", cfg.resolve_href(r.as_str()))
-                }
-                (Some(cfg), Some((Some(r), None))) => cfg.resolve_href(r.as_str()),
-                (_, Some((None, Some(a)))) => format!("#{a}"),
-                _ => h.to_string(),
-            });
+            let raw_href = card.href;
+            let resolved_href = resolved.as_ref().map(|r| r.href.clone());
             let press_href = resolved_href.clone();
-            let has_href = resolved_href.is_some();
-            let is_hard_nav = has_href && target.is_none();
+            let has_href = resolved.is_some();
+            let is_hard_nav = resolved.as_ref().is_some_and(|r| r.is_hard_nav);
+            let card_host = host.clone();
 
             let icon_view = card.icon.map(|icon_txt| {
                 Text(icon_txt).style(move || {
@@ -399,8 +491,8 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> impl View {
                     }
                 })
                 .on_press(move |_| {
-                    if let Some(ref href) = press_href {
-                        dispatch_markdown_link(state, target.clone(), href);
+                    if let (Some(raw), Some(href)) = (raw_href.as_deref(), press_href.as_deref()) {
+                        dispatch_markdown_link(card_host.as_ref(), raw, href);
                     }
                 })
                 .child(

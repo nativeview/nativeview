@@ -1,0 +1,55 @@
+[package]
+name = "nativeview-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Cross-platform CommonMark, GFM, MDX, streaming Markdown, and native Markdown editor components for Native View Engine."
+keywords = ["nativeview", "markdown", "mdx", "gui", "ui"]
+categories = ["gui", "text-processing"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["highlight-core"]
+highlight-core = ["nativeview-mdx/highlight-core"]
+highlight-full = ["nativeview-mdx/highlight-full"]
+math = ["dep:nativeview-math"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-island = { workspace = true }
+nativeview-math = { workspace = true, optional = true }
+nativeview-mdx = { version = "0.1.0", path = "../mdx", default-features = false }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-ui = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-web-html = { workspace = true, features = ["view"] }
+
+[dev-dependencies]
+nativeview-accessibility = { workspace = true }
+nativeview-accessibility-web = { workspace = true }
+nativeview-backend-headless = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "perf"
+harness = false
+
+[lints]
+workspace = true

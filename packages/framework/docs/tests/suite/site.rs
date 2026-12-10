@@ -304,7 +304,10 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("padding:20px 16px;"),
+        ssr.style_css.contains("padding:20px 16px;")
+            || ssr
+                .style_css
+                .contains("padding-top:20px;padding-bottom:20px;--nv-pl:16px;--nv-pr:16px;"),
         "expected mobile responsive article padding rule in SSR CSS:\n{}",
         ssr.style_css
     );

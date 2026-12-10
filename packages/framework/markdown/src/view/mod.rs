@@ -1,13 +1,16 @@
 //! Standalone reusable [`MarkdownView`] and incremental [`StreamingMarkdownView`] built directly
-//! over `nativeview-mdx` (`parse_markdown_body` + `StreamingMarkdownParser`) and the shared
-//! `nativeview-docs` block/inline/code renderer (`BlocksView`) without requiring a `DocsShell`.
+//! over `nativeview-mdx` (`parse_markdown_body_with_highlighter` + `StreamingMarkdownParser`) and
+//! [`BlocksView`].
 
-pub mod editor;
+mod callbacks;
 
-pub use editor::{
-    active_mention_query, apply_markdown_format, apply_mention_completion, MarkdownEditorHistory,
-    MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownInput, MarkdownInputMode,
-    MarkdownMentionProvider, MarkdownSelection, DEFAULT_MAX_HISTORY,
+pub use callbacks::{
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+};
+pub(crate) use callbacks::{
+    dispatch_anchor_link, dispatch_markdown_link, dispatch_markdown_link_context,
+    dispatch_standalone_copy,
 };
 
 use std::rc::Rc;
@@ -17,187 +20,31 @@ use nativeview_mdx::{
     parse_markdown_body_with_highlighter, Block, CodeHighlighter, Frontmatter, StreamDelta,
     StreamOptions, StreamingMarkdownParser,
 };
-use nativeview_reactive::{create_effect, provide_context, try_use_context, LocalSignal, SharedSignal};
-use nativeview_style::TypedStyle;
+use nativeview_reactive::{create_effect, provide_context, SharedSignal};
+use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::use_theme;
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, View};
 
-use crate::render::blocks::BlocksView;
-use crate::render::code_block::{
+use crate::blocks::BlocksView;
+use crate::code_block::{
     has_mutable_ambient_code_highlighter, provide_ambient_code_highlighter,
     provide_defer_code_highlighting, provide_mutable_ambient_code_highlighter,
     try_use_ambient_code_highlighter,
 };
-use crate::route::DocsRoute;
-use crate::state::{navigate_to_target, DocsState};
-
-/// Context payload passed to [`MarkdownCallbacks::on_link_context_menu`] when a user right-clicks
-/// or long-presses a link pill, autolink, or heading anchor inside [`MarkdownView`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct MarkdownLinkContext {
-    /// Target URL or fragment (`#heading-id`).
-    pub href: String,
-    /// Accessible link label or URL text.
-    pub label: String,
-    /// Surface-space X coordinate of the context-menu trigger.
-    pub x: f32,
-    /// Surface-space Y coordinate of the context-menu trigger.
-    pub y: f32,
-}
-
-/// Callback invoked when a link or heading anchor inside [`MarkdownView`] is pressed.
-pub type MarkdownLinkCallback = Rc<dyn Fn(&str)>;
-/// Callback invoked when a link or heading anchor receives a context-menu / long-press action.
-pub type MarkdownLinkContextCallback = Rc<dyn Fn(&MarkdownLinkContext)>;
-/// Callback invoked when a code block's Copy button inside [`MarkdownView`] is pressed.
-pub type MarkdownCopyCallback = Rc<dyn Fn(&str)>;
-/// Custom block renderer hook for overriding default [`Block`] rendering inside [`MarkdownView`].
-pub type MarkdownCustomBlockFn = Rc<dyn Fn(&Block) -> Option<AnyView>>;
-
-/// Optional host callbacks and custom block renderer hooks for standalone [`MarkdownView`] and
-/// [`StreamingMarkdownView`] surfaces outside a [`crate::DocsShell`].
-#[derive(Clone, Default)]
-pub struct MarkdownCallbacks {
-    /// Invoked when a rendered link or heading anchor is pressed.
-    pub on_link: Option<MarkdownLinkCallback>,
-    /// Invoked when a rendered link, autolink, or heading anchor receives a context-menu or
-    /// long-press action, allowing apps to open custom Copy Link / Share / Open menus.
-    pub on_link_context_menu: Option<MarkdownLinkContextCallback>,
-    /// Invoked when a fenced code block's Copy button is pressed.
-    pub on_copy_code: Option<MarkdownCopyCallback>,
-    /// Optional custom renderer for any [`Block`]. Return `Some(view)` to override default
-    /// rendering (e.g. custom MDX `<Component />` or embedded widget blocks).
-    pub custom_block: Option<MarkdownCustomBlockFn>,
-    /// Optional pluggable syntax highlighter (e.g. a `tree-sitter` or LSP semantic highlighter)
-    /// overriding `limn-hl` for fenced code blocks when [`CodeHighlighter::highlight`] returns
-    /// `Some`.
-    pub code_highlighter: Option<Arc<dyn CodeHighlighter>>,
-}
-
-impl MarkdownCallbacks {
-    /// Creates an empty callback bundle.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Attaches a link press handler.
-    #[must_use]
-    pub fn with_on_link(mut self, f: impl Fn(&str) + 'static) -> Self {
-        self.on_link = Some(Rc::new(f));
-        self
-    }
-
-    /// Attaches a link context-menu / long-press handler.
-    #[must_use]
-    pub fn with_on_link_context_menu(
-        mut self,
-        f: impl Fn(&MarkdownLinkContext) + 'static,
-    ) -> Self {
-        self.on_link_context_menu = Some(Rc::new(f));
-        self
-    }
-
-    /// Attaches a code-block Copy handler.
-    #[must_use]
-    pub fn with_on_copy_code(mut self, f: impl Fn(&str) + 'static) -> Self {
-        self.on_copy_code = Some(Rc::new(f));
-        self
-    }
-
-    /// Attaches a custom block renderer override.
-    #[must_use]
-    pub fn with_custom_block(mut self, f: impl Fn(&Block) -> Option<AnyView> + 'static) -> Self {
-        self.custom_block = Some(Rc::new(f));
-        self
-    }
-
-    /// Attaches a pluggable [`CodeHighlighter`] overriding `limn-hl` on matching fenced code
-    /// blocks.
-    #[must_use]
-    pub fn with_code_highlighter(mut self, highlighter: impl CodeHighlighter + 'static) -> Self {
-        self.code_highlighter = Some(Arc::new(highlighter));
-        self
-    }
-
-    /// Attaches a shared [`CodeHighlighter`] overriding `limn-hl` on matching fenced code blocks.
-    #[must_use]
-    pub fn with_shared_code_highlighter(mut self, highlighter: Arc<dyn CodeHighlighter>) -> Self {
-        self.code_highlighter = Some(highlighter);
-        self
-    }
-
-    #[inline]
-    pub(crate) fn render_custom_block(&self, block: &Block) -> Option<AnyView> {
-        self.custom_block.as_ref().and_then(|f| f(block))
-    }
-}
-
-/// Returns the ambient [`MarkdownCallbacks`] provided by an enclosing [`MarkdownView`] or
-/// [`StreamingMarkdownView`], if any.
-#[must_use]
-#[inline]
-pub fn try_use_markdown_callbacks() -> Option<MarkdownCallbacks> {
-    try_use_context::<MarkdownCallbacks>()
-}
-
-/// Shared link-press dispatcher supporting both `DocsShell` (`Some(DocsState)`) and standalone
-/// [`MarkdownView`] (`None` + optional [`MarkdownCallbacks`]).
-pub(crate) fn dispatch_markdown_link(
-    state: Option<DocsState>,
-    internal_target: Option<(Option<DocsRoute>, Option<String>)>,
-    raw_href: &str,
-) {
-    if let (Some(s), Some((route, anchor))) = (state, internal_target) {
-        navigate_to_target(s, route, anchor);
-        return;
-    }
-    if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_link) {
-        cb(raw_href);
-        return;
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    nativeview_ui::open_external_url(raw_href);
-}
-
-/// Shared heading-anchor click dispatcher.
-pub(crate) fn dispatch_anchor_link(state: Option<DocsState>, anchor_id: String) {
-    if let Some(s) = state {
-        navigate_to_target(s, None, Some(anchor_id));
-    } else if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_link) {
-        cb(&format!("#{anchor_id}"));
-    }
-}
-
-/// Shared link context-menu / long-press dispatcher.
-pub(crate) fn dispatch_markdown_link_context(href: &str, label: &str, x: f32, y: f32) {
-    if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_link_context_menu) {
-        cb(&MarkdownLinkContext {
-            href: href.to_owned(),
-            label: label.to_owned(),
-            x,
-            y,
-        });
-    }
-}
-
-/// Shared code-copy dispatcher for standalone code blocks outside a `DocsShell`.
-pub(crate) fn dispatch_standalone_copy(code: &str, local_copied: LocalSignal<bool>) {
-    if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_copy_code) {
-        cb(code);
-    }
-    local_copied.set(true);
-}
+use crate::recipes::{
+    merge_slot_and_class, provide_prose_slot_overrides, try_use_markdown_recipe_theme,
+    MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseSlots,
+};
 
 /// Standalone read-only CommonMark + GFM + MDX renderer requiring only an enclosing
-/// `nativeview_ui::ThemeProvider` (zero `DocsShell` / `DocsState` setup required).
+/// `nativeview_ui::ThemeProvider`.
 ///
 /// Renders headings, paragraphs, rich inline formatting, GFM tables, task lists, blockquotes,
-/// syntax-highlighted code blocks (`limn-hl`), and directives using the exact same renderer as
-/// [`crate::DocsShell`].
+/// syntax-highlighted code blocks, math, and directives.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn MarkdownView(
     /// Markdown / GFM / MDX source text (static or reactive).
     source: Prop<String>,
@@ -214,6 +61,13 @@ pub fn MarkdownView(
     /// prose. When omitted, inherits ambient layout direction.
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
+    /// Optional utility class overrides applied to the root article container.
+    #[prop(default)]
+    class: Prop<StyleSpec>,
+    /// Optional per-slot [`MarkdownProseSlots`] overrides applied to the root and descendant prose
+    /// slots.
+    #[prop(default)]
+    slots: MarkdownProseSlots,
 ) -> impl View {
     let active_highlighter = callbacks
         .as_ref()
@@ -234,13 +88,28 @@ pub fn MarkdownView(
     } else if has_mutable_ambient_code_highlighter() {
         provide_ambient_code_highlighter(None, true);
     }
+
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let class_copy = class.into_copy();
+    let slot_root = slots.root.clone();
+    provide_prose_slot_overrides(slots);
+
     let scope = Rc::new(scope_prefix);
     let direction = direction.into_copy();
     Node::new()
         .test_id(test_id)
+        .data_slot("md-root")
         .aria(AriaProps::new().role(AriaRole::Article))
+        .class(move || {
+            let props = MarkdownProseRecipeProps::default();
+            let base = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.prose)(&props).root),
+                None => MarkdownProseRecipe.resolve_slots(&props).root,
+            };
+            merge_slot_and_class(base, slot_root.clone(), class_copy.get())
+        })
         .style(move || {
-            let mut st = TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col();
+            let mut st = TypedStyle::new();
             if let Some(dir) = direction.get() {
                 st = st.direction(dir);
             }
@@ -448,6 +317,7 @@ fn StreamingTailBlocksView(
 /// Renders committed blocks and the active streaming tail in separate reactive regions so
 /// token-by-token LLM chunks update strictly the active tail without rebuilding committed blocks.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn StreamingMarkdownView(
     /// Streaming parser controller receiving `push_chunk` / `finish` / `reset`.
     stream: StreamingMarkdownHandle,
@@ -464,6 +334,13 @@ pub fn StreamingMarkdownView(
     /// streaming prose. When omitted, inherits ambient layout direction.
     #[prop(default)]
     direction: OptProp<LayoutDirection>,
+    /// Optional utility class overrides applied to the root article container.
+    #[prop(default)]
+    class: Prop<StyleSpec>,
+    /// Optional per-slot [`MarkdownProseSlots`] overrides applied to the root and descendant prose
+    /// slots.
+    #[prop(default)]
+    slots: MarkdownProseSlots,
 ) -> impl View {
     let initial_highlighter = callbacks
         .as_ref()
@@ -498,6 +375,11 @@ pub fn StreamingMarkdownView(
     let committed_ambient = ambient.clone();
     let tail_ambient = ambient;
 
+    let recipe_theme = try_use_markdown_recipe_theme();
+    let class_copy = class.into_copy();
+    let slot_root = slots.root.clone();
+    provide_prose_slot_overrides(slots);
+
     let committed_sub = stream.committed_rev.subscribe();
     let tail_sub = stream.tail_rev.subscribe();
     let committed_parser = Arc::clone(&stream.parser);
@@ -508,13 +390,18 @@ pub fn StreamingMarkdownView(
 
     Node::new()
         .test_id(test_id)
+        .data_slot("md-root")
         .aria(AriaProps::new().role(AriaRole::Article))
+        .class(move || {
+            let props = MarkdownProseRecipeProps::default();
+            let base = match recipe_theme {
+                Some(sig) => sig.with(|rt| (rt.prose)(&props).root),
+                None => MarkdownProseRecipe.resolve_slots(&props).root,
+            };
+            merge_slot_and_class(base, slot_root.clone(), class_copy.get())
+        })
         .style(move || {
-            let mut st = TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .gap(use_theme().scaled_control_px(14.0));
+            let mut st = TypedStyle::new().gap(use_theme().scaled_control_px(14.0));
             if let Some(dir) = direction.get() {
                 st = st.direction(dir);
             }
@@ -569,6 +456,3 @@ pub fn StreamingMarkdownView(
             },
         ))
 }
-
-#[cfg(test)]
-mod tests;
