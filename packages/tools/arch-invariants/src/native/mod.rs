@@ -1,5 +1,6 @@
 //! Native OS, FFI, GPU drop-order, Skia/SVG, and widget platform guards.
 
+pub mod box_shape;
 pub mod build;
 pub mod direct_ffi;
 pub mod gpu_drop_order;

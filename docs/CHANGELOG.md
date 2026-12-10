@@ -4,7 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## `clip-path` on `nv.res.box_shape`: One Shape Kernel for Clip and Border Shape (`packages/core/{tables,style,layout,compositor,runtime,host-cxx,host-swift,host-java,host-dart}`, every backend)
+## Unified `BoxShape`: One Shape Kernel for `border_shape` and `clip_path` on Every Backend, `[INV:shape-single-source-geometry]` (`packages/core/{tables,style,style-syntax,layout,compositor,runtime,host-cxx,host-swift,host-java,host-dart}`, every backend, `packages/tools/arch-invariants`)
+
+Milestone summary (Slices 1–6):
+
+- **Model** (`nativeview_tables::shape`): `BoxShape` (rect with per-corner `CornerSpec`, capsule, circle, ellipse, inset, `RoundedPolygon` of `PolyVertex` with per-vertex fillets, path of `ShapeCmd`) in `DimCoord` coordinates (px + percent), `CornerKind` (round, squircle, bevel, scoop, notch, superellipse), and the `Cutout`, `EdgeNotch`, and `Callout` builders. `emit_box_shape` / `emit_box_shape_view` produce the path for any inset; `BoxShapeRes` (`nv.res.box_shape`) is the one flat resource for `Visual::border_shape` and `Visual::clip_path`.
+- **Styling**: `tw!` gains `corner-*` (`corner-squircle`, `corner-round`, `corner-bevel`, `corner-scoop`, `corner-notch`) and per-corner `rounded-tl-*` / `rounded-tr-*` / `rounded-br-*` / `rounded-bl-*`; `calc()` evaluates `sqrt()`, `min()`, `max()`, and `clamp()`.
+- **C ABI**: stateless `nv_box_shape_resolve`, `nv_box_shape_contains_point`, and `nv_box_shape_offsets_exactly` over validated resource bytes, bound once per language (C++ `nv/host/box_shape.hpp`, Swift `NvBoxShape`, JVM `BoxShapeNative`, Dart `NvBoxShapeResolver`).
+- **Backends**: Skia, Web, Apple, SwiftUI, Android, Compose, Flutter, GTK4, Qt, and Windows paint fill, border, shadows, outline, and clip and hit-test through that kernel. Web picks a tier per shape: plain CSS (`border-radius`, capsules, uniform squircles), CSS `clip-path: shape()` with progressive `border-shape` / `corner-shape`, or a pixel-fitted wasm overlay when CSS cannot draw the shape.
+- **Review fixes**: squircle lead budgets, collapsed insets, shared shape-arena slots, and shaped outer and inset shadows on every native host (entry below).
+- **Guard** `[INV:shape-single-source-geometry]` (`packages/tools/arch-invariants/src/native/box_shape.rs`): every `packages/backends/*` directory calls the kernel or is exempt with a reason (`headless`, `skia-desktop`, `web-runtime`); production sources contain no `ClipShape` / `ClipShapeRes` / `NV_RES_CLIP_PATH` / `nv.res.clip_path` and no hardcoded hex of `Key64::of("nv.res.box_shape")`.
+
+Slice 6 (`clip-path` on `nv.res.box_shape`):
 
 - **Tables**: `Visual::clip_path` is `Res<BoxShapeRes>` (`nv.res.box_shape`). `ClipShape`, `ClipShapeRes`, `ClipShapeView`, `PolygonPointsView`, and the `nv.res.clip_path` kind are deleted; the continuous squircle emitter lives in `nativeview_tables::shape`. `clip_path` gains every `BoxShape` variant (rounded polygons, per-corner insets, capsules, paths), and `BoxShape::inset_rect` serves the layout hit override and the compositor promote clip.
 - **Layout**: clip-path and border-shape hit-testing share `point_in_box_shape` (EvenOdd) and the generic `StyleCascade::visual_res`.

@@ -57,7 +57,7 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
-        file: "packages/modules/svg/skia/src/lib.rs",
+        file: "packages/modules/svg/skia/src/record.rs",
         tokens: &[
             "PathBuilder",
             "quad_to",
@@ -199,9 +199,13 @@ pub fn unit_dir_of(rel: &str) -> Option<String> {
     None
 }
 
-fn check_unit_coverage(
+/// Checks that every `<prefix><dir>` unit is either covered (`does` holds for it) or exempt with a
+/// reason, never both, and that no exemption names a missing unit.
+#[expect(clippy::too_many_arguments, reason = "shared by the svg and box-shape coverage guards")]
+pub(crate) fn check_unit_coverage(
     prefix: &str,
     kind: &str,
+    does: &str,
     dirs: &[String],
     covered: &BTreeSet<String>,
     exempt_table: &[(&str, &str)],
@@ -216,13 +220,13 @@ fn check_unit_coverage(
                 &file,
                 0,
                 "",
-                format!("{kind} neither renders nv.svg natively nor is in {exempt_name}"),
+                format!("{kind} neither {does} nor is in {exempt_name}"),
             )),
             (true, true) => out.push(Violation::new(
                 &file,
                 0,
                 "",
-                format!("{kind} renders nv.svg yet is in {exempt_name}"),
+                format!("{kind} {does} yet is in {exempt_name}"),
             )),
             _ => {}
         }
@@ -311,10 +315,12 @@ pub fn check_sources_with_tables(
             }
         })
         .collect();
-    check_unit_coverage("hosts/", "host", host_dirs, &covered, exempt_hosts, "EXEMPT_HOSTS", &mut out);
+    const DOES: &str = "renders nv.svg natively";
+    check_unit_coverage("hosts/", "host", DOES, host_dirs, &covered, exempt_hosts, "EXEMPT_HOSTS", &mut out);
     check_unit_coverage(
         "packages/backends/",
         "backend",
+        DOES,
         backend_dirs,
         &covered,
         exempt_backends,

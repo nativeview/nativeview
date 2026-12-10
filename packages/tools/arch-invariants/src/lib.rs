@@ -36,7 +36,7 @@ pub use hygiene::{
     publish_closure, purity, theme as theme_hygiene,
 };
 pub use native::{
-    build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,
+    box_shape as box_shape_guard, build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,
     os_unification as os_unification_guard, skia as skia_native_guard, svg as svg_native_guard,
     widgets as widgets_guard,
 };
