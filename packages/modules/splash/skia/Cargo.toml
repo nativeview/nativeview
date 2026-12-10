@@ -1,0 +1,28 @@
+[package]
+name = "nativeview-splash-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Skia desktop splash host leaf for nativeview-splash"
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-splash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

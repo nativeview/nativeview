@@ -1,0 +1,59 @@
+[package]
+name = "nativeview-splash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Native OS launch screen hold, geometry metrics, and handoff transitions"
+keywords = ["nativeview", "gui", "ui", "splash", "cross-platform"]
+categories = ["gui"]
+
+[package.metadata.docs.rs]
+features = ["spec", "view"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS splash cores. Leave disabled on pure-spec clients and dynamically loaded app
+# dylibs so only the host process links the OS core.
+native = []
+# Opt-in `nativeview-view` + `nativeview-reactive` integration (`SplashHandoff`, `provide_splash`,
+# `use_splash`).
+view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+
+# `nv codegen abi` and `packages/tools/abi-codegen/build.rs` discover specs and host metadata.
+[package.metadata.nativeview]
+swift_target = "NativeViewSplashApple"
+host_module = "splash"
+java_package = "io.github.nativeview.splash"
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[dev-dependencies]
+nativeview-reactive = { workspace = true }
+nativeview-splash = { path = ".", features = ["view"] }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-view = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

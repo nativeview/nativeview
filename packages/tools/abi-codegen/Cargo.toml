@@ -56,6 +56,7 @@ nativeview-select = { workspace = true }
 nativeview-shader = { workspace = true }
 nativeview-share = { workspace = true }
 nativeview-slider = { workspace = true }
+nativeview-splash = { workspace = true }
 nativeview-stepper = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-system-env = { workspace = true }

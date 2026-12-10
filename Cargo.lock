@@ -3167,6 +3167,7 @@ dependencies = [
  "nativeview-slider",
  "nativeview-slider-skia",
  "nativeview-slider-web",
+ "nativeview-splash",
  "nativeview-ssr",
  "nativeview-stepper",
  "nativeview-stepper-skia",
@@ -3258,6 +3259,7 @@ dependencies = [
  "nativeview-shader",
  "nativeview-share",
  "nativeview-slider",
+ "nativeview-splash",
  "nativeview-stepper",
  "nativeview-store",
  "nativeview-svg",
@@ -6049,6 +6051,48 @@ dependencies = [
  "nativeview-workspace-hack",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-splash"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-reactive",
+ "nativeview-splash",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-splash-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-splash",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-splash-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-splash",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
 ]
 
 [[package]]

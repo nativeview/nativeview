@@ -125,6 +125,7 @@ val testProjects = linkedMapOf(
     "nativeview-share-flutter-android" to "packages/modules/share/flutter/android",
     "nativeview-slider-android" to "packages/modules/slider/android",
     "nativeview-slider-compose" to "packages/modules/slider/compose",
+    "nativeview-splash-android" to "packages/modules/splash/android",
     "nativeview-stepper-android" to "packages/modules/stepper/android",
     "nativeview-stepper-compose" to "packages/modules/stepper/compose",
     "nativeview-storage-android" to "packages/modules/storage/android",

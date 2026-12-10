@@ -1,0 +1,4 @@
+module SplashHybridAbi [system] {
+  header "nv/splash/SplashHybridAbi.generated.h"
+  export *
+}

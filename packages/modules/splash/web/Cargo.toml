@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-splash-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Browser splash provider backed by generated Direct-FFI web host bindings"
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-splash = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-hybrid-web = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

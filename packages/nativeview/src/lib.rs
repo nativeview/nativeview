@@ -412,6 +412,9 @@ pub mod modules {
     /// Web DOM & SSR leaf adapter for `nv.slider` (`SliderWebSystem`).
     #[cfg(feature = "web")]
     pub use nativeview_slider_web as slider_web;
+    /// Native OS launch screen hold, geometry metrics, and handoff transitions (`SplashService`, `SplashHandoff`).
+    #[cfg(feature = "ui")]
+    pub use nativeview_splash as splash;
     /// Native stepper (`nv.stepper`) schema, `StepperEvent` ABI, policy, and layout hook module.
     #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_stepper as stepper;

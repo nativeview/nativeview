@@ -151,6 +151,8 @@ pub const SLOT_VIDEO: ServiceSlotId = ServiceSlotId::from_const::<11>();
 pub const SLOT_WEB_AUTH: ServiceSlotId = ServiceSlotId::from_const::<12>();
 /// Built-in dense slot ID for the native OS share sheet capability (`13`).
 pub const SLOT_SHARE: ServiceSlotId = ServiceSlotId::from_const::<13>();
+/// Built-in dense slot ID for the native OS launch screen / splash capability (`14`).
+pub const SLOT_SPLASH: ServiceSlotId = ServiceSlotId::from_const::<14>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.

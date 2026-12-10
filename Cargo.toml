@@ -176,6 +176,9 @@ members = [
     "packages/modules/slider",
     "packages/modules/slider/skia",
     "packages/modules/slider/web",
+    "packages/modules/splash",
+    "packages/modules/splash/skia",
+    "packages/modules/splash/web",
     "packages/modules/stepper",
     "packages/modules/stepper/skia",
     "packages/modules/stepper/web",
@@ -413,6 +416,9 @@ nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
 nativeview-slider = { version = "0.1.0", path = "packages/modules/slider" }
 nativeview-slider-skia = { version = "0.1.0", path = "packages/modules/slider/skia" }
 nativeview-slider-web = { version = "0.1.0", path = "packages/modules/slider/web" }
+nativeview-splash = { version = "0.1.0", path = "packages/modules/splash" }
+nativeview-splash-skia = { version = "0.1.0", path = "packages/modules/splash/skia" }
+nativeview-splash-web = { version = "0.1.0", path = "packages/modules/splash/web" }
 nativeview-stepper = { version = "0.1.0", path = "packages/modules/stepper" }
 nativeview-stepper-skia = { version = "0.1.0", path = "packages/modules/stepper/skia" }
 nativeview-stepper-web = { version = "0.1.0", path = "packages/modules/stepper/web" }

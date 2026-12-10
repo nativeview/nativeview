@@ -423,21 +423,31 @@ pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile
     let pkg = format!("nativeview-{}", name.kebab);
     let new_line = format!("{pkg} = {{ workspace = true }}");
     let slice = &lines[start + 1..end];
-    if slice
-        .iter()
-        .any(|l| !l.starts_with("nativeview-") || !l.ends_with("= { workspace = true }"))
-    {
+    fn pkg_key(line: &str) -> Option<&str> {
+        let (k, rest) = line.split_once('=')?;
+        let k = k.trim();
+        let rest = rest.trim();
+        if k.starts_with("nativeview-") && rest.starts_with('{') && rest.ends_with('}') {
+            Some(k)
+        } else {
+            None
+        }
+    }
+    if slice.iter().any(|l| pkg_key(l).is_none()) {
         return Err(ScaffoldError(format!(
-            "{CLI_MANIFEST_REL} capability-module block must only contain `nv-* = {{ workspace = true }}` entries"
+            "{CLI_MANIFEST_REL} capability-module block must only contain `nativeview-* = {{ ... }}` entries"
         )));
     }
-    if slice.windows(2).any(|w| w[0] >= w[1]) {
+    if slice.windows(2).any(|w| pkg_key(&w[0]) >= pkg_key(&w[1])) {
         return Err(ScaffoldError(format!(
             "{CLI_MANIFEST_REL} capability-module block must stay sorted"
         )));
     }
-    if !slice.iter().any(|l| l == &new_line) {
-        let offset = slice.iter().position(|l| l > &new_line).unwrap_or(slice.len());
+    if !slice.iter().any(|l| pkg_key(l) == Some(pkg.as_str())) {
+        let offset = slice
+            .iter()
+            .position(|l| pkg_key(l).is_some_and(|k| k > pkg.as_str()))
+            .unwrap_or(slice.len());
         lines.insert(start + 1 + offset, new_line);
     }
     let mut content = lines.join("\n");

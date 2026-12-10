@@ -80,6 +80,8 @@ ui = [
     "dep:nativeview-share",
     "dep:nativeview-shortcuts",
     "dep:nativeview-slider",
+    "dep:nativeview-splash",
+    "nativeview-splash/view",
     "dep:nativeview-stepper",
     "dep:nativeview-text-input",
     "dep:nativeview-time-picker",
@@ -413,6 +415,7 @@ nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-slider = { workspace = true, optional = true }
 nativeview-slider-skia = { workspace = true, optional = true }
 nativeview-slider-web = { workspace = true, optional = true }
+nativeview-splash = { workspace = true, optional = true }
 nativeview-stepper = { workspace = true, optional = true }
 nativeview-stepper-skia = { workspace = true, optional = true }
 nativeview-stepper-web = { workspace = true, optional = true }
