@@ -101,7 +101,8 @@ using nv::apple::NodeView;
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
   const CGPoint viewportPt = CGPointMake(point.x - self.contentOffset.x, point.y - self.contentOffset.y);
-  if (!nv::apple::clip_path_contains_point(self.layer, viewportPt, self.bounds.size)) return nil;
+  if (!nv::apple::clip_path_contains_point(self.layer, viewportPt, self.bounds.size) ||
+      !nv::apple::box_shape_contains_point(self.layer, viewportPt, self.bounds.size)) return nil;
   return [super hitTest:point withEvent:event];
 }
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view {
@@ -373,7 +374,8 @@ using nv::apple::NodeView;
 - (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer {
   if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
   const CGPoint pt = [recognizer locationInView:recognizer.view];
-  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
+  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size) ||
+      !nv::apple::box_shape_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
   [self simulatePressOnNodeId:static_cast<uint32_t>(recognizer.view.tag) atPoint:pt];
 }
 

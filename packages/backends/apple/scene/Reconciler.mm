@@ -202,7 +202,8 @@ struct NvAppleAdapter {
     auto nv = std::static_pointer_cast<NativeViewComponent>(rc->plugin);
     const bool wants_view = nv->needs_view_data();
     for (MountItem<AppleView> &m : mounts) {
-      const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index, wants_view);
+      apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index, wants_view);
+      resolve_style_resources(chrome.view);
       const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index, &tables};
       AppleView h;
       h.view = nv->create_view(ctx) ?: [[NvPlatformView alloc] initWithFrame:CGRectZero];
@@ -235,6 +236,7 @@ struct NvAppleAdapter {
       }
       note_superview_children_changed(h.view);
       nv::apple::remove_outline_layer(h.view.layer);
+      nv::apple::remove_box_shape_layers(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
       h = AppleView{};
@@ -251,7 +253,7 @@ struct NvAppleAdapter {
       c.nvVisibilityHidden = !v.style.visible;
       c.nvPointerEventsNone = v.style.pointer_events_none;
     }
-    h.border_radius = v.style.border_radius;
+    h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
     apple::apply_node_accessibility(h.view, v.kind, v.semantics);
   }
@@ -279,7 +281,7 @@ struct NvAppleAdapter {
       }
     } else {
       [views nvUpdateNativeView:h.view forNode:chrome.view];
-      h.border_radius = chrome.view.style.border_radius;
+      h.border_radius = chrome.view.style.border_shape_bytes.empty() ? chrome.view.style.border_radius : 0.0f;
       apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
     }
     if (!from_mount && h.paint_plugin && (h.paint_plugin->watches_typography() || h.paint_plugin->invalidates_on_children())) extra_paint_dirty.push_back(h.node_id);
@@ -380,6 +382,7 @@ struct NvAppleAdapter {
 
   void update(Handle &h, const NodeData &n) {
     NodeView v = apple::node_view(n);
+    if (tables != nullptr) apple::read_extra_visual_fields(*tables, n.index, v.style);
     resolve_style_resources(v, n.paragraph ? &*n.paragraph : nullptr);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
@@ -399,7 +402,7 @@ struct NvAppleAdapter {
       }
     }
     [views nvUpdateNativeView:h.view forNode:v];
-    h.border_radius = v.style.border_radius;
+    h.border_radius = v.style.border_shape_bytes.empty() ? v.style.border_radius : 0.0f;
     apply_z_and_place(h, v.style.z_index, n);
     note_parent_children_changed(n.parent);
   }
@@ -412,6 +415,7 @@ struct NvAppleAdapter {
     root.wantsLayer = YES;
 #endif
     NodeView v = nv::apple::node_view(n);
+    if (tables != nullptr) apple::read_extra_visual_fields(*tables, n.index, v.style);
     resolve_style_resources(v);
     nv::apple::apply_common_layer_style(root.layer, v.style, root.bounds.size);
   }
@@ -427,6 +431,7 @@ struct NvAppleAdapter {
     }
     note_superview_children_changed(h.view);
     nv::apple::remove_outline_layer(h.view.layer);
+    nv::apple::remove_box_shape_layers(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -450,6 +455,7 @@ struct NvAppleAdapter {
     }
     for (NvPlatformView *kv in dropped) {
       nv::apple::remove_outline_layer(kv.layer);
+      nv::apple::remove_box_shape_layers(kv.layer);
       [kv removeFromSuperview];
     }
     for (const AppleView *k : sorted) {
@@ -484,6 +490,7 @@ struct NvAppleAdapter {
       h.view.frame = local;
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
       nv::apple::sync_clip_path_mask(h.view.layer, local.size);
+      nv::apple::sync_box_shape_layers(h.view.layer, local.size);
     }
     nv::apple::sync_outline_layer_host(h.view.layer);
     if ([h.view conformsToProtocol:@protocol(NvContentBoxView)]) {

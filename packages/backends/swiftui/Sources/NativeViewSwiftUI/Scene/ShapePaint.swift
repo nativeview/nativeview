@@ -1,0 +1,208 @@
+import CoreGraphics
+import Foundation
+import NativeViewHost
+import NativeViewHostAbi
+import SwiftUI
+
+/// Renders `Visual::border_shape` (`nv.res.box_shape`) geometry, `box-shadow` stacks, gradient
+/// fills, concave-safe inner borders, and offset focus outlines via `NvBoxShape`.
+internal enum NvShapePaint {
+    static func resolveBorderShapeBytes(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> [UInt8]? {
+        let resId = t.borderShapeResourceId(i)
+        guard resId != 0,
+              let bytes = store.flatResource(resId, kind: NvBoxShape.resourceKind, in: t.scene),
+              NvBoxShape.isActive(bytes)
+        else { return nil }
+        return bytes
+    }
+
+    static func resolveBoxShadows(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> [NvBoxShadow] {
+        let resId = t.boxShadowsResourceId(i)
+        guard resId != 0,
+              let bytes = store.flatResource(resId, kind: NvBoxShadowsView.resourceKind, in: t.scene),
+              let shadows = NvBoxShadowsView.decode(bytes)
+        else { return [] }
+        return shadows
+    }
+
+    /// Builds a SwiftUI `Path` for `nv.res.box_shape` bytes anchored at `rect` with signed `inset`.
+    static func boxShapePath(_ bytes: [UInt8], in rect: CGRect, inset: CGFloat = 0) -> Path? {
+        guard rect.width > 0, rect.height > 0, rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite, inset.isFinite
+        else { return nil }
+        var path = Path()
+        let ok = NvBoxShape.resolve(bytes: bytes, in: rect, inset: inset) { cmd in
+            switch cmd {
+            case let .moveTo(x, y):
+                path.move(to: CGPoint(x: CGFloat(x), y: CGFloat(y)))
+            case let .lineTo(x, y):
+                path.addLine(to: CGPoint(x: CGFloat(x), y: CGFloat(y)))
+            case let .cubicTo(c1x, c1y, c2x, c2y, x, y):
+                path.addCurve(
+                    to: CGPoint(x: CGFloat(x), y: CGFloat(y)),
+                    control1: CGPoint(x: CGFloat(c1x), y: CGFloat(c1y)),
+                    control2: CGPoint(x: CGFloat(c2x), y: CGFloat(c2y))
+                )
+            case .close:
+                path.closeSubpath()
+            }
+        }
+        return ok && !path.isEmpty ? path : nil
+    }
+
+    /// Resolves solid, wide-color, linear gradient, or radial gradient `GraphicsContext.Shading`.
+    static func resolveBackgroundShading(
+        _ t: NvRuntimeTables,
+        _ i: Int,
+        in rect: CGRect,
+        store: NvSceneStore? = nil
+    ) -> GraphicsContext.Shading? {
+        let fillRes = t.backgroundFillResourceId(i)
+        if fillRes != 0,
+           let bytes = t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind)
+               ?? store?.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
+           let fill = NvBackgroundFillView.decode(bytes)
+        {
+            switch fill {
+            case let .wideSolid(wc):
+                return NvSceneRenderer.wideColor(wc).map { .color($0) }
+            case let .solid(rgba):
+                return NvSceneRenderer.color(NvColor(rgba)).map { .color($0) }
+            case let .linear(angleDeg, stops):
+                guard !stops.isEmpty else { break }
+                let gradStops = stops.map { stop in
+                    Gradient.Stop(
+                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
+                        location: CGFloat(min(max(stop.offset, 0), 1))
+                    )
+                }
+                let rad = Double(angleDeg) * .pi / 180.0
+                let dx = CGFloat(sin(rad))
+                let dy = CGFloat(-cos(rad))
+                let halfLen = (abs(dx) * rect.width + abs(dy) * rect.height) * 0.5
+                let cx = rect.midX, cy = rect.midY
+                let start = CGPoint(x: cx - dx * halfLen, y: cy - dy * halfLen)
+                let end = CGPoint(x: cx + dx * halfLen, y: cy + dy * halfLen)
+                return .linearGradient(Gradient(stops: gradStops), startPoint: start, endPoint: end)
+            case let .radial(centerX, centerY, radius, stops):
+                guard !stops.isEmpty else { break }
+                let gradStops = stops.map { stop in
+                    Gradient.Stop(
+                        color: NvSceneRenderer.color(NvColor(stop.color)) ?? .clear,
+                        location: CGFloat(min(max(stop.offset, 0), 1))
+                    )
+                }
+                let center = CGPoint(
+                    x: rect.minX + CGFloat(centerX) * rect.width,
+                    y: rect.minY + CGFloat(centerY) * rect.height
+                )
+                let endRadius = max(0, CGFloat(radius) * max(rect.width, rect.height) * 0.5)
+                return .radialGradient(Gradient(stops: gradStops), center: center, startRadius: 0, endRadius: endRadius)
+            }
+        }
+        return NvSceneRenderer.color(t.background(i)).map { .color($0) }
+    }
+
+    /// Paints CSS outer drop shadows for a `border_shape` node, excluding the border-box interior.
+    static func drawOuterShadows(
+        _ shadows: [NvBoxShadow],
+        bytes: [UInt8],
+        outerPath: Path,
+        in rect: CGRect,
+        into ctx: inout GraphicsContext
+    ) {
+        guard !shadows.isEmpty else { return }
+        for s in shadows.reversed() where !s.inset {
+            guard let col = NvSceneRenderer.color(NvColor(s.color)) else { continue }
+            let shadowPath: Path
+            if s.spreadRadius != 0 {
+                guard let expanded = boxShapePath(bytes, in: rect, inset: -CGFloat(s.spreadRadius)) else { continue }
+                shadowPath = expanded
+            } else {
+                shadowPath = outerPath
+            }
+            let sigma = CGFloat(s.blurRadius) * CGFloat(NvBoxShadowsView.sigmaPerBlur)
+            let dx = CGFloat(s.offsetX), dy = CGFloat(s.offsetY)
+            ctx.drawLayer { layer in
+                var cast = layer
+                if sigma > 0 { cast.addFilter(.blur(radius: sigma)) }
+                if dx != 0 || dy != 0 { cast.translateBy(x: dx, y: dy) }
+                cast.fill(shadowPath, with: .color(col))
+                layer.blendMode = .destinationOut
+                layer.fill(outerPath, with: .color(.black))
+            }
+        }
+    }
+
+    /// Paints CSS inset shadows clipped to `innerPath` (`inset = borderWidth`).
+    static func drawInsetShadows(
+        _ shadows: [NvBoxShadow],
+        bytes: [UInt8],
+        innerPath: Path,
+        borderWidth: CGFloat,
+        in rect: CGRect,
+        into ctx: inout GraphicsContext
+    ) {
+        guard !shadows.isEmpty else { return }
+        for s in shadows.reversed() where s.inset {
+            guard let col = NvSceneRenderer.color(NvColor(s.color)) else { continue }
+            let sigma = CGFloat(s.blurRadius) * CGFloat(NvBoxShadowsView.sigmaPerBlur)
+            let dx = CGFloat(s.offsetX), dy = CGFloat(s.offsetY)
+            let holeInset = borderWidth + CGFloat(s.spreadRadius)
+            let holePath = boxShapePath(bytes, in: rect, inset: holeInset)
+            var clipped = ctx
+            clipped.clip(to: innerPath)
+            guard let hole = holePath else {
+                clipped.fill(innerPath, with: .color(col))
+                continue
+            }
+            let pad = abs(dx) + abs(dy) + CGFloat(s.blurRadius) * 2 + abs(CGFloat(s.spreadRadius)) + 32
+            let outerBounds = rect.insetBy(dx: -pad, dy: -pad)
+            var inv = Path(outerBounds)
+            if dx != 0 || dy != 0 {
+                inv.addPath(hole, transform: CGAffineTransform(translationX: dx, y: dy))
+            } else {
+                inv.addPath(hole)
+            }
+            clipped.drawLayer { layer in
+                if sigma > 0 { layer.addFilter(.blur(radius: sigma)) }
+                layer.fill(inv, with: .color(col), style: FillStyle(eoFill: true))
+            }
+        }
+    }
+
+    /// Concave-safe CSS border-box inner border: clips a nested `GraphicsContext` to `outerPath`
+    /// and strokes `outerPath` at `lineWidth = 2 * width` with `.round` joins.
+    static func strokeConcaveSafeBorder(
+        _ outerPath: Path,
+        color: Color,
+        width: CGFloat,
+        into ctx: inout GraphicsContext
+    ) {
+        guard width > 0 else { return }
+        var borderCtx = ctx
+        borderCtx.clip(to: outerPath)
+        borderCtx.stroke(outerPath, with: .color(color), style: StrokeStyle(lineWidth: width * 2, lineJoin: .round))
+    }
+
+    /// Focus `outline` around `border_shape`: clips a nested `GraphicsContext` to the outer offset
+    /// contour (`inset = -(offset + width)`) and strokes at `2 * width` with `.round` joins.
+    static func drawOutline(
+        bytes: [UInt8],
+        in rect: CGRect,
+        width: CGFloat,
+        offset: CGFloat,
+        color: Color,
+        into ctx: inout GraphicsContext
+    ) {
+        guard width.isFinite, width > 0 else { return }
+        let off = offset.isFinite ? offset : 0
+        let outerInset = -(off + width)
+        guard outerInset.isFinite,
+              let outlineOuter = boxShapePath(bytes, in: rect, inset: outerInset)
+        else { return }
+        var outlineCtx = ctx
+        outlineCtx.clip(to: outlineOuter)
+        outlineCtx.stroke(outlineOuter, with: .color(color), style: StrokeStyle(lineWidth: width * 2, lineJoin: .round))
+    }
+}

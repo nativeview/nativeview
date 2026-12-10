@@ -32,8 +32,12 @@
   CGSize box;
   uint8_t cornerCurve;
   bool clipsChildren;
+  bool hasBorderShape;
+  bool hasActiveMask;
   bool initialized;
   std::optional<nv::host::ClipShape> clipPath;
+  std::vector<uint8_t> borderShapeBytes;
+  std::vector<nv::host::BoxShadow> boxShadows;
 }
 @end
 
@@ -199,6 +203,7 @@ static NSDictionary<NSString *, id<CAAction>> *nv_outline_no_actions() {
 
 void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
+  sync_box_shape_layer_host(layer);
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
   CALayer *host = layer.superlayer;
@@ -277,28 +282,61 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   }
   const bool init = cached->initialized;
   const bool boxChanged = !init || cached->box.width != box.width || cached->box.height != box.height;
+  const bool hasShape = !style.border_shape_bytes.empty();
+  const bool shapeChanged = !init || cached->hasBorderShape != hasShape || cached->borderShapeBytes != style.border_shape_bytes;
+  const bool shadowsChanged = !init || cached->boxShadows != style.box_shadows;
+  const bool bgChanged = !init || cached->backgroundRgba != style.background_rgba ||
+                         cached->backgroundWideColor != style.background_wide_color;
+  const bool borderVisible = (style.border_rgba >> 24u) != 0u;
+  const float borderWidth = borderVisible ? style.border_width : 0.0f;
+  const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
+  const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
+
+  if (boxChanged || cached->clipPath != style.clip_path) {
+    cached->clipPath = style.clip_path;
+    apply_clip_path_mask(layer, style.clip_path, box);
+  }
+  if (boxChanged || shapeChanged || clipsChanged) {
+    apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, box);
+  }
+  const bool hasActiveMask = (layer.mask != nil);
+  const bool maskChanged = !init || cached->hasActiveMask != hasActiveMask;
 
   // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
-  if (!init || cached->backgroundRgba != style.background_rgba ||
-      cached->backgroundWideColor != style.background_wide_color) {
-    if (style.background_wide_color.has_value()) {
-      const nv::host::WideColor &wc = *style.background_wide_color;
-      if (wc.is_visible()) {
-        CGColorRef wide = nv_apple_cgcolor_from_wide(static_cast<uint8_t>(wc.space), wc.r, wc.g, wc.b, wc.a);
-        layer.backgroundColor = wide;
-        if (wide != nullptr) CGColorRelease(wide);
-      } else {
-        layer.backgroundColor = nil;
-      }
-    } else {
-      layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
+  if (hasShape) {
+    if (shapeChanged) {
+      layer.backgroundColor = nil;
+      layer.cornerRadius = 0.0;
+      layer.borderWidth = 0.0;
+      layer.masksToBounds = NO;
     }
-    cached->backgroundRgba = style.background_rgba;
-    cached->backgroundWideColor = style.background_wide_color;
+    if (boxChanged || shapeChanged || bgChanged || borderChanged || shadowsChanged || maskChanged) {
+      apply_box_shape_layers(layer, style, box, hasActiveMask);
+    }
+  } else {
+    if (shapeChanged) remove_box_shape_layers(layer);
+    if (bgChanged || shapeChanged) {
+      apply_rectangular_layer_background(layer, style.background_rgba, style.background_wide_color);
+    }
+    if (boxChanged || shapeChanged || cached->borderRadius != style.border_radius) {
+      apply_corner_radius(layer, style.border_radius, box);
+    }
+    if (borderChanged || shapeChanged) {
+      layer.borderWidth = static_cast<CGFloat>(borderWidth);
+      if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
+    }
+    if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
-  if (boxChanged || cached->borderRadius != style.border_radius) {
-    apply_corner_radius(layer, style.border_radius, box);
-  }
+  cached->backgroundRgba = style.background_rgba;
+  cached->backgroundWideColor = style.background_wide_color;
+  cached->borderWidth = borderWidth;
+  cached->borderRgba = style.border_rgba;
+  cached->clipsChildren = style.clips_children;
+  cached->hasBorderShape = hasShape;
+  cached->hasActiveMask = hasActiveMask;
+  if (shapeChanged) cached->borderShapeBytes = style.border_shape_bytes;
+  if (shadowsChanged) cached->boxShadows = style.box_shadows;
+
   const bool curveChanged = !init || cached->cornerCurve != style.corner_curve;
   if (curveChanged) {
     if (@available(macOS 10.15, iOS 13.0, *)) {
@@ -306,35 +344,14 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     cached->cornerCurve = style.corner_curve;
   }
-  if (boxChanged || cached->clipPath != style.clip_path) {
-    cached->clipPath = style.clip_path;
-    apply_clip_path_mask(layer, style.clip_path, box);
-  }
-  // Core Animation strokes a `nil` `borderColor` as opaque black, so a transparent border (e.g. a
-  // reserved focus-ring slot) takes zero width instead of a `nil` color.
-  const bool borderVisible = (style.border_rgba >> 24u) != 0u;
-  const float borderWidth = borderVisible ? style.border_width : 0.0f;
-  if (!init || cached->borderWidth != borderWidth) {
-    layer.borderWidth = static_cast<CGFloat>(borderWidth);
-    cached->borderWidth = borderWidth;
-  }
-  if (!init || cached->borderRgba != style.border_rgba) {
-    if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
-    cached->borderRgba = style.border_rgba;
-  }
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
   const CGFloat nextZ = static_cast<CGFloat>(style.z_index);
   const bool zChanged = layer.zPosition != nextZ;
   if (zChanged) layer.zPosition = nextZ;
-  const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
-  if (clipsChanged) {
-    layer.masksToBounds = style.clips_children;
-    cached->clipsChildren = style.clips_children;
-  }
 
-  const bool outlineDirty = boxChanged || clipsChanged || curveChanged
+  const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || maskChanged
       || cached->borderRadius != style.border_radius
       || cached->outlineRgba != style.outline_rgba
       || cached->outlineWidth != style.outline_width
@@ -363,21 +380,29 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
       }
     }
   }
-  const auto shape = nv::host::outline_stroke_shape(
-      0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
-      style.border_radius, style.outline_width, style.outline_offset);
-  if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
+  const auto ensure_outline = [&]() {
     if (outline == nil) {
       outline = [CAShapeLayer layer];
-      outline.fillColor = nil;
       outline.masksToBounds = NO;
       outline.actions = nv_outline_no_actions();
       objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
-    outline.name = (style.clips_children && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
-    const CGRect r = CGRectMake(shape.x, shape.y, shape.width, shape.height);
-    CGPathRef p = create_rrect_path(r, shape.radius, style.corner_curve);
+    outline.name = ((style.clips_children || hasActiveMask) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
+  };
+  if (hasShape && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f) {
+    ensure_outline();
+    if (configure_box_shape_outline_layer(outline, style, box)) sync_outline_layer_host(layer);
+    else remove_outline_layer(layer);
+    return;
+  }
+  const auto shape = nv::host::outline_stroke_shape(
+      0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
+      style.border_radius, style.outline_width, style.outline_offset);
+  if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
+    ensure_outline();
+    outline.fillColor = nil;
+    CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
     outline.path = p;
     CGPathRelease(p);
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;

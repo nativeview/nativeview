@@ -3,6 +3,7 @@ import Combine
 import CoreGraphics
 import Foundation
 import NativeViewHost
+import NativeViewHostAbi
 
 /// Accessibility role exposed for a scene node.
 public enum NvAccessibilityRole: Equatable, Hashable, Sendable {
@@ -150,13 +151,33 @@ public final class NvSceneStore: ObservableObject {
         )
     }
 
+    private func borderShapeContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
+        let shapeRes = t.borderShapeResourceId(index)
+        guard shapeRes != 0,
+              let bytes = flatResource(shapeRes, kind: NvBoxShape.resourceKind, in: t.scene),
+              NvBoxShape.isActive(bytes),
+              NvBoxShape.isAvailable
+        else { return true }
+        let rect = t.rect(index)
+        return NvBoxShape.containsPoint(
+            bytes: bytes,
+            x: Float(point.x - rect.minX), y: Float(point.y - rect.minY),
+            width: Float(rect.width), height: Float(rect.height)
+        )
+    }
+
+    /// Returns `true` when `point` passes both `clip_path` and `border_shape` hit-testing for `index`.
+    public func nodeShapeContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
+        clipPathContains(t, index, at: point) && borderShapeContains(t, index, at: point)
+    }
+
     internal func walkScrollTarget(in t: NvRuntimeTables, start: Int, point: CGPoint) -> NodeId? {
         var target: NodeId?
         var p = point
         var index: Int? = start
-        while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i), clipPathContains(t, i, at: p) {
+        while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i), nodeShapeContains(t, i, at: p) {
             if t.isScroll(i) { target = id; let o = scrollOffset(for: id); p.x += o.x; p.y += o.y }
-            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) && clipPathContains(t, $0, at: p) }
+            index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) && nodeShapeContains(t, $0, at: p) }
         }
         return target
     }

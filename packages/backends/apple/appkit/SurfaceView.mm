@@ -61,7 +61,8 @@ using nv::apple::NodeView;
 - (NSView *)hitTest:(NSPoint)point {
   if (self.hidden || self.superview == nil) return nil;
   const NSPoint local = [self convertPoint:point fromView:self.superview];
-  if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
+  if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size) ||
+      !nv::apple::box_shape_contains_point(self.layer, local, self.bounds.size)) return nil;
   return [super hitTest:point];
 }
 - (void)nvSyncFadingEdgeMask {
@@ -247,7 +248,9 @@ using nv::apple::NodeView;
       nvScroll.nvNodeId = node.node_id;
       nvScroll.nvFocusHost = self.nvHost;
       nvScroll.nvFocusable = node.semantics.focusable;
-      [nvScroll nvSetBackgroundRgba:node.style.background_rgba wideColor:node.style.background_wide_color];
+      const bool shaped = !node.style.border_shape_bytes.empty();
+      [nvScroll nvSetBackgroundRgba:shaped ? 0u : node.style.background_rgba
+                          wideColor:shaped ? std::nullopt : node.style.background_wide_color];
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
@@ -455,7 +458,8 @@ using nv::apple::NodeView;
                               : [self.nvHost nodeIdForNativeView:recognizer.view];
   if (nodeId == 0u || _disabledNodes.contains(nodeId)) return;
   const NSPoint pt = [recognizer locationInView:recognizer.view];
-  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
+  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size) ||
+      !nv::apple::box_shape_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
   [self simulatePressOnNodeId:nodeId atPoint:pt];
 }
 

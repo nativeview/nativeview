@@ -59,6 +59,7 @@ NodeView node_view(const NodeData &n) {
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.corner_curve = n.visual.corner_curve;
   s.clip_path_res = n.visual.clip_path;
+  s.box_shadows_res = n.visual.box_shadows;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
   s.outline_offset = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
@@ -173,11 +174,18 @@ uint8_t resolved_user_select(const nv::host::SceneReader &scene,
 
 }  // namespace
 
+void read_extra_visual_fields(const nv::host::SceneTables &tables, uint32_t index, NodeStyle &style) noexcept {
+  const nv::host::RowRef vr = tables.visual.at(index);
+  style.border_shape_res = vr.present() ? vr.bits(NV_TABLE_VISUAL_BORDER_SHAPE) : 0u;
+}
+
 NodeChrome read_node_chrome(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                             uint32_t index, bool resolve_typography) {
   nv::host::NodeData d = nv::host::read_node_chrome(scene, tables, index);
   if (resolve_typography) d.text_style = nv::host::resolve_inherited_text_style(scene, tables, index);
-  return NodeChrome{d, node_view(d)};
+  NodeView v = node_view(d);
+  read_extra_visual_fields(tables, index, v.style);
+  return NodeChrome{std::move(d), std::move(v)};
 }
 
 uint16_t core_node_subtag(const nv::host::SceneReader &scene,
@@ -208,6 +216,24 @@ void resolve_node_style_resources(NodeView &v,
     if (data != nil && data.length > 0u) {
       v.style.clip_path = nv::host::decode_clip_path(
           std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length));
+    }
+  }
+  if (v.style.border_shape_res != 0u) {
+    NSData *data = resources(v.style.border_shape_res, NV_TABLE_VISUAL_BORDER_SHAPE_RESOURCE_KIND);
+    if (data != nil && data.length >= 4u && (data.length & 3u) == 0u) {
+      const auto *ptr = static_cast<const uint8_t *>(data.bytes);
+      if (nv_load_u32_le(ptr) != 0u) {  // Ignore `BoxShape::None` (tag 0).
+        v.style.border_shape_bytes.assign(ptr, ptr + data.length);
+      }
+    }
+  }
+  if (v.style.box_shadows_res != 0u) {
+    NSData *data = resources(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
+    if (data != nil && data.length > 0u) {
+      if (auto decoded = nv::host::decode_box_shadows(
+              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+        v.style.box_shadows = std::move(*decoded);
+      }
     }
   }
   if (v.style.background_fill_res != 0u) {

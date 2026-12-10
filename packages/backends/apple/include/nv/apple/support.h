@@ -101,6 +101,10 @@ struct NodeStyle {
   uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
   uint32_t clip_path_res{0u};
   std::optional<nv::host::ClipShape> clip_path;
+  uint32_t box_shadows_res{0u};
+  std::vector<nv::host::BoxShadow> box_shadows;
+  uint32_t border_shape_res{0u};
+  std::vector<uint8_t> border_shape_bytes;
   uint32_t outline_rgba{0u};
   float outline_width{0.0f};
   float outline_offset{0.0f};
@@ -273,10 +277,38 @@ void apply_corner_radius(CALayer *_Nullable layer, float border_radius, CGSize b
 /// Creates a circular or G2 continuous rounded-rectangle `CGPathRef` (caller owns and releases).
 CGPathRef _Nonnull create_rrect_path(CGRect r, CGFloat radius, uint8_t curve);
 
+/// Creates a `CGPathRef` for validated `nv.res.box_shape` bytes anchored at `rect` with signed
+/// concentric `inset_px` via `nv::host::resolve_box_shape` (caller owns and releases).
+CGPathRef _Nullable create_box_shape_path(std::span<const uint8_t> bytes, CGRect rect, float inset_px);
+
+/// Applies or updates `border_shape` fill, concave-safe inner border, and outer `box-shadow` layers.
+void apply_box_shape_layers(CALayer *_Nullable layer, const NodeStyle &style, CGSize box, bool has_active_mask);
+
+/// Re-resolves attached `border_shape` fill/border/shadow paths after a geometry-only resize.
+void sync_box_shape_layers(CALayer *_Nullable layer, CGSize box);
+
+/// Synchronizes an attached unmasked shadow sibling layer with `layer`'s superlayer and transform.
+void sync_box_shape_layer_host(CALayer *_Nullable layer);
+
+/// Removes any attached `border_shape` fill/border/shadow layers (sublayers and siblings).
+void remove_box_shape_layers(CALayer *_Nullable layer);
+
+/// Configures `outline` `CAShapeLayer` for a `border_shape` node (`inset = -(offset + width)`).
+/// Returns `false` when the resolved outline path is empty.
+bool configure_box_shape_outline_layer(CAShapeLayer *_Nonnull outline, const NodeStyle &style, CGSize box);
+
+/// Applies solid or wide-gamut `backgroundColor` directly onto a rectangular `CALayer`.
+void apply_rectangular_layer_background(CALayer *_Nullable layer, uint32_t rgba,
+                                        const std::optional<nv::host::WideColor> &wide);
+
 /// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
 void apply_clip_path_mask(CALayer *_Nullable layer, const std::optional<nv::host::ClipShape> &clip, CGSize box);
 
-/// Re-computes an attached `clip-path` `CAShapeLayer` mask after a geometry-only resize.
+/// Applies or clears `border_shape` overflow clipping mask and hit-test bytes on `layer`, composing
+/// cleanly with any active `clip-path` and scroll fading-edge masks.
+void apply_box_shape_mask(CALayer *_Nullable layer, std::span<const uint8_t> bytes, bool clips_children, CGSize box);
+
+/// Re-computes an attached `clip-path` / `border_shape` `CAShapeLayer` mask after a geometry-only resize.
 void sync_clip_path_mask(CALayer *_Nullable layer, CGSize box);
 
 /// Applies or removes a viewport-pinned `CAGradientLayer` fading-edge mask on a scroll layer,
@@ -286,6 +318,9 @@ void apply_scroll_fading_edge_mask(CALayer *_Nullable layer, uint8_t axes, float
 
 /// Returns `true` when `localPoint` passes any active `clip-path` mask attached to `layer`.
 bool clip_path_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSize box) noexcept;
+
+/// Returns `true` when `localPoint` passes any active `border_shape` attached to `layer`.
+bool box_shape_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSize box) noexcept;
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);

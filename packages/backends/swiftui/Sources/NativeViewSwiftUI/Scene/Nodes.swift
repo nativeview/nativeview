@@ -240,7 +240,7 @@ public struct NvRuntimeTables {
             && opacity(i) >= 1.0 && visual.i32(r, NvTables.Visual.zIndex) == nil
             && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && !cornerCurveContinuous(i)
             && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && backgroundFillResourceId(i) == 0
-            && clipPathResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
+            && clipPathResourceId(i) == 0 && borderShapeResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
             && (visual.enumValue(r, NvTables.Visual.visibility) ?? 0) == NvVisibility.inherit.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue
@@ -250,6 +250,12 @@ public struct NvRuntimeTables {
     }
     public func clipPathResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.clipPath) } ?? 0
+    }
+    public func borderShapeResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.borderShape) } ?? 0
+    }
+    public func boxShadowsResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.boxShadows) } ?? 0
     }
     public func backgroundFillResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.backgroundFill) } ?? 0

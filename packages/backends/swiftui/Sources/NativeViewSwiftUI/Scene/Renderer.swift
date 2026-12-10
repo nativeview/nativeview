@@ -85,19 +85,33 @@ public enum NvSceneRenderer {
             let rect = t.rect(i), hasArea = rect.width > 0 && rect.height > 0
             let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
             let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
+            let bw = t.borderWidth(i)
+            let borderShapeBytes = hasArea ? NvShapePaint.resolveBorderShapeBytes(t, i, store: store) : nil
+            let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
+            let boxShapeInner = (borderShapeBytes != nil && boxShapeOuter != nil && bw > 0)
+                ? (NvShapePaint.boxShapePath(borderShapeBytes!, in: rect, inset: bw) ?? boxShapeOuter)
+                : boxShapeOuter
             let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
             var ctx = context; ctx.translateBy(x: -rect.origin.x, y: -rect.origin.y)
             let children = t.paintOrderedChildren(i)
             if !children.isEmpty {
                 var childCtx = ctx
-                if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
+                if t.clipsChildren(i) && hasArea { childCtx.clip(to: boxShapeInner ?? shape) }
                 if t.isScroll(i) { let o = store.scrollOffset(for: nodeId); if o != .zero { childCtx.translateBy(x: -o.x, y: -o.y) } }
                 for c in children {
                     drawNode(t, c, store: store, inheritedVisible: true, skipOverlayIds: skipOverlays,
                              skipTextIds: skipTexts, displayScale: scale, asyncAllowed: asyncAllowed, into: &childCtx)
                 }
             }
-            if hasArea { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }
+            if hasArea {
+                if let outerPath = boxShapeOuter {
+                    if bw > 0, let border = color(t.borderColor(i)) {
+                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: bw, into: &ctx)
+                    }
+                } else {
+                    strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
+                }
+            }
         }
     }
 
@@ -171,6 +185,14 @@ public enum NvSceneRenderer {
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
+        let borderShapeBytes = hasArea ? NvShapePaint.resolveBorderShapeBytes(t, i, store: store) : nil
+        let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
+        let bw = t.borderWidth(i)
+        let boxShapeInner: Path? = if let bytes = borderShapeBytes, let outer = boxShapeOuter {
+            bw > 0 ? (NvShapePaint.boxShapePath(bytes, in: rect, inset: bw) ?? outer) : outer
+        } else {
+            nil
+        }
         if hasArea {
             let clipRes = t.clipPathResourceId(i)
             if clipRes != 0, let bytes = store.flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
@@ -185,7 +207,16 @@ public enum NvSceneRenderer {
         let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
 
         if visible && hasArea {
-            if !overlayOwnsChrome, let bg = resolveBackgroundColor(t, i, store: store) { ctx.fill(shape, with: .color(bg)) }
+            let shadows = (boxShapeOuter != nil && !overlayOwnsChrome) ? NvShapePaint.resolveBoxShadows(t, i, store: store) : []
+            if let bytes = borderShapeBytes, let outerPath = boxShapeOuter, !overlayOwnsChrome {
+                NvShapePaint.drawOuterShadows(shadows, bytes: bytes, outerPath: outerPath, in: rect, into: &ctx)
+                if let bg = NvShapePaint.resolveBackgroundShading(t, i, in: rect, store: store) {
+                    ctx.fill(outerPath, with: bg)
+                }
+                NvShapePaint.drawInsetShadows(shadows, bytes: bytes, innerPath: boxShapeInner ?? outerPath, borderWidth: bw, in: rect, into: &ctx)
+            } else if !overlayOwnsChrome, let bg = NvShapePaint.resolveBackgroundShading(t, i, in: rect, store: store) {
+                ctx.fill(shape, with: bg)
+            }
             if let comp = component {
                 if comp.component.phase == .beforeBorders {
                     comp.component.paint(NvSwiftUIPaintContext(
@@ -216,7 +247,15 @@ public enum NvSceneRenderer {
                     }
                 }
             }
-            if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }
+            if !overlayOwnsChildren && !overlayOwnsChrome {
+                if let outerPath = boxShapeOuter {
+                    if bw > 0, let border = color(t.borderColor(i)) {
+                        NvShapePaint.strokeConcaveSafeBorder(outerPath, color: border, width: bw, into: &ctx)
+                    }
+                } else {
+                    strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
+                }
+            }
         }
 
         let children = overlayOwnsChildren ? [] : t.paintOrderedChildren(i)
@@ -248,7 +287,7 @@ public enum NvSceneRenderer {
                 }
             }
             var childCtx = ctx
-            if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
+            if t.clipsChildren(i) && hasArea { childCtx.clip(to: boxShapeInner ?? shape) }
             if fadeX != nil || fadeY != nil {
                 childCtx.drawLayer { layer in
                     var inner = layer
@@ -276,15 +315,20 @@ public enum NvSceneRenderer {
             if ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
                rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
             {
-                let rawOff = t.outlineOffset(i), off = rawOff.isFinite ? rawOff : 0, outset = off + ow, mid = off + ow / 2
-                let ox = rect.origin.x - mid, oy = rect.origin.y - mid, sw = rect.width + 2 * mid, sh = rect.height + 2 * mid
-                if outset.isFinite && (rect.origin.x - outset).isFinite && (rect.origin.y - outset).isFinite
-                    && (rect.width + 2 * outset).isFinite && (rect.height + 2 * outset).isFinite
-                    && mid.isFinite && ox.isFinite && oy.isFinite && sw.isFinite && sh.isFinite && sw > 0 && sh > 0
-                {
-                    let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
-                    let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
-                    if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect), with: .color(oc), lineWidth: ow) }
+                let rawOff = t.outlineOffset(i), off = rawOff.isFinite ? rawOff : 0
+                if let bytes = borderShapeBytes, boxShapeOuter != nil {
+                    NvShapePaint.drawOutline(bytes: bytes, in: rect, width: ow, offset: off, color: oc, into: &ctx)
+                } else {
+                    let outset = off + ow, mid = off + ow / 2
+                    let ox = rect.origin.x - mid, oy = rect.origin.y - mid, sw = rect.width + 2 * mid, sh = rect.height + 2 * mid
+                    if outset.isFinite && (rect.origin.x - outset).isFinite && (rect.origin.y - outset).isFinite
+                        && (rect.width + 2 * outset).isFinite && (rect.height + 2 * outset).isFinite
+                        && mid.isFinite && ox.isFinite && oy.isFinite && sw.isFinite && sh.isFinite && sw > 0 && sh > 0
+                    {
+                        let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
+                        let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
+                        if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius, style: cornerStyle) : Path(oRect), with: .color(oc), lineWidth: ow) }
+                    }
                 }
             }
         }
