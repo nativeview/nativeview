@@ -1,0 +1,164 @@
+---
+title: "Focus Views, Paths & Caching"
+description: "Build CSR adjacency tables, query k-hop neighbourhoods and shortest paths, compute layered Sugiyama focus layouts, and persist layouts with the XXH64 binary cache codec."
+order: 2
+---
+
+# Focus Views, Paths & Caching
+
+## Bidirectional CSR `Adjacency`
+
+`Adjacency::new(&graph)` builds a compressed sparse row (CSR) incidence table containing both outgoing (`arc.out == true`) and incoming (`arc.out == false`) arcs in edge index order. Edges with out-of-range endpoints are skipped.
+
+Reuse a single `Adjacency` across `neighbourhood`, `shortest_path`, and `focus` calls instead of rebuilding it on every interaction.
+
+```rust
+use nativeview_graph_layout::{Adjacency, EdgeKind, Graph};
+
+let mut graph = Graph::new();
+let a = graph.add_node(None);
+let b = graph.add_node(None);
+graph.add_edge(a, b, EdgeKind::DEFAULT);
+
+let adj = Adjacency::new(&graph);
+assert_eq!(adj.of(a).len(), 1);
+assert!(adj.of(a)[0].out);
+assert_eq!(adj.of(a)[0].other, b);
+assert!(!adj.of(b)[0].out);
+assert_eq!(adj.of(b)[0].other, a);
+```
+
+## Bounded Neighbourhoods & Shortest Paths
+
+Both `neighbourhood` and `shortest_path` accept an edge filter closure `take(EdgeIndex, EdgeKind) -> bool` so you can restrict traversal to specific edge categories without cloning the graph:
+
+- `neighbourhood(&adj, start, hops, cap, take)` collects up to `cap` nodes within `hops` undirected edges of `start` in deterministic BFS order. `Neighbourhood::truncated` is `true` when `cap` stopped discovery early.
+- `shortest_path(&adj, from, to, directed, take)` returns `Option<Vec<Step>>` from `from` (where `edge` is `None`) to `to`. Set `directed: true` to follow edge direction or `false` to traverse edges in either direction.
+
+```rust
+use nativeview_graph_layout::{Adjacency, EdgeKind, Graph, neighbourhood, shortest_path};
+
+const DATA: EdgeKind = EdgeKind::new(1);
+const BRIDGE: EdgeKind = EdgeKind::new(2);
+
+let mut graph = Graph::new();
+let a = graph.add_node(None);
+let b = graph.add_node(None);
+let c = graph.add_node(None);
+let d = graph.add_node(None);
+graph.add_edge(a, b, DATA);
+graph.add_edge(c, b, DATA); // points into `b`
+graph.add_edge(c, d, BRIDGE);
+
+let adj = Adjacency::new(&graph);
+
+// Directed path from `a` to `d` does not exist because `c -> b` opposes `a -> b`:
+assert!(shortest_path(&adj, a, d, true, |_, _| true).is_none());
+
+// Undirected path succeeds across all edge kinds:
+let path = shortest_path(&adj, a, d, false, |_, _| true).expect("undirected route");
+assert_eq!(path.len(), 4);
+assert_eq!(path[0].edge, None);
+assert_eq!(path[3].node, d);
+
+// Filtering to `DATA` edges excludes `d`:
+let nb = neighbourhood(&adj, a, 3, 64, |_, kind| kind == DATA);
+assert_eq!(nb.nodes, [a, b, c]);
+assert!(!nb.truncated);
+```
+
+## Layered Sugiyama k-Hop Focus Views
+
+`focus(&adj, start, &params, take)` extracts the k-hop neighbourhood around `start` and lays out its induced subgraph left-to-right (layer to `x`, rank to `y`):
+
+1. **Cycle breaking**: Iterative DFS reverses back-edges deterministically and flags them with `FocusEdge::reversed = true`.
+2. **Layer assignment**: Longest-path layering followed by tightening source-only nodes toward their targets.
+3. **Crossing minimization**: Inserts dummy vertices for edges spanning more than one layer and runs 12 alternating forward/backward barycenter sweeps.
+4. **Coordinate assignment**: Centres the layout around `x = 0` and wraps layers whose weighted vertex count exceeds `max_per_col` into sub-columns so high-degree hubs stay compact and overlap-free.
+
+The focal node is always at `FocusLayout::nodes[0]` with `radius[0] = node_radius * 1.25`. Multi-layer edges include their dummy waypoint coordinates in `FocusEdge::points` (from source to target, preserving original edge direction even when `reversed` is `true`). Self-loops receive a 5-point loop polyline anchored on the node.
+
+```rust
+use nativeview_graph_layout::{Adjacency, EdgeKind, FocusParams, Graph, focus};
+
+let mut graph = Graph::new();
+let n0 = graph.add_node(None);
+let n1 = graph.add_node(None);
+let n2 = graph.add_node(None);
+let n3 = graph.add_node(None);
+graph.add_edge(n0, n1, EdgeKind::DEFAULT);
+graph.add_edge(n1, n2, EdgeKind::DEFAULT);
+graph.add_edge(n2, n3, EdgeKind::DEFAULT);
+graph.add_edge(n0, n3, EdgeKind::DEFAULT); // spans 3 layers -> 2 dummy waypoints
+graph.add_edge(n3, n0, EdgeKind::DEFAULT); // cycle back-edge -> reversed = true
+
+let adj = Adjacency::new(&graph);
+let params = FocusParams {
+    hops: 3,
+    cap: 100,
+    node_radius: 1.0,
+    layer_gap: 24.0,
+    node_gap: 4.5,
+    max_per_col: 16,
+};
+
+let view = focus(&adj, n0, &params, |_, _| true);
+assert_eq!(view.nodes[0], n0);
+assert!(!view.truncated);
+assert!(view.edges.iter().any(|e| e.reversed));
+assert!(view.edges.iter().any(|e| e.points.len() > 2));
+```
+
+<Callout kind="info" title="Indexing into FocusLayout">
+`FocusEdge::from` and `FocusEdge::to` are local indices into `FocusLayout::nodes`, `pos`, `radius`, and `layer` — not raw `Graph` `NodeIndex` values. Look up the original graph node with `view.nodes[edge.from]`.
+</Callout>
+
+## Deterministic Binary Cache (`codec`)
+
+Large overview layouts can be precomputed once and cached on disk, in IndexedDB, or across build steps using `encode` and `decode`.
+
+The wire format (`FORMAT = "nv-graph-layout/1"`) stores:
+
+1. A single-line ASCII header `"nv-graph-layout/1 <sanitized-key>\n"` (`\n` and `\r` in `key` are replaced with `_`).
+2. A little-endian `u32` node count.
+3. Little-endian `(x, y, radius)` `f32` triples for each node (`count * 12` bytes).
+4. A trailing little-endian `u64` `XXH64` checksum over all preceding bytes.
+
+Use `layout_digest(&layout)` to compare layouts with a canonical 64-bit `XXH64` digest (which normalizes `-0.0` to `0.0`). Always handle `CodecError` explicitly when reading untrusted or stale cache entries:
+
+```rust
+use nativeview_graph_layout::{
+    CodecError, EdgeKind, Forest, Graph, OverviewParams, decode, encode, layout_digest, overview,
+};
+
+let mut graph = Graph::new();
+let root = graph.add_node(None);
+let child = graph.add_node(Some(root));
+graph.add_edge(root, child, EdgeKind::DEFAULT);
+
+let forest = Forest::new(&graph);
+let layout = overview(&graph, &forest, &OverviewParams::default());
+let digest = layout_digest(&layout);
+
+let mut bytes = encode("workspace-v1", &layout);
+let (key, restored) = decode(&bytes).expect("freshly encoded cache must decode");
+assert_eq!(key, "workspace-v1");
+assert_eq!(layout_digest(&restored), digest);
+
+// Corrupt one payload byte and verify error handling:
+let idx = bytes.len() - 12;
+bytes[idx] ^= 0x01;
+match decode(&bytes) {
+    Err(CodecError::ChecksumMismatch) => {
+        // Recompute layout and overwrite the corrupted cache entry.
+    }
+    Err(CodecError::InvalidFormatHeader | CodecError::PayloadLengthMismatch { .. }) => {
+        // Cache schema changed or file was partially written; recompute.
+    }
+    Err(CodecError::InvalidNodeGeometry { index }) => {
+        panic!("corrupted geometry at node {index}");
+    }
+    Err(other) => panic!("unexpected cache error: {other}"),
+    Ok(_) => panic!("corrupted buffer must not decode"),
+}
+```

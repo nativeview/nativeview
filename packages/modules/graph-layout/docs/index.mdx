@@ -1,0 +1,95 @@
+---
+title: "Graph Layout (nativeview-graph-layout)"
+description: "Pure-Rust deterministic hierarchical graph layout with hexagonal leaf packing, Barnes-Hut cluster placement, layered Sugiyama k-hop focus views, shortest-path routing, LOD edge bundling, and an XXH64 binary cache codec."
+order: 0
+---
+
+# Graph Layout (`nativeview-graph-layout`)
+
+`nativeview-graph-layout` computes deterministic, byte-for-byte reproducible 2D layouts for hierarchical directed graphs in pure Rust. Use it when your app needs to lay out dependency graphs, service topologies, org charts, or call graphs without depending on a specific renderer or OS API.
+
+Because the crate outputs plain world-space positions, circle radii, polylines, and cluster edge bundles, it pairs directly with:
+
+- **`nativeview-gpu-canvas`** (feature `graph-layout`) when rendering thousands of instanced circles and edges on the GPU.
+- **`nativeview-svg`** when rendering interactive vector graphs inside `view!` components (see the runnable showcase in `packages/modules/graph-layout/example/`).
+
+## Quickstart
+
+Add `nativeview-graph-layout` to your `Cargo.toml`, then build a hierarchical `Graph`, compute a nested `overview()` layout and a k-hop Sugiyama `focus()` view, and verify a binary cache round-trip:
+
+```rust
+use nativeview_graph_layout::{
+    Adjacency, CodecError, EdgeKind, FocusParams, Forest, Graph, OverviewParams, decode, encode,
+    focus, overview,
+};
+
+fn main() -> Result<(), CodecError> {
+    let mut graph = Graph::new();
+    let cluster = graph.add_node(None);
+    let a = graph.add_node(Some(cluster));
+    let b = graph.add_node(Some(cluster));
+    let c = graph.add_node(None);
+    graph.add_edge(a, b, EdgeKind::DEFAULT);
+    graph.add_edge(b, c, EdgeKind::DEFAULT);
+
+    // 1. Nested overview layout (hex leaf packing + Barnes-Hut cluster placement):
+    let forest = Forest::new(&graph);
+    let layout = overview(&graph, &forest, &OverviewParams::default());
+    assert_eq!(layout.pos.len(), graph.node_count());
+
+    // 2. XXH64-checked binary cache round-trip:
+    let bytes = encode("demo-graph", &layout);
+    let (key, decoded) = decode(&bytes)?;
+    assert_eq!(key, "demo-graph");
+    assert_eq!(decoded, layout);
+
+    // 3. Layered Sugiyama k-hop focus view around `a`:
+    let adj = Adjacency::new(&graph);
+    let view = focus(&adj, a, &FocusParams::default(), |_, _| true);
+    assert!(view.nodes.contains(&a));
+    assert!(view.nodes.contains(&b));
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Flat SoA graph & cycle-safe hierarchy**: `Graph` stores nodes and directed edges in parallel arrays indexed by typed `NodeIndex` and `EdgeIndex` handles; `Forest` resolves parent-child trees while turning dangling parents and parent cycles into roots.
+- **Nested overview layout (`overview`)**: Packs leaf-only sibling groups on a hexagonal disc (`pack::hex`), places cluster groups with a Barnes-Hut velocity-Verlet circle solver (`force::layout`), and encloses each parent around its children plus `cluster_pad`.
+- **Layered Sugiyama k-hop focus (`focus`)**: Extracts a bounded k-hop neighbourhood around a node, breaks cycles deterministically, assigns layers, inserts dummy waypoints for multi-layer edges, minimizes crossings via barycenter sweeps, and wraps wide layers into sub-columns.
+- **Graph queries (`Adjacency`, `neighbourhood`, `shortest_path`)**: Compressed sparse row (CSR) bidirectional adjacency with edge-kind predicates for bounded BFS and directed or undirected shortest paths.
+- **Cluster-level LOD edge bundling (`bundles`)**: Aggregates inter-cluster edges by `(from_cluster, to_cluster, kind)` with counts for zoomed-out rendering.
+- **Verified binary layout cache (`encode`, `decode`, `layout_digest`)**: Self-checking little-endian wire format (`nv-graph-layout/1`) sealed with `XXH64` and geometry validation.
+
+## Supported Platforms
+
+`nativeview-graph-layout` is 100% pure Rust with zero OS dependencies, zero FFI bindings, and no target-specific `#[cfg]` branches in its layout engine. Every target produces identical coordinates and binary cache bytes.
+
+| Platform | Execution Path | Host Binding / OS APIs |
+| :--- | :--- | :--- |
+| **macOS & iOS** | Pure Rust (`overview`, `focus`, `bundles`, `codec`) | None required |
+| **Windows & Linux** | Pure Rust (`overview`, `focus`, `bundles`, `codec`) | None required |
+| **Android** | Pure Rust (`overview`, `focus`, `bundles`, `codec`) | None required |
+| **Web (`wasm32`)** | Pure Rust (`overview`, `focus`, `bundles`, `codec`) | None required |
+| **Flutter / Dart** | Pure Rust core (rendered via `nativeview-gpu-canvas` or `nativeview-svg`) | None required |
+| **Headless / Tests** | Pure Rust, synchronous, deterministic `splitmix64` seed | None required |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Building Graphs & Layouts"
+    href="/modules/graph-layout/getting-started"
+    description="Construct hierarchical graphs, resolve cycle-safe forests, tune nested overview layouts, aggregate LOD edge bundles, and use force/pack primitives directly."
+  />
+  <Card
+    title="Focus Views, Paths & Caching"
+    href="/modules/graph-layout/focus-and-caching"
+    description="Build CSR adjacency tables, run bounded neighbourhoods and shortest paths, configure Sugiyama k-hop focus layouts, and handle XXH64 cache errors."
+  />
+  <Card
+    title="Platforms, Rendering & Testing"
+    href="/modules/graph-layout/testing-and-platforms"
+    description="Wire layouts into view! with nativeview-svg or nativeview-gpu-canvas, run layouts off the UI thread, and verify non-overlap and determinism in tests."
+  />
+</Cards>
