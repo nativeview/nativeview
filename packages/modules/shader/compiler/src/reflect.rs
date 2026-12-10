@@ -10,32 +10,30 @@ use nativeview_shader::{ShaderUniformsView, UniformNameHash, sanitize_f32};
 use crate::CompileError;
 
 /// Supported scalar/vector uniform struct field type in the Native View Engine fragment profile.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UniformFieldKind {
     /// 32-bit float (`f32`).
-    Float,
+    Float = 0,
     /// 2-component 32-bit float vector (`vec2<f32>`).
-    Vec2,
+    Vec2 = 1,
     /// 3-component 32-bit float vector (`vec3<f32>`).
-    Vec3,
+    Vec3 = 2,
     /// 4-component 32-bit float vector (`vec4<f32>` or RGBA color).
-    Vec4,
+    Vec4 = 3,
     /// 32-bit signed integer (`i32`).
-    Int,
+    Int = 4,
     /// 32-bit unsigned integer (`u32`).
-    Uint,
+    Uint = 5,
 }
 
 impl UniformFieldKind {
+    const BYTE_SIZES: [u32; 6] = [4, 8, 12, 16, 4, 4];
+
     /// Byte size of the field value in std140/WGSL memory layout.
     #[inline]
     pub const fn size_bytes(self) -> u32 {
-        match self {
-            Self::Float | Self::Int | Self::Uint => 4,
-            Self::Vec2 => 8,
-            Self::Vec3 => 12,
-            Self::Vec4 => 16,
-        }
+        Self::BYTE_SIZES[self as usize]
     }
 }
 

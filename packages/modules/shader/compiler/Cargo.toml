@@ -9,7 +9,11 @@ readme = "README.md"
 description = "Portable WGSL/WESL fragment shader compiler (wesl 0.6 + naga 31) targeting SkSL/AGSL, GLSL ES 3.00, WGSL, MSL, HLSL, and SPIR-V with uniform reflection for Native View Engine."
 keywords = ["nativeview", "shader", "wgsl", "wesl", "naga"]
 categories = ["graphics", "rendering", "compilers"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "wgsl-out", "glsl-out", "msl-out", "hlsl-out", "spv-out"] }
@@ -23,11 +27,16 @@ nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-shader-skia = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 skia-safe = { workspace = true }
 tempfile = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
 
 [lints]
 workspace = true

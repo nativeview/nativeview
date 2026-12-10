@@ -434,36 +434,41 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
         .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync-server"))
 }
 
-/// Narrow allowlist of optional HTTP/2 server transport crates (and server examples depending on
-/// them) permitted to inherit the unavoidable upstream `hyperium/h2 -> fnv` edge (`h2 0.4.21` has
-/// no feature flag to disable `fnv 1.0.7`; tracked in `docs/UPSTREAM.md`).
-///
-/// Strictly forbids `fnv` in ALL `packages/core/*`, `packages/backends/*`, `packages/modules/*`,
-/// `hosts/*`, and all sans-I/O or client crates (`nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`,
-/// `nativeview-rpc`, `nativeview-server`, `nativeview-query`, `nativeview-http-wasip2`, etc.).
-fn allows_upstream_h2_fnv_edge(dir: &str) -> bool {
-    matches!(
+/// Narrow allowlist of crates permitted to inherit an unavoidable upstream `fnv` edge:
+/// - Optional HTTP/2 server transport crates (`hyperium/h2 -> fnv`, tracked in `docs/UPSTREAM.md`).
+/// - `packages/modules/shader/compiler` (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
+///   compile-time proc-macro only, zero runtime or wasm linkage; tracked in `docs/UPSTREAM.md`).
+fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
+    if matches!(
         dir,
         "packages/nativeview"
             | "packages/framework/http-hyper"
             | "packages/framework/sync-server"
             | "packages/framework/ssr"
     ) || (dir.starts_with("examples/") && dir.ends_with("/server"))
+    {
+        return Some("h2");
+    }
+    if dir == "packages/modules/shader/compiler" {
+        return Some("logos-codegen");
+    }
+    None
 }
 
 /// Returns `true` iff every active non-dev incoming edge into `fnv` inside `root_id`'s resolved
-/// graph comes exclusively from the upstream `h2` crate (never a direct workspace dependency on
-/// `fnv`, never any other transitive crate).
-fn fnv_reached_exclusively_via_h2<'g>(
+/// graph comes exclusively from `allowed_wrapper` (never a direct workspace dependency on `fnv`,
+/// never any other transitive crate).
+fn fnv_reached_exclusively_via<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
     specs: &[(PlatformSpec, PlatformSpec)],
+    allowed_wrapper: &str,
 ) -> bool {
     let Ok(root_set) = graph.resolve_ids([root_id]) else {
         return false;
     };
     let active_ids = collect_active_ids(graph, &root_set, specs);
-    let mut saw_h2_edge = false;
+    let mut saw_allowed_edge = false;
     for &pid in &active_ids {
         let Ok(pkg) = graph.metadata(pid) else {
             continue;
@@ -480,19 +485,20 @@ fn fnv_reached_exclusively_via_h2<'g>(
             if !enabled {
                 continue;
             }
-            if pkg.name() == "h2" && !pkg.in_workspace() {
-                saw_h2_edge = true;
+            if pkg.name() == allowed_wrapper && !pkg.in_workspace() {
+                saw_allowed_edge = true;
             } else {
                 return false;
             }
         }
     }
-    saw_h2_edge
+    saw_allowed_edge
 }
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`,
-/// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge strictly on optional HTTP/2
-/// server transport crates (`nativeview-http-hyper`, `nativeview-sync-server`, `nativeview-ssr`, and server examples).
+/// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge on optional HTTP/2 server
+/// transport crates and `logos-codegen -> fnv` (compile-time proc-macro only) on
+/// `packages/modules/shader/compiler`.
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
     let ws = graph.resolve_workspace();
@@ -507,20 +513,20 @@ pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     for pkg in graph.workspace().iter() {
         let dir = workspace_rel_dir(&pkg);
-        let h2_exempt = dir
+        let exempt = dir
             .as_deref()
-            .is_some_and(allows_upstream_h2_fnv_edge)
-            && fnv_reached_exclusively_via_h2(graph, pkg.id(), &specs);
+            .and_then(allowed_upstream_fnv_wrapper)
+            .is_some_and(|wrapper| fnv_reached_exclusively_via(graph, pkg.id(), &specs, wrapper));
         for (dep_id, chain) in resolved_non_dev_chains(graph, pkg.id(), &specs) {
             if let Ok(dep) = graph.metadata(dep_id)
                 && dep.name() == "fnv"
-                && !h2_exempt
+                && !exempt
             {
                 violations.push(Violation::new(
                     rel_manifest(&pkg),
                     1,
                     chain.join(" -> "),
-                    "The `fnv` crate is banned workspace-wide (except upstream `h2 -> fnv` on optional HTTP/2 server transport crates); standardize on `xxh64`",
+                    "The `fnv` crate is banned workspace-wide (except narrow upstream `h2 -> fnv` and `logos-codegen -> fnv` proc-macro allowlist); standardize on `xxh64`",
                 ));
             }
         }

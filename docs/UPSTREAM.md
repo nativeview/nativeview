@@ -258,12 +258,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: `cargo deny check` reports `RUSTSEC-2026-0370`, `RUSTSEC-2026-0371`, and `RUSTSEC-2026-0372` (`zvariant*`/`zbus_names` merged into `zbus 6.0.0`) with no upstream `accesskit_unix` release on `zbus 6` yet.
   - **Mitigation**: Tracked in `deny.toml` `[advisories].ignore` until `accesskit_unix` upgrades to `zbus 6`.
 
-### Hyper HTTP/2 (`hyperium/h2 0.4.21`)
+### Hyper HTTP/2 (`hyperium/h2 0.4.21`) & WESL lexer proc-macro (`wesl 0.6.0` / `logos-codegen 0.16.2`)
 
 - **Unconditional `fnv 1.0.7` dependency with no feature flag to disable it**
-  - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` (required for production HTTP/2 live Declarative Shadow DOM streaming in `nativeview-sync-server` without HTTP/1.1 6-connection browser deadlocks) pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` with no Cargo feature to swap hashers; its only use is hashing header names in the HPACK encoder table (`src/hpack/table.rs`).
-  - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden. `deny.toml` mirrors it with `{ crate = "fnv", wrappers = ["h2"] }`: `cargo deny check bans` fails on any `fnv` dependent other than `h2`.
-  - **Upstream**: hyperium/h2#1022 (open) proposes replacing that HPACK FNV hasher with per-table `foldhash`, which would drop `fnv` entirely; remove both exemptions once a release ships without it.
+  - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` for HPACK header hashing. Separately, `wesl 0.6.0` (`packages/modules/shader/compiler`) depends on `wgsl-parse -> logos 0.16 -> logos-derive -> logos-codegen 0.16.2`, whose proc-macro crate depends on `fnv 1.0.7` at compile time only (never linked into any runtime or `wasm32` artifact).
+  - **Mitigation**: `packages/tools/arch-invariants/src/dag/rpc.rs` (`check_zero_fnv_crate_dep`) narrows exemptions strictly to `h2 -> fnv` on optional HTTP/2 server transport crates and `logos-codegen -> fnv` on `packages/modules/shader/compiler` ONLY when every active non-dev incoming edge into `fnv` comes exclusively from that upstream wrapper. `deny.toml` mirrors it with `{ crate = "fnv", wrappers = ["h2", "logos-codegen"] }`.
+  - **Upstream**: hyperium/h2#1022 (open) proposes replacing the HPACK FNV hasher; remove each exemption once its upstream crate drops `fnv`.
 
 ### macOS Continuity Camera (`AVCapturePhotoOutput`, macOS 27 + iOS 27.2.1 iPhone 15 Pro Max)
 
