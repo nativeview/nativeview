@@ -281,4 +281,22 @@ void main() {
     expect(adapter.pollPushMessagesSync().single.id, 'p-1');
     unawaited(adapter.flushPending());
   });
+
+  test('an async poll returns every record behind a full sync buffer (no truncation)', () async {
+    const cap = NvNotificationsPolicy.maxNotificationPendingEvents;
+    for (var i = 0; i < cap; i++) {
+      await adapter.scheduleOrShowAsync(notificationRequest('n-$i', 'N'));
+      native.memory.simulateDismiss('n-$i');
+    }
+    expect(adapter.pollEventsSync(), isEmpty);
+    await adapter.flushPending(); // buffers `cap` records
+    for (var i = 0; i < 5; i++) {
+      await adapter.scheduleOrShowAsync(notificationRequest('m-$i', 'M'));
+      native.memory.simulateDismiss('m-$i');
+    }
+    final all = await adapter.pollEventsAsync();
+    expect(all, hasLength(cap + 5));
+    expect(all.first.id, 'n-0');
+    expect(all.last.id, 'm-4');
+  });
 }

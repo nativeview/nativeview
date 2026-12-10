@@ -101,15 +101,18 @@ void main() {
   });
 
   test('validatePendingNotification checks id, title, and channel', () {
-    PendingNotificationInfo info({String id = 'p-1', String title = 'T', String? channelId}) =>
+    PendingNotificationInfo info({String id = 'p-1', String title = 'T', String? channelId, int? next}) =>
         PendingNotificationInfo(
           id: id,
           title: title,
           channelId: channelId,
-          nextFireUnixMs: null,
+          nextFireUnixMs: next,
           repeats: false,
         );
     validatePendingNotification(info(channelId: 'orders'));
+    validatePendingNotification(info(next: 0));
+    validatePendingNotification(info(next: 1 << 62));
+    expect(() => validatePendingNotification(info(next: -1)), throwsInvalid);
     validatePendingNotification(info(title: ''));
     expect(() => validatePendingNotification(info(id: 'bad id')), throwsInvalid);
     expect(() => validatePendingNotification(info(channelId: 'bad channel')), throwsInvalid);
@@ -149,5 +152,41 @@ void main() {
     ]) {
       expect(() => sanitizeNotificationChannel(bad), throwsInvalid, reason: bad.name);
     }
+  });
+
+  test('triggers reject u8 fields that cannot be encoded', () {
+    NotificationTrigger trig({int hour = 9, int minute = 0, int weekday = 1}) => NotificationTrigger(
+          kind: NotificationTriggerKind.delaySeconds,
+          valueI64: 60,
+          hour: hour,
+          minute: minute,
+          weekday: weekday,
+          repeats: false,
+          exact: false,
+        );
+    validateNotificationTrigger(trig());
+    validateNotificationTrigger(trig(hour: 255, minute: 255, weekday: 255));
+    for (final bad in <NotificationTrigger>[
+      trig(hour: 256),
+      trig(minute: -1),
+      trig(weekday: 1 << 20),
+    ]) {
+      expect(() => validateNotificationTrigger(bad), throwsInvalid);
+    }
+  });
+
+  test('memory push token rotation validates the registration', () {
+    final memory = InMemoryNotificationsAdapter();
+    PushRegistration reg(String token) => PushRegistration(
+          transport: PushTransportKind.custom,
+          token: token,
+          webPushP256dh: null,
+          webPushAuth: null,
+          sandbox: false,
+        );
+    memory.simulatePushTokenRotation(reg('tok-2'));
+    expect(memory.currentPushRegistrationSync()?.token, 'tok-2');
+    expect(() => memory.simulatePushTokenRotation(reg('')), throwsInvalid);
+    expect(memory.currentPushRegistrationSync()?.token, 'tok-2');
   });
 }

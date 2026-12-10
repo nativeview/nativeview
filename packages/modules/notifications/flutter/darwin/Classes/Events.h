@@ -36,8 +36,11 @@ extern NSString *const kNvNotificationsEventsChannelName;
 - (NSArray<FlutterStandardTypedData *> *)drainEvents;
 - (NSArray<FlutterStandardTypedData *> *)drainPushMessages;
 
-/** Stops stream delivery (engine detach). */
+/** Stops stream delivery for good (engine detach); later `listen` requests are ignored. Thread-safe. */
 - (void)close;
+
+/** `YES` after `close`. */
+- (BOOL)isClosed;
 
 @end
 

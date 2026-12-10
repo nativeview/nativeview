@@ -65,6 +65,22 @@ class CapabilitiesCard extends StatelessWidget {
   }
 }
 
+/// Local time of an epoch-ms fire date, or null when absent / outside `DateTime`'s range.
+String? _fireTime(int? unixMs) {
+  const maxMs = 8640000000000000;
+  if (unixMs == null || unixMs.abs() > maxMs) return null;
+  return '${DateTime.fromMillisecondsSinceEpoch(unixMs).toLocal()}';
+}
+
+List<NotificationAction> _actionsOf(InMemoryNotificationsAdapter memory, String id) =>
+    memory.activeNotifications.where((n) => n.id == id).firstOrNull?.actions ?? const <NotificationAction>[];
+
+/// Index of the notification's inline-reply action, if it has one.
+int? _replyIndex(InMemoryNotificationsAdapter memory, String id) {
+  final index = _actionsOf(memory, id).indexWhere((a) => a.kind == NotificationActionKind.textInput);
+  return index < 0 ? null : index;
+}
+
 /// Pending schedules, delivered notifications, and simulator interactions.
 class DeliveryCard extends StatelessWidget {
   const DeliveryCard({super.key, required this.controller});
@@ -89,16 +105,23 @@ class DeliveryCard extends StatelessWidget {
             leading: const Icon(Icons.schedule),
             title: Text('${p.title} [${p.id}]'),
             subtitle: Text(<String>[
-              if (p.nextFireUnixMs != null)
-                'fires ${DateTime.fromMillisecondsSinceEpoch(p.nextFireUnixMs!).toLocal()}',
+              if (_fireTime(p.nextFireUnixMs) case final at?) 'fires $at',
               if (p.repeats) 'repeats',
               if (p.channelId != null) 'channel ${p.channelId}',
             ].join(' · ')),
-            trailing: IconButton(
-              key: Key('cancel-${p.id}'),
-              icon: const Icon(Icons.close),
-              onPressed: () => controller.cancel(p.id),
-            ),
+            trailing: Wrap(spacing: 4, children: <Widget>[
+              if (sim)
+                TextButton(
+                  key: Key('sim-fire-${p.id}'),
+                  onPressed: () => controller.simulate((m) => m.simulateFirePending(p.id)),
+                  child: const Text('Fire now'),
+                ),
+              IconButton(
+                key: Key('cancel-${p.id}'),
+                icon: const Icon(Icons.close),
+                onPressed: () => controller.cancel(p.id),
+              ),
+            ]),
           ),
         for (final id in controller.delivered)
           ListTile(
@@ -111,14 +134,17 @@ class DeliveryCard extends StatelessWidget {
               if (sim) ...<Widget>[
                 TextButton(
                   key: Key('sim-click-$id'),
-                  onPressed: () => controller.simulate((m) => m.simulateClick(id, actionIndex: 0)),
-                  child: const Text('Tap action'),
+                  onPressed: () => controller.simulate(
+                    (m) => m.simulateClick(id, actionIndex: _actionsOf(m, id).isEmpty ? null : 0),
+                  ),
+                  child: const Text('Tap'),
                 ),
-                TextButton(
-                  key: Key('sim-reply-$id'),
-                  onPressed: () => controller.simulate((m) => m.simulateReply(id, 2, 'Sounds good')),
-                  child: const Text('Reply'),
-                ),
+                if (_replyIndex(controller.memory, id) case final reply?)
+                  TextButton(
+                    key: Key('sim-reply-$id'),
+                    onPressed: () => controller.simulate((m) => m.simulateReply(id, reply, 'Sounds good')),
+                    child: const Text('Reply'),
+                  ),
                 TextButton(
                   key: Key('sim-dismiss-$id'),
                   onPressed: () => controller.simulate((m) => m.simulateDismiss(id)),

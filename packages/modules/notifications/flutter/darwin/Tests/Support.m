@@ -96,3 +96,16 @@ FlutterStandardTypedData *encodePushConfig(NSString *vapid, NSString *serviceWor
     nv_c11_writer_init(&w);
     return finish(&w, nv_hybrid_notifications_encode_push_register_config(&w, &cfg));
 }
+
+FlutterStandardTypedData *encodeChannel(NSString *cid, NSString *name, NSString *group) {
+    NvHybridNotificationChannelSpecView ch;
+    memset(&ch, 0, sizeof(ch));
+    ch.id = str(cid);
+    ch.name = str(name);
+    ch.urgency = NV_HYBRID_NOTIFICATION_URGENCY_NORMAL;
+    ch.has_group_id = group != nil;
+    if (group != nil) ch.group_id = str(group);
+    NvC11WireWriter w;
+    nv_c11_writer_init(&w);
+    return finish(&w, nv_hybrid_notifications_encode_notification_channel_spec(&w, &ch));
+}

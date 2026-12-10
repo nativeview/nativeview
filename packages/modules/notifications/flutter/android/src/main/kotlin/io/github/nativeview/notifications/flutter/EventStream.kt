@@ -22,14 +22,26 @@ internal class EventStream(
     @Volatile
     private var sink: EventChannel.EventSink? = null
 
+    /** Orders the listen-time replay against live rotations; guards [lastRegistration]. */
+    private val registrationLock = Any()
+    private var lastRegistration: PushRegistration? = null
+
     override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
-        sink = events
-        host.setListener(this)
-        host.currentPushRegistration(0L)?.let(::emitRegistration)
+        synchronized(registrationLock) {
+            sink = events
+            lastRegistration = null
+            host.setListener(this)
+            // A rotation racing this replay either lands first (and is replayed here) or after
+            // (and is emitted after); the same registration is never emitted twice in a row.
+            host.currentPushRegistration(0L)?.let(::emitRegistrationLocked)
+        }
     }
 
     override fun onCancel(arguments: Any?) {
-        sink = null
+        synchronized(registrationLock) {
+            sink = null
+            lastRegistration = null
+        }
         host.setListener(null)
     }
 
@@ -48,14 +60,17 @@ internal class EventStream(
 
     override fun onPushTokenChanged(transport: Int, token: String?) {
         if (token == null) return
-        emitRegistration(PushRegistration(transport = PushTransportKind.fromRaw(transport), token = token))
+        val registration = PushRegistration(transport = PushTransportKind.fromRaw(transport), token = token)
+        synchronized(registrationLock) { emitRegistrationLocked(registration) }
     }
 
     override fun onPushReceived(message: NotificationEvents.PushMessage) {
         emit(EVENT_PUSH_RECEIVED, encodeWire(message.toHybridRecord()::encodeWire))
     }
 
-    private fun emitRegistration(registration: PushRegistration) {
+    private fun emitRegistrationLocked(registration: PushRegistration) {
+        if (registration == lastRegistration) return
+        lastRegistration = registration
         emit(EVENT_PUSH_TOKEN_CHANGED, encodeWire(registration::encodeWire))
     }
 

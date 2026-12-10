@@ -76,6 +76,8 @@ class NotificationsFlutterPlugin(
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        // Engine teardown without a preceding Activity detach must not leak the binding listeners.
+        onDetachedFromActivityForConfigChanges()
         channel?.setMethodCallHandler(null)
         eventChannel?.setStreamHandler(null)
         channel = null
@@ -207,17 +209,33 @@ class NotificationsFlutterPlugin(
         val id = nextRequestId.getAndIncrement()
         val reply = PendingReply(result, needsActivity)
         synchronized(pending) { pending[id] = reply }
-        start(id) { status, value ->
+        /** Untracks [id] and replies once on the main thread; later completions are ignored. */
+        fun finish(respond: (MethodChannel.Result) -> Unit) {
             synchronized(pending) { pending.remove(id) }
-            if (!reply.replied.compareAndSet(false, true)) return@start
-            val payload = if (status == WireCodec.ModStatus.OK.code) value() else null
-            onMain {
-                if (status == WireCodec.ModStatus.OK.code) {
-                    result.success(payload)
-                } else {
-                    result.error(nvErrorCode(status), "notifications request failed (status=$status)", null)
+            if (reply.replied.compareAndSet(false, true)) onMain { respond(result) }
+        }
+        fun fail(e: Throwable) {
+            val status = (e as? WireCodec.DirectException)?.statusCode() ?: WireCodec.ModStatus.INTERNAL_ERROR.code
+            finish { it.error(nvErrorCode(status), e.message ?: "notifications request failed", null) }
+        }
+        try {
+            start(id) { status, value ->
+                if (status != WireCodec.ModStatus.OK.code) {
+                    finish { it.error(nvErrorCode(status), "notifications request failed (status=$status)", null) }
+                    return@start
                 }
+                val payload = try {
+                    value()
+                } catch (e: RuntimeException) {
+                    fail(e)
+                    return@start
+                }
+                finish { it.success(payload) }
             }
+        } catch (e: RuntimeException) {
+            // A throwing host must neither leave the request tracked (a later teardown would reply
+            // again) nor escape to `onMethodCall`, which would reply a second time.
+            fail(e)
         }
     }
 

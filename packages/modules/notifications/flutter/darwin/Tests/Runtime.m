@@ -64,7 +64,18 @@ static void testRequestDecoding(NvNotificationsFlutterPlugin *plugin) {
     expectStatus(invokeSync(plugin, @"cancelNotification", @42), NV_MOD_INVALID_ARG, @"non-string cancel id");
     expectStatus(invokeSync(plugin, @"cancelNotification", @""), NV_MOD_INVALID_ARG, @"empty cancel id");
     expectStatus(invokeSync(plugin, @"cancelNotification", @"order-1"), NV_MOD_UNSUPPORTED, @"valid cancel id");
-    expectStatus(invokeSync(plugin, @"upsertChannel", typed([NSData data])), NV_MOD_UNSUPPORTED, @"no Apple channels");
+    expectStatus(invokeSync(plugin, @"upsertChannel", typed([NSData data])), NV_MOD_CODEC, @"empty channel payload");
+    expectStatus(invokeSync(plugin, @"upsertChannel", @{@"id" : @"orders"}), NV_MOD_CODEC, @"map channel payload");
+    expectStatus(invokeSync(plugin, @"upsertChannel", encodeChannel(@"bad id", @"Orders", nil)), NV_MOD_INVALID_ARG,
+                 @"channel id with whitespace");
+    expectStatus(invokeSync(plugin, @"upsertChannel", encodeChannel(@"orders", @" \u200B ", nil)), NV_MOD_INVALID_ARG,
+                 @"invisible channel name");
+    expectStatus(invokeSync(plugin, @"upsertChannel", encodeChannel(@"orders", @"Orders", @"bad group")),
+                 NV_MOD_INVALID_ARG, @"group id with whitespace");
+    expectStatus(invokeSync(plugin, @"upsertChannel", encodeChannel(@"orders", @"Orders", @"shop")), NV_MOD_UNSUPPORTED,
+                 @"valid channel: no Apple channels");
+    expectStatus(invokeSync(plugin, @"deleteChannel", @"bad id"), NV_MOD_INVALID_ARG, @"delete invalid channel id");
+    expectStatus(invokeSync(plugin, @"deleteChannel", @7), NV_MOD_INVALID_ARG, @"delete non-string channel id");
     expectStatus(invokeSync(plugin, @"deleteChannel", @"orders"), NV_MOD_UNSUPPORTED, @"no Apple channels");
     EXPECT(invokeSync(plugin, @"bogus", nil) == FlutterMethodNotImplemented, @"unknown method");
 }

@@ -134,4 +134,28 @@ void main() {
     expect(_textContaining('Push push-1 · title "Inbox" · url showcase://inbox · data unread=2'), findsOneWidget);
     expect(native.calls, isEmpty, reason: 'simulator never touches the native channel');
   });
+
+  testWidgets('presets sync the composer and the simulator fires pending items', (tester) async {
+    final controller = await pumpApp(tester, mode: NotificationsDriverMode.inMemorySimulator);
+    controller.memory.permission = NotificationPermission.granted;
+
+    // The reminder preset: no channel, a 10 s delay, Snooze / Dismiss (not a composer action set).
+    await _tap(tester, find.byKey(const Key('preset-reminder')));
+    expect(find.text('Deliver in 10s'), findsOneWidget);
+    expect(find.byKey(const Key('pending-reminder-standup')), findsOneWidget);
+    expect(find.byKey(const Key('sim-reply-reminder-standup')), findsNothing);
+
+    await _tap(tester, find.byKey(const Key('sim-fire-reminder-standup')));
+    expect(find.byKey(const Key('pending-reminder-standup')), findsNothing);
+    expect(find.byKey(const Key('delivered-reminder-standup')), findsOneWidget);
+    expect(find.byKey(const Key('sim-reply-reminder-standup')), findsNothing, reason: 'no inline-reply action');
+
+    // The silent preset has no actions: a tap carries no action id.
+    await _tap(tester, find.byKey(const Key('preset-silent')));
+    expect(find.text('No actions'), findsOneWidget);
+    expect(find.text('Deliver now'), findsOneWidget);
+    await _tap(tester, find.byKey(const Key('sim-click-sync-done')));
+    expect(_textContaining('Clicked sync-done'), findsOneWidget);
+    expect(_textContaining('Clicked sync-done · action'), findsNothing);
+  });
 }

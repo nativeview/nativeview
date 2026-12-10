@@ -120,3 +120,28 @@ int32_t nvParseWirePushConfig(id args, uint8_t *provisional) {
     *provisional = config.request_provisional ? 1u : 0u;
     return NV_NOTIFICATIONS_APPLE_OK;
 }
+
+int32_t nvCheckWireChannel(id args) {
+    const uint8_t *ptr = NULL;
+    size_t len = 0u;
+    NvHybridNotificationChannelSpecView ch;
+    if (!nvArgBytes(args, &ptr, &len) || !nv_hybrid_notifications_decode_notification_channel_spec_exact(ptr, len, &ch)) {
+        return NV_MOD_CODEC;
+    }
+    NvNotificationsAppleStr desc = nvAppleOptStr(ch.has_description, ch.description);
+    NvNotificationsAppleStr group = nvAppleOptStr(ch.has_group_id, ch.group_id);
+    NvNotificationsAppleStr name = nvAppleStr(ch.name);
+    if (!nv_notif_validate_channel(ch.id.ptr, ch.id.len, name.ptr, name.len, desc.ptr, desc.len, group.ptr, group.len)) {
+        return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+    }
+    return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+}
+
+int32_t nvCheckChannelId(id args) {
+    if (![args isKindOfClass:[NSString class]]) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+    NSData *bytes = [(NSString *)args dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes == nil || !nv_notif_validate_channel_id(bytes.bytes, bytes.length)) {
+        return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+    }
+    return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;
+}

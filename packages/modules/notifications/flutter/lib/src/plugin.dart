@@ -64,12 +64,17 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     TargetPlatform? platformOverride,
     this.onAsyncError,
   })  : _channel = channel,
-        _events = NotificationsEventStream(eventChannel),
+        _eventChannel = eventChannel,
         _fallback = fallback,
         _platformOverride = platformOverride;
 
   final MethodChannel _channel;
-  final NotificationsEventStream _events;
+  final EventChannel _eventChannel;
+  late final NotificationsEventStream _events = NotificationsEventStream(
+    _eventChannel,
+    onToken: (registration) => _cachedRegistration = registration,
+    onUnroutableError: (error, st) => onAsyncError?.call(error, st),
+  );
   final NotificationsPlatformAdapter _fallback;
   final TargetPlatform? _platformOverride;
 
@@ -100,27 +105,26 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   // ---- Push event streams -------------------------------------------------------------------
 
+  // Empty off the native platforms and once a missing native plugin has been detected.
+
   /// Notification body clicks, action taps, and inline replies.
   Stream<NotificationsClickedEvent> get clicked =>
-      _isSupportedPlatform ? _events.clicked : const Stream<NotificationsClickedEvent>.empty();
+      _canUseChannel ? _events.clicked : const Stream<NotificationsClickedEvent>.empty();
 
   /// Notification dismissals.
   Stream<NotificationsDismissedEvent> get dismissed =>
-      _isSupportedPlatform ? _events.dismissed : const Stream<NotificationsDismissedEvent>.empty();
+      _canUseChannel ? _events.dismissed : const Stream<NotificationsDismissedEvent>.empty();
 
-  /// Push token registrations and rotations (the current registration is replayed on listen).
-  /// Also refreshes the registration returned by [currentPushRegistrationSync].
-  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _isSupportedPlatform
-      ? _events.pushTokenChanged.map((e) {
-          _cachedRegistration = e.registration;
-          return e;
-        })
+  /// Push token registrations and rotations. Every new listener first receives the latest
+  /// registration (retained until [unregisterPushAsync]). Also refreshes the registration returned
+  /// by [currentPushRegistrationSync].
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _canUseChannel
+      ? _events.pushTokenChanged
       : const Stream<NotificationsPushTokenChangedEvent>.empty();
 
   /// Remote push payloads received in the foreground or woken in the background.
-  Stream<NotificationsPushReceivedEvent> get pushReceived => _isSupportedPlatform
-      ? _events.pushReceived
-      : const Stream<NotificationsPushReceivedEvent>.empty();
+  Stream<NotificationsPushReceivedEvent> get pushReceived =>
+      _canUseChannel ? _events.pushReceived : const Stream<NotificationsPushReceivedEvent>.empty();
 
   // ---- Channel plumbing ---------------------------------------------------------------------
 
@@ -156,7 +160,7 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
         fallback,
       );
 
-  Future<void> _invokeVoid(String method, Object? args, void Function() fallback) =>
+  Future<void> _invokeVoid(String method, Object? args, FutureOr<void> Function() fallback) =>
       _invoke<void>(method, args, _ignore, fallback);
 
   void _trackBackground(Future<void> op) {
@@ -406,8 +410,9 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   @override
   Future<void> unregisterPushAsync() async {
-    await _invokeVoid('unregisterPush', null, () => _fallback.unregisterPushAsync());
+    await _invokeVoid('unregisterPush', null, _fallback.unregisterPushAsync);
     _cachedRegistration = null;
+    _events.clearRetainedRegistration();
   }
 
   /// Reads the active push registration and updates the [currentPushRegistrationSync] cache.

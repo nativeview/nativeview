@@ -35,15 +35,11 @@ final class PollBuffer<T> {
   }
 
   /// Fetches the next native batch after every earlier fetch and returns it behind any records
-  /// still buffered by a sync poll.
+  /// still buffered by a sync poll (nothing is dropped: the cap only bounds the sync buffer).
   Future<List<T>> drainAsync(Future<List<T>> Function() fetch) => _serialized(() async {
         final remote = await fetch();
         if (_buffered.isEmpty) return remote;
-        _buffered.addAll(remote);
-        while (_buffered.length > _cap) {
-          _buffered.removeFirst();
-        }
-        return _takeAll();
+        return List<T>.unmodifiable(<T>[..._takeAll(), ...remote]);
       });
 
   /// Returns the records buffered so far and schedules the next native fetch through [track].

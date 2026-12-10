@@ -167,16 +167,27 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
 #endif
 }
 
+- (BOOL)isDetached {
+    pthread_mutex_lock(&_stateLock);
+    BOOL detached = _detached;
+    pthread_mutex_unlock(&_stateLock);
+    return detached;
+}
+
 #if TARGET_OS_IPHONE
+/* A detached instance (engine gone) stays registered as an app delegate: it must neither forward
+ * callbacks to the shared core nor claim remote pushes another engine's plugin should handle. */
 - (void)application:(UIApplication *)application
     didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
     (void)application;
+    if ([self isDetached]) return;
     nv_notifications_apple_push_did_register((const uint8_t *)deviceToken.bytes, (size_t)deviceToken.length);
 }
 
 - (void)application:(UIApplication *)application
     didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
     (void)application;
+    if ([self isDetached]) return;
     nv_notifications_apple_push_did_fail((int32_t)error.code);
 }
 
@@ -185,6 +196,7 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
           fetchCompletionHandler:(void (^)(UIBackgroundFetchResult result))completionHandler {
     (void)application;
     /* Claim (and complete) only payloads the core turned into a `pushReceived` event. */
+    if ([self isDetached]) return NO;
     if (nv_notifications_apple_push_did_receive(userInfo) == 0u) return NO;
     completionHandler(UIBackgroundFetchResultNewData);
     return YES;
@@ -236,15 +248,15 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
         reply.result = nil;
     }
     [_pending removeAllObjects];
-    pthread_mutex_unlock(&_stateLock);
-
-    /* Blocks until in-flight core callbacks return; pending `register_push` complete first. */
-    if (core != NULL) nv_notifications_apple_destroy(core);
-    [_eventBox close];
     FlutterMethodChannel *channel = _channel;
     FlutterEventChannel *eventChannel = _eventChannel;
     _channel = nil;
     _eventChannel = nil;
+    pthread_mutex_unlock(&_stateLock);
+
+    [_eventBox close];
+    /* Blocks until in-flight core callbacks return; pending `register_push` complete first. */
+    if (core != NULL) nv_notifications_apple_destroy(core);
     if (channel != nil || eventChannel != nil || orphaned.count > 0u) {
         nvRunOnMain(^{
             [channel setMethodCallHandler:nil];
@@ -345,7 +357,10 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
         int32_t rc = nv_notifications_apple_list_delivered(core, nvCollectDelivered, (__bridge void *)ids);
         result(rc == NV_NOTIFICATIONS_APPLE_OK ? (id)ids : nvFlutterError(rc, @"Apple notifications listDelivered failed"));
     } else if ([method isEqualToString:@"upsertChannel"] || [method isEqualToString:@"deleteChannel"]) {
-        result(nvFlutterError(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, @"Apple platforms have no notification channels"));
+        int32_t rc = [method isEqualToString:@"upsertChannel"] ? nvCheckWireChannel(args) : nvCheckChannelId(args);
+        result(nvFlutterError(rc, rc == NV_NOTIFICATIONS_APPLE_UNSUPPORTED
+                                      ? @"Apple platforms have no notification channels"
+                                      : @"invalid notification channel"));
     } else if ([method isEqualToString:@"setBadgeCount"]) {
         bool present = false;
         uint32_t count = 0u;

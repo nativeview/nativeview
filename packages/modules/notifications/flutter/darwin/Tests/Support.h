@@ -24,6 +24,8 @@ FlutterStandardTypedData *typed(NSData *data);
  * an out-of-range calendar trigger. */
 FlutterStandardTypedData *encodeRequest(NSString *nid, NSString *title, NSUInteger actionCount, BOOL badTrigger);
 FlutterStandardTypedData *encodePushConfig(NSString *vapid, NSString *serviceWorker, BOOL provisional);
+/** Wire `NotificationChannelSpec` (`group` nil when absent). */
+FlutterStandardTypedData *encodeChannel(NSString *cid, NSString *name, NSString *group);
 
 /** Core-ingress, poll, and EventChannel stream tests over `box`. */
 void runEventTests(NvNotificationsEventBox *box, NvNotificationsFlutterPlugin *plugin);

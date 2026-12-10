@@ -11,6 +11,8 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 
+import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -270,12 +272,14 @@ public final class NativeNotificationsHost {
         return out;
     }
 
-    /** Ids of this host's notifications currently shown in the notification shade. */
+    /** Ids of this host's notifications currently shown in the notification shade (at most {@code MAX_NOTIFICATION_PENDING_LIST}). */
     public List<String> listDelivered() {
         if (manager == null) return Collections.emptyList();
         final StatusBarNotification[] active = manager.getActiveNotifications();
-        final List<String> out = new ArrayList<>(active.length);
+        final int cap = NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_LIST;
+        final List<String> out = new ArrayList<>(Math.min(active.length, cap));
         for (StatusBarNotification sbn : active) {
+            if (out.size() >= cap) break;
             final String tag = sbn.getTag();
             if (NotificationValidator.isValidId(tag) && sbn.getId() == stableNotificationId(tag)) out.add(tag);
         }

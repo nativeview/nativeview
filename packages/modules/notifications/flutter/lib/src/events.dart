@@ -69,46 +69,128 @@ String _decodeDismissedId(Object? payload) {
   return payload;
 }
 
-/// Lazily subscribed broadcast stream of decoded native push events.
+/// A decode or platform failure routed to the typed stream it belongs to (`name == null`: the
+/// channel itself failed, which concerns every stream).
+final class _RoutedError {
+  const _RoutedError(this.name, this.error, this.stackTrace);
+
+  final String? name;
+  final Object error;
+  final StackTrace stackTrace;
+}
+
+bool _sameRegistration(PushRegistration a, PushRegistration b) =>
+    a.transport == b.transport &&
+    a.token == b.token &&
+    a.webPushP256dh == b.webPushP256dh &&
+    a.webPushAuth == b.webPushAuth &&
+    a.sandbox == b.sandbox;
+
+/// Decoded native push events over one shared native subscription.
 ///
-/// The native side subscribes on the first listener and unsubscribes after the last one cancels.
-/// On subscribe it replays the retained `pushTokenChanged` registration (when registered).
-/// Malformed events surface as [DirectException] stream errors with [ModStatus.codec].
+/// The native side is subscribed while any typed stream has a listener; every raw event is decoded
+/// once. A malformed event becomes a [ModStatus.codec] error on the stream it was addressed to only;
+/// events whose name cannot be determined go to [onUnroutableError]. The latest
+/// `pushTokenChanged` registration is retained and replayed to each new [pushTokenChanged]
+/// listener (the same registration is never delivered twice in a row to one listener).
 final class NotificationsEventStream {
-  NotificationsEventStream(this.channel);
+  NotificationsEventStream(this.channel, {this.onToken, this.onUnroutableError});
 
   /// Underlying [EventChannel] (`io.github.nativeview.notifications/events` by default).
   final EventChannel channel;
 
-  late final Stream<Object> events = channel
-      .receiveBroadcastStream()
-      .transform(
-        StreamTransformer<dynamic, Object>.fromHandlers(
-          handleData: (raw, sink) {
-            try {
-              sink.add(decodeNotificationsChannelEvent(raw));
-            } on DirectException catch (e, st) {
-              sink.addError(e, st);
+  /// Observes every decoded registration (e.g. to refresh a cached registration).
+  final void Function(PushRegistration registration)? onToken;
+
+  /// Receives decode failures of events without a recognizable name.
+  final void Function(Object error, StackTrace stackTrace)? onUnroutableError;
+
+  StreamSubscription<dynamic>? _native;
+  NotificationsPushTokenChangedEvent? _retainedToken;
+
+  late final StreamController<Object> _controller = StreamController<Object>.broadcast(
+    onListen: () => _native = channel.receiveBroadcastStream().listen(_onRaw, onError: _onNativeError),
+    onCancel: () {
+      final native = _native;
+      _native = null;
+      if (native != null) unawaited(native.cancel());
+    },
+  );
+
+  /// The retained registration replayed to new [pushTokenChanged] listeners.
+  PushRegistration? get retainedRegistration => _retainedToken?.registration;
+
+  /// Forgets the retained registration (after unregistering from push).
+  void clearRetainedRegistration() => _retainedToken = null;
+
+  void _onRaw(dynamic raw) {
+    final name = raw is List<Object?> && raw.isNotEmpty && raw[0] is String ? raw[0]! as String : null;
+    try {
+      final event = decodeNotificationsChannelEvent(raw);
+      if (event is NotificationsPushTokenChangedEvent) {
+        _retainedToken = event;
+        onToken?.call(event.registration);
+      }
+      _controller.add(event);
+    } on DirectException catch (e, st) {
+      const known = <String>{
+        nvNotificationsEventClicked,
+        nvNotificationsEventDismissed,
+        nvNotificationsEventPushTokenChanged,
+        nvNotificationsEventPushReceived,
+      };
+      if (name != null && known.contains(name)) {
+        _controller.add(_RoutedError(name, e, st));
+      } else {
+        onUnroutableError?.call(e, st);
+      }
+    }
+  }
+
+  void _onNativeError(Object error, StackTrace st) {
+    final mapped = switch (error) {
+      PlatformException() => nvMapPlatformException(error),
+      MissingPluginException(:final message) =>
+        DirectException(ModStatus.unsupported.code, message ?? 'notifications plugin not registered'),
+      _ => error,
+    };
+    _controller.add(_RoutedError(null, mapped, st));
+  }
+
+  Stream<T> _typed<T extends Object>(String name) => _controller.stream.transform(
+        StreamTransformer<Object, T>.fromHandlers(
+          handleData: (item, sink) {
+            if (item is T) {
+              sink.add(item);
+            } else if (item is _RoutedError && (item.name == null || item.name == name)) {
+              sink.addError(item.error, item.stackTrace);
             }
           },
-          handleError: (error, st, sink) => sink.addError(
-            error is PlatformException ? nvMapPlatformException(error) : error,
-            st,
-          ),
         ),
       );
 
-  Stream<NotificationsClickedEvent> get clicked => events.whereType<NotificationsClickedEvent>();
+  Stream<NotificationsClickedEvent> get clicked => _typed(nvNotificationsEventClicked);
 
-  Stream<NotificationsDismissedEvent> get dismissed => events.whereType<NotificationsDismissedEvent>();
+  Stream<NotificationsDismissedEvent> get dismissed => _typed(nvNotificationsEventDismissed);
+
+  Stream<NotificationsPushReceivedEvent> get pushReceived => _typed(nvNotificationsEventPushReceived);
 
   Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
-      events.whereType<NotificationsPushTokenChangedEvent>();
+      Stream<NotificationsPushTokenChangedEvent>.multi((listener) {
+        PushRegistration? last;
+        void deliver(NotificationsPushTokenChangedEvent event) {
+          if (last != null && _sameRegistration(last!, event.registration)) return;
+          last = event.registration;
+          listener.add(event);
+        }
 
-  Stream<NotificationsPushReceivedEvent> get pushReceived =>
-      events.whereType<NotificationsPushReceivedEvent>();
-}
-
-extension on Stream<Object> {
-  Stream<T> whereType<T>() => where((event) => event is T).cast<T>();
+        final retained = _retainedToken;
+        if (retained != null) deliver(retained);
+        final sub = _typed<NotificationsPushTokenChangedEvent>(nvNotificationsEventPushTokenChanged)
+            .listen(deliver, onError: listener.addError, onDone: listener.close);
+        listener
+          ..onCancel = sub.cancel
+          ..onPause = sub.pause
+          ..onResume = sub.resume;
+      }, isBroadcast: true);
 }

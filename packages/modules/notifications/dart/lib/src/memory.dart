@@ -226,6 +226,7 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
 
   /// Simulates a remote push token rotation.
   void simulatePushTokenRotation(PushRegistration registration) {
+    validatePushRegistration(registration);
     _pushRegistration = registration;
   }
 

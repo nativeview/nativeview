@@ -19,7 +19,9 @@ fun NotificationRequest.toContent(): NotificationContent =
         .channelId(channelId)
         .urgency(urgency.rawValue)
         .silent(silent)
-        .badge(badge)
+        // `badge` is a `u32` carried in a Kotlin `Int`: values above `Int.MAX_VALUE` arrive negative.
+        // Read it unsigned and saturate to the largest Android badge.
+        .badge(badge?.let { (it.toLong() and 0xFFFF_FFFFL).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() })
         .url(url)
         .trigger(trigger?.toContent())
         .actions(actions.map(NotificationAction::toContent))

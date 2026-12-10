@@ -394,7 +394,9 @@ int32_t nv_notifications_apple_list_pending(
       memset(&p, 0, sizeof(p));
       p.id = nvn_slice(r.identifier);
       if (!nv_notif_validate_id(p.id.ptr, p.id.len)) continue;
-      p.title = nvn_slice(r.content.title);
+      /* Titles of requests not posted by this core (remote, other SDKs) may be unbounded or hold NUL. */
+      NSString* title = nvn_bounded(r.content.title, (size_t)NV_MAX_NOTIFICATION_TITLE_BYTES);
+      p.title = nvn_slice(title); /* `title` outlives `on_item` below (same iteration). */
       id channel = r.content.userInfo[NVN_KEY_CHANNEL];
       p.channel_id = nvn_slice([channel isKindOfClass:[NSString class]] ? channel : nil);
       p.next_fire_unix_ms = -1;

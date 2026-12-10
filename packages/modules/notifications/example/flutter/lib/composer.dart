@@ -1,8 +1,12 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:nativeview_notifications_flutter/nativeview_notifications_flutter.dart';
 
 import 'controller.dart';
 import 'presets.dart';
+
+/// Delays (seconds) offered by the composer; `0` delivers immediately.
+const List<int> kComposerDelays = <int>[0, 5, 10, 60];
 
 /// Action sets selectable in the composer.
 enum ComposerActions {
@@ -89,7 +93,15 @@ class _NotificationComposerCardState extends State<NotificationComposerCard> {
       _data.text = request.data.map((e) => '${e.key}=${e.value}').join(', ');
       _urgency = request.urgency;
       _silent = request.silent;
-      _delaySeconds = request.trigger?.valueI64 ?? 0;
+      final ids = request.actions.map((a) => a.id).toList(growable: false);
+      _actions = ComposerActions.values.firstWhere(
+        (set) => listEquals(set.actions.map((a) => a.id).toList(growable: false), ids),
+        orElse: () => ids.isEmpty ? ComposerActions.none : ComposerActions.reply,
+      );
+      _useChannel = request.channelId == kShowcaseChannelId;
+      // Only delays offered by the dropdown can be shown; any other trigger resets to "now".
+      final delay = request.trigger?.kind == NotificationTriggerKind.delaySeconds ? request.trigger!.valueI64 : 0;
+      _delaySeconds = kComposerDelays.contains(delay) ? delay : 0;
     });
   }
 
@@ -148,7 +160,7 @@ class _NotificationComposerCardState extends State<NotificationComposerCard> {
                 key: const Key('dropdown-delay'),
                 value: _delaySeconds,
                 items: <DropdownMenuItem<int>>[
-                  for (final s in const <int>[0, 5, 10, 60])
+                  for (final s in kComposerDelays)
                     DropdownMenuItem(value: s, child: Text(s == 0 ? 'Deliver now' : 'Deliver in ${s}s')),
                 ],
                 onChanged: caps.supportsScheduling ? (s) => setState(() => _delaySeconds = s ?? 0) : null,

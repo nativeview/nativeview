@@ -135,7 +135,47 @@ static void testPushAndStream(NvNotificationsEventBox *box, NvNotificationsFlutt
     [box onCancelWithArguments:nil];
 }
 
+/* `close` races emissions and listen / cancel from other threads; afterwards nothing is delivered
+ * and a new `listen` is ignored (no sink stored, no retained-token replay). */
+static void testCloseIsFinalAndThreadSafe(void) {
+    NvNotificationsEventBox *box = [[NvNotificationsEventBox alloc] init];
+    [box ingestTokenHex:cstr("abc123") sandbox:0u];
+    __block _Atomic int delivered = 0;
+    FlutterEventSink sink = ^(id event) {
+        (void)event;
+        delivered += 1;
+    };
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    for (int t = 0; t < 4; ++t) {
+        dispatch_group_async(group, q, ^{
+            for (int i = 0; i < 500; ++i) {
+                NvNotificationsAppleEvent ev = {.id = cstr("race"), .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED};
+                [box ingestEvent:&ev];
+                if (i % 50 == 0) {
+                    [box onListenWithArguments:nil eventSink:sink];
+                    [box onCancelWithArguments:nil];
+                }
+            }
+        });
+    }
+    dispatch_group_async(group, q, ^{ [box close]; });
+    while (dispatch_group_wait(group, DISPATCH_TIME_NOW) != 0) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    }
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    EXPECT([box isClosed], @"close latched");
+
+    int before = delivered;
+    EXPECT([box onListenWithArguments:nil eventSink:sink] == nil, @"listen after close is a no-op");
+    NvNotificationsAppleEvent ev = {.id = cstr("late"), .kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_DISMISSED};
+    [box ingestEvent:&ev];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    EXPECT(delivered == before, @"no replay or live delivery after close");
+}
+
 void runEventTests(NvNotificationsEventBox *box, NvNotificationsFlutterPlugin *plugin) {
     testEventNormalization(box, plugin);
     testPushAndStream(box, plugin);
+    testCloseIsFinalAndThreadSafe();
 }

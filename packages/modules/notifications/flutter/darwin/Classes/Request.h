@@ -15,4 +15,11 @@ int32_t nvSetWirePresentation(NvNotificationsAppleHost *core, id _Nullable args)
 /** Decodes and validates a wire `PushRegisterConfig`, returning its `requestProvisional` flag. */
 int32_t nvParseWirePushConfig(id _Nullable args, uint8_t *provisional);
 
+/** Decodes and validates a wire `NotificationChannelSpec` (`upsertChannel`): `NV_MOD_CODEC` /
+ * `INVALID_ARG` for bad input, otherwise `UNSUPPORTED` (Apple has no notification channels). */
+int32_t nvCheckWireChannel(id _Nullable args);
+
+/** Validates a `deleteChannel` id the same way before reporting `UNSUPPORTED`. */
+int32_t nvCheckChannelId(id _Nullable args);
+
 NS_ASSUME_NONNULL_END

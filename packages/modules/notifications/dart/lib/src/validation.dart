@@ -218,6 +218,11 @@ bool _isTimeOfDay(int hour, int minute) => hour >= 0 && hour <= 23 && minute >= 
 
 /// Validates a delivery [NotificationTrigger] schedule.
 void validateNotificationTrigger(NotificationTrigger trigger) {
+  // `hour` / `minute` / `weekday` are `u8` on the wire: out-of-range Dart ints cannot be encoded.
+  bool isU8(int v) => v >= 0 && v <= 0xFF;
+  if (!isU8(trigger.hour) || !isU8(trigger.minute) || !isU8(trigger.weekday)) {
+    _invalid('trigger hour, minute, and weekday must be in 0..=255');
+  }
   final ok = switch (trigger.kind) {
     NotificationTriggerKind.immediate => true,
     // Apple `UNTimeIntervalNotificationTrigger` requires >= 60s when repeating.
@@ -342,6 +347,9 @@ void validatePendingNotification(PendingNotificationInfo info) {
   validateNotificationId(info.id);
   _validateText(info.title, NvNotificationsPolicy.maxNotificationTitleBytes, 'pending title');
   if (info.channelId case final channelId?) validateNotificationChannelId(channelId);
+  if (info.nextFireUnixMs case final next? when next < 0) {
+    _invalid('pending nextFireUnixMs must not be negative');
+  }
 }
 
 /// Validates a [NotificationChannelSpec].

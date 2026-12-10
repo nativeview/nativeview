@@ -131,8 +131,10 @@ static void nvPushBounded(NSMutableArray<FlutterStandardTypedData *> *queue, Flu
     NSMutableArray<FlutterStandardTypedData *> *_events;
     NSMutableArray<FlutterStandardTypedData *> *_pushMessages;
     FlutterStandardTypedData *_registration;
-    /* Main thread only (`FlutterStreamHandler` callbacks and emissions). */
+    /* Guarded by `_lock`: the sink is set / cleared on the main thread but `close` may run on any
+     * thread (plugin teardown). Once `_closed`, no sink is ever stored again. */
     FlutterEventSink _sink;
+    BOOL _closed;
 }
 
 - (instancetype)init {
@@ -155,7 +157,7 @@ static void nvPushBounded(NSMutableArray<FlutterStandardTypedData *> *queue, Flu
     __weak NvNotificationsEventBox *weakSelf = self;
     dispatch_block_t send = ^{
         NvNotificationsEventBox *strongSelf = weakSelf;
-        FlutterEventSink sink = strongSelf != nil ? strongSelf->_sink : nil;
+        FlutterEventSink sink = strongSelf != nil ? [strongSelf currentSink] : nil;
         if (sink != nil) sink(event);
     };
     if ([NSThread isMainThread]) {
@@ -241,21 +243,43 @@ static void nvPushBounded(NSMutableArray<FlutterStandardTypedData *> *queue, Flu
     return [self drain:_pushMessages];
 }
 
+- (FlutterEventSink)currentSink {
+    os_unfair_lock_lock(&_lock);
+    FlutterEventSink sink = _sink;
+    os_unfair_lock_unlock(&_lock);
+    return sink;
+}
+
 - (void)close {
+    os_unfair_lock_lock(&_lock);
+    _closed = YES;
     _sink = nil;
+    os_unfair_lock_unlock(&_lock);
+}
+
+- (BOOL)isClosed {
+    os_unfair_lock_lock(&_lock);
+    BOOL closed = _closed;
+    os_unfair_lock_unlock(&_lock);
+    return closed;
 }
 
 - (FlutterError *_Nullable)onListenWithArguments:(id _Nullable)arguments eventSink:(FlutterEventSink)events {
     (void)arguments;
-    _sink = events;
-    FlutterStandardTypedData *registration = [self currentRegistration];
-    if (registration != nil) events(@[ kEventPushTokenChanged, registration ]);
+    os_unfair_lock_lock(&_lock);
+    BOOL closed = _closed;
+    if (!closed) _sink = events;
+    FlutterStandardTypedData *registration = _registration;
+    os_unfair_lock_unlock(&_lock);
+    if (!closed && registration != nil) events(@[ kEventPushTokenChanged, registration ]);
     return nil;
 }
 
 - (FlutterError *_Nullable)onCancelWithArguments:(id _Nullable)arguments {
     (void)arguments;
+    os_unfair_lock_lock(&_lock);
     _sink = nil;
+    os_unfair_lock_unlock(&_lock);
     return nil;
 }
 

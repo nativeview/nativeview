@@ -16,13 +16,14 @@ void main() {
     final adapter = FlutterNotificationsAdapter();
     final caps = await adapter.capabilitiesAsync();
     expect(caps.supportsScheduling && caps.supportsActionButtons && caps.supportsInlineReply, isTrue);
-    expect(caps.supportsChannels, Platform.isAndroid);
+    // Channels exist on Android 8+ only (`NotificationChannel`, API 26).
+    if (!Platform.isAndroid) expect(caps.supportsChannels, isFalse);
     expect(caps.maxActions, NvNotificationsPolicy.maxNotificationActions);
 
     final permission = await adapter.checkPermissionAsync();
     debugPrint('notifications permission: $permission');
 
-    if (Platform.isAndroid) {
+    if (caps.supportsChannels) {
       await adapter.upsertChannelAsync(notificationChannel('live', 'Live test'));
     } else {
       await expectLater(
@@ -36,7 +37,7 @@ void main() {
       'Live test',
       body: 'Scheduled an hour ahead',
       url: 'showcase://live',
-      channelId: Platform.isAndroid ? 'live' : null,
+      channelId: caps.supportsChannels ? 'live' : null,
       data: const <NotificationDataEntry>[NotificationDataEntry(key: 'k', value: 'v')],
       actions: <NotificationAction>[
         notificationButton('open', 'Open'),
@@ -59,6 +60,8 @@ void main() {
       expect((await adapter.listPendingAsync()).map((p) => p.id), isNot(contains('live-1')));
     } on DirectException catch (e) {
       debugPrint('scheduleOrShow: ${e.statusCode} ${e.message}');
+      // Without authorization the OS refuses the request; any other status is a real failure.
+      expect(e.statusCode, ModStatus.permissionDenied.code);
       expect(permission, isNot(NotificationPermission.granted));
     }
 
@@ -66,6 +69,6 @@ void main() {
     await adapter.cancelAllAsync();
     expect(await adapter.pollEventsAsync(), isA<List<NotificationEventRecord>>());
     expect(await adapter.pollPushMessagesAsync(), isA<List<PushMessageRecord>>());
-    if (Platform.isAndroid) await adapter.deleteChannelAsync('live');
+    if (caps.supportsChannels) await adapter.deleteChannelAsync('live');
   });
 }

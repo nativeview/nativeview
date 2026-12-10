@@ -174,21 +174,39 @@ final class NotificationsShowcaseController extends ChangeNotifier {
     _delivered = await adapter.listDeliveredAsync();
   }
 
-  Future<void> _drain() async {
-    for (final e in await adapter.pollEventsAsync()) {
+  Future<void> _drain() async => _logDrained(
+        await adapter.pollEventsAsync(),
+        await adapter.pollPushMessagesAsync(),
+      );
+
+  void _logDrained(List<NotificationEventRecord> events, List<PushMessageRecord> pushes) {
+    for (final e in events) {
       _append((seq) => LoggedNotificationEvent.interaction(seq, e));
     }
-    for (final m in await adapter.pollPushMessagesAsync()) {
+    for (final m in pushes) {
       _append((seq) => LoggedNotificationEvent.push(seq, m));
     }
   }
 
+  /// Stream-triggered drain of the native plugin. Pinned to [_native]: a mode switch while it is
+  /// awaiting must not apply native lists to the simulator view (drained records are still logged,
+  /// the native queue already handed them over).
   Future<void> _drainQuietly() async {
-    if (isSimulator) return;
+    if (isSimulator || _disposed) return;
+    final native = _native;
     try {
-      await _drain();
-      await _reloadLists();
+      final events = await native.pollEventsAsync();
+      final pushes = await native.pollPushMessagesAsync();
+      final pending = await native.listPendingAsync();
+      final delivered = await native.listDeliveredAsync();
+      if (_disposed) return;
+      _logDrained(events, pushes);
+      if (!isSimulator) {
+        _pending = pending;
+        _delivered = delivered;
+      }
     } on Object catch (err) {
+      if (_disposed) return;
       _lastError = formatNotificationsError(err);
     }
     _notify();
