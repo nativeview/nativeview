@@ -495,4 +495,74 @@ fn flow_spacers_visual_shift_keeps_target_row_in_viewport_on_jump_and_initial_en
     );
 }
 
+#[test]
+fn coalesced_batch_preserves_mvcp_when_tail_grows_or_viewport_resizes_in_same_batch() {
+    use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+    use nativeview_virtual_list::OverscanConfig;
+
+    let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut h = Harness::new(400.0, 200.0, move || {
+        let ctrl = VirtualListController::new(VirtualListControllerConfig {
+            item_count: 10,
+            item_size_estimate: 50.0,
+            overscan: OverscanConfig {
+                base_px16: Px16::from_px_u32(400),
+                trailing_px16: Px16::from_px_u32(400),
+                max_leading_px16: Px16::from_px_u32(400),
+                lookahead_secs: 0.0,
+            },
+            ..VirtualListControllerConfig::default()
+        });
+        ctrl_cap.set(Some(ctrl));
+        VirtualList::builder()
+            .controller(ctrl)
+            .test_id("mvcp-coal")
+            .render_item(|idx| {
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).height_px(50.0))
+                    .child(Text(format!("row {idx}")))
+                    .into_any_view()
+            })
+            .build()
+    });
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    h.pump_layout(2);
+    let scroller = h.find("mvcp-coal");
+
+    // Scroll to 200px (anchor = item 4 at y=200px; items 0..10 all mounted via overscan).
+    h.dispatch_scroll(scroller, 0.0, 200.0, 16);
+    h.surface.in_root_scope(|| ctrl.set_user_scroll_state(UserScrollState::Idle));
+    h.render();
+    let item1 = h.find("mvcp-coal-item-1");
+    let tail9 = h.find("mvcp-coal-item-9");
+
+    // 1. In ONE batch: non-tail item 1 above anchor grows 50 -> 110 (+60px) AND tail item 9
+    //    grows 50 -> 80 (+30px). TailGrow must NOT overwrite Measurement and drop MVCP!
+    let mut batch = EventBatchBuf::new();
+    batch.push_resize(SurfaceId::ROOT, item1, TimestampUs(32_000), 400.0, 110.0);
+    batch.push_resize(SurfaceId::ROOT, tail9, TimestampUs(32_000), 400.0, 80.0);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    let offset_after_tail_mix = h.surface.in_root_scope(|| untrack(|| ctrl.scroll_offset().get()));
+    assert!(
+        (offset_after_tail_mix - 260.0).abs() < 1.5,
+        "MVCP must shift scroll from 200 -> 260 when item 1 (+60) and tail 9 (+30) resize in same batch, got {offset_after_tail_mix}"
+    );
+
+    // 2. In ONE batch: item 2 above anchor grows 50 -> 90 (+40px), followed immediately by a
+    //    main-axis viewport resize (200 -> 220, trigger=Tick). Tick must NOT wipe pending Measurement!
+    let item2 = h.find("mvcp-coal-item-2");
+    let mut batch2 = EventBatchBuf::new();
+    batch2.push_resize(SurfaceId::ROOT, item2, TimestampUs(48_000), 400.0, 90.0);
+    batch2.push_resize(SurfaceId::ROOT, scroller, TimestampUs(48_000), 400.0, 220.0);
+    h.surface.dispatch_events(batch2.as_validated());
+    h.render();
+    let offset_after_vp_mix = h.surface.in_root_scope(|| untrack(|| ctrl.scroll_offset().get()));
+    assert!(
+        (offset_after_vp_mix - 300.0).abs() < 1.5,
+        "MVCP must shift scroll from 260 -> 300 when item 2 (+40) and viewport resize in same batch, got {offset_after_vp_mix}"
+    );
+}
+
 

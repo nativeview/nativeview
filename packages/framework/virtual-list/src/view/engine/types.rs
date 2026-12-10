@@ -26,7 +26,8 @@ pub(crate) fn sanitize_nonneg_f64(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
-/// Pending item measurement state coalesced across an event batch (`TailGrow` overrides `Measurement`).
+/// Pending item measurement state coalesced across an event batch (`Measurement` overrides
+/// `TailGrow` so non-tail MVCP is preserved while `StickToEnd` stays active for both).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PendingMeasurement {
     pub trigger: ReconcileTrigger,

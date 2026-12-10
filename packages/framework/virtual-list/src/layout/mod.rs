@@ -382,6 +382,17 @@ pub trait VirtualLayout {
         true
     }
 
+    /// Marks item `index` as having a changed measurement without running chunked recomputation
+    /// yet (coalesced until [`Self::recompute_chunk`] runs at batch end).
+    ///
+    /// Layouts with cheap O(log N) per-item updates may update inline; layouts with chunked dirty
+    /// recomputation (e.g. [`MasonryLayout`]) record the earliest dirty index in O(1) so a batch of
+    /// N measurements runs one chunk recompute instead of N.
+    #[inline]
+    fn mark_item_measured(&mut self, index: usize, sizes: &SizeModel) {
+        let _ = self.on_item_measured(index, sizes, 0);
+    }
+
     /// Advances any pending incremental dirty recomputation by at most `max_chunk` items.
     /// Returns `true` when fully clean.
     #[inline]

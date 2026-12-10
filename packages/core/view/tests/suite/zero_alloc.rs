@@ -448,3 +448,122 @@ fn post_dispatch_batch_hook_coalesces_once_per_batch_and_disposes_zero_alloc() {
         "steady-state scope disposal removing post-dispatch hook must perform 0 heap allocations"
     );
 }
+
+#[test]
+fn post_dispatch_runs_after_max_reentrant_rounds_and_recovers_after_panic() {
+    use std::cell::Cell;
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
+    use nativeview_view::{on_dispatch_batch_end, ErrorBoundary, PostDispatchHookId};
+
+    let hook_slot: Rc<Cell<Option<PostDispatchHookId>>> = Rc::new(Cell::new(None));
+    let healthy_hook_slot: Rc<Cell<Option<PostDispatchHookId>>> = Rc::new(Cell::new(None));
+    let rounds_seen = Rc::new(Cell::new(0u32));
+    let flush_hits = Rc::new(Cell::new(0u32));
+    let healthy_flushes = Rc::new(Cell::new(0u32));
+    let should_panic = Rc::new(Cell::new(false));
+    let node_ref_h: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
+    let healthy_ref_h: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
+
+    let hs = Rc::clone(&hook_slot);
+    let hhs = Rc::clone(&healthy_hook_slot);
+    let rs = Rc::clone(&rounds_seen);
+    let fh = Rc::clone(&flush_hits);
+    let hf = Rc::clone(&healthy_flushes);
+    let sp = Rc::clone(&should_panic);
+    let nrh = Rc::clone(&node_ref_h);
+    let hrh = Rc::clone(&healthy_ref_h);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let nref = use_node_ref();
+        let href = use_node_ref();
+        *nrh.borrow_mut() = Some(nref);
+        *hrh.borrow_mut() = Some(href);
+        let hs_eb = Rc::clone(&hs);
+        let rs_eb = Rc::clone(&rs);
+        let fh_eb = Rc::clone(&fh);
+        let sp_eb = Rc::clone(&sp);
+        let hhs_bind = Rc::clone(&hhs);
+        let hhs_ev = Rc::clone(&hhs);
+        let hf_cb = Rc::clone(&hf);
+        Node::new().child((
+            ErrorBoundary::new(
+                move || {
+                    let hs_bind = Rc::clone(&hs_eb);
+                    let hs_ev = Rc::clone(&hs_eb);
+                    let rs_ev = Rc::clone(&rs_eb);
+                    let fh_cb = Rc::clone(&fh_eb);
+                    let sp_cb = Rc::clone(&sp_eb);
+                    Node::new()
+                        .node_ref(nref)
+                        .with(on_dispatch_batch_end(
+                            move |id| hs_bind.set(id),
+                            move || {
+                                if sp_cb.get() {
+                                    panic!("intentional post-dispatch panic");
+                                }
+                                fh_cb.set(fh_cb.get() + 1);
+                            },
+                        ))
+                        .on_resize(move |cx| {
+                            let n = rs_ev.get() + 1;
+                            rs_ev.set(n);
+                            if let Some(id) = hs_ev.get() {
+                                assert!(cx.mark_post_dispatch(id));
+                            }
+                            if n <= 16 {
+                                let target = cx.target();
+                                cx.reentrant_buf()
+                                    .push_resize(SurfaceId::ROOT, target, TimestampUs(n as u64), 100.0, 40.0);
+                            }
+                        })
+                },
+                |_err, _reset| Node::new(),
+            ),
+            Node::new()
+                .node_ref(href)
+                .with(on_dispatch_batch_end(
+                    move |id| hhs_bind.set(id),
+                    move || hf_cb.set(hf_cb.get() + 1),
+                ))
+                .on_resize(move |cx| {
+                    if let Some(id) = hhs_ev.get() {
+                        assert!(cx.mark_post_dispatch(id));
+                    }
+                }),
+        ))
+    });
+    surface.reconcile(FrameId(1));
+    let target = surface
+        .run_in_runtime(|| node_ref_h.borrow().expect("nref").get())
+        .expect("mounted node");
+    let healthy_target = surface
+        .run_in_runtime(|| healthy_ref_h.borrow().expect("href").get())
+        .expect("mounted healthy node");
+
+    let mut batch = EventBatchBuf::with_capacity(1, 0);
+    batch.push_resize(SurfaceId::ROOT, target, TimestampUs(1), 100.0, 40.0);
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(rounds_seen.get(), 17, "initial + 16 re-entrant rounds must all dispatch");
+    assert_eq!(
+        flush_hits.get(),
+        1,
+        "post-dispatch hook MUST still flush after 16 re-entrant rounds"
+    );
+
+    // Panic inside a post-dispatch hook is contained by ErrorBoundary without wedging EventRegistry:
+    // sibling healthy hooks in the same batch and subsequent batches keep flushing cleanly.
+    rounds_seen.set(17);
+    should_panic.set(true);
+    let mut mixed = EventBatchBuf::with_capacity(2, 0);
+    mixed.push_resize(SurfaceId::ROOT, target, TimestampUs(2), 100.0, 40.0);
+    mixed.push_resize(SurfaceId::ROOT, healthy_target, TimestampUs(2), 100.0, 40.0);
+    assert!(surface.dispatch_events(mixed.as_validated()));
+    assert_eq!(healthy_flushes.get(), 1, "sibling healthy post-dispatch hook must still flush");
+
+    let empty = EventBatchBuf::new();
+    assert!(!surface.dispatch_events(empty.as_validated()), "pending marks must be cleared after batch");
+    let mut healthy_batch = EventBatchBuf::with_capacity(1, 0);
+    healthy_batch.push_resize(SurfaceId::ROOT, healthy_target, TimestampUs(3), 120.0, 40.0);
+    assert!(surface.dispatch_events(healthy_batch.as_validated()));
+    assert_eq!(healthy_flushes.get(), 2, "subsequent batches must recover cleanly after hook panic");
+}

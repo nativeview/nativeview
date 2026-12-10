@@ -457,3 +457,82 @@ fn sliver_scroll_view_heterogeneous_timeline_sticky_push_auto_measure_and_scroll
         "SliverGrid (4) must be active after scroll_to_sliver_item"
     );
 }
+
+#[test]
+fn sliver_coalesced_box_plus_viewport_preserves_mvcp_and_masonry_coalesces_once() {
+    use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+
+    let ctrl_slot: Rc<Cell<Option<SliverController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut h = Harness::new(320.0, 240.0, move || {
+        let ctrl = SliverController::new(SliverControllerConfig {
+            overscan_px: 400.0,
+            mvcp_enabled: true,
+            ..SliverControllerConfig::default()
+        });
+        ctrl_cap.set(Some(ctrl));
+        let slivers = vec![
+            Sliver::box_view("hero", 100.0, || {
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.0).height_px(100.0))
+                    .child(Text("Hero"))
+                    .into_any_view()
+            }),
+            Sliver::masonry("mas", 16, GridColumns::Fixed(2))
+                .item_size_estimate(60.0)
+                .render_item(|idx| {
+                    Node::new()
+                        .style(TypedStyle::new().width_pct(100.0).height_px(60.0))
+                        .child(Text(format!("m-{idx}")))
+                        .into_any_view()
+                }),
+        ];
+        SliverScrollView::builder()
+            .controller(ctrl)
+            .slivers(slivers)
+            .test_id("slv-coal")
+            .build()
+    });
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    let scroller = h.find("slv-coal");
+    h.dispatch_scroll(scroller, 0.0, 220.0);
+    h.render();
+
+    let hero_key = ItemKey::from_str_hash("hero");
+    let hero_node = h.find(&format!("slv-coal-sliver-box-{}", hero_key.raw()));
+
+    // 1. Hero box above scrolled viewport grows 100 -> 160 (+60px) AND main-axis viewport resizes
+    //    240 -> 260 in the SAME batch: pending MVCP anchor MUST be restored (+60px scroll shift)!
+    let mut batch = EventBatchBuf::new();
+    batch.push_resize(SurfaceId::ROOT, hero_node, TimestampUs(16_000), 320.0, 160.0);
+    batch.push_resize(SurfaceId::ROOT, scroller, TimestampUs(16_000), 320.0, 260.0);
+    h.surface.dispatch_events(batch.as_validated());
+    h.render();
+    let scroll_after = h.surface.in_root_scope(|| untrack(|| ctrl.scroll_offset().get()));
+    assert!(
+        (scroll_after - 280.0).abs() < 1.5,
+        "Sliver MVCP must survive same-batch viewport resize (220 + 60 = 280), got {scroll_after}"
+    );
+
+    // 2. 12 simultaneous masonry sliver item Resize events coalesce into 1 sync and update extent.
+    let mas_key = ItemKey::from_str_hash("mas");
+    let item_nodes: Vec<NodeId> = (0..12)
+        .filter_map(|i| {
+            h.surface
+                .store()
+                .find_by_test_id(&format!("slv-coal-sliver-{}-item-{i}", mas_key.raw()))
+        })
+        .collect();
+    assert!(item_nodes.len() >= 8, "expected mounted masonry sliver items");
+    let syncs_before = h.surface.in_root_scope(|| ctrl.sync_count());
+    let mut mbatch = EventBatchBuf::with_capacity(item_nodes.len(), 0);
+    for (i, &nid) in item_nodes.iter().enumerate() {
+        mbatch.push_resize(SurfaceId::ROOT, nid, TimestampUs(32_000), 160.0, 90.0 + (i as f32) * 2.0);
+    }
+    h.surface.dispatch_events(mbatch.as_validated());
+    let (syncs_after, extent_after) = h
+        .surface
+        .in_root_scope(|| (ctrl.sync_count(), ctrl.sliver_extent(1)));
+    assert_eq!(syncs_after - syncs_before, 1, "masonry sliver batch must coalesce to 1 sync");
+    assert!(extent_after > 480.0, "masonry sliver extent must reflect coalesced measurements: {extent_after}");
+}

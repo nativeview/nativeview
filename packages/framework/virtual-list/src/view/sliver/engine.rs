@@ -325,12 +325,77 @@ impl SliverEngine {
         }
     }
 
+    pub(crate) fn on_viewport_layout(&mut self, signals: SliverSignals, width: f32, height: f32) {
+        let (main_px, cross_px) = match self.config.axis {
+            Axis::Vertical => (height, width),
+            Axis::Horizontal => (width, height),
+        };
+        let has_main = main_px.is_finite() && main_px > 0.0;
+        let has_cross = cross_px.is_finite() && cross_px > 0.0;
+        let new_main = if has_main {
+            Px16::from_f32(main_px)
+        } else {
+            self.viewport_main_px16
+        };
+        let new_cross = if has_cross {
+            Px16::from_f32(cross_px)
+        } else {
+            self.viewport_cross_px16
+        };
+        let main_changed = has_main && new_main != self.viewport_main_px16;
+        let cross_changed = has_cross && new_cross != self.viewport_cross_px16;
+        if !main_changed && !cross_changed {
+            return;
+        }
+        let pending_snap = self.pending_mvcp_snap.take().flatten();
+        let snap = if pending_snap.is_some() {
+            pending_snap
+        } else if cross_changed {
+            self.capture_mvcp_if_eligible()
+        } else {
+            None
+        };
+        self.viewport_main_px16 = new_main;
+        self.viewport_cross_px16 = new_cross;
+        self.coordinator.flush_dirty_slivers();
+        if cross_changed {
+            self.resize_slivers_for_cross_axis(new_cross);
+        }
+        let emit = self.restore_mvcp(snap);
+        self.sync(signals, emit, true);
+    }
+
+    pub(crate) fn set_box_extent(
+        &mut self,
+        signals: SliverSignals,
+        sliver_index: usize,
+        extent_px: f32,
+    ) -> bool {
+        let pending_snap = self.pending_mvcp_snap.take();
+        let snap = match pending_snap {
+            Some(existing) => existing,
+            None => self.capture_mvcp_if_eligible(),
+        };
+        if !self
+            .coordinator
+            .set_box_extent(sliver_index, Px16::from_f32_item(extent_px))
+        {
+            self.pending_mvcp_snap = pending_snap;
+            return false;
+        }
+        self.coordinator.flush_dirty_slivers();
+        let emit = self.restore_mvcp(snap);
+        self.sync(signals, emit, true);
+        true
+    }
+
     pub(crate) fn sync(
         &mut self,
         signals: SliverSignals,
         emit_scroll_cmd: bool,
         allow_clamp_emit: bool,
     ) {
+        self.coordinator.flush_dirty_slivers();
         self.pending_measurement = false;
         self.pending_mvcp_snap = None;
         self.sync_count = self.sync_count.wrapping_add(1);

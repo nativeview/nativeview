@@ -595,3 +595,39 @@ fn virtual_masonry_shortest_column_banner_span_zero_overlap_and_10k_o_viewport()
     assert!(navs[0].0 == 1 || navs[0].0 == 3);
     assert_eq!(navs[1].1, NavDirection::Down);
 }
+
+#[test]
+fn virtual_masonry_coalesces_sixteen_item_resizes_into_single_chunk_recompute() {
+    use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+    use nativeview_virtual_list::{GridColumns, VirtualListController};
+
+    let ctrl_slot: Rc<Cell<Option<VirtualListController>>> = Rc::new(Cell::new(None));
+    let ctrl_cap = Rc::clone(&ctrl_slot);
+    let mut h = Harness::new(320.0, 640.0, move || {
+        let ctrl = VirtualListController::for_masonry(
+            VirtualListControllerConfig { item_count: 32, item_size_estimate: 60.0, recompute_chunk_size: 4, ..Default::default() },
+            MasonryLayoutConfig { columns: GridColumns::Fixed(2), main_gap_px16: Px16::from_px_u32(8), cross_gap_px16: Px16::from_px_u32(8), ..Default::default() },
+        );
+        ctrl_cap.set(Some(ctrl));
+        VirtualMasonry::builder()
+            .controller(ctrl)
+            .viewport_override(640.0)
+            .viewport_cross_override(320.0)
+            .test_id("mas-coal")
+            .render_item(|idx| Node::new().style(TypedStyle::new().width_pct(100.0).height_px(60.0)).child(Text(format!("m-{idx}"))).into_any_view())
+            .build()
+    });
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    let nodes: Vec<NodeId> = (0..16).map(|i| h.find(&format!("mas-coal-item-{i}"))).collect();
+    let rec_before = h.surface.in_root_scope(|| ctrl.reconcile_count());
+    let mut batch = EventBatchBuf::with_capacity(16, 0);
+    for (i, &nid) in nodes.iter().enumerate() {
+        batch.push_resize(SurfaceId::ROOT, nid, TimestampUs(16_000), 156.0, 80.0 + (i as f32) * 4.0);
+    }
+    h.surface.dispatch_events(batch.as_validated());
+    let (rec_after, still_dirty) = h.surface.in_root_scope(|| (ctrl.reconcile_count(), ctrl.is_layout_dirty()));
+    assert_eq!(rec_after - rec_before, 1, "16 masonry resizes must coalesce into 1 reconcile");
+    assert!(still_dirty, "16-item batch with chunk_size=4 must run 1 chunk (4/32 items), leaving layout dirty");
+    h.surface.in_root_scope(|| ctrl.flush_layout());
+    assert!(!h.surface.in_root_scope(|| ctrl.is_layout_dirty()));
+}

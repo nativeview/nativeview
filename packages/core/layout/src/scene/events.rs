@@ -8,7 +8,7 @@
 use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, LayoutEventInput, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
-use nativeview_tables::tables::Layout as NvLayout;
+use nativeview_tables::tables::{Display, Layout as NvLayout};
 
 use crate::StoreLayoutEngine;
 
@@ -20,10 +20,12 @@ use super::LaidOutScene;
 pub const LAYOUT_HYSTERESIS_PX: f32 = 0.25;
 
 /// Per-`NodeId::index()` `LayoutEvent::Resize` baseline and latest emitted size, keyed by
-/// `layout_commit_epoch` so repeated listener scans within the same commit (e.g.
-/// `HeadlessBackend::commit_with` followed by `scene.push_changed_layout_events`) stay idempotent.
+/// `node` (generation-safe against slot reuse) and `layout_commit_epoch` so repeated listener
+/// scans within the same commit (e.g. `HeadlessBackend::commit_with` followed by
+/// `scene.push_changed_layout_events`) stay idempotent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResizeTrackSlot {
+    node: NodeId,
     prev_w: f32,
     prev_h: f32,
     cur_w: f32,
@@ -33,6 +35,7 @@ pub(crate) struct ResizeTrackSlot {
 
 impl ResizeTrackSlot {
     pub(crate) const UNEMITTED: Self = Self {
+        node: NodeId::NULL,
         prev_w: f32::NAN,
         prev_h: f32::NAN,
         cur_w: f32::NAN,
@@ -63,6 +66,7 @@ fn check_resize_changed(
     let mut slot = last_resize_sizes
         .get(idx)
         .copied()
+        .filter(|s| s.node == id)
         .unwrap_or(ResizeTrackSlot::UNEMITTED);
     let (base_w, base_h) = if slot.epoch == commit_epoch {
         (slot.prev_w, slot.prev_h)
@@ -81,6 +85,7 @@ fn check_resize_changed(
             slot.prev_h = slot.cur_h;
             slot.epoch = commit_epoch;
         }
+        slot.node = id;
         slot.cur_w = w;
         slot.cur_h = h;
         last_resize_sizes[idx] = slot;
@@ -90,8 +95,16 @@ fn check_resize_changed(
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Incrementally syncs `NvLayout` event listener counts and invalidates cached `Resize`
-    /// sizes on node removal, `Layout` table detach, or `LayoutEvent::Resize` attach/detach.
+    /// sizes on store adoption/reset, node removal, `Layout` table detach, `Display::None`
+    /// transitions, or `LayoutEvent::Resize` attach/detach.
     pub(crate) fn sync_layout_listeners(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        let store_id = store.instance_id();
+        if self.layout_listeners_store_id != store_id {
+            self.layout_listeners_store_id = store_id;
+            self.last_resize_sizes.fill(ResizeTrackSlot::UNEMITTED);
+            self.layout_listeners.seed_table::<NvLayout>(store);
+            return;
+        }
         let resize_bit = 1u32 << LayoutEvent::Resize.event_id().raw();
         let last_sizes = &mut self.last_resize_sizes;
         if !last_sizes.is_empty() {
@@ -99,6 +112,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let idx = id.index();
                 if idx < last_sizes.len() {
                     last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
+                }
+            }
+            if let Some(tc) = changes.table(NvLayout::slot()) {
+                let disp_bit = 1u32 << NvLayout::DISPLAY.word();
+                for (id, dirty_mask) in tc.iter() {
+                    if (dirty_mask & disp_bit) != 0 {
+                        let idx = id.index();
+                        if idx < last_sizes.len()
+                            && store
+                                .try_row::<NvLayout>(id)
+                                .is_some_and(|l| l.display() == Display::None)
+                        {
+                            last_sizes[idx] = ResizeTrackSlot::UNEMITTED;
+                        }
+                    }
                 }
             }
         }
@@ -156,6 +184,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 return 0;
             }
             let Some(r) = layout_rect else {
+                let idx = id.index();
+                if idx < last_resize_sizes.len() {
+                    last_resize_sizes[idx] = ResizeTrackSlot::UNEMITTED;
+                }
                 return 0;
             };
             let mut emit = EventSet::<LayoutEvent>::EMPTY;
@@ -303,5 +335,164 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 out.push_resize(surface, id, timestamp, r.width.max(0.0), r.height.max(0.0));
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, SurfaceId, TimestampUs};
+    use nativeview_engine::Viewport;
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{Display, Layout as NvLayout, register_core_tables};
+
+    use crate::{LaidOutScene, TaffyStoreLayout};
+
+    fn collect_events(batch: &EventBatchBuf) -> Vec<(NodeId, LayoutEvent, f32, f32)> {
+        batch
+            .as_validated()
+            .iter()
+            .filter_map(|e| Some((e.node(), e.layout_event()?, e.width(), e.height())))
+            .collect()
+    }
+
+    #[test]
+    fn resize_slot_reuse_resubscribe_display_none_and_reset_adopt_store() {
+        register_core_tables();
+        let vp = Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 };
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(vp);
+
+        // 1. Mount node `a` with Resize(200, 50).
+        let a = {
+            let mut tx = store.tx();
+            let a = tx.create();
+            tx.edit::<NvLayout>(a)
+                .width(Length::points(200.0))
+                .height(Length::points(50.0))
+                .listeners(EventSet::one(LayoutEvent::Resize));
+            tx.set_children(NodeId::ROOT, &[a]);
+            tx.commit_into(&mut changes);
+            a
+        };
+        scene.commit_frame(&store, &changes);
+        let mut out = EventBatchBuf::new();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(collect_events(&out), vec![(a, LayoutEvent::Resize, 200.0, 50.0)]);
+
+        // 2. Unsubscribe -> resubscribe on the same live node WITHOUT changing size or layout.
+        {
+            let mut tx = store.tx();
+            tx.edit::<NvLayout>(a).listeners(EventSet::EMPTY);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        out.clear();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert!(out.is_empty());
+
+        {
+            let mut tx = store.tx();
+            tx.edit::<NvLayout>(a).listeners(EventSet::one(LayoutEvent::Resize));
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        out.clear();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(
+            collect_events(&out),
+            vec![(a, LayoutEvent::Resize, 200.0, 50.0)],
+            "resubscribing on same live node must emit initial Resize"
+        );
+
+        // 3. Display::None -> Display::Flex with same (200, 50) EVEN WHEN hidden frame is NOT drained.
+        {
+            let mut tx = store.tx();
+            tx.edit::<NvLayout>(a).display(Display::None);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        // Intentionally do NOT call push_changed_layout_events while hidden.
+        {
+            let mut tx = store.tx();
+            tx.edit::<NvLayout>(a).display(Display::Flex);
+            tx.commit_into(&mut changes);
+        }
+        scene.commit_frame(&store, &changes);
+        out.clear();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(
+            collect_events(&out),
+            vec![(a, LayoutEvent::Resize, 200.0, 50.0)],
+            "Display::None -> visible with same (w, h) must emit Resize even if hidden frame was undrained"
+        );
+
+        // 4. Node slot reuse: remove `a`, commit WITHOUT feeding `removed` to scene, then create `b`
+        //    at recycled `a.index()` with a new generation and identical (200, 50) size.
+        {
+            let mut tx = store.tx();
+            tx.remove(a);
+            tx.commit_into(&mut ChangeSet::default());
+        }
+        let b = {
+            let mut tx = store.tx();
+            let b = tx.create();
+            tx.edit::<NvLayout>(b)
+                .width(Length::points(200.0))
+                .height(Length::points(50.0))
+                .listeners(EventSet::one(LayoutEvent::Resize));
+            tx.set_children(NodeId::ROOT, &[b]);
+            tx.commit_into(&mut changes);
+            b
+        };
+        assert_eq!(b.index(), a.index(), "store must recycle freed slot index");
+        assert_ne!(b, a, "recycled slot must have a new generation");
+        scene.commit_frame(&store, &changes);
+        out.clear();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(
+            collect_events(&out),
+            vec![(b, LayoutEvent::Resize, 200.0, 50.0)],
+            "new node at recycled slot index with same (w, h) must emit initial Resize"
+        );
+
+        // 5. scene.reset() followed by commit_frame with ChangeSet::default() must re-seed listeners.
+        scene.reset();
+        let empty = ChangeSet::default();
+        scene.commit_frame(&store, &empty);
+        out.clear();
+        scene.push_changed_layout_events(&store, &empty, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(
+            collect_events(&out),
+            vec![(b, LayoutEvent::Resize, 200.0, 50.0)],
+            "reset() + empty ChangeSet commit must re-seed layout_listeners from store"
+        );
+
+        // 6. Adopting a brand-new pre-populated NodeStore (`reset()` + empty `ChangeSet`) must re-seed.
+        let mut store2 = NodeStore::new();
+        let c = {
+            let mut tx = store2.tx();
+            let c = tx.create();
+            tx.edit::<NvLayout>(c)
+                .width(Length::points(120.0))
+                .height(Length::points(40.0))
+                .listeners(LayoutEvent::Layout | LayoutEvent::Resize);
+            tx.set_children(NodeId::ROOT, &[c]);
+            tx.commit_into(&mut ChangeSet::default());
+            c
+        };
+        scene.reset();
+        scene.commit_frame(&store2, &empty);
+        out.clear();
+        scene.push_changed_layout_events(&store2, &empty, SurfaceId::ROOT, TimestampUs::ZERO, &mut out);
+        assert_eq!(
+            collect_events(&out),
+            vec![
+                (c, LayoutEvent::Layout, 120.0, 40.0),
+                (c, LayoutEvent::Resize, 120.0, 40.0),
+            ],
+            "adopting a pre-populated NodeStore with empty ChangeSet must emit Layout and Resize"
+        );
     }
 }

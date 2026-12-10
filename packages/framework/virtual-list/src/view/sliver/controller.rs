@@ -138,6 +138,7 @@ impl SliverController {
     /// Programmatically scrolls `sliver_index` into view according to `align`.
     pub fn scroll_to_sliver(self, sliver_index: usize, align: ScrollAlign) {
         self.engine.with_mut(|eng| {
+            eng.coordinator.flush_dirty_slivers();
             let Some(target) = eng.coordinator.scroll_to_sliver(
                 sliver_index,
                 align,
@@ -165,6 +166,7 @@ impl SliverController {
     /// Programmatically scrolls `item_index` inside `sliver_index` into view according to `align`.
     pub fn scroll_to_sliver_item(self, sliver_index: usize, item_index: usize, align: ScrollAlign) {
         self.engine.with_mut(|eng| {
+            eng.coordinator.flush_dirty_slivers();
             let Some(target) = eng.coordinator.scroll_to_sliver_item(
                 sliver_index,
                 item_index,
@@ -183,6 +185,7 @@ impl SliverController {
     pub fn scroll_to_offset(self, px: f64) {
         let clamped = sanitize_nonneg_f64(px);
         self.engine.with_mut(|eng| {
+            eng.coordinator.flush_dirty_slivers();
             let max = eng
                 .coordinator
                 .total_extent()
@@ -197,40 +200,36 @@ impl SliverController {
         if !extent_px.is_finite() || extent_px <= 0.0 {
             return false;
         }
-        self.engine.with_mut(|eng| {
-            let snap = eng.capture_mvcp_if_eligible();
-            if !eng
-                .coordinator
-                .set_box_extent(sliver_index, Px16::from_f32_item(extent_px))
-            {
-                return false;
-            }
-            let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit, true);
-            true
-        })
+        self.engine
+            .with_mut(|eng| eng.set_box_extent(self.signals, sliver_index, extent_px))
     }
 
     /// Snapshot of currently active [`ActiveSliver`] sections intersecting the overscanned viewport.
     pub fn visible_slivers(self) -> Vec<ActiveSliver> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.buffers.active_slivers.clone())
     }
 
     /// Snapshot of currently visible [`SliverPlacedItem`] child placements across all active slivers.
     pub fn visible_items(self) -> Vec<SliverPlacedItem> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.buffers.items.clone())
     }
 
     /// Global main-axis start offset of `sliver_index` in logical pixels.
     pub fn sliver_offset(self, sliver_index: usize) -> f64 {
-        self.engine
-            .with(|eng| eng.coordinator.sliver_offset(sliver_index).to_f64())
+        self.engine.with_mut(|eng| {
+            eng.coordinator.flush_dirty_slivers();
+            eng.coordinator.sliver_offset(sliver_index).to_f64()
+        })
     }
 
     /// Main-axis extent of `sliver_index` in logical pixels.
     pub fn sliver_extent(self, sliver_index: usize) -> f64 {
-        self.engine
-            .with(|eng| eng.coordinator.sliver_extent(sliver_index).to_f64())
+        self.engine.with_mut(|eng| {
+            eng.coordinator.flush_dirty_slivers();
+            eng.coordinator.sliver_extent(sliver_index).to_f64()
+        })
     }
 
     /// Current monotonic `Scroll::requested_scroll_seq` value.
@@ -277,42 +276,8 @@ impl SliverController {
     }
 
     pub(crate) fn on_viewport_layout(self, width: f32, height: f32) {
-        self.engine.with_mut(|eng| {
-            let (main_px, cross_px) = match eng.config.axis {
-                Axis::Vertical => (height, width),
-                Axis::Horizontal => (width, height),
-            };
-            let has_main = main_px.is_finite() && main_px > 0.0;
-            let has_cross = cross_px.is_finite() && cross_px > 0.0;
-            let new_main = if has_main {
-                Px16::from_f32(main_px)
-            } else {
-                eng.viewport_main_px16
-            };
-            let new_cross = if has_cross {
-                Px16::from_f32(cross_px)
-            } else {
-                eng.viewport_cross_px16
-            };
-            let main_changed = has_main && new_main != eng.viewport_main_px16;
-            let cross_changed = has_cross && new_cross != eng.viewport_cross_px16;
-            if !main_changed && !cross_changed {
-                return;
-            }
-            let snap = if cross_changed {
-                eng.capture_mvcp_if_eligible()
-            } else {
-                None
-            };
-            eng.viewport_main_px16 = new_main;
-            eng.viewport_cross_px16 = new_cross;
-
-            if cross_changed {
-                eng.resize_slivers_for_cross_axis(new_cross);
-            }
-            let emit = eng.restore_mvcp(snap);
-            eng.sync(self.signals, emit, true);
-        });
+        self.engine
+            .with_mut(|eng| eng.on_viewport_layout(self.signals, width, height));
     }
 
     pub(crate) fn on_host_scroll(self, offset_px: f64) {
@@ -346,6 +311,7 @@ impl SliverController {
                 return;
             }
             eng.pending_measurement = false;
+            eng.coordinator.flush_dirty_slivers();
             let snap = eng.pending_mvcp_snap.take().flatten();
             let emit = eng.restore_mvcp(snap);
             eng.sync(self.signals, emit, true);
@@ -452,7 +418,7 @@ impl SliverController {
             } else {
                 None
             };
-            let outcome = eng.coordinator.record_item_measurement(
+            let outcome = eng.coordinator.record_item_measurement_deferred(
                 sliver_index,
                 item_index,
                 item_key,
@@ -472,6 +438,7 @@ impl SliverController {
                 eng.pending_measurement = true;
                 return;
             }
+            eng.coordinator.flush_dirty_slivers();
             let snap = eng.pending_mvcp_snap.take().flatten();
             let emit = eng.restore_mvcp(snap);
             eng.sync(self.signals, emit, true);

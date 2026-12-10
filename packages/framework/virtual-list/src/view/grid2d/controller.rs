@@ -335,6 +335,7 @@ impl VirtualGrid2DController {
 
     /// Snapshot of all currently visible (frozen + scrollable) [`PlacedCell`] entries.
     pub fn visible_cells(self) -> Vec<PlacedCell> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| {
             let mut out = Vec::with_capacity(eng.frozen_buf.len() + eng.body_buf.len());
             out.extend_from_slice(&eng.frozen_buf);
@@ -345,11 +346,13 @@ impl VirtualGrid2DController {
 
     /// Snapshot of currently visible scrollable body [`PlacedCell`] entries.
     pub fn visible_body_cells(self) -> Vec<PlacedCell> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.body_buf.clone())
     }
 
     /// Snapshot of currently visible frozen header/column/corner [`PlacedCell`] entries.
     pub fn visible_frozen_cells(self) -> Vec<PlacedCell> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.frozen_buf.clone())
     }
 

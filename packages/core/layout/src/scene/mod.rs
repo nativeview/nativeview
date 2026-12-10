@@ -126,6 +126,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_emit_epoch: u32,
     pub(crate) layout_dfs_scratch: Vec<NodeId>,
     pub(crate) layout_listeners: SurfaceEventTracker,
+    pub(crate) layout_listeners_store_id: u64,
     pub(crate) last_resize_sizes: Vec<events::ResizeTrackSlot>,
     pub(crate) layout_commit_epoch: u64,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
@@ -207,6 +208,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_emit_epoch: 0,
             layout_dfs_scratch: Vec::new(),
             layout_listeners,
+            layout_listeners_store_id: 0,
             last_resize_sizes: Vec::new(),
             layout_commit_epoch: 0,
             focus_dfs_scratch: Vec::new(),
@@ -323,6 +325,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout_emit_epoch: self.layout_emit_epoch,
             layout_dfs_scratch: self.layout_dfs_scratch,
             layout_listeners: self.layout_listeners,
+            layout_listeners_store_id: self.layout_listeners_store_id,
             last_resize_sizes: self.last_resize_sizes,
             layout_commit_epoch: self.layout_commit_epoch,
             focus_dfs_scratch: self.focus_dfs_scratch,
@@ -538,6 +541,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout_emit_epoch = 0;
         self.layout_dfs_scratch.clear();
         self.layout_listeners.reset();
+        self.layout_listeners_store_id = 0;
         self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
         self.layout_commit_epoch = 0;
         self.focus_dfs_scratch.clear();

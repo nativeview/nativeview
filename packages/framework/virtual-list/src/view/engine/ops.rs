@@ -328,7 +328,11 @@ impl ControllerEngine {
         now_ms: u64,
         force_scroll_cmd: bool,
     ) -> DeferredCallbacks {
-        self.pending_measurement = None;
+        let pending = self.pending_measurement.take();
+        let trigger = match (trigger, pending) {
+            (ReconcileTrigger::Tick, Some(p)) => p.trigger,
+            _ => trigger,
+        };
         self.reconcile_count = self.reconcile_count.wrapping_add(1);
         let prepend_shift = match trigger {
             ReconcileTrigger::Prepend { count } => count,
@@ -342,7 +346,11 @@ impl ControllerEngine {
             self.velocity.reset();
         }
 
-        if matches!(trigger, ReconcileTrigger::Tick) && self.layout.is_dirty() {
+        if matches!(
+            trigger,
+            ReconcileTrigger::Tick | ReconcileTrigger::Measurement | ReconcileTrigger::TailGrow
+        ) && self.layout.is_dirty()
+        {
             let budget = self.chunk_budget();
             let _ = self.layout.recompute_chunk(&self.sizes, budget);
         }

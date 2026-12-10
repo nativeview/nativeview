@@ -91,11 +91,17 @@ impl PostDispatchQueue {
     pub(crate) fn take_pending(&mut self) -> SmallVec<[(ScopeId, Rc<dyn Fn()>); 4]> {
         self.has_pending = false;
         let mut out = SmallVec::new();
-        for h in &mut self.hooks {
-            if h.pending {
-                h.pending = false;
-                out.push((h.scope, Rc::clone(&h.handler)));
+        let mut i = 0;
+        while i < self.hooks.len() {
+            if !nativeview_reactive::is_scope_alive(self.hooks[i].scope) {
+                self.hooks.remove(i);
+                continue;
             }
+            if self.hooks[i].pending {
+                self.hooks[i].pending = false;
+                out.push((self.hooks[i].scope, Rc::clone(&self.hooks[i].handler)));
+            }
+            i += 1;
         }
         out
     }

@@ -250,10 +250,6 @@ impl VirtualListController {
             {
                 return Default::default();
             }
-            if outcome.changed {
-                let budget = eng.chunk_budget();
-                let _ = eng.layout.on_item_measured(index, &eng.sizes, budget);
-            }
             let now = eng.now_or_step(now_ms);
             let is_tail_grow = outcome.delta_px16 > 0 && index.saturating_add(1) == eng.sizes.len();
             let trigger = if is_tail_grow {
@@ -264,10 +260,13 @@ impl VirtualListController {
             if let Some(hook_id) = eng.post_dispatch_hook
                 && schedule_post_dispatch(hook_id)
             {
+                if outcome.changed {
+                    eng.layout.mark_item_measured(index, &eng.sizes);
+                }
                 match &mut eng.pending_measurement {
                     Some(pending) => {
-                        if matches!(trigger, ReconcileTrigger::TailGrow) {
-                            pending.trigger = ReconcileTrigger::TailGrow;
+                        if matches!(trigger, ReconcileTrigger::Measurement) {
+                            pending.trigger = ReconcileTrigger::Measurement;
                         }
                         pending.now_ms = pending.now_ms.max(now);
                     }
@@ -276,6 +275,10 @@ impl VirtualListController {
                     }
                 }
                 return Default::default();
+            }
+            if outcome.changed {
+                let budget = eng.chunk_budget();
+                let _ = eng.layout.on_item_measured(index, &eng.sizes, budget);
             }
             eng.reconcile_and_sync(self.signals, trigger, now, false)
         });

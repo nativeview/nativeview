@@ -161,6 +161,7 @@ pub struct SliverCoordinator {
     pub(super) extent_tree: FenwickSizeTree,
     pub(super) sticky_metas: Vec<StickySliverMeta>,
     pub(super) has_nested_sticky: bool,
+    pub(super) has_dirty_slivers: bool,
 }
 
 impl fmt::Debug for SliverCoordinator {
@@ -188,6 +189,7 @@ impl SliverCoordinator {
             extent_tree: FenwickSizeTree::new(0),
             sticky_metas: Vec::new(),
             has_nested_sticky: false,
+            has_dirty_slivers: false,
         }
     }
 
@@ -399,6 +401,110 @@ impl SliverCoordinator {
         self.extent_tree
             .set_measured(sliver_index, new_ext.saturating_to_px16());
         outcome
+    }
+
+    /// Records an item measurement inside `sliver_index` without flushing chunked/waterfall
+    /// layouts (`Masonry` / `Custom`) yet. Call [`Self::flush_dirty_slivers`] once at batch end
+    /// so N item resizes coalesce into 1 layout recompute instead of N.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_item_measurement_deferred(
+        &mut self,
+        sliver_index: usize,
+        item_index: usize,
+        key: ItemKey,
+        item_type: ItemType,
+        measured_px16: Px16,
+        load_state: ItemLoadState,
+    ) -> MeasurementOutcome {
+        let Some(entry) = self.slivers.get_mut(sliver_index) else {
+            return MeasurementOutcome::default();
+        };
+        let mut deferred_dirty = false;
+        let outcome = match &mut entry.kind {
+            SliverKind::Box { .. } | SliverKind::StickyHeader { .. } => {
+                return MeasurementOutcome::default();
+            }
+            SliverKind::Linear { sizes, .. } => {
+                sizes.record_measurement(item_index, key, item_type, measured_px16, load_state)
+            }
+            SliverKind::Custom { layout, sizes } => {
+                let out = sizes.record_measurement(
+                    item_index,
+                    key,
+                    item_type,
+                    measured_px16,
+                    load_state,
+                );
+                if out.changed {
+                    layout.mark_item_measured(item_index, sizes);
+                    deferred_dirty = layout.is_dirty();
+                }
+                out
+            }
+            SliverKind::Grid { layout, sizes } => {
+                let out = sizes.record_measurement(
+                    item_index,
+                    key,
+                    item_type,
+                    measured_px16,
+                    load_state,
+                );
+                if out.changed {
+                    layout.on_item_measured(item_index, sizes);
+                }
+                out
+            }
+            SliverKind::Masonry { layout, sizes } => {
+                let out = sizes.record_measurement(
+                    item_index,
+                    key,
+                    item_type,
+                    measured_px16,
+                    load_state,
+                );
+                if out.changed {
+                    layout.mark_item_measured(item_index, sizes);
+                    deferred_dirty = layout.is_dirty();
+                }
+                out
+            }
+        };
+        if deferred_dirty {
+            self.has_dirty_slivers = true;
+        } else if outcome.changed {
+            let new_ext = entry.kind.extent_px16();
+            self.extent_tree
+                .set_measured(sliver_index, new_ext.saturating_to_px16());
+        }
+        outcome
+    }
+
+    /// Flushes any slivers marked dirty by [`Self::record_item_measurement_deferred`] and
+    /// synchronizes their Fenwick extents (O(1) no-op when clean).
+    #[inline]
+    pub fn flush_dirty_slivers(&mut self) {
+        if !self.has_dirty_slivers {
+            return;
+        }
+        self.has_dirty_slivers = false;
+        for idx in 0..self.slivers.len() {
+            let dirty = match &mut self.slivers[idx].kind {
+                SliverKind::Masonry { layout, sizes } if layout.is_dirty() => {
+                    layout.flush_dirty(sizes);
+                    true
+                }
+                SliverKind::Custom { layout, sizes } if layout.is_dirty() => {
+                    let _ = layout.recompute_chunk(sizes, 0);
+                    true
+                }
+                _ => false,
+            };
+            if dirty {
+                let new_ext = self.slivers[idx].kind.extent_px16();
+                self.extent_tree
+                    .set_measured(idx, new_ext.saturating_to_px16());
+            }
+        }
     }
 
     /// Total global scroll extent across all slivers, gaps, and padding in **O(1)**.

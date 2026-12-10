@@ -86,11 +86,13 @@ impl VirtualListController {
 
     /// Returns a snapshot of currently visible (and overscanned) [`PlacedItem`] placements.
     pub fn visible_items(self) -> Vec<PlacedItem> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.visible_buf.clone())
     }
 
     /// Returns the exact computed [`PlacedItem`] frame of `index`, or `None` if out of bounds.
     pub fn item_frame(self, index: usize) -> Option<PlacedItem> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| {
             let catalog = eng.catalog();
             eng.layout

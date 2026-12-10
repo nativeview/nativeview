@@ -212,12 +212,37 @@ impl SurfaceEventTracker {
         }
     }
 
+    /// Rebuilds refcounts strictly for table `T` from every live node in `store` (used on cold
+    /// start, `reset()`, or store adoption when incremental `ChangeSet`s do not include pre-existing
+    /// listeners). Retains allocated mask capacity.
+    pub fn seed_table<T: HasEvents>(&mut self, store: &NodeStore) {
+        let slot = T::slot();
+        let ew = T::DESC.events_word;
+        let Some(t_idx) = self.ensure_tracked(slot, ew) else {
+            return;
+        };
+        let t = &mut self.tables[t_idx];
+        t.counts = [0; 32];
+        t.any_count = 0;
+        t.masks.fill(0);
+        let mut noop = |_, _, _| {};
+        for id in store.live_nodes() {
+            let new_mask = store
+                .words(id, slot)
+                .and_then(|w| w.get(ew as usize).copied())
+                .unwrap_or(0);
+            if new_mask != 0 {
+                Self::apply_mask_delta(t, id.index(), new_mask, &mut noop);
+            }
+        }
+    }
+
     /// Updates refcounts strictly for table `T` from `changes` against `store`, invoking
     /// `on_mask_change(node_id, old_mask, new_mask)` whenever a node's mask on `T` changes.
     ///
     /// Ignores unrelated event tables in `changes` (avoiding shadow-mask allocations for other
-    /// tables) and also inspects `changes.created` when `changes.table(T::slot())` is absent so
-    /// synthetic cold-start `ChangeSet`s register initial listeners cleanly.
+    /// tables) and also inspects `changes.created` so synthetic cold-start or partial `ChangeSet`s
+    /// register initial listeners cleanly.
     pub fn sync_table<T: HasEvents>(
         &mut self,
         store: &NodeStore,
@@ -264,7 +289,8 @@ impl SurfaceEventTracker {
                     on_mask_change(id, old, new_mask);
                 }
             }
-        } else if !changes.created.is_empty() {
+        }
+        if !changes.created.is_empty() {
             for &id in &changes.created {
                 if !store.is_live(id) {
                     continue;

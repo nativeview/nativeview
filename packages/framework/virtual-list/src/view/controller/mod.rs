@@ -420,11 +420,13 @@ impl VirtualListController {
 
     /// Returns `true` when page-based Web coordinate compression is currently active.
     pub fn is_web_compressed(self) -> bool {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.coord_mapper.is_compressed())
     }
 
     /// Current visual scroll container extent in logical pixels.
     pub fn visual_extent(self) -> f64 {
+        self.flush_pending_measurements();
         self.engine
             .with(|eng| eng.coord_mapper.visual_extent().to_f64())
     }
@@ -436,11 +438,13 @@ impl VirtualListController {
 
     /// Number of active recycled slots currently bound in [`super::LifecycleMode::Recycled`].
     pub fn active_slot_count(self) -> usize {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.assigned_slot_count())
     }
 
     /// Returns a snapshot of currently active [`AssignedSlot`] entries.
     pub fn active_slots(self) -> Vec<AssignedSlot> {
+        self.flush_pending_measurements();
         self.engine.with(|eng| eng.active_slots_snapshot().to_vec())
     }
 }

@@ -567,6 +567,18 @@ impl VirtualLayout for MasonryLayout {
     }
 
     #[inline]
+    fn mark_item_measured(&mut self, index: usize, sizes: &SizeModel) {
+        if self.placements.len() != sizes.len() {
+            self.placements.resize(sizes.len(), super::MasonryItemRect::default());
+            self.mark_dirty_from(0);
+        } else if index < sizes.len()
+            && (self.is_dirty() || self.placements[index].main_size_px16 != sizes.size_of(index))
+        {
+            self.mark_dirty_from(index);
+        }
+    }
+
+    #[inline]
     fn recompute_chunk(&mut self, sizes: &SizeModel, max_chunk: usize) -> bool {
         if max_chunk == 0 {
             self.flush_dirty(sizes);

@@ -95,36 +95,29 @@ impl EventRegistry {
         );
 
         let mut rounds = 0usize;
-        loop {
-            while !guard.registry.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
-                rounds += 1;
-                guard.registry.drain_buf.clear();
-                core::mem::swap(
-                    &mut guard.registry.reentrant_buf,
-                    &mut guard.registry.drain_buf,
-                );
-                // Move `drain_buf` into the stack guard so listeners can still append into
-                // `reentrant_buf` with 0 allocations and capacity is restored on unwind.
-                guard.active_drain = Some(core::mem::take(&mut guard.registry.drain_buf));
-                if let Some(ref drain) = guard.active_drain {
-                    handled |= guard.registry.dispatch_slice(
-                        store,
-                        node_rects,
-                        drain.as_validated(),
-                        #[cfg(any(test, feature = "probe"))]
-                        probe,
-                    );
-                }
-                if let Some(mut buf) = guard.active_drain.take() {
-                    buf.clear();
-                    guard.registry.drain_buf = buf;
-                }
-            }
-            if !guard.registry.post_dispatch.has_pending() || rounds >= MAX_REENTRANT_ROUNDS {
-                break;
-            }
+        while !guard.registry.reentrant_buf.is_empty() && rounds < MAX_REENTRANT_ROUNDS {
             rounds += 1;
-            handled |= guard.registry.flush_post_dispatch();
+            guard.registry.drain_buf.clear();
+            core::mem::swap(
+                &mut guard.registry.reentrant_buf,
+                &mut guard.registry.drain_buf,
+            );
+            // Move `drain_buf` into the stack guard so listeners can still append into
+            // `reentrant_buf` with 0 allocations and capacity is restored on unwind.
+            guard.active_drain = Some(core::mem::take(&mut guard.registry.drain_buf));
+            if let Some(ref drain) = guard.active_drain {
+                handled |= guard.registry.dispatch_slice(
+                    store,
+                    node_rects,
+                    drain.as_validated(),
+                    #[cfg(any(test, feature = "probe"))]
+                    probe,
+                );
+            }
+            if let Some(mut buf) = guard.active_drain.take() {
+                buf.clear();
+                guard.registry.drain_buf = buf;
+            }
         }
         if !guard.registry.reentrant_buf.is_empty() {
             guard.registry.reentrant_overflow_count =
@@ -133,6 +126,9 @@ impl EventRegistry {
                 false,
                 "EventRegistry exceeded MAX_REENTRANT_ROUNDS ({MAX_REENTRANT_ROUNDS}); dropping remaining re-entrant events"
             );
+        }
+        if guard.registry.post_dispatch.has_pending() {
+            handled |= guard.registry.flush_post_dispatch();
         }
         handled
     }
