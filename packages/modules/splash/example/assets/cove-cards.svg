@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 112 112" fill="none">
+  <defs>
+    <linearGradient id="cove-pearl" x1="13" y1="22" x2="91" y2="70" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#EEF2F8" />
+    </linearGradient>
+    <linearGradient id="cove-coral" x1="17" y1="32" x2="95" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC2AA" />
+      <stop offset="100%" stop-color="#FF9B79" />
+    </linearGradient>
+    <linearGradient id="cove-gold" x1="21" y1="44" x2="99" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE559" />
+      <stop offset="100%" stop-color="#FFCC1E" />
+    </linearGradient>
+    <clipPath id="cove-front-clip">
+      <rect x="21" y="44" width="78" height="48" rx="9" />
+    </clipPath>
+  </defs>
+
+  <!-- Back card: Everyday (pearl white, -14 deg) -->
+  <g transform="rotate(-14 52 46)">
+    <rect x="13" y="25" width="78" height="48" rx="9" fill="#0B1966" fill-opacity="0.18" />
+    <rect x="13" y="22" width="78" height="48" rx="9" fill="url(#cove-pearl)" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1" />
+  </g>
+
+  <!-- Middle card: Savings (warm coral-peach, -3 deg) -->
+  <g transform="rotate(-3 56 56)">
+    <rect x="17" y="35" width="78" height="48" rx="9" fill="#0B1966" fill-opacity="0.20" />
+    <rect x="17" y="32" width="78" height="48" rx="9" fill="url(#cove-coral)" stroke="#FFE3D6" stroke-opacity="0.55" stroke-width="1" />
+  </g>
+
+  <!-- Front card: Travel card (golden yellow, +8 deg) -->
+  <g transform="rotate(8 60 68)">
+    <rect x="21" y="47" width="78" height="48" rx="9" fill="#0B1966" fill-opacity="0.24" />
+    <rect x="21" y="44" width="78" height="48" rx="9" fill="url(#cove-gold)" stroke="#FFF4B0" stroke-opacity="0.65" stroke-width="1" />
+
+    <!-- Subtle translucent globe meridian arcs clipped to the front card -->
+    <g clip-path="url(#cove-front-clip)">
+      <circle cx="84" cy="54" r="24" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="1.4" />
+      <ellipse cx="84" cy="54" rx="13" ry="24" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="1.2" />
+      <path d="M60 54 H108" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.1" />
+      <path d="M63 44 Q84 49 105 44" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.1" />
+      <path d="M63 64 Q84 59 105 64" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.1" />
+    </g>
+
+    <!-- Dual overlapping dark circles mark in bottom-right corner -->
+    <circle cx="81.5" cy="80.5" r="5" fill="#111827" fill-opacity="0.90" />
+    <circle cx="88" cy="80.5" r="5" fill="#1F2937" fill-opacity="0.64" />
+  </g>
+</svg>

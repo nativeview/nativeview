@@ -1,0 +1,16 @@
+[app]
+name = "Cove Splash Demo"
+id = "io.github.nativeview.splash.demo"
+width = 412
+height = 844
+
+[app.splash]
+background = "#1D42FF"
+dark_background = "#1128A8"
+image = "assets/cove-cards.svg"
+image_width = 112
+hold = "manual"
+
+[web]
+root = "web"
+index = "index.html"
