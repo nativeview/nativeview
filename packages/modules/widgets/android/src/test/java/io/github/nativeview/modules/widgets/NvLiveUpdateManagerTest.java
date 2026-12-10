@@ -6,12 +6,17 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
+import android.os.Bundle;
 import io.github.nativeview.host.WireCodec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -328,6 +333,195 @@ public final class NvLiveUpdateManagerTest {
                         validId, 4L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null)));
     }
 
+    @Test
+    @Config(sdk = 34)
+    public void startRollbackOnSinkFailureAndStaleFinalRevRejectedWithoutRemovingRecord() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final AtomicBoolean failNextNotify = new AtomicBoolean(true);
+        final RecordingSink sink = new RecordingSink() {
+            @Override
+            public void notify(int notificationId, Notification notification, NvLiveUpdateManager.BuiltLiveUpdate built) {
+                if (failNextNotify.get()) {
+                    throw new SecurityException("POST_NOTIFICATIONS denied");
+                }
+                super.notify(notificationId, notification, built);
+            }
+        };
+        final NvLiveUpdateManager mgr = new NvLiveUpdateManager(
+                ctx, sink, new RecordingApi36Adapter(), () -> 1_700_000_000_000L, 36);
+
+        // 1. Failed start rolls back active map (no ghost record leaked).
+        try {
+            mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
+                    "delivery", "ghost", 1L, new byte[0], null, 50.0, null));
+            fail("expected SecurityException");
+        } catch (SecurityException expected) {
+            assertEquals("POST_NOTIFICATIONS denied", expected.getMessage());
+        }
+        assertFalse(mgr.isActive("delivery:ghost"));
+        assertEquals(0, mgr.activeCount());
+
+        // 2. Subsequent start succeeds; advance to rev 5, then verify stale finalRev (< 5) is rejected.
+        failNextNotify.set(false);
+        final String id = mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
+                "delivery", "live", 1L, new byte[0], null, 50.0, null));
+        mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(id, 5L, new byte[0], null, 60.0, null));
+
+        assertDirectStatus(WireCodec.ModStatus.INVALID_ARG, () -> mgr.endLiveActivity(
+                new WidgetTypes.LiveActivityEndRequest(
+                        id, 4L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null)));
+        // Stale end MUST NOT remove the active activity or cancel its notification.
+        assertTrue(mgr.isActive(id));
+        assertTrue(sink.cancelled.isEmpty());
+
+        // Equal or greater finalRev succeeds cleanly.
+        mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
+                id, 5L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null));
+        assertFalse(mgr.isActive(id));
+        assertEquals(Collections.singletonList(NvLiveUpdateManager.notificationIdFor(id)), sink.cancelled);
+    }
+
+    @Test
+    @Config(sdk = 34)
+    public void concurrentUpdateAndEndAreSerializedByRecordLockAndNeverResurrectCancelledNotification()
+            throws Exception {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final CountDownLatch endEnteredCancel = new CountDownLatch(1);
+        final CountDownLatch releaseCancel = new CountDownLatch(1);
+        final List<String> events = Collections.synchronizedList(new ArrayList<>());
+        final NvLiveUpdateManager.NotificationSink sink = new NvLiveUpdateManager.NotificationSink() {
+            @Override
+            public void ensureChannel(String channelId, String name, String description, int importance) {}
+
+            @Override
+            public void notify(int notificationId, Notification notification, NvLiveUpdateManager.BuiltLiveUpdate built) {
+                events.add("notify:" + notification.extras.getLong(NvLiveUpdateManager.EXTRA_ACTIVITY_REV));
+            }
+
+            @Override
+            public void cancel(int notificationId) {
+                endEnteredCancel.countDown();
+                try {
+                    assertTrue(releaseCancel.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                events.add("cancel");
+            }
+        };
+
+        final NvLiveUpdateManager mgr = new NvLiveUpdateManager(
+                ctx, sink, new RecordingApi36Adapter(), () -> 1_700_000_000_000L, 36);
+        final String id = mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
+                "ride", "race", 1L, new byte[0], null, 50.0, null));
+
+        final AtomicReference<Throwable> endErr = new AtomicReference<>();
+        final Thread endThread = new Thread(() -> {
+            try {
+                mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
+                        id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null));
+            } catch (Throwable t) {
+                endErr.set(t);
+            }
+        });
+        endThread.start();
+        assertTrue(endEnteredCancel.await(5, TimeUnit.SECONDS));
+
+        // While endLiveActivity holds synchronized (record) inside sink.cancel, start a concurrent update.
+        final AtomicReference<Throwable> updateErr = new AtomicReference<>();
+        final Thread updateThread = new Thread(() -> {
+            try {
+                mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(
+                        id, 2L, new byte[0], null, 60.0, null));
+            } catch (Throwable t) {
+                updateErr.set(t);
+            }
+        });
+        updateThread.start();
+        // Give updateThread a moment to block on synchronized (record), then release cancel.
+        Thread.sleep(30);
+        releaseCancel.countDown();
+
+        endThread.join(5000);
+        updateThread.join(5000);
+        assertNull(endErr.get());
+        assertNotNull("update racing after end must fail with NOT_FOUND", updateErr.get());
+        assertTrue(updateErr.get() instanceof WireCodec.DirectException);
+        assertEquals(WireCodec.ModStatus.NOT_FOUND.code, ((WireCodec.DirectException) updateErr.get()).statusCode());
+        // Final event MUST be "cancel" — update never resurrected a notification after cancel.
+        assertEquals(Arrays.asList("notify:1", "cancel"), events);
+    }
+
+    @Test
+    @Config(sdk = 24)
+    public void api24UsesNoopApi36AdapterAndAvoidsApi26Calls() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final NvLiveUpdateManager mgr = new NvLiveUpdateManager(ctx);
+        assertSame(NvLiveUpdateManager.NOOP_API36_ADAPTER, mgr.api36Adapter());
+
+        final NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        final ShadowNotificationManager shadowNm = Shadows.shadowOf(nm);
+
+        final WidgetTypes.LiveActivitySummary summary = new WidgetTypes.LiveActivitySummary(
+                "API 24 Run", "Running", "2m", 0.5f, 0x2563EBFF, Collections.emptyList());
+        final String id = mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
+                "run", "api24", 1L, new byte[0], null, 50.0, summary));
+        final int notifId = NvLiveUpdateManager.notificationIdFor(id);
+        assertNotNull(shadowNm.getNotification(notifId));
+
+        mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(id, 2L, new byte[0], null, 60.0, summary));
+        mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
+                id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE,
+                (System.currentTimeMillis() / 1000L) + 120L, summary));
+        assertNotNull(shadowNm.getNotification(notifId));
+        assertFalse(mgr.isActive(id));
+    }
+
+    @Test
+    @Config(sdk = 34)
+    public void smallIconPrecedencePrefersExplicitOverrideThenManifestMetaDataThenAppFallback() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final NvLiveUpdateManager defaultMgr = new NvLiveUpdateManager(ctx);
+        assertSame(NvLiveUpdateManager.NOOP_API36_ADAPTER, defaultMgr.api36Adapter());
+
+        final RecordingSink sink = new RecordingSink();
+        final RecordingApi36Adapter api36 = new RecordingApi36Adapter();
+        final int explicitIcon = android.R.drawable.ic_media_play;
+        final int manifestIcon = android.R.drawable.ic_lock_idle_alarm;
+        final Bundle prevMeta = ctx.getApplicationInfo().metaData;
+        try {
+            final Bundle meta = new Bundle();
+            meta.putInt(NvLiveUpdateManager.META_DATA_SMALL_ICON, manifestIcon);
+            ctx.getApplicationInfo().metaData = meta;
+
+            // 1. Explicit constructor override beats manifest meta-data.
+            final NvLiveUpdateManager mgr = new NvLiveUpdateManager(
+                    ctx, sink, api36, () -> 1_700_000_000_000L, 36, explicitIcon);
+            assertEquals(explicitIcon, mgr.getSmallIconResId());
+            final String id = mgr.startLiveActivity(new WidgetTypes.LiveActivityStartRequest(
+                    "icon", "test", 1L, new byte[0], null, 50.0, null));
+            assertEquals(explicitIcon, sink.posted.get(0).built.smallIconResId);
+            assertEquals(explicitIcon, sink.posted.get(0).notification.getSmallIcon().getResId());
+
+            // 2. Clearing override (0) falls back to manifest meta-data icon.
+            mgr.setSmallIconResId(0);
+            mgr.updateLiveActivity(new WidgetTypes.LiveActivityUpdateRequest(id, 2L, new byte[0], null, 60.0, null));
+            assertEquals(manifestIcon, sink.posted.get(1).built.smallIconResId);
+            assertEquals(manifestIcon, sink.posted.get(1).notification.getSmallIcon().getResId());
+
+            // 3. Clearing manifest meta-data falls back to applicationInfo.icon or ic_dialog_info.
+            ctx.getApplicationInfo().metaData = null;
+            final int expectedFallback = ctx.getApplicationInfo().icon != 0
+                    ? ctx.getApplicationInfo().icon
+                    : android.R.drawable.ic_dialog_info;
+            mgr.endLiveActivity(new WidgetTypes.LiveActivityEndRequest(
+                    id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.DEFAULT, null, null));
+            assertEquals(expectedFallback, sink.posted.get(2).built.smallIconResId);
+        } finally {
+            ctx.getApplicationInfo().metaData = prevMeta;
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private static void assertPromotableCharacteristics(
             Notification n, String expectedTitle, String expectedSubtitle, boolean expectOnlyAlertOnce) {
@@ -367,7 +561,7 @@ public final class NvLiveUpdateManagerTest {
         }
     }
 
-    private static final class RecordingSink implements NvLiveUpdateManager.NotificationSink {
+    private static class RecordingSink implements NvLiveUpdateManager.NotificationSink {
         String channelId;
         int channelImportance = -1;
         final List<PostedRecord> posted = new ArrayList<>();

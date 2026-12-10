@@ -252,6 +252,68 @@ public final class WidgetHostComponentsTest {
 
     @Test
     @Config(sdk = 34)
+    public void widgetsHostNativeCallbacksMapSecurityExceptionToPermissionDenied() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final AtomicInteger failMode = new AtomicInteger(1); // 1 = throw SecurityException on notify
+        final NvLiveUpdateManager.NotificationSink sink = new NvLiveUpdateManager.NotificationSink() {
+            @Override
+            public void ensureChannel(String channelId, String name, String description, int importance) {}
+
+            @Override
+            public void notify(
+                    int notificationId,
+                    android.app.Notification notification,
+                    NvLiveUpdateManager.BuiltLiveUpdate built) {
+                if (failMode.get() != 0) {
+                    throw new SecurityException("missing POST_NOTIFICATIONS");
+                }
+            }
+
+            @Override
+            public void cancel(int notificationId) {
+                if (failMode.get() != 0) {
+                    throw new SecurityException("cancel denied");
+                }
+            }
+        };
+        final NvLiveUpdateManager mgr = new NvLiveUpdateManager(
+                ctx, sink, NvLiveUpdateManager.NOOP_API36_ADAPTER, () -> 1_700_000_000_000L, 34);
+        NvWidgetsHost.setRegisteredHostForTest(new NvWidgetsHost(ctx, mgr));
+        try {
+            final byte[] startWire = WidgetWireCodec.encodeLiveActivityStartRequest(
+                    new WidgetTypes.LiveActivityStartRequest("delivery", "perm", 1L, new byte[0], null, 50.0, null));
+            final int[] status = new int[1];
+            final String err = NvWidgetsHost.startLiveActivityFromNative(0L, startWire, status);
+            assertEquals(WireCodec.ModStatus.PERMISSION_DENIED.code, status[0]);
+            assertEquals("missing POST_NOTIFICATIONS", err);
+            assertFalse("failed start must not leak active record", mgr.isActive("delivery:perm"));
+
+            // Allow start to succeed, then deny update and end.
+            failMode.set(0);
+            final String id = NvWidgetsHost.startLiveActivityFromNative(0L, startWire, status);
+            assertEquals(WireCodec.ModStatus.OK.code, status[0]);
+            assertEquals("delivery:perm", id);
+
+            failMode.set(1);
+            final byte[] updateWire = WidgetWireCodec.encodeLiveActivityUpdateRequest(
+                    new WidgetTypes.LiveActivityUpdateRequest(id, 2L, new byte[0], null, 60.0, null));
+            assertEquals(
+                    WireCodec.ModStatus.PERMISSION_DENIED.code,
+                    NvWidgetsHost.updateLiveActivityFromNative(0L, updateWire));
+
+            final byte[] endWire = WidgetWireCodec.encodeLiveActivityEndRequest(
+                    new WidgetTypes.LiveActivityEndRequest(
+                            id, 3L, new byte[0], WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE, null, null));
+            assertEquals(
+                    WireCodec.ModStatus.PERMISSION_DENIED.code,
+                    NvWidgetsHost.endLiveActivityFromNative(0L, endWire));
+        } finally {
+            NvWidgetsHost.setRegisteredHostForTest(null);
+        }
+    }
+
+    @Test
+    @Config(sdk = 34)
     public void schedulerPreventsSpinLoopAndOverflowAndHttpExecutesOverLoopback() throws Exception {
         // Past AFTER_EPOCH_S enforces >= 60s backoff (no 1 Hz spin loop).
         final WidgetTypes.WidgetTimelineMeta pastAfter = new WidgetTypes.WidgetTimelineMeta(

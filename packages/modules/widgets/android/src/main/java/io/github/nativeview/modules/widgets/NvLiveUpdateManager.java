@@ -1,7 +1,6 @@
 package io.github.nativeview.modules.widgets;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Context;
 import android.os.Build;
@@ -39,10 +38,33 @@ public final class NvLiveUpdateManager {
     public static final String EXTRA_ACTIVITY_KIND = "io.github.nativeview.widgets.EXTRA_ACTIVITY_KIND";
     public static final String EXTRA_ACTIVITY_REV = "io.github.nativeview.widgets.EXTRA_ACTIVITY_REV";
 
+    /**
+     * Optional manifest {@code <meta-data>} key specifying a monochrome small-icon drawable resource
+     * ({@code android:resource="@drawable/..."}) before falling back to {@code applicationInfo.icon}.
+     */
+    public static final String META_DATA_SMALL_ICON = "io.github.nativeview.widgets.LIVE_UPDATE_SMALL_ICON";
+
     public static final int API_LEVEL_ANDROID_16 = 36;
     public static final int PROGRESS_MAX_DEFAULT = 1_000;
-    private static final int MAX_SCALED_SEGMENT_TOTAL = 1_000_000;
     private static final long NOTIFICATION_ID_HASH_SEED = 0x4E56_4C49_5645_5550L;
+
+    /** No-op adapter used on API 24–35 so ART never loads or verifies API 36 {@code ProgressStyle} classes. */
+    static final Api36Adapter NOOP_API36_ADAPTER = new Api36Adapter() {
+        @Override
+        public void applyProgressStyle(
+                Notification.Builder builder,
+                List<ResolvedSegment> segments,
+                boolean hasProgress,
+                int progressValue,
+                boolean indeterminate) {
+            // No-op on API < 36.
+        }
+
+        @Override
+        public void applyShortCriticalText(Notification.Builder builder, String shortCriticalText) {
+            // No-op on API < 36.
+        }
+    };
 
     /** Resolved progress segment ready for Android 16 {@link Notification.ProgressStyle.Segment}. */
     public static final class ResolvedSegment {
@@ -60,6 +82,7 @@ public final class NvLiveUpdateManager {
         public final String activityId;
         public final int notificationId;
         public final String channelId;
+        public final int smallIconResId;
         public final String title;
         public final String subtitle;
         public final String shortCriticalText;
@@ -75,13 +98,15 @@ public final class NvLiveUpdateManager {
         public final long timeoutAfterMs;
 
         BuiltLiveUpdate(
-                String activityId, int notificationId, String channelId, String title, String subtitle,
-                String shortCriticalText, boolean ongoing, boolean onlyAlertOnce, boolean requestPromotedOngoing,
-                boolean usesProgressStyle, boolean hasProgress, int progressValue, int progressMax,
-                boolean progressIndeterminate, List<ResolvedSegment> segments, long timeoutAfterMs) {
+                String activityId, int notificationId, String channelId, int smallIconResId,
+                String title, String subtitle, String shortCriticalText, boolean ongoing,
+                boolean onlyAlertOnce, boolean requestPromotedOngoing, boolean usesProgressStyle,
+                boolean hasProgress, int progressValue, int progressMax, boolean progressIndeterminate,
+                List<ResolvedSegment> segments, long timeoutAfterMs) {
             this.activityId = activityId;
             this.notificationId = notificationId;
             this.channelId = channelId;
+            this.smallIconResId = smallIconResId;
             this.title = title;
             this.subtitle = subtitle;
             this.shortCriticalText = shortCriticalText;
@@ -125,6 +150,7 @@ public final class NvLiveUpdateManager {
         final String kind;
         long lastRev;
         WidgetTypes.LiveActivitySummary lastSummary;
+        boolean ended;
 
         ActiveRecord(String activityId, int notificationId, String kind, long lastRev,
                 WidgetTypes.LiveActivitySummary lastSummary) {
@@ -141,10 +167,28 @@ public final class NvLiveUpdateManager {
     private final Api36Adapter api36Adapter;
     private final Clock clock;
     private final int sdkInt;
+    private volatile int smallIconResIdOverride;
     private final ConcurrentHashMap<String, ActiveRecord> active = new ConcurrentHashMap<>();
 
     public NvLiveUpdateManager(Context context) {
-        this(context, new AndroidNotificationSink(context), new PlatformApi36Adapter(), System::currentTimeMillis, Build.VERSION.SDK_INT);
+        this(context, 0);
+    }
+
+    /**
+     * Creates a Live Update manager with an optional drawable resource override ({@code @DrawableRes})
+     * for the status-bar small icon. Pass {@code 0} to use manifest {@value #META_DATA_SMALL_ICON} or
+     * {@code applicationInfo.icon}.
+     */
+    public NvLiveUpdateManager(Context context, int smallIconResId) {
+        this(
+                context,
+                new LiveUpdatePlatform.AndroidNotificationSink(context),
+                Build.VERSION.SDK_INT >= API_LEVEL_ANDROID_16
+                        ? new LiveUpdatePlatform.PlatformApi36Adapter()
+                        : NOOP_API36_ADAPTER,
+                System::currentTimeMillis,
+                Build.VERSION.SDK_INT,
+                smallIconResId);
     }
 
     public NvLiveUpdateManager(
@@ -153,6 +197,16 @@ public final class NvLiveUpdateManager {
             Api36Adapter api36Adapter,
             Clock clock,
             int sdkInt) {
+        this(context, sink, api36Adapter, clock, sdkInt, 0);
+    }
+
+    public NvLiveUpdateManager(
+            Context context,
+            NotificationSink sink,
+            Api36Adapter api36Adapter,
+            Clock clock,
+            int sdkInt,
+            int smallIconResId) {
         Objects.requireNonNull(context, "context");
         final Context app = context.getApplicationContext();
         this.appContext = app != null ? app : context;
@@ -160,6 +214,24 @@ public final class NvLiveUpdateManager {
         this.api36Adapter = Objects.requireNonNull(api36Adapter, "api36Adapter");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.sdkInt = sdkInt;
+        this.smallIconResIdOverride = smallIconResId;
+    }
+
+    /**
+     * Sets (or clears with {@code 0}) an explicit drawable resource override ({@code @DrawableRes})
+     * for Live Update notification small icons.
+     */
+    public void setSmallIconResId(int smallIconResId) {
+        this.smallIconResIdOverride = smallIconResId;
+    }
+
+    /** Returns the explicit small icon drawable resource override, or {@code 0} if unset. */
+    public int getSmallIconResId() {
+        return smallIconResIdOverride;
+    }
+
+    Api36Adapter api36Adapter() {
+        return api36Adapter;
     }
 
     /** Computes a deterministic, positive non-zero notification ID from {@code activityId} using XXH64. */
@@ -188,7 +260,7 @@ public final class NvLiveUpdateManager {
             throw new WireCodec.DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity kind must be non-empty");
         }
-        validateStateBytes(req.stateBytes(), "state_bytes");
+        LiveUpdateSupport.validateStateBytes(req.stateBytes(), "state_bytes");
 
         final String activityId = req.instanceId.trim().isEmpty()
                 ? req.kind + ":" + UUID.randomUUID().toString()
@@ -197,8 +269,16 @@ public final class NvLiveUpdateManager {
         final ActiveRecord record = new ActiveRecord(activityId, notificationId, req.kind, req.rev, req.summary);
         active.put(activityId, record);
 
-        ensureChannel();
-        postActiveNotification(record, req.rev, req.summary, false);
+        synchronized (record) {
+            try {
+                ensureChannel();
+                postActiveNotification(record, req.rev, req.summary, false);
+            } catch (RuntimeException | Error e) {
+                record.ended = true;
+                active.remove(activityId, record);
+                throw e;
+            }
+        }
         return activityId;
     }
 
@@ -209,7 +289,7 @@ public final class NvLiveUpdateManager {
             throw new WireCodec.DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity activity_id must be non-empty");
         }
-        validateStateBytes(req.stateBytes(), "state_bytes");
+        LiveUpdateSupport.validateStateBytes(req.stateBytes(), "state_bytes");
 
         final ActiveRecord record = active.get(req.activityId);
         if (record == null) {
@@ -217,20 +297,21 @@ public final class NvLiveUpdateManager {
                     WireCodec.ModStatus.NOT_FOUND.code, "unknown live activity: " + req.activityId);
         }
 
-        final WidgetTypes.LiveActivitySummary effectiveSummary;
         synchronized (record) {
+            if (record.ended) {
+                throw new WireCodec.DirectException(
+                        WireCodec.ModStatus.NOT_FOUND.code, "live activity already ended: " + req.activityId);
+            }
             if (Long.compareUnsigned(req.rev, record.lastRev) < 0) {
                 return;
             }
+            final WidgetTypes.LiveActivitySummary effectiveSummary =
+                    req.summary != null ? req.summary : record.lastSummary;
+            ensureChannel();
+            postActiveNotification(record, req.rev, effectiveSummary, true);
             record.lastRev = req.rev;
-            if (req.summary != null) {
-                record.lastSummary = req.summary;
-            }
-            effectiveSummary = record.lastSummary;
+            record.lastSummary = effectiveSummary;
         }
-
-        ensureChannel();
-        postActiveNotification(record, req.rev, effectiveSummary, true);
     }
 
     /** Ends an active Live Activity honoring {@link WidgetTypes.LiveActivityDismissalPolicy}. */
@@ -240,36 +321,56 @@ public final class NvLiveUpdateManager {
             throw new WireCodec.DirectException(
                     WireCodec.ModStatus.INVALID_ARG.code, "live activity activity_id must be non-empty");
         }
-        validateStateBytes(req.finalStateBytes(), "final_state_bytes");
+        LiveUpdateSupport.validateStateBytes(req.finalStateBytes(), "final_state_bytes");
 
-        final ActiveRecord record = active.remove(req.activityId);
+        final ActiveRecord record = active.get(req.activityId);
         if (record == null) {
             throw new WireCodec.DirectException(
                     WireCodec.ModStatus.NOT_FOUND.code, "unknown live activity: " + req.activityId);
         }
 
-        if (req.dismissalPolicy == WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE) {
-            sink.cancel(record.notificationId);
-            return;
-        }
-
-        long timeoutAfterMs = 0L;
-        if (req.dismissalPolicy == WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE
-                && req.dismissAfterEpochS != null) {
-            final long delayMs = saturatingDelayMs(req.dismissAfterEpochS, clock.currentTimeMillis());
-            if (delayMs <= 0L) {
-                sink.cancel(record.notificationId);
-                return;
-            }
-            timeoutAfterMs = delayMs;
-        }
-
-        final WidgetTypes.LiveActivitySummary effectiveSummary;
         synchronized (record) {
-            effectiveSummary = req.summary != null ? req.summary : record.lastSummary;
+            if (record.ended) {
+                throw new WireCodec.DirectException(
+                        WireCodec.ModStatus.NOT_FOUND.code, "live activity already ended: " + req.activityId);
+            }
+            if (Long.compareUnsigned(req.finalRev, record.lastRev) < 0) {
+                throw new WireCodec.DirectException(
+                        WireCodec.ModStatus.INVALID_ARG.code,
+                        "stale final_rev " + Long.toUnsignedString(req.finalRev)
+                                + " < last_rev " + Long.toUnsignedString(record.lastRev));
+            }
+
+            if (req.dismissalPolicy == WidgetTypes.LiveActivityDismissalPolicy.IMMEDIATE) {
+                sink.cancel(record.notificationId);
+            } else {
+                long timeoutAfterMs = 0L;
+                if (req.dismissalPolicy == WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE
+                        && req.dismissAfterEpochS != null) {
+                    final long delayMs =
+                            LiveUpdateSupport.saturatingDelayMs(req.dismissAfterEpochS, clock.currentTimeMillis());
+                    if (delayMs <= 0L) {
+                        sink.cancel(record.notificationId);
+                        record.lastRev = req.finalRev;
+                        record.ended = true;
+                        active.remove(req.activityId, record);
+                        return;
+                    }
+                    timeoutAfterMs = delayMs;
+                }
+                final WidgetTypes.LiveActivitySummary effectiveSummary =
+                        req.summary != null ? req.summary : record.lastSummary;
+                ensureChannel();
+                postFinalNotification(record, req.finalRev, effectiveSummary, timeoutAfterMs);
+            }
+            record.lastRev = req.finalRev;
+            record.ended = true;
+            active.remove(req.activityId, record);
         }
-        ensureChannel();
-        postFinalNotification(record, req.finalRev, effectiveSummary, timeoutAfterMs);
+    }
+
+    private boolean canUseApi26Platform() {
+        return sdkInt >= Build.VERSION_CODES.O && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O;
     }
 
     private void ensureChannel() {
@@ -283,21 +384,24 @@ public final class NvLiveUpdateManager {
             long rev,
             WidgetTypes.LiveActivitySummary summary,
             boolean isUpdate) {
-        final String title = resolveTitle(summary, record.kind);
-        final String subtitle = resolveOptionalText(summary != null ? summary.subtitle : null);
-        final String shortCritical = resolveOptionalText(summary != null ? summary.shortCriticalText : null);
+        final String title = LiveUpdateSupport.resolveTitle(summary, record.kind);
+        final String subtitle = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.subtitle : null);
+        final String shortCritical =
+                LiveUpdateSupport.resolveOptionalText(summary != null ? summary.shortCriticalText : null);
         final boolean hasProgress = summary != null && summary.progress != null && Float.isFinite(summary.progress);
-        final float clampedProgress = hasProgress ? clamp01(summary.progress) : 0f;
+        final float clampedProgress = hasProgress ? LiveUpdateSupport.clamp01(summary.progress) : 0f;
         final boolean isAndroid16Plus = sdkInt >= API_LEVEL_ANDROID_16;
+        final int smallIconResId = LiveUpdateSupport.resolveSmallIcon(
+                appContext, smallIconResIdOverride, META_DATA_SMALL_ICON);
 
         final Notification.Builder builder = createBuilder();
-        builder.setSmallIcon(resolveSmallIcon())
+        builder.setSmallIcon(smallIconResId)
                 .setContentTitle(title)
                 .setOngoing(true)
                 .setOnlyAlertOnce(isUpdate)
                 .setGroupSummary(false);
-        if (sdkInt >= Build.VERSION_CODES.O) {
-            builder.setColorized(false);
+        if (canUseApi26Platform()) {
+            LiveUpdatePlatform.Api26Impl.setColorized(builder, false);
         }
 
         if (subtitle != null) {
@@ -322,7 +426,7 @@ public final class NvLiveUpdateManager {
         final boolean indeterminate;
 
         if (isAndroid16Plus) {
-            resolvedSegments = resolveSegmentsForProgressStyle(summary);
+            resolvedSegments = LiveUpdateSupport.resolveSegmentsForProgressStyle(summary);
             if (!resolvedSegments.isEmpty()) {
                 int total = 0;
                 for (ResolvedSegment seg : resolvedSegments) {
@@ -358,6 +462,7 @@ public final class NvLiveUpdateManager {
                 record.activityId,
                 record.notificationId,
                 CHANNEL_ID,
+                smallIconResId,
                 title,
                 subtitle,
                 shortCritical,
@@ -379,21 +484,23 @@ public final class NvLiveUpdateManager {
             long finalRev,
             WidgetTypes.LiveActivitySummary summary,
             long timeoutAfterMs) {
-        final String title = resolveTitle(summary, record.kind);
-        final String subtitle = resolveOptionalText(summary != null ? summary.subtitle : null);
+        final String title = LiveUpdateSupport.resolveTitle(summary, record.kind);
+        final String subtitle = LiveUpdateSupport.resolveOptionalText(summary != null ? summary.subtitle : null);
         final boolean hasProgress = summary != null && summary.progress != null && Float.isFinite(summary.progress);
-        final float clampedProgress = hasProgress ? clamp01(summary.progress) : 0f;
+        final float clampedProgress = hasProgress ? LiveUpdateSupport.clamp01(summary.progress) : 0f;
         final int progressValue = hasProgress ? Math.round(clampedProgress * PROGRESS_MAX_DEFAULT) : 0;
+        final int smallIconResId = LiveUpdateSupport.resolveSmallIcon(
+                appContext, smallIconResIdOverride, META_DATA_SMALL_ICON);
 
         final Notification.Builder builder = createBuilder();
-        builder.setSmallIcon(resolveSmallIcon())
+        builder.setSmallIcon(smallIconResId)
                 .setContentTitle(title)
                 .setOngoing(false)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setGroupSummary(false);
-        if (sdkInt >= Build.VERSION_CODES.O) {
-            builder.setColorized(false);
+        if (canUseApi26Platform()) {
+            LiveUpdatePlatform.Api26Impl.setColorized(builder, false);
         }
 
         if (subtitle != null) {
@@ -405,8 +512,8 @@ public final class NvLiveUpdateManager {
         if (hasProgress) {
             builder.setProgress(PROGRESS_MAX_DEFAULT, progressValue, false);
         }
-        if (timeoutAfterMs > 0L && sdkInt >= Build.VERSION_CODES.O) {
-            builder.setTimeoutAfter(timeoutAfterMs);
+        if (timeoutAfterMs > 0L && canUseApi26Platform()) {
+            LiveUpdatePlatform.Api26Impl.setTimeoutAfter(builder, timeoutAfterMs);
         }
 
         final Bundle extras = new Bundle();
@@ -420,6 +527,7 @@ public final class NvLiveUpdateManager {
                 record.activityId,
                 record.notificationId,
                 CHANNEL_ID,
+                smallIconResId,
                 title,
                 subtitle,
                 null,
@@ -438,182 +546,13 @@ public final class NvLiveUpdateManager {
 
     @SuppressWarnings("deprecation")
     private Notification.Builder createBuilder() {
-        if (sdkInt >= Build.VERSION_CODES.O) {
-            return new Notification.Builder(appContext, CHANNEL_ID);
+        if (canUseApi26Platform()) {
+            return LiveUpdatePlatform.Api26Impl.createBuilder(appContext, CHANNEL_ID);
         }
         return new Notification.Builder(appContext);
     }
 
-    private int resolveSmallIcon() {
-        final int appIcon = appContext.getApplicationInfo() != null ? appContext.getApplicationInfo().icon : 0;
-        return appIcon != 0 ? appIcon : android.R.drawable.ic_dialog_info;
-    }
-
-    private static List<ResolvedSegment> resolveSegmentsForProgressStyle(WidgetTypes.LiveActivitySummary summary) {
-        if (summary == null || summary.segments.isEmpty()) {
-            if (summary != null && summary.progress != null && Float.isFinite(summary.progress)) {
-                final Integer accentArgb = summary.accentRgba != null
-                        ? WidgetTypes.packedRgbaToArgb(summary.accentRgba)
-                        : null;
-                return Collections.singletonList(new ResolvedSegment(PROGRESS_MAX_DEFAULT, accentArgb));
-            }
-            return Collections.emptyList();
-        }
-
-        final List<Long> positiveLengths = new ArrayList<>(summary.segments.size());
-        final List<Integer> argbColors = new ArrayList<>(summary.segments.size());
-        long totalRaw = 0L;
-        for (WidgetTypes.LiveActivitySegment seg : summary.segments) {
-            final long unsignedLen = Integer.toUnsignedLong(seg.length);
-            if (unsignedLen <= 0L) {
-                continue;
-            }
-            positiveLengths.add(unsignedLen);
-            argbColors.add(seg.toAndroidArgb());
-            totalRaw = (Long.MAX_VALUE - totalRaw < unsignedLen) ? Long.MAX_VALUE : (totalRaw + unsignedLen);
-        }
-        if (positiveLengths.isEmpty()) {
-            if (summary.progress != null && Float.isFinite(summary.progress)) {
-                final Integer accentArgb = summary.accentRgba != null
-                        ? WidgetTypes.packedRgbaToArgb(summary.accentRgba)
-                        : null;
-                return Collections.singletonList(new ResolvedSegment(PROGRESS_MAX_DEFAULT, accentArgb));
-            }
-            return Collections.emptyList();
-        }
-
-        final List<ResolvedSegment> out = new ArrayList<>(positiveLengths.size());
-        if (totalRaw <= MAX_SCALED_SEGMENT_TOTAL) {
-            for (int i = 0; i < positiveLengths.size(); i++) {
-                out.add(new ResolvedSegment(positiveLengths.get(i).intValue(), argbColors.get(i)));
-            }
-        } else {
-            final double scale = (double) MAX_SCALED_SEGMENT_TOTAL / (double) totalRaw;
-            for (int i = 0; i < positiveLengths.size(); i++) {
-                final int scaled = Math.max(1, (int) Math.round(positiveLengths.get(i) * scale));
-                out.add(new ResolvedSegment(scaled, argbColors.get(i)));
-            }
-        }
-        return out;
-    }
-
-    private static void validateStateBytes(byte[] bytes, String fieldName) {
-        if (bytes != null && bytes.length > WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES) {
-            throw new WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    fieldName + " exceeds " + WidgetTypes.MAX_LIVE_ACTIVITY_STATE_BYTES + " bytes: " + bytes.length);
-        }
-    }
-
-    private static String resolveTitle(WidgetTypes.LiveActivitySummary summary, String fallbackKind) {
-        if (summary != null && summary.title != null && !summary.title.trim().isEmpty()) {
-            return summary.title;
-        }
-        return fallbackKind;
-    }
-
-    private static String resolveOptionalText(String value) {
-        if (value == null) return null;
-        final String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private static float clamp01(float value) {
-        if (value < 0f) return 0f;
-        if (value > 1f) return 1f;
-        return value;
-    }
-
     static long saturatingDelayMs(long targetEpochS, long nowMs) {
-        if (targetEpochS <= Long.MIN_VALUE / 1000L) {
-            return 0L;
-        }
-        final long targetMs = targetEpochS >= Long.MAX_VALUE / 1000L
-                ? Long.MAX_VALUE
-                : targetEpochS * 1000L;
-        if (targetMs <= nowMs) {
-            return 0L;
-        }
-        final long diff = targetMs - nowMs;
-        return diff < 0L ? Long.MAX_VALUE : diff;
-    }
-
-    /** Real Android {@link NotificationManager} sink used in production. */
-    private static final class AndroidNotificationSink implements NotificationSink {
-        private final NotificationManager notificationManager;
-
-        AndroidNotificationSink(Context context) {
-            final Context app = context.getApplicationContext();
-            final Context ctx = app != null ? app : context;
-            this.notificationManager = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        }
-
-        @Override
-        public void ensureChannel(String channelId, String name, String description, int importance) {
-            if (notificationManager == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                return;
-            }
-            if (notificationManager.getNotificationChannel(channelId) != null) {
-                return;
-            }
-            final NotificationChannel channel = new NotificationChannel(channelId, name, importance);
-            channel.setDescription(description);
-            notificationManager.createNotificationChannel(channel);
-        }
-
-        @Override
-        public void notify(int notificationId, Notification notification, BuiltLiveUpdate built) {
-            if (notificationManager == null) {
-                throw new WireCodec.DirectException(
-                        WireCodec.ModStatus.UNSUPPORTED.code, "NotificationManager service unavailable");
-            }
-            notificationManager.notify(notificationId, notification);
-        }
-
-        @Override
-        public void cancel(int notificationId) {
-            if (notificationManager == null) {
-                return;
-            }
-            notificationManager.cancel(notificationId);
-        }
-    }
-
-    /** Direct Android 16 (API 36+) {@link Notification.ProgressStyle} and chip text adapter. */
-    static final class PlatformApi36Adapter implements Api36Adapter {
-        @Override
-        public void applyProgressStyle(
-                Notification.Builder builder,
-                List<ResolvedSegment> segments,
-                boolean hasProgress,
-                int progressValue,
-                boolean indeterminate) {
-            if (Build.VERSION.SDK_INT < API_LEVEL_ANDROID_16) {
-                return;
-            }
-            final Notification.ProgressStyle style = new Notification.ProgressStyle();
-            for (ResolvedSegment seg : segments) {
-                final Notification.ProgressStyle.Segment nativeSeg =
-                        new Notification.ProgressStyle.Segment(seg.length);
-                if (seg.argbColor != null) {
-                    nativeSeg.setColor(seg.argbColor);
-                }
-                style.addProgressSegment(nativeSeg);
-            }
-            if (indeterminate || !hasProgress) {
-                style.setProgressIndeterminate(true);
-            } else {
-                style.setProgress(progressValue);
-            }
-            builder.setStyle(style);
-        }
-
-        @Override
-        public void applyShortCriticalText(Notification.Builder builder, String shortCriticalText) {
-            if (Build.VERSION.SDK_INT < API_LEVEL_ANDROID_16) {
-                return;
-            }
-            builder.setShortCriticalText(shortCriticalText);
-        }
+        return LiveUpdateSupport.saturatingDelayMs(targetEpochS, nowMs);
     }
 }

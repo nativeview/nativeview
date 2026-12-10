@@ -62,6 +62,10 @@ public final class NvWidgetsHost {
         nativeUnregisterHost();
     }
 
+    static void setRegisteredHostForTest(NvWidgetsHost host) {
+        registeredHost = host;
+    }
+
     /** Emits {@code widgets_changed} to any active Direct-FFI runtime subscriber (no-op when unregistered). */
     public static void notifyWidgetsChanged() {
         if (!nativeRegistered) return;
@@ -186,6 +190,8 @@ public final class NvWidgetsHost {
             return WireCodec.ModStatus.OK.code;
         } catch (WireCodec.DirectException e) {
             return e.statusCode();
+        } catch (SecurityException e) {
+            return WireCodec.ModStatus.PERMISSION_DENIED.code;
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }
@@ -230,6 +236,9 @@ public final class NvWidgetsHost {
         } catch (WireCodec.DirectException e) {
             if (outStatus != null && outStatus.length > 0) outStatus[0] = e.statusCode();
             return e.getMessage();
+        } catch (SecurityException e) {
+            if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.PERMISSION_DENIED.code;
+            return e.getMessage();
         } catch (Throwable t) {
             if (outStatus != null && outStatus.length > 0) outStatus[0] = WireCodec.ModStatus.INTERNAL_ERROR.code;
             return t.getMessage();
@@ -244,6 +253,8 @@ public final class NvWidgetsHost {
             return WireCodec.ModStatus.OK.code;
         } catch (WireCodec.DirectException e) {
             return e.statusCode();
+        } catch (SecurityException e) {
+            return WireCodec.ModStatus.PERMISSION_DENIED.code;
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }
@@ -257,6 +268,8 @@ public final class NvWidgetsHost {
             return WireCodec.ModStatus.OK.code;
         } catch (WireCodec.DirectException e) {
             return e.statusCode();
+        } catch (SecurityException e) {
+            return WireCodec.ModStatus.PERMISSION_DENIED.code;
         } catch (Throwable t) {
             return WireCodec.ModStatus.INTERNAL_ERROR.code;
         }

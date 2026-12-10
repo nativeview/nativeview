@@ -2,7 +2,9 @@ package io.github.nativeview.modules.widgets.jni;
 
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.WireCodec;
 import io.github.nativeview.host.generated.NvJniFrame;
+import io.github.nativeview.modules.widgets.NvWidgetsHost;
 import io.github.nativeview.modules.widgets.generated.NvWidgetsTables;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
@@ -19,6 +21,8 @@ import java.util.List;
  */
 public final class WidgetsJniTest {
     private static native int nativeLiveOwnedBufferCount();
+    private static native int nativeExerciseHostLiveActivityRoundTrip();
+    private static native int nativeEmittedWidgetsChangedCount();
 
     public static void main(String[] args) {
         System.loadLibrary("nv_widgets_jni_test");
@@ -169,7 +173,85 @@ public final class WidgetsJniTest {
                 NvWidgetsNativeBridge.nativeBatchRender(batch2, 1700000000L, new byte[0], header, slabs),
                 "closed batch handle rejected");
 
-        // 7. Verify zero leaked owned native buffers (and no double-frees/borrowed-frees occurred).
+        // 7. Direct-FFI Host.cpp JNI round-trip: Live Activity start/update/end (summary + segments) + error mapping.
+        NvWidgetsHost.resetTestState();
+        checkEq(WireCodec.ModStatus.OK.code, NvWidgetsHost.nativeRegisterHost(), "host nativeRegisterHost");
+        try {
+            checkEq(WireCodec.ModStatus.OK.code, nativeExerciseHostLiveActivityRoundTrip(),
+                    "host live activity C++->Java JNI round-trip");
+
+            checkEq(2, NvWidgetsHost.reloadKinds.size(), "reloadTimelines call count");
+            checkEq("todos", NvWidgetsHost.reloadKinds.get(0), "reloadTimelines Some(kind)");
+            checkEq(null, NvWidgetsHost.reloadKinds.get(1), "reloadTimelines None");
+
+            // Verify C++ -> Java wire parity for LiveActivityStartRequest + LiveActivitySummary + segments.
+            checkEq(1, NvWidgetsHost.starts.size(), "startLiveActivity count");
+            final WidgetTypes.LiveActivityStartRequest startReq = NvWidgetsHost.starts.get(0);
+            checkEq("daytime", startReq.kind, "start kind");
+            checkEq("berlin", startReq.instanceId, "start instanceId");
+            checkEq(1L, startReq.rev, "start rev");
+            if (!Arrays.equals(new byte[] {0x10, 0x20, 0x30}, startReq.stateBytes())) {
+                throw new AssertionError("start stateBytes mismatch");
+            }
+            checkEq(1700003600L, startReq.staleDateEpochS, "start staleDateEpochS");
+            checkEq(95.5, startReq.relevanceScore, "start relevanceScore");
+            if (startReq.summary == null) throw new AssertionError("start summary must be non-null");
+            checkEq("Daytime Progress", startReq.summary.title, "start summary title");
+            checkEq("Golden hour in 18 min", startReq.summary.subtitle, "start summary subtitle");
+            checkEq("18m", startReq.summary.shortCriticalText, "start summary shortCriticalText");
+            checkEq(0.70f, startReq.summary.progress, "start summary progress");
+            checkEq(0xF59E0BFF, startReq.summary.accentRgba, "start summary accentRgba");
+            checkEq(2, startReq.summary.segments.size(), "start segment count");
+            checkEq(70, startReq.summary.segments.get(0).length, "start seg 0 length");
+            checkEq(0xF59E0BFF, startReq.summary.segments.get(0).colorRgba, "start seg 0 color");
+            checkEq(30, startReq.summary.segments.get(1).length, "start seg 1 length");
+            checkEq(0x1E293BFF, startReq.summary.segments.get(1).colorRgba, "start seg 1 color");
+
+            // Verify C++ -> Java wire parity for LiveActivityUpdateRequest + updated segments.
+            checkEq(1, NvWidgetsHost.updates.size(), "updateLiveActivity count");
+            final WidgetTypes.LiveActivityUpdateRequest updReq = NvWidgetsHost.updates.get(0);
+            checkEq("daytime:berlin", updReq.activityId, "update activityId");
+            checkEq(2L, updReq.rev, "update rev");
+            if (!Arrays.equals(new byte[] {0x40, 0x50}, updReq.stateBytes())) {
+                throw new AssertionError("update stateBytes mismatch");
+            }
+            checkEq(null, updReq.staleDateEpochS, "update staleDateEpochS");
+            checkEq(99.0, updReq.relevanceScore, "update relevanceScore");
+            if (updReq.summary == null) throw new AssertionError("update summary must be non-null");
+            checkEq("Sunset in 5 min", updReq.summary.subtitle, "update summary subtitle");
+            checkEq("5m", updReq.summary.shortCriticalText, "update summary shortCriticalText");
+            checkEq(0.92f, updReq.summary.progress, "update summary progress");
+            checkEq(0xF97316FF, updReq.summary.accentRgba, "update summary accentRgba");
+            checkEq(2, updReq.summary.segments.size(), "update segment count");
+            checkEq(90, updReq.summary.segments.get(0).length, "update seg 0 length");
+            checkEq(0xF97316FF, updReq.summary.segments.get(0).colorRgba, "update seg 0 color");
+            checkEq(10, updReq.summary.segments.get(1).length, "update seg 1 length");
+            checkEq(0x0F172AFF, updReq.summary.segments.get(1).colorRgba, "update seg 1 color");
+
+            // Verify C++ -> Java wire parity for LiveActivityEndRequest.
+            checkEq(1, NvWidgetsHost.ends.size(), "endLiveActivity count");
+            final WidgetTypes.LiveActivityEndRequest endReq = NvWidgetsHost.ends.get(0);
+            checkEq("daytime:berlin", endReq.activityId, "end activityId");
+            checkEq(3L, endReq.finalRev, "end finalRev");
+            if (!Arrays.equals(new byte[] {(byte) 0xFF}, endReq.finalStateBytes())) {
+                throw new AssertionError("end finalStateBytes mismatch");
+            }
+            checkEq(WidgetTypes.LiveActivityDismissalPolicy.AFTER_DATE, endReq.dismissalPolicy, "end dismissalPolicy");
+            checkEq(1700004000L, endReq.dismissAfterEpochS, "end dismissAfterEpochS");
+            if (endReq.summary == null) throw new AssertionError("end summary must be non-null");
+            checkEq("Sunset Complete", endReq.summary.title, "end summary title");
+            checkEq("Night begins", endReq.summary.subtitle, "end summary subtitle");
+            checkEq(1.0f, endReq.summary.progress, "end summary progress");
+            checkEq(0, endReq.summary.segments.size(), "end summary segments empty");
+
+            // Verify pushWidgetsChanged event emission through Host.cpp.
+            NvWidgetsHost.nativeEmitWidgetsChanged();
+            checkEq(1, nativeEmittedWidgetsChangedCount(), "emitted widgets_changed count");
+        } finally {
+            NvWidgetsHost.nativeUnregisterHost();
+        }
+
+        // 8. Verify zero leaked owned native buffers (and no double-frees/borrowed-frees occurred).
         checkEq(0, nativeLiveOwnedBufferCount(), "zero leaked owned buffers");
         System.out.println("WidgetsJniTest: ALL -Xcheck:jni CHECKS PASSED");
     }

@@ -7,4 +7,7 @@
     static int reloadTimelinesFromNative(long, byte[]);
     static java.lang.String[] activeWidgetsFromNative(long);
     static java.lang.String sharedContainerDirFromNative(long);
+    static java.lang.String startLiveActivityFromNative(long, byte[], int[]);
+    static int updateLiveActivityFromNative(long, byte[]);
+    static int endLiveActivityFromNative(long, byte[]);
 }

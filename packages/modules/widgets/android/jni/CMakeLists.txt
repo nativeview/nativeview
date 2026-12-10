@@ -57,10 +57,13 @@ if(NOT ANDROID)
   if(BUILD_TESTING)
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
 
-    # Live shared JNI library linking Core.cpp against a strict C++20 mock of `nv/widgets/scene.h`.
+    # Live shared JNI library linking Core.cpp and Host.cpp against a strict C++20 mock of
+    # `nv/widgets/scene.h` and `NvRuntimeApi` host registration.
     add_library(nv_widgets_jni_test SHARED
       $<TARGET_OBJECTS:nv_widgets_jni>
+      $<TARGET_OBJECTS:nv_widgets_host_jni>
       tests/mock_widgets_provider.cpp
+      tests/mock_widgets_host.cpp
     )
     target_include_directories(nv_widgets_jni_test PRIVATE
       "${NV_HOST_CXX_INC}"
@@ -79,6 +82,7 @@ if(NOT ANDROID)
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/WidgetTypes.java"
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/WidgetWireCodec.java"
       "${NV_WIDGETS_JAVA_SRC}/io/github/nativeview/modules/widgets/NvWidgetsNativeBridge.java"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/modules/widgets/NvWidgetsHost.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/io/github/nativeview/modules/widgets/jni/WidgetsJniTest.java"
     )
     set(NV_WIDGETS_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")

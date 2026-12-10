@@ -10,6 +10,7 @@
 
 #include <charconv>
 #include <cstdint>
+#include <exception>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -21,6 +22,8 @@ extern "C" int32_t nv_runtime_register_wire_bridge(
     NvInterfaceId interface_id, uint64_t schema_hash, NvDirectWireBridgeFn bridge_fn);
 
 namespace {
+
+using nv::host::jni::JniLocalRef;
 
 class WidgetsHostJavaBridge {
  public:
@@ -48,20 +51,14 @@ class WidgetsHostJavaBridge {
     jclass cls = nullptr;
     jmethodID mid = nullptr;
     if (!acquire(env, cls, reload_, mid)) return NV_MOD_UNSUPPORTED;
-    jbyteArray kind_arr = nullptr;
+    JniLocalRef<jbyteArray> kind_arr;
     if (kind.has_value()) {
-      kind_arr = env->NewByteArray(static_cast<jsize>(kind->size()));
-      if (kind_arr == nullptr) {
-        env->ExceptionClear();
-        return NV_MOD_INTERNAL_ERROR;
-      }
-      if (!kind->empty()) {
-        env->SetByteArrayRegion(kind_arr, 0, static_cast<jsize>(kind->size()),
-                                reinterpret_cast<const jbyte*>(kind->data()));
-      }
+      kind_arr = make_byte_array_ref(
+          env, std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(kind->data()), kind->size()));
+      if (!kind_arr) return NV_MOD_INTERNAL_ERROR;
     }
-    const jint rc = env->CallStaticIntMethod(cls, mid, static_cast<jlong>(surface_token), kind_arr);
-    if (kind_arr != nullptr) env->DeleteLocalRef(kind_arr);
+    const jint rc = env->CallStaticIntMethod(cls, mid, static_cast<jlong>(surface_token), kind_arr.get());
+    kind_arr.reset();
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
       return NV_MOD_INTERNAL_ERROR;
@@ -76,37 +73,48 @@ class WidgetsHostJavaBridge {
     if (!acquire(env, cls, active_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
-    auto* arr = static_cast<jobjectArray>(
-        env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token)));
-    if (env->ExceptionCheck() || arr == nullptr) {
+    JniLocalRef<jobjectArray> arr(
+        env, static_cast<jobjectArray>(env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token))));
+    if (env->ExceptionCheck() || !arr) {
       env->ExceptionClear();
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgetsFromNative failed");
     }
-    const jsize n = env->GetArrayLength(arr);
+    const jsize n = env->GetArrayLength(arr.get());
     std::vector<nv::hybrid::ActiveWidgetInfo> out;
     out.reserve(static_cast<size_t>(n / 4));
     for (jsize i = 0; i + 3 < n; i += 4) {
-      auto* j_kind = static_cast<jstring>(env->GetObjectArrayElement(arr, i));
-      auto* j_fam = static_cast<jstring>(env->GetObjectArrayElement(arr, i + 1));
-      auto* j_id = static_cast<jstring>(env->GetObjectArrayElement(arr, i + 2));
-      auto* j_cfg = static_cast<jstring>(env->GetObjectArrayElement(arr, i + 3));
+      JniLocalRef<jstring> j_kind(env, static_cast<jstring>(env->GetObjectArrayElement(arr.get(), i)));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgets kind element read failed");
+      }
+      JniLocalRef<jstring> j_fam(env, static_cast<jstring>(env->GetObjectArrayElement(arr.get(), i + 1)));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgets family element read failed");
+      }
+      JniLocalRef<jstring> j_id(env, static_cast<jstring>(env->GetObjectArrayElement(arr.get(), i + 2)));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgets instanceId element read failed");
+      }
+      JniLocalRef<jstring> j_cfg(env, static_cast<jstring>(env->GetObjectArrayElement(arr.get(), i + 3)));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgets configId element read failed");
+      }
       nv::hybrid::ActiveWidgetInfo info{};
-      if (j_kind != nullptr) info.kind = nv::host::jni::utf8_of(env, j_kind);
-      if (j_fam != nullptr) {
-        const std::string fam_s = nv::host::jni::utf8_of(env, j_fam);
+      if (j_kind) info.kind = decode_jstring(env, j_kind.get(), "activeWidgets kind JNI decode failed");
+      if (j_fam) {
+        const std::string fam_s = decode_jstring(env, j_fam.get(), "activeWidgets family JNI decode failed");
         unsigned int fam_v = 0u;
         (void)std::from_chars(fam_s.data(), fam_s.data() + fam_s.size(), fam_v);
         info.family = static_cast<uint8_t>(fam_v & 0xFFu);
       }
-      if (j_id != nullptr) info.instanceId = nv::host::jni::utf8_of(env, j_id);
-      if (j_cfg != nullptr) info.configId = nv::host::jni::utf8_of(env, j_cfg);
-      if (j_kind != nullptr) env->DeleteLocalRef(j_kind);
-      if (j_fam != nullptr) env->DeleteLocalRef(j_fam);
-      if (j_id != nullptr) env->DeleteLocalRef(j_id);
-      if (j_cfg != nullptr) env->DeleteLocalRef(j_cfg);
+      if (j_id) info.instanceId = decode_jstring(env, j_id.get(), "activeWidgets instanceId JNI decode failed");
+      if (j_cfg) info.configId = decode_jstring(env, j_cfg.get(), "activeWidgets configId JNI decode failed");
       out.push_back(std::move(info));
     }
-    env->DeleteLocalRef(arr);
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "activeWidgets JNI decode failed");
@@ -121,14 +129,13 @@ class WidgetsHostJavaBridge {
     if (!acquire(env, cls, dir_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
-    auto* j_dir = static_cast<jstring>(
-        env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token)));
-    if (env->ExceptionCheck() || j_dir == nullptr) {
+    JniLocalRef<jstring> j_dir(
+        env, static_cast<jstring>(env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token))));
+    if (env->ExceptionCheck() || !j_dir) {
       env->ExceptionClear();
       throw nv::host::DirectError(NV_MOD_IO_ERROR, "sharedContainerDirFromNative returned null");
     }
-    std::string dir = nv::host::jni::utf8_of(env, j_dir);
-    env->DeleteLocalRef(j_dir);
+    std::string dir = decode_jstring(env, j_dir.get(), "sharedContainerDir JNI decode failed");
     if (dir.empty()) {
       throw nv::host::DirectError(NV_MOD_IO_ERROR, "sharedContainerDir is empty");
     }
@@ -142,43 +149,45 @@ class WidgetsHostJavaBridge {
     if (!acquire(env, cls, start_live_, mid)) {
       throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "NvWidgetsHost is not registered");
     }
-    jbyteArray req_arr = to_byte_array(env, req_wire);
-    if (req_arr == nullptr) {
+    JniLocalRef<jbyteArray> req_arr = make_byte_array_ref(env, req_wire);
+    if (!req_arr) {
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to allocate request wire byte array");
     }
-    jintArray status_arr = env->NewIntArray(1);
-    if (status_arr == nullptr) {
-      env->DeleteLocalRef(req_arr);
+    JniLocalRef<jintArray> status_arr(env, env->NewIntArray(1));
+    if (!status_arr || env->ExceptionCheck()) {
       env->ExceptionClear();
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to allocate status int array");
     }
     const jint init_status = NV_MOD_INTERNAL_ERROR;
-    env->SetIntArrayRegion(status_arr, 0, 1, &init_status);
+    env->SetIntArrayRegion(status_arr.get(), 0, 1, &init_status);
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "failed to initialize status int array");
+    }
 
-    auto* j_res = static_cast<jstring>(
-        env->CallStaticObjectMethod(cls, mid, static_cast<jlong>(surface_token), req_arr, status_arr));
-    env->DeleteLocalRef(req_arr);
+    JniLocalRef<jstring> j_res(
+        env,
+        static_cast<jstring>(env->CallStaticObjectMethod(
+            cls, mid, static_cast<jlong>(surface_token), req_arr.get(), status_arr.get())));
+    req_arr.reset();
 
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
-      env->DeleteLocalRef(status_arr);
-      if (j_res != nullptr) env->DeleteLocalRef(j_res);
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "startLiveActivityFromNative threw exception");
     }
 
     jint status = NV_MOD_INTERNAL_ERROR;
-    env->GetIntArrayRegion(status_arr, 0, 1, &status);
-    env->DeleteLocalRef(status_arr);
+    env->GetIntArrayRegion(status_arr.get(), 0, 1, &status);
+    status_arr.reset();
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
-      if (j_res != nullptr) env->DeleteLocalRef(j_res);
       throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, "startLiveActivityFromNative status read failed");
     }
 
     std::string text;
-    if (j_res != nullptr) {
-      text = nv::host::jni::utf8_of(env, j_res);
-      env->DeleteLocalRef(j_res);
+    if (j_res) {
+      text = decode_jstring(env, j_res.get(), "startLiveActivityFromNative string decode failed");
+      j_res.reset();
     }
     if (status < 0) {
       throw nv::host::DirectError(
@@ -197,22 +206,27 @@ class WidgetsHostJavaBridge {
   }
 
  private:
-  static jbyteArray to_byte_array(JNIEnv* env, std::span<const uint8_t> bytes) noexcept {
-    jbyteArray arr = env->NewByteArray(static_cast<jsize>(bytes.size()));
-    if (arr == nullptr) {
-      env->ExceptionClear();
-      return nullptr;
-    }
-    if (!bytes.empty()) {
-      env->SetByteArrayRegion(
-          arr, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<const jbyte*>(bytes.data()));
-      if (env->ExceptionCheck()) {
+  static JniLocalRef<jbyteArray> make_byte_array_ref(JNIEnv* env, std::span<const uint8_t> bytes) noexcept {
+    try {
+      jbyteArray raw = nv::host::jni::to_jbyte_array(env, bytes);
+      if (raw == nullptr) {
         env->ExceptionClear();
-        env->DeleteLocalRef(arr);
-        return nullptr;
+        return {};
       }
+      return JniLocalRef<jbyteArray>(env, raw);
+    } catch (...) {
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      return {};
     }
-    return arr;
+  }
+
+  static std::string decode_jstring(JNIEnv* env, jstring s, const char* err_msg) {
+    try {
+      return nv::host::jni::utf8_of(env, s);
+    } catch (const std::exception&) {
+      if (env->ExceptionCheck()) env->ExceptionClear();
+      throw nv::host::DirectError(NV_MOD_INTERNAL_ERROR, err_msg);
+    }
   }
 
   int32_t call_live_status_method(
@@ -221,10 +235,10 @@ class WidgetsHostJavaBridge {
     jclass cls = nullptr;
     jmethodID mid = nullptr;
     if (!acquire(env, cls, target_mid, mid)) return NV_MOD_UNSUPPORTED;
-    jbyteArray req_arr = to_byte_array(env, req_wire);
-    if (req_arr == nullptr) return NV_MOD_INTERNAL_ERROR;
-    const jint rc = env->CallStaticIntMethod(cls, mid, static_cast<jlong>(surface_token), req_arr);
-    env->DeleteLocalRef(req_arr);
+    JniLocalRef<jbyteArray> req_arr = make_byte_array_ref(env, req_wire);
+    if (!req_arr) return NV_MOD_INTERNAL_ERROR;
+    const jint rc = env->CallStaticIntMethod(cls, mid, static_cast<jlong>(surface_token), req_arr.get());
+    req_arr.reset();
     if (env->ExceptionCheck()) {
       env->ExceptionClear();
       return NV_MOD_INTERNAL_ERROR;
