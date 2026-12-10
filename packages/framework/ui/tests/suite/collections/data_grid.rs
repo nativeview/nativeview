@@ -512,3 +512,130 @@ fn data_grid_frozen_rows_and_auto_measured_variable_row_heights() {
     assert!(surface.store().find_by_test_id("auto-sheet-cell-100-0").is_some(), "frozen col at scrolled row 100");
     assert!(surface.store().find_by_test_id("auto-sheet-cell-100-5").is_some(), "scrolled body cell (100, 5)");
 }
+
+#[test]
+fn data_grid_batched_row_resize_dynamic_header_fractional_measure_and_fixed_clip() {
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_reactive::{batch, Signal};
+    use nativeview_style::TypedStyle;
+
+    fn pump(surface: &mut ReactiveSurface, backend: &mut HeadlessBackend, frame: &mut FrameId, ts: &mut u64) {
+        let mut layout_buf = EventBatchBuf::new();
+        for _ in 0..6 {
+            *frame = frame.next();
+            surface.commit_to(*frame, backend).expect("commit");
+            *ts += 16_000;
+            layout_buf.clear();
+            let pushed = backend.scene_mut().push_changed_layout_events(
+                surface.store(), surface.last_changes(), SurfaceId::ROOT, TimestampUs(*ts), &mut layout_buf,
+            );
+            if pushed == 0 { break; }
+            let _ = surface.dispatch_events(layout_buf.as_validated());
+        }
+    }
+    let rect_of = |s: &ReactiveSurface, b: &HeadlessBackend, tid: &str| {
+        let id = s.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing {tid}"));
+        b.scene().visual_rect_of(s.store(), id).expect("rect")
+    };
+
+    // 1. Fractional auto-measure parity, dynamic header_height sync, and batched multi-row resize.
+    let handle_slot: Rc<RefCell<Option<DataGridHandle>>> = Rc::new(RefCell::new(None));
+    let handle_cap = Rc::clone(&handle_slot);
+    let hdr_sig_slot: Rc<RefCell<Option<Signal<u32>>>> = Rc::new(RefCell::new(None));
+    let hdr_sig_cap = Rc::clone(&hdr_sig_slot);
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 480.0, height: 280.0, scale_factor: 1.0 });
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cols: Vec<DataGridColumn> = (0..6)
+            .map(|c| DataGridColumn::new(format!("c{c}"), format!("H{c}")).width(100))
+            .collect();
+        let st = DataGridState::new(40, 32, cols, 480.0, 240.0)
+            .with_frozen_rows(1).with_frozen_cols(1).with_auto_measure_rows(true).with_overscan(1, 1);
+        let grid = use_data_grid(st);
+        let hdr_h = Signal::new(36u32);
+        *handle_cap.borrow_mut() = Some(grid);
+        *hdr_sig_cap.borrow_mut() = Some(hdr_h);
+        ThemeProvider::builder().children(
+            Node::new().style(TypedStyle::new().width_px(480.0).height_px(280.0)).child(
+                DataGrid::builder()
+                    .grid(grid)
+                    .header_height(move || hdr_h.get())
+                    .test_id("parity-grid")
+                    .render_cell(|(r, c)| {
+                        let h = if c == 1 { match r { 1 => 47.25, 2 => 33.3, 3 => 39.75, _ => 18.0 } } else { 18.0 };
+                        AnyView::new(Node::new().style(TypedStyle::new().height_px(h)))
+                    })
+                    .build(),
+            ),
+        ).build()
+    });
+    let (mut frame, mut ts) = (FrameId::ZERO, 16_000u64);
+    pump(&mut surface, &mut backend, &mut frame, &mut ts);
+
+    let grid = handle_slot.borrow().expect("grid");
+    let hdr_sig = hdr_sig_slot.borrow().expect("hdr_sig");
+    let expected_y4 = surface.runtime().run(|| 36.0 + (0..4).map(|r| grid.row_height(r) as f32).sum::<f32>());
+    let r4_rel_y = rect_of(&surface, &backend, "parity-grid-cell-4-1").y - rect_of(&surface, &backend, "parity-grid-hdr-0").y;
+    assert!(
+        (r4_rel_y - expected_y4).abs() <= 0.5,
+        "fractional auto-measured rows must not drift between DataGridState ({expected_y4}) and VirtualGrid2D ({r4_rel_y})"
+    );
+
+    // Dynamic header_height (36 -> 56) updates DataGridState body viewport height & max_scroll_y.
+    surface.runtime().run(|| hdr_sig.set(56));
+    pump(&mut surface, &mut backend, &mut frame, &mut ts);
+    assert!((rect_of(&surface, &backend, "parity-grid-hdr-0").height - 56.0).abs() <= 0.5);
+    let expected_max_56 = surface.runtime().run(|| {
+        let _ = grid.set_scroll(0.0, 999_999.0);
+        grid.visible_slice().total_height_px as f64 - (278.0 - 56.0)
+    });
+    pump(&mut surface, &mut backend, &mut frame, &mut ts);
+    let body_id = surface.store().find_by_test_id("parity-grid-body").expect("body");
+    let req_y = surface.store().try_row::<Scroll>(body_id).and_then(|s| s.requested_scroll_y()).unwrap_or(0.0);
+    assert!(
+        (f64::from(req_y) - expected_max_56).abs() <= 2.0,
+        "dynamic header_height=56 must sync DataGridState viewport height (req_y={req_y}, expected~{expected_max_56})"
+    );
+
+    // Batched multi-row resize applies EVERY resized row to VirtualGrid2D.
+    surface.runtime().run(|| {
+        let _ = grid.set_scroll(0.0, 0.0);
+        batch(|| {
+            assert!(grid.resize_row(1, 84));
+            assert!(grid.resize_row(2, 96));
+        });
+    });
+    pump(&mut surface, &mut backend, &mut frame, &mut ts);
+    assert!((rect_of(&surface, &backend, "parity-grid-cell-1-1").height - 84.0).abs() <= 0.5);
+    assert!((rect_of(&surface, &backend, "parity-grid-cell-2-1").height - 96.0).abs() <= 0.5);
+
+    // 2. Fixed-height grid (auto_measure_rows = false): tall 96px child clips strictly to 32px.
+    let mut fixed_backend = HeadlessBackend::new();
+    fixed_backend.set_viewport(SurfaceId::ROOT, Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 });
+    let mut fixed_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cols = vec![DataGridColumn::new("c0", "C0").width(120), DataGridColumn::new("c1", "C1").width(120)];
+        let grid = use_data_grid(DataGridState::new(10, 32, cols, 320.0, 160.0));
+        ThemeProvider::builder().children(
+            Node::new().style(TypedStyle::new().width_px(320.0).height_px(200.0)).child(
+                DataGrid::builder()
+                    .grid(grid)
+                    .test_id("fixed-grid")
+                    .render_cell(|(r, _)| AnyView::new(Node::new().style(TypedStyle::new().height_px(if r == 0 { 96.0 } else { 20.0 }))))
+                    .build(),
+            ),
+        ).build()
+    });
+    let (mut f2, mut t2) = (FrameId::ZERO, 16_000u64);
+    pump(&mut fixed_surface, &mut fixed_backend, &mut f2, &mut t2);
+    let c0_rect = rect_of(&fixed_surface, &fixed_backend, "fixed-grid-cell-0-0");
+    let c1_rect = rect_of(&fixed_surface, &fixed_backend, "fixed-grid-cell-1-0");
+    assert!((c0_rect.height - 32.0).abs() <= 0.5, "fixed row 0 must clip to 32px, got {}", c0_rect.height);
+    assert!(c1_rect.y >= c0_rect.y + c0_rect.height - 0.5, "row 0 must not bleed over row 1");
+
+    let empty = DataGridState::new(0, 32, vec![DataGridColumn::new("a", "A")], 400.0, 200.0).with_frozen_rows(5);
+    assert_eq!((empty.frozen_rows(), empty.visible_slice().total_height_px), (0, 0));
+    let all_frozen = DataGridState::new(2, 32, vec![DataGridColumn::new("a", "A")], 400.0, 200.0).with_frozen_rows(5);
+    let sl = all_frozen.visible_slice();
+    assert_eq!((sl.frozen_rows, sl.row_start, sl.row_end, sl.frozen_rows_height_px), (2, 2, 2, 64));
+}

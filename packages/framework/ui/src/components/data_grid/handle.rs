@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_reactive::{batch, LocalSignal, Signal};
+use nativeview_reactive::{batch, LocalSignal, Signal, StoredValue};
 
 use super::state::DataGridState;
 use super::types::{
@@ -25,7 +25,8 @@ pub struct DataGridHandle {
     scroll_seq: Signal<u32>,
     scroll_sync_rev: Signal<u64>,
     viewport_sync_rev: Signal<u64>,
-    last_resized_row: LocalSignal<Option<(usize, u32)>>,
+    pending_row_heights: StoredValue<Vec<(usize, u32)>>,
+    attached_views: StoredValue<usize>,
 }
 
 /// Allocates a scope-owned [`DataGridHandle`] initialized from `initial`.
@@ -39,7 +40,8 @@ pub fn use_data_grid(initial: DataGridState) -> DataGridHandle {
         scroll_seq: Signal::new(0),
         scroll_sync_rev: Signal::new(0),
         viewport_sync_rev: Signal::new(0),
-        last_resized_row: LocalSignal::new(None),
+        pending_row_heights: StoredValue::new(Vec::new()),
+        attached_views: StoredValue::new(0),
     }
 }
 
@@ -136,12 +138,46 @@ impl DataGridHandle {
     }
 
     #[inline]
-    pub(super) fn take_last_resized_row(&self) -> Option<(usize, u32)> {
-        let prev = self.last_resized_row.peek();
-        if prev.is_some() {
-            self.last_resized_row.set(None);
+    pub(super) fn attach_view(&self) {
+        self.attached_views.with_mut(|n| *n = n.saturating_add(1));
+        self.pending_row_heights.with_mut(Vec::clear);
+    }
+
+    #[inline]
+    pub(super) fn detach_view(&self) {
+        let mut remaining = 0usize;
+        let _ = self.attached_views.try_write(|n| {
+            *n = n.saturating_sub(1);
+            remaining = *n;
+        });
+        if remaining == 0 {
+            let _ = self.pending_row_heights.try_write(Vec::clear);
         }
-        prev
+    }
+
+    #[inline]
+    fn queue_row_height(&self, row: usize, height: u32) {
+        if self.attached_views.with(|n| *n == 0) {
+            return;
+        }
+        self.pending_row_heights.with_mut(|pending| {
+            if let Some(last) = pending.last_mut()
+                && last.0 == row
+            {
+                last.1 = height;
+            } else {
+                pending.push((row, height));
+            }
+        });
+    }
+
+    #[inline]
+    pub(super) fn drain_pending_row_heights(&self, mut f: impl FnMut(usize, u32)) {
+        self.pending_row_heights.with_mut(|pending| {
+            for (row, height) in pending.drain(..) {
+                f(row, height);
+            }
+        });
     }
 
     /// Returns the current [`DataGridViewportSlice`].
@@ -301,7 +337,7 @@ impl DataGridHandle {
             (c, scroll_changed(px, py, s), s.row_height(row))
         });
         if changed {
-            self.last_resized_row.set(Some((row, actual)));
+            self.queue_row_height(row, actual);
             self.bump_layout(clamped);
         }
         changed
@@ -315,7 +351,7 @@ impl DataGridHandle {
             (c, scroll_changed(px, py, s), s.row_height(row))
         });
         if changed {
-            self.last_resized_row.set(Some((row, actual)));
+            self.queue_row_height(row, actual);
             self.bump_layout(clamped);
         }
         changed

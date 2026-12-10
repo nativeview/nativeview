@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::TableSemantics;
-use nativeview_reactive::{create_effect, untrack, Callback, Memo};
+use nativeview_reactive::{create_effect, on_cleanup, untrack, Callback, Memo};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
@@ -120,6 +120,8 @@ pub fn DataGrid(
     if init_scroll.0 > 0.0 || init_scroll.1 > 0.0 {
         ctrl.set_scroll(init_scroll.0, init_scroll.1);
     }
+    grid.attach_view();
+    on_cleanup(move || grid.detach_view());
 
     // Sync programmatic geometry mutations (column/row resize, frozen bands, header height) -> ctrl.
     let synced_layout_rev = Cell::new(untrack(|| grid.layout_rev_signal().peek()));
@@ -132,7 +134,6 @@ pub fn DataGrid(
         }
         let prev_rev = synced_layout_rev.replace(rev);
         let prev_hdr = synced_hdr_h.replace(hdr_h);
-        let resized_row = grid.take_last_resized_row();
         ctrl.update_layout(|layout| {
             if hdr_h != prev_hdr {
                 let _ = layout.set_row_height(0, Px16::from_px_u32(hdr_h));
@@ -148,12 +149,20 @@ pub fn DataGrid(
                         }
                     }
                 });
-                if let Some((row, h)) = resized_row {
+                grid.drain_pending_row_heights(|row, h| {
                     let _ = layout.set_row_height(row + 1, Px16::from_px_u32(h));
-                }
+                });
             }
             true
         });
+        if hdr_h != prev_hdr {
+            let vp_w = untrack(|| ctrl.viewport_width().get());
+            let vp_h = untrack(|| ctrl.viewport_height().get());
+            if vp_w > 0.0 || vp_h > 0.0 {
+                let body_h = (f64::from(vp_h) - f64::from(hdr_h)).max(0.0);
+                let _ = grid.set_viewport_from_host(f64::from(vp_w), body_h);
+            }
+        }
     });
 
     // Sync programmatic viewport changes -> ctrl.
@@ -204,7 +213,12 @@ pub fn DataGrid(
         })
         .on_row_measured(move |(vrow, mh)| {
             if vrow >= 1 {
-                let _ = grid.sync_measured_row_height(vrow - 1, mh);
+                let row = vrow - 1;
+                let _ = grid.sync_measured_row_height(row, mh);
+                let snapped = grid.row_height(row) as f32;
+                if snapped > mh + 1e-3 {
+                    ctrl.set_row_height(vrow, snapped);
+                }
             }
         })
         .nv_style(
@@ -269,16 +283,22 @@ pub fn DataGrid(
                         } else {
                             theme.border.subtle
                         };
-                        TypedStyle::new()
+                        let mut s = TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .width_pct(100.0)
-                            .flex_grow(1.0)
+                            .min_width_px(0.0)
                             .padding_xy(theme.spacing.sm, if auto_measure { 6.0 } else { 0.0 })
                             .overflow_clip()
                             .background(bg)
                             .border_width(1.0)
-                            .border_color(border_col)
+                            .border_color(border_col);
+                        if auto_measure {
+                            s = s.flex_grow(1.0);
+                        } else {
+                            s = s.height_pct(100.0).min_height_px(0.0);
+                        }
+                        s
                     })
                     .on_press(move |ev_cx| {
                         let extend = ev_cx.event().shift();

@@ -271,6 +271,7 @@ impl VirtualGrid2DController {
                 .layout
                 .set_row_height(row, Px16::from_f32_item(height_px))
                 .is_some()
+                && !eng.pending_measurement
             {
                 eng.sync(self.signals, false, true);
             }
