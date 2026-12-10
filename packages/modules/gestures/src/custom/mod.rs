@@ -12,7 +12,7 @@ mod two_finger_tap;
 
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_engine::ext::frame::TickDemand;
-use nativeview_engine::ext::gesture::{PointerSample, TrackpadSample};
+use nativeview_engine::ext::gesture::{GestureState, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 
 pub use edge_swipe::{EdgeSwipeRecognizer, ScreenEdge};
@@ -70,6 +70,8 @@ pub struct RecognizerCx {
     pub params: [u32; 4],
     /// Contacts the recognizer tracks, this sample included (a released contact is gone).
     pub pointer_count: u8,
+    /// The recognizer's state before this callback (`Active` once its activation won).
+    pub state: GestureState,
     pub(crate) deadline: Option<Option<u32>>,
 }
 
@@ -79,12 +81,14 @@ impl RecognizerCx {
         viewport: [f32; 2],
         params: [u32; 4],
         pointer_count: u8,
+        state: GestureState,
     ) -> Self {
         Self {
             settings,
             viewport,
             params,
             pointer_count,
+            state,
             deadline: None,
         }
     }
@@ -147,12 +151,13 @@ pub trait GestureRecognizer: Send {
     fn on_trackpad(&mut self, _cx: &mut RecognizerCx, _sample: &TrackpadSample) -> GestureAction {
         GestureAction::None
     }
-    /// A deadline set through [`RecognizerCx::set_deadline`] passed, or a frame the recognizer
-    /// demanded ([`Self::demand`]) arrived (`now_ms`: frame clock).
+    /// A deadline set through [`RecognizerCx::set_deadline`] passed, or a frame arrived for which
+    /// [`Self::demand`] asks (`NextFrame`; `now_ms`: frame clock).
     fn on_deadline(&mut self, _cx: &mut RecognizerCx, _now_ms: u64) -> GestureAction {
         GestureAction::None
     }
-    /// Frames the recognizer needs on its own (frame clock), beyond its deadline.
+    /// Frames the recognizer needs on its own (frame clock), beyond its deadline: `AfterMs(n)`
+    /// schedules a frame, `NextFrame` (or `AfterMs(0)`) asks for [`Self::on_deadline`] on it.
     fn demand(&self, _now_ms: u64) -> TickDemand {
         TickDemand::Idle
     }

@@ -116,7 +116,7 @@ impl GestureCommandQueue {
 
     /// Commands are waiting.
     pub fn is_pending(&self) -> bool {
-        self.0.lock().map_or(true, |r| r.len > 0)
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).len > 0
     }
 
     /// Moves every waiting command into `out` (in order), returning how many.
@@ -157,5 +157,37 @@ impl GestureCommandQueue {
     /// The queue the engine of `surface` published on this thread.
     pub fn published(surface: SurfaceId) -> Option<Self> {
         PUBLISHED.with_borrow(|p| p.iter().find(|(s, _)| *s == surface).map(|(_, q)| q.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_poisoned_queue_keeps_working() {
+        let q = GestureCommandQueue::default();
+        let poisoner = q.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = poisoner.0.lock();
+            panic!("a callback panicked while holding the queue");
+        })
+        .join();
+        assert!(q.0.is_poisoned());
+        assert!(
+            !q.is_pending(),
+            "an empty queue demands no frame, poisoned or not"
+        );
+        let end = GestureCommand {
+            node: NodeId::ROOT,
+            slot: 0,
+            action: CommandAction::End,
+        };
+        assert!(GestureStateManager::new(q.clone(), NodeId::ROOT, 0).end());
+        assert!(q.is_pending());
+        let mut out = [None; MAX_PENDING_COMMANDS];
+        assert_eq!(q.drain(&mut out), 1);
+        assert_eq!(out[0], Some(end));
+        assert!(!q.is_pending());
     }
 }

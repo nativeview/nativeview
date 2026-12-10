@@ -18,6 +18,7 @@ use super::recognize::{Claim, Rec};
 use super::{GestureEngineState, Input, MAX_INSTANCES};
 use crate::compose::{Composition, RelationKind, TreePriority};
 use crate::events::{GestureCommon, GestureEvent, GestureTarget};
+use crate::graph::{MAX_GRAPH_GROUPS, MAX_GRAPH_LEAVES};
 
 /// How recognizer `a` relates to recognizer `b`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +63,8 @@ impl GestureEngineState {
         }
     }
 
-    /// `GestureHandle` relations, in either direction.
+    /// `GestureHandle` relations, in either direction. Contradicting declarations (each waits for
+    /// the other) cancel out into `Compete`, so they never deadlock.
     fn explicit(&self, a: &super::Instance, b: &super::Instance) -> Option<Rel> {
         let find = |x: &super::Instance, y: &super::Instance| {
             let node = self.nodes[x.node as usize]?;
@@ -73,17 +75,21 @@ impl GestureEngineState {
                     .map(|r| r.kind)
             })?
         };
-        match (find(a, b), find(b, a)) {
-            (Some(RelationKind::SimultaneousWith), _)
-            | (_, Some(RelationKind::SimultaneousWith)) => Some(Rel::Coexist),
-            (Some(RelationKind::RequireToFail), _) | (_, Some(RelationKind::Blocks)) => {
-                Some(Rel::Waits)
-            }
-            (Some(RelationKind::Blocks), _) | (_, Some(RelationKind::RequireToFail)) => {
-                Some(Rel::Blocks)
-            }
-            (None, None) => None,
+        let (ab, ba) = (find(a, b), find(b, a));
+        if ab.is_none() && ba.is_none() {
+            return None;
         }
+        if ab == Some(RelationKind::SimultaneousWith) || ba == Some(RelationKind::SimultaneousWith)
+        {
+            return Some(Rel::Coexist);
+        }
+        let a_waits = ab == Some(RelationKind::RequireToFail) || ba == Some(RelationKind::Blocks);
+        let b_waits = ab == Some(RelationKind::Blocks) || ba == Some(RelationKind::RequireToFail);
+        Some(match (a_waits, b_waits) {
+            (true, false) => Rel::Waits,
+            (false, true) => Rel::Blocks,
+            _ => Rel::Compete,
+        })
     }
 
     /// The operator of the lowest group holding both leaves decides.
@@ -109,7 +115,8 @@ impl GestureEngineState {
                     Rel::Coexist
                 }
                 Composition::Race => Rel::Compete,
-                Composition::Exclusive if pa < pb => Rel::Blocks,
+                // Positions are unique within a validated group; the slot breaks any tie.
+                Composition::Exclusive if (pa, a.slot) < (pb, b.slot) => Rel::Blocks,
                 Composition::Exclusive => Rel::Waits,
             };
         }
@@ -217,6 +224,18 @@ impl GestureEngineState {
         i: usize,
         finish: bool,
     ) -> bool {
+        self.activate_unless(cx, i, finish, 0)
+    }
+
+    /// [`Self::try_activate`] that neither waits for the recognizers of `ignore` nor lets them
+    /// survive its activation (a deadlock being broken).
+    fn activate_unless<H: GestureHost>(
+        &mut self,
+        cx: &mut Cx<'_, H>,
+        i: usize,
+        finish: bool,
+        ignore: u32,
+    ) -> bool {
         if self.pool[i].is_none_or(|x| x.state != GestureState::Began) {
             return false;
         }
@@ -226,7 +245,7 @@ impl GestureEngineState {
                 continue;
             };
             match (self.relation(i, j), other.state) {
-                (Rel::Waits, GestureState::Began) => blocked = true,
+                (Rel::Waits, GestureState::Began) => blocked |= ignore & (1 << j) == 0,
                 (Rel::Waits | Rel::Compete, GestureState::Active) => {
                     self.terminate(cx, i, GestureState::Failed);
                     return false;
@@ -251,9 +270,11 @@ impl GestureEngineState {
         if !finish {
             self.claim(cx, i);
         }
+        // It beats its competitors, those that yield to it, and those it no longer waits for.
         for j in 0..MAX_INSTANCES {
             if self.pool[j].is_some_and(|x| j != i && x.state.is_live())
-                && matches!(self.relation(i, j), Rel::Compete | Rel::Blocks)
+                && (ignore & (1 << j) != 0
+                    || matches!(self.relation(i, j), Rel::Compete | Rel::Blocks))
             {
                 self.lose(cx, j);
             }
@@ -270,6 +291,8 @@ impl GestureEngineState {
         let Some(inst) = self.pool[i] else { return };
         if inst.ptrs & TRACKPAD_BITS != 0 {
             cx.host.cancel_scroll();
+        }
+        if inst.ptrs & POINTER_BITS == 0 {
             return;
         }
         let claim = inst.rec.claim();
@@ -289,29 +312,86 @@ impl GestureEngineState {
         }
     }
 
-    /// Retries waiting recognizers until nothing changes.
+    /// Retries waiting recognizers until nothing changes, then breaks any wait cycle.
     pub(crate) fn settle<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>) {
         for _ in 0..MAX_INSTANCES {
-            if !core::mem::take(&mut self.retry) {
-                return;
-            }
-            self.refresh_order();
-            for k in 0..self.order_len as usize {
-                let i = self.order[k] as usize;
-                match self.pool[i].map(|x| (x.state, x.pending)) {
-                    Some((GestureState::Began, Pending::Activate)) => {
-                        self.try_activate(cx, i, false);
+            if core::mem::take(&mut self.retry) {
+                self.refresh_order();
+                for k in 0..self.order_len as usize {
+                    let i = self.order[k] as usize;
+                    if let Some(finish) = self.pending_finish(i) {
+                        self.try_activate(cx, i, finish);
                     }
-                    Some((GestureState::Began, Pending::Finish)) => {
-                        self.try_activate(cx, i, true);
-                    }
-                    _ => {}
                 }
+            } else if !self.break_deadlock(cx) {
+                return;
             }
         }
     }
 
-    /// `Sequenced` steps before this leaf's succeeded.
+    /// `Some(finish)` while recognizer `i` waits to activate.
+    fn pending_finish(&self, i: usize) -> Option<bool> {
+        match self.pool[i].map(|x| (x.state, x.pending)) {
+            Some((GestureState::Began, Pending::Activate)) => Some(false),
+            Some((GestureState::Began, Pending::Finish)) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// Waiting recognizers that only wait for each other (a cycle of `require_to_fail` /
+    /// `blocks` / `Exclusive` / tree priority) never retry on their own: the first of them in
+    /// evaluation order activates and the ones it waited for lose to it. `false` without such a
+    /// set.
+    fn break_deadlock<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>) -> bool {
+        let mut stuck = 0u32;
+        for i in 0..MAX_INSTANCES {
+            if self.pending_finish(i).is_some() {
+                stuck |= 1 << i;
+            }
+        }
+        if stuck == 0 {
+            return false;
+        }
+        // What each waiting recognizer waits for (the `Began` recognizers it yields to).
+        let mut waits = [0u32; MAX_INSTANCES];
+        for (i, w) in waits.iter_mut().enumerate() {
+            if stuck & (1 << i) == 0 {
+                continue;
+            }
+            for j in 0..MAX_INSTANCES {
+                if j != i
+                    && self.pool[j].is_some_and(|x| x.state == GestureState::Began)
+                    && self.relation(i, j) == Rel::Waits
+                {
+                    *w |= 1 << j;
+                }
+            }
+        }
+        // Drop the recognizers that wait for one still deciding on its own, until stable.
+        loop {
+            let free = (0..MAX_INSTANCES)
+                .filter(|&i| stuck & (1 << i) != 0 && waits[i] & !stuck != 0)
+                .fold(0u32, |m, i| m | 1 << i);
+            if free == 0 {
+                break;
+            }
+            stuck &= !free;
+        }
+        let Some(i) = self.order[..self.order_len as usize]
+            .iter()
+            .map(|&i| i as usize)
+            .find(|&i| stuck & (1 << i) != 0)
+        else {
+            return false;
+        };
+        // Everything it waits for is stuck too (it would have been dropped otherwise).
+        let finish = self.pending_finish(i).unwrap_or(false);
+        self.activate_unless(cx, i, finish, waits[i]);
+        true
+    }
+
+    /// `Sequenced` steps before this leaf's succeeded, and its own step has not (a completed
+    /// step never restarts while the sequence runs).
     pub(crate) fn can_begin(&self, i: usize) -> bool {
         let Some(inst) = self.pool[i] else {
             return false;
@@ -320,9 +400,12 @@ impl GestureEngineState {
             return false;
         };
         node.ancestors(inst.parent, inst.position).all(|(g, pos)| {
+            let done = |p: u8| {
+                1u16.checked_shl(u32::from(p))
+                    .is_some_and(|bit| node.seq_done[g as usize] & bit != 0)
+            };
             node.groups()[g as usize].op != Composition::Sequenced
-                || pos == 0
-                || node.seq_done[g as usize] & (1 << (pos - 1)) != 0
+                || (pos as usize) < MAX_GRAPH_LEAVES && !done(pos) && (pos == 0 || done(pos - 1))
         })
     }
 
@@ -334,16 +417,16 @@ impl GestureEngineState {
         let Some(node) = self.nodes[n].as_mut() else {
             return;
         };
-        let mut unlocked = [(0u8, 0u8); 8];
+        let mut unlocked = [(0u8, 0u8); MAX_GRAPH_GROUPS];
         let mut len = 0;
         let groups = node.groups;
         for (g, pos) in node
             .ancestors(inst.parent, inst.position)
-            .collect_fixed::<8>()
+            .collect_fixed::<MAX_GRAPH_GROUPS>()
             .into_iter()
             .flatten()
         {
-            if groups[g as usize].op != Composition::Sequenced || pos >= 15 {
+            if groups[g as usize].op != Composition::Sequenced || pos as usize >= MAX_GRAPH_LEAVES {
                 continue;
             }
             node.seq_done[g as usize] |= 1 << pos;
@@ -379,11 +462,14 @@ impl GestureEngineState {
         ts: nativeview_abi::TimestampUs,
         modifiers: EventFlags,
     ) {
-        let Some(x) = self.pool[j] else { return };
-        let Some(node) = self.nodes[x.node as usize] else {
+        let Some(node) = self.pool[j].and_then(|x| self.nodes[x.node as usize]) else {
             return;
         };
         for k in 0..nativeview_engine::tracker::MAX_ACTIVE_POINTERS {
+            // A step that already finished (or failed) on these contacts waits for them to lift.
+            let Some(x) = self.pool[j].filter(|x| !x.spent && x.ptrs & TRACKPAD_BITS == 0) else {
+                return;
+            };
             let Some(c) = self
                 .pointers
                 .get(k)
@@ -392,17 +478,17 @@ impl GestureEngineState {
             else {
                 continue;
             };
-            if !x.filter.kinds.accepts(c.key.kind) {
+            if !x.filter.accepts(c.key.kind, c.button) {
                 continue;
             }
             let s = PointerSample {
                 key: c.key,
                 phase: PointerPhase::Down,
-                button: 0,
-                buttons: 1,
+                button: c.button,
+                buttons: 1 << c.button.min(15),
                 x: c.pos[0],
                 y: c.pos[1],
-                primary: false,
+                primary: c.primary,
                 modifiers,
                 timestamp: ts,
                 ext: None,
@@ -425,7 +511,7 @@ impl GestureEngineState {
         let groups = node.groups;
         for (g, pos) in node
             .ancestors(inst.parent, inst.position)
-            .collect_fixed::<8>()
+            .collect_fixed::<MAX_GRAPH_GROUPS>()
             .into_iter()
             .flatten()
         {

@@ -1,6 +1,8 @@
 //! Every typed gesture event survives the 64-byte `NvEvent` (ingress-validated) unchanged.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, NvGesturePhase, NvGestureTouchPhase, TimestampUs};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, NodeId, NvGesturePhase, NvGestureTouchPhase, TimestampUs,
+};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::{
     CustomEvent, CustomGesturePayload, GestureCommon, GestureEvent, GestureHandle, GestureTarget,

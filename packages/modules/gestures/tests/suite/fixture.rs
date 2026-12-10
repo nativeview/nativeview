@@ -357,6 +357,7 @@ pub struct TestHost<'a> {
     pub store: &'a NodeStore,
     pub hit: Option<NodeId>,
     pub scroll_pending: bool,
+    pub viewport: [f32; 2],
     pub requests: &'a mut Requests,
 }
 
@@ -371,7 +372,7 @@ impl GestureHost for TestHost<'_> {
         self.hit
     }
     fn viewport(&self) -> [f32; 2] {
-        [800.0, 600.0]
+        self.viewport
     }
     fn scroll_pending(&self, _key: PointerKey) -> bool {
         self.scroll_pending
@@ -398,6 +399,8 @@ pub struct Direct {
     pub out: EventBatchBuf,
     pub requests: Requests,
     pub scroll_pending: bool,
+    /// The surface size the host reports.
+    pub viewport: [f32; 2],
     pub log: Vec<(NodeId, u16, GestureEvent)>,
 }
 
@@ -418,6 +421,7 @@ impl Direct {
             out: EventBatchBuf::with_capacity(64, 1024),
             requests: Requests::default(),
             scroll_pending: false,
+            viewport: [800.0, 600.0],
             log: Vec::with_capacity(256),
         }
     }
@@ -470,6 +474,7 @@ impl Direct {
             store: &self.store,
             hit,
             scroll_pending: self.scroll_pending,
+            viewport: self.viewport,
             requests: &mut self.requests,
         };
         self.engine.on_pointer(&mut host, &s, &mut self.out);
@@ -486,6 +491,7 @@ impl Direct {
             store: &self.store,
             hit: None,
             scroll_pending: false,
+            viewport: self.viewport,
             requests: &mut self.requests,
         };
         self.engine.tick(&mut host, now_ms, &mut self.out);

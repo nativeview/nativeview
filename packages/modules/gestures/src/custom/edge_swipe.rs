@@ -2,7 +2,7 @@
 //! inwards (back navigation, opening a drawer).
 
 use nativeview_abi::define_bitflags;
-use nativeview_engine::ext::gesture::PointerSample;
+use nativeview_engine::ext::gesture::{GestureState, PointerSample};
 use nativeview_engine::tracker::PointerKey;
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
@@ -38,7 +38,6 @@ pub struct EdgeSwipeRecognizer {
     edge: ScreenEdge,
     start: [f32; 2],
     inward: f32,
-    active: bool,
     velocity: VelocityTracker,
     last_inward: f32,
 }
@@ -50,7 +49,6 @@ impl Default for EdgeSwipeRecognizer {
             edge: ScreenEdge::empty(),
             start: [0.0; 2],
             inward: 0.0,
-            active: false,
             velocity: VelocityTracker::new(VelocityTrackerConfig::DRAG),
             last_inward: 0.0,
         }
@@ -87,6 +85,10 @@ impl EdgeSwipeRecognizer {
             Self::DEFAULT_MARGIN_DP
         };
         let [w, h] = cx.viewport;
+        // Without a surface size (or outside it) there is no edge to start from.
+        if !(w > 0.0 && h > 0.0 && (0.0..=w).contains(&x) && (0.0..=h).contains(&y)) {
+            return None;
+        }
         [
             (ScreenEdge::LEFT, x <= m),
             (ScreenEdge::RIGHT, x >= w - m),
@@ -128,7 +130,7 @@ impl GestureRecognizer for EdgeSwipeRecognizer {
 
     fn on_pointer_down(&mut self, cx: &mut RecognizerCx, s: &PointerSample) -> GestureAction {
         if self.key.is_some() {
-            return if self.active {
+            return if cx.state == GestureState::Active {
                 GestureAction::None
             } else {
                 GestureAction::Fail
@@ -156,7 +158,7 @@ impl GestureRecognizer for EdgeSwipeRecognizer {
         self.velocity.record_at(inward - self.last_inward, ts);
         self.last_inward = inward;
         self.inward = inward;
-        if self.active {
+        if cx.state == GestureState::Active {
             return GestureAction::Update(self.payload(ts));
         }
         let slop = cx.slop(s.key.kind);
@@ -165,18 +167,17 @@ impl GestureRecognizer for EdgeSwipeRecognizer {
         if inward < -slop || (sideways > slop && sideways > inward) {
             GestureAction::Fail
         } else if inward >= activation {
-            self.active = true;
             GestureAction::Activate(self.payload(ts))
         } else {
             GestureAction::None
         }
     }
 
-    fn on_pointer_up(&mut self, _cx: &mut RecognizerCx, s: &PointerSample) -> GestureAction {
+    fn on_pointer_up(&mut self, cx: &mut RecognizerCx, s: &PointerSample) -> GestureAction {
         if self.key != Some(s.key) {
             return GestureAction::None;
         }
-        if self.active {
+        if cx.state == GestureState::Active {
             GestureAction::End(self.payload(s.timestamp.0 / 1_000))
         } else {
             GestureAction::Fail

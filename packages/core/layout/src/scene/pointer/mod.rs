@@ -187,7 +187,8 @@ pub struct PointerProbe {
     pub capture: Option<NodeId>,
     /// `Down`: the declarative `capture_on_primary_down` owner of the hit.
     pub owner: Option<NodeId>,
-    /// Primary `Down`: the top-layer decision (its closes are already in the output batch).
+    /// Primary `Down`: the top-layer decision (its closes are already in the output batch); any
+    /// other `Down` while a modal is open: the modal-barrier decision (no closes).
     pub press: Option<TopLayerPress>,
     /// Primary `Down` on an overlay scrollbar thumb/track when `overlay_scrollbars` is enabled.
     pub(super) scrollbar_hit: Option<ScrollbarHit>,
@@ -256,38 +257,45 @@ impl PointerProbe {
         if hits {
             probe.hit = hit.hit_interaction(store, x, y);
         }
+        let down = phase == InteractionEvent::PointerDown;
+        let primary = begins && tracker.pointers().would_be_primary(key);
+        let modal = down && scene.topmost_modal().is_some();
+        // One painted probe per `Down` serves focus, the top layer and the gesture engine.
+        let painted = if primary || modal || (down && scene.gesture_engine.is_some()) {
+            hit.hit_painted(store, x, y)
+        } else {
+            None
+        };
         if begins {
             probe.owner = probe
                 .hit
                 .and_then(|h| nativeview_engine::ext::input::capture_owner(store, h))
                 .filter(|&o| !scene.is_subtree_disabled(store, o));
-            if tracker.pointers().would_be_primary(key) {
-                probe.painted = hit.hit_painted(store, x, y);
-                let press = scene.top_layer_press_at(store, probe.painted, |ro| hit.overlay_contains(store, ro, x, y));
-                for node in press.light_dismissed(scene.open_overlays()) {
-                    out.push_custom_with_flags(ev.surface(), node, ev.timestamp(), "close", &[], EventFlags::NO_BUBBLE);
-                }
-                probe.press = Some(press);
-                if scene.overlay_scrollbars && !press.modal_barrier {
-                    probe.scrollbar_hit = scene.probe_scrollbar_hit_with_overrides(
-                        store,
-                        probe.painted,
-                        x,
-                        y,
-                        |id, base| hit.resolve_transform(id, base),
-                        |id, base| hit.resolve_rect(id, base),
-                    );
-                }
+        }
+        if primary {
+            probe.painted = painted;
+            let press = scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y));
+            for node in press.light_dismissed(scene.open_overlays()) {
+                out.push_custom_with_flags(ev.surface(), node, ev.timestamp(), "close", &[], EventFlags::NO_BUBBLE);
             }
-        } else if phase == InteractionEvent::PointerDown
-            && probe.button == 2
-            && scene.topmost_modal().is_some()
-        {
-            let painted = hit.hit_painted(store, x, y);
+            probe.press = Some(press);
+            if scene.overlay_scrollbars && !press.modal_barrier {
+                probe.scrollbar_hit = scene.probe_scrollbar_hit_with_overrides(
+                    store,
+                    painted,
+                    x,
+                    y,
+                    |id, base| hit.resolve_transform(id, base),
+                    |id, base| hit.resolve_rect(id, base),
+                );
+            }
+        } else if modal {
+            // A second contact or another button behind a modal is barred too (no light dismiss:
+            // only the primary press dismisses).
             probe.press = Some(scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)));
         }
-        if phase == InteractionEvent::PointerDown && scene.gesture_engine.is_some() {
-            probe.engine_painted = probe.painted.or_else(|| hit.hit_painted(store, x, y));
+        if down && scene.gesture_engine.is_some() {
+            probe.engine_painted = painted;
         }
         Some(probe)
     }

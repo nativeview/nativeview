@@ -1,7 +1,7 @@
 //! [`TwoFingerTapRecognizer`]: two contacts down together and lifted quickly without moving
 //! (zoom out on a map, undo).
 
-use nativeview_engine::ext::gesture::PointerSample;
+use nativeview_engine::ext::gesture::{GestureState, PointerSample};
 use nativeview_engine::tracker::PointerKey;
 
 use super::{CustomGesturePayload, GestureAction, GestureRecognizer, RecognizerCx};
@@ -9,7 +9,8 @@ use crate::config::{CustomConfig, PointerFilter, PointerKinds};
 use crate::handle::RecognizerKindId;
 
 /// Recognizes exactly two contacts that both go down, stay within the slop and all lift within
-/// `max_duration_ms` of the first down.
+/// `max_duration_ms` of the first down (a deadline: a longer hold fails it at once, unblocking
+/// the gestures that wait for it).
 ///
 /// Parameters ([`TwoFingerTapRecognizer::config`]): `[max_duration_ms, max_distance_dp, 0, 0]`
 /// (`0` = 300 ms / the OS slop). It completes on the last release with
@@ -39,6 +40,13 @@ impl TwoFingerTapRecognizer {
         }
     }
 
+    fn max_ms(cx: &RecognizerCx) -> u32 {
+        match cx.params[0] {
+            0 => Self::DEFAULT_MAX_DURATION_MS,
+            ms => ms,
+        }
+    }
+
     fn index(&self, key: PointerKey) -> Option<usize> {
         self.contacts
             .iter()
@@ -55,7 +63,7 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
         *self = Self::default();
     }
 
-    fn on_pointer_down(&mut self, _cx: &mut RecognizerCx, s: &PointerSample) -> GestureAction {
+    fn on_pointer_down(&mut self, cx: &mut RecognizerCx, s: &PointerSample) -> GestureAction {
         match self.contacts {
             [None, _] => {
                 *self = Self {
@@ -63,6 +71,7 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
                     lifted: 0,
                     start_ms: s.timestamp.0 / 1_000,
                 };
+                cx.set_deadline(Self::max_ms(cx));
                 GestureAction::Begin
             }
             // The second contact must land before the first lifts.
@@ -103,11 +112,7 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
             return GestureAction::None;
         }
         let elapsed = (s.timestamp.0 / 1_000).saturating_sub(self.start_ms);
-        let max = match cx.params[0] {
-            0 => Self::DEFAULT_MAX_DURATION_MS,
-            ms => ms,
-        };
-        if elapsed > u64::from(max) {
+        if elapsed > u64::from(Self::max_ms(cx)) {
             return GestureAction::Fail;
         }
         GestureAction::End(CustomGesturePayload::from_f32([
@@ -120,6 +125,14 @@ impl GestureRecognizer for TwoFingerTapRecognizer {
     fn on_pointer_cancel(&mut self, _cx: &mut RecognizerCx, key: PointerKey) -> GestureAction {
         if self.index(key).is_some() {
             GestureAction::Cancel
+        } else {
+            GestureAction::None
+        }
+    }
+
+    fn on_deadline(&mut self, cx: &mut RecognizerCx, _now_ms: u64) -> GestureAction {
+        if cx.state == GestureState::Began {
+            GestureAction::Fail
         } else {
             GestureAction::None
         }

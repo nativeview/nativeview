@@ -9,8 +9,9 @@ use nativeview_tables::tables::TouchAction;
 use crate::graph::{GestureGraphRes, GestureGraphView};
 
 word_flags! {
-    /// What a node's gesture graph contains: the engine skips nodes without gestures in O(1) and
-    /// derives the node's CSS `touch-action` from it ([`derived_touch_action`]).
+    /// What a node's gesture graph claims from touch input (recognizer bits come from leaves
+    /// that accept touch only), from which the node's CSS `touch-action` follows
+    /// ([`derived_touch_action`]).
     pub struct GestureNodeFlags(u16) {
         /// A single tap.
         const HAS_TAP = 1 << 0;

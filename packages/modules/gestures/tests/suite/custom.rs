@@ -2,14 +2,15 @@
 //! `TwoFingerTapRecognizer`), an app-registered kind, registry limits, and `Manual` recognizers
 //! driven by `GestureCommand`s.
 
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{PointerPhase as Ph, PointerSample};
 use nativeview_engine::tracker::PointerKey;
 use nativeview_gestures::{
     CUSTOM_INSTANCES_PER_KIND, CommandAction, CustomConfig, CustomGesturePayload,
     EdgeSwipeRecognizer, GestureAction, GestureEngineState, GestureEvent, GestureRecognizer,
-    GestureSpec, GestureStateManager, MAX_CUSTOM_KINDS, ManualConfig, NodeGestures, PointerFilter,
-    RecognizerCx, RecognizerKindId, RecognizerRegistry, RegistryError, ScreenEdge,
-    TwoFingerTapRecognizer,
+    GestureSpec, GestureState, GestureStateManager, LongPressConfig, MAX_CUSTOM_KINDS,
+    ManualConfig, NodeGestures, PointerFilter, RecognizerCx, RecognizerKindId, RecognizerRegistry,
+    RegistryError, ScreenEdge, TwoFingerTapRecognizer,
 };
 use nativeview_store::NodeId;
 
@@ -158,7 +159,6 @@ fn a_two_finger_tap_fails_when_slow_moved_crowded_or_staggered() {
 #[derive(Default)]
 struct ThreeFinger {
     down: u8,
-    active: bool,
 }
 
 impl ThreeFinger {
@@ -176,26 +176,23 @@ impl GestureRecognizer for ThreeFinger {
         self.down += 1;
         match self.down {
             1 => GestureAction::Begin,
-            3 => {
-                self.active = true;
-                GestureAction::Activate(CustomGesturePayload([
-                    cx.pointer_count as u32,
-                    cx.params[0],
-                    0,
-                ]))
-            }
+            3 => GestureAction::Activate(CustomGesturePayload([
+                cx.pointer_count as u32,
+                cx.params[0],
+                0,
+            ])),
             _ => GestureAction::None,
         }
     }
-    fn on_pointer_move(&mut self, _cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
-        if self.active {
+    fn on_pointer_move(&mut self, cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
+        if cx.state == GestureState::Active {
             GestureAction::Update(CustomGesturePayload([9, 9, 9]))
         } else {
             GestureAction::None
         }
     }
     fn on_pointer_up(&mut self, cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
-        match (cx.pointer_count, self.active) {
+        match (cx.pointer_count, cx.state == GestureState::Active) {
             (0, true) => GestureAction::End(CustomGesturePayload::default()),
             (0, false) => GestureAction::Fail,
             _ => GestureAction::None,
@@ -400,4 +397,165 @@ fn a_manual_recognizer_reports_touches_and_follows_commands() {
     }));
     d.tick(10);
     assert!(d.engine.is_idle() && !q.is_pending());
+}
+
+#[test]
+fn an_edge_swipe_needs_a_surface_and_a_start_inside_it() {
+    let mut d = Direct::new();
+    d.set(
+        d.a,
+        NodeGestures::new().gesture(EdgeSwipeRecognizer::config(
+            ScreenEdge::LEFT | ScreenEdge::RIGHT | ScreenEdge::TOP | ScreenEdge::BOTTOM,
+            0.0,
+            0.0,
+        )),
+    );
+    d.viewport = [0.0, 0.0];
+    d.touch(Ph::Down, 1, 0, [5.0, 5.0], d.a);
+    d.touch(Ph::Up, 1, 20, [5.0, 5.0], d.a);
+    assert!(d.phases(d.a).is_empty(), "no surface size, no edge");
+    d.viewport = [800.0, 600.0];
+    d.touch(Ph::Down, 1, 100, [-4.0, 300.0], d.a);
+    d.touch(Ph::Up, 1, 120, [-4.0, 300.0], d.a);
+    assert!(d.phases(d.a).is_empty(), "a contact outside the surface");
+    d.touch(Ph::Down, 1, 200, [804.0, 300.0], d.a);
+    d.touch(Ph::Up, 1, 220, [804.0, 300.0], d.a);
+    assert!(d.phases(d.a).is_empty());
+    d.touch(Ph::Down, 1, 300, [796.0, 300.0], d.a);
+    assert_eq!(d.phases(d.a), [(0, P::Began)]);
+}
+
+#[test]
+fn a_custom_recognizer_sees_whether_its_activation_won() {
+    // The edge swipe wants to activate while a long press it yields to still decides: it stays
+    // `Began`, so a second contact still fails it.
+    let mut f = Fx::new();
+    f.one(
+        NodeId::ROOT,
+        GestureSpec::exclusive([
+            GestureSpec::long_press(
+                LongPressConfig::new()
+                    .min_duration_ms(1_000)
+                    .max_distance_dp(500.0),
+            ),
+            GestureSpec::custom(EdgeSwipeRecognizer::config(ScreenEdge::LEFT, 0.0, 0.0)),
+        ]),
+    );
+    f.touch(Down, 1, 0, 6.0, 300.0);
+    f.drag(1, 0, [6.0, 300.0], [66.0, 300.0], 4);
+    assert_eq!(f.phases(NodeId::ROOT), [(0, P::Began), (1, P::Began)]);
+    f.touch(Down, 2, 100, 200.0, 300.0);
+    assert_eq!(
+        f.phases(NodeId::ROOT),
+        [(1, P::Failed)],
+        "the second contact fails the swipe that never activated"
+    );
+}
+
+/// Activates 100 ms (frame clock) after the first frame following its down, through its own
+/// frame demand alone (no deadline); a callback before that fails it.
+#[derive(Default)]
+struct Delayed {
+    began: bool,
+    due_ms: Option<u64>,
+}
+
+impl Delayed {
+    const KIND: RecognizerKindId = RecognizerKindId::of("test.delayed");
+}
+
+impl GestureRecognizer for Delayed {
+    fn kind_id(&self) -> RecognizerKindId {
+        Self::KIND
+    }
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+    fn on_pointer_down(&mut self, _cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
+        self.began = true;
+        GestureAction::Begin
+    }
+    fn on_pointer_move(&mut self, _cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
+        GestureAction::None
+    }
+    fn on_pointer_up(&mut self, _cx: &mut RecognizerCx, _s: &PointerSample) -> GestureAction {
+        GestureAction::Fail
+    }
+    fn on_pointer_cancel(&mut self, _cx: &mut RecognizerCx, _key: PointerKey) -> GestureAction {
+        GestureAction::Cancel
+    }
+    fn on_deadline(&mut self, cx: &mut RecognizerCx, now_ms: u64) -> GestureAction {
+        match self.due_ms {
+            None => {
+                self.due_ms = Some(now_ms + 100);
+                GestureAction::None
+            }
+            Some(due) if now_ms >= due && cx.state == GestureState::Began => {
+                GestureAction::Activate(CustomGesturePayload::default())
+            }
+            Some(_) => GestureAction::Fail,
+        }
+    }
+    fn demand(&self, now_ms: u64) -> TickDemand {
+        match (self.began, self.due_ms) {
+            (false, _) => TickDemand::Idle,
+            (true, Some(due)) if now_ms < due => TickDemand::AfterMs((due - now_ms) as u32),
+            (true, _) => TickDemand::NextFrame,
+        }
+    }
+}
+
+#[test]
+fn a_custom_frame_demand_calls_back_only_when_due() {
+    let mut d = Direct::new();
+    d.engine
+        .registry_mut()
+        .register(|| Box::new(Delayed::default()))
+        .unwrap();
+    d.set(
+        d.a,
+        NodeGestures::new().gesture(CustomConfig {
+            kind_id: Delayed::KIND,
+            params: [0; 4],
+            pointers: PointerFilter::DEFAULT,
+        }),
+    );
+    d.touch(Ph::Down, 1, 5, [10.0, 10.0], d.a);
+    assert_eq!(d.phases(d.a), [(0, P::Began)]);
+    assert_eq!(d.engine.demand(1_000), TickDemand::NextFrame);
+    d.tick(1_000);
+    assert_eq!(d.engine.demand(1_050), TickDemand::AfterMs(50));
+    d.tick(1_050);
+    assert!(d.phases(d.a).is_empty(), "scheduled, not due: no callback");
+    d.tick(1_100);
+    let log = std::mem::take(&mut d.log);
+    let [(_, 0, GestureEvent::Custom(c))] = log[..] else {
+        panic!("{log:?}")
+    };
+    assert_eq!(c.common.phase, P::Active);
+    assert_eq!(
+        c.common.timestamp.0,
+        5_000 + 100_000,
+        "event time: the down plus the frame time since the first frame after it"
+    );
+}
+
+#[test]
+fn a_held_two_finger_tap_fails_on_time() {
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        GestureSpec::exclusive([
+            GestureSpec::custom(TwoFingerTapRecognizer::config(200, 0.0)),
+            GestureSpec::pinch(nativeview_gestures::PinchConfig::new()),
+        ]),
+    );
+    f.touch(Down, 1, 0, 550.0, 150.0);
+    f.touch(Down, 2, 10, 650.0, 150.0);
+    f.take();
+    f.tick(10);
+    f.tick(199);
+    assert!(f.phases(f.canvas).is_empty());
+    f.tick(210);
+    assert_eq!(f.phases(f.canvas), [(0, P::Failed)]);
 }

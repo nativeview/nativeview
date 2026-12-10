@@ -110,6 +110,14 @@ impl PointerFilter {
         }
     }
 
+    /// Whether a contact of `kind` pressed with W3C `button` qualifies (touch is always button
+    /// `0`).
+    #[inline]
+    pub const fn accepts(self, kind: PointerType, button: u8) -> bool {
+        self.kinds.accepts(kind)
+            && (matches!(kind, PointerType::Touch) || self.buttons.accepts(button))
+    }
+
     pub(crate) const fn is_valid(self) -> bool {
         !self.kinds.is_empty()
             && self.min_pointers >= 1
@@ -415,15 +423,16 @@ impl PanConfig {
         self
     }
 
-    /// Whether the pan can activate horizontally / vertically (`(x, y)`).
+    /// Whether the pan can activate horizontally / vertically (`(x, y)`): along an axis with an
+    /// active offset, or by travel (`min_distance_dp`, or no active offset at all) along an axis
+    /// without a fail offset.
     pub const fn axes(&self) -> (bool, bool) {
-        match (
-            self.active_offset_x.is_some(),
-            self.active_offset_y.is_some(),
-        ) {
-            (false, false) => (self.fail_offset_x.is_none(), self.fail_offset_y.is_none()),
-            set => set,
-        }
+        let by_travel = self.min_distance_dp > 0.0
+            || (self.active_offset_x.is_none() && self.active_offset_y.is_none());
+        (
+            self.active_offset_x.is_some() || (by_travel && self.fail_offset_x.is_none()),
+            self.active_offset_y.is_some() || (by_travel && self.fail_offset_y.is_none()),
+        )
     }
 }
 

@@ -19,6 +19,8 @@ pub(crate) struct SwipeRec {
     direction: SwipeDirection,
     release: [f32; 2],
     kind: PointerType,
+    /// Most contacts down at once.
+    max_count: u8,
 }
 
 impl SwipeRec {
@@ -32,6 +34,7 @@ impl SwipeRec {
             direction: SwipeDirection::empty(),
             release: [0.0; 2],
             kind: PointerType::Touch,
+            max_count: 0,
         }
     }
 
@@ -41,34 +44,39 @@ impl SwipeRec {
         self.last = at;
     }
 
+    /// Moves the anchors by the centroid jump of a joining or leaving contact (no travel).
+    fn reanchor(&mut self, c: [f32; 2]) {
+        let shift = [c[0] - self.last[0], c[1] - self.last[1]];
+        self.start = [self.start[0] + shift[0], self.start[1] + shift[1]];
+        self.last = c;
+    }
+
     pub(crate) fn down(&mut self, cx: &mut StepCx<'_>) -> Step {
         let Some(c) = cx.centroid() else {
             return Step::None;
         };
-        match cx.state {
+        self.max_count = self.max_count.max(cx.count());
+        match cx.rc.state {
             GestureState::Undetermined => {
                 *self = Self {
                     start: c,
                     last: c,
                     start_ms: cx.ms(),
+                    kind: cx.kind(),
+                    max_count: cx.count(),
                     ..Self::new(self.cfg)
                 };
-                self.kind = cx
-                    .pointers
-                    .iter(cx.ptrs)
-                    .next()
-                    .map_or(PointerType::Touch, |(_, p)| p.key.kind);
                 for v in &mut self.velocity {
                     v.start(cx.ms());
+                }
+                if self.cfg.max_duration_ms > 0 {
+                    cx.rc.set_deadline(self.cfg.max_duration_ms);
                 }
                 Step::Begin
             }
             GestureState::Began if cx.count() > self.cfg.pointers.max_pointers => Step::Fail,
             _ => {
-                // Re-anchor so a joining contact does not read as travel.
-                let shift = [c[0] - self.last[0], c[1] - self.last[1]];
-                self.start = [self.start[0] + shift[0], self.start[1] + shift[1]];
-                self.last = c;
+                self.reanchor(c);
                 Step::None
             }
         }
@@ -80,7 +88,7 @@ impl SwipeRec {
     }
 
     pub(crate) fn moved(&mut self, cx: &mut StepCx<'_>) -> Step {
-        if cx.state != GestureState::Began {
+        if cx.rc.state != GestureState::Began {
             return Step::None;
         }
         if let Some(c) = cx.centroid() {
@@ -94,7 +102,12 @@ impl SwipeRec {
     }
 
     pub(crate) fn up(&mut self, cx: &mut StepCx<'_>, s: &PointerSample) -> Step {
-        if cx.state != GestureState::Began || cx.count() > 0 {
+        if cx.rc.state != GestureState::Began {
+            return Step::None;
+        }
+        if let Some(c) = cx.centroid() {
+            // A staggered multi-finger release: the centroid jump is no velocity.
+            self.reanchor(c);
             return Step::None;
         }
         self.track([s.x, s.y], cx.ms());
@@ -134,6 +147,7 @@ impl SwipeRec {
         let min_d = cx.distance_or_slop(self.cfg.min_distance_dp, self.kind);
         // Travel must point the same way as the velocity.
         let ok = self.cfg.directions.contains(dir)
+            && self.max_count >= self.cfg.pointers.min_pointers
             && speed.abs() >= min_v
             && travel * speed.signum() >= min_d
             && !self.too_long(cx);
@@ -142,6 +156,15 @@ impl SwipeRec {
             Step::Finish
         } else {
             Step::Fail
+        }
+    }
+
+    /// `max_duration_ms` passed before the release.
+    pub(crate) fn deadline(&mut self, cx: &mut StepCx<'_>) -> Step {
+        if cx.rc.state == GestureState::Began {
+            Step::Fail
+        } else {
+            Step::None
         }
     }
 

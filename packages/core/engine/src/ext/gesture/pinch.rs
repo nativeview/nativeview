@@ -202,6 +202,19 @@ impl PinchTransformRecognizer {
         self.rotation_rad = 0.0;
     }
 
+    /// Keeps the tracked contacts but restarts recognition from them: `Armed` (re-anchored,
+    /// cumulative scale and rotation reset) with `>= 2` contacts, else `Idle`.
+    pub fn rearm(&mut self) {
+        if self.len >= 2 {
+            self.reanchor(false);
+            self.phase = PinchPhase::Armed;
+        } else {
+            self.phase = PinchPhase::Idle;
+            self.scale = 1.0;
+            self.rotation_rad = 0.0;
+        }
+    }
+
     /// Records a contact down at `pos`. When `touch_action` disallows `PINCH_ZOOM`, cancels any
     /// armed/active gesture and ignores the contact.
     pub fn pointer_down(

@@ -280,17 +280,23 @@ fn validate(words: &[u32]) -> bool {
         return false;
     }
     let view = GestureGraphView(words);
-    let mut roots = 0;
+    let mut children = Children::default();
     for i in 0..g {
         let w = words[HEADER_WORDS + i];
         let Some(grp) = decode_group(w) else {
             return false;
         };
-        // Parents first: a group's parent precedes it, so the tree is acyclic and shallow.
-        if w >> 25 != 0 || (grp.parent != NO_PARENT && grp.parent as usize >= i) {
+        // Parents first: a group's parent precedes it, so the tree is acyclic and shallow. Only
+        // the root (group 0) may be the implicit `Race` of several top-level gestures.
+        let implicit_ok =
+            !grp.implicit || (i == 0 && grp.parent == NO_PARENT && grp.op == Composition::Race);
+        if w >> 25 != 0
+            || !implicit_ok
+            || (grp.parent != NO_PARENT && grp.parent as usize >= i)
+            || !children.add(grp.parent, grp.position)
+        {
             return false;
         }
-        roots += usize::from(grp.parent == NO_PARENT);
     }
     for i in 0..l {
         let at = HEADER_WORDS + g + i * LEAF_WORDS;
@@ -305,13 +311,13 @@ fn validate(words: &[u32]) -> bool {
         if !canonical
             || !leaf.recognizer.is_valid()
             || (leaf.parent != NO_PARENT && leaf.parent as usize >= g)
+            || !children.add(leaf.parent, leaf.position)
         {
             return false;
         }
-        roots += usize::from(leaf.parent == NO_PARENT);
     }
     let relations_at = HEADER_WORDS + g + l * LEAF_WORDS;
-    roots == 1
+    children.complete(g)
         && (0..r).all(|i| {
             let w0 = words[relations_at + i * RELATION_WORDS];
             w0 >> 16 == 0
@@ -319,4 +325,37 @@ fn validate(words: &[u32]) -> bool {
                     .relation(i)
                     .is_some_and(|rel| (rel.source as usize) < l && !rel.target.is_none())
         })
+}
+
+/// Child positions seen per group (and for the root), checking that every group's children
+/// occupy exactly `0..count` and the root holds exactly one element.
+#[derive(Default)]
+struct Children {
+    root: u16,
+    groups: [u16; MAX_GRAPH_GROUPS],
+}
+
+impl Children {
+    /// Records child `position` of `parent`; `false` on an out-of-range or repeated position.
+    fn add(&mut self, parent: u8, position: u8) -> bool {
+        let mask = if parent == NO_PARENT {
+            &mut self.root
+        } else {
+            &mut self.groups[parent as usize]
+        };
+        let Some(bit) = 1u16.checked_shl(u32::from(position)) else {
+            return false;
+        };
+        if position as usize >= MAX_GRAPH_LEAVES || *mask & bit != 0 {
+            return false;
+        }
+        *mask |= bit;
+        true
+    }
+
+    /// One root at position `0`; each of the `g` groups non-empty with contiguous positions.
+    fn complete(&self, g: usize) -> bool {
+        let contiguous = |m: u16| m != 0 && m & m.wrapping_add(1) == 0;
+        self.root == 1 && self.groups[..g].iter().all(|&m| contiguous(m))
+    }
 }

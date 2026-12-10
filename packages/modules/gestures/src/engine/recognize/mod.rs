@@ -49,10 +49,8 @@ pub(crate) enum Step {
 
 /// What a recognizer sees during one sample.
 pub(crate) struct StepCx<'a> {
-    /// Settings, viewport, deadline requests.
+    /// Settings, viewport, the instance's state before the step, deadline requests.
     pub(crate) rc: RecognizerCx,
-    /// The instance's state before the step.
-    pub(crate) state: GestureState,
     /// The contacts the instance tracks after the sample (a released contact is gone).
     pub(crate) ptrs: u16,
     pub(crate) pointers: &'a PointerTable,
@@ -95,7 +93,13 @@ impl StepCx<'_> {
 
     #[inline]
     pub(crate) fn live(&self) -> bool {
-        self.state.is_live()
+        self.rc.state.is_live()
+    }
+
+    /// The device of the first tracked contact.
+    #[inline]
+    pub(crate) fn kind(&self) -> PointerType {
+        self.pointers.kind_of(self.ptrs)
     }
 }
 
@@ -163,7 +167,7 @@ impl Rec {
             Self::Pan(r) => r.down(cx),
             Self::Swipe(r) => r.down(cx),
             Self::Transform(r) => r.down(cx, s),
-            Self::Manual if cx.state == GestureState::Undetermined => Step::Begin,
+            Self::Manual if cx.rc.state == GestureState::Undetermined => Step::Begin,
             Self::Manual => Step::Touch,
             Self::Custom(_) => Step::None,
         }
@@ -185,10 +189,10 @@ impl Rec {
         match self {
             Self::Tap(r) => r.up(cx, s),
             Self::LongPress(r) => r.up(cx),
-            Self::Pan(r) => r.up(cx),
+            Self::Pan(r) => r.up(cx, s),
             Self::Swipe(r) => r.up(cx, s),
             Self::Transform(r) => r.up(cx, s),
-            Self::Manual => match (cx.state, cx.count()) {
+            Self::Manual => match (cx.rc.state, cx.count()) {
                 (GestureState::Began, 0) => Step::Fail,
                 (GestureState::Active, 0) => Step::End,
                 (s, _) if s.is_live() => Step::Touch,
@@ -210,6 +214,7 @@ impl Rec {
             Self::Tap(r) => r.deadline(cx),
             Self::LongPress(r) => r.deadline(cx),
             Self::Pan(r) => r.deadline(cx),
+            Self::Swipe(r) => r.deadline(cx),
             _ => Step::None,
         }
     }

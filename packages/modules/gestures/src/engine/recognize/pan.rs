@@ -2,7 +2,8 @@
 //! so the translation never jumps. Activation follows React Native Gesture Handler: fail offsets
 //! first, then active offsets / the minimum distance, a long-press hold, or an explicit command.
 
-use nativeview_engine::ext::gesture::GestureState;
+use nativeview_abi::TimestampUs;
+use nativeview_engine::ext::gesture::{GestureState, PointerSample};
 use nativeview_engine::tracker::PointerType;
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
@@ -42,20 +43,37 @@ impl PanRec {
         }
     }
 
+    /// A fresh pan anchored at `centroid` (a first down, or an app `Begin` command).
+    pub(crate) fn restart(
+        &mut self,
+        centroid: Option<[f32; 2]>,
+        kind: PointerType,
+        ts: TimestampUs,
+    ) {
+        let ms = ts.0 / 1_000;
+        *self = Self {
+            anchor: centroid.unwrap_or_default(),
+            kind,
+            last_ms: ms,
+            ..Self::new(self.cfg)
+        };
+        for v in &mut self.velocity {
+            v.start(ms);
+        }
+    }
+
+    /// The hold passed and enough contacts are down.
+    fn hold_activates(&self, cx: &StepCx<'_>) -> bool {
+        self.held
+            && cx.rc.state == GestureState::Began
+            && !self.cfg.manual_activation
+            && cx.count() >= self.cfg.pointers.min_pointers
+    }
+
     pub(crate) fn down(&mut self, cx: &mut StepCx<'_>) -> Step {
-        match cx.state {
+        match cx.rc.state {
             GestureState::Undetermined => {
-                *self = Self::new(self.cfg);
-                self.reanchor(cx);
-                self.kind = cx
-                    .pointers
-                    .iter(cx.ptrs)
-                    .next()
-                    .map_or(PointerType::Touch, |(_, c)| c.key.kind);
-                self.last_ms = cx.ms();
-                for v in &mut self.velocity {
-                    v.start(cx.ms());
-                }
+                self.restart(cx.centroid(), cx.kind(), cx.ts);
                 if let Some(ms) = self.cfg.activate_after_long_press_ms {
                     cx.rc.set_deadline(ms);
                 }
@@ -64,9 +82,25 @@ impl PanRec {
             GestureState::Began if cx.count() > self.cfg.pointers.max_pointers => Step::Fail,
             _ => {
                 self.reanchor(cx);
-                Step::None
+                // A contact joining after the hold may complete `min_pointers`.
+                if self.hold_activates(cx) {
+                    Step::Activate
+                } else {
+                    Step::None
+                }
             }
         }
+    }
+
+    /// The centroid moved to `c`.
+    fn track(&mut self, c: [f32; 2], ms: u64) {
+        let d = [c[0] - self.anchor[0], c[1] - self.anchor[1]];
+        self.anchor = c;
+        self.translation[0] += d[0];
+        self.translation[1] += d[1];
+        self.last_ms = ms;
+        self.velocity[0].record_at(d[0], ms);
+        self.velocity[1].record_at(d[1], ms);
     }
 
     pub(crate) fn moved(&mut self, cx: &mut StepCx<'_>) -> Step {
@@ -76,14 +110,8 @@ impl PanRec {
         let Some(c) = cx.centroid() else {
             return Step::None;
         };
-        let d = [c[0] - self.anchor[0], c[1] - self.anchor[1]];
-        self.anchor = c;
-        self.translation[0] += d[0];
-        self.translation[1] += d[1];
-        self.last_ms = cx.ms();
-        self.velocity[0].record_at(d[0], cx.ms());
-        self.velocity[1].record_at(d[1], cx.ms());
-        if cx.state == GestureState::Active {
+        self.track(c, cx.ms());
+        if cx.rc.state == GestureState::Active {
             return Step::Update;
         }
         let [tx, ty] = self.translation;
@@ -118,11 +146,24 @@ impl PanRec {
         }
     }
 
-    pub(crate) fn up(&mut self, cx: &mut StepCx<'_>) -> Step {
-        match (cx.state, cx.count()) {
-            (GestureState::Active, 0) => Step::End,
-            (GestureState::Began, 0) => Step::Fail,
-            (GestureState::Active, n) if n < self.cfg.pointers.min_pointers => Step::End,
+    pub(crate) fn up(&mut self, cx: &mut StepCx<'_>, s: &PointerSample) -> Step {
+        let n = cx.count();
+        match cx.rc.state {
+            GestureState::Active if n < self.cfg.pointers.min_pointers => {
+                // A release away from the last move is the last movement (the centroid before the
+                // lift); a release in place adds no zero sample that would damp the velocity.
+                let rest = cx.centroid().unwrap_or_default();
+                let k = f32::from(n);
+                let before = [
+                    (rest[0] * k + s.x) / (k + 1.0),
+                    (rest[1] * k + s.y) / (k + 1.0),
+                ];
+                if before != self.anchor {
+                    self.track(before, cx.ms());
+                }
+                Step::End
+            }
+            GestureState::Began if n == 0 => Step::Fail,
             _ => {
                 self.reanchor(cx);
                 Step::None
@@ -132,8 +173,7 @@ impl PanRec {
 
     pub(crate) fn deadline(&mut self, cx: &mut StepCx<'_>) -> Step {
         self.held = true;
-        let ready = cx.state == GestureState::Began && !self.cfg.manual_activation;
-        if ready && cx.count() >= self.cfg.pointers.min_pointers {
+        if self.hold_activates(cx) {
             Step::Activate
         } else {
             Step::None

@@ -3,9 +3,9 @@
 use nativeview_gestures::{
     CustomConfig, EdgeSwipeRecognizer, GestureGraphRes, GestureHandle, GestureNodeFlags as F,
     GestureSpec, GestureTable, GraphError, LongPressConfig, MAX_GRAPH_LEAVES, NO_PARENT,
-    NodeGestures, OffsetRange, PanConfig, PinchConfig, PointerFilter, Recognizer, RecognizerKindId,
-    RelationKind, RotateConfig, ScreenEdge, SwipeConfig, SwipeDirection, TapConfig, TreePriority,
-    derived_touch_action,
+    NodeGestures, OffsetRange, PanConfig, PinchConfig, PointerFilter, PointerKinds, Recognizer,
+    RecognizerKindId, RelationKind, RotateConfig, ScreenEdge, SwipeConfig, SwipeDirection,
+    TapConfig, TreePriority, derived_touch_action,
 };
 use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
 use nativeview_tables::tables::TouchAction;
@@ -393,6 +393,104 @@ fn ingress_validation_rejects_corrupt_words() {
     assert!(!corrupt(&|c| c[rel] |= 1 << 20));
     assert!(GestureGraphRes::from_words(w.clone()).is_some());
     assert!(GestureGraphRes::from_words(vec![0u32; 4]).is_none());
+}
+
+#[test]
+fn ingress_validation_rejects_malformed_child_positions() {
+    let words = |g: GestureSpec| g.compile().unwrap().graph.unwrap().words().to_vec();
+    let valid = |w: &[u32]| <GestureGraphRes as FlatResource>::validate(w);
+    // One group (word 2), two leaves of 15 words (3.., 18..).
+    let w = words(GestureSpec::exclusive([
+        GestureSpec::tap(TapConfig::new()),
+        GestureSpec::tap(TapConfig::new().count(2)),
+    ]));
+    let with = |at: usize, position: u32| {
+        let mut c = w.clone();
+        c[at] = (c[at] & 0x00FF_FFFF) | position << 24;
+        c
+    };
+    assert!(valid(&w));
+    assert!(!valid(&with(18, 16)), "a position past the leaf limit");
+    assert!(!valid(&with(18, 0xFF)), "a position no shift can address");
+    assert!(!valid(&with(18, 0)), "two children at one position");
+    assert!(!valid(&with(18, 2)), "a gap in the positions");
+    let mut swapped = with(3, 1);
+    swapped[18] &= 0x00FF_FFFF;
+    assert!(valid(&swapped), "any order of contiguous positions");
+    let mut implicit = w.clone();
+    implicit[2] |= 1 << 24;
+    assert!(
+        !valid(&implicit),
+        "only the root race of several gestures is implicit"
+    );
+    let roots = NodeGestures::new()
+        .gesture(TapConfig::new())
+        .gesture(PanConfig::free())
+        .compile()
+        .unwrap();
+    assert!(
+        valid(roots.graph.unwrap().words()),
+        "the implicit root race"
+    );
+    // A single-leaf root sits at position 0.
+    let mut single = words(GestureSpec::tap(TapConfig::new()));
+    assert!(valid(&single));
+    single[2] |= 1 << 24;
+    assert!(!valid(&single));
+    // An empty group: re-parent the nested group's leaves to the root.
+    let mut nested = words(GestureSpec::exclusive([
+        GestureSpec::tap(TapConfig::new()),
+        GestureSpec::simultaneous([
+            GestureSpec::pan(PanConfig::free()),
+            GestureSpec::pinch(PinchConfig::new()),
+        ]),
+    ]));
+    assert!(valid(&nested));
+    // Groups at 2..4, leaves at 4.., 19.., 34...
+    for (at, position) in [(19, 2u32), (34, 3)] {
+        nested[at] = (nested[at] & 0x0000_FFFF) | position << 24;
+    }
+    assert!(!valid(&nested), "group 1 lost its children");
+}
+
+#[test]
+fn mouse_only_gestures_leave_touch_scrolling_alone() {
+    let ta = |g: NodeGestures| derived_touch_action(g.compile().unwrap().flags);
+    let mouse_pan = PanConfig::free().pointer_kinds(PointerKinds::MOUSE);
+    assert_eq!(
+        ta(NodeGestures::new().gesture(mouse_pan)),
+        TouchAction::AUTO
+    );
+    assert_eq!(
+        ta(NodeGestures::new()
+            .gesture(mouse_pan)
+            .gesture(TapConfig::new())),
+        TouchAction::MANIPULATION,
+        "only the touch tap claims anything"
+    );
+    let pen_swipe = SwipeConfig::new(SwipeDirection::HORIZONTAL).pointer_kinds(PointerKinds::PEN);
+    assert_eq!(
+        ta(NodeGestures::new().gesture(pen_swipe)),
+        TouchAction::AUTO
+    );
+}
+
+#[test]
+fn a_minimum_distance_lets_an_offset_pan_activate_on_either_axis() {
+    let pan = PanConfig::new()
+        .active_offset_x(OffsetRange::symmetric(10.0))
+        .min_distance_dp(20.0);
+    assert_eq!(pan.axes(), (true, true));
+    assert_eq!(
+        derived_touch_action(NodeGestures::new().gesture(pan).compile().unwrap().flags),
+        TouchAction::NONE
+    );
+    assert_eq!(
+        PanConfig::horizontal().min_distance_dp(20.0).axes(),
+        (true, false),
+        "the fail offset still rules y out"
+    );
+    assert_eq!(PanConfig::horizontal().axes(), (true, false));
 }
 
 #[test]

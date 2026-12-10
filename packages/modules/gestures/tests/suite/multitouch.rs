@@ -249,3 +249,69 @@ fn a_trackpad_pinch_cancels_the_scroll_and_ignores_nodes_without_pinch() {
     f.trackpad(Magnify, 50, 600.0, 150.0, 1.0, T::Ended);
     assert_eq!(f.phases(f.canvas), [(0, P::End)]);
 }
+
+fn pinches(f: &mut Fx) -> Vec<nativeview_gestures::PinchEvent> {
+    f.take()
+        .iter()
+        .filter_map(|(_, _, e)| match e {
+            GestureEvent::Pinch(p) => Some(*p),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_new_trackpad_stream_cancels_one_whose_end_was_lost() {
+    let mut f = Fx::new();
+    photo(&mut f);
+    f.trackpad(Magnify, 0, 600.0, 150.0, 1.0, T::Began);
+    f.trackpad(Magnify, 16, 600.0, 150.0, 1.5, T::Changed);
+    f.take();
+    // The `Ended` never arrived; the next stream starts from scratch.
+    f.trackpad(Magnify, 500, 600.0, 150.0, 1.0, T::Began);
+    f.trackpad(Magnify, 516, 600.0, 150.0, 1.1, T::Changed);
+    let p = pinches(&mut f);
+    assert_eq!(
+        p.iter().map(|p| p.common.phase).collect::<Vec<_>>(),
+        [P::Cancelled, P::Began, P::Active]
+    );
+    assert!((p[2].scale - 1.1).abs() < 1e-4, "{:?}", p[2]);
+    f.trackpad(Magnify, 532, 600.0, 150.0, 1.0, T::Ended);
+    assert_eq!(
+        pinches(&mut f)
+            .iter()
+            .map(|p| p.common.phase)
+            .collect::<Vec<_>>(),
+        [P::End]
+    );
+}
+
+#[test]
+fn a_trackpad_driven_pinch_takes_no_touch_contact() {
+    let mut f = Fx::new();
+    photo(&mut f);
+    f.trackpad(Magnify, 0, 600.0, 150.0, 1.0, T::Began);
+    f.trackpad(Magnify, 16, 600.0, 150.0, 1.1, T::Changed);
+    f.take();
+    // A finger lands on the canvas mid-stream: the other recognizers take it, the pinch does not.
+    f.touch(Down, 1, 20, 500.0, 100.0);
+    let began: Vec<_> = f.phases(f.canvas);
+    assert!(!began.iter().any(|&(s, _)| s == 0), "{began:?}");
+    f.trackpad(Magnify, 32, 600.0, 150.0, 1.1, T::Changed);
+    let p = pinches(&mut f);
+    assert_eq!(
+        p.iter()
+            .map(|p| (p.common.phase, p.common.pointer_count))
+            .collect::<Vec<_>>(),
+        [(P::Update, 0)]
+    );
+    f.touch(Up, 1, 40, 500.0, 100.0);
+    f.trackpad(Magnify, 48, 600.0, 150.0, 1.0, T::Ended);
+    assert_eq!(
+        pinches(&mut f)
+            .iter()
+            .map(|p| p.common.phase)
+            .collect::<Vec<_>>(),
+        [P::End]
+    );
+}

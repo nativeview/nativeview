@@ -57,6 +57,9 @@ pub(crate) struct AttachedNode {
     pub(crate) graph: ResourceId,
     /// Distance from the root (ancestors have smaller depths).
     pub(crate) depth: u16,
+    /// Connected to the store's root when it attached: leaving the tree then detaches it (a
+    /// host's partial replica store never connects its nodes; only their removal counts there).
+    pub(crate) connected: bool,
     /// Contacts (and trackpad streams) over the node.
     pub(crate) mask: u16,
     /// In the hit chain of the current `Down`.
@@ -175,10 +178,16 @@ impl GestureEngineState {
         let row = store.try_row::<GestureTable>(id)?;
         let graph = store.resource::<GestureGraphRes>(row.graph())?;
         let n = self.nodes.iter().position(Option::is_none)?;
+        // All of the node's recognizers fit, or the node does not attach (a partial graph would
+        // break its composition).
+        if self.pool.iter().filter(|x| x.is_none()).count() < graph.leaf_count() {
+            return None;
+        }
         let mut node = AttachedNode {
             id,
             graph: row.graph(),
             depth,
+            connected: store.is_connected(id),
             mask: 0,
             in_chain: false,
             groups: [NO_GROUP; MAX_GRAPH_GROUPS],
@@ -197,7 +206,7 @@ impl GestureEngineState {
         self.nodes[n] = Some(node);
         for (slot, leaf) in graph.leaves().enumerate() {
             let Some(i) = self.pool.iter().position(Option::is_none) else {
-                break;
+                break; // never: the free slots were counted
             };
             let mut rec = Rec::new(leaf.recognizer);
             if let Rec::Custom(c) = &mut rec {
@@ -250,14 +259,20 @@ impl GestureEngineState {
         let _ = self.deadlines.cancel(i as u32);
     }
 
-    /// Cancels and frees nodes that left the store, lost their gestures or got different ones (a
-    /// detach mid-gesture ends cleanly: `Cancelled`, then `on_finalize(false)`; the next contact
-    /// attaches the new graph).
+    /// Cancels and frees nodes that left the store or the tree they attached in (a detached
+    /// subtree stays live but disconnected), lost their gestures or got different ones (a detach
+    /// mid-gesture ends cleanly: `Cancelled`, then `on_finalize(false)`; the next contact attaches
+    /// the new graph).
     pub(crate) fn sweep_removed<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>) {
         for n in 0..MAX_ATTACHED_NODES {
             let Some(node) = self.nodes[n] else { continue };
             let store = cx.host.store();
-            if store.is_live(node.id)
+            let present = if node.connected {
+                store.is_connected(node.id)
+            } else {
+                store.is_live(node.id)
+            };
+            if present
                 && store
                     .try_row::<GestureTable>(node.id)
                     .is_some_and(|r| r.graph() == node.graph)

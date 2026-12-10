@@ -118,9 +118,17 @@ impl Fx {
 
     /// One raw sample of pointer `(ty, id)` at event time `ms`.
     pub(super) fn send(&mut self, kind: InteractionEvent, ty: u8, id: u32, ms: u64, x: f32, y: f32) -> PointerResolution {
+        self.send_button(kind, ty, id, 0, ms, x, y)
+    }
+
+    /// [`Self::send`] with W3C `button` (and its `buttons` bit while pressed).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn send_button(&mut self, kind: InteractionEvent, ty: u8, id: u32, button: u8, ms: u64, x: f32, y: f32) -> PointerResolution {
         self.raw.clear();
         self.out.clear();
-        self.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(ms * 1_000), event: kind, x, y, pointer_id: id, buttons: 0, pointer_type: ty, flags: EventFlags::EMPTY });
+        let buttons = if kind == InteractionEvent::PointerUp || button == 0 { 0 } else { 1u16 << button };
+        let flags = EventFlags::EMPTY.with_pointer_button(button);
+        self.raw.push_pointer_raw(nativeview_abi::RawPointerInput { surface: S, timestamp: TimestampUs(ms * 1_000), event: kind, x, y, pointer_id: id, buttons, pointer_type: ty, flags });
         let ev = self.raw.as_validated().get(0).expect("one raw sample");
         self.scene.resolve_pointer(&self.store, &ev, &mut self.out).expect("raw pointer sample")
     }

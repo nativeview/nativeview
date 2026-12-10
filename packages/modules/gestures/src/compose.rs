@@ -332,9 +332,17 @@ impl NodeGestures {
     }
 }
 
+/// The leaf's priority bits and, when touch can drive it, its recognizer bits (a mouse- or
+/// pen-only gesture claims nothing from touch scrolling).
 fn leaf_flags(l: &LeafDesc) -> GestureNodeFlags {
     type F = GestureNodeFlags;
+    let touch = l
+        .recognizer
+        .pointers()
+        .kinds
+        .contains(crate::PointerKinds::TOUCH);
     let mut f = match l.recognizer {
+        _ if !touch => F::empty(),
         Recognizer::Tap(c) if c.count > 1 => F::HAS_MULTI_TAP,
         Recognizer::Tap(_) => F::HAS_TAP,
         Recognizer::LongPress(_) => F::HAS_LONG_PRESS,

@@ -3,7 +3,7 @@
 
 use nativeview_abi::TimestampUs;
 use nativeview_engine::ext::gesture::PointerSample;
-use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey};
+use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
 
 use crate::events::{TouchPoint, TouchSnapshot};
 
@@ -25,6 +25,10 @@ pub(crate) struct Contact {
     pub(crate) pos: [f32; 2],
     pub(crate) down: [f32; 2],
     pub(crate) down_ts: TimestampUs,
+    /// W3C button of the down.
+    pub(crate) button: u8,
+    /// The host's primary contact.
+    pub(crate) primary: bool,
     /// The host took the contact (a core scroll / menu won): no recognizer may use it.
     pub(crate) stolen: bool,
 }
@@ -50,6 +54,8 @@ impl PointerTable {
             pos: at,
             down: at,
             down_ts: s.timestamp,
+            button: s.button,
+            primary: s.primary,
             stolen: false,
         });
         Some(i)
@@ -92,6 +98,13 @@ impl PointerTable {
             n += 1;
         }
         (n > 0).then(|| [sx / n as f32, sy / n as f32])
+    }
+
+    /// The device of the first contact of `mask` (touch without any).
+    pub(crate) fn kind_of(&self, mask: u16) -> PointerType {
+        self.iter(mask)
+            .next()
+            .map_or(PointerType::Touch, |(_, c)| c.key.kind)
     }
 
     pub(crate) fn snapshot(&self, mask: u16) -> TouchSnapshot {

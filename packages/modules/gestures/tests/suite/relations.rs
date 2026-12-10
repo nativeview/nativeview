@@ -5,8 +5,8 @@ use nativeview_abi::NV_POINTER_ID_ALL;
 use nativeview_engine::ext::gesture::PointerPhase as Ph;
 use nativeview_engine::tracker::PointerType;
 use nativeview_gestures::{
-    GestureHandle, GestureSpec, MAX_ATTACHED_NODES, NodeGestures, OffsetRange, PanConfig,
-    PinchConfig, TapConfig,
+    GestureHandle, GestureSpec, GestureState, LongPressConfig, MAX_ATTACHED_NODES,
+    MAX_GRAPH_LEAVES, NodeGestures, OffsetRange, PanConfig, PinchConfig, TapConfig,
 };
 use nativeview_store::{ChangeSet, NodeId};
 
@@ -287,5 +287,167 @@ fn deep_trees_attach_at_most_the_pool_capacity() {
         [0.0, 0.0],
         None,
     );
+    assert!(d.engine.is_idle());
+}
+
+/// `(slot, phase)` of `node`'s events, sorted (arbitration order is not part of the contract).
+fn sorted(mut p: Vec<(u16, P)>) -> Vec<(u16, P)> {
+    p.sort_by_key(|&(s, p)| (s, p as u8));
+    p
+}
+
+#[test]
+fn mutual_require_to_fail_competes_instead_of_deadlocking() {
+    let mut f = Fx::new();
+    let (a, b) = (GestureHandle::new(), GestureHandle::new());
+    f.one(
+        f.canvas,
+        GestureSpec::simultaneous([
+            GestureSpec::pan(PanConfig::free())
+                .handle(a)
+                .require_to_fail(b),
+            GestureSpec::pan(PanConfig::free())
+                .handle(b)
+                .require_to_fail(a),
+        ]),
+    );
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.take();
+    f.touch(Move, 1, 16, 630.0, 150.0);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Active), (1, P::Failed)],
+        "the first to activate wins"
+    );
+    // `blocks` both ways contradicts the same way.
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        GestureSpec::simultaneous([
+            GestureSpec::pan(PanConfig::free()).handle(a).blocks(b),
+            GestureSpec::pan(PanConfig::free()).handle(b).blocks(a),
+        ]),
+    );
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.take();
+    f.touch(Move, 1, 16, 630.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(0, P::Active), (1, P::Failed)]);
+}
+
+#[test]
+fn a_wait_cycle_breaks_in_evaluation_order() {
+    let mut f = Fx::new();
+    let (a, b, c) = (
+        GestureHandle::new(),
+        GestureHandle::new(),
+        GestureHandle::new(),
+    );
+    f.one(
+        f.canvas,
+        GestureSpec::simultaneous([
+            GestureSpec::pan(PanConfig::free())
+                .handle(a)
+                .require_to_fail(b),
+            GestureSpec::pan(PanConfig::free())
+                .handle(b)
+                .require_to_fail(c),
+            GestureSpec::pan(PanConfig::free())
+                .handle(c)
+                .require_to_fail(a),
+        ]),
+    );
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.take();
+    f.touch(Move, 1, 16, 630.0, 150.0);
+    assert_eq!(
+        sorted(f.phases(f.canvas)),
+        [(0, P::Active), (1, P::Failed), (2, P::Failed)],
+        "the first pan wins, the one it waited for and the one waiting for it lose"
+    );
+    f.touch(Move, 1, 32, 650.0, 150.0);
+    f.touch(Up, 1, 48, 650.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(0, P::Update), (0, P::End)]);
+    // A cycle that also waits for a gesture still deciding on its own is no deadlock yet.
+    let mut f = Fx::new();
+    let d = GestureHandle::new();
+    f.one(
+        f.canvas,
+        GestureSpec::simultaneous([
+            GestureSpec::pan(PanConfig::free())
+                .handle(a)
+                .require_to_fail(b),
+            GestureSpec::pan(PanConfig::free())
+                .handle(b)
+                .require_to_fail(c),
+            GestureSpec::pan(PanConfig::free())
+                .handle(c)
+                .require_to_fail(a)
+                .require_to_fail(d),
+            GestureSpec::long_press(
+                LongPressConfig::new()
+                    .min_duration_ms(300)
+                    .max_distance_dp(100.0),
+            )
+            .handle(d),
+        ]),
+    );
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.tick(0);
+    f.take();
+    f.touch(Move, 1, 16, 630.0, 150.0);
+    assert!(
+        f.phases(f.canvas).is_empty(),
+        "every pan waits while the long press decides"
+    );
+    f.tick(300);
+    assert_eq!(
+        sorted(f.phases(f.canvas)),
+        [
+            (0, P::Failed),
+            (1, P::Active),
+            (2, P::Failed),
+            (3, P::Active)
+        ],
+        "the long press wins over c, which unblocks b, which beats a"
+    );
+}
+
+#[test]
+fn a_node_detached_from_the_tree_cancels_its_gestures() {
+    let mut d = Direct::new();
+    d.set(d.child, NodeGestures::new().gesture(PanConfig::free()));
+    d.touch(Ph::Down, 1, 0, [10.0, 10.0], d.child);
+    d.touch(Ph::Move, 1, 16, [40.0, 10.0], d.child);
+    assert_eq!(d.phases(d.child), [(0, P::Began), (0, P::Active)]);
+    // `a` (and `child` with it) leaves the tree but stays live.
+    let mut tx = d.store.tx();
+    tx.set_children(NodeId::ROOT, &[d.b]);
+    tx.commit_into(&mut ChangeSet::default());
+    assert!(d.store.is_live(d.child) && !d.store.is_connected(d.child));
+    d.tick(32);
+    assert_eq!(d.phases(d.child), [(0, P::Cancelled)]);
+    assert_eq!(d.engine.attached_nodes(), 0);
+}
+
+#[test]
+fn a_node_attaches_with_all_its_recognizers_or_not_at_all() {
+    let mut d = Direct::new();
+    let taps = |n: usize| {
+        NodeGestures::new().gesture(GestureSpec::simultaneous(
+            (0..n).map(|_| GestureSpec::tap(TapConfig::new())),
+        ))
+    };
+    d.set(d.child, taps(MAX_GRAPH_LEAVES));
+    d.set(d.a, taps(MAX_GRAPH_LEAVES - 6));
+    d.set(NodeId::ROOT, taps(MAX_GRAPH_LEAVES - 6));
+    d.touch(Ph::Down, 1, 0, [10.0, 10.0], d.child);
+    assert_eq!(
+        d.engine.attached_nodes(),
+        2,
+        "the root's 10 recognizers do not fit the 6 free slots"
+    );
+    assert_eq!(d.engine.state_of(NodeId::ROOT, 0), None);
+    assert_eq!(d.engine.state_of(d.a, 9), Some(GestureState::Began));
+    d.touch(Ph::Up, 1, 30, [10.0, 10.0], d.child);
     assert!(d.engine.is_idle());
 }

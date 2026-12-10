@@ -82,6 +82,9 @@ pub struct GestureEngineState {
     fresh: u16,
     /// The contact change being processed (reported by manual recognizers).
     touch: NvGestureTouchPhase,
+    /// The last sample's event time and the frame-clock time of the first frame after it (maps
+    /// frames to event time).
+    clock: (TimestampUs, Option<u64>),
 }
 
 impl Default for GestureEngineState {
@@ -114,6 +117,7 @@ impl GestureEngineState {
             retry: false,
             fresh: 0,
             touch: NvGestureTouchPhase::None,
+            clock: (TimestampUs(0), None),
         }
     }
 
@@ -160,6 +164,7 @@ impl GestureEngineState {
         out: &mut EventBatchBuf,
     ) {
         let mut cx = Cx { host, out };
+        self.clock = (s.timestamp, None);
         self.prologue(&mut cx);
         self.touch = match s.phase {
             PointerPhase::Down => NvGestureTouchPhase::Down,
@@ -187,6 +192,7 @@ impl GestureEngineState {
         out: &mut EventBatchBuf,
     ) {
         let mut cx = Cx { host, out };
+        self.clock = (t.timestamp, None);
         self.prologue(&mut cx);
         self.trackpad(&mut cx, t);
         self.epilogue(&mut cx);

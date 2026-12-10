@@ -3,7 +3,7 @@
 
 use nativeview_gestures::{GestureEvent, SwipeConfig, SwipeDirection, SwipeEvent};
 
-use super::fixture::{Down, Fx, P, Up};
+use super::fixture::{Down, Fx, Move, P, Up};
 
 fn swipes(f: &mut Fx) -> Vec<SwipeEvent> {
     f.take()
@@ -92,4 +92,68 @@ fn a_vertical_flick_in_the_list_scrolls_and_never_swipes() {
     assert!(f.scroll_y() > 0.0);
     let s = swipes(&mut f);
     assert!(!s.iter().any(|s| s.common.phase == P::End), "{s:?}");
+}
+
+#[test]
+fn a_swipe_needs_its_minimum_contacts() {
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        SwipeConfig::new(SwipeDirection::HORIZONTAL).min_pointers(2),
+    );
+    f.touch(Down, 1, 0, 700.0, 150.0);
+    let end = f.drag(1, 0, [700.0, 150.0], [560.0, 150.0], 6);
+    f.touch(Up, 1, end + 4, 555.0, 150.0);
+    let s = swipes(&mut f);
+    assert_eq!(
+        s.iter().map(|s| s.common.phase).collect::<Vec<_>>(),
+        [P::Began, P::Failed],
+        "one finger is not a two-finger swipe"
+    );
+    f.touch(Down, 1, 200, 700.0, 100.0);
+    f.touch(Down, 2, 201, 700.0, 200.0);
+    for i in 1..=6u64 {
+        let x = 700.0 - i as f32 * 24.0;
+        f.touch(Move, 1, 200 + i * 16, x, 100.0);
+        f.touch(Move, 2, 201 + i * 16, x, 200.0);
+    }
+    f.touch(Up, 1, 300, 556.0, 100.0);
+    f.touch(Up, 2, 301, 556.0, 200.0);
+    let s = swipes(&mut f);
+    assert_eq!(
+        s.last().map(|s| (s.common.phase, s.direction)),
+        Some((P::End, SwipeDirection::LEFT))
+    );
+}
+
+#[test]
+fn a_staggered_release_is_no_flick() {
+    let mut f = Fx::new();
+    f.one(f.canvas, SwipeConfig::new(SwipeDirection::HORIZONTAL));
+    // Two resting fingers lift one after the other: the centroid jumps 100 dp, nobody moved.
+    f.touch(Down, 1, 0, 450.0, 150.0);
+    f.touch(Down, 2, 2, 650.0, 150.0);
+    f.touch(Up, 1, 16, 450.0, 150.0);
+    f.touch(Up, 2, 24, 650.0, 150.0);
+    let s = swipes(&mut f);
+    assert_eq!(
+        s.iter().map(|s| s.common.phase).collect::<Vec<_>>(),
+        [P::Began, P::Failed]
+    );
+}
+
+#[test]
+fn a_swipe_held_past_its_duration_fails_before_the_release() {
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        SwipeConfig::new(SwipeDirection::HORIZONTAL).max_duration_ms(200),
+    );
+    f.touch(Down, 1, 0, 700.0, 150.0);
+    f.tick(0);
+    f.tick(199);
+    assert_eq!(f.phases(f.canvas), [(0, P::Began)]);
+    f.tick(200);
+    assert_eq!(f.phases(f.canvas), [(0, P::Failed)]);
+    assert!(f.scene.gesture_demand(200).is_idle());
 }

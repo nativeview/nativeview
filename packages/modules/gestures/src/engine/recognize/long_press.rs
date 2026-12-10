@@ -25,7 +25,7 @@ impl LongPressRec {
     }
 
     pub(crate) fn down(&mut self, cx: &mut StepCx<'_>, s: &PointerSample) -> Step {
-        match cx.state {
+        match cx.rc.state {
             GestureState::Undetermined => {
                 *self = Self {
                     start_ms: cx.ms(),
@@ -45,7 +45,7 @@ impl LongPressRec {
 
     pub(crate) fn moved(&mut self, cx: &mut StepCx<'_>, s: &PointerSample) -> Step {
         let limit = cx.distance_or_slop(self.cfg.max_distance_dp, s.key.kind);
-        if cx.state == GestureState::Began && cx.travel(s) > limit {
+        if cx.rc.state == GestureState::Began && cx.travel(s) > limit {
             Step::Fail
         } else {
             Step::None
@@ -53,7 +53,7 @@ impl LongPressRec {
     }
 
     pub(crate) fn up(&mut self, cx: &mut StepCx<'_>) -> Step {
-        match (cx.state, cx.count()) {
+        match (cx.rc.state, cx.count()) {
             (GestureState::Active, 0) => Step::End,
             (GestureState::Began, 0) => Step::Fail,
             _ => Step::None,
@@ -61,7 +61,7 @@ impl LongPressRec {
     }
 
     pub(crate) fn deadline(&mut self, cx: &mut StepCx<'_>) -> Step {
-        match cx.state {
+        match cx.rc.state {
             GestureState::Began if cx.count() >= self.cfg.pointers.min_pointers => Step::Activate,
             GestureState::Began => Step::Fail,
             _ => Step::None,

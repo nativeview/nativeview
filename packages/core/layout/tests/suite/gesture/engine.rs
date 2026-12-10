@@ -4,7 +4,7 @@
 //! and runs frame-clock deadlines through `gesture_demand` / `tick_gestures` — all without
 //! allocating once warm.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{
@@ -64,11 +64,11 @@ impl Mock {
 
 impl GestureEngine for Mock {
     fn set_settings(&mut self, settings: NvGestureSettings) {
-        self.plan.lock().unwrap().log.push(Call::Settings(settings.touch_slop_dp));
+        lock(&self.plan).log.push(Call::Settings(settings.touch_slop_dp));
     }
 
     fn on_pointer(&mut self, cx: &mut GestureEngineCx<'_>, s: &PointerSample, _out: &mut EventBatchBuf) {
-        let mut plan = self.plan.lock().unwrap();
+        let mut plan = lock(&self.plan);
         plan.log.push(Call::Pointer { phase: s.phase, key: s.key, hit: cx.hit, painted: cx.painted, core: cx.core_arena(s.key) });
         assert_eq!((cx.viewport.width, cx.viewport.height), (800.0, 600.0), "the engine sees the surface viewport");
         if plan.cancel_scroll_on == Some(s.phase) {
@@ -92,7 +92,7 @@ impl GestureEngine for Mock {
     }
 
     fn on_trackpad(&mut self, cx: &mut GestureEngineCx<'_>, s: &TrackpadSample, out: &mut EventBatchBuf) {
-        self.plan.lock().unwrap().log.push(Call::Trackpad(*s, cx.hit));
+        lock(&self.plan).log.push(Call::Trackpad(*s, cx.hit));
         if let Some(node) = cx.hit {
             let input = GestureEventInput {
                 surface: cx.surface,
@@ -112,7 +112,7 @@ impl GestureEngine for Mock {
     }
 
     fn tick(&mut self, cx: &mut GestureEngineCx<'_>, now_ms: u64, out: &mut EventBatchBuf) {
-        self.plan.lock().unwrap().log.push(Call::Tick(now_ms));
+        lock(&self.plan).log.push(Call::Tick(now_ms));
         self.deadlines.arm(now_ms);
         while let Some((_, elapsed)) = self.deadlines.pop_due(now_ms) {
             let Some((key, node, [x, y], ts)) = self.last else { continue };
@@ -141,18 +141,23 @@ impl GestureEngine for Mock {
     }
 
     fn on_core_takeover(&mut self, key: PointerKey, by: Option<CoreRecognizer>) {
-        self.plan.lock().unwrap().log.push(Call::Takeover(key, by));
+        lock(&self.plan).log.push(Call::Takeover(key, by));
     }
 
     fn reset(&mut self) {
-        self.plan.lock().unwrap().log.push(Call::Reset);
+        lock(&self.plan).log.push(Call::Reset);
         self.deadlines = MultiDeadline::new();
         self.last = None;
     }
 }
 
+/// The plan, also after a failed assertion elsewhere poisoned it.
+fn lock(plan: &Mutex<Plan>) -> MutexGuard<'_, Plan> {
+    plan.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn drain(plan: &Arc<Mutex<Plan>>) -> Vec<Call> {
-    std::mem::take(&mut plan.lock().unwrap().log)
+    std::mem::take(&mut lock(plan).log)
 }
 
 fn pointer_phases(calls: &[Call]) -> Vec<PointerPhase> {
@@ -217,7 +222,7 @@ fn every_down_reports_its_painted_node_to_the_engine() {
 fn cancel_scroll_keeps_a_vertical_drag_with_the_app() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().cancel_scroll_on = Some(PointerPhase::Move);
+    lock(&plan).cancel_scroll_on = Some(PointerPhase::Move);
     f.touch(Down, 0, 50.0, 80.0);
     let r = f.touch(Move, 16, 50.0, 60.0);
     assert!(!r.outcome.contains(O::CONSUMED) && !r.scrolled, "{r:?}");
@@ -239,7 +244,7 @@ fn cancel_scroll_ends_a_running_scroll_drag_without_momentum() {
     assert_eq!(f.offset(f.list), (0.0, 32.0));
     assert!(drain(&plan).contains(&Call::Takeover(FINGER, Some(CoreRecognizer::ScrollDrag))));
     // A second finger lands (a pinch starts): the engine stops the scroll.
-    plan.lock().unwrap().cancel_scroll_on = Some(PointerPhase::Down);
+    lock(&plan).cancel_scroll_on = Some(PointerPhase::Down);
     f.send(Down, nativeview_abi::NV_POINTER_TYPE_TOUCH, 4, 40, 200.0, 300.0);
     let r = f.touch(Move, 48, 50.0, 0.0);
     assert!(r.outcome.contains(O::CONSUMED), "the app already lost the first finger: {r:?}");
@@ -254,14 +259,14 @@ fn cancel_scroll_ends_a_running_scroll_drag_without_momentum() {
 fn take_over_cancels_the_app_pointer_and_drops_the_core_arena() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().take_over_on = Some(PointerPhase::Move);
+    lock(&plan).take_over_on = Some(PointerPhase::Move);
     f.touch(Down, 0, 50.0, 80.0);
     assert!(f.active(f.button));
     let r = f.touch(Move, 16, 50.0, 78.0);
     assert!(r.outcome.contains(O::CONSUMED), "{r:?}");
     assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)], "the engine owns the move that took it");
     assert!(!f.active(f.button));
-    plan.lock().unwrap().take_over_on = None;
+    lock(&plan).take_over_on = None;
     drain(&plan);
     // Past the slop the (dropped) core scroll drag never starts; the engine keeps every sample.
     let r = f.touch(Move, 32, 50.0, 20.0);
@@ -282,7 +287,7 @@ fn take_over_cancels_the_app_pointer_and_drops_the_core_arena() {
 fn cancel_context_menu_beats_the_core_long_press() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().cancel_menu_on_down = true;
+    lock(&plan).cancel_menu_on_down = true;
     f.touch(Down, 0, 50.0, 250.0);
     assert!(f.scene.gesture_demand(0).is_idle(), "the rejected long press demands no frames");
     f.tick(1_000);
@@ -324,14 +329,14 @@ fn a_take_over_on_the_slop_move_beats_the_core_scroll_drag() {
     let plan = Mock::install(&mut f);
     f.touch(Down, 0, 50.0, 80.0);
     drain(&plan);
-    plan.lock().unwrap().take_over_on = Some(PointerPhase::Move);
+    lock(&plan).take_over_on = Some(PointerPhase::Move);
     // 20 dp past an 8 dp slop inside the vertical list: the core scroll drag would win here.
     let r = f.touch(Move, 16, 50.0, 60.0);
     assert!(r.outcome.contains(O::CONSUMED) && !r.scrolled && !r.animating, "{r:?}");
     assert_eq!(f.offset(f.list), (0.0, 0.0), "not even one frame of scroll");
     assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)]);
     assert!(f.scrolls().is_empty());
-    plan.lock().unwrap().take_over_on = None;
+    lock(&plan).take_over_on = None;
     f.touch(Move, 32, 50.0, 20.0);
     assert_eq!(f.offset(f.list), (0.0, 0.0));
     f.touch(Up, 48, 50.0, 20.0);
@@ -343,7 +348,7 @@ fn a_take_over_on_the_slop_move_beats_the_core_scroll_drag() {
 fn a_take_over_on_the_release_suppresses_the_press() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().take_over_on = Some(PointerPhase::Up);
+    lock(&plan).take_over_on = Some(PointerPhase::Up);
     f.touch(Down, 0, 50.0, 50.0);
     assert!(f.active(f.button));
     let r = f.touch(Up, 10, 50.0, 50.0);
@@ -351,7 +356,7 @@ fn a_take_over_on_the_release_suppresses_the_press() {
     assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)], "no Up, no Press");
     assert!(!f.active(f.button));
     // The release ended the contact: the next one is the app's again.
-    plan.lock().unwrap().take_over_on = None;
+    lock(&plan).take_over_on = None;
     f.touch(Down, 500, 50.0, 50.0);
     f.touch(Up, 510, 50.0, 50.0);
     assert!(f.kinds().contains(&(Some(Press), f.button)), "{:?}", f.kinds());
@@ -373,10 +378,35 @@ fn the_engine_never_sees_a_contact_the_modal_barrier_blocked() {
 }
 
 #[test]
+fn a_second_contact_or_button_behind_a_modal_never_reaches_the_engine() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    f.open_modal();
+    // The primary finger lands inside the modal; a second finger behind it is barred.
+    f.touch(Down, 0, 650.0, 450.0);
+    drain(&plan);
+    let r = f.send(Down, nativeview_abi::NV_POINTER_TYPE_TOUCH, 4, 10, 150.0, 350.0);
+    assert_eq!(r.outcome, O::MODAL_BARRIER, "the second finger is barred like a primary one");
+    f.send(Move, nativeview_abi::NV_POINTER_TYPE_TOUCH, 4, 20, 150.0, 300.0);
+    f.send(Up, nativeview_abi::NV_POINTER_TYPE_TOUCH, 4, 30, 150.0, 300.0);
+    assert!(drain(&plan).is_empty(), "no sample of the barred finger reaches the engine");
+    f.touch(Up, 40, 650.0, 450.0);
+    drain(&plan);
+    // A middle click behind the modal is barred as well; inside the modal it reaches the engine.
+    let mouse = nativeview_abi::NV_POINTER_TYPE_MOUSE;
+    assert_eq!(f.send_button(Down, mouse, 1, 1, 100, 50.0, 50.0).outcome, O::MODAL_BARRIER);
+    f.send_button(Up, mouse, 1, 1, 110, 50.0, 50.0);
+    assert!(drain(&plan).is_empty(), "the barred middle click stays away from the engine");
+    f.send_button(Down, mouse, 1, 1, 200, 650.0, 450.0);
+    f.send_button(Up, mouse, 1, 1, 210, 650.0, 450.0);
+    assert_eq!(pointer_phases(&drain(&plan)), [PointerPhase::Down, PointerPhase::Up], "inside the modal it does");
+}
+
+#[test]
 fn reset_clears_the_engine_with_the_scene() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().deadline_ms = Some(300);
+    lock(&plan).deadline_ms = Some(300);
     f.touch(Down, 0, 50.0, 50.0);
     f.tick(0);
     assert!(!f.scene.gesture_demand(100).is_idle());
@@ -393,7 +423,7 @@ fn an_engine_deadline_due_with_the_core_long_press_goes_first() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
     let long_press = u64::from(f.scene.gesture_settings().long_press_ms.0);
-    plan.lock().unwrap().deadline_ms = Some(long_press as u32);
+    lock(&plan).deadline_ms = Some(long_press as u32);
     f.touch(Down, 0, 50.0, 250.0);
     f.tick(1_000);
     drain(&plan);
@@ -409,7 +439,7 @@ fn an_engine_deadline_due_with_the_core_long_press_goes_first() {
 fn engine_deadlines_drive_the_frame_clock_and_take_the_pointer_over() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().deadline_ms = Some(300);
+    lock(&plan).deadline_ms = Some(300);
     assert!(f.scene.gesture_demand(0).is_idle());
     f.touch(Down, 0, 50.0, 50.0);
     assert_eq!(f.scene.gesture_demand(0), TickDemand::NextFrame, "the engine deadline needs a frame to arm");
@@ -432,7 +462,7 @@ fn engine_deadlines_drive_the_frame_clock_and_take_the_pointer_over() {
 fn warm_engine_cycles_do_not_allocate() {
     let mut f = Fx::new();
     let plan = Mock::install(&mut f);
-    plan.lock().unwrap().deadline_ms = Some(100);
+    lock(&plan).deadline_ms = Some(100);
     f.scene.set_gesture_settings(NvGestureSettings { long_press_ms: DurationMs(400), ..NvGestureSettings::default() });
     let cycle = |f: &mut Fx, t: u64| {
         // Tap, scroll drag, engine long press and a trackpad pinch.
@@ -446,7 +476,7 @@ fn warm_engine_cycles_do_not_allocate() {
         f.tick(t + 400);
         f.touch(Up, t + 450, 50.0, 250.0);
         f.trackpad(InteractionEvent::Magnify, t + 500, 50.0, 250.0, 1.1, nativeview_abi::NvTrackpadPhase::Changed);
-        plan.lock().unwrap().log.clear();
+        lock(&plan).log.clear();
     };
     for i in 0..3 {
         cycle(&mut f, i * 1_000);

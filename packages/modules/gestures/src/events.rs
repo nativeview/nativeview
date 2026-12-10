@@ -8,8 +8,8 @@
 //! pinch or rotation with `0` contacts is a trackpad gesture.
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventValidationError, GestureEventInput, GestureEventKind, NodeId,
-    NV_GESTURE_TOUCH_SHIFT, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
+    EventBatchBuf, EventFlags, EventValidationError, GestureEventInput, GestureEventKind,
+    NV_GESTURE_TOUCH_SHIFT, NodeId, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
     SurfaceId, TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
@@ -54,7 +54,6 @@ impl GestureCommon {
         kind: GestureEventKind,
         words: [u32; 3],
     ) -> GestureEventInput {
-        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         GestureEventInput {
             surface: t.surface,
             node: t.node,
@@ -83,9 +82,15 @@ impl GestureCommon {
     }
 }
 
+/// `v`, or `0` when it is not finite (wire floats are always finite).
+#[inline]
+fn finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 #[inline]
 fn bits(v: f32) -> u32 {
-    if v.is_finite() { v.to_bits() } else { 0 }
+    finite(v).to_bits()
 }
 
 /// A tap / multi tap (`Tap`: `[tap_count, pointer_type | button << 8, 0]`).
@@ -333,15 +338,10 @@ impl GestureEvent {
             ),
             Self::Pan(e) => {
                 let ext = NvPanExt {
-                    dx: e.delta_x,
-                    dy: e.delta_y,
-                    vx: e.velocity_x,
-                    vy: e.velocity_y,
-                };
-                let ext = if ext.is_valid() {
-                    ext
-                } else {
-                    NvPanExt::default()
+                    dx: finite(e.delta_x),
+                    dy: finite(e.delta_y),
+                    vx: finite(e.velocity_x),
+                    vy: finite(e.velocity_y),
                 };
                 (
                     e.common

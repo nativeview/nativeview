@@ -1,6 +1,7 @@
 //! Routing samples to recognizer instances and applying the steps they return.
 
-use nativeview_abi::{NV_POINTER_ID_ALL, TimestampUs};
+use nativeview_abi::{NV_POINTER_ID_ALL, NvTrackpadPhase, TimestampUs};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{
     GestureState, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
@@ -8,16 +9,22 @@ use nativeview_engine::tracker::PointerType;
 
 use super::command::{CommandAction, MAX_PENDING_COMMANDS};
 use super::host::{Cx, GestureHost};
+use super::nodes::Pending;
 use super::nodes::hit_chain;
-use super::pointers::{POINTER_BITS, TRACKPAD_MAGNIFY, TRACKPAD_ROTATE, count};
+use super::pointers::{POINTER_BITS, TRACKPAD_BITS, TRACKPAD_MAGNIFY, TRACKPAD_ROTATE, count};
 use super::recognize::{Rec, Step, StepCx};
 use super::{GestureEngineState, Input, MAX_INSTANCES, NODE_DEADLINE};
 use crate::custom::{GestureAction, RecognizerCx};
 
 impl GestureEngineState {
     /// Runs one input through recognizer `i` and applies the resulting step.
+    /// A discrete gesture that completed and waits for arbitration (`Pending::Finish`) takes no
+    /// more input: only arbitration, removal or a blur resolves it.
     pub(crate) fn feed<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, i: usize, input: Input<'_>) {
-        let Some(inst) = self.pool[i].as_mut() else {
+        let Some(inst) = self.pool[i]
+            .as_mut()
+            .filter(|x| x.pending != Pending::Finish)
+        else {
             return;
         };
         let ts = match input {
@@ -45,10 +52,15 @@ impl GestureEngineState {
             _ => 0,
         };
         let ptrs = inst.ptrs & !lifting;
-        let rc = RecognizerCx::new(self.settings, self.viewport, params, count(ptrs));
+        let rc = RecognizerCx::new(
+            self.settings,
+            self.viewport,
+            params,
+            count(ptrs),
+            inst.state,
+        );
         let mut sc = StepCx {
             rc,
-            state: inst.state,
             ptrs,
             pointers: &self.pointers,
             ts,
@@ -74,7 +86,7 @@ impl GestureEngineState {
                     | GestureAction::Update(p)
                     | GestureAction::End(p) => {
                         c.payload = p;
-                        match (action, sc.state) {
+                        match (action, sc.rc.state) {
                             (GestureAction::Activate(_), _) => Step::Activate,
                             (GestureAction::Update(_), _) => Step::Update,
                             (_, GestureState::Active) => Step::End,
@@ -144,13 +156,6 @@ impl GestureEngineState {
         }
     }
 
-    fn accepts(&self, i: usize, s: &PointerSample) -> bool {
-        self.pool[i].is_some_and(|x| {
-            x.filter.kinds.accepts(s.key.kind)
-                && (s.key.kind == PointerType::Touch || x.filter.buttons.accepts(s.button))
-        })
-    }
-
     pub(crate) fn pointer_down<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, s: &PointerSample) {
         if let Some(k) = self.pointers.index_of(s.key) {
             if s.key.kind == PointerType::Mouse {
@@ -195,7 +200,15 @@ impl GestureEngineState {
                 let in_chain = self.nodes[x.node as usize].is_some_and(|n| n.in_chain);
                 let undetermined = x.state == GestureState::Undetermined;
                 let blocked = undetermined && (x.spent || !self.can_begin(i));
-                if !in_chain || x.state.is_live() != pass_live || blocked || !self.accepts(i, s) {
+                // A completed tap awaiting arbitration and a trackpad-driven transform take no
+                // new contact.
+                let busy = x.pending == Pending::Finish || x.ptrs & TRACKPAD_BITS != 0;
+                if !in_chain
+                    || x.state.is_live() != pass_live
+                    || blocked
+                    || busy
+                    || !x.filter.accepts(s.key.kind, s.button)
+                {
                     continue;
                 }
                 if let Some(inst) = self.pool[i].as_mut() {
@@ -324,6 +337,10 @@ impl GestureEngineState {
         } else {
             TRACKPAD_MAGNIFY
         };
+        if t.phase == NvTrackpadPhase::Began {
+            // The previous stream's end was lost: it is cancelled before the new one starts.
+            self.end_trackpad_stream(cx, bit);
+        }
         if !self.nodes.iter().flatten().any(|n| n.mask & bit != 0) {
             // A new stream: attach the nodes under the focal point.
             let (chain, len) = hit_chain(cx.host.store(), cx.host.hit());
@@ -351,19 +368,34 @@ impl GestureEngineState {
         }
         self.feed_bit(cx, bit, Input::Trackpad(t));
         if t.phase.is_terminal() {
-            for x in self.pool.iter_mut().flatten() {
-                x.ptrs &= !bit;
-            }
-            for node in self.nodes.iter_mut().flatten() {
-                node.mask &= !bit;
-            }
+            self.release_stream(bit);
         }
         self.settle(cx);
+    }
+
+    /// Cancels the live recognizers of trackpad stream `bit` and forgets the stream.
+    fn end_trackpad_stream<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, bit: u16) {
+        for i in 0..MAX_INSTANCES {
+            if self.pool[i].is_some_and(|x| x.ptrs & bit != 0 && x.state.is_live()) {
+                self.terminate(cx, i, GestureState::Cancelled);
+            }
+        }
+        self.release_stream(bit);
+    }
+
+    fn release_stream(&mut self, bit: u16) {
+        for x in self.pool.iter_mut().flatten() {
+            x.ptrs &= !bit;
+        }
+        for node in self.nodes.iter_mut().flatten() {
+            node.mask &= !bit;
+        }
     }
 
     /// Fires due deadlines (frame clock `now_ms`) and custom recognizers' demanded frames.
     pub(crate) fn run_deadlines<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, now_ms: u64) {
         self.deadlines.arm(now_ms);
+        let mut fired = 0u32;
         while let Some((id, elapsed)) = self.deadlines.pop_due(now_ms) {
             if id >= NODE_DEADLINE {
                 if let Some(node) = self
@@ -384,19 +416,37 @@ impl GestureEngineState {
                     .0
                     .saturating_add(elapsed.saturating_mul(1_000)),
             );
+            fired |= 1 << id;
             self.feed(cx, id as usize, Input::Deadline(ts, now_ms));
         }
+        // Custom recognizers whose own demand is due this frame (not merely scheduled).
+        let now = self.event_time(now_ms);
         for i in 0..MAX_INSTANCES {
-            let Some(x) = self.pool[i] else { continue };
+            let Some(x) = self.pool[i].filter(|x| fired & (1 << i) == 0 && x.state.is_live())
+            else {
+                continue;
+            };
             let Rec::Custom(c) = x.rec else { continue };
-            let wants = c
+            let due = c
                 .object
                 .and_then(|o| self.registry.get(o))
-                .is_some_and(|o| !o.demand(now_ms).is_idle());
-            if wants && x.state.is_live() {
-                self.feed(cx, i, Input::Deadline(x.ts, now_ms));
+                .is_some_and(|o| o.demand(now_ms).normalize() == TickDemand::NextFrame);
+            if due {
+                self.feed(
+                    cx,
+                    i,
+                    Input::Deadline(TimestampUs(now.0.max(x.ts.0)), now_ms),
+                );
             }
         }
+    }
+
+    /// The event-clock time of frame `now_ms`: the last sample's time plus the frame-clock time
+    /// since the first frame after it.
+    fn event_time(&mut self, now_ms: u64) -> TimestampUs {
+        let (ts, frame) = &mut self.clock;
+        let base = *frame.get_or_insert(now_ms);
+        TimestampUs(ts.0.saturating_add(now_ms.saturating_sub(base).saturating_mul(1_000)))
     }
 
     /// Applies the app's queued `GestureCommand`s.
@@ -413,13 +463,25 @@ impl GestureEngineState {
             });
             let Some(i) = found else { continue };
             let Some(x) = self.pool[i] else { continue };
+            // Every recognizer can be failed; only manual ones (and manually activated pans) are
+            // driven forward by the app.
+            let manual = match x.rec {
+                Rec::Manual => true,
+                Rec::Pan(p) => p.cfg.manual_activation,
+                _ => false,
+            };
             let step = match (cmd.action, x.state) {
+                (CommandAction::Fail, _) => Step::Fail,
+                _ if !manual || x.pending == Pending::Finish => Step::None,
                 (CommandAction::Begin, GestureState::Undetermined) if count(x.ptrs) > 0 => {
+                    let centroid = self.pointers.centroid(x.ptrs);
+                    if let Some(Rec::Pan(p)) = self.pool[i].as_mut().map(|x| &mut x.rec) {
+                        p.restart(centroid, self.pointers.kind_of(x.ptrs), x.ts);
+                    }
                     Step::Begin
                 }
                 (CommandAction::Activate, GestureState::Began) => Step::Activate,
-                (CommandAction::Fail, _) => Step::Fail,
-                (CommandAction::End, _) => Step::End,
+                (CommandAction::End, s) if s.is_live() => Step::End,
                 _ => Step::None,
             };
             self.apply(cx, i, step);

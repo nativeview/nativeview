@@ -198,3 +198,90 @@ fn a_two_finger_pan_waits_for_the_second_finger() {
         "dropping below two fingers ends it"
     );
 }
+
+#[test]
+fn a_held_pan_waits_for_its_minimum_contacts() {
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        PanConfig::free()
+            .activate_after_long_press_ms(200)
+            .min_pointers(2),
+    );
+    f.touch(Down, 1, 0, 500.0, 100.0);
+    f.tick(0);
+    f.tick(200);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Began)],
+        "the hold passed with one finger: not yet"
+    );
+    f.touch(Down, 2, 250, 600.0, 100.0);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Active)],
+        "the second finger completes it"
+    );
+    f.touch(Move, 1, 266, 520.0, 100.0);
+    f.touch(Move, 2, 267, 620.0, 100.0);
+    let p = pans(&f.take());
+    assert_eq!(p.last().map(|p| p.translation_x), Some(20.0));
+}
+
+#[test]
+fn the_release_point_is_the_last_movement() {
+    let mut f = Fx::new();
+    f.one(f.canvas, PanConfig::free());
+    f.touch(Down, 1, 0, 500.0, 100.0);
+    f.touch(Move, 1, 16, 540.0, 100.0);
+    f.take();
+    // The lift reports 20 dp further than the last move.
+    f.touch(Up, 1, 32, 560.0, 100.0);
+    let p = pans(&f.take());
+    let [end] = p[..] else { panic!("{p:?}") };
+    assert_eq!(end.common.phase, P::End);
+    assert_eq!((end.translation_x, end.delta_x), (60.0, 20.0));
+    assert!(end.velocity_x > 0.0, "{end:?}");
+}
+
+#[test]
+fn app_commands_only_drive_manual_recognizers() {
+    let mut f = Fx::new();
+    f.one(f.canvas, PanConfig::free());
+    f.touch(Down, 1, 0, 500.0, 100.0);
+    f.take();
+    let m = GestureStateManager::new(f.commands.clone(), f.canvas, 0);
+    assert!(m.activate() && m.end());
+    f.tick(10);
+    assert!(
+        f.phases(f.canvas).is_empty(),
+        "an automatic pan ignores activate / end"
+    );
+    assert!(m.fail());
+    f.tick(20);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Failed)],
+        "any recognizer can be failed"
+    );
+    f.touch(Up, 1, 30, 500.0, 100.0);
+    // A manual pan the app begins again starts from where the contact is now.
+    f.one(f.canvas, PanConfig::free().manual_activation(true));
+    f.touch(Down, 1, 100, 500.0, 100.0);
+    f.touch(Move, 1, 116, 530.0, 100.0);
+    assert!(m.fail());
+    f.tick(120);
+    f.take();
+    f.touch(Move, 1, 132, 560.0, 100.0);
+    assert!(m.begin() && m.activate());
+    f.tick(140);
+    f.touch(Move, 1, 156, 570.0, 100.0);
+    let p = pans(&f.take());
+    assert_eq!(
+        p.iter()
+            .map(|p| (p.common.phase, p.translation_x))
+            .collect::<Vec<_>>(),
+        [(P::Began, 0.0), (P::Active, 0.0), (P::Update, 10.0)],
+        "no travel from before the begin"
+    );
+}

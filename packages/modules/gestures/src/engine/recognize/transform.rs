@@ -71,9 +71,11 @@ impl TransformRec {
         let _ = self.rec.pointer_cancel(key);
     }
 
-    /// Back to `Undetermined`; tracked contacts stay (they are still down).
+    /// Back to `Undetermined`; tracked contacts stay (they are still down) but recognition
+    /// restarts from where they are now (no cumulative scale / rotation, not active).
     pub(crate) fn reset(&mut self) {
-        let keep = self.rec;
+        let mut keep = self.rec;
+        keep.rearm();
         *self = Self {
             rec: keep,
             ..Self::new(self.rotate, self.allow_trackpad, CoreConfig::new())
@@ -100,7 +102,7 @@ impl TransformRec {
         }
         let u = self.rec.pointer_down(s.key, [s.x, s.y], TouchAction::AUTO);
         self.focal = u.sample.focal_point;
-        if cx.state == GestureState::Undetermined && u.phase == PinchPhase::Armed {
+        if cx.rc.state == GestureState::Undetermined && u.phase == PinchPhase::Armed {
             self.start_values(cx);
             Step::Begin
         } else {
@@ -117,7 +119,7 @@ impl TransformRec {
             return Step::None;
         }
         self.take(&u.sample, cx.ms());
-        if cx.state == GestureState::Began {
+        if cx.rc.state == GestureState::Began {
             Step::Activate
         } else {
             Step::Update
@@ -129,7 +131,7 @@ impl TransformRec {
             return Step::None;
         }
         let u = self.rec.pointer_up(s.key);
-        match (cx.state, u.phase) {
+        match (cx.rc.state, u.phase) {
             (GestureState::Active, PinchPhase::Ended) => Step::End,
             (GestureState::Began, _) if self.rec.pointer_count() < 2 => Step::Fail,
             _ => Step::None,
@@ -140,7 +142,7 @@ impl TransformRec {
         if (t.kind == TrackpadGestureKind::Rotate) != self.rotate {
             return Step::None;
         }
-        if cx.state == GestureState::Undetermined {
+        if cx.rc.state == GestureState::Undetermined {
             self.trackpad = true;
             self.start_values(cx);
         }
@@ -152,7 +154,7 @@ impl TransformRec {
             self.value = (self.value * t.delta).max(1e-4);
         }
         self.velocity.record_at(self.value - before, cx.ms());
-        match (cx.state, t.phase) {
+        match (cx.rc.state, t.phase) {
             (GestureState::Undetermined, NvTrackpadPhase::Began) => Step::Begin,
             (_, NvTrackpadPhase::Cancelled) => Step::Cancel,
             (GestureState::Active, NvTrackpadPhase::Ended) => Step::End,

@@ -3,7 +3,9 @@
 
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerType;
-use nativeview_gestures::{ButtonMask, GestureEvent, GestureSpec, PointerKinds, TapConfig};
+use nativeview_gestures::{
+    ButtonMask, GestureEvent, GestureSpec, LongPressConfig, PointerKinds, TapConfig,
+};
 
 use super::fixture::{Down, Fx, Move, P, Up};
 
@@ -251,5 +253,136 @@ fn a_two_finger_tap_needs_both_fingers() {
         f.phases(f.canvas),
         [(0, P::Began), (0, P::Failed)],
         "three fingers are too many"
+    );
+}
+
+/// The single tap's `End` once the double tap gives up on tap 2.
+fn delayed_single_tap(log: &[(nativeview_store::NodeId, u16, GestureEvent)]) -> TapEventView {
+    let ends: Vec<_> = log
+        .iter()
+        .filter_map(|(_, s, e)| match e {
+            GestureEvent::Tap(t) if *s == 1 && t.common.phase == P::End => Some(*t),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 1, "one delayed single tap: {log:?}");
+    let t = ends[0];
+    TapEventView {
+        count: t.tap_count,
+        pointers: t.common.pointer_count,
+        at_ms: t.common.timestamp.0 / 1_000,
+        pos: [t.common.x, t.common.y],
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct TapEventView {
+    count: u32,
+    pointers: u8,
+    at_ms: u64,
+    pos: [f32; 2],
+}
+
+#[test]
+fn a_completed_single_tap_takes_no_contact_while_it_waits() {
+    let first = TapEventView {
+        count: 1,
+        pointers: 0,
+        at_ms: 50,
+        pos: [600.0, 150.0],
+    };
+    // Tap 2 lands close by, then drags: the double tap fails, the waiting single tap fires as
+    // tap 1 (the drag is not its contact).
+    let mut f = Fx::new();
+    exclusive_double_single(&mut f);
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.touch(Up, 1, 50, 600.0, 150.0);
+    f.take();
+    f.touch(Down, 1, 150, 604.0, 150.0);
+    assert!(f.phases(f.canvas).is_empty());
+    f.touch(Move, 1, 166, 640.0, 150.0);
+    let log = f.take();
+    let phases: Vec<_> = log.iter().map(|(_, s, e)| (*s, e.common().phase)).collect();
+    assert_eq!(phases, [(0, P::Failed), (1, P::Active), (1, P::End)]);
+    assert_eq!(delayed_single_tap(&log), first);
+    f.touch(Up, 1, 200, 640.0, 150.0);
+    assert!(f.phases(f.canvas).is_empty(), "the drag stays nobody's tap");
+    // Tap 2 lands far away: same single tap, then a fresh sequence on the new contact.
+    let mut f = Fx::new();
+    exclusive_double_single(&mut f);
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.touch(Up, 1, 50, 600.0, 150.0);
+    f.take();
+    f.touch(Down, 1, 150, 700.0, 250.0);
+    let log = f.take();
+    assert_eq!(delayed_single_tap(&log), first);
+}
+
+#[test]
+fn a_held_tap_fails_on_time_and_unblocks_the_long_press() {
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        GestureSpec::exclusive([
+            GestureSpec::tap(TapConfig::new().max_duration_ms(300)),
+            GestureSpec::long_press(LongPressConfig::new().min_duration_ms(200)),
+        ]),
+    );
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(0, P::Began), (1, P::Began)]);
+    f.tick(0);
+    f.tick(200);
+    assert!(
+        f.phases(f.canvas).is_empty(),
+        "the long press waits for the tap"
+    );
+    f.tick(300);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Failed), (1, P::Active)],
+        "the tap's time is up while the finger is still down"
+    );
+    f.touch(Up, 1, 400, 600.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(1, P::End)]);
+}
+
+#[test]
+fn a_multi_tap_continues_only_with_the_same_device_and_button() {
+    let mut f = Fx::new();
+    f.one(f.canvas, TapConfig::new().count(2));
+    f.touch(Down, 1, 0, 600.0, 150.0);
+    f.touch(Up, 1, 40, 600.0, 150.0);
+    f.take();
+    f.mouse(Down, 0, 100, 600.0, 150.0);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Failed), (0, P::Began)],
+        "a mouse click does not continue a finger's double tap"
+    );
+    f.mouse(Up, 0, 130, 600.0, 150.0);
+    f.take();
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        TapConfig::new()
+            .count(2)
+            .buttons(ButtonMask::PRIMARY.union(ButtonMask::SECONDARY)),
+    );
+    f.mouse(Down, 0, 0, 600.0, 150.0);
+    f.mouse(Up, 0, 30, 600.0, 150.0);
+    f.take();
+    f.mouse(Down, 2, 100, 600.0, 150.0);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Failed), (0, P::Began)],
+        "nor does another button"
+    );
+    f.mouse(Up, 2, 130, 600.0, 150.0);
+    f.mouse(Down, 2, 200, 600.0, 150.0);
+    f.mouse(Up, 2, 230, 600.0, 150.0);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Active), (0, P::End)],
+        "two right clicks are a double tap"
     );
 }

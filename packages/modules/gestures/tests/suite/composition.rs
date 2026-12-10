@@ -1,6 +1,8 @@
 //! Same-node composition (`Sequenced`, `Race`) and tree priority across nested nodes.
 
-use nativeview_gestures::{GestureSpec, LongPressConfig, NodeGestures, PanConfig, TapConfig};
+use nativeview_gestures::{
+    ButtonMask, GestureSpec, LongPressConfig, NodeGestures, PanConfig, TapConfig,
+};
 
 use super::fixture::{Down, Fx, Move, P, Up};
 
@@ -109,13 +111,14 @@ fn sequenced_tap_then_pan_takes_a_second_contact_within_the_window() {
         "the completed tap keeps the next step open for the window"
     );
     f.touch(Down, 1, 150, 502.0, 100.0);
-    assert_eq!(f.phases(f.canvas), [(0, P::Began), (1, P::Began)]);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(1, P::Began)],
+        "the completed tap step does not restart while the sequence runs"
+    );
     f.drag(1, 150, [502.0, 100.0], [502.0, 200.0], 4);
     let phases = f.phases(f.canvas);
-    assert!(
-        phases.contains(&(0, P::Failed)) && phases.contains(&(1, P::Active)),
-        "{phases:?}"
-    );
+    assert_eq!(phases.first(), Some(&(1, P::Active)), "{phases:?}");
     f.touch(Up, 1, 300, 502.0, 200.0);
     assert_eq!(f.phases(f.canvas), [(1, P::End)]);
     // After the window the pan needs a new tap first.
@@ -213,4 +216,46 @@ fn simultaneous_tree_gestures_coexist_across_nodes() {
         .map(|(n, ..)| *n)
         .collect();
     assert_eq!(active, [f.inner, f.outer]);
+}
+
+#[test]
+fn a_sequence_hands_over_only_contacts_the_next_step_accepts() {
+    let hold = || {
+        GestureSpec::long_press(
+            LongPressConfig::new()
+                .min_duration_ms(200)
+                .buttons(ButtonMask::SECONDARY),
+        )
+    };
+    // A right-button hold unlocks a primary-button pan: the held button is not its button.
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        GestureSpec::sequenced([hold(), GestureSpec::pan(PanConfig::free())]),
+    );
+    f.mouse(Down, 2, 0, 600.0, 150.0);
+    f.tick(0);
+    f.tick(200);
+    assert_eq!(f.phases(f.canvas), [(0, P::Began), (0, P::Active)]);
+    f.mouse(Move, 2, 216, 640.0, 150.0);
+    f.mouse(Up, 2, 232, 640.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(0, P::End)], "the pan never starts");
+    // With the right button accepted, the pan takes the held contact over.
+    let mut f = Fx::new();
+    f.one(
+        f.canvas,
+        GestureSpec::sequenced([
+            hold(),
+            GestureSpec::pan(PanConfig::free().buttons(ButtonMask::SECONDARY)),
+        ]),
+    );
+    f.mouse(Down, 2, 0, 600.0, 150.0);
+    f.tick(0);
+    f.tick(200);
+    assert_eq!(
+        f.phases(f.canvas),
+        [(0, P::Began), (0, P::Active), (1, P::Began)]
+    );
+    f.mouse(Move, 2, 216, 640.0, 150.0);
+    assert_eq!(f.phases(f.canvas), [(1, P::Active)]);
 }
