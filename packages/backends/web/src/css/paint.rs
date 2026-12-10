@@ -14,7 +14,7 @@ use nativeview_tables::tables::{
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use crate::css::box_shape::{
-    BoxShapeWebTier, ShapePatchCtx, classify_box_shape_web, write_border_color,
+    BoxShapeWebTier, ShapePatchCtx, active_box_shape, classify_box_shape_web, write_border_color,
     write_border_shape_node_decls, write_border_shape_patch_decls, write_clip_path_decl,
     write_custom_border_decls,
 };
@@ -205,9 +205,9 @@ pub(super) fn write_visual_and_typography_css(
             ColorRgba::from(v.background()).write_css(out);
             out.push(';');
         }
-        let bs = (!v.border_shape().is_none()).then(|| store.resource::<BoxShapeRes>(v.border_shape())).flatten().filter(|s| !s.is_none());
+        let bs = active_box_shape(store, v.border_shape());
         let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
-        let has_clip = !v.clip_path().is_none() && store.resource::<BoxShapeRes>(v.clip_path()).is_some_and(|s| !s.is_none());
+        let has_clip = active_box_shape(store, v.clip_path()).is_some();
         if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
@@ -297,10 +297,7 @@ pub(super) fn write_visual_and_typography_css(
                 out.push(';');
             }
         }
-        if !v.clip_path().is_none()
-            && let Some(shape) = store.resource::<BoxShapeRes>(v.clip_path())
-            && !shape.is_none()
-        {
+        if let Some(shape) = active_box_shape(store, v.clip_path()) {
             write_clip_path_decl(shape, out);
         }
         if !v.box_shadows().is_none()

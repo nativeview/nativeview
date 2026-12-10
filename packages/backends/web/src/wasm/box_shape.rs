@@ -19,8 +19,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::css::box_shape::{
-    BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, needs_wasm_box_shape_overlay, needs_wasm_clip_path_overlay,
-    write_path_data,
+    BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, active_box_shape, needs_wasm_box_shape_overlay,
+    needs_wasm_clip_path_overlay, write_clip_path_path, write_path_data,
 };
 use crate::table_system::shadow::DomShadow;
 use crate::wasm::layout_observer::extract_entry_size;
@@ -66,7 +66,7 @@ fn overlay_shape<'s>(
     clip: bool,
     supports: &mut Vec<(&'static str, bool)>,
 ) -> Option<BoxShapeView<'s>> {
-    let view = (!res.is_none()).then(|| store.resource::<BoxShapeRes>(res)).flatten()?;
+    let view = active_box_shape(store, res)?;
     let sup = |cond| css_supports_cached(supports, cond);
     let needed = if clip { needs_wasm_clip_path_overlay(view, sup) } else { needs_wasm_box_shape_overlay(view, sup) };
     needed.then_some(view)
@@ -247,7 +247,7 @@ impl BoxShapeOverlayManager {
         }
 
         let bw = if vis.border_width().is_finite() && vis.border_width() > 0.0 { vis.border_width() } else { 0.0 };
-        let explicit_clip = !clip_res.is_none();
+        let explicit_clip = active_box_shape(store, clip_res).is_some();
 
         if !self.ensure_observer() { return; }
         let Ok(mut shared) = self.shared.try_borrow_mut() else { return };
@@ -270,7 +270,12 @@ impl BoxShapeOverlayManager {
             entry.border_width = bw;
             entry.explicit_clip = explicit_clip;
             if entry.clip_source().is_none() && !entry.last_clip_path.is_empty() {
+                // `sync_full_element` re-applied the stale overlay path inline; the CSS-native
+                // `clip_path` (or none) lives in the stylesheet, so drop the inline override now.
                 entry.last_clip_path.clear();
+                if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
+                    let _ = html_el.style().remove_property("clip-path");
+                }
                 dom_shadow.invalidate_attr(id, "style");
             }
             if changed && entry.last_w > 0.0 && entry.last_h > 0.0 {
@@ -395,9 +400,7 @@ fn render_entry_at_size(
         path_scratch.clear();
         write_path_data(clip, 0.0, 0.0, w, h, 0.0, path_scratch);
         clip_scratch.clear();
-        clip_scratch.push_str("path('");
-        clip_scratch.push_str(path_scratch);
-        clip_scratch.push_str("')");
+        write_clip_path_path(path_scratch, clip_scratch);
         if !path_scratch.is_empty() && *clip_scratch != entry.last_clip_path {
             entry.last_clip_path.clear();
             entry.last_clip_path.push_str(clip_scratch);

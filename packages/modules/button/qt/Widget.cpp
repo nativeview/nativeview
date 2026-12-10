@@ -402,9 +402,11 @@ class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, 
     if ((has_clip || has_round) && width() > 0 && height() > 0) {
       const QRectF r(rect());
       QPainterPath p = has_round ? nv::qt::rounded_path(r, visual_.radius, visual_.corner_curve)
-                                 : box_shape_path(r, visual_.clip_path_bytes);
-      if (has_round && has_clip) p = p.intersected(box_shape_path(r, visual_.clip_path_bytes));
-      setMask(QRegion(p.toFillPolygon().toPolygon()));
+                                 : nv::qt::box_shape_path(r, visual_.clip_path_bytes);
+      if (has_round && has_clip) p = p.intersected(nv::qt::box_shape_path(r, visual_.clip_path_bytes));
+      QRegion region;
+      for (const QPolygonF& poly : p.toFillPolygons()) region += QRegion(poly.toPolygon(), p.fillRule());
+      setMask(region);
     } else {
       clearMask();
     }

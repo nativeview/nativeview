@@ -474,3 +474,38 @@ fn render_180_deg_check_badge_card_ssr_and_wasm_fallback_html() {
     assert!(ssr.style_css.contains("border-shape:polygon(round 16px,"));
     assert!(ssr.style_css.contains("corner-shape:scoop bevel notch superellipse(2);"));
 }
+
+#[test]
+fn interned_none_clip_path_is_inactive_and_overlay_clip_is_evenodd() {
+    use nativeview_backend_web::css::box_shape::{active_box_shape, write_clip_path_path};
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let (none_clip, star_clip, unset) = {
+        let mut tx = store.tx();
+        let (a, b, c) = (tx.create(), tx.create(), tx.create());
+        tx.edit::<Visual>(a).clip_path(Some(&BoxShapeRes(BoxShape::None)));
+        tx.edit::<Visual>(b).clip_path(Some(&BoxShapeRes(BoxShape::path([
+            ShapeCmd::MoveTo(pct(50.0), pct(0.0)),
+            ShapeCmd::LineTo(pct(80.0), pct(100.0)),
+            ShapeCmd::LineTo(pct(0.0), pct(35.0)),
+            ShapeCmd::LineTo(pct(100.0), pct(35.0)),
+            ShapeCmd::LineTo(pct(20.0), pct(100.0)),
+            ShapeCmd::Close,
+        ]))));
+        tx.edit::<Visual>(c).border_width(1.0);
+        tx.commit_into(&mut ChangeSet::default());
+        (a, b, c)
+    };
+    let clip = |id| active_box_shape(&store, store.try_row::<Visual>(id).unwrap().clip_path());
+    assert!(!store.try_row::<Visual>(none_clip).unwrap().clip_path().is_none(), "BoxShape::None is interned");
+    assert!(clip(none_clip).is_none(), "an interned BoxShape::None is not an active clip_path");
+    assert!(clip(unset).is_none());
+    let star = clip(star_clip).expect("self-intersecting path is an active clip_path");
+
+    let mut d = String::new();
+    write_path_data_view(star, 0.0, 0.0, 100.0, 100.0, 0.0, &mut d);
+    let mut css = String::new();
+    write_clip_path_path(&d, &mut css);
+    assert_eq!(css, format!("path(evenodd, '{d}')"));
+    assert!(css.starts_with("path(evenodd, 'M"), "{css}");
+}

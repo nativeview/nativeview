@@ -3,7 +3,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_abi::num::write_f32;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, ResourceId};
 use nativeview_tables::tables::{Visual, VisualRef};
 use nativeview_tables::{
     BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PathVerb, PolyVertex,
@@ -124,6 +124,20 @@ pub fn needs_wasm_clip_path_overlay(shape: BoxShapeView<'_>, supports: impl FnOn
         BoxShapeView::Path(cmds) => !cmds.is_empty() && !supports(SUPPORTS_CLIP_PATH_SHAPE),
         _ => false,
     }
+}
+
+/// The interned `nv.res.box_shape` behind `res` (a `Visual::border_shape` / `clip_path`), `None`
+/// when unset or an interned `BoxShape::None`.
+pub fn active_box_shape(store: &NodeStore, res: ResourceId) -> Option<BoxShapeView<'_>> {
+    (!res.is_none()).then(|| store.resource::<BoxShapeRes>(res)).flatten().filter(|s| !s.is_none())
+}
+
+/// Writes the WASM overlay's `clip-path` value for SVG path data `d`: `path(evenodd, '<d>')`, the
+/// `EvenOdd` fill every backend and `box_shape_contains_point` use for self-intersecting shapes.
+pub fn write_clip_path_path(d: &str, out: &mut String) {
+    out.push_str("path(evenodd, '");
+    out.push_str(d);
+    out.push_str("')");
 }
 
 /// Writes the `clip-path:<value>;` declaration of a `Visual::clip_path` shape (`none` when it is
