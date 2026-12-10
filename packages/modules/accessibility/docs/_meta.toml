@@ -1,0 +1,6 @@
+index = "Overview"
+tree-and-geometry = "Tree Projection & Geometry"
+semantics-and-live-regions = "Roles, Live Regions & Relations"
+actions-and-epochs = "Actions, Text Editing & Epochs"
+incremental-diffing = "Incremental Sync & Performance"
+platforms-and-testing = "Platform Wiring & Headless Testing"

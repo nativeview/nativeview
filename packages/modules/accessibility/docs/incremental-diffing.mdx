@@ -1,0 +1,98 @@
+---
+title: "Incremental Sync & Performance"
+description: "Keep accessibility updates cheap with inactive and composite fast paths, O(dirty) targeted syncs, XXH64 content hashing, and virtualized scroll support."
+order: 4
+---
+
+# Incremental Sync & Performance
+
+`AccessKitTreeBridge` is structured so accessibility imposes no measurable frame-time penalty during normal rendering and scales with the number of modified nodes rather than total scene size when assistive technology is active.
+
+## Fast Paths
+
+1. **Inactive fast path**: while `bridge.is_active()` is `false`, `sync_changes`, `sync_changes_with_dirty`, `sync_dirty_nodes`, `sync_scroll_node`, and `sync_text_input_node` return `None` immediately with zero tree walks and zero heap allocations.
+2. **Composite-only frames**: frames whose `ChangeSet` only contains `COMPOSITE`-effect updates (such as `Visual::opacity` animations) and no focus, scale, title, or `extra_dirty` changes return `None` with zero allocations.
+3. **Targeted `O(dirty)` path**: when a frame modifies only semantics, scroll offsets, text input values, or transforms without altering layout geometry, tree structure, resources, `DebugId`, or overlays, the bridge rebuilds only the dirty nodes (plus focus transitions and tracked `position: sticky` nodes when a `Scroll` container moves) without walking the full tree or rebuilding `id_map`.
+4. **Structural full-diff path**: when layout, tree structure, resources, `DebugId`, or overlay state changes (or `force_geometry_or_scroll` is `true`), the bridge walks reachable nodes and compares each projected node's `XXH64` content hash (`A11yNodeHash`) against the last emitted hash, emitting only nodes whose hash or identity actually changed.
+
+## Choosing the Right Sync Entry Point
+
+<ApiTable title="Incremental Sync Methods" caption="All methods return Option<accesskit::TreeUpdate> (None when inactive or unchanged).">
+
+| Method | When to Call |
+| :--- | :--- |
+| `sync_changes(store, changes, geo, title, force_geometry_or_scroll)` | Standard per-frame sync after committing a `NodeStore` transaction into `changes`. Pass `true` if layout or viewport geometry changed outside `changes`. |
+| `sync_changes_with_dirty(store, changes, geo, title, extra_dirty, force_full_diff)` | Per-frame sync that also includes host-local dirty nodes (e.g. local scroll offsets, uncontrolled `TextInput` buffers, or frame-hook transform animations). |
+| `sync_dirty_nodes(store, geo, title, dirty_nodes)` | Immediate `O(dirty)` push for specific nodes when no `ChangeSet` was committed. |
+| `sync_scroll_node(store, geo, title, scroll_node)` | Shorthand for `sync_dirty_nodes(..., &[scroll_node])`; also updates any tracked `position: sticky` nodes. |
+| `sync_text_input_node(store, geo, title, input_node)` | Shorthand for `sync_dirty_nodes(..., &[input_node])` after a local caret, selection, or buffer edit. |
+
+</ApiTable>
+
+Use `bridge.last_sync_nodes_built()` in tests and benchmarks to verify that a targeted update rebuilt only the expected nodes rather than walking the entire scene.
+
+## Virtualized Scroll & Sticky Headers
+
+For large scrolled lists, you do not need to re-emit every child's bounding box on scroll:
+
+- `AccessKitTreeBridge` applies `-visual_scroll_shift` as an `Affine::translate` on the `Scroll` container itself, so scrolling updates only the `Scroll` node (plus any tracked `position: sticky` nodes).
+- If your list uses a virtualized top spacer (`Scroll::virtual_top_spacer`), the default `visual_scroll_shift` automatically subtracts the spacer from `scroll_y` so child coordinates stay aligned with the viewport.
+
+```rust
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, Visual};
+
+struct ListGeo;
+impl A11yGeometryProvider for ListGeo {
+    fn layout_rect(&self, id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect {
+            x: 0.0,
+            y: (id.index() as f32) * 24.0,
+            width: 240.0,
+            height: 24.0,
+        })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let items: Vec<NodeId> = (0..50)
+        .map(|i| {
+            let n = tx.create();
+            tx.edit::<Accessibility>(n)
+                .role(Some(AriaRole::ListItem))
+                .label(&format!("Item {i}"));
+            tx.edit::<Visual>(n).opacity(1.0);
+            n
+        })
+        .collect();
+    tx.set_children(NodeId::ROOT, &items);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let initial = bridge.build_full_tree_update(&store, &ListGeo, "Items");
+    assert_eq!(initial.nodes.len(), 51); // ROOT + 50 items
+
+    // Opacity-only COMPOSITE frame produces no TreeUpdate and builds 0 nodes.
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Visual>(items[0]).opacity(0.5);
+    tx.commit_into(&mut changes);
+    assert!(bridge.sync_changes(&store, &changes, &ListGeo, "Items", false).is_none());
+    assert_eq!(bridge.last_sync_nodes_built(), 0);
+
+    // Updating a single item's label rebuilds only that 1 node in O(1).
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Accessibility>(items[12]).label("Item 12 (pinned)");
+    tx.commit_into(&mut changes);
+    let delta = bridge
+        .sync_changes(&store, &changes, &ListGeo, "Items", false)
+        .expect("label change emits delta");
+    assert_eq!(bridge.last_sync_nodes_built(), 1);
+    assert_eq!(delta.nodes.len(), 1);
+}
+```

@@ -1,0 +1,137 @@
+---
+title: "Tree Projection & Geometry"
+description: "Manage AccessKitTreeBridge lifecycle, implement A11yGeometryProvider, handle CSS visibility and transforms, and project top-layer modal overlays."
+order: 1
+---
+
+# Tree Projection & Geometry
+
+`AccessKitTreeBridge` converts a `NodeStore` and a renderer-provided `A11yGeometryProvider` into `accesskit::TreeUpdate` batches. It stays decoupled from any layout engine or GPU backend by querying bounds, transforms, scroll offsets, focus, and open overlays through a single trait.
+
+## Bridge Lifecycle
+
+A newly constructed `AccessKitTreeBridge::new()` starts **inactive** (`is_active() == false`). While inactive, every `sync_*` call returns `None` immediately without walking `NodeStore` or allocating.
+
+<Steps>
+<Step title="Activate on first AT request">
+Call `bridge.activate()` (or go straight to `build_full_tree_update`, which activates the bridge) when the OS adapter requests an initial tree (for example `ActivationHandler::request_initial_tree` or `WM_GETOBJECT`).
+</Step>
+<Step title="Emit the initial TreeUpdate">
+Call `bridge.build_full_tree_update(&store, &geo, window_title)`. The returned `TreeUpdate` includes `TreeInfo` (`toolkit_name = "native-view-engine"`) and seeds internal `XXH64` node hashes and `DebugId` lookup maps.
+</Step>
+<Step title="Sync incrementally per frame">
+On subsequent frames, call `sync_changes`, `sync_changes_with_dirty`, or a targeted helper (`sync_dirty_nodes`, `sync_scroll_node`, `sync_text_input_node`). See [Incremental Sync & Performance](/modules/accessibility/incremental-diffing).
+</Step>
+<Step title="Deactivate or advance epoch">
+Call `bridge.deactivate()` when assistive technology disconnects to drop cached vectors and return to zero work. Call `bridge.advance_epoch()` whenever the backing `NodeStore` is replaced or reset.
+</Step>
+</Steps>
+
+## Implementing `A11yGeometryProvider`
+
+Only `layout_rect(&self, id: NodeId) -> Option<LayoutRect>` is required. Every other method has a safe default that hosts override when they support that capability:
+
+<ApiTable title="A11yGeometryProvider Methods" caption="Query contract between AccessKitTreeBridge and your layout or host backend.">
+
+| Method | Default | Purpose |
+| :--- | :--- | :--- |
+| `layout_rect(id)` | *(required)* | Window-origin logical pixel bounding box (unscrolled). Non-finite rects are skipped. |
+| `scale_factor()` | `1.0` | Device pixel ratio applied as an `accesskit::Affine::scale` on `NodeId::ROOT`. |
+| `scroll_offset(id)` | `(0.0, 0.0)` | Current `(scroll_x, scroll_y)` in logical pixels for a `Scroll` node. |
+| `visual_scroll_shift(id)` | `None` | Optional child shift override; when `None`, derived from `scroll_offset` minus `Scroll::virtual_top_spacer`. |
+| `scroll_content_size(id)` | `None` | Total `(content_width, content_height)` used to compute `scroll_x_max` / `scroll_y_max`. |
+| `sticky_delta(id)` | `(0.0, 0.0)` | Active `position: sticky` translation `(dx, dy)` in logical pixels. |
+| `node_affine(store, id)` | Static `Transform` row | Effective 2D affine transform; override for dynamic `StateRules` or animated transforms using `transform_2d_to_affine`. |
+| `focused_node()` | `None` | Currently focused `NodeId` (falls back to `NodeId::ROOT` when `None` or excluded). |
+| `text_input_value(id)` | `None` | Live uncontrolled `TextInput` string override (`Cow<'_, str>`). |
+| `text_selection_bytes(id)` | `None` | Live `(anchor_byte, caret_byte)` UTF-8 selection range for a focused `TextInput`. |
+| `is_display_none(store, id)` | Static `Display::None` | Override when dynamic `StateRules` toggle `display: none`. |
+| `is_display_contents(store, id)` | Static `Display::Contents` | Override when dynamic `StateRules` toggle `display: contents`. |
+| `is_visibility_hidden(store, id)` | Walks `Visual::visibility` | CSS-inherited `visibility: hidden` with `visibility: visible` descendant override. |
+| `inline_node_bounds(p, id)` | `None` | Visual bounding box of an inline descendant inside paragraph root `p`. |
+| `paragraph_text(p)` | `None` | Concatenated UTF-8 text of paragraph root `p`. |
+| `owner_paragraph(id)` | `None` | O(1) owning paragraph root for an inline node. |
+| `open_overlay_count()` / `open_overlay_at(i)` | `0` / `None` | Paint-ordered list of open top-layer overlays (`A11yOverlayInfo`). |
+| `topmost_modal()` / `resolved_overlay(id)` | Derived from `open_overlay_*` | Topmost open modal overlay and per-node resolved overlay geometry. |
+
+</ApiTable>
+
+## Transforms, Visibility, and Exclusion Rules
+
+- **Coordinate transforms**: `AccessKitTreeBridge` composes root HiDPI scaling (`scale_factor`), overlay viewport translation, `sticky_delta`, `node_affine`, and negative scroll shift into a single `accesskit::Affine` on the emitted node. Use `transform_2d_to_affine(tf, rect)` to convert a `Transform2D` around its transform origin into an `accesskit::Affine`.
+- **Excluded subtrees**: dead nodes, `display: none` nodes, `InputKind::Hidden` inputs, and `Accessibility::hidden` (`aria-hidden="true"`) nodes are omitted along with their descendants.
+- **`display: contents`**: transparent non-excluded `display: contents` nodes are flattened so their visible children attach directly to the nearest box-generating ancestor.
+- **`visibility: hidden`**: omitted from the tree, but unlike `display: none` or `aria-hidden`, a descendant with `Visibility::Visible` overrides inheritance and is still emitted.
+
+## Top-Layer Overlays and Modal Inerting
+
+Popovers, tooltips, menus, and modal dialogs are rendered in the top layer, outside their normal DOM ancestor bounds. Return each open overlay in back-to-front paint order via `open_overlay_count` and `open_overlay_at` using `A11yOverlayInfo`:
+
+- Every open overlay (unless beneath an `aria-hidden` ancestor) is hoisted as a direct child of `NodeId::ROOT` with its viewport-relative `origin_x`, `origin_y`, `width`, and `height`.
+- When any open overlay has `is_modal: true`, `topmost_modal()` marks that overlay modal (`node.set_modal()`) and inerts the background document and any lower overlays so screen-reader navigation stays trapped inside the active modal.
+
+```rust
+use accesskit::Role;
+use nativeview_accessibility::{
+    A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole};
+
+struct OverlayGeo {
+    modal: NodeId,
+}
+
+impl A11yGeometryProvider for OverlayGeo {
+    fn scale_factor(&self) -> f32 {
+        2.0
+    }
+
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 320.0, height: 180.0 })
+    }
+
+    fn open_overlay_count(&self) -> usize {
+        1
+    }
+
+    fn open_overlay_at(&self, index: usize) -> Option<A11yOverlayInfo> {
+        (index == 0).then_some(A11yOverlayInfo {
+            node: self.modal,
+            origin_x: 200.0,
+            origin_y: 120.0,
+            width: 320.0,
+            height: 180.0,
+            is_modal: true,
+        })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let bg_btn = tx.create();
+    let dialog = tx.create();
+    tx.set_children(NodeId::ROOT, &[bg_btn, dialog]);
+    tx.edit::<Accessibility>(bg_btn).role(Some(AriaRole::Button)).label("Background");
+    tx.edit::<Accessibility>(dialog).role(Some(AriaRole::Dialog)).label("Confirm");
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &OverlayGeo { modal: dialog }, "Demo");
+
+    let bg_id = bridge.encode_store_node_id(bg_btn);
+    let dialog_id = bridge.encode_store_node_id(dialog);
+
+    // Background button is inerted while the modal overlay is open.
+    assert!(!update.nodes.iter().any(|(id, _)| *id == bg_id));
+    let dialog_node = update
+        .nodes
+        .iter()
+        .find_map(|(id, n)| (*id == dialog_id).then_some(n))
+        .expect("modal dialog emitted");
+    assert_eq!(dialog_node.role(), Role::Dialog);
+    assert!(dialog_node.is_modal());
+}
+```

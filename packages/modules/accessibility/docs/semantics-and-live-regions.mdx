@@ -1,0 +1,217 @@
+---
+title: "Roles, Live Regions & Relations"
+description: "Project ARIA roles, states, live announcements, IDREF relations with AccName 1.2 hidden fallback, TableSemantics, and SetSemantics."
+order: 2
+---
+
+# Roles, Live Regions & Relations
+
+`nativeview-accessibility` reads core semantics from `nativeview_tables::tables::{Accessibility, AriaRelations, DebugId, Interaction}` and extends them with two sparse module tables: `TableSemantics` and `SetSemantics`.
+
+## Role Resolution
+
+`resolve_node_role(store, id)` maps each `NodeId` to an `accesskit::Role` in a single place:
+
+1. `nativeview_tables::semantics::resolve_node_role` resolves explicit `Accessibility::role` (`AriaRole`) or implicit native roles.
+2. If the node has a `TextInput` row, `text_input_role` refines generic or `AriaRole::TextBox` roles:
+   - `secure()` or `InputKind::Password` → `Role::PasswordInput`
+   - `multiline()` → `Role::MultilineTextInput`
+   - `Email` → `Role::EmailInput`, `Tel` → `Role::PhoneNumberInput`, `Url` → `Role::UrlInput`, `Number` → `Role::NumberInput`, `Search` → `Role::SearchInput`, `Date` → `Role::DateInput`, `Time` → `Role::TimeInput`, `Text` → `Role::TextInput`.
+3. `aria_role_to_accesskit(role)` and `resolved_role_to_accesskit(resolved)` are also exported directly for tools and custom adapters.
+
+## States, Ranges, and Live Regions
+
+Fields set on `Accessibility` project directly to AccessKit node properties and supported actions:
+
+- **Labels & descriptions**: `label` sets the accessible name (falling back to the window title on `NodeId::ROOT` or inline text on non-generic nodes); `hint` sets the accessible description; `value_text` sets the textual value.
+- **Heading level**: 1-based ARIA `level` (`1..=6`) is converted to 0-based AccessKit `level`.
+- **Toggle & disclosure states**: `checked` or `pressed` (`AriaTriState`) maps to `Toggled::{False, True, Mixed}`; `selected` maps to `selected(bool)`; `expanded` sets `expanded(bool)` and automatically advertises `Action::Expand` or `Action::Collapse`.
+- **Numeric ranges**: `value_now`, `value_min`, and `value_max` project finite floats; `Role::Slider` automatically advertises `Increment`, `Decrement`, and `SetValue`.
+- **Live regions**: `AriaLive::Off`, `AriaLive::Polite`, and `AriaLive::Assertive` map to `accesskit::Live::{Off, Polite, Assertive}`. Update the live node's text or label to trigger screen-reader announcements without moving focus.
+- **Additional flags**: `invalid`, `busy`, `read_only`, `multiselectable`, `modal`, `orientation` (`AriaOrientation`), `autocomplete` (`AriaAutoComplete`), `has_popup` (`AriaHasPopup`), and `current` (`AriaCurrent`).
+
+## Relations and Hidden-IDREF Fallback
+
+Attach an `AriaRelations` resource to `Accessibility::relations` and assign matching `DebugId::id` values to target nodes. `AccessKitTreeBridge` resolves space-separated ID tokens for:
+
+- `labelled_by` → `node.set_labelled_by(...)`
+- `described_by` → `node.set_described_by(...)`
+- `controls` → `node.set_controls(...)`
+- `active_descendant` → `node.set_active_descendant(...)`
+
+Following WAI-ARIA AccName 1.2, if a target referenced by `labelled_by` or `described_by` is hidden (`aria-hidden` or `display: none`), the bridge excludes it from the live tree but still extracts its text from `hidden_id_map` to populate the referencing node's `label` (when no explicit label is set) or `description` (when no explicit `hint` is set). Dangling or detached IDs are silently dropped.
+
+<Callout kind="note" title="Relation Coverage">
+`controls`, `labelled_by`, `described_by`, and `active_descendant` are projected to AccessKit. WAI-ARIA `aria-flowto`, `aria-errormessage`, `aria-details`, and `aria-owns` are not currently projected.
+</Callout>
+
+```rust
+use accesskit::Live;
+use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Accessibility, AriaLive, AriaRelations, AriaRole, DebugId, TextContent,
+};
+
+struct FlatGeo;
+impl A11yGeometryProvider for FlatGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 200.0, height: 32.0 })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    // Hidden label node referenced by aria-labelledby (AccName 1.2 fallback).
+    let hidden_lbl = tx.create();
+    tx.edit::<DebugId>(hidden_lbl).id("search-lbl");
+    tx.edit::<Accessibility>(hidden_lbl).hidden(true);
+    tx.edit::<TextContent>(hidden_lbl).text("Search packages");
+
+    let search = tx.create();
+    tx.edit::<Accessibility>(search)
+        .role(Some(AriaRole::SearchBox))
+        .relations(Some(&AriaRelations {
+            controls: String::new(),
+            labelled_by: "search-lbl".into(),
+            described_by: String::new(),
+            active_descendant: String::new(),
+        }));
+
+    let status = tx.create();
+    tx.edit::<Accessibility>(status)
+        .role(Some(AriaRole::Status))
+        .live(Some(AriaLive::Polite))
+        .label("3 results found");
+
+    tx.set_children(NodeId::ROOT, &[hidden_lbl, search, status]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &FlatGeo, "Search");
+
+    let hidden_a11y = bridge.encode_store_node_id(hidden_lbl);
+    let search_a11y = bridge.encode_store_node_id(search);
+    let status_a11y = bridge.encode_store_node_id(status);
+
+    assert!(!update.nodes.iter().any(|(id, _)| *id == hidden_a11y));
+
+    let search_node = update.nodes.iter().find(|(id, _)| *id == search_a11y).unwrap().1.clone();
+    assert_eq!(search_node.label(), Some("Search packages"));
+
+    let status_node = update.nodes.iter().find(|(id, _)| *id == status_a11y).unwrap().1.clone();
+    assert_eq!(status_node.live(), Some(Live::Polite));
+    assert_eq!(status_node.label(), Some("3 results found"));
+}
+```
+
+## Tables and Collection Sets
+
+`TableSemantics` (`nv.table_semantics`) and `SetSemantics` (`nv.set_semantics`) are sparse tables so non-table, non-collection nodes pay zero storage cost.
+
+- **1-based ARIA → 0-based AccessKit**: `row_index`, `col_index`, and `pos_in_set` use 1-based WAI-ARIA numbering (`0` = unset). `AccessKitTreeBridge` subtracts `1` when emitting AccessKit's 0-based `row_index`, `column_index`, and `position_in_set`.
+- **Spans**: `row_span` and `col_span` treat `0` and `1` as unset; values `> 1` emit `aria-rowspan` / `aria-colspan` and AccessKit `row_span` / `column_span`.
+- **Sorting**: `AriaSortDirection` (`None`, `Ascending`, `Descending`, `Other`; also aliased as `TableSortDirection`) provides `as_aria_str()` and maps to AccessKit `SortDirection`.
+
+```rust
+use accesskit::SortDirection;
+use nativeview_accessibility::{
+    A11yGeometryProvider, AccessKitTreeBridge, AriaSortDirection, SetSemantics, TableSemantics,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole};
+
+struct GridGeo;
+impl A11yGeometryProvider for GridGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 160.0, height: 28.0 })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    let table = tx.create();
+    tx.edit::<Accessibility>(table).role(Some(AriaRole::Table)).label("Services");
+    tx.edit::<TableSemantics>(table).row_count(2).col_count(2);
+
+    let header = tx.create();
+    tx.edit::<Accessibility>(header).role(Some(AriaRole::ColumnHeader)).label("Latency");
+    tx.edit::<TableSemantics>(header)
+        .row_index(1)
+        .col_index(2)
+        .sort(Some(AriaSortDirection::Ascending));
+
+    let option = tx.create();
+    tx.edit::<Accessibility>(option).role(Some(AriaRole::Option)).label("US-East");
+    tx.edit::<SetSemantics>(option).pos_in_set(1).set_size(4);
+
+    tx.set_children(table, &[header]);
+    tx.set_children(NodeId::ROOT, &[table, option]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &GridGeo, "Monitor");
+
+    let header_id = bridge.encode_store_node_id(header);
+    let header_node = update.nodes.iter().find(|(id, _)| *id == header_id).unwrap().1.clone();
+    assert_eq!(header_node.row_index(), Some(0)); // 1-based ARIA -> 0-based AccessKit
+    assert_eq!(header_node.column_index(), Some(1));
+    assert_eq!(header_node.sort_direction(), Some(SortDirection::Ascending));
+
+    let opt_id = bridge.encode_store_node_id(option);
+    let opt_node = update.nodes.iter().find(|(id, _)| *id == opt_id).unwrap().1.clone();
+    assert_eq!(opt_node.position_in_set(), Some(0));
+    assert_eq!(opt_node.size_of_set(), Some(4));
+}
+```
+
+## Wiring in `view!` Components
+
+In an application component, attach `AriaProps` directly and use `table_fn` / `table_effect` from `nativeview-view` to populate `TableSemantics` and `SetSemantics` rows:
+
+```rust,ignore
+use nativeview_accessibility::{AriaSortDirection, SetSemantics, TableSemantics};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaLive, AriaRole};
+use nativeview_view::{table_fn, view, AriaProps, View};
+
+fn sortable_header(sort: AriaSortDirection) -> impl View {
+    let table_meta = table_fn(move |tx, node| {
+        tx.edit::<TableSemantics>(node)
+            .row_index(1)
+            .col_index(2)
+            .sort(Some(sort));
+    });
+
+    view! {
+        Node(
+            aria: AriaProps::new().role(AriaRole::ColumnHeader).label("Latency"),
+            with: table_meta,
+            style: TypedStyle::row().gap(6.0),
+        ) {
+            Text("Latency (ms)")
+        }
+    }
+}
+
+fn live_status(message: &'static str) -> impl View {
+    let set_meta = table_fn(|tx, node| {
+        tx.edit::<SetSemantics>(node).pos_in_set(1).set_size(1);
+    });
+
+    view! {
+        Text(
+            message,
+            aria: AriaProps::new().role(AriaRole::Status).live(AriaLive::Polite),
+            with: set_meta,
+            style: TypedStyle::new().font_size(13.0),
+        )
+    }
+}
+```

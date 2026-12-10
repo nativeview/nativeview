@@ -1,0 +1,137 @@
+---
+title: "Platform Wiring & Headless Testing"
+description: "Connect accessibility across Skia desktop, Web WASM, and Windows UI Automation, and verify trees and zero-allocation invariants in headless CI tests."
+order: 5
+---
+
+# Platform Wiring & Headless Testing
+
+`nativeview-accessibility` ships with two companion platform crates (`nativeview-accessibility-web` and `nativeview-accessibility-windows`) and integrates with `hosts/skia-shell` for cross-platform desktop apps.
+
+## Platform Integration
+
+<Tabs default="Web (WASM)">
+<Tab label="Web (WASM)">
+Core ARIA roles, labels, and live regions are emitted by `nativeview-backend-web`. To project `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) onto DOM elements and SSR HTML, register `nativeview-accessibility-web` when mounting your web app:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+pub fn mount(container_id: &str) {
+    nativeview_backend_web_runtime::mount_reactive_app_with(
+        MyApp::new,
+        container_id,
+        nativeview_accessibility_web::register_accessibility_web_tables,
+    );
+}
+```
+
+`nativeview-accessibility-web` exports `TableSemanticsWebSystem`, `SetSemanticsWebSystem`, `register_accessibility_web_tables`, and `install_accessibility_web`. It handles attribute projection only; DOM focus and pointer/keyboard events are handled by `nativeview-backend-web`.
+</Tab>
+<Tab label="Desktop (Skia / winit)">
+`hosts/skia-shell` wraps `AccessKitTreeBridge` inside an `A11yWindowAdapter` backed by `accesskit_winit`, which connects directly to VoiceOver (macOS), UI Automation (Windows), and AT-SPI (Linux).
+
+If you build a custom `winit` + Skia shell:
+- Create `accesskit_winit::Adapter::with_event_loop_proxy` while the window is hidden and drop the adapter before dropping the `winit::Window`.
+- Call `bridge.build_full_tree_update` on `ActivationHandler::request_initial_tree`, `bridge.sync_changes_with_dirty` after each frame commit, and `bridge.translate_action` when `ActionHandler` delivers an `ActionRequest`.
+- Call `bridge.advance_epoch()` after any store reload or keyframe reset.
+</Tab>
+<Tab label="Windows (UI Automation)">
+`hosts/windows-shell` loads `nativeview-accessibility-windows` as a `cdylib` (`nativeview_accessibility_windows.dll`) backed by `accesskit_windows::Adapter`.
+
+- **C ABI (`nv/accessibility/windows/a11y.h`)**: `nv_a11y_win_create`, `nv_a11y_win_destroy`, `nv_a11y_win_wants_wm_getobject`, `nv_a11y_win_handle_wm_getobject`, `nv_a11y_win_set_window_focus`, `nv_a11y_win_sync_scene`, `nv_a11y_win_is_active`, and `nv_a11y_win_activate`.
+- **Rust API**: `WinA11yBridge` mirrors flat `NvSceneView` snapshots into an internal `NodeStore` and projects them through `AccessKitTreeBridge`, eliminating duplicate role/relation/diff logic.
+- **Threading**: `accesskit_windows` invokes `ActionHandler` on COM MTA threads; `nativeview-accessibility-windows` validates actions against `StoreEpoch` before forwarding them to the host callback.
+- **Non-Windows builds**: `accesskit_windows` is `#[cfg(windows)]`-gated; non-Windows builds compile `WinA11yBridge` without an OS adapter for cross-platform unit tests.
+</Tab>
+</Tabs>
+
+## Headless Accessibility Auditing in CI
+
+Because `AccessKitTreeBridge` has no window or GPU dependency, you can run deterministic accessibility assertions in standard `cargo test` runs on any OS. Verify roles, labels, live regions, table/set metadata, modal inerting, and action round-trips directly against the emitted `TreeUpdate`:
+
+```rust
+use accesskit::{Action, ActionRequest, Live, Role, TreeId};
+use nativeview_accessibility::{
+    A11yAction, A11yGeometryProvider, AccessKitTreeBridge,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, AriaTriState};
+
+struct TestGeo {
+    focused: Option<NodeId>,
+}
+
+impl A11yGeometryProvider for TestGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 120.0, height: 36.0 })
+    }
+    fn focused_node(&self) -> Option<NodeId> {
+        self.focused
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let toggle = tx.create();
+    let toast = tx.create();
+    tx.edit::<Accessibility>(toggle)
+        .role(Some(AriaRole::Button))
+        .label("Show details")
+        .expanded(Some(AriaTriState::False));
+    tx.edit::<Accessibility>(toast)
+        .role(Some(AriaRole::Status))
+        .live(Some(AriaLive::Polite))
+        .label("Details collapsed");
+    tx.set_children(NodeId::ROOT, &[toggle, toast]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let geo = TestGeo { focused: Some(toggle) };
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &geo, "Settings");
+
+    let toggle_id = bridge.encode_store_node_id(toggle);
+    assert_eq!(update.focus, toggle_id);
+
+    let toggle_node = update.nodes.iter().find(|(id, _)| *id == toggle_id).unwrap().1.clone();
+    assert_eq!(toggle_node.role(), Role::Button);
+    assert_eq!(toggle_node.is_expanded(), Some(false));
+    assert!(toggle_node.supports_action(Action::Expand));
+
+    let toast_id = bridge.encode_store_node_id(toast);
+    let toast_node = update.nodes.iter().find(|(id, _)| *id == toast_id).unwrap().1.clone();
+    assert_eq!(toast_node.live(), Some(Live::Polite));
+
+    // Round-trip an Expand action from assistive technology.
+    let expand = ActionRequest {
+        action: Action::Expand,
+        target_tree: TreeId::ROOT,
+        target_node: toggle_id,
+        data: None,
+    };
+    let resolved = bridge.translate_action(&expand).expect("expand action");
+    assert_eq!(resolved.target, toggle);
+    assert_eq!(resolved.action, A11yAction::Expand);
+}
+```
+
+## Guarding Zero-Allocation Hot Paths
+
+To catch accidental allocations on inactive or `COMPOSITE`-only frames in your own host integration, wrap `bridge.sync_changes(...)` with `nativeview_test_support::measure_process_allocs` in a standalone integration test binary (see `packages/modules/accessibility/tests/a11y_zero_alloc.rs` for the full pattern):
+
+```rust,ignore
+use nativeview_test_support::{install_counting_allocator, measure_process_allocs};
+
+install_counting_allocator!();
+
+let (update, stats) = measure_process_allocs(|| {
+    bridge.sync_changes(&store, &opacity_only_changes, &geo, "App", false)
+});
+assert!(update.is_none());
+assert_eq!(stats.allocs, 0);
+```
+
+<Callout kind="tip" title="Standalone Binary for CountingAlloc">
+Keep `install_counting_allocator!()` in its own integration test file under `tests/` and serialize tests with a `Mutex<()>` so parallel test threads do not skew process-wide allocation counts.
+</Callout>

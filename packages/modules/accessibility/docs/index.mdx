@@ -1,0 +1,119 @@
+---
+title: "Accessibility (nativeview-accessibility)"
+description: "Platform-agnostic AccessKit tree projection, semantic roles, live regions, incremental diffing, and epoch-guarded action translation over NodeStore."
+order: 0
+---
+
+# Accessibility (`nativeview-accessibility`)
+
+`nativeview-accessibility` projects a `nativeview_store::NodeStore` scene into an `accesskit::TreeUpdate` stream, computes minimal incremental diffs on each frame, and translates incoming assistive-technology `ActionRequest`s into epoch-validated host actions.
+
+Most applications author accessibility declaratively through `AriaProps` in `nativeview-view` (`view!`) and inherit platform wiring automatically through the `nativeview` umbrella crate and host shells. Use `nativeview-accessibility` directly when you:
+
+- Attach structured grid or collection metadata via `TableSemantics` (`nv.table_semantics`) and `SetSemantics` (`nv.set_semantics`).
+- Build a custom desktop or embedded host shell that feeds `AccessKitTreeBridge` into `accesskit_winit`, `accesskit_windows`, or another AccessKit adapter.
+- Run headless accessibility audits and action round-trip tests in CI without opening a window or screen reader.
+
+For related APIs, see `nativeview-tables` (core `Accessibility`, `AriaRole`, `AriaLive`, and `AriaRelations` tables), `nativeview-text-input` (`TextInput` editing state projected into synthetic `TextRun` nodes), and `nativeview-view` (`AriaProps` and `table_fn` modifiers).
+
+## 10-Second Quickstart
+
+Add `nativeview-accessibility` to your `Cargo.toml` (alongside `accesskit`, `nativeview-engine`, `nativeview-store`, and `nativeview-tables`), then project a button and translate a screen-reader click action:
+
+```rust
+use accesskit::{Action, ActionRequest, TreeId};
+use nativeview_accessibility::{
+    A11yAction, A11yGeometryProvider, AccessKitTreeBridge,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole};
+
+struct StaticGeo;
+impl A11yGeometryProvider for StaticGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 16.0, y: 16.0, width: 120.0, height: 40.0 })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let save_btn = tx.create();
+    tx.set_children(NodeId::ROOT, &[save_btn]);
+    tx.edit::<Accessibility>(save_btn)
+        .role(Some(AriaRole::Button))
+        .label("Save document");
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    bridge.activate();
+    let update = bridge.build_full_tree_update(&store, &StaticGeo, "Editor");
+    assert!(update.nodes.len() >= 2);
+
+    let request = ActionRequest {
+        action: Action::Click,
+        target_tree: TreeId::ROOT,
+        target_node: bridge.encode_store_node_id(save_btn),
+        data: None,
+    };
+    let resolved = bridge.translate_action(&request).expect("valid action");
+    assert_eq!(resolved.target, save_btn);
+    assert_eq!(resolved.action, A11yAction::Click);
+}
+```
+
+## Capabilities
+
+- **Inactive-by-default bridge**: `AccessKitTreeBridge` performs no tree walks and no heap allocations until assistive technology activates it, and returns `None` with zero allocations on opacity-only `COMPOSITE` animation frames.
+- **Exhaustive semantic projection**: maps `AriaRole`, implicit native roles, `TextInput` variants (including password masking and synthetic `TextRun` children), live regions, states, numeric ranges, and `AriaRelations` (with AccName 1.2 hidden-IDREF fallback).
+- **Structured tables and sets**: provides sparse `TableSemantics` (`aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) and `SetSemantics` (`aria-posinset`, `aria-setsize`) tables shared across AccessKit and Web.
+- **Top-layer overlay hoisting**: hoists open overlays to the tree root with viewport-relative transforms and marks background content inert while a modal overlay is open.
+- **Incremental `O(dirty)` syncing**: targeted `sync_dirty_nodes`, `sync_scroll_node`, and `sync_text_input_node` rebuild only touched nodes; structural updates diff per-node `XXH64` content hashes (`A11yNodeHash`).
+- **Epoch-guarded actions**: stamps every emitted `accesskit::NodeId` with a 31-bit non-zero `StoreEpoch` so queued assistive-technology actions from before a store reset or hot reload are rejected cleanly.
+
+## Supported Platforms
+
+| Platform / Host | Underlying API | Crate / Integration | Scope & Boundaries |
+| :--- | :--- | :--- | :--- |
+| **Desktop (Skia / winit)** | AccessKit (`accesskit_winit` → VoiceOver on macOS, UI Automation on Windows, AT-SPI on Linux) | `nativeview-accessibility` wired in `hosts/skia-shell` via `A11yWindowAdapter` | Full `AccessKitTreeBridge` tree projection, incremental sync, and action translation. |
+| **Windows (native shell)** | Windows UI Automation (`accesskit_windows::Adapter`, `WM_GETOBJECT`) | `nativeview-accessibility-windows` (`cdylib` + `WinA11yBridge`) in `hosts/windows-shell` | Mirrors flat `NvSceneView` snapshots through `AccessKitTreeBridge`. Non-Windows builds compile without the Win32 adapter. |
+| **Web (WASM & SSR)** | HTML DOM `aria-*` attributes | `nativeview-accessibility-web` (`register_accessibility_web_tables`) + `nativeview-backend-web` | `nativeview-accessibility-web` emits `TableSemantics` and `SetSemantics` attributes only; core roles, labels, and live regions are emitted by `nativeview-backend-web`. No DOM action/focus loop in the web leaf crate. |
+| **macOS & iOS (native)** | `NSAccessibility` (AppKit) / `UIAccessibility` (UIKit & SwiftUI) | `nativeview-backend-apple`, `nativeview-backend-swiftui` | Backends read `NodeStore` semantics directly rather than routing through `AccessKitTreeBridge`. |
+| **Linux (GTK4 & Qt 6)** | `GtkAccessibleRole` (GTK4) / `QAccessible` (Qt 6) | `nativeview-backend-gtk`, `nativeview-backend-qt` | Native backends project `NodeStore` accessibility tables directly to toolkit accessible interfaces. |
+| **Android (native)** | `View.AccessibilityDelegate` / `AccessibilityNodeInfo` | `nativeview-backend-android` | Native backend refreshes per-view `AccessibilityDelegate` state directly from `NodeStore` semantics. |
+| **Headless / CI** | In-memory `accesskit::TreeUpdate` | `nativeview-accessibility` + custom `A11yGeometryProvider` | Runs on any host target with no window system, GPU, or screen reader installed. |
+
+<Callout kind="info" title="Native Backends vs. AccessKit">
+`AccessKitTreeBridge` is used by the Skia desktop shell, the Windows UI Automation bridge, and headless tests. Native toolkit backends (Apple, GTK4, Qt 6, Android, Web) consume the same `NodeStore` tables (`Accessibility`, `TableSemantics`, `SetSemantics`) and map them straight to OS or DOM APIs.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Tree Projection & Geometry"
+    href="/modules/accessibility/tree-and-geometry"
+    description="Bridge lifecycle, A11yGeometryProvider, transforms, visibility rules, and modal overlay hoisting."
+  />
+  <Card
+    title="Roles, Live Regions & Relations"
+    href="/modules/accessibility/semantics-and-live-regions"
+    description="ARIA role resolution, states, live announcements, IDREF relations, TableSemantics, and SetSemantics."
+  />
+  <Card
+    title="Actions, Text Editing & Epochs"
+    href="/modules/accessibility/actions-and-epochs"
+    description="StoreEpoch ID encoding, A11yAction translation, password masking, and TextInput selection math."
+  />
+  <Card
+    title="Incremental Sync & Performance"
+    href="/modules/accessibility/incremental-diffing"
+    description="Inactive and composite fast paths, O(dirty) targeted sync, XXH64 hashing, and virtualized scroll."
+  />
+  <Card
+    title="Platform Wiring & Headless Testing"
+    href="/modules/accessibility/platforms-and-testing"
+    description="Skia, Web WASM, and Windows UIA integration plus headless CI audits and allocation guards."
+  />
+</Cards>
