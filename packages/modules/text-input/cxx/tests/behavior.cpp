@@ -28,11 +28,11 @@ namespace {
 using namespace nv::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 14u);
+  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 17u);
   static_assert(NV_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NV_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 14u);
+  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 17u);
 
   static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NV_TEXT_INPUT_EVENT_SUBMIT == 1);

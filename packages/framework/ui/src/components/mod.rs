@@ -159,7 +159,7 @@ pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptio
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
     AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputSpan,
-    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue, TextSelection,
 };
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,

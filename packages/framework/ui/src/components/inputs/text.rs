@@ -11,8 +11,9 @@ use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
 pub use nativeview_text_input::{
-    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputSpan,
-    TextInputSpanFlags, TextInputSpans, TextInputValue,
+    text_input_selection, AutofillHint, InputKind, InputMode, TextInput as TextInputTable,
+    TextInputEvent, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputValue,
+    TextSelection,
 };
 use nativeview_view::{
     component, table_value, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
@@ -33,6 +34,8 @@ pub fn TextInput(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,
+    #[prop(default)] selection: OptProp<TextSelection>,
+    #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] placeholder: OptTextProp,
     #[prop(default)] pattern: OptTextProp,
     #[prop(default = false)] multiline: Prop<bool>,
@@ -65,6 +68,7 @@ pub fn TextInput(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_selection_change: Option<Callback<TextSelection>>,
     #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_composition_start: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_composition_update: Option<Callback<String>>,
@@ -80,6 +84,8 @@ pub fn TextInput(
     let value_copy = value.into_copy();
     let value_gen_copy = value_gen.into_copy();
     let spans_copy = spans.into_copy();
+    let selection_copy = selection.into_copy();
+    let selection_gen_copy = selection_gen.into_copy();
     let placeholder_copy = placeholder.into_copy();
     let pattern_copy = pattern.into_copy();
     let multiline_copy = multiline.into_copy();
@@ -132,6 +138,9 @@ pub fn TextInput(
             max_length: max_length_copy.get(),
             value_gen: value_gen_copy.get(),
             spans: spans_copy.get(),
+            selection_start: selection_copy.get().map_or(0, |s| s.anchor),
+            selection_end: selection_copy.get().map_or(0, |s| s.focus),
+            selection_gen: selection_gen_copy.get(),
         }
     }));
 
@@ -202,9 +211,23 @@ pub fn TextInput(
         })
         .with(with);
 
-    if let Some(cb) = on_change {
+    if on_change.is_some() || on_selection_change.is_some() {
         node = node.on_event::<TextInputTable>(TextInputEvent::Change, move |cx| {
-            let _ = cb.try_call(cx.event().text().to_owned());
+            if let Some(sel_cb) = on_selection_change
+                && let Some(sel) = text_input_selection(cx.event())
+            {
+                let _ = sel_cb.try_call(sel);
+            }
+            if let Some(cb) = on_change {
+                let _ = cb.try_call(cx.event().text().to_owned());
+            }
+        });
+    }
+    if let Some(sel_cb) = on_selection_change {
+        node = node.on_event::<TextInputTable>(TextInputEvent::SelectionChange, move |cx| {
+            if let Some(sel) = text_input_selection(cx.event()) {
+                let _ = sel_cb.try_call(sel);
+            }
         });
     }
     if let Some(cb) = on_submit {

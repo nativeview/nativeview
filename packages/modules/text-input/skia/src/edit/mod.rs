@@ -4,7 +4,7 @@ mod key;
 mod ops;
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_text_input::{TextInput, TextInputEvent, TextInputEventBufExt};
+use nativeview_text_input::{TextInput, TextInputEvent, TextInputEventBufExt, TextSelection};
 use nativeview_backend_skia::{
     A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
     EditOutcome, SkiaEditCtx, SkiaEditHandler,
@@ -38,20 +38,34 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return;
         }
         let mut st = self.lock_state();
-        let end = next
+        let row = next
             .filter(|&id| is_text_input_node(store, id))
-            .map_or(0, |id| raw_text_input_value(store, id).len());
+            .and_then(|id| store.try_row::<TextInput>(id));
+        let (anchor, caret, val_gen, sel_gen) = match row {
+            Some(r) => {
+                let val = r.value();
+                let sg = r.selection_gen();
+                if sg != 0 {
+                    let a = clamp_grapheme_boundary(val, r.selection_start() as usize);
+                    let f = clamp_grapheme_boundary(val, r.selection_end() as usize);
+                    (a, f, r.value_gen(), sg)
+                } else {
+                    let end = val.len();
+                    (end, end, r.value_gen(), 0)
+                }
+            }
+            None => (0, 0, 0, 0),
+        };
         st.focus = TextFocusState {
             focused_node: next,
-            caret_byte_index: end,
-            selection_anchor: end,
+            caret_byte_index: caret,
+            selection_anchor: anchor,
             ime_preedit: None,
             ime_preedit_cursor: None,
             uncontrolled_value: None,
         };
-        st.last_value_gen = next
-            .and_then(|id| store.try_row::<TextInput>(id))
-            .map_or(0, |t| t.value_gen());
+        st.last_value_gen = val_gen;
+        st.last_selection_gen = sel_gen;
         st.dragging_node = None;
         st.bump_focus_gen();
     }
@@ -62,11 +76,15 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return;
         }
         if is_text_input_node(store, focused) {
-            let cur_value_gen = store
-                .try_row::<TextInput>(focused)
-                .map_or(0, |t| t.value_gen());
+            let row = store.try_row::<TextInput>(focused);
+            let cur_value_gen = row.map_or(0, |t| t.value_gen());
+            let cur_sel_gen = row.map_or(0, |t| t.selection_gen());
+            let req_sel_start = row.map_or(0, |t| t.selection_start() as usize);
+            let req_sel_end = row.map_or(0, |t| t.selection_end() as usize);
             let value_gen_changed = cur_value_gen != st.last_value_gen;
+            let sel_gen_changed = cur_sel_gen != st.last_selection_gen;
             st.last_value_gen = cur_value_gen;
+            st.last_selection_gen = cur_sel_gen;
             let cleared = if value_gen_changed || !raw_text_input_value(store, focused).is_empty() {
                 st.focus.uncontrolled_value.take().is_some()
             } else {
@@ -78,7 +96,12 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                     .uncontrolled_value
                     .as_deref()
                     .unwrap_or_else(|| raw_text_input_value(store, focused));
-                if value_gen_changed {
+                if sel_gen_changed && cur_sel_gen != 0 {
+                    (
+                        clamp_grapheme_boundary(current, req_sel_end),
+                        clamp_grapheme_boundary(current, req_sel_start),
+                    )
+                } else if value_gen_changed {
                     let end = current.len();
                     (end, end)
                 } else {
@@ -89,6 +112,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 }
             };
             if value_gen_changed
+                || (sel_gen_changed && cur_sel_gen != 0)
                 || cleared
                 || st.focus.caret_byte_index != next_caret
                 || st.focus.selection_anchor != next_anchor
@@ -103,6 +127,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             }
         } else {
             st.last_value_gen = 0;
+            st.last_selection_gen = 0;
             st.focus.caret_byte_index = 0;
             st.focus.selection_anchor = 0;
             st.focus.ime_preedit = None;
@@ -309,8 +334,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
 
     fn handle_pointer_down(
         &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
+        ctx: &mut SkiaEditCtx<'_>,
         node: NodeId,
         x: f32,
         _y: f32,
@@ -318,15 +342,15 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         click_count: u32,
     ) -> bool {
         let mut st = self.lock_state();
-        if st.focus.focused_node != Some(node) || !is_text_input_node(store, node) {
+        if st.focus.focused_node != Some(node) || !is_text_input_node(ctx.store, node) {
             st.dragging_node = None;
             return false;
         }
         let phase = ((click_count.max(1) - 1) % 3) + 1;
-        let hit_idx = cursor_index_at_x_inner(&st, store, text_engine, node, visual_rect, x)
+        let hit_idx = cursor_index_at_x_inner(&st, ctx.store, ctx.text_engine, node, visual_rect, x)
             .unwrap_or(st.focus.caret_byte_index);
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index);
-        let val = effective_value(&st, store, node).unwrap_or_default();
+        let val = effective_value(&st, ctx.store, node).unwrap_or_default();
 
         match phase {
             2 => {
@@ -352,32 +376,49 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         let changed = (st.focus.selection_anchor, st.focus.caret_byte_index) != prev_sel;
         if changed {
             st.bump_focus_gen();
+            ctx.events.push_selection_change(
+                ctx.surface_id,
+                node,
+                ctx.timestamp,
+                TextSelection::new(
+                    st.focus.selection_anchor as u32,
+                    st.focus.caret_byte_index as u32,
+                ),
+            );
         }
         changed
     }
 
     fn handle_pointer_move(
         &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
+        ctx: &mut SkiaEditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
-        visual_rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        visual_rect: Option<LayoutRect>,
     ) -> Option<NodeId> {
         let mut st = self.lock_state();
         let node = st.dragging_node?;
-        if focused != Some(node) || !is_text_input_node(store, node) {
+        if focused != Some(node) || !is_text_input_node(ctx.store, node) {
             st.dragging_node = None;
             return None;
         }
-        let visual_rect = visual_rect_of(node)?;
-        let next_caret = cursor_index_at_x_inner(&st, store, text_engine, node, visual_rect, x)?;
+        let visual_rect = visual_rect?;
+        let next_caret = cursor_index_at_x_inner(&st, ctx.store, ctx.text_engine, node, visual_rect, x)?;
         if next_caret == st.focus.caret_byte_index {
             return None;
         }
-        let val = effective_value(&st, store, node)?;
+        let val = effective_value(&st, ctx.store, node)?;
         st.focus.caret_byte_index = clamp_grapheme_boundary(&val, next_caret);
         st.bump_focus_gen();
+        ctx.events.push_selection_change(
+            ctx.surface_id,
+            node,
+            ctx.timestamp,
+            TextSelection::new(
+                st.focus.selection_anchor as u32,
+                st.focus.caret_byte_index as u32,
+            ),
+        );
         Some(node)
     }
 
@@ -446,6 +487,15 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 st.focus.caret_byte_index = clamp_grapheme_boundary(&current, focus_byte);
                 st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor_byte);
                 st.bump_focus_gen();
+                ctx.events.push_selection_change(
+                    ctx.surface_id,
+                    node,
+                    ctx.timestamp,
+                    TextSelection::new(
+                        st.focus.selection_anchor as u32,
+                        st.focus.caret_byte_index as u32,
+                    ),
+                );
                 Some(EditOutcome {
                     handled: true,
                     visual_changed: true,

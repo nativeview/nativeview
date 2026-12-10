@@ -25,7 +25,7 @@ use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Layout, Typography, Visual};
 use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
-    TextInputEventBufExt,
+    TextInputEventBufExt, TextSelection,
 };
 
 pub use spans::{
@@ -335,6 +335,23 @@ impl WebTableSystem for TextInputWebSystem {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = write_value;
+
+        let clamped_sel = TextSelection::new(ti.selection_start(), ti.selection_end()).clamp(val);
+        let write_sel = self.lock_sync_tracker().on_backend_selection_commit(
+            node,
+            clamped_sel,
+            ti.selection_gen(),
+            ctx.is_hydration_deferred(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        if write_sel
+            && !self.ime.is_composing()
+            && let Some(el) = ctx.live_element
+        {
+            events::write_dom_control_selection(el, val, clamped_sel);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = write_sel;
 
         if !effective_multiline(ti) {
             if is_password_input(ti) {

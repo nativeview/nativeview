@@ -159,8 +159,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Routes a primary pointer press on `node_id` to its [`SkiaEditHandler`] (caret placement,
     /// multi-click word/paragraph selection driven by core `click_count`, and drag-selection
     /// initiation).
+    #[allow(clippy::too_many_arguments)]
     pub fn handle_focused_pointer_down(
-        &mut self, store: &NodeStore, next_focus: Option<NodeId>, x: f32, y: f32, click_count: u32,
+        &mut self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        next_focus: Option<NodeId>,
+        x: f32,
+        y: f32,
+        click_count: u32,
+        events: &mut EventBatchBuf,
     ) -> bool {
         let Some(id) = self.focused_node.filter(|&fid| next_focus == Some(fid)) else {
             self.clear_focused_pointer_drag();
@@ -175,16 +184,40 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let (Some(handler), Some(visual_rect)) = (sys.edit_handler(), self.visual_rect_of(store, id)) else {
             return false;
         };
-        let changed = handler.handle_pointer_down(store, self.text_engine.as_ref(), id, x, y, visual_rect, click_count);
+        let mut ctx = SkiaEditCtx {
+            store,
+            text_engine: self.text_engine.as_ref(),
+            surface_id,
+            timestamp,
+            scale_factor: self.viewport.scale_factor,
+            events,
+        };
+        let changed = handler.handle_pointer_down(&mut ctx, id, x, y, visual_rect, click_count);
         if changed { self.invalidate_node_paint(store, id); }
         changed
     }
 
     /// Routes pointer motion during drag-selection inside a focused editable control.
-    pub fn handle_focused_pointer_move(&mut self, store: &NodeStore, x: f32) -> Option<NodeId> {
+    pub fn handle_focused_pointer_move(
+        &mut self,
+        store: &NodeStore,
+        surface_id: SurfaceId,
+        timestamp: TimestampUs,
+        x: f32,
+        events: &mut EventBatchBuf,
+    ) -> Option<NodeId> {
         let focused = self.focused_node;
+        let visual_rect = focused.and_then(|nid| self.visual_rect_of(store, nid));
+        let mut ctx = SkiaEditCtx {
+            store,
+            text_engine: self.text_engine.as_ref(),
+            surface_id,
+            timestamp,
+            scale_factor: self.viewport.scale_factor,
+            events,
+        };
         let changed_id = self.table_registry.find_edit_handler(|h| {
-            h.handle_pointer_move(store, self.text_engine.as_ref(), focused, x, &|nid| self.visual_rect_of(store, nid))
+            h.handle_pointer_move(&mut ctx, focused, x, visual_rect)
         });
         if let Some(id) = changed_id { self.invalidate_node_paint(store, id); }
         changed_id

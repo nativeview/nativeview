@@ -249,8 +249,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         }
         fn handle_pointer_down(
             &self,
-            _: &NodeStore,
-            _: &CosmicTextEngine,
+            _: &mut SkiaEditCtx<'_>,
             _: NodeId,
             _: f32,
             _: f32,
@@ -261,11 +260,10 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
         }
         fn handle_pointer_move(
             &self,
-            _: &NodeStore,
-            _: &CosmicTextEngine,
+            _: &mut SkiaEditCtx<'_>,
             _: Option<NodeId>,
             _: f32,
-            _: &dyn Fn(NodeId) -> Option<LayoutRect>,
+            _: Option<LayoutRect>,
         ) -> Option<NodeId> {
             None
         }

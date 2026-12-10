@@ -180,8 +180,7 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     #[allow(clippy::too_many_arguments)]
     fn handle_pointer_down(
         &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
+        ctx: &mut SkiaEditCtx<'_>,
         node: NodeId,
         x: f32,
         y: f32,
@@ -193,11 +192,10 @@ pub trait SkiaEditHandler: Send + Sync + 'static {
     /// Returns `Some(node)` if selection changed on `node`.
     fn handle_pointer_move(
         &self,
-        store: &NodeStore,
-        text_engine: &CosmicTextEngine,
+        ctx: &mut SkiaEditCtx<'_>,
         focused: Option<NodeId>,
         x: f32,
-        visual_rect_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        visual_rect: Option<LayoutRect>,
     ) -> Option<NodeId>;
 
     /// Ends any active drag selection (pointer up / leave / focus change).

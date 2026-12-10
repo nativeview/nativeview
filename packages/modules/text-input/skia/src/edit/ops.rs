@@ -3,7 +3,7 @@
 
 use nativeview_abi::{EventFlags, NodeId};
 use nativeview_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, normalize_line_endings,
     prev_grapheme_boundary,
@@ -330,8 +330,13 @@ pub(crate) fn apply_text_change(
             committed,
         );
     }
-    ctx.events
-        .push_text_change(ctx.surface_id, node, ctx.timestamp, &new_value);
+    ctx.events.push_text_change_with_selection(
+        ctx.surface_id,
+        node,
+        ctx.timestamp,
+        &new_value,
+        TextSelection::collapsed(clamped as u32),
+    );
 }
 
 pub(crate) fn cursor_index_at_x_inner(

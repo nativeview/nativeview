@@ -10,7 +10,7 @@ nativeview_test_support::install_counting_allocator!();
 fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(TextInput::DESC.name, "nv.text_input");
     assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
-    assert_eq!(TextInput::DESC.words(), 14);
+    assert_eq!(TextInput::DESC.words(), 17);
     assert_eq!(TextInput::DESC.events_word, 0);
     assert_eq!(TextInput::DESC.realization_priority, 40);
     assert_ne!(
@@ -40,6 +40,9 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             ("max_length", 11, 0, 17),
             ("value_gen", 12, 0, 32),
             ("spans", 13, 0, 32),
+            ("selection_start", 14, 0, 32),
+            ("selection_end", 15, 0, 32),
+            ("selection_gen", 16, 0, 32),
         ]
     );
 
@@ -70,6 +73,9 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(def.max_length(), None);
     assert_eq!(def.value_gen(), 0);
     assert_eq!(def.spans(), ResourceId::NONE);
+    assert_eq!(def.selection_start(), 0);
+    assert_eq!(def.selection_end(), 0);
+    assert_eq!(def.selection_gen(), 0);
     assert_eq!(def.listeners(), EventSet::EMPTY);
 
     // Full field + event set round-trip.
@@ -91,9 +97,13 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             .min_length(Some(8))
             .max_length(Some(64))
             .value_gen(42)
+            .selection_start(2)
+            .selection_end(5)
+            .selection_gen(9)
             .listen(TextInputEvent::Change)
             .listen(TextInputEvent::Submit)
-            .listen(TextInputEvent::CompositionEnd);
+            .listen(TextInputEvent::CompositionEnd)
+            .listen(TextInputEvent::SelectionChange);
         tx.commit_into(&mut changes);
         n
     };
@@ -111,10 +121,14 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(row.min_length(), Some(8));
     assert_eq!(row.max_length(), Some(64));
     assert_eq!(row.value_gen(), 42);
+    assert_eq!(row.selection_start(), 2);
+    assert_eq!(row.selection_end(), 5);
+    assert_eq!(row.selection_gen(), 9);
     assert!(row.listeners().contains(TextInputEvent::Change));
     assert!(row.listeners().contains(TextInputEvent::Submit));
     assert!(!row.listeners().contains(TextInputEvent::CompositionStart));
     assert!(row.listeners().contains(TextInputEvent::CompositionEnd));
+    assert!(row.listeners().contains(TextInputEvent::SelectionChange));
 
     // Mutating listeners and flags preserves all other fields.
     {
@@ -150,6 +164,9 @@ fn text_input_row_write_and_event_batch_roundtrip() {
         max_length: Some(64),
         value_gen: 7,
         spans: None,
+        selection_start: 1,
+        selection_end: 4,
+        selection_gen: 3,
     };
     let node = {
         let mut tx = store.tx();
@@ -173,28 +190,51 @@ fn text_input_row_write_and_event_batch_roundtrip() {
     assert_eq!(r.min_length(), Some(1));
     assert_eq!(r.max_length(), Some(64));
     assert_eq!(r.value_gen(), 7);
+    assert_eq!(r.selection_start(), 1);
+    assert_eq!(r.selection_end(), 4);
+    assert_eq!(r.selection_gen(), 3);
     assert!(store.inherits_typography_slots().contains(TextInput::slot()));
 
-    // Wire & FFI event batch round-trip for Change / Submit / Composition*.
+    // Wire & FFI event batch round-trip for Change / Submit / Composition* / SelectionChange.
     let mut buf = EventBatchBuf::new();
     buf.push_text_change(SurfaceId::ROOT, node, TimestampUs(10), "hello");
     buf.push_submit(SurfaceId::ROOT, node, TimestampUs(20), "hello");
     buf.push_composition(SurfaceId::ROOT, node, TimestampUs(30), TextInputEvent::CompositionStart, "ni");
     buf.push_composition(SurfaceId::ROOT, node, TimestampUs(40), TextInputEvent::CompositionUpdate, "nihao");
     buf.push_composition(SurfaceId::ROOT, node, TimestampUs(50), TextInputEvent::CompositionEnd, "你好");
+    buf.push_selection_change(SurfaceId::ROOT, node, TimestampUs(60), TextSelection::new(5, 2));
+    buf.push_text_change_with_selection(
+        SurfaceId::ROOT,
+        node,
+        TimestampUs(70),
+        "hello!",
+        TextSelection::collapsed(6),
+    );
     let wire = buf.to_wire_bytes();
     let decoded = EventBatchBuf::decode_wire(&wire).expect("decode");
     let raw = decoded.as_raw_batch();
     // SAFETY: `decoded` stays alive for `view`.
     let view = unsafe { ValidatedEvents::try_from_raw(raw) }.expect("validate");
-    assert_eq!(view.len(), 5);
+    assert_eq!(view.len(), 7);
     assert_eq!(text_input_event(&view.get(0).unwrap()), Some(TextInputEvent::Change));
     assert_eq!(view.get(0).unwrap().text(), "hello");
+    assert_eq!(text_input_selection(&view.get(0).unwrap()), None);
     assert_eq!(text_input_event(&view.get(1).unwrap()), Some(TextInputEvent::Submit));
     assert_eq!(text_input_event(&view.get(2).unwrap()), Some(TextInputEvent::CompositionStart));
     assert_eq!(text_input_event(&view.get(3).unwrap()), Some(TextInputEvent::CompositionUpdate));
     assert_eq!(text_input_event(&view.get(4).unwrap()), Some(TextInputEvent::CompositionEnd));
     assert_eq!(view.get(4).unwrap().text(), "你好");
+    assert_eq!(text_input_event(&view.get(5).unwrap()), Some(TextInputEvent::SelectionChange));
+    assert_eq!(
+        text_input_selection(&view.get(5).unwrap()),
+        Some(TextSelection::new(5, 2))
+    );
+    assert_eq!(text_input_event(&view.get(6).unwrap()), Some(TextInputEvent::Change));
+    assert_eq!(view.get(6).unwrap().text(), "hello!");
+    assert_eq!(
+        text_input_selection(&view.get(6).unwrap()),
+        Some(TextSelection::collapsed(6))
+    );
 }
 
 #[test]
@@ -268,7 +308,7 @@ fn steady_state_row_reads_and_writes_allocate_zero_times() {
 
 #[test]
 fn text_input_event_abi_and_event_set() {
-    assert_eq!(TextInputEvent::COUNT, 5);
+    assert_eq!(TextInputEvent::COUNT, 6);
     assert_eq!(TextInputEvent::SCHEMA.name, "NvTextInputEvent");
     assert_eq!(TextInputEvent::SCHEMA.c_prefix, Some("NV_TEXT_INPUT_EVENT_"));
     assert_eq!(TextInputEvent::EVENT_SET.name, "TextInputEventSet");
@@ -279,13 +319,14 @@ fn text_input_event_abi_and_event_set() {
         (TextInputEvent::CompositionStart, 2u32),
         (TextInputEvent::CompositionUpdate, 3u32),
         (TextInputEvent::CompositionEnd, 4u32),
+        (TextInputEvent::SelectionChange, 5u32),
     ];
     for (ev, id) in expected {
         assert_eq!(ev.event_id(), EventId(id));
         assert_eq!(ev.bit(), 1u32 << id);
         assert_eq!(TextInputEvent::from_event_id(EventId(id)), Some(ev));
     }
-    assert_eq!(TextInputEvent::from_event_id(EventId(5)), None);
+    assert_eq!(TextInputEvent::from_event_id(EventId(6)), None);
 
     let set: EventSet<TextInputEvent> = TextInputEvent::Change
         | TextInputEvent::CompositionStart
@@ -547,4 +588,47 @@ fn text_input_span_alpha_zero_inherits_and_policy_includes_wire_layout_constants
     assert!(names.contains(&"TEXT_INPUT_SPANS_HEADER_WORDS"), "{names:?}");
     assert!(names.contains(&"TEXT_INPUT_SPAN_ENTRY_WORDS"), "{names:?}");
     assert!(names.contains(&"MAX_TEXT_INPUT_SPAN_FONT_WEIGHT"), "{names:?}");
+}
+
+#[test]
+fn text_selection_utf8_utf16_clamping_and_zero_alloc() {
+    // "a🚀你b":
+    // 'a': utf8 0..1, utf16 0..1
+    // '🚀': utf8 1..5, utf16 1..3 (surrogate pair)
+    // '你': utf8 5..8, utf16 3..4
+    // 'b': utf8 8..9, utf16 4..5
+    let s = "a🚀你b";
+    assert_eq!(utf8_byte_to_utf16_offset(s, 0), 0);
+    assert_eq!(utf8_byte_to_utf16_offset(s, 1), 1);
+    assert_eq!(utf8_byte_to_utf16_offset(s, 2), 1); // mid-emoji clamps down
+    assert_eq!(utf8_byte_to_utf16_offset(s, 5), 3);
+    assert_eq!(utf8_byte_to_utf16_offset(s, 8), 4);
+    assert_eq!(utf8_byte_to_utf16_offset(s, 9), 5);
+    assert_eq!(utf8_byte_to_utf16_offset(s, 99), 5);
+
+    assert_eq!(utf16_offset_to_utf8_byte(s, 0), 0);
+    assert_eq!(utf16_offset_to_utf8_byte(s, 1), 1);
+    assert_eq!(utf16_offset_to_utf8_byte(s, 2), 1); // mid-surrogate pair clamps down
+    assert_eq!(utf16_offset_to_utf8_byte(s, 3), 5);
+    assert_eq!(utf16_offset_to_utf8_byte(s, 4), 8);
+    assert_eq!(utf16_offset_to_utf8_byte(s, 5), 9);
+    assert_eq!(utf16_offset_to_utf8_byte(s, 99), 9);
+
+    let sel = TextSelection::new(7, 3).clamp(s);
+    assert_eq!(sel, TextSelection::new(5, 1));
+    assert_eq!(sel.ordered(), (1, 5));
+    assert_eq!(sel.caret(), 1);
+    assert!(!sel.is_collapsed());
+
+    let (_, allocs) = count_allocs(|| {
+        let mut acc = 0usize;
+        for off in 0..=12 {
+            let u16_off = utf8_byte_to_utf16_offset(s, off);
+            let u8_off = utf16_offset_to_utf8_byte(s, u16_off);
+            let clamped = TextSelection::new(off as u32, u8_off as u32).clamp(s);
+            acc = acc.wrapping_add((clamped.anchor ^ clamped.focus) as usize);
+        }
+        std::hint::black_box(acc);
+    });
+    assert_eq!(allocs, 0, "selection UTF-8/UTF-16 conversions & clamping must allocate 0 times");
 }

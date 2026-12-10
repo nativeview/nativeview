@@ -61,6 +61,7 @@
 #![warn(missing_docs)]
 
 pub mod hints;
+pub mod selection;
 pub mod spans;
 
 use nativeview_abi::{
@@ -70,6 +71,10 @@ use nativeview_abi::{
 use nativeview_store::{NvTable, Res, Str};
 
 pub use hints::{AutofillHint, InputKind, InputMode};
+pub use selection::{
+    decode_selection_payload, encode_selection_payload, utf16_offset_to_utf8_byte,
+    utf8_byte_to_utf16_offset, TextSelection, TEXT_INPUT_EVENT_SELECTION_PRESENT,
+};
 pub use spans::{
     clamp_span_to_text, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansIter,
     TextInputSpansView, MAX_TEXT_INPUT_SPANS, MAX_TEXT_INPUT_SPAN_FONT_WEIGHT,
@@ -104,6 +109,8 @@ pub enum TextInputEvent {
     CompositionUpdate = 3,
     /// IME composition session finished and committed text.
     CompositionEnd = 4,
+    /// Caret position or text selection range changed (`payload[0..2] = [anchor_utf8, focus_utf8]`).
+    SelectionChange = 5,
 }
 
 /// Text input field (`nv.text_input`).
@@ -178,6 +185,18 @@ pub struct TextInput {
     /// password fields ([`is_password_input`]).
     #[effect(paint)]
     pub spans: Res<TextInputSpans>,
+    /// Programmatic selection anchor (UTF-8 byte offset), applied when [`Self::selection_gen`]
+    /// advances to a non-zero value.
+    #[effect(paint, semantics)]
+    pub selection_start: u32,
+    /// Programmatic selection focus / active caret (UTF-8 byte offset), applied when
+    /// [`Self::selection_gen`] advances to a non-zero value.
+    #[effect(paint, semantics)]
+    pub selection_end: u32,
+    /// Explicit controlled-selection generation counter (`0` = host-owned; bump to command
+    /// native hosts to apply `(selection_start, selection_end)` after any `value`/`value_gen` sync).
+    #[effect(paint)]
+    pub selection_gen: u32,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -200,6 +219,24 @@ pub trait TextInputEventBufExt {
         node: NodeId,
         timestamp: TimestampUs,
         text: &str,
+    );
+    /// Appends a [`TextInputEvent::Change`] record carrying both `text` and the post-edit
+    /// [`TextSelection`] atomically in the inline payload.
+    fn push_text_change_with_selection(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+        selection: TextSelection,
+    );
+    /// Appends a [`TextInputEvent::SelectionChange`] record carrying `selection`.
+    fn push_selection_change(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        selection: TextSelection,
     );
     /// Appends a [`TextInputEvent::Submit`] record carrying the submitted `text`.
     fn push_submit(
@@ -233,6 +270,51 @@ impl TextInputEventBufExt for EventBatchBuf {
     }
 
     #[inline]
+    fn push_text_change_with_selection(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+        selection: TextSelection,
+    ) {
+        self.push_event_text(
+            nativeview_abi::TableEventInput {
+                table: TextInput::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: encode_selection_payload(selection),
+            },
+            TextInputEvent::Change,
+            text,
+        );
+    }
+
+    #[inline]
+    fn push_selection_change(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        selection: TextSelection,
+    ) {
+        self.push_event(
+            nativeview_abi::TableEventInput {
+                table: TextInput::KEY,
+                surface,
+                node,
+                timestamp,
+                flags: EventFlags::EMPTY,
+                payload: encode_selection_payload(selection),
+            },
+            TextInputEvent::SelectionChange,
+            &[],
+        );
+    }
+
+    #[inline]
     fn push_submit(
         &mut self,
         surface: SurfaceId,
@@ -260,6 +342,18 @@ impl TextInputEventBufExt for EventBatchBuf {
 #[inline(always)]
 pub fn text_input_event(ev: &ValidatedEvent<'_>) -> Option<TextInputEvent> {
     ev.as_event(TextInput::KEY)
+}
+
+/// Decodes an explicit [`TextSelection`] carried on a [`TextInputEvent::SelectionChange`] or
+/// [`TextInputEvent::Change`] event.
+#[inline(always)]
+pub fn text_input_selection(ev: &ValidatedEvent<'_>) -> Option<TextSelection> {
+    match text_input_event(ev)? {
+        TextInputEvent::SelectionChange | TextInputEvent::Change => {
+            decode_selection_payload(&ev.payload())
+        }
+        _ => None,
+    }
 }
 
 /// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
@@ -310,14 +404,14 @@ pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 14);
+const _: () = assert!(TextInput::DESC.words() == 17);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 14);
+const _: () = assert!(TextInput::DESC.fields.len() == 17);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );
 const _: () = assert!(core::mem::size_of::<TextInputEvent>() == 1);
-const _: () = assert!(TextInputEvent::COUNT == 5);
+const _: () = assert!(TextInputEvent::COUNT == 6);
 const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 
 #[cfg(test)]

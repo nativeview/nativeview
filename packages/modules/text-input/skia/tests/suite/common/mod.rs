@@ -11,7 +11,7 @@ use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{
     register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
 };
-use nativeview_text_input::{text_input_event, TextInput, TextInputEvent};
+use nativeview_text_input::{text_input_event, text_input_selection, TextInput, TextInputEvent, TextSelection};
 use nativeview_text_input_skia::TextInputSkiaSystem;
 
 pub fn format_keydown_shorthand(
@@ -44,8 +44,12 @@ pub struct MockTextInputApp {
     pub has_custom_listener: bool,
     pub focus_log: Vec<(NodeId, &'static str)>,
     pub text_changes: Vec<(NodeId, String)>,
+    pub selection_changes: Vec<(NodeId, TextSelection)>,
     pub submits: Vec<(NodeId, String)>,
     pub keydowns: Vec<(NodeId, String)>,
+    pub title_value_gen: u32,
+    pub title_selection: TextSelection,
+    pub title_selection_gen: u32,
     store: NodeStore,
     encoder: WireEncoder,
     changes: ChangeSet,
@@ -62,8 +66,12 @@ impl MockTextInputApp {
             has_custom_listener,
             focus_log: Vec::new(),
             text_changes: Vec::new(),
+            selection_changes: Vec::new(),
             submits: Vec::new(),
             keydowns: Vec::new(),
+            title_value_gen: 0,
+            title_selection: TextSelection::default(),
+            title_selection_gen: 0,
             store: NodeStore::new(),
             encoder: WireEncoder::default(),
             changes: ChangeSet::default(),
@@ -132,7 +140,9 @@ impl DesktopApp for MockTextInputApp {
                     .with(InteractionEvent::KeyDown),
             );
             tx.edit::<TextInput>(NodeId::new(10, 0)).listeners(
-                EventSet::one(TextInputEvent::Change).with(TextInputEvent::Submit),
+                EventSet::one(TextInputEvent::Change)
+                    .with(TextInputEvent::Submit)
+                    .with(TextInputEvent::SelectionChange),
             );
 
             tx.set(NodeId::new(11, 0), Visual::BORDER_RADIUS, 6.0);
@@ -150,6 +160,22 @@ impl DesktopApp for MockTextInputApp {
             self.initialized = true;
         }
         tx.set_str(NodeId::new(10, 0), TextInput::VALUE, &self.title_value);
+        tx.set(NodeId::new(10, 0), TextInput::VALUE_GEN, self.title_value_gen);
+        tx.set(
+            NodeId::new(10, 0),
+            TextInput::SELECTION_START,
+            self.title_selection.anchor,
+        );
+        tx.set(
+            NodeId::new(10, 0),
+            TextInput::SELECTION_END,
+            self.title_selection.focus,
+        );
+        tx.set(
+            NodeId::new(10, 0),
+            TextInput::SELECTION_GEN,
+            self.title_selection_gen,
+        );
         tx.set_str(NodeId::new(11, 0), TextInput::VALUE, &self.password_value);
         tx.commit_into(&mut self.changes);
         self.frame_buf.clear();
@@ -188,6 +214,9 @@ impl DesktopApp for MockTextInputApp {
                 match te {
                     TextInputEvent::Change => {
                         let text = ev.text().to_owned();
+                        if let Some(sel) = text_input_selection(&ev) {
+                            self.selection_changes.push((ev.node(), sel));
+                        }
                         if ev.node() == NodeId::new(10, 0) {
                             self.title_value = text.clone();
                             handled = true;
@@ -196,6 +225,12 @@ impl DesktopApp for MockTextInputApp {
                             handled = true;
                         }
                         self.text_changes.push((ev.node(), text));
+                    }
+                    TextInputEvent::SelectionChange => {
+                        if let Some(sel) = text_input_selection(&ev) {
+                            self.selection_changes.push((ev.node(), sel));
+                            handled = true;
+                        }
                     }
                     TextInputEvent::Submit => {
                         self.submits.push((ev.node(), ev.text().to_owned()));

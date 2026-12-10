@@ -9,7 +9,7 @@ use nativeview_engine::Viewport;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::tables::{register_core_tables, Display, Interaction, Layout};
-use nativeview_text_input::{InputKind, TextInput};
+use nativeview_text_input::{InputKind, TextInput, TextSelection};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::common::new_text_session;
@@ -278,4 +278,71 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
     }
     assert!(!session.handle_click_logical(5.0, 5.0).unwrap());
     assert_eq!(session.backend().focused_node(), None);
+}
+
+#[test]
+fn skia_emits_selection_events_and_applies_controlled_selection_gen() {
+    let (mut session, ti) = new_text_session(false);
+    let n10 = NodeId::new(10, 0);
+    let r10 = session.layout_of(n10).unwrap();
+    let mid_y = r10.y + r10.height * 0.5;
+    let none = ModifiersState::empty();
+    let shift = ModifiersState::SHIFT;
+    let cmd = ModifiersState::SUPER;
+
+    // Focus and type "hello 🚀 world".
+    session.handle_click_logical(r10.x + 12.0, mid_y).unwrap();
+    session.handle_pointer_up_logical();
+    session.app_mut().selection_changes.clear();
+
+    session
+        .handle_keyboard_input(&Key::Character("hello 🚀 world".into()), Some("hello 🚀 world"), none)
+        .unwrap();
+    assert_eq!(session.app().title_value, "hello 🚀 world");
+    assert_eq!(
+        session.app().selection_changes.last().copied(),
+        Some((n10, TextSelection::collapsed("hello 🚀 world".len() as u32))),
+        "Change event must carry post-edit caret atomically"
+    );
+
+    // Shift+Left 5 times emits directional SelectionChange (anchor=16, focus=11).
+    for _ in 0..5 {
+        session
+            .handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, shift)
+            .unwrap();
+    }
+    assert_eq!(
+        session.app().selection_changes.last().copied(),
+        Some((n10, TextSelection::new(16, 11)))
+    );
+
+    // Cmd+A emits full selection (0, 16).
+    session
+        .handle_keyboard_input(&Key::Character("a".into()), None, cmd)
+        .unwrap();
+    assert_eq!(
+        session.app().selection_changes.last().copied(),
+        Some((n10, TextSelection::new(0, 16)))
+    );
+
+    // Programmatic controlled value_gen + selection_gen update sets exact selection (clamping mid-emoji).
+    session.app_mut().title_value = "a🚀b".to_owned();
+    session.app_mut().title_value_gen = 1;
+    session.app_mut().title_selection = TextSelection::new(2, 6); // 2 is inside 🚀 -> clamps to 1
+    session.app_mut().title_selection_gen = 1;
+    session.render_and_rasterize().expect("controlled sync");
+
+    let focus = ti.focus_state();
+    assert_eq!(focus.selection_anchor, 1);
+    assert_eq!(focus.caret_byte_index, 6);
+    assert_eq!(session.selected_text().as_deref(), Some("🚀b"));
+
+    // Pointer click inside input moves caret and emits SelectionChange.
+    session.app_mut().selection_changes.clear();
+    session.handle_click_logical(r10.x + 11.0, mid_y).unwrap();
+    session.handle_pointer_up_logical();
+    assert!(
+        !session.app().selection_changes.is_empty(),
+        "pointer click changing caret must emit SelectionChange"
+    );
 }

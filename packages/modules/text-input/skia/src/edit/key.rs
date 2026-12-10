@@ -5,7 +5,7 @@ use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, Sk
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
 };
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 
 use super::ops::{
     apply_text_change, classify_edit_key, delete_backward, delete_forward, effective_value,
@@ -14,6 +14,19 @@ use super::ops::{
 };
 use crate::geometry::{is_multiline_node, is_read_only_node, is_secure_node, resolved_typography};
 use crate::TextInputSkiaState;
+
+#[inline]
+fn emit_selection(st: &TextInputSkiaState, ctx: &mut SkiaEditCtx<'_>, node: NodeId) {
+    ctx.events.push_selection_change(
+        ctx.surface_id,
+        node,
+        ctx.timestamp,
+        TextSelection::new(
+            st.focus.selection_anchor as u32,
+            st.focus.caret_byte_index as u32,
+        ),
+    );
+}
 
 pub(crate) fn handle_key_inner(
     st: &mut TextInputSkiaState,
@@ -108,6 +121,7 @@ pub(crate) fn handle_key_inner(
             st.focus.selection_anchor = clamped;
             if changed {
                 st.bump_focus_gen();
+                emit_selection(st, ctx, node);
                 EditKeyOutcome::Consumed {
                     visual_changed: true,
                 }
@@ -139,6 +153,7 @@ pub(crate) fn handle_key_inner(
             st.focus.selection_anchor = clamped;
             if changed {
                 st.bump_focus_gen();
+                emit_selection(st, ctx, node);
                 EditKeyOutcome::Consumed {
                     visual_changed: true,
                 }
@@ -152,6 +167,7 @@ pub(crate) fn handle_key_inner(
             st.focus.selection_anchor = 0;
             if changed {
                 st.bump_focus_gen();
+                emit_selection(st, ctx, node);
                 EditKeyOutcome::Consumed {
                     visual_changed: true,
                 }
@@ -166,6 +182,7 @@ pub(crate) fn handle_key_inner(
             st.focus.selection_anchor = end;
             if changed {
                 st.bump_focus_gen();
+                emit_selection(st, ctx, node);
                 EditKeyOutcome::Consumed {
                     visual_changed: true,
                 }
@@ -195,6 +212,7 @@ pub(crate) fn handle_key_inner(
             st.focus.caret_byte_index = clamp_grapheme_boundary(&current, next_caret);
             st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
             st.bump_focus_gen();
+            emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,
             }
@@ -221,6 +239,7 @@ pub(crate) fn handle_key_inner(
             st.focus.caret_byte_index = clamp_grapheme_boundary(&current, next_caret);
             st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
             st.bump_focus_gen();
+            emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,
             }
@@ -232,6 +251,7 @@ pub(crate) fn handle_key_inner(
             st.focus.caret_byte_index = 0;
             st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
             st.bump_focus_gen();
+            emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,
             }
@@ -244,6 +264,7 @@ pub(crate) fn handle_key_inner(
             st.focus.caret_byte_index = end;
             st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor);
             st.bump_focus_gen();
+            emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,
             }
@@ -253,6 +274,7 @@ pub(crate) fn handle_key_inner(
             st.focus.caret_byte_index = end;
             st.focus.selection_anchor = 0;
             st.bump_focus_gen();
+            emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,
             }

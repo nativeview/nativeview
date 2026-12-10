@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 
 pub use nativeview_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
@@ -54,11 +54,14 @@ impl ImeCompositionGuard {
     }
 }
 
-/// Tracks the last value observed per `<input>` / `<textarea>` node so programmatic backend
-/// value syncs never echo spurious `ChangeText` events and caret positions stay stable.
+/// Tracks the last value and selection observed per `<input>` / `<textarea>` node so programmatic
+/// backend syncs never echo spurious `Change` / `SelectionChange` events and caret positions stay
+/// stable.
 #[derive(Debug, Default)]
 pub struct InputSyncTracker {
     last_values: HashMap<NodeId, String>,
+    last_selections: HashMap<NodeId, TextSelection>,
+    last_selection_gens: HashMap<NodeId, u32>,
 }
 
 impl InputSyncTracker {
@@ -66,6 +69,8 @@ impl InputSyncTracker {
     pub fn new() -> Self {
         Self {
             last_values: HashMap::default(),
+            last_selections: HashMap::default(),
+            last_selection_gens: HashMap::default(),
         }
     }
 
@@ -94,6 +99,48 @@ impl InputSyncTracker {
         }
         self.on_backend_value_sync(node_id, value);
         true
+    }
+
+    #[inline]
+    pub fn on_backend_selection_commit(
+        &mut self,
+        node_id: NodeId,
+        selection: TextSelection,
+        selection_gen: u32,
+        deferred: bool,
+    ) -> bool {
+        if deferred {
+            return false;
+        }
+        let prev_gen = self.last_selection_gens.get(&node_id).copied().unwrap_or(0);
+        if selection_gen == 0 || selection_gen == prev_gen {
+            return false;
+        }
+        self.last_selection_gens.insert(node_id, selection_gen);
+        self.last_selections.insert(node_id, selection);
+        true
+    }
+
+    #[inline]
+    pub fn on_selection_event(
+        &mut self,
+        node_id: NodeId,
+        selection: TextSelection,
+        is_composing: bool,
+    ) -> Option<TextSelection> {
+        if is_composing {
+            return None;
+        }
+        if self.last_selections.get(&node_id).copied() == Some(selection) {
+            return None;
+        }
+        self.last_selections.insert(node_id, selection);
+        Some(selection)
+    }
+
+    #[inline]
+    pub fn record_selection(&mut self, node_id: NodeId, selection: TextSelection) {
+        self.last_selections.insert(node_id, selection);
     }
 
     #[inline]
@@ -131,11 +178,15 @@ impl InputSyncTracker {
     #[inline]
     pub fn remove(&mut self, node_id: NodeId) {
         self.last_values.remove(&node_id);
+        self.last_selections.remove(&node_id);
+        self.last_selection_gens.remove(&node_id);
     }
 
     #[inline]
     pub fn clear(&mut self) {
         self.last_values.clear();
+        self.last_selections.clear();
+        self.last_selection_gens.clear();
     }
 }
 

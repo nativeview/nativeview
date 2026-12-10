@@ -11,7 +11,9 @@ use nativeview_view::{
     View,
 };
 
-use crate::components::inputs::text::{AutofillHint, InputMode, TextInput, TextInputSpans};
+use crate::components::inputs::text::{
+    AutofillHint, InputMode, TextInput, TextInputSpans, TextSelection,
+};
 use crate::components::interactive::use_instance_id;
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
@@ -29,10 +31,13 @@ pub fn Input(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
     #[prop(default)] spans: OptProp<TextInputSpans>,
+    #[prop(default)] selection: OptProp<TextSelection>,
+    #[prop(default = 0)] selection_gen: Prop<u32>,
     #[prop(default)] name: OptTextProp,
     #[prop(default)] input_type: OptTextProp,
     #[prop(default = false)] required: Prop<bool>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_selection_change: Option<Callback<TextSelection>>,
     #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_blur: Option<Callback<()>>,
     #[prop(default)] label: OptTextProp,
@@ -142,6 +147,8 @@ pub fn Input(
         .value(value)
         .value_gen(value_gen)
         .spans(spans)
+        .selection(selection)
+        .selection_gen(selection_gen)
         .placeholder(placeholder)
         .multiline(multiline_copy)
         .secure(secure)
@@ -177,6 +184,13 @@ pub fn Input(
         ti = ti.on_change(move |next: String| {
             if !untrack(|| disabled_copy.get()) && !untrack(|| read_only_copy.get()) {
                 let _ = handler.try_call(next);
+            }
+        });
+    }
+    if let Some(handler) = on_selection_change {
+        ti = ti.on_selection_change(move |sel: TextSelection| {
+            if !untrack(|| disabled_copy.get()) {
+                let _ = handler.try_call(sel);
             }
         });
     }

@@ -240,7 +240,7 @@ pub use components::{
     SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
     TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
     TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
-    TextInputSpans, TextInputTable, TextInputValue, TextSpan,
+    TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
     TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
     TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
@@ -437,7 +437,7 @@ pub mod prelude {
         SplitPaneState, Stack, StaticIconPack, StepperEvent, StepperValue, Switch, TabList, TabPanel, TabTrigger, Table,
         TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
         TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
-        TextInputSpans, TextInputTable, TextInputValue, TextSpan,
+        TextInputSpans, TextInputTable, TextInputValue, TextSelection, TextSpan,
         TextSpanTone, TimePickerEvent, TimePickerValue, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };

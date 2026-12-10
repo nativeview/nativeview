@@ -73,6 +73,7 @@ pub(crate) struct TextInputSkiaState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
     pub(crate) last_value_gen: u32,
+    pub(crate) last_selection_gen: u32,
     pub(crate) dragging_node: Option<NodeId>,
 }
 

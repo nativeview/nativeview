@@ -137,7 +137,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let sel_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.handle_focused_pointer_down(store, next_focus, x, y, r.click_count)
+            backend.handle_focused_pointer_down(
+                store,
+                self.surface_id,
+                ts,
+                next_focus,
+                x,
+                y,
+                r.click_count,
+                events,
+            )
         };
         if sel_changed {
             if let Some(fid) = resolved_next {
@@ -229,9 +238,10 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut visual_changed = r.changed || r.scrolled;
         if !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
+            let ts = TimestampUs(now_us());
             let drag_changed = {
                 let (store, backend) = self.replica.store_and_backend_mut();
-                backend.handle_focused_pointer_move(store, x)
+                backend.handle_focused_pointer_move(store, self.surface_id, ts, x, &mut events)
             };
             if let Some(node_id) = drag_changed {
                 self.mark_a11y_dirty(node_id);
