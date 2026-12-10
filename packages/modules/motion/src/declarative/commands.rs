@@ -6,7 +6,9 @@ use crate::engine::SettledGroups;
 use crate::spring::MotionPreference;
 
 use super::source::MotionSource;
-use super::state::{hold_groups, pose_to_override, MotionCommand, MotionPose};
+use crate::pose::MotionPose;
+
+use super::state::{hold_groups, pose_to_override, MotionCommand};
 use super::DeclarativeMotionTickHook;
 
 impl DeclarativeMotionTickHook {
@@ -53,7 +55,7 @@ impl DeclarativeMotionTickHook {
         self.command_scratch.clear();
     }
 
-    fn start_enter_on_slot<S: MotionSource>(
+    pub(super) fn start_enter_on_slot<S: MotionSource>(
         &mut self,
         src: &S,
         idx: usize,

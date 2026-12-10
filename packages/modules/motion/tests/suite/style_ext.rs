@@ -5,7 +5,8 @@ use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::{FrameTickHook, ScenePublishOverrides, TickDemand};
 use nativeview_motion::{
     register_motion_style_hook, write_motion_specs, write_scroll_animations,
-    DeclarativeMotionTickHook, EasingCurve, Motion, MotionStyleSpec, ScrollAnimationSpec,
+    AnimationSpec, Animations, DeclarativeMotionTickHook, EasingCurve, Motion, MotionStyleSpec,
+    ScrollAnimationSpec, StartingPose,
     ScrollAnimations, ScrollDrivenProperty, ScrollTimelineSource, SpringSpec, TransitionProperty,
     TransitionSpec, TransitionTarget, Transitions, TypedStyleMotionExt,
     DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
@@ -254,7 +255,7 @@ fn merge_override_color_preservation_and_clear_semantics() {
 }
 
 #[test]
-fn starting_opacity_and_scale_drive_declarative_enter_transition() {
+fn starting_opacity_and_scale_enter_automatically_on_mount() {
     register_core_tables();
     register_motion_style_hook();
     let style = TypedStyle::new()
@@ -302,12 +303,15 @@ fn starting_opacity_and_scale_drive_declarative_enter_transition() {
         vec![TransitionProperty::Opacity, TransitionProperty::Transform]
     );
 
+    // `starting:*` lowers to the `nv.motion` starting pose: the hook enters the newly created
+    // node on its own, with no `trigger_enter` call.
+    let row = store.try_row::<Motion>(node).expect("motion row");
+    let lowered = store.resource::<StartingPose>(row.starting_pose()).expect("starting pose resource");
+    assert_eq!(lowered.pose(), pose);
     let mut hook = DeclarativeMotionTickHook::new();
-    let handle = hook.handle();
     let _ = hook.on_commit(&store, &changes);
-    handle.trigger_enter(node, pose);
 
-    // First tick drains `Enter` and presents frame 0 at the starting pose (`opacity = 0.0`, `scale = 0.9`).
+    // Frame 0 presents the starting pose (`opacity = 0.0`, `scale = 0.9`).
     let frame0_demand = {
         let mut tx = store.tx();
         let d = hook.tick(&mut tx, 0.016, 16);
@@ -464,4 +468,91 @@ fn motion_style_extension_clone_merge_noop_apply_and_clear_are_zero_alloc() {
 
     // Also verify MotionStyleSpec::new() is empty.
     assert!(MotionStyleSpec::new().is_empty());
+}
+
+fn collect_node_animations(store: &NodeStore, node: NodeId) -> Vec<AnimationSpec> {
+    store
+        .try_row::<Motion>(node)
+        .and_then(|row| store.resource::<Animations>(row.animations()))
+        .map_or_else(Vec::new, |v| v.iter().map(|s| s.to_spec()).collect())
+}
+
+#[test]
+fn animate_presets_and_starting_pose_lower_independently_of_transitions() {
+    register_core_tables();
+    register_motion_style_hook();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let presets = [
+        (TypedStyle::new().animate_spin(), AnimationSpec::spin()),
+        (TypedStyle::new().animate_pulse(), AnimationSpec::pulse()),
+        (TypedStyle::new().animate_bounce(), AnimationSpec::bounce()),
+        (TypedStyle::new().animate_ping(), AnimationSpec::ping()),
+    ];
+    let nodes = {
+        let mut tx = store.tx();
+        let nodes: Vec<NodeId> = presets.iter().map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        for ((style, _), &n) in presets.iter().zip(&nodes) {
+            style.apply_to_tx(&mut tx, n);
+        }
+        tx.commit_into(&mut changes);
+        nodes
+    };
+    for ((_, spec), &n) in presets.iter().zip(&nodes) {
+        assert_eq!(collect_node_animations(&store, n), vec![spec.clone()]);
+        assert!(collect_node_transitions(&store, n).is_empty(), "animate-* alone adds no transitions");
+    }
+
+    // Changing only the preset rewrites only `animations` (never skipped as "no transition change").
+    let node = nodes[0];
+    let spin = TypedStyle::new().transition_opacity().animate_spin();
+    let pulse = TypedStyle::new().transition_opacity().animate_pulse();
+    let starting = pulse.clone().starting_opacity(0.0);
+    let none = starting.clone().animate_none();
+    {
+        let mut tx = store.tx();
+        spin.apply_to_tx_with_prev(Some(&presets[0].0), &mut tx, node, None);
+        pulse.apply_to_tx_with_prev(Some(&spin), &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(collect_node_animations(&store, node), vec![AnimationSpec::pulse()]);
+    assert_eq!(collect_node_transitions(&store, node).len(), 1);
+    {
+        let mut tx = store.tx();
+        starting.apply_to_tx_with_prev(Some(&pulse), &mut tx, node, None);
+        none.apply_to_tx_with_prev(Some(&starting), &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    let row = store.try_row::<Motion>(node).expect("row");
+    assert!(row.animations().is_none(), "animate-none clears the preset");
+    let pose = store.resource::<StartingPose>(row.starting_pose()).expect("starting pose").pose();
+    assert_eq!(pose.opacity, Some(0.0));
+
+    // Clearing the style removes every field it wrote and detaches the row.
+    {
+        let mut tx = store.tx();
+        none.clear_diff_from(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    assert!(!store.has::<Motion>(node), "nothing left on nv.motion");
+}
+
+#[test]
+fn style_lowering_keeps_animations_written_by_other_sources() {
+    register_core_tables();
+    register_motion_style_hook();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        nativeview_motion::write_animations(&mut tx, n, &[AnimationSpec::ping()]);
+        TypedStyle::new().transition_colors().apply_to_tx(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(collect_node_animations(&store, node), vec![AnimationSpec::ping()]);
+    assert_eq!(collect_node_transitions(&store, node).len(), 3);
 }

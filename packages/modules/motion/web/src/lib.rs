@@ -1,6 +1,7 @@
 //! Web DOM & SSR adapter for `nativeview-motion` ([`MotionWebSystem`]): zero-JS native CSS
-//! `transition` compilation with springs expressed as CSS `linear()` easings and automatic
-//! `@media (prefers-reduced-motion:reduce)` instant-snap handling.
+//! `transition` compilation with springs expressed as CSS `linear()` easings, `@keyframes`
+//! animations, `@starting-style` mount entry poses, scroll-driven animations, and automatic
+//! `@media (prefers-reduced-motion:reduce)` handling. No script runs per frame.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -13,17 +14,23 @@ use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier
 use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
 use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    resolve_transition_for, EasingCurve, Motion, ScrollAnimations, SpringSpec, StepPosition,
-    TransitionProperty, TransitionSpec, Transitions,
+    resolve_transition_for, Animations, EasingCurve, KeyframeChannel, Motion, ScrollAnimations,
+    SpringSpec, StartingPose, StepPosition, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Overlay, Responsive, Transform};
 use nativeview_tables::transform::Transform2D;
 
+mod keyframes;
 mod scroll_anim;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod keyframes_tests;
 
+pub use keyframes::{
+    compile_animations, compile_starting_style, starting_style_decls, CompiledAnimationRule,
+};
 pub use scroll_anim::{
     compile_scroll_animations, compile_scroll_animations_for_transform,
     compile_scroll_animations_with_naming, timeline_eq, CompiledScrollAnimationRule,
@@ -121,7 +128,7 @@ fn spring_segments(spec: &SpringSpec) -> u16 {
 
 /// `cubic-bezier` stand-in for `curve` where CSS `linear()` is unsupported (`None` for
 /// non-spring curves, which need no fallback).
-fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
+pub(crate) fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
     let EasingCurve::Spring(spec) = curve else {
         return None;
     };
@@ -304,15 +311,74 @@ struct ScrollAnimCacheKey {
     authored_tf: Option<[u32; 5]>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct AnimationCacheKey {
+    naming: u8,
+    words: Box<[u32]>,
+    authored_tf: Option<[u32; 5]>,
+}
+
+#[inline]
+const fn naming_tag(naming: CssClassNaming) -> u8 {
+    match naming {
+        CssClassNaming::Readable => 0,
+        CssClassNaming::Compact => 1,
+    }
+}
+
+#[inline]
+fn authored_transform(store: &NodeStore, node: NodeId) -> Option<Transform2D> {
+    store.try_row::<Transform>(node).map(|t| Transform2D {
+        translate_x: t.translate_x(),
+        translate_y: t.translate_y(),
+        scale_x: t.scale_x(),
+        scale_y: t.scale_y(),
+        rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(),
+        origin_y: t.origin_y(),
+    })
+}
+
+#[inline]
+fn transform_key(tf: &Transform2D) -> [u32; 5] {
+    [
+        canonical_f32_bits(tf.translate_x),
+        canonical_f32_bits(tf.translate_y),
+        canonical_f32_bits(tf.scale_x),
+        canonical_f32_bits(tf.scale_y),
+        canonical_f32_bits(tf.rotate_deg),
+    ]
+}
+
+/// Memoizes `compile` under `key` in `cache`, resetting it past [`MAX_CACHED_RULES`].
+fn memoized<K: std::hash::Hash + Eq, V: Clone>(
+    cache: &Mutex<HashMap<K, V>>,
+    key: K,
+    compile: impl FnOnce() -> V,
+) -> V {
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = cache.get(&key) {
+        return hit.clone();
+    }
+    if cache.len() >= MAX_CACHED_RULES {
+        cache.clear();
+    }
+    let value = compile();
+    cache.insert(key, value.clone());
+    value
+}
+
 /// `WebTableSystem` plugin for [`Motion`] (`nv.motion`).
 ///
-/// Compiled rules are memoized by the `Transitions` / `ScrollAnimations` resource words (and active
-/// [`CssClassNaming`]), so restyling a node never re-samples spring curves (bounded: the cache
+/// Compiled rules are memoized by the `Transitions` / `ScrollAnimations` / `Animations` resource
+/// words (plus the authored transform where keyframes depend on it, and the active
+/// [`CssClassNaming`]), so restyling a node never re-samples spring curves (bounded: each cache
 /// resets past [`MAX_CACHED_RULES`]).
 #[derive(Debug, Default)]
 pub struct MotionWebSystem {
     compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
     compiled_scroll: Mutex<HashMap<ScrollAnimCacheKey, Option<Arc<CompiledScrollAnimationRule>>>>,
+    compiled_animations: Mutex<HashMap<AnimationCacheKey, Option<Arc<CompiledAnimationRule>>>>,
 }
 
 impl MotionWebSystem {
@@ -376,49 +442,18 @@ impl WebTableSystem for MotionWebSystem {
         }
         if let Some(scroll_specs) = store.resource::<ScrollAnimations>(row.scroll_animations()) {
             let authored_tf = if has_transform_track(scroll_specs) {
-                store.try_row::<Transform>(node).map(|t| Transform2D {
-                    translate_x: t.translate_x(),
-                    translate_y: t.translate_y(),
-                    scale_x: t.scale_x(),
-                    scale_y: t.scale_y(),
-                    rotate_deg: t.rotate_deg(),
-                    origin_x: t.origin_x(),
-                    origin_y: t.origin_y(),
-                })
+                authored_transform(store, node)
             } else {
                 None
             };
             let key = ScrollAnimCacheKey {
-                naming: match naming {
-                    CssClassNaming::Readable => 0,
-                    CssClassNaming::Compact => 1,
-                },
+                naming: naming_tag(naming),
                 words: scroll_specs.words().into(),
-                authored_tf: authored_tf.map(|tf| {
-                    [
-                        canonical_f32_bits(tf.translate_x),
-                        canonical_f32_bits(tf.translate_y),
-                        canonical_f32_bits(tf.scale_x),
-                        canonical_f32_bits(tf.scale_y),
-                        canonical_f32_bits(tf.rotate_deg),
-                    ]
-                }),
+                authored_tf: authored_tf.as_ref().map(transform_key),
             };
-            let rule = {
-                let mut cache = self.compiled_scroll.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(hit) = cache.get(&key) {
-                    hit.clone()
-                } else {
-                    if cache.len() >= MAX_CACHED_RULES {
-                        cache.clear();
-                    }
-                    let compiled =
-                        compile_scroll_animations_for_transform(scroll_specs, authored_tf, naming)
-                            .map(Arc::new);
-                    cache.insert(key, compiled.clone());
-                    compiled
-                }
-            };
+            let rule = memoized(&self.compiled_scroll, key, || {
+                compile_scroll_animations_for_transform(scroll_specs, authored_tf, naming).map(Arc::new)
+            });
             if let Some(rule) = rule {
                 for &(prop_key, prop_css) in &rule.properties {
                     out.push_at_rule(prop_key, prop_css);
@@ -435,6 +470,37 @@ impl WebTableSystem for MotionWebSystem {
                     out.push_media_rule(rm.clone());
                 }
             }
+        }
+        if let Some(anims) = store.resource::<Animations>(row.animations()) {
+            let uses_tf = anims.iter().any(|a| {
+                KeyframeChannel::ALL
+                    .into_iter()
+                    .any(|ch| ch.is_transform() && a.channel_mask() & ch.bit() != 0)
+            });
+            let authored_tf = if uses_tf { authored_transform(store, node) } else { None }
+                .unwrap_or(Transform2D::IDENTITY);
+            let key = AnimationCacheKey {
+                naming: naming_tag(naming),
+                words: anims.words().into(),
+                authored_tf: uses_tf.then(|| transform_key(&authored_tf)),
+            };
+            let rule = memoized(&self.compiled_animations, key, || {
+                compile_animations(anims, authored_tf, naming).map(Arc::new)
+            });
+            if let Some(rule) = rule {
+                for (name, body) in &rule.keyframes {
+                    out.push_keyframes(name.clone(), body.clone());
+                }
+                out.push_class_rule(rule.class_name.clone(), rule.decls.clone());
+                if let Some(ref rm) = rule.reduced_motion_rule {
+                    out.push_media_rule(rm.clone());
+                }
+            }
+        }
+        if let Some(pose) = store.resource::<StartingPose>(row.starting_pose())
+            && let Some((class, decls)) = compile_starting_style(&pose.pose(), naming)
+        {
+            out.push_starting_style_class_rule(class, decls);
         }
     }
 }

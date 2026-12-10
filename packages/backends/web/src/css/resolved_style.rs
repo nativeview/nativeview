@@ -66,6 +66,16 @@ impl ResolvedNodeStyle {
         self.class_rules.push((class, wrapped));
     }
 
+    /// Applies `class` and registers `@starting-style{.<class>.<class>{<decls>}}` inside
+    /// `@layer nv-s`: the declarations are the element's style before its first rendered frame,
+    /// so the node's CSS `transition` animates from them on mount. The doubled class outranks the
+    /// node's same-layer authored rules regardless of rule order.
+    pub fn push_starting_style_class_rule(&mut self, class: String, decls: String) {
+        self.push_class(&class);
+        let wrapped = format!("@starting-style{{.{class}.{class}{{{decls}}}}}");
+        self.class_rules.push((class, wrapped));
+    }
+
     /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
     pub fn push_base_class_rule(
         &mut self,

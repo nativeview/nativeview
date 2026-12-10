@@ -10,7 +10,9 @@
 
 mod c_abi_bridge;
 mod commands;
+mod keyframes;
 mod layout;
+mod publish;
 mod scroll;
 mod source;
 mod state;
@@ -30,7 +32,7 @@ use layout::read_rect_specs;
 use source::MotionSource;
 use state::{hold_groups, MotionCommand, NodeMotionState, SharedMotionControl};
 
-pub use state::{DeclarativeMotionHandle, MotionPose};
+pub use state::DeclarativeMotionHandle;
 
 /// Zero-allocation declarative `nv.motion` [`FrameTickHook`] driving smooth 60/120 Hz visual,
 /// transform, text-color, and post-layout anchored geometry transitions through `SurfaceRuntime`
@@ -43,6 +45,8 @@ pub struct DeclarativeMotionTickHook {
     anchored_slots: Vec<usize>,
     exit_hold_slots: Vec<usize>,
     scroll_driven_slots: Vec<usize>,
+    keyframe_slots: Vec<usize>,
+    animation_words: Vec<u32>,
     cached_rects: Vec<NvLayoutRect>,
     cached_box_kinds: Vec<u8>,
     cached_parents: Vec<NodeId>,
@@ -85,6 +89,8 @@ impl DeclarativeMotionTickHook {
             anchored_slots: Vec::new(),
             exit_hold_slots: Vec::new(),
             scroll_driven_slots: Vec::new(),
+            keyframe_slots: Vec::new(),
+            animation_words: Vec::new(),
             cached_rects: Vec::new(),
             cached_box_kinds: Vec::new(),
             cached_parents: Vec::new(),
@@ -215,6 +221,11 @@ impl DeclarativeMotionTickHook {
         {
             self.scroll_driven_slots.swap_remove(pos);
         }
+        if state.in_keyframe_list
+            && let Some(pos) = self.keyframe_slots.iter().position(|&s| s == idx)
+        {
+            self.keyframe_slots.swap_remove(pos);
+        }
         if let Some(pos) = self.tracked_slots.iter().position(|&s| s == idx) {
             self.tracked_slots.swap_remove(pos);
         }
@@ -268,6 +279,7 @@ impl DeclarativeMotionTickHook {
                 self.scroll_specs_dirty = true;
             }
         }
+        self.sync_keyframes(src, idx);
         Some(idx)
     }
 
@@ -318,7 +330,9 @@ impl DeclarativeMotionTickHook {
             }
         }
         for &id in delta.created {
-            let _ = self.ensure_tracked(src, id);
+            if let Some(idx) = self.ensure_tracked(src, id) {
+                self.start_mount_entry(src, idx);
+            }
         }
         for &id in delta.touched {
             if src.has_motion(id) {
@@ -329,6 +343,7 @@ impl DeclarativeMotionTickHook {
                     self.sync_node(src, idx);
                     self.sync_anchor_metadata(src, idx);
                     self.sync_scroll_metadata(src, idx);
+                    self.sync_keyframes(src, idx);
                 } else {
                     let _ = self.ensure_tracked(src, id);
                 }
@@ -423,6 +438,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.shared.reduced_motion.store(reduced, Ordering::Release);
         self.last_applied_reduced = reduced;
         self.sync_scroll_reduced_motion(reduced);
+        self.sync_keyframe_preference(MotionPreference::from_reduced_motion(reduced));
         self.demand()
     }
 
@@ -439,7 +455,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         let resp_det = changes
             .table(Responsive::slot())
             .map_or(&[][..], |tc| tc.detached.as_slice());
-        let demand = self.sync_commit_changes(
+        self.sync_commit_changes(
             store,
             CommitChangeSlices {
                 created: &changes.created,
@@ -451,10 +467,13 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 responsive_detached: resp_det,
             },
         );
-        if !self.scroll_driven_slots.is_empty() && !changes.resources_defined.is_empty() {
-            self.refresh_all_scroll_specs(store);
+        if !changes.resources_defined.is_empty() {
+            if !self.scroll_driven_slots.is_empty() {
+                self.refresh_all_scroll_specs(store);
+            }
+            self.refresh_all_keyframes(store);
         }
-        demand
+        self.demand()
     }
 
     fn on_layout(&mut self, _store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
@@ -484,6 +503,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         !self.active_slots.is_empty()
             || !self.exit_hold_slots.is_empty()
             || !self.scroll_driven_slots.is_empty()
+            || !self.keyframe_slots.is_empty()
             || !self.settled_visual.is_empty()
             || !self.settled_transform.is_empty()
             || !self.settled_typography.is_empty()
@@ -496,32 +516,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     }
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        self.publish_dirty = false;
-        for &idx in &self.active_slots {
-            if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-                && let Some(ov) = state.build_publish_override_and_clear_just_started()
-            {
-                out.entries.push(ov);
-            }
-        }
-        for &idx in &self.exit_hold_slots {
-            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
-                && !state.in_active_list
-                && let Some(mut ov) = state.exit_hold
-            {
-                state.apply_scroll_override_to(&mut ov);
-                out.entries.push(ov);
-            }
-        }
-        for &idx in &self.scroll_driven_slots {
-            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
-                && !state.in_active_list
-                && !state.in_exit_hold_list
-                && let Some(ov) = state.build_scroll_publish_override()
-            {
-                out.entries.push(ov);
-            }
-        }
+        self.for_each_override(|ov| out.entries.push(ov));
         out.settled_visual.append(&mut self.settled_visual);
         out.settled_transform.append(&mut self.settled_transform);
         out.settled_typography.append(&mut self.settled_typography);
@@ -538,6 +533,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.active_slots.clear();
         self.anchored_slots.clear();
         self.exit_hold_slots.clear();
+        self.keyframe_slots.clear();
         self.reset_scroll_state();
         self.settled_visual.clear();
         self.settled_transform.clear();

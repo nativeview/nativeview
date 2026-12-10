@@ -3,18 +3,24 @@
 //!
 //! Pure-data [`MotionStyleSpec`] and [`TransitionTarget`] live in `nativeview-style` so `tw!` and
 //! `TypedStyle` lower directly with zero duplicate types and zero module dependencies; this module
-//! registers the zero-alloc `nv.motion` table writer hook and provides [`TypedStyleMotionExt`]
-//! (`starting_pose`) + [`write_motion_specs`].
+//! registers the zero-alloc `nv.motion` table writer hook (transitions, `animate-*` presets as
+//! [`crate::Animations`], and `starting:*` as the [`crate::StartingPose`] mount entry) and
+//! provides [`TypedStyleMotionExt`] (`starting_pose`), [`write_motion_specs`], and
+//! [`preset_animation`].
 
 use nativeview_store::{NodeId, NvTable, Transaction};
 use nativeview_style::TypedStyle;
 use nativeview_tables::transform::Transform2D;
 
 pub use nativeview_style::{
-    MotionStyleSpec, TransitionTarget, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
+    AnimationPreset, MotionStyleSpec, TransitionTarget, DEFAULT_TRANSITION_DURATION_MS,
+    MAX_STYLE_TRANSITIONS,
 };
 
-use crate::{write_transitions, Motion, MotionPose, TransitionProperty, TransitionSpec};
+use crate::{
+    write_animations, write_starting_pose, write_transitions, AnimationSpec, Motion, MotionPose,
+    TransitionProperty, TransitionSpec,
+};
 
 /// Registers the `nv.motion` [`nativeview_style::MotionStyleSpec`] applier/clearer hook on
 /// `nativeview-style` and ensures `Motion` is registered in the table registry.
@@ -116,12 +122,57 @@ pub fn write_motion_specs(
     len
 }
 
-fn resolved_specs_eq(a_spec: &MotionStyleSpec, b_spec: &MotionStyleSpec) -> bool {
-    let mut a = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
-    let mut b = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
-    let la = write_motion_specs(a_spec, &mut a);
-    let lb = write_motion_specs(b_spec, &mut b);
-    a[..la] == b[..lb]
+/// The `animate-*` preset as an [`AnimationSpec`] (`None` for `animate-none`).
+pub fn preset_animation(preset: AnimationPreset) -> Option<AnimationSpec> {
+    match preset {
+        AnimationPreset::None => None,
+        AnimationPreset::Spin => Some(AnimationSpec::spin()),
+        AnimationPreset::Pulse => Some(AnimationSpec::pulse()),
+        AnimationPreset::Bounce => Some(AnimationSpec::bounce()),
+        AnimationPreset::Ping => Some(AnimationSpec::ping()),
+    }
+}
+
+/// The `nv.motion` fields a [`MotionStyleSpec`] lowers to.
+#[derive(PartialEq)]
+struct Lowered {
+    transitions: [TransitionSpec; MAX_STYLE_TRANSITIONS],
+    transition_count: usize,
+    animation: Option<AnimationPreset>,
+    starting_pose: Option<MotionPose>,
+}
+
+impl Lowered {
+    fn of(spec: Option<&MotionStyleSpec>) -> Self {
+        let mut transitions = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
+        let transition_count = spec.map_or(0, |s| write_motion_specs(s, &mut transitions));
+        Self {
+            transitions,
+            transition_count,
+            animation: spec.and_then(|s| s.animation).filter(|&p| p != AnimationPreset::None),
+            starting_pose: spec.and_then(starting_pose_of),
+        }
+    }
+
+    #[inline]
+    fn transitions(&self) -> &[TransitionSpec] {
+        &self.transitions[..self.transition_count]
+    }
+}
+
+/// Writes every `nv.motion` field whose lowered value differs between `prev` and `next`, so a
+/// style never clobbers fields it does not set (e.g. animations attached by `NodeMotionExt`).
+fn write_lowered(prev: &Lowered, next: &Lowered, tx: &mut Transaction<'_>, node: NodeId) {
+    if prev.transitions() != next.transitions() {
+        write_transitions(tx, node, next.transitions());
+    }
+    if prev.animation != next.animation {
+        let spec = next.animation.and_then(preset_animation);
+        write_animations(tx, node, spec.as_slice());
+    }
+    if prev.starting_pose != next.starting_pose {
+        write_starting_pose(tx, node, next.starting_pose);
+    }
 }
 
 fn apply_motion_style(
@@ -130,25 +181,21 @@ fn apply_motion_style(
     tx: &mut Transaction<'_>,
     node: NodeId,
 ) {
-    if let Some(prev_spec) = prev
-        && (prev_spec == spec || resolved_specs_eq(prev_spec, spec))
-    {
+    if prev == Some(spec) {
         return;
     }
-    let mut specs = [TransitionSpec::all(0); MAX_STYLE_TRANSITIONS];
-    let len = write_motion_specs(spec, &mut specs);
-    if len == 0 {
-        if tx.store().has::<Motion>(node) {
-            write_transitions(tx, node, &[]);
-        }
-        return;
+    let mut before = Lowered::of(prev);
+    let next = Lowered::of(Some(spec));
+    // `transition-none` clears transitions written by an earlier style layer or commit.
+    if matches!(spec.target, Some(TransitionTarget::None)) && tx.store().has::<Motion>(node) {
+        before.transition_count = usize::from(next.transition_count == 0);
     }
-    write_transitions(tx, node, &specs[..len]);
+    write_lowered(&before, &next, tx, node);
 }
 
-fn clear_motion_style(_spec: &MotionStyleSpec, tx: &mut Transaction<'_>, node: NodeId) {
+fn clear_motion_style(spec: &MotionStyleSpec, tx: &mut Transaction<'_>, node: NodeId) {
     if tx.store().has::<Motion>(node) {
-        write_transitions(tx, node, &[]);
+        write_lowered(&Lowered::of(Some(spec)), &Lowered::of(None), tx, node);
     }
 }
 

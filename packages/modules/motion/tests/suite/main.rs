@@ -10,9 +10,12 @@ mod c_abi_declarative_runtime;
 mod declarative_edge_cases;
 mod declarative_runtime;
 mod hit_test;
+mod keyframes_runtime;
 mod runtime_waker;
 mod scroll_driven;
 mod scroll_driven_parity;
 #[cfg(feature = "style")]
 mod style_ext;
+#[cfg(feature = "view")]
+mod view_ext;
 mod zero_alloc;

@@ -8,13 +8,16 @@ use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_abi::NvScrollContainer;
 use nativeview_backend_skia::{NodeTargets, SkiaFrameHook, TargetsOf};
 use nativeview_engine::LayoutRect;
-use nativeview_motion::engine::{ChannelMask, ChannelValues, NodeChannels};
-use nativeview_motion::{resolve_transition_for, Motion, MotionPreference, Transitions};
+use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues, NodeChannels};
+use nativeview_motion::{
+    resolve_transition_for, Motion, MotionPose, MotionPreference, StartingPose, Transitions,
+};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::transform::Transform2D;
 
+mod keyframes;
 mod layout_rect;
 mod scroll_anim;
 #[cfg(test)]
@@ -24,6 +27,7 @@ mod engine_parity_tests;
 #[cfg(test)]
 mod tests;
 
+use keyframes::KeyframeStore;
 use layout_rect::RectGlideStore;
 use scroll_anim::ScrollAnimStore;
 
@@ -59,6 +63,7 @@ pub struct MotionDriver {
     active: HashMap<NodeId, NodeChannels>,
     rect_glides: RectGlideStore,
     scroll_anims: ScrollAnimStore,
+    keyframes: KeyframeStore,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
 }
@@ -80,6 +85,7 @@ impl MotionDriver {
         self.active.remove(&id);
         self.rect_glides.untrack(id);
         self.scroll_anims.untrack(id);
+        self.keyframes.untrack(id);
     }
 
     fn retain_live(&mut self, store: &NodeStore) {
@@ -88,6 +94,7 @@ impl MotionDriver {
         self.active.retain(|&id, _| store.is_live(id));
         self.rect_glides.retain_live(store);
         self.scroll_anims.retain_live(store);
+        self.keyframes.retain_live(store);
     }
 
     /// `id` or one of its ancestors changed this frame.
@@ -112,7 +119,11 @@ impl MotionDriver {
     ) -> bool {
         if store
             .try_row::<Motion>(id)
-            .is_some_and(|m| res_changed(m.transitions()) || res_changed(m.scroll_animations()))
+            .is_some_and(|m| {
+                res_changed(m.transitions())
+                    || res_changed(m.scroll_animations())
+                    || res_changed(m.animations())
+            })
         {
             return true;
         }
@@ -162,6 +173,32 @@ impl MotionDriver {
     }
 }
 
+impl MotionDriver {
+    /// Frame-0 `@starting-style` entry for a node created with a starting pose: its first painted
+    /// frame shows the pose and every set channel transitions to the authored target.
+    fn start_mount_entry(&mut self, store: &NodeStore, id: NodeId, pose: MotionPose, targets: TargetsOf<'_>) {
+        let target = targets_values(&targets(id));
+        self.last_target.insert(id, target);
+        let specs = store
+            .try_row::<Motion>(id)
+            .and_then(|m| store.resource::<Transitions>(m.transitions()));
+        let (mask, start) = pose.split(target);
+        let channels = self.active.entry(id).or_default();
+        channels.retarget(
+            mask,
+            false,
+            &start,
+            &target,
+            |p| specs.and_then(|s| resolve_transition_for(s.iter(), p)),
+            self.preference,
+        );
+        channels.clear_just_started();
+        if !channels.has_active() {
+            self.active.remove(&id);
+        }
+    }
+}
+
 impl SkiaFrameHook for MotionDriver {
     fn register_tables(&self) {
         let _ = Motion::slot();
@@ -176,15 +213,28 @@ impl SkiaFrameHook for MotionDriver {
                 self.untrack(id);
             }
         }
+        for &id in &changes.created {
+            let pose = store
+                .try_row::<Motion>(id)
+                .and_then(|m| store.resource::<StartingPose>(m.starting_pose()));
+            if let Some(pose) = pose {
+                self.tracked.insert(id);
+                self.start_mount_entry(store, id, pose.pose(), targets);
+            }
+        }
         for &id in changes.created.iter().chain(changes.touched.iter()) {
             if store.has::<Motion>(id) {
                 if self.tracked.insert(id) {
                     self.last_target.entry(id).or_insert_with(|| targets_values(&targets(id)));
                 }
                 self.scroll_anims.sync_commit(store, id, self.preference);
+                self.keyframes.sync(store, id, self.preference);
             } else if self.tracked.contains(&id) {
                 self.untrack(id);
             }
+        }
+        if !self.keyframes.is_empty() && !changes.resources_defined.is_empty() {
+            self.keyframes.sync_all(store, self.preference);
         }
         let total_res_changed =
             changes.resources_defined.len() + changes.resources_released.len();
@@ -260,7 +310,7 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn needs_next_frame(&self) -> bool {
-        !self.active.is_empty() || self.rect_glides.has_active()
+        !self.active.is_empty() || self.rect_glides.has_active() || self.keyframes.is_running()
     }
 
     fn set_reduce_animations(&mut self, reduced: bool) -> bool {
@@ -270,6 +320,7 @@ impl SkiaFrameHook for MotionDriver {
         }
         self.preference = pref;
         let mut changed = self.scroll_anims.set_preference(None, pref, None, None);
+        changed |= self.keyframes.set_preference(pref, None, None);
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, None, None);
         }
@@ -294,6 +345,7 @@ impl SkiaFrameHook for MotionDriver {
             Some(composite_dirty),
             Some(paint_dirty),
         );
+        changed |= self.keyframes.set_preference(pref, Some(composite_dirty), Some(paint_dirty));
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
         }
@@ -308,8 +360,10 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        if let Some(channels) = self.active.get(&node) {
-            let v = channels.overlay_visual(channel_values(style, Transform2D::IDENTITY));
+        let base = channel_values(style, Transform2D::IDENTITY);
+        let transitioned = self.active.get(&node).map(|c| c.overlay_visual(base));
+        let visual = ChannelMask::ALL.without(ChannelMask::of(Channel::Transform));
+        if let Some(v) = self.keyframes.apply(node, transitioned.unwrap_or(base), visual).or(transitioned) {
             style.background = v.background;
             style.border_color = v.border_color;
             style.border_radius = v.border_radius;
@@ -322,9 +376,8 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn overrides_text_color(&self, node: NodeId) -> bool {
-        self.active
-            .get(&node)
-            .is_some_and(|c| c.text_color.is_some())
+        self.active.get(&node).is_some_and(|c| c.text_color.is_some())
+            || self.keyframes.visible(node).contains(Channel::TextColor)
     }
 
     fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
@@ -334,6 +387,14 @@ impl SkiaFrameHook for MotionDriver {
             .and_then(|c| c.transform)
             .map(|a| a.current())
             .or(target);
+        let base = if self.keyframes.visible(node).contains(Channel::Transform) {
+            let under = ChannelValues { transform: base.unwrap_or(Transform2D::IDENTITY), ..ChannelValues::default() };
+            self.keyframes
+                .apply(node, under, ChannelMask::of(Channel::Transform))
+                .map_or(base, |v| Some(v.transform))
+        } else {
+            base
+        };
         if self.scroll_anims.is_empty() {
             base
         } else {
@@ -352,6 +413,7 @@ impl SkiaFrameHook for MotionDriver {
     ) {
         self.rect_glides
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
+        self.keyframes.sync_layout(layout_of, composite_dirty);
         if !scroll_only {
             self.scroll_anims.sync_layout(
                 store,
@@ -429,6 +491,7 @@ impl MotionDriver {
             channels.has_active()
         });
         changed |= self.rect_glides.step(dt_s, pref);
+        changed |= self.keyframes.step(dt_s, composite_dirty, paint_dirty);
         changed
     }
 }

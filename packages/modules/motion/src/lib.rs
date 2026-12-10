@@ -72,6 +72,8 @@ mod clock;
 mod declarative;
 pub mod engine;
 mod interpolate;
+mod keyframes;
+mod pose;
 mod scroll_anim;
 mod spring;
 #[cfg(feature = "style")]
@@ -80,6 +82,8 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod tick_hook;
+#[cfg(feature = "view")]
+pub mod view_ext;
 
 pub use c_api::{
     nv_motion_declarative_hook_create, nv_motion_declarative_hook_vtable,
@@ -106,12 +110,24 @@ pub use spring::{
 };
 #[cfg(feature = "style")]
 pub use style_ext::{
-    register_motion_style_hook, starting_pose_of, write_motion_specs, MotionStyleSpec,
+    preset_animation, register_motion_style_hook, starting_pose_of, write_motion_specs, AnimationPreset, MotionStyleSpec,
     TransitionTarget, TypedStyleMotionExt, DEFAULT_TRANSITION_DURATION_MS, MAX_STYLE_TRANSITIONS,
 };
-pub use table::{
-    resolve_transition_for, resolve_transition_from_bytes, write_transitions, Motion, MotionMut,
-    MotionRef, TransitionProperty, TransitionSpec, Transitions, TransitionsView,
+pub use keyframes::{
+    evaluate_animation, AnimationDirection, AnimationFillMode, AnimationPlayState, AnimationSpec,
+    AnimationSpecView, AnimationTiming, Animations, AnimationsIter, AnimationsView, IterationCount,
+    KeyframeChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit, TRANSFORM_CHANNEL_BITS,
 };
-pub use declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook, MotionPose};
+pub use pose::{MotionPose, StartingPose, StartingPoseView};
+pub use table::{
+    resolve_transition_for, resolve_transition_from_bytes, write_animations, write_starting_pose,
+    write_transitions, Motion, MotionMut, MotionRef, TransitionProperty, TransitionSpec,
+    Transitions, TransitionsView,
+};
+pub use declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook};
 pub use tick_hook::MotionRuntimeTickHook;
+#[cfg(feature = "view")]
+pub use view_ext::{
+    animate_modifier, scroll_animation_modifier, starting_pose_modifier, transition_modifier,
+    MotionFieldModifier, NodeMotionExt,
+};

@@ -551,3 +551,16 @@ fn css_visibility_emits_visible_hidden_and_omits_inherit() {
 
 }
 
+
+#[test]
+fn starting_style_class_rules_apply_the_class_and_wrap_a_doubled_selector() {
+    use crate::{CssClassNaming, ResolvedNodeStyle};
+    let mut out = ResolvedNodeStyle::with_naming(CssClassNaming::Readable);
+    out.push_class_rule("nv-a".into(), "opacity:1;".into());
+    out.push_starting_style_class_rule("nv-ss-1".into(), "opacity:0;".into());
+    assert_eq!(out.classes, "nv-a nv-ss-1");
+    assert_eq!(
+        out.class_rules[1],
+        ("nv-ss-1".to_owned(), "@starting-style{.nv-ss-1.nv-ss-1{opacity:0;}}".to_owned())
+    );
+}

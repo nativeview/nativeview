@@ -10,7 +10,7 @@ use std::sync::Arc;
 use nativeview_physics::{KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange};
 use nativeview_store::{NodeId, TxCore, WordEnum};
 
-use crate::table::Motion;
+use crate::table::{write_motion_field, MotionField};
 
 pub use eval::{
     compute_scroll_container_content_extent, evaluate_scroll_animation_channels,
@@ -286,21 +286,11 @@ impl ScrollAnimationSpec {
     }
 }
 
-/// Attaches `specs` as `node`'s declarative [`Motion::scroll_animations`], or clears/detaches
-/// [`Motion`] when empty (preserving any coexisting `Motion::transitions`).
+/// Attaches `specs` as `node`'s declarative [`Motion::scroll_animations`] (empty = none),
+/// keeping every other [`Motion`] field and detaching the row once all fields are empty.
 pub fn write_scroll_animations(tx: &mut TxCore<'_>, node: NodeId, specs: &[ScrollAnimationSpec]) {
-    if specs.is_empty() {
-        let has_transitions = tx
-            .store()
-            .try_row::<Motion>(node)
-            .is_some_and(|m| !m.transitions().is_none());
-        if has_transitions {
-            tx.edit::<Motion>(node).scroll_animations(None);
-        } else {
-            tx.detach::<Motion>(node);
-        }
-    } else {
-        tx.edit::<Motion>(node)
-            .scroll_animations(Some(&ScrollAnimations::new(specs)));
-    }
+    let res = (!specs.is_empty()).then(|| ScrollAnimations::new(specs));
+    write_motion_field(tx, node, MotionField::ScrollAnimations, res.is_some(), |m| {
+        m.scroll_animations(res.as_ref());
+    });
 }

@@ -1,5 +1,6 @@
 //! Declarative transitions: [`TransitionProperty`], [`TransitionSpec`], the flat
-//! [`Transitions`] resource (7 words/spec) and the [`Motion`] (`nv.motion`) word table.
+//! [`Transitions`] resource (7 words/spec), the [`Motion`] (`nv.motion`) word table, and its
+//! field writers ([`write_transitions`], [`write_animations`], [`write_starting_pose`]).
 
 use std::sync::Arc;
 
@@ -8,6 +9,8 @@ use nativeview_store::{FlatResource, NodeId, NvTable, Res, TxCore, ValidatedWord
 
 use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 
+use crate::keyframes::{AnimationSpec, Animations};
+use crate::pose::{MotionPose, StartingPose};
 use crate::scroll_anim::ScrollAnimations;
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
@@ -179,26 +182,73 @@ pub fn resolve_transition_for(
     specs.rev().find(|s| s.property.matches(prop))
 }
 
-/// Attaches `specs` as `node`'s [`Motion`] transitions, or clears/detaches [`Motion`] when empty
-/// (preserving any coexisting `Motion::scroll_animations`).
+/// Attaches `specs` as `node`'s [`Motion`] transitions (empty = none), keeping every other
+/// [`Motion`] field and detaching the row once all fields are empty.
 pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionSpec]) {
-    if specs.is_empty() {
-        let has_scroll_anims = tx
-            .store()
-            .try_row::<Motion>(node)
-            .is_some_and(|m| !m.scroll_animations().is_none());
-        if has_scroll_anims {
-            tx.edit::<Motion>(node).transitions(None);
-        } else {
-            tx.detach::<Motion>(node);
+    let res = (!specs.is_empty()).then(|| Transitions::new(specs));
+    write_motion_field(tx, node, MotionField::Transitions, res.is_some(), |m| {
+        m.transitions(res.as_ref());
+    });
+}
+
+/// Attaches `specs` as `node`'s [`Motion`] keyframe animations (empty = none), keeping every
+/// other [`Motion`] field and detaching the row once all fields are empty.
+pub fn write_animations(tx: &mut TxCore<'_>, node: NodeId, specs: &[AnimationSpec]) {
+    let res = (!specs.is_empty()).then(|| Animations::new(specs));
+    write_motion_field(tx, node, MotionField::Animations, res.is_some(), |m| {
+        m.animations(res.as_ref());
+    });
+}
+
+/// Sets `node`'s [`Motion`] mount entry pose (`None` or an empty pose clears it), keeping every
+/// other [`Motion`] field and detaching the row once all fields are empty.
+pub fn write_starting_pose(tx: &mut TxCore<'_>, node: NodeId, pose: Option<MotionPose>) {
+    let res = pose.filter(|p| *p != MotionPose::new()).map(StartingPose);
+    write_motion_field(tx, node, MotionField::StartingPose, res.is_some(), |m| {
+        m.starting_pose(res.as_ref());
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MotionField {
+    Transitions,
+    ScrollAnimations,
+    Animations,
+    StartingPose,
+}
+
+/// Sets one [`Motion`] field through `set`. When the new value is empty (`!present`) and no other
+/// field is set, the row is detached instead (and never created).
+pub(crate) fn write_motion_field(
+    tx: &mut TxCore<'_>,
+    node: NodeId,
+    field: MotionField,
+    present: bool,
+    set: impl FnOnce(MotionMut<'_>),
+) {
+    let Some(row) = tx.store().try_row::<Motion>(node) else {
+        if present {
+            set(tx.edit::<Motion>(node));
         }
+        return;
+    };
+    let others_set = [
+        (MotionField::Transitions, row.transitions()),
+        (MotionField::ScrollAnimations, row.scroll_animations()),
+        (MotionField::Animations, row.animations()),
+        (MotionField::StartingPose, row.starting_pose()),
+    ]
+    .into_iter()
+    .any(|(f, r)| f != field && !r.is_none());
+    if present || others_set {
+        set(tx.edit::<Motion>(node));
     } else {
-        tx.edit::<Motion>(node)
-            .transitions(Some(&Transitions::new(specs)));
+        tx.detach::<Motion>(node);
     }
 }
 
-/// Declarative transitions and scroll-driven animations attached to a node (`nv.motion`).
+/// Declarative transitions, scroll-driven animations, keyframe animations, and the mount entry
+/// pose attached to a node (`nv.motion`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
@@ -208,6 +258,12 @@ pub struct Motion {
     /// Flat resource handle containing ordered scroll-driven animation specs.
     #[effect(composite, paint)]
     pub scroll_animations: Res<ScrollAnimations>,
+    /// Flat resource handle containing ordered `@keyframes` animations.
+    #[effect(composite, paint)]
+    pub animations: Res<Animations>,
+    /// Flat resource handle containing the `@starting-style` mount entry pose.
+    #[effect(composite, paint)]
+    pub starting_pose: Res<StartingPose>,
 }
 
 const TRANSITION_STRIDE: usize = 7;

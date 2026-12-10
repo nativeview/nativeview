@@ -19,6 +19,9 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # Enables `MotionStyleSpec`, `TypedStyleMotionExt`, and `StyleExtension` integration on `nativeview_style::TypedStyle`.
 style = ["dep:nativeview-style"]
+# Enables `NodeMotionExt` (`.transition`, `.spring_transition`, `.animate`, `.starting_pose`,
+# `.scroll_animation`) on `nativeview_view::Node` / `LeafNode`.
+view = ["dep:nativeview-view"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -27,6 +30,7 @@ nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -37,6 +41,9 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
+nativeview-motion = { path = ".", features = ["style", "view"] }
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-layout = { version = "0.1.0", path = "../../core/layout" }
 nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }

@@ -9,7 +9,7 @@ use nativeview_abi::{
     NvScrollContainer, NvScrollOffset, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
     NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
-use nativeview_engine::{NodePublishOverride, TickDemand};
+use nativeview_engine::{FrameTickHook, NodePublishOverride, TickDemand};
 
 use super::source::CommitViewSource;
 use super::{CommitChangeSlices, DeclarativeMotionTickHook};
@@ -31,12 +31,15 @@ impl DeclarativeMotionTickHook {
             typography_detached: src.typography_detached(),
             responsive_detached: src.responsive_detached(),
         };
-        let demand = self.sync_commit_changes(&src, delta);
+        self.sync_commit_changes(&src, delta);
         if !self.scroll_driven_slots.is_empty() {
             src.copy_parents_into(&mut self.cached_parents);
             self.refresh_all_scroll_specs(&src);
         }
-        demand
+        // Commit views carry no "resources redefined" list: re-read keyframe words (0 allocs and
+        // no state change when they are unchanged).
+        self.refresh_all_keyframes(&src);
+        FrameTickHook::demand(self)
     }
 
     /// C-ABI `on_scroll` entry point backed by borrowed `NvScrollOffset` and `NvScrollContainer`
@@ -83,7 +86,6 @@ impl DeclarativeMotionTickHook {
         emit_override: NvEmitPublishOverrideFn,
         emit_settled: NvEmitSettledOverrideFn,
     ) {
-        self.publish_dirty = false;
         let emit_one = |ov: NodePublishOverride| {
             let raw = NvPublishOverride {
                 node_id: ov.node,
@@ -114,31 +116,7 @@ impl DeclarativeMotionTickHook {
             // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_override(sink_ctx, &raw const raw) };
         };
-        for &idx in &self.active_slots {
-            if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut)
-                && let Some(ov) = state.build_publish_override_and_clear_just_started()
-            {
-                emit_one(ov);
-            }
-        }
-        for &idx in &self.exit_hold_slots {
-            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
-                && !state.in_active_list
-                && let Some(mut ov) = state.exit_hold
-            {
-                state.apply_scroll_override_to(&mut ov);
-                emit_one(ov);
-            }
-        }
-        for &idx in &self.scroll_driven_slots {
-            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
-                && !state.in_active_list
-                && !state.in_exit_hold_list
-                && let Some(ov) = state.build_scroll_publish_override()
-            {
-                emit_one(ov);
-            }
-        }
+        self.for_each_override(emit_one);
         for id in self.settled_visual.drain(..) {
             // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_settled(sink_ctx, id, NV_SETTLED_VISUAL) };

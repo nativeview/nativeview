@@ -5181,12 +5181,15 @@ dependencies = [
  "nativeview-abi",
  "nativeview-engine",
  "nativeview-layout",
+ "nativeview-motion",
  "nativeview-physics",
+ "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-workspace-hack",
 ]
 

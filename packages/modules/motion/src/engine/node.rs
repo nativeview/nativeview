@@ -105,6 +105,10 @@ pub struct ChannelMask(pub u8);
 impl ChannelMask {
     /// No channel.
     pub const NONE: Self = Self(0);
+    /// Every channel.
+    pub const ALL: Self = Self((1 << Channel::ALL.len()) - 1);
+    /// The composite-only channels (`opacity`, `transform`).
+    pub const COMPOSITE: Self = Self((1 << Channel::Opacity as u8) | (1 << Channel::Transform as u8));
 
     /// Mask holding exactly `ch`.
     #[inline]
@@ -129,6 +133,38 @@ impl ChannelMask {
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    /// Union of the settle groups of every channel in the mask.
+    pub fn groups(self) -> SettledGroups {
+        let mut g = SettledGroups::default();
+        for ch in Channel::ALL {
+            if self.contains(ch) {
+                g.merge(ch.group());
+            }
+        }
+        g
+    }
+
+    /// Channels in `self` that are not in `other`.
+    #[inline]
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// Channels in both masks.
+    #[inline]
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Channels in either mask.
+    #[inline]
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
     }
 
     /// Channels whose values differ between `a` and `b` (colors exactly, scalars and transform

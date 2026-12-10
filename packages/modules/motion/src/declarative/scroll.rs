@@ -165,6 +165,10 @@ impl DeclarativeMotionTickHook {
                 state.scroll_scrollers_valid = false;
             }
         }
+        // Percent keyframe translations follow the new box sizes on the next publish.
+        if self.keyframes_use_box_size() {
+            self.publish_dirty = true;
+        }
     }
 
     /// Resets cached scroll-driven layout and offset snapshots on scene epoch reset.
@@ -212,6 +216,7 @@ impl DeclarativeMotionTickHook {
         if cur_reduced != self.last_applied_reduced {
             self.last_applied_reduced = cur_reduced;
             self.sync_scroll_reduced_motion(cur_reduced);
+            self.sync_keyframe_preference(MotionPreference::from_reduced_motion(cur_reduced));
         }
     }
 

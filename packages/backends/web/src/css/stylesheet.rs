@@ -274,7 +274,7 @@ impl StyleSheetCache {
         #[cfg(target_arch = "wasm32")]
         {
             let layer = if is_base { "nv-base" } else { "nv-s" };
-            let rule = if decls.starts_with("@supports ") { format!("@layer {layer}{{{decls}}}") } else { format!("@layer {layer}{{.{cls}{{{decls}}}}}") };
+            let rule = if is_wrapped_rule(&decls) { format!("@layer {layer}{{{decls}}}") } else { format!("@layer {layer}{{.{cls}{{{decls}}}}}") };
             self.pending_structural.push(rule);
         }
         let target = if is_base { &mut self.base } else { &mut self.structural };
@@ -361,7 +361,7 @@ impl StyleSheetCache {
             if rules.is_empty() { continue; }
             let _ = write!(css, "@layer {layer}{{");
             for (cls, decls) in rules {
-                if decls.starts_with("@supports ") { css.push_str(decls); } else { let _ = write!(css, ".{cls}{{{decls}}}"); }
+                if is_wrapped_rule(decls) { css.push_str(decls); } else { let _ = write!(css, ".{cls}{{{decls}}}"); }
                 hashes.push(String::from(&**cls));
             }
             css.push('}');
@@ -383,6 +383,13 @@ impl StyleSheetCache {
         }
         (css, hashes)
     }
+}
+
+/// Whether a plugin class rule body is a complete wrapped at-rule (`@supports ...{.c{...}}`,
+/// `@starting-style{.c.c{...}}`) rather than a bare declaration list for `.c{...}`.
+#[inline]
+fn is_wrapped_rule(decls: &str) -> bool {
+    decls.starts_with('@')
 }
 
 /// Computes content-addressed classes for `id` directly from `NodeStore` word tables.

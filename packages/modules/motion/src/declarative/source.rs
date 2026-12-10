@@ -4,11 +4,13 @@
 use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
-use nativeview_abi::{ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
+use nativeview_abi::{ColorRgba, Key64, NodeId, NvBufferSlice, NvCommitView, NvNodeRow, NvRuntimeStatus};
 use nativeview_store::{FlatResource, NodeStore, NvTable};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
+use crate::keyframes::{Animations, AnimationsView};
+use crate::pose::{MotionPose, StartingPose, StartingPoseView};
 use crate::scroll_anim::{ScrollAnimations, ScrollAnimationsView};
 use crate::table::{
     resolve_transition_for, resolve_transition_from_bytes, Motion, TransitionProperty,
@@ -25,6 +27,10 @@ pub(super) trait MotionSource {
     fn is_anchored(&self, id: NodeId) -> bool;
     fn read_targets(&self, id: NodeId) -> ChannelValues;
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec>;
+    /// Copies `id`'s validated [`Animations`] words into `out` (cleared when none).
+    fn read_animations_into(&self, id: NodeId, out: &mut Vec<u32>);
+    /// `id`'s `@starting-style` mount entry pose.
+    fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose>;
 }
 
 impl MotionSource for NodeStore {
@@ -100,6 +106,18 @@ impl MotionSource for NodeStore {
         let row = self.try_row::<Motion>(id)?;
         let specs = self.resource::<Transitions>(row.transitions())?;
         resolve_transition_for(specs.iter(), prop)
+    }
+
+    fn read_animations_into(&self, id: NodeId, out: &mut Vec<u32>) {
+        out.clear();
+        if let Some(v) = self.try_row::<Motion>(id).and_then(|r| self.resource::<Animations>(r.animations())) {
+            out.extend_from_slice(v.words());
+        }
+    }
+
+    fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose> {
+        let row = self.try_row::<Motion>(id)?;
+        self.resource::<StartingPose>(row.starting_pose()).map(StartingPoseView::pose)
     }
 }
 
@@ -249,6 +267,32 @@ impl<'a> CommitViewSource<'a> {
         (row.is_live() && row.generation == id.generation()).then_some(row)
     }
 
+    /// Payload bytes of the `kind` resource referenced by `id`'s `nv.motion` word `word`, valid for
+    /// the duration of `on_commit`.
+    fn motion_resource_bytes(&self, id: NodeId, word: u8, kind: Key64) -> Option<&'a [u8]> {
+        let view = self.motion?;
+        let w = self.table_row_words(view, id, Motion::DESC.words())?;
+        let res_id = w[word as usize];
+        if res_id == 0 {
+            return None;
+        }
+        let query = self.commit.resource_payload?;
+        let mut got = 0u64;
+        let mut payload = NvBufferSlice::EMPTY;
+        // SAFETY: `resource_ctx` and `resource_payload` live for the duration of `on_commit`.
+        let rc = unsafe { query(self.commit.resource_ctx, res_id, &raw mut got, &raw mut payload) };
+        if rc != NvRuntimeStatus::Ok.as_i32()
+            || got != kind.0
+            || payload.ptr.is_null()
+            || payload.len == 0
+            || !payload.len.is_multiple_of(4)
+        {
+            return None;
+        }
+        // SAFETY: Runtime guarantees `payload.ptr..payload.len` is readable during `on_commit`.
+        Some(unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) })
+    }
+
     fn table_row_words(&self, view: &'a NvTableView, id: NodeId, min_words: usize) -> Option<&'a [u32]> {
         let node_row = self.live_row(id)?;
         if !row_has_slot(node_row, view.slot) {
@@ -342,43 +386,12 @@ impl MotionSource for CommitViewSource<'_> {
     }
 
     fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool {
-        let Some(view) = self.motion else {
+        let Some(bytes) = self.motion_resource_bytes(id, Motion::SCROLL_ANIMATIONS.word(), ScrollAnimations::KIND)
+        else {
             let changed = !out.is_empty();
             out.clear();
             return changed;
         };
-        let Some(w) = self.table_row_words(view, id, Motion::DESC.words()) else {
-            let changed = !out.is_empty();
-            out.clear();
-            return changed;
-        };
-        let res_id = w[Motion::SCROLL_ANIMATIONS.word() as usize];
-        if res_id == 0 {
-            let changed = !out.is_empty();
-            out.clear();
-            return changed;
-        }
-        let Some(query) = self.commit.resource_payload else {
-            let changed = !out.is_empty();
-            out.clear();
-            return changed;
-        };
-        let mut kind = 0u64;
-        let mut payload = NvBufferSlice::EMPTY;
-        // SAFETY: `resource_ctx` and `resource_payload` live for the duration of `on_commit`.
-        let rc = unsafe { query(self.commit.resource_ctx, res_id, &raw mut kind, &raw mut payload) };
-        if rc != NvRuntimeStatus::Ok.as_i32()
-            || kind != ScrollAnimations::KIND.0
-            || payload.ptr.is_null()
-            || payload.len == 0
-            || !payload.len.is_multiple_of(4)
-        {
-            let changed = !out.is_empty();
-            out.clear();
-            return changed;
-        }
-        // SAFETY: Runtime guarantees `payload.ptr..payload.len` is readable during `on_commit`.
-        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
         let word_len = bytes.len() / 4;
         if out.len() == word_len
             && out
@@ -436,26 +449,20 @@ impl MotionSource for CommitViewSource<'_> {
     }
 
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec> {
-        let view = self.motion?;
-        let w = self.table_row_words(view, id, Motion::DESC.words())?;
-        let res_id = w[Motion::TRANSITIONS.word() as usize];
-        if res_id == 0 {
-            return None;
-        }
-        let query = self.commit.resource_payload?;
-        let mut kind = 0u64;
-        let mut payload = NvBufferSlice::EMPTY;
-        // SAFETY: `resource_ctx` and `resource_payload` live for the duration of `on_commit`.
-        let rc = unsafe { query(self.commit.resource_ctx, res_id, &raw mut kind, &raw mut payload) };
-        if rc != NvRuntimeStatus::Ok.as_i32()
-            || kind != Transitions::KIND.0
-            || payload.ptr.is_null()
-            || payload.len == 0
-        {
-            return None;
-        }
-        // SAFETY: Runtime guarantees `payload.ptr..payload.len` is readable during `on_commit`.
-        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
+        let bytes = self.motion_resource_bytes(id, Motion::TRANSITIONS.word(), Transitions::KIND)?;
         resolve_transition_from_bytes(bytes, prop)
+    }
+
+    fn read_animations_into(&self, id: NodeId, out: &mut Vec<u32>) {
+        match self.motion_resource_bytes(id, Motion::ANIMATIONS.word(), Animations::KIND) {
+            Some(bytes) => {
+                AnimationsView::copy_validated_bytes_into(bytes, out);
+            }
+            None => out.clear(),
+        }
+    }
+
+    fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose> {
+        StartingPose::decode_bytes(self.motion_resource_bytes(id, Motion::STARTING_POSE.word(), StartingPose::KIND)?)
     }
 }

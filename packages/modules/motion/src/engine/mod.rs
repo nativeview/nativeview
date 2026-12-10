@@ -8,12 +8,16 @@
 //! - [`NodeChannels`] — a node's background, border color, corner radius, opacity, text color,
 //!   and transform channels, retargeted by [`ChannelMask`] and stepped together.
 //! - [`RectChannels`] — a node's anchored layout rect `(x, y, width, height)`.
+//! - [`KeyframePlayer`] — a node's `@keyframes` clocks ([`crate::Animations`]), evaluated over
+//!   the transition-animated values.
 
 mod channel;
+mod keyframes;
 mod node;
 mod rect;
 
 pub use channel::{ChannelAnim, ChannelValue, ColorAnim, ScalarAnim, TransformAnim};
+pub use keyframes::{KeyframeChange, KeyframePlayer};
 pub use node::{
     Channel, ChannelMask, ChannelStep, ChannelValues, NodeChannels, RetargetOutcome, SettledGroups,
 };

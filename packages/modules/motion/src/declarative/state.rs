@@ -4,116 +4,21 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{ColorRgba, NodeId, NvLayoutRect};
+use nativeview_abi::{NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
     OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
     OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
 };
-use nativeview_tables::transform::Transform2D;
 
 use crate::scroll_anim::ScrollDrivenValues;
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
-use crate::engine::{Channel, ChannelMask, ChannelValues, NodeChannels, RectChannels, SettledGroups};
-
-/// Optional per-channel pose used by [`DeclarativeMotionHandle::trigger_enter`] and
-/// [`DeclarativeMotionHandle::trigger_exit`].
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct MotionPose {
-    /// Optional background color override for the enter/exit endpoint.
-    pub background: Option<ColorRgba>,
-    /// Optional border color override for the enter/exit endpoint.
-    pub border_color: Option<ColorRgba>,
-    /// Optional corner radius override for the enter/exit endpoint.
-    pub border_radius: Option<f32>,
-    /// Optional opacity override (`0.0..=1.0`) for the enter/exit endpoint.
-    pub opacity: Option<f32>,
-    /// Optional text color override for the enter/exit endpoint.
-    pub text_color: Option<ColorRgba>,
-    /// Optional 2D transform override for the enter/exit endpoint.
-    pub transform: Option<Transform2D>,
-}
-
-impl MotionPose {
-    /// Creates an empty [`MotionPose`] with no channel overrides.
-    #[inline]
-    pub const fn new() -> Self {
-        Self {
-            background: None,
-            border_color: None,
-            border_radius: None,
-            opacity: None,
-            text_color: None,
-            transform: None,
-        }
-    }
-
-    /// Sets the pose opacity channel.
-    #[inline]
-    pub const fn opacity(mut self, opacity: f32) -> Self {
-        self.opacity = Some(opacity);
-        self
-    }
-
-    /// Sets the pose background color channel.
-    #[inline]
-    pub const fn background(mut self, color: ColorRgba) -> Self {
-        self.background = Some(color);
-        self
-    }
-
-    /// Sets the pose border color channel.
-    #[inline]
-    pub const fn border_color(mut self, color: ColorRgba) -> Self {
-        self.border_color = Some(color);
-        self
-    }
-
-    /// Sets the pose corner radius channel.
-    #[inline]
-    pub const fn border_radius(mut self, radius: f32) -> Self {
-        self.border_radius = Some(radius);
-        self
-    }
-
-    /// Sets the pose foreground text color channel.
-    #[inline]
-    pub const fn text_color(mut self, color: ColorRgba) -> Self {
-        self.text_color = Some(color);
-        self
-    }
-
-    /// Sets the pose 2D transform channel.
-    #[inline]
-    pub const fn transform(mut self, transform: Transform2D) -> Self {
-        self.transform = Some(transform);
-        self
-    }
-
-    /// The channels this pose sets, and `base` with those channels replaced by the pose values.
-    pub(super) fn split(self, mut base: ChannelValues) -> (ChannelMask, ChannelValues) {
-        let mut mask = ChannelMask::NONE;
-        macro_rules! take {
-            ($($field:ident => $ch:ident),*) => {$(
-                if let Some(v) = self.$field {
-                    base.$field = v;
-                    mask = mask.with(Channel::$ch);
-                }
-            )*};
-        }
-        take!(
-            background => Background,
-            border_color => BorderColor,
-            border_radius => BorderRadius,
-            opacity => Opacity,
-            text_color => TextColor,
-            transform => Transform
-        );
-        (mask, base)
-    }
-}
+use crate::engine::{
+    Channel, ChannelMask, ChannelValues, KeyframePlayer, NodeChannels, RectChannels, SettledGroups,
+};
+use crate::pose::MotionPose;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum MotionCommand {
@@ -314,6 +219,8 @@ pub(super) struct NodeMotionState {
     pub(super) scroll_h_scroller: Option<NodeId>,
     pub(super) scroll_spec_words: Vec<u32>,
     pub(super) scroll_active: ScrollDrivenValues,
+    pub(super) keyframes: KeyframePlayer,
+    pub(super) in_keyframe_list: bool,
 }
 
 impl NodeMotionState {
@@ -344,22 +251,21 @@ impl NodeMotionState {
             scroll_h_scroller: None,
             scroll_spec_words: Vec::new(),
             scroll_active: ScrollDrivenValues::default(),
+            keyframes: KeyframePlayer::default(),
+            in_keyframe_list: false,
         }
     }
 
     #[inline]
     pub(super) fn has_active(&self) -> bool {
-        self.channels.has_active() || self.rect.is_active()
+        self.channels.has_active() || self.rect.is_active() || self.keyframes.is_running()
     }
 
     /// Settle groups whose overrides this node currently publishes (animations or exit hold).
     pub(super) fn published_groups(&self) -> SettledGroups {
-        let hold = hold_groups(self.exit_hold);
-        SettledGroups {
-            visual: self.channels.has_visual() || hold.visual,
-            text: self.channels.text_color.is_some() || hold.text,
-            transform: self.channels.transform.is_some() || hold.transform,
-        }
+        let mut groups = hold_groups(self.exit_hold);
+        groups.merge(self.channels.active_mask().union(self.keyframes.visible()).groups());
+        groups
     }
 
     /// Presented values: target, then the exit hold, then running animations.
@@ -374,20 +280,28 @@ impl NodeMotionState {
         Some(NvLayoutRect { x, y, width, height })
     }
 
-    pub(super) fn build_publish_override_and_clear_just_started(&mut self) -> Option<NodePublishOverride> {
+    /// The node's full publish override: exit hold, then transition channels, then keyframe
+    /// animations (`box_size` resolves percent translations), then the anchored rect and
+    /// scroll-driven values. `None` when nothing is overridden.
+    pub(super) fn compose_override(&self, box_size: [f32; 2]) -> Option<NodePublishOverride> {
         let mut ov = self.exit_hold.unwrap_or_else(|| NodePublishOverride::new(self.id));
-        let values = self.channels.overlay(ChannelValues::default());
-        write_channels(&mut ov, self.channels.active_mask(), &values);
-        self.channels.clear_just_started();
+        let (values, kf_mask) = self.keyframes.apply(self.current_values(), box_size, ChannelMask::ALL);
+        write_channels(&mut ov, self.channels.active_mask().union(kf_mask), &values);
         if self.rect.is_active()
             && let Some(cur) = self.current_rect()
         {
             ov.rect = cur;
             ov.mask |= OVERRIDE_RECT;
-            self.rect.clear_just_started();
         }
         self.apply_scroll_override_to(&mut ov);
         (ov.mask != 0).then_some(ov)
+    }
+
+    /// Lets freshly started channels advance after their starting value was presented.
+    #[inline]
+    pub(super) fn clear_just_started(&mut self) {
+        self.channels.clear_just_started();
+        self.rect.clear_just_started();
     }
 
     pub(super) fn apply_scroll_override_to(&self, ov: &mut NodePublishOverride) {
@@ -428,21 +342,14 @@ impl NodeMotionState {
         }
     }
 
-    pub(super) fn build_scroll_publish_override(&self) -> Option<NodePublishOverride> {
-        if !self.scroll_active.has_any() {
-            return None;
-        }
-        let mut ov = NodePublishOverride::new(self.id);
-        self.apply_scroll_override_to(&mut ov);
-        (ov.mask != 0).then_some(ov)
-    }
-
     /// Steps every active channel; returns `(any_moved, settled_groups, rect_settled)`.
     pub(super) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, SettledGroups, bool) {
         let s = self.channels.step(dt_s, pref);
         let (rect_moved, rect_finished) = self.rect.step(dt_s, pref);
-        let mut any_moved = s.moved() || rect_moved;
+        let kf = self.keyframes.step(dt_s);
+        let mut any_moved = s.moved() || rect_moved || kf.moved;
         let mut settled = s.settled;
+        settled.merge(kf.ended.groups());
         let rect_settled = rect_finished && !self.rect.is_active();
 
         if let Some(exit_pose) = self.pending_exit_hold

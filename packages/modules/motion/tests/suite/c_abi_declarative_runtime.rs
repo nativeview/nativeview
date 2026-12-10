@@ -20,13 +20,13 @@ use nativeview_tables::tables::{
 use nativeview_test_support::count_allocs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-struct CAbiRuntime {
+pub(crate) struct CAbiRuntime {
     api: &'static NvRuntimeApi,
     handle: NvRuntimeHandle,
 }
 
 impl CAbiRuntime {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let ptr = nv_runtime::nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
         assert!(!ptr.is_null(), "nv_runtime_get_interface returned null");
         // SAFETY: `nv_runtime_get_interface` returns a valid `'static` table.
@@ -45,7 +45,7 @@ impl CAbiRuntime {
         Self { api, handle }
     }
 
-    fn install_motion(&self) -> u64 {
+    pub(crate) fn install_motion(&self) -> u64 {
         let mut hook_id = 0u64;
         // SAFETY: `self.api`, `self.handle`, and `&raw mut hook_id` are valid for this call.
         let rc =
@@ -55,18 +55,18 @@ impl CAbiRuntime {
         hook_id
     }
 
-    fn remove_hook(&self, hook_id: u64) -> i32 {
+    pub(crate) fn remove_hook(&self, hook_id: u64) -> i32 {
         // SAFETY: `self.handle` is a live runtime handle.
         unsafe { (self.api.remove_tick_hook)(self.handle, hook_id) }
     }
 
-    fn set_reduced_motion(&self, reduced: bool) {
+    pub(crate) fn set_reduced_motion(&self, reduced: bool) {
         // SAFETY: `self.handle` is a live runtime handle.
         let rc = unsafe { (self.api.set_reduced_motion)(self.handle, u32::from(reduced)) };
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "set_reduced_motion failed: {rc}");
     }
 
-    fn submit_delta(
+    pub(crate) fn submit_delta(
         &self,
         store: &NodeStore,
         changes: &ChangeSet,
@@ -80,7 +80,7 @@ impl CAbiRuntime {
         assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "submit_nv02 failed: {rc}");
     }
 
-    fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
+    pub(crate) fn tick_ex(&self, dt_s: f32, now_ms: u64) -> NvTickOutcome {
         let mut out = NvTickOutcome::default();
         // SAFETY: `self.handle` is live and `out` is a writable stack out-parameter.
         let rc = unsafe { (self.api.tick_ex)(self.handle, dt_s, now_ms, &raw mut out) };
@@ -88,7 +88,7 @@ impl CAbiRuntime {
         out
     }
 
-    fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
+    pub(crate) fn with_scene<R>(&self, f: impl FnOnce(&NvSceneView) -> R) -> R {
         let mut view = NvSceneView::default();
         // SAFETY: `self.handle` is live and `view` is a writable stack out-parameter.
         let rc = unsafe { (self.api.scene_acquire)(self.handle, &raw mut view) };
