@@ -84,6 +84,41 @@ pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Resul
     validate_rel_path_inner(field, value, false)
 }
 
+/// Validates a strict `#RRGGBB` 6-hex-digit color string and returns canonical uppercase `#RRGGBB`.
+pub(crate) fn validate_hex_rgb(field: &'static str, value: &str) -> Result<String, ManifestError> {
+    let trimmed = value.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!("invalid hex color '{value}' (expected strict #RRGGBB 6-hex-digit format)"),
+        });
+    }
+    Ok(trimmed.to_ascii_uppercase())
+}
+
+/// Validates a relative splash image path (safe relative path with `.svg` or `.png` extension).
+pub(crate) fn validate_splash_image_path(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let clean = validate_rel_asset_path(field, value)?;
+    let is_supported = Path::new(&clean)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("png"));
+    if is_supported {
+        Ok(clean)
+    } else {
+        Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "unsupported splash image '{value}' (expected a relative .svg or .png file path)"
+            ),
+        })
+    }
+}
+
 pub(crate) fn validate_rel_path_inner(
     field: &'static str,
     value: &str,

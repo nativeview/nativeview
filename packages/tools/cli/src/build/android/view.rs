@@ -291,24 +291,49 @@ pub(crate) fn build_android_view_apk(
 
     let unsigned_apk = work_dir.join("unsigned-unaligned.apk");
     let aligned_apk = work_dir.join("unsigned-aligned.apk");
+    let compiled_res_zip = if let Some(splash) = &manifest.app.splash {
+        let res_dir = work_dir.join("res");
+        let zip_path = work_dir.join("compiled_res.zip");
+        println!("==> Generating Android splash resources and compiling with aapt2...");
+        crate::build::splash_assets::generate_android_splash_res(
+            &app.manifest_dir,
+            splash,
+            &res_dir,
+        )?;
+        run_checked(
+            Command::new(&bt.aapt2)
+                .arg("compile")
+                .arg("--dir")
+                .arg(&res_dir)
+                .arg("-o")
+                .arg(&zip_path),
+            "aapt2 compile",
+        )?;
+        Some(zip_path)
+    } else {
+        None
+    };
+
     println!("==> Linking AndroidManifest.xml and packing APK (aapt2 + zipalign)...");
-    run_checked(
-        Command::new(&bt.aapt2)
-            .arg("link")
-            .arg("-I")
-            .arg(android_jar)
-            .arg("--manifest")
-            .arg(&manifest_path)
-            .args([
-                "--min-sdk-version",
-                &manifest.android.min_sdk.to_string(),
-                "--target-sdk-version",
-                &manifest.android.target_sdk.to_string(),
-                "-o",
-            ])
-            .arg(&unsigned_apk),
-        "aapt2 link",
-    )?;
+    let mut link_cmd = Command::new(&bt.aapt2);
+    link_cmd
+        .arg("link")
+        .arg("-I")
+        .arg(android_jar)
+        .arg("--manifest")
+        .arg(&manifest_path)
+        .args([
+            "--min-sdk-version",
+            &manifest.android.min_sdk.to_string(),
+            "--target-sdk-version",
+            &manifest.android.target_sdk.to_string(),
+            "-o",
+        ])
+        .arg(&unsigned_apk);
+    if let Some(res_zip) = &compiled_res_zip {
+        link_cmd.arg(res_zip);
+    }
+    run_checked(&mut link_cmd, "aapt2 link")?;
 
     let dex_bytes = fs::read(dex_dir.join("classes.dex"))
         .map_err(|e| format!("failed to read classes.dex: {e}"))?;

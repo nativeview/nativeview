@@ -14,7 +14,7 @@ use super::apple::devicectl::launch_ios_device_app;
 use super::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
 use super::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
 use super::apple::macos_bundle::{
-    launch_macos_app, package_macos_app_bundle, should_direct_exec_macos,
+    launch_macos_app, package_macos_app_bundle, should_direct_exec_macos, MacosBundleSpec,
 };
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
@@ -147,15 +147,16 @@ fn execute_build(
                 "==> Packaging macOS .app bundle (signing: {})...",
                 apple_signing.mode_summary()
             );
-            let bundle = package_macos_app_bundle(
-                &plan.out_dir,
+            let bundle = package_macos_app_bundle(&MacosBundleSpec {
+                out_dir: &plan.out_dir,
+                manifest_dir: &app.manifest_dir,
                 manifest,
-                &info,
+                info: &info,
                 shell,
-                &host.binary_path,
-                &dylib,
-                &apple_signing,
-            )?;
+                shell_binary: &host.binary_path,
+                app_dylib: Some(&dylib),
+                signing: &apple_signing,
+            })?;
             Ok(BuiltAppArtifact::MacosApp {
                 app_bundle: bundle.app_bundle,
                 executable: bundle.executable_path,

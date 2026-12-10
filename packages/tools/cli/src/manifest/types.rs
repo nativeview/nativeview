@@ -160,6 +160,8 @@ pub struct AppSection {
     pub pip: bool,
     /// Per-OS default host shell overrides.
     pub shell: AppShellSection,
+    /// Optional declarative OS splash screen configuration (`[app.splash]`).
+    pub splash: Option<super::SplashSection>,
 }
 
 /// `[apple]` section of `nativeview.toml`.

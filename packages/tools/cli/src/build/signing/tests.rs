@@ -685,7 +685,7 @@ fn nested_apple_signables_are_sorted_bottom_up() {
 #[cfg(target_os = "macos")]
 #[test]
 fn live_macos_package_and_sign_bundle_with_keychain_entitlements_and_profile() {
-    use crate::build::apple::macos_bundle::package_macos_app_bundle;
+    use crate::build::apple::macos_bundle::{package_macos_app_bundle, MacosBundleSpec};
     use crate::build::host_cache::HostShell;
 
     let tmp = std::env::temp_dir().join(format!("nv-live-macos-sign-{}", std::process::id()));
@@ -744,15 +744,16 @@ team_id = "A1B2C3D4E5"
     };
 
     let out_dir = tmp.join("out");
-    let bundle = package_macos_app_bundle(
-        &out_dir,
-        &manifest,
-        &info,
-        HostShell::Macos,
-        &shell_bin,
-        &app_dylib,
-        &signing,
-    )
+    let bundle = package_macos_app_bundle(&MacosBundleSpec {
+        out_dir: &out_dir,
+        manifest_dir: &out_dir,
+        manifest: &manifest,
+        info: &info,
+        shell: HostShell::Macos,
+        shell_binary: &shell_bin,
+        app_dylib: Some(&app_dylib),
+        signing: &signing,
+    })
     .expect("live macOS package + bottom-up ad-hoc sign + verify must succeed");
 
     assert!(bundle.app_bundle.is_dir());

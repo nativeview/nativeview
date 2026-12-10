@@ -423,6 +423,7 @@ fn ensure_ios_sim_host_shell(
 /// Packages `shell_binary` and optional `app_dylib` into a signed iOS Simulator `<Executable>.app`.
 pub(crate) fn package_ios_sim_app_bundle(
     out_dir: &Path,
+    manifest_dir: &Path,
     manifest: &NvManifest,
     info: &ManifestAppInfo,
     shell_binary: &Path,
@@ -476,6 +477,11 @@ pub(crate) fn package_ios_sim_app_bundle(
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
+
+    if let Some(splash) = &manifest.app.splash {
+        let min_ios = &manifest.apple.min_ios;
+        crate::build::splash_assets::stage_ios_splash_assets_car(manifest_dir, splash, &app_bundle, "iphonesimulator", min_ios)?;
+    }
 
     let ent_xml = manifest.emit_ios_entitlements_plist_with_team(signing.team_id.as_deref());
     sign_apple_bundle(
@@ -536,7 +542,7 @@ pub(crate) fn build_ios_sim_app(
     )?;
     let info = app.manifest_app_info();
     println!("==> Packaging iOS Simulator .app bundle (signing: {})...", signing.mode_summary());
-    package_ios_sim_app_bundle(out_dir, manifest, &info, &shell_bin, dylib.as_deref(), &signing)
+    package_ios_sim_app_bundle(out_dir, &app.manifest_dir, manifest, &info, &shell_bin, dylib.as_deref(), &signing)
 }
 
 /// Resolves an iOS Simulator device, boots it, optionally opens Simulator/DeviceHub GUI,

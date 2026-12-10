@@ -657,8 +657,16 @@ executable = "PkgTest"
             entitlements_file: None,
             notarize: None,
         };
-        let out = package_ios_sim_app_bundle(&pkg_tmp, &manifest, &info, fake_bin, None, &signing)
-            .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
+        let out = package_ios_sim_app_bundle(
+            &pkg_tmp,
+            &pkg_tmp,
+            &manifest,
+            &info,
+            fake_bin,
+            None,
+            &signing,
+        )
+        .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
         assert!(out.dylib_path.is_none());
         let plist = std::fs::read_to_string(&out.plist_path).unwrap();
         assert!(plist.contains("<string>NvIosSceneDelegate</string>"));

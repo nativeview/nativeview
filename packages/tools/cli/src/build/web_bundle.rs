@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_cli::manifest::NvManifest;
+use nativeview_cli::manifest::{inject_web_splash_html, NvManifest, SplashSection};
 
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
 use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
@@ -119,6 +119,31 @@ pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), 
     copy_dir_contents(&src, &stage.join(nativeview_resources::APP_ASSET_DIR))
 }
 
+/// Stages `[app.splash]` image assets under `<stage>/assets/...` and injects `#nv-splash` markup
+/// and CSS into the staged `index.html` (idempotent if `#nv-splash` is already authored).
+pub(crate) fn stage_web_splash(
+    manifest_dir: &Path,
+    stage: &Path,
+    index_rel: &str,
+    splash: &SplashSection,
+) -> Result<(), String> {
+    for rel in [splash.image.as_deref(), splash.dark_image.as_deref()].into_iter().flatten() {
+        let src = manifest_dir.join(rel);
+        let dst = stage.join(SplashSection::web_asset_url(rel));
+        copy_file_ensuring_parent(&src, &dst)?;
+    }
+    let index_path = stage.join(index_rel);
+    let html = fs::read_to_string(&index_path)
+        .map_err(|e| format!("failed to read staged web index '{}': {e}", index_path.display()))?;
+    let injected = inject_web_splash_html(&html, splash);
+    if injected != html {
+        fs::write(&index_path, injected).map_err(|e| {
+            format!("failed to write splash-injected web index '{}': {e}", index_path.display())
+        })?;
+    }
+    Ok(())
+}
+
 /// Performs one-time generated-policy codegen + `wasm-bindgen` + `wasm32-unknown-unknown`
 /// toolchain validation for `app`.
 pub(crate) fn prepare_web_app_toolchain(
@@ -178,6 +203,9 @@ pub(crate) fn stage_web_app_with_toolchain(
         &pwa_guard.path().join(&manifest.web.index),
     )?;
     stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
+    if let Some(splash) = &manifest.app.splash {
+        stage_web_splash(&app.manifest_dir, pwa_guard.path(), &manifest.web.index, splash)?;
+    }
 
     let ext_guard = if let Some(ext) = &manifest.web.extension {
         let ext_stage_path = out_dir.join(format!(".extension.staging-{pid}-{seq}"));

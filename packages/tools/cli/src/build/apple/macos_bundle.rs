@@ -114,25 +114,21 @@ pub(crate) fn sign_apple_bundle(
     )
 }
 
+/// Inputs for packaging a signed macOS `.app` bundle.
+pub(crate) struct MacosBundleSpec<'a> {
+    pub out_dir: &'a Path,
+    pub manifest_dir: &'a Path,
+    pub manifest: &'a NvManifest,
+    pub info: &'a ManifestAppInfo,
+    pub shell: HostShell,
+    pub shell_binary: &'a Path,
+    pub app_dylib: Option<&'a Path>,
+    pub signing: &'a ResolvedAppleSigning,
+}
+
 /// Packages `shell_binary` and `app_dylib` into a real signed Mach-O `<Executable>.app` bundle.
-pub(crate) fn package_macos_app_bundle(
-    out_dir: &Path,
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    shell: HostShell,
-    shell_binary: &Path,
-    app_dylib: &Path,
-    signing: &ResolvedAppleSigning,
-) -> Result<MacosBundleOutput, String> {
-    package_macos_app_bundle_inner(
-        out_dir,
-        manifest,
-        info,
-        shell,
-        shell_binary,
-        Some(app_dylib),
-        signing,
-    )
+pub(crate) fn package_macos_app_bundle(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
+    package_macos_app_bundle_inner(spec)
 }
 
 /// Computes a deterministic 16-hex cache stamp for a dev macOS `.app` bundle from `shell_binary`
@@ -218,7 +214,11 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
     let bundle_id = macos_bundle_id(manifest, info, shell);
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());
-    let signing_bytes = apple_signing_stamp_bytes(&signing)?;
+    let mut signing_bytes = apple_signing_stamp_bytes(&signing)?;
+    if let Some(splash) = &manifest.app.splash {
+        let splash_bytes = crate::build::splash_assets::hash_macos_splash_assets(manifest_dir, splash)?;
+        signing_bytes.extend_from_slice(&splash_bytes);
+    }
     let stamp = compute_dev_bundle_stamp(
         &executable,
         &bundle_id,
@@ -241,29 +241,32 @@ pub(crate) fn package_or_reuse_macos_dev_bundle(
         return Ok((executable_path, true));
     }
 
-    let bundle = package_macos_app_bundle_inner(
+    let bundle = package_macos_app_bundle_inner(&MacosBundleSpec {
         out_dir,
+        manifest_dir,
         manifest,
         info,
         shell,
         shell_binary,
-        None,
-        &signing,
-    )?;
+        app_dylib: None,
+        signing: &signing,
+    })?;
     fs::write(&stamp_path, format!("{stamp}\n"))
         .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
     Ok((bundle.executable_path, false))
 }
 
-fn package_macos_app_bundle_inner(
-    out_dir: &Path,
-    manifest: &NvManifest,
-    info: &ManifestAppInfo,
-    shell: HostShell,
-    shell_binary: &Path,
-    app_dylib: Option<&Path>,
-    signing: &ResolvedAppleSigning,
-) -> Result<MacosBundleOutput, String> {
+fn package_macos_app_bundle_inner(spec: &MacosBundleSpec<'_>) -> Result<MacosBundleOutput, String> {
+    let MacosBundleSpec {
+        out_dir,
+        manifest_dir,
+        manifest,
+        info,
+        shell,
+        shell_binary,
+        app_dylib,
+        signing,
+    } = *spec;
     let executable = manifest.resolved_executable(info);
     let bundle_id = macos_bundle_id(manifest, info, shell);
     let app_bundle = out_dir.join(format!("{executable}.app"));
@@ -316,12 +319,20 @@ fn package_macos_app_bundle_inner(
         )?;
     }
 
-    // 3. Emit and lint Contents/Info.plist.
+    // 3. Emit and lint Contents/Info.plist, then stage splash resources (if configured).
     let plist_path = contents_dir.join("Info.plist");
     let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
+
+    if let Some(splash) = &manifest.app.splash {
+        crate::build::splash_assets::stage_macos_splash_resources(
+            manifest_dir,
+            splash,
+            &contents_dir.join("Resources"),
+        )?;
+    }
 
     // 4. Sign bottom-up (nested frameworks/dylibs first, then `.app`), verify, and optionally notarize.
     let ent_xml = manifest.emit_apple_entitlements_plist_with_team(signing.team_id.as_deref());

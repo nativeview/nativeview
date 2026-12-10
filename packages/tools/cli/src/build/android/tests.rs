@@ -377,6 +377,7 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
     let _ = fs::remove_dir_all(&tmp);
     let proj = synthesize_compose_project(
         &tmp,
+        &tmp,
         sdk,
         android_sdk,
         &cam_manifest,
@@ -408,7 +409,8 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
     // Changing app id cleans stale MainActivity.kt from previous package path.
     let old_kt = proj.main_activity_kt.clone();
     let renamed = NvManifest::parse_toml("[app]\nid = \"io.github.nativeview.camera.v2\"\n").unwrap();
-    let proj2 = synthesize_compose_project(&tmp, sdk, android_sdk, &renamed, &cam_info, &[]).unwrap();
+    let proj2 =
+        synthesize_compose_project(&tmp, &tmp, sdk, android_sdk, &renamed, &cam_info, &[]).unwrap();
     assert!(!old_kt.exists(), "stale MainActivity.kt must be removed");
     assert!(proj2.main_activity_kt.is_file());
 

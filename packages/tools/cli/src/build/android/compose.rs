@@ -449,6 +449,7 @@ fn remove_stale_kotlin_files(kotlin_root: &Path, keep: &Path) -> Result<(), Stri
 /// Synthesizes or updates the cached Gradle Compose project on disk (preserving mtimes on unchanged files).
 pub(crate) fn synthesize_compose_project(
     project_dir: &Path,
+    manifest_dir: &Path,
     sdk_root: &Path,
     android_sdk_root: &Path,
     manifest: &NvManifest,
@@ -488,6 +489,11 @@ pub(crate) fn synthesize_compose_project(
     write_if_changed(
         &manifest_xml,
         &manifest.emit_android_manifest_xml_for(info, AndroidShell::Compose),
+    )?;
+    crate::build::splash_assets::sync_android_splash_res(
+        manifest_dir,
+        manifest.app.splash.as_ref(),
+        &project_dir.join("src/main/res"),
     )?;
     remove_stale_kotlin_files(&kotlin_root, &main_activity_kt)?;
     write_if_changed(&main_activity_kt, &render_compose_main_activity(&android_id, has_camera))?;

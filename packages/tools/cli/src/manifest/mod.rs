@@ -6,8 +6,11 @@ mod docs;
 mod emit;
 mod export;
 mod signing;
+mod splash;
 mod types;
 mod validate;
+#[cfg(test)]
+mod splash_tests;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +20,17 @@ pub use signing::{
     AndroidArtifactFormat, AndroidSigningSection, AppleNotarizeSection, AppleSigningSection,
     LinuxSignTool, LinuxSigningSection, SigningModeConfig, SigningSection, WindowsSignTool,
     WindowsSigningSection,
+};
+pub use splash::{
+    inject_web_splash_html, SplashHold, SplashSection, ANDROID_COLOR_BG, ANDROID_DEFAULT_THEME,
+    ANDROID_DRAWABLE_ICON, ANDROID_DRAWABLE_LAYER, ANDROID_META_BACKGROUND,
+    ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD, ANDROID_META_IMAGE_WIDTH,
+    ANDROID_SPLASH_THEME, ANDROID_STYLE_NAME, APPLE_PLIST_KEY_BACKGROUND,
+    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
+    APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, DEFAULT_SPLASH_IMAGE_WIDTH,
+    IOS_SPLASH_COLOR_NAME, IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
+    MAX_SPLASH_IMAGE_WIDTH, MIN_SPLASH_IMAGE_WIDTH, WEB_SPLASH_ELEMENT_ID, WEB_SPLASH_HOLD_ATTR,
+    WEB_SPLASH_IMAGE_ID, WEB_SPLASH_STYLE_ID,
 };
 pub use types::{
     AndroidSection, AndroidShell, AppPresenceConfig, AppSection, AppShellSection, AppleSection,
@@ -31,9 +45,9 @@ use serde::Deserialize;
 
 pub(crate) use validate::{
     is_java_or_kotlin_keyword, sanitize_android_package_id, to_pascal_case,
-    validate_android_package_id, validate_app_id, validate_apple_team_id,
+    validate_android_package_id, validate_app_id, validate_apple_team_id, validate_hex_rgb,
     validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
-    validate_shell_choice, validate_single_filename,
+    validate_shell_choice, validate_single_filename, validate_splash_image_path,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -79,6 +93,8 @@ struct RawAppSection {
     pip: bool,
     #[serde(default)]
     shell: RawAppShellSection,
+    #[serde(default)]
+    splash: Option<splash::RawSplashSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -152,6 +168,7 @@ impl NvManifest {
             windows: validate_shell_choice("app.shell.windows", raw.app.shell.windows, &["windows", "skia"])?,
             android: raw.app.shell.android.as_deref().map(AndroidShell::parse).transpose()?,
         };
+        let splash = splash::parse_splash_section(raw.app.splash)?;
 
         let mut url_schemes = Vec::with_capacity(raw.apple.url_schemes.len());
         for s in raw.apple.url_schemes {
@@ -284,6 +301,7 @@ impl NvManifest {
                 multi_scene: raw.app.multi_scene,
                 pip: raw.app.pip,
                 shell,
+                splash,
             },
             apple,
             android,
@@ -452,5 +470,11 @@ impl NvManifest {
     /// Emits a Manifest V3 browser extension `manifest.json` (always including `'wasm-unsafe-eval'` CSP).
     pub fn emit_web_mv3_manifest_json(&self, info: &ManifestAppInfo) -> Result<String, ManifestError> {
         emit::emit_web_mv3_manifest_json(self, info)
+    }
+
+    /// Emits a Web App (PWA) `manifest.webmanifest` JSON document, including `background_color`
+    /// and `theme_color` when `[app.splash]` is configured.
+    pub fn emit_web_pwa_manifest_json(&self, info: &ManifestAppInfo) -> Result<String, ManifestError> {
+        emit::emit_web_pwa_manifest_json(self, info)
     }
 }

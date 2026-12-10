@@ -41,6 +41,7 @@ pub(crate) struct IosXcodeProjectSpec<'a> {
     pub app_lib_name: &'a str,
     pub cargo_target_dir: &'a Path,
     pub framework_bundle_id: &'a str,
+    pub has_assets_catalog: bool,
 }
 
 /// Files emitted by [`super::xcode_proj::emit_ios_xcode_project`].

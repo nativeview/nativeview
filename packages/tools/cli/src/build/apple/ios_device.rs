@@ -439,6 +439,14 @@ pub(crate) fn build_ios_device_app(
     }
     let entitlements_xml = manifest.emit_ios_entitlements_plist_with_team(team_id.as_deref());
 
+    if let Some(splash) = &manifest.app.splash {
+        crate::build::splash_assets::generate_ios_xcassets(
+            &app.manifest_dir,
+            splash,
+            &out_dir.join("Assets.xcassets"),
+        )?;
+    }
+
     println!("==> Generating {executable}.xcodeproj...");
     let xcode_out = emit_ios_xcode_project(&IosXcodeProjectSpec {
         out_dir,
@@ -458,6 +466,7 @@ pub(crate) fn build_ios_device_app(
         app_lib_name: &app.lib_name,
         cargo_target_dir: &app.target_directory,
         framework_bundle_id: &framework_bundle_id,
+        has_assets_catalog: manifest.app.splash.is_some(),
     })?;
 
     if opts.open_xcode {

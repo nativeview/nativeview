@@ -7,7 +7,12 @@ use serde_json::{json, Value};
 
 use super::{
     sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
-    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest,
+    EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, ANDROID_DEFAULT_THEME,
+    ANDROID_META_BACKGROUND, ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD,
+    ANDROID_META_IMAGE_WIDTH, ANDROID_SPLASH_THEME, APPLE_PLIST_KEY_BACKGROUND,
+    APPLE_PLIST_KEY_DARK_BACKGROUND, APPLE_PLIST_KEY_DARK_IMAGE, APPLE_PLIST_KEY_HOLD,
+    APPLE_PLIST_KEY_IMAGE, APPLE_PLIST_KEY_IMAGE_WIDTH, IOS_SPLASH_COLOR_NAME,
+    IOS_SPLASH_IMAGE_NAME, MACOS_SPLASH_DARK_IMAGE_NAME,
 };
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
@@ -83,6 +88,20 @@ pub(super) fn emit_macos_info_plist(
     if let Some(h) = manifest.app.height {
         push_plist_int(&mut out, "  ", "NvWindowHeight", h);
     }
+    if let Some(splash) = &manifest.app.splash {
+        push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_BACKGROUND, &splash.background);
+        if let Some(dark_bg) = &splash.dark_background {
+            push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_DARK_BACKGROUND, dark_bg);
+        }
+        push_plist_int(&mut out, "  ", APPLE_PLIST_KEY_IMAGE_WIDTH, splash.image_width);
+        push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_HOLD, splash.hold.as_str());
+        if splash.image.is_some() {
+            push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_IMAGE, IOS_SPLASH_IMAGE_NAME);
+        }
+        if splash.dark_image.is_some() {
+            push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_DARK_IMAGE, MACOS_SPLASH_DARK_IMAGE_NAME);
+        }
+    }
     push_url_types(&mut out, &bundle_id, &manifest.apple.url_schemes);
     for (k, v) in &manifest.apple.usage_descriptions {
         push_plist_str(&mut out, "  ", k, v);
@@ -137,10 +156,28 @@ pub(super) fn emit_ios_info_plist(
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    if let Some(splash) = &manifest.app.splash {
+        out.push_str("  <key>UILaunchScreen</key>\n  <dict>\n");
+        push_plist_str(&mut out, "    ", "UIColorName", IOS_SPLASH_COLOR_NAME);
+        if splash.has_any_image() {
+            push_plist_str(&mut out, "    ", "UIImageName", IOS_SPLASH_IMAGE_NAME);
+        }
+        push_plist_bool(&mut out, "    ", "UIImageRespectsSafeAreaInsets", false);
+        out.push_str("  </dict>\n");
+        push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_BACKGROUND, &splash.background);
+        if let Some(dark_bg) = &splash.dark_background {
+            push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_DARK_BACKGROUND, dark_bg);
+        }
+        push_plist_int(&mut out, "  ", APPLE_PLIST_KEY_IMAGE_WIDTH, splash.image_width);
+        push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_HOLD, splash.hold.as_str());
+        if splash.has_any_image() {
+            push_plist_str(&mut out, "  ", APPLE_PLIST_KEY_IMAGE, IOS_SPLASH_IMAGE_NAME);
+        }
+    } else {
+        out.push_str("  <key>UILaunchScreen</key>\n  <dict/>\n");
+    }
     out.push_str(
-        "  <key>UILaunchScreen</key>\n\
-         \x20 <dict/>\n\
-         \x20 <key>UIDeviceFamily</key>\n\
+        "  <key>UIDeviceFamily</key>\n\
          \x20 <array>\n\
          \x20   <integer>1</integer>\n\
          \x20   <integer>2</integer>\n\
@@ -323,6 +360,11 @@ pub(super) fn emit_android_manifest_xml(
         AndroidShell::Compose => ".MainActivity",
         AndroidShell::View => "io.github.nativeview.android.NvMainActivity",
     };
+    let app_theme = if manifest.app.splash.is_some() {
+        ANDROID_SPLASH_THEME
+    } else {
+        ANDROID_DEFAULT_THEME
+    };
     out.push_str(&format!(
         "    <application\n\
          \x20       android:allowBackup=\"false\"\n\
@@ -330,8 +372,36 @@ pub(super) fn emit_android_manifest_xml(
          \x20       android:extractNativeLibs=\"true\"\n\
          \x20       android:hardwareAccelerated=\"true\"\n\
          \x20       android:enableOnBackInvokedCallback=\"true\"\n\
-         \x20       android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
-         \x20       <activity\n\
+         \x20       android:theme=\"{app_theme}\">\n"
+    ));
+    if let Some(splash) = &manifest.app.splash {
+        out.push_str(&format!(
+            "        <meta-data\n\
+             \x20           android:name=\"{ANDROID_META_HOLD}\"\n\
+             \x20           android:value=\"{}\" />\n\
+             \x20       <meta-data\n\
+             \x20           android:name=\"{ANDROID_META_BACKGROUND}\"\n\
+             \x20           android:value=\"{}\" />\n",
+            xml_escape(splash.hold.as_str()),
+            xml_escape(&splash.background),
+        ));
+        if let Some(dark_bg) = &splash.dark_background {
+            out.push_str(&format!(
+                "        <meta-data\n\
+                 \x20           android:name=\"{ANDROID_META_DARK_BACKGROUND}\"\n\
+                 \x20           android:value=\"{}\" />\n",
+                xml_escape(dark_bg),
+            ));
+        }
+        out.push_str(&format!(
+            "        <meta-data\n\
+             \x20           android:name=\"{ANDROID_META_IMAGE_WIDTH}\"\n\
+             \x20           android:value=\"{}\" />\n",
+            splash.image_width,
+        ));
+    }
+    out.push_str(&format!(
+        "        <activity\n\
          \x20           android:name=\"{activity_name}\"\n\
          \x20           android:exported=\"true\"\n\
          \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
@@ -419,4 +489,26 @@ pub(super) fn emit_web_mv3_manifest_json(
     serde_json::to_string_pretty(&doc)
         .map(|s| s + "\n")
         .map_err(|e| ManifestError::InvalidField { field: "manifest.json", reason: e.to_string() })
+}
+
+pub(super) fn emit_web_pwa_manifest_json(
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Result<String, ManifestError> {
+    let name = validate_non_empty_label("app.name", &manifest.resolved_name(info))?;
+    let mut obj = serde_json::Map::new();
+    obj.insert("name".to_owned(), Value::String(name.clone()));
+    obj.insert("short_name".to_owned(), Value::String(name));
+    obj.insert("display".to_owned(), Value::String("standalone".to_owned()));
+    obj.insert("start_url".to_owned(), Value::String(".".to_owned()));
+    if let Some(splash) = &manifest.app.splash {
+        obj.insert("background_color".to_owned(), Value::String(splash.background.clone()));
+        obj.insert("theme_color".to_owned(), Value::String(splash.background.clone()));
+    }
+    serde_json::to_string_pretty(&Value::Object(obj))
+        .map(|s| s + "\n")
+        .map_err(|e| ManifestError::InvalidField {
+            field: "manifest.webmanifest",
+            reason: e.to_string(),
+        })
 }

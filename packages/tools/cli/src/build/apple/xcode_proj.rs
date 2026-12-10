@@ -24,12 +24,15 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
     let main_m_build_id = pbx_id(&format!("buildfile:main.m:{exe}"));
     let plist_ref_id = pbx_id(&format!("fileref:Info.plist:{exe}"));
     let ent_ref_id = pbx_id(&format!("fileref:entitlements:{exe}"));
+    let assets_ref_id = pbx_id(&format!("fileref:Assets.xcassets:{exe}"));
+    let assets_build_id = pbx_id(&format!("buildfile:resources:Assets.xcassets:{exe}"));
     let fw_ref_id = pbx_id(&format!("fileref:NvApp.framework:{exe}"));
     let fw_embed_build_id = pbx_id(&format!("buildfile:embed:NvApp.framework:{exe}"));
 
     let script_phase_id = pbx_id(&format!("phase:rust-script:{exe}"));
     let sources_phase_id = pbx_id(&format!("phase:sources:{exe}"));
     let frameworks_phase_id = pbx_id(&format!("phase:frameworks:{exe}"));
+    let resources_phase_id = pbx_id(&format!("phase:resources:{exe}"));
     let embed_phase_id = pbx_id(&format!("phase:embed-frameworks:{exe}"));
 
     let proj_cfg_list_id = pbx_id(&format!("cfglist:project:{exe}"));
@@ -40,6 +43,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
     let tgt_release_id = pbx_id(&format!("cfg:target:release:{exe}"));
 
     let has_ent = spec.entitlements_xml.is_some();
+    let has_assets = spec.has_assets_catalog;
     let has_app_fw = !spec.pair_only;
     let ent_filename = format!("{exe}.entitlements");
 
@@ -74,6 +78,11 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
     let mut build_files = format!(
         "\t\t{main_m_build_id} /* main.m in Sources */ = {{isa = PBXBuildFile; fileRef = {main_m_ref_id} /* main.m */; }};\n"
     );
+    if has_assets {
+        build_files.push_str(&format!(
+            "\t\t{assets_build_id} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref_id} /* Assets.xcassets */; }};\n"
+        ));
+    }
     if has_app_fw {
         build_files.push_str(&format!(
             "\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_ref_id} /* NvApp.framework */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
@@ -86,6 +95,11 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
          \t\t{plist_ref_id} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};\n",
         pbx_quote(&format!("{exe}.app"))
     );
+    if has_assets {
+        file_refs.push_str(&format!(
+            "\t\t{assets_ref_id} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = \"<group>\"; }};\n"
+        ));
+    }
     if has_ent {
         file_refs.push_str(&format!(
             "\t\t{ent_ref_id} /* {ent_filename} */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = {}; sourceTree = \"<group>\"; }};\n",
@@ -102,6 +116,9 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
         "\t\t\t\t{sources_group_id} /* Sources */,\n\
          \t\t\t\t{plist_ref_id} /* Info.plist */,\n"
     );
+    if has_assets {
+        main_group_children.push_str(&format!("\t\t\t\t{assets_ref_id} /* Assets.xcassets */,\n"));
+    }
     if has_ent {
         main_group_children.push_str(&format!("\t\t\t\t{ent_ref_id} /* {ent_filename} */,\n"));
     }
@@ -133,9 +150,29 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
         "\t\t\t\t{sources_phase_id} /* Sources */,\n\
          \t\t\t\t{frameworks_phase_id} /* Frameworks */,\n"
     ));
+    if has_assets {
+        target_phases.push_str(&format!("\t\t\t\t{resources_phase_id} /* Resources */,\n"));
+    }
     if has_app_fw {
         target_phases.push_str(&format!("\t\t\t\t{embed_phase_id} /* Embed Frameworks */,\n"));
     }
+
+    let resources_phase_section = if has_assets {
+        format!(
+            "/* Begin PBXResourcesBuildPhase section */\n\
+             \t\t{resources_phase_id} /* Resources */ = {{\n\
+             \t\t\tisa = PBXResourcesBuildPhase;\n\
+             \t\t\tbuildActionMask = 2147483647;\n\
+             \t\t\tfiles = (\n\
+             \t\t\t\t{assets_build_id} /* Assets.xcassets in Resources */,\n\
+             \t\t\t);\n\
+             \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
+             \t\t}};\n\
+             /* End PBXResourcesBuildPhase section */\n\n"
+        )
+    } else {
+        String::new()
+    };
 
     let copy_files_section = if has_app_fw {
         format!(
@@ -319,6 +356,7 @@ pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String)
 \t\t\t);\n\
 \t\t}};\n\
 /* End PBXProject section */\n\n\
+{resources_phase_section}\
 {shell_script_section}\
 /* Begin PBXSourcesBuildPhase section */\n\
 \t\t{sources_phase_id} /* Sources */ = {{\n\
@@ -510,6 +548,7 @@ mod tests {
             app_lib_name: "nativeview_studio_workspace",
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.studio.nvapp",
+            has_assets_catalog: false,
         };
         let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj");
         assert!(out.pbxproj_path.is_file());
@@ -558,6 +597,7 @@ mod tests {
             app_lib_name: "app",
             cargo_target_dir: Path::new("/repo/target"),
             framework_bundle_id: "io.github.nativeview.pair.nvapp",
+            has_assets_catalog: false,
         };
         let (pbx, _) = render_pbxproj(&spec);
         assert!(!pbx.contains("NvApp.framework"));

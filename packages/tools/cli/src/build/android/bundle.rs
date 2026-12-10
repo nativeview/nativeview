@@ -475,6 +475,7 @@ fn build_android_compose_apk(
     println!("==> Synthesizing cached Android Compose project in {}...", project_dir.display());
     let proj = synthesize_compose_project(
         &project_dir,
+        &app.manifest_dir,
         sdk_root.path(),
         &toolchain.sdk_root,
         manifest,

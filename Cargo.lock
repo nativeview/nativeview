@@ -3913,6 +3913,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-hot-reload",
  "nativeview-icons",
+ "nativeview-image",
  "nativeview-linking",
  "nativeview-mdx",
  "nativeview-reactive",
@@ -3936,9 +3937,11 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
+ "tiny-skia",
  "tokio",
  "toml",
  "tungstenite",
+ "usvg",
 ]
 
 [[package]]
