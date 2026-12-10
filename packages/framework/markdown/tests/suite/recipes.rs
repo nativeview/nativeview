@@ -312,7 +312,7 @@ let n = 7;
         .expect("host link");
     let copy_id = surface
         .store()
-        .get_by_test_id("docs-code-copy-host-1")
+        .get_by_test_id("md-code-copy-host-1")
         .expect("copy btn");
 
     let mut batch = EventBatchBuf::with_capacity(2, 0);

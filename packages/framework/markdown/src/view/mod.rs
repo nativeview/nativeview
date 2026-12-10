@@ -23,22 +23,20 @@ use nativeview_mdx::{
     parse_markdown_body_with_highlighter,
 };
 use nativeview_reactive::{SharedSignal, create_effect, provide_context};
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, AriaProps, Match, Node, OptProp, Prop, View, component};
 
-use crate::blocks::{BlocksView, count_task_items, provide_task_index};
+use crate::blocks::BlocksView;
+use crate::blocks::tasks::{count_tasks, demo_fallback_rendered};
 use crate::code_block::{
     has_mutable_ambient_code_highlighter, provide_ambient_code_highlighter,
     provide_defer_code_highlighting, provide_mutable_ambient_code_highlighter,
     try_use_ambient_code_highlighter,
 };
-use crate::recipes::{
-    MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseSlots, merge_slot_and_class,
-    provide_prose_slot_overrides, try_use_markdown_recipe_theme,
-};
+use crate::recipes::{MarkdownProseSlots, ProseCx};
 
 /// Standalone read-only CommonMark + GFM + MDX renderer requiring only an enclosing
 /// `nativeview_ui::ThemeProvider`.
@@ -97,10 +95,7 @@ pub fn MarkdownView(
         provide_ambient_code_highlighter(None, true);
     }
 
-    let recipe_theme = try_use_markdown_recipe_theme();
-    let class_copy = class.into_copy();
-    let slot_root = slots.root.clone();
-    provide_prose_slot_overrides(slots);
+    let prose = ProseCx::provide(slots);
 
     let scope = Rc::new(scope_prefix);
     let direction = direction.into_copy();
@@ -108,14 +103,7 @@ pub fn MarkdownView(
         .test_id(test_id)
         .data_slot("md-root")
         .aria(AriaProps::new().role(AriaRole::Article))
-        .class(move || {
-            let props = MarkdownProseRecipeProps::default();
-            let base = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.prose)(&props).root),
-                None => MarkdownProseRecipe.resolve_slots(&props).root,
-            };
-            merge_slot_and_class(base, slot_root.clone(), class_copy.get())
-        })
+        .class(prose.class_with(|s| &s.slots.root, class.into_copy()))
         .style(move || {
             let mut st = TypedStyle::new().user_select(user_select_for(selectable.get()));
             if let Some(dir) = direction.get() {
@@ -133,6 +121,7 @@ pub fn MarkdownView(
                     "",
                     active_highlighter.as_deref(),
                 );
+                // Task numbering always restarts at 0 per document.
                 BlocksView::new(parsed.blocks, (*scope).clone())
             },
         ))
@@ -315,14 +304,11 @@ fn StreamingTailBlocksView(
     blocks: Vec<Block>,
     scope_prefix: String,
     defer_code_highlighting: bool,
-    /// Number of task items in the committed prefix when task toggling is enabled.
-    task_base: Option<usize>,
+    /// Number of task checkboxes rendered by the committed prefix.
+    task_base: usize,
 ) -> impl View {
     provide_defer_code_highlighting(defer_code_highlighting);
-    if let Some(base) = task_base {
-        provide_task_index(&blocks, base);
-    }
-    BlocksView::new(blocks, scope_prefix)
+    BlocksView::new(blocks, scope_prefix).task_base(task_base)
 }
 
 /// Incremental real-time streaming Markdown view backed by [`StreamingMarkdownHandle`].
@@ -398,10 +384,8 @@ pub fn StreamingMarkdownView(
     let committed_ambient = ambient.clone();
     let tail_ambient = ambient;
 
-    let recipe_theme = try_use_markdown_recipe_theme();
-    let class_copy = class.into_copy();
-    let slot_root = slots.root.clone();
-    provide_prose_slot_overrides(slots);
+    let prose = ProseCx::provide(slots);
+    let demo_fallback = demo_fallback_rendered();
 
     let committed_sub = stream.committed_rev.subscribe();
     let tail_sub = stream.tail_rev.subscribe();
@@ -415,14 +399,7 @@ pub fn StreamingMarkdownView(
         .test_id(test_id)
         .data_slot("md-root")
         .aria(AriaProps::new().role(AriaRole::Article))
-        .class(move || {
-            let props = MarkdownProseRecipeProps::default();
-            let base = match recipe_theme {
-                Some(sig) => sig.with(|rt| (rt.prose)(&props).root),
-                None => MarkdownProseRecipe.resolve_slots(&props).root,
-            };
-            merge_slot_and_class(base, slot_root.clone(), class_copy.get())
-        })
+        .class(prose.class_with(|s| &s.slots.root, class.into_copy()))
         .style(move || {
             let mut st = TypedStyle::new()
                 .gap(use_theme().scaled_control_px(14.0))
@@ -458,7 +435,11 @@ pub fn StreamingMarkdownView(
                         guard.code_highlighter(),
                         !guard.options().highlight_streaming_code,
                         guard.tail().to_vec(),
-                        has_toggle_task.then(|| count_task_items(guard.committed())),
+                        if has_toggle_task {
+                            count_tasks(guard.committed(), demo_fallback)
+                        } else {
+                            0
+                        },
                     )
                 };
                 ambient.sync_highlighter(current_hl);

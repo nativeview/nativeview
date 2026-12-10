@@ -50,8 +50,8 @@ $$
 
     let store = surface.store();
     assert!(store.get_by_test_id("md-math-article").is_ok());
-    assert!(store.get_by_test_id("docs-math-block-math-1").is_ok());
-    assert!(store.get_by_test_id("docs-inline-math").is_ok());
+    assert!(store.get_by_test_id("md-math-block-math-1").is_ok());
+    assert!(store.get_by_test_id("md-inline-math").is_ok());
 
     let all_text = collect_all_text(store);
     assert!(all_text.contains("(not $5 or $10)."));
@@ -59,7 +59,7 @@ $$
     #[cfg(feature = "math")]
     {
         let inline_math_id = store
-            .get_by_test_id("docs-inline-math")
+            .get_by_test_id("md-inline-math")
             .expect("inline MathView node");
         let inline_aria = store
             .try_row::<Accessibility>(inline_math_id)
@@ -72,7 +72,7 @@ $$
         );
 
         let block_math_id = store
-            .get_by_test_id("docs-math-view-math-1")
+            .get_by_test_id("md-math-view-math-1")
             .expect("display MathView node");
         let block_aria = store
             .try_row::<Accessibility>(block_math_id)
@@ -100,7 +100,7 @@ $$
     #[cfg(not(feature = "math"))]
     {
         let block_id = store
-            .get_by_test_id("docs-math-block-math-1")
+            .get_by_test_id("md-math-block-math-1")
             .expect("fallback math block");
         let block_aria = store
             .try_row::<Accessibility>(block_id)
@@ -111,7 +111,7 @@ $$
             .contains(r"\frac{-b \pm \sqrt{b^2 - 4ac}}{2a}"));
 
         let inline_id = store
-            .get_by_test_id("docs-inline-math")
+            .get_by_test_id("md-inline-math")
             .expect("fallback inline math");
         let inline_aria = store
             .try_row::<Accessibility>(inline_id)
@@ -199,7 +199,7 @@ $$
     );
 
     let block_id = store
-        .get_by_test_id("docs-math-block-rtlmath-1")
+        .get_by_test_id("md-math-block-rtlmath-1")
         .expect("math block container");
     let block_layout = store.try_row::<Layout>(block_id).expect("math block layout");
     assert_eq!(block_layout.direction(), Direction::Ltr);
@@ -216,7 +216,7 @@ $$
     assert_eq!(inner_layout.margin_right(), Length::AUTO);
 
     let inline_id = store
-        .get_by_test_id("docs-inline-math")
+        .get_by_test_id("md-inline-math")
         .expect("inline math node");
     assert_eq!(
         store
@@ -229,7 +229,7 @@ $$
     #[cfg(feature = "math")]
     {
         let math_view_id = store
-            .get_by_test_id("docs-math-view-rtlmath-1")
+            .get_by_test_id("md-math-view-rtlmath-1")
             .expect("display MathView node");
         assert_eq!(
             store

@@ -42,9 +42,11 @@ pub use mention::{active_mention_query, apply_mention_completion};
 pub use smart::{apply_smart_enter, locate_insertion};
 pub use tasks::toggle_task_checkbox;
 
+use nativeview_ui::recipes::merge_slot_and_class;
+
 use crate::recipes::{
     MarkdownInputRecipe, MarkdownInputRecipeProps, MarkdownInputRecipeSlots, MarkdownInputSlots,
-    merge_slot_and_class, try_use_markdown_recipe_theme,
+    try_use_markdown_recipe_theme,
 };
 use crate::view::{MarkdownCallbacks, MarkdownView};
 use mentions::{Mentions, active_descendant, mention_listbox};

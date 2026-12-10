@@ -12,7 +12,7 @@ use nativeview_store::Length;
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::LayoutDirection;
 #[cfg(not(feature = "math"))]
-use nativeview_tables::tables::{AriaRole, WhiteSpace};
+use nativeview_tables::tables::{AriaRole, FontStyle, TextDecoration, WhiteSpace};
 use nativeview_tables::tables::{Display, Layout, Overflow, ScrollAxes};
 use nativeview_ui::use_theme;
 #[cfg(feature = "math")]
@@ -22,9 +22,8 @@ use nativeview_view::{
     component, table_fn, AnyModifier, AriaProps, Node, Prop, ScrollProps, Text, View,
 };
 
-use crate::recipes::{
-    resolve_prose_slots, try_use_markdown_recipe_theme, try_use_prose_slot_overrides,
-};
+use crate::host::test_id_prefix;
+use crate::recipes::use_prose_cx;
 
 #[inline]
 fn margin_x_auto() -> AnyModifier {
@@ -43,17 +42,17 @@ pub fn MathBlockView(
     /// Stable scope key for test IDs.
     scope_key: String,
 ) -> impl View {
-    let recipe_theme = try_use_markdown_recipe_theme();
-    let slot_overrides = try_use_prose_slot_overrides();
+    let prose = use_prose_cx();
+    let prefix = test_id_prefix();
 
     #[cfg(feature = "math")]
     {
-        let view_tid = format!("docs-math-view-{scope_key}");
+        let view_tid = format!("{prefix}-math-view-{scope_key}");
         Node::new()
-            .test_id(format!("docs-math-block-{scope_key}"))
+            .test_id(format!("{prefix}-math-block-{scope_key}"))
             .data_slot("md-math-block")
             .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
-            .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).math_block)
+            .class(prose.class(|s| &s.slots.math_block))
             .style(move || {
                 TypedStyle::new()
                     .direction(LayoutDirection::Ltr)
@@ -92,11 +91,11 @@ pub fn MathBlockView(
     #[cfg(not(feature = "math"))]
     {
         Node::new()
-            .test_id(format!("docs-math-block-{scope_key}"))
+            .test_id(format!("{prefix}-math-block-{scope_key}"))
             .data_slot("md-math-block")
             .aria(AriaProps::new().role(AriaRole::Code).label(latex.clone()))
             .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
-            .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).math_block)
+            .class(prose.class(|s| &s.slots.math_block))
             .style(move || {
                 TypedStyle::new()
                     .direction(LayoutDirection::Ltr)
@@ -137,8 +136,19 @@ pub fn InlineMathView(
     color_override: Option<ColorRgba>,
     /// Whether the span is nested inside a link and should adopt link foreground color.
     use_link_color: bool,
+    /// Whether the span sits inside `**strong**` text (bold monospace fallback without `math`).
+    #[prop(default = false)]
+    strong: bool,
+    /// Whether the span sits inside `*emphasis*` (italic monospace fallback without `math`).
+    #[prop(default = false)]
+    italic: bool,
+    /// Whether the span sits inside `~~strikethrough~~` (struck monospace fallback without
+    /// `math`).
+    #[prop(default = false)]
+    strike: bool,
 ) -> impl View {
     let font_size = font_size.into_copy();
+    let test_id = format!("{}-inline-math", test_id_prefix());
     let resolve_color = move || {
         if let Some(c) = color_override {
             c
@@ -151,6 +161,8 @@ pub fn InlineMathView(
 
     #[cfg(feature = "math")]
     {
+        // Typeset math keeps its own TeX styling; run formatting only shapes the text fallback.
+        let _ = (strong, italic, strike);
         Node::new()
             .data_slot("md-math-inline")
             .style(
@@ -167,7 +179,7 @@ pub fn InlineMathView(
                         .display(MathDisplayMode::Inline)
                         .font_size(fs as f32)
                         .color(Some(color))
-                        .test_id(Some("docs-inline-math".to_owned()))
+                        .test_id(Some(test_id.clone()))
                         .build()
                 },
             ))
@@ -176,14 +188,14 @@ pub fn InlineMathView(
     #[cfg(not(feature = "math"))]
     {
         Text(latex)
-            .test_id("docs-inline-math")
+            .test_id(test_id)
             .data_slot("md-math-inline")
             .aria(AriaProps::new().role(AriaRole::Code))
             .style(move || {
                 let theme = use_theme();
                 let code_size = font_size.get().saturating_sub(1).max(11) as f32;
                 let code_font = theme.typography.code.family.css();
-                TypedStyle::new()
+                let mut st = TypedStyle::new()
                     .direction(LayoutDirection::Ltr)
                     .display(Display::Inline)
                     .font_size(code_size)
@@ -192,7 +204,17 @@ pub fn InlineMathView(
                     .padding_xy(4.0, 1.0)
                     .radius(4.0)
                     .bg(theme.surface.subtle)
-                    .border(1.0, theme.border.default)
+                    .border(1.0, theme.border.default);
+                if strong {
+                    st = st.font_weight(700);
+                }
+                if italic {
+                    st = st.font_style(FontStyle::Italic);
+                }
+                if strike {
+                    st = st.text_decoration(TextDecoration::LINE_THROUGH);
+                }
+                st
             })
     }
 }

@@ -592,6 +592,7 @@ pub(crate) fn semantic_color_ident(name: &str, span: Span) -> syn::Result<TokenS
         "secondary_foreground" | "secondary-foreground" => quote! { #sc::SecondaryForeground },
         "accent" => quote! { #sc::Accent },
         "accent_foreground" | "accent-foreground" => quote! { #sc::AccentForeground },
+        "accent_border" | "accent-border" => quote! { #sc::AccentBorder },
         "destructive" => quote! { #sc::Destructive },
         "destructive_foreground" | "destructive-foreground" => quote! { #sc::DestructiveForeground },
         "success" => quote! { #sc::Success },

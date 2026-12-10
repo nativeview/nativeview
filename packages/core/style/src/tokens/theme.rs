@@ -123,6 +123,7 @@ const fn build_light_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
     let secondary_fg = if hc { ColorRgba::BLACK } else { oklch(0.20, 0.012, 260.0) };
     let accent = if hc { oklch(0.91, 0.025, 264.0) } else { oklch(0.94, 0.02, 264.0) };
     let accent_fg = if hc { oklch(0.16, 0.05, 264.0) } else { oklch(0.22, 0.04, 264.0) };
+    let accent_border = if hc { oklch(0.45, 0.15, 264.0) } else { oklch(0.78, 0.08, 264.0) };
 
     let destructive = if hc { oklch(0.40, 0.20, 25.0) } else { oklch(0.49, 0.20, 25.0) };
     let destructive_fg = best_foreground(destructive, ColorRgba::WHITE, DARK_INK);
@@ -160,7 +161,7 @@ const fn build_light_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
         destructive_fg, destructive_subtle, destructive_border, destructive_text, success,
         success_fg, success_subtle, success_border, success_text, warning, warning_fg,
         warning_subtle, warning_border, warning_text, info, info_fg, info_subtle, info_border,
-        info_text, border, border_subtle, border_strong, input, ring,
+        info_text, border, border_subtle, border_strong, input, ring, accent_border,
     ]
 }
 
@@ -182,6 +183,7 @@ const fn build_dark_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
     let secondary_fg = if hc { ColorRgba::WHITE } else { oklch(0.95, 0.005, 260.0) };
     let accent = if hc { oklch(0.24, 0.03, 255.0) } else { oklch(0.28, 0.03, 255.0) };
     let accent_fg = if hc { ColorRgba::WHITE } else { oklch(0.95, 0.01, 255.0) };
+    let accent_border = if hc { oklch(0.68, 0.11, 255.0) } else { oklch(0.44, 0.09, 255.0) };
 
     let destructive = if hc { oklch(0.78, 0.16, 25.0) } else { oklch(0.72, 0.17, 25.0) };
     let destructive_fg = best_foreground(destructive, ColorRgba::WHITE, DARK_INK);
@@ -219,7 +221,7 @@ const fn build_dark_colors(hc: bool) -> [ColorRgba; SemanticColor::COUNT] {
         destructive_fg, destructive_subtle, destructive_border, destructive_text, success,
         success_fg, success_subtle, success_border, success_text, warning, warning_fg,
         warning_subtle, warning_border, warning_text, info, info_fg, info_subtle, info_border,
-        info_text, border, border_subtle, border_strong, input, ring,
+        info_text, border, border_subtle, border_strong, input, ring, accent_border,
     ]
 }
 

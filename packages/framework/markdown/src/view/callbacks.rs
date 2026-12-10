@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use nativeview_mdx::{Block, CodeHighlighter};
+use nativeview_mdx::{Block, CodeHighlighter, is_safe_url};
 use nativeview_reactive::{CopyProp, LocalSignal, provide_context, try_use_context};
 use nativeview_tables::tables::UserSelect;
 use nativeview_view::AnyView;
@@ -142,6 +142,10 @@ pub(crate) fn dispatch_markdown_link(
     raw_href: &str,
     resolved_href: &str,
 ) {
+    // Defense in depth: unsafe schemes never reach hosts, consumer callbacks, or the OS opener.
+    if !is_safe_url(raw_href) || !is_safe_url(resolved_href) {
+        return;
+    }
     if host.is_some_and(|h| h.on_link(raw_href)) {
         return;
     }
@@ -165,6 +169,9 @@ pub(crate) fn dispatch_anchor_link(host: Option<&MarkdownHostContext>, anchor_id
 
 /// Shared link context-menu / long-press dispatcher.
 pub(crate) fn dispatch_markdown_link_context(href: &str, label: &str, x: f32, y: f32) {
+    if !is_safe_url(href) {
+        return;
+    }
     if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_link_context_menu) {
         cb(&MarkdownLinkContext {
             href: href.to_owned(),

@@ -3,25 +3,23 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
 use nativeview_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
-use nativeview_reactive::LocalSignal;
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_reactive::{provide_context, LocalSignal};
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, FlexWrap};
+use nativeview_tables::tables::{AriaRole, FlexWrap, UserSelect};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     link_href_modifier, use_theme, with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot,
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Prop, Text, View};
 
+use crate::blocks::tasks::task_offsets;
 use crate::blocks::BlocksView;
-use crate::host::{try_use_markdown_host_context, ResolvedMarkdownLink};
-use crate::html::{focusable_mod, html_data_attrs, html_hard_nav_mod};
-use crate::recipes::{
-    merge_slot_and_class, try_use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
-    CalloutSlots,
-};
+use crate::host::{resolve_safe_link, test_id_prefix, try_use_markdown_host_context};
+use crate::html::{focusable_mod, html_data_attrs, html_hard_nav_mod, on_enter};
+use crate::recipes::{callout_styles, CalloutSlots};
 use crate::theme::callout_tone;
-use crate::view::dispatch_markdown_link;
+use crate::view::{dispatch_markdown_link, try_use_markdown_callbacks};
 
 /// Shared demo dispatcher used by both `DirectiveBlock::Demo` and `<LiveDemo />`.
 #[allow(clippy::too_many_arguments)]
@@ -33,8 +31,10 @@ pub(crate) fn render_demo_block(
     code_override: Option<String>,
     fallback_blocks: Vec<Block>,
     scope_key: String,
+    task_base: usize,
 ) -> AnyView {
-    if let Some(view) = try_use_markdown_host_context().and_then(|host| {
+    let host = try_use_markdown_host_context();
+    if let Some(view) = host.as_ref().and_then(|host| {
         host.render_demo(
             id.clone(),
             hydrate,
@@ -48,6 +48,14 @@ pub(crate) fn render_demo_block(
         return view;
     }
 
+    if host.is_some()
+        && let Some(mut callbacks) = try_use_markdown_callbacks()
+    {
+        // Task numbering assumes a host renders its demos; when this host declined, the fallback
+        // tasks were not counted, so they render as static markers instead of reusing indices.
+        callbacks.on_toggle_task = None;
+        provide_context(callbacks);
+    }
     let heading = title.unwrap_or_else(|| format!("Live Demo: {id}"));
     let body: AnyView = if fallback_blocks.is_empty() {
         AnyView::new(
@@ -60,15 +68,15 @@ pub(crate) fn render_demo_block(
                 }),
         )
     } else {
-        AnyView::new(BlocksView::new(
-            fallback_blocks,
-            format!("{scope_key}-demo-fallback"),
-        ))
+        AnyView::new(
+            BlocksView::new(fallback_blocks, format!("{scope_key}-demo-fallback"))
+                .task_base(task_base),
+        )
     };
 
     AnyView::new(
         Node::new()
-            .test_id(format!("docs-demo-{id}"))
+            .test_id(format!("{}-demo-{id}", test_id_prefix()))
             .aria(AriaProps::new().role(AriaRole::Region).label(heading.clone()))
             .style(move || {
                 let theme = use_theme();
@@ -99,6 +107,9 @@ pub fn DirectiveBlockView(
     directive: DirectiveBlock,
     /// Stable scope key for child test IDs and tab groups.
     scope_key: String,
+    /// Task checkboxes rendered before this directive in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
     match directive {
         DirectiveBlock::Callout {
@@ -106,12 +117,16 @@ pub fn DirectiveBlockView(
             title,
             blocks,
             ..
-        } => AnyView::new(CalloutView::new(kind, title, blocks, scope_key)),
+        } => AnyView::new(CalloutView::new(kind, title, blocks, scope_key).task_base(task_base)),
         DirectiveBlock::Tabs { items, .. } => {
-            AnyView::new(TabsDirectiveView::new(items, scope_key, None))
+            AnyView::new(TabsDirectiveView::new(items, scope_key, None).task_base(task_base))
         }
-        DirectiveBlock::Steps { items, .. } => AnyView::new(StepsView::new(items, 1, scope_key)),
-        DirectiveBlock::Cards { items, .. } => AnyView::new(CardsGridView::new(items, scope_key)),
+        DirectiveBlock::Steps { items, .. } => {
+            AnyView::new(StepsView::new(items, 1, scope_key).task_base(task_base))
+        }
+        DirectiveBlock::Cards { items, .. } => {
+            AnyView::new(CardsGridView::new(items, scope_key).task_base(task_base))
+        }
         DirectiveBlock::Demo {
             id,
             hydrate,
@@ -119,7 +134,9 @@ pub fn DirectiveBlockView(
             title,
             blocks,
             ..
-        } => render_demo_block(id, hydrate, height, title, None, blocks, scope_key),
+        } => render_demo_block(
+            id, hydrate, height, title, None, blocks, scope_key, task_base,
+        ),
         DirectiveBlock::Custom { name, blocks, .. } => AnyView::new(
             Node::new()
                 .style(move || {
@@ -140,7 +157,7 @@ pub fn DirectiveBlockView(
                         .font_weight(700)
                         .color(theme.text.secondary)
                 }))
-                .child(BlocksView::new(blocks, format!("{scope_key}-custom"))),
+                .child(BlocksView::new(blocks, format!("{scope_key}-custom")).task_base(task_base)),
         ),
     }
 }
@@ -162,61 +179,42 @@ pub fn CalloutView(
     /// Optional per-slot recipe overrides.
     #[prop(default)]
     slots: CalloutSlots,
+    /// Task checkboxes rendered before this callout in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
-    let default_heading = callout_tone(&nativeview_ui::Theme::LIGHT, kind)
-        .label
-        .to_owned();
-    let heading = title.unwrap_or(default_heading);
-    let icon = callout_tone(&nativeview_ui::Theme::LIGHT, kind).icon;
-    let class_copy = class.into_copy();
-    let recipe_theme = try_use_markdown_recipe_theme();
-    let CalloutSlots {
-        root: slot_root,
-        accent: slot_accent,
-        header: slot_header,
-        icon_badge: slot_icon_badge,
-        title: slot_title,
-        body: slot_body,
-    } = slots;
-
-    let resolve_callout = move || {
-        let props = CalloutRecipeProps { kind };
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.callout)(&props)),
-            None => CalloutRecipe.resolve_slots(&props),
-        }
-    };
+    let tone = callout_tone(&nativeview_ui::Theme::LIGHT, kind);
+    let heading = title.unwrap_or_else(|| tone.label.to_owned());
+    let icon = tone.icon;
+    let styles = callout_styles(kind, slots);
 
     Node::new()
-        .test_id(format!("docs-callout-{scope_key}"))
+        .test_id(format!("{}-callout-{scope_key}", test_id_prefix()))
         .data_slot("md-callout")
         .aria(AriaProps::new().role(AriaRole::Region))
         .with(html_data_attrs(vec![(
             "callout-kind".to_owned(),
             kind.as_str().to_owned(),
         )]))
-        .class(move || {
-            merge_slot_and_class(resolve_callout().root, slot_root.clone(), class_copy.get())
-        })
+        .class(styles.class_with(|s| &s.root, class.into_copy()))
         .child(
             Node::new()
                 .data_slot("md-callout-accent")
-                .class(move || resolve_callout().accent.merge(slot_accent.clone())),
+                .class(styles.class(|s| &s.accent)),
         )
         .child(
             Node::new()
                 .data_slot("md-callout-body")
-                .class(move || resolve_callout().body.merge(slot_body.clone()))
+                .class(styles.class(|s| &s.body))
                 .child(
                     Node::new()
                         .data_slot("md-callout-header")
-                        .class(move || resolve_callout().header.merge(slot_header.clone()))
+                        .class(styles.class(|s| &s.header))
                         .child(
                             Node::new()
                                 .data_slot("md-callout-icon")
-                                .class(move || {
-                                    resolve_callout().icon_badge.merge(slot_icon_badge.clone())
-                                })
+                                .class(styles.class(|s| &s.icon_badge))
+                                .style(TypedStyle::new().user_select(UserSelect::None))
                                 .child(Text(icon).style(move || {
                                     let theme = use_theme();
                                     let tone = callout_tone(&theme, kind);
@@ -229,14 +227,16 @@ pub fn CalloutView(
                         .child(
                             Text(heading)
                                 .data_slot("md-callout-title")
-                                .class(move || resolve_callout().title.merge(slot_title.clone()))
+                                .class(styles.class(|s| &s.title))
                                 .style(move || {
                                     let theme = use_theme();
                                     TypedStyle::new().font_size(theme.typography.ui.size)
                                 }),
                         ),
                 )
-                .child(BlocksView::new(blocks, format!("{scope_key}-callout"))),
+                .child(
+                    BlocksView::new(blocks, format!("{scope_key}-callout")).task_base(task_base),
+                ),
         )
 }
 
@@ -250,11 +250,16 @@ pub fn TabsDirectiveView(
     group_key: String,
     /// Optional initial active tab label.
     default_label: Option<String>,
+    /// Task checkboxes rendered before these tabs in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
     let host = try_use_markdown_host_context();
     if items.is_empty() {
         return AnyView::empty();
     }
+    let prefix = test_id_prefix();
+    let bases = task_offsets(task_base, items.iter().map(|i| i.blocks.as_slice()));
 
     let fallback_label = default_label
         .filter(|d| items.iter().any(|it| it.label == *d))
@@ -272,7 +277,7 @@ pub fn TabsDirectiveView(
         .enumerate()
         .map(|(idx, item)| {
             let label = item.label.clone();
-            let trigger_tid = format!("docs-tab-{clean_key}-{idx}");
+            let trigger_tid = format!("{prefix}-tab-{clean_key}-{idx}");
             AnyView::new(
                 TabTrigger::new(label.clone())
                     .test_id(trigger_tid)
@@ -283,16 +288,15 @@ pub fn TabsDirectiveView(
 
     let panels: Vec<AnyView> = items
         .into_iter()
-        .map(|item| {
+        .zip(bases)
+        .map(|(item, base)| {
             let label = item.label;
-            let panel_tid = format!("docs-tab-panel-{clean_key}");
+            let panel_tid = format!("{prefix}-tab-panel-{clean_key}");
             let scope_prefix = format!("{clean_key}-panel-{label}");
             let blocks = item.blocks;
-            AnyView::new(
-                TabPanel::new(label)
-                    .test_id(panel_tid)
-                    .children(move || BlocksView::new(blocks.clone(), scope_prefix.clone())),
-            )
+            AnyView::new(TabPanel::new(label).test_id(panel_tid).children(move || {
+                BlocksView::new(blocks.clone(), scope_prefix.clone()).task_base(base)
+            }))
         })
         .collect();
 
@@ -312,8 +316,8 @@ pub fn TabsDirectiveView(
                 )
             })
             .default_value(fallback_label)
-            .id_prefix(format!("docs-tabs-{clean_key}"))
-            .test_id(format!("docs-tabs-{clean_key}"))
+            .id_prefix(format!("{prefix}-tabs-{clean_key}"))
+            .test_id(format!("{prefix}-tabs-{clean_key}"))
             .on_change(move |next: String| {
                 if !host_for_change
                     .as_ref()
@@ -335,11 +339,16 @@ pub fn StepsView(
     start: usize,
     /// Stable scope key for test IDs.
     scope_key: String,
+    /// Task checkboxes rendered before these steps in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
+    let bases = task_offsets(task_base, items.iter().map(|i| i.blocks.as_slice()));
     let step_views: Vec<AnyView> = items
         .into_iter()
+        .zip(bases)
         .enumerate()
-        .map(|(idx, step)| {
+        .map(|(idx, (step, base))| {
             let step_no = (start + idx).to_string();
             AnyView::new(
                 Node::new()
@@ -365,6 +374,7 @@ pub fn StepsView(
                                     .bg(theme.status.accent.subtle)
                                     .border(1.0, theme.status.accent.border)
                                     .flex_shrink(0.0)
+                                    .user_select(UserSelect::None)
                             })
                             .child(Text(step_no).style(move || {
                                 let theme = use_theme();
@@ -391,17 +401,17 @@ pub fn StepsView(
                                     .font_weight(700)
                                     .color(theme.text.primary)
                             }))
-                            .child(BlocksView::new(
-                                step.blocks,
-                                format!("{scope_key}-step-{idx}"),
-                            )),
+                            .child(
+                                BlocksView::new(step.blocks, format!("{scope_key}-step-{idx}"))
+                                    .task_base(base),
+                            ),
                     ),
             )
         })
         .collect();
 
     Node::new()
-        .test_id(format!("docs-steps-{scope_key}"))
+        .test_id(format!("{}-steps-{scope_key}", test_id_prefix()))
         .style(
             TypedStyle::new()
                 .width_pct(100.0)
@@ -413,14 +423,22 @@ pub fn StepsView(
 }
 
 /// Responsive cards grid shared by `:::cards`, `<Cards>`, and `<Card>`.
+///
+/// A card `href` with an unsafe scheme (`javascript:`, `vbscript:`, non-raster `data:`), raw or
+/// host-rewritten, renders a non-interactive card region without a link target.
 #[component]
 pub fn CardsGridView(
     /// Card items to display.
     items: Vec<CardItem>,
     /// Stable scope key for test IDs.
     scope_key: String,
+    /// Task checkboxes rendered before these cards in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
     let host = try_use_markdown_host_context();
+    let prefix = test_id_prefix();
+    let bases = task_offsets(task_base, items.iter().map(|i| i.blocks.as_slice()));
 
     let grid_style = TypedStyle::new()
         .width_pct(100.0)
@@ -431,19 +449,13 @@ pub fn CardsGridView(
 
     let card_views: Vec<AnyView> = items
         .into_iter()
+        .zip(bases)
         .enumerate()
-        .map(|(idx, card)| {
-            let resolved = card.href.as_deref().map(|h| {
-                host.as_ref()
-                    .map(|ctx| ctx.resolve_link(h))
-                    .unwrap_or_else(|| ResolvedMarkdownLink::external(h.to_owned()))
-            });
-            let raw_href = card.href;
-            let resolved_href = resolved.as_ref().map(|r| r.href.clone());
-            let press_href = resolved_href.clone();
-            let has_href = resolved.is_some();
-            let is_hard_nav = resolved.as_ref().is_some_and(|r| r.is_hard_nav);
-            let card_host = host.clone();
+        .map(|(idx, (card, base))| {
+            let link = card
+                .href
+                .and_then(|raw| resolve_safe_link(host.as_ref(), &raw).map(|r| (raw, r)));
+            let has_href = link.is_some();
 
             let icon_view = card.icon.map(|icon_txt| {
                 Text(icon_txt).style(move || {
@@ -461,18 +473,17 @@ pub fn CardsGridView(
                         .color(theme.text.secondary)
                 })
             });
-            let blocks_view = (!card.blocks.is_empty())
-                .then(|| BlocksView::new(card.blocks, format!("{scope_key}-card-{idx}")));
+            let blocks_view = (!card.blocks.is_empty()).then(|| {
+                BlocksView::new(card.blocks, format!("{scope_key}-card-{idx}")).task_base(base)
+            });
 
-            let mut node = Node::new()
-                .test_id(format!("docs-card-{scope_key}-{idx}"))
+            let node = Node::new()
+                .test_id(format!("{prefix}-card-{scope_key}-{idx}"))
                 .aria(AriaProps::new().role(if has_href {
                     AriaRole::Link
                 } else {
                     AriaRole::Region
                 }))
-                .with(focusable_mod())
-                .with(html_hard_nav_mod(is_hard_nav))
                 .style(move || {
                     let theme = use_theme();
                     let base_card = TypedStyle::new()
@@ -488,11 +499,6 @@ pub fn CardsGridView(
                         with_pressable_states(base_card, &theme, theme.surface.base, false)
                     } else {
                         base_card
-                    }
-                })
-                .on_press(move |_| {
-                    if let (Some(raw), Some(href)) = (raw_href.as_deref(), press_href.as_deref()) {
-                        dispatch_markdown_link(card_host.as_ref(), raw, href);
                     }
                 })
                 .child(
@@ -515,15 +521,24 @@ pub fn CardsGridView(
                 .child(desc_view)
                 .child(blocks_view);
 
-            if let Some(href) = resolved_href {
-                node = node.with(link_href_modifier(href));
-            }
-            AnyView::new(node)
+            let Some((raw, resolved)) = link else {
+                return AnyView::new(node);
+            };
+            let card_host = host.clone();
+            let href = resolved.href.clone();
+            let activate = move || dispatch_markdown_link(card_host.as_ref(), &raw, &href);
+            let press = activate.clone();
+            let node = node
+                .with(focusable_mod())
+                .with(link_href_modifier(resolved.href))
+                .with(html_hard_nav_mod(resolved.is_hard_nav))
+                .on_press(move |_| press());
+            AnyView::new(on_enter(node, activate))
         })
         .collect();
 
     Node::new()
-        .test_id(format!("docs-cards-{scope_key}"))
+        .test_id(format!("{prefix}-cards-{scope_key}"))
         .style(grid_style)
         .children(card_views)
 }

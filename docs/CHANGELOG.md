@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Markdown Slice 3/4 Review Fixes: URL Safety, Recipe Precedence, Task Numbering & Inline Layout (`packages/framework/{markdown,mdx,docs}`, `nativeview-style`)
+
+- **URL safety**: `:::cards` drops unsafe `href`s at parse time; `CardsGridView`, inline links, autolinks, and images resolve through `resolve_safe_link` / `is_safe_url` (raw and host-rewritten), so `javascript:` / `vbscript:` / non-raster `data:` targets render as plain text or inert card regions; `dispatch_markdown_link{,_context}` re-check before reaching hosts, callbacks, or the OS opener.
+- **Recipe precedence**: copy button (`copied` variant), highlighted code lines (`highlighted` variant), heading padding (`major_heading` variant), thematic break margin, and themed images (`themed_image` variant) are now recipe slots instead of inline `.style(...)`, so `MarkdownProseSlots` / `CodeBlockSlots` / `extend_*` overrides win. New `accent-border` semantic color (`SemanticColor::AccentBorder`, bridged from `status.accent.border`) backs the `Note` callout and copied-button borders.
+- **Resolve once**: prose, code-block, and callout slots resolve once per component (static without a `MarkdownThemeProvider`, one memo over its theme signal otherwise) instead of per node.
+- **Task numbering**: explicit `task_base` offsets threaded through `BlocksView`, lists, directives, and components (counting only rendered children) replace line-rank numbering; same-line nested tasks and `line: 0` ASTs number `0, 1, ...`, and every `MarkdownView` restarts at `0`.
+- **Inline layout & keyboard**: widget-adjacent segment edge spaces become no-break spaces; hard-break paragraphs use `pre-line`; boxed links forward line height; struck links keep their underline; empty / formatting-only link labels fall back to the URL; unmodified `Enter` activates focused links, heading anchors, and card links on native hosts; math fallback runs inherit bold / italic / strike; code gutters widen for 4+ digit line numbers.
+- **Host seam**: `MarkdownHost::test_id_prefix` (`"md"` standalone, `"docs"` in `nativeview-docs`) and `inline_code_revision`; `DocsMarkdownHost::render_inline_code` returns a view only for resolved API symbols (paragraphs re-render on `api_index_rev`), removing the unused `DefaultInlineCodeView`.
+- **Audit accuracy**: `nativeview_ui::audit` contrast checks and `nativeview_tables::effective_text_color` resolve store-native `SemanticColorBindings` against the node's active palette (what backends paint) instead of mount-time `Visual` / `Typography` fallback colors.
+
+---
+
 ## Animation System Pillar 2 Slice 2A — `Presence`, Enter/Exit Presets & Store-Driven Exits (`packages/modules/motion{,/skia,/web}`, `packages/core/view`)
 
 - **`Presence`** (`feature = "view"`): `Presence::show(mode, when, view)` (+ `.fallback(...)`), `Presence::match_key(mode, key, render)`, and `Presence::for_keyed(mode, items, key_fn, render)` keep a removed child mounted until every `.exiting(...)` node inside it settles. `PresenceMode::Sync` runs exit and entry together, `Wait` mounts the next child after the exits, and `PopLayout` takes exiting roots out of the flow at their last laid-out rect. Exiting roots get `pointer-events: none` and `aria-hidden`; a child without exits unmounts at once.

@@ -3,15 +3,17 @@
 //!
 //! All utility strings are parsed at Rust compile time (`[INV:zero-runtime-class-parsing]`).
 
+mod resolved;
+
 use std::fmt;
-use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use nativeview_reactive::{provide_context, try_use_context, LocalSignal};
+use nativeview_reactive::{try_use_context, LocalSignal};
 use nativeview_style::{recipe, SlotRecipe};
-pub(crate) use nativeview_ui::recipes::merge_slot_and_class;
 use nativeview_ui::recipes::provide_reactive_theme_signal;
 use nativeview_view::{component, AnyView, Prop, View};
+
+pub(crate) use resolved::{callout_styles, code_block_styles, use_prose_cx, ProseCx, ProseStyles};
 
 recipe! {
     /// Multi-part slot recipe for prose rendered by [`crate::MarkdownView`],
@@ -34,7 +36,7 @@ recipe! {
         },
         base: {
             root: "flex flex-col w-full min-w-0",
-            heading: "flex flex-col w-full gap-1.5",
+            heading: "flex flex-col w-full gap-1.5 py-1",
             paragraph: "w-full min-w-0",
             blockquote: "flex flex-row w-full min-w-0 gap-3 px-3.5 py-2.5 rounded-md bg-surface border border-border",
             blockquote_accent: "w-[3px] shrink-0 rounded-[2px] bg-info-text",
@@ -43,12 +45,26 @@ recipe! {
             list_marker: "font-semibold",
             inline_code: "px-1 py-[1px] rounded-sm bg-subtle border border-border",
             link: "rounded-[3px] underline",
-            thematic_break: "w-full",
+            thematic_break: "w-full my-1.5",
             image: "max-w-full rounded-lg border border-border",
             math_block: "flex flex-row w-full min-w-0 items-center px-3.5 py-2.5 rounded-lg bg-surface border border-border",
         },
-        variants: {},
-        default_variants: {},
+        variants: {
+            major_heading: bool {
+                true => {
+                    heading: "py-2.5",
+                },
+            },
+            themed_image: bool {
+                true => {
+                    image: "border-0 rounded-none",
+                },
+            },
+        },
+        default_variants: {
+            major_heading: false,
+            themed_image: false,
+        },
     }
 }
 
@@ -72,15 +88,31 @@ recipe! {
             header: "flex flex-row w-full items-center justify-between px-3 py-2 bg-surface",
             title: "font-semibold text-foreground",
             lang_badge: "px-1.5 py-[2px] rounded-sm bg-subtle border border-border",
-            copy_button: "px-[9px] py-1 rounded-md border",
-            copy_label: "font-semibold",
+            copy_button: "px-[9px] py-1 rounded-md border bg-subtle border-border cursor-pointer hover:bg-accent active:bg-accent/80 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            copy_label: "font-semibold text-muted-foreground",
             body: "flex flex-col w-full min-w-0 py-2.5",
             line: "flex flex-row w-full items-center px-2.5 py-[2px] gap-2",
-            line_marker: "w-[2px] h-4 shrink-0 rounded-[1px]",
+            line_marker: "w-[2px] h-4 shrink-0 rounded-[1px] bg-transparent",
             line_number: "shrink-0 text-right text-muted-foreground",
         },
-        variants: {},
-        default_variants: {},
+        variants: {
+            copied: bool {
+                true => {
+                    copy_button: "bg-accent border-accent-border",
+                    copy_label: "text-accent-foreground",
+                },
+            },
+            highlighted: bool {
+                true => {
+                    line: "bg-accent",
+                    line_marker: "bg-accent-foreground",
+                },
+            },
+        },
+        default_variants: {
+            copied: false,
+            highlighted: false,
+        },
     }
 }
 
@@ -130,9 +162,9 @@ recipe! {
                     title: "text-destructive-text",
                 },
                 Note => {
-                    root: "bg-accent border-border",
-                    accent: "bg-border",
-                    icon_badge: "border-border",
+                    root: "bg-accent border-accent-border",
+                    accent: "bg-accent-border",
+                    icon_badge: "border-accent-border",
                     title: "text-accent-foreground",
                 },
             },
@@ -172,10 +204,7 @@ recipe! {
             mode: crate::editor::MarkdownInputMode {
                 Write => {},
                 Preview => {},
-                Split => {
-                    editor_pane: "min-w-0",
-                    preview_pane: "min-w-0",
-                },
+                Split => {},
             },
             option_active: bool {
                 true => {
@@ -314,52 +343,4 @@ pub fn use_markdown_recipe_theme() -> MarkdownRecipeTheme {
 #[must_use]
 pub fn try_use_markdown_recipe_theme() -> Option<LocalSignal<MarkdownRecipeTheme>> {
     try_use_context::<LocalSignal<MarkdownRecipeTheme>>()
-}
-
-/// Ambient consumer slot overrides forwarded from [`crate::MarkdownView`] /
-/// [`crate::StreamingMarkdownView`] down to descendant block/inline renderers.
-#[derive(Clone)]
-pub(crate) struct AmbientProseSlots(Rc<MarkdownProseSlots>);
-
-pub(crate) fn provide_prose_slot_overrides(slots: MarkdownProseSlots) {
-    provide_context(AmbientProseSlots(Rc::new(slots)));
-}
-
-pub(crate) fn try_use_prose_slot_overrides() -> Option<Rc<MarkdownProseSlots>> {
-    try_use_context::<AmbientProseSlots>().map(|s| Rc::clone(&s.0))
-}
-
-/// Resolves prose recipe slots from the nearest [`MarkdownThemeProvider`] (or default recipe)
-/// merged with any ambient [`MarkdownProseSlots`] overrides from an enclosing `MarkdownView`.
-#[inline]
-pub(crate) fn resolve_prose_slots(
-    recipe_theme: Option<LocalSignal<MarkdownRecipeTheme>>,
-    overrides: Option<&Rc<MarkdownProseSlots>>,
-) -> MarkdownProseRecipeSlots {
-    let props = MarkdownProseRecipeProps::default();
-    let mut resolved = match recipe_theme {
-        Some(sig) => sig.with(|rt| (rt.prose)(&props)),
-        None => MarkdownProseRecipe.resolve_slots(&props),
-    };
-    if let Some(ov) = overrides {
-        resolved.root = core::mem::take(&mut resolved.root).merge(ov.root.clone());
-        resolved.heading = core::mem::take(&mut resolved.heading).merge(ov.heading.clone());
-        resolved.paragraph = core::mem::take(&mut resolved.paragraph).merge(ov.paragraph.clone());
-        resolved.blockquote = core::mem::take(&mut resolved.blockquote).merge(ov.blockquote.clone());
-        resolved.blockquote_accent =
-            core::mem::take(&mut resolved.blockquote_accent).merge(ov.blockquote_accent.clone());
-        resolved.list = core::mem::take(&mut resolved.list).merge(ov.list.clone());
-        resolved.list_item = core::mem::take(&mut resolved.list_item).merge(ov.list_item.clone());
-        resolved.list_marker =
-            core::mem::take(&mut resolved.list_marker).merge(ov.list_marker.clone());
-        resolved.inline_code =
-            core::mem::take(&mut resolved.inline_code).merge(ov.inline_code.clone());
-        resolved.link = core::mem::take(&mut resolved.link).merge(ov.link.clone());
-        resolved.thematic_break =
-            core::mem::take(&mut resolved.thematic_break).merge(ov.thematic_break.clone());
-        resolved.image = core::mem::take(&mut resolved.image).merge(ov.image.clone());
-        resolved.math_block =
-            core::mem::take(&mut resolved.math_block).merge(ov.math_block.clone());
-    }
-    resolved
 }

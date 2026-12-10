@@ -2,7 +2,9 @@
 //! modifiers used across `nativeview-markdown` and downstream shells such as `nativeview-docs`.
 
 use nativeview_tables::tables::{DebugId, Interaction, ScrollAxes};
-use nativeview_view::{table_effect, table_fn, AnyModifier, IntoProp, ModifierList, ScrollProps};
+use nativeview_view::{
+    table_effect, table_fn, AnyModifier, IntoProp, ModifierList, Node, ScrollProps,
+};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
 
 /// Attaches a semantic HTML5 tag hint (`nativeview-web-html`) to a node.
@@ -72,4 +74,33 @@ pub fn data_slot_mod(slot: &'static str) -> ModifierList {
 #[inline]
 pub fn scroll_y() -> ScrollProps {
     ScrollProps::new().axes(ScrollAxes::Vertical)
+}
+
+/// Activates `activate` on an unmodified, non-repeating `Enter` `KeyDown` of a focused link-like
+/// node, stopping propagation. Web anchors synthesize a click on `Enter` natively, so the listener
+/// is only attached on native hosts.
+#[inline]
+pub(crate) fn on_enter(node: Node, activate: impl Fn() + 'static) -> Node {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        node.on_event::<Interaction>(nativeview_abi::InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if ev.key() == "Enter"
+                && !ev.repeat()
+                && !ev.is_composing()
+                && !ev.meta()
+                && !ev.ctrl()
+                && !ev.alt()
+                && !ev.shift()
+            {
+                cx.stop_propagation();
+                activate();
+            }
+        })
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = activate;
+        node
+    }
 }

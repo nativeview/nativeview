@@ -170,6 +170,7 @@ impl Theme {
         colors[SemanticColor::SecondaryForeground.index()] = t.primary;
         colors[SemanticColor::Accent.index()] = st.accent.subtle;
         colors[SemanticColor::AccentForeground.index()] = st.accent.text;
+        colors[SemanticColor::AccentBorder.index()] = st.accent.border;
         colors[SemanticColor::Destructive.index()] = st.danger.solid;
         colors[SemanticColor::DestructiveForeground.index()] = st.danger.on_solid;
         colors[SemanticColor::DestructiveSubtle.index()] = st.danger.subtle;

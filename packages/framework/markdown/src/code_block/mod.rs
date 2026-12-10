@@ -10,24 +10,19 @@ pub use ambient::{
     provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
 };
 
-use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_abi::FlexAlign;
 use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code};
 use nativeview_reactive::LocalSignal;
-use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
+use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AlignSelf, AriaLive, AriaRole, Overflow, ScrollAxes, UserSelect, WhiteSpace,
 };
-use nativeview_ui::{
-    AttributedText, Separator, accent_indicator, use_theme, with_pressable_states,
-};
+use nativeview_ui::{AttributedText, Separator, use_theme};
 use nativeview_view::{AnyView, AriaProps, Node, Prop, ScrollProps, Show, Text, View, component};
 
-use crate::host::{MarkdownHostContext, try_use_markdown_host_context};
+use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
 use crate::html::{focusable_mod, html_data_attrs};
-use crate::recipes::{
-    CodeBlockRecipe, CodeBlockRecipeProps, CodeBlockSlots, merge_slot_and_class,
-    try_use_markdown_recipe_theme,
-};
+use crate::recipes::{CodeBlockSlots, code_block_styles};
 use crate::theme::syntax_color;
 use crate::view::{MarkdownSelectable, dispatch_standalone_copy};
 
@@ -121,43 +116,22 @@ pub fn HighlightedCodeView(
     let host = try_use_markdown_host_context();
     let selectable = MarkdownSelectable::ambient();
     let local_copied = LocalSignal::new(false);
-    let class_copy = class.into_copy();
-    let recipe_theme = try_use_markdown_recipe_theme();
-    let CodeBlockSlots {
-        root: slot_root,
-        header: slot_header,
-        title: slot_title,
-        lang_badge: slot_lang_badge,
-        copy_button: slot_copy_button,
-        copy_label: slot_copy_label,
-        body: slot_body,
-        line: slot_line,
-        line_marker: slot_line_marker,
-        line_number: slot_line_number,
-    } = slots;
+    let styles = code_block_styles(slots);
+    let prefix = test_id_prefix();
 
-    let resolve_cb = move || {
-        let props = CodeBlockRecipeProps::default();
-        match recipe_theme {
-            Some(sig) => sig.with(|rt| (rt.code_block)(&props)),
-            None => CodeBlockRecipe.resolve_slots(&props),
-        }
-    };
-
-    let copy_tid = format!("docs-code-copy-{block_key}");
-    let copy_live_tid = format!("docs-copy-status-{block_key}");
-    let frame_tid = format!("docs-code-block-{block_key}");
+    let copy_tid = format!("{prefix}-code-copy-{block_key}");
+    let copy_live_tid = format!("{prefix}-copy-status-{block_key}");
+    let frame_tid = format!("{prefix}-code-block-{block_key}");
     let code_for_copy = code.clone();
     let key_for_copy = block_key.clone();
-    let key_for_style = block_key.clone();
-    let key_for_label = block_key.clone();
-    let key_for_fg = block_key.clone();
-    let key_for_live = block_key.clone();
-    let host_for_style = host.clone();
     let host_for_copy = host.clone();
-    let host_for_label = host.clone();
-    let host_for_fg = host.clone();
-    let host_for_live = host;
+    // Copied state: host-tracked when the host reports one, else local.
+    let copied = move || is_code_copied(host.as_ref(), local_copied, &block_key);
+    let copied_for_button = copied.clone();
+    let copied_for_label = copied.clone();
+    let copied_for_text = copied.clone();
+    let button_styles = styles.clone();
+    let label_styles = styles.clone();
 
     let lang_badge = lang
         .as_deref()
@@ -171,10 +145,9 @@ pub fn HighlightedCodeView(
     let display_line_numbers = show_line_numbers || lines.iter().any(|l| l.highlighted);
 
     let title_view = title.map(|fname| {
-        let st = slot_title.clone();
         Text(fname)
             .data_slot("md-code-title")
-            .class(move || resolve_cb().title.merge(st.clone()))
+            .class(styles.class(|s| &s.slots.title))
             .style(move || {
                 let theme = use_theme();
                 TypedStyle::new()
@@ -184,10 +157,9 @@ pub fn HighlightedCodeView(
     });
 
     let lang_view = lang_badge.map(|lang_label| {
-        let sl = slot_lang_badge.clone();
         Node::new()
             .data_slot("md-code-lang")
-            .class(move || resolve_cb().lang_badge.merge(sl.clone()))
+            .class(styles.class(|s| &s.slots.lang_badge))
             .child(Text(lang_label).style(move || {
                 let theme = use_theme();
                 TypedStyle::new()
@@ -212,14 +184,18 @@ pub fn HighlightedCodeView(
                 })),
         )
     } else {
+        let gutter_digits = lines
+            .iter()
+            .map(|l| l.line_no)
+            .max()
+            .unwrap_or(0)
+            .to_string()
+            .len();
         let line_views: Vec<AnyView> = lines
             .into_iter()
             .map(|line| {
                 let is_highlighted = line.highlighted;
                 let line_no_str = line.line_no.to_string();
-                let sl_line = slot_line.clone();
-                let sl_marker = slot_line_marker.clone();
-                let sl_num = slot_line_number.clone();
 
                 let tokens_view: AnyView = if line.tokens.is_empty() {
                     AnyView::new(
@@ -251,45 +227,39 @@ pub fn HighlightedCodeView(
                 let line_no_view = display_line_numbers.then(|| {
                     Text(line_no_str)
                         .data_slot("md-code-line-number")
-                        .class(move || resolve_cb().line_number.merge(sl_num.clone()))
+                        .class(styles.class(|s| &s.slots.line_number))
                         .style(move || {
                             let theme = use_theme();
                             TypedStyle::new()
-                                .min_width_px(theme.scaled_control_px(26.0))
+                                .min_width_px(gutter_width(&theme, gutter_digits))
                                 .font_size(theme.typography.label.size)
                                 .font_family(theme.typography.code.family.css())
                                 .user_select(UserSelect::None)
                         })
                 });
 
+                let (line_class, marker_class) = if is_highlighted {
+                    (
+                        styles.class(|s| &s.highlighted_line),
+                        styles.class(|s| &s.highlighted_marker),
+                    )
+                } else {
+                    (
+                        styles.class(|s| &s.slots.line),
+                        styles.class(|s| &s.slots.line_marker),
+                    )
+                };
                 let mut row = Node::new()
                     .data_slot("md-code-line")
-                    .class(move || resolve_cb().line.merge(sl_line.clone()))
-                    .style(move || {
-                        if is_highlighted {
-                            TypedStyle::new().bg(use_theme().status.accent.subtle)
-                        } else {
-                            TypedStyle::new()
-                        }
-                    })
+                    .class(line_class)
                     .child(
                         Node::new()
                             .data_slot("md-code-line-marker")
-                            .class(move || resolve_cb().line_marker.merge(sl_marker.clone()))
-                            .style(move || {
-                                let theme = use_theme();
-                                let marker_color = if is_highlighted {
-                                    accent_indicator(&theme)
-                                } else {
-                                    ColorRgba::TRANSPARENT
-                                };
-                                TypedStyle::new()
-                                    .bg(marker_color)
-                                    .user_select(UserSelect::None)
-                            }),
+                            .class(marker_class)
+                            .style(TypedStyle::new().user_select(UserSelect::None)),
                     )
                     .child(line_no_view)
-                    .child(code_line_paragraph(tokens_view, selectable));
+                    .child(code_line_paragraph(tokens_view, selectable, prefix));
                 if is_highlighted {
                     row = row.with(html_data_attrs(vec![(
                         "data-line-highlighted".to_owned(),
@@ -306,11 +276,11 @@ pub fn HighlightedCodeView(
         .test_id(frame_tid)
         .data_slot("md-code-block")
         .aria(AriaProps::new().role(AriaRole::CodeBlock).label(a11y_label))
-        .class(move || merge_slot_and_class(resolve_cb().root, slot_root.clone(), class_copy.get()))
+        .class(styles.class_with(|s| &s.slots.root, class.into_copy()))
         .child(
             Node::new()
                 .data_slot("md-code-header")
-                .class(move || resolve_cb().header.merge(slot_header.clone()))
+                .class(styles.class(|s| &s.slots.header))
                 .style(TypedStyle::new().user_select(UserSelect::None))
                 .child(
                     Node::new()
@@ -346,31 +316,13 @@ pub fn HighlightedCodeView(
                                     "true".to_owned(),
                                 )]))
                                 .class(move || {
-                                    resolve_cb().copy_button.merge(slot_copy_button.clone())
-                                })
-                                .style(move || {
-                                    let theme = use_theme();
-                                    let copied = is_code_copied(
-                                        host_for_style.as_ref(),
-                                        local_copied,
-                                        &key_for_style,
-                                    );
-                                    let copy_bg = if copied {
-                                        theme.status.accent.subtle
-                                    } else {
-                                        theme.surface.subtle
-                                    };
-                                    let copy_border = if copied {
-                                        theme.status.accent.border
-                                    } else {
-                                        theme.border.default
-                                    };
-                                    with_pressable_states(
-                                        TypedStyle::new().bg(copy_bg).border(1.0, copy_border),
-                                        &theme,
-                                        copy_bg,
-                                        false,
-                                    )
+                                    button_styles.with(|s| {
+                                        if copied_for_button() {
+                                            s.copied_button.clone()
+                                        } else {
+                                            s.slots.copy_button.clone()
+                                        }
+                                    })
                                 })
                                 .on_press(move |_| {
                                     if host_for_copy
@@ -383,11 +335,7 @@ pub fn HighlightedCodeView(
                                 })
                                 .child(
                                     Text(move || {
-                                        if is_code_copied(
-                                            host_for_label.as_ref(),
-                                            local_copied,
-                                            &key_for_label,
-                                        ) {
+                                        if copied_for_text() {
                                             "✓ Copied"
                                         } else {
                                             "Copy"
@@ -395,22 +343,17 @@ pub fn HighlightedCodeView(
                                     })
                                     .data_slot("md-code-copy-label")
                                     .class(move || {
-                                        resolve_cb().copy_label.merge(slot_copy_label.clone())
+                                        label_styles.with(|s| {
+                                            if copied_for_label() {
+                                                s.copied_label.clone()
+                                            } else {
+                                                s.slots.copy_label.clone()
+                                            }
+                                        })
                                     })
                                     .style(move || {
-                                        let theme = use_theme();
-                                        let copy_fg = if is_code_copied(
-                                            host_for_fg.as_ref(),
-                                            local_copied,
-                                            &key_for_fg,
-                                        ) {
-                                            theme.status.accent.text
-                                        } else {
-                                            theme.text.secondary
-                                        };
                                         TypedStyle::new()
-                                            .font_size(theme.typography.caption.size)
-                                            .color(copy_fg)
+                                            .font_size(use_theme().typography.caption.size)
                                     }),
                                 ),
                         )
@@ -429,23 +372,14 @@ pub fn HighlightedCodeView(
                                         .height_px(1.0)
                                         .overflow_mode(Overflow::Hidden),
                                 )
-                                .child(Show::new(
-                                    move || {
-                                        is_code_copied(
-                                            host_for_live.as_ref(),
-                                            local_copied,
-                                            &key_for_live,
-                                        )
-                                    },
-                                    || {
-                                        Text("Copied to clipboard").style(move || {
-                                            let theme = use_theme();
-                                            TypedStyle::new()
-                                                .font_size(theme.typography.caption.size)
-                                                .color(theme.text.primary)
-                                        })
-                                    },
-                                )),
+                                .child(Show::new(copied, || {
+                                    Text("Copied to clipboard").style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.caption.size)
+                                            .color(theme.text.primary)
+                                    })
+                                })),
                         ),
                 ),
         )
@@ -455,14 +389,14 @@ pub fn HighlightedCodeView(
                 .data_slot("md-code-body")
                 .aria(AriaProps::new().role(AriaRole::Code))
                 .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
-                .class(move || resolve_cb().body.merge(slot_body.clone()))
+                .class(styles.class(|s| &s.slots.body))
                 .style(TypedStyle::new().overflow_x(Overflow::Auto))
                 .child(
                     // Content-width column: lines never wrap (`WhiteSpace::Pre`), so the column
                     // grows to the longest line and the body scrolls horizontally, while
                     // `min-width: 100%` keeps short blocks and highlight rows full-width.
                     Node::new()
-                        .test_id("docs-code-lines")
+                        .test_id(format!("{prefix}-code-lines"))
                         .style(
                             TypedStyle::new()
                                 .flex_col()
@@ -475,11 +409,24 @@ pub fn HighlightedCodeView(
         )
 }
 
+/// Line-number gutter width fitting `digits` monospace digits (at least the 2-digit default), so
+/// 4+ digit snippets stay aligned.
+fn gutter_width(theme: &nativeview_ui::Theme, digits: usize) -> f32 {
+    let digit_w = theme.typography.label.size * 0.62;
+    theme
+        .scaled_control_px(26.0)
+        .max(digit_w * digits as f32 + theme.scaled_control_px(6.0))
+}
+
 /// One code line as a single `NvParagraphSpan` root: syntax tokens are inline runs sharing the
 /// code font, `WhiteSpace::Pre` (no wrapping), and the ambient selection policy.
-fn code_line_paragraph(tokens: AnyView, selectable: MarkdownSelectable) -> AttributedText {
+fn code_line_paragraph(
+    tokens: AnyView,
+    selectable: MarkdownSelectable,
+    prefix: &str,
+) -> AttributedText {
     AttributedText::new()
-        .test_id("docs-code-tokens")
+        .test_id(format!("{prefix}-code-tokens"))
         .children(tokens)
         .nv_style(move || {
             let theme = use_theme();

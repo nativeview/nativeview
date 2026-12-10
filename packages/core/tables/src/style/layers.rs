@@ -37,7 +37,12 @@ pub fn effective_text_color(store: &NodeStore, id: NodeId) -> Rgba {
         if let Some(t) = store.try_row::<Typography>(nid)
             && t.is_color_explicit()
         {
-            return t.color();
+            // Store-native semantic tokens repaint through the active palette (theme flips swap
+            // palettes without rewriting `Typography` rows).
+            return store
+                .semantic_color_bindings(nid)
+                .and_then(|b| store.resolve_semantic_color(nid, b.text_color))
+                .map_or_else(|| t.color(), Rgba::from);
         }
         cur = store.parent(nid);
     }
@@ -53,7 +58,10 @@ mod tests {
     fn dim_to_length_converts_all_variants() {
         assert_eq!(dim_to_length(Dimension::Auto), Length::AUTO);
         assert_eq!(dim_to_length(Dimension::Points(24.0)), Length::points(24.0));
-        assert_eq!(dim_to_length(Dimension::Percent(50.0)), Length::percent(50.0));
+        assert_eq!(
+            dim_to_length(Dimension::Percent(50.0)),
+            Length::percent(50.0)
+        );
         assert_eq!(dim_to_length(Dimension::Cqw(50.0)), Length::cqw(50.0));
         assert_eq!(dim_to_length(Dimension::Cqh(25.0)), Length::cqh(25.0));
         assert_eq!(dim_to_length(Dimension::Cqi(10.0)), Length::cqi(10.0));

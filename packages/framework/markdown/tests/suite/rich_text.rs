@@ -26,8 +26,9 @@ use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text};
 use nativeview_web_html_web::register_web_html_systems;
 
 use crate::rich_text_support::{
-    all_by_test_id, ancestor_where, compiled_text, context_menu, dfs, effective_user_select, mount,
-    mount_markdown, own_user_select, paragraph_root_of, press, text_node,
+    all_by_test_id, ancestor_where, code_run, compiled_text, context_menu, dfs,
+    effective_user_select, mount, mount_markdown, own_user_select, paragraph_root_of, press,
+    text_node,
 };
 
 const RICH: &str = "Plain **bold** *it* ~~gone~~ `code` [**bold link** and `c`](https://example.com) \
@@ -51,7 +52,7 @@ fn text_compatible_paragraph_compiles_to_one_interactive_selectable_paragraph_ro
     let (surface, backend) = mount_markdown(RICH);
     let store = surface.store();
 
-    let roots = all_by_test_id(store, "docs-inlines");
+    let roots = all_by_test_id(store, "md-inlines");
     assert_eq!(roots.len(), 1, "one paragraph → one InlinesView root");
     let root = roots[0];
     assert!(
@@ -59,7 +60,7 @@ fn text_compatible_paragraph_compiles_to_one_interactive_selectable_paragraph_ro
         "paragraph root must be an inline context"
     );
     assert!(
-        all_by_test_id(store, "docs-inline-segment").is_empty(),
+        all_by_test_id(store, "md-inline-segment").is_empty(),
         "no widget partitioning"
     );
     // Every run (formatting, code, links, autolink, hard break) shares this single root.
@@ -89,8 +90,8 @@ fn text_compatible_paragraph_compiles_to_one_interactive_selectable_paragraph_ro
     assert_ne!(span.flags & NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, 0);
     assert_eq!(
         span.white_space,
-        WhiteSpace::PreWrap as u8,
-        "hard break needs PreWrap"
+        WhiteSpace::PreLine as u8,
+        "hard break keeps `\\n` while CommonMark spaces still collapse"
     );
     assert_eq!(
         compiled_text(&backend, root),
@@ -169,10 +170,7 @@ fn nested_formatting_composes_and_link_runs_dispatch_press_and_context_menu() {
         )
         .callbacks(Some(cbs))
     });
-    let root = surface
-        .store()
-        .get_by_test_id("docs-inlines")
-        .expect("root");
+    let root = surface.store().get_by_test_id("md-inlines").expect("root");
     let both = run(&backend, root, "both");
     assert_eq!(
         (both.font_weight, both.font_style),
@@ -221,13 +219,13 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
         MarkdownView::new(src.to_owned())
     });
     let store = surface.store();
-    let row = store.get_by_test_id("docs-inlines").expect("mixed row");
+    let row = store.get_by_test_id("md-inlines").expect("mixed row");
     assert!(
         !store.is_inline_context_root(row),
         "mixed paragraph is a wrapping row"
     );
 
-    let segments = all_by_test_id(store, "docs-inline-segment");
+    let segments = all_by_test_id(store, "md-inline-segment");
     let direct: Vec<NodeId> = store.children(row).to_vec();
     // segment, image, segment, badge, segment, host widget, segment, boxed link, segment
     assert_eq!(direct.len(), 9, "children: {direct:?}");
@@ -235,14 +233,15 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
         assert_eq!(store.is_inline_context_root(child), i % 2 == 0, "child {i}");
     }
     assert!(segments.iter().all(|&s| store.is_inline_context_root(s)));
-    // Words between widgets stay in one segment (never one flex box per word).
+    // Words between widgets stay in one segment (never one flex box per word); widget-adjacent
+    // edge spaces are pinned as no-break spaces so block layout cannot trim them.
     assert_eq!(
-        paragraph_root_of(store, " middle "),
+        paragraph_root_of(store, "\u{a0}middle "),
         paragraph_root_of(store, "words")
     );
     assert_eq!(
         paragraph_root_of(store, "words"),
-        paragraph_root_of(store, " here ")
+        paragraph_root_of(store, " here\u{a0}")
     );
     assert!(store.get_by_test_id("host-sym").is_ok());
     // A link containing an image renders as one boxed link row with its own text segment.
@@ -251,7 +250,7 @@ fn widget_boxes_partition_paragraph_into_contiguous_segments() {
         store.try_row::<Accessibility>(boxed).and_then(|a| a.role()),
         Some(AriaRole::Link)
     );
-    let see_root = paragraph_root_of(store, "see ");
+    let see_root = paragraph_root_of(store, "see\u{a0}");
     assert!(ancestor_where(store, see_root, |id| id == boxed).is_some());
     for &s in &segments {
         assert_eq!(effective_user_select(store, s), UserSelect::Text);
@@ -265,21 +264,21 @@ fn selectable_false_disables_selection_on_prose_code_and_cells() {
     });
     let store = surface.store();
     for text in ["Title", "Body ", "text", "cell", "let"] {
-        let id = text_node(store, text);
+        let id = code_run(store, text);
         assert_eq!(
             effective_user_select(store, id),
             UserSelect::None,
             "`{text}`"
         );
     }
-    for root in all_by_test_id(store, "docs-inlines") {
+    for root in all_by_test_id(store, "md-inlines") {
         assert_eq!(own_user_select(store, root), UserSelect::None);
     }
 
     let (surface, _backend) = mount_markdown(SELECT_SRC);
     let store = surface.store();
     for text in ["Title", "Body ", "text", "cell", "let"] {
-        let id = text_node(store, text);
+        let id = code_run(store, text);
         assert_eq!(
             effective_user_select(store, id),
             UserSelect::Text,
@@ -323,7 +322,7 @@ fn headings_lists_quotes_and_cells_share_inline_paragraph_roots() {
         0
     );
     let anchor = store
-        .get_by_test_id("docs-heading-anchor-head-strong-ref")
+        .get_by_test_id("md-heading-anchor-head-strong-ref")
         .expect("anchor");
     assert_eq!(
         own_user_select(store, anchor),
@@ -350,7 +349,7 @@ fn web_ssr_emits_inline_paragraph_semantics_and_user_select() {
     assert!(html.contains("href=\"https://auto.example\""));
     assert!(html.contains("<strong"), "strong semantics on bold runs");
     assert!(html.contains("<em"), "em semantics on italic runs");
-    assert!(html.contains("data-testid=\"docs-inline-code\""));
+    assert!(html.contains("data-testid=\"md-inline-code\""));
     assert!(
         ssr.style_css.contains("user-select:text"),
         "{}",
@@ -386,9 +385,7 @@ fn skia_compiles_markdown_paragraph_and_hit_tests_link_run() {
         .commit_to(FrameId(1), &mut skia)
         .expect("skia commit");
     let store = surface.store();
-    let root = store
-        .get_by_test_id("docs-inlines")
-        .expect("paragraph root");
+    let root = store.get_by_test_id("md-inlines").expect("paragraph root");
     assert_eq!(
         skia.paragraph_text(store, root),
         Some("Read the guide now for details.")

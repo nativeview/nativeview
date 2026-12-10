@@ -5,7 +5,7 @@ use nativeview_tables::effective_text_color;
 use nativeview_tables::tables::{
     is_node_display_none, is_subtree_display_none, Accessibility, AriaTriState, TextContent, Visual,
 };
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, Rgba, SemanticColorBindings, SemanticColorSlot};
 
 use crate::theme::{composite, wcag_contrast};
 
@@ -24,6 +24,21 @@ pub struct ContrastViolation {
     pub bg: ColorRgba,
 }
 
+/// The color a `Visual` channel actually paints: its store-native semantic token binding resolved
+/// against the node's active palette (theme flips swap palettes without rewriting `Visual` rows),
+/// else the row's own color.
+fn painted(
+    store: &NodeStore,
+    n: NodeId,
+    raw: Rgba,
+    slot: fn(SemanticColorBindings) -> SemanticColorSlot,
+) -> ColorRgba {
+    store
+        .semantic_color_bindings(n)
+        .and_then(|b| store.resolve_semantic_color(n, slot(b)))
+        .unwrap_or_else(|| ColorRgba::from(raw))
+}
+
 /// Painted background behind `from` (inclusive) up the ancestor chain: translucent layers are
 /// composited over the nearest opaque one (white when none). `None` when any ancestor is faded
 /// (`opacity < 1`, i.e. disabled content, exempt as in WCAG 1.4.3 / 1.4.11).
@@ -36,7 +51,7 @@ fn effective_background(store: &NodeStore, from: Option<NodeId>, layers: &mut Ve
             if v.opacity() < 1.0 {
                 return None;
             }
-            let bg = ColorRgba::from(v.background());
+            let bg = painted(store, n, v.background(), |b| b.background);
             if !opaque && bg.a > 0 {
                 layers.push(bg);
                 opaque = bg.a == u8::MAX;
@@ -70,8 +85,8 @@ pub fn text_contrast_violations(store: &NodeStore, min: f64) -> Vec<ContrastViol
 /// The boundary a node paints: its border when bordered, else a non-transparent fill.
 fn painted_mark(store: &NodeStore, n: NodeId) -> Option<ColorRgba> {
     let v = store.try_row::<Visual>(n)?;
-    let border = ColorRgba::from(v.border_color());
-    let fill = ColorRgba::from(v.background());
+    let border = painted(store, n, v.border_color(), |b| b.border_color);
+    let fill = painted(store, n, v.background(), |b| b.background);
     let mark = if v.border_width() > 0.0 && border.a > 0 { border } else { fill };
     (mark.a > 0).then_some(mark)
 }

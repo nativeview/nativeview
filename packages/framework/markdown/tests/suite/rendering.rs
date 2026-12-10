@@ -148,7 +148,7 @@ Works outside DocsShell.
 
     let copy_btn = surface
         .store()
-        .get_by_test_id("docs-code-copy-standalone-4")
+        .get_by_test_id("md-code-copy-standalone-4")
         .expect("code copy button");
     press_node(&mut surface, copy_btn);
     surface
@@ -377,11 +377,19 @@ let fallback_var = 42;
 
     let expected_theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
     let macro_color = syntax_color(&expected_theme.syntax, MdxTokenKind::Macro);
-    let keyword_color = syntax_color(&expected_theme.syntax, MdxTokenKind::Keyword);
+    // Without `highlight-core` the built-in fallback renders the whole line as one plain run.
+    let (fallback_text, fallback_color) = if cfg!(feature = "highlight-core") {
+        (
+            "let",
+            syntax_color(&expected_theme.syntax, MdxTokenKind::Keyword),
+        )
+    } else {
+        ("let fallback_var = 42;", expected_theme.syntax.plain)
+    };
 
     let store = surface.store();
     let mut found_custom_macro = false;
-    let mut found_rust_keyword = false;
+    let mut found_fallback = false;
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
         if let Some(txt) = store.try_row::<TextContent>(id).map(|t| t.text()) {
@@ -389,14 +397,17 @@ let fallback_var = 42;
             if txt == "SPECIAL_DSL_OP" && color == Some(macro_color.into()) {
                 found_custom_macro = true;
             }
-            if txt == "let" && color == Some(keyword_color.into()) {
-                found_rust_keyword = true;
+            if txt == fallback_text && color == Some(fallback_color.into()) {
+                found_fallback = true;
             }
         }
         stack.extend_from_slice(store.children(id));
     }
     assert!(found_custom_macro);
-    assert!(found_rust_keyword);
+    assert!(
+        found_fallback,
+        "expected `{fallback_text}` colored {fallback_color:?}"
+    );
 }
 
 #[test]

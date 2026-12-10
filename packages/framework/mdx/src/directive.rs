@@ -229,7 +229,13 @@ fn build_directive(
                     .get("title")
                     .cloned()
                     .unwrap_or_else(|| "Card".to_string());
-                let href = sec.attrs.get("href").cloned();
+                // Unsafe schemes (`javascript:`, `vbscript:`, non-raster `data:`) never reach the
+                // AST, matching inline link parsing.
+                let href = sec
+                    .attrs
+                    .get("href")
+                    .filter(|h| crate::inline::is_safe_url(h))
+                    .cloned();
                 let description = sec.attrs.get("description").cloned();
                 let icon = sec.attrs.get("icon").cloned();
                 let blocks = parse_dedented_blocks(sec.lines, sec.body_base_line, ctx, depth);

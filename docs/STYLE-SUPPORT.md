@@ -129,7 +129,7 @@ All color prefixes (`bg-*`, `text-*`, `border-*`, `outline-*`, `ring-*`, `ring-o
 | :--- | :--- |
 | Canvas & surfaces | `bg-background` `text-foreground` `bg-surface` `text-surface-foreground` `bg-card` `text-card-foreground` `bg-popover` `text-popover-foreground` `bg-sunken` |
 | Muted & subtle surfaces | `bg-muted` `text-muted-foreground` `bg-subtle` `text-subtle-foreground` |
-| Interactive roles | `bg-primary` `text-primary-foreground` `bg-secondary` `text-secondary-foreground` `bg-accent` `text-accent-foreground` `bg-destructive` `text-destructive-foreground` `bg-destructive-subtle` `border-destructive-border` `text-destructive-text` |
+| Interactive roles | `bg-primary` `text-primary-foreground` `bg-secondary` `text-secondary-foreground` `bg-accent` `text-accent-foreground` `border-accent-border` `bg-destructive` `text-destructive-foreground` `bg-destructive-subtle` `border-destructive-border` `text-destructive-text` |
 | Status roles | `bg-success` `text-success-foreground` `bg-success-subtle` `border-success-border` `text-success-text` `bg-warning` `text-warning-foreground` `bg-warning-subtle` `border-warning-border` `text-warning-text` `bg-info` `text-info-foreground` `bg-info-subtle` `border-info-border` `text-info-text` |
 | Structure & focus | `border-border` `border-border-subtle` `border-border-strong` `border-input` `ring-ring` |
 

@@ -60,6 +60,7 @@ pub(crate) fn semantic_color_tokens(sem: SynSemanticColor) -> TokenStream {
         SynSemanticColor::BorderStrong => quote! { #sc::BorderStrong },
         SynSemanticColor::Input => quote! { #sc::Input },
         SynSemanticColor::Ring => quote! { #sc::Ring },
+        SynSemanticColor::AccentBorder => quote! { #sc::AccentBorder },
     }
 }
 

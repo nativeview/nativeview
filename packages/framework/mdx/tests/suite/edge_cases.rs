@@ -4,9 +4,10 @@
 use std::time::Instant;
 
 use nativeview_mdx::{
-    CompileOptions, ComponentRegistry, DiagnosticKind, DocsDiagnostic, SEARCH_INDEX_MAGIC,
-    SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource, MdxTokenKind, compile_site,
-    compile_site_with_validation, highlight_code, validate_meta_manifests,
+    Block, CompileOptions, ComponentRegistry, DiagnosticKind, DirectiveBlock, DocsDiagnostic,
+    SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource,
+    MdxTokenKind, compile_document, compile_site, compile_site_with_validation, highlight_code,
+    validate_meta_manifests,
 };
 
 #[test]
@@ -176,5 +177,39 @@ hidden = true
     assert_eq!(
         diags[0].to_string(),
         format!("{}:{}:{}: {}", diags[0].file, diags[0].line, diags[0].column, diags[0].message)
+    );
+}
+
+#[test]
+fn cards_directive_drops_unsafe_card_hrefs() {
+    let doc = "---\ntitle: Cards\n---\n:::cards\n\
+::card{title=\"Js\" href=\"javascript:alert(1)\"}\n\
+::card{title=\"Vb\" href=\" VBScript:msgbox(1)\"}\n\
+::card{title=\"Svg\" href=\"data:image/svg+xml,<svg/>\"}\n\
+::card{title=\"Png\" href=\"data:image/png;base64,AAAA\"}\n\
+::card{title=\"Ok\" href=\"/guides/routing\"}\n\
+:::\n";
+    let page = compile_document("/cards", "cards.mdx", doc);
+    let items = page
+        .blocks
+        .iter()
+        .find_map(|b| match b {
+            Block::Directive(DirectiveBlock::Cards { items, .. }) => Some(items),
+            _ => None,
+        })
+        .expect("cards directive");
+    let hrefs: Vec<(&str, Option<&str>)> = items
+        .iter()
+        .map(|c| (c.title.as_str(), c.href.as_deref()))
+        .collect();
+    assert_eq!(
+        hrefs,
+        [
+            ("Js", None),
+            ("Vb", None),
+            ("Svg", None),
+            ("Png", Some("data:image/png;base64,AAAA")),
+            ("Ok", Some("/guides/routing")),
+        ]
     );
 }

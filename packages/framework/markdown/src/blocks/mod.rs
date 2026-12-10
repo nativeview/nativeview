@@ -1,0 +1,268 @@
+//! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables,
+//! blockquotes, rules, code blocks, math, directives, and MDX components).
+
+mod list;
+mod table;
+pub(crate) mod tasks;
+
+use std::slice;
+
+use nativeview_abi::FlexAlign;
+use nativeview_mdx::{Block, Inline};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, UserSelect};
+use nativeview_ui::{Separator, link_href_modifier, use_theme, with_subtle_nav_states};
+use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
+
+use crate::code_block::CodeBlockView;
+use crate::components::ComponentBlockView;
+use crate::directives::DirectiveBlockView;
+use crate::host::{MarkdownHostContext, test_id_prefix, try_use_markdown_host_context};
+use crate::html::{data_slot_mod, focusable_mod, html_data_attrs, on_enter};
+use crate::inlines::InlinesView;
+use crate::math::MathBlockView;
+use crate::recipes::{ProseCx, use_prose_cx};
+use crate::view::{
+    dispatch_anchor_link, dispatch_markdown_link_context, try_use_markdown_callbacks,
+};
+use list::ListView;
+use table::TableView;
+use tasks::task_offsets;
+
+/// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
+#[component]
+pub fn BlocksView(
+    /// Ordered block AST nodes.
+    blocks: Vec<Block>,
+    /// Stable prefix for generated child scope keys and test IDs.
+    scope_prefix: String,
+    /// Number of interactive task checkboxes rendered before these blocks in document order
+    /// (`0` for a document root); nested renderers pass each subtree its exact offset.
+    #[prop(default)]
+    task_base: usize,
+) -> impl View {
+    // Resolve the document's prose slots once for every descendant (no-op inside `MarkdownView`).
+    let _ = use_prose_cx();
+    let bases = task_offsets(task_base, blocks.iter().map(slice::from_ref));
+    let children: Vec<AnyView> = blocks
+        .into_iter()
+        .zip(bases)
+        .enumerate()
+        .map(|(idx, (block, base))| {
+            AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}"), base))
+        })
+        .collect();
+    Node::new()
+        .style(move || {
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_col()
+                .gap(use_theme().scaled_control_px(14.0))
+        })
+        .children(children)
+}
+
+#[component]
+fn BlockView(block: Block, scope_key: String, task_base: usize) -> impl View {
+    if let Some(custom) = try_use_markdown_callbacks().and_then(|c| c.render_custom_block(&block)) {
+        return custom;
+    }
+    let prose = use_prose_cx();
+
+    match block {
+        Block::Heading {
+            level,
+            id,
+            content,
+            text,
+            ..
+        } => heading_view(level, id, content, text, &prose),
+        Block::Paragraph { content, .. } => AnyView::new(
+            Node::new()
+                .data_slot("md-paragraph")
+                .class(prose.class(|s| &s.slots.paragraph))
+                .child(
+                    InlinesView::new(content)
+                        .font_size(move || use_theme().typography.docs_body.size.round() as u32)
+                        .line_height(move || Some(use_theme().typography.docs_body.line_height)),
+                ),
+        ),
+        Block::CodeBlock(cb) => AnyView::new(CodeBlockView::new(cb, scope_key)),
+        Block::Math { latex, .. } => AnyView::new(MathBlockView::new(latex, scope_key)),
+        Block::List {
+            ordered,
+            start,
+            items,
+            ..
+        } => AnyView::new(ListView::new(ordered, start, items, scope_key, task_base)),
+        Block::Table {
+            alignments,
+            headers,
+            rows,
+            ..
+        } => AnyView::new(TableView::new(alignments, headers, rows, scope_key)),
+        Block::Blockquote { blocks, .. } => AnyView::new(
+            Node::new()
+                .data_slot("md-blockquote")
+                .aria(AriaProps::new().role(AriaRole::Region))
+                .class(prose.class(|s| &s.slots.blockquote))
+                .child(
+                    Node::new()
+                        .data_slot("md-blockquote-accent")
+                        .class(prose.class(|s| &s.slots.blockquote_accent)),
+                )
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_grow(1.0)
+                                .min_width_px(0.0)
+                                .flex_col()
+                                .gap(8.0),
+                        )
+                        .child(
+                            BlocksView::new(blocks, format!("{scope_key}-bq")).task_base(task_base),
+                        ),
+                ),
+        ),
+        Block::ThematicBreak { .. } => AnyView::new(
+            Separator::new()
+                .with(data_slot_mod("md-thematic-break"))
+                .class(prose.class(|s| &s.slots.thematic_break)),
+        ),
+        Block::Directive(dir) => {
+            AnyView::new(DirectiveBlockView::new(dir, scope_key).task_base(task_base))
+        }
+        Block::Component(comp) => {
+            AnyView::new(ComponentBlockView::new(comp, scope_key).task_base(task_base))
+        }
+    }
+}
+
+/// Heading `#` anchor link (`H2` / `H3`): press, `Enter`, and context-menu dispatch.
+fn heading_anchor(
+    id: &str,
+    heading_text: &str,
+    prefix: &str,
+    host: Option<MarkdownHostContext>,
+) -> Node {
+    let anchor_href = format!("#{id}");
+    let ctx_href = anchor_href.clone();
+    let ctx_label = heading_text.to_owned();
+    let anchor_id = id.to_owned();
+    let activate = move || dispatch_anchor_link(host.as_ref(), &anchor_id);
+    let press = activate.clone();
+    let node = Node::new()
+        .test_id(format!("{prefix}-heading-anchor-{id}"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Link)
+                .label(format!("Link to {heading_text}")),
+        )
+        .with(focusable_mod())
+        .with(link_href_modifier(anchor_href))
+        .style(move || {
+            let theme = use_theme();
+            with_subtle_nav_states(
+                TypedStyle::new()
+                    .padding_xy(5.0, 2.0)
+                    .radius(4.0)
+                    .flex_shrink(0.0)
+                    .user_select(UserSelect::None),
+                &theme,
+                false,
+            )
+        })
+        .on_press(move |_| press())
+        .on_context_menu(move |cx| {
+            dispatch_markdown_link_context(&ctx_href, &ctx_label, cx.event().x(), cx.event().y());
+        })
+        .child(Text("#").style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.body.size)
+                .font_weight(600)
+                .color(theme.text.secondary)
+        }));
+    on_enter(node, activate)
+}
+
+fn heading_view(
+    level: u8,
+    id: String,
+    content: Vec<Inline>,
+    heading_text: String,
+    prose: &ProseCx,
+) -> AnyView {
+    let host = try_use_markdown_host_context();
+    let prefix = test_id_prefix();
+    let clamped = level.clamp(1, 6);
+    let is_toc_heading = clamped == 2 || clamped == 3;
+    let anchor_view =
+        is_toc_heading.then(|| heading_anchor(&id, &heading_text, prefix, host.clone()));
+    let sep_view = (clamped == 2).then(Separator::new);
+    let class = if clamped <= 2 {
+        prose.class(|s| &s.major_heading)
+    } else {
+        prose.class(|s| &s.slots.heading)
+    };
+
+    let mut container = Node::new()
+        .test_id(format!("{prefix}-heading-{id}"))
+        .debug_id(id.clone())
+        .data_slot("md-heading")
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Heading)
+                .label(heading_text)
+                .level(clamped),
+        )
+        .class(class);
+    if is_toc_heading {
+        container = container
+            .with(html_data_attrs(vec![(
+                format!("{prefix}-heading-id"),
+                id.clone(),
+            )]))
+            .on_layout(move |cx| {
+                if let Some(h) = host.as_ref() {
+                    h.on_heading_layout(&id, cx.event().y());
+                }
+            });
+    }
+    AnyView::new(
+        container
+            .child(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_row()
+                            .align_items(FlexAlign::Center)
+                            .gap(6.0),
+                    )
+                    .child(
+                        Node::new()
+                            .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                            .child(
+                                InlinesView::new(content)
+                                    .font_size(move || {
+                                        let theme = use_theme();
+                                        let sz = match clamped {
+                                            1 => theme.typography.display_sm.size,
+                                            2 => theme.typography.heading.size,
+                                            3 => theme.typography.title.size,
+                                            4 => theme.typography.docs_body.size,
+                                            5 => theme.typography.body.size,
+                                            _ => theme.typography.ui.size,
+                                        };
+                                        sz.round() as u32
+                                    })
+                                    .bold(true),
+                            ),
+                    )
+                    .child(anchor_view),
+            )
+            .child(sep_view),
+    )
+}

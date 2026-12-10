@@ -78,6 +78,19 @@ pub fn text_node(store: &NodeStore, text: &str) -> NodeId {
         .unwrap_or_else(|| panic!("expected a text run `{text}`"))
 }
 
+/// First code text run starting with `token`: the token run itself with a syntax highlighter
+/// (`highlight-core`), or the whole plain line run without one.
+pub fn code_run(store: &NodeStore, token: &str) -> NodeId {
+    dfs(store)
+        .into_iter()
+        .find(|&id| {
+            store
+                .try_row::<TextContent>(id)
+                .is_some_and(|t| t.text().starts_with(token))
+        })
+        .unwrap_or_else(|| panic!("expected a code run starting with `{token}`"))
+}
+
 /// Nearest ancestor-or-self of `id` satisfying `pred`.
 pub fn ancestor_where(
     store: &NodeStore,

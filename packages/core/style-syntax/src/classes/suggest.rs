@@ -325,6 +325,7 @@ const KNOWN_COLOR_TOKENS: &[&str] = &[
     "secondary-foreground",
     "accent",
     "accent-foreground",
+    "accent-border",
     "destructive",
     "destructive-foreground",
     "destructive-subtle",

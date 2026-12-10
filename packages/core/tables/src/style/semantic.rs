@@ -130,11 +130,13 @@ pub enum SemanticColor {
     Input = 42,
     /// Keyboard focus ring color.
     Ring = 43,
+    /// Accent-tinted container or control border paired with [`Self::Accent`] fills.
+    AccentBorder = 44,
 }
 
 impl SemanticColor {
     /// Total number of built-in semantic color roles.
-    pub const COUNT: usize = 44;
+    pub const COUNT: usize = 45;
 
     /// All built-in semantic color roles in index order.
     pub const ALL: [Self; Self::COUNT] = [
@@ -182,6 +184,7 @@ impl SemanticColor {
         Self::BorderStrong,
         Self::Input,
         Self::Ring,
+        Self::AccentBorder,
     ];
 
     /// Dense array index (`0..Self::COUNT`).
@@ -236,6 +239,7 @@ impl SemanticColor {
         "border-strong",
         "input",
         "ring",
+        "accent-border",
     ];
 
     /// Canonical kebab-case token name (e.g. `"primary-foreground"`).

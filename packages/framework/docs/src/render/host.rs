@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use nativeview_island::IslandTrigger;
 use nativeview_markdown::{
-    provide_markdown_host_context, DefaultInlineCodeView, MarkdownHost, MarkdownHostContext,
-    ResolvedMarkdownImage, ResolvedMarkdownLink,
+    provide_markdown_host_context, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage,
+    ResolvedMarkdownLink,
 };
 use nativeview_mdx::{Block, CodeHighlighter};
-use nativeview_view::{component, AnyView, Match, Prop, View};
+use nativeview_view::{component, AnyView, Prop, View};
 
 use crate::api_view::ApiInlineCodeLink;
 use crate::render::live_demo::LiveDemoView;
@@ -90,71 +90,59 @@ impl MarkdownHost for DocsMarkdownHost {
         }
     }
 
+    fn test_id_prefix(&self) -> &'static str {
+        "docs"
+    }
+
+    fn inline_code_revision(&self) -> u64 {
+        self.state.signals.api_index_rev().get()
+    }
+
+    /// Links inline code that resolves to an API item; any other code stays a plain run inside
+    /// the paragraph text. Paragraphs re-render on `api_index_rev`, so code upgrades to a link
+    /// once the API index loads.
     fn render_inline_code(&self, code: &str, font_size: Prop<u32>) -> Option<AnyView> {
-        let state = self.state;
-        let code_owned = code.to_owned();
-        let font_size = font_size.into_copy();
-        Some(AnyView::new(Match::new(
-            move || state.signals.api_index_rev().get(),
-            move |_: &u64| {
-                let resolved = state.with_untracked(|s| {
-                    let content_route = s.config.content_route_for(s.active_route.as_str());
-                    let preferred = content_route
-                        .as_deref()
-                        .and_then(|cr| s.api_index.preferred_crate_for_route(cr));
-                    s.api_index
-                        .resolve_inline_code(&code_owned, preferred)
-                        .filter(|link| {
-                            !(content_route.as_deref() == Some(link.route.as_str())
-                                && link.anchor.is_none())
-                        })
-                        .map(|link| {
-                            let target_route = s.config.docs_route_for_content(&link.route);
-                            let href = match &link.anchor {
-                                Some(a) => {
-                                    format!("{}#{a}", s.config.resolve_href(target_route.as_str()))
-                                }
-                                None => s.config.resolve_href(target_route.as_str()),
-                            };
-                            (
-                                link.item.kind,
-                                link.display_path,
-                                link.signature.to_owned(),
-                                link.summary.to_owned(),
-                                target_route,
-                                link.anchor,
-                                href,
-                            )
-                        })
-                });
-                if let Some((
-                    kind,
-                    display_path,
-                    signature,
-                    summary,
-                    target_route,
-                    anchor,
-                    href,
-                )) = resolved
-                {
-                    AnyView::new(ApiInlineCodeLink::new(
-                        code_owned.clone(),
-                        move || font_size.get(),
-                        kind,
-                        display_path,
-                        signature,
-                        summary,
-                        target_route,
-                        anchor,
-                        href,
-                    ))
-                } else {
-                    AnyView::new(DefaultInlineCodeView::new(
-                        code_owned.clone(),
-                        move || font_size.get(),
-                    ))
-                }
-            },
+        let (kind, display_path, signature, summary, target_route, anchor, href) =
+            self.state.with_untracked(|s| {
+                let content_route = s.config.content_route_for(s.active_route.as_str());
+                let preferred = content_route
+                    .as_deref()
+                    .and_then(|cr| s.api_index.preferred_crate_for_route(cr));
+                s.api_index
+                    .resolve_inline_code(code, preferred)
+                    .filter(|link| {
+                        !(content_route.as_deref() == Some(link.route.as_str())
+                            && link.anchor.is_none())
+                    })
+                    .map(|link| {
+                        let target_route = s.config.docs_route_for_content(&link.route);
+                        let href = match &link.anchor {
+                            Some(a) => {
+                                format!("{}#{a}", s.config.resolve_href(target_route.as_str()))
+                            }
+                            None => s.config.resolve_href(target_route.as_str()),
+                        };
+                        (
+                            link.item.kind,
+                            link.display_path,
+                            link.signature.to_owned(),
+                            link.summary.to_owned(),
+                            target_route,
+                            link.anchor,
+                            href,
+                        )
+                    })
+            })?;
+        Some(AnyView::new(ApiInlineCodeLink::new(
+            code.to_owned(),
+            font_size,
+            kind,
+            display_path,
+            signature,
+            summary,
+            target_route,
+            anchor,
+            href,
         )))
     }
 

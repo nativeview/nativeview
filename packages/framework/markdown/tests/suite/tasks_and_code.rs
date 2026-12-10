@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{FrameId, NodeId};
-use nativeview_engine::StoreBackend;
 use nativeview_markdown::{
     MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
 };
@@ -17,8 +16,8 @@ use nativeview_tables::tables::{
 };
 
 use crate::rich_text_support::{
-    all_by_test_id, dfs, effective_user_select, key_down, mount, mount_markdown, own_user_select,
-    paragraph_root_of, press,
+    all_by_test_id, ancestor_where, code_run, dfs, effective_user_select, key_down, mount,
+    mount_markdown, own_user_select, paragraph_root_of, press,
 };
 
 type Toggles = Rc<RefCell<Vec<(usize, bool)>>>;
@@ -185,7 +184,7 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
     let (surface, backend) = mount(320.0, || MarkdownView::new(CODE.to_owned()));
     let store = surface.store();
 
-    let line_roots = all_by_test_id(store, "docs-code-tokens");
+    let line_roots = all_by_test_id(store, "md-code-tokens");
     assert_eq!(line_roots.len(), 2);
     for &root in &line_roots {
         assert!(
@@ -194,8 +193,13 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
         );
         assert_eq!(own_user_select(store, root), UserSelect::Text);
     }
-    assert_eq!(paragraph_root_of(store, "let"), line_roots[0]);
-    assert_eq!(paragraph_root_of(store, "fn"), line_roots[1]);
+    let line_root = |token| {
+        ancestor_where(store, code_run(store, token), |id| {
+            store.is_inline_context_root(id)
+        })
+    };
+    assert_eq!(line_root("let"), Some(line_roots[0]));
+    assert_eq!(line_root("fn"), Some(line_roots[1]));
 
     let numbers = by_slot(store, "md-code-line-number");
     assert_eq!(numbers.len(), 2);
@@ -213,7 +217,7 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
         }
     }
     let copy = store
-        .get_by_test_id("docs-code-copy-md-0")
+        .get_by_test_id("md-code-copy-md-0")
         .expect("copy button");
     assert_eq!(effective_user_select(store, copy), UserSelect::None);
 
@@ -227,9 +231,7 @@ fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
         Some(Overflow::Auto)
     );
 
-    let lines = store
-        .get_by_test_id("docs-code-lines")
-        .expect("lines column");
+    let lines = store.get_by_test_id("md-code-lines").expect("lines column");
     let body_rect = backend.layout_of(body).expect("body rect");
     let lines_rect = backend.layout_of(lines).expect("lines rect");
     assert!(

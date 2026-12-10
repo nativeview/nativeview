@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_island::IslandTrigger;
-use nativeview_mdx::{Block, CodeHighlighter};
+use nativeview_mdx::{Block, CodeHighlighter, is_safe_url};
 use nativeview_reactive::{provide_context, try_use_context};
 use nativeview_view::{AnyView, Prop};
 
@@ -65,11 +65,20 @@ impl ResolvedMarkdownImage {
     }
 }
 
+/// Test-id prefix used when no [`MarkdownHost`] overrides [`MarkdownHost::test_id_prefix`].
+pub const DEFAULT_TEST_ID_PREFIX: &str = "md";
+
 /// Host integration trait implemented by frameworks embedding `nativeview-markdown`.
 ///
 /// Every method has a standalone no-op/passthrough default so hosts only override the hooks they
 /// need.
 pub trait MarkdownHost: 'static {
+    /// Prefix of every stable `test_id` / `data-<prefix>-heading-id` attribute emitted by
+    /// Markdown renderers (`"<prefix>-heading-<id>"`, `"<prefix>-code-block-<key>"`, ...).
+    fn test_id_prefix(&self) -> &'static str {
+        DEFAULT_TEST_ID_PREFIX
+    }
+
     /// Resolves a raw Markdown link URL into an emitted href, hard-nav flag, and optional test id.
     fn resolve_link(&self, raw_href: &str) -> ResolvedMarkdownLink {
         ResolvedMarkdownLink::external(raw_href.to_owned())
@@ -94,9 +103,18 @@ pub trait MarkdownHost: 'static {
     }
 
     /// Optional custom inline-code renderer (e.g. API symbol cross-reference popover links).
-    /// Returning `None` renders the default styled inline code span.
+    /// Returning `None` keeps the default inline code run inside the paragraph text; returning a
+    /// view splits the paragraph around it as an inline widget, so only return `Some` for code
+    /// that actually gets custom rendering.
     fn render_inline_code(&self, _code: &str, _font_size: Prop<u32>) -> Option<AnyView> {
         None
+    }
+
+    /// Reactive revision of the data [`Self::render_inline_code`] resolves against (e.g. an API
+    /// index loaded after mount). Paragraphs containing inline code read it and re-render when it
+    /// changes.
+    fn inline_code_revision(&self) -> u64 {
+        0
     }
 
     /// Returns whether code block `key` is currently marked copied (`None` uses local block state).
@@ -161,6 +179,18 @@ impl MarkdownHostContext {
         Self {
             inner: Rc::new(host),
         }
+    }
+
+    /// Stable test-id prefix of this host.
+    #[inline]
+    pub fn test_id_prefix(&self) -> &'static str {
+        self.inner.test_id_prefix()
+    }
+
+    /// Reactive revision of inline-code override inputs.
+    #[inline]
+    pub fn inline_code_revision(&self) -> u64 {
+        self.inner.inline_code_revision()
     }
 
     /// Resolves a raw Markdown link URL.
@@ -265,4 +295,27 @@ pub fn provide_markdown_host_context(ctx: MarkdownHostContext) {
 #[inline]
 pub fn try_use_markdown_host_context() -> Option<MarkdownHostContext> {
     try_use_context::<MarkdownHostContext>()
+}
+
+/// Test-id prefix of the nearest [`MarkdownHostContext`] (or [`DEFAULT_TEST_ID_PREFIX`]).
+#[must_use]
+pub(crate) fn test_id_prefix() -> &'static str {
+    try_use_markdown_host_context().map_or(DEFAULT_TEST_ID_PREFIX, |h| h.test_id_prefix())
+}
+
+/// Resolves `raw_href` through the nearest host (or as an external passthrough), returning `None`
+/// when either the raw or the host-rewritten href uses an unsafe scheme (`javascript:`,
+/// `vbscript:`, non-raster `data:`), so such targets never become `AriaRole::Link` nodes.
+pub(crate) fn resolve_safe_link(
+    host: Option<&MarkdownHostContext>,
+    raw_href: &str,
+) -> Option<ResolvedMarkdownLink> {
+    if !is_safe_url(raw_href) {
+        return None;
+    }
+    let resolved = host.map_or_else(
+        || ResolvedMarkdownLink::external(raw_href.to_owned()),
+        |h| h.resolve_link(raw_href),
+    );
+    is_safe_url(&resolved.href).then_some(resolved)
 }

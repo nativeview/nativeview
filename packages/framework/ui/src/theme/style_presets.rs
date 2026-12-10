@@ -194,6 +194,7 @@ fn build_shadcn_theme_values(dark: bool) -> ThemeValues {
         tv.colors[SemanticColor::SecondaryForeground.index()] = fg;
         tv.colors[SemanticColor::Accent.index()] = accent;
         tv.colors[SemanticColor::AccentForeground.index()] = accent_fg;
+        tv.colors[SemanticColor::AccentBorder.index()] = border;
         tv.colors[SemanticColor::Border.index()] = border;
         tv.colors[SemanticColor::BorderSubtle.index()] = border_subtle;
         tv.colors[SemanticColor::BorderStrong.index()] = border_strong;
@@ -232,6 +233,7 @@ fn build_shadcn_theme_values(dark: bool) -> ThemeValues {
         tv.colors[SemanticColor::SecondaryForeground.index()] = primary;
         tv.colors[SemanticColor::Accent.index()] = accent;
         tv.colors[SemanticColor::AccentForeground.index()] = accent_fg;
+        tv.colors[SemanticColor::AccentBorder.index()] = border;
         tv.colors[SemanticColor::Border.index()] = border;
         tv.colors[SemanticColor::BorderSubtle.index()] = border_subtle;
         tv.colors[SemanticColor::BorderStrong.index()] = border_strong;
@@ -282,6 +284,7 @@ fn build_soft_theme_values(dark: bool) -> ThemeValues {
         tv.colors[SemanticColor::SecondaryForeground.index()] = fg;
         tv.colors[SemanticColor::Accent.index()] = accent;
         tv.colors[SemanticColor::AccentForeground.index()] = accent_fg;
+        tv.colors[SemanticColor::AccentBorder.index()] = oklch(0.44, 0.09, 278.0);
         tv.colors[SemanticColor::Ring.index()] = primary;
     } else {
         let bg = oklch(0.975, 0.010, 272.0);
@@ -315,6 +318,7 @@ fn build_soft_theme_values(dark: bool) -> ThemeValues {
         tv.colors[SemanticColor::SecondaryForeground.index()] = fg;
         tv.colors[SemanticColor::Accent.index()] = accent;
         tv.colors[SemanticColor::AccentForeground.index()] = accent_fg;
+        tv.colors[SemanticColor::AccentBorder.index()] = oklch(0.78, 0.08, 278.0);
         tv.colors[SemanticColor::Ring.index()] = primary;
     }
 

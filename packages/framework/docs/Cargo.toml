@@ -29,14 +29,12 @@ nativeview-reactive = { workspace = true }
 nativeview-router = { version = "0.1.0", path = "../router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
-nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-timer = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
-nativeview-web-html = { workspace = true, features = ["view"] }
 
 [dev-dependencies]
 nativeview-accessibility = { workspace = true }
@@ -50,6 +48,7 @@ nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

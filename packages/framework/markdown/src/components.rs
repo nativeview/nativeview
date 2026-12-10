@@ -15,7 +15,37 @@ use crate::blocks::BlocksView;
 use crate::directives::{
     render_demo_block, CalloutView, CardsGridView, StepsView, TabsDirectiveView,
 };
+use crate::host::test_id_prefix;
 use crate::html::html_semantic;
+
+const TAB: &str = "Tab";
+const STEP: &str = "Step";
+const CARD: &str = "Card";
+
+/// Child block lists [`ComponentBlockView`] renders for `comp`, in document order (task
+/// numbering counts exactly these). Demo fallbacks render only when `demo_fallback` is set.
+pub(crate) fn rendered_component_children(
+    comp: &ComponentNode,
+    demo_fallback: bool,
+) -> Vec<&[Block]> {
+    let named = |name: &str| -> Vec<&[Block]> {
+        comp.children
+            .iter()
+            .filter_map(|child| match child {
+                Block::Component(c) if c.name == name => Some(c.children.as_slice()),
+                _ => None,
+            })
+            .collect()
+    };
+    match comp.name.as_str() {
+        "Tabs" => named(TAB),
+        "Steps" => named(STEP),
+        "Cards" => named(CARD),
+        "LiveDemo" | "Demo" if !demo_fallback => Vec::new(),
+        "Badge" | "Kbd" => Vec::new(),
+        _ => vec![comp.children.as_slice()],
+    }
+}
 
 /// Renders a block-level declarative `<Component ... />` MDX tag.
 #[component]
@@ -24,6 +54,9 @@ pub fn ComponentBlockView(
     comp: ComponentNode,
     /// Stable scope key for child test IDs.
     scope_key: String,
+    /// Task checkboxes rendered before this component in document order.
+    #[prop(default)]
+    task_base: usize,
 ) -> impl View {
     match comp.name.as_str() {
         "Callout" => {
@@ -31,7 +64,9 @@ pub fn ComponentBlockView(
                 .map(CalloutKind::parse)
                 .unwrap_or(CalloutKind::Info);
             let title = prop_str(&comp, "title").map(str::to_string);
-            AnyView::new(CalloutView::new(kind, title, comp.children, scope_key))
+            AnyView::new(
+                CalloutView::new(kind, title, comp.children, scope_key).task_base(task_base),
+            )
         }
         "Tabs" => {
             let group = prop_str(&comp, "id")
@@ -43,7 +78,7 @@ pub fn ComponentBlockView(
                 .children
                 .into_iter()
                 .filter_map(|child| match child {
-                    Block::Component(tab) if tab.name == "Tab" => {
+                    Block::Component(tab) if tab.name == TAB => {
                         let label = prop_str(&tab, "label")
                             .or_else(|| prop_str(&tab, "value"))
                             .unwrap_or("Tab")
@@ -57,7 +92,7 @@ pub fn ComponentBlockView(
                     _ => None,
                 })
                 .collect();
-            AnyView::new(TabsDirectiveView::new(items, group, default_label))
+            AnyView::new(TabsDirectiveView::new(items, group, default_label).task_base(task_base))
         }
         "Steps" => {
             let start = prop_int(&comp, "start")
@@ -67,7 +102,7 @@ pub fn ComponentBlockView(
                 .children
                 .into_iter()
                 .filter_map(|child| match child {
-                    Block::Component(step) if step.name == "Step" => Some(StepItem {
+                    Block::Component(step) if step.name == STEP => Some(StepItem {
                         title: prop_str(&step, "title").unwrap_or("Step").to_string(),
                         blocks: step.children,
                         line: step.pos.line,
@@ -75,14 +110,14 @@ pub fn ComponentBlockView(
                     _ => None,
                 })
                 .collect();
-            AnyView::new(StepsView::new(items, start, scope_key))
+            AnyView::new(StepsView::new(items, start, scope_key).task_base(task_base))
         }
         "Cards" => {
             let items: Vec<CardItem> = comp
                 .children
                 .into_iter()
                 .filter_map(|child| match child {
-                    Block::Component(card) if card.name == "Card" => Some(CardItem {
+                    Block::Component(card) if card.name == CARD => Some(CardItem {
                         title: prop_str(&card, "title").unwrap_or("Card").to_string(),
                         href: prop_str(&card, "href").map(str::to_string),
                         description: prop_str(&card, "description").map(str::to_string),
@@ -93,7 +128,7 @@ pub fn ComponentBlockView(
                     _ => None,
                 })
                 .collect();
-            AnyView::new(CardsGridView::new(items, scope_key))
+            AnyView::new(CardsGridView::new(items, scope_key).task_base(task_base))
         }
         "Card" => {
             let item = CardItem {
@@ -104,7 +139,7 @@ pub fn ComponentBlockView(
                 blocks: comp.children,
                 line: comp.pos.line,
             };
-            AnyView::new(CardsGridView::new(vec![item], scope_key))
+            AnyView::new(CardsGridView::new(vec![item], scope_key).task_base(task_base))
         }
         "LiveDemo" | "Demo" => {
             let id = prop_str(&comp, "id").unwrap_or("demo").to_string();
@@ -122,6 +157,7 @@ pub fn ComponentBlockView(
                 code_override,
                 comp.children,
                 scope_key,
+                task_base,
             )
         }
         "CodeGroup" => {
@@ -151,11 +187,10 @@ pub fn ComponentBlockView(
                     },
                 })
                 .collect();
-            AnyView::new(TabsDirectiveView::new(
-                items,
-                format!("{scope_key}-codegroup"),
-                default_label,
-            ))
+            AnyView::new(
+                TabsDirectiveView::new(items, format!("{scope_key}-codegroup"), default_label)
+                    .task_base(task_base),
+            )
         }
         "ApiTable" => {
             let title = prop_str(&comp, "title").map(str::to_string);
@@ -179,7 +214,7 @@ pub fn ComponentBlockView(
             });
             AnyView::new(
                 Node::new()
-                    .test_id(format!("docs-api-table-{scope_key}"))
+                    .test_id(format!("{}-api-table-{scope_key}", test_id_prefix()))
                     .style(move || {
                         let theme = use_theme();
                         TypedStyle::new()
@@ -194,7 +229,10 @@ pub fn ComponentBlockView(
                     })
                     .child(title_view)
                     .child(caption_view)
-                    .child(BlocksView::new(comp.children, format!("{scope_key}-api"))),
+                    .child(
+                        BlocksView::new(comp.children, format!("{scope_key}-api"))
+                            .task_base(task_base),
+                    ),
             )
         }
         "Badge" | "Kbd" => AnyView::new(InlineComponentView::new(comp)),
@@ -220,7 +258,10 @@ pub fn ComponentBlockView(
                             .font_weight(600)
                             .color(theme.text.secondary)
                     }))
-                    .child(BlocksView::new(comp.children, format!("{scope_key}-comp"))),
+                    .child(
+                        BlocksView::new(comp.children, format!("{scope_key}-comp"))
+                            .task_base(task_base),
+                    ),
             )
         }
     }

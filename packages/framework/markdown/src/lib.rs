@@ -47,13 +47,13 @@ pub use editor::{
 };
 pub use host::{
     provide_markdown_host_context, try_use_markdown_host_context, MarkdownHost,
-    MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink,
+    MarkdownHostContext, ResolvedMarkdownImage, ResolvedMarkdownLink, DEFAULT_TEST_ID_PREFIX,
 };
 pub use html::{
     data_slot_mod, focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod,
     html_semantic, scroll_y,
 };
-pub use inlines::{inlines_plain_text, DefaultInlineCodeView, InlinesView};
+pub use inlines::{inlines_plain_text, InlinesView};
 pub use math::{InlineMathView, MathBlockView};
 pub use recipes::{
     try_use_markdown_recipe_theme, use_markdown_recipe_theme, CalloutRecipe, CalloutRecipeProps,
@@ -67,6 +67,6 @@ pub use recipes::{
 pub use theme::{callout_tone, syntax_color, CalloutTone};
 pub use view::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    StreamingMarkdownHandle, StreamingMarkdownView,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    MarkdownToggleTaskCallback, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
 };
