@@ -136,5 +136,48 @@ final class BoxShapeAndEffectsTest {
         } finally {
             BoxShapeNative.setTestBackend(null);
         }
+
+        // Hostile truncation counts beyond MAX_OUT_* are rejected without allocating.
+        final int[] hostileCalls = { 0 };
+        final int[][] hostile = { { BoxShapeNative.MAX_OUT_VERBS + 1, 8 }, { 8, BoxShapeNative.MAX_OUT_COORDS + 1 },
+                { Integer.MAX_VALUE, Integer.MAX_VALUE } };
+        for (final int[] need : hostile) {
+            BoxShapeNative.setTestBackend(new BoxShapeNative.Backend() {
+                @Override
+                public int resolveBoxShape(
+                        byte[] shapeBytes, float x, float y, float w, float h, float insetPx,
+                        byte[] outVerbs, float[] outCoords, int[] outCounts) {
+                    hostileCalls[0]++;
+                    outCounts[0] = need[0];
+                    outCounts[1] = need[1];
+                    return BoxShapeNative.STATUS_TRUNCATED;
+                }
+
+                @Override
+                public boolean boxShapeContainsPoint(byte[] shapeBytes, float px, float py, float w, float h) {
+                    return false;
+                }
+            });
+            try {
+                hostileCalls[0] = 0;
+                c.that(!new BoxShapeNative.Scratch().resolve(capsule, 0f, 0f, 10f, 10f, 0f, noopSink()),
+                        "over-cap truncation rejected");
+                c.eq(hostileCalls[0], 1, "over-cap truncation never retries");
+            } finally {
+                BoxShapeNative.setTestBackend(null);
+            }
+        }
+        c.eq(BoxShapeNative.grownCapacity(128, 140, 1 << 20), 256, "grow doubles");
+        c.eq(BoxShapeNative.grownCapacity(128, 1000, 1 << 20), 1000, "grow to need");
+        c.eq(BoxShapeNative.grownCapacity(1 << 30, 1 << 20, 1 << 20), 1 << 20, "grow clamps without overflow");
+    }
+
+    private static BoxShapeNative.PathSink noopSink() {
+        return new BoxShapeNative.PathSink() {
+            @Override public void moveTo(float x, float y) {}
+            @Override public void lineTo(float x, float y) {}
+            @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) {}
+            @Override public void close() {}
+        };
     }
 }

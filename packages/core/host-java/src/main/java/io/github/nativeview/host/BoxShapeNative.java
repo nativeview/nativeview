@@ -37,6 +37,10 @@ public final class BoxShapeNative {
 
     private static final int INITIAL_VERBS = 128;
     private static final int INITIAL_COORDS = 512;
+    /** Upper bound on resolved verbs; larger truncation requests are rejected, never allocated. */
+    public static final int MAX_OUT_VERBS = 1 << 20;
+    /** Upper bound on resolved coordinates; mirrors {@code kMaxOutCoords} in {@code jni/BoxShape.cpp}. */
+    public static final int MAX_OUT_COORDS = 1 << 22;
 
     /** Zero-allocation callback sink for resolved cubic Bézier path verbs. */
     public interface PathSink extends ClipGeometry.PathSink {
@@ -137,9 +141,13 @@ public final class BoxShapeNative {
             if (status == STATUS_TRUNCATED) {
                 final int needV = counts[0];
                 final int needC = counts[1];
-                if (needV < 0 || needC < 0) return false;
-                if (needV > verbs.length) verbs = new byte[Math.max(needV, verbs.length * 2)];
-                if (needC > coords.length) coords = new float[Math.max(needC, coords.length * 2)];
+                if (needV < 0 || needC < 0 || needV > MAX_OUT_VERBS || needC > MAX_OUT_COORDS) {
+                    return false;
+                }
+                if (needV > verbs.length) verbs = new byte[grownCapacity(verbs.length, needV, MAX_OUT_VERBS)];
+                if (needC > coords.length) {
+                    coords = new float[grownCapacity(coords.length, needC, MAX_OUT_COORDS)];
+                }
                 status = invokeResolve(shapeBytes, x, y, w, h, insetPx, verbs, coords, counts);
             }
             if (status != STATUS_OK) return false;
@@ -186,6 +194,11 @@ public final class BoxShapeNative {
             }
             return true;
         }
+    }
+
+    /** Doubles {@code current} (without {@code int} overflow) up to {@code cap}, at least {@code need}. */
+    static int grownCapacity(int current, int need, int cap) {
+        return (int) Math.min((long) cap, Math.max((long) need, (long) current * 2L));
     }
 
     private static final ThreadLocal<Scratch> THREAD_SCRATCH = ThreadLocal.withInitial(Scratch::new);

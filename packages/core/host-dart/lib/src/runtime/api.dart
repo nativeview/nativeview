@@ -297,6 +297,19 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
   static const int _initialCoords = 512;
   static const int _maxShapeBytes = 65536 * 4;
 
+  /// Upper bound on resolved verbs; larger truncation requests are rejected, never allocated.
+  static const int maxOutVerbs = 1 << 20;
+
+  /// Upper bound on resolved coordinates (mirrors `kMaxOutCoords` in `host-java/jni/BoxShape.cpp`).
+  static const int maxOutCoords = 1 << 22;
+
+  /// Doubles [current] up to [cap], at least [need].
+  static int _grown(int current, int need, int cap) {
+    final doubled = current * 2;
+    final next = need > doubled ? need : doubled;
+    return next > cap ? cap : next;
+  }
+
   final RuntimeApi _api;
 
   ffi.Pointer<ffi.Uint8> _shapeBuf = NativeHeap.zeroed<ffi.Uint8>(_initialShapeBytes);
@@ -332,9 +345,14 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
     return true;
   }
 
-  void _growOutput(int needVerbs, int needCoords) {
+  /// Grows the output scratch to hold [needVerbs] / [needCoords]; `false` when either exceeds
+  /// [maxOutVerbs] / [maxOutCoords] (a hostile or corrupt shape), leaving the scratch untouched.
+  bool _growOutput(int needVerbs, int needCoords) {
+    if (needVerbs < 0 || needCoords < 0 || needVerbs > maxOutVerbs || needCoords > maxOutCoords) {
+      return false;
+    }
     if (needVerbs > _verbCap) {
-      final nextCap = needVerbs > _verbCap * 2 ? needVerbs : _verbCap * 2;
+      final nextCap = _grown(_verbCap, needVerbs, maxOutVerbs);
       final next = NativeHeap.zeroed<ffi.Uint8>(nextCap);
       NativeHeap.free(_verbs);
       _verbs = next;
@@ -342,13 +360,14 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
       _verbView = _verbs.asTypedList(_verbCap);
     }
     if (needCoords > _coordCap) {
-      final nextCap = needCoords > _coordCap * 2 ? needCoords : _coordCap * 2;
+      final nextCap = _grown(_coordCap, needCoords, maxOutCoords);
       final next = NativeHeap.zeroed<ffi.Float>(nextCap * 4);
       NativeHeap.free(_coords);
       _coords = next;
       _coordCap = nextCap;
       _coordView = _coords.asTypedList(_coordCap);
     }
+    return true;
   }
 
   @override
@@ -372,7 +391,7 @@ final class BoxShapeFfiResolver implements NvBoxShapeResolver {
     if (status == 2) {
       final needV = _counts[0];
       final needC = _counts[1];
-      _growOutput(needV, needC);
+      if (!_growOutput(needV, needC)) return false;
       status = _api.boxShapeResolve(
         _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
         _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,

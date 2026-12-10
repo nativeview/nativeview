@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdint>
+#include <new>
 #include <vector>
 
 namespace {
@@ -38,7 +39,12 @@ bool read_shape_bytes(JNIEnv* env, jbyteArray arr, uint8_t* stack_buf, std::vect
   const uint32_t ulen = static_cast<uint32_t>(len);
   uint8_t* dst = stack_buf;
   if (ulen > kStackShapeBytes) {
-    heap_buf.resize(ulen);
+    // `noexcept` would turn an escaping `std::bad_alloc` into `std::terminate`; report failure.
+    try {
+      heap_buf.resize(ulen);
+    } catch (const std::bad_alloc&) {
+      return false;
+    }
     dst = heap_buf.data();
   }
   env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(dst));
@@ -112,8 +118,16 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_BoxShapeNative_resolveBoxS
   // enough, resolve once more into exact-sized heap buffers so the caller avoids an extra JNI hop.
   if (out_verbs != nullptr && out_coords != nullptr && verb_count <= verb_cap && coord_count <= coord_cap &&
       verb_count <= kMaxOutVerbs && coord_count <= kMaxOutCoords) {
-    std::vector<uint8_t> verbs(verb_count);
-    std::vector<float> coords(coord_count);
+    std::vector<uint8_t> verbs;
+    std::vector<float> coords;
+    try {
+      verbs.resize(verb_count);
+      coords.resize(coord_count);
+    } catch (const std::bad_alloc&) {
+      // Exceptions must never unwind through the JNI frame; report the required sizes instead so
+      // the Java caller can retry (or give up) without the process aborting.
+      return write_counts(env, out_counts, verb_count, coord_count) ? 2 : 0;
+    }
     uint32_t final_v = 0u;
     uint32_t final_c = 0u;
     const uint8_t retry = nv_box_shape_resolve(

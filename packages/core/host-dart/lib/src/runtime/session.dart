@@ -116,7 +116,11 @@ final class RuntimeSession {
   bool _inScene = false;
 
   /// Reusable native-scratch `nv_box_shape_*` resolver owned by this session (freed on [dispose]).
-  BoxShapeFfiResolver get boxShapes => _boxShapes ??= BoxShapeFfiResolver(api);
+  /// Throws [StateError] after [dispose]: a resolver created then would leak its native scratch.
+  BoxShapeFfiResolver get boxShapes {
+    _live;
+    return _boxShapes ??= BoxShapeFfiResolver(api);
+  }
 
   /// Validated reader of the last acquired view and the view bytes it was built from: an
   /// unchanged publication (same frame id, slab pointers, and counts) reuses it, so repeated
@@ -616,9 +620,7 @@ final class RuntimeSession {
     if (_inScene) {
       throw StateError('RuntimeSession.dispose inside withScene');
     }
-    if (_handle.address == 0) {
-      return;
-    }
+    if (_handle.address == 0) return;
     _reader = null;
     // Unregister first, so no new wake targets the listener; `destroy` then drains in-flight
     // wake callbacks before freeing, so only after it can the native trampoline close without a
@@ -637,10 +639,8 @@ final class RuntimeSession {
     api.destroy(_handle);
     _handle = ffi.nullptr;
     _closeParagraphMeasurer();
-    _wake?.close();
-    _wake = null;
-    _intrinsicSize?.close();
-    _intrinsicSize = null;
+    _wake?.close(); _wake = null;
+    _intrinsicSize?.close(); _intrinsicSize = null;
     _appLibrary = null;
     NativeHeap.free(_scratch);
     _bytes.free(); _events.free(); _leafTextBuf.free();

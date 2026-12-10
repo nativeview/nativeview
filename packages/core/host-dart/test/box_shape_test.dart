@@ -28,6 +28,10 @@ void main() {
   } finally {
     session.dispose();
   }
+  // A disposed session must not lazily allocate a resolver (its native scratch would leak).
+  final fresh = RuntimeSession(api, width: 10, height: 10, scaleFactor: 1)..dispose();
+  c.throwsA<StateError>(() => fresh.boxShapes, 'boxShapes after dispose throws');
+  c.throwsA<StateError>(() => session.boxShapes, 'boxShapes after dispose of a used session throws');
   c.failures.forEach(stderr.writeln);
   stdout.writeln('nativeview_host box_shape ffi: ${c.passed} checks passed, ${c.failed} failed');
   if (c.failed != 0) exitCode = 1;
