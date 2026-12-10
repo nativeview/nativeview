@@ -17,6 +17,7 @@ import {
   isValidTrigger,
   isValidUri,
   pushConfigError,
+  replyTextOf,
   requestError,
   singleLine,
 } from './validate.js';
@@ -195,3 +196,23 @@ function setGlobalPushStack() {
   const container = { addEventListener() {}, removeEventListener() {}, startMessages() {}, getRegistration: async () => undefined, ready: new Promise(() => {}) };
   setGlobal('navigator', { serviceWorker: container });
 }
+
+test('truncation cuts on a code point boundary, keeps real U+FFFD and U+FEFF, and normalizes lone surrogates', () => {
+  const max = P.maxNotificationReplyBytes;
+  const utf8 = (s) => new TextEncoder().encode(s).length;
+  // A U+FFFD the user typed survives both below the cap and right at a cut.
+  assert.equal(replyTextOf('ok �'), 'ok �');
+  assert.equal(replyTextOf(`${'a'.repeat(max - 3)}�é`), `${'a'.repeat(max - 3)}�`);
+  // A cut inside a 2-byte / 4-byte sequence backs up to the lead byte.
+  assert.equal(replyTextOf(`${'a'.repeat(max - 1)}é`), 'a'.repeat(max - 1));
+  assert.equal(replyTextOf(`${'a'.repeat(max - 2)}\u{1F600}`), 'a'.repeat(max - 2));
+  assert.ok(utf8(replyTextOf('\u{1F600}'.repeat(max))) <= max);
+  // Lone surrogates (invalid in a Rust `String`) become U+FFFD below the cap too.
+  assert.equal(replyTextOf('a\uD800b'), 'a�b');
+  assert.equal(replyTextOf('\uDC00'), '�');
+  assert.equal(singleLine('x\uD83D', 16), 'x�');
+  // A leading U+FEFF is text, not a byte order mark.
+  assert.equal(replyTextOf('﻿hi'), '﻿hi');
+  const body = P.maxNotificationBodyBytes;
+  assert.equal(bodyText(`﻿${'b'.repeat(body)}`, body), `﻿${'b'.repeat(body - 3)}`);
+});

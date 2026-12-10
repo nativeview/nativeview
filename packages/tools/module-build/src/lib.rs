@@ -97,6 +97,11 @@ use std::env;
 use std::path::Path;
 use std::process::Command;
 
+mod headers;
+
+use headers::core_build;
+pub use headers::core_include_dir;
+
 /// Configuration for compiling an Apple Objective-C core (`.m`) on `macos` / `ios`.
 ///
 /// Passed to [`compile_apple_core`].
@@ -343,49 +348,6 @@ pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
 
 fn target_os() -> String {
     env::var("CARGO_CFG_TARGET_OS").unwrap_or_default()
-}
-
-/// The `include/` directory of the portable C11 core runtime headers every module OS core may
-/// include: `<nv/host/api.h>`, `<nv/host/xxh64.h>`, `<nv/generated/nv_abi.generated.h>`,
-/// `<nv/generated/nv_wire_c11.generated.h>`, and the headers they include. The compile helpers
-/// already pass it to the compiler (after the module's own include directories); it ships with
-/// this crate, so a module never reaches outside its own crate root for them.
-///
-/// # Examples
-///
-/// ```rust
-/// use nativeview_module_build::core_include_dir;
-///
-/// assert!(core_include_dir().ends_with("include"));
-/// ```
-#[must_use]
-pub fn core_include_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
-}
-
-/// A `cc::Build` seeded with the source files, include directories (the module's, then
-/// [`core_include_dir`]), and macro definitions every OS core shares; emits their rebuild watches.
-fn core_build(
-    source: &str,
-    header: &str,
-    include_dir: &str,
-    extra_files: &[&str],
-    extra_includes: &[&Path],
-    defines: &[(&str, &str)],
-) -> cc::Build {
-    rerun_if_changed(&[source, header]);
-    rerun_if_changed(extra_files);
-    let mut build = cc::Build::new();
-    build.file(source).include(include_dir);
-    build.files(extra_files);
-    for &dir in extra_includes {
-        build.include(dir);
-    }
-    build.include(core_include_dir());
-    for &(k, v) in defines {
-        build.define(k, v);
-    }
-    build
 }
 
 /// Compiles an Apple Objective-C core (`.m`) when `CARGO_CFG_TARGET_OS` is `"macos"` or `"ios"`.

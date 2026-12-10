@@ -247,6 +247,10 @@ test('capabilities without a Service Worker and unsupported operations report ho
   }
   assert.throws(() => host.upsertChannel({ ...channel, name: 'n'.repeat(NvNotificationsPolicy.maxNotificationChannelNameBytes) }), unsupported);
   assert.throws(() => host.deleteChannel('c'), unsupported);
+  for (const bad of ['', 'has space', 'c'.repeat(NvNotificationsPolicy.maxNotificationChannelIdBytes + 1), 'bidi‮']) {
+    assert.throws(() => host.deleteChannel(bad), invalid);
+  }
+  assert.throws(() => host.deleteChannel('c'.repeat(NvNotificationsPolicy.maxNotificationChannelIdBytes)), unsupported);
   assert.throws(() => host.setBadgeCount(3), unsupported);
   assert.throws(() => host.setBadgeCount(null), unsupported);
   await assert.rejects(() => host.registerPush({ vapidPublicKey: null, serviceWorkerPath: null, requestProvisional: false }), unsupported);

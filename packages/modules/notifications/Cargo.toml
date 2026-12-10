@@ -3,7 +3,7 @@ name = "nativeview-notifications"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV native OS notifications capability module (NV_MOD_NOTIFICATIONS_SERVICE_ID = 0x0015)"
+description = "Cross-platform native OS notifications for Native View Engine: scheduling, action buttons, inline replies, attachments, badges, deep links, and remote push"
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"

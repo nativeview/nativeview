@@ -508,7 +508,9 @@ class WebNotificationsHost {
     throw this.rt.fail(this.rt.Unsupported, 'Notification channels are unavailable on Web');
   }
 
-  deleteChannel() {
+  /** @param {string} channelId */
+  deleteChannel(channelId) {
+    if (!isIdentifier(channelId, NvNotificationsPolicy.maxNotificationChannelIdBytes)) throw this.rt.fail(this.rt.InvalidArg, 'Invalid channel id');
     throw this.rt.fail(this.rt.Unsupported, 'Notification channels are unavailable on Web');
   }
 

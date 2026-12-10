@@ -47,7 +47,8 @@ const BODY_STRIP = new RegExp(`[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F${B
 const FORBIDDEN_SCHEMES = new Set(['javascript', 'vbscript', 'data']);
 
 const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
+/** Keeps a leading U+FEFF: it is text here, not a byte order mark. */
+const DECODER = new TextDecoder('utf-8', { ignoreBOM: true });
 
 /** @param {string} s */
 export const utf8Len = (s) => ENCODER.encode(s).byteLength;
@@ -213,13 +214,16 @@ export function channelError(c) {
 }
 
 /**
- * Cuts `s` to at most `maxBytes` UTF-8 bytes without splitting a code point.
+ * Cuts `s` to at most `maxBytes` UTF-8 bytes on a code point boundary (lone surrogates become
+ * U+FFFD, as in the Rust `String` the text ends up in; a real trailing U+FFFD stays).
  * @param {string} s
  * @param {number} maxBytes
  */
 function truncateUtf8(s, maxBytes) {
   const bytes = ENCODER.encode(s);
-  return bytes.length <= maxBytes ? s : DECODER.decode(bytes.subarray(0, maxBytes)).replace(/\uFFFD+$/, '');
+  let end = Math.min(bytes.length, maxBytes);
+  while (end > 0 && end < bytes.length && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return DECODER.decode(bytes.subarray(0, end));
 }
 
 /**

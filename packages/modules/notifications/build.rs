@@ -1,6 +1,6 @@
 use std::env;
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nativeview_module_build::{
     AppleCoreConfig, LinuxCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
@@ -23,8 +23,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         "apple/Sources/NativeViewNotificationsAppleCore/shared.h",
     ];
     rerun_if_changed(&required);
-    let core_abi = core_include_dir().join("nv/generated/nv_abi.generated.h");
-    let mut headers = required.iter().map(Path::new).chain([core_abi.as_path()]);
+    let core = [
+        "nv/generated/nv_abi.generated.h",
+        "nv/generated/nv_wire_c11.generated.h",
+        "nv/host/xxh64.h",
+    ]
+    .map(|h| core_include_dir().join(h));
+    let mut headers = required
+        .iter()
+        .map(Path::new)
+        .chain(core.iter().map(PathBuf::as_path));
     if let Some(missing) = headers.find(|h| !h.is_file()) {
         return Err(format!(
             "missing generated C header `{}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first",

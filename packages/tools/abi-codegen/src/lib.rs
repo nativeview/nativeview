@@ -63,6 +63,9 @@ fn write_or_check_generated(
             println!("Removed stale generated file {rel}");
         }
     }
+    if !check {
+        module_build::prune_empty_mirror_dirs(out_root)?;
+    }
 
     if !drifted.is_empty() {
         return Err(format!(
@@ -76,6 +79,8 @@ fn write_or_check_generated(
 
 /// Generated files (the `.gitignore` patterns `*.generated.*` and `**/generated/*.java`) in the
 /// directories `files` write into that none of `files` is: leftovers of a renamed or moved output.
+/// The core header mirror of `nativeview-module-build` is generated as a whole, so every other
+/// file below it counts too (`module_build::stale_mirror_files`).
 fn stale_generated_files(
     files: &[nativeview_codegen::GeneratedFile],
     out_root: &Path,
@@ -83,7 +88,7 @@ fn stale_generated_files(
     let expected: BTreeSet<PathBuf> =
         files.iter().map(|f| out_root.join(&f.relative_path)).collect();
     let dirs: BTreeSet<&Path> = expected.iter().filter_map(|p| p.parent()).collect();
-    let mut stale = Vec::new();
+    let mut stale = BTreeSet::new();
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(dir) else { continue };
         let java_package_dir = dir.file_name().is_some_and(|n| n == "generated");
@@ -92,12 +97,12 @@ fn stale_generated_files(
             let generated =
                 name.contains(".generated.") || (java_package_dir && name.ends_with(".java"));
             if generated && path.is_file() && !expected.contains(&path) {
-                stale.push(path);
+                stale.insert(path);
             }
         }
     }
-    stale.sort();
-    stale
+    stale.extend(module_build::stale_mirror_files(&expected, out_root));
+    stale.into_iter().collect()
 }
 
 /// Overlay root list for source-parsed discovery (`--out` Cargo workspace overlaid on checkout).
