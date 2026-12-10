@@ -12,7 +12,7 @@
 //! attach several entries.
 //!
 //! `.motion_x(mv)`, `.motion_opacity(mv)`, `.motion_bg(color_mv)`, ... bind a
-//! [`MotionValue`](crate::value::MotionValue) directly to a node channel: the value drives the
+//! [`MotionValue`] directly to a node channel: the value drives the
 //! published property every frame without re-rendering or committing, and the binding is removed
 //! with the modifier's scope.
 //!

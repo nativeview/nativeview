@@ -1,0 +1,147 @@
+---
+title: "Presence, Layout & Shared Elements"
+description: "Enter/exit animations with Presence, FLIP layout animations, shared-element transitions with LayoutGroup, and edge-swipe scrubbing."
+order: 2
+---
+
+# Presence, Layout & Shared Elements
+
+All view-layer modifiers on this page require `feature = "view"` (and `feature = "gestures"` for `.edge_swipe_scrub(...)`).
+
+## Enter & Exit Animations with `Presence`
+
+`Presence` keeps a removed child mounted—with pointer events disabled and hidden from accessibility—until every `.exiting(...)` node inside it settles. If the key returns before the exit finishes, the removal is cancelled and the same node (keeping its reactive state and spring velocity) animates back in.
+
+Choose one of three `PresenceMode`s:
+
+- `PresenceMode::Sync`: entering and exiting children animate simultaneously in the layout flow.
+- `PresenceMode::Wait`: new children mount only after all exiting children finish.
+- `PresenceMode::PopLayout`: exiting children leave the layout flow immediately (positioned at their last laid-out rect) so siblings reflow while they exit.
+
+<Callout kind="info" title="PopLayout on Web">
+When using `PresenceMode::PopLayout` on Web, ensure the `Presence` container's parent is a positioned element (`position: relative`) so exiting children anchor to the expected box.
+</Callout>
+
+Built-in presets include `FadeIn` / `FadeOut`, `ZoomIn` / `ZoomOut`, `ScaleIn` / `ScaleOut` (`::new()` or `::at(scale)`), and directional `SlideIn*` / `SlideOut*` (`Up`, `Down`, `Left`, `Right` via `::new()` or `::by(offset_px)`). Every preset supports `.duration_ms(...)`, `.delay_ms(...)`, `.easing(...)`, `.spring(...)`, `.reduced_motion_instant(...)`, and `.opacity(...)`. For custom animations, pass `EnterExitPreset::pose(pose, duration_ms)` or `EnterExitPreset::keyframes(spec)`.
+
+```rust
+# #[cfg(feature = "view")]
+# fn main() {
+use nativeview_motion::{
+    FadeIn, FadeOut, NodeMotionExt, Presence, PresenceMode, ScaleOut, SlideInUp, SpringSpec,
+};
+use nativeview_reactive::Signal;
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    let open = Signal::new(true);
+    let tab = Signal::new(String::from("overview"));
+
+    Node::new()
+        .child(
+            Presence::show(PresenceMode::Sync, open, || {
+                Node::new()
+                    .entering(SlideInUp::by(16.0).spring(SpringSpec::snappy()))
+                    .exiting(FadeOut::new().duration_ms(160))
+            })
+            .fallback(|| Node::new().entering(FadeIn::new()).exiting(ScaleOut::at(0.92))),
+        )
+        .child(Presence::match_key(PresenceMode::Wait, tab, |_active_tab: &String| {
+            Node::new().entering(FadeIn::new()).exiting(FadeOut::new())
+        }))
+});
+# }
+# #[cfg(not(feature = "view"))]
+# fn main() {}
+```
+
+For keyed lists, use `Presence::for_keyed(mode, items, key_fn, render)`.
+
+## FLIP Layout Animations
+
+When a node's laid-out rectangle moves or resizes between commits, FLIP layout projection animates it from its previous box using compositor transforms without re-running layout per frame:
+
+- `.layout()` (`LayoutAnimMode::Bounds`): animates position and size with compensated corner radius.
+- `.layout_position()` (`LayoutAnimMode::Position`): animates position only; size updates immediately.
+- `.layout_preserve_aspect()` (`LayoutAnimMode::PreserveAspect`): counter-scales a child inside an animating ancestor so its aspect ratio stays undistorted.
+- `.layout_spring(SpringSpec)`: overrides `DEFAULT_PROJECTION_SPRING` for that node.
+
+## Shared-Element Transitions
+
+Give two nodes in different views the same `layout_id` inside a `LayoutGroup` and the incoming node flies from the departing node's rectangle:
+
+```rust
+# #[cfg(feature = "view")]
+# fn main() {
+use nativeview_motion::projection::{
+    LayoutGroup, ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedLayer,
+    SharedTransitionMode,
+};
+use nativeview_motion::{NodeMotionExt, SpringSpec};
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    // Scopes all `layout_id`s in this subtree to "gallery".
+    LayoutGroup::provide("gallery");
+
+    Node::new()
+        .child(Node::new().layout())
+        // Photo flying in the top layer with ClipMorph so the image crops instead of stretching.
+        .child(
+            Node::new()
+                .layout_id_with(
+                    "photo-1",
+                    SharedElementConfig::new()
+                        .content(SharedContentMode::ClipMorph)
+                        .transition(SharedTransitionMode::CrossFade)
+                        .layer(SharedLayer::TopLayer)
+                        .reduced_motion(ReducedMotionSharedMode::CrossFade)
+                        .departed_ttl_ms(200),
+                )
+                .layout_spring(SpringSpec::snappy()),
+        )
+        // Tab pill staying in-place underneath tab labels.
+        .child(Node::new().layout_id_with(
+            "tab-pill",
+            SharedElementConfig::new().layer(SharedLayer::InPlace),
+        ))
+});
+# }
+# #[cfg(not(feature = "view"))]
+# fn main() {}
+```
+
+### Choosing `SharedContentMode` and `SharedLayer`
+
+- `SharedContentMode::ScaleCorrect` (default): non-uniform translate + scale with corner-radius compensation and counter-scaled `PreserveAspect` descendants.
+- `SharedContentMode::ClipMorph`: uniform cover scale plus an animated clip rectangle (`clip-path: inset(...)` on Web) so photos and video never stretch.
+- `SharedContentMode::LiveTransfer`: animates a single reparented node (same `NodeId`) moving between containers in the top layer, useful for live camera or video surfaces.
+- `SharedLayer::TopLayer` (default): promotes the flying node above siblings and ancestor clips; use `SharedLayer::InPlace` when the element must stay behind sibling labels (such as a segmented-control pill).
+
+## Interactive Edge-Swipe Scrubbing
+
+With `feature = "gestures"`, `EdgeSwipeScrubConfig` and `EdgeSwipeScrubController` translate a screen-edge swipe into `ProjectionCommand`s (`Scrub` / `ReleaseProgress`) delivered to a `ProjectionHandle` (or via `.edge_swipe_scrub(...)` on a node):
+
+```rust
+# #[cfg(feature = "gestures")]
+# fn main() {
+use nativeview_gestures::ScreenEdge;
+use nativeview_motion::{EdgeSwipeScrubConfig, EdgeSwipeScrubController, Key64};
+
+let config = EdgeSwipeScrubConfig::new(Key64::of("photo-1"), ScreenEdge::LEFT)
+    .travel_dp(320.0)
+    .commit_progress(0.45)
+    .commit_velocity(600.0);
+
+// A fast inward fling or releasing past 45% progress commits the transition.
+assert!(config.commits(0.50, 0.0));
+assert!(config.commits(0.15, 700.0));
+assert!(!config.commits(0.20, 0.0));
+
+let _controller = EdgeSwipeScrubController::new(config)
+    .on_activate(|| { /* pop detail route to start the shared flight */ })
+    .on_release(|_committed| { /* restore route if cancelled */ });
+# }
+# #[cfg(not(feature = "gestures"))]
+# fn main() {}
+```

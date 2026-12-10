@@ -147,8 +147,7 @@ impl DeclarativeMotionHandle {
         self.send_projection(ProjectionCommand::ReleaseProgress { layout_id, progress_per_s, commit });
     }
 
-    /// Queues any [`ProjectionCommand`] (e.g. from an
-    /// [`EdgeSwipeScrubController`](crate::drag::EdgeSwipeScrubController)).
+    /// Queues any [`ProjectionCommand`] (e.g. from an `EdgeSwipeScrubController`).
     pub fn send_projection(&self, cmd: ProjectionCommand) {
         self.push(MotionCommand::Projection(cmd));
     }

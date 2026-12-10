@@ -7,9 +7,9 @@
 //! - Backends report a finished exit with [`settle_exit`]; [`on_exit_settled`] registers the
 //!   listener.
 //! - [`EnterExitPreset`] and the named presets ([`FadeIn`], [`SlideOutDown`], [`ScaleIn`], ...).
-//! - With `feature = "view"`: [`Presence`] (`show`, `match_key`, `for_keyed`) keeps removed
-//!   children mounted until their `.exiting(...)` animations settle, in [`PresenceMode::Sync`],
-//!   [`PresenceMode::Wait`], or [`PresenceMode::PopLayout`], and returns an exiting child to its
+//! - With `feature = "view"`: `Presence` (`show`, `match_key`, `for_keyed`) keeps removed
+//!   children mounted until their `.exiting(...)` animations settle, in `PresenceMode::Sync`,
+//!   `PresenceMode::Wait`, or `PresenceMode::PopLayout`, and returns an exiting child to its
 //!   entered state when it comes back mid-exit.
 
 mod presets;

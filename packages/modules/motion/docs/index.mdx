@@ -1,0 +1,88 @@
+---
+title: "Motion (nativeview-motion)"
+description: "Closed-form springs, declarative transitions, keyframes, enter/exit presence, FLIP layout and shared elements, motion values, and reduced-motion support."
+order: 0
+---
+
+# Motion (`nativeview-motion`)
+
+`nativeview-motion` is the animation module for Native View Engine. It provides closed-form spring physics, eased transitions, `@keyframes` animations, mount entry poses, scroll-driven animations, `Presence` enter/exit orchestration, FLIP layout and shared-element transitions, and zero-rerender `MotionValue` tracks with drag physics and timelines.
+
+Use `nativeview-motion` when your UI needs interruptible springs, coordinated layout or route transitions, gesture-driven drag/scrub physics, or deterministic headless animation tests. Combine it with `nativeview-style` (`feature = "style"`) for Tailwind-style `transition-*` / `animate-*` / `starting:*` utilities, and with `nativeview-gestures` (`feature = "gestures"`) for `.drag(...)` and `.edge_swipe_scrub(...)`.
+
+## 10-Second Quickstart
+
+Drive an interruptible spring on `MotionClock` and attach a declarative transition to a `NodeStore` node:
+
+```rust
+use nativeview_motion::{
+    write_transitions, MotionClock, MotionKey, SpringSpec, TransitionProperty, TransitionSpec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    // 1. Step an interruptible closed-form spring on MotionClock.
+    let mut clock = MotionClock::new();
+    let key = MotionKey::named("card_scale");
+    clock.animate_spring(key, SpringSpec::snappy(), 0.9, 1.0);
+    assert!(clock.has_active_animations());
+
+    for _ in 0..120 {
+        clock.tick(1.0 / 60.0);
+    }
+    assert!(!clock.has_active_animations());
+    let final_scale = clock.value(&key).expect("card_scale track exists");
+    assert!((final_scale - 1.0).abs() < 1e-3);
+
+    // 2. Publish declarative transitions onto a NodeStore node (`nv.motion`).
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+    write_transitions(
+        &mut tx,
+        card,
+        &[TransitionSpec::spring(TransitionProperty::Transform, SpringSpec::snappy())],
+    );
+    tx.commit_into(&mut ChangeSet::default());
+}
+```
+
+## Capabilities
+
+- **Declarative transitions & springs**: `TransitionSpec` / `SpringSpec` (`snappy`, `gentle`, `bouncy`, `stiff`, or custom stiffness/damping/mass) with velocity-preserving retargeting mid-flight.
+- **Keyframes, mount poses & scroll**: `AnimationSpec` (`spin`, `pulse`, `bounce`, `ping`, or custom `KeyframeStep`s), `StartingPose` / `MotionPose`, and `ScrollAnimationSpec` driven by `ScrollTimelineSource`.
+- **Presence & FLIP projection**: `Presence` (`Sync`, `Wait`, `PopLayout`) with `.entering(...)` / `.exiting(...)` presets, `.layout()` / `.layout_position()` / `.layout_preserve_aspect()`, and shared-element flights via `LayoutGroup` + `.layout_id(...)`.
+- **Zero-rerender motion values, drag & timelines**: `MotionValue`s (`use_motion_value`, `use_spring`, `use_derived_scalar`, `use_derived_color`), composable `with_spring` / `with_timing` / `with_decay` / `with_sequence` / `with_repeat` / `with_clamp`, `DragConfig` / `DragController` with rubber-band bounds and snap detents, and `Timeline` + `stagger`.
+- **Reduced motion & deterministic stepping**: `MotionPreference::Reduce`, `ReducedMotionBehavior`, `ReducedMotionSharedMode`, and headless `tick(dt_s)` stepping with zero window or GPU dependency.
+
+## Supported Platforms
+
+| Target / Host | Driver / Adapter | Mechanism & Boundaries |
+| :--- | :--- | :--- |
+| **Native hosts** (macOS, iOS, Android, Windows, Linux GTK/Qt, Flutter) | `install_tick_hooks` (`DeclarativeMotionTickHook` + `MotionValueTickHook`) | Runs in-process on `SurfaceRuntime` via `NvApp::install_tick_hooks`; emits compositor overrides with zero per-host animation code. |
+| **Desktop Skia** | `nativeview-motion-skia` (`MotionDriver` + `MotionValueSkiaHook`) | Registers as `SkiaFrameHook`s on `SkiaBackend`; shares `nativeview_motion::engine` and `ProjectionEngine`. Drag requires `RuntimeGestureEngine`. |
+| **Web (WASM & SSR)** | `nativeview-motion-web` (`MotionWebSystem` + `install_motion_value_driver`) | Compiles transitions (springs as CSS `linear()`), `@keyframes`, `@starting-style`, scroll timelines, and `@media (prefers-reduced-motion:reduce)` to CSS, and plays `MotionValue`s via Web Animations (WAAPI) with no `requestAnimationFrame` loop. Safari `< 17.2` falls back from `linear()` to `cubic-bezier` curves; `PresenceMode::PopLayout` requires a positioned (`position: relative`) parent. |
+| **Headless / Tests** | `MotionClock`, `MotionValues`, `ProjectionEngine` | Pure Rust; step deterministically with `tick(dt_s)` and `MotionPreference::Reduce` without a display server or GPU. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Springs, Transitions & Keyframes"
+    href="/modules/motion/getting-started"
+    description="Enable feature flags, author declarative transitions, keyframe animations, starting poses, scroll-driven tracks, MotionValues, drag, and timelines."
+  />
+  <Card
+    title="Presence, Layout & Shared Elements"
+    href="/modules/motion/layout-and-presence"
+    description="Orchestrate mount/unmount animations with Presence, FLIP layout animations, shared-element flights across views, and edge-swipe scrubbing."
+  />
+  <Card
+    title="Reduced Motion, Platforms & Headless Testing"
+    href="/modules/motion/testing-and-platforms"
+    description="Configure prefers-reduced-motion policies, wire Native, Skia, and Web hosts, and write deterministic headless animation tests."
+  />
+</Cards>
+
+A runnable showcase covering transitions, keyframes, presence, shared elements, motion values, drag, and timelines lives in `packages/modules/motion/example/`.
