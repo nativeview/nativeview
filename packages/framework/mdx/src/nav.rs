@@ -363,6 +363,29 @@ fn build_folder_node(
         .or_else(|| index_page.map(|p| p.title.clone()))
         .unwrap_or_else(|| titleize_slug(slug));
     let children = build_dir_nodes(sub_dir, source, page_by_path);
+    let badge = meta
+        .and_then(|m| m.badge.clone())
+        .or_else(|| index_page.and_then(|p| p.frontmatter.badge.clone()));
+    let icon = meta
+        .and_then(|m| m.icon.clone())
+        .or_else(|| index_page.and_then(|p| p.frontmatter.icon.clone()));
+    // A folder holding nothing but its own index page is a single page: render it as one row
+    // instead of a `Folder > Overview` pair.
+    if let Some(idx) = index_page {
+        let only_index = match children.as_slice() {
+            [] => true,
+            [NavNode::Page { route, .. }] => route == &idx.route,
+            _ => false,
+        };
+        if only_index {
+            return NavNode::Page {
+                title,
+                route: idx.route.clone(),
+                badge,
+                icon,
+            };
+        }
+    }
     let index_listed_in_children = index_page.is_some_and(|idx| {
         children
             .iter()
@@ -375,12 +398,8 @@ fn build_folder_node(
             .then(|| index_page.map(|p| p.route.clone()))
             .flatten(),
         collapsed: meta.is_some_and(|m| m.collapsed),
-        badge: meta
-            .and_then(|m| m.badge.clone())
-            .or_else(|| index_page.and_then(|p| p.frontmatter.badge.clone())),
-        icon: meta
-            .and_then(|m| m.icon.clone())
-            .or_else(|| index_page.and_then(|p| p.frontmatter.icon.clone())),
+        badge,
+        icon,
         children,
     }
 }
@@ -436,17 +455,25 @@ mod tests {
     use super::*;
     use crate::compile_document;
 
-    #[test]
-    fn folder_omits_duplicate_index_route_when_listed_as_child() {
+    fn nav_of(files: &[(&str, &str)]) -> (NavTree, BTreeMap<String, PrevNext>) {
         let mut source = SiteSource::new();
-        source.insert("camera/_meta.toml", "index = \"Overview\"\nsetup = \"Setup\"\n");
-        source.insert("camera/index.mdx", "---\ntitle: \"Camera\"\n---\n# Camera\n");
-        source.insert("camera/setup.mdx", "---\ntitle: \"Setup\"\n---\n# Setup\n");
+        for (path, content) in files {
+            source.insert(*path, *content);
+        }
         let pages: Vec<CompiledPage> = source
             .doc_files()
             .map(|(p, c)| compile_document(&route_from_source_path(p), p, c))
             .collect();
-        let (nav, _) = build_navigation(&source, &pages);
+        build_navigation(&source, &pages)
+    }
+
+    #[test]
+    fn folder_omits_duplicate_index_route_when_listed_as_child() {
+        let (nav, _) = nav_of(&[
+            ("camera/_meta.toml", "index = \"Overview\"\nsetup = \"Setup\"\n"),
+            ("camera/index.mdx", "---\ntitle: \"Camera\"\n---\n# Camera\n"),
+            ("camera/setup.mdx", "---\ntitle: \"Setup\"\n---\n# Setup\n"),
+        ]);
         assert_eq!(nav.items.len(), 1);
         match &nav.items[0] {
             NavNode::Folder { index_route, children, .. } => {
@@ -455,5 +482,52 @@ mod tests {
             }
             other => panic!("expected Folder, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn index_only_folders_flatten_into_pages() {
+        let (nav, prev_next) = nav_of(&[
+            ("_meta.toml", "checkbox = { title = \"Checkbox\", badge = \"new\" }\nstepper = {}\nbare = {}\n"),
+            ("checkbox/_meta.toml", "index = \"Overview\"\n"),
+            ("checkbox/index.mdx", "---\ntitle: \"Checkbox Module\"\n---\n# Checkbox\n"),
+            ("stepper/_meta.toml", "index = \"Stepper\"\n"),
+            ("stepper/index.mdx", "---\ntitle: \"Stepper\"\nicon: \"plus\"\n---\n# Stepper\n"),
+            ("bare/index.mdx", "---\ntitle: \"Bare\"\n---\n# Bare\n"),
+        ]);
+        let pages: Vec<_> = nav
+            .items
+            .iter()
+            .map(|n| match n {
+                NavNode::Page { title, route, badge, icon } => {
+                    (title.as_str(), route.as_str(), badge.as_deref(), icon.as_deref())
+                }
+                other => panic!("expected flattened Page, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            pages,
+            vec![
+                ("Checkbox", "/checkbox", Some("new"), None),
+                ("Stepper", "/stepper", None, Some("plus")),
+                ("Bare", "/bare", None, None),
+            ]
+        );
+        assert_eq!(prev_next["/checkbox"].next.as_ref().map(|l| l.route.as_str()), Some("/stepper"));
+        assert_eq!(prev_next["/stepper"].prev.as_ref().map(|l| l.title.as_str()), Some("Checkbox"));
+    }
+
+    #[test]
+    fn folders_with_more_than_their_index_stay_folders() {
+        let (nav, _) = nav_of(&[
+            ("guides/index.mdx", "---\ntitle: \"Guides\"\n---\n# Guides\n"),
+            ("guides/intro.mdx", "---\ntitle: \"Intro\"\n---\n# Intro\n"),
+            ("solo/_meta.toml", "page = \"Only\"\n"),
+            ("solo/page.mdx", "---\ntitle: \"Only\"\n---\n# Only\n"),
+        ]);
+        assert!(matches!(&nav.items[0], NavNode::Folder { slug, index_route, children, .. }
+            if slug == "guides" && index_route.as_deref() == Some("/guides") && children.len() == 1));
+        // No index page: the single child is not the folder's own page, so the folder stays.
+        assert!(matches!(&nav.items[1], NavNode::Folder { slug, index_route: None, children, .. }
+            if slug == "solo" && children.len() == 1));
     }
 }
