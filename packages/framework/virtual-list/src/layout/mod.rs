@@ -1,0 +1,334 @@
+//! Pluggable virtual layout trait and shared geometric types.
+
+pub mod linear;
+
+pub use linear::{LinearLayout, LinearLayoutConfig};
+
+use crate::estimator::{ItemKey, ItemType};
+use crate::px::{Px16, Px16Sum};
+use crate::size_model::SizeModel;
+
+/// Primary scroll axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Axis {
+    /// Items progress top-to-bottom.
+    #[default]
+    Vertical,
+    /// Items progress inline (left-to-right in LTR, right-to-left in RTL).
+    Horizontal,
+}
+
+impl Axis {
+    /// Stable integer discriminant for [`crate::LayoutSignature`].
+    #[inline(always)]
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Vertical => 0,
+            Self::Horizontal => 1,
+        }
+    }
+}
+
+/// Inline layout direction (relevant for horizontal lists and multi-column grids).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// Left-to-right.
+    #[default]
+    Ltr,
+    /// Right-to-left.
+    Rtl,
+}
+
+/// Host rendering strategy for placing visible items inside the scroll container.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PositioningMode {
+    /// Leading spacer + in-flow rendered items + trailing spacer (default).
+    #[default]
+    FlowSpacers,
+    /// Single container sized to `total_extent` with each item positioned at `(main, cross)`.
+    PositionedCanvas,
+}
+
+/// Target alignment when scrolling to a specific item index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScrollAlign {
+    /// Minimal scroll required to bring the item fully into the viewport.
+    #[default]
+    Nearest,
+    /// Align item start edge with viewport start edge.
+    Start,
+    /// Center item within the viewport.
+    Center,
+    /// Align item end edge with viewport end edge.
+    End,
+}
+
+/// Keyboard / focus navigation intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NavDirection {
+    /// Move focus upward.
+    Up,
+    /// Move focus downward.
+    Down,
+    /// Move focus left.
+    Left,
+    /// Move focus right.
+    Right,
+    /// Jump backward by one viewport.
+    PageUp,
+    /// Jump forward by one viewport.
+    PageDown,
+    /// Jump to the first item.
+    Home,
+    /// Jump to the last item.
+    End,
+}
+
+/// Read-only item identity and archetype provider queried during layout without allocations.
+pub trait ItemCatalog {
+    /// Total number of items.
+    fn len(&self) -> usize;
+
+    /// Returns `true` if the catalog has zero items.
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Stable [`ItemKey`] for `index`.
+    fn key(&self, index: usize) -> ItemKey;
+
+    /// [`ItemType`] archetype for `index`.
+    #[inline]
+    fn item_type(&self, _index: usize) -> ItemType {
+        ItemType::DEFAULT
+    }
+}
+
+/// Lightweight zero-allocation catalog using `ItemKey(index as u64)` and [`ItemType::DEFAULT`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IndexCatalog {
+    len: usize,
+}
+
+impl IndexCatalog {
+    /// Creates an index-keyed catalog of `len` items.
+    #[inline(always)]
+    pub const fn new(len: usize) -> Self {
+        Self { len }
+    }
+}
+
+impl ItemCatalog for IndexCatalog {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline(always)]
+    fn key(&self, index: usize) -> ItemKey {
+        ItemKey(index as u64)
+    }
+}
+
+/// Slice-backed catalog of `(ItemKey, ItemType)` pairs.
+#[derive(Clone, Copy, Debug)]
+pub struct SliceCatalog<'a> {
+    items: &'a [(ItemKey, ItemType)],
+}
+
+impl<'a> SliceCatalog<'a> {
+    /// Wraps a slice of `(ItemKey, ItemType)` pairs.
+    #[inline(always)]
+    pub const fn new(items: &'a [(ItemKey, ItemType)]) -> Self {
+        Self { items }
+    }
+}
+
+impl ItemCatalog for SliceCatalog<'_> {
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    #[inline(always)]
+    fn key(&self, index: usize) -> ItemKey {
+        self.items.get(index).map_or(ItemKey(index as u64), |p| p.0)
+    }
+
+    #[inline(always)]
+    fn item_type(&self, index: usize) -> ItemType {
+        self.items.get(index).map_or(ItemType::DEFAULT, |p| p.1)
+    }
+}
+
+/// Viewport and overscan geometry passed to [`VirtualLayout::compute_visible`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewportGeometry {
+    /// Logical scroll offset from content start in `px16`.
+    pub scroll_offset_px16: Px16Sum,
+    /// Viewport length along the scroll axis.
+    pub viewport_main_px16: Px16,
+    /// Viewport length along the cross axis.
+    pub viewport_cross_px16: Px16,
+    /// Draw-ahead margin before the viewport start edge.
+    pub overscan_before_px16: Px16,
+    /// Draw-ahead margin after the viewport end edge.
+    pub overscan_after_px16: Px16,
+}
+
+impl ViewportGeometry {
+    /// Constructs a [`ViewportGeometry`].
+    #[inline(always)]
+    pub const fn new(
+        scroll_offset_px16: Px16Sum,
+        viewport_main_px16: Px16,
+        viewport_cross_px16: Px16,
+        overscan_before_px16: Px16,
+        overscan_after_px16: Px16,
+    ) -> Self {
+        Self {
+            scroll_offset_px16,
+            viewport_main_px16,
+            viewport_cross_px16,
+            overscan_before_px16,
+            overscan_after_px16,
+        }
+    }
+}
+
+/// Computed geometric placement of a single visible item.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlacedItem {
+    /// Logical item index in `0..len`.
+    pub index: usize,
+    /// Stable item identity key.
+    pub key: ItemKey,
+    /// Item archetype tag.
+    pub item_type: ItemType,
+    /// Logical main-axis start offset from content start.
+    pub main_offset_px16: Px16Sum,
+    /// Cross-axis start offset.
+    pub cross_offset_px16: Px16,
+    /// Main-axis extent of this item.
+    pub main_size_px16: Px16,
+    /// Cross-axis extent of this item.
+    pub cross_size_px16: Px16,
+    /// Whether this item's main-axis size comes from a recorded measurement.
+    pub measured: bool,
+}
+
+impl PlacedItem {
+    /// Logical end offset (`main_offset_px16 + main_size_px16`).
+    #[inline(always)]
+    pub const fn main_end_px16(&self) -> Px16Sum {
+        self.main_offset_px16.saturating_add_px16(self.main_size_px16)
+    }
+
+    /// Physical main-axis coordinate for [`PositioningMode::PositionedCanvas`] hosts.
+    ///
+    /// For [`Axis::Horizontal`] with [`Direction::Rtl`], mirrors the logical offset inside
+    /// `total_extent_px16` so index `0` sits at the right edge.
+    #[inline(always)]
+    pub const fn visual_main_offset(
+        &self,
+        total_extent_px16: Px16Sum,
+        axis: Axis,
+        direction: Direction,
+    ) -> Px16Sum {
+        match (axis, direction) {
+            (Axis::Horizontal, Direction::Rtl) => total_extent_px16
+                .saturating_sub(self.main_offset_px16)
+                .saturating_sub_px16(self.main_size_px16),
+            _ => self.main_offset_px16,
+        }
+    }
+}
+
+/// Summary of the visible slice returned by [`VirtualLayout::compute_visible`].
+///
+/// Guarantees exact `u64` conservation:
+/// `leading_spacer_px16.raw() + rendered_extent_px16.raw() + trailing_spacer_px16.raw() == total_extent_px16.raw()`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VisibleWindow {
+    /// Inclusive start index of placed items (`0` when none placed).
+    pub start_index: usize,
+    /// Exclusive end index of placed items (`0` when none placed).
+    pub end_index: usize,
+    /// Space before the first placed item (includes `padding_start`).
+    pub leading_spacer_px16: Px16Sum,
+    /// Exact extent spanned from the start of `start_index` to the end of `end_index - 1`.
+    pub rendered_extent_px16: Px16Sum,
+    /// Space after the last placed item (includes `padding_end`).
+    pub trailing_spacer_px16: Px16Sum,
+    /// Total scrollable content extent along the main axis.
+    pub total_extent_px16: Px16Sum,
+    /// Positioning mode configured on the layout.
+    pub positioning: PositioningMode,
+}
+
+impl VisibleWindow {
+    /// Returns `true` if exact fixed-point conservation holds.
+    #[inline(always)]
+    pub const fn is_conserved(&self) -> bool {
+        self.leading_spacer_px16
+            .raw()
+            .saturating_add(self.rendered_extent_px16.raw())
+            .saturating_add(self.trailing_spacer_px16.raw())
+            == self.total_extent_px16.raw()
+    }
+}
+
+/// Pluggable layout strategy for virtualized lists, grids, masonry, and custom containers.
+pub trait VirtualLayout {
+    /// Primary scroll axis.
+    fn axis(&self) -> Axis;
+
+    /// Inline direction (`Ltr` or `Rtl`).
+    fn direction(&self) -> Direction;
+
+    /// Host placement mode (`FlowSpacers` or `PositionedCanvas`).
+    fn positioning(&self) -> PositioningMode;
+
+    /// Total main-axis content extent including gaps and padding.
+    fn total_extent(&self, sizes: &SizeModel) -> Px16Sum;
+
+    /// Computes the exact frame of a single item `index`, or `None` if out of bounds.
+    fn item_frame(
+        &self,
+        index: usize,
+        sizes: &SizeModel,
+        catalog: &dyn ItemCatalog,
+        viewport_cross_px16: Px16,
+    ) -> Option<PlacedItem>;
+
+    /// Populates `out` with all items intersecting the overscanned viewport and returns the
+    /// conserved [`VisibleWindow`]. Must perform zero heap allocations when `out` has capacity.
+    fn compute_visible(
+        &self,
+        sizes: &SizeModel,
+        catalog: &dyn ItemCatalog,
+        viewport: &ViewportGeometry,
+        out: &mut Vec<PlacedItem>,
+    ) -> VisibleWindow;
+
+    /// Computes the target logical scroll offset to align `index` per `align`.
+    fn scroll_target_for_index(
+        &self,
+        index: usize,
+        align: ScrollAlign,
+        sizes: &SizeModel,
+        viewport_main_px16: Px16,
+        current_scroll_px16: Px16Sum,
+    ) -> Option<Px16Sum>;
+
+    /// Resolves keyboard/focus navigation from `current_index`, returning the next focused index
+    /// or `None` when the direction does not apply or the list is empty.
+    fn navigate(
+        &self,
+        current_index: usize,
+        direction: NavDirection,
+        sizes: &SizeModel,
+        viewport_main_px16: Px16,
+    ) -> Option<usize>;
+}

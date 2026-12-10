@@ -6554,6 +6554,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-virtual-list"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-web-auth"
 version = "0.1.0"
 dependencies = [

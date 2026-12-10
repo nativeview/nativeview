@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-virtual-list"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Sans-IO virtualization core for large lists: fixed-point Fenwick sizing, pluggable layouts, UX-first scroll anchoring, recycling pools, and sticky headers."
+keywords = ["nativeview", "virtual-list", "gui", "fenwick", "ui"]
+categories = ["gui", "data-structures"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+nativeview-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "core"
+harness = false
+
+[lints]
+workspace = true

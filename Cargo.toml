@@ -41,6 +41,7 @@ members = [
     "packages/backends/web",
     "packages/backends/web-runtime",
     "packages/framework/ui",
+    "packages/framework/virtual-list",
     "packages/framework/router",
     "packages/framework/rpc",
     "packages/framework/rpc-wire",
@@ -285,6 +286,7 @@ nativeview-hybrid-web = { path = "packages/framework/hybrid-web" }
 nativeview-wire-core = { version = "0.1.0", path = "packages/core/wire-core" }
 nativeview-wire = { version = "0.1.0", path = "packages/core/wire", default-features = false }
 nativeview-ui = { version = "0.1.0", path = "packages/framework/ui" }
+nativeview-virtual-list = { version = "0.1.0", path = "packages/framework/virtual-list" }
 nativeview-router = { version = "0.1.0", path = "packages/framework/router" }
 nativeview-rpc = { version = "0.1.0", path = "packages/framework/rpc" }
 nativeview-rpc-wire = { version = "0.1.0", path = "packages/framework/rpc-wire" }
