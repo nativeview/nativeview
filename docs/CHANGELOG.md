@@ -154,12 +154,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Legacy `virtual_list` Removal & Workspace Cutover to `nativeview-virtual-list` (`packages/framework/ui`, `packages/nativeview`, `examples/`)
+## `nativeview-virtual-list` Stack, Legacy `virtual_list` Removal & Multi-Host Verification (`packages/framework/{virtual-list,ui}`, `packages/core/runtime`, `packages/backends/web`, `packages/nativeview`, `examples/`)
 
-- **Deleted legacy `nativeview-ui` virtualization module**: removed `packages/framework/ui/src/components/virtual_list/` (`RowHeights`, `FenwickHeightTree`, `VirtualListState`, `VirtualGridState`, `StickyHeaderState`, legacy `VirtualList`/`VirtualGrid`) along with its standalone tests/benches, shrinking the `dynamic_type.rs` exemption allowlist by 2 entries.
-- **Direct re-exports with zero shims**: wired `nativeview-virtual-list` into `nativeview-ui` (`virtual-list` feature + prelude re-exports) and `nativeview` (`nativeview::virtual_list`).
-- **Migrated internal `nativeview-ui` widgets**: moved `DataGridState` onto `FenwickSizeTree` (`Px16`/`Px16Sum`), `CommandPalette` onto `VirtualList` + `VirtualListController`, and `TreeView` + `CodeEditor` onto `LinearLayout` + `SizeModel`.
-- **Migrated examples & docs**: updated `examples/studio-workspace` (`StreamHeights` over `FenwickSizeTree`), `examples/nativeview-docs-site` (live Keyed/Recycled 100k `VirtualList` playground + verified source snippet), `examples/kitchen-sink` (1k variable-height MVCP list + 6 interactive demos for auto-measured feed, horizontal carousel, masonry waterfall, slivers + sticky headers, un-inverted streaming chat, and recycled 100k pool), and `docs/content/guides/ui-components.mdx`.
+- **S0a — `SurfaceRuntime` `LayoutEvent::Layout` & 2-Pass Relayout (`b13cb6868`)**: added per-node `LayoutEvent::Layout` delivery and bounded 2-pass pre-publish relayout in `SurfaceRuntime`.
+- **S0b — `backend-web` Lazy Shared `ResizeObserver` (`4ba662b72`, `690e13930`)**: added lazy shared `ResizeObserver` `LayoutEvent::Layout` delivery in `backend-web` with automatic disconnect when zero observers remain.
+- **S1 — Sans-IO `nativeview-virtual-list` Core (`9cd466239`, `690e13930`, `3c2c13204`, `874ac0319`)**: shipped `Px16`/`Px16Sum`, dual-accumulator `FenwickSizeTree`, `SizeModel`, `LinearLayout`, gesture-aware MVCP `AnchorEngine`, `CoordMapper`, `VelocityTracker`, `EdgeLatch`, `ViewabilityTracker`, `RenderStack`, and `StickyHeaderEngine`.
+- **S2 — Headless `VirtualList` & `VirtualListController` (`44e6eacef`, `557450c86`)**: added scroll-past lazy loading (`EndReached`/placeholders without blocking scrolling), `ItemKey`-keyed and opt-in `RecycledPool` rendering, `SetSemantics`, and live 2-pass auto-measurement.
+- **S3a/S3b — Multi-Layout Virtualization & Slivers (`045ff28c9`, `49994b430`, `255331baf`, `a5c3b718c`)**: shipped `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, and composable `SliverScrollView` with push/stack sticky headers.
+- **S4 — Legacy `virtual_list` Removal & Workspace Cutover (`96bcef05b`, `86519c369`, `9ab33c760`)**: deleted `packages/framework/ui/src/components/virtual_list/` with zero shims (shrinking `dynamic_type.rs` exemptions by 2), wired direct re-exports in `nativeview-ui` and `nativeview`, and migrated `DataGrid`, `TreeView`, `CommandPalette`, `CodeEditor`, `examples/studio-workspace`, `examples/nativeview-docs-site`, `examples/kitchen-sink` (6 new demos), and `docs/content/guides/ui-components.mdx`.
+- **Wave 5 — Live Multi-Host Verification (`6cbe534e7`, `320726aad`, `0d1375dc9`)**: visually and interactively verified across Web Chrome CDP, Skia Desktop, iOS Simulator, Android Emulator, macOS AppKit, and Flutter; fixed P0 `FlowSpacers` `virtual_top_spacer` double-shift and MVCP prepend-after-`scroll_to_index` stale snap.
 
 ---
 

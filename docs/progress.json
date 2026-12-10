@@ -483,10 +483,8 @@
         "id": "virtual-list",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Sans-IO virtualization core (Px16/Px16Sum fixed-point geometry, dual-accumulator FenwickSizeTree, SizeModel, LinearLayout, GridLayout, MasonryLayout, Grid2DLayout, SliverCoordinator, gesture-aware AnchorEngine, CoordMapper, VelocityTracker, EdgeLatch, ViewabilityTracker, RenderStack recycling, StickyHeaderEngine) and optional headless nativeview-view layer (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView) verified over HeadlessBackend and live SurfaceRuntime 2-pass pre-publish relayout, wasm32-unknown-unknown clean, CountingAlloc 0-alloc guards, and Criterion benches.",
-        "gaps": [
-          "Live Skia desktop, Chrome CDP, and nativeview-ui VirtualList integration/visual E2E verification remains in progress."
-        ]
+        "summary": "Sans-IO virtualization core (Px16/Px16Sum fixed-point geometry, dual-accumulator FenwickSizeTree, SizeModel, LinearLayout, GridLayout, MasonryLayout, Grid2DLayout, SliverCoordinator, gesture-aware AnchorEngine, CoordMapper, VelocityTracker, EdgeLatch, ViewabilityTracker, RenderStack recycling, StickyHeaderEngine) and optional headless nativeview-view layer (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView), with nativeview-ui consumer cutover (DataGrid, TreeView, CommandPalette, CodeEditor), wasm32-unknown-unknown clean, CountingAlloc 0-alloc guards, Criterion benches, and live runtime/visual verification across Web Chrome CDP (Kitchen Sink, Studio 100k Stream, Docs Site playground), Skia desktop, iOS Simulator, Android Emulator, macOS AppKit, and Flutter.",
+        "gaps": []
       }
     ],
     "modules": [
@@ -2212,7 +2210,7 @@
                 "id": "virtualized-lists-grids",
                 "name": "Virtualized Lists, Grids & Sticky Headers (Variable-Height)",
                 "status": "done",
-                "evidence": "VirtualList + FenwickHeightTree (100k variable-height rows), Layer-2 prepend scroll anchoring, VirtualGrid (O(viewport) 2D virtualized grid with responsive columns, ragged tail alignment, and 2D keyboard nav), and zero-alloc sticky pushing section headers (compute_sticky_header + VirtualList sticky_headers/render_sticky_header) shipped in nativeview-ui.",
+                "evidence": "Shipped in nativeview-virtual-list (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView, FenwickSizeTree, AnchorEngine, RenderStack, 2-pass LayoutEvent::Layout auto-measurement, scroll-past lazy loading) and verified live across Web Chrome CDP, Skia desktop, iOS Simulator, Android Emulator, macOS AppKit, and Flutter.",
                 "edge_cases": "Lazy measurement for unknown heights, preserving focused inputs in recycled rows, bidirectional chat prepend."
               },
               {
