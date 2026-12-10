@@ -338,6 +338,42 @@ fn border_shape_emits_shape_ops_clip_outline_and_invalidates_dirty_cleanly() {
     assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::PushBorderShapeClip { border_width, .. } if (*border_width - 2.0).abs() < 1e-4)));
     assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::PopBorderShapeClip)));
 
+    // All five shape ops of the card (2 shadows, fill, border, outline) share one arena slot, and
+    // that sharing survives repeated re-emission plus arena compaction.
+    let live_shapes = |comp: &CompositorScene| comp.arenas().shape_arena.iter().flatten().count();
+    assert_eq!(live_shapes(&comp), 1);
+    let compactions_before = comp.arenas().compactions;
+    for i in 0..140u8 {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(card).border_color(Rgba::rgb(i, 163, 184));
+            tx.commit_into(&mut changes);
+        }
+        let outcome = layout_scene.commit_frame(&store, &changes);
+        let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+        comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes: &changes,
+                viewport,
+                viewport_dirty: false,
+                layout_ran: outcome.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        assert_eq!(live_shapes(&comp), 1);
+    }
+    assert!(comp.arenas().compactions != compactions_before, "expected shape arena compaction");
+    materialize_scene_display_list(&comp, 1.0, &mut dl);
+    let shape_ops = dl
+        .ops
+        .iter()
+        .filter(|op| matches!(op, PaintOp::DrawShapeShadow { .. } | PaintOp::FillShape { .. } | PaintOp::StrokeShape { .. }))
+        .count();
+    assert_eq!(shape_ops, 5);
+
     // Clearing `Visual::border_shape` via dirty paint sync must revert to RoundedRect ops and clip.
     {
         let mut tx = store.tx();

@@ -71,12 +71,33 @@ pub(crate) fn get_or_alloc_chunk(
     (cidx, true)
 }
 
+/// A node's resolved `border_shape`, moved into the shape arena on first use and then shared by
+/// every shadow/fill/border/outline op of that node (one arena slot per node sync).
+pub(crate) enum NodeShape {
+    Pending(BoxShape),
+    Stored(u32),
+}
+
+impl NodeShape {
+    #[inline]
+    pub(crate) fn idx(&mut self, arenas: &mut ChunkArenas) -> u32 {
+        match self {
+            Self::Stored(idx) => *idx,
+            Self::Pending(shape) => {
+                let idx = arenas.push_shape(core::mem::replace(shape, BoxShape::None));
+                *self = Self::Stored(idx);
+                idx
+            }
+        }
+    }
+}
+
 /// Emits one box shadow op (`DrawShapeShadow` when `border_shape` is active, else `DrawShadow`).
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_shadow_op(
     arenas: &mut ChunkArenas,
-    border_shape: Option<&BoxShape>,
+    border_shape: Option<&mut NodeShape>,
     sh: BoxShadow,
     radius: f32,
     border_width: f32,
@@ -84,7 +105,7 @@ pub(crate) fn push_shadow_op(
     corner_curve: CornerCurve,
 ) {
     if let Some(shape) = border_shape {
-        let shape_idx = arenas.push_shape(shape.clone());
+        let shape_idx = shape.idx(arenas);
         arenas.ops.push(LocalPaintOp::DrawShapeShadow {
             shape_idx,
             offset_x: sh.offset_x,
@@ -115,7 +136,7 @@ pub(crate) fn push_shadow_op(
 #[inline]
 pub(crate) fn push_outline_op(
     arenas: &mut ChunkArenas,
-    border_shape: Option<&BoxShape>,
+    border_shape: Option<&mut NodeShape>,
     local_rect: LayoutRect,
     radius: f32,
     corner_curve: CornerCurve,
@@ -142,7 +163,7 @@ pub(crate) fn push_outline_op(
         if !inset_px.is_finite() || ow <= 0.0 || oh <= 0.0 || sw <= 0.0 || sh <= 0.0 {
             return false;
         }
-        let shape_idx = arenas.push_shape(shape.clone());
+        let shape_idx = shape.idx(arenas);
         arenas.ops.push(LocalPaintOp::StrokeShape {
             local_rect,
             shape_idx,

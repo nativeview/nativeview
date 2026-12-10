@@ -400,18 +400,12 @@ impl ChunkArenas {
                                     *slot = None;
                                 }
                                 self.dead_grads += 1;
-                                if let Some(slot) = self.shape_arena.get_mut(shape_idx as usize) {
-                                    *slot = None;
-                                }
-                                self.dead_shapes += 1;
+                                retire_shape(&mut self.shape_arena, &mut self.dead_shapes, shape_idx);
                             }
                             LocalPaintOp::FillShape { shape_idx, .. }
                             | LocalPaintOp::StrokeShape { shape_idx, .. }
                             | LocalPaintOp::DrawShapeShadow { shape_idx, .. } => {
-                                if let Some(slot) = self.shape_arena.get_mut(shape_idx as usize) {
-                                    *slot = None;
-                                }
-                                self.dead_shapes += 1;
+                                retire_shape(&mut self.shape_arena, &mut self.dead_shapes, shape_idx);
                             }
                             _ => {}
                         }
@@ -461,15 +455,23 @@ impl ChunkArenas {
                 u32::MAX
             }
         };
+        // A node's ops share one shape slot: `memo` maps the last moved slot (old, new) so the
+        // shared slot is moved once and every op of the chunk is remapped to it.
+        let mut shape_memo = (u32::MAX, u32::MAX);
         let move_shape = |shape_arena: &mut Vec<Option<BoxShape>>,
                           new_shapes: &mut Vec<Option<BoxShape>>,
+                          memo: &mut (u32, u32),
                           idx: u32|
          -> u32 {
+            if memo.0 == idx {
+                return memo.1;
+            }
             if let Some(slot) = shape_arena.get_mut(idx as usize)
                 && let Some(s) = slot.take()
             {
                 let next = new_shapes.len() as u32;
                 new_shapes.push(Some(s));
+                *memo = (idx, next);
                 next
             } else {
                 u32::MAX
@@ -497,7 +499,7 @@ impl ChunkArenas {
                             border_width,
                             inset,
                         } => LocalPaintOp::DrawShapeShadow {
-                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, &mut shape_memo, shape_idx),
                             offset_x,
                             offset_y,
                             blur_radius,
@@ -555,21 +557,21 @@ impl ChunkArenas {
                         LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
                             LocalPaintOp::FillShape {
                                 local_rect,
-                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, &mut shape_memo, shape_idx),
                                 color,
                             }
                         }
                         LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
                             LocalPaintOp::FillShapeGradient {
                                 local_rect,
-                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, &mut shape_memo, shape_idx),
                                 gradient_idx: move_grad(&mut self.grad_arena, &mut new_grads, gradient_idx),
                             }
                         }
                         LocalPaintOp::StrokeShape { local_rect, shape_idx, width, inset_px, color } => {
                             LocalPaintOp::StrokeShape {
                                 local_rect,
-                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, &mut shape_memo, shape_idx),
                                 width,
                                 inset_px,
                                 color,
@@ -585,7 +587,7 @@ impl ChunkArenas {
                             border_width,
                             inset,
                         } => LocalPaintOp::DrawShapeShadow {
-                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, &mut shape_memo, shape_idx),
                             offset_x,
                             offset_y,
                             blur_radius,
@@ -613,5 +615,15 @@ impl ChunkArenas {
         self.dead_grads = 0;
         self.dead_shapes = 0;
         self.live_op_count = self.ops.len();
+    }
+}
+
+/// Frees a shape slot; a node's ops share one slot, so only its first retirement counts.
+#[inline]
+fn retire_shape(shape_arena: &mut [Option<BoxShape>], dead_shapes: &mut usize, idx: u32) {
+    if let Some(slot) = shape_arena.get_mut(idx as usize)
+        && slot.take().is_some()
+    {
+        *dead_shapes += 1;
     }
 }

@@ -16,7 +16,7 @@ use nativeview_tables::transform::Transform2D;
 pub(crate) mod helpers;
 mod promote;
 
-use self::helpers::{push_outline_op, push_shadow_op};
+use self::helpers::{push_outline_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{
     canonical_f32, normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
@@ -334,7 +334,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             .layout_scene
             .effective_box_shadows_res(self.store, id)
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
-        let border_shape = self.resolve_border_shape(id, false);
+        let mut border_shape = self.resolve_border_shape(id, false).map(NodeShape::Pending);
 
         // Emit into `ops_scratch` by swapping with `ops`, then overwrite the chunk's prior slot
         // in-place when `new_total <= prev_total` so `:hover`/`:active`/`:focus`/`:drag-over`
@@ -346,7 +346,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         let shadow_start = arenas.ops.len() as u32;
         if let Some(shadows) = shadow_view {
             for sh in shadows.iter().filter(|sh| !sh.inset) {
-                push_shadow_op(arenas, border_shape.as_ref(), sh, radius, 0.0, false, corner_curve);
+                push_shadow_op(arenas, border_shape.as_mut(), sh, radius, 0.0, false, corner_curve);
             }
         }
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
@@ -376,8 +376,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
         {
             let gradient_idx = arenas.push_gradient(fill.to_owned());
-            if let Some(ref shape) = border_shape {
-                let shape_idx = arenas.push_shape(shape.clone());
+            if let Some(ref mut shape) = border_shape {
+                let shape_idx = shape.idx(arenas);
                 arenas.ops.push(LocalPaintOp::FillShapeGradient {
                     local_rect,
                     shape_idx,
@@ -394,8 +394,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             painted_gradient = true;
         }
         if !painted_gradient && style.background.a > 0 {
-            if let Some(ref shape) = border_shape {
-                let shape_idx = arenas.push_shape(shape.clone());
+            if let Some(ref mut shape) = border_shape {
+                let shape_idx = shape.idx(arenas);
                 arenas.ops.push(LocalPaintOp::FillShape {
                     local_rect,
                     shape_idx,
@@ -428,7 +428,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             for sh in shadows.iter().filter(|sh| sh.inset) {
                 push_shadow_op(
                     arenas,
-                    border_shape.as_ref(),
+                    border_shape.as_mut(),
                     sh,
                     radius,
                     style.border_width.max(0.0),
@@ -439,8 +439,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
 
         if style.border_width > 0.0 && style.border_color.a > 0 {
-            if let Some(ref shape) = border_shape {
-                let shape_idx = arenas.push_shape(shape.clone());
+            if let Some(ref mut shape) = border_shape {
+                let shape_idx = shape.idx(arenas);
                 arenas.ops.push(LocalPaintOp::StrokeShape {
                     local_rect,
                     shape_idx,
@@ -556,7 +556,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         let has_outline = push_outline_op(
             arenas,
-            border_shape.as_ref(),
+            border_shape.as_mut(),
             local_rect,
             radius,
             corner_curve,
