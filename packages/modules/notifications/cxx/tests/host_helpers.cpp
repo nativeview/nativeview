@@ -1,4 +1,6 @@
-#include <nv/notifications/apple/host.h>
+// Portable tests for `host_helpers.hpp`: validation / sanitization parity with `contract.rs`, the
+// `PendingEventRing` sink barrier and backlog replay, and `PermCancelTracker`.
+#undef NDEBUG  // `assert` is the check: keep it in every build type.
 #include <nv/notifications/host_helpers.hpp>
 
 #include <atomic>
@@ -484,6 +486,22 @@ int main() {
   assert(filtered.size() == 1u);
   assert(filtered[0].id == valid_dismiss && !filtered[0].actionIndex.has_value());
 
+  // 2a. Everything above arrived without a sink: attaching one replays the (bounded) backlog
+  // exactly once, on the attaching thread. Draining it here also keeps the blocking sinks below
+  // from receiving the replay on this thread, which would never be released.
+  int replayed = 0;
+  auto counting_cb = +[](void* raw, NvSurfaceToken, NvHostServiceId, uint32_t, uint32_t,
+                         const uint8_t*, size_t) -> int32_t {
+    *static_cast<int*>(raw) += 1;
+    return NV_MOD_OK;
+  };
+  ring.set_event_sink(NvDirectEventSink{&replayed, counting_cb});
+  assert(replayed == static_cast<int>(NV_MAX_NOTIFICATION_PENDING_EVENTS));
+  ring.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+  ring.set_event_sink(NvDirectEventSink{&replayed, counting_cb});
+  assert(replayed == static_cast<int>(NV_MAX_NOTIFICATION_PENDING_EVENTS));
+  ring.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+
   // 2b. PendingEventRing concurrent set_event_sink(null) drain barrier (ASan/UBSan UAF stress).
   for (int iter = 0; iter < 16; ++iter) {
     struct HeapSinkCtx {
@@ -593,37 +611,6 @@ int main() {
   tracker.mark_destroyed();
   assert(tracker.register_or_suppress(100u) == nullptr);
 
-  // 4. AppleNotificationsHost + NotificationsHostRegistration Direct-FFI ops table on unbundled CLI.
-  nv::notifications::apple::AppleNotificationsHost host;
-  assert(!nv::notifications::apple::AppleNotificationsHost::is_bundled());
-  const NvSurfaceToken surface{1u, 1u};
-  assert(host.checkPermission(surface) == NotificationPermission::NotDetermined);
-  assert(host.pollEvents(surface).empty());
-
-  bool perm_called = false;
-  int32_t perm_status = 0;
-  host.requestPermission(surface, 1u, [&](int32_t status, NotificationPermission) {
-    perm_called = true;
-    perm_status = status;
-  });
-  assert(perm_called && perm_status == NV_MOD_UNSUPPORTED);
-
-  bool cancelled_called = false;
-  host.cancel(surface, 2u);
-  host.requestPermission(surface, 2u, [&](int32_t, NotificationPermission) {
-    cancelled_called = true;
-  });
-  assert(!cancelled_called);
-
-  NotificationsHostRegistration reg(host);
-  const auto* ops = reg.ops();
-  assert(ops != nullptr);
-  assert(ops->interface_id == NV_MOD_NOTIFICATIONS_SERVICE_ID);
-  assert(ops->schema_hash == NV_MOD_NOTIFICATIONS_SCHEMA_HASH);
-  uint8_t perm_out = 99u;
-  assert(ops->check_permission(ops->host_ctx, surface, &perm_out) == NV_MOD_OK);
-  assert(perm_out == static_cast<uint8_t>(NotificationPermission::NotDetermined));
-
-  std::puts("nv_notifications_cxx_test: ALL PASSED");
+  std::puts("nv_notifications_host_helpers_test: ALL PASSED");
   return 0;
 }

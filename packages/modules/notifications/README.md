@@ -167,8 +167,9 @@ assert!(notifications.capabilities()?.supports_action_buttons);
 - Schedules are one-shot (`repeats: true` returns `Unsupported`). The first local-drive
   `file:///C:/...` image becomes the hero image. `url` and `data` travel in the activation
   arguments, limited to 5 KiB.
-- Badges and WNS (`register_push` returns the channel URI) need a packaged (MSIX) app. Channels
-  and foreground policies do not exist.
+- Badges and WNS (`register_push` returns the channel URI) need a packaged (MSIX) app. WNS raw
+  notifications arrive as `push_received` while the app runs. Channels and foreground policies do
+  not exist.
 
 ### Linux
 

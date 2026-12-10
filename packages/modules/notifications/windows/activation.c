@@ -29,9 +29,18 @@ struct NvToastSink {
   SRWLOCK lock;
   CONDITION_VARIABLE idle;
   size_t in_flight;
+  int closed;
   nv_notifications_win_event_cb cb;
+  NvNotifCPushMessageCb push_cb;
   void* ctx;
 };
+
+/* Callbacks snapshotted by `sink_enter` for one emit. */
+typedef struct NvSinkCall {
+  nv_notifications_win_event_cb cb;
+  NvNotifCPushMessageCb push_cb;
+  void* ctx;
+} NvSinkCall;
 
 static NV_THREAD_LOCAL NvToastSink* t_emitting[NV_SINK_MAX_NESTED_EMITS];
 static NV_THREAD_LOCAL size_t t_emitting_depth;
@@ -42,18 +51,20 @@ static size_t emits_on_this_thread(const NvToastSink* sink) {
   return n;
 }
 
-NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, void* ctx) {
+NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, NvNotifCPushMessageCb push_cb,
+                                  void* ctx) {
   NvToastSink* sink = (NvToastSink*)calloc(1u, sizeof(NvToastSink));
   if (sink == NULL) return NULL;
   sink->refs = 1;
   InitializeSRWLock(&sink->lock);
   InitializeConditionVariable(&sink->idle);
   sink->cb = cb;
+  sink->push_cb = push_cb;
   sink->ctx = ctx;
   return sink;
 }
 
-static void nv_toast_sink_retain(NvToastSink* sink) { (void)InterlockedIncrement(&sink->refs); }
+void nv_toast_sink_retain(NvToastSink* sink) { (void)InterlockedIncrement(&sink->refs); }
 
 void nv_toast_sink_release(NvToastSink* sink) {
   if (sink != NULL && InterlockedDecrement(&sink->refs) == 0) free(sink);
@@ -63,7 +74,9 @@ void nv_toast_sink_close(NvToastSink* sink) {
   if (sink == NULL) return;
   const size_t own = emits_on_this_thread(sink);
   AcquireSRWLockExclusive(&sink->lock);
+  sink->closed = 1;
   sink->cb = NULL;
+  sink->push_cb = NULL;
   sink->ctx = NULL;
   while (sink->in_flight > own) {
     (void)SleepConditionVariableSRW(&sink->idle, &sink->lock, INFINITE, 0u);
@@ -71,21 +84,46 @@ void nv_toast_sink_close(NvToastSink* sink) {
   ReleaseSRWLockExclusive(&sink->lock);
 }
 
-static void nv_toast_sink_emit(NvToastSink* sink, const NvNotificationsWinEvent* ev) {
-  if (t_emitting_depth >= NV_SINK_MAX_NESTED_EMITS) return;
+/* Snapshots the callbacks and counts this emit as in flight (on this thread's stack too); 0 once
+ * the sink is closed or the nesting cap is reached. The emit holds its own sink reference: a
+ * callback that destroys the host can drop the engine's and the delegate's references before
+ * `sink_leave` runs. */
+static int sink_enter(NvToastSink* sink, NvSinkCall* call) {
+  if (t_emitting_depth >= NV_SINK_MAX_NESTED_EMITS) return 0;
   AcquireSRWLockExclusive(&sink->lock);
-  nv_notifications_win_event_cb cb = sink->cb;
-  void* ctx = sink->ctx;
-  if (cb != NULL) sink->in_flight += 1u;
+  const int open = !sink->closed;
+  call->cb = sink->cb;
+  call->push_cb = sink->push_cb;
+  call->ctx = sink->ctx;
+  if (open) sink->in_flight += 1u;
   ReleaseSRWLockExclusive(&sink->lock);
-  if (cb == NULL) return;
+  if (!open) return 0;
+  nv_toast_sink_retain(sink);
   t_emitting[t_emitting_depth++] = sink;
-  cb(ctx, ev);
+  return 1;
+}
+
+static void sink_leave(NvToastSink* sink) {
   t_emitting_depth -= 1u;
   AcquireSRWLockExclusive(&sink->lock);
   sink->in_flight -= 1u;
   ReleaseSRWLockExclusive(&sink->lock);
   WakeAllConditionVariable(&sink->idle);
+  nv_toast_sink_release(sink);
+}
+
+static void nv_toast_sink_emit(NvToastSink* sink, const NvNotificationsWinEvent* ev) {
+  NvSinkCall call;
+  if (!sink_enter(sink, &call)) return;
+  if (call.cb != NULL) call.cb(call.ctx, ev);
+  sink_leave(sink);
+}
+
+void nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg) {
+  NvSinkCall call;
+  if (!sink_enter(sink, &call)) return;
+  if (call.push_cb != NULL) call.push_cb(call.ctx, msg);
+  sink_leave(sink);
 }
 
 /* Fills `ev` from decoded activation arguments. */

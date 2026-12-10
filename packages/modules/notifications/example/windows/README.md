@@ -16,8 +16,14 @@ activator CLSID. After that, the buttons send WinRT toasts:
 | Badge +1 / Clear badge | Packaged (MSIX) builds only; unpackaged builds log error `-2` (unsupported). |
 | Register WNS | Packaged builds only; logs the channel URI. |
 
-Clicks, button presses, replies, and dismissals are polled every 250 ms and logged, for example
-`event: replied id=message-1 action=reply index=0 reply="On my way" url=nvshowcase://inbox source=windows-showcase`.
+Clicks, button presses, replies, and dismissals are polled every 250 ms and logged with whether
+they brought the app to the foreground, for example
+`event: replied id=message-1 action=reply index=0 reply="On my way" url=nvshowcase://inbox source=windows-showcase background`.
+
+After **Register WNS**, raw notifications sent to the channel URI are logged too. A JSON object
+payload such as `{"id":"order-7","title":"Order shipped","url":"nvshowcase://orders/7","data":{"order":"7"}}`
+logs `push id=order-7 title="Order shipped" url=nvshowcase://orders/7 order=7`; any other payload
+is logged as a silent message with the text as its body.
 
 ## Build
 

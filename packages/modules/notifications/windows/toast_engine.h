@@ -16,8 +16,8 @@ typedef struct NvLiveToast {
 
 struct NvToastEngine {
   volatile LONG refs;
-  /* Guards `live`, `push_channel`, and schedule/history mutations. Never held across event
-   * callbacks, `remove_Dismissed`, or WNS waits. */
+  /* Guards `live`, `push_channel` / `push_token`, and schedule/history mutations. Never held
+   * across event callbacks, `remove_Dismissed`, `remove_PushNotificationReceived`, or WNS waits. */
   SRWLOCK lock;
   NvToastSink* sink;
   NvDismissHandler* dismiss;
@@ -27,6 +27,9 @@ struct NvToastEngine {
   NvToastFactory* toast_factory;
   NvScheduledToastFactory* sched_factory;
   NvPushChannel* push_channel;
+  /* `PushNotificationReceived` registration on `push_channel` (valid when `push_has_token`). */
+  int64_t push_token;
+  int push_has_token;
   /* Manual-reset: `stop_event` on shutdown, `push_cancel` for the in-flight WNS request. */
   HANDLE stop_event;
   HANDLE push_cancel;

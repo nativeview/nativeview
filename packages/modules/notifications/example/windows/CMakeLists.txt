@@ -18,31 +18,15 @@ add_subdirectory(
   "${CMAKE_CURRENT_BINARY_DIR}/host-cxx"
 )
 
-set(_nv_win "${CMAKE_CURRENT_SOURCE_DIR}/../../windows")
-add_executable(notifications_windows_showcase
-  main.cpp
-  "${_nv_win}/core.c"
-  "${_nv_win}/balloon.c"
-  "${_nv_win}/activation.c"
-  "${_nv_win}/toast_args.c"
-  "${_nv_win}/toast_ops.c"
-  "${_nv_win}/toast_push.c"
-  "${_nv_win}/toast_winrt.c"
-  "${_nv_win}/toast_xml.c"
-  "${_nv_win}/validate.c"
-  "${_nv_win}/winrt.c"
-  "${_nv_win}/Core.cpp"
-)
-target_include_directories(notifications_windows_showcase PRIVATE
-  "${_nv_win}/include"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/include"
-)
+# The module's own `nv::notifications_win` target (`../../CMakeLists.txt`) carries the C core,
+# `Core.cpp`, its include directories, and its Win32 libraries.
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.." "${CMAKE_CURRENT_BINARY_DIR}/notifications")
+
+add_executable(notifications_windows_showcase main.cpp)
 target_compile_definitions(notifications_windows_showcase PRIVATE
   NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
 )
-target_link_libraries(notifications_windows_showcase PRIVATE
-  nv_host_cxx shell32 user32 kernel32 ole32 advapi32
-)
+target_link_libraries(notifications_windows_showcase PRIVATE nv::notifications_win)
 if(MSVC)
   target_compile_options(notifications_windows_showcase PRIVATE
     /W4 /WX /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus /permissive- /EHsc>)

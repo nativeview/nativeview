@@ -31,8 +31,9 @@ struct ToastConfig {
 };
 
 /// Windows notifications host leaf over the canonical `windows/core.c` C11 core: WinRT toasts
-/// (actions, inline reply, hero image, one-shot schedules, history, badges and WNS when packaged)
-/// after `configureToasts`, and `Shell_NotifyIconW` balloons before it.
+/// (actions, inline reply, hero image, one-shot schedules, history; badges, WNS channels, and WNS
+/// raw notifications as `push_received` when packaged) after `configureToasts`, and
+/// `Shell_NotifyIconW` balloons before it.
 class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHost {
  public:
   WindowsNotificationsHost();

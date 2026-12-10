@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use nativeview_abi::NvModStatus;
 
 use self::ffi::*;
+use crate::c_abi::NvNotifCPushMessage;
 use self::push::PushRegistrar;
 use super::{NativeNotificationsInner, PlatformHost, map_permission};
 use crate::contract::MAX_NOTIFICATION_PENDING_LIST;
@@ -66,6 +67,23 @@ unsafe extern "C" fn on_raw_win_event(ctx: *mut c_void, event: *const RawEvent) 
             && let Some(inner) = weak.upgrade()
         {
             inner.on_os_event_record(record);
+        }
+    }));
+}
+
+/// WNS raw notification decoded by the core (`windows/push_payload.c`).
+unsafe extern "C" fn on_raw_win_push(ctx: *mut c_void, message: *const NvNotifCPushMessage) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `ctx` is the boxed `Weak` owned by `Handle`, alive until destroy completes.
+        let weak = unsafe { &*(ctx as *const Weak<NativeNotificationsInner>) };
+        // SAFETY: `message` and its slices are valid for this synchronous callback.
+        if let Some(record) = unsafe { message.as_ref().and_then(|m| (*m).to_record()) }
+            && let Some(inner) = weak.upgrade()
+        {
+            inner.on_push_message(record);
         }
     }));
 }
@@ -155,7 +173,8 @@ impl OsHost {
     pub fn new(weak: Weak<NativeNotificationsInner>) -> Self {
         let ctx = Box::into_raw(Box::new(weak));
         // SAFETY: `ctx` stays alive until `Handle::drop` destroys the host first.
-        let raw = unsafe { nv_notifications_win_rs_create(on_raw_win_event, ctx.cast()) };
+        let raw =
+            unsafe { nv_notifications_win_rs_create(on_raw_win_event, on_raw_win_push, ctx.cast()) };
         Self {
             handle: Arc::new(Handle { raw, ctx }),
             push: PushRegistrar::default(),

@@ -27,6 +27,7 @@ struct NvNotificationsWinHost {
   SRWLOCK mode_lock;
   NvToastEngine* engine;
   nv_notifications_win_event_cb on_event;
+  NvNotifCPushMessageCb on_push;
   void* ctx;
   HANDLE thread;
   HANDLE ready_event;
@@ -159,12 +160,13 @@ static DWORD WINAPI msg_thread(LPVOID param) {
 }
 
 NvNotificationsWinHost* nv_notifications_win_create(nv_notifications_win_event_cb on_event,
-                                                    void* ctx) {
+                                                    NvNotifCPushMessageCb on_push, void* ctx) {
   NvNotificationsWinHost* host = (NvNotificationsWinHost*)calloc(1u, sizeof(*host));
   if (host == NULL) return NULL;
   nv_balloon_init(&host->balloon, on_event, ctx);
   InitializeSRWLock(&host->mode_lock);
   host->on_event = on_event;
+  host->on_push = on_push;
   host->ctx = ctx;
   host->ready_event = CreateEventW(NULL, TRUE, FALSE, NULL);
   host->thread = host->ready_event != NULL ? CreateThread(NULL, 0u, msg_thread, host, 0u, NULL)
@@ -231,7 +233,7 @@ int32_t nv_notifications_win_configure_toasts(NvNotificationsWinHost* host,
    * host stays in balloon mode. */
   retire_engine(host);
   NvToastEngine* engine = NULL;
-  status = nv_toast_engine_create(config, host->on_event, host->ctx, &engine);
+  status = nv_toast_engine_create(config, host->on_event, host->on_push, host->ctx, &engine);
   if (status != NV_MOD_OK) return status;
   if (FAILED(com_request(host, NV_WIN_COM_ATTACH, engine))) {
     status = NV_MOD_IO_ERROR;
@@ -386,8 +388,9 @@ struct NvNotificationsWinHost {
 };
 
 NvNotificationsWinHost* nv_notifications_win_create(nv_notifications_win_event_cb on_event,
-                                                    void* ctx) {
+                                                    NvNotifCPushMessageCb on_push, void* ctx) {
   (void)on_event;
+  (void)on_push;
   (void)ctx;
   return (NvNotificationsWinHost*)calloc(1u, sizeof(NvNotificationsWinHost));
 }

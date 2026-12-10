@@ -25,28 +25,31 @@ if(NOT MSVC)
   endif()
 endif()
 
-# `windows/toast_xml.c` + `toast_args.c` + `validate.c`: toast XML payloads, activation
-# arguments, history extraction, tag hashing, trigger resolution, local file URIs, and
-# registration validation.
-add_executable(nv_notifications_toast_xml_test
-  ../windows/toast_xml.c
-  ../windows/toast_args.c
-  ../windows/validate.c
-  ../windows/tests/toast_xml.c
-)
-set_target_properties(nv_notifications_toast_xml_test PROPERTIES
-  C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(nv_notifications_toast_xml_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(nv_notifications_toast_xml_test PRIVATE nv::host_cxx)
-if(MSVC)
-  target_compile_options(nv_notifications_toast_xml_test PRIVATE /utf-8 /W4 /WX)
-else()
-  target_compile_options(nv_notifications_toast_xml_test PRIVATE
-    -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
-    ${_nv_notif_sanitize})
-  target_link_options(nv_notifications_toast_xml_test PRIVATE ${_nv_notif_sanitize})
-endif()
-add_test(NAME notifications_toast_xml_test COMMAND nv_notifications_toast_xml_test)
+# Portable C11 tests of the Windows core's OS-independent logic (strict warnings, ASan/UBSan off
+# MSVC). `nv_notifications_c_test(nv_<x>_test <sources>...)` registers the CTest `<x>_test`.
+function(nv_notifications_c_test name)
+  add_executable(${name} ${ARGN})
+  set_target_properties(${name} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(${name} PRIVATE nv::host_cxx)
+  if(MSVC)
+    target_compile_options(${name} PRIVATE /utf-8 /W4 /WX)
+  else()
+    target_compile_options(${name} PRIVATE
+      -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
+      ${_nv_notif_sanitize})
+    target_link_options(${name} PRIVATE ${_nv_notif_sanitize})
+  endif()
+  string(REGEX REPLACE "^nv_(.*)_test$" "\\1_test" _test "${name}")
+  add_test(NAME ${_test} COMMAND ${name})
+endfunction()
+
+set(_nv_win_toast_sources ../windows/toast_xml.c ../windows/toast_args.c ../windows/validate.c)
+
+# Toast XML payloads, activation arguments, history extraction, tag hashing, trigger resolution,
+# local file URIs, and registration validation.
+nv_notifications_c_test(nv_notifications_toast_xml_test
+  ${_nv_win_toast_sources} ../windows/tests/toast_xml.c)
 # Calendar triggers resolve in local time: cover a DST zone, a half-hour zone, and UTC.
 foreach(_tz Europe/Berlin Australia/Lord_Howe UTC)
   string(REPLACE "/" "_" _tz_name "${_tz}")
@@ -54,41 +57,46 @@ foreach(_tz Europe/Berlin Australia/Lord_Howe UTC)
   set_tests_properties(notifications_toast_xml_test_${_tz_name} PROPERTIES ENVIRONMENT "TZ=${_tz}")
 endforeach()
 
-# `windows/validate.c`: show-request / toast-registration validation and local file URIs.
-add_executable(nv_notifications_win_validate_test
-  ../windows/toast_xml.c
-  ../windows/toast_args.c
-  ../windows/validate.c
-  ../windows/tests/validate.c
-)
-set_target_properties(nv_notifications_win_validate_test PROPERTIES
-  C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(nv_notifications_win_validate_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(nv_notifications_win_validate_test PRIVATE nv::host_cxx)
-if(MSVC)
-  target_compile_options(nv_notifications_win_validate_test PRIVATE /utf-8 /W4 /WX)
-else()
-  target_compile_options(nv_notifications_win_validate_test PRIVATE
-    -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
-    ${_nv_notif_sanitize})
-  target_link_options(nv_notifications_win_validate_test PRIVATE ${_nv_notif_sanitize})
-endif()
-add_test(NAME notifications_win_validate_test COMMAND nv_notifications_win_validate_test)
+# Show-request / toast-registration validation and local file URIs.
+nv_notifications_c_test(nv_notifications_win_validate_test
+  ${_nv_win_toast_sources} ../windows/tests/validate.c)
 
-# `cxx/include/nv/notifications/host_helpers.hpp`: event record normalization (`queues.rs` parity).
-add_executable(nv_notifications_event_ring_test tests/event_ring.cpp)
-set_target_properties(nv_notifications_event_ring_test PROPERTIES
-  CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(nv_notifications_event_ring_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_link_libraries(nv_notifications_event_ring_test PRIVATE nv::host_cxx)
-if(MSVC)
-  target_compile_options(nv_notifications_event_ring_test PRIVATE /utf-8 /W4 /WX /Zc:__cplusplus /permissive- /EHsc)
-else()
-  target_compile_options(nv_notifications_event_ring_test PRIVATE
-    -Wall -Wextra -Werror -Wconversion -Wshadow ${_nv_notif_sanitize})
-  target_link_options(nv_notifications_event_ring_test PRIVATE ${_nv_notif_sanitize})
+# WNS raw push payload decoding (JSON fields, sanitization, bounds, randomized inputs).
+nv_notifications_c_test(nv_notifications_win_push_payload_test
+  ../windows/push_payload.c ../windows/tests/push_payload.c)
+
+# C++ tests over `cxx/include/nv/notifications/*.hpp` (warnings as errors, ASan/UBSan off MSVC).
+function(nv_notifications_cxx_test name source)
+  add_executable(${name} ${source})
+  set_target_properties(${name} PROPERTIES
+    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+  target_link_libraries(${name} PRIVATE nv::host_cxx ${ARGN})
+  if(MSVC)
+    target_compile_options(${name} PRIVATE /utf-8 /W4 /WX /Zc:__cplusplus /permissive- /EHsc)
+  else()
+    target_compile_options(${name} PRIVATE
+      -Wall -Wextra -Werror -Wconversion -Wshadow ${_nv_notif_sanitize})
+    target_link_options(${name} PRIVATE ${_nv_notif_sanitize})
+  endif()
+  string(REGEX REPLACE "^nv_(.*)_test$" "\\1_test" _test "${name}")
+  add_test(NAME ${_test} COMMAND ${name})
+  # Sink-barrier stress tests block on condition variables: a regression must fail, not hang.
+  set_tests_properties(${_test} PROPERTIES TIMEOUT 60)
+endfunction()
+
+# `PendingEventRing::push_record` normalization (`queues.rs` parity).
+nv_notifications_cxx_test(nv_notifications_event_ring_test tests/event_ring.cpp)
+# Validation / sanitization parity, the sink drain barrier and backlog replay, cancel tracking.
+nv_notifications_cxx_test(nv_notifications_host_helpers_test tests/host_helpers.cpp)
+
+# `AppleNotificationsHost` on an unbundled CLI, through the module's own Apple leaf target.
+if(APPLE)
+  enable_language(OBJC OBJCXX)
+  add_subdirectory(.. notifications-module)
+  nv_notifications_cxx_test(nv_notifications_apple_host_test tests/apple_host.cpp
+    nv::notifications_apple)
 endif()
-add_test(NAME notifications_event_ring_test COMMAND nv_notifications_event_ring_test)
 
 # Linux core state-model, GVariant, and private-bus tests (`linux/tests/`).
 add_subdirectory(../linux/tests linux-tests)

@@ -2,6 +2,7 @@
 #ifndef NV_NOTIFICATIONS_WIN_TOAST_WINRT_H
 #define NV_NOTIFICATIONS_WIN_TOAST_WINRT_H
 
+#include "push_payload.h"
 #include "toast_xml.h"
 #include "winrt_abi.h"
 
@@ -33,8 +34,13 @@ int32_t nv_win_status_from_hr(HRESULT hr);
 
 typedef struct NvToastSink NvToastSink;
 
-NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, void* ctx);
+/* `push_cb` may be NULL (push messages are then dropped). */
+NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, NvNotifCPushMessageCb push_cb,
+                                  void* ctx);
+void nv_toast_sink_retain(NvToastSink* sink);
 void nv_toast_sink_release(NvToastSink* sink);
+/* Delivers one push message (never under a lock; dropped once the sink is closed). */
+void nv_toast_sink_emit_push(NvToastSink* sink, const NvNotifCPushMessage* msg);
 /* Stops delivery; blocks until callbacks in flight on *other* threads return, so it may be called
  * from inside an event callback. */
 void nv_toast_sink_close(NvToastSink* sink);
@@ -63,15 +69,16 @@ typedef struct NvToastEngine NvToastEngine;
 
 /* `config` must already have passed `nv_toast_config_validate`. */
 int32_t nv_toast_engine_create(const NvNotificationsWinToastConfig* config,
-                               nv_notifications_win_event_cb cb, void* ctx,
-                               NvToastEngine** out);
+                               nv_notifications_win_event_cb cb, NvNotifCPushMessageCb push_cb,
+                               void* ctx, NvToastEngine** out);
 void nv_toast_engine_retain(NvToastEngine* engine);
 /* Drops a reference; the last one frees every WinRT object. */
 void nv_toast_engine_release(NvToastEngine* engine);
 /* COM class registration; both must run on an MTA thread. */
 HRESULT nv_toast_engine_attach_activator(NvToastEngine* engine);
 void nv_toast_engine_detach_activator(NvToastEngine* engine);
-/* Stops event delivery and aborts in-flight WNS waits. Safe from inside an event callback. */
+/* Stops event delivery, aborts in-flight WNS waits, and detaches the WNS channel's
+ * `PushNotificationReceived` handler. Safe from inside an event callback. */
 void nv_toast_engine_shutdown(NvToastEngine* engine);
 /* Deletes registry keys this engine's `create` wrote (failed configure rollback). */
 void nv_toast_engine_rollback_registration(NvToastEngine* engine);
@@ -91,6 +98,9 @@ int32_t nv_toast_engine_set_badge(NvToastEngine* engine, uint8_t has_count, uint
 int32_t nv_toast_engine_register_push(NvToastEngine* engine, uint64_t request_id,
                                       nv_notifications_win_id_cb cb, void* ctx);
 void nv_toast_engine_cancel_push(NvToastEngine* engine, uint64_t request_id);
+/* Detaches the receive handler and closes (invalidates) the WNS channel. */
 int32_t nv_toast_engine_unregister_push(NvToastEngine* engine);
+/* Detaches the receive handler and releases the channel without invalidating it (shutdown). */
+void nv_toast_engine_release_push(NvToastEngine* engine);
 
 #endif /* NV_NOTIFICATIONS_WIN_TOAST_WINRT_H */

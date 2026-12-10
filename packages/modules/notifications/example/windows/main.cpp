@@ -75,6 +75,7 @@ std::string describe(const hy::NotificationsCapabilities& c) {
   out += c.supportsAttachments ? " hero-image" : "";
   out += c.supportsAppBadge ? " badge" : "";
   out += c.pushTransport == hy::PushTransportKind::Wns ? " wns" : "";
+  out += c.supportsSilentPush ? " silent-push" : "";
   if (out == "capabilities:") out += " plain balloons only";
   return out;
 }
@@ -89,6 +90,16 @@ std::string describe(const hy::NotificationEventRecord& ev) {
   if (ev.replyText) out += " reply=\"" + *ev.replyText + "\"";
   if (ev.url) out += " url=" + *ev.url;
   for (const auto& entry : ev.data) out += " " + entry.key + "=" + entry.value;
+  out += ev.foreground ? " foreground" : " background";
+  return out;
+}
+
+std::string describe(const hy::PushMessageRecord& msg) {
+  std::string out = "push id=" + msg.id + (msg.silent ? " silent" : "");
+  if (msg.title) out += " title=\"" + *msg.title + "\"";
+  if (msg.body) out += " body=\"" + *msg.body + "\"";
+  if (msg.url) out += " url=" + *msg.url;
+  for (const auto& entry : msg.data) out += " " + entry.key + "=" + entry.value;
   return out;
 }
 
@@ -425,6 +436,7 @@ LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
       return 0;
     case WM_TIMER: {
       for (const auto& ev : g_app->host.pollEvents(kSurface)) log_line("event: " + describe(ev));
+      for (const auto& push : g_app->host.pollPushMessages(kSurface)) log_line(describe(push));
       std::vector<std::string> lines;
       {
         std::lock_guard<std::mutex> lock(g_app->worker_mu);

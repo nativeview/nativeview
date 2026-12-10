@@ -13,6 +13,7 @@
 #define NV_NOTIFICATIONS_WIN_CORE_H
 
 #include <nv/notifications/NotificationsHybridAbi.generated.h>
+#include <nv/notifications/nv_notifications_core_abi.generated.h>
 
 #include <stddef.h>
 #include <stdint.h>
@@ -128,8 +129,11 @@ typedef struct NvNotificationsWinPending {
 typedef void (*nv_notifications_win_pending_cb)(void* ctx, const NvNotificationsWinPending* item);
 typedef void (*nv_notifications_win_id_cb)(void* ctx, const uint8_t* id, size_t id_len);
 
+/* `on_push` (may be NULL) receives WNS raw notifications as `NvNotifCPushMessage`s once a
+ * packaged process holds a channel (`register_push`); the message and its slices are valid only
+ * for the callback. Both callbacks may run on any thread and may destroy the host. */
 NvNotificationsWinHost* nv_notifications_win_create(nv_notifications_win_event_cb on_event,
-                                                    void* ctx);
+                                                    NvNotifCPushMessageCb on_push, void* ctx);
 
 void nv_notifications_win_destroy(NvNotificationsWinHost* host);
 
@@ -170,7 +174,8 @@ int32_t nv_notifications_win_set_badge(NvNotificationsWinHost* host,
                                        uint32_t count);
 
 /* Blocks (up to 30 s, holding no host lock) while WNS creates a channel; `cb` receives the
- * channel URI. Returns `NV_MOD_CANCELLED` after `nv_notifications_win_cancel_push(request_id)`,
+ * channel URI. Raw notifications pushed to the channel then reach `on_push` until
+ * `unregister_push`, reconfiguration, or destroy. Returns `NV_MOD_CANCELLED` after `nv_notifications_win_cancel_push(request_id)`,
  * reconfiguration, or destroy. `request_id` must be non-zero. */
 int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host,
                                            uint64_t request_id,

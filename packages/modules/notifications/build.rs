@@ -19,6 +19,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let required = [
         "cxx/include/nv/notifications/nv_notifications_policy.generated.h",
         "cxx/include/nv/notifications/NotificationsHybridAbi.generated.h",
+        "cxx/include/nv/notifications/nv_notifications_core_abi.generated.h",
         "cxx/include/nv/notifications/validation.h",
         "apple/Sources/NativeViewNotificationsAppleCore/shared.h",
     ];
@@ -63,6 +64,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         rerun_if_changed(&[
             "windows/balloon.h",
+            "windows/push_payload.h",
             "windows/toast_engine.h",
             "windows/toast_winrt.h",
             "windows/toast_xml.h",
@@ -76,6 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         extra_files: &[
             "windows/balloon.c",
             "windows/activation.c",
+            "windows/push_payload.c",
             "windows/toast_args.c",
             "windows/toast_ops.c",
             "windows/toast_push.c",
@@ -99,15 +102,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 /// Linux core: GIO translation units only when `gio-2.0` is available, plus the pure-C11 state
 /// model (`request.c`, `tracker.c`, `scheduler.c`) on every build.
 fn compile_linux(includes: &[&Path]) -> Result<(), Box<dyn Error>> {
-    const CORE_ABI_H: &str = "cxx/include/nv/notifications/nv_notifications_core_abi.generated.h";
-    if !Path::new(CORE_ABI_H).is_file() {
-        return Err(format!(
-            "missing generated C header `{CORE_ABI_H}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first"
-        )
-        .into());
-    }
     rerun_if_changed(&[
-        CORE_ABI_H,
         "linux/internal.h",
         "linux/include/nv/notifications/linux/dbus.h",
         "linux/include/nv/notifications/linux/model.h",

@@ -88,8 +88,8 @@ static int32_t engine_init(NvToastEngine* e, const NvNotificationsWinToastConfig
 }
 
 int32_t nv_toast_engine_create(const NvNotificationsWinToastConfig* config,
-                               nv_notifications_win_event_cb cb, void* ctx,
-                               NvToastEngine** out) {
+                               nv_notifications_win_event_cb cb, NvNotifCPushMessageCb push_cb,
+                               void* ctx, NvToastEngine** out) {
   if (out == NULL || config == NULL) return NV_MOD_INVALID_ARG;
   *out = NULL;
   if (nv_winrt_api() == NULL) return NV_MOD_UNSUPPORTED;
@@ -99,7 +99,7 @@ int32_t nv_toast_engine_create(const NvNotificationsWinToastConfig* config,
   InitializeSRWLock(&e->lock);
   InitializeCriticalSection(&e->push_cs);
   e->packaged = nv_win_is_packaged();
-  e->sink = nv_toast_sink_create(cb, ctx);
+  e->sink = nv_toast_sink_create(cb, push_cb, ctx);
   e->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
   e->push_cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
   int32_t status = (e->sink != NULL && e->stop_event != NULL && e->push_cancel != NULL)
@@ -126,8 +126,7 @@ static void engine_free(NvToastEngine* e) {
     (void)NV_CALL(e->live[i].toast, remove_Dismissed, e->live[i].token);
     NV_RELEASE(e->live[i].toast);
   }
-  if (e->push_channel != NULL) (void)NV_CALL0(e->push_channel, Close);
-  NV_RELEASE(e->push_channel);
+  nv_toast_engine_release_push(e);
   NV_RELEASE(e->dismiss);
   NV_RELEASE(e->sched_factory);
   NV_RELEASE(e->toast_factory);
@@ -149,7 +148,9 @@ void nv_toast_engine_release(NvToastEngine* e) {
 }
 
 void nv_toast_engine_shutdown(NvToastEngine* e) {
+  /* `stop_event` first: a `register_push` completing now sees it and never publishes. */
   if (e->stop_event != NULL) SetEvent(e->stop_event);
+  nv_toast_engine_release_push(e);
   nv_toast_sink_close(e->sink);
 }
 
@@ -184,6 +185,8 @@ void nv_toast_engine_capabilities(const NvToastEngine* e, NvHybridNotificationsC
   c->supports_attachments = true;
   c->supports_app_badge = e->packaged != 0;
   c->supports_remote_push = e->packaged != 0;
+  /* WNS raw notifications reach the app as `push_received` without showing a toast. */
+  c->supports_silent_push = e->packaged != 0;
   c->max_actions = (uint8_t)(e->has_clsid ? NV_MAX_NOTIFICATION_ACTIONS : 0u);
   c->max_attachments = 1u;
   c->push_transport = (NvHybridPushTransportKind)(e->packaged ? NV_HYBRID_PUSH_TRANSPORT_KIND_WNS

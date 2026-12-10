@@ -1,3 +1,4 @@
+#include <nv/notifications/c_abi.hpp>
 #include <nv/notifications/windows/host.h>
 
 #include "core.h"
@@ -48,10 +49,20 @@ void on_win_event(void* ctx, const NvNotificationsWinEvent* ev) {
   }
 }
 
+void on_win_push(void* ctx, const NvNotifCPushMessage* msg) {
+  if (ctx == nullptr || msg == nullptr) return;
+  try {
+    static_cast<PendingEventRing*>(ctx)->push_message(
+        nv::notifications_detail::push_message_record(*msg));
+  } catch (...) {
+    // Never propagate C++ exceptions across the C callback boundary.
+  }
+}
+
 }  // namespace
 
 WindowsNotificationsHost::WindowsNotificationsHost() {
-  raw_ = nv_notifications_win_create(&on_win_event, &events_);
+  raw_ = nv_notifications_win_create(&on_win_event, &on_win_push, &events_);
 }
 
 WindowsNotificationsHost::~WindowsNotificationsHost() {
@@ -321,7 +332,7 @@ std::vector<nv::hybrid::NotificationEventRecord> WindowsNotificationsHost::pollE
 
 std::vector<nv::hybrid::PushMessageRecord> WindowsNotificationsHost::pollPushMessages(
     NvSurfaceToken /*surface*/) {
-  return {};
+  return events_.drain_push();
 }
 
 void WindowsNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

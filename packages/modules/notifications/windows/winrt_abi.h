@@ -192,11 +192,28 @@ NV_WINRT_INTERFACE(NvPushChannelManagerStatics,
                         NvPushChannelManagerStatics, NvAsyncOperation** out)
                    NV_SLOT(CreatePushNotificationChannelForApplicationAsyncWithId)
                    NV_SLOT(CreatePushNotificationChannelForSecondaryTileAsync))
+typedef struct NvPushReceivedHandler NvPushReceivedHandler;
+/* `IPushNotificationChannel` {2B28102E-EF0B-4F39-9B8A-A3C194DE7081}. */
 NV_WINRT_INTERFACE(NvPushChannel,
                    NV_M(get_Uri, NvPushChannel, NvHstring* out)
                    NV_SLOT(get_ExpirationTime)
                    NV_M0(Close, NvPushChannel)
-                   NV_SLOT(add_PushNotificationReceived) NV_SLOT(remove_PushNotificationReceived))
+                   NV_M(add_PushNotificationReceived, NvPushChannel,
+                        NvPushReceivedHandler* handler, int64_t* token)
+                   NV_M(remove_PushNotificationReceived, NvPushChannel, int64_t token))
+/* `IRawNotification` {1A227281-3B79-42AC-9963-22AB00D4F0B7}. */
+NV_WINRT_INTERFACE(NvRawNotification, NV_M(get_Content, NvRawNotification, NvHstring* out))
+/* `IPushNotificationReceivedEventArgs` {D1065E0C-36CD-484C-B935-0A99B753CF00}; WinRT `boolean`
+ * is one byte. */
+NV_WINRT_INTERFACE(NvPushReceivedArgs,
+                   NV_M(put_Cancel, NvPushReceivedArgs, unsigned char value)
+                   NV_M(get_Cancel, NvPushReceivedArgs, unsigned char* out)
+                   NV_M(get_NotificationType, NvPushReceivedArgs, int* out)
+                   NV_SLOT(get_ToastNotification) NV_SLOT(get_TileNotification)
+                   NV_SLOT(get_BadgeNotification)
+                   NV_M(get_RawNotification, NvPushReceivedArgs, NvRawNotification** out))
+/* `PushNotificationType` values. */
+#define NV_PUSH_NOTIFICATION_TYPE_RAW 3
 
 /* Delegates and classic COM interfaces we implement (`IUnknown`-based). */
 typedef struct NvDismissHandlerVtbl {
@@ -205,6 +222,15 @@ typedef struct NvDismissHandlerVtbl {
 } NvDismissHandlerVtbl;
 struct NvDismissHandler {
   const NvDismissHandlerVtbl* v;
+};
+
+/* `TypedEventHandler<PushNotificationChannel, PushNotificationReceivedEventArgs>`. */
+typedef struct NvPushReceivedHandlerVtbl {
+  NV_UNKNOWN_SLOTS(NvPushReceivedHandler)
+  NV_M(Invoke, NvPushReceivedHandler, NvPushChannel* sender, NvPushReceivedArgs* args)
+} NvPushReceivedHandlerVtbl;
+struct NvPushReceivedHandler {
+  const NvPushReceivedHandlerVtbl* v;
 };
 
 typedef struct NvUserInputData {
@@ -271,6 +297,12 @@ NV_DEFINE_IID(kIidBadgeManagerStatics, 0x33400faa, 0x6dd5, 0x4105, 0xae, 0xbc, 0
               0xa4, 0x92, 0xda);
 NV_DEFINE_IID(kIidBadgeFactory, 0xedf255ce, 0x0618, 0x4d59, 0x94, 0x8a, 0x5a, 0x61, 0x04, 0x0c,
               0x52, 0xf9);
+/* Parameterized-interface IID (WinRT pinterface SHA-1 / UUIDv5 over
+ * `pinterface({9de1c534-...};rc(...PushNotificationChannel;{2b28102e-...});
+ * rc(...PushNotificationReceivedEventArgs;{d1065e0c-...}))`), equal to the Windows SDK's
+ * `ITypedEventHandler<PushNotificationChannel*, PushNotificationReceivedEventArgs*>`. */
+NV_DEFINE_IID(kIidPushReceivedHandler, 0x55fa217d, 0x1fc3, 0x5863, 0xb9, 0x80, 0x70, 0x94, 0xd4,
+              0x37, 0x96, 0x94);
 NV_DEFINE_IID(kIidPushChannelManagerStatics, 0x8baf9b65, 0x77a1, 0x4588, 0xbd, 0x19, 0x86, 0x15,
               0x29, 0xa9, 0xdc, 0xf0);
 

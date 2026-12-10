@@ -374,20 +374,25 @@ impl NvNotifCStr {
     }
 }
 
-#[cfg(all(feature = "native", target_os = "linux"))]
+/// Record conversions for the C cores speaking this ABI: Linux (every record) and Windows (push
+/// messages).
+#[cfg(all(feature = "native", any(target_os = "linux", target_os = "windows")))]
 mod convert {
-    use super::{
-        NvNotifCAction, NvNotifCDataEntry, NvNotifCEvent, NvNotifCPushMessage, NvNotifCShowRequest,
-        NvNotifCStr, NvNotifCTrigger,
-    };
-    use crate::contract::{MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_DATA_ENTRIES};
-    use crate::spec::{
-        NotificationAttachmentKind, NotificationDataEntry, NotificationEventKind,
-        NotificationEventRecord, NotificationRequest, PushMessageRecord,
+    use super::{NvNotifCDataEntry, NvNotifCPushMessage};
+    use crate::spec::{NotificationDataEntry, PushMessageRecord};
+    #[cfg(target_os = "linux")]
+    use {
+        super::{NvNotifCAction, NvNotifCEvent, NvNotifCShowRequest, NvNotifCStr, NvNotifCTrigger},
+        crate::contract::{MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_DATA_ENTRIES},
+        crate::spec::{
+            NotificationAttachmentKind, NotificationEventKind, NotificationEventRecord,
+            NotificationRequest,
+        },
     };
 
     /// Runs `f` with a borrowed C view of an already-sanitized `req`. The first image attachment
     /// becomes `image_uri`.
+    #[cfg(target_os = "linux")]
     pub(crate) fn with_show_request<R>(
         req: &NotificationRequest,
         f: impl FnOnce(&NvNotifCShowRequest) -> R,
@@ -499,6 +504,7 @@ mod convert {
         s.map(str::to_owned)
     }
 
+    #[cfg(target_os = "linux")]
     impl NvNotifCEvent {
         /// Owned record copy (`None` when the id, kind, or any slice is invalid).
         ///

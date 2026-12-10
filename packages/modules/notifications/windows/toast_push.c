@@ -2,12 +2,18 @@
  *
  * WNS channel creation is an `IAsyncOperation` polled through `IAsyncInfo` (no parameterized
  * completion delegate). The wait holds no lock and wakes on engine shutdown or request cancel,
- * calling `IAsyncInfo::Cancel` immediately. */
+ * calling `IAsyncInfo::Cancel` immediately.
+ *
+ * A published channel carries an agile `PushNotificationReceived` delegate: raw notifications are
+ * decoded (`push_payload.c`) and emitted through the engine's refcounted sink, so a callback that
+ * tears the host down never deadlocks or outlives the sink. Toast / tile / badge pushes are left
+ * to the shell. The handler is always removed outside `e->lock`. */
 #if defined(_WIN32)
 
 #include "toast_engine.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define NV_PUSH_TIMEOUT_MS 30000u
@@ -48,6 +54,117 @@ int32_t nv_toast_engine_set_badge(NvToastEngine* e, uint8_t has_count, uint32_t 
   NV_RELEASE(updater);
   NV_RELEASE(statics);
   return nv_win_status_from_hr(hr);
+}
+
+/* ---- TypedEventHandler<PushNotificationChannel, PushNotificationReceivedEventArgs> ---- */
+
+typedef struct NvPushDelegate {
+  NvPushReceivedHandler base;
+  volatile LONG refs;
+  NvToastSink* sink;
+} NvPushDelegate;
+
+/* Process-wide sequence for `wns-<seq>` fallback message ids. */
+static volatile LONG64 g_push_seq = 0;
+
+static HRESULT STDMETHODCALLTYPE push_qi(NvPushReceivedHandler* self, REFIID iid, void** out) {
+  if (out == NULL) return E_POINTER;
+  if (IsEqualIID(iid, &kIidUnknown) || IsEqualIID(iid, &kIidPushReceivedHandler) ||
+      IsEqualIID(iid, &kIidAgileObject)) {
+    *out = self;
+    (void)self->v->AddRef(self);
+    return S_OK;
+  }
+  *out = NULL;
+  return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE push_add_ref(NvPushReceivedHandler* self) {
+  return (ULONG)InterlockedIncrement(&((NvPushDelegate*)self)->refs);
+}
+
+static ULONG STDMETHODCALLTYPE push_release(NvPushReceivedHandler* self) {
+  NvPushDelegate* del = (NvPushDelegate*)self;
+  const LONG left = InterlockedDecrement(&del->refs);
+  if (left == 0) {
+    nv_toast_sink_release(del->sink);
+    free(del);
+  }
+  return (ULONG)left;
+}
+
+/* Decodes a raw notification's content and emits it (oversized / invalid content is dropped). */
+static void emit_raw(NvToastSink* sink, NvRawNotification* raw) {
+  NvHstring content = NULL;
+  if (FAILED(NV_CALL(raw, get_Content, &content))) return;
+  UINT32 units = 0u;
+  PCWSTR wide = nv_winrt_api()->WindowsGetStringRawBuffer(content, &units);
+  NvToastBuf utf8 = {0};
+  NvWinPushPayload* payload = NULL;
+  /* Every UTF-16 unit encodes to at least one UTF-8 byte: bound before converting. */
+  if (wide != NULL && units <= NV_WIN_PUSH_MAX_PAYLOAD_BYTES &&
+      (units == 0u || nv_win_wide_to_utf8(wide, (int)units, &utf8))) {
+    payload = (NvWinPushPayload*)malloc(sizeof(NvWinPushPayload));
+  }
+  const uint64_t seq = (uint64_t)InterlockedIncrement64(&g_push_seq);
+  if (payload != NULL &&
+      nv_win_push_payload_decode((const uint8_t*)utf8.data, utf8.len, seq, payload)) {
+    payload->msg.received_unix_ms = nv_toast_now_unix_ms();
+    nv_toast_sink_emit_push(sink, &payload->msg);
+  }
+  free(payload);
+  nv_toast_buf_free(&utf8);
+  nv_winrt_hstring_free(content);
+}
+
+static HRESULT STDMETHODCALLTYPE push_invoke(NvPushReceivedHandler* self, NvPushChannel* sender,
+                                             NvPushReceivedArgs* args) {
+  (void)sender;
+  int type = -1;
+  NvRawNotification* raw = NULL;
+  if (args != NULL && SUCCEEDED(NV_CALL(args, get_NotificationType, &type)) &&
+      type == NV_PUSH_NOTIFICATION_TYPE_RAW && SUCCEEDED(NV_CALL(args, get_RawNotification, &raw)) &&
+      raw != NULL) {
+    emit_raw(((NvPushDelegate*)self)->sink, raw);
+  }
+  NV_RELEASE(raw);
+  return S_OK;
+}
+
+static const NvPushReceivedHandlerVtbl kPushVtbl = {push_qi, push_add_ref, push_release,
+                                                    push_invoke};
+
+/* Subscribes a new delegate (holding a sink reference) to `channel`; 0 when it fails. */
+static int attach_receiver(NvToastEngine* e, NvPushChannel* channel, int64_t* out_token) {
+  NvPushDelegate* del = (NvPushDelegate*)calloc(1u, sizeof(NvPushDelegate));
+  if (del == NULL) return 0;
+  del->base.v = &kPushVtbl;
+  del->refs = 1;
+  del->sink = e->sink;
+  nv_toast_sink_retain(e->sink);
+  const HRESULT hr = NV_CALL(channel, add_PushNotificationReceived, &del->base, out_token);
+  (void)push_release(&del->base); /* The channel holds its own reference while subscribed. */
+  return SUCCEEDED(hr);
+}
+
+/* Unsubscribes, optionally invalidates (`Close`), and releases a channel. Never under `e->lock`. */
+static void drop_channel(NvPushChannel* channel, int64_t token, int has_token, int close) {
+  if (channel == NULL) return;
+  if (has_token) (void)NV_CALL(channel, remove_PushNotificationReceived, token);
+  if (close) (void)NV_CALL0(channel, Close);
+  NV_RELEASE(channel);
+}
+
+/* Unpublishes the engine's channel (detached under the lock, dropped outside it). */
+static void take_channel(NvToastEngine* e, int close) {
+  AcquireSRWLockExclusive(&e->lock);
+  NvPushChannel* channel = e->push_channel;
+  const int64_t token = e->push_token;
+  const int has_token = e->push_has_token;
+  e->push_channel = NULL;
+  e->push_has_token = 0;
+  ReleaseSRWLockExclusive(&e->lock);
+  drop_channel(channel, token, has_token, close);
 }
 
 /* Polls `info` until it leaves `Started`; returns `E_ABORT` when stopped or cancelled. */
@@ -118,17 +235,39 @@ int32_t nv_toast_engine_register_push(NvToastEngine* e, uint64_t request_id,
   if (SUCCEEDED(hr) && WaitForSingleObject(e->push_cancel, 0u) == WAIT_OBJECT_0) hr = E_ABORT;
   (void)InterlockedExchange64(&e->push_request_id, 0);
   LeaveCriticalSection(&e->push_cs);
+  int64_t token = 0;
+  int has_token = 0;
   if (SUCCEEDED(hr)) {
+    /* Subscribe before publishing so no push between the two is missed. A failed subscription
+     * keeps the channel usable for toast / tile / badge pushes; only `push_received` is lost. */
+    has_token = attach_receiver(e, channel, &token);
     AcquireSRWLockExclusive(&e->lock);
-    NvPushChannel* old = e->push_channel;
-    e->push_channel = channel;
-    channel = old;
+    /* Shutdown sets `stop_event` before it unpublishes: a channel completing after that would
+     * leak its handler into a retired engine. */
+    const int stopped = WaitForSingleObject(e->stop_event, 0u) == WAIT_OBJECT_0;
+    if (!stopped) {
+      NvPushChannel* old = e->push_channel;
+      const int64_t old_token = e->push_token;
+      const int old_has_token = e->push_has_token;
+      e->push_channel = channel;
+      e->push_token = token;
+      e->push_has_token = has_token;
+      channel = old;
+      token = old_token;
+      has_token = old_has_token;
+    }
     ReleaseSRWLockExclusive(&e->lock);
-    cb(ctx, (const uint8_t*)utf8.data, utf8.len);
+    if (stopped) {
+      hr = E_ABORT;
+    } else {
+      cb(ctx, (const uint8_t*)utf8.data, utf8.len);
+    }
   }
   nv_toast_buf_free(&utf8);
   nv_winrt_hstring_free(uri);
-  NV_RELEASE(channel);
+  /* The replaced (or unpublished) channel is never closed: WNS hands out the same channel to
+   * every request while it is valid, so `Close` would invalidate the one just published. */
+  drop_channel(channel, token, has_token, 0);
   if (hr == E_ABORT) return NV_MOD_CANCELLED;
   return nv_win_status_from_hr(hr);
 }
@@ -143,14 +282,11 @@ void nv_toast_engine_cancel_push(NvToastEngine* e, uint64_t request_id) {
 
 int32_t nv_toast_engine_unregister_push(NvToastEngine* e) {
   if (!e->packaged) return NV_MOD_UNSUPPORTED;
-  AcquireSRWLockExclusive(&e->lock);
-  NvPushChannel* channel = e->push_channel;
-  e->push_channel = NULL;
-  ReleaseSRWLockExclusive(&e->lock);
-  if (channel != NULL) (void)NV_CALL0(channel, Close);
-  NV_RELEASE(channel);
+  take_channel(e, 1);
   return NV_MOD_OK;
 }
+
+void nv_toast_engine_release_push(NvToastEngine* e) { take_channel(e, 0); }
 
 #else
 typedef int nv_notifications_win_toast_push_unused;

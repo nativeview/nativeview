@@ -14,10 +14,15 @@ use crate::spec::{
     emit_notifications_dismissed,
 };
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
-use crate::spec::{
-    PushMessageRecord, PushRegistration, emit_notifications_push_received,
-    emit_notifications_push_token_changed,
-};
+use crate::spec::{PushRegistration, emit_notifications_push_token_changed};
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux",
+    target_os = "windows",
+    test
+))]
+use crate::spec::{PushMessageRecord, emit_notifications_push_received};
 
 thread_local! {
     /// Owners (`NativeNotificationsInner` addresses) of the emits currently on this thread's stack,
@@ -35,7 +40,13 @@ fn emits_on_this_thread(owner: usize) -> usize {
 /// One push event awaiting delivery to the sink.
 enum Emission {
     Event(NotificationEventRecord),
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "windows",
+        test
+    ))]
     Push(PushMessageRecord),
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
     Token(PushRegistration),
@@ -156,7 +167,13 @@ impl NativeNotificationsInner {
     }
 
     /// Queues a remote push for `poll_push_messages` and emits `push_received`.
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux",
+        target_os = "windows",
+        test
+    ))]
     pub(crate) fn on_push_message(&self, message: PushMessageRecord) {
         let message = {
             let mut q = self.push_messages.lock().unwrap_or_else(|e| e.into_inner());
@@ -212,7 +229,13 @@ impl NativeNotificationsInner {
                 emit_notifications_dismissed(sink, target, &record.id)
             }
             Emission::Event(record) => emit_notifications_clicked(sink, target, record),
-            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux",
+                target_os = "windows",
+                test
+            ))]
             Emission::Push(message) => emit_notifications_push_received(sink, target, message),
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
             Emission::Token(reg) => emit_notifications_push_token_changed(sink, target, reg),

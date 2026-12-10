@@ -227,7 +227,16 @@ For unpackaged apps this writes `HKCU\Software\Classes\AppUserModelId\<aumid>` a
 
 `url` and `data` travel in the toast's activation arguments, so they come back with every click, including after a relaunch. These arguments are limited to 5 KiB: when they would not fit, buttons carry only the notification and action ids (body clicks keep `url` and `data`), and a request that does not fit even then fails with `InvalidArg`.
 
-**WNS** requires package identity. In a packaged app `register_push` returns the WNS channel URI in `token` (`PushTransportKind::Wns`); unpackaged apps report `Unsupported`. Toasts your server sends through WNS are shown by Windows; the module does not deliver raw WNS messages to the app as `push_received`.
+**WNS** requires package identity. In a packaged app `register_push` returns the WNS channel URI in `token` (`PushTransportKind::Wns`) and `supports_silent_push` is `true`; unpackaged apps report `Unsupported`. Toasts, tiles, and badges your server sends through WNS are shown by Windows. Raw notifications (`X-WNS-Type: wns/raw`) arrive as `push_received` while the app runs and holds a channel, so call `register_push` at every startup; Windows shows nothing for them.
+
+Raw payloads (at most 5 KiB) are read like this:
+
+- A JSON object `{ "id", "title", "body", "url", "data" }` fills the matching fields. `id` (string or number) must be a valid notification id, otherwise one is generated (`wns-<n>`). `title` and `body` lose control and bidirectional-override characters and are cut to the title and body limits. `url` is dropped when it is not a valid deep link (for example `javascript:`).
+- `data` comes from the `data` object's string, number, and boolean values or, if there is no `data` object, from the other top-level ones (`nv_*` keys excluded). Nested values, `null`, and entries over the key or value limits are skipped.
+- The message is `silent` unless it has a `title` or `body`.
+- Any other payload (plain text, an array, malformed JSON) arrives as a silent message with the text as `body`.
+
+`unregister_push` detaches the handler and closes the channel. Reconfiguring toasts or dropping the backend only stops delivery; the channel stays valid for the next `register_push`.
 
 ## Linux: UnifiedPush
 

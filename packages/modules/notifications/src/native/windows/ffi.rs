@@ -6,6 +6,7 @@ use std::sync::Weak;
 use nativeview_abi::NvModStatus;
 
 use super::super::{NativeNotificationsInner, map_status};
+use crate::c_abi::NvNotifCPushMessageCb;
 
 #[repr(C)]
 pub(super) struct NvNotificationsWinHost {
@@ -141,6 +142,7 @@ pub(super) type RawIdCb = unsafe extern "C" fn(ctx: *mut c_void, id: *const u8, 
 unsafe extern "C" {
     pub(super) fn nv_notifications_win_rs_create(
         on_event: RawEventCb,
+        on_push: NvNotifCPushMessageCb,
         ctx: *mut c_void,
     ) -> *mut NvNotificationsWinHost;
     pub(super) fn nv_notifications_win_rs_destroy(host: *mut NvNotificationsWinHost);
