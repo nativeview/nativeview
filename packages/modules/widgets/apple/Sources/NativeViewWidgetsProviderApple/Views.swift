@@ -127,10 +127,11 @@ public struct NvWidgetRootView: View {
 
     public var body: some View {
         let rootStyle = scene.root.nodeStyle
+        let useInlineBackground = renderInlineContainerBackground || scene.family.isDynamicIsland
         rootContent
             .applyRootBackground(
                 scene.rootBackground,
-                inlineFallback: renderInlineContainerBackground,
+                inlineFallback: useInlineBackground,
                 isLiveActivity: scene.family.isLiveActivity
             )
             .applyOptionalAnimationRev(
@@ -138,7 +139,20 @@ public struct NvWidgetRootView: View {
                 durationMs: rootStyle?.animDurationMs ?? 0,
                 curve: rootStyle?.animCurve ?? .default_
             )
-            .widgetURL(scene.widgetURL)
+            .applyOptionalWidgetURL(scene.family.isDynamicIsland ? nil : scene.widgetURL)
+    }
+
+    /// Resolves the determinate timer snapshot epoch for `NvProgressView` to avoid the iOS 27
+    /// `WidgetRenderer_Default` interactive home-screen widget transition freeze, while keeping
+    /// live ticking `ProgressView(timerInterval:)` countdown bars in interactive Live Activities.
+    public nonisolated static func resolvedTimerProgressSnapshotEpochS(
+        for scene: NvWidgetScene,
+        fallbackNowEpochS: @autoclosure () -> Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Int64? {
+        guard !scene.family.isLiveActivity && scene.root.hasInteractiveControls else {
+            return nil
+        }
+        return scene.effectiveEpochS ?? fallbackNowEpochS()
     }
 
     @ViewBuilder
@@ -146,15 +160,14 @@ public struct NvWidgetRootView: View {
         if scene.family.isAccessoryInline, let inline = scene.inlineContent {
             NvWidgetInlineView(content: inline)
         } else {
-            let timerSnapshotEpochS: Int64? = scene.root.hasInteractiveControls
-                ? (scene.effectiveEpochS ?? Int64(Date().timeIntervalSince1970))
-                : nil
+            let timerSnapshotEpochS = Self.resolvedTimerProgressSnapshotEpochS(for: scene)
             NvWidgetNodeView(
                 node: scene.root,
                 family: scene.family,
                 timerProgressSnapshotEpochS: timerSnapshotEpochS,
                 animationRev: animationRev
             )
+            .applyOptionalNodeKey(scene.root.nodeKey)
             .applyPadding(scene.rootBackground?.padding ?? .zero)
         }
     }
@@ -206,9 +219,9 @@ internal struct NvWidgetKeyedOverlay: Identifiable {
 
 /// Concrete recursive SwiftUI renderer for `NvWidgetNode` (zero `AnyView` type erasure).
 ///
-/// Uses a single-level `@ViewBuilder` switch with stable `ForEach` child identities (`nodeKey`
-/// when non-zero, deterministic structural fallback otherwise) and `.id(nodeKey)` when set so
-/// SwiftUI preserves structural identity and animates smoothly across Live Activity updates.
+/// Uses a single-level `@ViewBuilder` switch with stable `ForEach` child/overlay identities
+/// (`NvWidgetChildIdentity`) while `NvWidgetRootView` applies `.id(nodeKey)` once at the root,
+/// avoiding redundant nested `.id()` wrappers inside `ForEach`.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetNodeView: View {
     public nonisolated let node: NvWidgetNode
@@ -238,7 +251,6 @@ public struct NvWidgetNodeView: View {
                 timerProgressSnapshotEpochS: timerProgressSnapshotEpochS,
                 animationRev: animationRev
             )
-            .applyOptionalNodeKey(node.nodeKey)
         case let .vStack(alignment, spacing, children, overlays, style):
             VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
                 ForEach(Self.keyedChildren(children)) { child in
@@ -253,7 +265,6 @@ public struct NvWidgetNodeView: View {
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
             .applyWidgetStyle(style, animationRev: animationRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
-            .applyOptionalNodeKey(style.nodeKey)
         case let .hStack(alignment, spacing, children, overlays, style):
             HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
                 ForEach(Self.keyedChildren(children)) { child in
@@ -268,7 +279,6 @@ public struct NvWidgetNodeView: View {
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
             .applyWidgetStyle(style, animationRev: animationRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
-            .applyOptionalNodeKey(style.nodeKey)
         case let .zStack(alignment, children, overlays, style):
             ZStack(alignment: alignment.swiftUI) {
                 ForEach(Self.keyedChildren(children)) { child in
@@ -283,7 +293,6 @@ public struct NvWidgetNodeView: View {
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
             .applyWidgetStyle(style, animationRev: animationRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
-            .applyOptionalNodeKey(style.nodeKey)
         }
     }
 

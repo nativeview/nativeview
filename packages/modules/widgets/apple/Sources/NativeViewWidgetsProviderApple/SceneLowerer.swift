@@ -149,7 +149,11 @@ public struct NvWidgetSceneLowerer: Sendable {
             thumbnailCache: &thumbnailCache
         ) ?? .empty
 
-        let (rootBackground, unwrappedRoot) = hoistRootCardBackground(rawRoot)
+        // Dynamic Island slots are rendered directly inside their slot geometry without
+        // `.containerBackground(for: .widget)` or `.activityBackgroundTint(_:)`, so keep
+        // root backgrounds, borders, corner radii, blur surfaces, and padding inline on the root node.
+        let (rootBackground, unwrappedRoot): (NvWidgetRootBackground?, NvWidgetNode) =
+            family.isDynamicIsland ? (nil, rawRoot) : hoistRootCardBackground(rawRoot)
         let inlineContent = family.isAccessoryInline ? extractInlineContent(from: unwrappedRoot) : nil
 
         return NvWidgetScene(

@@ -158,12 +158,19 @@ internal struct NvWidgetRootBackgroundView: View {
         let hasBorder = rootBg.borderWidth > 0 && rootBg.borderColor != nil
         let stroke = rootBg.borderColor ?? Self.clearColor
         let strokeWidth = hasBorder ? CGFloat(rootBg.borderWidth) : 0
+        let fillLayer = NvWidgetBackgroundFillView(
+            background: rootBg.background,
+            backgroundFill: rootBg.backgroundFill,
+            blurSurface: rootBg.blurSurface
+        )
         ZStack {
-            NvWidgetBackgroundFillView(
-                background: rootBg.background,
-                backgroundFill: rootBg.backgroundFill,
-                blurSurface: rootBg.blurSurface
-            )
+            if rootBg.containerRelativeShape {
+                fillLayer.clipShape(ContainerRelativeShape())
+            } else if rootBg.cornerRadius > 0 {
+                fillLayer.clipShape(RoundedRectangle(cornerRadius: CGFloat(rootBg.cornerRadius), style: .continuous))
+            } else {
+                fillLayer
+            }
             if hasBorder {
                 if rootBg.containerRelativeShape || rootBg.cornerRadius <= 0 {
                     ContainerRelativeShape().strokeBorder(stroke, lineWidth: strokeWidth)
@@ -314,8 +321,19 @@ internal extension View {
         isLiveActivity: Bool = false
     ) -> some View {
         if isLiveActivity {
-            if inlineFallback, let rootBg, rootBg.hasVisibleSurface {
-                self.background(NvWidgetRootBackgroundView(rootBg: rootBg))
+            if inlineFallback, let rootBg,
+               rootBg.hasVisibleSurface || rootBg.cornerRadius > 0 || rootBg.containerRelativeShape
+            {
+                self
+                    .background {
+                        if rootBg.hasVisibleSurface {
+                            NvWidgetRootBackgroundView(rootBg: rootBg)
+                        }
+                    }
+                    .applyRootClip(
+                        cornerRadius: rootBg.cornerRadius,
+                        containerRelativeShape: rootBg.containerRelativeShape
+                    )
             } else {
                 self
             }
@@ -330,6 +348,26 @@ internal extension View {
             }
         } else {
             self.containerBackground(.clear, for: .widget)
+        }
+    }
+
+    @ViewBuilder
+    private func applyRootClip(cornerRadius: Float, containerRelativeShape: Bool) -> some View {
+        if containerRelativeShape {
+            self.clipShape(ContainerRelativeShape())
+        } else if cornerRadius > 0 {
+            self.clipShape(RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous))
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func applyOptionalWidgetURL(_ url: URL?) -> some View {
+        if let url {
+            self.widgetURL(url)
+        } else {
+            self
         }
     }
 

@@ -1,6 +1,7 @@
 import CNvAbi
 import Foundation
 import NativeViewHost
+import NativeViewLinkingTables
 import NativeViewWidgetsHostApple
 import NativeViewWidgetsProviderApple
 import NativeViewWidgetsSharedApple
@@ -241,16 +242,159 @@ final class NvLiveActivityAndIdentityTests: XCTestCase {
         XCTAssertEqual(NvWidgetFamily.liveActivityDynamicIslandExpandedCenter.rawValue, 13)
         XCTAssertEqual(NvWidgetFamily.liveActivityDynamicIslandExpandedBottom.rawValue, 14)
         XCTAssertEqual(NvWidgetFamily.allLiveActivityRegions.count, 8)
+        XCTAssertEqual(NvWidgetFamily.allDynamicIslandRegions.count, 7)
         XCTAssertEqual(NvWidgetFamily.allCases.count, 15)
 
+        let compactMinimal: Set<NvWidgetFamily> = [
+            .liveActivityDynamicIslandCompactLeading,
+            .liveActivityDynamicIslandCompactTrailing,
+            .liveActivityDynamicIslandMinimal,
+        ]
         for fam in NvWidgetFamily.allLiveActivityRegions {
             XCTAssertTrue(fam.isLiveActivity)
-            XCTAssertFalse(fam.hoistsLinkToWidgetURL)
+            XCTAssertEqual(fam.isDynamicIsland, fam != .liveActivityLockScreen)
+            XCTAssertEqual(fam.hoistsLinkToWidgetURL, compactMinimal.contains(fam))
             XCTAssertGreaterThan(fam.defaultSizePt.width, 0)
             XCTAssertGreaterThan(fam.defaultSizePt.height, 0)
         }
         XCTAssertFalse(NvWidgetFamily.systemMedium.isLiveActivity)
+        XCTAssertFalse(NvWidgetFamily.systemMedium.isDynamicIsland)
         XCTAssertFalse(NvWidgetFamily.accessoryInline.isLiveActivity)
+    }
+
+    func testTargetedLockScreenAndDynamicIslandBuildersAvoidDuplicateBatches() throws {
+        let bridge = NvWidgetCBridge(functions: LiveActivityMockBackend.makeFunctions())
+        let builder = NvWidgetTimelineBatchBuilder(bridge: bridge)
+        let stateB64 = try NvLiveActivityPayload.encodeStateB64(Array("rev-9".utf8))
+
+        // 1. Lock Screen helper renders ONLY `.liveActivityLockScreen` (1 FFI batch).
+        let lockScreen = try builder.buildLockScreenScene(
+            kind: "daytime",
+            instanceId: "sun-01",
+            effectiveEpochS: 1_700_000_123,
+            stateB64: stateB64
+        )
+        XCTAssertEqual(lockScreen.family, .liveActivityLockScreen)
+        if case let .text(label, _, _) = lockScreen.root {
+            XCTAssertEqual(label, "region-7:rev-9")
+        } else {
+            XCTFail("expected lockScreen text, got \(lockScreen.root)")
+        }
+        let lockRecorded = LiveActivityMockBackend.shared.withLock {
+            ($0.recordedFamilies, $0.activeBatches, $0.maxActiveBatches)
+        }
+        XCTAssertEqual(lockRecorded.0, [7])
+        XCTAssertEqual(lockRecorded.1, 0)
+        XCTAssertEqual(lockRecorded.2, 1)
+
+        // 2. Dynamic Island helper renders ONLY the 7 Dynamic Island slots (`8...14`, 7 FFI batches).
+        LiveActivityMockBackend.shared.reset()
+        let island = try builder.buildDynamicIslandSnapshot(
+            kind: "daytime",
+            instanceId: "sun-01",
+            rev: 9,
+            effectiveEpochS: 1_700_000_123,
+            stateB64: stateB64
+        )
+        XCTAssertEqual(island.kind, "daytime")
+        XCTAssertEqual(island.instanceId, "sun-01")
+        XCTAssertEqual(island.rev, 9)
+        XCTAssertNil(island.scene(for: .liveActivityLockScreen))
+        for fam in NvWidgetFamily.allDynamicIslandRegions {
+            let scene = try XCTUnwrap(island.scene(for: fam))
+            XCTAssertEqual(scene.family, fam)
+            if case let .text(label, _, _) = scene.root {
+                XCTAssertEqual(label, "region-\(fam.rawValue):rev-9")
+            } else {
+                XCTFail("expected text for \(fam), got \(scene.root)")
+            }
+        }
+        let islandRecorded = LiveActivityMockBackend.shared.withLock {
+            ($0.recordedFamilies, $0.activeBatches, $0.maxActiveBatches)
+        }
+        XCTAssertEqual(islandRecorded.0, [8, 9, 10, 11, 12, 13, 14])
+        XCTAssertEqual(islandRecorded.1, 0)
+        XCTAssertEqual(islandRecorded.2, 1)
+
+        // Total across Lock Screen + Dynamic Island: 1 + 7 = 8 batches (zero duplicate renders).
+        XCTAssertEqual(lockRecorded.0.count + islandRecorded.0.count, 8)
+    }
+
+    func testDynamicIslandCompactMinimalHoistWidgetURLAndPropagateToSnapshot() throws {
+        let b = TestWidgetSceneBuilder()
+        let linkNode = b.addChild(to: b.rootNode)
+        let hrefSpan = b.internText("nv://celestial/detail")
+        b.setRow(
+            node: linkNode,
+            key: NvLinkingTables.Link.key,
+            words: NvLinkingTables.Link.words,
+            defaults: NvLinkingTables.Link.defaults
+        ) { row in
+            TestWidgetSceneBuilder.setStr(&row, NvLinkingTables.Link.href, span: hrefSpan)
+        }
+        let textSpan = b.internText("Sun")
+        b.setRow(
+            node: linkNode,
+            key: NvTables.Text.key,
+            words: NvTables.Text.words,
+            defaults: NvTables.Text.defaults
+        ) { row in
+            TestWidgetSceneBuilder.setStr(&row, NvTables.Text.text, span: textSpan)
+        }
+
+        let lowerer = NvWidgetSceneLowerer()
+
+        // Compact & minimal slots hoist first Link URL to `scene.widgetURL` and strip inner `linkURL`.
+        for family in [
+            NvWidgetFamily.liveActivityDynamicIslandCompactLeading,
+            .liveActivityDynamicIslandCompactTrailing,
+            .liveActivityDynamicIslandMinimal,
+        ] {
+            let scene = try b.withSceneReader { reader, resources in
+                lowerer.lower(reader: reader, family: family, resources: resources)
+            }
+            XCTAssertEqual(scene.widgetURL?.absoluteString, "nv://celestial/detail", "family \(family)")
+            XCTAssertNil(scene.root.nodeStyle?.linkURL, "inner linkURL must be stripped on \(family)")
+        }
+
+        // Expanded & Lock Screen preserve inner `linkURL` and do not strip it.
+        for family in [
+            NvWidgetFamily.liveActivityLockScreen,
+            .liveActivityDynamicIslandExpandedLeading,
+            .liveActivityDynamicIslandExpandedTrailing,
+            .liveActivityDynamicIslandExpandedCenter,
+            .liveActivityDynamicIslandExpandedBottom,
+        ] {
+            let scene = try b.withSceneReader { reader, resources in
+                lowerer.lower(reader: reader, family: family, resources: resources)
+            }
+            XCTAssertNil(scene.widgetURL, "family \(family)")
+            XCTAssertEqual(scene.root.nodeStyle?.linkURL?.absoluteString, "nv://celestial/detail", "family \(family)")
+        }
+
+        // Propagates through `NvDynamicIslandSnapshot.widgetURL` and `NvLiveActivitySnapshot.widgetURL`.
+        let compactScene = try b.withSceneReader { reader, resources in
+            lowerer.lower(reader: reader, family: .liveActivityDynamicIslandCompactLeading, resources: resources)
+        }
+        let island = NvDynamicIslandSnapshot(
+            kind: "daytime",
+            instanceId: "sun-01",
+            rev: 1,
+            compactLeading: compactScene,
+            compactTrailing: NvWidgetScene(family: .liveActivityDynamicIslandCompactTrailing, root: .empty),
+            minimal: NvWidgetScene(family: .liveActivityDynamicIslandMinimal, root: .empty),
+            expandedLeading: NvWidgetScene(family: .liveActivityDynamicIslandExpandedLeading, root: .empty),
+            expandedTrailing: NvWidgetScene(family: .liveActivityDynamicIslandExpandedTrailing, root: .empty),
+            expandedCenter: NvWidgetScene(family: .liveActivityDynamicIslandExpandedCenter, root: .empty),
+            expandedBottom: NvWidgetScene(family: .liveActivityDynamicIslandExpandedBottom, root: .empty)
+        )
+        XCTAssertEqual(island.widgetURL?.absoluteString, "nv://celestial/detail")
+
+        let full = NvLiveActivitySnapshot(
+            lockScreen: NvWidgetScene(family: .liveActivityLockScreen, root: .empty),
+            dynamicIsland: island
+        )
+        XCTAssertEqual(full.widgetURL?.absoluteString, "nv://celestial/detail")
     }
 
     func testLiveActivitySnapshotLowersAll8RegionsAndDecodesBase64Payload() throws {
@@ -433,6 +577,52 @@ final class NvLiveActivityAndIdentityTests: XCTestCase {
         )
         renderer.scale = 1
         XCTAssertNotNil(renderer.cgImage)
+    }
+
+    func testInteractiveLiveActivityPreservesLiveTimerProgressWhileHomeWidgetFreezesSnapshot() {
+        let action = NvWidgetActionDescriptor(actionId: 1, schemaHash: 2)
+        let interactiveRoot = NvWidgetNode.vStack(
+            alignment: .leading,
+            spacing: 4,
+            children: [
+                .text("Pause", textStyle: .default, style: NvWidgetNodeStyle(action: action)),
+            ],
+            overlays: [],
+            style: .empty
+        )
+        let staticRoot = NvWidgetNode.text("Static", textStyle: .default, style: .empty)
+
+        // Home-screen interactive widget uses snapshotEpochS workaround for iOS 27 WidgetRenderer_Default.
+        let interactiveWidget = NvWidgetScene(
+            family: .systemMedium,
+            root: interactiveRoot,
+            effectiveEpochS: 1_700_000_500
+        )
+        XCTAssertEqual(
+            NvWidgetRootView.resolvedTimerProgressSnapshotEpochS(for: interactiveWidget, fallbackNowEpochS: 999),
+            1_700_000_500
+        )
+
+        // Home-screen non-interactive widget keeps live timer progress (`nil`).
+        let staticWidget = NvWidgetScene(
+            family: .systemMedium,
+            root: staticRoot,
+            effectiveEpochS: 1_700_000_500
+        )
+        XCTAssertNil(NvWidgetRootView.resolvedTimerProgressSnapshotEpochS(for: staticWidget, fallbackNowEpochS: 999))
+
+        // Interactive Live Activities (Lock Screen + all 7 Dynamic Island slots) keep live ticking bars (`nil`).
+        for family in NvWidgetFamily.allLiveActivityRegions {
+            let liveScene = NvWidgetScene(
+                family: family,
+                root: interactiveRoot,
+                effectiveEpochS: 1_700_000_500
+            )
+            XCTAssertNil(
+                NvWidgetRootView.resolvedTimerProgressSnapshotEpochS(for: liveScene, fallbackNowEpochS: 999),
+                "interactive Live Activity \(family) must not freeze timer progress"
+            )
+        }
     }
     #endif
 }

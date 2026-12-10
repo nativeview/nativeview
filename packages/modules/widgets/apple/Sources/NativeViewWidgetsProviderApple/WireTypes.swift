@@ -34,21 +34,40 @@ public enum NvWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
         .liveActivityDynamicIslandExpandedBottom,
     ]
 
+    /// All 7 Dynamic Island presentation regions in canonical discriminant order (`8...14`).
+    public static let allDynamicIslandRegions: [NvWidgetFamily] = [
+        .liveActivityDynamicIslandCompactLeading,
+        .liveActivityDynamicIslandCompactTrailing,
+        .liveActivityDynamicIslandMinimal,
+        .liveActivityDynamicIslandExpandedLeading,
+        .liveActivityDynamicIslandExpandedTrailing,
+        .liveActivityDynamicIslandExpandedCenter,
+        .liveActivityDynamicIslandExpandedBottom,
+    ]
+
     /// `true` for Lock Screen banner and Dynamic Island Live Activity regions.
     public var isLiveActivity: Bool {
         rawValue >= Self.liveActivityLockScreen.rawValue
     }
 
+    /// `true` for the 7 Dynamic Island Live Activity slots (compact, minimal, expanded).
+    public var isDynamicIsland: Bool {
+        rawValue >= Self.liveActivityDynamicIslandCompactLeading.rawValue
+    }
+
     /// `true` on families where WidgetKit ignores inner `Link` views and requires root `.widgetURL(_:)`.
     public var hoistsLinkToWidgetURL: Bool {
         switch self {
-        case .systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline:
+        case .systemSmall,
+             .accessoryCircular,
+             .accessoryRectangular,
+             .accessoryInline,
+             .liveActivityDynamicIslandCompactLeading,
+             .liveActivityDynamicIslandCompactTrailing,
+             .liveActivityDynamicIslandMinimal:
             return true
         case .systemMedium, .systemLarge, .systemExtraLarge,
              .liveActivityLockScreen,
-             .liveActivityDynamicIslandCompactLeading,
-             .liveActivityDynamicIslandCompactTrailing,
-             .liveActivityDynamicIslandMinimal,
              .liveActivityDynamicIslandExpandedLeading,
              .liveActivityDynamicIslandExpandedTrailing,
              .liveActivityDynamicIslandExpandedCenter,
