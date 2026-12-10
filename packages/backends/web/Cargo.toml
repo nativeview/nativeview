@@ -33,6 +33,7 @@ base64 = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
     "Blob",
     "CharacterData",
     "CompositionEvent",

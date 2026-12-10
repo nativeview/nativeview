@@ -120,6 +120,25 @@ impl DomListenerGuard {
     }
 }
 
+impl DomListenerGuard {
+    /// [`Self::attach`] with `passive: false`: `cb` may call `preventDefault()` even where browsers
+    /// default the event (`wheel`, `touchmove`) to passive.
+    pub(crate) fn attach_active(
+        target: web_sys::EventTarget,
+        name: &'static str,
+        cb: Closure<dyn Fn(web_sys::Event)>,
+    ) -> Self {
+        let opts = web_sys::AddEventListenerOptions::new();
+        opts.set_passive(false);
+        let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
+            name,
+            cb.as_ref().unchecked_ref(),
+            &opts,
+        );
+        Self { target, name, capture: false, cb }
+    }
+}
+
 impl Drop for DomListenerGuard {
     fn drop(&mut self) {
         let _ = self.target.remove_event_listener_with_callback_and_bool(

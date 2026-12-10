@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-gestures-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web leaf of `nativeview-gestures`: a `WebTableSystem` that syncs CSS `touch-action` from `nv.gesture` rows and feeds DOM pointer, ctrl+wheel and Safari `gesture*` input into the shared `GestureEngineState`."
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-gestures = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "DomRect", "Element", "Event", "EventTarget", "PointerEvent", "WheelEvent", "Window"] }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true

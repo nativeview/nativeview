@@ -100,6 +100,20 @@ impl<'a> WebRootEventsCtx<'a> {
             .push(DomListenerGuard::attach(self.root.clone().into(), name, capture, cb));
     }
 
+    /// [`Self::on_root`] as an active (`passive: false`) listener, for handlers that call
+    /// `preventDefault()` on events browsers may default to passive (`wheel`, `touchmove`).
+    pub fn on_root_active(&mut self, name: &'static str, cb: impl Fn(web_sys::Event) + 'static) {
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+        self.guards.push(DomListenerGuard::attach_active(self.root.clone().into(), name, cb));
+    }
+
+    /// [`Self::on_root`] on the root's `Window`, for events only the window receives (`blur`).
+    pub fn on_window(&mut self, name: &'static str, capture: bool, cb: impl Fn(web_sys::Event) + 'static) {
+        let Some(win) = self.root.owner_document().and_then(|d| d.default_view()) else { return };
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+        self.guards.push(DomListenerGuard::attach(win.into(), name, capture, cb));
+    }
+
     /// [`Self::on_root`] on the root's owner `Document`, for events that never reach the root
     /// (WebKit fires text-control `selectionchange` only at the document).
     pub fn on_document(&mut self, name: &'static str, capture: bool, cb: impl Fn(web_sys::Event) + 'static) {

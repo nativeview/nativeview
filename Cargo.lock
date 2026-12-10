@@ -4570,6 +4570,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-gestures-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-gestures",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-golden"
 version = "0.1.0"
 dependencies = [
@@ -7006,6 +7024,8 @@ dependencies = [
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",
  "nativeview-example-kitchen-sink-app",
+ "nativeview-gestures",
+ "nativeview-gestures-web",
  "nativeview-haptics",
  "nativeview-haptics-web",
  "nativeview-host-services",

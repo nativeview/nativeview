@@ -30,7 +30,7 @@ macro_rules! impl_module_web_app {
         canonical = |$sid_c:ident, $vp_c:ident, $bytes:ident| $canon:expr
     ) => {
         impl nativeview_backend_web_runtime::WebSessionApp for $ty {
-            fn register_web_systems(&self, b: &mut nativeview_backend_web::WebBackend) { $reg(b.table_registry_mut()); let _ = nativeview_shortcuts_web::install_shortcuts_web(b); }
+            fn register_web_systems(&self, b: &mut nativeview_backend_web::WebBackend) { $reg(b.table_registry_mut()); crate::install_input_systems(b); }
             fn app_slug(&self) -> Option<&'static str> { Some($slug) }
             fn schema_version(&self) -> u32 { $ver }
             fn apply_initial_viewport(&mut self, sid: nativeview_abi::SurfaceId, vp: nativeview_engine::Viewport) {

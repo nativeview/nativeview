@@ -30,7 +30,7 @@ pub trait WebAppSessionExt {
 impl WebAppSessionExt for WebAppSession {
     fn new_reactive_app(sid: SurfaceId, app: ReactiveRuntimeApp, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
         let wrapped = nativeview_backend_web_runtime::ReactiveWebApp::new(app, reg)
-            .with_backend_setup(|b| { let _ = nativeview_shortcuts_web::install_shortcuts_web(b); });
+            .with_backend_setup(crate::install_input_systems);
         Self::with_app(sid, Box::new(wrapped), backend, vp)
     }
     fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
@@ -90,5 +90,25 @@ mod reactive_shortcut_tests {
             session.backend_mut().run_key_down(&slash, || Some(false)).prevents_default(),
             "shortcuts_web must re-install inside register_web_systems across replace_backend_with_viewport"
         );
+    }
+
+    #[test]
+    fn reactive_view_gestures_web_writes_touch_action_across_replace_backend() {
+        use nativeview_gestures::{NodeGestures, PinchConfig};
+        let vp = Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 };
+        let mut session = WebAppSession::new_reactive_view(
+            SurfaceId::ROOT,
+            || {
+                let pinch = NodeGestures::new().gesture(PinchConfig::new()).compile().unwrap();
+                Node::new().with(table_fn(move |tx, n| pinch.write(tx, n)))
+            },
+            |_| {},
+            WebBackend::new(),
+            vp,
+        );
+        session.replace_backend_with_viewport(WebBackend::new(), vp);
+        session.render_initial().expect("initial render after replace_backend");
+        let html = session.render_html();
+        assert!(html.contains("touch-action:none"), "gestures_web must re-install: {html}");
     }
 }

@@ -97,6 +97,7 @@ multi-window = ["nativeview-backend-web-runtime/multi-window"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-gestures-web = { workspace = true }
 nativeview-shortcuts-web = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-store = { workspace = true }
@@ -168,6 +169,7 @@ nativeview-example-issues-client = { workspace = true, optional = true }
 nativeview-image = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-gestures = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
