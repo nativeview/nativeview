@@ -214,6 +214,49 @@ class NvRendererTextStyleTest : RendererTestBase() {
     }
 
     @Test
+    fun linearGradientBackgroundFillRendersWithoutBorderShape() {
+        val grad = BackgroundFill.linear(
+            135f,
+            floatArrayOf(0f, 1f),
+            intArrayOf(0xFFE559FF.toInt(), 0xFFCC1EFF.toInt()),
+        )
+        host.resources[22] = ByteBuffer.wrap(grad.encode())
+        host.resourceKinds[22] = BackgroundFill.KIND
+
+        val s1 = scene(1).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 8, NvTables.Visual.BACKGROUND_FILL, 22)
+            it.set(vis, 8, NvTables.Visual.BORDER_RADIUS, 18f)
+        }
+        apply(s1)
+        val box = view(s1, 8)
+        val bg = box.background as NvBoxViews.ContinuousBoxDrawable
+        assertEquals(grad, bg.backgroundFill)
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        bg.setBounds(0, 0, 64, 64)
+        bg.draw(canvas)
+        assertTrue("center pixel must be non-transparent", (bmp.getPixel(32, 32) ushr 24) > 0)
+
+        // Updating gradient resource in place refreshes ContinuousBoxDrawable's BackgroundFill.
+        val grad2 = BackgroundFill.linear(
+            180f,
+            floatArrayOf(0f, 1f),
+            intArrayOf(0x1D42FFFF, 0x1128A8FF),
+        )
+        host.resources[22] = ByteBuffer.wrap(grad2.encode())
+        val s2 = scene(2).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 8, NvTables.Visual.BACKGROUND_FILL, 22)
+            it.set(vis, 8, NvTables.Visual.BORDER_RADIUS, 0f)
+            it.dirty = IntArray(0)
+            it.dirtyResources.add(22)
+        }
+        apply(s2)
+        assertEquals(grad2, bg.backgroundFill)
+    }
+
+    @Test
     fun transparentWideSolidDoesNotFallThroughToOpaqueVisualBackground() {
         val clearWide = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 0f)
         host.resources[21] = ByteBuffer.wrap(clearWide.encode())

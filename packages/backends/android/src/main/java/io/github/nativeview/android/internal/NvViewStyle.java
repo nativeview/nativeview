@@ -197,11 +197,11 @@ public final class NvViewStyle {
                 }
                 st.lastBgArgb = bgArgb; st.lastRadiusBits = radiusBits;
                 st.hasBoxDrawable = true; st.lastContinuous = false; st.lastBorderShape = true;
-            } else if (useContinuous || hasWideBg) {
+            } else if (useContinuous || hasWideBg || hasGradientBg) {
                 if (st.continuousBg == null) st.continuousBg = new NvBoxViews.ContinuousBoxDrawable();
                 final int drawBorderArgb = (!paintView && stroke) ? borderArgb : 0;
                 final float drawBorderPx = (!paintView && stroke) ? Math.max(1f, borderWidth * density) : 0f;
-                st.continuousBg.update(bgArgb, bgWide, hasWideBg, drawBorderArgb, drawBorderPx, radiusPx, useContinuous);
+                st.continuousBg.update(fill, bgArgb, bgWide, hasWideBg, drawBorderArgb, drawBorderPx, radiusPx, useContinuous);
                 if (view.getBackground() != st.continuousBg) view.setBackground(st.continuousBg);
                 if (paintView) {
                     final int paintColor = stroke ? borderArgb : 0;

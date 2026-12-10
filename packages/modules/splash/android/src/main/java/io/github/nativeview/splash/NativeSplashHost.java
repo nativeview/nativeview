@@ -3,12 +3,14 @@ package io.github.nativeview.splash;
 import android.animation.Animator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.window.SplashScreenView;
 
 import io.github.nativeview.splash.generated.NvSplashPolicy;
@@ -564,7 +566,22 @@ public final class NativeSplashHost {
         synchronized (lock) {
             state = STATE_HIDDEN;
         }
+        if (config.hasSplash) {
+            runOnMain(this::clearSplashWindowBackgroundOnMain);
+        }
         refreshMetricsOnMain();
+    }
+
+    private void clearSplashWindowBackgroundOnMain() {
+        final Activity activity = activity();
+        if (activity == null) return;
+        final Window window = activity.getWindow();
+        if (window == null) return;
+        // Replace `@drawable/nv_splash_layer` (which holds the centered launch icon) with a solid
+        // color once the splash finishes hiding so the launch icon cannot bleed through behind
+        // transparent or overscrolling views.
+        window.setBackgroundDrawable(
+                new ColorDrawable(SplashLegacyOverlay.resolveBackgroundColor(activity, config)));
     }
 
     private void detachPreDrawListenerOnMain() {
