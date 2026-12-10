@@ -103,6 +103,13 @@ internal enum NvShapePaint {
         return NvSceneRenderer.color(t.background(i)).map { .color($0) }
     }
 
+    /// Padding-box path (`inset = borderWidth`) that children clip to and inset shadows paint in.
+    /// A border wide enough to collapse the shape yields an empty path (children clip to nothing,
+    /// no inset shadows), never the outer path.
+    static func boxShapeInnerPath(_ bytes: [UInt8], outer: Path, in rect: CGRect, borderWidth: CGFloat) -> Path {
+        borderWidth > 0 ? (boxShapePath(bytes, in: rect, inset: borderWidth) ?? Path()) : outer
+    }
+
     /// Paints CSS outer drop shadows for a `border_shape` node, excluding the border-box interior.
     static func drawOuterShadows(
         _ shadows: [NvBoxShadow],
@@ -143,7 +150,7 @@ internal enum NvShapePaint {
         in rect: CGRect,
         into ctx: inout GraphicsContext
     ) {
-        guard !shadows.isEmpty else { return }
+        guard !shadows.isEmpty, !innerPath.isEmpty else { return }
         for s in shadows.reversed() where s.inset {
             guard let col = NvSceneRenderer.color(NvColor(s.color)) else { continue }
             let sigma = CGFloat(s.blurRadius) * CGFloat(NvBoxShadowsView.sigmaPerBlur)

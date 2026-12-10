@@ -88,9 +88,9 @@ public enum NvSceneRenderer {
             let bw = t.borderWidth(i)
             let borderShapeBytes = hasArea ? NvShapePaint.resolveBorderShapeBytes(t, i, store: store) : nil
             let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
-            let boxShapeInner = (borderShapeBytes != nil && boxShapeOuter != nil && bw > 0)
-                ? (NvShapePaint.boxShapePath(borderShapeBytes!, in: rect, inset: bw) ?? boxShapeOuter)
-                : boxShapeOuter
+            let boxShapeInner = borderShapeBytes.flatMap { bytes in
+                boxShapeOuter.map { NvShapePaint.boxShapeInnerPath(bytes, outer: $0, in: rect, borderWidth: bw) }
+            }
             let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle) : Path(rect)
             var ctx = context; ctx.translateBy(x: -rect.origin.x, y: -rect.origin.y)
             let children = t.paintOrderedChildren(i)
@@ -189,7 +189,7 @@ public enum NvSceneRenderer {
         let boxShapeOuter = borderShapeBytes.flatMap { NvShapePaint.boxShapePath($0, in: rect, inset: 0) }
         let bw = t.borderWidth(i)
         let boxShapeInner: Path? = if let bytes = borderShapeBytes, let outer = boxShapeOuter {
-            bw > 0 ? (NvShapePaint.boxShapePath(bytes, in: rect, inset: bw) ?? outer) : outer
+            NvShapePaint.boxShapeInnerPath(bytes, outer: outer, in: rect, borderWidth: bw)
         } else {
             nil
         }

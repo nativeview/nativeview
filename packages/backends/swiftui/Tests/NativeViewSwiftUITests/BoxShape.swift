@@ -163,6 +163,21 @@ final class SwiftUIBoxShapeTests: XCTestCase {
         XCTAssertGreaterThan(shadowPx.a, 40, "outer drop shadow must render below card, got \(shadowPx)")
     }
 
+    func testCollapsedBorderInnerPathIsEmptyNotOuterPath() throws {
+        try bindLiveRuntimeOrSkip()
+        let capsule: [UInt8] = [3, 0, 0, 0] // TAG_CAPSULE
+        let rect = CGRect(x: 10, y: 10, width: 40, height: 20)
+        let outer = try XCTUnwrap(NvShapePaint.boxShapePath(capsule, in: rect, inset: 0))
+        // A 4px border leaves a 32x12 padding capsule.
+        let inner = NvShapePaint.boxShapeInnerPath(capsule, outer: outer, in: rect, borderWidth: 4)
+        XCTAssertEqual(inner.boundingRect.width, 32, accuracy: 0.01)
+        XCTAssertEqual(inner.boundingRect.height, 12, accuracy: 0.01)
+        // A 12px border collapses the 20px-tall capsule: children clip to nothing.
+        XCTAssertTrue(NvShapePaint.boxShapeInnerPath(capsule, outer: outer, in: rect, borderWidth: 12).isEmpty)
+        // No border: the padding box is the border box.
+        XCTAssertEqual(NvShapePaint.boxShapeInnerPath(capsule, outer: outer, in: rect, borderWidth: 0), outer)
+    }
+
     func testScrollTargetHitTestingRespectsConcaveBorderShapeCutout() throws {
         try bindLiveRuntimeOrSkip()
         let r: Float = 16.0
