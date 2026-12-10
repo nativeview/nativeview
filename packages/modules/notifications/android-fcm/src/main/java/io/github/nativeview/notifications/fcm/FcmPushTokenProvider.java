@@ -1,5 +1,8 @@
 package io.github.nativeview.notifications.fcm;
 
+import android.content.Context;
+import android.content.Intent;
+
 import com.google.firebase.messaging.FirebaseMessaging;
 
 import io.github.nativeview.notifications.NativeNotificationsHost;
@@ -10,6 +13,10 @@ import io.github.nativeview.notifications.PushTokenProvider;
  * {@code Application.onCreate}, after Firebase is configured through {@code google-services.json}
  * or {@code FirebaseApp.initializeApp}); {@link NvFirebaseMessagingService} then forwards token
  * rotations and inbound messages into {@link NativeNotificationsHost}.
+ *
+ * Installing the provider also makes {@link NativeNotificationsHost#handleLaunchIntent} report taps
+ * on notifications Firebase displayed while the app was in the background (see
+ * {@link #handleLaunchIntent}).
  */
 public final class FcmPushTokenProvider implements PushTokenProvider {
     /** {@code PushTransportKind.Fcm}. */
@@ -52,6 +59,18 @@ public final class FcmPushTokenProvider implements PushTokenProvider {
     @Override
     public void unregisterToken(Callback callback) {
         source.deleteToken(callback);
+    }
+
+    /**
+     * Reports a tap on a notification Firebase displayed while the app was in the background: a
+     * launch intent carrying {@code google.message_id} of a message {@link NvFirebaseMessagingService}
+     * received. Dispatches {@code Clicked} with {@code isRemote = true} and {@code foreground = true},
+     * the {@code nv_id} / {@code url} conventions of {@link NvFirebaseMessagingService}, and the
+     * sender's data entries; each message id is reported at most once and the marker is stripped.
+     */
+    @Override
+    public boolean handleLaunchIntent(Context context, Intent intent) {
+        return FcmMessages.openLaunch(context, intent);
     }
 
     private static final class FirebaseTokenSource implements TokenSource {

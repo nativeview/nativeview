@@ -194,6 +194,28 @@ class EventsTest {
     }
 
     @Test
+    fun transportDisplayedNotificationTapsReachTheStreamOnce() {
+        messenger.streamRequest(EventStream.CHANNEL_NAME, "listen")
+        NativeNotificationsHost.setPushTokenProvider(FakePushProvider(2))
+        for (msg in listOf("m-1", "m-2")) assertTrue(NativeNotificationsHost.onRemoteNotificationDelivered(app, msg))
+        val cold = Intent(Intent.ACTION_MAIN).putExtra("msg", "m-1")
+        val activity = Robolectric.buildActivity(Activity::class.java, cold).setup().get()
+        plugin.onAttachedToActivity(FakeActivityBinding(activity))
+        val warm = Intent(Intent.ACTION_MAIN).putExtra("msg", "m-2")
+        assertTrue(plugin.onNewIntent(warm))
+        assertFalse("the same tap dispatches once", plugin.onNewIntent(Intent(warm)))
+        assertFalse("never delivered", plugin.onNewIntent(Intent(Intent.ACTION_MAIN).putExtra("msg", "m-3")))
+        plugin.onReattachedToActivityForConfigChanges(FakeActivityBinding(activity))
+        idle()
+
+        val streamed = events().map(::clickedRecord)
+        assertEquals(listOf("m-1", "m-2"), streamed.map { it.id })
+        assertTrue(streamed.all { it.isRemote && it.foreground && it.actionIndex == null && it.url == "myapp://push/${it.id}" })
+        assertTrue(streamed.all { it.data == listOf(NotificationDataEntry("k", "v")) })
+        plugin.onDetachedFromActivity()
+    }
+
+    @Test
     fun permissionRequestFlowsAcrossActivityLifecycle() {
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val noActivity = invoke("requestPermission")

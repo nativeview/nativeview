@@ -26,11 +26,14 @@ import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationUrgency
 import io.github.nativeview.notifications.NativeNotificationsHost
 import io.github.nativeview.notifications.NotificationActionReceiver
+import io.github.nativeview.notifications.PushTokenProvider
+import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +55,24 @@ class ShowcaseActivityTest {
         NativeNotificationsHost.clearPendingEvents()
         val app = ApplicationProvider.getApplicationContext<Application>()
         app.getSharedPreferences("nv_notifications_launch", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    @After
+    fun uninstallPushProvider() = NativeNotificationsHost.setPushTokenProvider(null)
+
+    /** Push transport whose taps carry the message id in `msg` (like a background FCM tap). */
+    private class TapReportingProvider : PushTokenProvider {
+        override fun getTransportKind(): Int = 2
+        override fun registerToken(callback: PushTokenProvider.Callback) = callback.onComplete(0, "token")
+        override fun unregisterToken(callback: PushTokenProvider.Callback) = callback.onComplete(0, null)
+        override fun handleLaunchIntent(context: Context, intent: Intent): Boolean =
+            NativeNotificationsHost.onRemoteNotificationOpened(
+                context,
+                intent.getStringExtra("msg"),
+                "order-7",
+                "nvshowcase://orders/7",
+                mapOf("order" to "7"),
+            )
     }
 
     private fun grantPost(): Application = ApplicationProvider.getApplicationContext<Application>().also {
@@ -410,6 +431,49 @@ class ShowcaseActivityTest {
         val polled = findByDesc(activity, ShowcaseActivity.TAG_POLLED) as TextView
         assertTrue(polled.text.toString().contains("reply=\"See you at noon\""))
         assertTrue(polled.text.toString().contains("foreground=false"))
+        assertTrue(polled.text.toString().contains("remote=false"))
+        assertTrue(polled.text.toString().contains("url=nvshowcase://chat/ada data.thread=ada"))
+    }
+
+    @Test
+    fun capsButtonShowsTheLiveCapabilitiesReadout() {
+        val activity = Robolectric.buildActivity(ShowcaseActivity::class.java).setup().get()
+        val caps = findByDesc(activity, ShowcaseActivity.TAG_CAPS) as TextView
+        assertEquals("(tap Caps to read capabilities)", caps.text.toString())
+
+        findByDesc(activity, "btn:Caps").performClick()
+        assertEquals(
+            "supported: scheduling repeating actions inlineReply channels attachments badge foregroundPolicy\n" +
+                "unsupported: remotePush silentPush\n" +
+                "maxActions=${NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS} maxAttachments=1 push=None",
+            caps.text.toString(),
+        )
+
+        NativeNotificationsHost.setPushTokenProvider(TapReportingProvider())
+        findByDesc(activity, "btn:Caps").performClick()
+        assertTrue(caps.text.toString(), caps.text.toString().endsWith("push=Fcm"))
+        assertTrue(caps.text.toString().contains("unsupported: -"))
+        assertTrue(activity.controller.events.first().detail.contains("push=Fcm"))
+    }
+
+    @Test
+    fun backgroundPushTapShowsRemoteForegroundEventWithData() {
+        NativeNotificationsHost.setPushTokenProvider(TapReportingProvider())
+        NativeNotificationsHost.onRemoteNotificationDelivered(
+            ApplicationProvider.getApplicationContext(),
+            "0:1%abc",
+        )
+        val launch = Intent(Intent.ACTION_MAIN).putExtra("msg", "0:1%abc")
+        val activity = Robolectric.buildActivity(ShowcaseActivity::class.java, launch).setup().get()
+        val event = activity.controller.pollEvents().single()
+        assertEquals("order-7", event.id)
+        assertTrue(event.isRemote && event.foreground)
+        val polled = (findByDesc(activity, ShowcaseActivity.TAG_POLLED) as TextView).text.toString()
+        assertEquals(
+            "Clicked id=order-7 actionId=null actionIndex=null foreground=true remote=true " +
+                "url=nvshowcase://orders/7 data.order=7",
+            polled,
+        )
     }
 
     @Test

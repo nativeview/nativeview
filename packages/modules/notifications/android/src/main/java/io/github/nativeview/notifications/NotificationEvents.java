@@ -259,13 +259,16 @@ public final class NotificationEvents {
         return Collections.unmodifiableList(out);
     }
 
-    /** Converts a transport payload map (e.g. FCM {@code RemoteMessage.getData()}) into entries. */
+    /**
+     * Converts a transport payload map (e.g. FCM {@code RemoteMessage.getData()}) into unsanitized
+     * entries; {@link #dispatch} and {@link #dispatchPush} sanitize them.
+     */
     static List<NotificationContent.DataEntry> fromMap(Map<String, String> map) {
         if (map == null || map.isEmpty()) return Collections.emptyList();
         final List<NotificationContent.DataEntry> out = new ArrayList<>(map.size());
         for (Map.Entry<String, String> e : map.entrySet()) {
             out.add(new NotificationContent.DataEntry(e.getKey(), e.getValue()));
         }
-        return sanitizeData(out);
+        return out;
     }
 }

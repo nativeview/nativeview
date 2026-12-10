@@ -4,10 +4,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
-import android.text.TextUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,11 +31,10 @@ final class NotificationIntents {
     private static final int SALT_DISMISS = 1;
     private static final int SALT_ACTION_BASE = 10;
 
-    private static final String PREFS = "nv_notifications_launch";
-    private static final String KEY_HANDLED = "handled";
-    /** Remembered launch-intent keys (survives process death + Activity recreation). */
-    private static final int MAX_HANDLED = 32;
-    private static final Object HANDLED_LOCK = new Object();
+    /** Private preferences holding the launch-intent dedupe state. */
+    static final String PREFS = "nv_notifications_launch";
+    /** Handled launch-intent keys (survives process death + Activity recreation). */
+    private static final KeyRing HANDLED = new KeyRing(PREFS, "handled", 32);
 
     /** Fresh non-zero identity for one posted notification's intents. */
     static long newNonce() {
@@ -175,45 +172,37 @@ final class NotificationIntents {
     }
 
     /**
-     * Dispatches a notification launch intent exactly once. Re-reading the same intent (a second
-     * {@code handleLaunchIntent} call, Activity recreation, process restore, or a launch from
-     * Recents) never dispatches again.
+     * Dispatches the {@code Clicked} event carried by a launch intent exactly once. Re-reading the
+     * same intent (a second {@code handleLaunchIntent} call, Activity recreation, process restore,
+     * or a launch from Recents) never dispatches again.
+     *
+     * Intents carrying {@link NotificationActionReceiver#EXTRA_LAUNCH} are NativeView's own and must
+     * carry a valid {@link LaunchAuth} MAC; they never reach the push transport. Any other intent is
+     * offered to the installed {@link PushTokenProvider}, which recognizes taps on notifications it
+     * displayed itself (see {@link NotificationPush#opened}).
      */
-    static NotificationEvents.Record consumeLaunch(Context ctx, Intent intent) {
-        if (intent == null || !intent.getBooleanExtra(NotificationActionReceiver.EXTRA_LAUNCH, false)) {
-            return null;
+    static boolean consumeLaunch(Context ctx, Intent intent) {
+        if (intent == null) return false;
+        if (!intent.hasExtra(NotificationActionReceiver.EXTRA_LAUNCH)) {
+            return !launchedFromHistory(intent) && NotificationPush.handleLaunchIntent(ctx, intent);
         }
+        final boolean marked = intent.getBooleanExtra(NotificationActionReceiver.EXTRA_LAUNCH, false);
         intent.removeExtra(NotificationActionReceiver.EXTRA_LAUNCH);
         // Verify (and strip the MAC) before anything else: the launch Activity is exported.
-        if (!LaunchAuth.verify(ctx, intent)) return null;
-        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
+        if (!LaunchAuth.verify(ctx, intent) || !marked || launchedFromHistory(intent)) return false;
         final String key = intent.getLongExtra(NotificationActionReceiver.EXTRA_NONCE, 0L) + "/"
                 + intent.getIntExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, -1);
-        if (!markHandled(ctx, key)) return null;
+        if (!HANDLED.add(ctx, key)) return false;
         final String id = intent.getStringExtra(NotificationActionReceiver.EXTRA_ID);
         if (intent.getIntExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, -1) >= 0
                 && NotificationValidator.isValidId(id)) {
             cancelPosted(ctx, id);
         }
-        return dispatch(intent, NativeNotificationsHost.EVENT_CLICKED, null);
+        return dispatch(intent, NativeNotificationsHost.EVENT_CLICKED, null) != null;
     }
 
-    /** Records {@code key}; returns {@code false} when it was already handled. */
-    private static boolean markHandled(Context ctx, String key) {
-        synchronized (HANDLED_LOCK) {
-            final SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-            final String joined = prefs.getString(KEY_HANDLED, "");
-            final List<String> keys = new ArrayList<>();
-            for (String k : joined.split(",")) {
-                if (k.isEmpty()) continue;
-                if (k.equals(key)) return false;
-                keys.add(k);
-            }
-            keys.add(key);
-            while (keys.size() > MAX_HANDLED) keys.remove(0);
-            prefs.edit().putString(KEY_HANDLED, TextUtils.join(",", keys)).apply();
-            return true;
-        }
+    private static boolean launchedFromHistory(Intent intent) {
+        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     }
 
     static void cancelPosted(Context ctx, String id) {

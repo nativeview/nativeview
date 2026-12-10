@@ -175,9 +175,21 @@ class App : Application() {
 }
 ```
 
-The library's manifest registers `NvFirebaseMessagingService`, which forwards new tokens and messages. A message with a `notification` payload that arrives while the app is in the foreground is shown through the notifications host, and its taps carry `is_remote = true`. Data-only messages are delivered as silent `push_received`. When the app is in the background, Firebase shows `notification` messages itself, and taps on those are not reported as events.
+The library's manifest registers `NvFirebaseMessagingService`, which forwards new tokens and messages. A message with a `notification` payload that arrives while the app is in the foreground is shown through the notifications host, and its taps carry `is_remote = true`. Data-only messages are delivered as silent `push_received`. When the app is in the background, Firebase shows `notification` messages itself; tapping one opens the launch Activity, and `handleLaunchIntent` reports it as `clicked` with `is_remote = true` and `foreground = true`. Each tap is reported once, and only for a message this app received from FCM, so an intent another app sends to your exported launch Activity is ignored.
 
-**Other transports** (UnifiedPush, your own service): implement `PushTokenProvider` (`getTransportKind`, `registerToken`, `unregisterToken`), install it with `setPushTokenProvider`, and report changes with `NativeNotificationsHost.onPushTokenRefreshed(context, transport, token)` and messages with `NativeNotificationsHost.onRemotePushReceived(context, id, title, body, url, silent, data, receivedUnixMs)`. A non-silent message with a title is also shown as a notification.
+Two data keys map onto notification fields: `nv_id` sets the notification id (default: the FCM message id) and `url` sets the deep link (default: the notification's `link`). Both apply to foreground and background delivery, and every other data key arrives in `data`:
+
+```json
+{
+  "message": {
+    "token": "…",
+    "notification": { "title": "Order shipped", "body": "Arrives Friday" },
+    "data": { "nv_id": "order-7", "url": "myapp://orders/7", "order": "7" }
+  }
+}
+```
+
+**Other transports** (UnifiedPush, your own service): implement `PushTokenProvider` (`getTransportKind`, `registerToken`, `unregisterToken`), install it with `setPushTokenProvider`, and report changes with `NativeNotificationsHost.onPushTokenRefreshed(context, transport, token)` and messages with `NativeNotificationsHost.onRemotePushReceived(context, id, title, body, url, silent, data, receivedUnixMs)`. A non-silent message with a title is also shown as a notification. A transport that shows notifications itself reports each one with `NativeNotificationsHost.onRemoteNotificationDelivered(context, messageId)` and overrides `PushTokenProvider.handleLaunchIntent(context, intent)` to recognize its tap intents and call `NativeNotificationsHost.onRemoteNotificationOpened(context, messageId, id, url, data)`, which dispatches `clicked` once per delivered message id.
 
 ## Web Push
 

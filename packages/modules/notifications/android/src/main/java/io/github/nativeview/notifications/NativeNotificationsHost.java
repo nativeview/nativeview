@@ -329,10 +329,12 @@ public final class NativeNotificationsHost {
      * Dispatches the {@code Clicked} event carried by a notification launch intent (body tap or
      * {@code foreground = true} action button). Call from the launch Activity's {@code onCreate}
      * and {@code onNewIntent}. Each tap dispatches once: re-reading the same intent, Activity
-     * recreation, and launches from Recents return {@code false}.
+     * recreation, and launches from Recents return {@code false}. Intents that are not NativeView
+     * launch intents go to the installed {@link PushTokenProvider#handleLaunchIntent}, which
+     * reports taps on notifications the transport displayed itself.
      */
     public boolean handleLaunchIntent(Intent intent) {
-        return NotificationIntents.consumeLaunch(appContext, intent) != null;
+        return NotificationIntents.consumeLaunch(appContext, intent);
     }
 
     /** Atomically drains queued click, reply, and dismiss events in FIFO order. */
@@ -384,6 +386,29 @@ public final class NativeNotificationsHost {
             Map<String, String> data,
             long receivedUnixMs) {
         return NotificationPush.received(context, id, title, body, url, silent, data, receivedUnixMs);
+    }
+
+    /**
+     * Reports that a push transport displayed the notification of remote message {@code messageId}
+     * itself (outside this host, e.g. FCM while the app is in the background), so a later tap on it
+     * can be accepted once by {@link #onRemoteNotificationOpened}. Returns {@code false} for an
+     * invalid or already reported id.
+     */
+    public static boolean onRemoteNotificationDelivered(Context context, String messageId) {
+        return NotificationPush.delivered(context, messageId);
+    }
+
+    /**
+     * Reports a tap on a notification a push transport displayed itself, typically from
+     * {@link PushTokenProvider#handleLaunchIntent}. Dispatches a body {@code Clicked} event with
+     * {@code isRemote = true} and {@code foreground = true} only when {@code messageId} was reported
+     * through {@link #onRemoteNotificationDelivered} and not opened yet, so forged and re-delivered
+     * launch intents dispatch nothing. {@code id} (falling back to {@code messageId}), {@code url},
+     * and {@code data} are validated like a posted notification's. Never cancels a notification.
+     */
+    public static boolean onRemoteNotificationOpened(
+            Context context, String messageId, String id, String url, Map<String, String> data) {
+        return NotificationPush.opened(context, messageId, id, url, data) != null;
     }
 
     /** Completion of {@link #registerPush} / {@link #unregisterPush}, invoked at most once. */

@@ -71,6 +71,8 @@ class HardeningTest {
         assertEquals("never equals the MAIN/LAUNCHER task root", NotificationActionReceiver.ACTION_LAUNCH, genuine.action)
         assertFalse(genuine.hasCategory(Intent.CATEGORY_LAUNCHER))
         assertNotNull(genuine.getByteArrayExtra(NotificationActionReceiver.EXTRA_AUTH))
+        val foregroundAction = Intent(Shadows.shadowOf(app.posted("chat-1")!!.actions[0].actionIntent).savedIntent)
+        assertTrue(foregroundAction.getBooleanExtra(NotificationActionReceiver.EXTRA_FOREGROUND, false))
 
         fun forged(block: Intent.() -> Unit) = Intent(genuine).apply(block)
         val attempts = listOf(
@@ -87,6 +89,9 @@ class HardeningTest {
             forged { putExtra(NotificationActionReceiver.EXTRA_DATA_VALUES, arrayOf("mallory")) },
             forged { putExtra(NotificationActionReceiver.EXTRA_IS_REMOTE, true) },
             forged { putExtra(NotificationActionReceiver.EXTRA_NONCE, 0L) },
+            forged { putExtra(NotificationActionReceiver.EXTRA_FOREGROUND, false) },
+            // A foreground action's launch intent re-labelled as a background press.
+            Intent(foregroundAction).putExtra(NotificationActionReceiver.EXTRA_FOREGROUND, false),
         )
         for ((i, attempt) in attempts.withIndex()) {
             assertFalse("attempt $i", host.handleLaunchIntent(attempt))
@@ -98,6 +103,8 @@ class HardeningTest {
         assertTrue(host.handleLaunchIntent(accepted))
         assertFalse("auth extra is stripped once verified", accepted.hasExtra(NotificationActionReceiver.EXTRA_AUTH))
         assertEquals("myapp://chat/ada", host.pollEvents(0L).single().url)
+        assertTrue("the untampered action intent still verifies", host.handleLaunchIntent(Intent(foregroundAction)))
+        assertTrue(host.pollEvents(0L).single().foreground)
         host.dispose()
     }
 

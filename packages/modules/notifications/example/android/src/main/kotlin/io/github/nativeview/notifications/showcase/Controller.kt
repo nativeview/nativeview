@@ -12,6 +12,7 @@ import io.github.nativeview.hybrid.NotificationRequest
 import io.github.nativeview.hybrid.NotificationTrigger
 import io.github.nativeview.hybrid.NotificationTriggerKind
 import io.github.nativeview.hybrid.NotificationUrgency
+import io.github.nativeview.hybrid.NotificationsCapabilities
 import io.github.nativeview.hybrid.PendingNotificationInfo
 import io.github.nativeview.notifications.AndroidNotificationsHost
 import io.github.nativeview.notifications.NotificationEvents
@@ -122,6 +123,11 @@ class ShowcaseController(
     private var _lastErrorStatus: Int? = null
     val lastErrorStatus: Int?
         get() = synchronized(stateLock) { _lastErrorStatus }
+
+    private var _capabilities: NotificationsCapabilities? = null
+    /** Last capabilities readout ([loadCapabilities]); `null` until loaded. */
+    val capabilities: NotificationsCapabilities?
+        get() = synchronized(stateLock) { _capabilities }
 
     val events: List<LogEntry>
         get() = synchronized(stateLock) { _events.toList() }
@@ -268,6 +274,12 @@ class ShowcaseController(
     fun setBadge(count: Int?): Boolean =
         perform("setBadgeCount", { host.setBadgeCount(SURFACE_TOKEN, count) }) { "${count ?: "cleared"}" } != null
 
+    /** Reads the live capabilities (push support follows the installed push transport). */
+    fun loadCapabilities(): NotificationsCapabilities? =
+        perform("capabilities", {
+            host.capabilities(SURFACE_TOKEN).also { synchronized(stateLock) { _capabilities = it } }
+        }) { "push=${it.pushTransport.name} maxActions=${it.maxActions}" }
+
     /** Forwards the launch Activity's intent; a notification tap is dispatched exactly once. */
     fun handleLaunchIntent(intent: Intent?): Boolean = host.handleLaunchIntent(intent)
 
@@ -386,6 +398,26 @@ class ShowcaseController(
     }
 
     companion object {
+        /** One line per supported / unsupported group plus the limits and push transport. */
+        fun describe(caps: NotificationsCapabilities): String {
+            val flags = listOf(
+                "scheduling" to caps.supportsScheduling,
+                "repeating" to caps.supportsRepeatingSchedule,
+                "actions" to caps.supportsActionButtons,
+                "inlineReply" to caps.supportsInlineReply,
+                "channels" to caps.supportsChannels,
+                "attachments" to caps.supportsAttachments,
+                "badge" to caps.supportsAppBadge,
+                "remotePush" to caps.supportsRemotePush,
+                "silentPush" to caps.supportsSilentPush,
+                "foregroundPolicy" to caps.supportsForegroundPolicy,
+            )
+            val (yes, no) = flags.partition { it.second }
+            return "supported: ${yes.joinToString(" ") { it.first }.ifEmpty { "-" }}\n" +
+                "unsupported: ${no.joinToString(" ") { it.first }.ifEmpty { "-" }}\n" +
+                "maxActions=${caps.maxActions} maxAttachments=${caps.maxAttachments} push=${caps.pushTransport.name}"
+        }
+
         private const val SURFACE_TOKEN = 1L
         private const val MAX_LOG_ENTRIES = 40
         const val CHAT_CHANNEL = "nv-showcase-chats"

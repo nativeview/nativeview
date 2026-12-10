@@ -82,6 +82,7 @@ class ShowcaseActivity : Activity() {
     private lateinit var bodyInput: EditText
     private lateinit var silentCheck: CheckBox
     private lateinit var statusText: TextView
+    private lateinit var capsText: TextView
     private lateinit var polledText: TextView
     private lateinit var logText: TextView
 
@@ -216,9 +217,17 @@ class ShowcaseActivity : Activity() {
                     "Check Perm" to { controller.refreshPermission() },
                     "Request Perm" to { controller.requestPermission() },
                     "Poll Events" to { controller.pollEvents() },
+                    "Caps" to { controller.loadCapabilities() },
                 ),
             ),
         )
+        capsText = TextView(this).apply {
+            contentDescription = TAG_CAPS
+            textSize = 12f
+            setTextColor(palette.secondaryText)
+            typeface = Typeface.MONOSPACE
+        }
+        statusCard.addView(capsText)
         column.addView(statusCard)
 
         val composeCard = makeCard("Post & Cancel Notifications")
@@ -430,9 +439,13 @@ class ShowcaseActivity : Activity() {
         polledText.text = controller.polledRecords.joinToString("\n") { rec ->
             "${rec.kind.name} id=${rec.id} actionId=${rec.actionId} actionIndex=${rec.actionIndex}" +
                 " foreground=${rec.foreground}" +
+                " remote=${rec.isRemote}" +
                 (rec.replyText?.let { " reply=\"$it\"" } ?: "") +
-                (rec.url?.let { " url=$it" } ?: "")
+                (rec.url?.let { " url=$it" } ?: "") +
+                rec.data.joinToString("") { " data.${it.key}=${it.value}" }
         }.ifEmpty { "(no events drained yet)" }
+
+        capsText.text = controller.capabilities?.let { ShowcaseController.describe(it) } ?: "(tap Caps to read capabilities)"
 
         logText.text = controller.events.joinToString("\n") { ev ->
             "#${ev.sequence} [${ev.action}] ${ev.status}: ${ev.detail}"
@@ -445,6 +458,7 @@ class ShowcaseActivity : Activity() {
         const val TAG_ROOT = "notifications_root"
         const val TAG_HEADING = "notifications_heading"
         const val TAG_STATUS = "notifications_status"
+        const val TAG_CAPS = "notifications_caps"
         const val TAG_ID_INPUT = "notifications_id_input"
         const val TAG_TITLE_INPUT = "notifications_title_input"
         const val TAG_BODY_INPUT = "notifications_body_input"

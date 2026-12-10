@@ -114,7 +114,7 @@ internal class FakeActivityBinding(private val act: Activity) : ActivityPluginBi
     override fun removeOnSaveStateListener(listener: ActivityPluginBinding.OnSaveInstanceStateListener) {}
 }
 
-/** Scriptable push transport completing synchronously. */
+/** Scriptable push transport completing synchronously; taps carrying `msg` open that message. */
 internal class FakePushProvider(
     private val transport: Int,
     var nextToken: String? = "token-1",
@@ -123,6 +123,10 @@ internal class FakePushProvider(
     override fun getTransportKind(): Int = transport
     override fun registerToken(callback: PushTokenProvider.Callback) = callback.onComplete(nextStatus, nextToken)
     override fun unregisterToken(callback: PushTokenProvider.Callback) = callback.onComplete(nextStatus, null)
+    override fun handleLaunchIntent(context: Context, intent: Intent): Boolean {
+        val msg = intent.getStringExtra("msg") ?: return false
+        return NativeNotificationsHost.onRemoteNotificationOpened(context, msg, null, "myapp://push/$msg", mapOf("k" to "v"))
+    }
 }
 
 internal fun makeBinding(ctx: Context, messenger: BinaryMessenger): FlutterPlugin.FlutterPluginBinding {

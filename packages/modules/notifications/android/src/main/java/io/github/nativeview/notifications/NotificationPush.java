@@ -2,7 +2,9 @@ package io.github.nativeview.notifications;
 
 import android.app.NotificationManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.util.Log;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -33,6 +35,12 @@ public final class NotificationPush {
     private static final String KEY_TRANSPORT = "transport";
     private static final String KEY_TOKEN = "token";
     private static final AtomicLong FALLBACK_SEQ = new AtomicLong();
+    private static final String TAG = "NvNotifications";
+    /**
+     * Message ids of notifications a transport displayed itself and that were not opened yet. Holds
+     * more than Android's per-app limit of 50 posted notifications.
+     */
+    private static final KeyRing DELIVERED = new KeyRing(NotificationIntents.PREFS, "remote_delivered", 64);
 
     private static final Object LOCK = new Object();
     private static volatile PushTokenProvider provider;
@@ -136,5 +144,44 @@ public final class NotificationPush {
             }
         }
         return msg;
+    }
+
+    /** Offers a non-NativeView launch intent to the installed provider; a throwing provider declines. */
+    static boolean handleLaunchIntent(Context ctx, Intent intent) {
+        final PushTokenProvider p = provider;
+        if (p == null) return false;
+        try {
+            return p.handleLaunchIntent(app(ctx), intent);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "push provider failed to handle a launch intent", e);
+            return false;
+        }
+    }
+
+    /** Remembers {@code messageId} as a transport-displayed notification that may be opened once. */
+    static boolean delivered(Context ctx, String messageId) {
+        return DELIVERED.add(app(ctx), messageId);
+    }
+
+    /**
+     * Dispatches a body {@code Clicked} ({@code isRemote}, {@code foreground}) for a tap on a
+     * transport-displayed notification. Only a {@code messageId} previously passed to
+     * {@link #delivered} and not yet opened is accepted, so a forged launch intent from another
+     * app (which cannot know a delivered id) and a re-delivered intent both dispatch nothing.
+     * Never cancels a posted notification. An invalid {@code id} falls back to {@code messageId}.
+     */
+    static NotificationEvents.Record opened(
+            Context ctx, String messageId, String id, String url, Map<String, String> data) {
+        if (!DELIVERED.remove(app(ctx), messageId)) return null;
+        return NotificationEvents.dispatch(
+                NativeNotificationsHost.EVENT_CLICKED,
+                NotificationValidator.isValidId(id) ? id : messageId,
+                null,
+                null,
+                null,
+                url,
+                NotificationEvents.fromMap(data),
+                true,
+                true);
     }
 }
