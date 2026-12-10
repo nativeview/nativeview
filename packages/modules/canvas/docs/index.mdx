@@ -1,0 +1,100 @@
+---
+title: "Canvas (nativeview-canvas)"
+description: "Declarative 2D vector canvas for Native View Engine: portable DrawList streams, object-safe CanvasPainter, direct in-process painting, and cross-host visual parity."
+order: 0
+---
+
+# Canvas (`nativeview-canvas`)
+
+`nativeview-canvas` provides 2D vector drawing for charts, telemetry sparklines, gauges, and custom graphics across every Native View Engine host. You draw once against the object-safe `CanvasPainter` trait and either replay directly in-process (on Skia and Web) or encode into an immutable, 4-byte-aligned `DrawList` resource (`nv.res.draw_list`) decoded by every native host.
+
+Use `nativeview-canvas` when you need procedural 2D shapes, data visualizations, or frame-driven vector graphics. For standard layout, text, borders, and interactive controls, use `view!` and `TypedStyle`.
+
+## 10-Second Quickstart
+
+Record a vector scene with `DrawListRecorder`, attach it to a `Canvas` node in `NodeStore`, and verify the encoded stream:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{Canvas, DrawList, DrawListRecorder};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+
+fn main() {
+    let mut rec = DrawListRecorder::new();
+    rec.clear(ColorRgba::rgb(15, 23, 42))
+        .fill_rounded_rect(8.0, 8.0, 144.0, 64.0, 10.0, ColorRgba::rgb(30, 41, 59))
+        .stroke_polyline(
+            &[(20.0, 56.0), (60.0, 32.0), (100.0, 44.0), (140.0, 20.0)],
+            2.5,
+            ColorRgba::rgb(56, 189, 248),
+        )
+        .fill_circle(140.0, 20.0, 4.0, ColorRgba::rgb(250, 204, 21));
+    let draw_list = rec.finish();
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let canvas_node = tx.create();
+    tx.set_children(NodeId::ROOT, &[canvas_node]);
+    tx.edit::<Canvas>(canvas_node)
+        .draw_list_ephemeral(&draw_list)
+        .generation(1);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Canvas>(canvas_node).expect("canvas row");
+    let stored = store.resource::<DrawList>(row.draw_list()).expect("draw list");
+    assert_eq!(stored.len(), 4);
+    assert!(DrawList::validate(stored.words()));
+}
+```
+
+## Capabilities
+
+- **8 canonical 2D vector primitives**: `clear`, `fill_rect`, `fill_rounded_rect`, `fill_circle`, `stroke_line`, `stroke_polyline` (including 1-point round dots), `clip_rect`, and `restore_clip`.
+- **Single-pass flat `DrawList`**: `DrawListRecorder` encodes directly into an `Arc<[u32]>` word stream with no intermediate `Vec<CanvasOp>` and validates bounds on decode.
+- **Canonical geometry guard**: `GuardedPainter` sanitizes non-finite or non-positive geometry, clamps corner radii, splits polylines around `NaN`/`Inf` vertices, enforces `MAX_CLIP_DEPTH` (`64`) with overflow balancing, and unwinds open clips on `Drop`.
+- **In-process direct painting**: `DirectCanvasRegistry` and `write_canvas` let Skia and Web hosts invoke paint closures directly with zero `DrawList` encode/decode, while automatically falling back to recorded `DrawList` streams on native and SSR hosts.
+- **Stack-buffered sparklines**: `paint_sparkline` and `DrawList::sparkline` render telemetry series with zero heap allocations for up to 256 finite samples.
+- **Cross-host visual parity**: `nativeview_canvas::parity` ships a 12-op, 96×96 reference scene and pixel-probe verifier shared across Skia, Web, C++, JVM, Swift, and Flutter tests.
+
+## Supported Platforms
+
+| Platform / Host | Underlying Graphics API | Direct Registry | Recorded `DrawList` | Leaf |
+| :--- | :--- | :---: | :---: | :--- |
+| **Desktop Skia** | Skia (`Metal` / `Vulkan` / `D3D12` / CPU) | Yes | Yes | `packages/modules/canvas/skia` |
+| **Web (WASM & SSR)** | HTML5 `<canvas>` `CanvasRenderingContext2D` + DPR watcher | Yes | Yes | `packages/modules/canvas/web` |
+| **macOS & iOS (AppKit / UIKit)** | CoreGraphics (`CGContextRef`) | No | Yes | `packages/modules/canvas/apple` |
+| **macOS & iOS (SwiftUI)** | `GraphicsContext` via `NativeViewCanvasAppleCore` | No | Yes | `packages/modules/canvas/swiftui` |
+| **Android (Views)** | `android.graphics.Canvas` / `Paint` / `Path` | No | Yes | `packages/modules/canvas/android` |
+| **Android (Compose)** | `DrawScope` via `NvDrawListPainter` | No | Yes | `packages/modules/canvas/compose` |
+| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | No | Yes | `packages/modules/canvas/windows` |
+| **Linux (GTK4)** | Cairo (`cairo_t` via `GtkSnapshot`) | No | Yes | `packages/modules/canvas/gtk` |
+| **Qt 6 (Widgets / Quick)** | `QPainter` / `QPainterPath` | No | Yes | `packages/modules/canvas/qt` |
+| **Flutter / Dart** | `dart:ui` `Canvas` via `NvDrawListPainter` | No | Yes | `packages/modules/canvas/flutter`, `dart` |
+| **TypeScript / JS** | Generated `nv_draw_list` decoder | No | Decode | `packages/modules/canvas/js` |
+| **Headless / CI** | Custom `CanvasSink`, `DrawList::validate`, CPU Skia | Yes | Yes | `packages/modules/canvas` |
+
+<Callout type="info" title="Scope of DrawList primitives">
+`DrawList` intentionally covers flat 2D shapes, polylines, and axis-aligned clip rectangles. Arbitrary Bézier paths, matrix transforms, text layout, and built-in path hit-testing are outside the wire format — transform coordinates in Rust before emitting ops, and attach pointer handlers to the enclosing `Node` in `view!`.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & Primitives"
+    href="/modules/canvas/getting-started"
+    description="Add the crate, wire Canvas into view! and desktop/WASM hosts, use all 8 primitives, paint sparklines, and handle logical transforms and hit-testing."
+  />
+  <Card
+    title="Direct Painting & Draw Lists"
+    href="/modules/canvas/direct-and-draw-lists"
+    description="Choose between recorded DrawList and DirectCanvasRegistry, drive both with write_canvas, animate with zero allocations, and rely on GuardedPainter sanitization."
+  />
+  <Card
+    title="Testing & Platform Parity"
+    href="/modules/canvas/testing-and-platforms"
+    description="Test with custom CanvasSink mocks, validate wire streams, run the 96x96 parity probe, and account for Web DPR and native host boundaries."
+  />
+</Cards>
+
+A complete runnable showcase app (Skia desktop, Web WASM, macOS, Android, GTK4, Qt 6, and Flutter) lives in `packages/modules/canvas/example/`.
