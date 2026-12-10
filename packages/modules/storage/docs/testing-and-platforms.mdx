@@ -59,8 +59,8 @@ For single-file WAL tests that need to inspect log growth or simulate torn tails
 
 - **File layout:** `NativeStorage::with_root_dir(dir)` and `KvStoreManager::with_root_dir(dir)` store each namespace at `<dir>/<namespace>.nv-wal` and create missing parent directories automatically.
 - **Directory choice:** Point `with_root_dir` at an OS-appropriate writable app-data directory (for example, `Application Support` on macOS/iOS, `Context.filesDir` on Android, `%LOCALAPPDATA%` on Windows, or `$XDG_DATA_HOME` on Linux). Avoid writing into read-only app bundles or temporary cache directories that the OS may purge unexpectedly.
-- **Durability and locking:** Each committed write calls `sync_data()`; initial file creation and compaction sync the parent directory on Unix. Compaction closes the active file handle before renaming `<file>.compact.tmp` so Windows does not reject the replacement with a sharing violation.
-- **Single-process ownership:** `NativeStorage` synchronizes threads within one process via an internal mutex, but `.nv-wal` files do not coordinate concurrent writes from multiple OS processes. Open a given store directory from only one process at a time.
+- **Durability and compaction:** Each mutating commit calls `sync_data()`; initial file creation and compaction sync the parent directory on Unix. See [Compaction](/modules/storage/batches-scans-and-compaction) for how on-disk log replacement handles file handles on Windows and POSIX.
+- **Single-process ownership:** `NativeStorage` synchronizes threads within one process via a single internal mutex (see [Getting Started](/modules/storage/getting-started)), but `.nv-wal` files do not coordinate concurrent writes from multiple OS processes. Open a given store directory from only one process at a time.
 
 ### Web (`nativeview-storage-web`)
 
@@ -71,22 +71,22 @@ For single-file WAL tests that need to inspect log growth or simulate torn tails
 - **Availability:** Private browsing modes, sandboxed iframes, or headless/SSR workers where `window.localStorage` is absent or throws `SecurityError` return `StorageError::Unavailable`.
 - **Batch rollback:** `commit_batch` validates and coalesces operations last-write-wins, applies deletes before puts to free quota first, and rolls back applied keys if a subsequent `setItem` fails.
 - **Compaction:** Because `localStorage` stores only current key/value pairs, `compact()` is a no-op that returns the current live key count and byte total (`bytes_before == bytes_after`).
-- **Fault injection in host tests:** `LocalStorageBackend::with_driver(MemoryKeyValueDriver::with_quota_bytes(...))` lets you test `QuotaExceeded` and `Unavailable` handling deterministically on native targets.
+- **Fault injection in host tests:** Use `nativeview_storage_web`'s `LocalStorageBackend::with_driver`, `MemoryKeyValueDriver::with_quota_bytes`, and `MemoryKeyValueDriver::set_unavailable(Some(...))` to test `QuotaExceeded` and `Unavailable` handling deterministically on native targets.
 
 ### Native Host Bindings
 
-Apps hosting NativeView UI from non-Rust languages can use the matching host bindings in `packages/modules/storage/`:
+Apps hosting NativeView UI from non-Rust languages can use the matching host bindings in `packages/modules/storage/`. Note that the Direct-FFI surface (`StorageDirectClient` / `StorageBatch`) exposes `get`, `put`, and `delete` only — it does not expose `scan_prefix` or `compact`.
 
 | Host Language | Package / Entry Point | Notes |
 | :--- | :--- | :--- |
-| **Swift (iOS / macOS)** | `NativeViewStorageApple` (`AppleStorageHost`) and `NativeViewStorageDirect` | `AppleStorageHost` backs `StorageStore` with `UserDefaults(suiteName:)` scoped strictly to its persistent domain; `NativeViewStorageDirect` calls the Rust WAL directly. |
+| **Swift (iOS / macOS)** | `NativeViewStorageApple` (`AppleStorageHost`, `AppleFileStorageHost`) and `NativeViewStorageDirect` | `AppleStorageHost` backs `StorageStore` with `UserDefaults(suiteName:)` scoped strictly to its persistent domain; `AppleFileStorageHost` stores atomic SHA-256 hash-keyed `.rec` files under a root directory. `NativeViewStorageDirect` provides the generated Direct-FFI Swift bindings (`HybridStorageSpec`) and conforms both Apple hosts to `HybridStorageSpec`. |
 | **Kotlin (Android)** | `io.github.nativeview.storage` (`AndroidStorageHost`) | Backs `StorageStore` with `SharedPreferences` (`MODE_PRIVATE`), synchronous `commit()`, and `v1:<base64>` binary payloads. |
-| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` over the Rust WAL. |
+| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` (`get`/`put`/`delete`) over the Rust WAL. |
 | **Dart / Flutter** | `package:nativeview_storage_dart/nativeview_storage_dart.dart` and `web.dart` | Direct-FFI client (`StorageDirectClient`, `StorageBatch`, `StorageStore`) on native targets, plus pure-Dart `InMemoryStorageStore` for Web. |
 
 ## Gotchas and Troubleshooting
 
-- **`StorageError::InvalidArg` on open or write:** Check that the namespace contains only ASCII `[A-Za-z0-9._-]`, does not end with `.`, is not a Windows reserved name (`CON`, `NUL`, `COM1`, etc.), and is at most `128` bytes. Keys must be non-empty (`1..=65_536` bytes), and values at most `16 MiB`.
+- **`StorageError::InvalidArg` on open or write:** Review the namespace, key, value, and batch validation limits in [Getting Started](/modules/storage/getting-started) (non-empty keys up to `MAX_KEY_LEN`, ASCII namespaces without path traversal or Windows reserved names).
 - **`StorageError::QuotaExceeded` on Web:** Evict stale cache keys (for example via `scan_prefix` + `commit_batch` deletes) or move large payloads out of `localStorage`. Remember that base64 encoding expands values by ~33%.
 - **`StorageError::Unavailable` on Web:** Catch `Unavailable` during startup and fall back to `MemoryStorage::new()` so your app still works in restricted iframes or private browsing sessions.
 - **`StorageError::Corrupt` on reopen:** A torn write at EOF is repaired automatically (`recovered_torn_tail == true`). `Corrupt` means the file header or a mid-log frame failed validation; back up or quarantine the file before recreating the store from fresh state or server sync.

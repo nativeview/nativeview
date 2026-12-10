@@ -15,55 +15,59 @@ order: 0
 ## 10-Second Quickstart
 
 ```rust
-use nativeview_storage::{KvStore, StorageWriteOp};
+use nativeview_storage::{KvStore, StorageError, StorageWriteOp};
 
-let mut store = KvStore::in_memory();
+fn main() -> Result<(), StorageError> {
+    let mut store = KvStore::in_memory();
 
-// Single-key write and read
-store.put(b"settings:theme", b"dark")?;
-assert_eq!(store.get(b"settings:theme")?.as_deref(), Some(b"dark".as_slice()));
+    // Single-key write and read
+    store.put(b"settings:theme", b"dark")?;
+    assert_eq!(store.get(b"settings:theme")?.as_deref(), Some(b"dark".as_slice()));
 
-// Atomic multi-key batch
-store.commit_batch(&[
-    StorageWriteOp::Put {
-        key: b"user:01".to_vec(),
-        value: b"alice".to_vec(),
-    },
-    StorageWriteOp::Put {
-        key: b"user:02".to_vec(),
-        value: b"bob".to_vec(),
-    },
-])?;
+    // Atomic multi-key batch
+    store.commit_batch(&[
+        StorageWriteOp::Put {
+            key: b"user:01".to_vec(),
+            value: b"alice".to_vec(),
+        },
+        StorageWriteOp::Put {
+            key: b"user:02".to_vec(),
+            value: b"bob".to_vec(),
+        },
+    ])?;
 
-// Ordered prefix scan
-let users = store.scan_prefix(b"user:", 10);
-assert_eq!(users.len(), 2);
-assert_eq!(users[0].key, b"user:01");
-assert_eq!(users[1].key, b"user:02");
-# Ok::<(), nativeview_storage::StorageError>(())
+    // Ordered prefix scan
+    let users = store.scan_prefix(b"user:", 10);
+    assert_eq!(users.len(), 2);
+    assert_eq!(users[0].key, b"user:01");
+    assert_eq!(users[1].key, b"user:02");
+    Ok(())
+}
 ```
 
-To persist to disk on desktop or mobile, replace `KvStore::in_memory()` with `KvStore::open("data/app.nv-wal")?` or manage multiple namespaces concurrently with `NativeStorage::with_root_dir("data")`.
+To persist to disk on non-WASM targets, replace `KvStore::in_memory()` with `KvStore::open("data/app.nv-wal")?` or manage multiple namespaces through `NativeStorage::with_root_dir("data")`.
 
 ## Key Capabilities
 
-- **Crash-safe persistence:** Every `put`, `delete`, and `commit_batch` appends a checksummed frame and syncs to disk. Incomplete writes from a crash or power loss at the end of the file are truncated automatically on reopen, while mid-log corruption is reported as `StorageError::Corrupt`.
+- **Crash-safe persistence:** Every `put`, `delete` of an existing key, and non-empty `commit_batch` appends a checksummed frame and syncs to disk. Deleting a missing key and `commit_batch(&[])` are no-ops that append nothing and do not fsync. Incomplete trailing writes from a crash are truncated automatically on reopen, while mid-log corruption returns `StorageError::Corrupt`.
 - **Atomic write batches:** `commit_batch` validates every operation up front and commits all puts and deletes in a single synced frame.
 - **Ordered prefix scans:** `scan_prefix` returns matching entries in lexicographical byte order with a caller-specified limit.
-- **On-demand compaction:** `compact` rewrites only live keys into a temporary file, syncs it, and atomically replaces the log to reclaim space from overwrites and deletes.
+- **On-demand compaction:** `compact` rewrites live keys into a fresh log to reclaim space from overwrites and deletes (see [Batches, Scans & Compaction](/modules/storage/batches-scans-and-compaction)).
 - **Thread-safe `StorageBackend` trait:** Write application logic once against `StorageBackend`, then swap `NativeStorage` (disk WAL), `BrowserStorage` (`window.localStorage`), and `MemoryStorage` (tests) without changing call sites.
 
 ## Supported Platforms
 
 | Platform | Backend / Crate | Persistence Mechanism |
 | :--- | :--- | :--- |
-| **iOS & macOS** | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` | Append-only `.nv-wal` file on disk, or Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) |
+| **iOS & macOS** | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` / `NativeViewStorageDirect` | Append-only `.nv-wal` file on disk, Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) or `AppleFileStorageHost` (atomic `.rec` files), or Direct-FFI (`HybridStorageSpec`) |
 | **Android** | `nativeview-storage` (`NativeStorage`) / `io.github.nativeview.storage` | Append-only `.nv-wal` file on disk, or Kotlin `AndroidStorageHost` (`SharedPreferences`) |
 | **Windows & Linux** | `nativeview-storage` (`NativeStorage` / `KvStore`) | Append-only `.nv-wal` file on disk with per-commit `sync_data()` |
 | **Web (WASM)** | `nativeview-storage-web` (`BrowserStorage`) | Browser `window.localStorage` with hex-encoded keys and base64 values |
-| **Flutter / Dart** | `nativeview_storage_dart` | Direct-FFI client over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`) |
+| **Flutter / Dart** | `nativeview_storage_dart` | Direct-FFI client (`StorageDirectClient` / `StorageBatch`) over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`) |
 | **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `StorageBatch` over Rust WAL |
 | **Headless / Tests** | `MemoryStorage` / `KvStore::in_memory()` | Deterministic in-memory WAL with zero filesystem I/O |
+
+The Direct-FFI surface (`StorageDirectClient` / `StorageBatch`) exposes `get`, `put`, and `delete` (with contiguous batch writes coalesced into one WAL frame); it does not expose `scan_prefix` or `compact`. See [Testing & Platforms](/modules/storage/testing-and-platforms) for host binding details.
 
 ## Guides
 
