@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NativeView Gesture Lab</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      #gestures-root {
+        position: fixed;
+        inset: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="gestures-root">Loading WASM bundle...</div>
+    <script type="module">
+      import init, { mount_gestures_showcase } from "./pkg/nativeview_gestures_showcase.js";
+
+      async function boot() {
+        await init();
+        window.__nvGesturesHandle = mount_gestures_showcase("gestures-root");
+      }
+
+      boot().catch((err) => {
+        const el = document.getElementById("gestures-root");
+        if (el) el.textContent = `Failed to start the Gesture Lab: ${String(err)}`;
+      });
+    </script>
+  </body>
+</html>
