@@ -21,6 +21,11 @@ use super::primitives::{
     draw_border_rrect, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
     draw_text_cached, FramePaints, ShadowDrawParams, TextDrawParams,
 };
+use super::shapes::{
+    draw_border_rrect_curved, draw_border_shape, draw_fill_rrect_curved, draw_fill_shape,
+    draw_fill_shape_gradient, draw_shadow_shape,
+};
+use crate::retained::replay::scope_stack::{DeferredScope, ScopeStack};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
@@ -216,51 +221,45 @@ impl SkiaCanvasRenderer {
         caches.external_textures.begin_frame();
 
         let mut paints = FramePaints::new();
-        let mut scopes = crate::retained::replay::skia::ScopeStack::new();
+        let mut scopes = ScopeStack::new();
 
         for op in &display_list.ops {
             match op {
                 PaintOp::SaveOpacity(alpha) => {
-                    let safe_alpha = if alpha.is_finite() {
-                        alpha.clamp(0.0, 1.0)
-                    } else {
-                        1.0
-                    };
-                    scopes.push(crate::retained::replay::skia::DeferredScope::Opacity(safe_alpha));
+                    let safe_alpha = if alpha.is_finite() { alpha.clamp(0.0, 1.0) } else { 1.0 };
+                    scopes.push(DeferredScope::Opacity(safe_alpha));
                     continue;
                 }
                 PaintOp::PushClip { rect, radius } => {
-                    scopes.push(crate::retained::replay::skia::DeferredScope::Clip(
-                        *rect,
-                        *radius,
-                        nativeview_tables::tables::CornerCurve::Circular,
-                    ));
+                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Circular));
                     continue;
                 }
                 PaintOp::PushContinuousClip { rect, radius } => {
-                    scopes.push(crate::retained::replay::skia::DeferredScope::Clip(
-                        *rect,
-                        *radius,
-                        nativeview_tables::tables::CornerCurve::Continuous,
-                    ));
+                    scopes.push(DeferredScope::Clip(*rect, *radius, nativeview_tables::tables::CornerCurve::Continuous));
                     continue;
                 }
                 PaintOp::PushClipPath { rect, shape } => {
                     let shape_idx = scopes.push_clip_path_shape(shape);
-                    scopes.push(crate::retained::replay::skia::DeferredScope::ClipPath(*rect, shape_idx));
+                    scopes.push(DeferredScope::ClipPath(*rect, shape_idx));
+                    continue;
+                }
+                PaintOp::PushBorderShapeClip { rect, shape, border_width } => {
+                    let shape_idx = scopes.push_border_shape(shape);
+                    scopes.push(DeferredScope::BorderShapeClip(*rect, shape_idx, *border_width));
                     continue;
                 }
                 PaintOp::PushFadingEdge { rect, edges } => {
-                    scopes.push(crate::retained::replay::skia::DeferredScope::FadingEdge(*rect, *edges));
+                    scopes.push(DeferredScope::FadingEdge(*rect, *edges));
                     continue;
                 }
                 PaintOp::PushTransform { matrix } => {
-                    scopes.push(crate::retained::replay::skia::DeferredScope::Transform(*matrix));
+                    scopes.push(DeferredScope::Transform(*matrix));
                     continue;
                 }
                 PaintOp::Restore
                 | PaintOp::PopClip
                 | PaintOp::PopClipPath
+                | PaintOp::PopBorderShapeClip
                 | PaintOp::PopFadingEdge
                 | PaintOp::PopTransform => {
                     scopes.pop(canvas, &mut paints.gradient);
@@ -296,12 +295,25 @@ impl SkiaCanvasRenderer {
                 | PaintOp::PushFadingEdge { .. }
                 | PaintOp::PopFadingEdge
                 | PaintOp::PushTransform { .. }
-                | PaintOp::PopTransform
-                | PaintOp::FillShape { .. }
-                | PaintOp::FillShapeGradient { .. }
-                | PaintOp::StrokeShape { .. }
-                | PaintOp::DrawShapeShadow { .. } => {
-                    // Full Skia path rendering & golden pixel tests land in Slice 3.
+                | PaintOp::PopTransform => {}
+                PaintOp::FillShape { rect, shape, color } => {
+                    draw_fill_shape(canvas, &mut paints.fill, *rect, shape, *color);
+                }
+                PaintOp::FillShapeGradient { rect, shape, gradient } => {
+                    draw_fill_shape_gradient(
+                        canvas, &mut paints.gradient, &mut caches.grad_scratch, *rect, shape, gradient,
+                    );
+                }
+                PaintOp::StrokeShape { rect, shape, width, inset_px, color } => {
+                    draw_border_shape(canvas, &mut paints.fill, *rect, shape, *width, *inset_px, *color);
+                }
+                PaintOp::DrawShapeShadow {
+                    rect, shape, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,
+                } => {
+                    draw_shadow_shape(
+                        canvas, &mut caches, &mut paints.shadow, *rect, shape,
+                        *offset_x, *offset_y, *blur_radius, *spread_radius, *color, *border_width, *inset,
+                    );
                 }
                 PaintOp::DrawShadow {
                     rect,
@@ -350,13 +362,8 @@ impl SkiaCanvasRenderer {
                 } => {
                     draw_fill_rrect(canvas, &mut paints.fill, *rect, *radius, *color);
                 }
-                PaintOp::FillContinuousRoundedRect {
-                    rect,
-                    radius,
-                    color,
-                    corner_curve,
-                } => {
-                    super::shapes::draw_fill_rrect_curved(canvas, &mut paints.fill, *rect, *radius, *color, *corner_curve);
+                PaintOp::FillContinuousRoundedRect { rect, radius, color, corner_curve } => {
+                    draw_fill_rrect_curved(canvas, &mut paints.fill, *rect, *radius, *color, *corner_curve);
                 }
                 PaintOp::FillRoundedRectGradient {
                     rect,
@@ -382,19 +389,9 @@ impl SkiaCanvasRenderer {
                 } => {
                     draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
                 }
-                PaintOp::StrokeContinuousRoundedRect {
-                    rect,
-                    radius,
-                    width,
-                    color,
-                } => {
-                    super::shapes::draw_border_rrect_curved(
-                        canvas,
-                        &mut paints.fill,
-                        *rect,
-                        *radius,
-                        *width,
-                        *color,
+                PaintOp::StrokeContinuousRoundedRect { rect, radius, width, color } => {
+                    draw_border_rrect_curved(
+                        canvas, &mut paints.fill, *rect, *radius, *width, *color,
                         nativeview_tables::tables::CornerCurve::Continuous,
                     );
                 }

@@ -46,6 +46,7 @@ pub(super) struct OracleCtx<'a, L: StoreLayoutEngine> {
 struct OracleClipEntry {
     cs_idx: ClipScrollIdx,
     pushed_clip: bool,
+    pushed_border_shape_clip: bool,
     offset_after: (f32, f32),
     clip_after: LayoutRect,
     empty_clip: bool,
@@ -157,6 +158,26 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
     }
 
+    fn push_border_shape_clip_op(
+        &mut self,
+        rect: LayoutRect,
+        shape: nativeview_tables::shape::BoxShape,
+        border_width: f32,
+    ) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushBorderShapeClip { rect, shape, border_width });
+    }
+
+    fn pop_border_shape_clip_op(&mut self) {
+        if let Some(m) = self.depth_markers.pop() {
+            if self.ops.len() == m + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopBorderShapeClip);
+            }
+        }
+    }
+
     fn push_opacity_op(&mut self, alpha: f32) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::SaveOpacity(alpha));
@@ -209,10 +230,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
         let lca = self.plan.lca_clip(self.current_clip_idx(), target);
         while self.current_clip_idx() != lca {
-            if let Some(entry) = self.clips.pop()
-                && entry.pushed_clip
-            {
-                self.pop_clip_op();
+            if let Some(entry) = self.clips.pop() {
+                if entry.pushed_border_shape_clip {
+                    self.pop_border_shape_clip_op();
+                }
+                if entry.pushed_clip {
+                    self.pop_clip_op();
+                }
             }
         }
         let mut to_push = Vec::new();
@@ -237,13 +261,19 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 height: owner_rect.height,
             };
             let mut pushed_clip = false;
+            let mut pushed_border_shape_clip = false;
             let mut clip_after = prev_clip;
             let mut empty_clip = prev_empty;
             if cs.clips() {
                 let mut style = self.layout_tree.effective_visual(self.store, cs.owner);
                 self.frame_hooks.apply_visual(cs.owner, &mut style);
-                self.push_clip_op(world_rect, style.border_radius.max(0.0));
-                pushed_clip = true;
+                if let Some(shape) = self.resolve_border_shape(cs.owner) {
+                    self.push_border_shape_clip_op(world_rect, shape, style.border_width.max(0.0));
+                    pushed_border_shape_clip = true;
+                } else {
+                    self.push_clip_op(world_rect, style.border_radius.max(0.0));
+                    pushed_clip = true;
+                }
                 if !any_tf && !prev_empty {
                     if let Some(r) = intersect_rects(prev_clip, world_rect) {
                         clip_after = r;
@@ -262,6 +292,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             self.clips.push(OracleClipEntry {
                 cs_idx,
                 pushed_clip,
+                pushed_border_shape_clip,
                 offset_after: (prev_off.0 + delta.0 - sx, prev_off.1 + delta.1 - sy),
                 clip_after,
                 empty_clip,
@@ -368,7 +399,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
 
         self.transition_clips(scope.clip_scroll, any_tf);
         if !scope.hidden && in_clip {
-            self.emit_outline_op(world_rect, style.border_radius.max(0.0), &style);
+            let border_shape = self.resolve_border_shape(id);
+            self.emit_outline_op(
+                world_rect,
+                style.border_radius.max(0.0),
+                &style,
+                border_shape.as_ref(),
+            );
         }
         if !scope.hidden
             && in_clip

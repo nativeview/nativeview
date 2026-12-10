@@ -75,14 +75,29 @@ pub(crate) fn draw_rounded_rect_gradient_curved(
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
     let rrect = RRect::new_rect_xy(sk_rect, r, r);
-    let draw_shape = |canvas: &Canvas, paint: &Paint| {
+    draw_background_fill_with(canvas, rect, fill, paint, scratch, |canvas, paint| {
         if curve == CornerCurve::Continuous && r > 0.01 {
             let path = build_continuous_rrect_path(rect, r);
             canvas.draw_path(&path, paint);
         } else {
             canvas.draw_rrect(rrect, paint);
         }
-    };
+    });
+}
+
+/// Applies `fill` (solid, wide-color solid, linear, or radial gradient) to `paint` using
+/// `scratch` for zero per-frame allocations and invokes `draw_shape` to rasterize the geometry.
+pub(crate) fn draw_background_fill_with(
+    canvas: &Canvas,
+    rect: LayoutRect,
+    fill: &BackgroundFill,
+    paint: &mut Paint,
+    scratch: &mut GradientScratch,
+    draw_shape: impl FnOnce(&Canvas, &Paint),
+) {
+    if !rect_is_valid(rect) {
+        return;
+    }
 
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Fill);

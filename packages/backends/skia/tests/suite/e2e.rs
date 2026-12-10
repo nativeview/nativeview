@@ -363,10 +363,10 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
     let p1 = make_20_patch(0x5000);
     let p2 = make_20_patch(0x6000);
     let mut sr_words = vec![2u32];
-    sr_words.push(u32::from(InteractionState::HOVER.bits()));
+    sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p1.len() as u32);
     sr_words.extend_from_slice(&p1);
-    sr_words.push(u32::from(InteractionState::HOVER.bits()));
+    sr_words.push(InteractionState::HOVER.bits());
     sr_words.push(p2.len() as u32);
     sr_words.extend_from_slice(&p2);
     assert!(StateRules::validate(&sr_words));

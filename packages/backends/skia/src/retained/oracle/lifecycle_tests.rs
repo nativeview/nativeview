@@ -334,3 +334,87 @@ fn scroll_into_view_handles_offscreen_display_none_and_virtual_top_spacer() {
     );
     assert!((backend.scroll_offset(tf_scroll).1 - 150.0).abs() <= 1.0);
 }
+
+#[test]
+fn border_shape_oracle_matches_retained_scene_pixels() {
+    use nativeview_tables::paint::{BackgroundFill, GradientStop};
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+    use nativeview_tables::tables::{BackgroundFillRes, BoxShadow, BoxShadows};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 240.0, height: 140.0, scale_factor: 1.0 },
+    );
+
+    let shape = BoxShape::rect(14.0)
+        .cutout(Corner::TopLeft, Cutout::circle(24.0).gap(4.0).hug_deg(180.0));
+    let hex = BoxShape::regular_polygon(6, 8.0);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(240.0))
+            .height(Length::points(140.0))
+            .position(Position::Relative);
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(12, 16, 28));
+
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .position(Position::Absolute)
+            .inset_left(Length::points(16.0))
+            .inset_top(Length::points(16.0))
+            .width(Length::points(100.0))
+            .height(Length::points(96.0));
+        tx.edit::<Visual>(card)
+            .background(Rgba::rgb(24, 34, 54))
+            .border_width(3.0)
+            .border_color(Rgba::rgb(37, 137, 255))
+            .outline_width(2.0)
+            .outline_offset(3.0)
+            .outline_color(Rgba::rgb(250, 204, 21))
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Clip)
+            .box_shadows(Some(&BoxShadows::new([
+                BoxShadow::new(4.0, 4.0, 4.0, Rgba::new(0, 0, 0, 180)),
+                BoxShadow::new(2.0, 2.0, 3.0, Rgba::new(56, 189, 248, 120)).inset(),
+            ])))
+            .border_shape(Some(&BoxShapeRes(shape)));
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .width(Length::points(100.0))
+            .height(Length::points(96.0));
+        tx.edit::<Visual>(child).background(Rgba::rgb(180, 50, 120));
+        tx.set_children(card, &[child]);
+
+        let grad_hex = tx.create();
+        tx.edit::<Layout>(grad_hex)
+            .position(Position::Absolute)
+            .inset_left(Length::points(136.0))
+            .inset_top(Length::points(20.0))
+            .width(Length::points(88.0))
+            .height(Length::points(88.0));
+        tx.edit::<Visual>(grad_hex)
+            .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
+                45.0,
+                [
+                    GradientStop::new(0.0, ColorRgba::rgb(255, 80, 80)),
+                    GradientStop::new(1.0, ColorRgba::rgb(80, 120, 255)),
+                ],
+            ))))
+            .border_shape(Some(&BoxShapeRes(hex)));
+
+        tx.set_children(NodeId::ROOT, &[card, grad_hex]);
+        tx.commit_into(&mut changes);
+    }
+
+    backend.commit(&store, &changes).expect("commit");
+    super::tests::assert_scene_matches_fresh_display_list(
+        &mut backend,
+        &store,
+        240,
+        140,
+        "border_shape_oracle_parity",
+    );
+}

@@ -9,11 +9,11 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
-use skia_safe::canvas::SaveLayerRec;
-use skia_safe::{Canvas, FontMgr, Matrix, Paint, Rect};
+use skia_safe::{Canvas, FontMgr};
 
 use nativeview_compositor::{
     replay_scene_into, snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink,
@@ -22,8 +22,8 @@ use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient_curved;
 use crate::gpu::skia::shapes::{
-    apply_clip_curved, apply_clip_path, draw_border_rrect_curved, draw_fading_edge_mask,
-    draw_fill_rrect_curved,
+    draw_border_rrect_curved, draw_border_shape, draw_fill_rrect_curved, draw_fill_shape,
+    draw_fill_shape_gradient, draw_shadow_shape,
 };
 use crate::gpu::skia_primitives::{
     draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
@@ -31,214 +31,7 @@ use crate::gpu::skia_primitives::{
 };
 use crate::text::CosmicTextEngine;
 
-const INLINE_SCOPE_DEPTH: usize = 64;
-const INLINE_CLIP_PATH_DEPTH: usize = 16;
-
-#[derive(Clone, Copy)]
-pub(crate) enum DeferredScope {
-    Opacity(f32),
-    Transform([f32; 6]),
-    Clip(LayoutRect, f32, CornerCurve),
-    ClipPath(LayoutRect, u32),
-    FadingEdge(LayoutRect, FadingEdgeExtents),
-}
-
-pub(crate) struct ScopeStack {
-    inline: [DeferredScope; INLINE_SCOPE_DEPTH],
-    len: usize,
-    flushed: usize,
-    overflow: Vec<DeferredScope>,
-    clip_paths_inline: [ClipShape; INLINE_CLIP_PATH_DEPTH],
-    clip_paths_len: usize,
-    clip_paths_overflow: Vec<ClipShape>,
-}
-
-impl ScopeStack {
-    #[inline]
-    pub(crate) fn new() -> Self {
-        Self {
-            inline: [DeferredScope::Opacity(1.0); INLINE_SCOPE_DEPTH],
-            len: 0,
-            flushed: 0,
-            overflow: Vec::new(),
-            clip_paths_inline: [const { ClipShape::None }; INLINE_CLIP_PATH_DEPTH],
-            clip_paths_len: 0,
-            clip_paths_overflow: Vec::new(),
-        }
-    }
-
-    #[inline]
-    pub(crate) fn push(&mut self, scope: DeferredScope) {
-        if self.len < INLINE_SCOPE_DEPTH {
-            self.inline[self.len] = scope;
-        } else {
-            self.overflow.push(scope);
-        }
-        self.len += 1;
-    }
-
-    #[inline]
-    pub(crate) fn push_clip_path_shape(&mut self, shape: &ClipShape) -> u32 {
-        let idx = self.clip_paths_len;
-        if idx < INLINE_CLIP_PATH_DEPTH {
-            self.clip_paths_inline[idx] = shape.clone();
-        } else {
-            self.clip_paths_overflow.push(shape.clone());
-        }
-        self.clip_paths_len += 1;
-        idx as u32
-    }
-
-    #[inline]
-    fn get_clip_path_shape(&self, idx: u32) -> &ClipShape {
-        let i = idx as usize;
-        if i < INLINE_CLIP_PATH_DEPTH {
-            &self.clip_paths_inline[i]
-        } else {
-            &self.clip_paths_overflow[i - INLINE_CLIP_PATH_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn pop_clip_path_shape(&mut self) {
-        if self.clip_paths_len == 0 {
-            return;
-        }
-        self.clip_paths_len -= 1;
-        if self.clip_paths_len < INLINE_CLIP_PATH_DEPTH {
-            self.clip_paths_inline[self.clip_paths_len] = ClipShape::None;
-        } else {
-            self.clip_paths_overflow.pop();
-        }
-    }
-
-    #[inline]
-    fn get(&self, idx: usize) -> DeferredScope {
-        if idx < INLINE_SCOPE_DEPTH {
-            self.inline[idx]
-        } else {
-            self.overflow[idx - INLINE_SCOPE_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn flush_range(&mut self, canvas: &Canvas, end: usize) {
-        while self.flushed < end {
-            match self.get(self.flushed) {
-                DeferredScope::Opacity(alpha) => {
-                    if alpha >= 0.999 {
-                        canvas.save();
-                    } else {
-                        canvas.save_layer_alpha_f(None, alpha);
-                    }
-                }
-                DeferredScope::Transform(matrix) => {
-                    canvas.save();
-                    if matrix.iter().all(|v| v.is_finite()) {
-                        let m = Matrix::new_all(
-                            matrix[0], matrix[2], matrix[4], matrix[1], matrix[3], matrix[5], 0.0,
-                            0.0, 1.0,
-                        );
-                        canvas.concat(&m);
-                    }
-                }
-                DeferredScope::Clip(rect, radius, curve) => {
-                    canvas.save();
-                    apply_clip_curved(canvas, rect, radius, curve);
-                }
-                DeferredScope::ClipPath(rect, shape_idx) => {
-                    canvas.save();
-                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
-                }
-                DeferredScope::FadingEdge(rect, _) => {
-                    let b = Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
-                    canvas.save_layer(&SaveLayerRec::default().bounds(&b));
-                }
-            }
-            self.flushed += 1;
-        }
-    }
-
-    #[inline]
-    pub(crate) fn flush_to_canvas(&mut self, canvas: &Canvas) {
-        self.flush_range(canvas, self.len);
-    }
-
-    /// Prepares `canvas` for a [`nativeview_compositor::PluginPaintPhase::BeforeBackground`] draw
-    /// (such as backdrop blur). When an unflushed translucent `Opacity` scope is pending on the
-    /// node itself, flushes scopes before it, temporarily applies any nested transforms/clips
-    /// without pushing an isolated empty opacity layer, and returns `Some((opacity, save_count))`
-    /// so the plugin can sample the live parent backdrop and composite at `opacity`.
-    #[inline]
-    pub(crate) fn flush_for_before_background(&mut self, canvas: &Canvas) -> Option<(f32, usize)> {
-        let mut first_translucent = None;
-        for i in self.flushed..self.len {
-            if let DeferredScope::Opacity(a) = self.get(i)
-                && a < 0.999
-            {
-                first_translucent = Some(i);
-                break;
-            }
-        }
-        let Some(first) = first_translucent else {
-            self.flush_to_canvas(canvas);
-            return None;
-        };
-        for i in first..self.len {
-            if matches!(self.get(i), DeferredScope::FadingEdge(_, _)) {
-                self.flush_to_canvas(canvas);
-                return None;
-            }
-        }
-        self.flush_range(canvas, first);
-        let saved = canvas.save();
-        let mut alpha = 1.0f32;
-        for i in self.flushed..self.len {
-            match self.get(i) {
-                DeferredScope::Opacity(a) => alpha *= a,
-                DeferredScope::Transform(matrix) => {
-                    if matrix.iter().all(|v| v.is_finite()) {
-                        let m = Matrix::new_all(
-                            matrix[0], matrix[2], matrix[4], matrix[1], matrix[3], matrix[5], 0.0,
-                            0.0, 1.0,
-                        );
-                        canvas.concat(&m);
-                    }
-                }
-                DeferredScope::Clip(rect, radius, curve) => {
-                    apply_clip_curved(canvas, rect, radius, curve);
-                }
-                DeferredScope::ClipPath(rect, shape_idx) => {
-                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
-                }
-                DeferredScope::FadingEdge(_, _) => {}
-            }
-        }
-        Some((alpha.clamp(0.0, 1.0), saved))
-    }
-
-    #[inline]
-    pub(crate) fn pop(&mut self, canvas: &Canvas, mask_paint: &mut Paint) {
-        if self.len == 0 {
-            return;
-        }
-        let popped = self.get(self.len - 1);
-        self.len -= 1;
-        if self.len >= INLINE_SCOPE_DEPTH {
-            self.overflow.pop();
-        }
-        if matches!(popped, DeferredScope::ClipPath(_, _)) {
-            self.pop_clip_path_shape();
-        }
-        if self.flushed > self.len {
-            if let DeferredScope::FadingEdge(rect, edges) = popped {
-                draw_fading_edge_mask(canvas, rect, edges, mask_paint);
-            }
-            canvas.restore();
-            self.flushed = self.len;
-        }
-    }
-}
+use super::scope_stack::{DeferredScope, ScopeStack};
 
 struct SkiaReplaySink<'a> {
     canvas: &'a Canvas,
@@ -309,6 +102,17 @@ impl ReplaySink for SkiaReplaySink<'_> {
     }
 
     #[inline]
+    fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) {
+        let shape_idx = self.scopes.push_border_shape(shape);
+        self.scopes.push(DeferredScope::BorderShapeClip(rect, shape_idx, border_width));
+    }
+
+    #[inline]
+    fn pop_border_shape_clip(&mut self) {
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
+    }
+
+    #[inline]
     fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
         self.scopes.push(DeferredScope::FadingEdge(rect, edges));
     }
@@ -339,6 +143,19 @@ impl ReplaySink for SkiaReplaySink<'_> {
             LocalPaintOp::Plugin { .. } if self.plugins.is_none() => return,
             LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. }
                 if scene.arenas().gradient(gradient_idx).is_none() =>
+            {
+                return;
+            }
+            LocalPaintOp::FillShape { shape_idx, .. }
+            | LocalPaintOp::StrokeShape { shape_idx, .. }
+            | LocalPaintOp::DrawShapeShadow { shape_idx, .. }
+                if scene.arenas().shape(shape_idx).is_none() =>
+            {
+                return;
+            }
+            LocalPaintOp::FillShapeGradient { shape_idx, gradient_idx, .. }
+                if scene.arenas().shape(shape_idx).is_none()
+                    || scene.arenas().gradient(gradient_idx).is_none() =>
             {
                 return;
             }
@@ -467,13 +284,72 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     corner_curve,
                 );
             }
-            LocalPaintOp::PushLocalClip { .. }
-            | LocalPaintOp::PopLocalClip
-            | LocalPaintOp::FillShape { .. }
-            | LocalPaintOp::FillShapeGradient { .. }
-            | LocalPaintOp::StrokeShape { .. }
-            | LocalPaintOp::DrawShapeShadow { .. } => {
-                // Full Skia path rendering & golden pixel tests land in Slice 3.
+            LocalPaintOp::PushLocalClip { .. } | LocalPaintOp::PopLocalClip => {}
+            LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
+                if let Some(shape) = scene.arenas().shape(shape_idx) {
+                    draw_fill_shape(
+                        self.canvas,
+                        &mut self.paints.fill,
+                        translate_rect(local_rect, wx, wy),
+                        shape,
+                        color,
+                    );
+                }
+            }
+            LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
+                if let (Some(shape), Some(gradient)) = (
+                    scene.arenas().shape(shape_idx),
+                    scene.arenas().gradient(gradient_idx),
+                ) {
+                    draw_fill_shape_gradient(
+                        self.canvas,
+                        &mut self.paints.gradient,
+                        &mut self.caches.grad_scratch,
+                        translate_rect(local_rect, wx, wy),
+                        shape,
+                        gradient,
+                    );
+                }
+            }
+            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
+                if let Some(shape) = scene.arenas().shape(shape_idx) {
+                    draw_border_shape(
+                        self.canvas,
+                        &mut self.paints.fill,
+                        translate_rect(local_rect, wx, wy),
+                        shape,
+                        stroke_w,
+                        inset_px,
+                        color,
+                    );
+                }
+            }
+            LocalPaintOp::DrawShapeShadow {
+                shape_idx,
+                offset_x,
+                offset_y,
+                blur_radius,
+                spread_radius,
+                color,
+                border_width,
+                inset,
+            } => {
+                if let Some(shape) = scene.arenas().shape(shape_idx) {
+                    draw_shadow_shape(
+                        self.canvas,
+                        self.caches,
+                        &mut self.paints.shadow,
+                        LayoutRect { x: wx, y: wy, width, height },
+                        shape,
+                        offset_x,
+                        offset_y,
+                        blur_radius,
+                        spread_radius,
+                        color,
+                        border_width,
+                        inset,
+                    );
+                }
             }
             LocalPaintOp::DrawText {
                 local_rect,

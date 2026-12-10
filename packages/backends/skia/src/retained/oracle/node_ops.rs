@@ -9,6 +9,7 @@ use nativeview_compositor::{
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{intersects_clip, ItemPaintPhase, StackingItem, StoreLayoutEngine};
 use nativeview_store::{NodeStore, Rgba};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, TextContent,
 };
@@ -92,17 +93,55 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         );
     }
 
+    pub(super) fn resolve_border_shape(&self, id: NodeId) -> Option<BoxShape> {
+        self.layout_tree
+            .scene()
+            .effective_border_shape_res(self.store, id)
+            .and_then(|rid| self.store.resource::<BoxShapeRes>(rid))
+            .filter(|v| !v.is_none())
+            .map(|v| v.to_owned())
+    }
+
     pub(super) fn emit_outline_op(
         &mut self,
         rect: LayoutRect,
         radius: f32,
         style: &nativeview_tables::snapshots::VisualSnapshot,
+        border_shape: Option<&BoxShape>,
     ) {
-        if style.outline_color.a > 0
-            && let Some(ob) = OutlineOuterBox::compute(
-                rect.x, rect.y, rect.width, rect.height, radius, style.outline_width, style.outline_offset,
-            )
-        {
+        if style.outline_color.a == 0 {
+            return;
+        }
+        if let Some(shape) = border_shape {
+            if !style.outline_width.is_finite()
+                || style.outline_width <= 0.0
+                || rect.width <= 0.0
+                || rect.height <= 0.0
+            {
+                return;
+            }
+            let off = if style.outline_offset.is_finite() { style.outline_offset } else { 0.0 };
+            let inset_px = -(off + style.outline_width);
+            let mid_inset = -(off + 0.5 * style.outline_width);
+            let ow = rect.width - 2.0 * inset_px;
+            let oh = rect.height - 2.0 * inset_px;
+            let sw = rect.width - 2.0 * mid_inset;
+            let sh = rect.height - 2.0 * mid_inset;
+            if !inset_px.is_finite() || ow <= 0.0 || oh <= 0.0 || sw <= 0.0 || sh <= 0.0 {
+                return;
+            }
+            self.ops.push(PaintOp::StrokeShape {
+                rect,
+                shape: shape.clone(),
+                width: style.outline_width,
+                inset_px,
+                color: style.outline_color,
+            });
+            return;
+        }
+        if let Some(ob) = OutlineOuterBox::compute(
+            rect.x, rect.y, rect.width, rect.height, radius, style.outline_width, style.outline_offset,
+        ) {
             self.ops.push(PaintOp::StrokeRoundedRect {
                 rect: LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
                 radius: ob.outer_radius,
@@ -129,6 +168,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             return;
         }
         let radius = style.border_radius.max(0.0);
+        let border_shape = self.resolve_border_shape(id);
         let shadow_view = self
             .layout_tree
             .scene()
@@ -148,18 +188,32 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         || (!self.is_clipped_empty()
                             && intersects_clip(clip_bounds, sb, sh.blur_radius * 1.5 + 1.0))
                     {
-                        self.ops.push(PaintOp::DrawShadow {
-                            rect,
-                            radius,
-                            offset_x: sh.offset_x,
-                            offset_y: sh.offset_y,
-                            blur_radius: sh.blur_radius,
-                            spread_radius: sh.spread_radius,
-                            color: ColorRgba::from(sh.color),
-                            border_width: 0.0,
-                            inset: false,
-                            corner_curve: style.corner_curve,
-                        });
+                        if let Some(ref shape) = border_shape {
+                            self.ops.push(PaintOp::DrawShapeShadow {
+                                rect,
+                                shape: shape.clone(),
+                                offset_x: sh.offset_x,
+                                offset_y: sh.offset_y,
+                                blur_radius: sh.blur_radius,
+                                spread_radius: sh.spread_radius,
+                                color: ColorRgba::from(sh.color),
+                                border_width: 0.0,
+                                inset: false,
+                            });
+                        } else {
+                            self.ops.push(PaintOp::DrawShadow {
+                                rect,
+                                radius,
+                                offset_x: sh.offset_x,
+                                offset_y: sh.offset_y,
+                                blur_radius: sh.blur_radius,
+                                spread_radius: sh.spread_radius,
+                                color: ColorRgba::from(sh.color),
+                                border_width: 0.0,
+                                inset: false,
+                                corner_curve: style.corner_curve,
+                            });
+                        }
                     }
                 }
             }
@@ -178,20 +232,36 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     self.layout_tree.scene().effective_background_fill_res(self.store, id)
                     && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
                 {
-                    self.ops.push(PaintOp::FillRoundedRectGradient {
-                        rect,
-                        radius,
-                        gradient: fill.to_owned(),
-                        corner_curve: style.corner_curve,
-                    });
+                    if let Some(ref shape) = border_shape {
+                        self.ops.push(PaintOp::FillShapeGradient {
+                            rect,
+                            shape: shape.clone(),
+                            gradient: fill.to_owned(),
+                        });
+                    } else {
+                        self.ops.push(PaintOp::FillRoundedRectGradient {
+                            rect,
+                            radius,
+                            gradient: fill.to_owned(),
+                            corner_curve: style.corner_curve,
+                        });
+                    }
                     painted_gradient = true;
                 }
                 if !painted_gradient && style.background.a > 0 {
-                    self.ops.push(PaintOp::FillRoundedRect {
-                        rect,
-                        radius,
-                        color: style.background,
-                    });
+                    if let Some(ref shape) = border_shape {
+                        self.ops.push(PaintOp::FillShape {
+                            rect,
+                            shape: shape.clone(),
+                            color: style.background,
+                        });
+                    } else {
+                        self.ops.push(PaintOp::FillRoundedRect {
+                            rect,
+                            radius,
+                            color: style.background,
+                        });
+                    }
                 }
                 if self.table_registry.has_before_borders_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
@@ -204,27 +274,51 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 }
                 if let Some(shadows) = shadow_view {
                     for sh in shadows.iter().filter(|sh| sh.inset) {
-                        self.ops.push(PaintOp::DrawShadow {
-                            rect,
-                            radius,
-                            offset_x: sh.offset_x,
-                            offset_y: sh.offset_y,
-                            blur_radius: sh.blur_radius,
-                            spread_radius: sh.spread_radius,
-                            color: ColorRgba::from(sh.color),
-                            border_width: style.border_width.max(0.0),
-                            inset: true,
-                            corner_curve: style.corner_curve,
-                        });
+                        if let Some(ref shape) = border_shape {
+                            self.ops.push(PaintOp::DrawShapeShadow {
+                                rect,
+                                shape: shape.clone(),
+                                offset_x: sh.offset_x,
+                                offset_y: sh.offset_y,
+                                blur_radius: sh.blur_radius,
+                                spread_radius: sh.spread_radius,
+                                color: ColorRgba::from(sh.color),
+                                border_width: style.border_width.max(0.0),
+                                inset: true,
+                            });
+                        } else {
+                            self.ops.push(PaintOp::DrawShadow {
+                                rect,
+                                radius,
+                                offset_x: sh.offset_x,
+                                offset_y: sh.offset_y,
+                                blur_radius: sh.blur_radius,
+                                spread_radius: sh.spread_radius,
+                                color: ColorRgba::from(sh.color),
+                                border_width: style.border_width.max(0.0),
+                                inset: true,
+                                corner_curve: style.corner_curve,
+                            });
+                        }
                     }
                 }
                 if style.border_width > 0.0 && style.border_color.a > 0 {
-                    self.ops.push(PaintOp::StrokeRoundedRect {
-                        rect,
-                        radius,
-                        width: style.border_width,
-                        color: style.border_color,
-                    });
+                    if let Some(ref shape) = border_shape {
+                        self.ops.push(PaintOp::StrokeShape {
+                            rect,
+                            shape: shape.clone(),
+                            width: style.border_width,
+                            inset_px: 0.0,
+                            color: style.border_color,
+                        });
+                    } else {
+                        self.ops.push(PaintOp::StrokeRoundedRect {
+                            rect,
+                            radius,
+                            width: style.border_width,
+                            color: style.border_color,
+                        });
+                    }
                 }
             }
         }
@@ -280,7 +374,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 });
             }
             if emit_outline {
-                self.emit_outline_op(rect, radius, style);
+                self.emit_outline_op(rect, radius, style, border_shape.as_ref());
             }
         }
     }

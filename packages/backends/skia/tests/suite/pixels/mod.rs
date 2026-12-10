@@ -1,4 +1,5 @@
 mod border;
+mod border_shape;
 mod clip_squircle_fading;
 mod golden_files;
 mod golden_gpu_parity;
