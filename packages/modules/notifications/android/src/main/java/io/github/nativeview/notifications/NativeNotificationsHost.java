@@ -389,22 +389,36 @@ public final class NativeNotificationsHost {
     }
 
     /**
-     * Reports that a push transport displayed the notification of remote message {@code messageId}
-     * itself (outside this host, e.g. FCM while the app is in the background), so a later tap on it
-     * can be accepted once by {@link #onRemoteNotificationOpened}. Returns {@code false} for an
-     * invalid or already reported id.
+     * Reports that a push transport displayed a notification itself (outside this host, e.g. FCM
+     * while the app is in the background), so one later tap on it is accepted by
+     * {@link #onRemoteNotificationOpened} with exactly these values. Call it before the notification
+     * is shown, from the thread that delivers the message (the write is synchronous). Returns
+     * {@code false} for an invalid {@code messageId} or an already reported payload.
      */
-    public static boolean onRemoteNotificationDelivered(Context context, String messageId) {
-        return NotificationPush.delivered(context, messageId);
+    public static boolean onRemoteNotificationDelivered(
+            Context context, String messageId, String id, String url, Map<String, String> data) {
+        return NotificationPush.delivered(context, messageId, id, url, data);
+    }
+
+    /**
+     * Withdraws a payload reported through {@link #onRemoteNotificationDelivered} that will never be
+     * tapped as a transport-displayed notification (e.g. the transport handed it to
+     * {@link #onRemotePushReceived} instead). Returns {@code true} when it was remembered.
+     */
+    public static boolean onRemoteNotificationRevoked(
+            Context context, String messageId, String id, String url, Map<String, String> data) {
+        return NotificationPush.revoked(context, messageId, id, url, data);
     }
 
     /**
      * Reports a tap on a notification a push transport displayed itself, typically from
      * {@link PushTokenProvider#handleLaunchIntent}. Dispatches a body {@code Clicked} event with
-     * {@code isRemote = true} and {@code foreground = true} only when {@code messageId} was reported
-     * through {@link #onRemoteNotificationDelivered} and not opened yet, so forged and re-delivered
-     * launch intents dispatch nothing. {@code id} (falling back to {@code messageId}), {@code url},
-     * and {@code data} are validated like a posted notification's. Never cancels a notification.
+     * {@code isRemote = true} and {@code foreground = true} only when the same
+     * {@code messageId}, {@code id}, {@code url}, and {@code data} were reported through
+     * {@link #onRemoteNotificationDelivered} and not opened yet, so forged, tampered, and
+     * re-delivered launch intents dispatch nothing. {@code id} (falling back to {@code messageId}),
+     * {@code url}, and {@code data} are validated like a posted notification's. Never cancels a
+     * notification.
      */
     public static boolean onRemoteNotificationOpened(
             Context context, String messageId, String id, String url, Map<String, String> data) {

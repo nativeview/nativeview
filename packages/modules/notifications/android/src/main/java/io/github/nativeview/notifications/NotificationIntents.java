@@ -34,7 +34,7 @@ final class NotificationIntents {
     /** Private preferences holding the launch-intent dedupe state. */
     static final String PREFS = "nv_notifications_launch";
     /** Handled launch-intent keys (survives process death + Activity recreation). */
-    private static final KeyRing HANDLED = new KeyRing(PREFS, "handled", 32);
+    private static final KeyRing HANDLED = new KeyRing(PREFS, "handled", 32, false);
 
     /** Fresh non-zero identity for one posted notification's intents. */
     static long newNonce() {
@@ -176,18 +176,32 @@ final class NotificationIntents {
      * same intent (a second {@code handleLaunchIntent} call, Activity recreation, process restore,
      * or a launch from Recents) never dispatches again.
      *
-     * Intents carrying {@link NotificationActionReceiver#EXTRA_LAUNCH} are NativeView's own and must
-     * carry a valid {@link LaunchAuth} MAC; they never reach the push transport. Any other intent is
-     * offered to the installed {@link PushTokenProvider}, which recognizes taps on notifications it
-     * displayed itself (see {@link NotificationPush#opened}).
+     * Intents with {@link NotificationActionReceiver#ACTION_LAUNCH} or an
+     * {@link NotificationActionReceiver#EXTRA_LAUNCH} marker are NativeView's own and must carry a
+     * valid {@link LaunchAuth} MAC; they never reach the push transport, also on later re-reads (the
+     * marker stays, set to {@code false}). Any other intent is offered to the installed
+     * {@link PushTokenProvider}, which recognizes taps on notifications it displayed itself (see
+     * {@link NotificationPush#opened}). Malformed extras (the launch Activity is exported, so another
+     * app may send unparcelable ones) dispatch nothing.
      */
     static boolean consumeLaunch(Context ctx, Intent intent) {
         if (intent == null) return false;
-        if (!intent.hasExtra(NotificationActionReceiver.EXTRA_LAUNCH)) {
-            return !launchedFromHistory(intent) && NotificationPush.handleLaunchIntent(ctx, intent);
+        try {
+            final boolean nativeView = intent.hasExtra(NotificationActionReceiver.EXTRA_LAUNCH)
+                    || NotificationActionReceiver.ACTION_LAUNCH.equals(intent.getAction());
+            if (!nativeView) {
+                return !launchedFromHistory(intent) && NotificationPush.handleLaunchIntent(ctx, intent);
+            }
+            return consumeLocalLaunch(ctx, intent);
+        } catch (RuntimeException malformed) {
+            // BadParcelableException and friends from unparcelling a foreign intent's extras.
+            return false;
         }
+    }
+
+    private static boolean consumeLocalLaunch(Context ctx, Intent intent) {
         final boolean marked = intent.getBooleanExtra(NotificationActionReceiver.EXTRA_LAUNCH, false);
-        intent.removeExtra(NotificationActionReceiver.EXTRA_LAUNCH);
+        intent.putExtra(NotificationActionReceiver.EXTRA_LAUNCH, false);
         // Verify (and strip the MAC) before anything else: the launch Activity is exported.
         if (!LaunchAuth.verify(ctx, intent) || !marked || launchedFromHistory(intent)) return false;
         final String key = intent.getLongExtra(NotificationActionReceiver.EXTRA_NONCE, 0L) + "/"

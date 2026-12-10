@@ -462,6 +462,9 @@ class ShowcaseActivityTest {
         NativeNotificationsHost.onRemoteNotificationDelivered(
             ApplicationProvider.getApplicationContext(),
             "0:1%abc",
+            "order-7",
+            "nvshowcase://orders/7",
+            mapOf("order" to "7"),
         )
         val launch = Intent(Intent.ACTION_MAIN).putExtra("msg", "0:1%abc")
         val activity = Robolectric.buildActivity(ShowcaseActivity::class.java, launch).setup().get()

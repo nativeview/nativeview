@@ -12,6 +12,10 @@ import java.util.List;
  * Bounded, insertion-ordered set of keys persisted in private preferences, so membership survives
  * process death and Activity recreation. The oldest key is evicted once {@code capacity} is
  * exceeded. Keys must be valid notification identifiers, which never contain the separator.
+ *
+ * Removals and non-durable additions are written with {@code apply()} (in-process readers see them
+ * at once; launch handling runs on the main thread, where {@code commit()} stalls on disk I/O).
+ * Durable additions use {@code commit()} so they survive the process being killed right after.
  */
 final class KeyRing {
     private static final String SEPARATOR = "\n";
@@ -19,12 +23,14 @@ final class KeyRing {
     private final String prefsName;
     private final String prefKey;
     private final int capacity;
+    private final boolean durableAdds;
     private final Object lock = new Object();
 
-    KeyRing(String prefsName, String prefKey, int capacity) {
+    KeyRing(String prefsName, String prefKey, int capacity, boolean durableAdds) {
         this.prefsName = prefsName;
         this.prefKey = prefKey;
         this.capacity = capacity;
+        this.durableAdds = durableAdds;
     }
 
     /** Adds {@code key}; returns {@code false} when it is invalid or already present. */
@@ -35,7 +41,7 @@ final class KeyRing {
             if (keys.contains(key)) return false;
             keys.add(key);
             while (keys.size() > capacity) keys.remove(0);
-            store(ctx, keys);
+            store(ctx, keys, durableAdds);
             return true;
         }
     }
@@ -46,7 +52,7 @@ final class KeyRing {
         synchronized (lock) {
             final List<String> keys = load(ctx);
             if (!keys.remove(key)) return false;
-            store(ctx, keys);
+            store(ctx, keys, false);
             return true;
         }
     }
@@ -58,13 +64,17 @@ final class KeyRing {
     private List<String> load(Context ctx) {
         final String joined = prefs(ctx).getString(prefKey, "");
         final List<String> keys = new ArrayList<>();
-        if (joined.isEmpty()) return keys;
+        if (joined == null || joined.isEmpty()) return keys;
         keys.addAll(Arrays.asList(joined.split(SEPARATOR)));
         return keys;
     }
 
-    private void store(Context ctx, List<String> keys) {
-        // Synchronous: the next launch (possibly in a new process) must observe this write.
-        prefs(ctx).edit().putString(prefKey, TextUtils.join(SEPARATOR, keys)).commit();
+    private void store(Context ctx, List<String> keys, boolean durable) {
+        final SharedPreferences.Editor edit = prefs(ctx).edit().putString(prefKey, TextUtils.join(SEPARATOR, keys));
+        if (durable) {
+            edit.commit();
+        } else {
+            edit.apply();
+        }
     }
 }

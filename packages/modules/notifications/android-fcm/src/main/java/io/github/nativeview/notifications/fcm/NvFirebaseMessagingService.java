@@ -16,8 +16,10 @@ import io.github.nativeview.notifications.NativeNotificationsHost;
  *
  * A message with a {@code notification} payload is visible: while the app is in the foreground it
  * is shown through the host (honouring the foreground presentation policy); in the background FCM
- * shows it itself, and {@link #handleIntent} remembers its message id so the tap's launch intent is
- * reported by {@link FcmPushTokenProvider#handleLaunchIntent}. A data-only message is silent. The
+ * shows it itself: {@link #handleIntent} remembers its payload before Firebase decides, and
+ * {@link #onMessageReceived} (foreground delivery) forgets it again, so only the tap on a
+ * Firebase-displayed notification is reported by {@link FcmPushTokenProvider#handleLaunchIntent}.
+ * A data-only message is silent. The
  * notification id comes from a valid {@code nv_id} data entry, falling back to the message id; the
  * deep link from a valid {@code url} data entry, falling back to the notification's link.
  */
@@ -35,6 +37,7 @@ public class NvFirebaseMessagingService extends FirebaseMessagingService {
 
     @Override
     public void onMessageReceived(RemoteMessage message) {
+        FcmMessages.forgetDelivered(this, message);
         forward(this, message, System.currentTimeMillis());
     }
 

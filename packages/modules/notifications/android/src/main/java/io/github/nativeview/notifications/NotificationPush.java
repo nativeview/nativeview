@@ -37,10 +37,11 @@ public final class NotificationPush {
     private static final AtomicLong FALLBACK_SEQ = new AtomicLong();
     private static final String TAG = "NvNotifications";
     /**
-     * Message ids of notifications a transport displayed itself and that were not opened yet. Holds
-     * more than Android's per-app limit of 50 posted notifications.
+     * {@link LaunchAuth#remoteTicket}s of notifications a transport displayed itself that were not
+     * opened yet. Holds more than Android's per-app limit of 50 posted notifications. Additions are
+     * durable: the tap may arrive in a new process.
      */
-    private static final KeyRing DELIVERED = new KeyRing(NotificationIntents.PREFS, "remote_delivered", 64);
+    private static final KeyRing DELIVERED = new KeyRing(NotificationIntents.PREFS, "remote_delivered", 64, true);
 
     private static final Object LOCK = new Object();
     private static volatile PushTokenProvider provider;
@@ -158,21 +159,29 @@ public final class NotificationPush {
         }
     }
 
-    /** Remembers {@code messageId} as a transport-displayed notification that may be opened once. */
-    static boolean delivered(Context ctx, String messageId) {
-        return DELIVERED.add(app(ctx), messageId);
+    /** Remembers a transport-displayed notification's payload so one tap on it can be opened. */
+    static boolean delivered(Context ctx, String messageId, String id, String url, Map<String, String> data) {
+        return NotificationValidator.isValidId(messageId)
+                && DELIVERED.add(app(ctx), LaunchAuth.remoteTicket(app(ctx), messageId, id, url, data));
+    }
+
+    /** Forgets a remembered payload (e.g. it was shown through the host after all). */
+    static boolean revoked(Context ctx, String messageId, String id, String url, Map<String, String> data) {
+        return NotificationValidator.isValidId(messageId)
+                && DELIVERED.remove(app(ctx), LaunchAuth.remoteTicket(app(ctx), messageId, id, url, data));
     }
 
     /**
      * Dispatches a body {@code Clicked} ({@code isRemote}, {@code foreground}) for a tap on a
-     * transport-displayed notification. Only a {@code messageId} previously passed to
-     * {@link #delivered} and not yet opened is accepted, so a forged launch intent from another
-     * app (which cannot know a delivered id) and a re-delivered intent both dispatch nothing.
-     * Never cancels a posted notification. An invalid {@code id} falls back to {@code messageId}.
+     * transport-displayed notification. Only a payload previously passed to {@link #delivered} with
+     * the same values and not yet opened is accepted: a forged launch intent from another app (which
+     * cannot compute a ticket), a genuine message id with a tampered {@code id} / {@code url} /
+     * {@code data}, and a re-delivered intent all dispatch nothing. Never cancels a posted
+     * notification. An invalid {@code id} falls back to {@code messageId}.
      */
     static NotificationEvents.Record opened(
             Context ctx, String messageId, String id, String url, Map<String, String> data) {
-        if (!DELIVERED.remove(app(ctx), messageId)) return null;
+        if (!revoked(ctx, messageId, id, url, data)) return null;
         return NotificationEvents.dispatch(
                 NativeNotificationsHost.EVENT_CLICKED,
                 NotificationValidator.isValidId(id) ? id : messageId,

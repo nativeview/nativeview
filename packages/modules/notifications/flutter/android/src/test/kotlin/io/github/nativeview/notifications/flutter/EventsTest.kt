@@ -197,7 +197,9 @@ class EventsTest {
     fun transportDisplayedNotificationTapsReachTheStreamOnce() {
         messenger.streamRequest(EventStream.CHANNEL_NAME, "listen")
         NativeNotificationsHost.setPushTokenProvider(FakePushProvider(2))
-        for (msg in listOf("m-1", "m-2")) assertTrue(NativeNotificationsHost.onRemoteNotificationDelivered(app, msg))
+        for (msg in listOf("m-1", "m-2")) {
+            assertTrue(NativeNotificationsHost.onRemoteNotificationDelivered(app, msg, null, "myapp://push/$msg", mapOf("k" to "v")))
+        }
         val cold = Intent(Intent.ACTION_MAIN).putExtra("msg", "m-1")
         val activity = Robolectric.buildActivity(Activity::class.java, cold).setup().get()
         plugin.onAttachedToActivity(FakeActivityBinding(activity))
