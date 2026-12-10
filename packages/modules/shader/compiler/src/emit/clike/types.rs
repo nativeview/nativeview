@@ -45,7 +45,10 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
                 if scalar.kind != ScalarKind::Float || scalar.width != 4 {
                     return Err(self.err(format!("unsupported matrix scalar {scalar:?}")));
                 }
-                Ok(self.dialect.matrix_type(*columns, *rows).to_owned())
+                self.dialect
+                    .matrix_type(*columns, *rows)
+                    .map(str::to_owned)
+                    .map_err(|m| self.err(m))
             }
             TypeInner::Struct { .. } => {
                 let Some(h) = ty_h else {
@@ -54,6 +57,11 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
                 Ok(self.type_name(h))
             }
             TypeInner::Array { base, size, .. } => {
+                if matches!(self.module.types[*base].inner, TypeInner::Array { .. }) {
+                    return Err(self.err(
+                        "nested arrays (array of arrays) are not supported in SkSL / GLSL ES 3.00",
+                    ));
+                }
                 let len = match size.resolve(self.module.to_ctx()) {
                     Ok(IndexableLength::Known(n)) => n,
                     _ => return Err(self.err("runtime-sized arrays are not supported")),
@@ -91,6 +99,11 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
         name: &str,
     ) -> Result<String, CompileError> {
         if let TypeInner::Array { base, size, .. } = inner {
+            if matches!(self.module.types[*base].inner, TypeInner::Array { .. }) {
+                return Err(self.err(
+                    "nested arrays (array of arrays) are not supported in SkSL / GLSL ES 3.00",
+                ));
+            }
             let len = match size.resolve(self.module.to_ctx()) {
                 Ok(IndexableLength::Known(n)) => n,
                 _ => return Err(self.err("runtime-sized arrays are not supported")),
@@ -104,7 +117,11 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
 
     pub(crate) fn format_zero_value(&self, ty_h: Handle<Type>) -> Result<String, CompileError> {
         match &self.module.types[ty_h].inner {
-            TypeInner::Scalar(s) => Ok(format_zero_scalar(*s, self.dialect.supports_uint())),
+            TypeInner::Scalar(s) => {
+                // Validate scalar is supported by dialect (e.g. reject u32 in SkSL).
+                self.dialect.scalar_type(*s).map_err(|m| self.err(m))?;
+                Ok(format_zero_scalar(*s, self.dialect.supports_uint()))
+            }
             TypeInner::Vector { size, scalar } => {
                 let vty = self
                     .dialect
@@ -121,7 +138,10 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
                 if scalar.kind != ScalarKind::Float || scalar.width != 4 {
                     return Err(self.err(format!("unsupported matrix scalar {scalar:?}")));
                 }
-                let mty = self.dialect.matrix_type(*columns, *rows);
+                let mty = self
+                    .dialect
+                    .matrix_type(*columns, *rows)
+                    .map_err(|m| self.err(m))?;
                 Ok(format!("{mty}(0.0)"))
             }
             TypeInner::Struct { members, .. } => {
@@ -133,6 +153,16 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
                 Ok(format!("{sname}({})", parts.join(", ")))
             }
             TypeInner::Array { base, size, .. } => {
+                if !self.dialect.supports_array_constructors() {
+                    return Err(self.err(
+                        "SkSL ES2 does not support inline array constructor expressions (such as structs containing arrays)",
+                    ));
+                }
+                if matches!(self.module.types[*base].inner, TypeInner::Array { .. }) {
+                    return Err(self.err(
+                        "nested arrays (array of arrays) are not supported in SkSL / GLSL ES 3.00",
+                    ));
+                }
                 let len = match size.resolve(self.module.to_ctx()) {
                     Ok(IndexableLength::Known(n)) => n as usize,
                     _ => return Err(self.err("runtime-sized arrays are not supported")),
@@ -158,6 +188,13 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
             Expression::Constant(c) => self.format_global_const_expr(self.module.constants[*c].init),
             Expression::ZeroValue(ty_h) => self.format_zero_value(*ty_h),
             Expression::Compose { ty, components } => {
+                if !self.dialect.supports_array_constructors()
+                    && matches!(self.module.types[*ty].inner, TypeInner::Array { .. })
+                {
+                    return Err(self.err(
+                        "SkSL ES2 does not support inline constant array constructor expressions",
+                    ));
+                }
                 let ty_str = self.format_type_handle(*ty)?;
                 let mut parts = Vec::with_capacity(components.len());
                 for &c in components {
@@ -175,6 +212,9 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
                 Ok(format!("{vty}({val_str})"))
             }
             Expression::Unary { op, expr } => {
+                if *op == UnaryOperator::BitwiseNot && !self.dialect.supports_bitwise() {
+                    return Err(self.err("SkSL ES2 does not support bitwise operator `~`"));
+                }
                 let inner = self.format_global_const_expr(*expr)?;
                 let sym = match op {
                     UnaryOperator::Negate => "-",
@@ -190,23 +230,27 @@ impl<D: ClikeDialect> ClikeContext<'_, D> {
     pub(crate) fn format_literal(&self, lit: Literal) -> Result<String, CompileError> {
         match lit {
             Literal::F32(v) => Ok(format_f32_literal(v)),
-            Literal::I32(v) => {
-                if v == i32::MIN {
-                    Ok("(-2147483647 - 1)".to_owned())
-                } else {
-                    Ok(format!("{v}"))
-                }
-            }
+            Literal::I32(v) => Ok(format_i32_literal(v)),
             Literal::U32(v) => {
                 if self.dialect.supports_uint() {
                     Ok(format!("{v}u"))
                 } else {
-                    Ok(format!("{}", v as i32))
+                    Err(self.err(
+                        "SkSL ES2 does not support unsigned 32-bit integer literals (u32); use i32",
+                    ))
                 }
             }
             Literal::Bool(b) => Ok(if b { "true" } else { "false" }.to_owned()),
             other => Err(self.err(format!("unsupported literal {other:?}"))),
         }
+    }
+}
+
+pub(crate) fn format_i32_literal(v: i32) -> String {
+    if v == i32::MIN {
+        "(-2147483647 - 1)".to_owned()
+    } else {
+        format!("{v}")
     }
 }
 
@@ -227,8 +271,15 @@ fn format_zero_scalar(scalar: Scalar, supports_uint: bool) -> String {
 }
 
 fn format_f32_literal(v: f32) -> String {
-    if !v.is_finite() || v == 0.0 {
+    if !v.is_finite() {
         return "0.0".to_owned();
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() {
+            "-0.0".to_owned()
+        } else {
+            "0.0".to_owned()
+        };
     }
     let s = format!("{v}");
     if s.contains('.') || s.contains('e') || s.contains('E') {

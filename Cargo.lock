@@ -5708,7 +5708,6 @@ dependencies = [
  "naga",
  "nativeview-abi",
  "nativeview-backend-skia",
- "nativeview-hash",
  "nativeview-shader",
  "nativeview-shader-skia",
  "nativeview-store",

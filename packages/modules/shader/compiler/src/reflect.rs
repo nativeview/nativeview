@@ -5,9 +5,12 @@ use naga::{
     AddressSpace, Binding, BuiltIn, GlobalVariable, Handle, Module, ResourceBinding, Scalar,
     ScalarKind, ShaderStage, Type, TypeInner, VectorSize,
 };
-use nativeview_shader::{ShaderUniformsView, UniformNameHash, sanitize_f32};
+use nativeview_shader::{
+    MAX_SHADER_UNIFORMS, ShaderUniformsView, UniformNameHash, is_valid_uniform_name, sanitize_f32,
+};
 
 use crate::CompileError;
+use crate::emit::is_reserved_uniform_ident;
 
 /// Supported scalar/vector uniform struct field type in the Native View Engine fragment profile.
 #[repr(u8)]
@@ -42,6 +45,8 @@ impl UniformFieldKind {
 pub struct UniformField {
     /// Verbatim WGSL struct member identifier.
     pub name: String,
+    /// Precomputed 64-bit `xxh64` hash of [`Self::name`] for zero-overhead uniform lookup.
+    pub name_hash: UniformNameHash,
     /// Reflected scalar or vector field type.
     pub kind: UniformFieldKind,
     /// Exact byte offset within the std140/WGSL uniform buffer.
@@ -106,7 +111,7 @@ impl ShaderReflection {
 
         for field in &self.fields {
             let off = field.offset_bytes as usize;
-            let size = field.size_bytes as usize;
+            let size = field.kind.size_bytes() as usize;
             let Some(end) = off.checked_add(size) else {
                 continue;
             };
@@ -135,8 +140,7 @@ impl ShaderReflection {
             let Some(uview) = uniforms else {
                 continue;
             };
-            let hash = UniformNameHash::of(&field.name);
-            let Some(val) = uview.get_by_hash_and_name(hash, &field.name) else {
+            let Some(val) = uview.get_by_hash_and_name(field.name_hash, &field.name) else {
                 continue;
             };
 
@@ -220,6 +224,12 @@ pub(crate) enum FragmentOutput {
 pub(crate) fn reflect_fragment_module(
     module: &Module,
 ) -> Result<(ShaderReflection, FragmentContract), CompileError> {
+    if !module.overrides.is_empty() {
+        return Err(CompileError::UnsupportedContract(
+            "WGSL override constants are not supported in the portable fragment profile".to_owned(),
+        ));
+    }
+
     // 1. Validate entry points: exactly one @fragment entry point and zero non-fragment stages.
     let mut fragment_index: Option<usize> = None;
     for (idx, ep) in module.entry_points.iter().enumerate() {
@@ -316,12 +326,20 @@ pub(crate) fn reflect_fragment_module(
         uniform_struct_ty = Some(gv.ty);
         uniform_struct_name = ty.name.clone();
 
+        if members.len() > MAX_SHADER_UNIFORMS {
+            return Err(CompileError::UnsupportedContract(format!(
+                "uniform struct declares {} fields, exceeding MAX_SHADER_UNIFORMS ({MAX_SHADER_UNIFORMS})",
+                members.len()
+            )));
+        }
+
         for member in members {
             let Some(name) = member.name.as_deref() else {
                 return Err(CompileError::UnsupportedContract(
                     "uniform struct member must be named".to_owned(),
                 ));
             };
+            validate_uniform_field_name(name)?;
             let kind = map_uniform_field_kind(&module.types[member.ty].inner).ok_or_else(|| {
                 CompileError::UnsupportedContract(format!(
                     "uniform field `{name}` has unsupported type {:?} (allowed: f32, vec2<f32>, vec3<f32>, vec4<f32>, i32, u32)",
@@ -362,6 +380,7 @@ pub(crate) fn reflect_fragment_module(
 
             fields.push(UniformField {
                 name: name.to_owned(),
+                name_hash: UniformNameHash::of(name),
                 kind,
                 offset_bytes: member.offset,
                 size_bytes: kind.size_bytes(),
@@ -394,6 +413,30 @@ pub(crate) fn reflect_fragment_module(
     };
 
     Ok((reflection, contract))
+}
+
+fn validate_uniform_field_name(name: &str) -> Result<(), CompileError> {
+    if !is_valid_uniform_name(name) {
+        return Err(CompileError::UnsupportedContract(format!(
+            "uniform field `{name}` is not a valid portable uniform identifier"
+        )));
+    }
+    if name.starts_with("gl_")
+        || name.starts_with("sk_")
+        || name.starts_with("_nv_")
+        || name.starts_with("__")
+        || name.contains("__")
+    {
+        return Err(CompileError::UnsupportedContract(format!(
+            "uniform field `{name}` uses a reserved prefix or double underscore"
+        )));
+    }
+    if is_reserved_uniform_ident(name) {
+        return Err(CompileError::UnsupportedContract(format!(
+            "uniform field `{name}` collides with a reserved SkSL/GLSL keyword or builtin"
+        )));
+    }
+    Ok(())
 }
 
 fn is_vec4_f32(inner: &TypeInner) -> bool {

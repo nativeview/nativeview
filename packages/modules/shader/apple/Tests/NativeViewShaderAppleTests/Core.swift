@@ -749,6 +749,59 @@ final class ShaderAppleCoreTests: XCTestCase {
         XCTAssertEqual(renderer.stats.cpuFallbackRenders, 0)
     }
 
+    func testMetalRealUserPaddingUniformIsReflectedWhileNagaCharPadIsSkipped() throws {
+        let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
+        #if os(macOS)
+        XCTAssertTrue(renderer.isMetalAvailable, "Expected live Metal GPU device on macOS")
+        #endif
+        guard renderer.isMetalAvailable else { return }
+
+        // Struct has BOTH Naga's synthetic `char _pad2[4]` AND a real user `float _padding` uniform.
+        // Only `char _pad<digits>[N]` must be skipped; `_padding` MUST be reflected and bound!
+        let msl = """
+        #include <metal_stdlib>
+        using namespace metal;
+
+        struct MixedPadUniforms {
+            float2 iResolution;
+            float _padding;
+            char _pad2[4];
+            float4 uTint;
+        };
+
+        fragment float4 mixed_pad_frag(
+            float4 pos [[position]],
+            constant MixedPadUniforms& u [[buffer(0)]]
+        ) {
+            return float4(clamp(u._padding, 0.0, 1.0), clamp(u.uTint.g, 0.0, 1.0), 0.25, 1.0);
+        }
+        """
+
+        let uniformBytes = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("_padding", .float(0.8)),
+            ("uTint", .color(Rgba(r: 0, g: 153, b: 0))),
+        ]))
+
+        try uniformBytes.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            let img = try XCTUnwrap(renderer.renderRgbaBytes(
+                preset: .custom,
+                customMsl: msl,
+                uniforms: view,
+                width: 8,
+                height: 8,
+                timeS: 0.0
+            ))
+            // _padding = 0.8 -> r ≈ 204; uTint.g = 153; b = 0.25 -> 64; a = 255
+            XCTAssertLessThanOrEqual(abs(Int(img[0]) - 204), 2, "real user uniform `_padding` must be bound")
+            XCTAssertLessThanOrEqual(abs(Int(img[1]) - 153), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[2]) - 64), 2)
+            XCTAssertEqual(img[3], 255)
+        }
+        XCTAssertEqual(renderer.stats.gpuRenders, 1)
+        XCTAssertEqual(renderer.stats.cpuFallbackRenders, 0)
+    }
+
     func testMetalNegativeCachingAndTrimMemory() throws {
         let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
         guard renderer.isMetalAvailable else { return }

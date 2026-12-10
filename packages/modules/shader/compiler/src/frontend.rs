@@ -2,7 +2,7 @@
 //! and Naga IR validation.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,8 +65,14 @@ pub fn compile_wesl_virtual(
 
     let entry_path = parse_virtual_module_path(entry_module)?;
     let mut resolver = VirtualResolver::new();
+    let mut seen_paths = HashSet::with_capacity(modules.len());
     for (key, src) in modules {
         let mod_path = parse_virtual_module_path(key)?;
+        if !seen_paths.insert(mod_path.to_string()) {
+            return Err(CompileError::Wesl(format!(
+                "duplicate WESL module path `{mod_path}` (from key `{key}`)"
+            )));
+        }
         resolver.add_module(mod_path, Cow::Borrowed(src.as_str()));
     }
 
@@ -91,13 +97,35 @@ pub fn compile_wesl_file(
         return Err(CompileError::EmptyTargetMask);
     }
 
-    let abs_root = canonicalize_or_abs(root_dir)?;
-    let candidate_entry = if entry_path.is_absolute() || entry_path.exists() {
+    let abs_root = std::fs::canonicalize(root_dir).map_err(|err| {
+        CompileError::Io(format!(
+            "shader root `{}` not found or inaccessible: {err}",
+            root_dir.display()
+        ))
+    })?;
+    let candidate_entry = if entry_path.is_absolute() {
         entry_path.to_path_buf()
     } else {
-        root_dir.join(entry_path)
+        let joined = root_dir.join(entry_path);
+        if joined.exists() || joined.symlink_metadata().is_ok() {
+            joined
+        } else if entry_path.exists() || entry_path.symlink_metadata().is_ok() {
+            entry_path.to_path_buf()
+        } else {
+            return Err(CompileError::Io(format!(
+                "shader entry file `{}` not found (checked `{}` and `{}`)",
+                entry_path.display(),
+                joined.display(),
+                entry_path.display()
+            )));
+        }
     };
-    let abs_entry = canonicalize_or_abs(&candidate_entry)?;
+    let abs_entry = std::fs::canonicalize(&candidate_entry).map_err(|err| {
+        CompileError::Io(format!(
+            "shader entry file `{}` not found or inaccessible: {err}",
+            candidate_entry.display()
+        ))
+    })?;
 
     let rel_entry = abs_entry.strip_prefix(&abs_root).map_err(|_| {
         CompileError::Io(format!(
@@ -108,7 +136,7 @@ pub fn compile_wesl_file(
     })?;
     let entry_mod_path = fs_rel_path_to_module_path(rel_entry)?;
 
-    let resolver = TrackingFileResolver::new(&abs_root);
+    let resolver = TrackingFileResolver::new(abs_root);
     let wesl_opts = build_wesl_options(opts);
     let linked = wesl::compile(&entry_mod_path, &wesl_opts, &resolver)
         .map_err(|err| CompileError::Wesl(err.to_string()))?;
@@ -203,15 +231,6 @@ fn is_valid_module_ident(s: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn canonicalize_or_abs(path: &Path) -> Result<PathBuf, CompileError> {
-    match std::fs::canonicalize(path) {
-        Ok(p) => Ok(p),
-        Err(_) => std::path::absolute(path)
-            .map_err(|err| CompileError::Io(format!("cannot resolve `{}`: {err}", path.display()))),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn fs_rel_path_to_module_path(rel: &Path) -> Result<ModulePath, CompileError> {
     let mut parts = Vec::new();
     let mut iter = rel.components().peekable();
@@ -263,15 +282,18 @@ fn fs_rel_path_to_module_path(rel: &Path) -> Result<ModulePath, CompileError> {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct TrackingFileResolver {
+    abs_root: PathBuf,
     inner: wesl::resolver::FileResolver,
     deps: RefCell<BTreeSet<PathBuf>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TrackingFileResolver {
-    fn new(root_dir: &Path) -> Self {
+    fn new(abs_root: PathBuf) -> Self {
+        let inner = wesl::resolver::FileResolver::new(&abs_root);
         Self {
-            inner: wesl::resolver::FileResolver::new(root_dir),
+            abs_root,
+            inner,
             deps: RefCell::new(BTreeSet::new()),
         }
     }
@@ -287,12 +309,23 @@ impl Resolver for TrackingFileResolver {
         &'a self,
         path: &ModulePath,
     ) -> Result<Cow<'a, str>, wesl::error::ResolveError> {
-        let src = self.inner.resolve_source(path)?;
-        if let Ok(fs_path) = self.inner.fs_path(path) {
-            let recorded = std::fs::canonicalize(&fs_path).unwrap_or(fs_path);
-            self.deps.borrow_mut().insert(recorded);
+        let fs_path = self.inner.fs_path(path)?;
+        let canon = std::fs::canonicalize(&fs_path).map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                wesl::error::ResolveError::FileNotFound(fs_path.clone(), err.to_string())
+            } else {
+                wesl::error::ResolveError::Io(err)
+            }
+        })?;
+        if !canon.starts_with(&self.abs_root) {
+            return Err(wesl::error::ResolveError::FileEscapesRoot(
+                canon,
+                self.abs_root.clone(),
+            ));
         }
-        Ok(src)
+        let src = std::fs::read_to_string(&canon).map_err(wesl::error::ResolveError::Io)?;
+        self.deps.borrow_mut().insert(canon);
+        Ok(Cow::Owned(src))
     }
 
     fn display_name(&self, path: &ModulePath) -> Option<String> {

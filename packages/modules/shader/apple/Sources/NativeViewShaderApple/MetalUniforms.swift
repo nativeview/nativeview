@@ -134,6 +134,20 @@ internal enum NvMetalUniformPacker {
         reflectSlot(name: member.name, dataType: member.dataType, offset: member.offset, defaults: defaults)
     }
 
+    /// Returns `true` only for Naga-synthesized MSL alignment padding (`char _pad<digits>[N]` /
+    /// `uchar _pad<digits>[N]`), never skipping real user uniforms such as `float _padding`.
+    static func isSyntheticNagaPadding(_ member: MTLStructMember) -> Bool {
+        guard member.name.hasPrefix("_pad") else { return false }
+        let suffix = member.name.utf8.dropFirst(4)
+        guard !suffix.isEmpty, suffix.allSatisfy({ (0x30...0x39).contains($0) }) else {
+            return false
+        }
+        guard member.dataType == .array, let arrayType = member.arrayType() else {
+            return false
+        }
+        return arrayType.elementType == .char || arrayType.elementType == .uchar
+    }
+
     /// Reflects ALL fragment bindings into packed uniform buffers. Returns `nil` if any binding or
     /// struct member is unsupported or exceeds `maxBytes` so Metal never draws with unbound buffers.
     static func reflectBindings(
@@ -152,7 +166,7 @@ internal enum NvMetalUniformPacker {
             var slots: [Slot] = []
             if let structType = buf.bufferStructType {
                 for member in structType.members {
-                    if member.name.hasPrefix("_pad") {
+                    if isSyntheticNagaPadding(member) {
                         continue
                     }
                     guard let slot = reflectMember(member, defaults: defaults),

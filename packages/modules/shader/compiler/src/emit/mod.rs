@@ -15,6 +15,8 @@ use nativeview_shader::ShaderSource;
 use crate::reflect::{FragmentContract, ShaderReflection};
 use crate::{CompileError, TargetMask};
 
+pub(crate) use clike::is_reserved_clike_ident as is_reserved_uniform_ident;
+
 pub(crate) fn emit_targets(
     module: &Module,
     info: &ModuleInfo,

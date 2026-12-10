@@ -294,7 +294,7 @@ struct Uniforms {
     uWeights: vec3<f32>,
     uTint: vec4<f32>,
     uMode: i32,
-    uSteps: u32,
+    uSteps: i32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -381,7 +381,10 @@ fn custom_entry(input: FragIn) -> FragOut {
         .expect("complex shader must compile cleanly to all 6 targets");
     assert_eq!(compiled.reflection.entry_point, "custom_entry");
     let sksl = compiled.source.for_language(ShaderLanguage::Sksl).expect("sksl");
-    assert!(sksl.contains("mod("), "float % must lower to mod() in SkSL");
+    assert!(
+        sksl.contains("floor(abs(") && !sksl.contains("mod("),
+        "float % must lower to truncated remainder (not mod) in SkSL:\n{sksl}"
+    );
     assert!(sksl.contains("atan("), "atan2 must lower to atan(y, x) in SkSL");
     assert!(!sksl.contains("atan2("), "SkSL must not emit atan2");
     assert!(!sksl.contains("switch ("), "SkSL must lower switch to if/else");

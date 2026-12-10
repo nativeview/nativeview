@@ -1,16 +1,21 @@
 //! Shared C-like Naga IR printer parameterized by [`ClikeDialect`] for SkSL/AGSL and GLSL ES 3.00.
 
+mod control;
 mod expr;
+mod math;
+mod reserved;
 mod stmt;
 mod types;
+mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
+use naga::proc::TypeResolution;
 use naga::valid::{FunctionInfo, ModuleInfo};
 use naga::{
-    AddressSpace, Block, Expression, Function, GlobalVariable, Handle, Module, Scalar, Statement,
-    Type, TypeInner, VectorSize,
+    AddressSpace, Expression, Function, GlobalVariable, Handle, Module, Scalar, Type, TypeInner,
+    VectorSize,
 };
 use nativeview_shader::ShaderLanguage;
 
@@ -19,21 +24,38 @@ use crate::reflect::{
     FragmentContract, FragmentOutput, PositionInput, ShaderReflection, UniformFieldKind,
 };
 use expr::ExprWriter;
-use stmt::count_expression_uses;
+use usage::{UsageSummary, count_expression_uses, scan_usage};
+
+pub(crate) use reserved::is_reserved_clike_ident;
 
 /// Language dialect hooks separating SkSL/AGSL from GLSL ES 3.00 over the shared IR emitter.
 pub(crate) trait ClikeDialect {
     fn language(&self) -> ShaderLanguage;
     fn write_header(&self, out: &mut String, reflection: &ShaderReflection);
+    fn needs_synthetic_resolution(
+        &self,
+        _reflection: &ShaderReflection,
+        _contract: &FragmentContract,
+    ) -> bool {
+        false
+    }
     fn scalar_type(&self, scalar: Scalar) -> Result<&'static str, String>;
     fn vector_type(&self, size: VectorSize, scalar: Scalar) -> Result<&'static str, String>;
-    fn matrix_type(&self, columns: VectorSize, rows: VectorSize) -> &'static str;
-    fn uniform_field_type(&self, kind: UniformFieldKind) -> &'static str;
+    fn matrix_type(&self, columns: VectorSize, rows: VectorSize) -> Result<&'static str, String>;
+    fn uniform_field_type(&self, kind: UniformFieldKind) -> Result<&'static str, String>;
     fn frag_coord_ident(&self) -> &'static str;
-    fn write_entry_signature(&self, out: &mut String, reflection: &ShaderReflection);
+    fn write_entry_signature(
+        &self,
+        out: &mut String,
+        reflection: &ShaderReflection,
+        contract: &FragmentContract,
+    );
     fn write_entry_return(&self, out: &mut String, indent: &str, expr_str: &str);
     fn is_reserved_ident(&self, name: &str) -> bool;
     fn supports_uint(&self) -> bool;
+    fn supports_bitwise(&self) -> bool;
+    fn supports_int_modulo(&self) -> bool;
+    fn supports_es3_matrix_ops(&self) -> bool;
     fn supports_isnan_isinf(&self) -> bool;
     fn supports_switch(&self) -> bool;
     fn supports_array_constructors(&self) -> bool;
@@ -48,9 +70,19 @@ pub(crate) trait ClikeDialect {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum LoopControl {
-    Direct,
-    Wrapped { break_flag: usize },
+pub(crate) enum ControlFrame {
+    LoopDirect {
+        loop_id: usize,
+    },
+    LoopWrapped {
+        loop_id: usize,
+    },
+    SwitchNative {
+        propagated_cont: Option<usize>,
+    },
+    SwitchLoop {
+        propagated_cont: Option<usize>,
+    },
 }
 
 pub(crate) struct ClikeContext<'a, D: ClikeDialect> {
@@ -62,9 +94,7 @@ pub(crate) struct ClikeContext<'a, D: ClikeDialect> {
     pub(crate) member_names: HashMap<(Handle<Type>, u32), String>,
     pub(crate) func_names: HashMap<Handle<Function>, String>,
     pub(crate) global_names: HashMap<Handle<GlobalVariable>, String>,
-    pub(crate) used_uniform_members: HashSet<u32>,
-    pub(crate) whole_uniform_loaded: bool,
-    pub(crate) whole_input_struct_used: bool,
+    pub(crate) usage: UsageSummary,
     pub(crate) uniform_field_names: HashSet<String>,
     pub(crate) used_top_names: HashSet<String>,
 }
@@ -76,26 +106,37 @@ pub(crate) fn emit_clike<D: ClikeDialect>(
     reflection: &ShaderReflection,
     contract: &FragmentContract,
 ) -> Result<String, CompileError> {
-    let mut ctx = ClikeContext::new(dialect, module, reflection, contract);
-    ctx.scan_usage();
+    let mut ctx = ClikeContext::new(dialect, module, info, reflection, contract);
     ctx.assign_top_level_names();
 
     let mut out = String::with_capacity(2048);
     dialect.write_header(&mut out, reflection);
 
-    // 1. Flattened top-level uniforms.
-    if !reflection.fields.is_empty() {
-        for (idx, field) in reflection.fields.iter().enumerate() {
-            let member_idx = idx as u32;
-            let is_unused_pad = field.name.starts_with("_pad")
-                && !ctx.whole_uniform_loaded
-                && !ctx.used_uniform_members.contains(&member_idx);
-            if is_unused_pad {
-                continue;
-            }
-            let ty = dialect.uniform_field_type(field.kind);
-            let _ = writeln!(out, "uniform {ty} {};", field.name);
+    // 1. Flattened top-level uniforms (+ synthetic `iResolution` when GLSL needs Y-flip).
+    let synthetic_res = dialect.needs_synthetic_resolution(reflection, contract);
+    let mut wrote_uniform = false;
+    if synthetic_res {
+        let ty = dialect
+            .uniform_field_type(UniformFieldKind::Vec2)
+            .map_err(|m| ctx.err(m))?;
+        let _ = writeln!(out, "uniform {ty} iResolution;");
+        wrote_uniform = true;
+    }
+    for (idx, field) in reflection.fields.iter().enumerate() {
+        let member_idx = idx as u32;
+        let is_unused_pad = field.name.starts_with("_pad")
+            && !ctx.usage.whole_uniform_loaded
+            && !ctx.usage.used_uniform_members.contains(&member_idx);
+        if is_unused_pad {
+            continue;
         }
+        let ty = dialect
+            .uniform_field_type(field.kind)
+            .map_err(|m| ctx.err(m))?;
+        let _ = writeln!(out, "uniform {ty} {};", field.name);
+        wrote_uniform = true;
+    }
+    if wrote_uniform {
         out.push('\n');
     }
 
@@ -104,20 +145,20 @@ pub(crate) fn emit_clike<D: ClikeDialect>(
         let TypeInner::Struct { members, .. } = &ty.inner else {
             continue;
         };
-        if contract.uniform_struct_ty == Some(ty_h) && !ctx.whole_uniform_loaded {
+        if contract.uniform_struct_ty == Some(ty_h) && !ctx.usage.whole_uniform_loaded {
             continue;
         }
         if matches!(
             contract.position_input,
             PositionInput::StructMember { struct_ty, .. } if struct_ty == ty_h
-        ) && !ctx.whole_input_struct_used
+        ) && !ctx.usage.whole_input_struct_used
         {
             continue;
         }
         if matches!(
             contract.output_kind,
             FragmentOutput::StructMember { struct_ty, .. } if struct_ty == ty_h
-        ) && !ctx.is_struct_referenced_beyond_return(ty_h)
+        ) && !ctx.usage.output_struct_used
         {
             continue;
         }
@@ -144,6 +185,13 @@ pub(crate) fn emit_clike<D: ClikeDialect>(
             .unwrap_or_else(|| format!("_nv_g{}", gv_h.index()));
         let decl = ctx.format_var_decl(gv.ty, &gname)?;
         if let Some(init_h) = gv.init {
+            if !dialect.supports_array_constructors()
+                && matches!(module.types[gv.ty].inner, TypeInner::Array { .. })
+            {
+                return Err(ctx.err(
+                    "SkSL ES2 does not support initialized module-scope private arrays",
+                ));
+            }
             let init = ctx.format_global_const_expr(init_h)?;
             let _ = writeln!(out, "{decl} = {init};");
         } else {
@@ -174,7 +222,7 @@ pub(crate) fn emit_clike<D: ClikeDialect>(
 
     // 6. Fragment entry point.
     let ep = &module.entry_points[contract.entry_point_index];
-    dialect.write_entry_signature(&mut out, reflection);
+    dialect.write_entry_signature(&mut out, reflection, contract);
     let ep_info = info.get_entry_point(contract.entry_point_index);
     ctx.emit_function_body(&ep.function, ep_info, true, &mut out)?;
     out.push_str("}\n");
@@ -186,12 +234,17 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
     fn new(
         dialect: &'a D,
         module: &'a Module,
+        info: &ModuleInfo,
         reflection: &'a ShaderReflection,
         contract: &'a FragmentContract,
     ) -> Self {
-        let uniform_field_names: HashSet<String> =
+        let mut uniform_field_names: HashSet<String> =
             reflection.fields.iter().map(|f| f.name.clone()).collect();
+        if dialect.needs_synthetic_resolution(reflection, contract) {
+            uniform_field_names.insert("iResolution".to_owned());
+        }
         let used_top_names = uniform_field_names.clone();
+        let usage = scan_usage(module, info, contract);
         Self {
             dialect,
             module,
@@ -201,9 +254,7 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             member_names: HashMap::new(),
             func_names: HashMap::new(),
             global_names: HashMap::new(),
-            used_uniform_members: HashSet::new(),
-            whole_uniform_loaded: false,
-            whole_input_struct_used: false,
+            usage,
             uniform_field_names,
             used_top_names,
         }
@@ -214,104 +265,6 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             language: self.dialect.language(),
             message: message.into(),
         }
-    }
-
-    fn scan_usage(&mut self) {
-        let uniform_gv = self.contract.uniform_global;
-        let scan_fn = |func: &Function,
-                       used_members: &mut HashSet<u32>,
-                       whole_uniform: &mut bool,
-                       whole_input: &mut bool,
-                       is_entry: bool| {
-            for (_, expr) in func.expressions.iter() {
-                if let Some(ugv) = uniform_gv {
-                    match expr {
-                        Expression::AccessIndex { base, index } => {
-                            if matches!(func.expressions[*base], Expression::GlobalVariable(h) if h == ugv)
-                            {
-                                used_members.insert(*index);
-                            }
-                        }
-                        Expression::Load { pointer } => {
-                            if matches!(func.expressions[*pointer], Expression::GlobalVariable(h) if h == ugv)
-                            {
-                                *whole_uniform = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if is_entry
-                    && let PositionInput::StructMember {
-                        arg_index,
-                        member_index,
-                        ..
-                    } = self.contract.position_input
-                    && let Expression::AccessIndex { base, index } = expr
-                    && matches!(func.expressions[*base], Expression::FunctionArgument(a) if a == arg_index)
-                    && *index != member_index
-                {
-                    *whole_input = true;
-                }
-            }
-            if is_entry
-                && let PositionInput::StructMember { arg_index, .. } = self.contract.position_input
-            {
-                for (_, expr) in func.expressions.iter() {
-                    if let Expression::Compose { components, .. } = expr
-                        && components.iter().any(|&c| {
-                            matches!(func.expressions[c], Expression::FunctionArgument(a) if a == arg_index)
-                        })
-                    {
-                        *whole_input = true;
-                    }
-                }
-                scan_calls_for_arg(&func.body, func, arg_index, whole_input);
-            }
-        };
-
-        let mut used_members = HashSet::new();
-        let mut whole_uniform = false;
-        let mut whole_input = false;
-        for (_, func) in self.module.functions.iter() {
-            scan_fn(
-                func,
-                &mut used_members,
-                &mut whole_uniform,
-                &mut whole_input,
-                false,
-            );
-        }
-        let ep = &self.module.entry_points[self.contract.entry_point_index];
-        scan_fn(
-            &ep.function,
-            &mut used_members,
-            &mut whole_uniform,
-            &mut whole_input,
-            true,
-        );
-
-        self.used_uniform_members = used_members;
-        self.whole_uniform_loaded = whole_uniform;
-        self.whole_input_struct_used = whole_input;
-    }
-
-    fn is_struct_referenced_beyond_return(&self, ty_h: Handle<Type>) -> bool {
-        let ep = &self.module.entry_points[self.contract.entry_point_index];
-        for (_, lv) in ep.function.local_variables.iter() {
-            if lv.ty == ty_h {
-                return true;
-            }
-        }
-        for (_, f) in self.module.functions.iter() {
-            if f.result.as_ref().is_some_and(|r| r.ty == ty_h)
-                || f.arguments.iter().any(|a| a.ty == ty_h)
-                || f.local_variables.iter().any(|(_, lv)| lv.ty == ty_h)
-            {
-                return true;
-            }
-        }
-        false
     }
 
     fn assign_top_level_names(&mut self) {
@@ -354,9 +307,15 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             || self.uniform_field_names.contains(&base)
             || base.starts_with("_nv_")
             || base.starts_with("gl_")
-            || base.contains("__")
+            || base.starts_with("sk_")
+            || base.starts_with('_')
         {
-            base = format!("nv_{base}");
+            let trimmed = base.trim_start_matches('_');
+            base = if trimmed.is_empty() {
+                "nv_v".to_owned()
+            } else {
+                format!("nv_{trimmed}")
+            };
         }
         if !used.contains(&base) {
             used.insert(base.clone());
@@ -364,7 +323,11 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
         }
         let mut n = 1u32;
         loop {
-            let candidate = format!("{base}_{n}");
+            let candidate = if base.ends_with('_') {
+                format!("{base}u{n}")
+            } else {
+                format!("{base}_{n}")
+            };
             if !used.contains(&candidate) && !self.dialect.is_reserved_ident(&candidate) {
                 used.insert(candidate.clone());
                 return candidate;
@@ -375,8 +338,18 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
 
     fn sanitize_member(&self, raw: &str, used: &mut HashSet<String>) -> String {
         let mut base = sanitize_base_ident(raw);
-        if self.dialect.is_reserved_ident(&base) || base.starts_with("gl_") || base.contains("__") {
-            base = format!("m_{base}");
+        if self.dialect.is_reserved_ident(&base)
+            || base.starts_with("gl_")
+            || base.starts_with("sk_")
+            || base.starts_with("_nv_")
+            || base.starts_with('_')
+        {
+            let trimmed = base.trim_start_matches('_');
+            base = if trimmed.is_empty() {
+                "m_v".to_owned()
+            } else {
+                format!("m_{trimmed}")
+            };
         }
         if !used.contains(&base) {
             used.insert(base.clone());
@@ -384,7 +357,11 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
         }
         let mut n = 1u32;
         loop {
-            let candidate = format!("{base}_{n}");
+            let candidate = if base.ends_with('_') {
+                format!("{base}u{n}")
+            } else {
+                format!("{base}_{n}")
+            };
             if !used.contains(&candidate) {
                 used.insert(candidate.clone());
                 return candidate;
@@ -433,9 +410,23 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             let raw = arg.name.as_deref().unwrap_or("arg");
             let aname = self.sanitize_unique(raw, &mut local_used);
             match &self.module.types[arg.ty].inner {
-                TypeInner::Pointer { base, .. } => {
+                TypeInner::Pointer { base, space } => {
                     let decl = self.format_var_decl(*base, &aname)?;
-                    let _ = write!(sig, "inout {decl}");
+                    match space {
+                        AddressSpace::Function | AddressSpace::Private => {
+                            let _ = write!(sig, "inout {decl}");
+                        }
+                        AddressSpace::Uniform => {
+                            // Uniform pointers are read-only; pass by value since GLSL/SkSL
+                            // forbids `inout` on uniform variables and expressions.
+                            sig.push_str(&decl);
+                        }
+                        other => {
+                            return Err(self.err(format!(
+                                "unsupported pointer address space {other:?} in helper parameter"
+                            )));
+                        }
+                    }
                 }
                 _ => {
                     let decl = self.format_var_decl(arg.ty, &aname)?;
@@ -468,7 +459,13 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             local_names.insert(lv_h, name);
         }
 
-        let use_counts = count_expression_uses(func);
+        let use_counts = count_expression_uses(
+            self.module,
+            func,
+            func_info,
+            self.dialect.supports_uint(),
+            self.dialect.supports_isnan_isinf(),
+        );
         let mut writer = ExprWriter {
             ctx: self,
             func,
@@ -477,11 +474,11 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             arg_names,
             local_names,
             baked: HashMap::new(),
+            predeclared: HashSet::new(),
             use_counts,
             loop_counter: 0,
             switch_counter: 0,
-            loop_stack: Vec::new(),
-            switch_depth: 0,
+            control_stack: Vec::new(),
         };
 
         for (lv_h, lv) in func.local_variables.iter() {
@@ -505,6 +502,28 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
             }
         }
 
+        // Pre-materialize referenced constant / zero-value arrays in SkSL ES2 (which lacks array
+        // constructor syntax and where Naga pre-emits Constant/ZeroValue outside Statement::Emit).
+        if !self.dialect.supports_array_constructors() {
+            for (expr_h, expr) in func.expressions.iter() {
+                if !matches!(expr, Expression::Constant(_) | Expression::ZeroValue(_)) {
+                    continue;
+                }
+                if writer.use_counts.get(&expr_h).copied().unwrap_or(0) == 0 {
+                    continue;
+                }
+                if let TypeResolution::Handle(ty_h) = func_info[expr_h].ty
+                    && matches!(self.module.types[ty_h].inner, TypeInner::Array { .. })
+                {
+                    let temp_name = format!("_nv_e{}", expr_h.index());
+                    let decl = self.format_var_decl(ty_h, &temp_name)?;
+                    let _ = writeln!(out, "    {decl};");
+                    writer.emit_array_init(&temp_name, ty_h, Some(expr_h), "    ", out)?;
+                    writer.baked.insert(expr_h, temp_name);
+                }
+            }
+        }
+
         writer.emit_block(&func.body, 1, out)
     }
 }
@@ -512,48 +531,22 @@ impl<'a, D: ClikeDialect> ClikeContext<'a, D> {
 fn sanitize_base_ident(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().max(1));
     for (i, ch) in raw.chars().enumerate() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
+        let mapped = if ch.is_ascii_alphanumeric() || ch == '_' {
             if i == 0 && ch.is_ascii_digit() {
                 out.push('_');
             }
-            out.push(ch);
+            ch
         } else {
-            out.push('_');
+            '_'
+        };
+        if mapped == '_' && out.ends_with('_') {
+            out.push_str("u_");
+        } else {
+            out.push(mapped);
         }
     }
     if out.is_empty() {
         out.push('v');
     }
     out
-}
-
-fn scan_calls_for_arg(block: &Block, func: &Function, arg_index: u32, whole_input: &mut bool) {
-    for stmt in block.iter() {
-        match stmt {
-            Statement::Block(b) => scan_calls_for_arg(b, func, arg_index, whole_input),
-            Statement::If { accept, reject, .. } => {
-                scan_calls_for_arg(accept, func, arg_index, whole_input);
-                scan_calls_for_arg(reject, func, arg_index, whole_input);
-            }
-            Statement::Switch { cases, .. } => {
-                for c in cases {
-                    scan_calls_for_arg(&c.body, func, arg_index, whole_input);
-                }
-            }
-            Statement::Loop {
-                body, continuing, ..
-            } => {
-                scan_calls_for_arg(body, func, arg_index, whole_input);
-                scan_calls_for_arg(continuing, func, arg_index, whole_input);
-            }
-            Statement::Call { arguments, .. }
-                if arguments.iter().any(|&a| {
-                    matches!(func.expressions[a], Expression::FunctionArgument(idx) if idx == arg_index)
-                }) =>
-            {
-                *whole_input = true;
-            }
-            _ => {}
-        }
-    }
 }

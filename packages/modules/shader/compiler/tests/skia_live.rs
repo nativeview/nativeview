@@ -262,7 +262,7 @@ struct Uniforms {
     uWeights: vec3<f32>,
     uTint: vec4<f32>,
     uMode: i32,
-    uSteps: u32,
+    uSteps: i32,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -332,4 +332,196 @@ fn custom_entry(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let sksl = compiled.source.for_language(ShaderLanguage::Sksl).expect("sksl");
     skia_safe::RuntimeEffect::make_for_shader(sksl, None)
         .unwrap_or_else(|e| panic!("Skia rejected full-featured SkSL:\n{sksl}\nError: {e}"));
+}
+
+#[test]
+fn live_skia_p0_float_modulo_negatives_and_scalar_vec_pixels() {
+    let wgsl = r#"
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    // Truncated remainder: -1.5 % 1.0 == -0.5 (NOT +0.5 as GLSL mod() would give!)
+    let neg_rem = (-1.5) % 1.0;
+    // Map -0.5 -> 0.25 (if it were +0.5, this would be 0.75!)
+    let r = saturate(neg_rem * 0.5 + 0.5);
+    // scalar % vec2: 1.5 % vec2(1.0, 0.7) == vec2(0.5, 0.1)
+    let sv = 1.5 % vec2<f32>(1.0, 0.7);
+    return vec4<f32>(r, sv.x, sv.y, 1.0);
+}
+"#;
+    let compiled = compile_wgsl(wgsl, &CompileOptions::default()).expect("compile float mod");
+    let sksl = compiled.source.for_language(ShaderLanguage::Sksl).expect("sksl");
+    skia_safe::RuntimeEffect::make_for_shader(sksl, None)
+        .unwrap_or_else(|e| panic!("Skia rejected float % SkSL:\n{sksl}\nError: {e}"));
+
+    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(4, 64 * 1024)));
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::custom(compiled.source).create(&mut tx);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let (painted, buf) = paint_shader_node(&sys, &store, node, 8, 8);
+    assert!(painted);
+    let (r, g, b) = buf.get_rgb(4, 4).expect("pixel");
+    // Expected: r = 0.25 -> 64, g = 0.5 -> 128, b = 0.1 -> 26
+    assert!(r.abs_diff(64) <= 2, "expected -1.5 % 1.0 == -0.5 (r≈64), got r={r}");
+    assert!(g.abs_diff(128) <= 2, "expected 1.5 % 1.0 == 0.5 (g≈128), got g={g}");
+    assert!(b.abs_diff(26) <= 2, "expected 1.5 % 0.7 == 0.1 (b≈26), got b={b}");
+}
+
+#[test]
+fn live_skia_p0_nested_switch_loop_hoisted_continuing_and_case_default_pixels() {
+    let wgsl = r#"
+struct U { uMode: i32, };
+@group(0) @binding(0) var<uniform> u: U;
+
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+    // 1. Wrapped loop with `let` in body used in `continuing` & `break if`, AND switch with `continue` + `break`
+    var i: i32 = 0;
+    var r_acc: f32 = 0.0;
+    loop {
+        let next_i = i + 1;
+        switch (i) {
+            case 1: { continue; }
+            case 2: { r_acc = r_acc + 0.2; break; }
+            default: { r_acc = r_acc + 0.1; }
+        }
+        // Skipped on i == 1 due to `continue`, executed on i == 0, 2, 3
+        r_acc = r_acc + 0.05;
+        continuing {
+            i = next_i;
+            break if next_i >= 4;
+        }
+    }
+    // i=0: +0.1 +0.05 = 0.15; i=1: continue; i=2: +0.2 +0.05 = 0.25; i=3: +0.1 +0.05 = 0.15 -> total = 0.55
+
+    // 2. Switch containing a loop with `break` (must break inner loop, NOT outer switch!)
+    var g_acc: f32 = 0.0;
+    switch (u.uMode) {
+        case 0, default: {
+            let base = 0.1;
+            var j: i32 = 0;
+            loop {
+                if (j == 3) { break; }
+                g_acc = g_acc + base;
+                if (j == 1) { continue; }
+                continuing {
+                    j = j + 1;
+                }
+            }
+            // Must still run after inner loop breaks! Total g_acc = 0.3 + 0.2 = 0.5
+            g_acc = g_acc + 0.2;
+        }
+        case 9: {
+            g_acc = 0.9;
+        }
+    }
+
+    // 3. Direct loop (no continuing) containing a switch with BOTH break and continue
+    var b_acc: f32 = 0.0;
+    var k: i32 = 0;
+    loop {
+        if (k >= 3) { break; }
+        let cur = k;
+        k = k + 1;
+        switch (cur) {
+            case 0: { b_acc = b_acc + 0.2; break; }
+            case 1: { continue; }
+            default: { b_acc = b_acc + 0.1; }
+        }
+        // Executed for cur=0 and cur=2, skipped for cur=1 -> +0.1 each -> total = 0.2+0.1+0.1+0.1 = 0.5
+        b_acc = b_acc + 0.1;
+    }
+
+    return vec4<f32>(r_acc, g_acc, b_acc, 1.0);
+}
+"#;
+    let compiled = compile_wgsl(wgsl, &CompileOptions::default()).expect("compile ctrl flow");
+    let sksl = compiled
+        .source
+        .for_language(ShaderLanguage::Sksl)
+        .expect("sksl")
+        .to_owned();
+    skia_safe::RuntimeEffect::make_for_shader(&sksl, None)
+        .unwrap_or_else(|e| panic!("Skia rejected control-flow SkSL:\n{sksl}\nError: {e}"));
+
+    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(4, 64 * 1024)));
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::custom(compiled.source)
+        .uniform_int("uMode", 0)
+        .create(&mut tx);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let (painted, buf) = paint_shader_node(&sys, &store, node, 8, 8);
+    assert!(painted);
+    let (r, g, b) = buf.get_rgb(4, 4).expect("pixel");
+    // Expected: r = 0.55 -> 140, g = 0.5 -> 128, b = 0.5 -> 128
+    assert!(r.abs_diff(140) <= 2, "expected r≈140, got r={r}\nSkSL:\n{sksl}");
+    assert!(g.abs_diff(128) <= 2, "expected g≈128, got g={g}\nSkSL:\n{sksl}");
+    assert!(b.abs_diff(128) <= 2, "expected b≈128, got b={b}\nSkSL:\n{sksl}");
+}
+
+#[test]
+fn live_skia_p1_frag_struct_elision_const_arrays_bool_ops_and_hyperbolics_pixels() {
+    let wgsl = r#"
+struct U {
+    iResolution: vec2<f32>,
+    uGain: f32,
+};
+@group(0) @binding(0) var<uniform> u: U;
+
+const WEIGHTS: array<f32, 3> = array<f32, 3>(0.2, 0.4, 0.8);
+
+struct FragIn {
+    @builtin(position) pos: vec4<f32>,
+};
+struct FragOut {
+    @location(0) color: vec4<f32>,
+};
+
+fn scale_val(p: ptr<function, f32>, k: f32) {
+    *p = *p * k;
+}
+
+@fragment
+fn fs_main(input: FragIn) -> FragOut {
+    var fi: FragIn = input;
+    let uv = fi.pos.xy / max(u.iResolution, vec2<f32>(1.0));
+    let v_ok = (uv > vec2<f32>(0.0, 0.0)) & (uv < vec2<f32>(2.0, 2.0));
+    let s_ok = (uv.x >= 0.0) | (uv.y < 0.0);
+    let sel = select(vec2<f32>(0.0, 0.0), vec2<f32>(WEIGHTS[1], WEIGHTS[2]), v_ok);
+    var r: f32 = sel.x;
+    scale_val(&r, u.uGain);
+    // Exercise SkSL polyfilled asinh/acosh/atanh + vector ldexp on live Skia GPU/CPU!
+    let hyp = asinh(0.0) + acosh(1.0) + atanh(0.0);
+    let b_vec = ldexp(vec2<f32>(0.125, 0.25), vec2<i32>(1, 0));
+    let col = vec4<f32>(r + hyp, select(0.0, sel.y, s_ok), b_vec.x, 1.0);
+    let out = FragOut(col);
+    return out;
+}
+"#;
+    let compiled = compile_wgsl(wgsl, &CompileOptions::default()).expect("compile struct/const/ptr");
+    let sksl = compiled.source.for_language(ShaderLanguage::Sksl).expect("sksl");
+    skia_safe::RuntimeEffect::make_for_shader(sksl, None)
+        .unwrap_or_else(|e| panic!("Skia rejected SkSL:\n{sksl}\nError: {e}"));
+
+    let sys = ShaderSkiaSystem::with_cache(Arc::new(ShaderEffectCache::new(4, 64 * 1024)));
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::custom(compiled.source)
+        .uniform_float("uGain", 0.5)
+        .create(&mut tx);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let (painted, buf) = paint_shader_node(&sys, &store, node, 8, 8);
+    assert!(painted);
+    let (r, g, b) = buf.get_rgb(4, 4).expect("pixel");
+    // Expected: r = 0.4 * 0.5 = 0.2 -> 51, g = 0.8 -> 204, b = 0.25 -> 64
+    assert!(r.abs_diff(51) <= 2, "expected r≈51, got r={r}");
+    assert!(g.abs_diff(204) <= 2, "expected g≈204, got g={g}");
+    assert!(b.abs_diff(64) <= 2, "expected b≈64, got b={b}");
 }

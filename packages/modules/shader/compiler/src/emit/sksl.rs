@@ -8,7 +8,7 @@ use naga::{Module, Scalar, ScalarKind, VectorSize};
 use nativeview_shader::ShaderLanguage;
 
 use crate::CompileError;
-use crate::emit::clike::{ClikeDialect, emit_clike};
+use crate::emit::clike::{ClikeDialect, emit_clike, is_reserved_clike_ident};
 use crate::reflect::{FragmentContract, ShaderReflection, UniformFieldKind};
 
 struct SkslDialect;
@@ -32,7 +32,11 @@ impl ClikeDialect for SkslDialect {
     fn scalar_type(&self, scalar: Scalar) -> Result<&'static str, String> {
         match (scalar.kind, scalar.width) {
             (ScalarKind::Float, 4) => Ok("float"),
-            (ScalarKind::Sint | ScalarKind::Uint, 4) => Ok("int"),
+            (ScalarKind::Sint, 4) => Ok("int"),
+            (ScalarKind::Uint, 4) => Err(
+                "SkSL ES2 does not support unsigned 32-bit integers (u32); use i32 for SkSL/AGSL"
+                    .to_owned(),
+            ),
             (ScalarKind::Bool, _) => Ok("bool"),
             _ => Err(format!("unsupported SkSL scalar type {scalar:?}")),
         }
@@ -43,9 +47,13 @@ impl ClikeDialect for SkslDialect {
             (ScalarKind::Float, 4, VectorSize::Bi) => Ok("float2"),
             (ScalarKind::Float, 4, VectorSize::Tri) => Ok("float3"),
             (ScalarKind::Float, 4, VectorSize::Quad) => Ok("float4"),
-            (ScalarKind::Sint | ScalarKind::Uint, 4, VectorSize::Bi) => Ok("int2"),
-            (ScalarKind::Sint | ScalarKind::Uint, 4, VectorSize::Tri) => Ok("int3"),
-            (ScalarKind::Sint | ScalarKind::Uint, 4, VectorSize::Quad) => Ok("int4"),
+            (ScalarKind::Sint, 4, VectorSize::Bi) => Ok("int2"),
+            (ScalarKind::Sint, 4, VectorSize::Tri) => Ok("int3"),
+            (ScalarKind::Sint, 4, VectorSize::Quad) => Ok("int4"),
+            (ScalarKind::Uint, 4, _) => Err(
+                "SkSL ES2 does not support unsigned 32-bit integer vectors (vecN<u32>); use i32"
+                    .to_owned(),
+            ),
             (ScalarKind::Bool, _, VectorSize::Bi) => Ok("bool2"),
             (ScalarKind::Bool, _, VectorSize::Tri) => Ok("bool3"),
             (ScalarKind::Bool, _, VectorSize::Quad) => Ok("bool4"),
@@ -53,27 +61,28 @@ impl ClikeDialect for SkslDialect {
         }
     }
 
-    fn matrix_type(&self, columns: VectorSize, rows: VectorSize) -> &'static str {
+    fn matrix_type(&self, columns: VectorSize, rows: VectorSize) -> Result<&'static str, String> {
         match (columns, rows) {
-            (VectorSize::Bi, VectorSize::Bi) => "float2x2",
-            (VectorSize::Bi, VectorSize::Tri) => "float2x3",
-            (VectorSize::Bi, VectorSize::Quad) => "float2x4",
-            (VectorSize::Tri, VectorSize::Bi) => "float3x2",
-            (VectorSize::Tri, VectorSize::Tri) => "float3x3",
-            (VectorSize::Tri, VectorSize::Quad) => "float3x4",
-            (VectorSize::Quad, VectorSize::Bi) => "float4x2",
-            (VectorSize::Quad, VectorSize::Tri) => "float4x3",
-            (VectorSize::Quad, VectorSize::Quad) => "float4x4",
+            (VectorSize::Bi, VectorSize::Bi) => Ok("float2x2"),
+            (VectorSize::Tri, VectorSize::Tri) => Ok("float3x3"),
+            (VectorSize::Quad, VectorSize::Quad) => Ok("float4x4"),
+            _ => Err(format!(
+                "SkSL ES2 only supports square matrices (float2x2, float3x3, float4x4); got {columns:?}x{rows:?}"
+            )),
         }
     }
 
-    fn uniform_field_type(&self, kind: UniformFieldKind) -> &'static str {
+    fn uniform_field_type(&self, kind: UniformFieldKind) -> Result<&'static str, String> {
         match kind {
-            UniformFieldKind::Float => "float",
-            UniformFieldKind::Vec2 => "float2",
-            UniformFieldKind::Vec3 => "float3",
-            UniformFieldKind::Vec4 => "float4",
-            UniformFieldKind::Int | UniformFieldKind::Uint => "int",
+            UniformFieldKind::Float => Ok("float"),
+            UniformFieldKind::Vec2 => Ok("float2"),
+            UniformFieldKind::Vec3 => Ok("float3"),
+            UniformFieldKind::Vec4 => Ok("float4"),
+            UniformFieldKind::Int => Ok("int"),
+            UniformFieldKind::Uint => Err(
+                "SkSL ES2 does not support unsigned 32-bit uniform fields (u32); use i32"
+                    .to_owned(),
+            ),
         }
     }
 
@@ -81,7 +90,12 @@ impl ClikeDialect for SkslDialect {
         "fragCoord"
     }
 
-    fn write_entry_signature(&self, out: &mut String, _reflection: &ShaderReflection) {
+    fn write_entry_signature(
+        &self,
+        out: &mut String,
+        _reflection: &ShaderReflection,
+        _contract: &FragmentContract,
+    ) {
         out.push_str("half4 main(float2 fragCoord) {\n");
     }
 
@@ -90,6 +104,18 @@ impl ClikeDialect for SkslDialect {
     }
 
     fn supports_uint(&self) -> bool {
+        false
+    }
+
+    fn supports_bitwise(&self) -> bool {
+        false
+    }
+
+    fn supports_int_modulo(&self) -> bool {
+        false
+    }
+
+    fn supports_es3_matrix_ops(&self) -> bool {
         false
     }
 
@@ -106,86 +132,6 @@ impl ClikeDialect for SkslDialect {
     }
 
     fn is_reserved_ident(&self, name: &str) -> bool {
-        matches!(
-            name,
-            "main"
-                | "fragCoord"
-                | "half"
-                | "half2"
-                | "half3"
-                | "half4"
-                | "half2x2"
-                | "half3x3"
-                | "half4x4"
-                | "float"
-                | "float2"
-                | "float3"
-                | "float4"
-                | "float2x2"
-                | "float3x3"
-                | "float4x4"
-                | "int"
-                | "int2"
-                | "int3"
-                | "int4"
-                | "uint"
-                | "uint2"
-                | "uint3"
-                | "uint4"
-                | "bool"
-                | "bool2"
-                | "bool3"
-                | "bool4"
-                | "vec2"
-                | "vec3"
-                | "vec4"
-                | "ivec2"
-                | "ivec3"
-                | "ivec4"
-                | "bvec2"
-                | "bvec3"
-                | "bvec4"
-                | "mat2"
-                | "mat3"
-                | "mat4"
-                | "void"
-                | "in"
-                | "out"
-                | "inout"
-                | "uniform"
-                | "const"
-                | "struct"
-                | "if"
-                | "else"
-                | "for"
-                | "while"
-                | "do"
-                | "switch"
-                | "case"
-                | "default"
-                | "break"
-                | "continue"
-                | "return"
-                | "discard"
-                | "true"
-                | "false"
-                | "shader"
-                | "colorFilter"
-                | "blender"
-                | "sample"
-                | "filter"
-                | "input"
-                | "output"
-                | "precision"
-                | "lowp"
-                | "mediump"
-                | "highp"
-                | "flat"
-                | "noperspective"
-                | "layout"
-                | "inline"
-                | "noinline"
-                | "sk_FragCoord"
-        )
+        is_reserved_clike_ident(name)
     }
 }

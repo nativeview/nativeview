@@ -16,13 +16,12 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "wgsl-out", "glsl-out", "msl-out", "hlsl-out", "spv-out"] }
-nativeview-abi = { workspace = true }
-nativeview-hash = { workspace = true }
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "wgsl-out", "msl-out", "hlsl-out", "spv-out"] }
 nativeview-shader = { workspace = true }
 wesl = "0.6"
 
 [dev-dependencies]
+nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-test-support = { workspace = true }
 

@@ -1,16 +1,16 @@
-//! Expression, operator, intrinsic, swizzle, and cast lowering for the shared C-like emitter.
+//! Expression, operator, swizzle, select, and cast lowering for the shared C-like emitter.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use naga::proc::TypeResolution;
 use naga::valid::FunctionInfo;
 use naga::{
-    BinaryOperator, Expression, Function, Handle, LocalVariable, MathFunction, RelationalFunction,
-    Scalar, ScalarKind, SwizzleComponent, Type, TypeInner, UnaryOperator, VectorSize,
+    BinaryOperator, Expression, Function, Handle, LocalVariable, Scalar, ScalarKind,
+    SwizzleComponent, Type, TypeInner, UnaryOperator, VectorSize,
 };
 
 use crate::CompileError;
-use crate::emit::clike::{ClikeContext, ClikeDialect, LoopControl};
+use crate::emit::clike::{ClikeContext, ClikeDialect, ControlFrame};
 use crate::reflect::PositionInput;
 
 pub(crate) struct ExprWriter<'a, 'b, D: ClikeDialect> {
@@ -21,11 +21,11 @@ pub(crate) struct ExprWriter<'a, 'b, D: ClikeDialect> {
     pub(crate) arg_names: Vec<String>,
     pub(crate) local_names: HashMap<Handle<LocalVariable>, String>,
     pub(crate) baked: HashMap<Handle<Expression>, String>,
+    pub(crate) predeclared: HashSet<Handle<Expression>>,
     pub(crate) use_counts: HashMap<Handle<Expression>, u32>,
     pub(crate) loop_counter: usize,
     pub(crate) switch_counter: usize,
-    pub(crate) loop_stack: Vec<LoopControl>,
-    pub(crate) switch_depth: usize,
+    pub(crate) control_stack: Vec<ControlFrame>,
 }
 
 impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
@@ -78,7 +78,7 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         }
     }
 
-    fn resolve_inner(&self, handle: Handle<Expression>) -> &TypeInner {
+    pub(crate) fn resolve_inner(&self, handle: Handle<Expression>) -> &TypeInner {
         match &self.func_info[handle].ty {
             TypeResolution::Handle(h) => &self.ctx.module.types[*h].inner,
             TypeResolution::Value(inner) => inner,
@@ -130,6 +130,13 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
                 .format_global_const_expr(self.ctx.module.constants[*c].init),
             Expression::ZeroValue(ty_h) => self.ctx.format_zero_value(*ty_h),
             Expression::Compose { ty, components } => {
+                if !self.ctx.dialect.supports_array_constructors()
+                    && matches!(self.ctx.module.types[*ty].inner, TypeInner::Array { .. })
+                {
+                    return Err(self.ctx.err(
+                        "SkSL ES2 does not support inline array constructor expressions",
+                    ));
+                }
                 let ty_str = self.ctx.format_type_handle(*ty)?;
                 let mut parts = Vec::with_capacity(components.len());
                 for &c in components {
@@ -312,6 +319,11 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         op: UnaryOperator,
         expr: Handle<Expression>,
     ) -> Result<String, CompileError> {
+        if op == UnaryOperator::BitwiseNot && !self.ctx.dialect.supports_bitwise() {
+            return Err(self
+                .ctx
+                .err("SkSL ES2 does not support bitwise operator `~`"));
+        }
         let inner = self.write_expr(expr)?;
         match op {
             UnaryOperator::Negate => Ok(format!("(-({inner}))")),
@@ -335,23 +347,67 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         let lhs = self.write_expr(left)?;
         let rhs = self.write_expr(right)?;
         let left_inner = self.resolve_inner(left);
+        let right_inner = self.resolve_inner(right);
         let is_vec = matches!(left_inner, TypeInner::Vector { .. });
-        let is_float = matches!(
-            left_inner,
-            TypeInner::Scalar(Scalar {
-                kind: ScalarKind::Float,
-                ..
-            }) | TypeInner::Vector {
-                scalar: Scalar {
-                    kind: ScalarKind::Float,
-                    ..
-                },
-                ..
-            }
-        );
+        let is_float = is_float_inner(left_inner) || is_float_inner(right_inner);
 
-        if op == BinaryOperator::Modulo && is_float {
-            return Ok(format!("mod({lhs}, {rhs})"));
+        if op == BinaryOperator::Modulo {
+            if is_float {
+                return Ok(self.write_float_modulo(&lhs, &rhs));
+            }
+            if !self.ctx.dialect.supports_int_modulo() {
+                return Err(self
+                    .ctx
+                    .err("SkSL ES2 does not support integer modulo operator `%`"));
+            }
+        }
+
+        // WGSL allows `&` and `|` on `bool` and `vecN<bool>`, which GLSL/SkSL reject as bitwise.
+        if matches!(op, BinaryOperator::And | BinaryOperator::InclusiveOr) {
+            let logic_sym = if op == BinaryOperator::And { "&&" } else { "||" };
+            match left_inner {
+                TypeInner::Scalar(Scalar {
+                    kind: ScalarKind::Bool,
+                    ..
+                }) => {
+                    return Ok(format!("(({lhs}) {logic_sym} ({rhs}))"));
+                }
+                TypeInner::Vector {
+                    size,
+                    scalar:
+                        Scalar {
+                            kind: ScalarKind::Bool,
+                            ..
+                        },
+                } => {
+                    let bty = self
+                        .ctx
+                        .dialect
+                        .vector_type(*size, Scalar::BOOL)
+                        .map_err(|m| self.ctx.err(m))?;
+                    let comps = &["x", "y", "z", "w"][..(*size as usize)];
+                    let lanes: Vec<String> = comps
+                        .iter()
+                        .map(|ch| format!("(({lhs}).{ch} {logic_sym} ({rhs}).{ch})"))
+                        .collect();
+                    return Ok(format!("{bty}({})", lanes.join(", ")));
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(
+            op,
+            BinaryOperator::And
+                | BinaryOperator::ExclusiveOr
+                | BinaryOperator::InclusiveOr
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight
+        ) && !self.ctx.dialect.supports_bitwise()
+        {
+            return Err(self
+                .ctx
+                .err(format!("SkSL ES2 does not support bitwise operator {op:?}")));
         }
 
         if is_vec {
@@ -412,143 +468,6 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         Ok(format!("(({c}) ? ({t}) : ({f}))"))
     }
 
-    fn write_relational(
-        &self,
-        fun: RelationalFunction,
-        argument: Handle<Expression>,
-    ) -> Result<String, CompileError> {
-        let arg = self.write_expr(argument)?;
-        match fun {
-            RelationalFunction::All => Ok(format!("all({arg})")),
-            RelationalFunction::Any => Ok(format!("any({arg})")),
-            RelationalFunction::IsNan => {
-                if self.ctx.dialect.supports_isnan_isinf() {
-                    Ok(format!("isnan({arg})"))
-                } else {
-                    Ok(format!("(({arg}) != ({arg}))"))
-                }
-            }
-            RelationalFunction::IsInf => {
-                if self.ctx.dialect.supports_isnan_isinf() {
-                    Ok(format!("isinf({arg})"))
-                } else {
-                    Ok(format!("(abs({arg}) > 3.4028234e38)"))
-                }
-            }
-        }
-    }
-
-    fn write_math(
-        &self,
-        fun: MathFunction,
-        arg: Handle<Expression>,
-        arg1: Option<Handle<Expression>>,
-        arg2: Option<Handle<Expression>>,
-        arg3: Option<Handle<Expression>>,
-    ) -> Result<String, CompileError> {
-        let a0 = self.write_expr(arg)?;
-        let a1 = arg1.map(|h| self.write_expr(h)).transpose()?;
-        let a2 = arg2.map(|h| self.write_expr(h)).transpose()?;
-        let _a3 = arg3.map(|h| self.write_expr(h)).transpose()?;
-
-        match fun {
-            MathFunction::Saturate => return Ok(format!("clamp({a0}, 0.0, 1.0)")),
-            MathFunction::Fma => {
-                let b = a1.ok_or_else(|| self.ctx.err("fma missing arg1"))?;
-                let c = a2.ok_or_else(|| self.ctx.err("fma missing arg2"))?;
-                return Ok(format!("(({a0}) * ({b}) + ({c}))"));
-            }
-            MathFunction::Atan2 => {
-                let b = a1.ok_or_else(|| self.ctx.err("atan2 missing arg1"))?;
-                return Ok(format!("atan({a0}, {b})"));
-            }
-            MathFunction::Round if !self.ctx.dialect.supports_uint() => {
-                return Ok(format!("floor(({a0}) + 0.5)"));
-            }
-            MathFunction::Trunc if !self.ctx.dialect.supports_uint() => {
-                return Ok(format!("(sign({a0}) * floor(abs({a0})))"));
-            }
-            MathFunction::Sinh if !self.ctx.dialect.supports_uint() => {
-                return Ok(format!("(0.5 * (exp({a0}) - exp(-({a0}))))"));
-            }
-            MathFunction::Cosh if !self.ctx.dialect.supports_uint() => {
-                return Ok(format!("(0.5 * (exp({a0}) + exp(-({a0}))))"));
-            }
-            MathFunction::Tanh if !self.ctx.dialect.supports_uint() => {
-                return Ok(format!(
-                    "((exp(2.0 * clamp({a0}, -10.0, 10.0)) - 1.0) / (exp(2.0 * clamp({a0}, -10.0, 10.0)) + 1.0))"
-                ));
-            }
-            MathFunction::Ldexp => {
-                let b = a1.ok_or_else(|| self.ctx.err("ldexp missing arg1"))?;
-                return Ok(format!("(({a0}) * exp2(float({b})))"));
-            }
-            _ => {}
-        }
-
-        let name = match fun {
-            MathFunction::Abs => "abs",
-            MathFunction::Min => "min",
-            MathFunction::Max => "max",
-            MathFunction::Clamp => "clamp",
-            MathFunction::Cos => "cos",
-            MathFunction::Cosh => "cosh",
-            MathFunction::Sin => "sin",
-            MathFunction::Sinh => "sinh",
-            MathFunction::Tan => "tan",
-            MathFunction::Tanh => "tanh",
-            MathFunction::Acos => "acos",
-            MathFunction::Asin => "asin",
-            MathFunction::Atan => "atan",
-            MathFunction::Asinh => "asinh",
-            MathFunction::Acosh => "acosh",
-            MathFunction::Atanh => "atanh",
-            MathFunction::Radians => "radians",
-            MathFunction::Degrees => "degrees",
-            MathFunction::Ceil => "ceil",
-            MathFunction::Floor => "floor",
-            MathFunction::Round => "round",
-            MathFunction::Fract => "fract",
-            MathFunction::Trunc => "trunc",
-            MathFunction::Exp => "exp",
-            MathFunction::Exp2 => "exp2",
-            MathFunction::Log => "log",
-            MathFunction::Log2 => "log2",
-            MathFunction::Pow => "pow",
-            MathFunction::Dot => "dot",
-            MathFunction::Cross => "cross",
-            MathFunction::Distance => "distance",
-            MathFunction::Length => "length",
-            MathFunction::Normalize => "normalize",
-            MathFunction::FaceForward => "faceforward",
-            MathFunction::Reflect => "reflect",
-            MathFunction::Refract => "refract",
-            MathFunction::Sign => "sign",
-            MathFunction::Mix => "mix",
-            MathFunction::Step => "step",
-            MathFunction::SmoothStep => "smoothstep",
-            MathFunction::Sqrt => "sqrt",
-            MathFunction::InverseSqrt => "inversesqrt",
-            MathFunction::Inverse => "inverse",
-            MathFunction::Transpose => "transpose",
-            MathFunction::Determinant => "determinant",
-            other => {
-                return Err(self
-                    .ctx
-                    .err(format!("unsupported math builtin {other:?}")));
-            }
-        };
-
-        let mut args = vec![a0];
-        if let Some(b) = a1 {
-            args.push(b);
-        }
-        if let Some(c) = a2 {
-            args.push(c);
-        }
-        Ok(format!("{name}({})", args.join(", ")))
-    }
-
     fn write_cast(
         &self,
         expr: Handle<Expression>,
@@ -572,7 +491,10 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
                         .ctx
                         .err(format!("unsupported matrix cast target {target:?}")));
                 }
-                self.ctx.dialect.matrix_type(*columns, *rows)
+                self.ctx
+                    .dialect
+                    .matrix_type(*columns, *rows)
+                    .map_err(|m| self.ctx.err(m))?
             }
             other => {
                 return Err(self
@@ -582,6 +504,22 @@ impl<D: ClikeDialect> ExprWriter<'_, '_, D> {
         };
         Ok(format!("{ty}({inner})"))
     }
+}
+
+fn is_float_inner(inner: &TypeInner) -> bool {
+    matches!(
+        inner,
+        TypeInner::Scalar(Scalar {
+            kind: ScalarKind::Float,
+            ..
+        }) | TypeInner::Vector {
+            scalar: Scalar {
+                kind: ScalarKind::Float,
+                ..
+            },
+            ..
+        }
+    )
 }
 
 enum BaseKind {
