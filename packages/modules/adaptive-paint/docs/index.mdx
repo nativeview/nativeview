@@ -1,0 +1,205 @@
+---
+title: "Adaptive Paint (nativeview-adaptive-paint)"
+description: "OS-native system color roles, semantic tone hints, and custom Light/Dark color pairs for Native View Engine."
+order: 0
+---
+
+# Adaptive Paint (`nativeview-adaptive-paint`)
+
+`nativeview-adaptive-paint` lets your app express OS-native semantic colors (`SystemColor`), coarse tone hints (`SemanticTone`), and custom Light/Dark color pairs (`AdaptiveColor`) without paying per-node storage cost on nodes that use fixed RGBA colors.
+
+Use `nativeview-adaptive-paint` whenever a surface, label, border, or status indicator should adapt to the host's Light or Dark appearance. If you also need to observe live OS appearance traits (such as dark mode, increased contrast, or reduced motion) in Rust, pair this crate with `nativeview-system-env`. For user-chosen colors, see `nativeview-color-picker`; for OS widgets that map `SystemColor` and `SemanticTone` onto host widget palettes, see `nativeview-widgets`.
+
+## Quickstart
+
+Add `nativeview-adaptive-paint` to `Cargo.toml` (enable `style` for `TypedStyle` integration, or `view` for `Node`/`LeafNode`/`TextView` builders and modifiers). Applications using the `nativeview` umbrella crate with `features = ["ui"]` already have access to these types.
+
+```toml
+[dependencies]
+nativeview-adaptive-paint = "0.1"
+# Optional integrations:
+# nativeview-adaptive-paint = { version = "0.1", features = ["style"] }
+# nativeview-adaptive-paint = { version = "0.1", features = ["view"] }
+```
+
+Create semantic system roles or custom Light/Dark pairs and attach them to a `NodeStore` node:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_adaptive_paint::{
+    default_system_fallbacks, AdaptiveColor, AdaptivePaint, SemanticTone, SystemColor,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    // 1. OS system role with built-in Light/Dark fallbacks for downlevel renderers.
+    let surface = AdaptiveColor::system(SystemColor::SurfaceElevated);
+    let (light_fallback, dark_fallback) = default_system_fallbacks(SystemColor::SurfaceElevated);
+    assert_eq!(surface.light_rgba(), light_fallback);
+    assert_ne!(light_fallback, dark_fallback);
+
+    // 2. Custom Light/Dark pair with a semantic tone hint.
+    let brand = AdaptiveColor::pair_with_tone(
+        ColorRgba::rgb(240, 249, 255),
+        ColorRgba::rgb(12, 74, 110),
+        SemanticTone::Accent,
+    );
+    let (brand_light, brand_adaptive) = brand.split();
+    assert_eq!(brand_light, ColorRgba::rgb(240, 249, 255));
+    assert!(brand_adaptive.is_some());
+
+    // 3. Attach an AdaptivePaint row to a node in NodeStore.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[card]);
+    tx.edit::<AdaptivePaint>(card)
+        .bg_system(SystemColor::SurfaceBase)
+        .bg_tone(SemanticTone::Emphasis)
+        .dark_bg(Some(Rgba::rgb(24, 24, 27)));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<AdaptivePaint>(card).expect("adaptive row attached");
+    assert_eq!(row.bg_system(), SystemColor::SurfaceBase);
+    assert_eq!(row.bg_tone(), SemanticTone::Emphasis);
+    assert_eq!(row.dark_bg(), Some(Rgba::rgb(24, 24, 27)));
+}
+```
+
+## How Color Resolution Works
+
+Every paint channel (`bg`, `fg`, `border`) follows the same three-tier precedence order across Rust, Swift, Android/Java, C++, and Dart:
+
+1. **OS `SystemColor` role (`*_system != SystemColor::None`)** — resolved natively by the host platform's semantic palette when available (falling back to the Light/Dark fallback pair on renderers without a native palette lookup).
+2. **Custom Light/Dark pair (`dark_*` is `Some`)** — renders the Light RGBA from `Visual` / `Typography` in Light appearance and `AdaptivePaint::dark_*` in Dark appearance, carrying an optional `SemanticTone` hint for tone-based hosts.
+3. **Fixed RGBA** — renders the `Visual` / `Typography` RGBA directly. Fixed colors attach no `AdaptivePaint` row.
+
+## Capabilities & Color Roles
+
+### `AdaptiveColor` Constructors
+
+`AdaptiveColor` unifies fixed RGBA values, custom pairs, and OS system roles into a single `Copy` value. It also implements `From<ColorRgba>` (produces `Fixed`) and `From<SystemColor>` (produces `System` with default fallbacks).
+
+| Constructor | Behavior | Attaches `AdaptivePaint` row? |
+| :--- | :--- | :--- |
+| `AdaptiveColor::fixed(rgba)` | Fixed RGBA across all appearances | No |
+| `AdaptiveColor::pair(light, dark)` | Custom Light/Dark pair with `SemanticTone::Default` | Yes |
+| `AdaptiveColor::pair_with_tone(light, dark, tone)` | Custom Light/Dark pair with an explicit `SemanticTone` | Yes |
+| `AdaptiveColor::system(role)` | OS `SystemColor` role with built-in Light/Dark fallbacks | Yes (unless `SystemColor::None`) |
+| `AdaptiveColor::system_with_fallbacks(role, light, dark)` | OS `SystemColor` role with custom Light/Dark fallbacks | Yes (unless `None` with equal fallbacks) |
+
+### `SystemColor` Roles
+
+Each role ships with default Light and Dark fallback colors via `default_system_fallbacks(role)`:
+
+| Role | Intended Use | Light Fallback (RGB) | Dark Fallback (RGB) |
+| :--- | :--- | :--- | :--- |
+| `None` | No OS role override (default) | Transparent | Transparent |
+| `SurfaceCanvas` | Outer window or page canvas | `(248, 250, 252)` | `(15, 23, 42)` |
+| `SurfaceBase` | Primary content surface (cards, sheets, panels) | `(255, 255, 255)` | `(24, 24, 27)` |
+| `SurfaceElevated` | Raised surfaces (popovers, modals, elevated cards) | `(255, 255, 255)` | `(39, 39, 42)` |
+| `SurfaceSubtle` | Recessed or secondary grouped surfaces | `(241, 245, 249)` | `(30, 41, 59)` |
+| `LabelPrimary` | Primary body and heading text | `(15, 23, 42)` | `(248, 250, 252)` |
+| `LabelSecondary` | Secondary metadata or muted labels | `(71, 85, 105)` | `(148, 163, 184)` |
+| `LabelTertiary` | Placeholder or disabled hint text | `(100, 116, 139)` | `(100, 116, 139)` |
+| `BorderSubtle` | Hairline dividers and default input borders | `(226, 232, 240)` | `(51, 65, 85)` |
+| `BorderStrong` | High-contrast or focused border strokes | `(148, 163, 184)` | `(100, 116, 139)` |
+| `Accent` | Platform accent and interactive highlight | `(37, 99, 235)` | `(96, 165, 250)` |
+| `OnAccent` | Foreground text/icons over `Accent` | `(255, 255, 255)` | `(15, 23, 42)` |
+| `AccentSubtle` | Soft tinted accent surface | `(219, 234, 254)` | `(30, 58, 138)` |
+| `Success` | Positive or confirmation status | `(22, 163, 74)` | `(74, 222, 128)` |
+| `Warning` | Caution or warning status | `(217, 119, 6)` | `(251, 191, 36)` |
+| `Danger` | Destructive or error status | `(220, 38, 38)` | `(248, 113, 113)` |
+| `Info` | Informational status | `(2, 132, 199)` | `(56, 189, 248)` |
+
+### `SemanticTone` Hints
+
+For hosts that style containers and text with coarse tone buckets (such as Windows Adaptive Cards `HostConfig`), set `bg_tone` / `fg_tone` or pass a tone to `AdaptiveColor::pair_with_tone`:
+
+| Variant | Meaning |
+| :--- | :--- |
+| `Default` | Default neutral tone |
+| `Emphasis` | Subtly highlighted container or text tone |
+| `Accent` | Brand or system accent tone |
+| `Good` | Positive / success tone |
+| `Warning` | Caution / warning tone |
+| `Attention` | Urgent / destructive tone |
+
+## Supported Platforms
+
+| Platform / Host | Module Binding | Native Palette Resolution & Notes |
+| :--- | :--- | :--- |
+| **Rust (Desktop, Mobile, `wasm32`)** | `nativeview-adaptive-paint` | Pure Rust with no target `#[cfg]` gates; `AdaptivePaint` rows serialize over the `NV02` wire protocol. |
+| **Apple (macOS 13+, iOS 16+, tvOS 16+, watchOS 9+, visionOS 1+)** | `NativeViewAdaptivePaintApple` (Swift 6) | Generated `NvAdaptivePaintTables`, `SystemColor`, and `SemanticTone` types. Host apps resolve roles against AppKit `NSColor` / SwiftUI `Color` under the active appearance (see `example/macos`). |
+| **Android (Java / Kotlin)** | `io.github.nativeview.modules.adaptivepaint` | Generated `NvAdaptivePaintTables` plus `AdaptivePaintResolver` (3-tier `resolveChannel`, `packRow`, zero-copy `TableReader` accessors). Hosts supply a `SystemColorLookup` callback backed by `Theme.DeviceDefault` / Material You attributes (see `example/android`). |
+| **Windows (C / C++20)** | `nv_adaptive_paint_cxx` | Header-only generated `nv_adaptive_paint_tables.generated.h` constants. Consumed directly by `nativeview-widgets` for Windows Adaptive Cards 1.5 (`Container.style`, `TextBlock.color`, `isSubtle`). |
+| **Dart / Flutter** | `nativeview_adaptive_paint_dart` | Pure-Dart, web-safe (zero `dart:ffi`) generated table metadata plus `AdaptivePaintChannel.resolve(isDark:, resolveSystem:)`. Hosts pass a `SystemColorResolver` callback backed by `Theme.of(context)` / `MediaQuery`. |
+| **Web / Skia / GTK / Qt** | `NodeStore` / `NV02` wire | `AdaptivePaint` rows travel over `NodeStore` and `NV02`. Renderers without a native OS palette lookup render the Light RGBA in `Visual` / `Typography` and can resolve `AdaptivePaint` rows using `default_system_fallbacks` or host theme state. |
+| **Headless Testing** | `NodeStore` + `ReactiveSurface` | Deterministic in-memory tests in CI with no window, GPU, or OS theme service required. |
+
+<Callout type="info" title="High-Contrast Adaptation">
+`AdaptivePaint` models Light/Dark appearance and semantic roles, and does not automatically read OS high-contrast settings. When your app needs distinct high-contrast colors, observe the OS high-contrast flag via `nativeview-system-env` and swap in high-contrast `AdaptiveColor::pair(...)` or `AdaptiveColor::system_with_fallbacks(...)` values reactively.
+</Callout>
+
+## Headless Testing & Wire Round-Trip
+
+You can test `AdaptivePaint` rows and `NV02` wire serialization directly in unit tests without launching a host window:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_adaptive_paint::{AdaptiveColor, AdaptivePaint, SemanticTone, SystemColor};
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba};
+
+fn main() {
+    // Fixed colors never produce adaptive metadata.
+    assert!(AdaptiveColor::fixed(ColorRgba::rgb(30, 64, 175)).split().1.is_none());
+
+    // Ensure table registration and write an AdaptivePaint row.
+    let _ = AdaptivePaint::slot();
+    let mut src = NodeStore::new();
+    let mut tx = src.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<AdaptivePaint>(node)
+        .bg_system(SystemColor::SurfaceElevated)
+        .fg_system(SystemColor::LabelPrimary)
+        .fg_tone(SemanticTone::Accent)
+        .dark_fg(Some(Rgba::rgb(248, 250, 252)));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    // Encode and decode across an NV02 wire boundary.
+    let mut encoder = WireEncoder::default();
+    let mut wire = Vec::new();
+    encoder.encode(&src, &changes, &mut wire);
+
+    let mut dst = NodeStore::replica();
+    let mut decoder = WireDecoder::default();
+    let mut dst_tx = dst.tx();
+    decoder.apply(&mut dst_tx, &wire).expect("NV02 decode");
+    dst_tx.commit_into(&mut ChangeSet::default());
+
+    let row = dst.try_row::<AdaptivePaint>(node).expect("replicated row");
+    assert_eq!(row.bg_system(), SystemColor::SurfaceElevated);
+    assert_eq!(row.fg_system(), SystemColor::LabelPrimary);
+    assert_eq!(row.fg_tone(), SemanticTone::Accent);
+    assert_eq!(row.dark_fg(), Some(Rgba::rgb(248, 250, 252)));
+}
+```
+
+## Troubleshooting
+
+- **`TypedStyleAdaptiveExt` or `AdaptiveNodeExt` not found**: Enable `features = ["style"]` for `TypedStyleAdaptiveExt`, or `features = ["view"]` (which implies `style`) for `AdaptiveNodeExt` and the `adaptive_*` modifiers.
+- **No `AdaptivePaint` row attached for a color**: Passing `AdaptiveColor::fixed(rgba)` or `AdaptiveColor::system_with_fallbacks(SystemColor::None, c, c)` intentionally skips attaching an `AdaptivePaint` row so fixed-color nodes pay zero sparse-table storage.
+- **Standalone modifier vs `.style(...)` precedence**: When using `feature = "view"`, standalone `.bg_adaptive(...)` / `.color_adaptive(...)` / `.border_color_adaptive(...)` modifiers override the matching channel from `.style(...)` even when the style signal updates later. See the [TypedStyle & View Modifiers](./style-and-view) guide for details.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="TypedStyle & View Modifiers"
+    description="Use TypedStyleAdaptiveExt, AdaptiveNodeExt, reactive AdaptiveColor signals, override protection, and ReactiveSurface tests."
+    href="./style-and-view"
+  />
+</Cards>
