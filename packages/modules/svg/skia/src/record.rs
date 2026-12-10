@@ -92,13 +92,11 @@ fn compute_recording_bounds(picture: SvgPictureView<'_>) -> Option<Rect> {
                 max_pad_x = max_pad_x.max(cur_pad_x);
                 max_pad_y = max_pad_y.max(cur_pad_y);
             }
-            SvgStreamOp::PopLayer => {
-                if depth > 0 {
-                    depth -= 1;
-                    let (px, py) = pad_stack[depth];
-                    cur_pad_x = (cur_pad_x - px).max(0.0);
-                    cur_pad_y = (cur_pad_y - py).max(0.0);
-                }
+            SvgStreamOp::PopLayer if depth > 0 => {
+                depth -= 1;
+                let (px, py) = pad_stack[depth];
+                cur_pad_x = (cur_pad_x - px).max(0.0);
+                cur_pad_y = (cur_pad_y - py).max(0.0);
             }
             _ => {}
         }
