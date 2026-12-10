@@ -85,7 +85,11 @@ impl Fx {
             tx.set_children(NodeId::ROOT, &[card, row, plain]);
             photo().compile().unwrap().write(tx, card);
             taps().compile().unwrap().write(tx, button);
-            NodeGestures::new().gesture(PanConfig::horizontal()).compile().unwrap().write(tx, row);
+            NodeGestures::new()
+                .gesture(PanConfig::horizontal())
+                .compile()
+                .unwrap()
+                .write(tx, row);
         });
         (fx.card, fx.button, fx.row, fx.plain) = (card, button, row, plain);
         fx.system.lock().set_viewport(800.0, 600.0);
@@ -97,7 +101,9 @@ impl Fx {
         let mut tx = self.store.tx();
         f(&mut tx);
         tx.commit_into(&mut self.changes);
-        self.backend.commit(&self.store, &self.changes).expect("commit");
+        self.backend
+            .commit(&self.store, &self.changes)
+            .expect("commit");
     }
 
     /// The DOM ancestor chain of `node` (its store parent chain), as the listeners collect it.
@@ -106,7 +112,14 @@ impl Fx {
         GestureChain::collect(self.system.lock().scene(), ancestors)
     }
 
-    pub fn sample(&self, phase: PointerPhase, kind: PointerType, id: u32, ms: u64, at: [f32; 2]) -> PointerSample {
+    pub fn sample(
+        &self,
+        phase: PointerPhase,
+        kind: PointerType,
+        id: u32,
+        ms: u64,
+        at: [f32; 2],
+    ) -> PointerSample {
         PointerSample {
             key: PointerKey::new(kind, id),
             phase,
@@ -122,9 +135,21 @@ impl Fx {
     }
 
     /// One pointer sample over `node` (`Down` resolves its chain; other phases have none).
-    pub fn pointer(&mut self, phase: PointerPhase, kind: PointerType, id: u32, ms: u64, at: [f32; 2], node: NodeId) {
+    pub fn pointer(
+        &mut self,
+        phase: PointerPhase,
+        kind: PointerType,
+        id: u32,
+        ms: u64,
+        at: [f32; 2],
+        node: NodeId,
+    ) {
         let s = self.sample(phase, kind, id, ms, at);
-        let chain = if phase == PointerPhase::Down { self.chain(node) } else { GestureChain::EMPTY };
+        let chain = if phase == PointerPhase::Down {
+            self.chain(node)
+        } else {
+            GestureChain::EMPTY
+        };
         self.system.lock().pointer(S, &s, &chain, &mut self.out);
     }
 
@@ -135,7 +160,11 @@ impl Fx {
     /// One ctrl+wheel sample over `node`; returns whether it is prevented.
     pub fn wheel(&mut self, delta_px: f32, ms: u64, at: [f32; 2], node: NodeId) -> bool {
         let chain = self.chain(node);
-        let focal = Focal { x: at[0], y: at[1], modifiers: EventFlags::MOD_CTRL };
+        let focal = Focal {
+            x: at[0],
+            y: at[1],
+            modifiers: EventFlags::MOD_CTRL,
+        };
         let ts = TimestampUs(ms * 1_000);
         let mut core = self.system.lock();
         let claimed = core.claims_wheel(&chain);

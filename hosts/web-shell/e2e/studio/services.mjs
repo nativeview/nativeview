@@ -11,6 +11,7 @@ import { runCanvasLiveDprSuite } from "../graphics/canvas_dpr.mjs";
 import { runClipboardWebSuite } from "../platform/clipboard.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "../conformance.mjs";
 import { runLinkingWebSuite } from "../platform/linking.mjs";
+import { runGesturesWebSuite } from "../platform/gestures.mjs";
 import { runTvLiveProbesSuite } from "../platform/tv_probes.mjs";
 import { REPO_ROOT, WEB_SHELL_DIR, clickElement, lineOf, pressKey, waitForCondition } from "../helpers.mjs";
 
@@ -304,6 +305,7 @@ export async function runHostServicesSuite({ cdp, baseUrl }) {
   await runHostConformanceWebSuite({ cdp, evalJs });
   await runPackConformanceWebSuite({ cdp, evalJs });
   await runTvLiveProbesSuite({ cdp, evalJs, pressKey });
+  await runGesturesWebSuite({ cdp, evalJs });
 
   const slice1cQaDir = process.env.NV_KS_QA_DIR || "";
   const captureSlice1cPng = async (client, dir, name) => {

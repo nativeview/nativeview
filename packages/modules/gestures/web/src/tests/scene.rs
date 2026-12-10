@@ -14,8 +14,18 @@ fn rows_mirror_with_the_apps_node_ids_and_count() {
         let core = f.system.lock();
         let scene = core.scene();
         assert_eq!(scene.rows(), 3);
-        assert!(scene.flags(f.card).unwrap().contains(F::HAS_PINCH | F::HAS_ROTATE | F::HAS_PAN_X));
-        assert!(scene.flags(f.button).unwrap().contains(F::HAS_MULTI_TAP | F::HAS_TAP));
+        assert!(
+            scene
+                .flags(f.card)
+                .unwrap()
+                .contains(F::HAS_PINCH | F::HAS_ROTATE | F::HAS_PAN_X)
+        );
+        assert!(
+            scene
+                .flags(f.button)
+                .unwrap()
+                .contains(F::HAS_MULTI_TAP | F::HAS_TAP)
+        );
         assert_eq!(scene.flags(f.plain), None);
     }
     // Removing a subtree removes the rows inside it.
@@ -23,7 +33,11 @@ fn rows_mirror_with_the_apps_node_ids_and_count() {
     f.commit(|tx| tx.remove(card));
     let core = f.system.lock();
     assert_eq!(core.scene().rows(), 1);
-    assert_eq!(core.scene().flags(f.button), None, "descendant row removed with the subtree");
+    assert_eq!(
+        core.scene().flags(f.button),
+        None,
+        "descendant row removed with the subtree"
+    );
     assert!(core.scene().flags(f.row).is_some());
 }
 
@@ -36,7 +50,8 @@ fn sync_reports_graph_and_flag_changes_and_skips_identical_rows() {
     let mut store = f.store;
     let mut tx = store.tx();
     let flags = tx.store().try_row::<GestureTable>(f.card).unwrap().flags();
-    tx.edit::<GestureTable>(f.card).flags(flags.difference(F::AUTO_TOUCH_ACTION));
+    tx.edit::<GestureTable>(f.card)
+        .flags(flags.difference(F::AUTO_TOUCH_ACTION));
     tx.commit_into(&mut Default::default());
     assert_eq!(scene.sync(&store, f.card), RowChange::Flags);
     let mut tx = store.tx();
@@ -47,7 +62,11 @@ fn sync_reports_graph_and_flag_changes_and_skips_identical_rows() {
     let mut tx = store.tx();
     tx.detach::<GestureTable>(f.card);
     tx.commit_into(&mut Default::default());
-    assert_eq!(scene.sync(&store, f.card), RowChange::Graph, "a detached row is a removal");
+    assert_eq!(
+        scene.sync(&store, f.card),
+        RowChange::Graph,
+        "a detached row is a removal"
+    );
     assert_eq!((scene.rows(), scene.remove(f.card)), (0, false));
 }
 
@@ -57,13 +76,18 @@ fn chains_link_replica_parents_and_follow_reparenting() {
     let (card, button, row) = (f.card, f.button, f.row);
     let parents = |f: &Fx, ids: &[NodeId]| -> Vec<Option<NodeId>> {
         let core = f.system.lock();
-        ids.iter().map(|&n| core.scene().store().parent(n)).collect()
+        ids.iter()
+            .map(|&n| core.scene().store().parent(n))
+            .collect()
     };
     // Nest the row inside the button: a three-node chain links on the contact's down.
     f.commit(|tx| tx.append_child(button, row));
     assert_eq!(f.chain(row).ids(), [row, button, card]);
     f.touch(Down, 1, 0, [10.0, 10.0], row);
-    assert_eq!(parents(&f, &[row, button, card]), [Some(button), Some(card), None]);
+    assert_eq!(
+        parents(&f, &[row, button, card]),
+        [Some(button), Some(card), None]
+    );
     f.touch(Up, 1, 10, [10.0, 10.0], row);
     // Move the button out of the card: the next chain makes the button a replica root.
     f.commit(|tx| tx.append_child(NodeId::ROOT, button));
@@ -75,7 +99,10 @@ fn chains_link_replica_parents_and_follow_reparenting() {
     f.commit(|tx| tx.append_child(row, card));
     assert_eq!(f.chain(card).ids(), [card, row, button]);
     f.touch(Down, 3, 800, [10.0, 10.0], card);
-    assert_eq!(parents(&f, &[card, row, button]), [Some(row), Some(button), None]);
+    assert_eq!(
+        parents(&f, &[card, row, button]),
+        [Some(row), Some(button), None]
+    );
 }
 
 #[test]
@@ -87,7 +114,11 @@ fn a_removed_node_index_reused_by_a_new_node_mirrors_the_new_generation() {
     f.commit(|tx| {
         fresh = tx.create();
         tx.append_child(NodeId::ROOT, fresh);
-        NodeGestures::new().gesture(TapConfig::new()).compile().unwrap().write(tx, fresh);
+        NodeGestures::new()
+            .gesture(TapConfig::new())
+            .compile()
+            .unwrap()
+            .write(tx, fresh);
     });
     let core = f.system.lock();
     assert_eq!(core.scene().flags(row), None, "the old id stays dead");

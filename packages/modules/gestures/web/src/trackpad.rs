@@ -7,8 +7,8 @@
 //!   `gestureend` with a cumulative `scale` and clockwise `rotation` in degrees; each sample
 //!   becomes a per-sample ratio / difference, and each kind begins on its first change.
 
-use nativeview_abi::NvTrackpadPhase;
 use nativeview_abi::EventFlags;
+use nativeview_abi::NvTrackpadPhase;
 use nativeview_engine::ext::frame::TickDemand;
 
 /// Idle gap that ends a ctrl+wheel pinch burst.
@@ -53,7 +53,11 @@ pub struct Focal {
 
 impl Focal {
     /// A focal point without modifiers.
-    pub const ORIGIN: Self = Self { x: 0.0, y: 0.0, modifiers: EventFlags::EMPTY };
+    pub const ORIGIN: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        modifiers: EventFlags::EMPTY,
+    };
 }
 
 /// One ctrl+wheel pinch burst (see the module docs).
@@ -67,7 +71,10 @@ pub struct WheelPinch {
 
 impl Default for WheelPinch {
     fn default() -> Self {
-        Self { end_ms: None, focal: Focal::ORIGIN }
+        Self {
+            end_ms: None,
+            focal: Focal::ORIGIN,
+        }
     }
 }
 
@@ -81,7 +88,11 @@ impl WheelPinch {
     /// Records one wheel sample at `now_ms`, returning its phase (`Began` for the first sample
     /// of a burst, then `Changed`) and re-arming the idle end.
     pub fn push(&mut self, now_ms: u64, focal: Focal) -> NvTrackpadPhase {
-        let phase = if self.active() { NvTrackpadPhase::Changed } else { NvTrackpadPhase::Began };
+        let phase = if self.active() {
+            NvTrackpadPhase::Changed
+        } else {
+            NvTrackpadPhase::Began
+        };
         self.end_ms = Some(now_ms + WHEEL_PINCH_IDLE_MS);
         self.focal = focal;
         phase
@@ -105,8 +116,10 @@ impl WheelPinch {
     pub fn demand(&self, now_ms: u64) -> TickDemand {
         match self.end_ms {
             None => TickDemand::Idle,
-            Some(end) => TickDemand::AfterMs(end.saturating_sub(now_ms).min(u64::from(u32::MAX)) as u32)
-                .normalize(),
+            Some(end) => {
+                TickDemand::AfterMs(end.saturating_sub(now_ms).min(u64::from(u32::MAX)) as u32)
+                    .normalize()
+            }
         }
     }
 }
@@ -155,7 +168,11 @@ impl SafariGesture {
 
     /// `gesturestart`: a new sequence from `scale` 1 and `rotation` 0.
     pub fn start(&mut self, focal: Focal) {
-        *self = Self { active: true, focal, ..Self::default() };
+        *self = Self {
+            active: true,
+            focal,
+            ..Self::default()
+        };
     }
 
     /// `gesturechange` with the cumulative `scale` and `rotation` (degrees, clockwise).
@@ -189,7 +206,10 @@ impl SafariGesture {
             rotate: self.rotate_began.then_some((phase, 0.0)),
         };
         let focal = self.focal;
-        *self = Self { focal, ..Self::default() };
+        *self = Self {
+            focal,
+            ..Self::default()
+        };
         out
     }
 }

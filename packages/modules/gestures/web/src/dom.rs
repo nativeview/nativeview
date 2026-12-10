@@ -48,8 +48,15 @@ pub(crate) fn sync_root_listeners(core: &SharedCore, ctx: &mut WebRootEventsCtx<
         return;
     }
     ctx.detach();
-    let Some(window) = web_sys::window() else { return };
-    let driver = Driver::new(Arc::clone(core), ctx.root.clone(), ctx.sinks.clone(), window);
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let driver = Driver::new(
+        Arc::clone(core),
+        ctx.root.clone(),
+        ctx.sinks.clone(),
+        window,
+    );
     attach(&driver, ctx);
     if stale {
         driver.arm(TickDemand::NextFrame);
@@ -130,7 +137,11 @@ impl Driver {
 
     fn focal(&self, client_x: f64, client_y: f64, mods: EventFlags) -> Focal {
         let [ox, oy] = self.origin.get();
-        Focal { x: client_x as f32 - ox, y: client_y as f32 - oy, modifiers: mods }
+        Focal {
+            x: client_x as f32 - ox,
+            y: client_y as f32 - oy,
+            modifiers: mods,
+        }
     }
 
     /// The gesture nodes over `target` (`None` outside this surface or inside a nested one).
@@ -146,7 +157,10 @@ impl Driver {
 
     /// Runs `f` against the core with the surface id and the backend's event queue, then
     /// re-arms the timer.
-    fn run(&self, f: impl FnOnce(&mut GestureCore, nativeview_abi::SurfaceId, &mut nativeview_abi::EventBatchBuf)) {
+    fn run(
+        &self,
+        f: impl FnOnce(&mut GestureCore, nativeview_abi::SurfaceId, &mut nativeview_abi::EventBatchBuf),
+    ) {
         let core = &self.core;
         self.sinks.emit(|q, sid, _| f(&mut lock(core), sid, q));
         self.reschedule();
@@ -181,7 +195,9 @@ impl Driver {
                 self.clear_timeout();
                 let cb = self.on_timeout.as_ref().unchecked_ref();
                 let ms = i32::try_from(ms).unwrap_or(i32::MAX);
-                let id = self.window.set_timeout_with_callback_and_timeout_and_arguments_0(cb, ms);
+                let id = self
+                    .window
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(cb, ms);
                 self.timeout.set(id.ok().map(|id| (id, due)));
             }
         }
@@ -205,7 +221,9 @@ impl Driver {
     }
 
     fn pointer(&self, ev: &web_sys::Event, phase: PointerPhase) {
-        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else {
+            return;
+        };
         let kind = match pe.pointer_type().as_str() {
             "touch" => PointerType::Touch,
             "pen" => PointerType::Pen,
@@ -213,7 +231,9 @@ impl Driver {
         };
         let key = PointerKey::new(kind, pe.pointer_id().max(0) as u32);
         let chain = if phase == PointerPhase::Down {
-            let Some(chain) = self.chain(ev.target()) else { return };
+            let Some(chain) = self.chain(ev.target()) else {
+                return;
+            };
             self.measure();
             chain
         } else {
@@ -240,11 +260,15 @@ impl Driver {
     }
 
     fn wheel(&self, ev: &web_sys::Event) {
-        let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else { return };
+        let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else {
+            return;
+        };
         if !we.ctrl_key() {
             return;
         }
-        let Some(chain) = self.chain(ev.target()) else { return };
+        let Some(chain) = self.chain(ev.target()) else {
+            return;
+        };
         if !lock(&self.core).claims_wheel(&chain) {
             return;
         }
@@ -261,15 +285,27 @@ impl Driver {
 
     fn safari(&self, ev: &web_sys::Event, kind: SafariKind) {
         let num = |k: &str| {
-            js_sys::Reflect::get(ev, &k.into()).ok().and_then(|v| v.as_f64()).unwrap_or(0.0)
+            js_sys::Reflect::get(ev, &k.into())
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
         };
         let flag = |k: &str| {
-            js_sys::Reflect::get(ev, &k.into()).ok().is_some_and(|v| v.is_truthy())
+            js_sys::Reflect::get(ev, &k.into())
+                .ok()
+                .is_some_and(|v| v.is_truthy())
         };
-        let mods = modifiers(flag("metaKey"), flag("ctrlKey"), flag("shiftKey"), flag("altKey"));
+        let mods = modifiers(
+            flag("metaKey"),
+            flag("ctrlKey"),
+            flag("shiftKey"),
+            flag("altKey"),
+        );
         let ts = now_us();
         if kind == SafariKind::Start {
-            let Some(chain) = self.chain(ev.target()) else { return };
+            let Some(chain) = self.chain(ev.target()) else {
+                return;
+            };
             if !GestureCore::claims_safari(&chain) {
                 return;
             }
@@ -313,7 +349,9 @@ enum SafariKind {
 
 fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
     let d = Rc::clone(driver);
-    ctx.on_root("pointerdown", false, move |ev| d.pointer(&ev, PointerPhase::Down));
+    ctx.on_root("pointerdown", false, move |ev| {
+        d.pointer(&ev, PointerPhase::Down)
+    });
     for (name, phase) in [
         ("pointermove", PointerPhase::Move),
         ("pointerup", PointerPhase::Up),

@@ -24,7 +24,9 @@ pub struct GestureScene {
 
 impl std::fmt::Debug for GestureScene {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GestureScene").field("rows", &self.rows).finish_non_exhaustive()
+        f.debug_struct("GestureScene")
+            .field("rows", &self.rows)
+            .finish_non_exhaustive()
     }
 }
 
@@ -68,9 +70,16 @@ impl GestureScene {
             .filter(|_| real.is_live(id))
             .and_then(|r| Some((r.flags(), real.resources().raw_words(r.graph())?)));
         let Some((flags, words)) = source else {
-            return if self.remove(id) { RowChange::Graph } else { RowChange::None };
+            return if self.remove(id) {
+                RowChange::Graph
+            } else {
+                RowChange::None
+            };
         };
-        let current = self.store.try_row::<GestureTable>(id).filter(|_| self.store.is_live(id));
+        let current = self
+            .store
+            .try_row::<GestureTable>(id)
+            .filter(|_| self.store.is_live(id));
         let same_graph = current
             .as_ref()
             .and_then(|r| self.store.resources().raw_words(r.graph()))
@@ -86,14 +95,21 @@ impl GestureScene {
         if same_graph {
             tx.edit::<GestureTable>(id).flags(flags);
         } else {
-            GestureTableValue { flags, graph: GestureGraphRes::from_words(words.to_vec()) }
-                .write(&mut tx, id);
+            GestureTableValue {
+                flags,
+                graph: GestureGraphRes::from_words(words.to_vec()),
+            }
+            .write(&mut tx, id);
         }
         tx.commit_into(&mut self.changes);
         if !had_row {
             self.rows += 1;
         }
-        if same_graph { RowChange::Flags } else { RowChange::Graph }
+        if same_graph {
+            RowChange::Flags
+        } else {
+            RowChange::Graph
+        }
     }
 
     /// Forgets `id`'s row; `true` when it had one. Its replica children stay (unlinked).
@@ -124,7 +140,10 @@ impl GestureScene {
         };
         let linked = |s: &NodeStore| {
             s.parent(top).is_none()
-                && inner.iter().zip(&chain[1..]).all(|(&c, &p)| s.parent(c) == Some(p))
+                && inner
+                    .iter()
+                    .zip(&chain[1..])
+                    .all(|(&c, &p)| s.parent(c) == Some(p))
         };
         if linked(&self.store) {
             return;

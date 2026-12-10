@@ -1,0 +1,220 @@
+/**
+ * Live headless Chrome CDP suite for `nativeview-gestures-web` (`nv_probe_gestures_*`, dev bundle).
+ * Trusted CDP mouse, touch and ctrl+wheel input runs through the real lazily attached DOM
+ * listeners, the shared Rust `GestureEngineState` and the coalesced `setTimeout` / rAF timer:
+ *
+ *   1. CSS `touch-action` per node (`none`, `manipulation`, `pan-y`, `auto`)
+ *   2. Gesture listeners exist only while `nv.gesture` rows are mounted (0 after rows detach)
+ *   3. ctrl+wheel over a pinch node: `defaultPrevented`, Pinch Began/Active/Update, timer-driven End;
+ *      over a node without pinch: not prevented, no events
+ *   4. Two-finger touch pinch (scale follows the contact distance)
+ *   5. Mouse pan released outside the surface still ends (document-level move/up)
+ *   6. Single tap fired by the double-tap window timer; double tap
+ *   7. Window blur cancels a running pan
+ *   8. Removing a node mid-gesture cancels its pan on the next frame
+ */
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(`[Gestures Web] ${msg}`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const TYPES = [
+  "pointerdown", "pointermove", "pointerup", "pointercancel", "wheel",
+  "gesturestart", "gesturechange", "gestureend", "contextmenu", "visibilitychange", "blur",
+];
+
+/** `{ "<target>:<type>": count }` of gesture-relevant listeners on the probe root, document, window. */
+async function listenerCounts(cdp) {
+  const counts = {};
+  const targets = [
+    ["root", "document.getElementById('nv-gesture-probe')"],
+    ["document", "document"],
+    ["window", "window"],
+  ];
+  for (const [label, expression] of targets) {
+    const { result } = await cdp.send("Runtime.evaluate", { expression });
+    if (!result.objectId) continue;
+    const { listeners } = await cdp.send("DOMDebugger.getEventListeners", { objectId: result.objectId });
+    for (const l of listeners) {
+      if (!TYPES.includes(l.type)) continue;
+      const key = `${label}:${l.type}`;
+      counts[key] = (counts[key] || 0) + 1;
+    }
+  }
+  return counts;
+}
+
+const diff = (after, before) =>
+  Object.fromEntries(
+    [...new Set([...Object.keys(after), ...Object.keys(before)])]
+      .map((k) => [k, (after[k] || 0) - (before[k] || 0)])
+      .filter(([, d]) => d !== 0)
+  );
+
+/** Parsed `kind:node:slot:phase:value` records drained from the probe. */
+async function drain(evalJs, cdp) {
+  const raw = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_drain()`);
+  assert(!raw.startsWith("FAIL"), raw);
+  return raw
+    .split(";")
+    .filter(Boolean)
+    .map((r) => {
+      const [kind, node, slot, phase, value] = r.split(":");
+      return { kind, node, slot: Number(slot), phase, value: Number(value) };
+    });
+}
+
+const fmt = (evs) => evs.map((e) => `${e.kind}:${e.node}:${e.slot}:${e.phase}:${e.value}`).join(" ");
+
+const mouse = (cdp, type, x, y, extra = {}) =>
+  cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...extra });
+
+async function click(cdp, x, y) {
+  await mouse(cdp, "mousePressed", x, y, { buttons: 1 });
+  await mouse(cdp, "mouseReleased", x, y, { buttons: 0 });
+}
+
+export async function runGesturesWebSuite({ cdp, evalJs }) {
+  console.log("==> [Gestures Web] touch-action, lazy listeners, ctrl+wheel, touch, mouse, timers, blur...");
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 840, deviceScaleFactor: 1, mobile: false });
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+
+  const baseline = await listenerCounts(cdp);
+  const mounted = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_mount()`);
+  assert(mounted.startsWith("PASS:"), `mount: ${mounted}`);
+  try {
+    // 1. touch-action.
+    const actions = await evalJs(
+      cdp,
+      `Object.fromEntries(["gp-card", "gp-button", "gp-row", "gp-plain"].map((t) =>
+        [t, getComputedStyle(document.querySelector('#nv-gesture-probe [data-testid="' + t + '"]')).touchAction]))`
+    );
+    assert(
+      actions["gp-card"] === "none" && actions["gp-button"] === "manipulation" &&
+        actions["gp-row"] === "pan-y" && actions["gp-plain"] === "auto",
+      `touch-action: ${JSON.stringify(actions)}`
+    );
+
+    // 2. Listeners while rows are mounted.
+    const live = diff(await listenerCounts(cdp), baseline);
+    for (const k of ["root:pointerdown", "root:wheel", "root:gesturestart", "root:contextmenu", "document:pointermove",
+      "document:pointerup", "document:pointercancel", "document:visibilitychange", "window:blur"]) {
+      assert(live[k] === 1, `expected one ${k} listener while rows are mounted: ${JSON.stringify(live)}`);
+    }
+
+    // 3. ctrl+wheel pinch.
+    await evalJs(
+      cdp,
+      `window.__gpWheel = []; window.__gpWheelFn = (e) => window.__gpWheel.push([e.ctrlKey, e.defaultPrevented]);
+       window.addEventListener('wheel', window.__gpWheelFn)`
+    );
+    for (let i = 0; i < 3; i++) {
+      await mouse(cdp, "mouseWheel", 160, 160, { deltaX: 0, deltaY: -40, modifiers: 2, button: "none" });
+      await sleep(16);
+    }
+    let evs = await drain(evalJs, cdp);
+    const wheelSeen = await evalJs(cdp, `window.__gpWheel`);
+    assert(wheelSeen.length === 3 && wheelSeen.every(([c, p]) => c && p), `ctrl+wheel prevented: ${JSON.stringify(wheelSeen)}`);
+    const pinch = evs.filter((e) => e.kind === "pinch" && e.node === "card");
+    assert(
+      pinch.map((e) => e.phase).join(",") === "Began,Active,Update" &&
+        Math.abs(pinch[2].value - Math.exp(1.2)) < 1e-3,
+      `wheel pinch: ${fmt(evs)}`
+    );
+    await sleep(250);
+    evs = await drain(evalJs, cdp);
+    assert(evs.some((e) => e.kind === "pinch" && e.phase === "End"), `idle timer ends the wheel pinch: ${fmt(evs)}`);
+    await evalJs(cdp, `window.__gpWheel = []`);
+    await mouse(cdp, "mouseWheel", 330, 70, { deltaX: 0, deltaY: -40, modifiers: 2, button: "none" });
+    await sleep(16);
+    const plainWheel = await evalJs(cdp, `window.__gpWheel`);
+    assert(plainWheel.length === 1 && !plainWheel[0][1], `no pinch node: not prevented ${JSON.stringify(plainWheel)}`);
+    assert((await drain(evalJs, cdp)).length === 0, "no events over the plain node");
+    await evalJs(cdp, `window.removeEventListener('wheel', window.__gpWheelFn)`);
+    console.log("    ctrl+wheel: prevented over the card, Began/Active/Update + timer End; plain untouched");
+
+    // 4. Two-finger touch pinch on the card.
+    const tp = (pts) => pts.map(([x, y], i) => ({ x, y, id: i + 1, radiusX: 1, radiusY: 1, force: 1 }));
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: tp([[80, 160], [160, 160]]) });
+    for (const x2 of [180, 200, 220, 240]) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: tp([[80, 160], [x2, 160]]) });
+      await sleep(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    evs = await drain(evalJs, cdp);
+    const touchPinch = evs.filter((e) => e.kind === "pinch" && e.node === "card");
+    const lastUpdate = touchPinch.filter((e) => e.phase === "Update" || e.phase === "Active").pop();
+    assert(lastUpdate && Math.abs(lastUpdate.value - 2) < 0.05, `touch pinch scale ~2: ${fmt(evs)}`);
+    assert(touchPinch.some((e) => e.phase === "End"), `touch pinch ends: ${fmt(evs)}`);
+    console.log(`    touch pinch: scale ${lastUpdate.value.toFixed(3)} for 80 -> 160 px`);
+
+    // 5. Mouse pan on the row, released outside the surface.
+    await mouse(cdp, "mousePressed", 300, 220, { buttons: 1 });
+    for (const x of [320, 350, 400, 480, 520]) {
+      await mouse(cdp, "mouseMoved", x, 220, { buttons: 1 });
+    }
+    await mouse(cdp, "mouseReleased", 520, 220, { buttons: 0 });
+    evs = await drain(evalJs, cdp);
+    const pan = evs.filter((e) => e.kind === "pan" && e.node === "row");
+    assert(pan.some((e) => e.phase === "Active"), `row pan activates: ${fmt(evs)}`);
+    const panEnd = pan.find((e) => e.phase === "End");
+    assert(panEnd && Math.abs(panEnd.value - 220) < 1, `pan released outside the surface ends at +220: ${fmt(evs)}`);
+
+    // 6. Single tap waits for the double-tap window (timer), then a double tap.
+    await click(cdp, 60, 40);
+    evs = await drain(evalJs, cdp);
+    assert(!evs.some((e) => e.kind === "tap" && e.phase === "End"), `single tap waits: ${fmt(evs)}`);
+    await sleep(500);
+    evs = await drain(evalJs, cdp);
+    assert(evs.some((e) => e.kind === "tap" && e.node === "button" && e.slot === 1 && e.phase === "End"), `timer fires the single tap: ${fmt(evs)}`);
+    await click(cdp, 60, 40);
+    await sleep(40);
+    await click(cdp, 62, 40);
+    await sleep(500);
+    evs = await drain(evalJs, cdp);
+    assert(evs.some((e) => e.kind === "tap" && e.slot === 0 && e.phase === "End" && e.value === 2), `double tap: ${fmt(evs)}`);
+    assert(!evs.some((e) => e.kind === "tap" && e.slot === 1 && e.phase === "End"), `no single tap after a double: ${fmt(evs)}`);
+    console.log("    tap: single tap after the double-tap window timer; double tap");
+
+    // 7. Window blur cancels a running pan.
+    await mouse(cdp, "mousePressed", 140, 200, { buttons: 1 });
+    for (const x of [160, 190, 220]) await mouse(cdp, "mouseMoved", x, 200, { buttons: 1 });
+    await evalJs(cdp, `window.dispatchEvent(new Event('blur'))`);
+    await mouse(cdp, "mouseReleased", 220, 200, { buttons: 0 });
+    evs = await drain(evalJs, cdp);
+    assert(evs.some((e) => e.kind === "pan" && e.node === "card" && e.phase === "Cancelled"), `blur cancels: ${fmt(evs)}`);
+    assert(!evs.some((e) => e.kind === "pan" && e.phase === "End"), `no End after blur: ${fmt(evs)}`);
+
+    // 8. Removing the card mid-pan cancels it on the next frame.
+    await mouse(cdp, "mousePressed", 140, 200, { buttons: 1 });
+    for (const x of [160, 190, 220]) await mouse(cdp, "mouseMoved", x, 200, { buttons: 1 });
+    await drain(evalJs, cdp);
+    const removed = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_remove_card()`);
+    assert(removed.startsWith("PASS"), removed);
+    await sleep(60);
+    evs = await drain(evalJs, cdp);
+    await mouse(cdp, "mouseReleased", 220, 200, { buttons: 0 });
+    assert(evs.some((e) => e.kind === "pan" && e.node === "card" && e.phase === "Cancelled"), `removal cancels: ${fmt(evs)}`);
+    console.log("    blur and node removal cancel running pans");
+
+    // 2b. Zero listeners once no row is mounted.
+    const off = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_set_rows(false)`);
+    assert(off.startsWith("PASS"), off);
+    const idle = diff(await listenerCounts(cdp), baseline);
+    assert(Object.keys(idle).length === 0, `listeners left without rows: ${JSON.stringify(idle)}`);
+    const rowAction = await evalJs(cdp, `getComputedStyle(document.querySelector('#nv-gesture-probe [data-testid="gp-row"]')).touchAction`);
+    assert(rowAction === "auto", `touch-action restored on detach: ${rowAction}`);
+    const on = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_set_rows(true)`);
+    assert(on.startsWith("PASS"), on);
+    assert((diff(await listenerCounts(cdp), baseline)["root:pointerdown"] || 0) === 1, "re-attached with rows");
+    console.log("    listeners: present with rows, 0 after rows detach, back on re-attach");
+  } finally {
+    await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_unmount()`);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  const after = diff(await listenerCounts(cdp), baseline);
+  assert(Object.keys(after).length === 0, `listeners left after unmount: ${JSON.stringify(after)}`);
+  console.log("==> [Gestures Web] PASS");
+}

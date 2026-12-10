@@ -20,6 +20,8 @@ pub mod overlay;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub mod conformance;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
+pub mod gestures;
+#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub mod native_component;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub mod parity;
@@ -46,6 +48,11 @@ pub use overlay::{
 };
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use conformance::{nv_conformance_parse_aria_role, NvWebConformanceProbe};
+#[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
+pub use gestures::{
+    nv_probe_gestures_drain, nv_probe_gestures_mount, nv_probe_gestures_remove_card,
+    nv_probe_gestures_set_rows, nv_probe_gestures_unmount,
+};
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]
 pub use native_component::NvNativeComponentWebProbe;
 #[cfg(all(target_arch = "wasm32", feature = "dev-probes"))]

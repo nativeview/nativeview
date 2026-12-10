@@ -13,6 +13,7 @@ import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./confor
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
 import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
+import { runGesturesWebSuite } from "./platform/gestures.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
 import { runLinkingWebSuite } from "./platform/linking.mjs";
@@ -159,6 +160,12 @@ const ONLY_SUITES = {
   "tv-gamepad": {
     ...KITCHEN_SINK,
     run: (ctx) => runTvGamepadE2eSuite(ctx),
+  },
+  gestures: {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runGesturesWebSuite(ctx),
   },
   "tv-probes": {
     bundle: "dev",

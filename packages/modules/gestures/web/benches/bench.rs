@@ -96,7 +96,11 @@ mod native {
 
         let (wheel_store, _wheel_backend, wheel_system, wheel_card, _) = scene();
         let wch = chain(&wheel_store, &wheel_system, wheel_card);
-        let focal = Focal { x: 50.0, y: 50.0, modifiers: EventFlags::MOD_CTRL };
+        let focal = Focal {
+            x: 50.0,
+            y: 50.0,
+            modifiers: EventFlags::MOD_CTRL,
+        };
         let mut t = 0u64;
         c.bench_function("gestures_web_ctrl_wheel_pinch_sample", |b| {
             b.iter(|| {
@@ -111,8 +115,14 @@ mod native {
 
     fn bench_commit(c: &mut Criterion) {
         let (mut store, mut backend, _system, card, mut changes) = scene();
-        let pinch = NodeGestures::new().gesture(PinchConfig::new()).compile().expect("graph compiles");
-        let pan = NodeGestures::new().gesture(PanConfig::horizontal()).compile().expect("graph compiles");
+        let pinch = NodeGestures::new()
+            .gesture(PinchConfig::new())
+            .compile()
+            .expect("graph compiles");
+        let pan = NodeGestures::new()
+            .gesture(PanConfig::horizontal())
+            .compile()
+            .expect("graph compiles");
         let mut flip = false;
         c.bench_function("gestures_web_row_commit_and_touch_action", |b| {
             b.iter(|| {

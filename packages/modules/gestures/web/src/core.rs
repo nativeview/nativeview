@@ -253,7 +253,9 @@ impl GestureCore {
 
     /// Whether a Safari `gesturestart` over `chain` belongs to the gestures.
     pub fn claims_safari(chain: &GestureChain) -> bool {
-        chain.flags().intersects(GestureNodeFlags::HAS_PINCH.union(GestureNodeFlags::HAS_ROTATE))
+        chain
+            .flags()
+            .intersects(GestureNodeFlags::HAS_PINCH.union(GestureNodeFlags::HAS_ROTATE))
     }
 
     /// A recognizer cancelled the browser's long-press / secondary-click menu for a contact
@@ -269,9 +271,20 @@ impl GestureCore {
         hit: Option<NodeId>,
         f: impl FnOnce(&mut GestureEngineState, &mut WebGestureHost<'_>),
     ) {
-        let Self { scene, engine, viewport, block_menu, .. } = self;
-        let mut host =
-            WebGestureHost { store: scene.store(), surface, hit, viewport: *viewport, block_menu };
+        let Self {
+            scene,
+            engine,
+            viewport,
+            block_menu,
+            ..
+        } = self;
+        let mut host = WebGestureHost {
+            store: scene.store(),
+            surface,
+            hit,
+            viewport: *viewport,
+            block_menu,
+        };
         f(engine, &mut host);
     }
 
@@ -377,7 +390,16 @@ impl GestureCore {
         self.safari_finish(surface, NvTrackpadPhase::Cancelled, timestamp, out);
         if self.wheel.cancel() {
             let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
-            self.trackpad(surface, k, NvTrackpadPhase::Cancelled, 1.0, f, timestamp, None, out);
+            self.trackpad(
+                surface,
+                k,
+                NvTrackpadPhase::Cancelled,
+                1.0,
+                f,
+                timestamp,
+                None,
+                out,
+            );
         }
         self.scene.link_chain(chain.ids());
         self.safari.start(focal);
@@ -452,7 +474,16 @@ impl GestureCore {
     pub fn blur(&mut self, surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf) {
         if self.wheel.cancel() {
             let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
-            self.trackpad(surface, k, NvTrackpadPhase::Cancelled, 1.0, f, timestamp, None, out);
+            self.trackpad(
+                surface,
+                k,
+                NvTrackpadPhase::Cancelled,
+                1.0,
+                f,
+                timestamp,
+                None,
+                out,
+            );
         }
         self.safari_finish(surface, NvTrackpadPhase::Cancelled, timestamp, out);
         self.contacts = [None; MAX_CONTACTS];
@@ -481,7 +512,16 @@ impl GestureCore {
         let timestamp = TimestampUs(now_ms * 1_000);
         if self.wheel.take_due(now_ms) {
             let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
-            self.trackpad(surface, k, NvTrackpadPhase::Ended, 1.0, f, timestamp, None, out);
+            self.trackpad(
+                surface,
+                k,
+                NvTrackpadPhase::Ended,
+                1.0,
+                f,
+                timestamp,
+                None,
+                out,
+            );
         }
         self.with_host(surface, None, |e, h| e.tick(h, now_ms, out));
     }

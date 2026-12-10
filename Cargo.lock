@@ -6969,6 +6969,8 @@ dependencies = [
  "nativeview-engine",
  "nativeview-gauge",
  "nativeview-gauge-web",
+ "nativeview-gestures",
+ "nativeview-gestures-web",
  "nativeview-host-services",
  "nativeview-hybrid-web",
  "nativeview-image-web",

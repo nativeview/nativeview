@@ -39,6 +39,8 @@ dev-probes = [
     "dep:nativeview-clipboard",
     "dep:nativeview-gauge",
     "dep:nativeview-gauge-web",
+    "dep:nativeview-gestures",
+    "dep:nativeview-gestures-web",
     "dep:nativeview-host-services",
     "dep:nativeview-hybrid-web",
     "dep:nativeview-linking",
@@ -68,6 +70,8 @@ nativeview-charts-web = { workspace = true, optional = true }
 nativeview-clipboard = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
 nativeview-gauge-web = { workspace = true, optional = true }
+nativeview-gestures = { workspace = true, optional = true }
+nativeview-gestures-web = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true, optional = true }
 nativeview-hybrid-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }

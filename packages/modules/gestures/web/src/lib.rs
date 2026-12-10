@@ -63,7 +63,9 @@ impl WebGestureSystem {
 
     /// A system running `engine` (custom kinds registered, settings installed).
     pub fn with_engine(engine: GestureEngineState) -> Self {
-        Self { core: Arc::new(Mutex::new(GestureCore::new(engine))) }
+        Self {
+            core: Arc::new(Mutex::new(GestureCore::new(engine))),
+        }
     }
 
     /// The engine's command queue (`GestureStateManager`).

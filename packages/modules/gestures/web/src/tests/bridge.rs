@@ -10,8 +10,8 @@ use nativeview_gestures::{GestureEvent, LongPressConfig, NodeGestures};
 use nativeview_test_support::count_allocs;
 
 use super::{Fx, P, S};
-use crate::trackpad::{Focal, WHEEL_PINCH_IDLE_MS, wheel_scale};
 use crate::GestureChain;
+use crate::trackpad::{Focal, WHEEL_PINCH_IDLE_MS, wheel_scale};
 
 /// Runs the timer the core asks for until it is idle or `until_ms` passes; returns the time.
 fn run_timers(f: &mut Fx, mut now: u64, until_ms: u64) -> u64 {
@@ -45,10 +45,16 @@ fn a_single_tap_waits_for_the_double_tap_window_on_the_timer() {
     f.touch(Down, 1, 0, [10.0, 10.0], b);
     f.touch(Up, 1, 40, [10.0, 10.0], b);
     assert!(
-        !f.take().iter().any(|(_, s, e)| *s == 1 && e.common().phase == P::End),
+        !f.take()
+            .iter()
+            .any(|(_, s, e)| *s == 1 && e.common().phase == P::End),
         "the single tap waits for a second one"
     );
-    assert_ne!(f.system.lock().demand(40), TickDemand::Idle, "the double-tap window arms a timer");
+    assert_ne!(
+        f.system.lock().demand(40),
+        TickDemand::Idle,
+        "the double-tap window arms a timer"
+    );
     run_timers(&mut f, 40, 2_000);
     let log = f.take();
     let tap = log.iter().find_map(|(n, s, e)| match e {
@@ -57,7 +63,11 @@ fn a_single_tap_waits_for_the_double_tap_window_on_the_timer() {
     });
     let tap = tap.expect("the timer fires the single tap");
     assert_eq!((tap.tap_count, tap.pointer_type), (1, PointerType::Touch));
-    assert_eq!(f.system.lock().demand(5_000), TickDemand::Idle, "no timer once idle");
+    assert_eq!(
+        f.system.lock().demand(5_000),
+        TickDemand::Idle,
+        "no timer once idle"
+    );
     // Two quick taps: the double tap ends, the single tap never does.
     f.touch(Down, 2, 6_000, [10.0, 10.0], b);
     f.touch(Up, 2, 6_040, [10.0, 10.0], b);
@@ -109,18 +119,33 @@ fn moves_of_contacts_that_did_not_go_down_here_are_ignored() {
 fn ctrl_wheel_pinches_a_pinch_node_and_ends_on_the_idle_timer() {
     let mut f = Fx::new();
     let (c, plain, row) = (f.card, f.plain, f.row);
-    assert!(!f.wheel(-10.0, 0, [5.0, 5.0], plain), "no pinch node: the page zooms");
-    assert!(!f.wheel(-10.0, 0, [5.0, 5.0], row), "a pan-only node does not claim pinch");
+    assert!(
+        !f.wheel(-10.0, 0, [5.0, 5.0], plain),
+        "no pinch node: the page zooms"
+    );
+    assert!(
+        !f.wheel(-10.0, 0, [5.0, 5.0], row),
+        "a pan-only node does not claim pinch"
+    );
     assert!(f.take().is_empty());
-    assert!(f.wheel(-10.0, 1_000, [50.0, 60.0], c), "prevented over the card");
+    assert!(
+        f.wheel(-10.0, 1_000, [50.0, 60.0], c),
+        "prevented over the card"
+    );
     assert!(f.wheel(-10.0, 1_016, [50.0, 60.0], c));
     // The burst keeps its claim when the cursor leaves the card.
     assert!(f.wheel(20.0, 1_032, [5.0, 5.0], plain));
     let p = pinches(&f.take());
-    assert_eq!(p.iter().map(|p| p.0).collect::<Vec<_>>(), [P::Began, P::Active, P::Update]);
+    assert_eq!(
+        p.iter().map(|p| p.0).collect::<Vec<_>>(),
+        [P::Began, P::Active, P::Update]
+    );
     let want = wheel_scale(-10.0) * wheel_scale(-10.0) * wheel_scale(20.0);
     assert!((p[2].1 - want).abs() < 1e-5, "{p:?} vs {want}");
-    assert_eq!(f.system.lock().demand(1_032), TickDemand::AfterMs(WHEEL_PINCH_IDLE_MS as u32));
+    assert_eq!(
+        f.system.lock().demand(1_032),
+        TickDemand::AfterMs(WHEEL_PINCH_IDLE_MS as u32)
+    );
     f.tick(1_032 + WHEEL_PINCH_IDLE_MS - 1);
     assert!(f.take().is_empty(), "not idle long enough");
     run_timers(&mut f, 1_032, 3_000);
@@ -129,7 +154,10 @@ fn ctrl_wheel_pinches_a_pinch_node_and_ends_on_the_idle_timer() {
     assert!(!core.wheel_pinch().active() && core.engine().is_idle());
     assert_eq!(core.demand(3_000), TickDemand::Idle);
     drop(core);
-    assert!(!f.wheel(-10.0, 4_000, [5.0, 5.0], plain), "after the burst the claim is gone");
+    assert!(
+        !f.wheel(-10.0, 4_000, [5.0, 5.0], plain),
+        "after the burst the claim is gone"
+    );
 }
 
 #[test]
@@ -140,7 +168,9 @@ fn a_wheel_burst_that_only_began_fails_and_a_trackpad_focal_is_surface_relative(
     run_timers(&mut f, 0, 1_000);
     let log = f.take();
     assert_eq!(
-        log.iter().map(|(_, _, e)| e.common().phase).collect::<Vec<_>>(),
+        log.iter()
+            .map(|(_, _, e)| e.common().phase)
+            .collect::<Vec<_>>(),
         [P::Began, P::Failed]
     );
     assert_eq!((log[0].2.common().x, log[0].2.common().y), (70.0, 80.0));
@@ -151,12 +181,22 @@ fn a_wheel_burst_that_only_began_fails_and_a_trackpad_focal_is_surface_relative(
 fn safari_gesture_events_drive_pinch_and_rotation_together() {
     let mut f = Fx::new();
     let (c, row) = (f.card, f.row);
-    let at = Focal { x: 30.0, y: 40.0, modifiers: EventFlags::EMPTY };
+    let at = Focal {
+        x: 30.0,
+        y: 40.0,
+        modifiers: EventFlags::EMPTY,
+    };
     let ts = |ms: u64| TimestampUs(ms * 1_000);
     let (chain_row, chain_card) = (f.chain(row), f.chain(c));
     let mut core = f.system.lock();
-    assert!(!core.safari_start(S, at, ts(0), &chain_row, &mut f.out), "the page zooms");
-    assert!(!core.safari_change(S, 2.0, 10.0, at, ts(10), &mut f.out), "unclaimed");
+    assert!(
+        !core.safari_start(S, at, ts(0), &chain_row, &mut f.out),
+        "the page zooms"
+    );
+    assert!(
+        !core.safari_change(S, 2.0, 10.0, at, ts(10), &mut f.out),
+        "unclaimed"
+    );
     assert!(core.safari_start(S, at, ts(20), &chain_card, &mut f.out));
     assert!(core.safari_change(S, 1.0, 10.0, at, ts(30), &mut f.out));
     assert!(core.safari_change(S, 1.5, 20.0, at, ts(40), &mut f.out));
@@ -170,7 +210,10 @@ fn safari_gesture_events_drive_pinch_and_rotation_together() {
     let log = f.take();
     let p = pinches(&log);
     assert_eq!(p.last().map(|p| p.0), Some(P::End));
-    assert!((p.iter().rev().nth(1).unwrap().1 - 3.0).abs() < 1e-4, "cumulative scale: {p:?}");
+    assert!(
+        (p.iter().rev().nth(1).unwrap().1 - 3.0).abs() < 1e-4,
+        "cumulative scale: {p:?}"
+    );
     let r: Vec<_> = log
         .iter()
         .filter_map(|(_, _, e)| match e {
@@ -180,7 +223,10 @@ fn safari_gesture_events_drive_pinch_and_rotation_together() {
         .collect();
     assert_eq!(r.last().map(|r| r.0), Some(P::End));
     let rad = r.iter().rev().nth(1).unwrap().1;
-    assert!((rad - 30f32.to_radians()).abs() < 1e-4, "clockwise radians: {r:?}");
+    assert!(
+        (rad - 30f32.to_radians()).abs() < 1e-4,
+        "clockwise radians: {r:?}"
+    );
     assert!(f.system.lock().engine().is_idle());
 }
 
@@ -215,7 +261,14 @@ fn blur_cancels_contacts_and_trackpad_streams() {
         assert_eq!(core.demand(120), TickDemand::Idle);
     }
     // A claimed Safari sequence too.
-    let (chain, at) = (f.chain(c), Focal { x: 1.0, y: 1.0, modifiers: EventFlags::EMPTY });
+    let (chain, at) = (
+        f.chain(c),
+        Focal {
+            x: 1.0,
+            y: 1.0,
+            modifiers: EventFlags::EMPTY,
+        },
+    );
     let mut core = f.system.lock();
     assert!(core.safari_start(S, at, TimestampUs(200_000), &chain, &mut f.out));
     assert!(core.safari_change(S, 1.0, 12.0, at, TimestampUs(210_000), &mut f.out));
@@ -255,21 +308,36 @@ fn removing_a_node_mid_gesture_cancels_it_on_the_next_tick_and_releases_the_list
     assert!(f.take().is_empty());
     let core = f.system.lock();
     assert!(core.engine().is_idle());
-    assert!(!core.wants_listeners(), "no rows and nothing running: zero listeners");
+    assert!(
+        !core.wants_listeners(),
+        "no rows and nothing running: zero listeners"
+    );
 }
 
 #[test]
 fn a_long_press_blocks_the_browser_context_menu_while_held() {
     let mut f = Fx::new();
     let plain = f.plain;
-    f.commit(|tx| NodeGestures::new().gesture(LongPressConfig::new()).compile().unwrap().write(tx, plain));
+    f.commit(|tx| {
+        NodeGestures::new()
+            .gesture(LongPressConfig::new())
+            .compile()
+            .unwrap()
+            .write(tx, plain)
+    });
     f.touch(Down, 1, 0, [5.0, 5.0], plain);
     assert!(!f.system.lock().blocks_context_menu());
     run_timers(&mut f, 0, 2_000);
     assert!(f.phases(plain).contains(&(0, P::Active)));
-    assert!(f.system.lock().blocks_context_menu(), "the long press owns the menu gesture");
+    assert!(
+        f.system.lock().blocks_context_menu(),
+        "the long press owns the menu gesture"
+    );
     f.touch(Up, 1, 2_100, [5.0, 5.0], plain);
-    assert!(!f.system.lock().blocks_context_menu(), "released with the contact");
+    assert!(
+        !f.system.lock().blocks_context_menu(),
+        "released with the contact"
+    );
 }
 
 #[test]
@@ -318,7 +386,12 @@ fn steady_state_input_runs_without_allocations() {
     f.out.clear();
     let (_, wheels) = count_allocs(|| {
         for i in 0..64 {
-            assert!(f.wheel(if i % 2 == 0 { -3.0 } else { 2.0 }, 4_020 + i, [100.0, 100.0], c));
+            assert!(f.wheel(
+                if i % 2 == 0 { -3.0 } else { 2.0 },
+                4_020 + i,
+                [100.0, 100.0],
+                c
+            ));
             f.out.clear();
         }
     });
