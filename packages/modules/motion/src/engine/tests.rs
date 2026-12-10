@@ -137,7 +137,7 @@ fn reduced_motion_snaps_instant_channels_and_keeps_opt_outs() {
     let keep = spring_spec().reduced_motion_instant(false);
     let mut k = ChannelAnim::start_or_retarget(None, 0.0f32, 1.0, &keep, REDUCE).expect("opt-out animates");
     k.clear_just_started();
-    assert_eq!(k.step(DT, REDUCE).0, false);
+    assert!(!k.step(DT, REDUCE).0);
     let timed = TransitionSpec::all(200).reduced_motion_instant(false);
     assert!(ChannelAnim::start_or_retarget(None, 0.0f32, 1.0, &timed, REDUCE).is_some());
 }
@@ -235,7 +235,7 @@ fn rect_channels_retarget_shift_and_cancel_per_axis() {
     }
     let x_vel = r.axes[0].and_then(|a| a.springs().map(|s| s[0].velocity)).expect("x spring");
     let cur = r.current(next);
-    assert!(r.shift(next, [next[0], next[1] + 30.0, next[2], next[3]]) == false, "y not animating");
+    assert!(!r.shift(next, [next[0], next[1] + 30.0, next[2], next[3]]), "y not animating");
     assert!(r.shift(next, [next[0] - 25.0, next[1], next[2], next[3]]));
     let shifted = r.axes[0].expect("x");
     assert!((shifted.current() - (cur[0] - 25.0)).abs() < 1e-4);
