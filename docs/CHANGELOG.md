@@ -4,7 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-<<<<<<< HEAD
+## `BoxShape` Review Fixes: Squircle Leads, Collapsed Insets, Shared Shape Slots & Shaped Shadows on Every Host (`packages/core/{tables,style,compositor,runtime,host-cxx}`, `packages/backends/{apple,swiftui,qt,gtk,windows}`)
+
+- **Geometry** (`nativeview-tables`): asymmetric squircle corners water-fill each edge's lead budget (radii 20 + 48 on a 100 px edge drew a backwards edge); a rounded polygon inset past its inner width emits nothing instead of an inverted contour; smoothed fillets split central arcs over 90° into two cubics. `BoxShape::Path` ignores `inset_px` (documented) and `nv_box_shape_offsets_exactly` tells hosts when two offsets form a valid ring.
+- **Style / compositor**: `TypedStyle::merge` applies an overlay's `border_radius` / `corner_curve` to an inherited rect `border_shape`; a node's shadow, fill, border, and outline ops share one shape-arena slot (compaction remaps the shared slot once).
+- **host-cxx**: batch chrome binding keeps `font_variations` next to `border_shape` in `ResourceUsers::kCoreSlot`.
+- **Apple**: one paint host per shaped node (outer shadows punched out under the box, solid or gradient fill, inset shadows, inner border) sits behind the children, or as an unmasked sibling below a masked node; overflow clips children to the padding shape; hit-testing reaches overflowing children of an `overflow: visible` shape; outlines no longer hardcode the path tag; `border_shape` is read from `NodeData`.
+- **SwiftUI**: a border that collapses the shape clips children to nothing and skips inset shadows.
+- **Qt / GTK / Windows**: outer and inset shadows follow the `border_shape` path (Qt blurred `QPainterPath`, GTK GSK shadow nodes in place of the rect CSS `box-shadow`, Direct2D effect graphs over shape geometry); Direct2D fills linear and radial gradients on shaped and rounded boxes.
+
+---
+
 ## `nativeview-svg` Figma Illustration Subset & Apple Keynote Module Bento System (`packages/modules/svg`, `examples/nativeview-docs-site`, `packages/framework/docs`, `packages/framework/ui`, `packages/tools/arch-invariants`)
 
 - **`nativeview-svg` Figma Illustration Subset (Slices S1–S5)**: extended `nv.res.svg_picture` (`SVG_PICTURE_CODEC_DESC`) to a 15-op flat word stream supporting multi-stop `<linearGradient>` and `<radialGradient>` (with focal circles, spread modes, and `Affine2D` transforms), dashed strokes (`StrokeDash`), `<clipPath>` scopes (`nonzero` / `evenodd`), and isolated `PushLayer` / `PopLayer` effects (group opacity, `<feGaussianBlur>`, and `<feDropShadow>`), plus compile-time `usvg` lowering and Figma filter-DAG recognition in `nativeview_svg_macros::svg_picture!`. Implemented full op-stream replay across Skia, Web (SSR + DOM with per-node `<defs>` ID scoping), Apple/SwiftUI, C++/GTK4/Qt6/Windows D2D, Android/Compose, and Dart/Flutter. Implemented `core::ops::Mul` for `Affine2D` and resolved Rust 1.98 clippy lints across `packages/modules/svg`.
@@ -36,16 +46,6 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Removed**: `libnv_motion` (`packages/modules/motion/cdylib`), `cxx/include/nv/motion/runtime_hook.hpp`, `nv_motion_install_declarative_hook` / `_vtable` / `_create`, every shell's install call and include path, `NvAppleComponentHost withRuntimeHandle:`, Dart `RuntimeSession.installTickHookPlugin` / `removeTickHook`, Java `installTickHookPlugin` / `removeTickHook` (JNI included), `standard-flutter` / `standard-swift` motion probes, the cross-image settled-exit broadcast (`EXIT_SETTLED_SERVICE`, `settle_exit_event`, `report_exits_to`, `Presence`'s Direct-FFI subscription) and the per-image `ExitToken` salt: the hook now settles exits in the app image's own registry.
 - **Kitchen Sink** registers both hooks from `KitchenSinkModule::install_tick_hooks` (`MotionValues::global()`).
 - **Tests**: runtime `lifecycle::app::tick_hooks` (install at build, demand-driven ticks, a cross-thread wake ticks the hook with no commit, attach / detach destroy the previous app's hooks before dropping it, and a real compiled `cdylib` Gen1 → Gen2 hot reload runs Gen1's hook `destroy` before Gen1's app is destroyed and unloaded, then ticks only Gen2's hook); motion `app_hooks` (an attached app plays transitions, settles presence exits in its own registry, plays layout projection, a value animated from another thread wakes the idle runtime without a render, 120 Hz frames of both hooks allocate nothing, detach unbinds the arena's waker); existing C-ABI motion suites now register through `tick_hook_vtable`.
-=======
-## `BoxShape` Review Fixes: Squircle Leads, Collapsed Insets, Shared Shape Slots & Shaped Shadows on Every Host (`packages/core/{tables,style,compositor,runtime,host-cxx}`, `packages/backends/{apple,swiftui,qt,gtk,windows}`)
-
-- **Geometry** (`nativeview-tables`): asymmetric squircle corners water-fill each edge's lead budget (radii 20 + 48 on a 100 px edge drew a backwards edge); a rounded polygon inset past its inner width emits nothing instead of an inverted contour; smoothed fillets split central arcs over 90° into two cubics. `BoxShape::Path` ignores `inset_px` (documented) and `nv_box_shape_offsets_exactly` tells hosts when two offsets form a valid ring.
-- **Style / compositor**: `TypedStyle::merge` applies an overlay's `border_radius` / `corner_curve` to an inherited rect `border_shape`; a node's shadow, fill, border, and outline ops share one shape-arena slot (compaction remaps the shared slot once).
-- **host-cxx**: batch chrome binding keeps `font_variations` next to `border_shape` in `ResourceUsers::kCoreSlot`.
-- **Apple**: one paint host per shaped node (outer shadows punched out under the box, solid or gradient fill, inset shadows, inner border) sits behind the children, or as an unmasked sibling below a masked node; overflow clips children to the padding shape; hit-testing reaches overflowing children of an `overflow: visible` shape; outlines no longer hardcode the path tag; `border_shape` is read from `NodeData`.
-- **SwiftUI**: a border that collapses the shape clips children to nothing and skips inset shadows.
-- **Qt / GTK / Windows**: outer and inset shadows follow the `border_shape` path (Qt blurred `QPainterPath`, GTK GSK shadow nodes in place of the rect CSS `box-shadow`, Direct2D effect graphs over shape geometry); Direct2D fills linear and radial gradients on shaped and rounded boxes.
->>>>>>> e3f9ad253 (docs: BoxShape review fixes changelog and remaining host paint gaps)
 
 ---
 
