@@ -22,7 +22,7 @@ use nativeview_view::{AnyView, Node, Prop, ReactiveSurface, Text, View};
 use nativeview_web_html_web::register_web_html_systems;
 
 use crate::rich_text_support::{
-    all_by_test_id, ancestor_where, compiled_text, dfs, key_down, mount, paragraph_root_of,
+    web_ssr, all_by_test_id, ancestor_where, compiled_text, dfs, key_down, mount, paragraph_root_of,
     text_node,
 };
 
@@ -260,19 +260,6 @@ fn line_number_gutter_widens_for_four_digit_line_counts() {
     let (wide, narrow) = (gutter(src), gutter(short.to_owned()));
     assert_eq!(narrow, 26.0, "short snippets keep the default gutter");
     assert!(wide > narrow, "4-digit gutter {wide} > {narrow}");
-}
-
-fn web_ssr<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> (String, String) {
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
-        ThemeProvider::new().theme(theme).children(build())
-    });
-    let mut web = WebBackend::new();
-    register_web_html_systems(web.table_registry_mut());
-    install_linking_web(&mut web);
-    surface.commit_to(FrameId(1), &mut web).expect("web commit");
-    let ssr = web.render_ssr(surface.store());
-    (ssr.html, ssr.style_css)
 }
 
 #[test]

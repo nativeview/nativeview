@@ -303,6 +303,8 @@ pub enum DirectiveBlock {
     Cards {
         /// Card entries.
         items: Vec<CardItem>,
+        /// Requested grid column count (`:::cards{cols=3}`); `None` uses the renderer default.
+        cols: Option<u8>,
         /// 1-based starting line number.
         line: usize,
     },

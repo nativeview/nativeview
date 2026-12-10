@@ -1,5 +1,6 @@
 //! Integration test suite for `nativeview-markdown`.
 
+mod cards;
 mod editor;
 mod links_and_layout;
 mod math;

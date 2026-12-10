@@ -250,6 +250,7 @@ fn build_directive(
             }
             DirectiveBlock::Cards {
                 items,
+                cols: attrs.get("cols").and_then(|c| c.trim().parse().ok()),
                 line: line_no,
             }
         }

@@ -2,24 +2,23 @@
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_island::IslandTrigger;
-use nativeview_mdx::{Block, CalloutKind, CardItem, DirectiveBlock, StepItem, TabItem};
+use nativeview_mdx::{Block, CalloutKind, DirectiveBlock, StepItem, TabItem};
 use nativeview_reactive::{provide_context, LocalSignal};
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{AriaRole, FlexWrap, UserSelect};
-use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    link_href_modifier, use_theme, with_pressable_states, TabList, TabPanel, TabTrigger, TabsRoot,
+    use_theme, TabList, TabPanel, TabTrigger, TabsRoot,
 };
 use nativeview_view::{component, AnyView, AriaProps, Node, Prop, Text, View};
 
 use crate::blocks::tasks::task_offsets;
 use crate::blocks::BlocksView;
-use crate::host::{resolve_safe_link, test_id_prefix, try_use_markdown_host_context};
-use crate::html::{focusable_mod, html_data_attrs, html_hard_nav_mod, on_enter};
+use crate::cards::{card_columns, CardsGridView};
+use crate::host::{test_id_prefix, try_use_markdown_host_context};
+use crate::html::html_data_attrs;
 use crate::recipes::{callout_styles, CalloutSlots};
 use crate::theme::callout_tone;
-use crate::view::{dispatch_markdown_link, try_use_markdown_callbacks};
+use crate::view::try_use_markdown_callbacks;
 
 /// Shared demo dispatcher used by both `DirectiveBlock::Demo` and `<LiveDemo />`.
 #[allow(clippy::too_many_arguments)]
@@ -124,9 +123,11 @@ pub fn DirectiveBlockView(
         DirectiveBlock::Steps { items, .. } => {
             AnyView::new(StepsView::new(items, 1, scope_key).task_base(task_base))
         }
-        DirectiveBlock::Cards { items, .. } => {
-            AnyView::new(CardsGridView::new(items, scope_key).task_base(task_base))
-        }
+        DirectiveBlock::Cards { items, cols, .. } => AnyView::new(
+            CardsGridView::new(items, scope_key)
+                .cols(card_columns(cols.map(i64::from)))
+                .task_base(task_base),
+        ),
         DirectiveBlock::Demo {
             id,
             hydrate,
@@ -420,127 +421,6 @@ pub fn StepsView(
                 .gap(14.0),
         )
         .children(step_views)
-}
-
-/// Responsive cards grid shared by `:::cards`, `<Cards>`, and `<Card>`.
-///
-/// A card `href` with an unsafe scheme (`javascript:`, `vbscript:`, non-raster `data:`), raw or
-/// host-rewritten, renders a non-interactive card region without a link target.
-#[component]
-pub fn CardsGridView(
-    /// Card items to display.
-    items: Vec<CardItem>,
-    /// Stable scope key for test IDs.
-    scope_key: String,
-    /// Task checkboxes rendered before these cards in document order.
-    #[prop(default)]
-    task_base: usize,
-) -> impl View {
-    let host = try_use_markdown_host_context();
-    let prefix = test_id_prefix();
-    let bases = task_offsets(task_base, items.iter().map(|i| i.blocks.as_slice()));
-
-    let grid_style = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_row()
-        .gap(12.0)
-        .flex_wrap(FlexWrap::Wrap)
-        .at(MediaQuery::max_width(767), RowPatch::new().flex_col());
-
-    let card_views: Vec<AnyView> = items
-        .into_iter()
-        .zip(bases)
-        .enumerate()
-        .map(|(idx, (card, base))| {
-            let link = card
-                .href
-                .and_then(|raw| resolve_safe_link(host.as_ref(), &raw).map(|r| (raw, r)));
-            let has_href = link.is_some();
-
-            let icon_view = card.icon.map(|icon_txt| {
-                Text(icon_txt).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.body.size)
-                        .color(theme.text.link)
-                })
-            });
-            let desc_view = card.description.map(|desc| {
-                Text(desc).style(move || {
-                    let theme = use_theme();
-                    TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .color(theme.text.secondary)
-                })
-            });
-            let blocks_view = (!card.blocks.is_empty()).then(|| {
-                BlocksView::new(card.blocks, format!("{scope_key}-card-{idx}")).task_base(base)
-            });
-
-            let node = Node::new()
-                .test_id(format!("{prefix}-card-{scope_key}-{idx}"))
-                .aria(AriaProps::new().role(if has_href {
-                    AriaRole::Link
-                } else {
-                    AriaRole::Region
-                }))
-                .style(move || {
-                    let theme = use_theme();
-                    let base_card = TypedStyle::new()
-                        .flex_grow(1.0)
-                        .min_width_px(220.0)
-                        .flex_col()
-                        .gap(6.0)
-                        .padding(14.0)
-                        .radius(10.0)
-                        .bg(theme.surface.base)
-                        .border(1.0, theme.border.default);
-                    if has_href {
-                        with_pressable_states(base_card, &theme, theme.surface.base, false)
-                    } else {
-                        base_card
-                    }
-                })
-                .child(
-                    Node::new()
-                        .style(
-                            TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Center)
-                                .gap(8.0),
-                        )
-                        .child(icon_view)
-                        .child(Text(card.title).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.body.size)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        })),
-                )
-                .child(desc_view)
-                .child(blocks_view);
-
-            let Some((raw, resolved)) = link else {
-                return AnyView::new(node);
-            };
-            let card_host = host.clone();
-            let href = resolved.href.clone();
-            let activate = move || dispatch_markdown_link(card_host.as_ref(), &raw, &href);
-            let press = activate.clone();
-            let node = node
-                .with(focusable_mod())
-                .with(link_href_modifier(resolved.href))
-                .with(html_hard_nav_mod(resolved.is_hard_nav))
-                .on_press(move |_| press());
-            AnyView::new(on_enter(node, activate))
-        })
-        .collect();
-
-    Node::new()
-        .test_id(format!("{prefix}-cards-{scope_key}"))
-        .style(grid_style)
-        .children(card_views)
 }
 
 fn sanitize_tid(raw: &str) -> String {

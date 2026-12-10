@@ -14,6 +14,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod blocks;
+pub mod cards;
 pub mod code_block;
 pub mod components;
 pub mod directives;
@@ -37,7 +38,8 @@ pub use code_block::{
     AmbientCodeHighlighter, CodeBlockView, HighlightedCodeView,
 };
 pub use components::{ComponentBlockView, InlineComponentView};
-pub use directives::{CalloutView, CardsGridView, DirectiveBlockView, StepsView, TabsDirectiveView};
+pub use cards::{split_crate_tag, CardsGridView};
+pub use directives::{CalloutView, DirectiveBlockView, StepsView, TabsDirectiveView};
 pub use editor::{
     active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
     apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,

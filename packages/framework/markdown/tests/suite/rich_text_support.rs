@@ -4,7 +4,10 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_web::WebBackend;
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_linking_web::install_linking_web;
+use nativeview_web_html_web::register_web_html_systems;
 use nativeview_markdown::MarkdownView;
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{TextContent, Typography, UserSelect};
@@ -172,4 +175,18 @@ pub fn key_down(surface: &mut ReactiveSurface, id: NodeId, key: &str) {
         key_code: 0,
     });
     surface.dispatch_events(batch.as_validated());
+}
+
+/// Commits `build()` under a light theme into a [`WebBackend`] and returns `(html, css)` SSR.
+pub fn web_ssr<V: View + 'static>(build: impl FnOnce() -> V + 'static) -> (String, String) {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
+        ThemeProvider::new().theme(theme).children(build())
+    });
+    let mut web = WebBackend::new();
+    register_web_html_systems(web.table_registry_mut());
+    install_linking_web(&mut web);
+    surface.commit_to(FrameId(1), &mut web).expect("web commit");
+    let ssr = web.render_ssr(surface.store());
+    (ssr.html, ssr.style_css)
 }

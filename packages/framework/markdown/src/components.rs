@@ -12,9 +12,8 @@ use nativeview_view::{component, AnyView, Node, Text, View};
 use nativeview_web_html::SemanticElement;
 
 use crate::blocks::BlocksView;
-use crate::directives::{
-    render_demo_block, CalloutView, CardsGridView, StepsView, TabsDirectiveView,
-};
+use crate::cards::{card_columns, CardsGridView};
+use crate::directives::{render_demo_block, CalloutView, StepsView, TabsDirectiveView};
 use crate::host::{test_id_prefix, try_use_markdown_host_context};
 use crate::html::html_semantic;
 
@@ -113,6 +112,7 @@ pub fn ComponentBlockView(
             AnyView::new(StepsView::new(items, start, scope_key).task_base(task_base))
         }
         "Cards" => {
+            let cols = card_columns(prop_int(&comp, "cols"));
             let items: Vec<CardItem> = comp
                 .children
                 .into_iter()
@@ -128,7 +128,11 @@ pub fn ComponentBlockView(
                     _ => None,
                 })
                 .collect();
-            AnyView::new(CardsGridView::new(items, scope_key).task_base(task_base))
+            AnyView::new(
+                CardsGridView::new(items, scope_key)
+                    .cols(cols)
+                    .task_base(task_base),
+            )
         }
         "Card" => {
             let item = CardItem {
@@ -139,7 +143,11 @@ pub fn ComponentBlockView(
                 blocks: comp.children,
                 line: comp.pos.line,
             };
-            AnyView::new(CardsGridView::new(vec![item], scope_key).task_base(task_base))
+            AnyView::new(
+                CardsGridView::new(vec![item], scope_key)
+                    .cols(1)
+                    .task_base(task_base),
+            )
         }
         "LiveDemo" | "Demo" => {
             let id = prop_str(&comp, "id").unwrap_or("demo").to_string();
