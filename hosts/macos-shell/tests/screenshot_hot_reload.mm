@@ -195,7 +195,7 @@ void test_loopback_ws_hot_reload_and_recovery() {
   CHECK([label_text(view, DemoApp::kLabel) isEqualToString:@"Clicks: 1"]);
 
   // Secondary window (surfaceId 2) must NOT receive `launchProps` on Tier-2 DylibReload.
-  RCTNvMacComponentView *secondaryView =
+  NvAppKitSurfaceView *secondaryView =
       [wm openWindowWithSurfaceId:2u title:@"Secondary" frame:NSMakeRect(0, 0, 320, 200) present:NO];
   CHECK(secondaryView != nil);
   CHECK([secondaryView.nvHost attachModule:sharedMod.handle() surfaceId:2u surfaceKey:@"flyout" initialProps:nil error:&err]);
