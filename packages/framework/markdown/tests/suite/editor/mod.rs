@@ -7,4 +7,5 @@ mod highlight;
 mod input;
 mod keyboard;
 mod ops;
+mod preview_tasks;
 mod smart;

@@ -53,7 +53,7 @@ impl TokenPaletteId {
 /// Compact 2-byte semantic color slot binding (`Copy`, zero heap allocations).
 ///
 /// Bit layout:
-/// - bits `0..=6`: built-in semantic role index (`0..44`), or `0x7F` for [`Self::NONE`]
+/// - bits `0..=6`: built-in semantic role index (`0..45`), or `0x7F` for [`Self::NONE`]
 /// - bit `7`: `1` when an explicit alpha multiplier is encoded in bits `8..=15`
 /// - bits `8..=15`: alpha multiplier `0..=255` (`(alpha * 255.0).round()`) when bit `7` is set
 #[repr(transparent)]
@@ -205,7 +205,7 @@ pub struct TokenPalette {
     pub parent: Option<TokenPaletteId>,
     /// Monotonic revision bumped whenever [`Self::colors`] changes.
     pub epoch: u64,
-    /// Dense 44-entry semantic color table.
+    /// Dense 45-entry semantic color table.
     pub colors: [ColorRgba; SEMANTIC_COLOR_COUNT],
     /// Sanitized ASCII `[A-Za-z0-9_-]` value emitted in `data-nv-theme="<attr_id>"` for nested
     /// scopes (empty for [`TokenPaletteId::ROOT`]).

@@ -119,9 +119,11 @@ pub(crate) fn handle_key_down(
             .union(EventFlags::MOD_ALT)
             .union(EventFlags::MOD_SHIFT),
     );
+    // Only unmodified `Tab` / `Enter` insert text by host default; `Shift+Tab` moves focus and
+    // `Cmd/Ctrl+Enter` submits, so those never arm the echo guard.
     let inserts = match key {
-        "Tab" => TAB_INSERTS,
-        "Enter" => ENTER_INSERTS,
+        "Tab" if plain => TAB_INSERTS,
+        "Enter" if plain => ENTER_INSERTS,
         _ => &[],
     };
     state.key_command(inserts, |s| {

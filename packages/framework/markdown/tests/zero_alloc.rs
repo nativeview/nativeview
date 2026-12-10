@@ -90,6 +90,12 @@ fn adversarial_unclosed_delimiter_lines_do_not_allocate() {
         format!("* {}", "` ".repeat(2_000)),
         format!("**{}", "*a _b ~c [d `".repeat(500)),
         "![x](".repeat(2_000),
+        "[![x](".repeat(2_000),
+        "[`a` ![b](c) ".repeat(1_000),
+        format!("[a]({}", "b(".repeat(2_000)),
+        "[a](b(c)d ".repeat(1_000),
+        format!("{}x", "`".repeat(5_000)),
+        (64..300).map(|n| "`".repeat(n) + " ").collect(),
     ];
     for line in &lines {
         let carets = [0, line.len() / 2, line.len()]
@@ -101,6 +107,47 @@ fn adversarial_unclosed_delimiter_lines_do_not_allocate() {
         });
         assert_eq!(allocs, 0, "{}...", &line[..16]);
     }
+}
+
+#[test]
+fn badge_links_balanced_destinations_and_deep_opener_stacks_do_not_allocate() {
+    let text = format!(
+        "{}\n[![badge](https://x.com/b.svg)](https://example.com) [`arr[0]`](https://e.com) \
+         [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) {}**bold**\n",
+        doc(1_024),
+        "*a ".repeat(40),
+    );
+    let probe = |needle: &str| {
+        let at = text.rfind(needle).unwrap() + 1;
+        TextSelection::collapsed(at as u32)
+    };
+    let sels = [
+        probe("badge"),
+        probe("arr"),
+        probe("Rust"),
+        probe("language"),
+        probe("bold"),
+    ];
+    let (got, allocs) = count_allocs(|| {
+        sels.map(|sel| {
+            let f = black_box(active_markdown_formats(black_box(&text), sel));
+            (f.link, f.bold)
+        })
+    });
+    assert_eq!(
+        allocs, 0,
+        "active_markdown_formats allocated {allocs} times"
+    );
+    assert_eq!(
+        got,
+        [
+            (true, false),
+            (true, false),
+            (true, false),
+            (true, false),
+            (false, true)
+        ]
+    );
 }
 
 #[test]

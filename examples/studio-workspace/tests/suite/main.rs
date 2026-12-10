@@ -11,30 +11,6 @@ mod common;
 mod direct_services;
 
 mod app;
-#[cfg(all(
-    feature = "filesystem",
-    feature = "secure-store",
-    not(target_arch = "wasm32")
-))]
-mod direct_filesystem;
-#[cfg(all(
-    feature = "filesystem",
-    feature = "secure-store",
-    not(target_arch = "wasm32")
-))]
-mod direct_host_lifecycle;
-#[cfg(all(
-    feature = "filesystem",
-    feature = "secure-store",
-    not(target_arch = "wasm32")
-))]
-mod direct_keychain;
-#[cfg(all(
-    feature = "filesystem",
-    feature = "secure-store",
-    not(target_arch = "wasm32")
-))]
-mod direct_linking;
 mod docs_markdown;
 mod host_env;
 mod layout;

@@ -228,6 +228,38 @@ fn controlled_rejections_leave_no_history_and_normalizations_record_one_step() {
 }
 
 #[test]
+fn modified_enter_and_shift_tab_never_arm_the_echo_guard_across_controlled_clears() {
+    for (key, flags) in [
+        ("Enter", super::harness::PRIMARY),
+        ("Tab", EventFlags::MOD_SHIFT),
+    ] {
+        let sig: Rc<RefCell<Option<LocalSignal<String>>>> = Rc::default();
+        let s = Rc::clone(&sig);
+        let mut h = Harness::new(move || {
+            let value = LocalSignal::new("draft".to_owned());
+            *s.borrow_mut() = Some(value);
+            MarkdownInput::new()
+                .value(move || Some(value.get()))
+                .id_prefix("ed".to_owned())
+                .on_change(move |next: String| value.set(next))
+                .on_submit(move |_: String| value.set(String::new()))
+        });
+        h.select(caret(5));
+        h.key(key, flags);
+        // The parent clears the controlled value (as `on_submit` does for Enter).
+        let value = sig.borrow().expect("value signal");
+        h.run(|| value.set(String::new()));
+        h.commit();
+        assert_eq!(h.row().0, "");
+        // A soft keyboard then inserts a newline / tab natively without a key event.
+        h.type_text("\n", caret(1));
+        assert_eq!(h.row().0, "\n", "`{key}` with {flags:?} left no stale echo");
+        h.type_text("\n\t", caret(2));
+        assert_eq!(h.row().0, "\n  ", "a native tab indents");
+    }
+}
+
+#[test]
 fn read_only_controlled_editors_roll_every_edit_back() {
     let mut h = Harness::new(|| {
         MarkdownInput::new()

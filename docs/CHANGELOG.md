@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Markdown Slices 3–5 Re-check Fixes: Shared Task Walker, Link Scanning & Echo Guard (`packages/framework/markdown`, `examples/studio-workspace`)
+
+- **One task walker**: `toggle_task_checkbox` and the `MarkdownView` checkbox numbering share `blocks::tasks::visit_tasks`, which descends only into rendered children (`<Tab>` / `<Step>` / `<Card>` of their containers, demo fallbacks only without a `MarkdownHostContext`). Tasks are addressed by `(line, occurrence on the line)`, so `- [ ] - [x] nested` toggles each checkbox independently. `MarkdownInput` previews number demos with the host context of their scope.
+- **Link scanning** (`editor/scan.rs`): link labels may contain code spans and images (`[![badge](b.svg)](url)`, `` [`arr[0]`](url) ``), destinations balance parentheses up to depth 32 (`.../Rust_(programming_language))`), and `Cmd/Ctrl+K` unwraps all of them without leftover brackets. Emphasis openers beyond the 32-entry stack evict the oldest one; backtick runs up to 1000 (`cmark`'s limit) are indexed exactly, so closer lookups stay O(1). Floods of 100k openers run in linear time and `active_markdown_formats` still allocates nothing.
+- **Echo guard**: only unmodified `Tab` / `Enter` arm the host-insertion echo guard; commands and controlled value changes disarm it, so a native newline after `Cmd/Ctrl+Enter` submit plus a controlled clear is applied.
+- **Placement**: Studio's Direct-FFI tests live in `tests/suite/direct_services/` (harness split into `host.rs`), and Motion Web's `projection.rs` / `projection_tests.rs` and `waapi_value/tests.rs` moved to `projection/{mod,tests}.rs` and `waapi_value/tests/mod.rs`, fixing `[INV:no-flat-dir-clutter]`.
+
+---
+
 ## Flutter Notifications v2 Parity — Wire-Encoded Channels, Event Streams & Showcases (`packages/modules/notifications/{flutter,dart,example}`)
 
 - **Full v2 surface in Flutter**: `FlutterNotificationsAdapter` exposes all 17 `NotificationsSpec` operations as `*Async` methods (capabilities, permission, schedule / show with triggers, actions, inline reply, attachments, URL, channel, metadata, badge; cancel; pending / delivered listings; channels; badge; foreground presentation; push register / unregister / current; event and push polling) on Android, iOS, and macOS. Sync adapter methods serve caches (`primeCache`) and dispatch writes in the background; `PollBuffer` keeps sync + async polling exactly-once and FIFO.

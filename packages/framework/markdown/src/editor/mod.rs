@@ -49,6 +49,7 @@ pub use tasks::toggle_task_checkbox;
 
 use nativeview_ui::recipes::merge_slot_and_class;
 
+use crate::blocks::tasks::demo_fallback_rendered;
 use crate::recipes::{
     MarkdownInputRecipe, MarkdownInputRecipeProps, MarkdownInputRecipeSlots, MarkdownInputSlots,
     try_use_markdown_recipe_theme,
@@ -56,6 +57,7 @@ use crate::recipes::{
 use crate::view::{MarkdownCallbacks, MarkdownView};
 use mentions::{Mentions, active_descendant, mention_listbox};
 use state::EditorState;
+use tasks::toggle_task_checkbox_with_demo_fallback;
 use toolbar::{ToolbarClasses, toolbar};
 
 /// Display layout mode for [`MarkdownInput`].
@@ -330,10 +332,12 @@ pub fn MarkdownInput(
     let preview_callbacks = {
         let mut cbs = callbacks.unwrap_or_default();
         let app_toggle = cbs.on_toggle_task.take();
+        // The preview numbers its checkboxes under this scope's host context.
+        let demo_fallback = demo_fallback_rendered();
         cbs.on_toggle_task = Some(Rc::new(move |index: usize, checked: bool| {
-            let toggled = state
-                .text
-                .with_untracked(|t| toggle_task_checkbox(t, index, checked));
+            let toggled = state.text.with_untracked(|t| {
+                toggle_task_checkbox_with_demo_fallback(t, index, checked, demo_fallback)
+            });
             if let Some(text) = toggled {
                 // Same-length edit: the selection stays valid.
                 let selection = state.selection.peek().clamp(&text);

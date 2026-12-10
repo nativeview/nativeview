@@ -1,6 +1,6 @@
 //! Studio Slice 1 Direct-FFI `nativeview-linking`: the queued launch URL, live URL events, and the external URL guard.
 
-use crate::direct_services::*;
+use super::*;
 
 #[test]
 fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_without_duplicates() {

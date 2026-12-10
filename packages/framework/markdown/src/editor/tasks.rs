@@ -1,40 +1,8 @@
 //! [`toggle_task_checkbox`]: flips the `n`-th GFM task item's checkbox in Markdown source.
 
-use nativeview_mdx::{Block, DirectiveBlock, Frontmatter, parse_markdown_body};
+use nativeview_mdx::{Frontmatter, parse_markdown_body};
 
-/// Visits the 1-based source line of every GFM task item in `blocks`, including items nested
-/// inside lists, blockquotes, directives, and MDX components.
-pub(crate) fn visit_task_lines(blocks: &[Block], f: &mut impl FnMut(usize)) {
-    for block in blocks {
-        match block {
-            Block::List { items, .. } => {
-                for item in items {
-                    if item.checked.is_some() {
-                        f(item.line);
-                    }
-                    visit_task_lines(&item.blocks, f);
-                }
-            }
-            Block::Blockquote { blocks, .. }
-            | Block::Directive(
-                DirectiveBlock::Callout { blocks, .. }
-                | DirectiveBlock::Demo { blocks, .. }
-                | DirectiveBlock::Custom { blocks, .. },
-            ) => visit_task_lines(blocks, f),
-            Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
-                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
-            }
-            Block::Directive(DirectiveBlock::Steps { items, .. }) => {
-                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
-            }
-            Block::Directive(DirectiveBlock::Cards { items, .. }) => {
-                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
-            }
-            Block::Component(comp) => visit_task_lines(&comp.children, f),
-            _ => {}
-        }
-    }
-}
+use crate::blocks::tasks::visit_tasks;
 
 /// Sets the checkbox of the `task_index`-th task list item (zero-based, document order,
 /// including ordered items and items nested in lists, blockquotes, and directives) to
@@ -46,18 +14,41 @@ pub(crate) fn visit_task_lines(blocks: &[Block], f: &mut impl FnMut(usize)) {
 /// state.
 #[must_use]
 pub fn toggle_task_checkbox(source: &str, task_index: usize, checked: bool) -> Option<String> {
+    toggle_task_checkbox_with_demo_fallback(source, task_index, checked, true)
+}
+
+/// [`toggle_task_checkbox`] numbering tasks like a [`crate::MarkdownView`] that renders
+/// `:::demo` / `<LiveDemo>` fallback blocks only when `demo_fallback` is set (no
+/// [`crate::MarkdownHostContext`] renders the demos).
+pub(crate) fn toggle_task_checkbox_with_demo_fallback(
+    source: &str,
+    task_index: usize,
+    checked: bool,
+    demo_fallback: bool,
+) -> Option<String> {
     let parsed = parse_markdown_body(source, 1, &Frontmatter::default(), "");
-    let mut lines = Vec::new();
-    visit_task_lines(&parsed.blocks, &mut |line| lines.push(line));
-    lines.sort_unstable();
-    let line = *lines.get(task_index)?;
+    // Tasks sharing a source line (`- [ ] - [x] nested`) are visited consecutively, so the
+    // target's occurrence on its line is the length of the same-line run ending at it.
+    let (mut seen, mut run, mut target) = (0usize, (0usize, 0usize), None);
+    visit_tasks(&parsed.blocks, demo_fallback, &mut |item| {
+        run = if seen > 0 && run.0 == item.line {
+            (item.line, run.1 + 1)
+        } else {
+            (item.line, 0)
+        };
+        if seen == task_index {
+            target = Some(run);
+        }
+        seen += 1;
+    });
+    let (line, occurrence) = target?;
     let start = source
         .split_inclusive('\n')
         .take(line.saturating_sub(1))
         .map(str::len)
         .sum::<usize>();
     let text = source[start..].split('\n').next().unwrap_or_default();
-    let (state, was) = checkbox_state(text)?;
+    let (state, was) = checkbox_state(text, occurrence)?;
     if was == checked {
         return None;
     }
@@ -69,10 +60,10 @@ pub fn toggle_task_checkbox(source: &str, task_index: usize, checked: bool) -> O
     Some(out)
 }
 
-/// `(state_byte_offset, checked)` of the task checkbox on a task item's first line: the first
-/// `[ ]` / `[x]` / `[X]` after the blockquote markers and list markers (`-`, `*`, `+`, `N.`,
-/// `N)`) followed by spaces or tabs.
-fn checkbox_state(line: &str) -> Option<(usize, bool)> {
+/// `(state_byte_offset, checked)` of the `occurrence`-th (zero-based) task checkbox on a task
+/// item's first line: the `[ ]` / `[x]` / `[X]` markers in the leading run of blockquote markers,
+/// list markers (`-`, `*`, `+`, `N.`, `N)`), and checkboxes separated by spaces or tabs.
+fn checkbox_state(line: &str, mut occurrence: usize) -> Option<(usize, bool)> {
     let bytes = line.as_bytes();
     let ws = |mut i: usize| {
         while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
@@ -93,11 +84,16 @@ fn checkbox_state(line: &str) -> Option<(usize, bool)> {
                 i = ws(d + 1);
             }
             b'[' if bytes.get(i + 2) == Some(&b']') => {
-                return match bytes[i + 1] {
-                    b' ' => Some((i + 1, false)),
-                    b'x' | b'X' => Some((i + 1, true)),
-                    _ => None,
+                let was = match bytes[i + 1] {
+                    b' ' => false,
+                    b'x' | b'X' => true,
+                    _ => return None,
                 };
+                if occurrence == 0 {
+                    return Some((i + 1, was));
+                }
+                occurrence -= 1;
+                i = ws(i + 3);
             }
             _ => return None,
         }

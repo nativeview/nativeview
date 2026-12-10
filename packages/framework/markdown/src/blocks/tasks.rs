@@ -7,7 +7,7 @@
 //! the demo), so indices are `0, 1, 2, ...` in document order independent of source lines, and
 //! every `MarkdownView` / `StreamingMarkdownView` starts its own numbering at `0`.
 
-use nativeview_mdx::{Block, DirectiveBlock};
+use nativeview_mdx::{Block, DirectiveBlock, ListItem};
 
 use crate::components::rendered_component_children;
 use crate::host::try_use_markdown_host_context;
@@ -27,46 +27,54 @@ pub(crate) fn demo_fallback_rendered() -> bool {
 
 /// Number of task checkboxes rendered for `blocks`.
 pub(crate) fn count_tasks(blocks: &[Block], demo_fallback: bool) -> usize {
-    blocks.iter().map(|b| block_tasks(b, demo_fallback)).sum()
+    let mut n = 0;
+    visit_tasks(blocks, demo_fallback, &mut |_| n += 1);
+    n
 }
 
-fn block_tasks(block: &Block, demo_fallback: bool) -> usize {
-    let nested = |blocks: &[Block]| count_tasks(blocks, demo_fallback);
-    match block {
-        Block::List { items, .. } => items
-            .iter()
-            .map(|item| usize::from(item.checked.is_some()) + nested(&item.blocks))
-            .sum(),
-        Block::Blockquote { blocks, .. }
-        | Block::Directive(
-            DirectiveBlock::Callout { blocks, .. } | DirectiveBlock::Custom { blocks, .. },
-        ) => nested(blocks),
-        Block::Directive(DirectiveBlock::Demo { blocks, .. }) => {
-            if demo_fallback {
-                nested(blocks)
-            } else {
-                0
+/// Visits every rendered GFM task item of `blocks` in document order (the order renderers number
+/// their checkboxes), descending exactly into the subtrees that render: only `<Tab>` / `<Step>` /
+/// `<Card>` children of `<Tabs>` / `<Steps>` / `<Cards>`, and demo fallbacks only when
+/// `demo_fallback` is set.
+pub(crate) fn visit_tasks(blocks: &[Block], demo_fallback: bool, f: &mut impl FnMut(&ListItem)) {
+    for block in blocks {
+        match block {
+            Block::List { items, .. } => {
+                for item in items {
+                    if item.checked.is_some() {
+                        f(item);
+                    }
+                    visit_tasks(&item.blocks, demo_fallback, f);
+                }
             }
+            Block::Blockquote { blocks, .. }
+            | Block::Directive(
+                DirectiveBlock::Callout { blocks, .. } | DirectiveBlock::Custom { blocks, .. },
+            ) => visit_tasks(blocks, demo_fallback, f),
+            Block::Directive(DirectiveBlock::Demo { blocks, .. }) => {
+                if demo_fallback {
+                    visit_tasks(blocks, demo_fallback, f);
+                }
+            }
+            Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
+                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+            }
+            Block::Directive(DirectiveBlock::Steps { items, .. }) => {
+                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+            }
+            Block::Directive(DirectiveBlock::Cards { items, .. }) => {
+                items.iter().for_each(|i| visit_tasks(&i.blocks, demo_fallback, f));
+            }
+            Block::Component(comp) => rendered_component_children(comp, demo_fallback)
+                .into_iter()
+                .for_each(|children| visit_tasks(children, demo_fallback, f)),
+            Block::Heading { .. }
+            | Block::Paragraph { .. }
+            | Block::CodeBlock(_)
+            | Block::Math { .. }
+            | Block::Table { .. }
+            | Block::ThematicBreak { .. } => {}
         }
-        Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
-            items.iter().map(|i| nested(&i.blocks)).sum()
-        }
-        Block::Directive(DirectiveBlock::Steps { items, .. }) => {
-            items.iter().map(|i| nested(&i.blocks)).sum()
-        }
-        Block::Directive(DirectiveBlock::Cards { items, .. }) => {
-            items.iter().map(|i| nested(&i.blocks)).sum()
-        }
-        Block::Component(comp) => rendered_component_children(comp, demo_fallback)
-            .into_iter()
-            .map(nested)
-            .sum(),
-        Block::Heading { .. }
-        | Block::Paragraph { .. }
-        | Block::CodeBlock(_)
-        | Block::Math { .. }
-        | Block::Table { .. }
-        | Block::ThematicBreak { .. } => 0,
     }
 }
 

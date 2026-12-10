@@ -1,6 +1,6 @@
 //! Studio Slice 1 Direct-FFI host lifecycle: real `CAbiAppAdapter` round trip, unbind / host swap cleanup, and idempotent rebinds.
 
-use crate::direct_services::*;
+use super::*;
 
 nativeview_engine::export_nv_app!(StudioWorkspaceModule, symbol = nv_studio_cabi_direct_test_iface);
 

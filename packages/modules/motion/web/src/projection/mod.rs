@@ -19,6 +19,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod dom;
+#[cfg(test)]
+mod tests;
 
 use std::fmt::Write as _;
 use std::sync::Mutex;

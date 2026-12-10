@@ -296,6 +296,25 @@ fn toggle_task_checkbox_skips_fenced_code_and_counts_nested_items() {
         toggle_task_checkbox("- [ ] 🚀\r\n- [ ] b", 1, true).as_deref(),
         Some("- [ ] 🚀\r\n- [x] b")
     );
+    // Same-line nested tasks toggle their own checkbox.
+    let same = "- [ ] - [x] nested\n- [ ] after";
+    assert_eq!(
+        toggle_task_checkbox(same, 1, false).as_deref(),
+        Some("- [ ] - [ ] nested\n- [ ] after")
+    );
+    assert_eq!(
+        toggle_task_checkbox(same, 0, true).as_deref(),
+        Some("- [x] - [x] nested\n- [ ] after")
+    );
+    assert_eq!(
+        toggle_task_checkbox(same, 2, true).as_deref(),
+        Some("- [ ] - [x] nested\n- [x] after")
+    );
+    assert_eq!(toggle_task_checkbox(same, 0, false), None, "already open");
+    assert_eq!(
+        toggle_task_checkbox("> 1. [ ] * [ ] + [X] deep", 2, false).as_deref(),
+        Some("> 1. [ ] * [ ] + [ ] deep")
+    );
 }
 
 #[test]

@@ -34,8 +34,6 @@ mod waapi_dom;
 mod tests;
 #[cfg(test)]
 mod keyframes_tests;
-#[cfg(test)]
-mod projection_tests;
 
 pub use keyframes::{
     compile_animations, compile_starting_style, starting_style_decls, CompiledAnimationRule,

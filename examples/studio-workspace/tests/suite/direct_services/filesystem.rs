@@ -1,6 +1,6 @@
 //! Studio Slice 1 Direct-FFI `nativeview-filesystem` Markdown import/save: async busy guard, cancellation, size limits, and fallbacks.
 
-use crate::direct_services::*;
+use super::*;
 
 #[test]
 fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadlock() {

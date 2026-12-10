@@ -1,6 +1,6 @@
 //! Studio Slice 1 Direct-FFI `nativeview-secure-store` Keychain row: zero startup probe, save/load/clear, and error paths.
 
-use crate::direct_services::*;
+use super::*;
 
 #[test]
 fn keychain_zero_startup_probe_masked_save_load_clear_and_zero_plaintext_leak() {

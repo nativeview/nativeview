@@ -89,6 +89,77 @@ fn link_labels_are_their_own_scope_and_images_are_not_links() {
 }
 
 #[test]
+fn link_labels_hold_images_and_code_and_destinations_balance_parentheses() {
+    let badge = "x [![badge](https://x.com/b.svg)](https://example.com) y";
+    let f = at(badge, "badge");
+    assert!(f.link, "{f:?}");
+    assert!(at(badge, "example").link, "caret in the destination");
+    let off = apply_markdown_format(badge, caret(badge.find("badge").unwrap() + 1), A::Link);
+    assert_eq!(off.text, "x ![badge](https://x.com/b.svg) y");
+
+    let code = "[`arr[0]`](https://example.com)";
+    let f = at(code, "arr");
+    assert!(f.link && f.inline_code, "{f:?}");
+    let off = apply_markdown_format(code, caret(3), A::Link);
+    assert_eq!(off.text, "`arr[0]`");
+    // A code span that crosses `]` hides it: no link.
+    assert!(!at("[a`b](u) `c", "a").link);
+
+    let rust = "see [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)) now";
+    assert!(at(rust, "Rust").link);
+    assert!(at(rust, "language").link, "caret inside the inner parentheses");
+    assert!(!at(rust, "now").link, "the link ends at the outer `)`");
+    let off = apply_markdown_format(rust, caret(rust.find("Rust").unwrap() + 1), A::Link);
+    assert_eq!(off.text, "see Rust now");
+    // Escaped parentheses do not count; whitespace ends the destination (titles).
+    let esc = "[e](a\\(b) c";
+    let off = apply_markdown_format(esc, caret(1), A::Link);
+    assert_eq!(off.text, "e c");
+    let titled = "[t](https://u.rs \"The (U) title\") z";
+    assert!(at(titled, "t]").link && !at(titled, "z").link);
+    let angle = "[a](<my url>) z";
+    assert_eq!(apply_markdown_format(angle, caret(1), A::Link).text, "a z");
+    // Unbalanced or over-nested destinations are not links.
+    assert!(!at("[u](a(b c", "u").link);
+    let deep = format!("[d]({}x{})", "(".repeat(33), ")".repeat(34));
+    assert!(!at(&deep, "d").link);
+    let ok = format!("[d]({}x{})", "(".repeat(32), ")".repeat(33));
+    assert!(at(&ok, "d").link);
+    // A nested image may not itself hold brackets.
+    assert!(!at("[![a[b]](i)](u)", "a").link);
+}
+
+#[test]
+fn emphasis_openers_beyond_the_stack_evict_the_oldest_and_long_backtick_runs_pair_exactly() {
+    for n in [32, 40, 200] {
+        let t = format!("{}**bold**", "*a ".repeat(n));
+        assert!(at(&t, "bold").bold, "{n} unclosed openers before `**bold**`");
+    }
+    let t = format!("{}*it*", "_x ".repeat(100));
+    assert!(at(&t, "it*").italic);
+
+    for n in [63, 64, 65, 300, 1000] {
+        let fence = "`".repeat(n);
+        let t = format!("{fence} x {fence} y");
+        assert!(at(&t, "x").inline_code, "run of {n}");
+        assert!(!at(&t, "y").inline_code, "run of {n}");
+        // A longer run with the same 64+ length class does not close it.
+        let t = format!("{fence} x {fence}` y");
+        assert!(!at(&t, "x").inline_code, "run of {n} vs {}", n + 1);
+    }
+    // Runs longer than `cmark`'s 1000-backtick limit stay literal.
+    let fence = "`".repeat(1001);
+    assert!(!at(&format!("{fence} x {fence}"), "x").inline_code);
+    // Many distinct unclosed long runs stay correct (and linear).
+    let mut t = String::new();
+    for n in 64..400 {
+        t.push_str(&"`".repeat(n));
+        t.push_str(" *a* ");
+    }
+    assert!(at(&t, "a*").italic);
+}
+
+#[test]
 fn italic_toggle_inside_fenced_code_never_unwraps() {
     let t = "```\nlet x = *a*;\n```";
     let i = t.find("a*").unwrap();
@@ -118,6 +189,19 @@ fn adversarial_unclosed_delimiters_stay_correct() {
     assert!(!active_markdown_formats(&stars, caret(1)).italic);
     let mixed = format!("**{}x**", "_[`".repeat(1000));
     assert!(active_markdown_formats(&mixed, caret(mixed.len() - 3)).bold);
+    // Linear-time floods (a quadratic scan would take minutes at these sizes).
+    for line in [
+        format!("[a]({}", "b(".repeat(100_000)),
+        "[a](b(c)d ".repeat(30_000),
+        "[![x](".repeat(50_000),
+        "[`a` ![b](c) ".repeat(20_000),
+        (64..1000).map(|n| "`".repeat(n) + " *a* ").collect(),
+        format!("{}**b**", "*a ".repeat(100_000)),
+    ] {
+        let end = caret(line.len());
+        let f = active_markdown_formats(&line, end);
+        assert!(!f.link && !f.inline_code, "{}...", &line[..12]);
+    }
 }
 
 #[test]

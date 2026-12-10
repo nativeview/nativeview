@@ -87,6 +87,8 @@ impl EditorState {
         if self.text.with_untracked(|t| *t == value) {
             return;
         }
+        // A pending key echo refers to the replaced text.
+        self.disarm_echo();
         let sel = self.selection.peek().clamp(&value);
         self.adopt(value, sel);
     }
@@ -162,6 +164,7 @@ impl EditorState {
 
     /// Records `edit` as an Undo step, pushes text + selection to the host, and notifies.
     pub(crate) fn commit(self, edit: MarkdownEdit) {
+        self.disarm_echo();
         self.apply(edit, MarkdownEditKind::Command, true);
     }
 
@@ -239,6 +242,11 @@ impl EditorState {
     /// Starts a `KeyDown`: drops the caret pin and any pending key echo.
     pub(crate) fn key_down(self) {
         self.unpin();
+        self.disarm_echo();
+    }
+
+    /// Drops any pending key echo.
+    fn disarm_echo(self) {
         if self.echo.with_untracked(Option::is_some) {
             self.echo.set(None);
         }
