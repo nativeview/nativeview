@@ -1,15 +1,61 @@
-//! Native desktop menu bar, context menu, and system tray capability
-//! (`NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `SLOT_DESKTOP_MENU`) backed by
-//! `src/spec.rs`.
+//! Native desktop menu bars, per-window menus, non-blocking context menus, system tray / status
+//! bar icons, and zero-allocation keyboard shortcut parsing and matching for Native View Engine.
 //!
-//! Zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies (`[INV:desktop-zero-gtk3-muda-tray-icon]`).
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch,
-//! wire-free Direct-First C-ABI ops ([`NvModDesktopMenuHostOps`] / [`DirectDesktopMenuClient`]),
-//! deterministic [`MemoryDesktopMenu`] for tests & SSR, strict ingress DAG validation ([`validate`]),
-//! zero-allocation shortcut parsing/matching ([`accelerator`]), and opt-in OS `NativeDesktopMenu`
-//! (behind feature `native`).
+//! Zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies.
+//!
+//! ## Platform backends
+//!
+//! | Platform | Implementation |
+//! | :--- | :--- |
+//! | macOS | AppKit `NSMenu` / `NSStatusItem` (app menu bar, context menus, tray icons, live tray titles, anchor rects) |
+//! | Windows | Win32 `HMENU` / `TrackPopupMenuEx` / `Shell_NotifyIconW` (per-window menu bar, context menus, DPI-aware tray icons, anchor rects) |
+//! | Linux (Rust `native` feature) | GIO D-Bus `StatusNotifierItem` + `com.canonical.dbusmenu` (system tray and tray menu) |
+//! | Linux GTK4 / Qt 6 hosts | `GMenu` / `GtkPopoverMenu` / SNI (GTK4) and `QMenuBar` / `QMenu` / `QSystemTrayIcon` (Qt 6) |
+//! | Web | `nativeview-desktop-menu-web` (validates inputs and reports all capabilities as unsupported) |
+//! | Tests & SSR | [`MemoryDesktopMenu`] |
+//!
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_desktop_menu::{
+//!     DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, MenuItemPatch, PredefinedMenuRole,
+//! };
+//!
+//! let backend = MemoryDesktopMenu::new();
+//! let tree = MenuBuilder::new()
+//!     .submenu(1, "File", |m| {
+//!         m.action(10, "Save", "CmdOrCtrl+S")
+//!             .separator(11)
+//!             .predefined(12, PredefinedMenuRole::Quit)
+//!     })
+//!     .build()
+//!     .expect("valid menu tree");
+//!
+//! backend.set_app_menu(tree.into_items()).expect("set app menu");
+//! backend
+//!     .update_item(MenuItemPatch {
+//!         item_id: 10,
+//!         label: Some("Save Changes".to_owned()),
+//!         enabled: Some(true),
+//!         checked: None,
+//!     })
+//!     .expect("patch item");
+//! assert_eq!(backend.app_menu()[1].label, "Save Changes");
+//! ```
+//!
+//! Full guides live in `packages/modules/desktop-menu/docs/`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/context-menus-and-tray.mdx")]
+    mod context_menus_and_tray {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}
 
 pub mod c_abi;
 pub mod spec;

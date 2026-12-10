@@ -1,0 +1,166 @@
+---
+title: "Context Menus & System Tray"
+description: "Show non-blocking native context menus, create multi-DPI system tray icons, handle split left/right clicks, query anchor rects for flyout popovers, and patch live tray state."
+order: 2
+---
+
+# Context Menus & System Tray
+
+## Native Context Menus
+
+Call `show_context_menu` with a `ContextMenuRequest` to open a non-blocking OS popup menu at logical `(x, y)` coordinates relative to `surface_id` (pass `surface_id: 0` to anchor at the current pointer or active status window).
+
+- `request_id` must be non-zero; use a monotonic counter so you can correlate `DesktopMenuEvent::ContextMenuClosed { request_id }`.
+- `x` and `y` must be finite floats.
+- `items` follows the same `MenuBuilder` validation rules as menu bars.
+- Selecting an item emits `DesktopMenuEvent::MenuAction` with `source: MenuEventSource::ContextMenu`, followed by `DesktopMenuEvent::ContextMenuClosed`. Dismissing the menu without choosing an item emits only `ContextMenuClosed`.
+
+```rust
+use nativeview_desktop_menu::{
+    ContextMenuRequest, DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder,
+};
+
+let backend = MemoryDesktopMenu::new();
+let caps = backend.capabilities().expect("capabilities");
+
+if caps.has_native_context_menu {
+    let items = MenuBuilder::new()
+        .action(200, "Inspect Element", "")
+        .action(201, "Copy Link", "CmdOrCtrl+C")
+        .separator(202)
+        .submenu(203, "Export", |m| {
+            m.action(204, "PNG", "").action(205, "SVG", "")
+        })
+        .build_items()
+        .expect("valid context menu");
+
+    backend
+        .show_context_menu(ContextMenuRequest {
+            request_id: 1,
+            surface_id: 42,
+            x: 180.0,
+            y: 96.0,
+            items,
+        })
+        .expect("show context menu");
+
+    assert_eq!(backend.context_requests().len(), 1);
+}
+```
+
+<Callout kind="info" title="Fallback when native context menus are unavailable">
+On platforms where `has_native_context_menu` is `false` (such as Web or the standalone Linux GIO SNI backend), `show_context_menu` returns `NvModStatus::Unsupported`. Check `capabilities().has_native_context_menu` and render an in-app popover menu when it is `false`.
+</Callout>
+
+## System Tray / Status Bar Icons
+
+Create or replace a status item with `set_tray_icon(TrayIconSpec { ... })`. Each icon is identified by a non-zero `tray_id`.
+
+### Multi-DPI Icon Frames
+
+Provide up to `MAX_TRAY_ICON_FRAMES` (`4`) RGBA8 frames in `icon_frames`. Each frame must be `1..=MAX_TRAY_ICON_DIM` (`256`) pixels per side with `rgba.len() == width * height * 4`. Set `scale_x100` to `100` for 1x, `200` for 2x HiDPI/Retina, or `0` to let the host infer the default scale.
+
+- On macOS, set `is_template: true` for monochrome icons so AppKit automatically tints the glyph for light, dark, and translucent menu bars.
+- On Windows, the host picks the best frame and scales to `GetSystemMetricsForDpi(SM_CXSMICON)` for the monitor DPI.
+
+### Split Clicks vs Menu-Only Status Items
+
+`TrayIconSpec::menu_on_left_click` chooses between the two standard tray interaction models:
+
+- **`menu_on_left_click: false`** (flyout / popover apps): left-clicking the tray icon emits `DesktopMenuEvent::TrayActivated { tray_id, trigger, anchor }`, while right-clicking opens `menu_items`. Check `capabilities().has_tray_split_clicks` if your UX relies on this split.
+- **`menu_on_left_click: true`** (classic menu-only tray): left-clicking opens `menu_items` directly.
+
+### Live Updates, Anchor Rects, and Cleanup
+
+Use `update_tray_icon(TrayIconPatch { ... })` to change live `title`, `tooltip`, or `visible` state without recreating the OS status item or rebuilding its menu.
+
+Call `get_tray_anchor_rect(tray_id)` to position a custom popover window next to the tray icon. It returns:
+
+- `Ok(Some(TrayAnchorRect))` when the icon is visible and the host can report its screen bounds (`x`, `y`, `width`, `height` in top-left logical screen coordinates, `scale_factor`, `display_id`, `bar_edge: BarEdge`, and `is_exact`).
+- `Ok(None)` when the icon is hidden (`visible: false`) or the platform cannot report an anchor rect (`has_tray_anchor_rect == false`, such as Wayland).
+- `Err(NvModStatus::NotFound)` when `tray_id` does not exist.
+
+Call `remove_tray_icon(tray_id)` when you no longer need the status item.
+
+```rust
+use nativeview_desktop_menu::{
+    DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, TrayIconFrame, TrayIconPatch, TrayIconSpec,
+};
+
+let backend = MemoryDesktopMenu::new();
+let caps = backend.capabilities().expect("capabilities");
+
+if caps.has_system_tray {
+    let menu_items = MenuBuilder::new()
+        .action(300, "Open Window", "")
+        .separator(301)
+        .action(302, "Quit", "CmdOrCtrl+Q")
+        .build_items()
+        .expect("valid tray menu");
+
+    backend
+        .set_tray_icon(TrayIconSpec {
+            tray_id: 1,
+            title: if caps.has_tray_title {
+                "Idle".to_owned()
+            } else {
+                String::new()
+            },
+            tooltip: "Sync Agent".to_owned(),
+            accessible_label: "Sync Agent Status".to_owned(),
+            icon_frames: vec![
+                TrayIconFrame {
+                    width: 16,
+                    height: 16,
+                    scale_x100: 100,
+                    rgba: vec![0xFF; 16 * 16 * 4],
+                },
+                TrayIconFrame {
+                    width: 32,
+                    height: 32,
+                    scale_x100: 200,
+                    rgba: vec![0xFF; 32 * 32 * 4],
+                },
+            ],
+            is_template: true,
+            visible: true,
+            menu_on_left_click: false,
+            menu_items,
+        })
+        .expect("set tray icon");
+
+    // Query anchor rect for positioning a flyout window.
+    let anchor = backend.get_tray_anchor_rect(1).expect("anchor query");
+    assert!(anchor.is_some());
+
+    // Patch live title/tooltip without rebuilding the menu.
+    backend
+        .update_tray_icon(TrayIconPatch {
+            tray_id: 1,
+            title: Some("Syncing 42%".to_owned()),
+            tooltip: Some("Sync Agent — 42%".to_owned()),
+            visible: None,
+        })
+        .expect("update tray icon");
+
+    // Hide the icon (anchor rect now returns Ok(None)), then remove it.
+    backend
+        .update_tray_icon(TrayIconPatch {
+            tray_id: 1,
+            title: None,
+            tooltip: None,
+            visible: Some(false),
+        })
+        .expect("hide tray icon");
+    assert_eq!(backend.get_tray_anchor_rect(1), Ok(None));
+
+    backend.remove_tray_icon(1).expect("remove tray icon");
+    assert_eq!(backend.tray_count(), 0);
+}
+```
+
+### Dynamic Tray Availability
+
+On Linux desktops, the `StatusNotifierWatcher` daemon can start after your app or restart during a desktop session. Listen for the retained `DesktopMenuEvent::TrayAvailabilityChanged { available }` event and re-check `capabilities().has_system_tray` when it transitions to `true`.
+
+For OS-specific tray details (macOS template masks, Windows `TaskbarCreated` recovery, and Linux Wayland anchor limits), see [Testing & Platform Behavior](/modules/desktop-menu/testing-and-platforms).
