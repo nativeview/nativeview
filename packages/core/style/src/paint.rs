@@ -170,13 +170,8 @@ impl TypedStyle {
     /// to a [`BoxShape::Rect`] while preserving existing radii and corner kinds.
     #[inline]
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        let r = Self::sanitize(radius).max(0.0);
-        let mut shape = self.take_or_promote_border_shape();
-        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape
-        {
-            corners[corner as usize].radius = DimCoord::px(r);
-        }
-        self.border_shape = Some(shape);
+        let shape = self.take_or_promote_border_shape();
+        self.border_shape = Some(set_shape_corner_radius(shape, corner, radius));
         self
     }
 
@@ -184,12 +179,8 @@ impl TypedStyle {
     /// [`BoxShape::Rect`] while preserving existing radii and other corners' kinds.
     #[inline]
     pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
-        let mut shape = self.take_or_promote_border_shape();
-        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape
-        {
-            corners[corner as usize].kind = kind;
-        }
-        self.border_shape = Some(shape);
+        let shape = self.take_or_promote_border_shape();
+        self.border_shape = Some(set_shape_corner_kind(shape, corner, kind));
         self
     }
 
@@ -422,6 +413,27 @@ pub(crate) const fn corner_kind_for_curve(curve: CornerCurve) -> CornerKind {
         CornerCurve::Circular => CornerKind::Round,
         CornerCurve::Continuous => CornerKind::Squircle,
     }
+}
+
+#[inline]
+pub(crate) fn set_shape_corner_radius(mut shape: BoxShape, corner: Corner, radius: f32) -> BoxShape {
+    let r = TypedStyle::sanitize(radius).max(0.0);
+    if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
+        corners[corner as usize].radius = DimCoord::px(r);
+    }
+    shape
+}
+
+#[inline]
+pub(crate) fn set_shape_corner_kind(
+    mut shape: BoxShape,
+    corner: Corner,
+    kind: CornerKind,
+) -> BoxShape {
+    if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
+        corners[corner as usize].kind = kind;
+    }
+    shape
 }
 
 #[inline]

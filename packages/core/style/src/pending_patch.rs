@@ -178,22 +178,15 @@ impl PendingStylePatch {
     /// Stages a single corner's radius (logical px) on `border_shape`.
     #[inline]
     pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        let r = crate::TypedStyle::sanitize(radius).max(0.0);
-        let mut shape = self.take_or_promote_border_shape();
-        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
-            corners[corner as usize].radius = DimCoord::px(r);
-        }
-        self.border_shape = Some(shape);
+        let shape = self.take_or_promote_border_shape();
+        self.border_shape = Some(crate::paint::set_shape_corner_radius(shape, corner, radius));
         self
     }
     /// Stages a single corner's [`CornerKind`] on `border_shape`.
     #[inline]
     pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
-        let mut shape = self.take_or_promote_border_shape();
-        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
-            corners[corner as usize].kind = kind;
-        }
-        self.border_shape = Some(shape);
+        let shape = self.take_or_promote_border_shape();
+        self.border_shape = Some(crate::paint::set_shape_corner_kind(shape, corner, kind));
         self
     }
     /// Stages a corner [`Cutout`] on `border_shape`.

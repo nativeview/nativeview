@@ -24,14 +24,12 @@ pub const NV_PATH_VERB_CLOSE: u8 = 3;
 
 /// Hard upper bound on input `u32` words to guard against malformed huge lengths.
 const MAX_SHAPE_WORDS: usize = 65_536;
-/// Stack buffer capacity (in `u32` words) for unaligned byte-slice fallback decoding.
-const STACK_WORDS: usize = 256;
 
 /// Decodes and validates raw little-endian `u32` words from `shape_bytes[..shape_len]` and invokes
 /// `f` with the zero-copy [`BoxShapeView`], returning `None` on invalid/malformed input.
 ///
 /// Zero heap allocations for all 4-byte-aligned little-endian buffers (standard `NvSceneView`
-/// resource slices) and for unaligned inputs up to `STACK_WORDS * 4` bytes.
+/// resource slices) and for unaligned inputs up to 1 KiB.
 ///
 /// # Safety
 /// If `shape_bytes` is non-null and `shape_len > 0`, `shape_bytes[..shape_len]` must be readable.
@@ -40,41 +38,14 @@ unsafe fn with_validated_shape<R>(
     shape_len: u32,
     f: impl FnOnce(BoxShapeView<'_>) -> R,
 ) -> Option<R> {
-    if shape_bytes.is_null() || shape_len == 0 || (shape_len & 3) != 0 {
+    if shape_bytes.is_null() || shape_len == 0 {
         return None;
     }
-    let word_count = (shape_len / 4) as usize;
-    if word_count > MAX_SHAPE_WORDS {
-        return None;
-    }
-
-    #[cfg(target_endian = "little")]
-    if (shape_bytes as usize).is_multiple_of(core::mem::align_of::<u32>()) {
-        // SAFETY: caller guarantees `shape_bytes[..shape_len]` is readable, `shape_len` is a
-        // multiple of 4, pointer is `u32`-aligned, and target is little-endian.
-        let words = unsafe { core::slice::from_raw_parts(shape_bytes.cast::<u32>(), word_count) };
-        let vw = ValidatedWords::<BoxShapeRes>::try_new(words)?;
-        return Some(f(BoxShapeRes::view(vw)));
-    }
-
-    // SAFETY: caller guarantees `shape_bytes[..shape_len]` is readable.
+    // SAFETY: caller guarantees `shape_bytes[..shape_len]` is readable when non-null.
     let bytes = unsafe { core::slice::from_raw_parts(shape_bytes, shape_len as usize) };
-    let (chunks, _) = bytes.as_chunks::<4>();
-    if word_count <= STACK_WORDS {
-        let mut buf = [0u32; STACK_WORDS];
-        for (dst, &chunk) in buf[..word_count].iter_mut().zip(chunks) {
-            *dst = u32::from_le_bytes(chunk);
-        }
-        let vw = ValidatedWords::<BoxShapeRes>::try_new(&buf[..word_count])?;
-        Some(f(BoxShapeRes::view(vw)))
-    } else {
-        let mut buf = Vec::with_capacity(word_count);
-        for &chunk in chunks {
-            buf.push(u32::from_le_bytes(chunk));
-        }
-        let vw = ValidatedWords::<BoxShapeRes>::try_new(&buf)?;
-        Some(f(BoxShapeRes::view(vw)))
-    }
+    ValidatedWords::<BoxShapeRes>::with_le_bytes(bytes, MAX_SHAPE_WORDS, |vw| {
+        f(BoxShapeRes::view(vw))
+    })
 }
 
 #[inline]

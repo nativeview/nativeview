@@ -127,6 +127,50 @@ impl<'a, R: FlatResource> ValidatedWords<'a, R> {
     pub fn try_new(words: &'a [u32]) -> Option<Self> {
         R::validate(words).then_some(Self::new_unchecked(words))
     }
+
+    /// Decodes little-endian `u32` words from `bytes` (zero-copy when 4-byte aligned on
+    /// little-endian targets, stack-buffered up to 256 words otherwise), validates them via
+    /// `R::validate`, and invokes `f` with the resulting [`ValidatedWords`].
+    ///
+    /// Returns `None` if `bytes` is empty, not 4-byte aligned in length, exceeds `max_words`,
+    /// or fails `R::validate`.
+    pub fn with_le_bytes<T>(
+        bytes: &[u8],
+        max_words: usize,
+        f: impl FnOnce(ValidatedWords<'_, R>) -> T,
+    ) -> Option<T> {
+        if bytes.is_empty() || (bytes.len() & 3) != 0 {
+            return None;
+        }
+        let word_count = bytes.len() / 4;
+        if word_count > max_words {
+            return None;
+        }
+        #[cfg(target_endian = "little")]
+        if (bytes.as_ptr() as usize).is_multiple_of(core::mem::align_of::<u32>()) {
+            // SAFETY: `bytes.len()` is a multiple of 4, pointer is `u32`-aligned, and host is
+            // little-endian.
+            let words = unsafe {
+                core::slice::from_raw_parts(bytes.as_ptr().cast::<u32>(), word_count)
+            };
+            return ValidatedWords::<R>::try_new(words).map(f);
+        }
+        const STACK_WORDS: usize = 256;
+        let (chunks, _) = bytes.as_chunks::<4>();
+        if word_count <= STACK_WORDS {
+            let mut buf = [0u32; STACK_WORDS];
+            for (dst, &chunk) in buf[..word_count].iter_mut().zip(chunks) {
+                *dst = u32::from_le_bytes(chunk);
+            }
+            ValidatedWords::<R>::try_new(&buf[..word_count]).map(f)
+        } else {
+            let mut buf = Vec::with_capacity(word_count);
+            for &chunk in chunks {
+                buf.push(u32::from_le_bytes(chunk));
+            }
+            ValidatedWords::<R>::try_new(&buf).map(f)
+        }
+    }
 }
 
 impl<R: ?Sized> Deref for ValidatedWords<'_, R> {
