@@ -1,0 +1,64 @@
+---
+title: "Embedded Inline Picker"
+description: "Mount a live zero-permission photo grid inside a view! layout using open_embedded and the nv.media_picker table."
+order: 2
+---
+
+# Embedded Inline Picker
+
+Tier 2 lets you embed the OS photo picker directly inside your own sheet, drawer, or popover rather than presenting a full-screen modal. Your app retains control over chrome, detents, tabs, and shared-element transitions while the OS renders the photo grid out-of-process with zero photo-library permissions.
+
+## Lifecycle
+
+1. Call `open_embedded(EmbeddedPickerOptions)` to create a host session and obtain a non-zero `picker_id: u32`.
+2. Attach the `MediaPicker` (`nv.media_picker`) presentation table to a `view!` container node with that `picker_id`, `border_radius_dp`, and `interactive: true`.
+3. Receive live selection updates via `MediaPickerEvent::SelectionChanged { picker_id, items }`.
+4. Update selection limits or deselect individual assets (for example when the user taps an `×` chip in your composer) via `update_embedded` and `deselect_items`.
+5. Call `close_embedded(picker_id)` when the sheet or popover closes.
+
+```rust
+use nativeview_media_picker::{EmbeddedPickerOptions, MediaFilter, MediaPicker, MediaPickerClient};
+use nativeview_view::{table_effect, view, View};
+
+fn open_inline_session(client: &MediaPickerClient) -> u32 {
+    client
+        .open_embedded(EmbeddedPickerOptions {
+            filter: MediaFilter::ImagesAndVideos,
+            max_selection: 10,
+            ordered_selection: true,
+            continuous_selection: true,
+            show_search_bar: false,
+            show_albums: true,
+            accent_color_rgba: 0x0A84FFFF,
+            preselected_asset_ids: Vec::new(),
+        })
+        .expect("open_embedded")
+}
+
+fn embedded_grid_node(picker_id: u32) -> impl View {
+    view! {
+        Node(
+            with: table_effect(
+                move || picker_id,
+                move |tx, node, &id| {
+                    tx.edit::<MediaPicker>(node)
+                        .picker_id(id)
+                        .border_radius_dp(18.0)
+                        .interactive(true);
+                },
+            ),
+        ) {}
+    }
+}
+```
+
+## Platform Behavior
+
+- **iOS 17+**: Mounts an out-of-process `PHPickerViewController` configured with `.continuous` (or `.continuousAndOrdered`) selection, `edgesWithoutContentMargins = .all`, and proper UIKit child view-controller containment inside `NvAppleMediaPickerContainer`.
+- **Android 14+/15+**: Tracks sessions in `EmbeddedPhotoPickerRegistry` for `SurfaceView`-backed `EmbeddedPhotoPickerProvider` mounting, isolated per surface token.
+- **Flutter**: `NativeMediaPickerView` mounts `UiKitView` on iOS and `AndroidView` on Android keyed by `ValueKey<int>(pickerId)`, falling back to a rounded placeholder widget when unbound or on desktop/web.
+- **Web & Skia**: Renders a rounded dropzone container (`dragover`, `drop`, and `click` on Web) that feeds selected files into the same `SelectionChanged` event stream.
+
+## Synchronizing Deselection
+
+When a user removes a previously picked thumbnail from your composer bar, call `deselect_items(picker_id, vec![asset_id])`. On iOS 17+ this invokes `deselectAssetsWithIdentifiers:` on the live `PHPickerViewController` so the checkmark badge updates immediately in the grid.

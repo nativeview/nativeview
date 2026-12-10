@@ -1,0 +1,64 @@
+---
+title: "Platform Setup & Testing"
+description: "OS configuration requirements and deterministic headless testing with MemoryMediaPicker."
+order: 4
+---
+
+# Platform Setup & Testing
+
+## Platform Notes
+
+- **iOS**:
+  - `pick_media` and `open_embedded` use `PHPickerViewController` and do not require `NSPhotoLibraryUsageDescription`.
+  - `capture_media` uses `UIImagePickerController` and requires `NSCameraUsageDescription` in `Info.plist` (plus `NSMicrophoneUsageDescription` when capturing video).
+- **Android**:
+  - `pick_media` uses `MediaStore.ACTION_PICK_IMAGES` and requires no storage or media permissions.
+  - `capture_media` uses `MediaStore.ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` with an app-provided `FileProvider` URI via `createCaptureOutputUri`. `AndroidMediaPickerHost` checks `Activity.RESULT_OK` directly because camera apps return a `null` result `Intent` when `EXTRA_OUTPUT` is set.
+- **Linux**:
+  - `nv_media_picker_linux_capabilities()` checks for `/usr/bin/zenity` or `/usr/local/bin/zenity`. If `zenity` is not installed, `supports_photo_picker` reports `false`.
+- **Windows**:
+  - Uses Win32 `IFileOpenDialog` initialized on a dedicated worker thread so modal presentation does not block the UI thread.
+
+## Headless Testing with `MemoryMediaPicker`
+
+Use `MemoryMediaPicker` in unit and integration tests to script deterministic modal pick results, camera captures, and embedded selection changes without OS UI:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_media_picker::{
+    MediaFilter, MediaKind, MediaPickerClient, MediaPickerOptions, MemoryMediaPicker, PickedMedia,
+};
+
+let host = MemoryMediaPicker::new();
+host.enqueue_pick_result(Ok(vec![PickedMedia {
+    asset_id: "asset-1".into(),
+    uri_or_path: "file:///tmp/photo.jpg".into(),
+    mime_type: "image/jpeg".into(),
+    kind: MediaKind::Image,
+    width: 1920,
+    height: 1080,
+    duration_ms: 0,
+    file_size_bytes: 245_760,
+    thumbnail_uri: None,
+}]));
+
+let picked = Arc::new(Mutex::new(None));
+let picked_cb = picked.clone();
+client.pick_media(
+    MediaPickerOptions {
+        filter: MediaFilter::Images,
+        max_selection: 1,
+        ordered_selection: false,
+        include_thumbnails: false,
+        preselected_asset_ids: Vec::new(),
+    },
+    Box::new(move |res| {
+        *picked_cb.lock().expect("lock") = Some(res);
+    }),
+);
+let items = picked.lock().expect("lock").take().unwrap().expect("ok");
+assert_eq!(items.len(), 1);
+assert_eq!(items[0].asset_id, "asset-1");
+```
+
+`MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts. Steady-state `capabilities()` calls and `MediaPicker` table reads are guarded by a `CountingAlloc` zero-allocation test in `packages/modules/media-picker/tests/zero_alloc.rs`.

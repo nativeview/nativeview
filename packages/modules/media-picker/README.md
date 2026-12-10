@@ -50,3 +50,7 @@ picker.pick_media(
 ## Progressive Inline Camera Upgrade
 
 Apps that want an inline live camera viewfinder (once the user grants camera permission) can pair `nativeview-media-picker` with `nativeview-camera`'s `CameraPreviewTable` and `nativeview-motion`'s `SharedContentMode::LiveTransfer`. See `packages/modules/media-picker/example/` for a runnable showcase implementing both a multi-tab detent attachment sheet and a `+` attachment popover morph.
+
+## Documentation
+
+User-facing guides live in `packages/modules/media-picker/docs/` (`/modules/media-picker`).

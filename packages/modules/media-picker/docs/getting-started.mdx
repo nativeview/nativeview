@@ -1,0 +1,96 @@
+---
+title: "Modal Pick & Capture"
+description: "Install nativeview-media-picker, query platform capabilities, and use pick_media and capture_media."
+order: 1
+---
+
+# Modal Pick & Capture
+
+## Installation
+
+Add `nativeview-media-picker` to your crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-media-picker = "0.1"
+```
+
+Register the host handler on `SLOT_MEDIA_PICKER` when building your runtime. On Web and Skia, register the companion table system (`nativeview_media_picker_web::register` or `nativeview_media_picker_skia::register`) if you also mount Tier 2 inline pickers.
+
+## Querying Capabilities
+
+Check `capabilities()` before presenting controls that depend on optional platform features (such as embedded inline grids or system camera sheets):
+
+```rust
+use nativeview_media_picker::{MediaPickerCapabilities, MediaPickerClient};
+
+fn check_caps(client: &MediaPickerClient) -> MediaPickerCapabilities {
+    client.capabilities().expect("capabilities query")
+}
+```
+
+`MediaPickerCapabilities` is an 8-byte plain-old-data struct with boolean flags:
+
+- `supports_photo_picker`
+- `supports_embedded_picker`
+- `supports_system_camera`
+- `supports_video`
+- `supports_multi_select`
+- `supports_ordered_selection`
+
+## Picking Photos and Videos (`pick_media`)
+
+`pick_media` opens the OS media picker and delivers a `Result<Vec<PickedMedia>, NvModStatus>` to its completion callback containing only the assets the user selected. Raw media bytes are never copied across FFI; each `PickedMedia` carries a scoped `uri_or_path`, `asset_id`, `mime_type`, `kind` (`MediaKind::Image`, `Video`, or `LivePhoto`), dimensions, duration, file size, and an optional `thumbnail_uri`.
+
+```rust
+use nativeview_media_picker::{MediaFilter, MediaPickerClient, MediaPickerOptions};
+
+fn pick_up_to_five_images(client: &MediaPickerClient) {
+    client.pick_media(
+        MediaPickerOptions {
+            filter: MediaFilter::Images,
+            max_selection: 5,
+            ordered_selection: true,
+            include_thumbnails: false,
+            preselected_asset_ids: Vec::new(),
+        },
+        Box::new(|result| {
+            if let Ok(items) = result {
+                for item in items {
+                    println!(
+                        "{} ({}x{}, {})",
+                        item.uri_or_path, item.width, item.height, item.mime_type
+                    );
+                }
+            }
+        }),
+    );
+}
+```
+
+Set `max_selection: 0` for unlimited multi-selection (up to the platform's own cap). Receiving an empty `Vec` means the user dismissed the picker without choosing any items.
+
+## Capturing with the OS Camera Sheet (`capture_media`)
+
+`capture_media` hands off to the OS camera UI (`UIImagePickerController` on iOS, `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` on Android, `<input type="file" capture>` on Web) and delivers `Result<Option<PickedMedia>, NvModStatus>` (`Ok(None)` when cancelled):
+
+```rust
+use nativeview_media_picker::{
+    MediaCameraFacing, MediaCaptureMode, MediaPickerClient, SystemCaptureOptions,
+};
+
+fn take_photo(client: &MediaPickerClient) {
+    client.capture_media(
+        SystemCaptureOptions {
+            mode: MediaCaptureMode::Photo,
+            facing: MediaCameraFacing::Back,
+            max_video_duration_secs: 0,
+        },
+        Box::new(|result| {
+            if let Ok(Some(photo)) = result {
+                println!("captured {}", photo.uri_or_path);
+            }
+        }),
+    );
+}
+```

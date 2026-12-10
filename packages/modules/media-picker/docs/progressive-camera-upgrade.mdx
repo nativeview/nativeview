@@ -1,0 +1,46 @@
+---
+title: "Progressive Camera Upgrade"
+description: "Combine zero-permission picking with an optional live nativeview-camera preview using SharedContentMode::LiveTransfer."
+order: 3
+---
+
+# Progressive Camera Upgrade
+
+OS privacy models allow zero-permission photo selection (both modal and embedded inline grids), while a live inline camera viewfinder (`AVCaptureSession`, CameraX, or `getUserMedia`) always requires runtime camera permission.
+
+`nativeview-media-picker` is designed to compose with `nativeview-camera` and `nativeview-motion` so your UI starts in zero-permission mode and upgrades progressively only if the user grants camera access:
+
+1. **Before camera permission is granted**:
+   - The Photos option morphs into an embedded `MediaPicker` (`nv.media_picker`) inline grid (zero permissions).
+   - The Camera option launches `capture_media(SystemCaptureOptions)` (zero runtime permission on Android and Web; `NSCameraUsageDescription` on iOS).
+2. **After camera permission is granted**:
+   - The Camera card mounts `nativeview_camera::CameraPreviewTable` with `SharedContentMode::LiveTransfer`, transferring the live camera layer across the shared-element morph without tearing down the capture session.
+
+```rust
+use nativeview_camera::CameraPreviewTable;
+use nativeview_motion::projection::{
+    layout_id_modifier, SharedContentMode, SharedElementConfig,
+};
+use nativeview_view::{table_effect, view, View};
+
+fn camera_card(camera_permission_granted: bool) -> impl View {
+    let live_cfg = SharedElementConfig::new().content(SharedContentMode::LiveTransfer);
+
+    view! {
+        Node(
+            with: (
+                table_effect(
+                    move || camera_permission_granted,
+                    move |tx, node, &granted| {
+                        tx.edit::<CameraPreviewTable>(node)
+                            .session_id(if granted { 1 } else { 0 });
+                    },
+                ),
+                layout_id_modifier("attachment-morph", live_cfg),
+            ),
+        ) {}
+    }
+}
+```
+
+See `packages/modules/media-picker/example/src/app.rs` for the complete interactive showcase combining both the `+` popover morph and a multi-tab detent attachment sheet (`SharedLayer::InPlace`).
