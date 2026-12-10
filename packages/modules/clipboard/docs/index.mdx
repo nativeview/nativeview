@@ -1,0 +1,88 @@
+---
+title: "Clipboard (nativeview-clipboard)"
+description: "Cross-platform system clipboard for Native View Engine: UTF-8 text, rich HTML and RTF payloads, PNG images, and file lists across macOS, iOS, Android, Windows, Linux, Web, and Flutter."
+order: 0
+---
+
+# Clipboard (`nativeview-clipboard`)
+
+`nativeview-clipboard` reads, writes, probes, and clears the operating system clipboard through a single Rust API (`ClipboardBackend` and `ClipboardAsyncBackend`) across desktop, mobile, and browser targets. Every write is validated once in Rust by `ClipboardRules` before reaching any OS backend.
+
+## Quickstart
+
+Paste this into `fn main()` to write and read plain text and rich HTML using the in-memory backend (zero OS setup required):
+
+```rust
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
+};
+
+fn main() {
+    let clipboard = MemoryClipboard::new();
+
+    clipboard.write_text("Hello, Native View!").unwrap();
+    assert!(clipboard.has_text().unwrap());
+    assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Hello, Native View!"));
+
+    clipboard
+        .write_rich(RichClipboardPayload {
+            plain_text: Some("Release v1.0".into()),
+            html: Some("<strong>Release v1.0</strong>".into()),
+            rtf: None,
+        })
+        .unwrap();
+    assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
+    assert!(!clipboard.has_format(ClipboardFormat::Rtf).unwrap());
+}
+```
+
+In a running app, call the same `ClipboardBackend` and `ClipboardAsyncBackend` methods on the `DirectClipboardClient` resolved from the host environment.
+
+## What You Can Do
+
+- **Plain UTF-8 text**: read, write, check presence (`has_text`), and clear (`clear`) synchronously or asynchronously.
+- **Rich multi-format text**: publish `plain_text`, `html`, and `rtf` simultaneously (`RichClipboardPayload`) so rich editors paste formatted content while plain-text inputs paste the fallback string.
+- **PNG images**: read and write raw PNG bytes (`read_image_png` / `write_image_png`), validated for the 8-byte PNG signature and capped at 64 MiB (`MAX_IMAGE_PNG_BYTES`).
+- **File lists**: read and write local file paths or `file://` URIs (`read_files` / `write_files`), capped at 4,096 entries (`MAX_FILE_LIST_COUNT`).
+- **Format probing**: check `has_format(ClipboardFormat)` before reading large payloads or triggering mobile paste prompts.
+- **Shared validation & graceful fallback**: reject embedded NUL bytes and malformed payloads consistently across all platforms, and wrap OS backends in `FallbackClipboard` when running in headless environments.
+
+## Supported Platforms
+
+| Platform | Underlying API | Plain / Rich Text | PNG Images | File Lists | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `NSPasteboard` | Yes (UTF-8, HTML, RTF) | Yes | Yes (`NSURL`) | Supports isolated named pasteboards via `NativeClipboard::with_pasteboard_name` |
+| **iOS** | `UIPasteboard` | Yes (UTF-8, HTML, RTF) | Yes | Yes (`public.file-url`) | `has_text()` uses `hasStrings` to avoid triggering the iOS 16+ paste banner |
+| **Android** | `ClipboardManager` | Yes (UTF-8, HTML, RTF) | Read yes; write requires `FileProvider` | Read yes; write requires `FileProvider` | `has_text()` / `has_format()` inspect `primaryClipDescription` on API 28+ to avoid the Android 12+ paste toast |
+| **Windows** | Win32 Clipboard | Yes (`CF_UNICODETEXT`, `HTML Format`, `Rich Text Format`) | Yes (`PNG`) | Yes (`CF_HDROP`) | Retries `OpenClipboard` contention automatically; `CF_HTML` framing handled internally |
+| **Linux (Wayland / X11)** | `wl_data_device_manager` / `x11rb` ICCCM & `INCR` | Yes (UTF-8, HTML, RTF) | Yes (`image/png`) | Yes (`text/uri-list`) | Wayland requires binding `wl_display*` via `NativeDisplayHandle::Wayland`; GTK4 and Qt 6 C++ hosts also provided |
+| **Web (WASM)** | Async Clipboard API (`navigator.clipboard`) + DOM shadow buffer | Yes (UTF-8, HTML; RTF in shadow buffer) | Yes (`image/png` `ClipboardItem`) | Read from paste events; write returns `Unsupported` | Requires `https://` or `localhost`; prefer `*_async` methods for live system clipboard access |
+| **Headless / Tests** | `MemoryClipboard` | Yes | Yes | Yes | Deterministic in-process backend; pair with `FallbackClipboard` for headless desktop sessions |
+
+### Host Binding Boundaries
+
+- **Rust desktop & mobile hosts** link the `native` feature (`NativeClipboard`) in the host binary and expose it to app code via `DirectClipboardClient` or `ServiceSlots` (`ClipboardService`).
+- **Apple (Swift)** hosts use `NativeViewClipboardApple`, **Android (Kotlin)** hosts use `AndroidClipboardHost`, **C++ desktop hosts** use the GTK4 (`nv/clipboard/gtk/host.hpp`), Qt 6 (`nv/clipboard/qt/host.hpp`), and Win32 (`nv/clipboard/windows/host.hpp`) leaves, and **Web** apps use `nativeview-clipboard-web` (or `@nativeview/clipboard` from JS/TS).
+- **Flutter** apps use `nativeview_clipboard_flutter`, which runs the Darwin (`NSPasteboard` / `UIPasteboard`) and Android (`ClipboardManager`) hosts on iOS, macOS, and Android. **Dart** embedders can wire custom platform adapters through `nativeview_clipboard_dart` (`DartClipboardHost`).
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & Basics"
+    href="/modules/clipboard/getting-started"
+    description="Configure spec vs native features, resolve DirectClipboardClient in your app, run sync and async text operations, and handle NvModStatus errors."
+  />
+  <Card
+    title="Rich Formats, Images & Files"
+    href="/modules/clipboard/rich-formats-and-media"
+    description="Write multi-format HTML/RTF payloads, transfer PNG images and file lists, probe formats, and use the portable CF_HTML and URI-list codecs."
+  />
+  <Card
+    title="Testing & Platform Behavior"
+    href="/modules/clipboard/testing-and-platforms"
+    description="Write deterministic headless tests with MemoryClipboard and FallbackClipboard, and handle Web, iOS, Android, Linux Wayland/X11, and Windows caveats."
+  />
+</Cards>
+
+A runnable cross-platform showcase app lives in `packages/modules/clipboard/example/`.

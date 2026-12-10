@@ -1,0 +1,139 @@
+---
+title: "Rich Formats, Images & Files"
+description: "Work with multi-format HTML and RTF payloads, PNG images, file-path lists, format probing, and the portable CF_HTML and text/uri-list codecs."
+order: 2
+---
+
+# Rich Formats, Images & Files
+
+Beyond plain UTF-8 text, `nativeview-clipboard` supports multi-format rich text, PNG images, and file-path lists using the same `ClipboardBackend` and `ClipboardAsyncBackend` traits.
+
+## Multi-Format Rich Text (`RichClipboardPayload`)
+
+Supply multiple representations in one `RichClipboardPayload` so rich editors (mail clients, word processors, web apps) paste styled HTML or RTF while plain-text fields paste `plain_text`:
+
+```rust
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
+};
+
+let clipboard = MemoryClipboard::new();
+
+let payload = RichClipboardPayload {
+    plain_text: Some("Native View Engine".into()),
+    html: Some("<strong>Native View Engine</strong>".into()),
+    rtf: Some(r"{\rtf1\ansi\b Native View Engine\b0}".into()),
+};
+clipboard.write_rich(payload.clone()).unwrap();
+
+assert!(clipboard.has_format(ClipboardFormat::PlainText).unwrap());
+assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
+assert!(clipboard.has_format(ClipboardFormat::Rtf).unwrap());
+assert!(!clipboard.has_format(ClipboardFormat::ImagePng).unwrap());
+
+assert_eq!(clipboard.read_rich().unwrap(), Some(payload));
+assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Native View Engine"));
+```
+
+At least one of `plain_text`, `html`, or `rtf` must be `Some`, and none may contain embedded NUL (`\0`) bytes; otherwise `write_rich` returns `Err(NvModStatus::InvalidArg)`.
+
+<Callout kind="warning" title="Include a plain-text fallback">
+Always provide `plain_text` alongside `html` or `rtf` when copying formatted text for general use. Some paste targets ignore HTML/RTF, and browsers only write `text/plain` and `text/html` to the system clipboard via `ClipboardItem` (RTF stays in the browser host's shadow buffer).
+</Callout>
+
+## PNG Images
+
+`write_image_png` and `read_image_png` (plus `write_image_png_async` / `read_image_png_async`) transfer raw PNG bytes. `ClipboardRules` enforces two invariants before any OS call:
+
+- The buffer must begin with the 8-byte PNG signature (`PNG_SIGNATURE`: `\x89PNG\r\n\x1a\n`).
+- The buffer must not exceed `MAX_IMAGE_PNG_BYTES` (64 MiB).
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, MemoryClipboard, PNG_SIGNATURE,
+};
+
+let clipboard = MemoryClipboard::new();
+
+// Minimal valid PNG header + IHDR bytes for demonstration.
+let mut png = PNG_SIGNATURE.to_vec();
+png.extend_from_slice(&[
+    0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+]);
+
+assert_eq!(clipboard.write_image_png(b"not a png"), Err(NvModStatus::InvalidArg));
+
+clipboard.write_image_png(&png).unwrap();
+assert!(clipboard.has_format(ClipboardFormat::ImagePng).unwrap());
+assert_eq!(clipboard.read_image_png().unwrap().as_deref(), Some(png.as_slice()));
+```
+
+## File Lists
+
+`write_files` and `read_files` (plus their `*_async` counterparts) transfer local filesystem paths or `file://` URIs. Validation requires a non-empty list of at most `MAX_FILE_LIST_COUNT` (4,096) entries, each non-empty and free of embedded NUL bytes:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_clipboard::{ClipboardBackend, ClipboardFormat, MemoryClipboard};
+
+let clipboard = MemoryClipboard::new();
+
+assert_eq!(clipboard.write_files(vec![]), Err(NvModStatus::InvalidArg));
+
+let paths = vec![
+    "/tmp/report.pdf".to_owned(),
+    "/tmp/screenshots/preview.png".to_owned(),
+];
+clipboard.write_files(paths.clone()).unwrap();
+
+assert!(clipboard.has_format(ClipboardFormat::FileList).unwrap());
+assert_eq!(clipboard.read_files().unwrap(), Some(paths));
+```
+
+Platform-specific file-list rules:
+
+- **macOS & iOS**: local paths and local `file://` / `file://localhost/` URIs are accepted; malformed `file://` URIs, remote hosts (`file://example.com/...`), and percent-encoded NUL (`%00`) are rejected with `NvModStatus::InvalidArg`.
+- **Windows**: transfers via Win32 `CF_HDROP`.
+- **Linux**: encodes and decodes RFC 2483 `text/uri-list` on both Wayland and X11.
+- **Android**: writing local files requires configuring `fileUriProvider` (`FileProvider`) on `AndroidClipboardHost`; otherwise API 24+ rejects raw `file://` exposure with `NvModStatus::Unsupported`.
+- **Web**: browsers cannot write OS file lists (`write_files` / `write_files_async` return `NvModStatus::Unsupported`). `read_files` returns file names captured from DOM `paste` events.
+
+## Format Probing (`has_format`)
+
+Use `has_format(ClipboardFormat)` to enable or disable paste menu items and avoid fetching large payloads unnecessarily:
+
+| `ClipboardFormat` | Meaning |
+| :--- | :--- |
+| `ClipboardFormat::PlainText` | Non-empty UTF-8 text (or metadata presence on iOS 16+ / Android 12+). |
+| `ClipboardFormat::Html` | HTML representation (`text/html`, `HTML Format`, or `public.html`). |
+| `ClipboardFormat::Rtf` | RTF representation (`text/rtf`, `Rich Text Format`, or `public.rtf`). |
+| `ClipboardFormat::ImagePng` | PNG image data (`image/png`, `PNG`, or `public.png`). |
+| `ClipboardFormat::FileList` | File paths or `file://` URIs (`CF_HDROP`, `text/uri-list`, or `public.file-url`). |
+
+## Portable Validation & Format Codecs
+
+The validation functions and platform codecs compile in pure Rust on every target (including `wasm32` and headless CI), so you can validate user input or parse wire formats without linking OS libraries:
+
+```rust
+use nativeview_clipboard::cf_html::{decode_cf_html, encode_cf_html};
+use nativeview_clipboard::linux_uri_list::{decode_uri_list, encode_uri_list};
+use nativeview_clipboard::{validate_clipboard_files, validate_clipboard_text};
+
+assert!(validate_clipboard_text("café 🚀").is_ok());
+assert!(validate_clipboard_text("bad\0nul").is_err());
+assert!(validate_clipboard_files(&["/tmp/a.txt".into()]).is_ok());
+
+// Windows CF_HTML header framing with 10-digit UTF-8 byte offsets.
+let framed = encode_cf_html("<p>Hello café</p>").unwrap();
+assert_eq!(decode_cf_html(framed.as_bytes()).unwrap(), "<p>Hello café</p>");
+
+// Linux Wayland/X11 RFC 2483 text/uri-list encoding and decoding.
+let paths = vec!["/tmp/My Photos/café 100%.png".to_owned()];
+let uri_list = encode_uri_list(&paths);
+assert_eq!(decode_uri_list(&uri_list).unwrap(), paths);
+```
+
+For Linux Wayland/X11 protocol details (MIME priority lists, `IncrAssembler`, `x11_incr_chunks`, `WaylandSerialTracker`), see the `linux_proto` module.

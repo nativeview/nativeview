@@ -1,77 +1,65 @@
-//! Cross-platform clipboard capability module for **Native View Engine**.
+//! Cross-platform system clipboard for **Native View Engine**.
 //!
-//! `nativeview-clipboard` provides a single-source clipboard contract (`NV_MOD_CLIPBOARD_SERVICE_ID`)
-//! supporting plain UTF-8 text, rich multi-format text (HTML + RTF + plain text), PNG images, and
-//! file-path lists across macOS (`NSPasteboard`), iOS (`UIPasteboard`), Windows (`CF_UNICODETEXT` /
-//! `HTML Format` / `Rich Text Format`), Linux (native Wayland `wl_data_device_manager` and X11
-//! ICCCM/`INCR`), Android, and Web.
+//! `nativeview-clipboard` reads, writes, probes, and clears the OS clipboard through
+//! [`ClipboardBackend`] and [`ClipboardAsyncBackend`], supporting plain UTF-8 text, rich
+//! multi-format text (HTML + RTF + plain text), PNG images (up to 64 MiB), and file-path lists
+//! (up to 4,096 entries) across macOS (`NSPasteboard`), iOS (`UIPasteboard`), Android
+//! (`ClipboardManager`), Windows (Win32 Clipboard), Linux (Wayland `wl_data_device_manager`,
+//! X11 ICCCM/`INCR`, GTK4, and Qt 6), Web (`navigator.clipboard`), and Flutter.
 //!
-//! Every write is validated once in Rust by [`ClipboardRules`] (embedded NUL rejection, PNG
-//! signature and 64 MiB cap, file-list bounds) before reaching any OS leaf or in-process backend.
-//! Dispatch runs lock-free in-process via [`ServiceSlots`](nativeview_host_services::ServiceSlots)
-//! (`SLOT_CLIPBOARD`), wire-free over C ABI via [`NvModClipboardHostOps`] /
-//! [`DirectClipboardClient`], or remotely over generated `spec::wire` codecs.
+//! Every write is validated once in Rust by [`ClipboardRules`] (embedded NUL rejection, 8-byte
+//! PNG signature and 64 MiB cap, file-list bounds) before reaching any OS leaf or in-process
+//! backend. The full guides live in `packages/modules/clipboard/docs/`.
 //!
 //! ![Native View Engine Platform Host Module](https://nativeview.org/assets/docs/module-platform-host.svg)
 //!
 //! ## Quick Start
 //!
-//! Use [`MemoryClipboard`] for deterministic in-process or headless testing, or wrap any OS
-//! backend in [`FallbackClipboard`] so unsupported environments degrade gracefully:
+//! Use [`MemoryClipboard`] for deterministic headless testing, or [`DirectClipboardClient`] in
+//! an app bound to a host environment:
 //!
 //! ```rust
 //! use nativeview_clipboard::{
 //!     ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
 //! };
 //!
-//! let clipboard = MemoryClipboard::new();
-//! clipboard.write_text("Hello, Native View!").unwrap();
-//! assert!(clipboard.has_text().unwrap());
-//! assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Hello, Native View!"));
+//! fn main() {
+//!     let clipboard = MemoryClipboard::new();
+//!     clipboard.write_text("Hello, Native View!").unwrap();
+//!     assert!(clipboard.has_text().unwrap());
+//!     assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Hello, Native View!"));
 //!
-//! // Multi-format rich payloads expose per-format presence queries.
-//! clipboard
-//!     .write_rich(RichClipboardPayload {
-//!         plain_text: Some("Bold".into()),
-//!         html: Some("<b>Bold</b>".into()),
-//!         rtf: None,
-//!     })
-//!     .unwrap();
-//! assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
-//! assert!(!clipboard.has_format(ClipboardFormat::Rtf).unwrap());
-//! ```
-//!
-//! Validation helpers and Windows `CF_HTML` framing are pure Rust and work on every target:
-//!
-//! ```rust
-//! use nativeview_clipboard::cf_html::{decode_cf_html, encode_cf_html};
-//! use nativeview_clipboard::validate_clipboard_text;
-//!
-//! assert!(validate_clipboard_text("UTF-8 café 🚀").is_ok());
-//! assert!(validate_clipboard_text("bad\0nul").is_err());
-//!
-//! let framed = encode_cf_html("<strong>Hi</strong>").unwrap();
-//! assert_eq!(decode_cf_html(framed.as_bytes()).unwrap(), "<strong>Hi</strong>");
+//!     clipboard
+//!         .write_rich(RichClipboardPayload {
+//!             plain_text: Some("Bold".into()),
+//!             html: Some("<b>Bold</b>".into()),
+//!             rtf: None,
+//!         })
+//!         .unwrap();
+//!     assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
+//!     assert!(!clipboard.has_format(ClipboardFormat::Rtf).unwrap());
+//! }
 //! ```
 //!
 //! ## Feature Flags
 //!
 //! | Feature | Default | Description |
 //! | :--- | :---: | :--- |
-//! | `spec` | Yes | Hybrid C ABI / wire spec types ([`spec`]), validation [`contract`], [`MemoryClipboard`], [`FallbackClipboard`], and portable `CF_HTML` / Linux MIME helpers. |
-//! | `native` | No | Opt-in native OS clipboard cores (Apple AppKit/UIKit, Win32, Linux Wayland/X11) and `NativeClipboard` / `NativeDisplayHandle` / `NativeDisplayGuard`. Leave disabled in hot-reloaded app dylibs so only the host process links the OS core. |
+//! | `spec` | Yes | Core traits ([`ClipboardBackend`], [`ClipboardAsyncBackend`]), [`ClipboardService`], [`DirectClipboardClient`], [`ClipboardRules`], [`MemoryClipboard`], [`FallbackClipboard`], and portable [`cf_html`] / [`linux_proto`] / [`linux_uri_list`] codecs. Links no OS frameworks. |
+//! | `native` | No | Native OS clipboard cores (Apple AppKit/UIKit, Win32, Linux Wayland/X11) and `NativeClipboard` / `NativeDisplayHandle` / `NativeDisplayGuard`. Enable only in host binaries, not in hot-reloaded app `cdylib`s. |
 //!
 //! ## Key Types & Modules
 //!
-//! - [`ClipboardBackend`] / [`ClipboardAsyncBackend`] — Core sync and async traits implemented by
-//!   [`MemoryClipboard`], [`FallbackClipboard`], and (with `native`) `NativeClipboard`.
-//! - [`ClipboardService`] / [`DirectClipboardClient`] — `ServiceSlots` and Direct-First C ABI
-//!   clients sharing the generated [`spec`] contract.
-//! - [`ClipboardRules`] / [`contract`] — Single-source write validators and conformance vectors.
-//! - [`cf_html`] — RFC-compliant Windows `CF_HTML` header encoder/decoder.
+//! - [`ClipboardBackend`] / [`ClipboardAsyncBackend`] — Sync and async traits implemented by
+//!   [`MemoryClipboard`], [`FallbackClipboard`], [`DirectClipboardClient`], and (with `native`)
+//!   `NativeClipboard`.
+//! - [`DirectClipboardClient`] / [`ClipboardService`] — Direct-FFI client (`try_from_host_env`)
+//!   and `ServiceSlots` service sharing the generated [`spec`] contract.
+//! - [`ClipboardRules`] / [`contract`] — Write validators (`validate_clipboard_text`,
+//!   `validate_rich_payload`, `validate_clipboard_png`, `validate_clipboard_files`) and size caps.
+//! - [`cf_html`] — Windows `CF_HTML` (`HTML Format`) header encoder and fragment extractor.
 //! - [`linux_proto`] / [`linux_uri_list`] — Portable Wayland/X11 MIME negotiation, `INCR` chunk
-//!   assembly, and `text/uri-list` encoding tested on every OS.
-//! - [`spec`] — Generated `#[nativeview_hybrid_spec]` ABI tables, method IDs, and wire codecs.
+//!   assembly, and RFC 2483 `text/uri-list` codec.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -452,4 +440,19 @@ impl ClipboardBackend for MemoryClipboard {
 }
 
 impl ClipboardAsyncBackend for MemoryClipboard {}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/rich-formats-and-media.mdx")]
+    mod rich_formats_and_media {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}
 
