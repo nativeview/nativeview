@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Notification Tap Deep Links in `nativeview-router` (`packages/framework/router`, `packages/modules/notifications`)
+
+- **`drain::notification`**: `RouterProvider` / `Tabs` `.with_deep_links(config)` now also route notification taps. `poll_notification_events` reads `poll_events()` from Direct-FFI (`DirectNotificationsClient`) or `ServiceSlots` (`NotificationsService`); `drain_notification_routes` matches each `Clicked` / `Replied` event's `url` against the `DeepLinkConfig` (dismissals, URL-less, and unmatched events never route), bounded to `MAX_NOTIFICATION_PENDING_EVENTS`. The queue is the source of truth and `clicked` events only wake the drain, so cold-launch taps, taps queued while unbound, and live taps navigate exactly once regardless of duplicate wake-ups.
+- **App hooks**: `.on_notification_event(|tap: &NotificationDeepLinkMatch<R>| -> bool)` observes every drained event (reply text, action id, data, dismissals) and can suppress navigation; `.notification_deep_links(false)` leaves the queue to the app; `.with_linking_slots` became `.with_service_slots`.
+- **Shared drain foundation (`drain/mod.rs`)**: pending-URL and notification drains share one mount / binding-revision / wake-up installer, with a per-queue `LaunchSync<K>` record (`LaunchUrlSync`, `LaunchNotificationSync`) so the two queues never mask each other's cold-launch drain.
+- **`MemoryNotifications::simulate_event`**: enqueue-then-emit any interaction record (e.g. remote taps); `simulate_click` / `simulate_reply` / `simulate_dismiss` now build on it.
+
+---
+
 ## Markdown Slice 4: Inline Rich Text, Native Selection, Code Scrolling & Interactive Tasks (`packages/framework/markdown`)
 
 - **Inline rich text (`InlinesView`)**: text-compatible inlines (text, strong, emphasis, strikethrough, inline code, links, autolinks, hard breaks, and inline math without the `math` feature) are flattened with accumulated formatting into styled runs under one `NvParagraphSpan` root (`AttributedText`), replacing the per-node `flex_row().flex_wrap()` container. Links are one inline node (`AriaRole::Link`, `href`, hover/active/focus-visible state rules, press + context menu) wrapping their runs, so compiled paragraphs carry `NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS` and per-run hit testing on every host. Images, inline components, rendered math, and host inline-code overrides partition a paragraph into contiguous text segments interleaved with the widget boxes; a link containing an image renders as a boxed link. Headings, list items, blockquotes, callouts, and table cells all use this path.

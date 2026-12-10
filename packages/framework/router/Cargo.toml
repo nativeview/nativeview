@@ -21,6 +21,8 @@ nativeview-codec = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-linking = { workspace = true }
+# Pure spec only (`default = ["spec"]`): never pulls the native OS notification cores.
+nativeview-notifications = { workspace = true }
 nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }

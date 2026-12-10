@@ -64,8 +64,9 @@
 //!   [`use_params`], [`use_query`], [`use_active_modal`]).
 //! - **Navigation Guards** ([`guard`]): synchronous [`NavigationGuard`] / [`GuardChain`] with
 //!   automatic redirect-cycle and hop-limit protection.
-//! - **Deep Links & Host Drain** ([`deeplink`], [`linking_drain`]): [`DeepLinkConfig`] matching
-//!   custom schemes, HTTPS universal links, and web paths plus bounded pending-URL draining.
+//! - **Deep Links & Host Drain** ([`deeplink`], [`drain`]): [`DeepLinkConfig`] matching
+//!   custom schemes, HTTPS universal links, and web paths plus bounded draining of pending URLs
+//!   and notification taps ([`NotificationDeepLinkMatch`]).
 //! - **Web History & Channel Bridge** ([`web`], [`channel`], [`nav_codec`]): [`WebHistoryAdapter`]
 //!   (`MemoryHistoryBackend` + `wasm32` `BrowserHistoryBackend`) and [`RouterChannelBridge`] for
 //!   cross-surface binary [`NavPacket`] sync.
@@ -77,10 +78,10 @@
 
 pub mod channel;
 pub mod deeplink;
+pub mod drain;
 pub mod gesture;
 pub mod guard;
 pub mod hero;
-pub mod linking_drain;
 pub mod nav_codec;
 pub mod query;
 pub mod route;
@@ -101,9 +102,13 @@ pub use gesture::{
     EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
 };
 pub use hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
-pub use linking_drain::{
-    drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
-    NV_MOD_LINKING_SERVICE_ID,
+pub use drain::{
+    drain_notification_routes, drain_pending_urls, match_notification_event,
+    poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,
+    LaunchUrlSync, NotificationDeepLinkMatch, NotificationEventKind, NotificationEventRecord,
+    EVENT_NOTIFICATION_CLICKED, EVENT_NOTIFICATION_DISMISSED, EVENT_URL_RECEIVED,
+    MAX_NOTIFICATION_PENDING_EVENTS, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID,
+    NV_MOD_NOTIFICATIONS_SERVICE_ID,
 };
 pub use view_ui::{
     try_use_back_gesture_state, try_use_hero_registry, try_use_router, try_use_tab_navigator,
@@ -140,9 +145,13 @@ pub mod prelude {
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
     pub use crate::hero::{FlipTransform, FlipFlight4D, HeroRect, HeroStore, HeroTag, SpringSpec};
-    pub use crate::linking_drain::{
-        drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
-        NV_MOD_LINKING_SERVICE_ID,
+    pub use crate::drain::{
+        drain_notification_routes, drain_pending_urls, match_notification_event,
+        poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,
+        LaunchUrlSync, NotificationDeepLinkMatch, NotificationEventKind, NotificationEventRecord,
+        EVENT_NOTIFICATION_CLICKED, EVENT_NOTIFICATION_DISMISSED, EVENT_URL_RECEIVED,
+        MAX_NOTIFICATION_PENDING_EVENTS, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID,
+        NV_MOD_NOTIFICATIONS_SERVICE_ID,
     };
     pub use crate::define_routes;
     pub use crate::view_ui::{

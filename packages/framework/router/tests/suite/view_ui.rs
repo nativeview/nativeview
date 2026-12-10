@@ -501,7 +501,7 @@ fn router_provider_and_tabs_drain_pending_urls_on_mount_url_received_and_rebind(
     let mut slots_surface = ReactiveSurface::new(SurfaceId::new(20, 0), move || {
         RouterProvider::new(ViewRoute::Home, |r| Text(format!("DL:{}", r.to_path())))
             .with_deep_links(cfg.clone())
-            .with_linking_slots(Arc::clone(&slots_for_view))
+            .with_service_slots(Arc::clone(&slots_for_view))
     });
     let _ = slots_surface.reconcile(FrameId(1));
     assert!(

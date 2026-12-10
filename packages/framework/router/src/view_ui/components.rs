@@ -5,9 +5,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::fmt::Debug;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use nativeview_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
 use nativeview_reactive::{current_surface_waker, register_drain_hook, SurfaceWaker};
 use nativeview_reactive::{
@@ -16,10 +14,9 @@ use nativeview_reactive::{
 };
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
-use crate::deeplink::DeepLinkConfig;
 use crate::gesture::EdgeSwipeConfig;
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
-use crate::linking_drain::install_deep_link_drain;
+use crate::drain::{deep_link_builders, DeepLinkSetup};
 use crate::route::Routable;
 use crate::stack::RouterState;
 use crate::tabs::{TabRouterState, TabSpec};
@@ -167,8 +164,7 @@ pub struct RouterProvider<R: Routable> {
     history_builder: Option<HistoryBuilder<R>>,
     guards: Vec<Box<dyn NavigationGuard<R>>>,
     history_hook: Option<HistoryHook<R>>,
-    deep_link_config: Option<DeepLinkConfig>,
-    linking_slots: Option<Arc<ServiceSlots>>,
+    deep_links: DeepLinkSetup<R>,
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
@@ -193,8 +189,7 @@ impl<R: Routable> RouterProvider<R> {
             history_builder: None,
             guards: Vec::new(),
             history_hook: None,
-            deep_link_config: None,
-            linking_slots: None,
+            deep_links: DeepLinkSetup::default(),
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
@@ -290,19 +285,7 @@ impl<R: Routable> RouterProvider<R> {
         self.with_guard(guard_fn(f))
     }
 
-    /// Configures automatic inbound deep-link draining on mount/rebind (`take_pending_url()`,
-    /// bounded to [`crate::MAX_PENDING_URLS`]) and live `url_received` push events.
-    pub fn with_deep_links(mut self, config: DeepLinkConfig) -> Self {
-        self.deep_link_config = Some(config);
-        self
-    }
-
-    /// Provides single-binary [`ServiceSlots`] for pending deep-link draining when no Direct-FFI
-    /// host is bound (optional: `Arc<ServiceSlots>` in reactive context is also discovered).
-    pub fn with_linking_slots(mut self, slots: Arc<ServiceSlots>) -> Self {
-        self.linking_slots = Some(slots);
-        self
-    }
+    deep_link_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -384,11 +367,9 @@ impl<R: Routable> View for RouterProvider<R> {
                 hook(router_scope, nav, &shared_driver);
             }
 
-            if let Some(dl_config) = self.deep_link_config {
-                install_deep_link_drain::<R>(dl_config, self.linking_slots, move |route| {
-                    let _ = nav.apply_deep_link(route);
-                });
-            }
+            self.deep_links.install(move |route| {
+                let _ = nav.apply_deep_link(route);
+            });
 
             let driver_for_cleanup = Rc::clone(&shared_driver);
             let user_dispose = self.on_dispose;
@@ -421,8 +402,7 @@ impl<R: Routable> View for RouterProvider<R> {
 pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     tab_state: TabRouterState<T, R>,
     guards: Vec<Box<dyn NavigationGuard<R>>>,
-    deep_link_config: Option<DeepLinkConfig>,
-    linking_slots: Option<Arc<ServiceSlots>>,
+    deep_links: DeepLinkSetup<R>,
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
     render_modal: Option<RouteRenderer<R>>,
@@ -451,8 +431,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
         Self {
             tab_state: state,
             guards: Vec::new(),
-            deep_link_config: None,
-            linking_slots: None,
+            deep_links: DeepLinkSetup::default(),
             on_dispose: None,
             render: RouteRenderer::new(render),
             render_modal: None,
@@ -478,19 +457,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
         self.with_guard(guard_fn(f))
     }
 
-    /// Configures automatic inbound deep-link draining on mount/rebind (`take_pending_url()`,
-    /// bounded to [`crate::MAX_PENDING_URLS`]) and live `url_received` push events.
-    pub fn with_deep_links(mut self, config: DeepLinkConfig) -> Self {
-        self.deep_link_config = Some(config);
-        self
-    }
-
-    /// Provides single-binary [`ServiceSlots`] for pending deep-link draining when no Direct-FFI
-    /// host is bound (optional: `Arc<ServiceSlots>` in reactive context is also discovered).
-    pub fn with_linking_slots(mut self, slots: Arc<ServiceSlots>) -> Self {
-        self.linking_slots = Some(slots);
-        self
-    }
+    deep_link_builders!();
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
     pub fn with_modal<MV: View + 'static>(
@@ -606,11 +573,9 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 active_tab_index,
             };
 
-            if let Some(dl_config) = self.deep_link_config {
-                install_deep_link_drain::<R>(dl_config, self.linking_slots, move |route| {
-                    let _ = tab_nav.apply_deep_link(route);
-                });
-            }
+            self.deep_links.install(move |route| {
+                let _ = tab_nav.apply_deep_link(route);
+            });
 
             if let Some(cb) = self.on_dispose {
                 on_cleanup(cb);

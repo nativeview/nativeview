@@ -26,7 +26,7 @@ use nativeview_view::{AnyView, View};
 
 use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
-use crate::linking_drain::drain_matching_routes;
+use crate::drain::linking::drain_matching_routes;
 use crate::query::QueryParams;
 use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition};
@@ -519,9 +519,13 @@ pub mod prelude {
         EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipePhase, EdgeSwipeVisual, InteractiveBackGesture,
     };
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
-    pub use crate::linking_drain::{
-        drain_pending_urls, take_pending_url, LaunchUrlSync, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
-        NV_MOD_LINKING_SERVICE_ID,
+    pub use crate::drain::{
+        drain_notification_routes, drain_pending_urls, match_notification_event,
+        poll_notification_events, take_pending_url, LaunchNotificationSync, LaunchSync,
+        LaunchUrlSync, NotificationDeepLinkMatch, NotificationEventKind, NotificationEventRecord,
+        EVENT_NOTIFICATION_CLICKED, EVENT_NOTIFICATION_DISMISSED, EVENT_URL_RECEIVED,
+        MAX_NOTIFICATION_PENDING_EVENTS, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID,
+        NV_MOD_NOTIFICATIONS_SERVICE_ID,
     };
     pub use crate::define_routes;
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};

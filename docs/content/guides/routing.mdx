@@ -39,7 +39,7 @@ assert_eq!(route.to_uri(), "/issues/42");
 - **`RouterState<R>`** — Manages the primary back/forward history stack (`push`, `replace`, `pop`, `go_forward`, `reset`), an independent modal presentation stack (`present_modal`, `dismiss_modal`), and emits typed `NavigationTransition<R>` deltas.
 - **`TabRouterState<R>`** — Coordinates multiple persistent tabs (`TabSpec`), preserving an independent navigation stack per tab (`switch_tab`, `active_tab_index`).
 - **`GuardChain<R>` & `NavigationGuard`** — Intercepts every transition before mutation with `GuardDecision::Allow`, `GuardDecision::Redirect(target)` (loop-protected by `DEFAULT_MAX_REDIRECT_HOPS`), or `GuardDecision::Deny(reason)`.
-- **`DeepLinkConfig`** — Matches custom URL schemes (`myapp://issue/42`) and universal/app links (`https://app.example.com/issues/42`), normalizes base paths, and tracks `DeepLinkOrigin` (`ColdLaunch`, `WarmOpen`, `Notification`, `Internal`).
+- **`DeepLinkConfig`** — Matches custom URL schemes (`myapp://issue/42`), universal/app links (`https://app.example.com/issues/42`), and bare web paths (`/issues/42`), normalizes base paths, and reports the matched `DeepLinkOrigin` (`CustomScheme`, `UniversalLink`, `WebPath`).
 
 ### View Bindings
 
@@ -63,6 +63,27 @@ RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
         .child(Outlet),
 )
 ```
+
+### Deep Links & Notification Taps
+
+`.with_deep_links(config)` on `RouterProvider` or `Tabs` routes inbound links matched by `config`: URLs the OS opened the app with (`nativeview-linking`) and taps on notifications whose `url` matches (`nativeview-notifications`). Links queued before the router mounted (cold launch) or while the host was unbound route once on mount/rebind; later links route as they arrive. Hosts without the linking or notifications service are ignored.
+
+```rust title="Routing notification taps"
+RouterProvider::new(AppRoute::Home, render)
+    .with_deep_links(
+        DeepLinkConfig::new()
+            .with_scheme("myapp")
+            .with_scheme_host("app")
+            .with_universal_host("example.com"),
+    )
+    // Optional: observe every drained notification event (replies, action ids, data,
+    // dismissals). Return `false` to stay on the current screen.
+    .on_notification_event(|tap: &NotificationDeepLinkMatch<AppRoute>| {
+        tap.event.kind != NotificationEventKind::Replied
+    })
+```
+
+A notification shown with `NotificationRequest::new("msg-7", "New message").url("myapp://app/issues/42")` opens `AppRoute::IssueDetail { id: 42 }` when tapped. Dismissals, notifications without a `url`, and URLs `config` rejects never navigate. The router consumes the notifications event queue (`poll_events()`); call `.notification_deep_links(false)` if your app polls it itself.
 
 ## Interactive Router Sandbox
 

@@ -191,11 +191,7 @@ impl MemoryNotifications {
         let Some(pos) = st.pending.iter().position(|n| n.id == valid) else {
             return Ok(false);
         };
-        let req = if st.pending[pos]
-            .trigger
-            .as_ref()
-            .is_some_and(|t| t.repeats)
-        {
+        let req = if st.pending[pos].trigger.as_ref().is_some_and(|t| t.repeats) {
             st.pending[pos].clone()
         } else {
             st.pending.remove(pos)
@@ -209,42 +205,10 @@ impl MemoryNotifications {
         Ok(true)
     }
 
-    /// Simulates a user clicking notification `id` (optionally activating `action_index`).
-    pub fn simulate_click(
-        &self,
-        id: &str,
-        action_index: Option<u32>,
-    ) -> Result<(), NvModStatus> {
-        let valid_id = validate_notification_id(id)?;
-        let (record, sink) = {
-            let mut st = self.lock();
-            let matched = st
-                .active
-                .iter()
-                .position(|n| n.id == valid_id)
-                .map(|pos| st.active.remove(pos));
-            let action_id = matched.as_ref().and_then(|req| {
-                action_index.and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone()))
-            });
-            let url = matched.as_ref().and_then(|req| req.url.clone());
-            let data = matched.map(|req| req.data).unwrap_or_default();
-            let rec = NotificationEventRecord {
-                kind: NotificationEventKind::Clicked,
-                id: valid_id.to_owned(),
-                action_id,
-                action_index,
-                reply_text: None,
-                url,
-                data,
-                is_remote: false,
-            };
-            st.events.push_record(rec.clone())?;
-            (rec, st.event_sink)
-        };
-        if let Some(sink) = sink {
-            let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
-        }
-        Ok(())
+    /// Simulates a user clicking notification `id` (optionally activating `action_index`),
+    /// carrying the delivered notification's `url`, `data`, and action identifier.
+    pub fn simulate_click(&self, id: &str, action_index: Option<u32>) -> Result<(), NvModStatus> {
+        self.simulate_interaction(NotificationEventKind::Clicked, id, action_index, None)
     }
 
     /// Simulates a user submitting an inline text reply on notification `id`.
@@ -254,53 +218,80 @@ impl MemoryNotifications {
         action_index: u32,
         reply_text: &str,
     ) -> Result<(), NvModStatus> {
-        let valid_id = validate_notification_id(id)?;
         validate_notification_reply(reply_text)?;
-        let (record, sink) = {
-            let mut st = self.lock();
-            let matched = st
-                .active
-                .iter()
-                .position(|n| n.id == valid_id)
-                .map(|pos| st.active.remove(pos));
-            let action_id = matched
-                .as_ref()
-                .and_then(|req| req.actions.get(action_index as usize).map(|a| a.id.clone()));
-            let url = matched.as_ref().and_then(|req| req.url.clone());
-            let data = matched.map(|req| req.data).unwrap_or_default();
-            let rec = NotificationEventRecord {
-                kind: NotificationEventKind::Replied,
-                id: valid_id.to_owned(),
-                action_id,
-                action_index: Some(action_index),
-                reply_text: Some(reply_text.to_owned()),
-                url,
-                data,
-                is_remote: false,
-            };
-            st.events.push_record(rec.clone())?;
-            (rec, st.event_sink)
-        };
-        if let Some(sink) = sink {
-            let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
-        }
-        Ok(())
+        self.simulate_interaction(
+            NotificationEventKind::Replied,
+            id,
+            Some(action_index),
+            Some(reply_text.to_owned()),
+        )
     }
 
     /// Simulates a user dismissing notification `id`.
     pub fn simulate_dismiss(&self, id: &str) -> Result<(), NvModStatus> {
-        let valid_id = validate_notification_id(id)?;
+        self.simulate_interaction(NotificationEventKind::Dismissed, id, None, None)
+    }
+
+    /// Simulates the host delivering an arbitrary interaction `record` (e.g. a remote push tap
+    /// with `is_remote = true`): enqueues it for `poll_events` exactly like OS hosts do, then
+    /// emits `clicked` (clicks/replies) or `dismissed` to the bound event sink.
+    pub fn simulate_event(&self, record: NotificationEventRecord) -> Result<(), NvModStatus> {
         let sink = {
             let mut st = self.lock();
-            st.active.retain(|n| n.id != valid_id);
-            st.events
-                .push_event(NotificationEventKind::Dismissed, valid_id, None)?;
+            st.events.push_record(record.clone())?;
             st.event_sink
         };
         if let Some(sink) = sink {
-            let _ = emit_notifications_dismissed(sink, SurfaceToken::NULL, valid_id);
+            let _ = match record.kind {
+                NotificationEventKind::Clicked | NotificationEventKind::Replied => {
+                    emit_notifications_clicked(sink, SurfaceToken::NULL, record)
+                }
+                NotificationEventKind::Dismissed => {
+                    emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id)
+                }
+            };
         }
         Ok(())
+    }
+
+    /// Removes delivered notification `id` and simulates `kind` on it.
+    fn simulate_interaction(
+        &self,
+        kind: NotificationEventKind,
+        id: &str,
+        action_index: Option<u32>,
+        reply_text: Option<String>,
+    ) -> Result<(), NvModStatus> {
+        let valid_id = validate_notification_id(id)?;
+        let matched = {
+            let mut st = self.lock();
+            let pos = st.active.iter().position(|n| n.id == valid_id);
+            pos.map(|pos| st.active.remove(pos))
+        };
+        let record = match (kind, matched) {
+            (NotificationEventKind::Dismissed, _) | (_, None) => NotificationEventRecord {
+                kind,
+                id: valid_id.to_owned(),
+                action_id: None,
+                action_index,
+                reply_text,
+                url: None,
+                data: Vec::new(),
+                is_remote: false,
+            },
+            (_, Some(req)) => NotificationEventRecord {
+                kind,
+                id: valid_id.to_owned(),
+                action_id: action_index
+                    .and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone())),
+                action_index,
+                reply_text,
+                url: req.url,
+                data: req.data,
+                is_remote: false,
+            },
+        };
+        self.simulate_event(record)
     }
 
     /// Simulates a remote push token rotation, updating the cached registration and emitting
