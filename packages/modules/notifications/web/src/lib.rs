@@ -1,12 +1,16 @@
 //! Browser leaf of `nativeview-notifications`: generated `export_notifications_web_host!` binding
-//! (ADR-018) over `js/host.js`, which bridges `Notification.permission`,
-//! `Notification.requestPermission()`, `new Notification(title, { body, tag, silent })`,
-//! `notification.close()`, and `onclick`/`onclose` events.
+//! (ADR-018) over `js/host.js`, which delivers through the page's active Service Worker
+//! (`registration.showNotification`, action buttons, images) or `new Notification(...)` without
+//! one, relays clicks / dismissals / pushes from the drop-in worker ([`SERVICE_WORKER_JS`]),
+//! subscribes to Web Push (`PushManager` + VAPID), keeps session-scoped schedules, and sets the
+//! app badge (`navigator.setAppBadge`).
 //!
 //! [`WebNotifications`] wraps `WebNotificationsHost` on `wasm32` with [`NotificationsRules`]
 //! validation/sanitization so even direct calls enforce the shared contract, and aliases
 //! [`nativeview_notifications::MemoryNotifications`] elsewhere so hosts name one type, box it
 //! with [`web_notifications_host_ops`], and route push events with [`subscribe_web_notifications`].
+//!
+//! [`NotificationsRules`]: nativeview_notifications::NotificationsRules
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
@@ -19,8 +23,23 @@ use nativeview_notifications::{NotificationsService, NvModNotificationsHostOps};
 nativeview_notifications::export_notifications_web_host!(
     nativeview_notifications::spec,
     "/js/host.js",
-    files = ["/js/nv_notifications_policy.generated.js"]
+    files = [
+        "/js/browser.js",
+        "/js/push.js",
+        "/js/scheduler.js",
+        "/js/sw_bridge.js",
+        "/js/nv_notifications_policy.generated.js"
+    ]
 );
+
+/// Source of the drop-in Service Worker (`js/service-worker.js`): serve it from the app origin at
+/// [`DEFAULT_SERVICE_WORKER_PATH`] (or the `PushRegisterConfig::service_worker_path` you pass), or
+/// `importScripts` it from an existing worker.
+pub const SERVICE_WORKER_JS: &str = include_str!("../js/service-worker.js");
+
+/// Script URL `register_push` registers when no Service Worker controls the page and
+/// `PushRegisterConfig::service_worker_path` is `None`.
+pub const DEFAULT_SERVICE_WORKER_PATH: &str = "/nv-notifications-sw.js";
 
 /// The browser notifications backend for `wasm32`, enforcing [`nativeview_notifications::NotificationsRules`]
 /// on direct backend calls in addition to service/Direct-FFI dispatch.
@@ -219,5 +238,23 @@ pub fn subscribe_web_notifications(
         let _ = surface;
         notifications.set_event_sink(Some(sink));
         Ok(WebNotificationsEvents(Arc::clone(notifications)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn default_service_worker_path_matches_the_js_host() {
+        let push_js = include_str!("../js/push.js");
+        let decl = format!("DEFAULT_SERVICE_WORKER_PATH = '{}';", super::DEFAULT_SERVICE_WORKER_PATH);
+        assert!(push_js.contains(&decl), "js/push.js must declare `{decl}`");
+    }
+
+    #[test]
+    fn service_worker_is_a_self_contained_classic_script() {
+        assert!(super::SERVICE_WORKER_JS.starts_with("// @ts-check"));
+        assert!(!super::SERVICE_WORKER_JS.contains("\nimport "), "importScripts-able: no ES imports");
+        assert!(super::SERVICE_WORKER_JS.contains("const CHANNEL = 'nv.notifications.v2';"));
+        assert!(include_str!("../js/sw_bridge.js").contains("export const CHANNEL = 'nv.notifications.v2';"));
     }
 }

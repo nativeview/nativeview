@@ -43,6 +43,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Cause**: the native runtime resolves its `java.nio` classes lazily on first use; concurrent first use off the main thread makes `FindClass` fail fatally. No upstream Robolectric issue found; the same abort is reported downstream (e.g. ivanDsky/PuzzleBox#1325, biskyt/MyTVPlayer#60).
 - **Mitigation**: tests inject `ManualExecutor` (`packages/backends/android/src/testFixtures/kotlin/io/github/nativeview/android/`) into `NvBitmapCache`, which runs decodes on the test's main thread at fixed points. That also makes the tests deterministic. Any future Robolectric test that decodes on real worker threads must first decode one image on the main thread.
 
+### Chromium `ServiceWorkerRegistration.getNotifications()` (observed on Chrome 159.0.8154.59, headless)
+
+- **Observed**: `getNotifications()` deletes every stored persistent notification the display service does not list yet (`PlatformNotificationContextImpl::DoReadAllNotificationDataForServiceWorkerRegistration`). `showNotification` stores the record before the display is posted, so a read that overlaps a show (or lands right after it resolves) drops that notification from every later `getNotifications()` result for good, although it stays on screen. Polling during a show reproduces it reliably: an immediate read after `showNotification` returned `[]` forever, one 500 ms later listed it. `ServiceWorker.deliverPushMessage` (CDP) also returns before the worker's `push` handler runs.
+- **Mitigation**: `packages/modules/notifications/web/js/host.js` (`SYNC_QUIET_MS`) never calls `getNotifications()` while one of its own shows is in flight, or within 2 s after a show settled or a push was relayed (the worker shows pushes right after relaying them); the cached delivered ids answer `list_delivered` meanwhile. `packages/modules/notifications/example/web/e2e.mjs` reads the list once per show, after the host's shows settled.
+
 ### `TextDecoder` / `TextEncoder` and wasm memory (Chrome, Firefox, Node 26)
 
 - **`TextDecoder.decode` rejects `SharedArrayBuffer` views**

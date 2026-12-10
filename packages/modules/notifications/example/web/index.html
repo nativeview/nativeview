@@ -32,7 +32,7 @@
   <body>
     <main>
       <header>
-        Standalone <code>nativeview-notifications</code> Web showcase (<code>WebNotifications</code> Direct-FFI + browser <code>Notification</code> API).
+        Standalone <code>nativeview-notifications</code> Web showcase (<code>WebNotifications</code> Direct-FFI + browser Notification, Service Worker, and Push APIs).
       </header>
       <div id="notifications-root">Loading WASM bundle...</div>
     </main>
@@ -40,6 +40,10 @@
       import init, { mount_notifications_showcase } from "./pkg/nativeview_notifications_showcase.js";
 
       async function boot() {
+        // Optional: with the copied drop-in worker, notifications get action buttons and Web Push.
+        if ("serviceWorker" in navigator) {
+          await navigator.serviceWorker.register("./nv-notifications-sw.js").catch(() => {});
+        }
         await init();
         window.__nvNotificationsHandle = mount_notifications_showcase("notifications-root");
       }

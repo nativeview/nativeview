@@ -1,0 +1,155 @@
+// @ts-check
+/**
+ * W3C Web Push for the browser notifications host: VAPID key decoding, Service Worker
+ * registration (waiting for an active worker), `PushManager.subscribe` / `unsubscribe`, and the
+ * `PushSubscription` -> `PushRegistration` mapping (`endpoint` -> `token`, base64url `p256dh` /
+ * `auth` keys).
+ */
+
+/** @typedef {import('../ts/notifications_hybrid.generated.js')} Gen */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegistration} PushRegistration */
+
+/** @type {Gen['PushTransportKind']} */
+export const PushTransport = { None: 0, Apns: 1, Fcm: 2, WebPush: 3, Wns: 4, UnifiedPush: 5, Custom: 6 };
+
+/** Script URL registered when `PushRegisterConfig.serviceWorkerPath` is absent and no worker exists. */
+export const DEFAULT_SERVICE_WORKER_PATH = '/nv-notifications-sw.js';
+
+/** Uncompressed P-256 public key length (`0x04 || X || Y`), the only VAPID key form browsers take. */
+const VAPID_KEY_BYTES = 65;
+const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
+
+/**
+ * Decodes base64url (padding optional); `null` for malformed input.
+ * @param {string} text
+ * @returns {Uint8Array<ArrayBuffer> | null}
+ */
+export function base64UrlToBytes(text) {
+  if (!BASE64URL.test(text)) return null;
+  const b64 = text.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (b64.length % 4 === 1) return null;
+  try {
+    const raw = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Encodes bytes as unpadded base64url; `null` for a missing key.
+ * @param {ArrayBuffer | null | undefined} buf
+ * @returns {string | null}
+ */
+export function bytesToBase64Url(buf) {
+  if (!buf) return null;
+  const bytes = new Uint8Array(buf);
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 1) raw += String.fromCharCode(/** @type {number} */ (bytes[i]));
+  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Decodes a VAPID application server key: 65 bytes starting with `0x04`, else `null`.
+ * @param {string} key
+ * @returns {Uint8Array<ArrayBuffer> | null}
+ */
+export function decodeVapidKey(key) {
+  const bytes = base64UrlToBytes(key.trim());
+  return bytes && bytes.length === VAPID_KEY_BYTES && bytes[0] === 0x04 ? bytes : null;
+}
+
+/**
+ * Maps a subscription's wire fields to a `PushRegistration`.
+ * @param {{ endpoint: string, p256dh: string | null, auth: string | null }} sub
+ * @returns {PushRegistration}
+ */
+export function pushRegistrationOf(sub) {
+  return {
+    transport: PushTransport.WebPush,
+    token: sub.endpoint,
+    webPushP256dh: sub.p256dh,
+    webPushAuth: sub.auth,
+    sandbox: false,
+  };
+}
+
+/**
+ * The wire fields of a live `PushSubscription`.
+ * @param {PushSubscription} sub
+ */
+export function subscriptionWire(sub) {
+  return {
+    endpoint: sub.endpoint,
+    p256dh: bytesToBase64Url(sub.getKey('p256dh')),
+    auth: bytesToBase64Url(sub.getKey('auth')),
+  };
+}
+
+/**
+ * Resolves once `reg` has an active worker (a fresh registration is still installing).
+ * @param {ServiceWorkerRegistration} reg
+ * @returns {Promise<ServiceWorkerRegistration>}
+ */
+export function whenActive(reg) {
+  if (reg.active) return Promise.resolve(reg);
+  const worker = reg.installing ?? reg.waiting;
+  if (!worker) return Promise.reject(new DOMException('Service Worker has no installing worker', 'InvalidStateError'));
+  return new Promise((resolve, reject) => {
+    const onState = () => {
+      if (worker.state === 'activated') {
+        worker.removeEventListener('statechange', onState);
+        resolve(reg);
+      } else if (worker.state === 'redundant') {
+        worker.removeEventListener('statechange', onState);
+        reject(new DOMException('Service Worker became redundant before activating', 'InvalidStateError'));
+      }
+    };
+    worker.addEventListener('statechange', onState);
+  });
+}
+
+/**
+ * The registration push binds to: `path` when given, else the page's existing registration, else
+ * `DEFAULT_SERVICE_WORKER_PATH`; always with an active worker.
+ * @param {ServiceWorkerContainer} container
+ * @param {string | null} path
+ * @returns {Promise<ServiceWorkerRegistration>}
+ */
+export async function ensureRegistration(container, path) {
+  const existing = path ? undefined : await container.getRegistration();
+  const reg = existing ?? (await container.register(path ?? DEFAULT_SERVICE_WORKER_PATH));
+  return whenActive(reg);
+}
+
+/**
+ * Byte-equality of two key buffers.
+ * @param {ArrayBuffer | null | undefined} a
+ * @param {Uint8Array} b
+ */
+function sameKey(a, b) {
+  if (!a || a.byteLength !== b.length) return false;
+  const av = new Uint8Array(a);
+  return av.every((v, i) => v === b[i]);
+}
+
+/**
+ * Subscribes `reg` with `applicationServerKey`, reusing a matching subscription and replacing one
+ * bound to a different key (`subscribe` rejects a key change with `InvalidStateError`).
+ * @param {ServiceWorkerRegistration} reg
+ * @param {Uint8Array<ArrayBuffer>} applicationServerKey
+ * @returns {Promise<PushSubscription>}
+ */
+export async function subscribe(reg, applicationServerKey) {
+  const current = await reg.pushManager.getSubscription();
+  if (current) {
+    if (sameKey(current.options.applicationServerKey, applicationServerKey)) return current;
+    await current.unsubscribe();
+  }
+  return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+}
+
+/** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */
+export function nvHostModule() {}

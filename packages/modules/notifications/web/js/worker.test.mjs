@@ -1,0 +1,488 @@
+// Behaviour of `host.js` with an active Service Worker: `showNotification` delivery, the
+// `service-worker.js` <-> `sw_bridge.js` protocol (clicks, actions, dismissals, pushes,
+// subscription rotation, cold-launch handoff, de-duplication), and Web Push registration
+// (run by `nativeview-codegen`'s `web_host_js_typecheck` and `node --test`).
+import assert from 'node:assert/strict';
+import { afterEach, mock, test } from 'node:test';
+
+import {
+  action,
+  capturingEvents,
+  cleanup,
+  eventRecord,
+  hasCode,
+  installBroadcastHub,
+  installServiceWorker,
+  installStubNotification,
+  loadServiceWorker,
+  makeHost,
+  pushData,
+  rt,
+  sampleReq,
+  setGlobal,
+  settle,
+} from './fixtures.mjs';
+import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
+import { base64UrlToBytes, bytesToBase64Url, decodeVapidKey } from './push.js';
+import { CHANNEL, boundedText } from './sw_bridge.js';
+
+afterEach(() => {
+  mock.timers.reset();
+  cleanup();
+});
+
+/** Moves `Date.now()` past the host's post-show quiet window so `listDelivered()` re-reads. */
+let clockOffset = 0;
+function pastQuietWindow() {
+  clockOffset += 10_000;
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['Date'], now: Date.now() + clockOffset });
+}
+
+/** A valid VAPID key: `0x04 || 64 bytes`. */
+const VAPID_BYTES = Uint8Array.from({ length: 65 }, (_, i) => (i === 0 ? 4 : (i * 37) & 0xff));
+const VAPID = bytesToBase64Url(VAPID_BYTES.buffer);
+const pushConfig = (overrides = {}) => ({ vapidPublicKey: VAPID, serviceWorkerPath: null, requestProvisional: false, ...overrides });
+
+/** Page + worker + host wired together, the worker already active and adopted. */
+async function connected({ permission = 'granted', maxActions = 2, sw = {}, events } = {}) {
+  const hub = installBroadcastHub();
+  const notif = installStubNotification(permission, { maxActions });
+  const env = installServiceWorker(sw);
+  const worker = loadServiceWorker(env, { maxActions });
+  const pushed = [];
+  const host = makeHost(events ?? capturingEvents(pushed));
+  await settle();
+  return { hub, notif, env, worker, host, pushed };
+}
+
+const visibleNotifications = (env) => env.notifications.filter((n) => !n.closed);
+
+test('an active worker delivers through showNotification with actions, image, and relay data', async () => {
+  setGlobal('PushManager', function PushManager() {});
+  const { env, host, notif, pushed } = await connected();
+  assert.equal(env.container.started, 1, 'startMessages() releases queued cold-launch messages');
+  assert.deepEqual(env.pageMessagesToWorker.map((m) => m.type), ['policy', 'claim']);
+
+  const data = [{ key: 'order', value: '42' }];
+  host.scheduleOrShow(sampleReq('order-42', {
+    url: '/orders/42',
+    silent: true,
+    data,
+    actions: [action('open', 'Open'), action('archive', 'Archive', { foreground: false }), action('later', 'Later')],
+    attachments: [{ uri: 'https://cdn.example.test/p.png', kind: 0, mimeType: null }],
+  }));
+  assert.equal(notif.created.length, 0, 'no in-page Notification when a worker is active');
+  await settle();
+  const [shown] = visibleNotifications(env);
+  assert.equal(shown.title, 'Build done');
+  assert.equal(shown.body, 'CI\nAll tests passed');
+  assert.equal(shown.tag, 'order-42');
+  assert.equal(shown.silent, true);
+  assert.equal(shown.image, 'https://cdn.example.test/p.png');
+  assert.deepEqual(shown.actions, [{ action: 'open', title: 'Open' }, { action: 'archive', title: 'Archive' }]);
+  assert.deepEqual(shown.data, { nvId: 'order-42', nvUrl: '/orders/42', nvData: data, nvActions: ['open', 'archive', 'later'], nvBackground: ['archive'] });
+  assert.deepEqual(host.listDelivered(), ['order-42']);
+
+  const caps = host.capabilities();
+  assert.equal(caps.supportsActionButtons, true);
+  assert.equal(caps.maxActions, 2, 'capped by Notification.maxActions');
+  assert.equal(caps.supportsAttachments, true);
+  assert.equal(caps.maxAttachments, 1);
+  assert.equal(caps.supportsRemotePush, true);
+  assert.equal(caps.pushTransport, 3);
+  assert.deepEqual(pushed, []);
+});
+
+test('cancel, cancelAll, replacement, and failed shows keep delivered ids in sync without dismissals', async () => {
+  const { env, host, pushed } = await connected();
+  host.scheduleOrShow(sampleReq('a'));
+  host.scheduleOrShow(sampleReq('b'));
+  host.scheduleOrShow(sampleReq('c'));
+  host.scheduleOrShow(sampleReq('a', { title: 'A2' }));
+  await settle();
+  assert.deepEqual(visibleNotifications(env).map((n) => [n.tag, n.title]), [['b', 'Build done'], ['c', 'Build done'], ['a', 'A2']]);
+
+  host.cancelNotification('b');
+  await settle();
+  assert.deepEqual(visibleNotifications(env).map((n) => n.tag), ['c', 'a']);
+  assert.deepEqual(host.listDelivered().sort(), ['a', 'c']);
+
+  // A notification closed outside the host (OS tray, another tab) drops out on the next sync.
+  env.notifications.find((n) => n.tag === 'c').closed = true;
+  assert.deepEqual(host.listDelivered().sort(), ['a', 'c'], 'no read right after a show');
+  await settle();
+  assert.deepEqual(host.listDelivered().sort(), ['a', 'c']);
+  pastQuietWindow();
+  host.listDelivered();
+  await settle();
+  assert.deepEqual(host.listDelivered(), ['a']);
+
+  host.cancelAll();
+  await settle();
+  assert.deepEqual(visibleNotifications(env), []);
+  assert.deepEqual(host.listDelivered(), []);
+
+  env.showError = new TypeError('No notification permission has been granted for this origin.');
+  host.scheduleOrShow(sampleReq('fails'));
+  assert.deepEqual(host.listDelivered(), ['fails']);
+  await settle();
+  assert.deepEqual(host.listDelivered(), []);
+  assert.deepEqual(pushed, []);
+});
+
+test('getNotifications() is never read while a show is in flight or settling (Chromium drops undisplayed records)', async () => {
+  const { env, host, worker } = await connected();
+  let reads = 0;
+  const original = env.registration.getNotifications;
+  env.registration.getNotifications = (filter) => {
+    reads += 1;
+    return original.call(env.registration, filter);
+  };
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const show = env.registration.showNotification;
+  env.registration.showNotification = async (...args) => {
+    await gate;
+    return show.apply(env.registration, args);
+  };
+  host.scheduleOrShow(sampleReq('slow'));
+  assert.deepEqual(host.listDelivered(), ['slow']);
+  release();
+  await settle();
+  assert.deepEqual(host.listDelivered(), ['slow']);
+  assert.equal(reads, 0);
+
+  // A relayed push opens the same window: the worker shows it right after relaying.
+  pastQuietWindow();
+  host.listDelivered();
+  assert.equal(reads, 1);
+  await worker.dispatch('push', { data: pushData({ id: 'incoming', title: 'Hi' }) });
+  await settle();
+  host.listDelivered();
+  assert.equal(reads, 1);
+  pastQuietWindow();
+  await settle();
+  host.listDelivered();
+  await settle();
+  assert.equal(reads, 2);
+  assert.deepEqual(host.listDelivered().sort(), ['incoming', 'slow']);
+});
+
+test('worker clicks reach only the focused window once (BroadcastChannel + postMessage de-duplicated) and are acknowledged', async () => {
+  const { env, worker, host, pushed } = await connected();
+  host.scheduleOrShow(sampleReq('msg-1', { url: '/inbox/1', data: [{ key: 'k', value: 'v' }], actions: [action('reply', 'Reply'), action('mute', 'Mute', { foreground: false })] }));
+  await settle();
+  const [shown] = visibleNotifications(env);
+
+  const done = worker.dispatch('notificationclick', { notification: shown, action: 'reply' });
+  await done;
+  assert.equal(shown.closed, true);
+  assert.equal(env.pageClient.focusCalls, 1);
+  assert.deepEqual(env.opened, []);
+  const record = eventRecord(1, 'msg-1', { actionId: 'reply', actionIndex: 0, url: '/inbox/1', data: [{ key: 'k', value: 'v' }] });
+  assert.deepEqual(pushed, [['clicked', record]]);
+  assert.deepEqual(host.pollEvents(), [record]);
+  assert.ok(env.pageMessagesToWorker.some((m) => m.type === 'ack'), 'click acknowledged so the handoff releases');
+  assert.deepEqual(host.listDelivered(), []);
+
+  // A background action (`foreground: false`) neither focuses nor opens a window.
+  host.scheduleOrShow(sampleReq('msg-2', { actions: [action('reply', 'Reply'), action('mute', 'Mute', { foreground: false })] }));
+  await settle();
+  const second = visibleNotifications(env)[0];
+  await worker.dispatch('notificationclick', { notification: second, action: 'mute' });
+  assert.equal(env.pageClient.focusCalls, 1);
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'msg-2', { actionId: 'mute', actionIndex: 1 })]);
+
+  // Body click: no action id / index.
+  host.scheduleOrShow(sampleReq('msg-3'));
+  await settle();
+  await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: '' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'msg-3')]);
+});
+
+test('dismissals broadcast on both channels arrive exactly once', async () => {
+  const { env, worker, host, pushed } = await connected();
+  host.scheduleOrShow(sampleReq('d-1'));
+  await settle();
+  const [shown] = visibleNotifications(env);
+  await worker.dispatch('notificationclose', { notification: shown });
+  await settle();
+  assert.deepEqual(pushed, [['dismissed', 'd-1']]);
+  assert.deepEqual(host.pollEvents(), [eventRecord(2, 'd-1')]);
+  assert.deepEqual(host.listDelivered(), []);
+});
+
+test('cold launch: a click with no open window opens url and is handed to the host that attaches later', async () => {
+  const hub = installBroadcastHub();
+  installStubNotification('granted', { maxActions: 2 });
+  const env = installServiceWorker({ active: false, controller: false });
+  env.windowClients = [];
+  const worker = loadServiceWorker(env);
+  env.registration.active = env.workerHandle;
+  const notification = { tag: 'n-1', data: { nvId: 'n-1', nvUrl: '/orders/7?x=1', nvData: [], nvActions: [], nvRemote: true }, close() {} };
+  const held = Promise.all(worker.fire('notificationclick', { notification, action: '' }));
+  await settle();
+  assert.deepEqual(env.opened, ['https://app.example.test/orders/7?x=1']);
+
+  // The tab boots, its host adopts the registration and claims the click exactly once even though
+  // the worker also posted it to the new client before anything listened.
+  const pushed = [];
+  makeHost(capturingEvents(pushed));
+  env.activate();
+  await settle();
+  await held;
+  assert.deepEqual(pushed, [['clicked', eventRecord(1, 'n-1', { url: '/orders/7?x=1', isRemote: true })]]);
+  assert.equal(hub.open.size, 2);
+
+  // Foreign-origin deep links and custom schemes open the worker scope instead.
+  for (const url of ['https://evil.example/phish', 'myapp://orders/7']) {
+    env.opened.length = 0;
+    const n = { tag: 'x', data: { nvId: 'x', nvUrl: url }, close() {} };
+    worker.fire('notificationclick', { notification: n, action: '' });
+    await settle();
+    assert.deepEqual(env.opened, ['https://app.example.test/'], url);
+  }
+});
+
+test('push payloads relay to the page, show remote notifications, and honor the foreground policy', async () => {
+  const { env, worker, host, pushed } = await connected();
+  await worker.dispatch('push', {
+    data: pushData({
+      id: 'p-1',
+      title: 'New message',
+      body: 'Hi',
+      url: '/chat/9',
+      data: { thread: '9', count: 3 },
+      actions: [{ id: 'reply', label: 'Reply' }, { action: 'like', title: 'Like' }, { id: 'x' }],
+      image: 'https://cdn.example.test/i.png',
+      badge: 4,
+    }),
+  });
+  await settle();
+  const message = {
+    id: 'p-1',
+    title: 'New message',
+    body: 'Hi',
+    url: '/chat/9',
+    silent: false,
+    data: [{ key: 'thread', value: '9' }, { key: 'count', value: '3' }],
+  };
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0][0], 'pushReceived');
+  const { receivedUnixMs, ...rest } = pushed[0][1];
+  assert.deepEqual(rest, message);
+  assert.equal(typeof receivedUnixMs, 'bigint');
+  assert.deepEqual(host.pollPushMessages().map((m) => m.id), ['p-1']);
+  assert.deepEqual(host.pollPushMessages(), []);
+  assert.deepEqual(worker.badge, [4]);
+  const [shown] = visibleNotifications(env);
+  assert.equal(shown.title, 'New message');
+  assert.deepEqual(shown.actions, [{ action: 'reply', title: 'Reply' }, { action: 'like', title: 'Like' }]);
+  assert.equal(shown.data.nvRemote, true);
+  assert.equal(shown.image, 'https://cdn.example.test/i.png');
+
+  // Tapping a remote notification reports `isRemote`.
+  await worker.dispatch('notificationclick', { notification: shown, action: 'like' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'p-1', { actionId: 'like', actionIndex: 1, url: '/chat/9', data: message.data, isRemote: true })]);
+
+  // Data-only pushes (silent, or no title, or plain text) relay without showing anything.
+  await worker.dispatch('push', { data: pushData({ id: 'p-2', silent: true, title: 'quiet' }) });
+  await worker.dispatch('push', { data: pushData('plain text body') });
+  await worker.dispatch('push', { data: null });
+  await settle();
+  const relayed = host.pollPushMessages();
+  assert.deepEqual(relayed.map((m) => [m.silent, m.body]), [[true, null], [true, 'plain text body'], [true, null]]);
+  assert.ok(relayed[1].id.startsWith('push-'));
+  assert.equal(visibleNotifications(env).length, 0);
+
+  // A policy hiding foreground banners reaches the worker and suppresses pushes while a focused
+  // window is visible.
+  host.setForegroundPresentation({ showBanner: false, playSound: true, updateBadge: true, addToList: false });
+  await settle();
+  await worker.dispatch('push', { data: pushData({ id: 'p-3', title: 'Hidden' }) });
+  assert.equal(visibleNotifications(env).length, 0);
+  env.pageClient.visibilityState = 'hidden';
+  env.pageClient.focused = false;
+  await worker.dispatch('push', { data: pushData({ id: 'p-4', title: 'Shown' }) });
+  assert.deepEqual(visibleNotifications(env).map((n) => n.tag), ['p-4']);
+});
+
+test('the page bridge ignores foreign traffic and bounds hostile worker payloads', async () => {
+  const { env, host, pushed } = await connected();
+  const send = (msg) => env.pageClient.postMessage(msg);
+  send({ type: 'event', record: { kind: 1, id: 'foreign' } });
+  send({ nv: 'other', boot: 'b', seq: 1, type: 'event', record: { kind: 1, id: 'x' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 'one', type: 'event', record: { kind: 1, id: 'x' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 2, type: 'event', record: { kind: 3, id: 'x' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 3, type: 'event', record: { kind: 1, id: '' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 4, type: 'push', message: { title: 'no id' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 5, type: 'subscription', subscription: { endpoint: 42 } });
+  await settle();
+  assert.deepEqual(pushed, []);
+
+  const P = NvNotificationsPolicy;
+  const hugeData = Object.fromEntries(Array.from({ length: P.maxNotificationDataEntries + 4 }, (_, i) => [`k${i}`, 'v'.repeat(P.maxNotificationDataValueBytes + 9)]));
+  send({
+    nv: CHANNEL,
+    boot: 'b',
+    seq: 6,
+    type: 'push',
+    message: { id: 'big\u0007', title: '€'.repeat(P.maxNotificationTitleBytes), body: 7, data: hugeData, receivedUnixMs: -5 },
+  });
+  send({ nv: CHANNEL, boot: 'b', seq: 6, type: 'push', message: { id: 'dup' } });
+  send({ nv: CHANNEL, boot: 'b', seq: 7, type: 'event', record: { kind: 1, id: 'e', actionId: 'a', actionIndex: 99 } });
+  await settle();
+  assert.equal(pushed.length, 2);
+  const msg = pushed[0][1];
+  assert.equal(msg.id, 'big');
+  assert.equal(new TextEncoder().encode(msg.title).length <= P.maxNotificationTitleBytes, true);
+  assert.equal(msg.title.endsWith('€'), true, 'truncation never splits a code point');
+  assert.equal(msg.body, null);
+  assert.equal(msg.data.length, P.maxNotificationDataEntries);
+  assert.equal(msg.data[0].value.length, P.maxNotificationDataValueBytes);
+  assert.equal(msg.receivedUnixMs > 0n, true);
+  assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null })]);
+  assert.equal(boundedText('\u0001\u0002', 10), null);
+  assert.equal(boundedText('a\tb\nc', 10), 'a\tb\nc');
+});
+
+test('dispose closes the BroadcastChannel and detaches listeners; worker notifications stay', async () => {
+  const { env, hub, worker, host, pushed } = await connected();
+  host.scheduleOrShow(sampleReq('stay'));
+  await settle();
+  host.dispose();
+  assert.equal(hub.open.size, 1, 'only the worker channel remains');
+  await worker.dispatch('notificationclose', { notification: visibleNotifications(env)[0] });
+  await settle();
+  assert.deepEqual(pushed, []);
+  assert.equal(visibleNotifications(env).length, 1);
+});
+
+test('Android-style pages without new Notification() deliver through the controlling worker', async () => {
+  installBroadcastHub();
+  installStubNotification('granted', { throwOnConstruct: true });
+  const env = installServiceWorker();
+  env.hasRegistration = false;
+  // `ready` resolves only after the request, so the host has not adopted a registration yet.
+  const host = makeHost(undefined);
+  host.scheduleOrShow(sampleReq('android'));
+  await settle();
+  assert.deepEqual(visibleNotifications(env).map((n) => n.tag), ['android']);
+  assert.deepEqual(host.listDelivered(), ['android']);
+});
+
+test('base64url and VAPID key decoding reject malformed keys', () => {
+  assert.deepEqual([...base64UrlToBytes('AQID')], [1, 2, 3]);
+  assert.deepEqual([...base64UrlToBytes('_-8')], [255, 239]);
+  assert.deepEqual([...base64UrlToBytes('_-8=')], [255, 239]);
+  assert.equal(base64UrlToBytes('a+b/'), null);
+  assert.equal(base64UrlToBytes('abcde'), null);
+  assert.equal(base64UrlToBytes(''), null);
+  assert.equal(bytesToBase64Url(new Uint8Array([255, 239, 190]).buffer), '_---');
+  assert.equal(bytesToBase64Url(null), null);
+  assert.deepEqual(decodeVapidKey(` ${VAPID} `), VAPID_BYTES);
+  assert.equal(decodeVapidKey(bytesToBase64Url(VAPID_BYTES.subarray(0, 64).slice().buffer)), null);
+  const wrongPrefix = VAPID_BYTES.slice();
+  wrongPrefix[0] = 2;
+  assert.equal(decodeVapidKey(bytesToBase64Url(wrongPrefix.buffer)), null);
+});
+
+test('registerPush subscribes with the VAPID key, maps the subscription, and emits pushTokenChanged once', async () => {
+  setGlobal('PushManager', function PushManager() {});
+  const { env, host, pushed, notif } = await connected({ permission: 'default' });
+  const reg = await host.registerPush(pushConfig());
+  assert.equal(notif.StubNotification.permission, 'granted', 'default permission is requested first');
+  const [opts] = env.registration.pushManager.calls;
+  assert.equal(opts.userVisibleOnly, true);
+  assert.deepEqual(new Uint8Array(opts.applicationServerKey), VAPID_BYTES);
+  const expected = { transport: 3, token: 'https://push.example.test/send/1', webPushP256dh: 'BPv_PgE', webPushAuth: '-s4B', sandbox: false };
+  assert.deepEqual(reg, expected);
+  assert.deepEqual(host.currentPushRegistration(), expected);
+  assert.deepEqual(pushed, [['pushTokenChanged', expected]]);
+
+  // Same key: the subscription is reused and nothing is re-emitted.
+  assert.deepEqual(await host.registerPush(pushConfig()), expected);
+  assert.equal(env.registration.pushManager.calls.length, 1);
+  assert.equal(pushed.length, 1);
+
+  // A new key replaces the subscription.
+  const otherKey = VAPID_BYTES.slice();
+  otherKey[5] ^= 0xff;
+  const rotated = await host.registerPush(pushConfig({ vapidPublicKey: bytesToBase64Url(otherKey.buffer) }));
+  assert.deepEqual(env.registration.pushManager.unsubscribed, ['https://push.example.test/send/1']);
+  assert.equal(rotated.token, 'https://push.example.test/send/2');
+  assert.deepEqual(pushed.map(([k, r]) => [k, r.token]), [['pushTokenChanged', expected.token], ['pushTokenChanged', rotated.token]]);
+
+  await host.unregisterPush();
+  assert.equal(host.currentPushRegistration(), null);
+  assert.equal(env.registration.pushManager.current, null);
+});
+
+test('registerPush validates input, permission, and maps push-service failures', async () => {
+  setGlobal('PushManager', function PushManager() {});
+  const { env, host, notif } = await connected();
+  for (const key of [null, '', 'not base64!', 'AQID']) {
+    await assert.rejects(() => host.registerPush(pushConfig({ vapidPublicKey: key })), hasCode(rt.InvalidArg), String(key));
+  }
+  env.registration.pushManager.failWith = new DOMException('Registration failed - push service error', 'AbortError');
+  await assert.rejects(() => host.registerPush(pushConfig()), hasCode(rt.IoError));
+  env.registration.pushManager.failWith = new DOMException('Registration failed - permission denied', 'NotAllowedError');
+  await assert.rejects(() => host.registerPush(pushConfig()), hasCode(rt.PermissionDenied));
+  notif.StubNotification.permission = 'denied';
+  await assert.rejects(() => host.registerPush(pushConfig()), hasCode(rt.PermissionDenied));
+  assert.equal(host.currentPushRegistration(), null);
+});
+
+test('registerPush registers serviceWorkerPath (or the default drop-in) and waits for activation', async () => {
+  setGlobal('PushManager', function PushManager() {});
+  installBroadcastHub();
+  installStubNotification('granted');
+  const env = installServiceWorker({ active: false });
+  env.hasRegistration = false;
+  const host = makeHost(undefined);
+  const reg = await host.registerPush(pushConfig());
+  assert.deepEqual(env.registered, ['/nv-notifications-sw.js']);
+  assert.equal(reg.transport, 3);
+  assert.equal(host.capabilities().supportsActionButtons, true, 'the activated worker is adopted');
+
+  const env2 = installServiceWorker({ active: false });
+  env2.hasRegistration = false;
+  const host2 = makeHost(undefined);
+  await host2.registerPush(pushConfig({ serviceWorkerPath: '/app/sw.js' }));
+  assert.deepEqual(env2.registered, ['/app/sw.js']);
+});
+
+test('an existing subscription is restored on startup and rotations from the worker re-emit', async () => {
+  setGlobal('PushManager', function PushManager() {});
+  installBroadcastHub();
+  installStubNotification('granted');
+  const env = installServiceWorker();
+  await env.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID_BYTES });
+  const worker = loadServiceWorker(env);
+  const pushed = [];
+  const host = makeHost(capturingEvents(pushed));
+  await settle();
+  assert.equal(host.currentPushRegistration()?.token, 'https://push.example.test/send/1');
+  assert.deepEqual(pushed.map(([k]) => k), ['pushTokenChanged']);
+
+  // `pushsubscriptionchange` without a new subscription re-subscribes with the old key.
+  const old = env.registration.pushManager.current;
+  env.registration.pushManager.current = null;
+  await worker.dispatch('pushsubscriptionchange', { oldSubscription: old, newSubscription: null });
+  await settle();
+  assert.equal(host.currentPushRegistration()?.token, 'https://push.example.test/send/2');
+  assert.deepEqual(new Uint8Array(env.registration.pushManager.calls.at(-1).applicationServerKey), VAPID_BYTES);
+  assert.deepEqual(pushed.map(([k, r]) => [k, r.token]), [
+    ['pushTokenChanged', 'https://push.example.test/send/1'],
+    ['pushTokenChanged', 'https://push.example.test/send/2'],
+  ]);
+
+  // A lost subscription (no key to re-subscribe with) clears the cached registration.
+  env.registration.pushManager.current = null;
+  await worker.dispatch('pushsubscriptionchange', { oldSubscription: null, newSubscription: null });
+  await settle();
+  assert.equal(host.currentPushRegistration(), null);
+});

@@ -38,7 +38,22 @@ Build the Web bundle backed by `WebNotifications`:
 wasm-pack build packages/modules/notifications/example --target web --out-dir web/pkg -- --features web
 ```
 
-Then serve `packages/modules/notifications/example/web/` with any static HTTP server and open `index.html`.
+Copy the drop-in Service Worker next to `index.html` (the page registers it when present; without
+it the showcase falls back to in-page `new Notification(...)` without action buttons), then serve
+`packages/modules/notifications/example/web/` with any static HTTP server over `http://localhost`
+or HTTPS and open `index.html`:
+
+```bash
+cp packages/modules/notifications/web/js/service-worker.js packages/modules/notifications/example/web/nv-notifications-sw.js
+```
+
+`web/e2e.mjs` checks the browser host against the real Service Worker in headless Chrome
+(delivery, action clicks, dismissals, a push sent over CDP, the cold-launch click handoff, session
+scheduling, badges, and `register_push`), and needs only Node and Chrome:
+
+```bash
+node packages/modules/notifications/example/web/e2e.mjs --screenshot /tmp/notifications-sw.png
+```
 
 ## Apple SwiftUI (macOS)
 

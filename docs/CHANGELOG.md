@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Notifications v2 Slice 3 — Web Service Worker, Web Push, Badge & Session Scheduling (`packages/modules/notifications/{web,example}`)
+
+- **Service Worker delivery**: `js/host.js` adopts the page's active Service Worker registration and shows notifications with `registration.showNotification` (action buttons up to `Notification.maxActions`, image attachments, `requireInteraction` for `Critical`), falling back to `new Notification(...)` without a worker; Android Chrome pages reach the controlling worker when the constructor is forbidden. `capabilities()` now reports action buttons, attachments, badge, and Web Push from what is live.
+- **Drop-in worker (`js/service-worker.js`, `SERVICE_WORKER_JS`)**: relays clicks (with `actionId` / `actionIndex`, targeted at the focused window, background actions without focusing), dismissals, pushes, and `pushsubscriptionchange` over `BroadcastChannel` + `Client.postMessage`, de-duplicated by `(boot, seq)` in `js/sw_bridge.js`; clicks that open a new window wait in a 30 s handoff the new page's host claims.
+- **Web Push (`js/push.js`)**: `register_push` validates the VAPID key, registers the worker, subscribes with `userVisibleOnly`, and returns endpoint + base64url `p256dh` / `auth` (`push_token_changed` on change, restored on startup); `unregister_push`, `current_push_registration`, `poll_push_messages`.
+- **Session scheduling (`js/scheduler.js`) & badges**: all `NotificationTrigger` kinds on page timers (DST-safe calendar math, capped `setTimeout` re-arming, missed repeats skipped) listed by `list_pending`; `set_badge_count` / `request.badge` via the Badging API; `set_foreground_presentation` applied while visible and forwarded to the worker for pushes.
+- **Verification**: `host.test.mjs` / `worker.test.mjs` (35 `node:test` cases, page and worker wired through the real protocol) and `example/web/e2e.mjs` (11 live headless-Chrome checks, including a CDP-delivered push and a real FCM subscription). Documented the Chromium `getNotifications()` record-dropping race in `docs/UPSTREAM.md`.
+
+---
+
 ## Android Notifications v2 Core + Optional FCM Adapter (`packages/modules/notifications/{android,android-fcm}`)
 
 - **Taps open the app**: body taps and `foreground = true` actions use `PendingIntent.getActivity` on the launch Activity (`SINGLE_TOP | CLEAR_TOP | NEW_TASK`) instead of a background broadcast. `handleLaunchIntent(Intent)` reports each tap once (nonce ring persisted in prefs; also ignores Recents relaunches). Background actions, replies, and dismissals stay on `NotificationActionReceiver`.
