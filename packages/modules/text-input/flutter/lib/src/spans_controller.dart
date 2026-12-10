@@ -214,6 +214,14 @@ final class NvRichTextEditingController extends TextEditingController {
   })  : _spans = spans,
         _secure = secure;
 
+  NvRichTextEditingController.fromValue(
+    super.value, {
+    NvTextInputSpans? spans,
+    bool secure = false,
+  })  : _spans = spans,
+        _secure = secure,
+        super.fromValue();
+
   NvTextInputSpans? _spans;
   bool _secure;
 

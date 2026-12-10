@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:nativeview_host/nativeview_host.dart' show Key64, Xxh64Hasher, constId, write32LE;
+import 'package:nativeview_host/nativeview_host.dart'
+    show EventBatch, Key64, RuntimeEvent, Xxh64Hasher, constId, write32LE;
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 final class TextInputCheck {
@@ -41,17 +42,21 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(TextInputTable.eventCompositionStart, 2, 'eventCompositionStart');
   c.eq(TextInputTable.eventCompositionUpdate, 3, 'eventCompositionUpdate');
   c.eq(TextInputTable.eventCompositionEnd, 4, 'eventCompositionEnd');
+  c.eq(TextInputTable.eventSelectionChange, 5, 'eventSelectionChange');
 
   c.eq(TextInputTable.listenerChange, 1, 'listenerChange');
   c.eq(TextInputTable.listenerSubmit, 2, 'listenerSubmit');
   c.eq(TextInputTable.listenerCompositionStart, 4, 'listenerCompositionStart');
   c.eq(TextInputTable.listenerCompositionUpdate, 8, 'listenerCompositionUpdate');
   c.eq(TextInputTable.listenerCompositionEnd, 16, 'listenerCompositionEnd');
+  c.eq(TextInputTable.listenerSelectionChange, 32, 'listenerSelectionChange');
+  c.eq(NvTextInputEventSet.selectionChange, 32, 'NvTextInputEventSet.selectionChange');
 
   c.eq(textInputEventBit(TextInputTable.eventChange), TextInputTable.listenerChange, 'bit change');
   c.eq(textInputEventBit(TextInputTable.eventCompositionEnd), TextInputTable.listenerCompositionEnd, 'bit compEnd');
+  c.eq(textInputEventBit(TextInputTable.eventSelectionChange), TextInputTable.listenerSelectionChange, 'bit selChange');
   c.eq(textInputEventBit(-1), 0, 'bit negative');
-  c.eq(textInputEventBit(5), 0, 'bit out of range');
+  c.eq(textInputEventBit(6), 0, 'bit out of range');
 
   // Generated value sets.
   c.eq(NvInputKind.text, 0, 'NvInputKind.text');
@@ -167,6 +172,7 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(comp.lastValueGen, 3, 'comp gen now 3');
 
   _runTextInputSpansSuite(c);
+  _runTextInputSelectionSuite(c);
 }
 
 Uint8List _rawSpanWordsWithHash(List<int> words) {
@@ -361,4 +367,159 @@ void _runTextInputSpansSuite(TextInputCheck c) {
   c.ok(!zeroAlpha.hasStyle, 'alpha==0 only has no style');
   c.eq(zeroAlpha.colorChannels, null, 'alpha==0 colorChannels is null');
   c.eq(zeroAlpha.backgroundChannels, null, 'alpha==0 backgroundChannels is null');
+}
+
+void _runTextInputSelectionSuite(TextInputCheck c) {
+  // "a🚀你b":
+  // 'a': utf8 0..1, utf16 0..1
+  // '🚀': utf8 1..5, utf16 1..3 (surrogate pair)
+  // '你': utf8 5..8, utf16 3..4
+  // 'b': utf8 8..9, utf16 4..5
+  const s = 'a\u{1F680}\u4F60b';
+
+  // UTF-8 -> UTF-16 clamping parity with Rust utf8_byte_to_utf16_offset.
+  c.eq(utf8ByteToUtf16Offset(s, -5), 0, 'u8->u16 negative');
+  c.eq(utf8ByteToUtf16Offset(s, 0), 0, 'u8->u16 0');
+  c.eq(utf8ByteToUtf16Offset(s, 1), 1, 'u8->u16 1');
+  c.eq(utf8ByteToUtf16Offset(s, 2), 1, 'u8->u16 mid-emoji 2');
+  c.eq(utf8ByteToUtf16Offset(s, 4), 1, 'u8->u16 mid-emoji 4');
+  c.eq(utf8ByteToUtf16Offset(s, 5), 3, 'u8->u16 after emoji');
+  c.eq(utf8ByteToUtf16Offset(s, 6), 3, 'u8->u16 mid-cjk 6');
+  c.eq(utf8ByteToUtf16Offset(s, 7), 3, 'u8->u16 mid-cjk 7');
+  c.eq(utf8ByteToUtf16Offset(s, 8), 4, 'u8->u16 after cjk');
+  c.eq(utf8ByteToUtf16Offset(s, 9), 5, 'u8->u16 end');
+  c.eq(utf8ByteToUtf16Offset(s, 99), 5, 'u8->u16 oob');
+  c.eq(utf8ByteToUtf16Offset('', 4), 0, 'u8->u16 empty');
+
+  // UTF-16 -> UTF-8 clamping parity with Rust utf16_offset_to_utf8_byte.
+  c.eq(utf16OffsetToUtf8Byte(s, -1), 0, 'u16->u8 negative');
+  c.eq(utf16OffsetToUtf8Byte(s, 0), 0, 'u16->u8 0');
+  c.eq(utf16OffsetToUtf8Byte(s, 1), 1, 'u16->u8 1');
+  c.eq(utf16OffsetToUtf8Byte(s, 2), 1, 'u16->u8 mid-surrogate clamps down');
+  c.eq(utf16OffsetToUtf8Byte(s, 3), 5, 'u16->u8 after surrogate');
+  c.eq(utf16OffsetToUtf8Byte(s, 4), 8, 'u16->u8 after cjk');
+  c.eq(utf16OffsetToUtf8Byte(s, 5), 9, 'u16->u8 end');
+  c.eq(utf16OffsetToUtf8Byte(s, 99), 9, 'u16->u8 oob');
+  c.eq(utf16OffsetToUtf8Byte('', 3), 0, 'u16->u8 empty');
+
+  // UTF-16 boundary clamping (never splits surrogate pair).
+  c.eq(clampUtf16Offset(s, -3), 0, 'clampU16 negative');
+  c.eq(clampUtf16Offset(s, 1), 1, 'clampU16 leading surrogate');
+  c.eq(clampUtf16Offset(s, 2), 1, 'clampU16 trailing surrogate snaps down');
+  c.eq(clampUtf16Offset(s, 3), 3, 'clampU16 after emoji');
+  c.eq(clampUtf16Offset(s, 99), 5, 'clampU16 oob');
+
+  // 2-byte UTF-8 (accented Latin + Arabic) & multi-emoji ZWJ sequence.
+  const latin = 'caf\u00E9!'; // c(0..1), a(1..2), f(2..3), é(3..5), !(5..6)
+  c.eq(utf8ByteToUtf16Offset(latin, 4), 3, 'u8->u16 mid-2byte');
+  c.eq(utf8ByteToUtf16Offset(latin, 5), 4, 'u8->u16 after 2byte');
+  c.eq(utf16OffsetToUtf8Byte(latin, 4), 5, 'u16->u8 after 2byte');
+
+  // NvTextSelection directional semantics, clamping, and UTF-16 roundtrip.
+  const backSel = NvTextSelection(7, 3);
+  final clamped = backSel.clamp(s);
+  c.eq(clamped, const NvTextSelection(5, 1), 'selection clamp backward');
+  c.eq(clamped.ordered, (1, 5), 'selection ordered');
+  c.eq(clamped.start, 1, 'selection start');
+  c.eq(clamped.end, 5, 'selection end');
+  c.eq(clamped.caret, 1, 'selection caret == focus');
+  c.eq(clamped.isCollapsed, false, 'selection not collapsed');
+  c.eq(clamped.toUtf16Offsets(s), (3, 1), 'selection toUtf16Offsets preserves direction');
+  c.eq(NvTextSelection.fromUtf16Offsets(s, 3, 2), const NvTextSelection(5, 1), 'fromUtf16Offsets clamps mid-surrogate');
+  c.eq(const NvTextSelection.collapsed(5).isCollapsed, true, 'collapsed');
+
+  // Unsigned 32-bit masking parity (Dart VM + dart2js).
+  const masked = NvTextSelection(0x100000005, -1);
+  c.eq(masked.anchor, 5, 'u32 mask anchor');
+  c.eq(masked.focus, 0xFFFFFFFF, 'u32 mask focus');
+  c.eq(masked.clamp(s), const NvTextSelection(5, 9), 'u32 max clamps to byte len');
+
+  // Inline 6-word payload codec + EventBatch wire roundtrip.
+  final payload = encodeTextInputSelectionPayload(const NvTextSelection(8, 1));
+  c.eq(payload.length, 6, 'payload length 6');
+  c.eq(payload[0], 8, 'payload[0] anchor');
+  c.eq(payload[1], 1, 'payload[1] focus');
+  c.eq(payload[2], nvTextInputEventSelectionPresent, 'payload[2] present sentinel');
+  c.eq(payload[3], 0, 'payload[3]');
+  c.eq(payload[4], 0, 'payload[4]');
+  c.eq(payload[5], 0, 'payload[5]');
+  c.eq(decodeTextInputSelectionPayload(payload), const NvTextSelection(8, 1), 'decode valid payload');
+  c.eq(decodeTextInputSelectionPayload(const NvTextSelection.collapsed(0).toPayload()),
+      const NvTextSelection.collapsed(0), 'decode explicit (0,0)');
+  c.eq(decodeTextInputSelectionPayload(const <int>[0, 0, 0, 0, 0, 0]), null, 'decode absent sentinel -> null');
+  c.eq(decodeTextInputSelectionPayload(const <int>[1, 2]), null, 'decode short -> null');
+  c.eq(decodeTextInputSelectionPayload(null), null, 'decode null -> null');
+
+  final batch = EventBatch.encode(<RuntimeEvent>[
+    RuntimeEvent.tableText(
+      TextInputTable.key,
+      TextInputTable.eventChange,
+      s,
+      nodeId: 2,
+      payload: const NvTextSelection(5, 5).toPayload(),
+    ),
+    RuntimeEvent.table(
+      TextInputTable.key,
+      TextInputTable.eventSelectionChange,
+      nodeId: 2,
+      payload: const NvTextSelection(8, 1).toPayload(),
+    ),
+  ]);
+  final decodedEvents = EventBatch.fromWireBytes(batch.toWireBytes()).decodeEvents();
+  c.eq(decodedEvents.length, 2, 'wire batch count');
+  c.eq(decodedEvents[0].event, TextInputTable.eventChange, 'wire change event');
+  c.eq(decodedEvents[0].text, s, 'wire change text');
+  c.eq(decodeTextInputSelectionPayload(decodedEvents[0].rawPayload), const NvTextSelection(5, 5),
+      'wire change selection payload');
+  c.eq(decodedEvents[1].event, TextInputTable.eventSelectionChange, 'wire selectionChange event');
+  c.eq(decodeTextInputSelectionPayload(decodedEvents[1].rawPayload), const NvTextSelection(8, 1),
+      'wire selectionChange payload');
+
+  // NvControlledSelection: selectionGen sync, host-owned 0, echo suppression, IME suppression & deferral, u32 wrap.
+  final tracker = NvControlledSelection();
+  c.eq(tracker.appPublished(const NvTextSelection(2, 8), s, selectionGen: 0), null, 'gen 0 is host-owned');
+  c.eq(tracker.lastSelectionGen, 0, 'gen stays 0');
+
+  // Non-zero gen applies clamped selection and establishes echo baseline.
+  c.eq(tracker.appPublished(const NvTextSelection(2, 8), s, selectionGen: 1), const NvTextSelection(1, 8),
+      'gen 1 applies & clamps mid-emoji');
+  c.eq(tracker.lastSelectionGen, 1, 'lastSelectionGen == 1');
+  c.eq(tracker.userSelectionChanged(const NvTextSelection(1, 8)), false, 'echo suppressed after controlled apply');
+
+  // Same selectionGen does not re-apply.
+  c.eq(tracker.appPublished(const NvTextSelection(0, 0), s, selectionGen: 1), null, 'unchanged gen 1 no-op');
+
+  // Genuine user caret move emits once, duplicate suppressed.
+  c.eq(tracker.userSelectionChanged(const NvTextSelection.collapsed(5)), true, 'user caret move emits');
+  c.eq(tracker.userSelectionChanged(const NvTextSelection.collapsed(5)), false, 'duplicate user move suppressed');
+
+  // IME composition suppresses user selection events.
+  c.eq(tracker.userSelectionChanged(const NvTextSelection.collapsed(9), composing: true), false,
+      'composing suppresses selection change');
+  c.eq(tracker.lastSelection, const NvTextSelection.collapsed(5), 'composing does not overwrite lastSelection');
+
+  // Deferred selection during IME replays on cancel.
+  tracker.deferAppSelection(const NvTextSelection(8, 1), selectionGen: 2);
+  c.eq(tracker.hasPendingPublish, true, 'pending selection set');
+  c.eq(tracker.lastSelectionGen, 1, 'gen not advanced while composing');
+  c.eq(tracker.replayPendingPublish(s), const NvTextSelection(8, 1), 'replay applies deferred gen 2');
+  c.eq(tracker.lastSelectionGen, 2, 'gen advanced to 2');
+  c.eq(tracker.hasPendingPublish, false, 'pending cleared');
+  c.eq(tracker.userSelectionChanged(const NvTextSelection(8, 1)), false, 'echo suppressed after replay');
+
+  // Transition back to host-owned (0) then programmatic again + 32-bit wraparound (0xFFFFFFFF -> 0 -> 1).
+  c.eq(tracker.appPublished(const NvTextSelection(0, 0), s, selectionGen: 0xFFFFFFFF), const NvTextSelection(0, 0),
+      'u32 max gen applies');
+  c.eq(tracker.lastSelectionGen, 0xFFFFFFFF, 'lastSelectionGen max u32');
+  c.eq(tracker.appPublished(const NvTextSelection(1, 5), s, selectionGen: 0), null, 'wrap to 0 host-owned');
+  c.eq(tracker.lastSelectionGen, 0, 'lastSelectionGen reset to 0');
+  c.eq(tracker.appPublished(const NvTextSelection(1, 5), s, selectionGen: 1), const NvTextSelection(1, 5),
+      're-entering gen 1 applies');
+
+  // recordSelection updates echo baseline (used after Change inline payload or host text clamp).
+  tracker.recordSelection(const NvTextSelection.collapsed(9));
+  c.eq(tracker.userSelectionChanged(const NvTextSelection.collapsed(9)), false, 'recorded selection suppresses echo');
+  tracker.reset();
+  c.eq(tracker.lastSelectionGen, 0, 'reset gen');
+  c.eq(tracker.lastSelection, null, 'reset selection');
 }

@@ -38,6 +38,9 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.listeners,
     required this.innerPadding,
     this.spans,
+    this.selectionStart = 0,
+    this.selectionEnd = 0,
+    this.selectionGen = 0,
   });
 
   final String value;
@@ -53,6 +56,9 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
   final int listeners;
   final EdgeInsets innerPadding;
   final NvTextInputSpans? spans;
+  final int selectionStart;
+  final int selectionEnd;
+  final int selectionGen;
 
   @override
   bool operator ==(Object other) =>
@@ -77,7 +83,10 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.valueGen == valueGen &&
       other.listeners == listeners &&
       other.innerPadding == innerPadding &&
-      other.spans == spans;
+      other.spans == spans &&
+      other.selectionStart == selectionStart &&
+      other.selectionEnd == selectionEnd &&
+      other.selectionGen == selectionGen;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -102,6 +111,9 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
         listeners,
         innerPadding,
         spans,
+        selectionStart,
+        selectionEnd,
+        selectionGen,
       ]);
 }
 
@@ -174,6 +186,9 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
       listeners: table.eventMask(row, TextInputTable.eventsWord),
       innerPadding: NvTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
       spans: spans,
+      selectionStart: table.u32(row, TextInputTable.selectionStart),
+      selectionEnd: table.u32(row, TextInputTable.selectionEnd),
+      selectionGen: table.u32(row, TextInputTable.selectionGen),
     );
   }
 
@@ -196,6 +211,7 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   late final NvRichTextEditingController _textController;
   late final FocusNode _focusNode;
   final NvControlledText _controlled = NvControlledText();
+  final NvControlledSelection _selection = NvControlledSelection();
   bool _wasFocused = false;
   bool _wasComposing = false;
   String _lastComposingText = '';
@@ -204,12 +220,30 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
   void initState() {
     super.initState();
     final snap = widget.snapshot;
-    _textController = NvRichTextEditingController(
-      text: snap.value,
-      spans: snap.spans,
-      secure: isSecureInput(snap.secure, snap.inputKind),
-    );
     _controlled.appPublished(snap.value, snap.value, valueGen: snap.valueGen);
+    final initialSel = _selection.appPublished(
+      NvTextSelection(snap.selectionStart, snap.selectionEnd),
+      snap.value,
+      selectionGen: snap.selectionGen,
+    );
+    final masked = isSecureInput(snap.secure, snap.inputKind);
+    if (initialSel != null) {
+      final (baseU16, extentU16) = initialSel.toUtf16Offsets(snap.value);
+      _textController = NvRichTextEditingController.fromValue(
+        TextEditingValue(
+          text: snap.value,
+          selection: TextSelection(baseOffset: baseU16, extentOffset: extentU16),
+        ),
+        spans: snap.spans,
+        secure: masked,
+      );
+    } else {
+      _textController = NvRichTextEditingController(
+        text: snap.value,
+        spans: snap.spans,
+        secure: masked,
+      );
+    }
     _textController.addListener(_onEditingValueChanged);
     _focusNode = FocusNode(debugLabel: 'NvTextInput(${snap.nodeId})')..addListener(_onFocusChanged);
     widget.controller.focusedNode.addListener(_onControllerFocusChanged);
@@ -236,10 +270,17 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     );
     final val = _textController.value;
     final composing = val.composing.isValid && !val.composing.isCollapsed;
+    final incomingSel = NvTextSelection(snap.selectionStart, snap.selectionEnd);
     if (composing) {
       _controlled.deferAppValue(snap.value, valueGen: snap.valueGen);
-    } else if (_controlled.appPublished(snap.value, val.text, valueGen: snap.valueGen)) {
-      _applyHostText(snap.value);
+      _selection.deferAppSelection(incomingSel, selectionGen: snap.selectionGen);
+    } else {
+      final needText = _controlled.appPublished(snap.value, val.text, valueGen: snap.valueGen);
+      final effectiveText = needText ? snap.value : val.text;
+      final controlledSel = _selection.appPublished(incomingSel, effectiveText, selectionGen: snap.selectionGen);
+      if (needText || controlledSel != null) {
+        _applyHostValue(effectiveText, controlledSelection: controlledSel);
+      }
     }
     if (controllerChanged || oldWidget.snapshot.visible != snap.visible || oldWidget.snapshot.disabled != snap.disabled) {
       _onControllerFocusChanged();
@@ -285,28 +326,57 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     super.dispose();
   }
 
-  void _applyHostText(String value) {
+  void _applyHostValue(String value, {NvTextSelection? controlledSelection}) {
     _controlled.withHostWrite(() {
-      final sel = _textController.selection;
-      final start = sel.start.clamp(0, value.length);
-      final end = sel.end.clamp(0, value.length);
-      _textController.value = TextEditingValue(
-        text: value,
-        selection: sel.isValid ? TextSelection(baseOffset: start, extentOffset: end) : TextSelection.collapsed(offset: value.length),
-      );
+      final TextSelection nextSel;
+      if (controlledSelection != null) {
+        final (baseU16, extentU16) = controlledSelection.toUtf16Offsets(value);
+        nextSel = TextSelection(baseOffset: baseU16, extentOffset: extentU16);
+      } else {
+        final sel = _textController.selection;
+        if (sel.isValid) {
+          nextSel = TextSelection(
+            baseOffset: clampUtf16Offset(value, sel.baseOffset),
+            extentOffset: clampUtf16Offset(value, sel.extentOffset),
+          );
+        } else {
+          nextSel = TextSelection.collapsed(offset: value.length);
+        }
+      }
+      _textController.value = TextEditingValue(text: value, selection: nextSel);
+      if (nextSel.isValid) {
+        _selection.recordSelection(
+          NvTextSelection.fromUtf16Offsets(value, nextSel.baseOffset, nextSel.extentOffset),
+        );
+      }
     });
   }
 
-  void _emitTableText(int eventId, String text) {
+  void _emitTableText(int eventId, String text, {List<int>? payload}) {
     widget.controller.dispatch(<RuntimeEvent>[
       RuntimeEvent.tableText(
         TextInputTable.key,
         eventId,
         text,
         nodeId: widget.snapshot.nodeId,
+        payload: payload,
         timestampUs: DateTime.now().microsecondsSinceEpoch,
       ),
     ]);
+  }
+
+  void _emitSelectionIfSubscribed(NvTextSelection selection) {
+    if ((widget.snapshot.listeners & TextInputTable.listenerSelectionChange) != 0) {
+      widget.controller.dispatch(<RuntimeEvent>[
+        RuntimeEvent.table(
+          TextInputTable.key,
+          TextInputTable.eventSelectionChange,
+          nodeId: widget.snapshot.nodeId,
+          payload: encodeTextInputSelectionPayload(selection),
+          timestampUs: DateTime.now().microsecondsSinceEpoch,
+        ),
+      ]);
+    }
   }
 
   void _emitCompositionIfSubscribed(int eventId, String text) {
@@ -348,34 +418,44 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
 
     final repaired = NvTextInputFlutterHints.wellFormedUtf16(incoming.text);
     final clamped = NvTextInputFlutterHints.clampGraphemes(repaired, snap.maxLength);
+    var effectiveSel = incoming.selection;
     if (clamped != incoming.text || (forceEndComposition && incoming.composing.isValid)) {
       _controlled.withHostWrite(() {
         final sel = incoming.selection;
-        final start = sel.start.clamp(0, clamped.length);
-        final end = sel.end.clamp(0, clamped.length);
-        _textController.value = TextEditingValue(
-          text: clamped,
-          selection: sel.isValid ? TextSelection(baseOffset: start, extentOffset: end) : TextSelection.collapsed(offset: clamped.length),
-        );
+        final nextSel = sel.isValid
+            ? TextSelection(
+                baseOffset: clampUtf16Offset(clamped, sel.baseOffset),
+                extentOffset: clampUtf16Offset(clamped, sel.extentOffset),
+              )
+            : TextSelection.collapsed(offset: clamped.length);
+        effectiveSel = nextSel;
+        _textController.value = TextEditingValue(text: clamped, selection: nextSel);
       });
+    } else if (effectiveSel.isValid) {
+      effectiveSel = TextSelection(
+        baseOffset: clampUtf16Offset(clamped, effectiveSel.baseOffset),
+        extentOffset: clampUtf16Offset(clamped, effectiveSel.extentOffset),
+      );
     }
+    final liveSelection = effectiveSel.isValid
+        ? NvTextSelection.fromUtf16Offsets(clamped, effectiveSel.baseOffset, effectiveSel.extentOffset)
+        : null;
 
     if (_controlled.userEdited(clamped)) {
-      _emitTableText(TextInputTable.eventChange, clamped);
+      _selection.clearPendingPublish();
+      if (liveSelection != null) {
+        _selection.recordSelection(liveSelection);
+      }
+      _emitTableText(TextInputTable.eventChange, clamped, payload: liveSelection?.toPayload());
       if (widget.controller.dispatchIsSynchronous) {
         final inBuild = SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks;
         if (!forceEndComposition && !inBuild && !widget.controller.isAbsorbingFrame) {
           // Direct user input outside build/absorb: flush synchronously so controlled-text
-          // acceptance, transform, or rejection is read from the runtime's newly published frame.
+          // acceptance, transform, or rejection (and any controlled selection_gen) is read from
+          // the runtime's newly published frame.
           widget.controller.tick();
           if (widget.controller.isDisposed || !mounted) return clamped;
-          final verdict = _readCurrentVerdict();
-          final value = verdict?.value ?? _controlled.appValue;
-          final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
-          if (_controlled.appAnswered(value, valueGen: valueGen)) {
-            _applyHostText(value);
-          }
-          return value;
+          return _applySyncVerdict(_readCurrentVerdict(), clamped);
         }
         Future<void>.microtask(() {
           if (!mounted || widget.controller.isDisposed) return;
@@ -386,19 +466,49 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
           widget.controller.tick();
           if (!mounted || widget.controller.isDisposed) return;
           final verdict = _readCurrentVerdict();
-          if (verdict != null && _controlled.appAnswered(verdict.value, valueGen: verdict.valueGen)) {
-            _applyHostText(verdict.value);
+          if (verdict != null) {
+            _applySyncVerdict(verdict, _textController.text);
           }
         });
       }
     } else if (_controlled.replayPendingPublish(clamped)) {
-      _applyHostText(_controlled.appValue);
-      return _controlled.appValue;
+      final targetText = _controlled.appValue;
+      final replayedSel = _selection.replayPendingPublish(targetText);
+      _applyHostValue(targetText, controlledSelection: replayedSel);
+      return targetText;
+    } else {
+      final replayedSel = _selection.replayPendingPublish(clamped);
+      if (replayedSel != null) {
+        _applyHostValue(clamped, controlledSelection: replayedSel);
+      } else if (liveSelection != null && _selection.userSelectionChanged(liveSelection)) {
+        _emitSelectionIfSubscribed(liveSelection);
+      }
     }
     return widget.controller.dispatchIsSynchronous ? _controlled.appValue : clamped;
   }
 
-  ({String value, int valueGen})? _readCurrentVerdict() {
+  String _applySyncVerdict(
+    ({String value, int valueGen, int selectionStart, int selectionEnd, int selectionGen})? verdict,
+    String localText,
+  ) {
+    final value = verdict?.value ?? _controlled.appValue;
+    final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
+    final needText = _controlled.appAnswered(value, valueGen: valueGen);
+    final effectiveText = needText ? value : localText;
+    final controlledSel = verdict != null
+        ? _selection.appPublished(
+            NvTextSelection(verdict.selectionStart, verdict.selectionEnd),
+            effectiveText,
+            selectionGen: verdict.selectionGen,
+          )
+        : null;
+    if (needText || controlledSel != null) {
+      _applyHostValue(effectiveText, controlledSelection: controlledSel);
+    }
+    return value;
+  }
+
+  ({String value, int valueGen, int selectionStart, int selectionEnd, int selectionGen})? _readCurrentVerdict() {
     final c = widget.controller;
     if (c.isDisposed) return null;
     final nodeId = widget.snapshot.nodeId;
@@ -411,6 +521,9 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
       return (
         value: tree.s.str(table!, row, TextInputTable.value),
         valueGen: table.u32(row, TextInputTable.valueGen),
+        selectionStart: table.u32(row, TextInputTable.selectionStart),
+        selectionEnd: table.u32(row, TextInputTable.selectionEnd),
+        selectionGen: table.u32(row, TextInputTable.selectionGen),
       );
     });
   }
