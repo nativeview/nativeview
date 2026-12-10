@@ -1,6 +1,9 @@
 //! `MotionValues` arena: derived graph, spring followers, velocities, drag tracking,
 //! interruption, completion callbacks, disposal, reduced motion, and publish-time overrides.
 
+#[cfg(feature = "view")]
+mod runtime;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 

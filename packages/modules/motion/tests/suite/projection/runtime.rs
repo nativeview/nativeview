@@ -17,8 +17,8 @@ use nativeview_tables::tables::{Layout, Overflow, Scroll, Transform, Visual};
 use nativeview_test_support::count_allocs;
 use nv_runtime::{SurfaceRuntime, TickDemand, TickPriority};
 
-use super::c_abi_declarative_runtime::CAbiRuntime;
-use super::common::{make_runtime, read_prop, scene_rect, submit_delta};
+use super::super::c_abi_declarative_runtime::CAbiRuntime;
+use super::super::common::{make_runtime, read_prop, scene_rect, submit_delta};
 
 const DT: f32 = 1.0 / 120.0;
 
