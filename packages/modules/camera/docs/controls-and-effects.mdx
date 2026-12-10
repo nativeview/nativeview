@@ -21,7 +21,7 @@ Live camera controls take effect immediately on an open session without closing 
 | `focus_point` | `(session_id, x: f32, y: f32)` | Focuses and meters at normalized sensor coordinates `(x, y)` in `0.0..=1.0` |
 | `set_exposure_bias` | `(session_id, ev: f32)` | Adjusts EV bias clamped to `[min_exposure_bias, max_exposure_bias]` |
 
-```rust
+```rust,no_run
 use nativeview_camera::{CameraTorchMode, DirectCameraClient};
 
 pub fn adjust_live_optics(client: &DirectCameraClient, session_id: u32) {
@@ -33,12 +33,12 @@ pub fn adjust_live_optics(client: &DirectCameraClient, session_id: u32) {
 
 ## Manual Exposure, White Balance & 3A Locks
 
-Check `device.supports_manual_3a` and `device.supports_wb_gains` before showing manual exposure or Kelvin white balance controls. Use the validation helpers to clamp inputs to the active device's limits first:
+Check `device.supports_manual_3a` and `device.supports_wb_gains` before showing manual exposure or Kelvin white balance controls. Use the validation helpers to clamp inputs to the active device's limits before sending them to the host:
 
-```rust
+```rust,no_run
 use nativeview_camera::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
-    CameraDeviceInfo, CameraWhiteBalanceMode, DirectCameraClient,
+    validate_and_clamp_zoom_ramp, CameraDeviceInfo, CameraWhiteBalanceMode, DirectCameraClient,
 };
 
 pub fn apply_manual_3a(
@@ -47,20 +47,24 @@ pub fn apply_manual_3a(
     device: &CameraDeviceInfo,
 ) {
     if device.supports_manual_3a {
-        if let Ok(exp) = validate_and_clamp_manual_exposure(device, 400.0, 8_333_333) {
+        if let Ok(exp) = validate_and_clamp_manual_exposure(400.0, 8_333_333, device) {
             let _ = client.set_manual_exposure(session_id, exp.iso, exp.duration_ns);
         }
     }
 
     if device.supports_wb_gains {
         if let Ok(wb) = validate_and_clamp_white_balance(
-            device,
             CameraWhiteBalanceMode::Manual,
             5600.0,
             0.0,
+            device,
         ) {
             let _ = client.set_white_balance(session_id, wb.mode, wb.temperature_k, wb.tint);
         }
+    }
+
+    if let Ok(ramp) = validate_and_clamp_zoom_ramp(2.0, 1.5, device) {
+        let _ = client.ramp_zoom(session_id, ramp.zoom, ramp.rate);
     }
 
     // Lock auto-focus and auto-exposure while leaving auto-white-balance unlocked:
@@ -68,11 +72,35 @@ pub fn apply_manual_3a(
 }
 ```
 
-`validate_and_clamp_white_balance` clamps temperature to `MIN_WB_TEMPERATURE_K..=MAX_WB_TEMPERATURE_K` and tint to `MIN_WB_TINT..=MAX_WB_TINT`. Unsupported hardware returns `CameraErrorCode::ManualControlUnsupported`.
+`validate_and_clamp_white_balance` clamps temperature to `MIN_WB_TEMPERATURE_K..=MAX_WB_TEMPERATURE_K` and tint to `MIN_WB_TINT..=MAX_WB_TINT`. Hardware that does not support a control (for example manual ISO/shutter on macOS, or V4L2 3A locks on Linux) returns `Unsupported` / `CameraErrorCode::ManualControlUnsupported`.
+
+```rust
+use nativeview_camera::{
+    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
+    CameraWhiteBalanceMode, MemoryCameraBackend, MAX_WB_TEMPERATURE_K, MIN_WB_TEMPERATURE_K,
+};
+
+let camera = MemoryCameraBackend::new();
+let device = &camera.list_devices().expect("list devices")[0];
+
+let exp = validate_and_clamp_manual_exposure(400.0, 8_333_333, device).expect("valid manual 3A");
+assert_eq!(exp.iso, 400.0);
+
+let wb = validate_and_clamp_white_balance(
+    CameraWhiteBalanceMode::Manual,
+    5600.0,
+    0.0,
+    device,
+)
+.expect("valid manual WB");
+assert!((MIN_WB_TEMPERATURE_K..=MAX_WB_TEMPERATURE_K).contains(&wb.temperature_k));
+```
 
 ## OS Video Effects & Reactions
 
-On platforms that expose system camera effects (such as macOS 12+ and iOS 15+), query availability and current state with `client.get_video_effects(session_id)` (pass `0` when no session is open to inspect host defaults). Subscribe to `EVENT_VIDEO_EFFECTS_CHANGED` to stay in sync when users change settings from the OS Control Center.
+OS Video Effects are available on Apple platforms (macOS 12+ / iOS 15+ for system effects UI and Center Stage, macOS 14+ / iOS 17+ for reactions, macOS 15+ / iOS 18+ for background replacement). On Android, Windows, Linux, and Web, `get_video_effects` returns a zeroed state with all `*_supported` flags set to `false`, and mutating calls return `Unsupported`.
+
+Query availability and current state with `client.get_video_effects(session_id)` (pass `0` when no session is open to inspect host defaults). Subscribe to `EVENT_VIDEO_EFFECTS_CHANGED` to stay in sync when users change settings from the OS Control Center.
 
 - **Toggle an effect**: `client.set_video_effect_enabled(session_id, CameraVideoEffectKind::CenterStage, true)` (`CenterStage`, `Portrait`, `StudioLight`, `BackgroundReplacement`, `Reactions`, `ReactionGestures`).
 - **Adjust intensity**: `client.set_video_effect_intensity(session_id, CameraVideoEffectKind::Portrait, 2.8)` (f-stop within `portrait_aperture_min..=portrait_aperture_max`) or `StudioLight` (`0.0..=1.0`).

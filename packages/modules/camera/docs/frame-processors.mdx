@@ -8,11 +8,11 @@ order: 6
 
 <ModuleGuideHero id="camera-frames" back="/modules/camera" />
 
-When `CameraSessionConfig::enable_frame_processor` is `true`, live frames are delivered directly to your Rust callback as reference-counted `FrameLease` handles backed by the native OS buffer (`CVPixelBuffer` on Apple, `HardwareBuffer` on Android, D3D11 on Windows, DMA-BUF on Linux).
+When `CameraSessionConfig::enable_frame_processor` is `true`, live frames are delivered directly to your Rust callback as reference-counted `FrameLease` handles backed by the native OS buffer (`CVPixelBuffer` on Apple, `HardwareBuffer` / `ImageAnalysis` on Android, D3D11 on Windows, DMA-BUF on Linux).
 
 ## Implementing `CameraFrameProcessor`
 
-Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure). Read frame dimensions and pixel format without copying, and map CPU planes only when your algorithm needs raw bytes:
+Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure). Read frame metadata from `frame.frame()` without copying, and map CPU planes on demand with `frame.map_cpu()` only when your algorithm needs raw bytes:
 
 ```rust
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,16 +27,16 @@ impl CameraFrameProcessor for LumaCounter {
     fn on_frame(&self, frame: &FrameLease) {
         self.frames_seen.fetch_add(1, Ordering::Relaxed);
 
-        let (width, height) = (frame.width(), frame.height());
-        if matches!(
-            frame.pixel_format(),
-            FramePixelFormat::Nv12 | FramePixelFormat::Yuv420_888
-        ) {
+        let desc = frame.frame();
+        let (width, height) = (desc.width, desc.height);
+        let is_yuv = desc.pixel_format == FramePixelFormat::Nv12 as u8
+            || desc.pixel_format == FramePixelFormat::Yuv420_888 as u8;
+
+        if is_yuv {
             // Maps CPU memory on demand and unmaps automatically when `planes` drops.
-            if let Ok(planes) = frame.map_cpu_planes() {
-                if let Some(y_plane) = planes.plane(0) {
-                    let _y_bytes = y_plane.bytes();
-                    let _ = (width, height);
+            if let Some(planes) = frame.map_cpu() {
+                if let Some(y_bytes) = planes.plane(0) {
+                    let _ = (width, height, y_bytes.len(), planes.plane_stride(0));
                 }
             }
         }
@@ -48,7 +48,7 @@ impl CameraFrameProcessor for LumaCounter {
 
 `on_frame` runs on the camera delivery thread. Blocking it for slow operations (such as ML inference or OCR) will drop preview frames or stall capture. Use one of two built-in helpers:
 
-- **`LatestFrameSlot`** — drop-oldest single-slot handoff. The camera callback swaps in the newest `FrameLease` and returns immediately; a worker thread pulls the latest frame whenever it is ready.
+- **`LatestFrameSlot`** — drop-oldest single-slot handoff. The camera callback swaps in the newest `FrameLease` via `publish(frame.clone())` and returns immediately; a worker thread pulls the latest frame with `take_latest()` whenever it is ready.
 - **`FrameBackpressureGate`** — bounds the number of frames held concurrently (`DEFAULT_MAX_IN_FLIGHT_FRAMES` up to `MAX_IN_FLIGHT_FRAMES`) so worker queues cannot exhaust OS camera buffer pools.
 
 ```rust
@@ -64,12 +64,14 @@ let producer = Arc::clone(&latest);
 let processor = move |frame: &FrameLease| {
     producer.publish(frame.clone());
 };
+assert!(!latest.has_frame());
 
 // Or cap concurrent in-flight frames across a worker pool:
-let gate = FrameBackpressureGate::new(DEFAULT_MAX_IN_FLIGHT_FRAMES);
-if let Some(_permit) = gate.try_acquire() {
-    // Hand off the cloned `FrameLease` alongside an owned permit.
-}
+let gate = Arc::new(FrameBackpressureGate::new(DEFAULT_MAX_IN_FLIGHT_FRAMES));
+let permit = gate.try_acquire_owned().expect("permit available");
+assert_eq!(gate.in_flight(), 1);
+drop(permit);
+assert_eq!(gate.in_flight(), 0);
 let _ = processor;
 ```
 
@@ -83,7 +85,7 @@ let _ = processor;
 | `P010` | 2 (10-bit HDR) | Apple 10-bit HDR, Android HDR, Windows HDR |
 | `Yuv420_888` | 3 (Y, U, V) | Android CameraX / Camera2, V4L2 |
 
-Frames also expose `FrameColorSpace`, `FrameColorRange`, `FrameTransfer`, `FrameBackingKind`, and presentation timestamps, plus `ExternalTextureId` when GPU-backed.
+`frame.frame()` also exposes `color_space` (`FrameColorSpace`), `color_range` (`FrameColorRange`), `transfer` (`FrameTransfer`), `backing_kind` (`FrameBackingKind`), `rotation_deg`, and `timestamp_ns`.
 
 <Callout kind="warning" title="Release FrameLeases Promptly">
 OS camera buffer pools are finite (especially on iOS AVFoundation and Android Camera2). Drop `FrameLease` handles as soon as processing finishes rather than queuing unbounded frames in memory.

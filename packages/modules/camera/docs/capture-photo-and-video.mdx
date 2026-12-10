@@ -1,6 +1,6 @@
 ---
 title: "Photo, Video & Snapshots"
-description: "Capture still photos (JPEG, HEIF, RAW DNG, Apple ProRAW), fast preview snapshots, and pausable video recordings with disk-space checks."
+description: "Capture still photos (JPEG, HEIF, RAW DNG, Apple ProRAW), preview snapshots, and pausable video recordings with disk-space checks."
 order: 4
 ---
 
@@ -8,13 +8,13 @@ order: 4
 
 <ModuleGuideHero id="camera-capture" back="/modules/camera" />
 
-A live camera session supports three capture modes: full-pipeline still photos (`take_photo`), fast preview-buffer snapshots (`take_snapshot`), and video recording (`start_recording` / `stop_recording`).
+A live camera session supports three capture modes: full-pipeline still photos (`take_photo`), preview-buffer snapshots (`take_snapshot`), and video recording (`start_recording` / `stop_recording`).
 
 ## Still Photos (`take_photo`)
 
 Enable `enable_photo: true` in `CameraSessionConfig` when opening the session, then call `client.take_photo` with `PhotoCaptureOptions` and a completion callback:
 
-```rust
+```rust,no_run
 use nativeview_camera::{
     CameraFlashMode, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
 };
@@ -48,13 +48,13 @@ pub fn capture_photo(client: &DirectCameraClient, session_id: u32) -> Option<u64
 
 ### Supported Output Formats (`PhotoCaptureFormat`)
 
-| Format | Notes |
+| Format | Platform Support & Notes |
 | :--- | :--- |
 | `Jpeg` | Supported on all platforms |
-| `Heif` | Supported on Apple and capable Android/Windows devices |
-| `RawDng` | Bayer RAW `.dng` when `device.supports_raw` is `true` |
+| `Heif` | Supported on Apple (iOS/macOS); returns `Unsupported` on Windows, Linux, and Web |
+| `RawDng` | Bayer RAW `.dng` on Apple when `device.supports_raw` is `true` |
 | `AppleProRaw` | 12-bit linear Apple ProRAW `.dng` on supported iPhones |
-| `RawPlusJpeg` | Saves both a processed JPEG (`photo.file_path`) and a paired RAW file (`photo.raw_file_path`) |
+| `RawPlusJpeg` | Saves both a processed JPEG (`photo.file_path`) and a paired RAW file (`photo.raw_file_path`) on Apple |
 
 Set `CameraSessionConfig::photo_quality_prioritization` (`Speed`, `Balanced`, or `Quality`) and `max_photo_dimensions` to trade off capture latency against output size.
 
@@ -62,10 +62,8 @@ Set `CameraSessionConfig::photo_quality_prioritization` (`Speed`, `Balanced`, or
 
 `take_snapshot` encodes directly from the current preview frame without firing flash, playing a shutter sound, or running the full still-capture pipeline. It can be called while recording video.
 
-```rust
-use nativeview_camera::{
-    DirectCameraClient, PhotoCaptureFormat, SnapshotOptions,
-};
+```rust,no_run
+use nativeview_camera::{DirectCameraClient, PhotoCaptureFormat, SnapshotOptions};
 
 pub fn capture_snapshot(client: &DirectCameraClient, session_id: u32) -> Option<u64> {
     client.take_snapshot(
@@ -86,9 +84,9 @@ pub fn capture_snapshot(client: &DirectCameraClient, session_id: u32) -> Option<
 
 ## Video Recording
 
-Enable `enable_video: true` (and `enable_audio: true` if recording microphone audio) in `CameraSessionConfig`. Recordings support pause and resume into a single output file, duration and file-size caps, and live progress events (`EVENT_RECORDING_PROGRESS`).
+Enable `enable_video: true` (and `enable_audio: true` if recording microphone audio) in `CameraSessionConfig`. Recordings support pause and resume into a single output file on Apple, Android, Windows, Linux, and Web, along with duration and file-size caps and live progress events (`EVENT_RECORDING_PROGRESS`).
 
-```rust
+```rust,no_run
 use nativeview_camera::{DirectCameraClient, RecordingOptions};
 
 pub fn start_clip(
@@ -138,7 +136,28 @@ pub fn finish_clip(client: &DirectCameraClient, session_id: u32) -> Option<u64> 
 
 ### Disk-Space Limits
 
-`DiskSpacePolicy` provides shared preflight and stop thresholds used by the recording backends:
+`DiskSpacePolicy` provides the shared preflight and stop thresholds used by the recording backends:
 
 - `can_start_recording(available_bytes)` rejects starting a recording with `CameraErrorCode::DiskFull` when free space is below `DEFAULT_MIN_START_DISK_BYTES` (100 MiB by default).
 - `should_stop_recording(available_bytes, bytes_written)` returns `DiskStopDecision::StopDiskFull` below `DEFAULT_MIN_STOP_DISK_BYTES` (50 MiB by default) or `DiskStopDecision::StopMaxFileSize` when `max_file_size_bytes` is reached, allowing the container to finalize cleanly.
+- `estimated_remaining_ms(available_bytes, video_bitrate_bps, audio_bitrate_bps)` estimates remaining recording time for your UI.
+
+```rust
+use nativeview_camera::{
+    CameraErrorCode, DiskSpacePolicy, DiskStopDecision, DEFAULT_MIN_START_DISK_BYTES,
+    DEFAULT_MIN_STOP_DISK_BYTES,
+};
+
+let policy = DiskSpacePolicy::new(
+    DEFAULT_MIN_START_DISK_BYTES,
+    DEFAULT_MIN_STOP_DISK_BYTES,
+    250 * 1024 * 1024,
+);
+
+assert_eq!(policy.can_start_recording(10 * 1024 * 1024), Err(CameraErrorCode::DiskFull));
+assert!(policy.can_start_recording(500 * 1024 * 1024).is_ok());
+assert_eq!(
+    policy.should_stop_recording(500 * 1024 * 1024, 250 * 1024 * 1024),
+    DiskStopDecision::StopMaxFileSize
+);
+```

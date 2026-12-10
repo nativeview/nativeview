@@ -30,7 +30,7 @@ use crate::negotiate::{clamp_exposure_bias, clamp_zoom};
 
 pub use self::session::MemorySessionSnapshot;
 
-/// Deterministic in-memory [`CameraBackend`] with realistic virtual Back/Front devices & formats.
+/// Deterministic in-memory [`crate::CameraBackend`] with realistic virtual Back/Front devices & formats.
 #[derive(Debug)]
 pub struct MemoryCameraBackend {
     state: Mutex<MemoryCameraState>,

@@ -1,59 +1,72 @@
-//! Cross-platform camera module for **Native View Engine**.
+//! Cross-platform camera capture for **Native View Engine**: live preview, still photos,
+//! preview snapshots, pausable video recording, optical and manual 3A controls, OS video
+//! effects, frame processing, and hardware-free testing.
 //!
 //! ![nativeview-camera feature bento](https://nativeview.org/assets/docs/bento/camera.png)
 //!
-//! ## Capabilities
-//!
-//! - **Permissions & devices**: Check and request camera/microphone permissions, enumerate
-//!   front, back, virtual multi-camera, and external cameras, and negotiate resolution, FPS, HDR,
-//!   and stabilization formats via priority-ordered constraints.
-//! - **Live preview**: Render live camera video inside `view!` using [`CameraPreviewTable`] with
-//!   `Cover`/`Contain`/`Fill` aspect fit, mirroring, orientation locks, and invertible view/sensor
-//!   coordinate transforms for tap-to-focus and overlays.
-//! - **Photo, snapshot & video capture**: Take still photos (JPEG, HEIF, RAW DNG, Apple ProRAW,
-//!   RAW+JPEG), capture preview snapshots, and record pausable video with disk-space guards.
-//! - **Live controls & OS effects**: Optical/digital zoom, smooth zoom ramps, torch, tap-to-focus,
-//!   exposure bias, manual ISO/shutter, Kelvin white balance, AF/AE/AWB locks, and OS Video
-//!   Effects (Center Stage, Portrait, Studio Light, Background Replacement, Reactions).
-//! - **Frame processing**: Process live capture frames via [`CameraFrameProcessor`] and
-//!   [`FrameLease`] with on-demand CPU plane mapping, [`LatestFrameSlot`], and
-//!   [`FrameBackpressureGate`].
-//! - **Headless testing**: Test camera flows in CI without physical sensors using
-//!   [`MemoryCameraBackend`].
-//!
 //! ## Quick Start
 //!
-//! Convert a tap point in normalized preview coordinates to sensor coordinates across sensor
-//! rotation and aspect-ratio cropping:
+//! Run a complete camera flow headlessly with [`MemoryCameraBackend`] (or swap in
+//! [`DirectCameraClient::from_global`] against a live host):
 //!
 //! ```rust
 //! use nativeview_camera::{
-//!     map_view_point_to_sensor, resolve_preview_transform, CameraMirrorMode, CameraResizeMode,
+//!     CameraFlashMode, CameraSessionConfig, MemoryCameraBackend, PhotoCaptureFormat,
+//!     PhotoCaptureOptions,
 //! };
 //!
-//! let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
-//! assert_eq!(xform.rotation_deg, 90);
-//! assert!(!xform.mirror_x);
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let camera = MemoryCameraBackend::new();
+//!     let devices = camera.list_devices()?;
+//!     let back = &devices[0];
 //!
-//! let sensor_pt = map_view_point_to_sensor(
-//!     (0.5, 0.5),
-//!     (390.0, 844.0),
-//!     (1920, 1080),
-//!     CameraResizeMode::Cover,
-//!     xform,
-//! )
-//! .expect("center maps inside sensor");
-//! assert!((sensor_pt.0 - 0.5).abs() < 1e-4 && (sensor_pt.1 - 0.5).abs() < 1e-4);
+//!     let session_id = camera.open_session(CameraSessionConfig {
+//!         device_id: back.id.clone(),
+//!         enable_photo: true,
+//!         active: true,
+//!         ..CameraSessionConfig::default()
+//!     })?;
+//!
+//!     let photo = camera.take_photo(
+//!         session_id,
+//!         PhotoCaptureOptions {
+//!             flash: CameraFlashMode::Auto,
+//!             quality: 90,
+//!             enable_hdr: false,
+//!             enable_shutter_sound: true,
+//!             output_path: None,
+//!             format: PhotoCaptureFormat::Jpeg,
+//!             preserve_exif: true,
+//!         },
+//!     )?;
+//!     assert!(photo.width > 0 && photo.height > 0);
+//!
+//!     camera.close_session(session_id)?;
+//!     Ok(())
+//! }
 //! ```
+//!
+//! ## Supported Platforms
+//!
+//! - **iOS & macOS**: AVFoundation (photo JPEG/HEIF/RAW/ProRAW, video with pause/resume,
+//!   multi-cam, manual 3A/WB on iOS, OS Video Effects).
+//! - **Android**: CameraX + Camera2 interop (JPEG stills, video with pause/resume, manual
+//!   3A/WB, `ImageAnalysis` frame processor).
+//! - **Windows**: Media Foundation + D3D11/DXGI (JPEG stills, H.264/HEVC MP4 recording with
+//!   pause/resume, driver-supported zoom & 3A controls).
+//! - **Linux**: PipeWire (with XDG Camera Portal) and V4L2 fallback (JPEG stills, MJPEG-AVI
+//!   recording with pause/resume, V4L2 controls).
+//! - **Web (WASM)**: `MediaDevices.getUserMedia`, `ImageCapture`, and `MediaRecorder` in
+//!   secure contexts (`https://` / `localhost`).
+//! - **Headless / Tests**: [`MemoryCameraBackend`] with virtual back/front devices and formats.
 //!
 //! ## Features
 //!
-//! - `spec` *(default)*: Rust client API, preview table, format negotiation, orientation math,
-//!   lifecycle helpers, [`FrameLease`], and [`MemoryCameraBackend`]. Links no OS camera
-//!   frameworks — keep this default for app dynamic libraries.
+//! - `spec` *(default)*: Client API, [`CameraPreviewTable`], format negotiation, orientation
+//!   math, lifecycle helpers, [`FrameLease`], and [`MemoryCameraBackend`]. Links no OS camera
+//!   frameworks.
 //! - `native` *(opt-in)*: Compiles and links the platform OS camera core (`AppleCameraCore`,
-//!   `WinCameraCore`, or `LinuxCameraCore`). Enable only in host binaries or hardware integration
-//!   tests.
+//!   `WinCameraCore`, or `LinuxCameraCore`). Enable only in host binaries or hardware tests.
 //! - `serde` *(opt-in)*: Enables `serde` derives on preview enum types.
 //!
 //! ## Documentation & Example
@@ -296,4 +309,31 @@ impl CameraEvent {
                 }),
         }
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/devices-and-formats.mdx")]
+    mod devices_and_formats {}
+
+    #[doc = include_str!("../docs/preview-and-coordinates.mdx")]
+    mod preview_and_coordinates {}
+
+    #[doc = include_str!("../docs/capture-photo-and-video.mdx")]
+    mod capture_photo_and_video {}
+
+    #[doc = include_str!("../docs/controls-and-effects.mdx")]
+    mod controls_and_effects {}
+
+    #[doc = include_str!("../docs/frame-processors.mdx")]
+    mod frame_processors {}
+
+    #[doc = include_str!("../docs/lifecycle-and-testing.mdx")]
+    mod lifecycle_and_testing {}
 }

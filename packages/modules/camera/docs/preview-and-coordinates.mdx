@@ -12,7 +12,7 @@ order: 3
 
 Opening a session with `client.open_session` returns a `session_id: u32`. Pass that `session_id` into `CameraPreviewTable` using `table_effect` on a `Node` inside `view!`:
 
-```rust
+```rust,ignore
 use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewTable,
     CameraResizeMode, ImageSampling,
@@ -70,8 +70,8 @@ Use `resolve_preview_transform` together with `map_view_point_to_sensor`, `map_s
 
 ```rust
 use nativeview_camera::{
-    map_sensor_rect_to_view, map_view_point_to_sensor, resolve_preview_transform,
-    CameraMirrorMode, CameraResizeMode, NormalizedRect,
+    map_sensor_point_to_view, map_sensor_rect_to_view, map_view_point_to_sensor,
+    resolve_preview_transform, CameraMirrorMode, CameraResizeMode, NormalizedRect,
 };
 
 let view_size = (390.0_f32, 844.0_f32);
@@ -79,28 +79,38 @@ let buffer_size = (1920_u32, 1080_u32); // Raw unrotated sensor frame dimensions
 let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
 
 // Convert a tap at normalized view position (0.25, 0.40) into sensor space for `focus_point`:
-if let Some((sx, sy)) = map_view_point_to_sensor(
+let (sx, sy) = map_view_point_to_sensor(
     (0.25, 0.40),
     view_size,
     buffer_size,
     CameraResizeMode::Cover,
     xform,
-) {
-    // client.focus_point(session_id, sx, sy)
-    assert!((0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy));
-}
+)
+.expect("tap maps inside sensor");
+assert!((0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy));
+
+// Invert back to view space:
+let (vx, vy) = map_sensor_point_to_view(
+    (sx, sy),
+    view_size,
+    buffer_size,
+    CameraResizeMode::Cover,
+    xform,
+)
+.expect("sensor point maps back to view");
+assert!((vx - 0.25).abs() < 1e-4 && (vy - 0.40).abs() < 1e-4);
 
 // Convert a detected bounding box in sensor space back to view space for drawing an overlay:
 let sensor_box = NormalizedRect::new(0.30, 0.25, 0.20, 0.30);
-if let Some(view_box) = map_sensor_rect_to_view(
+let view_box = map_sensor_rect_to_view(
     sensor_box,
     view_size,
     buffer_size,
     CameraResizeMode::Cover,
     xform,
-) {
-    let _ = (view_box.x, view_box.y, view_box.width, view_box.height);
-}
+)
+.expect("bounding box maps to view");
+assert!(view_box.width > 0.0 && view_box.height > 0.0);
 ```
 
-Pass the raw unrotated sensor dimensions for `buffer_size` (e.g. `(1920, 1080)`). The transform functions account for `90°`/`270°` rotation, `Cover`/`Contain` scaling, and `xform.mirror_x`.
+Pass the raw unrotated sensor dimensions for `buffer_size` (e.g. `(1920, 1080)`). The transform functions account for `90°`/`270°` rotation, `Cover`/`Contain`/`Fill` scaling, and `xform.mirror_x`.
