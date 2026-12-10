@@ -86,6 +86,15 @@ void test_family_mapping_and_degradation() {
   CHECK(!windows_size_from_widget_family(WidgetFamily::AccessoryCircular).has_value());
   CHECK(!windows_size_from_widget_family(WidgetFamily::AccessoryInline).has_value());
   CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityLockScreen).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandCompactLeading).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandCompactTrailing).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandMinimal).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandExpandedLeading).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandExpandedTrailing).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandExpandedCenter).has_value());
+  CHECK(!windows_size_from_widget_family(WidgetFamily::LiveActivityDynamicIslandExpandedBottom).has_value());
+  CHECK(degraded_windows_size_from_family(WidgetFamily::LiveActivityDynamicIslandExpandedBottom) ==
+        WindowsWidgetSize::Small);
 
   TestSceneBuilder b;
   const uint32_t txt = b.add_node(1u);

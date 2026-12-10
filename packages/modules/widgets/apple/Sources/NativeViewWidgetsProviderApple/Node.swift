@@ -158,6 +158,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
     public var privacySensitive: Bool
     public var containerRelativeShape: Bool
     public var imageAccentMode: NvWidgetsTables.Values.ImageAccentMode
+    public var nodeKey: UInt64
     public var accessibilityLabel: String?
     public var action: NvWidgetActionDescriptor?
     public var disabled: Bool
@@ -178,6 +179,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         privacySensitive: Bool = false,
         containerRelativeShape: Bool = false,
         imageAccentMode: NvWidgetsTables.Values.ImageAccentMode = .auto,
+        nodeKey: UInt64 = 0,
         accessibilityLabel: String? = nil,
         action: NvWidgetActionDescriptor? = nil,
         disabled: Bool = false,
@@ -195,14 +197,15 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
         self.privacySensitive = privacySensitive
         self.containerRelativeShape = containerRelativeShape
         self.imageAccentMode = imageAccentMode
+        self.nodeKey = nodeKey
         self.accessibilityLabel = accessibilityLabel
         self.action = action
         self.disabled = disabled
         self.linkURL = linkURL
     }
 
-    /// `true` when this node contributes no visual, spacing, sizing, interaction, or widget-style
-    /// decoration and can be safely elided if it wraps a single child.
+    /// `true` when this node contributes no visual, spacing, sizing, interaction, identity, or
+    /// widget-style decoration and can be safely elided if it wraps a single child.
     public var isTransparentWrapper: Bool {
         background == nil
             && (borderWidth <= 0 || borderColor == nil)
@@ -214,6 +217,7 @@ public struct NvWidgetNodeStyle: Hashable, Sendable {
             && !accentable
             && !privacySensitive
             && !containerRelativeShape
+            && nodeKey == 0
             && accessibilityLabel == nil
             && action == nil
             && !disabled
@@ -376,6 +380,37 @@ public indirect enum NvWidgetNode: Equatable, Sendable {
     case image(NvWidgetImageModel, style: NvWidgetNodeStyle)
     case separator(color: NvWidgetColor?, thickness: Float, vertical: Bool, style: NvWidgetNodeStyle)
     case leaf(NvWidgetLeaf, style: NvWidgetNodeStyle)
+
+    /// Explicit stable structural identity key from `WidgetStyle::node_key` (`0` when unset).
+    public var nodeKey: UInt64 {
+        switch self {
+        case .empty, .spacer:
+            return 0
+        case let .vStack(_, _, _, _, style),
+             let .hStack(_, _, _, _, style),
+             let .zStack(_, _, _, style),
+             let .text(_, _, style),
+             let .image(_, style),
+             let .separator(_, _, _, style),
+             let .leaf(_, style):
+            return style.nodeKey
+        }
+    }
+
+    /// Deterministic structural tag distinguishing node variants for fallback `ForEach` identity.
+    internal var structuralKindTag: UInt8 {
+        switch self {
+        case .empty: return 0
+        case .spacer: return 1
+        case .vStack: return 2
+        case .hStack: return 3
+        case .zStack: return 4
+        case .text: return 5
+        case .image: return 6
+        case .separator: return 7
+        case .leaf: return 8
+        }
+    }
 
     /// `true` when this node or any descendant/overlay carries an interactive `AppIntent` action.
     public var hasInteractiveControls: Bool {

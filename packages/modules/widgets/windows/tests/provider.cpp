@@ -494,6 +494,12 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
     nv::hybrid::LiveActivityStartRequest req{};
     req.kind = "timer";
     req.instanceId = "t1";
+    nv::hybrid::LiveActivitySummary summary{};
+    summary.title = "Focus";
+    summary.shortCriticalText = "12m";
+    summary.progress = 0.5f;
+    summary.segments.push_back(nv::hybrid::LiveActivitySegment{50u, 0x2563EBFFu});
+    req.summary = std::move(summary);
     nv::host::WireWriter w;
     req.encode_wire(w);
     nv::host::BytesSinkCollector s;

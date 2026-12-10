@@ -134,6 +134,7 @@ void main() {
       stateBytes: Uint8List.fromList(<int>[7]),
       staleDateEpochS: null,
       relevanceScore: 0.5,
+      summary: null,
     );
     final w = WireWriter();
     req.encodeWire(w);

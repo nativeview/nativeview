@@ -88,20 +88,40 @@ pub const fn dimensions_for_family(family: WidgetFamily) -> WidgetPreviewDimensi
             height_px: 116.0,
             corner_radius_px: 22.0,
         },
-        WidgetFamily::LiveActivityDynamicIslandCompact => WidgetPreviewDimensions {
-            width_px: 220.0,
+        WidgetFamily::LiveActivityDynamicIslandCompactLeading => WidgetPreviewDimensions {
+            width_px: 72.0,
             height_px: 37.0,
             corner_radius_px: 18.5,
         },
-        WidgetFamily::LiveActivityDynamicIslandExpanded => WidgetPreviewDimensions {
-            width_px: 364.0,
-            height_px: 160.0,
-            corner_radius_px: 40.0,
+        WidgetFamily::LiveActivityDynamicIslandCompactTrailing => WidgetPreviewDimensions {
+            width_px: 72.0,
+            height_px: 37.0,
+            corner_radius_px: 18.5,
         },
         WidgetFamily::LiveActivityDynamicIslandMinimal => WidgetPreviewDimensions {
             width_px: 37.0,
             height_px: 37.0,
             corner_radius_px: 18.5,
+        },
+        WidgetFamily::LiveActivityDynamicIslandExpandedLeading => WidgetPreviewDimensions {
+            width_px: 120.0,
+            height_px: 72.0,
+            corner_radius_px: 16.0,
+        },
+        WidgetFamily::LiveActivityDynamicIslandExpandedTrailing => WidgetPreviewDimensions {
+            width_px: 120.0,
+            height_px: 72.0,
+            corner_radius_px: 16.0,
+        },
+        WidgetFamily::LiveActivityDynamicIslandExpandedCenter => WidgetPreviewDimensions {
+            width_px: 160.0,
+            height_px: 44.0,
+            corner_radius_px: 14.0,
+        },
+        WidgetFamily::LiveActivityDynamicIslandExpandedBottom => WidgetPreviewDimensions {
+            width_px: 340.0,
+            height_px: 84.0,
+            corner_radius_px: 24.0,
         },
     }
 }
@@ -118,9 +138,25 @@ pub const fn family_attr_value(family: WidgetFamily) -> &'static str {
         WidgetFamily::AccessoryRectangular => "accessory-rectangular",
         WidgetFamily::AccessoryInline => "accessory-inline",
         WidgetFamily::LiveActivityLockScreen => "live-activity-lock-screen",
-        WidgetFamily::LiveActivityDynamicIslandCompact => "live-activity-dynamic-island-compact",
-        WidgetFamily::LiveActivityDynamicIslandExpanded => "live-activity-dynamic-island-expanded",
+        WidgetFamily::LiveActivityDynamicIslandCompactLeading => {
+            "live-activity-dynamic-island-compact-leading"
+        }
+        WidgetFamily::LiveActivityDynamicIslandCompactTrailing => {
+            "live-activity-dynamic-island-compact-trailing"
+        }
         WidgetFamily::LiveActivityDynamicIslandMinimal => "live-activity-dynamic-island-minimal",
+        WidgetFamily::LiveActivityDynamicIslandExpandedLeading => {
+            "live-activity-dynamic-island-expanded-leading"
+        }
+        WidgetFamily::LiveActivityDynamicIslandExpandedTrailing => {
+            "live-activity-dynamic-island-expanded-trailing"
+        }
+        WidgetFamily::LiveActivityDynamicIslandExpandedCenter => {
+            "live-activity-dynamic-island-expanded-center"
+        }
+        WidgetFamily::LiveActivityDynamicIslandExpandedBottom => {
+            "live-activity-dynamic-island-expanded-bottom"
+        }
     }
 }
 

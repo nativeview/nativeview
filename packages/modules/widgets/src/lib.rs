@@ -3,7 +3,7 @@
 //! Exposes:
 //! - [`spec`]: App-side Direct-FFI `WidgetsHost` (`interface_id = 0x001D`) + Live Activity
 //!   `MAX_LIVE_ACTIVITY_STATE_BYTES = 2400` enforcement.
-//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 1 word), `WidgetAction` (`nv.widget.action`,
+//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 3 words), `WidgetAction` (`nv.widget.action`,
 //!   8 words), and canonical length-prefixed `WidgetActionPayload` (`FlatResource`).
 //! - [`producer`]: Framework-agnostic `WidgetProducer` (`Send + Sync`) and thread-confined
 //!   `WidgetBatchSession`.
@@ -17,6 +17,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub use nativeview_codec as codec;
+pub use nativeview_hash as hash;
 pub use nativeview_rpc as rpc;
 pub use nativeview_widgets_macros::{widget_action, widget_rpc};
 
@@ -81,8 +82,9 @@ pub const fn validate_live_activity_state_bytes(
 
 pub use spec::{
     ActiveWidgetInfo, DirectWidgetsHostClient, LiveActivityDismissalPolicy,
-    LiveActivityEndRequest, LiveActivityStartRequest, LiveActivityUpdateRequest,
-    NvModWidgetsHostHostOps, NV_MOD_WIDGETS_HOST_SCHEMA_HASH, NV_MOD_WIDGETS_HOST_SERVICE_ID,
+    LiveActivityEndRequest, LiveActivitySegment, LiveActivityStartRequest, LiveActivitySummary,
+    LiveActivityUpdateRequest, NvModWidgetsHostHostOps, NV_MOD_WIDGETS_HOST_SCHEMA_HASH,
+    NV_MOD_WIDGETS_HOST_SERVICE_ID,
 };
 pub use store::{
     current_wall_ns, decode_op_envelope, encode_op_envelope, next_writer_nonce,

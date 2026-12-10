@@ -317,6 +317,7 @@ extension NvWidgetSceneLowerer {
             {
                 style.imageAccentMode = mode
             }
+            style.nodeKey = ws.u64(row, NvWidgetsTables.WidgetStyle.nodeKey) ?? 0
         }
 
         if let a11y = tables.accessibility, let row = reader.tableRow(a11y, forNode: node),

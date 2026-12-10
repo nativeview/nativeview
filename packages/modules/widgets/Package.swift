@@ -19,6 +19,7 @@ let package = Package(
     name: "NativeViewWidgetsApple",
     platforms: [.iOS(.v17), .macOS(.v14), .watchOS(.v10), .visionOS(.v2)],
     products: [
+        .library(name: "NativeViewWidgetsSharedApple", targets: ["NativeViewWidgetsSharedApple"]),
         .library(name: "NativeViewWidgetsHostApple", targets: ["NativeViewWidgetsHostApple"]),
         .library(name: "NativeViewWidgetsProviderApple", targets: ["NativeViewWidgetsProviderApple"]),
     ],
@@ -50,8 +51,16 @@ let package = Package(
             path: "apple/Sources/CNvWidgetsScene"
         ),
         .target(
+            name: "NativeViewWidgetsSharedApple",
+            dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewWidgetsSharedApple"
+        ),
+        .target(
             name: "NativeViewWidgetsHostApple",
             dependencies: [
+                "NativeViewWidgetsSharedApple",
                 "WidgetsHybridAbi",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
@@ -62,6 +71,7 @@ let package = Package(
         .target(
             name: "NativeViewWidgetsProviderApple",
             dependencies: [
+                "NativeViewWidgetsSharedApple",
                 "CNvWidgetsScene",
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
@@ -80,6 +90,7 @@ let package = Package(
         .testTarget(
             name: "NativeViewWidgetsAppleTests",
             dependencies: [
+                "NativeViewWidgetsSharedApple",
                 "NativeViewWidgetsHostApple",
                 "NativeViewWidgetsProviderApple",
                 "CNvWidgetsScene",

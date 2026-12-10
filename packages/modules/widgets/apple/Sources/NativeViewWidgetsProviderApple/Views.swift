@@ -106,26 +106,33 @@ public enum NvWidgetImageDownsampler {
 /// Concrete root SwiftUI view for an eagerly lowered `NvWidgetScene`.
 ///
 /// Hoists `.containerBackground(for: .widget)` and `.widgetURL(_:)` directly onto the concrete
-/// root view to honor WidgetKit's archival requirements.
+/// root view to honor WidgetKit's archival requirements. When `animationRev` is supplied (such as
+/// `context.state.rev` in a Live Activity), SwiftUI animates state updates across revisions while
+/// preserving structural identity of keyed descendant nodes.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetRootView: View {
     public nonisolated let scene: NvWidgetScene
     public nonisolated let renderInlineContainerBackground: Bool
+    public nonisolated let animationRev: UInt64?
 
     public nonisolated init(
         scene: NvWidgetScene,
-        renderInlineContainerBackground: Bool = false
+        renderInlineContainerBackground: Bool = false,
+        animationRev: UInt64? = nil
     ) {
         self.scene = scene
         self.renderInlineContainerBackground = renderInlineContainerBackground
+        self.animationRev = animationRev
     }
 
     public var body: some View {
         rootContent
             .applyRootBackground(
                 scene.rootBackground,
-                inlineFallback: renderInlineContainerBackground
+                inlineFallback: renderInlineContainerBackground,
+                isLiveActivity: scene.family.isLiveActivity
             )
+            .applyOptionalAnimationRev(animationRev)
             .widgetURL(scene.widgetURL)
     }
 
@@ -174,12 +181,28 @@ public struct NvWidgetInlineView: View {
     }
 }
 
-/// Recursive SwiftUI renderer for `NvWidgetNode`.
+/// Stable `ForEach` child identity preferring explicit `WidgetStyle::node_key` over a deterministic
+/// structural fallback `(kind, index)` so SwiftUI preserves view identity across Live Activity updates.
+public enum NvWidgetChildIdentity: Hashable, Sendable {
+    case keyed(UInt64, occurrence: Int)
+    case positional(kind: UInt8, index: Int)
+}
+
+internal struct NvWidgetKeyedNode: Identifiable {
+    let id: NvWidgetChildIdentity
+    let node: NvWidgetNode
+}
+
+internal struct NvWidgetKeyedOverlay: Identifiable {
+    let id: NvWidgetChildIdentity
+    let item: NvWidgetOverlayItem
+}
+
+/// Concrete recursive SwiftUI renderer for `NvWidgetNode` (zero `AnyView` type erasure).
 ///
-/// Uses `AnyView` at container recursion points (with `.containerBackground(for: .widget)` and
-/// `.widgetURL(_:)` concretely hoisted on `NvWidgetRootView`) so the static SwiftUI type graph
-/// stays O(1) instead of expanding an exponential `4^10` nested `_ConditionalContent` tree
-/// (which breaks `WidgetRenderer_Default`'s interactive control transition diffing on iOS).
+/// Uses a single-level `@ViewBuilder` switch with stable `ForEach` child identities (`nodeKey`
+/// when non-zero, deterministic structural fallback otherwise) and `.id(nodeKey)` when set so
+/// SwiftUI preserves structural identity and animates smoothly across Live Activity updates.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 public struct NvWidgetNodeView: View {
     public nonisolated let node: NvWidgetNode
@@ -196,77 +219,103 @@ public struct NvWidgetNodeView: View {
         self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
     }
 
+    @ViewBuilder
     public var body: some View {
         switch node {
         case .empty, .spacer, .text, .image, .separator, .leaf:
-            AnyView(NvWidgetLeafNodeView(
+            NvWidgetLeafNodeView(
                 node: node,
                 family: family,
                 timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
-            ))
+            )
+            .applyOptionalNodeKey(node.nodeKey)
         case let .vStack(alignment, spacing, children, overlays, style):
-            AnyView(
-                VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
-                    ForEach(0..<children.count, id: \.self) { idx in
-                        NvWidgetNodeView(
-                            node: children[idx],
-                            family: family,
-                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
-                        )
-                    }
+            VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                ForEach(Self.keyedChildren(children)) { child in
+                    NvWidgetNodeView(
+                        node: child.node,
+                        family: family,
+                        timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                    )
                 }
-                .applyOptionalOverlay(overlays) { overlayLayer($0) }
-                .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
-            )
+            }
+            .applyOptionalOverlay(overlays) { overlayLayer($0) }
+            .applyWidgetStyle(style)
+            .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
+            .applyOptionalNodeKey(style.nodeKey)
         case let .hStack(alignment, spacing, children, overlays, style):
-            AnyView(
-                HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
-                    ForEach(0..<children.count, id: \.self) { idx in
-                        NvWidgetNodeView(
-                            node: children[idx],
-                            family: family,
-                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
-                        )
-                    }
+            HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                ForEach(Self.keyedChildren(children)) { child in
+                    NvWidgetNodeView(
+                        node: child.node,
+                        family: family,
+                        timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                    )
                 }
-                .applyOptionalOverlay(overlays) { overlayLayer($0) }
-                .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
-            )
+            }
+            .applyOptionalOverlay(overlays) { overlayLayer($0) }
+            .applyWidgetStyle(style)
+            .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
+            .applyOptionalNodeKey(style.nodeKey)
         case let .zStack(alignment, children, overlays, style):
-            AnyView(
-                ZStack(alignment: alignment.swiftUI) {
-                    ForEach(0..<children.count, id: \.self) { idx in
-                        NvWidgetNodeView(
-                            node: children[idx],
-                            family: family,
-                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
-                        )
-                    }
+            ZStack(alignment: alignment.swiftUI) {
+                ForEach(Self.keyedChildren(children)) { child in
+                    NvWidgetNodeView(
+                        node: child.node,
+                        family: family,
+                        timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                    )
                 }
-                .applyOptionalOverlay(overlays) { overlayLayer($0) }
-                .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
-            )
+            }
+            .applyOptionalOverlay(overlays) { overlayLayer($0) }
+            .applyWidgetStyle(style)
+            .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
+            .applyOptionalNodeKey(style.nodeKey)
         }
+    }
+
+    /// Computes stable, duplicate-safe identities for sibling nodes.
+    public static func childIdentities(for children: [NvWidgetNode]) -> [NvWidgetChildIdentity] {
+        var seen: [UInt64: Int] = [:]
+        var out: [NvWidgetChildIdentity] = []
+        out.reserveCapacity(children.count)
+        for (idx, child) in children.enumerated() {
+            let key = child.nodeKey
+            if key != 0 {
+                let occ = seen[key, default: 0]
+                seen[key] = occ + 1
+                out.append(.keyed(key, occurrence: occ))
+            } else {
+                out.append(.positional(kind: child.structuralKindTag, index: idx))
+            }
+        }
+        return out
+    }
+
+    private static func keyedChildren(_ children: [NvWidgetNode]) -> [NvWidgetKeyedNode] {
+        let ids = childIdentities(for: children)
+        return zip(ids, children).map { NvWidgetKeyedNode(id: $0, node: $1) }
+    }
+
+    private static func keyedOverlays(_ overlays: [NvWidgetOverlayItem]) -> [NvWidgetKeyedOverlay] {
+        let ids = childIdentities(for: overlays.map(\.node))
+        return zip(ids, overlays).map { NvWidgetKeyedOverlay(id: $0, item: $1) }
     }
 
     @ViewBuilder
     private func overlayLayer(_ overlays: [NvWidgetOverlayItem]) -> some View {
         ZStack {
-            ForEach(0..<overlays.count, id: \.self) { idx in
-                let item = overlays[idx]
+            ForEach(Self.keyedOverlays(overlays)) { entry in
                 NvWidgetNodeView(
-                    node: item.node,
+                    node: entry.item.node,
                     family: family,
                     timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
                 )
-                .applyPadding(item.insets)
+                .applyPadding(entry.item.insets)
                 .frame(
                     maxWidth: .infinity,
                     maxHeight: .infinity,
-                    alignment: item.alignment.swiftUI
+                    alignment: entry.item.alignment.swiftUI
                 )
             }
         }
@@ -302,19 +351,23 @@ public struct NvWidgetLeafNodeView: View {
         case let .text(content, textStyle, style):
             styledText(content, textStyle: textStyle)
                 .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
+                .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .image(model, style):
             widgetImage(model: model, style: style)
                 .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
+                .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .separator(color, thickness, vertical, style):
             separatorView(color: color, thickness: thickness, vertical: vertical)
                 .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style)
+                .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .leaf(leaf, style):
             leafView(leaf, style: style)
                 .applyWidgetStyle(style)
-                .applyWidgetInteractionAndLink(style, skipAction: isToggleWithOwnAction(leaf))
+                .applyWidgetInteractionAndLink(
+                    style,
+                    skipAction: isToggleWithOwnAction(leaf),
+                    isLiveActivity: family.isLiveActivity
+                )
         case .vStack, .hStack, .zStack:
             EmptyView()
         }
@@ -398,6 +451,27 @@ public struct NvWidgetLeafNodeView: View {
                         tintOverride: resolvedTint
                     )
                 } else {
+                    #if canImport(ActivityKit) && os(iOS)
+                    if family.isLiveActivity {
+                        NvToggleWidgetView(
+                            model: model,
+                            intent: NvLiveActivityActionIntent(
+                                descriptor: action,
+                                toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                            ),
+                            tintOverride: resolvedTint
+                        )
+                    } else {
+                        NvToggleWidgetView(
+                            model: model,
+                            intent: NvWidgetActionIntent(
+                                descriptor: action,
+                                toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                            ),
+                            tintOverride: resolvedTint
+                        )
+                    }
+                    #else
                     NvToggleWidgetView(
                         model: model,
                         intent: NvWidgetActionIntent(
@@ -406,6 +480,7 @@ public struct NvWidgetLeafNodeView: View {
                         ),
                         tintOverride: resolvedTint
                     )
+                    #endif
                 }
             } else {
                 NvToggleDisplayView(model: model, tintOverride: resolvedTint)

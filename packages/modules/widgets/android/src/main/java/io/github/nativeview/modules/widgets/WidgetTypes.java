@@ -45,9 +45,13 @@ public final class WidgetTypes {
         public static final int ACCESSORY_RECTANGULAR = 5;
         public static final int ACCESSORY_INLINE = 6;
         public static final int LIVE_ACTIVITY_LOCK_SCREEN = 7;
-        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_COMPACT = 8;
-        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_EXPANDED = 9;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_COMPACT_LEADING = 8;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_COMPACT_TRAILING = 9;
         public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_MINIMAL = 10;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_EXPANDED_LEADING = 11;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_EXPANDED_TRAILING = 12;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_EXPANDED_CENTER = 13;
+        public static final int LIVE_ACTIVITY_DYNAMIC_ISLAND_EXPANDED_BOTTOM = 14;
 
         /** Maps an Android widget cell dimension in dp onto the closest {@code WidgetFamily}. */
         public static int fromSizeDp(float widthDp, float heightDp) {

@@ -90,10 +90,10 @@ struct NvWidgetBatch {
   uint32_t back_handler = 0u;
   std::array<NvSceneFact, 7> facts{};
 
-  // Sparse tables: slot 0 = nv.text (2w), slot 1 = nv.widget.style (1w), slot 2 = nv.widget.action (8w)
+  // Sparse tables: slot 0 = nv.text (2w), slot 1 = nv.widget.style (3w), slot 2 = nv.widget.action (8w)
   std::array<uint32_t, 2> text_rows{};
   std::array<uint32_t, 1> text_owners{};
-  std::array<uint32_t, 1> style_rows{};
+  std::array<uint32_t, NV_TABLE_WIDGET_STYLE_WORDS> style_rows{};
   std::array<uint32_t, 1> style_owners{};
   std::array<uint32_t, 8> action_rows{};
   std::array<uint32_t, 1> action_owners{};
@@ -142,10 +142,13 @@ struct NvWidgetBatch {
     text_owners[0] = child_id;
     tables[0] = make_sparse_table(NV_TABLE_TEXT_KEY, 0u, 2u, text_rows.data(), text_owners.data());
 
-    // Table 1: nv.widget.style (flags = ACCENTABLE(1), accent_mode = ACCENTED(3))
+    // Table 1: nv.widget.style (flags = ACCENTABLE(1), accent_mode = ACCENTED(3), node_key = 0)
     style_rows[0] = 1u | (3u << 8u);
+    style_rows[1] = 0u;
+    style_rows[2] = 0u;
     style_owners[0] = child_id;
-    tables[1] = make_sparse_table(NV_TABLE_WIDGET_STYLE_KEY, 1u, 1u, style_rows.data(), style_owners.data());
+    tables[1] = make_sparse_table(
+        NV_TABLE_WIDGET_STYLE_KEY, 1u, NV_TABLE_WIDGET_STYLE_WORDS, style_rows.data(), style_owners.data());
 
     // Table 2: nv.widget.action (8 words)
     action_rows[0] = 0x55667788u;  // action_id lo
@@ -221,7 +224,7 @@ int32_t nv_widget_configure_container(const char* container_dir) {
 
 int32_t nv_widget_get_timeline(
     const char* kind, uint8_t family, const uint8_t* /*cfg*/, uint32_t /*cfg_len*/, NvBufferSlice* out_meta) {
-  if (kind == nullptr || out_meta == nullptr || family > 10u) return NV_RUNTIME_INVALID_ARG;
+  if (kind == nullptr || out_meta == nullptr || family > 14u) return NV_RUNTIME_INVALID_ARG;
   std::vector<uint8_t> w;
   put_u32(w, 2u);  // 2 entries
   put_u64(w, 1700000000ULL);
@@ -315,7 +318,7 @@ void nv_widget_free_buffer(NvBufferSlice buf) {
 
 NvWidgetBatch* nv_widget_batch_begin(
     const char* kind, uint8_t family, const uint8_t* /*cfg*/, uint32_t /*cfg_len*/, int32_t* out_status) {
-  if (kind == nullptr || family > 10u) {
+  if (kind == nullptr || family > 14u) {
     if (out_status != nullptr) *out_status = NV_RUNTIME_INVALID_ARG;
     return nullptr;
   }

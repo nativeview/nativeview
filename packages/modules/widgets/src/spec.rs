@@ -31,6 +31,33 @@ pub mod ffi {
         pub config_id: Option<String>,
     }
 
+    /// One colored progress segment for OS surfaces supporting segmented Live Updates (Android 16+).
+    #[nv_hybrid_struct]
+    pub struct LiveActivitySegment {
+        /// Relative segment length/weight.
+        pub length: u32,
+        /// Packed RGBA color (`0xRRGGBBAA`).
+        pub color_rgba: u32,
+    }
+
+    /// Semantic summary for OS surfaces rendering Live Activities from structured fields
+    /// (e.g. Android 16+ Live Updates `Notification.ProgressStyle`).
+    #[nv_hybrid_struct]
+    pub struct LiveActivitySummary {
+        /// Primary headline text.
+        pub title: String,
+        /// Optional secondary subtitle text.
+        pub subtitle: Option<String>,
+        /// Optional compact status-bar chip text.
+        pub short_critical_text: Option<String>,
+        /// Optional normalized progress (`0.0..=1.0`).
+        pub progress: Option<f32>,
+        /// Optional packed RGBA accent color.
+        pub accent_rgba: Option<u32>,
+        /// Optional segmented progress track breakdown.
+        pub segments: Vec<LiveActivitySegment>,
+    }
+
     /// Parameters for starting a new Live Activity (`state_bytes.len() <= 2400`).
     #[nv_hybrid_struct]
     pub struct LiveActivityStartRequest {
@@ -46,6 +73,8 @@ pub mod ffi {
         pub stale_date_epoch_s: Option<i64>,
         /// Relative priority hint (`0.0..=100.0`).
         pub relevance_score: f64,
+        /// Optional structured summary for native Live Update surfaces (e.g. Android 16+).
+        pub summary: Option<LiveActivitySummary>,
     }
 
     /// Parameters for updating an active Live Activity (`state_bytes.len() <= 2400`).
@@ -61,6 +90,8 @@ pub mod ffi {
         pub stale_date_epoch_s: Option<i64>,
         /// Relative priority hint (`0.0..=100.0`).
         pub relevance_score: f64,
+        /// Optional structured summary for native Live Update surfaces (e.g. Android 16+).
+        pub summary: Option<LiveActivitySummary>,
     }
 
     /// Parameters for ending an active Live Activity (`final_state_bytes.len() <= 2400`).
@@ -76,6 +107,8 @@ pub mod ffi {
         pub dismissal_policy: LiveActivityDismissalPolicy,
         /// UNIX epoch seconds used when `dismissal_policy == AfterDate`.
         pub dismiss_after_epoch_s: Option<i64>,
+        /// Optional structured final summary for native Live Update surfaces (e.g. Android 16+).
+        pub summary: Option<LiveActivitySummary>,
     }
 
     /// App-side OS widget & Live Activity host capability (`interface_id = 0x001D`).

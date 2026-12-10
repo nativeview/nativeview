@@ -37,9 +37,13 @@ enum class WidgetFamily : uint8_t {
   AccessoryRectangular = 5u,
   AccessoryInline = 6u,
   LiveActivityLockScreen = 7u,
-  LiveActivityDynamicIslandCompact = 8u,
-  LiveActivityDynamicIslandExpanded = 9u,
+  LiveActivityDynamicIslandCompactLeading = 8u,
+  LiveActivityDynamicIslandCompactTrailing = 9u,
   LiveActivityDynamicIslandMinimal = 10u,
+  LiveActivityDynamicIslandExpandedLeading = 11u,
+  LiveActivityDynamicIslandExpandedTrailing = 12u,
+  LiveActivityDynamicIslandExpandedCenter = 13u,
+  LiveActivityDynamicIslandExpandedBottom = 14u,
 };
 
 /// Windows 11 Widgets Board `Microsoft::Windows::Widgets::WidgetSize` discriminants.
@@ -86,9 +90,13 @@ enum class WindowsWidgetSize : uint8_t {
     case WidgetFamily::AccessoryRectangular:
     case WidgetFamily::AccessoryInline:
     case WidgetFamily::LiveActivityLockScreen:
-    case WidgetFamily::LiveActivityDynamicIslandCompact:
-    case WidgetFamily::LiveActivityDynamicIslandExpanded:
-    case WidgetFamily::LiveActivityDynamicIslandMinimal: return WindowsWidgetSize::Small;
+    case WidgetFamily::LiveActivityDynamicIslandCompactLeading:
+    case WidgetFamily::LiveActivityDynamicIslandCompactTrailing:
+    case WidgetFamily::LiveActivityDynamicIslandMinimal:
+    case WidgetFamily::LiveActivityDynamicIslandExpandedLeading:
+    case WidgetFamily::LiveActivityDynamicIslandExpandedTrailing:
+    case WidgetFamily::LiveActivityDynamicIslandExpandedCenter:
+    case WidgetFamily::LiveActivityDynamicIslandExpandedBottom: return WindowsWidgetSize::Small;
     case WidgetFamily::SystemMedium: return WindowsWidgetSize::Medium;
     case WidgetFamily::SystemLarge:
     case WidgetFamily::SystemExtraLarge:

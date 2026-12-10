@@ -121,10 +121,34 @@ final class NativeViewWidgetsHostAppleTests: XCTestCase {
         }
         #endif
 
-        // 5. Direct-FFI vtable registration & token formatting check.
+        // 5. Direct-FFI vtable registration, token formatting, & LiveActivitySummary wire round-trip.
         let reg = WidgetsHostHostRegistration(hostWithGroup)
         XCTAssertEqual(reg.opsPointer.pointee.interface_id, WidgetsHostDirectConstants.serviceId)
         XCTAssertEqual(reg.opsPointer.pointee.schema_hash, WidgetsHostDirectConstants.schemaHash)
         XCTAssertEqual(NvLiveActivityPayload.hexToken(Data([0x0A, 0xFE, 0x01])), "0afe01")
+
+        let summary = LiveActivitySummary(
+            title: "Golden Hour",
+            subtitle: "Sunset in 18m",
+            shortCriticalText: "18m",
+            progress: 0.72,
+            accentRgba: 0xF59E_0BFF,
+            segments: [LiveActivitySegment(length: 72, colorRgba: 0xF59E_0BFF)]
+        )
+        let reqWithSummary = LiveActivityStartRequest(
+            kind: "daytime",
+            instanceId: "sun-1",
+            rev: 5,
+            stateBytes: [1, 2, 3],
+            staleDateEpochS: 1_700_000_000,
+            relevanceScore: 50.0,
+            summary: summary
+        )
+        var wire = WireWriter()
+        try reqWithSummary.encodeWire(into: &wire)
+        var wireReader = WireReader(wire.bytes)
+        let decodedReq = try LiveActivityStartRequest.decodeWire(from: &wireReader)
+        try wireReader.requireEnd()
+        XCTAssertEqual(decodedReq, reqWithSummary)
     }
 }

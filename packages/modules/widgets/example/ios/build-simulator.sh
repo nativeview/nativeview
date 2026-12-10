@@ -78,6 +78,7 @@ for obj in \
   "$PRODUCTS_DIR/NativeViewProgressApple.o" \
   "$PRODUCTS_DIR/NativeViewDateTextApple.o" \
   "$PRODUCTS_DIR/NativeViewToggleApple.o" \
+  "$PRODUCTS_DIR/NativeViewWidgetsSharedApple.o" \
   "$PRODUCTS_DIR/NativeViewWidgetsHostApple.o" \
   "$PRODUCTS_DIR/NativeViewWidgetsProviderApple.o"; do
   if [[ -f "$obj" ]]; then

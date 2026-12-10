@@ -190,6 +190,7 @@ internal struct NvWidgetInteractionModifier: ViewModifier {
     let action: NvWidgetActionDescriptor?
     let disabled: Bool
     let linkURL: URL?
+    let isLiveActivity: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -202,11 +203,27 @@ internal struct NvWidgetInteractionModifier: ViewModifier {
                 .buttonStyle(.plain)
                 .disabled(disabled)
             } else {
+                #if canImport(ActivityKit) && os(iOS)
+                if isLiveActivity {
+                    Button(intent: NvLiveActivityActionIntent(descriptor: action)) {
+                        content
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(disabled)
+                } else {
+                    Button(intent: NvWidgetActionIntent(descriptor: action)) {
+                        content
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(disabled)
+                }
+                #else
                 Button(intent: NvWidgetActionIntent(descriptor: action)) {
                     content
                 }
                 .buttonStyle(.plain)
                 .disabled(disabled)
+                #endif
             }
         } else if let linkURL {
             Link(destination: linkURL) {
@@ -240,8 +257,21 @@ internal extension View {
     }
 
     @ViewBuilder
-    func applyRootBackground(_ rootBg: NvWidgetRootBackground?, inlineFallback: Bool) -> some View {
-        if let rootBg, rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil) {
+    func applyRootBackground(
+        _ rootBg: NvWidgetRootBackground?,
+        inlineFallback: Bool,
+        isLiveActivity: Bool = false
+    ) -> some View {
+        if isLiveActivity {
+            if inlineFallback,
+               let rootBg,
+               rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil)
+            {
+                self.background(NvWidgetRootBackgroundView(rootBg: rootBg))
+            } else {
+                self
+            }
+        } else if let rootBg, rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil) {
             let bgView = NvWidgetRootBackgroundView(rootBg: rootBg)
             if inlineFallback {
                 self
@@ -261,13 +291,33 @@ internal extension View {
 
     func applyWidgetInteractionAndLink(
         _ style: NvWidgetNodeStyle,
-        skipAction: Bool = false
+        skipAction: Bool = false,
+        isLiveActivity: Bool = false
     ) -> some View {
         self.modifier(NvWidgetInteractionModifier(
             action: skipAction ? nil : style.action,
             disabled: style.disabled,
-            linkURL: style.linkURL
+            linkURL: style.linkURL,
+            isLiveActivity: isLiveActivity
         ))
+    }
+
+    @ViewBuilder
+    func applyOptionalNodeKey(_ nodeKey: UInt64) -> some View {
+        if nodeKey != 0 {
+            self.id(nodeKey)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func applyOptionalAnimationRev(_ rev: UInt64?) -> some View {
+        if let rev {
+            self.animation(.smooth, value: rev)
+        } else {
+            self
+        }
     }
 
     @ViewBuilder

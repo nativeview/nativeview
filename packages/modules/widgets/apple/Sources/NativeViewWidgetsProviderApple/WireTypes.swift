@@ -14,9 +14,30 @@ public enum NvWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
     case accessoryRectangular = 5
     case accessoryInline = 6
     case liveActivityLockScreen = 7
-    case liveActivityDynamicIslandCompact = 8
-    case liveActivityDynamicIslandExpanded = 9
+    case liveActivityDynamicIslandCompactLeading = 8
+    case liveActivityDynamicIslandCompactTrailing = 9
     case liveActivityDynamicIslandMinimal = 10
+    case liveActivityDynamicIslandExpandedLeading = 11
+    case liveActivityDynamicIslandExpandedTrailing = 12
+    case liveActivityDynamicIslandExpandedCenter = 13
+    case liveActivityDynamicIslandExpandedBottom = 14
+
+    /// All 8 Live Activity presentation regions in canonical discriminant order (`7...14`).
+    public static let allLiveActivityRegions: [NvWidgetFamily] = [
+        .liveActivityLockScreen,
+        .liveActivityDynamicIslandCompactLeading,
+        .liveActivityDynamicIslandCompactTrailing,
+        .liveActivityDynamicIslandMinimal,
+        .liveActivityDynamicIslandExpandedLeading,
+        .liveActivityDynamicIslandExpandedTrailing,
+        .liveActivityDynamicIslandExpandedCenter,
+        .liveActivityDynamicIslandExpandedBottom,
+    ]
+
+    /// `true` for Lock Screen banner and Dynamic Island Live Activity regions.
+    public var isLiveActivity: Bool {
+        rawValue >= Self.liveActivityLockScreen.rawValue
+    }
 
     /// `true` on families where WidgetKit ignores inner `Link` views and requires root `.widgetURL(_:)`.
     public var hoistsLinkToWidgetURL: Bool {
@@ -24,8 +45,14 @@ public enum NvWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
         case .systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline:
             return true
         case .systemMedium, .systemLarge, .systemExtraLarge,
-             .liveActivityLockScreen, .liveActivityDynamicIslandCompact,
-             .liveActivityDynamicIslandExpanded, .liveActivityDynamicIslandMinimal:
+             .liveActivityLockScreen,
+             .liveActivityDynamicIslandCompactLeading,
+             .liveActivityDynamicIslandCompactTrailing,
+             .liveActivityDynamicIslandMinimal,
+             .liveActivityDynamicIslandExpandedLeading,
+             .liveActivityDynamicIslandExpandedTrailing,
+             .liveActivityDynamicIslandExpandedCenter,
+             .liveActivityDynamicIslandExpandedBottom:
             return false
         }
     }
@@ -53,12 +80,20 @@ public enum NvWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
         case .accessoryCircular: return CGSize(width: 76, height: 76)
         case .accessoryRectangular: return CGSize(width: 172, height: 76)
         case .accessoryInline: return CGSize(width: 240, height: 26)
-        case .liveActivityLockScreen, .liveActivityDynamicIslandExpanded:
+        case .liveActivityLockScreen:
             return CGSize(width: 364, height: 160)
-        case .liveActivityDynamicIslandCompact:
-            return CGSize(width: 200, height: 40)
+        case .liveActivityDynamicIslandCompactLeading,
+             .liveActivityDynamicIslandCompactTrailing:
+            return CGSize(width: 72, height: 37)
         case .liveActivityDynamicIslandMinimal:
             return CGSize(width: 40, height: 40)
+        case .liveActivityDynamicIslandExpandedLeading,
+             .liveActivityDynamicIslandExpandedTrailing:
+            return CGSize(width: 120, height: 72)
+        case .liveActivityDynamicIslandExpandedCenter:
+            return CGSize(width: 160, height: 44)
+        case .liveActivityDynamicIslandExpandedBottom:
+            return CGSize(width: 340, height: 84)
         }
     }
 }

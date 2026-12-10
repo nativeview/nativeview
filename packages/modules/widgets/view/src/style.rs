@@ -69,6 +69,19 @@ impl WidgetStyleBuilder {
         self
     }
 
+    /// Attaches an explicit stable structural identity key (`0` clears it).
+    #[inline]
+    pub const fn key_u64(mut self, key: u64) -> Self {
+        self.value = self.value.node_key(key);
+        self
+    }
+
+    /// Attaches a deterministic `xxh64` structural identity key derived from `key`.
+    #[inline]
+    pub const fn key_str(self, key: &str) -> Self {
+        self.key_u64(nativeview_widgets::hash::xxh64(key.as_bytes(), 0))
+    }
+
     /// Extracts the built [`WidgetStyleValue`].
     #[inline]
     pub const fn into_value(self) -> WidgetStyleValue {

@@ -36,8 +36,8 @@ pub(crate) fn init_tables() {
 
 #[test]
 fn widget_tables_word_sizes_and_effects_locked() {
-    assert_eq!(WidgetStyle::DESC.words(), 1);
-    assert_eq!(WidgetStyle::DESC.words() * 4, 4);
+    assert_eq!(WidgetStyle::DESC.words(), 3);
+    assert_eq!(WidgetStyle::DESC.words() * 4, 12);
     assert_eq!(WidgetStyle::DESC.name, "nv.widget.style");
     assert_eq!(WidgetStyle::DESC.storage, nativeview_abi::table::Storage::Sparse);
     assert_ne!(
@@ -80,6 +80,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
         .accentable(true)
         .privacy_sensitive(true)
         .image_accent_mode(ImageAccentMode::Accented)
+        .node_key(0xCAFE_BABE_1234_5678)
         .write(&mut tx, visible);
     tx.commit_into(&mut ChangeSet::default());
 
@@ -119,6 +120,7 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
         WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE
     );
     assert_eq!(style.image_accent_mode(), ImageAccentMode::Accented);
+    assert_eq!(style.node_key(), 0xCAFE_BABE_1234_5678);
 
     let view2 = publisher.publish(&store).expect("publish 2");
     assert_eq!(view2.frame_id, 2);

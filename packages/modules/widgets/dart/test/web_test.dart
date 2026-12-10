@@ -10,7 +10,7 @@ void main() {
       'nv.widget.style',
       'nv.widget.action',
     ]);
-    expect(WidgetStyleTable.words, 1);
+    expect(WidgetStyleTable.words, 3);
     expect(WidgetStyleTable.dense, isFalse);
     expect(WidgetActionTable.words, 8);
     expect(WidgetActionTable.dense, isFalse);
@@ -47,6 +47,17 @@ void main() {
       stateBytes: Uint8List.fromList(<int>[1, 2, 3, 4]),
       staleDateEpochS: 1700000000,
       relevanceScore: 0.75,
+      summary: const LiveActivitySummary(
+        title: 'Arriving soon',
+        subtitle: '2 stops away',
+        shortCriticalText: '5m',
+        progress: 0.65,
+        accentRgba: 0x2563EBFF,
+        segments: <LiveActivitySegment>[
+          LiveActivitySegment(length: 65, colorRgba: 0x2563EBFF),
+          LiveActivitySegment(length: 35, colorRgba: 0xE2E8F0FF),
+        ],
+      ),
     );
     final startWire = WireWriter();
     startReq.encodeWire(startWire);
@@ -56,6 +67,15 @@ void main() {
     expect(decodedStart.stateBytes, <int>[1, 2, 3, 4]);
     expect(decodedStart.staleDateEpochS, 1700000000);
     expect(decodedStart.relevanceScore, closeTo(0.75, 1e-6));
+    expect(decodedStart.summary, isNotNull);
+    expect(decodedStart.summary!.title, 'Arriving soon');
+    expect(decodedStart.summary!.subtitle, '2 stops away');
+    expect(decodedStart.summary!.shortCriticalText, '5m');
+    expect(decodedStart.summary!.progress, closeTo(0.65, 1e-5));
+    expect(decodedStart.summary!.accentRgba, 0x2563EBFF);
+    expect(decodedStart.summary!.segments.length, 2);
+    expect(decodedStart.summary!.segments[0].length, 65);
+    expect(decodedStart.summary!.segments[1].colorRgba, 0xE2E8F0FF);
 
     final endReq = LiveActivityEndRequest(
       activityId: 'act-1',
@@ -63,6 +83,7 @@ void main() {
       finalStateBytes: Uint8List.fromList(<int>[9, 8]),
       dismissalPolicy: LiveActivityDismissalPolicy.afterDate,
       dismissAfterEpochS: 1700000300,
+      summary: null,
     );
     final endWire = WireWriter();
     endReq.encodeWire(endWire);
@@ -70,5 +91,6 @@ void main() {
     expect(decodedEnd.activityId, 'act-1');
     expect(decodedEnd.dismissalPolicy, LiveActivityDismissalPolicy.afterDate);
     expect(decodedEnd.dismissAfterEpochS, 1700000300);
+    expect(decodedEnd.summary, isNull);
   });
 }

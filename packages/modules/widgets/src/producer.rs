@@ -20,9 +20,13 @@ pub enum WidgetFamily {
     AccessoryRectangular = 5,
     AccessoryInline = 6,
     LiveActivityLockScreen = 7,
-    LiveActivityDynamicIslandCompact = 8,
-    LiveActivityDynamicIslandExpanded = 9,
+    LiveActivityDynamicIslandCompactLeading = 8,
+    LiveActivityDynamicIslandCompactTrailing = 9,
     LiveActivityDynamicIslandMinimal = 10,
+    LiveActivityDynamicIslandExpandedLeading = 11,
+    LiveActivityDynamicIslandExpandedTrailing = 12,
+    LiveActivityDynamicIslandExpandedCenter = 13,
+    LiveActivityDynamicIslandExpandedBottom = 14,
 }
 
 /// Borrowed input supplied to [`WidgetBatchSession::render_entry`] for one timeline entry.

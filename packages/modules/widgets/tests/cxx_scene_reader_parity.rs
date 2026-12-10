@@ -39,6 +39,7 @@ impl CxxTestSession {
         WidgetStyleValue::default()
             .accentable(true)
             .image_accent_mode(ImageAccentMode::Accented)
+            .node_key(0xFEED_FACE_1234_5678)
             .write(&mut tx, action_node);
         assert!(WidgetActionRow::write(
             &mut tx,
@@ -238,7 +239,7 @@ extern "C" int verify_widget_scene_cpp(
 
   // Verify WidgetStyle table & actual field values via generated `NV_TABLE_WIDGET_STYLE_*`.
   auto style_opt = reader.find_table(nv::host::Key64{NV_TABLE_WIDGET_STYLE_KEY});
-  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 1u) {
+  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 3u) {
     return 20;
   }
   auto style_row = style_opt->row_of(action_node_id);
@@ -247,11 +248,15 @@ extern "C" int verify_widget_scene_cpp(
   }
   auto style_flags = style_opt->u32(*style_row, NV_TABLE_WIDGET_STYLE_STYLE_FLAGS);
   auto accent_mode = style_opt->enum_value(*style_row, NV_TABLE_WIDGET_STYLE_IMAGE_ACCENT_MODE);
+  auto node_key = style_opt->u64(*style_row, NV_TABLE_WIDGET_STYLE_NODE_KEY);
   if (!style_flags.has_value() || *style_flags != 1u) {
     return 22;
   }
   if (!accent_mode.has_value() || *accent_mode != NV_IMAGE_ACCENT_MODE_ACCENTED) {
     return 23;
+  }
+  if (!node_key.has_value() || *node_key != 0xFEEDFACE12345678ULL) {
+    return 24;
   }
 
   // Verify WidgetAction table & every field value via generated `NV_TABLE_WIDGET_ACTION_*`.

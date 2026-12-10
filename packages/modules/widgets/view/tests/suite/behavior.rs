@@ -470,3 +470,34 @@ fn action_built_outside_batch_mode_suppresses_listeners_when_mounted_inside_batc
     );
     assert!(!press_fired.get());
 }
+
+#[test]
+fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
+    let mut surface = ReactiveSurface::new(SurfaceId(1));
+    let expected_hash = nativeview_widgets::hash::xxh64(b"moon-orb", 0);
+    assert_ne!(expected_hash, 0);
+    surface.mount(move || {
+        Node::new()
+            .child(
+                Node::new()
+                    .test_id("keyed-str")
+                    .with(widget_style().accentable().key_str("moon-orb")),
+            )
+            .child(
+                Node::new()
+                    .test_id("keyed-u64")
+                    .with(widget_style().key_u64(0x1234_5678_9ABC_DEF0)),
+            )
+    });
+    let _ = surface.tick();
+    let store = surface.store();
+
+    let str_node = find_node_by_test_id(store, "keyed-str").expect("keyed-str");
+    let str_row = store.try_row::<WidgetStyle>(str_node).expect("WidgetStyle row");
+    assert_eq!(str_row.node_key(), expected_hash);
+    assert_eq!(str_row.style_flags(), WIDGET_STYLE_ACCENTABLE);
+
+    let u64_node = find_node_by_test_id(store, "keyed-u64").expect("keyed-u64");
+    let u64_row = store.try_row::<WidgetStyle>(u64_node).expect("WidgetStyle row");
+    assert_eq!(u64_row.node_key(), 0x1234_5678_9ABC_DEF0);
+}

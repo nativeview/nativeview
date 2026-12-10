@@ -196,9 +196,13 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
         WidgetFamily::AccessoryRectangular,
         WidgetFamily::AccessoryInline,
         WidgetFamily::LiveActivityLockScreen,
-        WidgetFamily::LiveActivityDynamicIslandCompact,
-        WidgetFamily::LiveActivityDynamicIslandExpanded,
+        WidgetFamily::LiveActivityDynamicIslandCompactLeading,
+        WidgetFamily::LiveActivityDynamicIslandCompactTrailing,
         WidgetFamily::LiveActivityDynamicIslandMinimal,
+        WidgetFamily::LiveActivityDynamicIslandExpandedLeading,
+        WidgetFamily::LiveActivityDynamicIslandExpandedTrailing,
+        WidgetFamily::LiveActivityDynamicIslandExpandedCenter,
+        WidgetFamily::LiveActivityDynamicIslandExpandedBottom,
     ];
     let appearances = [
         WidgetPreviewAppearance::Light,

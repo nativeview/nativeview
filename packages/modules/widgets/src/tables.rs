@@ -46,7 +46,7 @@ pub enum WidgetActionCodec {
     RpcCbor = 1,
 }
 
-/// Sparse widget-only rendering hints (`nv.widget.style`, 1 word = 4 B).
+/// Sparse widget-only rendering hints (`nv.widget.style`, 3 words = 12 B).
 ///
 /// Separate from core `nv.adaptive_paint` so `nativeview-ui` stays zero-dependency on `nativeview-widgets`.
 #[derive(NvTable)]
@@ -58,6 +58,9 @@ pub struct WidgetStyle {
     /// Image accent rendering mode in tinted/accented widget surfaces.
     #[effect(paint)]
     pub image_accent_mode: ImageAccentMode,
+    /// Stable structural identity key (`0` = unset) preserved across Live Activity and timeline updates.
+    #[effect(paint)]
+    pub node_key: u64,
 }
 
 /// Canonical length-prefixed flat resource for [`WidgetAction::payload`].
@@ -202,6 +205,19 @@ impl WidgetStyleValue {
         self.image_accent_mode = mode;
         self
     }
+
+    /// Sets the stable structural identity key (`0` clears it).
+    #[inline]
+    pub const fn node_key(mut self, key: u64) -> Self {
+        self.node_key = key;
+        self
+    }
+
+    /// Sets a deterministic `xxh64` structural identity key derived from `key`.
+    #[inline]
+    pub const fn node_key_str(self, key: &str) -> Self {
+        self.node_key(nativeview_hash::xxh64(key.as_bytes(), 0))
+    }
 }
 
 /// Ergonomic value builder for writing [`WidgetAction`] rows into a `NodeStore` transaction.
@@ -269,7 +285,7 @@ pub fn register_widget_tables() {
 }
 
 const _: () = {
-    assert!(<WidgetStyle as NvTable>::DESC.words() == 1);
+    assert!(<WidgetStyle as NvTable>::DESC.words() == 3);
     assert!(<WidgetAction as NvTable>::DESC.words() == 8);
     assert!(WidgetActionCodec::NvCodec as u8 == WIDGET_ACTION_CODEC_NV_CODEC);
     assert!(WidgetActionCodec::RpcCbor as u8 == WIDGET_ACTION_CODEC_RPC_CBOR);
