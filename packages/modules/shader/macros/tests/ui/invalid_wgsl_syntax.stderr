@@ -1,0 +1,17 @@
+error: WGSL parse error:
+       error: expected identifier, found "->"
+         ┌─ wgsl:3:21
+         │
+       3 │         fn fs_main( -> @location(0) vec4<f32> {
+         │                     ^^ expected identifier
+
+  --> tests/ui/invalid_wgsl_syntax.rs:5:14
+   |
+ 5 |       source = r#"
+   |  ______________^
+ 6 | |         @fragment
+ 7 | |         fn fs_main( -> @location(0) vec4<f32> {
+ 8 | |             return vec4<f32>(1.0);
+ 9 | |         }
+10 | |     "#;
+   | |______^

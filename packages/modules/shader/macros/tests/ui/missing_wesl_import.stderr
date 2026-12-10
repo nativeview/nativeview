@@ -1,0 +1,14 @@
+error: WESL link error:
+       error: module not found: `package::nonexistent` (virtual module)
+        |
+        = note: in unknown module
+  --> tests/ui/missing_wesl_import.rs:5:14
+   |
+ 5 |       source = r#"
+   |  ______________^
+ 6 | |         import package::nonexistent::helper;
+ 7 | |
+ 8 | |         @fragment
+...  |
+12 | |     "#;
+   | |______^

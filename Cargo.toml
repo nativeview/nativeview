@@ -165,6 +165,7 @@ members = [
     "packages/modules/select/web",
     "packages/modules/shader",
     "packages/modules/shader/compiler",
+    "packages/modules/shader/macros",
     "packages/modules/shader/skia",
     "packages/modules/shader/web",
     "packages/modules/share",
@@ -399,6 +400,7 @@ nativeview-select-skia = { version = "0.1.0", path = "packages/modules/select/sk
 nativeview-select-web = { version = "0.1.0", path = "packages/modules/select/web" }
 nativeview-shader = { version = "0.1.0", path = "packages/modules/shader" }
 nativeview-shader-compiler = { version = "0.1.0", path = "packages/modules/shader/compiler" }
+nativeview-shader-macros = { version = "0.1.0", path = "packages/modules/shader/macros" }
 nativeview-shader-skia = { path = "packages/modules/shader/skia" }
 nativeview-shader-web = { path = "packages/modules/shader/web" }
 nativeview-share = { version = "0.1.0", path = "packages/modules/share" }

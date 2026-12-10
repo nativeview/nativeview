@@ -1,0 +1,9 @@
+error: unsupported shader contract: entry point `cs_main` has stage Compute; only @fragment entry points are supported
+ --> tests/ui/missing_fragment_entry.rs:5:14
+  |
+5 |       source = r#"
+  |  ______________^
+6 | |         @compute @workgroup_size(1)
+7 | |         fn cs_main() {}
+8 | |     "#;
+  | |______^

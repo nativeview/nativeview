@@ -1,0 +1,5 @@
+error: uniform `uTintColor` generates setter `u_tint_color`, which collides with uniform `uTint`
+ --> tests/ui/uniform_name_collision.rs:4:16
+  |
+4 |     pub struct CollidingUniformShader;
+  |                ^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,42 @@
+[package]
+name = "nativeview-shader-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Compile-time shader! and include_shader! proc-macros with WESL multi-file dependency tracking, pre-compiled 6-target ShaderSource bundles, and reflection-generated typed uniform builders for Native View Engine."
+keywords = ["nativeview", "shader", "wgsl", "wesl", "proc-macro"]
+categories = ["development-tools::procedural-macro-helpers", "graphics", "rendering"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nativeview-shader = { workspace = true }
+nativeview-shader-compiler = { workspace = true }
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-shader = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-test-support = { workspace = true }
+trybuild = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-shader-skia = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+skia-safe = { workspace = true }
+
+[lints]
+workspace = true

@@ -5719,6 +5719,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-shader-macros"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-shader",
+ "nativeview-shader-compiler",
+ "nativeview-shader-skia",
+ "nativeview-store",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "proc-macro2",
+ "quote",
+ "skia-safe",
+ "syn 2.0.119",
+ "trybuild",
+]
+
+[[package]]
 name = "nativeview-shader-skia"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,5 @@
+error: shader file `shaders/does_not_exist.wesl` not found relative to crate manifest directory
+ --> tests/ui/missing_shader_file.rs:5:12
+  |
+5 |     path = "shaders/does_not_exist.wesl";
+  |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

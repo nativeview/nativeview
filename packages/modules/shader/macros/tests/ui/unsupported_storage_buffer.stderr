@@ -1,0 +1,11 @@
+error: unsupported shader contract: storage buffer binding `buf` is not supported in the portable fragment profile
+  --> tests/ui/unsupported_storage_buffer.rs:5:14
+   |
+ 5 |       source = r#"
+   |  ______________^
+ 6 | |         @group(0) @binding(0) var<storage, read> buf: array<f32>;
+ 7 | |
+ 8 | |         @fragment
+...  |
+12 | |     "#;
+   | |______^

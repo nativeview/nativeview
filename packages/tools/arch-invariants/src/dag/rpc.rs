@@ -436,7 +436,8 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 
 /// Narrow allowlist of crates permitted to inherit an unavoidable upstream `fnv` edge:
 /// - Optional HTTP/2 server transport crates (`hyperium/h2 -> fnv`, tracked in `docs/UPSTREAM.md`).
-/// - `packages/modules/shader/compiler` (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
+/// - `packages/modules/shader/compiler` and `packages/modules/shader/macros`
+///   (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
 ///   compile-time proc-macro only, zero runtime or wasm linkage; tracked in `docs/UPSTREAM.md`).
 fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
     if matches!(
@@ -449,7 +450,10 @@ fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
     {
         return Some("h2");
     }
-    if dir == "packages/modules/shader/compiler" {
+    if matches!(
+        dir,
+        "packages/modules/shader/compiler" | "packages/modules/shader/macros"
+    ) {
         return Some("logos-codegen");
     }
     None
