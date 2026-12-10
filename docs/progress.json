@@ -1402,23 +1402,30 @@
       {
         "id": "splash",
         "category": "os-service",
-        "level": "L0",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x0021",
         "leaves": {
-          "android": "stub",
-          "apple": "stub",
-          "cxx": "stub",
-          "dart": "stub",
-          "linux": "stub",
-          "skia": "stub",
-          "web": "stub",
-          "windows": "stub"
+          "android": "cross-verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
+          "gtk": "cross-verified",
+          "linux": "cross-verified",
+          "qt": "cross-verified",
+          "skia": "verified",
+          "web": "verified",
+          "windows": "cross-verified"
         },
-        "disposition": "implement",
-        "summary": "Native OS launch screen hold, geometry metrics, and handoff transitions (`SLOT_SPLASH`, Direct-FFI `SplashSpec`, `SPLASH_POLICY`, `SplashRules`, `MemorySplash`, `SplashHandle`, and `SplashHandoff` view helper). Platform host leaves are stubs pending Slice 3.",
+        "example_platforms": [
+          "web"
+        ],
+        "disposition": "keep-and-harden",
+        "summary": "Native OS launch screen hold, geometry metrics, and handoff transitions (`SLOT_SPLASH`, Direct-FFI `SplashSpec`, `SPLASH_POLICY`, `SplashRules`, `MemorySplash`, `SplashHandle`, post-paint `ViewFrameTick` `SplashHandoff`), `[app.splash]` CLI manifest and asset packaging (`actool` iOS `Assets.car`, `aapt2` Android API 31+ & 24–30 resources, Web `#nv-splash` HTML injection, macOS `Info.plist` + `@1x`/`@2x` PNGs), all platform leaves (Apple AppKit/UIKit, Android 12+ `SplashScreen` + API 24–30 legacy overlay, Web WAAPI, `SkiaSplashHost`, C11 `cxx`, Linux GTK4/Qt6, Windows Win32 layered overlay, Dart/Flutter `NvSplashOverlay`), and Cove 3-card shared-element example verified live on Web Chrome CDP, 2x CPU-Skia, macOS `.app`, and Dart/Flutter.",
         "gaps": [
-          "Implement native OS splash host leaves (Apple, Android, Web, Skia, Linux, Windows, Dart) and CLI asset generation."
+          "Live Linux GTK4/Qt6 desktop and physical Windows runtime verification of splash overlays pending (compile/unit/ASan checked).",
+          "Live iOS Simulator and Android Emulator end-to-end visual verification tracked separately."
         ]
       },
       {

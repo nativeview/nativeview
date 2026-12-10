@@ -16,6 +16,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{RuntimeApp as _, StoreBackend, Viewport};
 use nativeview_motion::projection::read_layout_projection;
 use nativeview_splash::{
@@ -87,15 +88,21 @@ fn headless_splash_handoff_shared_elements_and_replay_lifecycle() {
         },
     );
 
-    // Frame 1: Splash screen mounts, calls prevent_auto_hide + hide(Instant) once, and exposes
-    // all 3 shared-element layout_ids aligned to live OS icon metrics.
+    // Frame 1: Splash screen mounts, calls prevent_auto_hide once, and arms a post-paint
+    // ViewFrameTick to dismiss the OS splash with hide(Instant) after Frame 1 paints.
     app.surface_mut().commit_to(FrameId(1), &mut backend).expect("frame 1");
 
     assert!(mem.auto_hide_prevented());
     assert_eq!(mem.prevent_auto_hide_calls(), 1);
+    assert_eq!(mem.state(), Ok(SplashState::Visible));
+    assert_eq!(mem.hide_calls(), 0);
+    assert_eq!(app.surface().tick_demand(0), TickDemand::NextFrame);
+
+    assert!(app.surface_mut().tick(16));
     assert_eq!(mem.state(), Ok(SplashState::Hidden));
     assert_eq!(mem.hide_calls(), 1);
     assert_eq!(mem.last_exit(), Some(SplashExit::instant()));
+    assert_eq!(app.surface().tick_demand(16), TickDemand::Idle);
 
     let store = app.surface().store();
     assert!(store.get_by_test_id("cove-splash-screen").is_ok());
@@ -114,6 +121,7 @@ fn headless_splash_handoff_shared_elements_and_replay_lifecycle() {
     // shared-element `layout_id`s and without calling `hide` again.
     press_test_id(app.surface_mut(), "cove-enter-btn").expect("press enter");
     app.surface_mut().commit_to(FrameId(2), &mut backend).expect("frame 2");
+    assert_eq!(app.surface().tick_demand(32), TickDemand::Idle);
 
     let store = app.surface().store();
     assert!(store.get_by_test_id("cove-home-screen").is_ok());

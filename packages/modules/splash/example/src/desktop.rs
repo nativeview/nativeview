@@ -12,6 +12,7 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions, ShellSkiaBackend,
 };
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{RuntimeApp as _, StoreBackend, Viewport};
 use nativeview_motion_skia::MotionDriver;
 use nativeview_splash::{box_splash_host_ops, MemorySplash, NvModSplashHostOps, SplashBackend, SplashState};
@@ -210,11 +211,33 @@ pub fn run_splash_smoke(
     if !has_non_uniform_pixels(&splash_rgba) {
         return Err("splash screen rendered uniform/blank pixels".to_owned());
     }
-    if mem.state() != Ok(SplashState::Hidden) || mem.hide_calls() != 1 {
+    if mem.state() != Ok(SplashState::Visible) || mem.hide_calls() != 0 {
         return Err(format!(
-            "expected OS splash hidden once after frame 1, got state={:?} calls={}",
+            "expected OS splash still Visible before post-paint frame tick, got state={:?} calls={}",
             mem.state(),
             mem.hide_calls()
+        ));
+    }
+    if app.surface().tick_demand(0) != TickDemand::NextFrame {
+        return Err(format!(
+            "expected TickDemand::NextFrame after frame 1 mount, got {:?}",
+            app.surface().tick_demand(0)
+        ));
+    }
+    if !app.surface_mut().tick(16) {
+        return Err("expected post-paint splash tick to fire hide(Instant)".to_owned());
+    }
+    if mem.state() != Ok(SplashState::Hidden) || mem.hide_calls() != 1 {
+        return Err(format!(
+            "expected OS splash hidden once after post-paint tick, got state={:?} calls={}",
+            mem.state(),
+            mem.hide_calls()
+        ));
+    }
+    if app.surface().tick_demand(16) != TickDemand::Idle {
+        return Err(format!(
+            "expected TickDemand::Idle after splash hide, got {:?}",
+            app.surface().tick_demand(16)
         ));
     }
     if let Some(path) = splash_png {

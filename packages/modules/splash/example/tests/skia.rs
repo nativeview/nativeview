@@ -15,8 +15,10 @@ use nativeview_backend_skia_desktop::{
     has_non_uniform_pixels, press_test_id, write_pixel_buffer_png,
 };
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::RuntimeApp as _;
-use nativeview_splash::{box_splash_host_ops, MemorySplash};
+use nativeview_splash::{SplashBackend as _, SplashState};
+use nativeview_splash_skia::{skia_splash_host_ops, SkiaSplashConfig, SkiaSplashHost};
 use nativeview_splash_showcase::create_splash_surface;
 use nativeview_splash_showcase::desktop::{
     advance_motion_frames, create_headless_splash_backend, render_surface_buffer, run_splash_smoke,
@@ -54,8 +56,20 @@ fn skia_home_card_selection_and_replay_cycle_produce_distinct_frames() {
     let scale = 2.0;
 
     let bridge = SplashDesktopBridge::try_new().expect("register SkiaSplash Direct-FFI ops");
-    let mem = Arc::new(MemorySplash::new());
-    let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(box_splash_host_ops(Arc::clone(&mem)))];
+    let skia_host = Arc::new(SkiaSplashHost::with_config(SkiaSplashConfig {
+        background_rgba: 0x1D42_FFFF,
+        dark_background_rgba: Some(0x1128_A8FF),
+        icon_width: 112.0,
+        icon_height: 112.0,
+        has_icon: true,
+        viewport_width: 412.0,
+        viewport_height: 844.0,
+        hold_manual: true,
+        reduced_motion: false,
+        starts_visible: true,
+    }));
+    let ops: Vec<Box<dyn DirectOpsEntry>> =
+        vec![Box::new(skia_splash_host_ops(Arc::clone(&skia_host)))];
     let direct = WebDirectState::new(SurfaceToken::new(SurfaceId::ROOT, 2), ops);
 
     let mut app = ReactiveRuntimeApp::new(create_splash_surface());
@@ -64,12 +78,20 @@ fn skia_home_card_selection_and_replay_cycle_produce_distinct_frames() {
     let (mut backend, mut cpu) = create_headless_splash_backend(scale).expect("headless backend");
     let mut frame = FrameId(1);
 
-    // Render Splash
+    // Render Splash — SkiaSplashHost stays Visible until post-paint ViewFrameTick fires hide(Instant).
     let splash_fb = render_surface_buffer(app.surface_mut(), &mut backend, &mut cpu, frame, scale)
         .expect("render splash");
     frame = frame.next();
     let splash_rgba = splash_fb.to_rgba8();
     assert!(has_non_uniform_pixels(&splash_rgba));
+    assert!(skia_host.auto_hide_prevented());
+    assert!(skia_host.is_visible());
+    assert_eq!(skia_host.state(), Ok(SplashState::Visible));
+    assert_eq!(app.surface().tick_demand(0), TickDemand::NextFrame);
+    assert!(app.surface_mut().tick(16));
+    assert!(!skia_host.is_visible());
+    assert_eq!(skia_host.state(), Ok(SplashState::Hidden));
+    assert_eq!(app.surface().tick_demand(16), TickDemand::Idle);
 
     // Enter Home and capture mid-flight + settled Home
     press_test_id(app.surface_mut(), "cove-enter-btn").expect("enter home");
