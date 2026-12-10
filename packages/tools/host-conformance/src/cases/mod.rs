@@ -7,6 +7,7 @@ mod hit_input;
 mod layout;
 mod paint_style;
 mod top_layer;
+mod transform;
 
 use nativeview_abi::InteractionEvent::Press;
 use nativeview_store::{Length, NodeId, Rgba, Transaction};
@@ -32,6 +33,7 @@ pub fn cases() -> Vec<CaseVector> {
     out.extend(a11y_components::cases());
     out.extend(paint_style::cases());
     out.extend(top_layer::cases());
+    out.extend(transform::cases());
     out
 }
 

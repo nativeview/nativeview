@@ -137,7 +137,16 @@ async function createWebProbe({ cdp, evalJs, c, pack }) {
         `(() => {
           const el = document.querySelector('#${MOUNT_ID} [data-nv-id="${node >>> 0}"]');
           if (!el || el.getClientRects().length === 0) return null;
+          // Layout box: \`nv.transform\` moves paint, not the box, so the transforms of the node
+          // and its ancestors are lifted while measuring.
+          const lifted = [];
+          for (let a = el; a && a.id !== '${MOUNT_ID}'; a = a.parentElement) {
+            const s = a.style;
+            lifted.push([s, s.transform, s.translate, s.scale, s.rotate]);
+            s.transform = 'none'; s.translate = 'none'; s.scale = 'none'; s.rotate = 'none';
+          }
           const r = el.getBoundingClientRect();
+          for (const [s, t, tr, sc, ro] of lifted) { s.transform = t; s.translate = tr; s.scale = sc; s.rotate = ro; }
           return [r.left, r.top, r.width, r.height];
         })()`
       );
