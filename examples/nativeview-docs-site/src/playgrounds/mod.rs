@@ -3,6 +3,7 @@
 pub mod box_shapes;
 pub mod canvas_draw1;
 pub mod crdt_simulator;
+pub mod modules;
 pub mod native_controls;
 pub mod router_sandbox;
 pub mod ui;
@@ -112,6 +113,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     );
 
     crate::bento::register_bento_playgrounds(&mut reg);
+    modules::register_all(&mut reg);
 
     reg
 }

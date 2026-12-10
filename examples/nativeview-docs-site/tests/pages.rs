@@ -1172,3 +1172,60 @@ fn module_camera_bento_shared_element_projection_navigates_to_guide_hero_and_bac
         );
     }
 }
+
+#[test]
+fn module_playgrounds_register_ssr_and_respond_to_interaction() {
+    use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
+
+    let registry = playground_registry();
+    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 17);
+
+    for id in MODULE_PLAYGROUND_IDS {
+        assert!(
+            registry.contains(id),
+            "PlaygroundRegistry missing module playground '{id}'"
+        );
+        let slug = id.strip_prefix("module-").expect("module- prefix");
+        let route = format!("/docs/modules/{slug}");
+        let ssr = render_nv_docs_ssr(&route, "", DocsViewport::desktop_default())
+            .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
+        assert!(
+            ssr.html.contains(&format!("data-nv-playground=\"{id}\""))
+                || ssr.html.contains(&format!("docs-live-demo-{id}"))
+                || ssr.html.contains(id),
+            "SSR HTML for {route} should include LiveDemo '{id}'"
+        );
+        assert!(
+            !ssr.html.contains("Unknown playground"),
+            "SSR HTML for {route} reported unknown playground '{id}'"
+        );
+    }
+
+    // Spot-check live state transitions on representative module playgrounds
+    let mut btn = InteractiveHarness::mount("/docs/modules/button");
+    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 0"));
+    btn.press("pg-mod-button-primary");
+    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 1"));
+    assert!(btn.text_of("pg-mod-button-last").contains("Primary"));
+
+    let mut cb = InteractiveHarness::mount("/docs/modules/checkbox");
+    assert!(cb.text_of("pg-mod-checkbox-state").contains("Indeterminate"));
+    cb.press("pg-mod-checkbox-all");
+    assert!(cb.text_of("pg-mod-checkbox-state").contains("Checked"));
+    assert!(cb.text_of("pg-mod-checkbox-count").contains("3 / 3"));
+
+    let mut txt = InteractiveHarness::mount("/docs/modules/text-input");
+    assert!(txt.text_of("pg-mod-text-input-words").contains("3 words"));
+    txt.press("pg-mod-text-input-clear");
+    assert!(txt.text_of("pg-mod-text-input-chars").contains("0 chars"));
+
+    let mut charts = InteractiveHarness::mount("/docs/modules/charts");
+    assert!(charts.text_of("pg-mod-charts-mode").contains("Bar"));
+    charts.press("pg-mod-charts-line");
+    assert!(charts.text_of("pg-mod-charts-mode").contains("Line"));
+
+    let mut motion = InteractiveHarness::mount("/docs/modules/motion");
+    assert!(motion.text_of("pg-mod-motion-state").contains("Compact"));
+    motion.press("pg-mod-motion-toggle");
+    assert!(motion.text_of("pg-mod-motion-state").contains("Expanded"));
+}
