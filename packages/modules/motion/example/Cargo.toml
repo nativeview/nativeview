@@ -48,6 +48,7 @@ nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
 nativeview-motion-skia = { path = "../skia" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = "0.3.80"
 wasm-bindgen-test = "0.3.80"
 web-sys = { version = "0.3.107", features = ["CssGroupingRule", "CssRule", "CssRuleList", "CssStyleSheet", "StyleSheet", "StyleSheetList"] }
 

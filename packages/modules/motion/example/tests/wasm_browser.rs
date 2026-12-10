@@ -86,20 +86,27 @@ fn all_css_rules(document: &web_sys::Document) -> Vec<String> {
             let Some(rule) = list.item(i) else { continue };
             if let Some(grouping) = rule.dyn_ref::<web_sys::CssGroupingRule>() {
                 out.push(rule.css_text());
-                walk(&grouping.css_rules().expect("nested rules"), out);
+                walk(&grouping.css_rules(), out);
             } else {
                 out.push(rule.css_text());
             }
         }
     }
     let mut out = Vec::new();
+    let mut visit = |sheet: Option<web_sys::CssStyleSheet>| {
+        if let Some(rules) = sheet.and_then(|s| s.css_rules().ok()) {
+            walk(&rules, &mut out);
+        }
+    };
     let sheets = document.style_sheets();
     for i in 0..sheets.length() {
-        let Some(sheet) = sheets.item(i).and_then(|s| s.dyn_into::<web_sys::CssStyleSheet>().ok()) else {
-            continue;
-        };
-        if let Ok(rules) = sheet.css_rules() {
-            walk(&rules, &mut out);
+        visit(sheets.item(i).and_then(|s| s.dyn_into::<web_sys::CssStyleSheet>().ok()));
+    }
+    // The Web backend writes its cascade tiers into `document.adoptedStyleSheets`.
+    let adopted = js_sys::Reflect::get(document, &"adoptedStyleSheets".into()).expect("adoptedStyleSheets");
+    if let Some(adopted) = adopted.dyn_ref::<js_sys::Array>() {
+        for sheet in adopted.iter() {
+            visit(sheet.dyn_into::<web_sys::CssStyleSheet>().ok());
         }
     }
     out
