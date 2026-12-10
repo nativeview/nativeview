@@ -232,7 +232,20 @@ test('capabilities without a Service Worker and unsupported operations report ho
   assert.equal(caps.pushTransport, 0);
 
   const unsupported = hasCode(rt.Unsupported);
-  assert.throws(() => host.upsertChannel({ id: 'c', name: 'C' }), unsupported);
+  const channel = { id: 'c', name: 'C', description: null, urgency: 1, silent: false, vibration: true, showBadge: true, groupId: null };
+  assert.throws(() => host.upsertChannel(channel), unsupported);
+  // Malformed channels fail as invalid before the unsupported verdict, like every other host.
+  const invalid = hasCode(rt.InvalidArg);
+  for (const bad of [
+    { ...channel, id: 'has space' },
+    { ...channel, name: ' ' },
+    { ...channel, name: 'n'.repeat(NvNotificationsPolicy.maxNotificationChannelNameBytes + 1) },
+    { ...channel, description: 'd'.repeat(NvNotificationsPolicy.maxNotificationChannelDescBytes + 1) },
+    { ...channel, groupId: '' },
+  ]) {
+    assert.throws(() => host.upsertChannel(bad), invalid);
+  }
+  assert.throws(() => host.upsertChannel({ ...channel, name: 'n'.repeat(NvNotificationsPolicy.maxNotificationChannelNameBytes) }), unsupported);
   assert.throws(() => host.deleteChannel('c'), unsupported);
   assert.throws(() => host.setBadgeCount(3), unsupported);
   assert.throws(() => host.setBadgeCount(null), unsupported);

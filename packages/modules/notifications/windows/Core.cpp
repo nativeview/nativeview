@@ -187,15 +187,15 @@ void WindowsNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
 
 std::vector<nv::hybrid::PendingNotificationInfo> WindowsNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
-  std::vector<nv::hybrid::PendingNotificationInfo> out;
+  nv::notifications_detail::PendingList out;
   const auto collect = [](void* ctx, const NvNotificationsWinPending* item) {
-    auto* list = static_cast<std::vector<nv::hybrid::PendingNotificationInfo>*>(ctx);
-    if (list->size() >= NV_MAX_NOTIFICATION_PENDING_LIST) return;
-    nv::hybrid::PendingNotificationInfo info{};
-    info.id = to_string(item->id);
-    info.title = to_string(item->title);
-    info.nextFireUnixMs = item->next_fire_unix_ms;
-    list->push_back(std::move(info));
+    nv::notifications_detail::append_pending(ctx, [item] {
+      nv::hybrid::PendingNotificationInfo info{};
+      info.id = to_string(item->id);
+      info.title = to_string(item->title);
+      info.nextFireUnixMs = item->next_fire_unix_ms;
+      return info;
+    });
   };
   throw_if_status_error(nv_notifications_win_list_pending(raw_, collect, &out),
                         "Windows notifications list_pending failed");

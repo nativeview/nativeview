@@ -2,7 +2,7 @@
 //! counter so a stale completion never overwrites a newer unregister / reconfigure.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
 use nativeview_abi::NvModStatus;
@@ -11,7 +11,7 @@ use super::ffi::{
     Handle, nv_notifications_win_rs_cancel_push, nv_notifications_win_rs_register_push,
     nv_notifications_win_rs_unregister_push, status,
 };
-use super::{collect_string, lock};
+use super::collect_string;
 use crate::spec::{PushRegistration, PushTransportKind};
 
 type RegisterDone = Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>;
@@ -67,11 +67,11 @@ impl PushRegistrar {
     /// newer request supersedes (cancels, never reports) the in-flight one.
     pub(super) fn register(&self, handle: &Arc<Handle>, on_done: RegisterDone) -> u64 {
         let request_id = self.next_request_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let generation = lock(&self.state).generation;
+        let generation = self.state.lock().unwrap_or_else(PoisonError::into_inner).generation;
         let cancelled = Arc::new(AtomicBool::new(false));
         let done = Arc::new(Mutex::new(Some(on_done)));
         let previous = {
-            let mut active = lock(&self.active);
+            let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(prev) = active.as_ref() {
                 prev.cancelled.store(true, Ordering::Release);
                 cancel_in_core(handle, prev.request_id);
@@ -86,12 +86,12 @@ impl PushRegistrar {
                     .spawn(move || {
                         let result = register_blocking(&handle, request_id);
                         if let Ok(reg) = &result {
-                            let mut state = lock(&state);
+                            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
                             if state.generation == generation {
                                 state.registration = Some(reg.clone());
                             }
                         }
-                        let callback = lock(&done).take();
+                        let callback = done.lock().unwrap_or_else(PoisonError::into_inner).take();
                         if let Some(callback) = callback
                             && !cancelled.load(Ordering::Acquire)
                         {
@@ -106,7 +106,7 @@ impl PushRegistrar {
                     worker,
                 }),
                 Err(_) => {
-                    let callback = lock(&done).take();
+                    let callback = done.lock().unwrap_or_else(PoisonError::into_inner).take();
                     if let Some(callback) = callback {
                         callback(Err(NvModStatus::InternalError));
                     }
@@ -126,7 +126,7 @@ impl PushRegistrar {
 
     /// Cancels `request_id` if it is the in-flight request: its `on_done` is never called.
     pub(super) fn cancel(&self, handle: &Handle, request_id: u64) {
-        let active = lock(&self.active);
+        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(prev) = active.as_ref().filter(|a| a.request_id == request_id) {
             prev.cancelled.store(true, Ordering::Release);
             cancel_in_core(handle, request_id);
@@ -136,7 +136,7 @@ impl PushRegistrar {
     /// Cancels whatever is in flight (owner teardown); the worker keeps the host alive until it
     /// returns.
     pub(super) fn cancel_all(&self, handle: &Handle) {
-        let active = lock(&self.active);
+        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(prev) = active.as_ref() {
             prev.cancelled.store(true, Ordering::Release);
             cancel_in_core(handle, prev.request_id);
@@ -152,12 +152,12 @@ impl PushRegistrar {
 
     /// Drops the cached registration; in-flight completions from before this call are ignored.
     pub(super) fn invalidate(&self) {
-        let mut state = lock(&self.state);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.generation += 1;
         state.registration = None;
     }
 
     pub(super) fn current(&self) -> Option<PushRegistration> {
-        lock(&self.state).registration.clone()
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).registration.clone()
     }
 }

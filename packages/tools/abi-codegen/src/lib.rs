@@ -7,6 +7,7 @@
 
 mod host_conformance;
 mod linking_contract;
+mod module_build;
 pub mod module;
 pub mod policy_registry;
 mod top_layer;
@@ -157,7 +158,8 @@ fn discovered_catalog(out_root: &Path) -> Result<nativeview_codegen::ModuleCatal
 
 /// The registry of every file `nv codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
 /// vectors, every registered `nv_policy!` family, the host bindings of every discovered
-/// `packages/modules/*/src/spec.rs` and the linking contract vectors.
+/// `packages/modules/*/src/spec.rs`, the linking contract vectors and the core C runtime header
+/// mirror of `nativeview-module-build`.
 pub fn abi_generated_files(
     out_root: &Path,
 ) -> Result<Vec<nativeview_codegen::GeneratedFile>, String> {
@@ -210,6 +212,8 @@ pub fn abi_generated_files(
             .map_err(|e| format!("CMake module catalog codegen failed: {e}"))?,
     );
     files.extend(linking_contract::linking_contract_files());
+    let mirror = module_build::core_header_mirror(&files, &nv_checkout(out_root)?)?;
+    files.extend(mirror);
     Ok(files)
 }
 

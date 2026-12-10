@@ -9,6 +9,8 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["development-tools::build-utils", "development-tools::ffi"]
+# `include/` is the core C runtime header mirror `cargo xtask codegen abi` writes (gitignored).
+include = ["/Cargo.toml", "/README.md", "/src/**", "/tests/**", "/benches/**", "/include/**"]
 
 [package.metadata.docs.rs]
 all-features = true

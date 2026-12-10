@@ -164,17 +164,16 @@ void LinuxNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
 
 std::vector<nv::hybrid::PendingNotificationInfo> LinuxNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
-  std::vector<nv::hybrid::PendingNotificationInfo> out;
+  nv::notifications_detail::PendingList out;
   const auto visit = [](void* ctx, const NvNotifCPendingInfo* info) {
-    try {
+    nv::notifications_detail::append_pending(ctx, [info] {
       nv::hybrid::PendingNotificationInfo p{};
       p.id = std::string(view(info->id));
       p.title = std::string(view(info->title));
       if (info->has_next_fire != 0u) p.nextFireUnixMs = info->next_fire_unix_ms;
       p.repeats = info->repeats != 0u;
-      static_cast<std::vector<nv::hybrid::PendingNotificationInfo>*>(ctx)->push_back(std::move(p));
-    } catch (...) {
-    }
+      return p;
+    });
   };
   throw_if_status_error(nv_notifications_linux_list_pending(raw_, visit, &out),
                         "Linux notifications list_pending failed");

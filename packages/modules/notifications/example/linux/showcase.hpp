@@ -18,11 +18,14 @@
 
 #include <gtk/gtk.h>
 
+#include <nv/host/testing/direct_probe.hpp>
+#include <nv/host/testing/showcase_pixels.hpp>
 #include <nv/notifications/linux/host.h>
 #include <nv/notifications/nv_notifications_policy.generated.h>
 
 namespace nv_showcase {
 
+using nv::host::testing::expect_direct_error;
 using nv::hybrid::NotificationAction;
 using nv::hybrid::NotificationActionKind;
 using nv::hybrid::NotificationEventKind;

@@ -361,8 +361,6 @@ int run_gui(int argc, char** argv) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  for (int i = 1; i < argc; ++i) {
-    if (std::strcmp(argv[i], "--self-test") == 0) return run_self_test();
-  }
-  return run_gui(argc, argv);
+  return nv::host::testing::run_showcase_entry(
+      argc, argv, [](int, char**) { return run_self_test(); }, run_gui);
 }

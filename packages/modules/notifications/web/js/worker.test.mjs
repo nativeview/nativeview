@@ -203,6 +203,41 @@ test('worker clicks reach only the focused window once (BroadcastChannel + postM
   assert.deepEqual(host.pollEvents(), [eventRecord(1, 'msg-3')]);
 });
 
+test('text-input actions become inline reply fields and replies arrive sanitized and capped', async () => {
+  const { env, worker, host, pushed } = await connected();
+  const reply = action('reply', 'Reply', { kind: 1, inputPlaceholder: 'Say hi', submitLabel: 'Send' });
+  host.scheduleOrShow(sampleReq('r-1', { actions: [reply, action('bare', 'Bare', { kind: 1 })] }));
+  await settle();
+  const [shown] = visibleNotifications(env);
+  assert.deepEqual(shown.actions, [
+    { action: 'reply', title: 'Reply', type: 'text', placeholder: 'Say hi' },
+    { action: 'bare', title: 'Bare', type: 'text' },
+  ]);
+
+  // Chromium: `NotificationEvent.reply` carries the typed text; control characters are stripped
+  // and the text is cut to the shared cap on a code point boundary.
+  const long = `a\u0000bc${'é'.repeat(NvNotificationsPolicy.maxNotificationReplyBytes)}`;
+  await worker.dispatch('notificationclick', { notification: shown, action: 'reply', reply: long });
+  const [record] = host.pollEvents();
+  assert.equal(record.kind, 3);
+  assert.equal(record.actionId, 'reply');
+  assert.equal(record.actionIndex, 0);
+  assert.ok(record.replyText.startsWith('abc'));
+  assert.ok(new TextEncoder().encode(record.replyText).length <= NvNotificationsPolicy.maxNotificationReplyBytes);
+  assert.ok(!record.replyText.endsWith('�'));
+  assert.deepEqual(pushed, [['clicked', record]]);
+
+  // An empty submission stays a reply; a body click (no action) never is, even with `reply` set.
+  host.scheduleOrShow(sampleReq('r-2', { actions: [reply] }));
+  await settle();
+  await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: 'reply', reply: '' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(3, 'r-2', { actionId: 'reply', actionIndex: 0, replyText: '' })]);
+  host.scheduleOrShow(sampleReq('r-3', { actions: [reply] }));
+  await settle();
+  await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: '', reply: 'x' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'r-3')]);
+});
+
 test('dismissals broadcast on both channels arrive exactly once', async () => {
   const { env, worker, host, pushed } = await connected();
   host.scheduleOrShow(sampleReq('d-1'));

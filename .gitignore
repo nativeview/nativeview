@@ -64,6 +64,8 @@ packages/tools/cache-cdn/wrangler.toml
 # Generated host ABI / table / XXH64-vector files (regenerated via `cargo run --locked -p nativeview-cli -- codegen abi`)
 *.generated.*
 **/generated/*.java
+# Core C runtime headers mirrored into `nativeview-module-build` so published module crates compile their OS cores
+/packages/tools/module-build/include/
 
 # Mobile & desktop shells
 hosts/ios-shell/Pods/

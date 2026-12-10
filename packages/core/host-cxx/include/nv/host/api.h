@@ -94,6 +94,14 @@ NV_INLINE void nv_store_u64_le(uint8_t* p, uint64_t v) {
   nv_store_u32_le(p + 4, (uint32_t)(v >> 32));
 }
 
+/* Value of the ASCII hex digit `c` (`0-9`, `a-f`, `A-F`), or -1. */
+NV_INLINE int nv_ascii_hex(uint8_t c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
 /* 1 when `[shift, shift + width)` is a non-empty bit range inside one 32-bit word. */
 NV_INLINE int nv_bits_range_valid(uint32_t shift, uint32_t width) {
   return width >= 1u && width <= 32u && shift < 32u && shift + width <= 32u;

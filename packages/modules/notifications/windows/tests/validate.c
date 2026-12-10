@@ -98,7 +98,7 @@ static void test_request_validation(void) {
 
 static void test_local_file_uri(void) {
   static const char* const kOk[] = {
-      "file:///C:/Users/me/a.png",
+      "file:///C:/Assets/a.png",
       "file:///d:/x/y%20z.jpg",
       "file:///C:/a..b/c.png",
   };

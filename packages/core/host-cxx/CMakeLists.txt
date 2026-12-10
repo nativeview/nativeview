@@ -17,6 +17,12 @@ if(WIN32)
   target_link_libraries(nv_host_cxx INTERFACE ws2_32)
 endif()
 
+# Header-only showcase self-test and host-test helpers (`nv/host/testing/*.hpp`).
+add_library(nv_host_test_support INTERFACE)
+add_library(nv::host_test_support ALIAS nv_host_test_support)
+target_include_directories(nv_host_test_support INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/include")
+target_link_libraries(nv_host_test_support INTERFACE nv_host_cxx)
+
 option(NV_HOST_CXX_BUILD_TESTS "Build the nv_host_cxx test suite" ${PROJECT_IS_TOP_LEVEL})
 option(NV_HOST_CXX_WITH_RUNTIME "Build and run live C++20 RuntimeSession tests linked against libnv_runtime" OFF)
 option(NV_HOST_CXX_BUILD_BENCH "Build nv_host_cxx_bench (SceneReader / TableReader read path; JSON for cargo nv bench)" OFF)

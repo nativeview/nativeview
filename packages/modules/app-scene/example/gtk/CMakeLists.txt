@@ -42,6 +42,7 @@ target_include_directories(app_scene_gtk_showcase PRIVATE
 
 target_link_libraries(app_scene_gtk_showcase PRIVATE
   nv_host_cxx
+  nv::host_test_support
   nv::runtime
   PkgConfig::GTK4
   PkgConfig::GIO

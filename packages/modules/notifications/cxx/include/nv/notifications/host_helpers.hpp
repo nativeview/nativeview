@@ -35,6 +35,21 @@ inline void throw_if_status_error(int32_t rc, const char* context) {
   return s.empty() ? nullptr : reinterpret_cast<const uint8_t*>(s.data());
 }
 
+using PendingList = std::vector<nv::hybrid::PendingNotificationInfo>;
+
+/// Appends the entry `make()` builds to the `PendingList` behind a C `list_pending` callback's
+/// `ctx`, keeping at most `NV_MAX_NOTIFICATION_PENDING_LIST` entries like every other host; an
+/// allocation failure drops the entry instead of unwinding through the C core.
+template <class Make>
+void append_pending(void* ctx, Make&& make) noexcept {
+  auto* list = static_cast<PendingList*>(ctx);
+  if (list->size() >= NV_MAX_NOTIFICATION_PENDING_LIST) return;
+  try {
+    list->push_back(std::forward<Make>(make)());
+  } catch (...) {
+  }
+}
+
 /// Throws `NV_MOD_INVALID_ARG` with `message` unless `ok`.
 inline void require_valid(bool ok, const char* message) {
   if (!ok) {

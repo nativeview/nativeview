@@ -40,25 +40,6 @@ NotificationRequest make_valid_request() {
   return req;
 }
 
-template <class Fn>
-bool expect_direct_error(int32_t expected_code, Fn&& fn, const char* label, std::string* detail) {
-  try {
-    fn();
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() == expected_code) return true;
-    if (detail != nullptr) {
-      *detail = std::string(label) + " threw code=" + std::to_string(err.code()) +
-                ", expected=" + std::to_string(expected_code);
-    }
-    return false;
-  } catch (const std::exception& err) {
-    if (detail != nullptr) *detail = std::string(label) + " threw: " + err.what();
-    return false;
-  }
-  if (detail != nullptr) *detail = std::string(label) + " succeeded unexpectedly";
-  return false;
-}
-
 bool verify_policy_validation_probes(LinuxNotificationsHost& host, std::string* detail) {
   auto check_show = [&](const char* label, auto mutator) {
     return expect_direct_error(

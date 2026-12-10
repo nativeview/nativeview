@@ -40,6 +40,7 @@ target_include_directories(notifications_linux_showcase PRIVATE
 
 target_link_libraries(notifications_linux_showcase PRIVATE
   nv_host_cxx
+  nv::host_test_support
   PkgConfig::GTK4
   PkgConfig::GIO
   Threads::Threads

@@ -95,7 +95,7 @@ xcrun --sdk iphonesimulator swiftc \
   -I "$EXT_PRODUCTS" \
   -module-name "$APPEX_NAME" \
   -parse-as-library \
-  "$SCRIPT_DIR/Sources/ServiceExtension/NotificationService.swift" \
+  "$SCRIPT_DIR/Sources/ServiceExtension/Principal.swift" \
   "$EXT_OBJ" \
   -Xlinker -e -Xlinker _NSExtensionMain \
   -framework Foundation \

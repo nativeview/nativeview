@@ -2,7 +2,7 @@ mod ffi;
 mod push;
 
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Weak};
 
 use nativeview_abi::NvModStatus;
 
@@ -50,10 +50,6 @@ impl Drop for OsHost {
         // it returns (within one 20 ms poll).
         self.push.cancel_all(&self.handle);
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 unsafe extern "C" fn on_raw_win_event(ctx: *mut c_void, event: *const RawEvent) {

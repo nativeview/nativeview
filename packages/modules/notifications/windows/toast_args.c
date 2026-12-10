@@ -11,6 +11,7 @@
 
 #include "toast_xml.h"
 
+#include <nv/host/api.h>
 #include <nv/notifications/calendar.h>
 
 #include <string.h>
@@ -81,13 +82,6 @@ int nv_toast_args_encode(const NvNotificationsWinShowRequest* req, uint32_t acti
   return !out->failed && out->data != NULL;
 }
 
-static int hex_val(uint8_t c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
-
 /* Percent-decodes `src` into `args->scratch`, bounded by `max_bytes`. */
 static int pct_decode(NvToastArgs* args, const uint8_t* src, size_t len, size_t max_bytes,
                       NvNotificationsWinStr* out) {
@@ -98,8 +92,8 @@ static int pct_decode(NvToastArgs* args, const uint8_t* src, size_t len, size_t 
     uint8_t c = src[i];
     if (c == '%') {
       if (i + 2u >= len) return 0;
-      int hi = hex_val(src[i + 1u]);
-      int lo = hex_val(src[i + 2u]);
+      int hi = nv_ascii_hex(src[i + 1u]);
+      int lo = nv_ascii_hex(src[i + 2u]);
       if (hi < 0 || lo < 0) return 0;
       c = (uint8_t)((hi << 4) | lo);
       i += 2u;

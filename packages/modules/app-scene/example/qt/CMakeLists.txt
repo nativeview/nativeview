@@ -62,6 +62,7 @@ target_include_directories(app_scene_qt_showcase PRIVATE
 
 target_link_libraries(app_scene_qt_showcase PRIVATE
   nv_host_cxx
+  nv::host_test_support
   nv::runtime
   Qt6::Widgets
 )

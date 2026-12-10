@@ -4,6 +4,8 @@
 // decisions never use it.
 #pragma once
 
+#include "api.h"
+
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -77,9 +79,7 @@ namespace nv::host {
 }
 
 /// Value of hex digit `c`, or -1.
-[[nodiscard]] constexpr int ascii_hex(char c) noexcept {
-  return ascii_digit(c) ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
-}
+[[nodiscard]] constexpr int ascii_hex(char c) noexcept { return nv_ascii_hex(static_cast<uint8_t>(c)); }
 
 /// `s` with `A-Z` folded to `a-z` (bytes >= 0x80 unchanged).
 [[nodiscard]] inline std::string ascii_to_lower(std::string_view s) {

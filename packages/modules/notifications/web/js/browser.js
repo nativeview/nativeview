@@ -6,9 +6,11 @@
  */
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationAction} NotificationAction */
 /**
  * `NotificationOptions` plus the persistent-notification fields the DOM lib omits.
- * @typedef {NotificationOptions & { actions?: { action: string, title: string }[], image?: string }} ShowOptions
+ * @typedef {{ action: string, title: string, type?: 'text', placeholder?: string }} WorkerAction
+ * @typedef {NotificationOptions & { actions?: WorkerAction[], image?: string }} ShowOptions
  */
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationPermission} NotificationPermission */
@@ -19,6 +21,7 @@ export const PERM_GRANTED = /** @type {NotificationPermission} */ (2);
 
 const URGENCY_CRITICAL = 2;
 const ATTACHMENT_IMAGE = 0;
+const ACTION_TEXT_INPUT = 1;
 
 /**
  * Maps Web `Notification.permission` string to `NotificationPermission`.
@@ -151,6 +154,20 @@ export function showOptions(request, silent) {
   const image = imageOf(request);
   if (image) options.image = image;
   return options;
+}
+
+/**
+ * The Service Worker action for `a`: a text-input action becomes an inline reply field
+ * (`type: 'text'`, answered through `NotificationEvent.reply`) where the browser supports it
+ * (Chromium on Android, Windows, and Linux); other browsers render it as a button.
+ * @param {NotificationAction} a
+ * @returns {WorkerAction}
+ */
+export function workerAction(a) {
+  if (a.kind !== ACTION_TEXT_INPUT) return { action: a.id, title: a.label };
+  return a.inputPlaceholder === null
+    ? { action: a.id, title: a.label, type: 'text' }
+    : { action: a.id, title: a.label, type: 'text', placeholder: a.inputPlaceholder };
 }
 
 /** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */

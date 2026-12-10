@@ -76,6 +76,9 @@
 //!
 //! - **Feature & rebuild plumbing**: [`native_feature_enabled`] gates native compilation behind
 //!   an opt-in `native` Cargo feature; [`rerun_if_changed`] emits `cargo:rerun-if-changed`.
+//! - **Core C runtime headers**: [`core_include_dir`] holds the portable C11 headers module cores
+//!   share (`<nv/host/api.h>`, `<nv/host/xxh64.h>`, the generated `nv_abi` and `nv_wire_c11`
+//!   headers); every compile helper adds it to the include path after the module's own directories.
 //! - **Apple Objective-C cores**: [`AppleCoreConfig`], [`compile_apple_core`],
 //!   [`apple_clang_rt_flavor`], and [`link_apple_clang_rt`] compile ARC Objective-C with strict
 //!   warnings and link Apple `clang_rt` for `@available(...)`.
@@ -342,6 +345,49 @@ fn target_os() -> String {
     env::var("CARGO_CFG_TARGET_OS").unwrap_or_default()
 }
 
+/// The `include/` directory of the portable C11 core runtime headers every module OS core may
+/// include: `<nv/host/api.h>`, `<nv/host/xxh64.h>`, `<nv/generated/nv_abi.generated.h>`,
+/// `<nv/generated/nv_wire_c11.generated.h>`, and the headers they include. The compile helpers
+/// already pass it to the compiler (after the module's own include directories); it ships with
+/// this crate, so a module never reaches outside its own crate root for them.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_module_build::core_include_dir;
+///
+/// assert!(core_include_dir().ends_with("include"));
+/// ```
+#[must_use]
+pub fn core_include_dir() -> &'static Path {
+    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
+}
+
+/// A `cc::Build` seeded with the source files, include directories (the module's, then
+/// [`core_include_dir`]), and macro definitions every OS core shares; emits their rebuild watches.
+fn core_build(
+    source: &str,
+    header: &str,
+    include_dir: &str,
+    extra_files: &[&str],
+    extra_includes: &[&Path],
+    defines: &[(&str, &str)],
+) -> cc::Build {
+    rerun_if_changed(&[source, header]);
+    rerun_if_changed(extra_files);
+    let mut build = cc::Build::new();
+    build.file(source).include(include_dir);
+    build.files(extra_files);
+    for &dir in extra_includes {
+        build.include(dir);
+    }
+    build.include(core_include_dir());
+    for &(k, v) in defines {
+        build.define(k, v);
+    }
+    build
+}
+
 /// Compiles an Apple Objective-C core (`.m`) when `CARGO_CFG_TARGET_OS` is `"macos"` or `"ios"`.
 ///
 /// Emits `cargo:rerun-if-changed`, compiles with `-fobjc-arc -Wall -Wextra -Werror`, and emits
@@ -370,25 +416,19 @@ pub fn compile_apple_core(cfg: &AppleCoreConfig<'_>) -> bool {
     if os != "macos" && os != "ios" {
         return false;
     }
-    rerun_if_changed(&[cfg.source, cfg.header]);
-    let mut build = cc::Build::new();
+    let mut build = core_build(
+        cfg.source,
+        cfg.header,
+        cfg.include_dir,
+        cfg.extra_files,
+        cfg.extra_includes,
+        cfg.defines,
+    );
     build
-        .file(cfg.source)
-        .include(cfg.include_dir)
         .flag("-fobjc-arc")
         .flag("-Wall")
         .flag("-Wextra")
         .flag("-Werror");
-    for &file in cfg.extra_files {
-        println!("cargo:rerun-if-changed={file}");
-        build.file(file);
-    }
-    for &dir in cfg.extra_includes {
-        build.include(dir);
-    }
-    for &(k, v) in cfg.defines {
-        build.define(k, v);
-    }
     build.compile(cfg.lib_name);
     link_apple_clang_rt(&build);
     for &fw in cfg.frameworks {
@@ -477,19 +517,14 @@ pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
     if target_os() != "windows" {
         return false;
     }
-    rerun_if_changed(&[cfg.source, cfg.header]);
-    let mut build = cc::Build::new();
-    build.file(cfg.source).include(cfg.include_dir);
-    for &file in cfg.extra_files {
-        println!("cargo:rerun-if-changed={file}");
-        build.file(file);
-    }
-    for &dir in cfg.extra_includes {
-        build.include(dir);
-    }
-    for &(k, v) in cfg.defines {
-        build.define(k, v);
-    }
+    let mut build = core_build(
+        cfg.source,
+        cfg.header,
+        cfg.include_dir,
+        cfg.extra_files,
+        cfg.extra_includes,
+        cfg.defines,
+    );
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         build
             .flag("/std:c11")
@@ -515,24 +550,15 @@ pub fn compile_linux_core(cfg: &LinuxCoreConfig<'_>) -> bool {
     if target_os() != "linux" {
         return false;
     }
-    rerun_if_changed(&[cfg.source, cfg.header]);
-    let mut build = cc::Build::new();
-    build
-        .file(cfg.source)
-        .include(cfg.include_dir)
-        .flag("-Wall")
-        .flag("-Wextra")
-        .flag("-Werror");
-    for &file in cfg.extra_files {
-        println!("cargo:rerun-if-changed={file}");
-        build.file(file);
-    }
-    for &dir in cfg.extra_includes {
-        build.include(dir);
-    }
-    for &(k, v) in cfg.defines {
-        build.define(k, v);
-    }
+    let mut build = core_build(
+        cfg.source,
+        cfg.header,
+        cfg.include_dir,
+        cfg.extra_files,
+        cfg.extra_includes,
+        cfg.defines,
+    );
+    build.flag("-Wall").flag("-Wextra").flag("-Werror");
     build.compile(cfg.lib_name);
     true
 }
@@ -555,24 +581,15 @@ pub fn compile_linux_pkg_core(cfg: &LinuxPkgCoreConfig<'_>) -> bool {
     let Some((cflags, libs)) = probe_pkg_config(cfg.pkg) else {
         return false;
     };
-    rerun_if_changed(&[cfg.source, cfg.header]);
-    let mut build = cc::Build::new();
-    build
-        .file(cfg.source)
-        .include(cfg.include_dir)
-        .flag("-Wall")
-        .flag("-Wextra")
-        .flag("-Werror");
-    for &file in cfg.extra_files {
-        println!("cargo:rerun-if-changed={file}");
-        build.file(file);
-    }
-    for &dir in cfg.extra_includes {
-        build.include(dir);
-    }
-    for &(k, v) in cfg.defines {
-        build.define(k, v);
-    }
+    let mut build = core_build(
+        cfg.source,
+        cfg.header,
+        cfg.include_dir,
+        cfg.extra_files,
+        cfg.extra_includes,
+        cfg.defines,
+    );
+    build.flag("-Wall").flag("-Wextra").flag("-Werror");
     for token in cflags {
         if let Some(dir) = token.strip_prefix("-I") {
             build.include(dir);

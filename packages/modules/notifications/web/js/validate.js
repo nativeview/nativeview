@@ -3,8 +3,9 @@
  * The notification contract at the JS boundary, mirroring `nativeview_notifications::validate`
  * (`src/validate.rs`) rule for rule: identifiers, single-line / body text, the shared URI policy
  * (deep links, attachments, Service Worker paths), attachments, actions, data entries, triggers,
- * and push registration config. Rust validates before a request reaches the host; this module
- * re-checks direct calls and sanitizes what the Service Worker relays (untrusted push payloads).
+ * channels, and push registration config. Rust validates before a request reaches the host;
+ * this module re-checks direct calls and sanitizes what the Service Worker relays (untrusted
+ * push payloads).
  *
  * Character classes follow Rust: `char::is_control` (Cc), `char::is_whitespace` (`White_Space`),
  * Bidi marks / overrides / isolates and line / paragraph separators, and zero-width formatting
@@ -15,6 +16,7 @@
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js')} Gen */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationChannelSpec} NotificationChannelSpec */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationAttachment} NotificationAttachment */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationAction} NotificationAction */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationDataEntry} NotificationDataEntry */
@@ -26,7 +28,6 @@ import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 export const TriggerKind = { Immediate: 0, DelaySeconds: 1, UnixTimestampMs: 2, CalendarDaily: 3, CalendarWeekly: 4 };
 
 const ACTION_BUTTON = 0;
-const P = NvNotificationsPolicy;
 
 /** `char::is_control`: C0, DEL, and C1. */
 const CC = '\\u0000-\\u001F\\u007F-\\u009F';
@@ -92,14 +93,14 @@ const isBoundedText = (value, maxBytes) => !value.includes('\u0000') && utf8Len(
  * @param {NotificationAttachment} att
  */
 export function isValidAttachment(att) {
-  if (!isValidUri(att.uri, P.maxNotificationAttachmentUriBytes)) return false;
+  if (!isValidUri(att.uri, NvNotificationsPolicy.maxNotificationAttachmentUriBytes)) return false;
   const prefix = ['file://', 'asset://', 'https://'].find((p) => att.uri.startsWith(p));
   if (!prefix) return false;
   const target = att.uri.slice(prefix.length);
   const named = prefix === 'https://' ? target.split(/[/?#]/, 1)[0] ?? '' : target.replace(/^\/+/, '');
   if (!hasVisibleContent(named)) return false;
   const mime = att.mimeType;
-  return mime === null || (mime.length > 0 && utf8Len(mime) <= P.maxNotificationMimeTypeBytes && !URI_BAD.test(mime) && hasVisibleContent(mime));
+  return mime === null || (mime.length > 0 && utf8Len(mime) <= NvNotificationsPolicy.maxNotificationMimeTypeBytes && !URI_BAD.test(mime) && hasVisibleContent(mime));
 }
 
 /**
@@ -107,10 +108,10 @@ export function isValidAttachment(att) {
  * @param {NotificationAction} a
  */
 export function isValidAction(a) {
-  if (!isIdentifier(a.id, P.maxNotificationActionIdBytes)) return false;
-  if (!isBoundedText(a.label, P.maxNotificationActionLabelBytes) || !hasVisibleContent(a.label)) return false;
+  if (!isIdentifier(a.id, NvNotificationsPolicy.maxNotificationActionIdBytes)) return false;
+  if (!isBoundedText(a.label, NvNotificationsPolicy.maxNotificationActionLabelBytes) || !hasVisibleContent(a.label)) return false;
   for (const extra of [a.inputPlaceholder, a.submitLabel]) {
-    if (extra !== null && !isBoundedText(extra, P.maxNotificationActionLabelBytes)) return false;
+    if (extra !== null && !isBoundedText(extra, NvNotificationsPolicy.maxNotificationActionLabelBytes)) return false;
   }
   return a.kind !== ACTION_BUTTON || (a.inputPlaceholder === null && a.submitLabel === null);
 }
@@ -121,8 +122,8 @@ export function isValidAction(a) {
  */
 export function isValidData(entries) {
   return (
-    entries.length <= P.maxNotificationDataEntries &&
-    entries.every((e) => isIdentifier(e.key, P.maxNotificationDataKeyBytes) && isBoundedText(e.value, P.maxNotificationDataValueBytes))
+    entries.length <= NvNotificationsPolicy.maxNotificationDataEntries &&
+    entries.every((e) => isIdentifier(e.key, NvNotificationsPolicy.maxNotificationDataKeyBytes) && isBoundedText(e.value, NvNotificationsPolicy.maxNotificationDataValueBytes))
   );
 }
 
@@ -159,21 +160,21 @@ export function isValidTrigger(t) {
  * @returns {string | null}
  */
 export function requestError(r) {
-  if (!isIdentifier(r.id, P.maxNotificationIdBytes)) return 'Invalid notification id';
-  if (!isBoundedText(r.title, P.maxNotificationTitleBytes) || !hasVisibleContent(r.title)) return 'Invalid notification title';
-  if (!isBoundedText(r.body, P.maxNotificationBodyBytes)) return 'Invalid notification body';
-  if (r.subtitle !== null && !isBoundedText(r.subtitle, P.maxNotificationSubtitleBytes)) return 'Invalid notification subtitle';
-  if (r.tag !== null && !isIdentifier(r.tag, P.maxNotificationTagBytes)) return 'Invalid notification tag';
-  if (r.channelId !== null && !isIdentifier(r.channelId, P.maxNotificationChannelIdBytes)) return 'Invalid notification channel id';
-  if (r.url !== null && !isValidUri(r.url, P.maxNotificationUrlBytes)) return 'Invalid notification url';
+  if (!isIdentifier(r.id, NvNotificationsPolicy.maxNotificationIdBytes)) return 'Invalid notification id';
+  if (!isBoundedText(r.title, NvNotificationsPolicy.maxNotificationTitleBytes) || !hasVisibleContent(r.title)) return 'Invalid notification title';
+  if (!isBoundedText(r.body, NvNotificationsPolicy.maxNotificationBodyBytes)) return 'Invalid notification body';
+  if (r.subtitle !== null && !isBoundedText(r.subtitle, NvNotificationsPolicy.maxNotificationSubtitleBytes)) return 'Invalid notification subtitle';
+  if (r.tag !== null && !isIdentifier(r.tag, NvNotificationsPolicy.maxNotificationTagBytes)) return 'Invalid notification tag';
+  if (r.channelId !== null && !isIdentifier(r.channelId, NvNotificationsPolicy.maxNotificationChannelIdBytes)) return 'Invalid notification channel id';
+  if (r.url !== null && !isValidUri(r.url, NvNotificationsPolicy.maxNotificationUrlBytes)) return 'Invalid notification url';
   if (r.trigger !== null && !isValidTrigger(r.trigger)) return 'Invalid notification trigger';
-  if (r.actions.length > P.maxNotificationActions) return 'Too many notification actions';
+  if (r.actions.length > NvNotificationsPolicy.maxNotificationActions) return 'Too many notification actions';
   const ids = new Set();
   for (const a of r.actions) {
     if (!isValidAction(a) || ids.has(a.id)) return 'Invalid or duplicate notification action';
     ids.add(a.id);
   }
-  if (r.attachments.length > P.maxNotificationAttachments || !r.attachments.every(isValidAttachment)) {
+  if (r.attachments.length > NvNotificationsPolicy.maxNotificationAttachments || !r.attachments.every(isValidAttachment)) {
     return 'Invalid notification attachment';
   }
   if (!isValidData(r.data)) return 'Invalid notification data';
@@ -187,12 +188,27 @@ export function requestError(r) {
  */
 export function pushConfigError(c) {
   const key = c.vapidPublicKey;
-  if (key !== null && (key.length === 0 || utf8Len(key) > P.maxNotificationPushTokenBytes || URI_BAD.test(key) || !hasVisibleContent(key))) {
+  if (key !== null && (key.length === 0 || utf8Len(key) > NvNotificationsPolicy.maxNotificationPushTokenBytes || URI_BAD.test(key) || !hasVisibleContent(key))) {
     return 'Invalid VAPID public key';
   }
-  if (c.serviceWorkerPath !== null && !isValidUri(c.serviceWorkerPath, P.maxNotificationUrlBytes)) {
+  if (c.serviceWorkerPath !== null && !isValidUri(c.serviceWorkerPath, NvNotificationsPolicy.maxNotificationUrlBytes)) {
     return 'Invalid Service Worker path';
   }
+  return null;
+}
+
+/**
+ * `validate_notification_channel`: the reason `c` is invalid, or `null`.
+ * @param {NotificationChannelSpec} c
+ * @returns {string | null}
+ */
+export function channelError(c) {
+  if (!isIdentifier(c.id, NvNotificationsPolicy.maxNotificationChannelIdBytes)) return 'Invalid channel id';
+  if (!isBoundedText(c.name, NvNotificationsPolicy.maxNotificationChannelNameBytes) || !hasVisibleContent(c.name)) return 'Invalid channel name';
+  if (c.description !== null && !isBoundedText(c.description, NvNotificationsPolicy.maxNotificationChannelDescBytes)) {
+    return 'Invalid channel description';
+  }
+  if (c.groupId !== null && !isIdentifier(c.groupId, NvNotificationsPolicy.maxNotificationChannelIdBytes)) return 'Invalid channel group id';
   return null;
 }
 
@@ -232,6 +248,18 @@ export function bodyText(value, maxBytes) {
 }
 
 /**
+ * An inline reply the browser delivered (`NotificationEvent.reply`): `sanitize_body` and cut to
+ * the shared reply cap like every other host (an empty submission stays empty); `null` when it
+ * is not text.
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function replyTextOf(value) {
+  if (typeof value !== 'string') return null;
+  return truncateUtf8(value.replace(BODY_STRIP, ''), NvNotificationsPolicy.maxNotificationReplyBytes);
+}
+
+/**
  * Key-value metadata from an array of `{ key, value }` or a plain object: invalid keys are
  * skipped, values sanitized and bounded (non-string values JSON-encoded when possible).
  * @param {unknown} raw
@@ -248,8 +276,8 @@ export function boundedData(raw) {
   /** @type {NotificationDataEntry[]} */
   const out = [];
   for (const [key, v] of pairs) {
-    if (out.length >= P.maxNotificationDataEntries) break;
-    if (!isIdentifier(key, P.maxNotificationDataKeyBytes)) continue;
+    if (out.length >= NvNotificationsPolicy.maxNotificationDataEntries) break;
+    if (!isIdentifier(key, NvNotificationsPolicy.maxNotificationDataKeyBytes)) continue;
     let text = '';
     if (typeof v === 'string') text = v;
     else if (v !== null && v !== undefined) {
@@ -259,7 +287,7 @@ export function boundedData(raw) {
         // BigInt and cyclic values have no JSON form.
       }
     }
-    out.push({ key, value: bodyText(text, P.maxNotificationDataValueBytes) ?? '' });
+    out.push({ key, value: bodyText(text, NvNotificationsPolicy.maxNotificationDataValueBytes) ?? '' });
   }
   return out;
 }

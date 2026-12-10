@@ -128,7 +128,7 @@ static void test_actions_reply_image_audio_scenario(void) {
   atts[0].kind = NV_HYBRID_NOTIFICATION_ATTACHMENT_KIND_IMAGE;
   atts[1].uri = S("file:///C:/tmp/clip.mp4");
   atts[1].kind = NV_HYBRID_NOTIFICATION_ATTACHMENT_KIND_VIDEO;
-  atts[2].uri = S("file:///C:/Users/me/hero%20image.png");
+  atts[2].uri = S("file:///C:/Assets/hero%20image.png");
   atts[2].kind = NV_HYBRID_NOTIFICATION_ATTACHMENT_KIND_IMAGE;
   req.attachments = atts;
   req.attachment_count = 3u;
@@ -140,7 +140,7 @@ static void test_actions_reply_image_audio_scenario(void) {
   CHECK(contains(&xml, " scenario=\"urgent\""));
   CHECK(contains(&xml, " useButtonStyle=\"true\""));
   CHECK(contains(&xml,
-                 "<image placement=\"hero\" src=\"file:///C:/Users/me/hero%20image.png\"/>"));
+                 "<image placement=\"hero\" src=\"file:///C:/Assets/hero%20image.png\"/>"));
   CHECK(!contains(&xml, "remote.png"));
   CHECK(!contains(&xml, "clip.mp4"));
   CHECK(contains(&xml,

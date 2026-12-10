@@ -36,10 +36,11 @@ import {
   isPageVisible,
   serviceWorkerContainer,
   showOptions,
+  workerAction,
 } from './browser.js';
 import { Scheduler, isDeferred } from './scheduler.js';
 import { SwBridge } from './sw_bridge.js';
-import { isIdentifier, pushConfigError, requestError } from './validate.js';
+import { channelError, isIdentifier, pushConfigError, requestError } from './validate.js';
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsHost} HybridNotificationsHost */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').ForegroundPresentation} ForegroundPresentation */
@@ -47,6 +48,7 @@ import { isIdentifier, pushConfigError, requestError } from './validate.js';
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventKind} NotificationEventKind */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationPermission} NotificationPermission */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationChannelSpec} NotificationChannelSpec */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationsCapabilities} NotificationsCapabilities */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PendingNotificationInfo} PendingNotificationInfo */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegisterConfig} PushRegisterConfig */
@@ -61,7 +63,6 @@ const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
 /** @type {ForegroundPresentation} */
 const PRESENT_ALL = Object.freeze({ showBanner: true, playSound: true, updateBadge: true, addToList: true });
 
-const P = NvNotificationsPolicy;
 
 /**
  * Chromium's `getNotifications()` permanently drops stored notifications that are not displayed
@@ -115,7 +116,7 @@ class WebNotificationsHost {
     this.push = null;
     /** Bumped by every push state change, so a slower async result never overwrites a newer one. */
     this.pushEpoch = 0;
-    this.scheduler = new Scheduler((request) => this.fireScheduled(request), P.maxNotificationPendingList);
+    this.scheduler = new Scheduler((request) => this.fireScheduled(request), NvNotificationsPolicy.maxNotificationPendingList);
     const container = serviceWorkerContainer();
     /** @type {SwBridge | null} */
     this.bridge = null;
@@ -205,7 +206,7 @@ class WebNotificationsHost {
    * @param {NotificationEventRecord} record
    */
   recordEvent(record) {
-    if (this.queue.length >= P.maxNotificationPendingEvents) this.queue.shift();
+    if (this.queue.length >= NvNotificationsPolicy.maxNotificationPendingEvents) this.queue.shift();
     this.queue.push(record);
     if (!this.events) return;
     if (record.kind === EVENT_DISMISSED) this.events.dismissed(record.id);
@@ -223,7 +224,7 @@ class WebNotificationsHost {
   onPushMessage(message) {
     // The worker relays a push before showing it.
     this.quietUntil = Date.now() + SYNC_QUIET_MS;
-    if (this.pushQueue.length >= P.maxNotificationPendingEvents) this.pushQueue.shift();
+    if (this.pushQueue.length >= NvNotificationsPolicy.maxNotificationPendingEvents) this.pushQueue.shift();
     this.pushQueue.push(message);
     this.events?.pushReceived(message);
   }
@@ -246,7 +247,7 @@ class WebNotificationsHost {
   workerMaxActions() {
     if (!this.registration?.active) return 0;
     const browserMax = /** @type {{ maxActions?: number } | null} */ (getNotificationCtor())?.maxActions;
-    return Math.min(P.maxNotificationActions, browserMax ?? P.maxNotificationActions);
+    return Math.min(NvNotificationsPolicy.maxNotificationActions, browserMax ?? NvNotificationsPolicy.maxNotificationActions);
   }
 
   /** @returns {NotificationsCapabilities} */
@@ -259,6 +260,8 @@ class WebNotificationsHost {
       supportsScheduling: canNotify,
       supportsRepeatingSchedule: canNotify,
       supportsActionButtons: maxActions > 0,
+      // Chromium renders text-input actions as reply fields on some platforms only (others show
+      // a button) and a page cannot detect which, so replies are a bonus, never advertised.
       supportsInlineReply: false,
       supportsChannels: false,
       supportsAttachments: worker,
@@ -422,7 +425,7 @@ class WebNotificationsHost {
   showViaWorker(reg, request, silent, generation) {
     const { id } = request;
     const options = showOptions(request, silent);
-    options.actions = request.actions.slice(0, this.workerMaxActions()).map((a) => ({ action: a.id, title: a.label }));
+    options.actions = request.actions.slice(0, this.workerMaxActions()).map(workerAction);
     reg.showNotification(request.title, options).then(
       () => this.endShow(id, generation, true),
       () => this.endShow(id, generation, false),
@@ -462,7 +465,7 @@ class WebNotificationsHost {
 
   /** @param {string} id */
   cancelNotification(id) {
-    if (!isIdentifier(id, P.maxNotificationIdBytes)) throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id');
+    if (!isIdentifier(id, NvNotificationsPolicy.maxNotificationIdBytes)) throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id');
     this.scheduler.cancel(id);
     this.epoch += 1;
     this.showing.delete(id);
@@ -495,7 +498,13 @@ class WebNotificationsHost {
     return [...this.delivered.keys()];
   }
 
-  upsertChannel() {
+  /**
+   * Malformed channels fail as invalid first, like every other host.
+   * @param {NotificationChannelSpec} channel
+   */
+  upsertChannel(channel) {
+    const error = channelError(channel);
+    if (error) throw this.rt.fail(this.rt.InvalidArg, error);
     throw this.rt.fail(this.rt.Unsupported, 'Notification channels are unavailable on Web');
   }
 

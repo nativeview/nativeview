@@ -9,9 +9,10 @@
  *   and shows it unless it is data-only (`silent` or no `title`) or the foreground policy hides
  *   banners while a page is visible;
  * - `notificationclick`: closes the notification, focuses an open window (or opens `url`; actions
- *   with `foreground: false` do neither), and relays the click (with `actionId` / `actionIndex`)
- *   to that window only, keeping it in a handoff until the page's host claims or acknowledges it
- *   so a tab opened by the click (cold launch) still sees it;
+ *   with `foreground: false` do neither), and relays the click (with `actionId` / `actionIndex`,
+ *   or a `replied` event with the text Chromium reports for a `type: 'text'` action) to that
+ *   window only, keeping it in a handoff until the page's host claims or acknowledges it so a tab
+ *   opened by the click (cold launch) still sees it;
  * - `notificationclose`: relays `dismissed` to open pages;
  * - `pushsubscriptionchange`: re-subscribes when needed and relays the new subscription.
  *
@@ -29,7 +30,7 @@
  * }} Client
  * @typedef {{ waitUntil(p: Promise<unknown>): void }} Extendable
  * @typedef {Extendable & { data: { json(): unknown, text(): string } | null }} PushEvt
- * @typedef {Extendable & { notification: Notification, action: string }} NotificationEvt
+ * @typedef {Extendable & { notification: Notification, action: string, reply?: string | null }} NotificationEvt
  * @typedef {Extendable & { newSubscription?: PushSubscription | null, oldSubscription?: PushSubscription | null }} SubscriptionEvt
  * @typedef {Extendable & { data: any, source: Client | null }} MessageEvt
  * @typedef {{
@@ -48,6 +49,7 @@
   const CHANNEL = 'nv.notifications.v2';
   const EVENT_CLICKED = 1;
   const EVENT_DISMISSED = 2;
+  const EVENT_REPLIED = 3;
   /** How long an unclaimed click stays in the handoff (and keeps this worker alive). */
   const HANDOFF_TTL_MS = 30_000;
   const HANDOFF_CAPACITY = 16;
@@ -335,11 +337,14 @@
     const d = notification.data ?? {};
     const actionIds = Array.isArray(d.nvActions) ? d.nvActions : [];
     const index = action ? actionIds.indexOf(action) : -1;
+    // Chromium answers a `type: 'text'` action with the typed text (`NotificationEvent.reply`).
+    const reply = action && typeof event.reply === 'string' ? event.reply : null;
     const record = {
-      kind: EVENT_CLICKED,
+      kind: reply === null ? EVENT_CLICKED : EVENT_REPLIED,
       id: d.nvId ?? notification.tag,
       actionId: action || null,
       actionIndex: index >= 0 ? index : null,
+      replyText: reply,
       url: d.nvUrl ?? null,
       data: d.nvData ?? [],
       isRemote: d.nvRemote === true,

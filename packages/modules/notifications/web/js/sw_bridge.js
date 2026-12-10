@@ -17,7 +17,7 @@
  */
 
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
-import { bodyText, boundedData, isIdentifier, isValidUri, singleLine } from './validate.js';
+import { bodyText, boundedData, isIdentifier, isValidUri, replyTextOf, singleLine } from './validate.js';
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventRecord} NotificationEventRecord */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventKind} NotificationEventKind */
@@ -29,14 +29,14 @@ export const CHANNEL = 'nv.notifications.v2';
 
 const EVENT_CLICKED = /** @type {NotificationEventKind} */ (1);
 const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
+const EVENT_REPLIED = /** @type {NotificationEventKind} */ (3);
 
-const P = NvNotificationsPolicy;
-const SEEN_CAPACITY = 4 * P.maxNotificationPendingEvents;
+const SEEN_CAPACITY = 4 * NvNotificationsPolicy.maxNotificationPendingEvents;
 /**
  * A deep link from the worker if it passes the shared URI policy, else `null`.
  * @param {unknown} url
  */
-const linkOf = (url) => (isValidUri(url, P.maxNotificationUrlBytes) ? url : null);
+const linkOf = (url) => (isValidUri(url, NvNotificationsPolicy.maxNotificationUrlBytes) ? url : null);
 
 /**
  * A worker-sent event record, or `null` when malformed (invalid ids drop the record).
@@ -45,16 +45,22 @@ const linkOf = (url) => (isValidUri(url, P.maxNotificationUrlBytes) ? url : null
  */
 export function eventRecordOf(raw) {
   if (raw === null || typeof raw !== 'object') return null;
-  if (!isIdentifier(raw.id, P.maxNotificationIdBytes) || (raw.kind !== EVENT_CLICKED && raw.kind !== EVENT_DISMISSED)) return null;
-  const clicked = raw.kind === EVENT_CLICKED;
-  const actionId = clicked && isIdentifier(raw.actionId, P.maxNotificationActionIdBytes) ? raw.actionId : null;
+  const { kind } = raw;
+  if (!isIdentifier(raw.id, NvNotificationsPolicy.maxNotificationIdBytes) || (kind !== EVENT_CLICKED && kind !== EVENT_DISMISSED && kind !== EVENT_REPLIED)) {
+    return null;
+  }
+  const clicked = kind !== EVENT_DISMISSED;
+  const actionId = clicked && isIdentifier(raw.actionId, NvNotificationsPolicy.maxNotificationActionIdBytes) ? raw.actionId : null;
+  // A reply answers one action; its text is untrusted OS input, cut to the shared reply cap.
+  const replyText = kind === EVENT_REPLIED && actionId !== null ? replyTextOf(raw.replyText) : null;
+  if (kind === EVENT_REPLIED && replyText === null) return null;
   const index = raw.actionIndex;
   return {
-    kind: raw.kind,
+    kind,
     id: raw.id,
     actionId,
-    actionIndex: actionId !== null && Number.isInteger(index) && index >= 0 && index < P.maxNotificationActions ? index : null,
-    replyText: null,
+    actionIndex: actionId !== null && Number.isInteger(index) && index >= 0 && index < NvNotificationsPolicy.maxNotificationActions ? index : null,
+    replyText,
     url: clicked ? linkOf(raw.url) : null,
     data: clicked ? boundedData(raw.data) : [],
     isRemote: raw.isRemote === true,
@@ -67,12 +73,12 @@ export function eventRecordOf(raw) {
  * @returns {PushMessageRecord | null}
  */
 export function pushMessageOf(raw) {
-  if (raw === null || typeof raw !== 'object' || !isIdentifier(raw.id, P.maxNotificationIdBytes)) return null;
+  if (raw === null || typeof raw !== 'object' || !isIdentifier(raw.id, NvNotificationsPolicy.maxNotificationIdBytes)) return null;
   const at = raw.receivedUnixMs;
   return {
     id: raw.id,
-    title: singleLine(raw.title, P.maxNotificationTitleBytes),
-    body: bodyText(raw.body, P.maxNotificationBodyBytes),
+    title: singleLine(raw.title, NvNotificationsPolicy.maxNotificationTitleBytes),
+    body: bodyText(raw.body, NvNotificationsPolicy.maxNotificationBodyBytes),
     url: linkOf(raw.url),
     silent: raw.silent === true,
     data: boundedData(raw.data),
@@ -88,7 +94,7 @@ export function pushMessageOf(raw) {
 export function subscriptionOf(raw) {
   if (raw === null) return null;
   if (typeof raw !== 'object') return undefined;
-  const max = P.maxNotificationPushTokenBytes;
+  const max = NvNotificationsPolicy.maxNotificationPushTokenBytes;
   if (!isValidUri(raw.endpoint, max) || !/^https:\/\//i.test(raw.endpoint)) return undefined;
   return {
     endpoint: raw.endpoint,

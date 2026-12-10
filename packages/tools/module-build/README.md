@@ -92,6 +92,9 @@ fn main() {
 
 - **Feature & rebuild plumbing**: [`native_feature_enabled`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=native_feature_enabled) gates native compilation behind
   an opt-in `native` Cargo feature; [`rerun_if_changed`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=rerun_if_changed) emits `cargo:rerun-if-changed`.
+- **Core C runtime headers**: [`core_include_dir`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=core_include_dir) holds the portable C11 headers module cores
+  share (`<nv/host/api.h>`, `<nv/host/xxh64.h>`, the generated `nv_abi` and `nv_wire_c11`
+  headers); every compile helper adds it to the include path after the module's own directories.
 - **Apple Objective-C cores**: [`AppleCoreConfig`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=AppleCoreConfig), [`compile_apple_core`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=compile_apple_core),
   [`apple_clang_rt_flavor`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=apple_clang_rt_flavor), and [`link_apple_clang_rt`](https://docs.rs/nativeview-module-build/latest/nativeview_module_build/?search=link_apple_clang_rt) compile ARC Objective-C with strict
   warnings and link Apple `clang_rt` for `@available(...)`.

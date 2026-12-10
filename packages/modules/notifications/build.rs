@@ -4,8 +4,8 @@ use std::path::Path;
 
 use nativeview_module_build::{
     AppleCoreConfig, LinuxCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
-    compile_linux_core, compile_linux_pkg_core, compile_win_core, native_feature_enabled,
-    rerun_if_changed,
+    compile_linux_core, compile_linux_pkg_core, compile_win_core, core_include_dir,
+    native_feature_enabled, rerun_if_changed,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -14,26 +14,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     // Every core reads the generated policy caps; the Windows core also uses the generated hybrid
-    // C ABI (`NvHybrid*`) and the host XXH64.
+    // C ABI (`NvHybrid*`) and the host XXH64, whose core C runtime headers the compile helpers take
+    // from `nativeview_module_build::core_include_dir()`.
     let required = [
         "cxx/include/nv/notifications/nv_notifications_policy.generated.h",
         "cxx/include/nv/notifications/NotificationsHybridAbi.generated.h",
-        "../../core/host-cxx/include/nv/generated/nv_abi.generated.h",
-        "../../core/host-cxx/include/nv/generated/nv_wire_c11.generated.h",
         "cxx/include/nv/notifications/validation.h",
         "apple/Sources/NativeViewNotificationsAppleCore/shared.h",
     ];
     rerun_if_changed(&required);
-    if let Some(missing) = required.iter().find(|h| !Path::new(h).is_file()) {
+    let core_abi = core_include_dir().join("nv/generated/nv_abi.generated.h");
+    let mut headers = required.iter().map(Path::new).chain([core_abi.as_path()]);
+    if let Some(missing) = headers.find(|h| !h.is_file()) {
         return Err(format!(
-            "missing generated C header `{missing}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first"
+            "missing generated C header `{}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first",
+            missing.display()
         )
         .into());
     }
-    let extra_inc: [&Path; 2] = [
-        Path::new("cxx/include"),
-        Path::new("../../core/host-cxx/include"),
-    ];
+    let extra_inc = [Path::new("cxx/include")];
 
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewNotificationsAppleCore/core.m",

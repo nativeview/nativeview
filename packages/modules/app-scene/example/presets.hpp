@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <nv/app_scene/common.hpp>
+#include <nv/host/testing/direct_probe.hpp>
 #include <nv/app_scene/policy.h>
 
 namespace nv::app_scene::showcase {
@@ -238,25 +239,7 @@ inline DecodedEvent decode_wire_event(uint32_t event_id, const uint8_t* ptr, siz
   return out;
 }
 
-template <class Fn>
-inline bool expect_direct_error(int32_t expected_code, Fn&& fn, const char* label,
-                                std::string* detail) {
-  try {
-    fn();
-  } catch (const nv::host::DirectError& err) {
-    if (err.code() == expected_code) return true;
-    if (detail != nullptr) {
-      *detail = std::string(label) + " threw code=" + std::to_string(err.code()) +
-                ", expected=" + std::to_string(expected_code);
-    }
-    return false;
-  } catch (const std::exception& err) {
-    if (detail != nullptr) *detail = std::string(label) + " threw: " + err.what();
-    return false;
-  }
-  if (detail != nullptr) *detail = std::string(label) + " succeeded unexpectedly";
-  return false;
-}
+using nv::host::testing::expect_direct_error;
 
 inline bool verify_policy_validation_probes(AppSceneHostBase& host, std::string* detail) {
   auto check_open = [&](const char* label, auto mutator) {

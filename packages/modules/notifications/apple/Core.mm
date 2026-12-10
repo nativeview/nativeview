@@ -273,20 +273,19 @@ void AppleNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
 
 std::vector<nv::hybrid::PendingNotificationInfo> AppleNotificationsHost::listPending(
     NvSurfaceToken /*surface*/) {
-  std::vector<nv::hybrid::PendingNotificationInfo> out;
+  nv::notifications_detail::PendingList out;
   const int32_t rc = nv_notifications_apple_list_pending(
       raw_,
       [](void* ctx, const NvNotificationsApplePending* p) {
-        try {
+        nv::notifications_detail::append_pending(ctx, [p] {
           nv::hybrid::PendingNotificationInfo info{};
           info.id = owned(p->id).value_or("");
           info.title = owned(p->title).value_or("");
           info.channelId = owned(p->channel_id);
           if (p->next_fire_unix_ms >= 0) info.nextFireUnixMs = p->next_fire_unix_ms;
           info.repeats = p->repeats != 0u;
-          static_cast<std::vector<nv::hybrid::PendingNotificationInfo>*>(ctx)->push_back(std::move(info));
-        } catch (...) {
-        }
+          return info;
+        });
       },
       &out);
   throw_if_status_error(rc, "Apple notifications list_pending failed");
