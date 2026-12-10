@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use nativeview_abi::FlexAlign;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
@@ -21,10 +22,12 @@ pub(crate) struct CellRenderContext {
     pub ctrl: VirtualGrid2DController,
     pub render_cell: Option<Callback<(CellCoord, CellPin), AnyView>>,
     pub auto_measure_rows: bool,
+    pub auto_measure_from_row: usize,
     pub auto_measure_cols: bool,
     pub selected_read: Option<ReadSignal<Option<CellCoord>>>,
     pub local_selected: LocalSignal<Option<CellCoord>>,
     pub on_select_cell: Option<Callback<CellCoord>>,
+    pub on_row_measured: Option<Callback<(usize, f32)>>,
 }
 
 pub(crate) fn build_cell_band(
@@ -58,18 +61,24 @@ pub(crate) fn build_cell_band(
             if let Some(ref base) = base_id {
                 node = node.test_id(format!("{base}-cell-{}-{}", coord.row, coord.col));
             }
-            let auto_r = ctx.auto_measure_rows;
+            let auto_r = ctx.auto_measure_rows && coord.row >= ctx.auto_measure_from_row;
             let auto_c = ctx.auto_measure_cols;
             node = node.with(cell_aria).style(move || {
                 let mut s = TypedStyle::new()
                     .position(Position::Absolute)
                     .inset_left_px(cell_sigs.x.get())
                     .inset_top_px(cell_sigs.y.get())
+                    .flex_col()
+                    .align_items(FlexAlign::Stretch)
                     .pointer_events(PointerEvents::Auto);
-                if !auto_c {
+                if auto_c {
+                    s = s.min_width_px(cell_sigs.width.get());
+                } else {
                     s = s.width_px(cell_sigs.width.get());
                 }
-                if !auto_r {
+                if auto_r {
+                    s = s.min_height_px(cell_sigs.height.get());
+                } else {
                     s = s.height_px(cell_sigs.height.get());
                 }
                 s
@@ -78,9 +87,14 @@ pub(crate) fn build_cell_band(
             if auto_r || auto_c {
                 node = node.on_resize(move |cx| {
                     let (w, h) = (cx.event().width(), cx.event().height());
-                    ctx.ctrl.on_cell_layout(coord, w, h, auto_r, auto_c, |id| {
-                        cx.mark_post_dispatch(id)
-                    });
+                    if let Some(measured_h) =
+                        ctx.ctrl.on_cell_layout(coord, w, h, auto_r, auto_c, |id| {
+                            cx.mark_post_dispatch(id)
+                        })
+                        && let Some(cb) = ctx.on_row_measured
+                    {
+                        let _ = cb.try_call((coord.row, measured_h));
+                    }
                 });
             }
 
@@ -136,6 +150,8 @@ pub(crate) fn build_frozen_overlays(
         .style(
             TypedStyle::new()
                 .position(Position::Relative)
+                .width_pct(100.0)
+                .height_pct(100.0)
                 .pointer_events(PointerEvents::None),
         )
         .with(table_effect(
@@ -195,6 +211,8 @@ pub(crate) fn build_frozen_overlays(
         .style(
             TypedStyle::new()
                 .position(Position::Relative)
+                .width_pct(100.0)
+                .height_pct(100.0)
                 .pointer_events(PointerEvents::None),
         )
         .with(table_effect(

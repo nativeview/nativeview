@@ -7,8 +7,8 @@ pub mod masonry;
 
 pub use grid::{GridColumns, GridLayout, GridLayoutConfig, ItemSpanProvider};
 pub use grid2d::{
-    AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DLayout, PlacedCell, Viewport2D,
-    VisibleWindow2D,
+    AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DLayout, Grid2DWindow, PlacedCell,
+    Viewport2D, VisibleWindow2D,
 };
 pub use linear::{LinearLayout, LinearLayoutConfig};
 pub use masonry::{MasonryItemRect, MasonryLayout, MasonryLayoutConfig, MasonryPlacement};

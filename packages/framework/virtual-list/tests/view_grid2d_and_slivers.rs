@@ -536,3 +536,93 @@ fn sliver_coalesced_box_plus_viewport_preserves_mvcp_and_masonry_coalesces_once(
     assert_eq!(syncs_after - syncs_before, 1, "masonry sliver batch must coalesce to 1 sync");
     assert!(extent_after > 480.0, "masonry sliver extent must reflect coalesced measurements: {extent_after}");
 }
+
+#[test]
+fn virtual_grid2d_composition_hooks_keyboard_opt_out_auto_measure_from_row_and_callbacks() {
+    let ctrl_slot: Rc<Cell<Option<VirtualGrid2DController>>> = Rc::new(Cell::new(None));
+    let nav_log: Rc<RefCell<Vec<(CellCoord, NavDirection)>>> = Rc::new(RefCell::new(Vec::new()));
+    let scroll_log: Rc<RefCell<Vec<(f64, f64)>>> = Rc::new(RefCell::new(Vec::new()));
+    let vp_log: Rc<RefCell<Vec<(f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let measured_log: Rc<RefCell<Vec<(usize, f32)>>> = Rc::new(RefCell::new(Vec::new()));
+    let (ctrl_cap, nav_cap, scroll_cap, vp_cap, measured_cap) = (
+        Rc::clone(&ctrl_slot), Rc::clone(&nav_log), Rc::clone(&scroll_log),
+        Rc::clone(&vp_log), Rc::clone(&measured_log),
+    );
+
+    let mut h = Harness::new(400.0, 260.0, move || {
+        let ctrl = VirtualGrid2DController::new(Grid2DControllerConfig {
+            row_count: 200, col_count: 20, default_row_height: 32.0, default_col_width: 100.0,
+            frozen_rows: 1, frozen_cols: 1, overscan_rows: 1, overscan_cols: 1,
+            ..Grid2DControllerConfig::default()
+        });
+        ctrl.set_row_height(0, 40.0);
+        ctrl_cap.set(Some(ctrl));
+        Node::new()
+            .style(TypedStyle::new().width_px(400.0).height_px(260.0))
+            .child(
+                VirtualGrid2D::builder()
+                    .controller(ctrl)
+                    .test_id("comp-grid")
+                    .keyboard_navigation(false)
+                    .auto_measure_rows(true)
+                    .auto_measure_from_row(1)
+                    .on_navigate_cell(move |ev| nav_cap.borrow_mut().push(ev))
+                    .on_scroll(move |off| scroll_cap.borrow_mut().push(off))
+                    .on_viewport_change(move |dim| vp_cap.borrow_mut().push(dim))
+                    .on_row_measured(move |m| measured_cap.borrow_mut().push(m))
+                    .render_cell(|(coord, _): (CellCoord, CellPin)| {
+                        let inner_h = if coord.row == 0 { 90.0 } else if coord.row == 2 && coord.col == 1 { 68.0 } else { 28.0 };
+                        Node::new()
+                            .style(TypedStyle::new().width_pct(100.0).height_px(inner_h))
+                            .child(Text(format!("r{}c{}", coord.row, coord.col)))
+                            .into_any_view()
+                    })
+                    .build(),
+            )
+    });
+
+    h.pump_layout(6);
+    let ctrl = ctrl_slot.get().expect("ctrl");
+
+    // 1. on_viewport_change fired with (400, 260).
+    assert!(vp_log.borrow().iter().any(|&(w, ht)| (w - 400.0).abs() < 1.0 && (ht - 260.0).abs() < 1.0));
+
+    // 2. auto_measure_from_row = Some(1): row 0 stays fixed at 40px, row 2 auto-measures to 68px.
+    let (h0, h1, h2, off3) = h.surface.in_root_scope(|| {
+        (ctrl.row_height(0), ctrl.row_height(1), ctrl.row_height(2), ctrl.row_offset(3))
+    });
+    assert!((h0 - 40.0).abs() < 0.5, "header row 0 must stay fixed at 40px, got {h0}");
+    assert!((h1 - 32.0).abs() < 0.5, "row 1 default 32px, got {h1}");
+    assert!((h2 - 68.0).abs() < 0.5, "row 2 auto-measured 68px, got {h2}");
+    assert!((off3 - 140.0).abs() < 0.5, "row 3 offset expected 140, got {off3}");
+    assert!(measured_log.borrow().iter().any(|&(r, ht)| r == 2 && (ht - 68.0).abs() < 0.5));
+    assert!(measured_log.borrow().iter().all(|&(r, _)| r >= 1));
+
+    // 3. keyboard_navigation: false suppresses built-in ArrowRight/ArrowDown handling.
+    let scroller = h.find("comp-grid");
+    h.dispatch_key(scroller, "ArrowRight");
+    h.dispatch_key(scroller, "ArrowDown");
+    assert!(nav_log.borrow().is_empty());
+
+    // 4. on_scroll fires on host scroll and does not echo back on programmatic set_scroll.
+    h.dispatch_scroll(scroller, 250.0, 480.0);
+    assert_eq!(*scroll_log.borrow(), vec![(250.0, 480.0)]);
+    scroll_log.borrow_mut().clear();
+    h.surface.in_root_scope(|| ctrl.set_scroll(120.0, 320.0));
+    h.render();
+    assert!(scroll_log.borrow().is_empty());
+
+    // 5. Controller composition helpers.
+    h.surface.in_root_scope(|| {
+        ctrl.set_frozen(2, 2);
+        assert_eq!((ctrl.frozen_rows(), ctrl.frozen_cols()), (2, 2));
+        ctrl.set_overscan(3, 2);
+        ctrl.set_row_count(250);
+        ctrl.set_col_count(30);
+        assert_eq!((untrack(|| ctrl.row_count().get()), untrack(|| ctrl.col_count().get())), (250, 30));
+        ctrl.update_layout(|l| { let _ = l.set_col_width(0, nativeview_virtual_list::Px16::from_px_u32(150)); true });
+        assert!((ctrl.col_offset(1) - 150.0).abs() < 0.5);
+        ctrl.set_viewport(500.0, 320.0);
+        assert!((untrack(|| ctrl.viewport_width().get()) - 500.0).abs() < 0.5);
+    });
+}

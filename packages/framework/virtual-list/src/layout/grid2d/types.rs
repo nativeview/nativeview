@@ -142,7 +142,8 @@ impl AxisSlice {
     }
 }
 
-/// Dual-axis summary returned by [`super::Grid2DLayout::compute_visible`].
+/// Dual-axis summary returned by [`super::Grid2DLayout::compute_window`] and
+/// [`super::Grid2DLayout::compute_visible`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VisibleWindow2D {
     /// Vertical (row) slice with exact conservation.
@@ -153,7 +154,14 @@ pub struct VisibleWindow2D {
     pub frozen_rows: usize,
     /// Active count of frozen leading columns (`0..frozen_cols`).
     pub frozen_cols: usize,
+    /// Combined vertical extent of all frozen leading rows (including trailing gap when followed by body rows).
+    pub frozen_rows_extent_px16: Px16Sum,
+    /// Combined horizontal extent of all frozen leading columns (including trailing gap when followed by body columns).
+    pub frozen_cols_extent_px16: Px16Sum,
 }
+
+/// Alias for [`VisibleWindow2D`] returned by [`super::Grid2DLayout::compute_window`].
+pub type Grid2DWindow = VisibleWindow2D;
 
 impl VisibleWindow2D {
     /// Returns `true` when exact fixed-point conservation holds on both axes.

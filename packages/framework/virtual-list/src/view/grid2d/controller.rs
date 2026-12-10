@@ -6,7 +6,8 @@ use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
 use nativeview_view::PostDispatchHookId;
 
 use crate::layout::{
-    CellCoord, CellPin, InlineDirection, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
+    CellCoord, CellPin, Grid2DConfig, Grid2DLayout, InlineDirection, NavDirection, PlacedCell,
+    ScrollAlign,
 };
 use crate::px::{Px16, Px16Sum};
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
@@ -228,6 +229,38 @@ impl VirtualGrid2DController {
         });
     }
 
+    /// Programmatically sets logical `(x, y)` scroll offsets, clamped to scrollable bounds.
+    #[inline]
+    pub fn set_scroll(self, x: f64, y: f64) {
+        self.scroll_to_offset(x, y);
+    }
+
+    /// Updates the logical viewport `(width, height)` in pixels and resyncs visible slices.
+    #[inline]
+    pub fn set_viewport(self, width: f32, height: f32) {
+        let _ = self.on_viewport_layout(width, height);
+    }
+
+    /// Updates count-based overscan `(overscan_rows, overscan_cols)` beyond the viewport.
+    pub fn set_overscan(self, overscan_rows: usize, overscan_cols: usize) {
+        self.engine.with_mut(|eng| {
+            if eng.overscan_rows != overscan_rows || eng.overscan_cols != overscan_cols {
+                eng.overscan_rows = overscan_rows;
+                eng.overscan_cols = overscan_cols;
+                eng.sync(self.signals, false, false);
+            }
+        });
+    }
+
+    /// Applies a batched mutation to the underlying [`Grid2DLayout`], syncing once if `f` returns `true`.
+    pub fn update_layout(self, f: impl FnOnce(&mut Grid2DLayout) -> bool) {
+        self.engine.with_mut(|eng| {
+            if f(&mut eng.layout) {
+                eng.sync(self.signals, false, true);
+            }
+        });
+    }
+
     /// Sets the height of `row` in logical pixels in O(log R).
     pub fn set_row_height(self, row: usize, height_px: f32) {
         if !height_px.is_finite() || height_px <= 0.0 {
@@ -304,6 +337,18 @@ impl VirtualGrid2DController {
         });
     }
 
+    /// Updates row count while preserving measurements for surviving rows.
+    pub fn set_row_count(self, row_count: usize) {
+        let cols = self.engine.with(|eng| eng.layout.col_count());
+        self.set_dimensions(row_count, cols);
+    }
+
+    /// Updates column count while preserving measurements for surviving columns.
+    pub fn set_col_count(self, col_count: usize) {
+        let rows = self.engine.with(|eng| eng.layout.row_count());
+        self.set_dimensions(rows, col_count);
+    }
+
     /// Updates frozen leading row and column counts.
     pub fn set_frozen(self, frozen_rows: usize, frozen_cols: usize) {
         self.engine.with_mut(|eng| {
@@ -315,6 +360,18 @@ impl VirtualGrid2DController {
         });
     }
 
+    /// Active count of frozen leading rows (`<= row_count`).
+    #[inline]
+    pub fn frozen_rows(self) -> usize {
+        self.engine.with(|eng| eng.layout.frozen_rows())
+    }
+
+    /// Active count of frozen leading columns (`<= col_count`).
+    #[inline]
+    pub fn frozen_cols(self) -> usize {
+        self.engine.with(|eng| eng.layout.frozen_cols())
+    }
+
     /// Effective height of `row` in logical pixels.
     pub fn row_height(self, row: usize) -> f32 {
         self.engine.with(|eng| eng.layout.row_height(row).to_f32())
@@ -323,6 +380,16 @@ impl VirtualGrid2DController {
     /// Effective width of `col` in logical pixels.
     pub fn col_width(self, col: usize) -> f32 {
         self.engine.with(|eng| eng.layout.col_width(col).to_f32())
+    }
+
+    /// Logical Y start offset of `row` in pixels.
+    pub fn row_offset(self, row: usize) -> f64 {
+        self.engine.with(|eng| eng.layout.row_offset(row).to_f64())
+    }
+
+    /// Logical X start offset of `col` in pixels.
+    pub fn col_offset(self, col: usize) -> f64 {
+        self.engine.with(|eng| eng.layout.col_offset(col).to_f64())
     }
 
     /// Exact placement of `coord` at the current scroll offset, or `None` if out of bounds.
@@ -385,11 +452,11 @@ impl VirtualGrid2DController {
             .with(|eng| eng.layout.config().padding_left_px16.to_f32())
     }
 
-    pub(crate) fn on_viewport_layout(self, width: f32, height: f32) {
+    pub(crate) fn on_viewport_layout(self, width: f32, height: f32) -> Option<(f32, f32)> {
         let has_w = width.is_finite() && width > 0.0;
         let has_h = height.is_finite() && height > 0.0;
         if !has_w && !has_h {
-            return;
+            return None;
         }
         self.engine.with_mut(|eng| {
             let nw = if has_w {
@@ -403,15 +470,16 @@ impl VirtualGrid2DController {
                 eng.viewport_height_px16
             };
             if nw == eng.viewport_width_px16 && nh == eng.viewport_height_px16 {
-                return;
+                return None;
             }
             eng.viewport_width_px16 = nw;
             eng.viewport_height_px16 = nh;
             eng.sync(self.signals, false, true);
-        });
+            Some((nw.to_f32(), nh.to_f32()))
+        })
     }
 
-    pub(crate) fn on_host_scroll(self, x: f64, y: f64) {
+    pub(crate) fn on_host_scroll(self, x: f64, y: f64) -> Option<(f64, f64)> {
         self.engine.with_mut(|eng| {
             let nx = Px16Sum::from_f64(sanitize_nonneg_f64(x));
             let ny = Px16Sum::from_f64(sanitize_nonneg_f64(y));
@@ -419,17 +487,18 @@ impl VirtualGrid2DController {
                 let tol = u64::from(Px16::from_px_u32(1).raw());
                 if nx.abs_diff(ex).raw() <= tol && ny.abs_diff(ey).raw() <= tol {
                     eng.last_emitted_scroll = None;
-                    return;
+                    return None;
                 }
             }
             eng.last_emitted_scroll = None;
             if nx == eng.scroll_x_px16 && ny == eng.scroll_y_px16 {
-                return;
+                return None;
             }
             eng.scroll_x_px16 = nx;
             eng.scroll_y_px16 = ny;
             eng.sync(self.signals, false, false);
-        });
+            Some((eng.scroll_x_px16.to_f64(), eng.scroll_y_px16.to_f64()))
+        })
     }
 
     pub(crate) fn set_post_dispatch_hook(self, id: Option<PostDispatchHookId>) {
@@ -462,17 +531,19 @@ impl VirtualGrid2DController {
         auto_rows: bool,
         auto_cols: bool,
         schedule_post_dispatch: impl FnOnce(PostDispatchHookId) -> bool,
-    ) {
+    ) -> Option<f32> {
         if !auto_rows && !auto_cols {
-            return;
+            return None;
         }
         self.engine.with_mut(|eng| {
             let mut changed = false;
+            let mut measured_row_h = None;
             if auto_rows && height.is_finite() && height > 0.0 {
                 let m = Px16::from_f32_item(height);
                 let cur = eng.layout.row_height(coord.row);
                 if m.abs_diff(cur).raw() > Px16::HYSTERESIS.raw() && m > cur {
                     let _ = eng.layout.set_row_height(coord.row, m);
+                    measured_row_h = Some(m.to_f32());
                     changed = true;
                 }
             }
@@ -489,11 +560,12 @@ impl VirtualGrid2DController {
                     && schedule_post_dispatch(hook_id)
                 {
                     eng.pending_measurement = true;
-                    return;
+                    return measured_row_h;
                 }
                 eng.sync(self.signals, false, true);
             }
-        });
+            measured_row_h
+        })
     }
 
     pub(crate) fn initial_cell_geometry(self, coord: CellCoord) -> (f32, f32, f32, f32, CellPin) {

@@ -3,22 +3,14 @@
 use crate::fenwick::FenwickSizeTree;
 use crate::layout::grid2d::Grid2DLayout;
 use crate::layout::grid2d::types::{
-    AxisSlice, CellCoord, CellPin, PlacedCell, Viewport2D, VisibleWindow2D,
+    AxisSlice, CellCoord, CellPin, Grid2DWindow, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
 
 impl Grid2DLayout {
-    /// Computes visible scrollable cells (`out_cells`) and frozen header/column/corner cells
-    /// (`out_frozen`) in **O(log R + log C + V_r × V_c)** with **zero heap allocations**.
-    pub fn compute_visible(
-        &self,
-        viewport: &Viewport2D,
-        out_cells: &mut Vec<PlacedCell>,
-        out_frozen: &mut Vec<PlacedCell>,
-    ) -> VisibleWindow2D {
-        out_cells.clear();
-        out_frozen.clear();
-
+    /// Computes the dual-axis visible row/column ranges, frozen extents, and conserved spacers in
+    /// **O(log R + log C)** time with **zero heap allocations** (without materializing cells).
+    pub fn compute_window(&self, viewport: &Viewport2D) -> Grid2DWindow {
         let fr = self.frozen_rows();
         let fc = self.frozen_cols();
         let frozen_h = self.frozen_rows_extent();
@@ -48,6 +40,33 @@ impl Grid2DLayout {
             viewport.viewport_width_px16,
             viewport.overscan_cols,
         );
+
+        VisibleWindow2D {
+            rows: row_slice,
+            cols: col_slice,
+            frozen_rows: fr,
+            frozen_cols: fc,
+            frozen_rows_extent_px16: frozen_h,
+            frozen_cols_extent_px16: frozen_w,
+        }
+    }
+
+    /// Computes visible scrollable cells (`out_cells`) and frozen header/column/corner cells
+    /// (`out_frozen`) in **O(log R + log C + V_r × V_c)** with **zero heap allocations**.
+    pub fn compute_visible(
+        &self,
+        viewport: &Viewport2D,
+        out_cells: &mut Vec<PlacedCell>,
+        out_frozen: &mut Vec<PlacedCell>,
+    ) -> VisibleWindow2D {
+        out_cells.clear();
+        out_frozen.clear();
+
+        let window = self.compute_window(viewport);
+        let fr = window.frozen_rows;
+        let fc = window.frozen_cols;
+        let row_slice = window.rows;
+        let col_slice = window.cols;
 
         let pad_t = Px16Sum::from_px16(self.config.padding_top_px16);
         let pad_l = Px16Sum::from_px16(self.config.padding_left_px16);
@@ -188,12 +207,7 @@ impl Grid2DLayout {
             }
         }
 
-        VisibleWindow2D {
-            rows: row_slice,
-            cols: col_slice,
-            frozen_rows: fr,
-            frozen_cols: fc,
-        }
+        window
     }
 }
 

@@ -92,9 +92,17 @@ pub fn VirtualGrid2D(
     /// Auto-measure row heights from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_rows: bool,
+    /// First row index eligible for row auto-measurement when `auto_measure_rows` is `true`
+    /// (default `0`, set to `Some(1)` to keep a fixed header row while data rows auto-measure).
+    #[prop(optional, strip_option)]
+    auto_measure_from_row: Option<usize>,
     /// Auto-measure column widths from mounted cell `.on_resize` feedback (default `false`).
     #[prop(default)]
     auto_measure_cols: bool,
+    /// Enable built-in arrow/Home/End/PageUp/PageDown 2D keyboard navigation (default `true`).
+    /// Set to `false` when a higher-level widget owns spreadsheet keyboard shortcuts.
+    #[prop(default = true)]
+    keyboard_navigation: bool,
     /// Optional explicit viewport width override in logical pixels.
     #[prop(default)]
     viewport_width_override: OptProp<f32>,
@@ -110,6 +118,15 @@ pub fn VirtualGrid2D(
     /// Fired when 2D keyboard navigation moves focus to `(next_cell, direction)`.
     #[prop(optional, strip_option, into)]
     on_navigate_cell: Option<Callback<(CellCoord, NavDirection)>>,
+    /// Fired with clamped `(scroll_x, scroll_y)` whenever user/host scroll updates the grid.
+    #[prop(optional, strip_option, into)]
+    on_scroll: Option<Callback<(f64, f64)>>,
+    /// Fired with `(width, height)` whenever viewport layout or override dimensions change.
+    #[prop(optional, strip_option, into)]
+    on_viewport_change: Option<Callback<(f32, f32)>>,
+    /// Fired with `(row, measured_height_px)` when auto-measurement records a new row height.
+    #[prop(optional, strip_option, into)]
+    on_row_measured: Option<Callback<(usize, f32)>>,
     /// Optional WAI-ARIA configuration (`AriaConfig::grid(...)` for `grid`/`gridcell`).
     #[prop(default)]
     aria: AriaConfig,
@@ -170,8 +187,11 @@ pub fn VirtualGrid2D(
         }
         let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
         let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
-        if w > 0.0 || h > 0.0 {
-            ctrl.on_viewport_layout(w, h);
+        if (w > 0.0 || h > 0.0)
+            && let Some(dim) = ctrl.on_viewport_layout(w, h)
+            && let Some(cb) = on_viewport_change
+        {
+            let _ = cb.try_call(dim);
         }
     });
 
@@ -187,8 +207,11 @@ pub fn VirtualGrid2D(
     create_effect(move || {
         let w = pos_finite(vp_w_ov.get()).unwrap_or(0.0);
         let h = pos_finite(vp_h_ov.get()).unwrap_or(0.0);
-        if w > 0.0 || h > 0.0 {
-            ctrl.on_viewport_layout(w, h);
+        if (w > 0.0 || h > 0.0)
+            && let Some(dim) = ctrl.on_viewport_layout(w, h)
+            && let Some(cb) = on_viewport_change
+        {
+            let _ = cb.try_call(dim);
         }
     });
 
@@ -210,10 +233,12 @@ pub fn VirtualGrid2D(
         ctrl,
         render_cell,
         auto_measure_rows,
+        auto_measure_from_row: auto_measure_from_row.unwrap_or(0),
         auto_measure_cols,
         selected_read,
         local_selected,
         on_select_cell,
+        on_row_measured,
     };
 
     let body_cells = build_cell_band(
@@ -244,7 +269,7 @@ pub fn VirtualGrid2D(
     if let Some(container_aria) = build_container_aria(&aria, Axis::Vertical) {
         scroll_node = scroll_node.aria(container_aria);
     }
-    if selection_enabled {
+    if selection_enabled && keyboard_navigation {
         scroll_node = scroll_node.with(table_effect(
             || Some(0i16),
             |tx, node, &tab| {
@@ -302,7 +327,11 @@ pub fn VirtualGrid2D(
             let ev = cx.event();
             let w = pos_finite(untrack(|| vp_w_ov.get())).unwrap_or(ev.width());
             let h = pos_finite(untrack(|| vp_h_ov.get())).unwrap_or(ev.height());
-            ctrl.on_viewport_layout(w, h);
+            if let Some(dim) = ctrl.on_viewport_layout(w, h)
+                && let Some(cb) = on_viewport_change
+            {
+                let _ = cb.try_call(dim);
+            }
         })
         .on_scroll(move |cx| {
             let ev = cx.event();
@@ -310,9 +339,14 @@ pub fn VirtualGrid2D(
                 InlineDirection::Ltr => f64::from(ev.x()),
                 InlineDirection::Rtl => -f64::from(ev.x()),
             };
-            ctrl.on_host_scroll(x, f64::from(ev.y()));
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
+            if let Some(offset) = ctrl.on_host_scroll(x, f64::from(ev.y()))
+                && let Some(cb) = on_scroll
+            {
+                let _ = cb.try_call(offset);
+            }
+        });
+    if keyboard_navigation {
+        scroll_node = scroll_node.on_key(InteractionEvent::KeyDown, move |cx| {
             let Some(nav_dir) = key_to_nav_direction(cx.event().key()) else {
                 return;
             };
@@ -332,8 +366,9 @@ pub fn VirtualGrid2D(
                     let _ = cb.try_call(next_cell);
                 }
             }
-        })
-        .child(canvas);
+        });
+    }
+    scroll_node = scroll_node.child(canvas);
 
     let frozen_overlays = build_frozen_overlays(ctx, &aria, base_id.clone());
 

@@ -6,7 +6,8 @@ mod slice;
 pub mod types;
 
 pub use types::{
-    AxisSlice, CellCoord, CellPin, Grid2DConfig, PlacedCell, Viewport2D, VisibleWindow2D,
+    AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DWindow, PlacedCell, Viewport2D,
+    VisibleWindow2D,
 };
 
 use crate::fenwick::FenwickSizeTree;

@@ -93,11 +93,11 @@ pub use estimator::{
 };
 pub use fenwick::FenwickSizeTree;
 pub use layout::{
-    Axis, AxisSlice, CellCoord, CellPin, InlineDirection, Grid2DConfig, Grid2DLayout, GridColumns,
-    GridLayout, GridLayoutConfig, IndexCatalog, ItemCatalog, ItemSpanProvider, LinearLayout,
-    LinearLayoutConfig, MasonryItemRect, MasonryLayout, MasonryLayoutConfig, MasonryPlacement,
-    NavDirection, PlacedCell, PlacedItem, PositioningMode, ScrollAlign, SliceCatalog, Viewport2D,
-    ViewportGeometry, VirtualLayout, VisibleWindow, VisibleWindow2D,
+    Axis, AxisSlice, CellCoord, CellPin, Grid2DConfig, Grid2DLayout, Grid2DWindow, GridColumns,
+    GridLayout, GridLayoutConfig, IndexCatalog, InlineDirection, ItemCatalog, ItemSpanProvider,
+    LinearLayout, LinearLayoutConfig, MasonryItemRect, MasonryLayout, MasonryLayoutConfig,
+    MasonryPlacement, NavDirection, PlacedCell, PlacedItem, PositioningMode, ScrollAlign,
+    SliceCatalog, Viewport2D, ViewportGeometry, VirtualLayout, VisibleWindow, VisibleWindow2D,
 };
 pub use px::{HYSTERESIS_PX16, MIN_ITEM_PX16, PX16_SCALE, Px16, Px16Sum};
 pub use recycle::{AssignedSlot, RecycleMode, RecyclePoolConfig, RenderStack, SlotId};

@@ -153,7 +153,10 @@ fn layouts_and_slivers_perform_zero_heap_allocations_at_100k() {
                 2,
                 2,
             );
-            let _ = grid2d.compute_visible(&vp, &mut body_cells, &mut frozen_cells);
+            let win_only = grid2d.compute_window(&vp);
+            let win_full = grid2d.compute_visible(&vp, &mut body_cells, &mut frozen_cells);
+            assert_eq!(win_only, win_full);
+            assert!(win_only.is_conserved());
             let _ = grid2d.scroll_target_for_cell(
                 r,
                 c,
