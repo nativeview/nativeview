@@ -193,6 +193,7 @@ if(WIN32)
   target_sources(nv_windows_shell_test PRIVATE
     tests/conformance.cpp
     tests/controls/hwnd.cpp
+    tests/controls/text_input_selection.cpp
     tests/rendering/d2d.cpp
     tests/rendering/d2d_parity.cpp
     tests/rendering/d2d_svg.cpp

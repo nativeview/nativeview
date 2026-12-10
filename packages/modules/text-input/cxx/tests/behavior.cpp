@@ -22,6 +22,7 @@
 
 void test_core_first_include_order();
 void test_text_input_spans_suite();
+void test_text_input_selection_suite();
 
 namespace {
 
@@ -190,80 +191,6 @@ void test_controlled_text_value_gen() {
   assert(wrap.last_value_gen() == 1u);
 }
 
-void test_dispatch_controlled_edit_all_outcomes() {
-  struct Field {
-    ControlledText text;
-    std::string shown;
-    std::string app;
-    int writes = 0;
-  };
-  enum class App { Accept, Upper, Reject, Remove, Paired };
-
-  const auto edit = [](std::optional<Field>& slot, std::string typed, App app) {
-    slot->shown = typed;
-    return dispatch_controlled_edit<Field>(
-        slot->text, slot->shown,
-        [&](std::string_view sent) {
-          assert(sent == typed);
-          switch (app) {
-            case App::Accept:
-              slot->app = std::string(sent);
-              break;
-            case App::Upper:
-              slot->app.clear();
-              for (const char c : sent) {
-                slot->app.push_back(c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c);
-              }
-              break;
-            case App::Reject:
-              break;
-            case App::Remove:
-              slot.reset();  // destroys `Field` + `ControlledText` mid-dispatch (ASan checks zero UAF)
-              break;
-            case App::Paired:
-              break;
-          }
-          return true;
-        },
-        [&]() -> ControlledAnswer<Field> {
-          if (!slot || app == App::Paired) return {};
-          return {&*slot, &slot->text, slot->app};
-        },
-        [](Field& f, std::string_view value) {
-          assert(f.text.writing());
-          assert(!f.text.user_edited(value));
-          f.shown = std::string(value);
-          ++f.writes;
-        });
-  };
-
-  std::optional<Field> f(std::in_place);
-  assert(f->text.app_published("", ""));
-
-  ControlledEdit r = edit(f, "a", App::Accept);
-  assert(r.dispatched && r.changed && r.alive && !r.written && f->shown == "a" && f->writes == 0);
-
-  r = edit(f, "ab", App::Upper);
-  assert(r.alive && r.written && f->shown == "AB" && f->writes == 1 && f->text.app_value() == "AB");
-
-  r = edit(f, "ABc", App::Reject);
-  assert(r.alive && r.written && f->shown == "AB" && f->writes == 2);
-
-  // Repeat of written value is not dispatched.
-  r = dispatch_controlled_edit<Field>(
-      f->text, f->shown, [](std::string_view) { return true; },
-      []() { return ControlledAnswer<Field>{}; }, [](Field&, std::string_view) {});
-  assert(!r.dispatched);
-
-  // Async paired: typing is not undone.
-  r = edit(f, "ABx", App::Paired);
-  assert(r.dispatched && !r.alive && !r.written && f->shown == "ABx");
-
-  // Field destroyed during dispatch: zero UAF under ASan/UBSan.
-  r = edit(f, "ABxy", App::Remove);
-  assert(r.dispatched && !r.alive && !f.has_value());
-}
-
 void test_text_offsets() {
   assert(format_numeric_value(42.5) == "42.5");
   assert(format_numeric_value(std::numeric_limits<double>::quiet_NaN()).empty());
@@ -350,60 +277,6 @@ void test_text_offsets() {
   // Empty string edge case.
   assert(utf8_byte_to_utf16_offset("", 5u) == 0u && utf16_offset_to_utf8_byte("", 5u) == 0u);
   assert(utf8_byte_to_char_index("", 5u) == 0u && char_index_to_utf8_byte("", 5u) == 0u);
-}
-
-void test_controlled_selection_sync_and_echo_suppression() {
-  // Payload codec distinguishes explicit (0, 0) from zero-filled legacy payload.
-  const std::array<uint32_t, 6> empty_payload{};
-  assert(!decode_selection_payload(empty_payload).has_value());
-  const auto p00 = make_selection_payload(0u, 0u);
-  assert(p00[0] == 0u && p00[1] == 0u && p00[2] == kTextInputEventSelectionPresent);
-  const auto d00 = decode_selection_payload(p00);
-  assert(d00.has_value() && d00->anchor == 0u && d00->focus == 0u && d00->is_collapsed());
-  const auto p_rev = ControlledSelection::make_selection_payload(10u, 3u);
-  const auto d_rev = decode_selection_payload(p_rev);
-  assert(d_rev.has_value() && d_rev->anchor == 10u && d_rev->focus == 3u && !d_rev->is_collapsed());
-  assert(d_rev->min_offset() == 3u && d_rev->max_offset() == 10u);
-
-  // Clamping directional selection onto UTF-8 boundaries.
-  const std::string emoji = "a\xF0\x9F\x98\x80z";  // [0,1) 'a', [1,5) '😀', [5,6) 'z'
-  const TextSelection clamped = clamp_selection({4u, 99u}, emoji);
-  assert(clamped.anchor == 1u && clamped.focus == 6u);
-
-  // `ControlledSelection`: selection_gen == 0 is host-owned; non-zero change triggers once.
-  ControlledSelection cs;
-  assert(!cs.should_apply(0u));
-  assert(cs.on_host_selection(0u, 0u));    // first explicit (0, 0) emits once
-  assert(!cs.on_host_selection(0u, 0u));   // duplicate suppressed
-  assert(cs.on_host_selection(1u, 5u));
-  assert(!cs.on_host_selection(1u, 5u));   // duplicate suppressed
-  assert(cs.on_host_selection(5u, 1u));    // direction flip (backward) emits!
-
-  // Controlled apply updates gen + echo baseline, suppressing immediate native echo.
-  assert(cs.should_apply(1u));
-  cs.record_applied(1u, 2u, 4u);
-  assert(cs.last_selection_gen() == 1u);
-  assert(!cs.should_apply(1u));            // same gen -> do not re-apply
-  assert(!cs.on_host_selection(2u, 4u));   // echo of programmatic apply -> suppressed!
-  assert(cs.on_host_selection(4u, 4u));    // user moves caret away -> emitted!
-
-  // Returning to host-owned (`selection_gen == 0`) resets gen so `0 -> 1` re-triggers later.
-  assert(!cs.should_apply(0u));
-  assert(cs.last_selection_gen() == 0u);
-  assert(cs.should_apply(1u));
-  cs.record_applied(1u, 0u, 0u);
-  assert(!cs.on_host_selection(0u, 0u));
-
-  // `record_emitted` (from atomic `Change` payload) suppresses trailing duplicate `SelectionChange`.
-  cs.record_emitted(6u, 6u);
-  assert(!cs.on_host_selection(6u, 6u));
-  assert(cs.on_host_selection(6u, 3u));
-
-  // Wraparound `UINT32_MAX -> 1u`.
-  assert(cs.should_apply(UINT32_MAX));
-  cs.record_applied(UINT32_MAX, 1u, 1u);
-  assert(!cs.should_apply(UINT32_MAX));
-  assert(cs.should_apply(1u));
 }
 
 void test_controlled_text_lazy_read_and_needs_publish() {
@@ -622,9 +495,8 @@ int main() {
   test_core_first_include_order();
   test_controlled_text_sync_async_and_reentrancy();
   test_controlled_text_value_gen();
-  test_dispatch_controlled_edit_all_outcomes();
   test_text_offsets();
-  test_controlled_selection_sync_and_echo_suppression();
+  test_text_input_selection_suite();
   test_controlled_text_lazy_read_and_needs_publish();
   test_text_input_state_decoder_and_subtags();
   test_spans_wire_decoder();

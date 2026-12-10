@@ -1,126 +1,178 @@
-// Shared `nv.text_input` selection payload helpers and controlled `selection_gen` +
-// echo-suppression tracker (`ControlledSelection`).
+// Controlled `selection_gen` + echo-suppression tracker (`ControlledSelection`) and the leaf-agnostic
+// apply / defer / re-baseline steps every native text-input leaf runs through a small selection I/O
+// adapter.
 #pragma once
 
 #include "nv/text_input/offsets.hpp"
 
-#include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace nv::text_input {
 
-/// Clamps both `anchor` and `focus` to valid UTF-8 character boundaries within `utf8`.
-[[nodiscard]] constexpr TextSelection clamp_selection(TextSelection sel, std::string_view utf8) noexcept {
-  return clamp_text_selection(utf8, sel);
-}
+/// A programmatic selection published by the app: `nv.text_input.selection_{start,end}` (unclamped
+/// UTF-8 bytes) under `selection_gen`.
+struct SelectionRequest {
+  uint32_t gen = 0u;
+  TextSelection sel;
 
-/// Encodes `(anchor_utf8, focus_utf8)` into the 6-word inline event payload `[anchor, focus, 1, 0, 0, 0]`.
-[[nodiscard]] constexpr std::array<uint32_t, 6> make_selection_payload(uint32_t anchor_utf8,
-                                                                       uint32_t focus_utf8) noexcept {
-  return encode_selection_payload(TextSelection{anchor_utf8, focus_utf8});
-}
+  friend constexpr bool operator==(const SelectionRequest&, const SelectionRequest&) = default;
+};
 
-/// Encodes `sel` into the 6-word inline event payload `[anchor, focus, 1, 0, 0, 0]`.
-[[nodiscard]] constexpr std::array<uint32_t, 6> make_selection_payload(TextSelection sel) noexcept {
-  return encode_selection_payload(sel);
-}
-
-/// Decodes an explicit `TextSelection` from a 6-word inline event payload, returning `std::nullopt`
-/// when `payload[2] != kTextInputEventSelectionPresent`.
-[[nodiscard]] constexpr std::optional<TextSelection> decode_selection_payload(
-    const std::array<uint32_t, 6>& payload) noexcept {
-  if (payload[2u] != kTextInputEventSelectionPresent) return std::nullopt;
-  return TextSelection{payload[0u], payload[1u]};
-}
-
-/// Per-field controlled selection tracker: applies programmatic `selection_gen` transitions once
-/// (`0` = host-owned; any non-zero change commands host write) and suppresses duplicate / echoed
-/// native `SelectionChange` notifications.
+/// Per-field controlled selection tracker.
+///
+/// - `selection_gen == 0` is host-owned; any non-zero change commands one host write.
+/// - The unclamped request is kept so it can be re-applied against the final text after an edit
+///   verdict (an app that rejects an edit and moves the caret in the same frame is answered while
+///   the widget still shows the rejected text).
+/// - A request that arrives during IME composition is deferred: a committing edit supersedes it
+///   (`consume_pending`), a cancelled composition replays it (`take_pending`).
+/// - Native `SelectionChange` notifications that repeat the last emitted/applied selection are
+///   suppressed (`on_host_selection`).
 class ControlledSelection {
  public:
-  /// Returns `true` when `sel_gen` is non-zero and differs from `last_selection_gen_`.
-  /// When `sel_gen == 0`, resets `last_selection_gen_` to `0` (host-owned) so a subsequent
-  /// `0 -> 1` transition re-triggers cleanly, and returns `false`.
-  [[nodiscard]] bool should_apply(uint32_t sel_gen) noexcept {
-    if (sel_gen == 0u) {
-      last_selection_gen_ = 0u;
+  /// Sync-time (not composing): `true` when `gen` is non-zero and not yet applied. `gen == 0`
+  /// returns the field to host ownership so a later `0 -> 1` transition re-triggers.
+  [[nodiscard]] bool should_apply(uint32_t gen) noexcept {
+    if (gen == 0u) {
+      last_gen_ = 0u;
+      pending_.reset();
       return false;
     }
-    return sel_gen != last_selection_gen_;
+    return gen != last_gen_;
   }
 
-  /// Records a programmatic selection applied for `sel_gen`, updating the echo baseline so
-  /// synchronous or deferred native notifications for the same `(anchor, focus)` are absorbed.
-  void record_applied(uint32_t sel_gen, uint32_t anchor, uint32_t focus) noexcept {
-    last_selection_gen_ = sel_gen;
-    has_emitted_ = true;
-    last_emitted_anchor_ = anchor;
-    last_emitted_focus_ = focus;
-  }
-
-  void record_applied(uint32_t sel_gen, TextSelection sel) noexcept {
-    record_applied(sel_gen, sel.anchor, sel.focus);
-  }
-
-  /// Records a selection already attached atomically to a `Change` event so an immediately
-  /// following native selection signal for the same `(anchor, focus)` does not emit a duplicate
-  /// `SelectionChange`.
-  void record_emitted(uint32_t anchor, uint32_t focus) noexcept {
-    has_emitted_ = true;
-    last_emitted_anchor_ = anchor;
-    last_emitted_focus_ = focus;
-  }
-
-  void record_emitted(TextSelection sel) noexcept { record_emitted(sel.anchor, sel.focus); }
-
-  /// Native widget reported user caret/selection `(anchor, focus)` (UTF-8 bytes).
-  /// Returns `true` when it differs from the last emitted/applied selection and should be
-  /// dispatched as `NV_TEXT_INPUT_EVENT_SELECTION_CHANGE`.
-  [[nodiscard]] bool on_host_selection(uint32_t anchor, uint32_t focus) noexcept {
-    if (has_emitted_ && last_emitted_anchor_ == anchor && last_emitted_focus_ == focus) {
-      return false;
+  /// Sync-time while composing: keeps `req` until the composition commits or cancels.
+  void defer(SelectionRequest req) noexcept {
+    if (req.gen == 0u) {
+      last_gen_ = 0u;
+      pending_.reset();
+    } else if (req.gen != last_gen_) {
+      pending_ = req;
     }
+  }
+
+  /// A user edit supersedes a deferred request: its generation counts as handled (the caret stays
+  /// where the edit put it). Returns the request so an edit that turns out to be a no-op can
+  /// replay it.
+  [[nodiscard]] std::optional<SelectionRequest> consume_pending() noexcept {
+    auto req = std::exchange(pending_, std::nullopt);
+    if (req) last_gen_ = req->gen;
+    return req;
+  }
+
+  /// Composition ended without a committing edit: the deferred request to apply now.
+  [[nodiscard]] std::optional<SelectionRequest> take_pending() noexcept {
+    return std::exchange(pending_, std::nullopt);
+  }
+
+  /// Records `req` as applied, with `actual` the selection the widget reports afterwards (the echo
+  /// baseline).
+  void record_applied(SelectionRequest req, TextSelection actual) noexcept {
+    last_gen_ = req.gen;
+    requested_ = req.sel;
+    pending_.reset();
+    record_emitted(actual);
+  }
+
+  /// The request applied since `prev_gen` (a `selection_gen` published during an edit dispatch),
+  /// to re-apply against the post-verdict text.
+  [[nodiscard]] std::optional<SelectionRequest> applied_since(uint32_t prev_gen) const noexcept {
+    if (last_gen_ == 0u || last_gen_ == prev_gen) return std::nullopt;
+    return SelectionRequest{last_gen_, requested_};
+  }
+
+  /// Records a selection the app already knows (attached to a `Change`, or the widget's selection
+  /// after a host write) so the matching native notification is not re-emitted.
+  void record_emitted(TextSelection sel) noexcept {
     has_emitted_ = true;
-    last_emitted_anchor_ = anchor;
-    last_emitted_focus_ = focus;
+    last_emitted_ = sel;
+  }
+
+  /// Native widget reported user selection `sel` (UTF-8 bytes); `true` when it differs from the
+  /// last emitted/applied selection and must be dispatched as `SelectionChange`.
+  [[nodiscard]] bool on_host_selection(TextSelection sel) noexcept {
+    if (has_emitted_ && last_emitted_ == sel) return false;
+    record_emitted(sel);
     return true;
   }
 
-  [[nodiscard]] bool on_host_selection(TextSelection sel) noexcept {
-    return on_host_selection(sel.anchor, sel.focus);
-  }
-
-  [[nodiscard]] static constexpr std::array<uint32_t, 6> make_selection_payload(
-      uint32_t anchor, uint32_t focus) noexcept {
-    return nv::text_input::make_selection_payload(anchor, focus);
-  }
-
-  [[nodiscard]] static constexpr std::array<uint32_t, 6> make_selection_payload(TextSelection sel) noexcept {
-    return nv::text_input::make_selection_payload(sel);
-  }
-
-  [[nodiscard]] uint32_t last_selection_gen() const noexcept { return last_selection_gen_; }
-  [[nodiscard]] uint32_t last_emitted_anchor() const noexcept { return last_emitted_anchor_; }
-  [[nodiscard]] uint32_t last_emitted_focus() const noexcept { return last_emitted_focus_; }
-  [[nodiscard]] TextSelection last_selection() const noexcept {
-    return TextSelection{last_emitted_anchor_, last_emitted_focus_};
-  }
+  [[nodiscard]] uint32_t last_selection_gen() const noexcept { return last_gen_; }
+  [[nodiscard]] TextSelection last_selection() const noexcept { return last_emitted_; }
   [[nodiscard]] bool has_emitted() const noexcept { return has_emitted_; }
-
-  void reset() noexcept {
-    last_selection_gen_ = 0u;
-    last_emitted_anchor_ = 0u;
-    last_emitted_focus_ = 0u;
-    has_emitted_ = false;
-  }
+  [[nodiscard]] const std::optional<SelectionRequest>& pending() const noexcept { return pending_; }
 
  private:
-  uint32_t last_selection_gen_ = 0u;
-  uint32_t last_emitted_anchor_ = 0u;
-  uint32_t last_emitted_focus_ = 0u;
+  uint32_t last_gen_ = 0u;
+  TextSelection requested_;
+  TextSelection last_emitted_;
   bool has_emitted_ = false;
+  std::optional<SelectionRequest> pending_;
 };
+
+// --- Leaf steps --------------------------------------------------------------------------------
+//
+// Each leaf provides a selection I/O adapter `io` with:
+//   std::string text()                                       the widget's displayed UTF-8 text
+//   TextSelection read(std::string_view displayed)           the widget's selection (UTF-8 bytes)
+//   void write(std::string_view displayed, TextSelection s)  a host write (raises no user events)
+
+/// Clamps `req` to the displayed text, writes it, and records the widget's resulting selection.
+template <class Io>
+void apply_selection_request(ControlledSelection& selection, SelectionRequest req, Io&& io) {
+  const std::string displayed = io.text();
+  io.write(displayed, clamp_text_selection(displayed, req.sel));
+  selection.record_applied(req, io.read(displayed));
+}
+
+/// Makes the widget's current selection the echo baseline (after a host text write moved it), so
+/// a later user move back to the previous offset is not mistaken for an echo.
+template <class Io>
+void rebaseline_selection(ControlledSelection& selection, Io&& io) {
+  const std::string displayed = io.text();
+  selection.record_emitted(io.read(displayed));
+}
+
+/// Puts a user selection back on a recreated native widget and makes it the echo baseline.
+template <class Io>
+void restore_selection(ControlledSelection& selection, TextSelection sel, Io&& io) {
+  const std::string displayed = io.text();
+  io.write(displayed, clamp_text_selection(displayed, sel));
+  selection.record_emitted(io.read(displayed));
+}
+
+/// Sync step after the leaf published the app's value (`text_written`: the host wrote the widget).
+template <class Io>
+void sync_controlled_selection(ControlledSelection& selection, SelectionRequest req, bool composing,
+                               bool text_written, Io&& io) {
+  if (composing) {
+    selection.defer(req);
+  } else if (selection.should_apply(req.gen)) {
+    apply_selection_request(selection, req, io);
+  } else if (text_written) {
+    rebaseline_selection(selection, io);
+  }
+}
+
+/// After an edit verdict: when the app's value was written back (`written`), re-applies a request
+/// published during the dispatch against the final text, or re-baselines the moved caret.
+template <class Io>
+void settle_edit_selection(ControlledSelection& selection, uint32_t prev_gen, bool written, Io&& io) {
+  if (!written) return;
+  if (const auto req = selection.applied_since(prev_gen)) {
+    apply_selection_request(selection, *req, io);
+  } else {
+    rebaseline_selection(selection, io);
+  }
+}
+
+/// Composition cancelled (no committing edit): applies the request deferred while composing.
+template <class Io>
+void replay_pending_selection(ControlledSelection& selection, Io&& io) {
+  if (const auto req = selection.take_pending()) apply_selection_request(selection, *req, io);
+}
 
 }  // namespace nv::text_input

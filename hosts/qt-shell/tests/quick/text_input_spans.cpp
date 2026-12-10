@@ -7,6 +7,7 @@
 #include <nv/text_input/state.hpp>
 
 #include <QColor>
+#include <QInputMethodEvent>
 #include <QImage>
 #include <QRectF>
 
@@ -166,6 +167,95 @@ void test_qt_quick_text_input_selection() {
            ch_ev->ev.payload[2] == ti::kTextInputEventSelectionPresent);
 }
 
+
+/// Edit verdicts that reject an edit while publishing `selection_gen`, programmatic writes
+/// re-baselining echo suppression, and IME composition deferring / replaying `selection_gen`.
+void test_qt_quick_text_input_verdict_and_ime_selection() {
+  constexpr uint32_t kInput = 2u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kInput);
+  size_node(w, kInput, 240.0f, 36.0f);
+  w.set_bool(kInput, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_bool(kInput, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
+  (void)w.set_str(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "hello");
+  subscribe(w, kInput, {NV_TEXT_INPUT_EVENT_CHANGE, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE});
+  const uint32_t kids[] = {kInput};
+  w.set_children(1u, kids);
+  uint32_t gen = 0u;
+  bool reject = true;
+  const auto select = [&w](uint32_t anchor, uint32_t focus, uint32_t g) {
+    w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_START, anchor);
+    w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_END, focus);
+    w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_SELECTION_GEN, g);
+  };
+  app.on_event = [&](ScriptedApp& a, const RecordedEvent& e) {
+    if (!ti::is_text_input_event(e.ev, NV_TEXT_INPUT_EVENT_CHANGE)) return;
+    if (reject) {
+      select(3u, 3u, ++gen);  // keeps `value`, moves the caret
+    } else {
+      (void)a.w.set_str(e.ev.node, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, e.text);
+    }
+  };
+  QuickHarness q(QSize(280, 100));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  q.window.requestActivate();
+  spin();
+  q.click(q.center(kInput));
+  NV_CHECK(item.focusedNodeId() == kInput);
+  const auto caret = [&item] { return item.inputMethodQuery(Qt::ImCursorPosition).toInt(); };
+  const auto anchor = [&item] { return item.inputMethodQuery(Qt::ImAnchorPosition).toInt(); };
+  const auto sel_changes = [&app] {
+    return app.count(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE, kInput);
+  };
+
+  // The user clears the field; the app rejects it and moves the caret in the same frame.
+  q.key(Qt::Key_Home, QString(), Qt::NoModifier);
+  q.key(Qt::Key_End, QString(), Qt::ShiftModifier);
+  app.events.clear();
+  q.key(Qt::Key_Backspace);
+  NV_CHECK(app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE) != nullptr &&
+           app.last(NV_TABLE_TEXT_INPUT_KEY, NV_TEXT_INPUT_EVENT_CHANGE)->text.empty());
+  NV_CHECK(item.nodeText(kInput) == "hello");
+  NV_CHECK(anchor() == 3 && caret() == 3);
+  NV_CHECK(sel_changes() == 0u);
+
+  // Programmatic write moves the caret to the end; moving back to the previous offset is reported.
+  reject = false;
+  q.key(Qt::Key_Left);
+  NV_CHECK(caret() == 2 && sel_changes() == 1u);
+  (void)w.set_str(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE, "xyz");
+  w.set(kInput, NV_TABLE_TEXT_INPUT_DESC, NV_TABLE_TEXT_INPUT_VALUE_GEN, 1u);
+  flush(item.host());
+  NV_CHECK(item.nodeText(kInput) == "xyz" && caret() == 3);
+  app.events.clear();
+  q.key(Qt::Key_Left);
+  NV_CHECK(caret() == 2 && sel_changes() == 1u);
+
+  // IME cancel replays a `selection_gen` published mid-composition; a commit supersedes it.
+  QInputMethodEvent preedit(QStringLiteral("ni"), {});
+  QCoreApplication::sendEvent(&item, &preedit);
+  select(0u, 0u, ++gen);
+  flush(item.host());
+  NV_CHECK(caret() == 2);
+  QInputMethodEvent cancel(QString(), {});
+  QCoreApplication::sendEvent(&item, &cancel);
+  NV_CHECK(caret() == 0 && anchor() == 0);
+
+  QCoreApplication::sendEvent(&item, &preedit);
+  select(3u, 3u, ++gen);
+  flush(item.host());
+  QInputMethodEvent commit;
+  commit.setCommitString(QString::fromUtf8("\xE4\xBD\xA0"));
+  QCoreApplication::sendEvent(&item, &commit);
+  NV_CHECK(item.nodeText(kInput) == "\xE4\xBD\xA0xyz" && caret() == 1);
+  flush(item.host());
+  NV_CHECK(caret() == 1);
+}
+
 #endif  // NV_MOD_TEXT_INPUT
 
 }  // namespace
@@ -174,5 +264,6 @@ void nv_test_qt_quick_text_input_spans() {
 #if NV_MOD_TEXT_INPUT
   test_qt_quick_text_input_spans_pixels_and_password();
   test_qt_quick_text_input_selection();
+  test_qt_quick_text_input_verdict_and_ime_selection();
 #endif
 }

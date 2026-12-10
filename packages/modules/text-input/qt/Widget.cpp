@@ -2,6 +2,7 @@
 #include <nv/text_input/qt/component.hpp>
 #include <nv/text_input/qt/spans.hpp>
 #include "Selection.hpp"
+#include "WidgetStyle.hpp"
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
@@ -22,6 +23,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -41,36 +43,8 @@ using nv::qt::QtWidgetSyncContext;
 using nv::text_input::ControlledAnswer;
 using nv::text_input::ControlledSelection;
 using nv::text_input::ControlledText;
+using nv::text_input::SelectionRequest;
 using nv::text_input::TextInputSnapshot;
-
-qreal css_px(qreal v) noexcept { return std::max(0.0, v); }
-
-QString css_color(const QColor& c) {
-  return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha());
-}
-
-QString input_style_sheet(const BoxVisual& v, const host::NodeGeometry& node, const QColor& text) {
-  const qreal bw = v.has_border() ? css_px(v.border_width) : 0.0;
-  const qreal top = css_px(node.content.y - bw);
-  const qreal left = css_px(node.content.x - bw);
-  const qreal right = css_px(node.rect.width - node.content.x - node.content.width - bw);
-  const qreal bottom = css_px(node.rect.height - node.content.y - node.content.height - bw);
-  QString css = QStringLiteral("background-color: %1; border-radius: %2px; padding: %3px %4px %5px %6px; color: %7;")
-                    .arg(css_color(v.background))
-                    .arg(css_px(v.radius))
-                    .arg(top)
-                    .arg(right)
-                    .arg(bottom)
-                    .arg(left)
-                    .arg(css_color(text));
-  css += bw > 0.0 ? QStringLiteral(" border: %1px solid %2;").arg(bw).arg(css_color(v.border_color))
-                  : QStringLiteral(" border: none;");
-  return css;
-}
-
-bool same_rect(const NvLayoutRect& a, const NvLayoutRect& b) noexcept {
-  return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-}
 
 class QtWidgetTextInputComponent;
 
@@ -95,6 +69,10 @@ struct WidgetField {
   bool style_synced = false;
   ControlledText control;
   ControlledSelection selection;
+  // The text of the last reported edit or host write. `QPlainTextEdit` emits
+  // `cursorPositionChanged` for an inserted paste before `textChanged`; a selection seen while the
+  // widget shows other text belongs to that coming `Change`.
+  std::string reported_text;
   bool composing = false;
   bool in_ime = false;
   bool pending_change_after_compose = false;
@@ -112,6 +90,7 @@ void write_field_text(WidgetField& f, std::string_view text) {
   } else if (f.text_edit != nullptr) {
     f.text_edit->setPlainText(nv::qt::scene_string(text, true));
   }
+  f.reported_text = read_field_text(f);
 }
 
 nv::text_input::TextSelection read_field_selection(const WidgetField& f, std::string_view displayed_utf8) {
@@ -128,6 +107,18 @@ void write_field_selection(WidgetField& f, std::string_view displayed_utf8, nv::
     write_plain_edit_selection(*f.text_edit, displayed_utf8, clamped);
   }
 }
+
+/// Selection I/O adapter (`nv::text_input` leaf steps) over a `QLineEdit` / `QPlainTextEdit`.
+struct WidgetSelectionIo {
+  WidgetField& f;
+  [[nodiscard]] std::string text() const { return read_field_text(f); }
+  [[nodiscard]] nv::text_input::TextSelection read(std::string_view displayed) const {
+    return read_field_selection(f, displayed);
+  }
+  void write(std::string_view displayed, nv::text_input::TextSelection clamped) const {
+    write_field_selection(f, displayed, clamped);
+  }
+};
 
 template <class Base>
 class NvTextInputWidgetBase : public Base {
@@ -261,6 +252,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         if (e.maxLength() != max_len) {
           const auto write = f->control.host_write();
           e.setMaxLength(max_len);
+          f->reported_text = read_field_text(*f);
         }
         if (e.isReadOnly() != snap.read_only) e.setReadOnly(snap.read_only);
         const Qt::Alignment align = (style.justify ? Qt::AlignLeft : style.align) | Qt::AlignVCenter;
@@ -285,19 +277,16 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         });
       }
 
-      if (!f->composing) {
-        if (f->control.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return read_field_text(*f); })) {
-          write_field_text(*f, snap.value);
-        }
-        if (f->selection.should_apply(snap.selection_gen)) {
-          const std::string displayed = read_field_text(*f);
-          const auto clamped =
-              nv::text_input::clamp_selection({snap.selection_start, snap.selection_end}, displayed);
-          write_field_selection(*f, displayed, clamped);
-          f->selection.record_applied(snap.selection_gen, read_field_selection(*f, displayed));
-        }
-        sync_field_spans(*f);
+      bool written = false;
+      if (!f->composing &&
+          f->control.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return read_field_text(*f); })) {
+        write_field_text(*f, snap.value);
+        written = true;
       }
+      nv::text_input::sync_controlled_selection(
+          f->selection, SelectionRequest{snap.selection_gen, {snap.selection_start, snap.selection_end}},
+          f->composing, written, WidgetSelectionIo{*f});
+      if (!f->composing) sync_field_spans(*f);
     }
   }
 
@@ -345,49 +334,48 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
     if (f.text_edit != nullptr && f.max_length > 0u) {
       const QString q = QString::fromStdString(current);
       if (static_cast<uint32_t>(q.size()) > f.max_length) {
+        // One host-write scope over the truncation AND the caret move: `moveCursor` emits
+        // `cursorPositionChanged` synchronously, which must not report a selection (or pump a
+        // sync that could unmount `f`) ahead of the `Change`.
+        const auto write = f.control.host_write();
         current = q.left(static_cast<qsizetype>(f.max_length)).toStdString();
         write_field_text(f, current);
         f.text_edit->moveCursor(QTextCursor::End);
       }
     }
+    f.reported_text = current;
     const auto sel = read_field_selection(f, current);
-    f.selection.record_emitted(sel);
-    const auto sel_payload = nv::text_input::make_selection_payload(sel);
-    const uint32_t prev_sel_gen = f.selection.last_selection_gen();
     const uint32_t id = f.id;
     QtHost* host = f.host;
     const auto alive = host->alive_token();
-    const auto res = nv::text_input::dispatch_controlled_edit<WidgetField>(
-        f.control, current,
-        [&](std::string_view sent) {
-          return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u, sel_payload);
+    (void)nv::text_input::dispatch_controlled_edit<WidgetField>(
+        f, f.control, f.selection, current, sel,
+        [&](std::string_view sent, const std::array<uint32_t, 6>& payload) {
+          return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u,
+                                                 payload);
         },
         [&]() -> ControlledAnswer<WidgetField> {
           if (!alive->load(std::memory_order_acquire) || host->is_paired()) return {};
           WidgetField* cur = find_by_id(id);
           if (cur == nullptr) return {};
-          return {cur, &cur->control, cur->control.app_value()};
+          return {cur, &cur->control, &cur->selection, cur->control.app_value()};
         },
-        write_field_text);
-    if (res.written && alive->load(std::memory_order_acquire)) {
-      if (WidgetField* cur = find_by_id(id);
-          cur != nullptr && cur->selection.last_selection_gen() != prev_sel_gen &&
-          cur->selection.last_selection_gen() != 0u) {
-        const std::string displayed = read_field_text(*cur);
-        const auto clamped = nv::text_input::clamp_selection(cur->selection.last_selection(), displayed);
-        write_field_selection(*cur, displayed, clamped);
-      }
-    }
+        write_field_text, [](WidgetField& dst) { return WidgetSelectionIo{dst}; });
+  }
+
+  /// Composition ended without committing text: applies a `selection_gen` deferred meanwhile.
+  static void composition_cancelled(WidgetField& f) {
+    nv::text_input::replay_pending_selection(f.selection, WidgetSelectionIo{f});
   }
 
   void on_selection_changed(WidgetField& f) {
     if (f.host == nullptr || f.composing || f.in_ime || f.control.writing() || !f.listens_selection_change) return;
     const std::string displayed = read_field_text(f);
+    if (displayed != f.reported_text) return;  // the coming `Change` carries this selection
     const auto sel = read_field_selection(f, displayed);
     if (!f.selection.on_host_selection(sel)) return;
     (void)f.host->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
-                                       nv::text_input::make_selection_payload(sel));
+                                       nv::text_input::encode_selection_payload(sel));
   }
 
   void on_submit(WidgetField& f) {
@@ -499,6 +487,8 @@ void NvTextInputWidgetBase<Base>::inputMethodEvent(QInputMethodEvent* event) {
   } else if (!field_->composing && (commits || std::exchange(field_->pending_change_after_compose, false))) {
     field_->owner->on_text_edited(*field_);
     if (self.isNull() || field_ == nullptr) return;
+  } else if (was_composing && !now_composing) {
+    QtWidgetTextInputComponent::composition_cancelled(*field_);
   }
   if (was_composing && !now_composing) {
     field_->owner->sync_field_spans(*field_);
@@ -540,6 +530,7 @@ void NvTextInputWidgetBase<Base>::focusOutEvent(QFocusEvent* event) {
   const bool flush_pending = field_ != nullptr && std::exchange(field_->pending_change_after_compose, false);
   Base::focusOutEvent(event);
   if (self.isNull() || field_ == nullptr) return;
+  if (was_composing && !flush_pending) QtWidgetTextInputComponent::composition_cancelled(*field_);
   if (was_composing) {
     field_->owner->dispatch_composition(*field_, NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
     if (self.isNull() || field_ == nullptr) return;

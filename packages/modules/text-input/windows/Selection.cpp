@@ -4,7 +4,6 @@
 
 #if defined(_WIN32)
 
-#include <nv/host/utf16.hpp>
 #include <nv/text_input/offsets.hpp>
 #include <nv/text_input/selection.hpp>
 
@@ -17,6 +16,15 @@
 #include <string_view>
 
 namespace nv::text_input_windows {
+
+bool WinTextInputComponent::dispatch_a11y_change(uint32_t node_id, Field& f, const std::string& text,
+                                                 uint32_t caret_u8) {
+  // The caret travels on the `Change`, so the native notification that follows is not re-reported.
+  const nv::text_input::TextSelection caret{caret_u8, caret_u8};
+  f.selection.record_emitted(caret);
+  return host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE, text, 0u,
+                                          nv::text_input::encode_selection_payload(caret));
+}
 
 bool WinTextInputComponent::handle_a11y_action(nv::win::WinNativeSyncContext& ctx, uint32_t node_id,
                                                const nv::win::WinNativeA11yAction& action) {
@@ -33,51 +41,39 @@ bool WinTextInputComponent::handle_a11y_action(nv::win::WinNativeSyncContext& ct
       if (s.read_only) return true;
       const std::string val =
           multiline ? std::string(action.text) : nv::text_input::sanitize_single_line(action.text);
-      const auto end_u8 = static_cast<uint32_t>(val.size());
-      (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE, val, 0u,
-                                             nv::text_input::make_selection_payload(end_u8, end_u8));
+      (void)dispatch_a11y_change(node_id, it->second, val, static_cast<uint32_t>(val.size()));
       return true;
     }
     case nv::win::WinA11yActionKind::SetNumericValue:
       if (const std::string formatted = nv::text_input::format_numeric_value(action.numeric_value);
           !formatted.empty()) {
-        const auto end_u8 = static_cast<uint32_t>(formatted.size());
-        (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE,
-                                               formatted, 0u,
-                                               nv::text_input::make_selection_payload(end_u8, end_u8));
+        (void)dispatch_a11y_change(node_id, it->second, formatted, static_cast<uint32_t>(formatted.size()));
       }
       return true;
     case nv::win::WinA11yActionKind::ReplaceSelectedText: {
       if (s.read_only) return true;
       const std::string replacement =
           multiline ? std::string(action.text) : nv::text_input::sanitize_single_line(action.text);
-      const std::wstring wcur = host::utf8_to_wstring_lossy(s.value);
-      size_t lo = wcur.size(), hi = wcur.size();
-      const bool crlf = multiline && !it->second.is_rich;
-      if (HWND edit = it->second.hwnd; edit != nullptr && ::IsWindow(edit)) {
-        DWORD s0 = 0u, s1 = 0u;
-        ::SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&s0), reinterpret_cast<LPARAM>(&s1));
-        const size_t raw_lo = std::min(s0, s1), raw_hi = std::max(s0, s1);
-        lo = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_lo) : raw_lo, wcur.size());
-        hi = std::min(crlf ? nv::text_input::lf_utf16_offset_from_crlf(s.value, raw_hi) : raw_hi, wcur.size());
-      }
-      const std::wstring wrepl = host::utf8_to_wstring_lossy(replacement);
-      std::wstring wnext;
-      wnext.append(wcur.data(), lo);
-      wnext.append(wrepl);
-      wnext.append(wcur.data() + hi, wcur.size() - hi);
-      const std::string next_utf8 = host::wstring_to_utf8_or_empty(wnext);
-      const auto caret_u8 =
-          static_cast<uint32_t>(nv::text_input::utf16_offset_to_utf8_byte(next_utf8, lo + wrepl.size()));
+      // Replace within what the control shows, at its selection (`EM_EXGETSEL` on RichEdit, CRLF
+      // mapped on plain multiline `EDIT`); without a live control, append to the app's value.
+      const bool live = it->second.hwnd != nullptr && ::IsWindow(it->second.hwnd);
+      const std::string shown = live ? read_control_text_win32(it->second.hwnd) : s.value;
+      const auto end_u8 = static_cast<uint32_t>(shown.size());
+      const auto sel = live ? read_control_selection(it->second, shown).ordered()
+                            : nv::text_input::TextSelection{end_u8, end_u8};
+      std::string next = shown.substr(0u, sel.anchor);
+      next += replacement;
+      next.append(shown, sel.focus, std::string::npos);
+      const auto caret_u8 = static_cast<uint32_t>(sel.anchor + replacement.size());
       if (ctx.on_focus != nullptr) {
         if (!ctx.on_focus(ctx.window_user, node_id) || !comp_alive->load(std::memory_order_acquire) ||
-            !host_alive->load(std::memory_order_acquire) || host_ == nullptr ||
-            fields_.find(node_id) == fields_.end()) {
+            !host_alive->load(std::memory_order_acquire) || host_ == nullptr) {
           return true;
         }
       }
-      (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_CHANGE, next_utf8,
-                                             0u, nv::text_input::make_selection_payload(caret_u8, caret_u8));
+      if (const auto cur = fields_.find(node_id); cur != fields_.end()) {
+        (void)dispatch_a11y_change(node_id, cur->second, next, caret_u8);
+      }
       return true;
     }
     case nv::win::WinA11yActionKind::SetTextSelection: {
@@ -92,13 +88,12 @@ bool WinTextInputComponent::handle_a11y_action(nv::win::WinNativeSyncContext& ct
       if (const auto cur = fields_.find(node_id);
           cur != fields_.end() && cur->second.hwnd != nullptr && ::IsWindow(cur->second.hwnd)) {
         const std::string displayed = read_control_text_win32(cur->second.hwnd);
-        const auto clamped = nv::text_input::clamp_selection({a_u8, f_u8}, displayed);
-        apply_control_selection(cur->second, displayed, clamped);
+        apply_control_selection(cur->second, displayed, nv::text_input::clamp_text_selection(displayed, {a_u8, f_u8}));
         if (cur->second.snap.wants(NV_TEXT_INPUT_EVENT_SELECTION_CHANGE)) {
           const auto actual = read_control_selection(cur->second, displayed);
           if (cur->second.selection.on_host_selection(actual)) {
             (void)host_->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, node_id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
-                                              nv::text_input::make_selection_payload(actual));
+                                              nv::text_input::encode_selection_payload(actual));
           }
         }
       }
@@ -106,6 +101,19 @@ bool WinTextInputComponent::handle_a11y_action(nv::win::WinNativeSyncContext& ct
     }
     default: return false;
   }
+}
+
+std::string WinTextInputComponent::SelectionIo::text() const {
+  return f.hwnd != nullptr ? read_control_text_win32(f.hwnd) : std::string{};
+}
+
+nv::text_input::TextSelection WinTextInputComponent::SelectionIo::read(std::string_view displayed_lf) const {
+  return self.read_control_selection(f, displayed_lf);
+}
+
+void WinTextInputComponent::SelectionIo::write(std::string_view displayed_lf,
+                                               nv::text_input::TextSelection clamped) const {
+  self.apply_control_selection(f, displayed_lf, clamped);
 }
 
 nv::text_input::TextSelection WinTextInputComponent::read_control_selection(
@@ -147,13 +155,8 @@ void WinTextInputComponent::apply_control_selection(Field& f, std::string_view d
   }
 }
 
-void WinTextInputComponent::sync_controlled_selection(Field& f) {
-  if (f.hwnd == nullptr || f.composing) return;
-  if (!f.selection.should_apply(f.snap.selection_gen)) return;
-  const std::string displayed = read_control_text_win32(f.hwnd);
-  const auto clamped = nv::text_input::clamp_selection({f.snap.selection_start, f.snap.selection_end}, displayed);
-  apply_control_selection(f, displayed, clamped);
-  f.selection.record_applied(f.snap.selection_gen, read_control_selection(f, displayed));
+void WinTextInputComponent::composition_cancelled(Field& f) {
+  nv::text_input::replay_pending_selection(f.selection, selection_io(f));
 }
 
 void WinTextInputComponent::maybe_emit_selection_change(uint32_t id, HWND control) {
@@ -167,7 +170,7 @@ void WinTextInputComponent::maybe_emit_selection_change(uint32_t id, HWND contro
   const auto sel = read_control_selection(it->second, displayed);
   if (!it->second.selection.on_host_selection(sel)) return;
   (void)host_->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
-                                    nv::text_input::make_selection_payload(sel));
+                                    nv::text_input::encode_selection_payload(sel));
 }
 
 bool WinTextInputComponent::on_notify(LPARAM lparam) {

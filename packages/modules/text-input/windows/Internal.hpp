@@ -16,6 +16,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace nv::text_input_windows {
@@ -110,6 +111,16 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   void erase_field(uint32_t id);
 
 #if defined(_WIN32)
+  /// Selection I/O adapter (`nv::text_input` leaf steps) over a field's `EDIT` / `RICHEDIT50W`.
+  struct SelectionIo {
+    WinTextInputComponent& self;
+    Field& f;
+    [[nodiscard]] std::string text() const;
+    [[nodiscard]] nv::text_input::TextSelection read(std::string_view displayed_lf) const;
+    void write(std::string_view displayed_lf, nv::text_input::TextSelection clamped) const;
+  };
+  [[nodiscard]] SelectionIo selection_io(Field& f) noexcept { return SelectionIo{*this, f}; }
+
   void destroy_hwnd(Field& f) noexcept;
   [[nodiscard]] uint32_t node_of(HWND control) const noexcept;
   void create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure, bool wants_rich);
@@ -119,7 +130,8 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   [[nodiscard]] nv::text_input::TextSelection read_control_selection(const Field& f,
                                                                      std::string_view displayed_lf) const noexcept;
   void apply_control_selection(Field& f, std::string_view displayed_lf, nv::text_input::TextSelection clamped) noexcept;
-  void sync_controlled_selection(Field& f);
+  void composition_cancelled(Field& f);
+  bool dispatch_a11y_change(uint32_t node_id, Field& f, const std::string& text, uint32_t caret_u8);
   void maybe_emit_selection_change(uint32_t id, HWND control);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);

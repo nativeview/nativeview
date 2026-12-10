@@ -3,6 +3,7 @@
 
 #include <nv/text_input/gtk/component.hpp>
 
+#include <nv/text_input/controlled.hpp>
 #include <nv/text_input/offsets.hpp>
 #include <nv/text_input/selection.hpp>
 #include <nv/text_input/state.hpp>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -143,5 +145,106 @@ inline void write_gtk_selection(GtkWidget* widget, bool multiline, std::string_v
                                std::max(anchor_char, focus_char));
   }
 }
+
+/// A signal handler paired with the instance it is connected on.
+struct GtkSignal {
+  gpointer instance = nullptr;
+  gulong id = 0u;
+
+  void connect(gpointer target, const char* name, GCallback callback, gpointer data) {
+    instance = target;
+    id = g_signal_connect(target, name, callback, data);
+  }
+  void disconnect() noexcept {
+    if (id != 0u && instance != nullptr) g_signal_handler_disconnect(instance, id);
+    id = 0u;
+    instance = nullptr;
+  }
+  [[nodiscard]] bool connected() const noexcept { return id != 0u; }
+};
+
+/// Selection I/O adapter (`nv::text_input` leaf steps) over a `GtkEntry` / `GtkTextView`.
+struct GtkSelectionIo {
+  GtkWidget* widget;
+  bool multiline;
+  nv::text_input::ControlledText& control;
+
+  [[nodiscard]] std::string text() const { return read_widget_text(widget, multiline); }
+  [[nodiscard]] nv::text_input::TextSelection read(std::string_view displayed) const {
+    return read_gtk_selection(widget, multiline, displayed);
+  }
+  void write(std::string_view displayed, nv::text_input::TextSelection clamped) const {
+    const auto scope = control.host_write();
+    write_gtk_selection(widget, multiline, displayed, clamped);
+  }
+};
+
+/// Tracks a user edit of a `GtkEntry` between its delegate `GtkText`'s `insert-text` /
+/// `delete-text` and the `changed` that reports it.
+///
+/// `GtkText` emits `changed` before an inserting caller moves the caret past the inserted text
+/// (`gtk_editable_insert_text` + `set_position`), and its `notify::cursor-position` for a typed or
+/// pasted character fires before `changed` (`begin_change` freezes notifications until the edit
+/// ends). `EntryEditTrack` lets `changed` carry the true post-edit caret and keeps selection
+/// notifications raised mid-edit from being reported ahead of the `Change`.
+class EntryEditTrack {
+ public:
+  /// `insert-text` at char `position` (`ed` still shows the pre-insert text).
+  void on_insert(GtkEditable* ed, int position) {
+    begin(ed);
+    int start = 0, end = 0;
+    const bool has_selection = gtk_editable_get_selection_bounds(ed, &start, &end) != FALSE;
+    insert_at_caret_ = !has_selection && position == gtk_editable_get_position(ed);
+    insert_pos_ = position;
+    const char* now = gtk_editable_get_text(ed);  // after a preceding delete of the same edit
+    len_before_ = now != nullptr ? static_cast<int>(g_utf8_strlen(now, -1)) : 0;
+  }
+
+  /// `delete-text`: the caret `GtkText` leaves is already final when `changed` fires.
+  void on_delete(GtkEditable* ed) {
+    begin(ed);
+    insert_at_caret_ = false;
+  }
+
+  /// `true` while an edit has changed the text but its `changed` has not run yet (an edit that
+  /// left the text as it was, e.g. an insert into a full `max-length` entry, ends the tracking).
+  [[nodiscard]] bool edit_unreported(std::string_view shown) {
+    if (!active_) return false;
+    if (shown != base_) return true;
+    reset();
+    return false;
+  }
+
+  /// `changed`: the post-edit caret (char index) when the edit was an insertion at the caret.
+  [[nodiscard]] std::optional<int> take_caret(std::string_view shown) {
+    std::optional<int> caret;
+    if (active_ && insert_at_caret_) {
+      const int len_now = static_cast<int>(g_utf8_strlen(shown.data(), static_cast<gssize>(shown.size())));
+      caret = std::clamp(insert_pos_ + (len_now - len_before_), 0, len_now);
+    }
+    reset();
+    return caret;
+  }
+
+  void reset() noexcept {
+    active_ = false;
+    insert_at_caret_ = false;
+    base_.clear();
+  }
+
+ private:
+  void begin(GtkEditable* ed) {
+    if (active_) return;
+    active_ = true;
+    const char* raw = gtk_editable_get_text(ed);
+    base_ = raw != nullptr ? raw : "";
+  }
+
+  std::string base_;
+  int insert_pos_ = 0;
+  int len_before_ = 0;
+  bool insert_at_caret_ = false;
+  bool active_ = false;
+};
 
 }  // namespace nv::text_input_gtk

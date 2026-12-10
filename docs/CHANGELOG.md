@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Text-Input Selection Review Fixes: Desktop C++ Leaves (`packages/modules/text-input/{cxx,gtk,qt,windows}`)
+
+- **One selection path for every C++ leaf**: `ControlledSelection` keeps the unclamped `selection_gen` request, defers requests that arrive during IME composition (a committing edit supersedes them, a cancelled composition replays them), and the leaf steps `sync_controlled_selection` / `settle_edit_selection` / `replay_pending_selection` / `restore_selection` run through a small per-leaf selection I/O adapter. `dispatch_controlled_edit` now attaches the selection to `Change` and settles it after the edit verdict, so an app that rejects an edit while publishing `selection_gen` gets its selection on the written-back text instead of one clamped to the rejected text. `clamp_text_selection` / `encode_selection_payload` / `decode_selection_payload` in `offsets.hpp` are the only payload/clamp helpers.
+- **Programmatic writes**: after a host text write the widget's resulting caret becomes the echo baseline, so a user moving back to the previous offset is reported.
+- **GTK4**: `GtkEntry` edits carry the true post-insert caret on `Change` (tracked from the delegate `GtkText`'s `insert-text` / `delete-text`), and caret notifications raised mid-edit are not reported ahead of the `Change`. `GtkTextView` reports one `SelectionChange` per caret move (GTK moves both marks before `mark-set`).
+- **Qt 6**: `QPlainTextEdit` max-length truncation holds one host-write scope over the truncation and caret move (no re-entrant `SelectionChange` before `Change`, no unmount mid-edit); a paste's `cursorPositionChanged` that precedes `textChanged` is no longer reported ahead of the `Change`. Qt Quick is split into `Quick.cpp` (component / painting) and `QuickEdit.cpp` (editing / IME) behind `QuickItem.hpp`.
+- **Windows**: recreating a control (`EDIT` <-> `RICHEDIT50W`, multiline / secure toggles) writes the app's text into the new control and keeps the user's selection; UIA `ReplaceSelectedText` replaces at the control's own selection (`EM_EXGETSEL` on RichEdit, CRLF mapping on multiline `EDIT`), and UIA edits record the caret they report; focus loss during composition flushes a pending composed edit.
+- **Tests**: `cxx/tests/selection.cpp` (ASan + UBSan), GTK4 `text_input_selection.cpp` (IM-commit typing, inserts / deletes / replaced selections, one event per `GtkTextView` move, rejected edits, IME defer / replay), Qt Widgets `text_input_selection.cpp` + Qt Quick verdict / IME tests, and a Windows live-window `text_input_selection.cpp` (`EM_GETSEL` / `EM_EXGETSEL`, `EN_SELCHANGE`, CRLF, recreation).
+
+---
+
 ## Notification Tap Deep Links in `nativeview-router` (`packages/framework/router`, `packages/modules/notifications`)
 
 - **`drain::notification`**: `RouterProvider` / `Tabs` `.with_deep_links(config)` now also route notification taps. `poll_notification_events` reads `poll_events()` from Direct-FFI (`DirectNotificationsClient`) or `ServiceSlots` (`NotificationsService`); `drain_notification_routes` matches each `Clicked` / `Replied` event's `url` against the `DeepLinkConfig` (dismissals, URL-less, and unmatched events never route), bounded to `MAX_NOTIFICATION_PENDING_EVENTS`. The queue is the source of truth and `clicked` events only wake the drain, so cold-launch taps, taps queued while unbound, and live taps navigate exactly once regardless of duplicate wake-ups.

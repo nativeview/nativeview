@@ -9,7 +9,9 @@
 #include <nv/text_input/state.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <optional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,7 +29,9 @@ using nv::gtk::NvGtkHost;
 using nv::text_input::ControlledAnswer;
 using nv::text_input::ControlledSelection;
 using nv::text_input::ControlledText;
+using nv::text_input::SelectionRequest;
 using nv::text_input::TextInputSnapshot;
+using nv::text_input::TextSelection;
 
 class GtkTextInputComponent final : public GtkNativeViewComponent {
  public:
@@ -43,14 +47,12 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     bool listens_selection_change = false;
     uint32_t spans_res = 0u;
     AppliedGtkSpans spans;
-    gulong changed_handler = 0u;
-    gulong activate_handler = 0u;
-    gulong cursor_handler = 0u;
-    gulong bound_handler = 0u;
-    gulong realize_handler = 0u;
+    GtkSignal changed, activate, cursor, bound, realize;
+    GtkSignal inserted, deleted;  // on the `GtkEntry`'s delegate `GtkText`
     GtkIMContext* im_context = nullptr;
     ControlledText text;
     ControlledSelection selection;
+    EntryEditTrack edit;
     std::string preedit;
     bool composing = false;
     bool pending_change_after_compose = false;
@@ -106,17 +108,19 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       field->multiline = multiline;
       if (multiline) {
         GtkTextBuffer* buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
-        field->changed_handler =
-            g_signal_connect(buf, "changed", host::to_gcallback(&on_buffer_changed), field.get());
-        field->cursor_handler =
-            g_signal_connect(buf, "mark-set", host::to_gcallback(&on_buffer_mark_set), field.get());
+        field->changed.connect(buf, "changed", host::to_gcallback(&on_buffer_changed), field.get());
+        field->cursor.connect(buf, "mark-set", host::to_gcallback(&on_buffer_mark_set), field.get());
       } else {
-        field->changed_handler = g_signal_connect(w, "changed", host::to_gcallback(&on_entry_changed), field.get());
-        field->activate_handler = g_signal_connect(w, "activate", host::to_gcallback(&on_entry_activate), field.get());
-        field->cursor_handler =
-            g_signal_connect(w, "notify::cursor-position", host::to_gcallback(&on_entry_selection), field.get());
-        field->bound_handler =
-            g_signal_connect(w, "notify::selection-bound", host::to_gcallback(&on_entry_selection), field.get());
+        field->changed.connect(w, "changed", host::to_gcallback(&on_entry_changed), field.get());
+        field->activate.connect(w, "activate", host::to_gcallback(&on_entry_activate), field.get());
+        field->cursor.connect(w, "notify::cursor-position", host::to_gcallback(&on_entry_selection), field.get());
+        field->bound.connect(w, "notify::selection-bound", host::to_gcallback(&on_entry_selection), field.get());
+        // User edits run on the delegate `GtkText` (typing, paste, IME commit) or are forwarded
+        // to it (`gtk_editable_insert_text` on the entry), so it sees every insert/delete.
+        if (GtkEditable* del = gtk_editable_get_delegate(GTK_EDITABLE(w)); del != nullptr) {
+          field->inserted.connect(del, "insert-text", host::to_gcallback(&on_delegate_insert), field.get());
+          field->deleted.connect(del, "delete-text", host::to_gcallback(&on_delegate_delete), field.get());
+        }
       }
       attach_im_context(*field);
       by_widget_[w] = field.get();
@@ -195,24 +199,19 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
         }
       }
 
-      if (!f.composing && !f.preedit_ended_awaiting_commit) {
-        if (f.text.app_published_with_gen_lazy(snap.value, snap.value_gen,
-                                               [&] { return read_widget_text(f.widget, f.multiline); })) {
-          const auto write = f.text.host_write();
-          write_widget_text(f.widget, f.multiline, snap.value);
-        }
-        if (f.selection.should_apply(snap.selection_gen)) {
-          const std::string displayed = read_widget_text(f.widget, f.multiline);
-          const auto clamped =
-              nv::text_input::clamp_selection({snap.selection_start, snap.selection_end}, displayed);
-          {
-            const auto write = f.text.host_write();
-            write_gtk_selection(f.widget, f.multiline, displayed, clamped);
-          }
-          f.selection.record_applied(snap.selection_gen, read_gtk_selection(f.widget, f.multiline, displayed));
-        }
-        sync_field_spans(f);
+      const bool composing = f.composing || f.preedit_ended_awaiting_commit;
+      bool written = false;
+      if (!composing && f.text.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] {
+            return read_widget_text(f.widget, f.multiline);
+          })) {
+        const auto write = f.text.host_write();
+        write_widget_text(f.widget, f.multiline, snap.value);
+        written = true;
       }
+      nv::text_input::sync_controlled_selection(
+          f.selection, SelectionRequest{snap.selection_gen, {snap.selection_start, snap.selection_end}},
+          composing, written, selection_io(f));
+      if (!composing) sync_field_spans(f);
     }
   }
 
@@ -234,6 +233,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
         std::exchange(f->composing, false) || std::exchange(f->preedit_ended_awaiting_commit, false);
     const bool flush_edit = std::exchange(f->pending_change_after_compose, false);
     f->preedit.clear();
+    if (was_composing && !flush_edit) nv::text_input::replay_pending_selection(f->selection, selection_io(*f));
     if (!was_composing || ctx.host == nullptr) return;
     if (ctx.host->is_syncing()) {
       NvGtkHost* h = ctx.host;
@@ -248,7 +248,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
                                               NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
     if (!alive->load(std::memory_order_acquire)) return;
     if (Field* cur = find_by_id(id)) {
-      if (flush_edit) edit_text(*cur);
+      if (flush_edit) edit_text(*cur, std::nullopt);
       if (alive->load(std::memory_order_acquire)) {
         if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
       }
@@ -297,33 +297,15 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   void disconnect_signals(Field& f) noexcept {
-    if (f.realize_handler != 0u && f.widget != nullptr) {
-      g_signal_handler_disconnect(f.widget, f.realize_handler);
-      f.realize_handler = 0u;
-    }
     if (f.im_context != nullptr) {
       g_signal_handlers_disconnect_by_data(f.im_context, &f);
       g_object_unref(f.im_context);
       f.im_context = nullptr;
     }
-    if (f.changed_handler != 0u && f.widget != nullptr) {
-      GObject* source = f.multiline ? G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(f.widget))) : G_OBJECT(f.widget);
-      g_signal_handler_disconnect(source, f.changed_handler);
-      f.changed_handler = 0u;
+    for (GtkSignal* sig : {&f.changed, &f.activate, &f.cursor, &f.bound, &f.realize, &f.inserted, &f.deleted}) {
+      sig->disconnect();
     }
-    if (f.cursor_handler != 0u && f.widget != nullptr) {
-      GObject* source = f.multiline ? G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(f.widget))) : G_OBJECT(f.widget);
-      g_signal_handler_disconnect(source, f.cursor_handler);
-      f.cursor_handler = 0u;
-    }
-    if (f.bound_handler != 0u && f.widget != nullptr) {
-      g_signal_handler_disconnect(f.widget, f.bound_handler);
-      f.bound_handler = 0u;
-    }
-    if (f.activate_handler != 0u && f.widget != nullptr) {
-      g_signal_handler_disconnect(f.widget, f.activate_handler);
-      f.activate_handler = 0u;
-    }
+    f.edit.reset();
     f.composing = false;
     f.pending_change_after_compose = false;
     f.preedit_ended_awaiting_commit = false;
@@ -353,15 +335,10 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     if (f.im_context != nullptr || f.widget == nullptr) return;
     GtkIMContext* im = find_widget_im_context(f.widget, f.multiline);
     if (im == nullptr) {
-      if (f.realize_handler == 0u) {
-        f.realize_handler = g_signal_connect(f.widget, "realize", host::to_gcallback(&on_realize), &f);
-      }
+      if (!f.realize.connected()) f.realize.connect(f.widget, "realize", host::to_gcallback(&on_realize), &f);
       return;
     }
-    if (f.realize_handler != 0u) {
-      g_signal_handler_disconnect(f.widget, f.realize_handler);
-      f.realize_handler = 0u;
-    }
+    f.realize.disconnect();
     f.im_context = GTK_IM_CONTEXT(g_object_ref(im));
     g_signal_connect(f.im_context, "preedit-start", host::to_gcallback(&on_im_preedit_start), &f);
     g_signal_connect(f.im_context, "preedit-changed", host::to_gcallback(&on_im_preedit_changed), &f);
@@ -369,39 +346,38 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     g_signal_connect(f.im_context, "commit", host::to_gcallback(&on_im_commit), &f);
   }
 
-  void edit_text(Field& f) {
+  [[nodiscard]] static GtkSelectionIo selection_io(Field& f) noexcept {
+    return GtkSelectionIo{f.widget, f.multiline, f.text};
+  }
+
+  /// Dispatches `Change` for the widget's text with the post-edit selection (`caret_chars`: the
+  /// caret an insertion leaves, known before `GtkText` moves it).
+  void edit_text(Field& f, std::optional<int> caret_chars) {
     if (f.host == nullptr) return;
     const std::string current = read_widget_text(f.widget, f.multiline);
-    const auto sel = read_gtk_selection(f.widget, f.multiline, current);
-    f.selection.record_emitted(sel);
-    const auto sel_payload = nv::text_input::make_selection_payload(sel);
-    const uint32_t prev_sel_gen = f.selection.last_selection_gen();
+    TextSelection sel = read_gtk_selection(f.widget, f.multiline, current);
+    if (caret_chars) {
+      const auto caret = static_cast<uint32_t>(
+          nv::text_input::char_index_to_utf8_byte(current, static_cast<size_t>(*caret_chars)));
+      sel = TextSelection{caret, caret};
+    }
     const uint32_t id = f.id;
     NvGtkHost* host = f.host;
     const auto alive = host->alive_token();
-    const auto res = nv::text_input::dispatch_controlled_edit<Field>(
-        f.text, current,
-        [&](std::string_view sent) {
-          return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
-                                                 NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u, sel_payload);
+    (void)nv::text_input::dispatch_controlled_edit<Field>(
+        f, f.text, f.selection, current, sel,
+        [&](std::string_view sent, const std::array<uint32_t, 6>& payload) {
+          return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u,
+                                                 payload);
         },
         [&]() -> ControlledAnswer<Field> {
           if (!alive->load(std::memory_order_acquire) || host->is_paired()) return {};
           Field* cur = find_by_id(id);
           if (cur == nullptr) return {};
-          return {cur, &cur->text, cur->text.app_value()};
+          return {cur, &cur->text, &cur->selection, cur->text.app_value()};
         },
-        [](Field& dst, std::string_view value) { write_widget_text(dst.widget, dst.multiline, value); });
-    if (res.written && alive->load(std::memory_order_acquire)) {
-      if (Field* cur = find_by_id(id);
-          cur != nullptr && cur->selection.last_selection_gen() != prev_sel_gen &&
-          cur->selection.last_selection_gen() != 0u) {
-        const std::string displayed = read_widget_text(cur->widget, cur->multiline);
-        const auto clamped = nv::text_input::clamp_selection(cur->selection.last_selection(), displayed);
-        const auto write = cur->text.host_write();
-        write_gtk_selection(cur->widget, cur->multiline, displayed, clamped);
-      }
-    }
+        [](Field& dst, std::string_view value) { write_widget_text(dst.widget, dst.multiline, value); },
+        &selection_io);
   }
 
   void handle_selection_changed(Field& f) {
@@ -410,23 +386,25 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       return;
     }
     const std::string displayed = read_widget_text(f.widget, f.multiline);
+    if (f.edit.edit_unreported(displayed)) return;  // the coming `Change` carries this selection
     const auto sel = read_gtk_selection(f.widget, f.multiline, displayed);
     if (!f.selection.on_host_selection(sel)) return;
     (void)f.host->dispatch_table_event(NV_TABLE_TEXT_INPUT_KEY, f.id, NV_TEXT_INPUT_EVENT_SELECTION_CHANGE,
-                                       nv::text_input::make_selection_payload(sel));
+                                       nv::text_input::encode_selection_payload(sel));
   }
 
   void flush_pending_preedit_end(uint32_t id) {
     Field* f = find_by_id(id);
     if (f == nullptr || !std::exchange(f->preedit_ended_awaiting_commit, false)) return;
     const bool flush_edit = std::exchange(f->pending_change_after_compose, false);
+    if (!flush_edit) nv::text_input::replay_pending_selection(f->selection, selection_io(*f));  // cancelled
     NvGtkHost* host = f->host;
     if (host == nullptr) return;
     const auto alive = host->alive_token();
     (void)host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
     if (!alive->load(std::memory_order_acquire)) return;
     if (Field* cur = find_by_id(id)) {
-      if (flush_edit) edit_text(*cur);
+      if (flush_edit) edit_text(*cur, std::nullopt);
       if (alive->load(std::memory_order_acquire)) {
         if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
       }
@@ -434,12 +412,14 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   }
 
   void handle_changed(Field& f) {
+    const std::optional<int> caret =
+        f.multiline ? std::nullopt : f.edit.take_caret(read_widget_text(f.widget, f.multiline));
     if (f.text.writing()) return;
     if (f.composing || f.preedit_ended_awaiting_commit) {
-      f.pending_change_after_compose = true;
+      f.pending_change_after_compose = true;  // the caret is final by the time the commit flushes
       return;
     }
-    edit_text(f);
+    edit_text(f, caret);
   }
 
   void handle_activate(Field& f) {
@@ -543,6 +523,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     const uint32_t id = f.id;
     const bool flush_edit = std::exchange(f.pending_change_after_compose, false);
     f.preedit.clear();
+    if (!flush_edit) nv::text_input::replay_pending_selection(f.selection, selection_io(f));  // nothing committed
     NvGtkHost* host = f.host;
     if (host == nullptr) return;
     const auto alive = host->alive_token();
@@ -551,7 +532,7 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
                                           NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
     if (!alive->load(std::memory_order_acquire)) return;
     if (Field* cur = find_by_id(id)) {
-      if (flush_edit) edit_text(*cur);
+      if (flush_edit) edit_text(*cur, std::nullopt);
       if (alive->load(std::memory_order_acquire)) {
         if (Field* cur2 = find_by_id(id)) sync_field_spans(*cur2);
       }
@@ -565,6 +546,14 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
   static void on_buffer_changed(GtkTextBuffer*, gpointer data) {
     auto* f = static_cast<Field*>(data);
     f->owner->handle_changed(*f);
+  }
+  static void on_delegate_insert(GtkEditable* ed, const char*, int, int* position, gpointer data) {
+    auto* f = static_cast<Field*>(data);
+    if (!f->text.writing() && position != nullptr) f->edit.on_insert(ed, *position);
+  }
+  static void on_delegate_delete(GtkEditable* ed, int, int, gpointer data) {
+    auto* f = static_cast<Field*>(data);
+    if (!f->text.writing()) f->edit.on_delete(ed);
   }
   static void on_entry_activate(GtkEntry*, gpointer data) {
     auto* f = static_cast<Field*>(data);

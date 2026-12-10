@@ -13,7 +13,7 @@ if(NOT TARGET nv_text_input_qt)
   set(_sources Widget.cpp Spans.cpp)
   set(_libs nv::text_input_cxx Qt6::Widgets)
   if(TARGET Qt6::Quick)
-    list(APPEND _sources Quick.cpp)
+    list(APPEND _sources Quick.cpp QuickEdit.cpp)
     list(APPEND _libs Qt6::Quick)
   endif()
 

@@ -15,7 +15,9 @@
 #include <richedit.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -138,8 +140,12 @@ void WinTextInputComponent::sync_native_children(WinNativeSyncContext& ctx, NvWi
     const bool secure = f.snap.effective_secure();
     const bool wants_rich = !secure && f.snap.spans_res != 0u && ensure_richedit_loaded();
     bool restore_focus = false;
+    std::optional<nv::text_input::TextSelection> carried_selection;
     if (f.hwnd != nullptr && (f.multiline != multiline || f.secure != secure || (!f.is_rich && wants_rich))) {
+      // Recreating the control (`EDIT` <-> `RICHEDIT50W`, multiline / secure toggles) keeps the
+      // user's caret: the new control gets the app's text from `update_hwnd`, then this selection.
       restore_focus = (::GetFocus() == f.hwnd);
+      carried_selection = read_control_selection(f, read_control_text_win32(f.hwnd));
       destroy_hwnd(f);
       tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
     }
@@ -149,6 +155,7 @@ void WinTextInputComponent::sync_native_children(WinNativeSyncContext& ctx, NvWi
     if (f.hwnd != nullptr) {
       tree.set_native_view_handle(id, WinNativeViewHandle{f.hwnd});
       update_hwnd(id, f, *v, *frame, safe_scale);
+      if (carried_selection) nv::text_input::restore_selection(f.selection, *carried_selection, selection_io(f));
       if (restore_focus) ::SetFocus(f.hwnd);
     }
   }
@@ -211,6 +218,8 @@ void WinTextInputComponent::destroy_hwnd(Field& f) noexcept {
   f.props_synced = false;
   f.is_rich = false;
   f.placement.reset();
+  // A new control starts empty: the next sync writes the app's value into it.
+  f.control = nv::text_input::ControlledText{};
 }
 
 uint32_t WinTextInputComponent::node_of(HWND control) const noexcept {
@@ -251,7 +260,9 @@ void WinTextInputComponent::update_hwnd(uint32_t node_id, Field& f, const WinNod
     ::SetWindowTextW(f.hwnd, to_control_text(f.snap.value).c_str());
     text_written = true;
   }
-  if (!f.composing) sync_controlled_selection(f);
+  nv::text_input::sync_controlled_selection(
+      f.selection, nv::text_input::SelectionRequest{f.snap.selection_gen, {f.snap.selection_start, f.snap.selection_end}},
+      f.composing, text_written, selection_io(f));
   if (!f.is_rich && f.placeholder != f.snap.placeholder) {
     f.placeholder = f.snap.placeholder;
     const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
@@ -341,19 +352,16 @@ void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
   if (host_ == nullptr) return;
   const auto it = fields_.find(id);
   if (it == fields_.end() || it->second.control.writing()) return;
+  Field& f = it->second;
   const std::string current = read_control_text_win32(control);
-  const auto sel = read_control_selection(it->second, current);
-  it->second.selection.record_emitted(sel);
-  const auto sel_payload = nv::text_input::make_selection_payload(sel);
-  const uint32_t prev_sel_gen = it->second.selection.last_selection_gen();
   NvWinHost* const host = host_;
   const auto host_alive = host->alive_token();
   const auto comp_alive = alive_;
-  const auto res = nv::text_input::dispatch_controlled_edit<Field>(
-      it->second.control, current,
-      [host, id, sel_payload](std::string_view sent) {
+  (void)nv::text_input::dispatch_controlled_edit<Field>(
+      f, f.control, f.selection, current, read_control_selection(f, current),
+      [host, id](std::string_view sent, const std::array<uint32_t, 6>& payload) {
         return host->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id, NV_TEXT_INPUT_EVENT_CHANGE, sent, 0u,
-                                               sel_payload);
+                                               payload);
       },
       [this, id, host, host_alive, comp_alive]() -> ControlledAnswer<Field> {
         if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) ||
@@ -362,23 +370,14 @@ void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {
         }
         const auto cur = fields_.find(id);
         if (cur == fields_.end() || cur->second.hwnd == nullptr) return {};
-        return {&cur->second, &cur->second.control, cur->second.snap.value};
+        return {&cur->second, &cur->second.control, &cur->second.selection, cur->second.snap.value};
       },
       [](Field& field, std::string_view value) {
         ::SetWindowTextW(field.hwnd, to_control_text(value).c_str());
         const int end = ::GetWindowTextLengthW(field.hwnd);
         ::SendMessageW(field.hwnd, EM_SETSEL, static_cast<WPARAM>(end), static_cast<LPARAM>(end));
-      });
-  if (res.written && comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire)) {
-    if (const auto cur = fields_.find(id);
-        cur != fields_.end() && cur->second.hwnd != nullptr &&
-        cur->second.selection.last_selection_gen() != prev_sel_gen &&
-        cur->second.selection.last_selection_gen() != 0u) {
-      const std::string displayed = read_control_text_win32(cur->second.hwnd);
-      const auto clamped = nv::text_input::clamp_selection(cur->second.selection.last_selection(), displayed);
-      apply_control_selection(cur->second, displayed, clamped);
-    }
-  }
+      },
+      [this](Field& field) { return selection_io(field); });
 }
 
 bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
@@ -400,20 +399,20 @@ bool WinTextInputComponent::on_command(WPARAM wparam, LPARAM lparam) {
       return true;
     case EN_SETFOCUS: (void)host_->dispatch_focus(id, true); return true;
     case EN_KILLFOCUS: {
-      bool ended_compose = false;
       if (f.composing) {
         f.composing = false;
-        f.pending_change_after_compose = false;
-        ended_compose = true;
+        const bool pending = std::exchange(f.pending_change_after_compose, false);
+        if (!pending) composition_cancelled(f);
         (void)host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-        if (!comp_alive->load(std::memory_order_acquire) || !host_alive->load(std::memory_order_acquire) ||
-            host_ == nullptr || fields_.find(id) == fields_.end()) {
-          return true;
-        }
-      }
-      if (ended_compose) {
-        if (const auto cur = fields_.find(id); cur != fields_.end()) sync_field_spans(id, cur->second);
+        const auto node_alive = [&] {
+          return comp_alive->load(std::memory_order_acquire) && host_alive->load(std::memory_order_acquire) &&
+                 host_ != nullptr && fields_.find(id) != fields_.end();
+        };
+        if (!node_alive()) return true;
+        if (pending) flush_controlled_change(id, control);  // the text the composition left behind
+        if (!node_alive()) return true;
+        sync_field_spans(id, fields_.at(id));
       }
       (void)host_->dispatch_focus(id, false);
       return true;
@@ -472,6 +471,7 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
           if (const auto cur = self->fields_.find(id); cur != self->fields_.end()) {
             const bool was_composing = std::exchange(cur->second.composing, false);
             const bool pending = std::exchange(cur->second.pending_change_after_compose, false);
+            if (!pending && committed.empty()) self->composition_cancelled(cur->second);
             if (was_composing) {
               (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                            NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed);
@@ -494,6 +494,7 @@ LRESULT CALLBACK WinTextInputComponent::control_proc(HWND hwnd, UINT msg, WPARAM
       if (const auto cur = self->fields_.find(id); cur != self->fields_.end() && cur->second.composing) {
         cur->second.composing = false;
         const bool pending = std::exchange(cur->second.pending_change_after_compose, false);
+        if (!pending) self->composition_cancelled(cur->second);
         (void)self->host_->dispatch_table_event_text(NV_TABLE_TEXT_INPUT_KEY, id,
                                                      NV_TEXT_INPUT_EVENT_COMPOSITION_END, {});
         if (node_alive() && pending) self->flush_controlled_change(id, hwnd);

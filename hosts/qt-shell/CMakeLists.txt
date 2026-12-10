@@ -37,6 +37,7 @@ add_executable(nv_qt_shell_test
   tests/lifecycle.cpp
   tests/rendering/input_scroll.cpp
   tests/controls/text_input_spans.cpp
+  tests/controls/text_input_selection.cpp
   tests/rendering/widget_top_layer.cpp
   tests/rendering/shadow.cpp
   tests/rendering/a11y_media.cpp

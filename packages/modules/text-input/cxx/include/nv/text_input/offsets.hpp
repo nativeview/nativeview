@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -209,6 +210,14 @@ struct TextSelection {
 /// Encodes `sel` into the 6-word inline event payload `[anchor, focus, 1, 0, 0, 0]`.
 [[nodiscard]] constexpr std::array<uint32_t, 6> encode_selection_payload(TextSelection sel) noexcept {
   return {sel.anchor, sel.focus, kTextInputEventSelectionPresent, 0u, 0u, 0u};
+}
+
+/// Decodes an explicit `TextSelection` from a 6-word inline event payload, returning `std::nullopt`
+/// when `payload[2] != kTextInputEventSelectionPresent`.
+[[nodiscard]] constexpr std::optional<TextSelection> decode_selection_payload(
+    const std::array<uint32_t, 6>& payload) noexcept {
+  if (payload[2u] != kTextInputEventSelectionPresent) return std::nullopt;
+  return TextSelection{payload[0u], payload[1u]};
 }
 
 /// Clamps both `anchor` and `focus` of `sel` down to valid UTF-8 scalar boundaries in `utf8`.

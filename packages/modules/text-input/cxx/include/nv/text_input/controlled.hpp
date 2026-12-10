@@ -162,9 +162,10 @@ class ControlledText {
 /// A controlled field re-found after a `Change` dispatch, with the app's current value.
 template <class Field>
 struct ControlledAnswer {
-  Field* field = nullptr;          // null: the field is gone, or the app answers asynchronously
-  ControlledText* text = nullptr;  // `field`'s controller
-  std::string_view value;          // the app's value now (republished or kept)
+  Field* field = nullptr;                  // null: the field is gone, or the app answers asynchronously
+  ControlledText* text = nullptr;          // `field`'s text controller
+  ControlledSelection* selection = nullptr;  // `field`'s selection controller
+  std::string_view value;                  // the app's value now (republished or kept)
   std::optional<uint32_t> value_gen = std::nullopt;  // optional explicit reset generation counter
 };
 
@@ -176,31 +177,43 @@ struct ControlledEdit {
   bool written = false;     // the app transformed or rejected the edit: its value was written back
 };
 
-/// The shared controlled-edit path for a native field showing `current` after a change
-/// notification:
-///  1. `text.user_edited(current)`: host writes and repeats are not edits;
-///  2. `dispatch(sent)` sends `Change` and pumps. It may destroy the field (the app removes the
-///     input), so neither `text` nor `current` is touched afterwards;
-///  3. `refind()` returns the field by node id as a `ControlledAnswer` (null when gone, or when
+/// The shared controlled-edit path for `field` showing `current` with post-edit selection `sel`
+/// after a native change notification:
+///  1. a selection request deferred during composition is superseded by the edit
+///     (`ControlledSelection::consume_pending`); a no-op edit replays it instead;
+///  2. `text.user_edited(current)`: host writes and repeats are not edits;
+///  3. `dispatch(sent, payload)` sends `Change` with `sel` attached and pumps. It may destroy the
+///     field (the app removes the input), so neither `field`, `text`, `selection` nor `current`
+///     is touched afterwards;
+///  4. `refind()` returns the field by node id as a `ControlledAnswer` (null when gone, or when
 ///     the app answers asynchronously: a paired client);
-///  4. a transformed or rejected edit (`ControlledText::app_answered`) is written back through
-///     `write(field, value)`, inside a `HostWrite` scope.
-template <class Field, class Dispatch, class Refind, class Write>
-ControlledEdit dispatch_controlled_edit(ControlledText& text, std::string_view current, Dispatch&& dispatch,
-                                        Refind&& refind, Write&& write) {
+///  5. a transformed or rejected edit (`ControlledText::app_answered`) is written back through
+///     `write(field, value)` inside a `HostWrite` scope, then the selection settles against the
+///     final text (`settle_edit_selection`) through `selection_io(field)`.
+template <class Field, class Dispatch, class Refind, class Write, class SelectionIo>
+ControlledEdit dispatch_controlled_edit(Field& field, ControlledText& text, ControlledSelection& selection,
+                                        std::string_view current, TextSelection sel, Dispatch&& dispatch,
+                                        Refind&& refind, Write&& write, SelectionIo&& selection_io) {
   ControlledEdit out;
-  if (!text.user_edited(current)) return out;
+  const auto superseded = selection.consume_pending();
+  const uint32_t prev_gen = selection.last_selection_gen();
+  if (!text.user_edited(current)) {
+    if (superseded) apply_selection_request(selection, *superseded, selection_io(field));
+    return out;
+  }
+  selection.record_emitted(sel);
   const std::string sent(current);  // `current` may view the field's own storage
   out.dispatched = true;
-  out.changed = dispatch(std::string_view(sent));
+  out.changed = dispatch(std::string_view(sent), encode_selection_payload(sel));
   const ControlledAnswer<Field> answer = refind();
-  if (answer.field == nullptr || answer.text == nullptr) return out;
+  if (answer.field == nullptr || answer.text == nullptr || answer.selection == nullptr) return out;
   out.alive = true;
   if (answer.text->app_answered(answer.value, answer.value_gen)) {
     const auto scope = answer.text->host_write();
     write(*answer.field, std::string_view(answer.text->app_value()));
     out.written = true;
   }
+  settle_edit_selection(*answer.selection, prev_gen, out.written, selection_io(*answer.field));
   return out;
 }
 
