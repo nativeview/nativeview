@@ -3,12 +3,14 @@ package io.github.nativeview.modules.svg;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.modules.svg.generated.NvSvgPicture;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
  * {@code nv.res.svg_picture} ({@code nv.svg}) driver over the generated {@link NvSvgPicture}
  * decoder, shared by Android Views ({@link NvSvgAndroidComponent}) and Jetpack Compose
- * ({@code NvSvgPainter}): it replays a picture onto a host {@link PathCanvas} and mirrors
- * {@code nativeview_svg::view_box_transform} and {@code VectorShape::effective_colors} exactly.
+ * ({@code NvSvgPainter}): it replays paths, gradients, stroke dashes, clips, and filter layers
+ * onto a host {@link PathCanvas} and mirrors {@code nativeview_svg::view_box_transform} and
+ * {@code VectorShape::effective_colors} exactly.
  *
  * <p>Reads are absolute and honour any {@link ByteBuffer#order}; a draw allocates only its small
  * replay state.
@@ -18,6 +20,20 @@ public final class SvgPicture {
 
     /** Resource kind of vector pictures ({@code nv.res.svg_picture}). */
     public static final Key64 KIND = NvSvgPicture.KIND;
+
+    /** Fixed upper bounds matching {@code packages/modules/svg/src/desc.rs}. */
+    public static final int MAX_GRADIENT_STOPS = 64;
+    public static final int MAX_DASH_INTERVALS = 32;
+    public static final int MAX_SCOPE_DEPTH = 32;
+
+    /** Gradient slot discriminants matching {@code GRADIENT_SLOT_FILL} / {@code GRADIENT_SLOT_STROKE}. */
+    public static final int GRADIENT_SLOT_FILL = 0;
+    public static final int GRADIENT_SLOT_STROKE = 1;
+
+    /** Gradient spread modes matching {@code SPREAD_PAD} / {@code SPREAD_REFLECT} / {@code SPREAD_REPEAT}. */
+    public static final int SPREAD_PAD = 0;
+    public static final int SPREAD_REFLECT = 1;
+    public static final int SPREAD_REPEAT = 2;
 
     /** {@code PaintPath.flags} bits single-sourced from {@link NvSvgPicture}. */
     public static final int PAINT_FILL = NvSvgPicture.PAINT_FILL;
@@ -53,6 +69,91 @@ public final class SvgPicture {
         return STROKE_JOIN_ROUND;
     }
 
+    public static int decodeSpreadMethod(int value) {
+        if (value == SPREAD_REFLECT) return SPREAD_REFLECT;
+        if (value == SPREAD_REPEAT) return SPREAD_REPEAT;
+        return SPREAD_PAD;
+    }
+
+    /** Linear or radial gradient paint server decoded from the picture stream. */
+    public static final class Gradient {
+        public enum Kind {
+            LINEAR,
+            RADIAL
+        }
+
+        public final Kind kind;
+        public final int spread;
+        public final float x1, y1, x2, y2;
+        public final float cx, cy, r, fx, fy, fr;
+        /** 6-float SVG affine matrix {@code [a, b, c, d, e, f]} ({@code x' = a*x + c*y + e, y' = b*x + d*y + f}). */
+        public final float[] transform;
+        /** Stop positions clamped to {@code [0, 1]} (length {@code stopCount}). */
+        public final float[] offsets;
+        /** Stop colors as Android ARGB ({@code 0xAARRGGBB}, length {@code stopCount}). */
+        public final int[] argbColors;
+        public final int stopCount;
+
+        public Gradient(
+                Kind kind, int spread,
+                float x1, float y1, float x2, float y2,
+                float cx, float cy, float r, float fx, float fy, float fr,
+                float[] transform, float[] offsets, int[] argbColors, int stopCount) {
+            this.kind = kind;
+            this.spread = spread;
+            this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
+            this.cx = cx; this.cy = cy; this.r = r; this.fx = fx; this.fy = fy; this.fr = fr;
+            this.transform = transform;
+            this.offsets = offsets;
+            this.argbColors = argbColors;
+            this.stopCount = stopCount;
+        }
+
+        public boolean isValid() { return stopCount >= 2; }
+
+        public boolean isIdentityTransform() {
+            return transform[0] == 1f && transform[1] == 0f && transform[2] == 0f
+                    && transform[3] == 1f && transform[4] == 0f && transform[5] == 0f;
+        }
+    }
+
+    /** Stroke dash pattern decoded from {@code StrokeDashPair} / {@code StrokeDashOffset}. */
+    public static final class StrokeDash {
+        public final float[] intervals;
+        public final int count;
+        public final float offset;
+
+        public StrokeDash(float[] intervals, int count, float offset) {
+            this.intervals = intervals;
+            this.count = count;
+            this.offset = offset;
+        }
+
+        public boolean isActive() { return count >= 2; }
+    }
+
+    /** Isolated compositing and filter layer parameters decoded from {@code PushLayer}. */
+    public static final class LayerSpec {
+        public final float opacity, blurSigma, shadowDx, shadowDy, shadowSigma;
+        /** Drop-shadow color as Android ARGB ({@code 0xAARRGGBB}). */
+        public final int shadowArgb;
+
+        public LayerSpec(float opacity, float blurSigma, float shadowDx, float shadowDy,
+                         float shadowSigma, int shadowArgb) {
+            this.opacity = Math.max(0f, Math.min(1f, Float.isFinite(opacity) ? opacity : 1f));
+            this.blurSigma = (Float.isFinite(blurSigma) && blurSigma > 0f) ? blurSigma : 0f;
+            this.shadowDx = Float.isFinite(shadowDx) ? shadowDx : 0f;
+            this.shadowDy = Float.isFinite(shadowDy) ? shadowDy : 0f;
+            this.shadowSigma = (Float.isFinite(shadowSigma) && shadowSigma > 0f) ? shadowSigma : 0f;
+            this.shadowArgb = shadowArgb;
+        }
+
+        public boolean hasOpacity() { return opacity < 1f; }
+        public boolean hasBlur() { return blurSigma > 0f; }
+        public boolean hasShadow() { return (shadowArgb >>> 24) != 0; }
+        public boolean isActive() { return hasOpacity() || hasBlur() || hasShadow(); }
+    }
+
     /**
      * {@code nativeview_svg::Paint::resolve} delegated to generated {@link NvSvgPicture#resolveTintedColor}.
      */
@@ -70,8 +171,8 @@ public final class SvgPicture {
         void transform(float scale, float translateX, float translateY);
 
         /**
-         * Transform with optional horizontal reflection about the target box (`mirror == true` sets
-         * `scaleX = -scale, translateX = width - ox`). Default delegates to the unmirrored form.
+         * Transform with optional horizontal reflection about the target box ({@code mirror == true}
+         * sets {@code scaleX = -scale, translateX = width - ox}). Default delegates to unmirrored.
          */
         default void transform(float scaleX, float scaleY, float translateX, float translateY) {
             transform(scaleY, translateX, translateY);
@@ -88,16 +189,40 @@ public final class SvgPicture {
         void close();
 
         /**
-         * Fills (when {@code fill}, with {@code evenOdd} or non-zero winding) then strokes (when
-         * {@code stroke}, with {@code strokeCap}/{@code strokeJoin}) the accumulated path, then
-         * starts a new one. Colors are ARGB ({@code 0xAARRGGBB}); called only for non-empty paths
-         * with a visible paint.
+         * Fills (when {@code fill}, using {@code fillGradient} if non-null or solid {@code fillArgb},
+         * with {@code evenOdd} or non-zero winding) then strokes (when {@code stroke}, using
+         * {@code strokeGradient} if non-null or solid {@code strokeArgb}, with {@code strokeWidth},
+         * {@code strokeCap}/{@code strokeJoin}, and optional {@code strokeDash}) the accumulated path,
+         * then starts a new one. Solid colors are ARGB ({@code 0xAARRGGBB}); called only for
+         * non-empty paths with at least one visible paint.
          */
-        void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float strokeWidth,
-                   int strokeCap, int strokeJoin);
+        void paint(
+                boolean fill,
+                int fillArgb,
+                Gradient fillGradient,
+                boolean evenOdd,
+                boolean stroke,
+                int strokeArgb,
+                Gradient strokeGradient,
+                float strokeWidth,
+                int strokeCap,
+                int strokeJoin,
+                StrokeDash strokeDash);
 
         /** Drops an accumulated path that paints nothing. */
         void reset();
+
+        /** Intersects the current clip with the accumulated path ({@code evenOdd} or non-zero) and resets it. */
+        void pushClip(boolean evenOdd);
+
+        /** Restores the clip saved by the matching {@link #pushClip(boolean)}. */
+        void popClip();
+
+        /** Pushes an isolated compositing/filter layer for subsequent drawing until {@link #popLayer()}. */
+        void pushLayer(LayerSpec spec);
+
+        /** Composites and pops the matching {@link #pushLayer(LayerSpec)}. */
+        void popLayer();
     }
 
     /**
@@ -144,7 +269,11 @@ public final class SvgPicture {
                                boolean hasTint, int tintRgba, boolean mirrorHorizontal, PathCanvas canvas) {
         if (NvSvgPicture.validate(buf, offset, length) != null) return false;
         final Replay replay = new Replay(canvas, width, height, hasTint, tintRgba, mirrorHorizontal);
-        NvSvgPicture.streamValidated(buf, offset, replay);
+        try {
+            NvSvgPicture.streamValidated(buf, offset, replay);
+        } finally {
+            replay.finish();
+        }
         return replay.drawable;
     }
 
@@ -160,7 +289,70 @@ public final class SvgPicture {
                 hasTint, tintRgba, mirrorHorizontal, canvas);
     }
 
+    private static final class GradientSlot {
+        boolean present;
+        Gradient.Kind kind = Gradient.Kind.LINEAR;
+        int spread = SPREAD_PAD;
+        float x1, y1, x2, y2;
+        float cx, cy, r, fx, fy, fr;
+        float a = 1f, b = 0f, c = 0f, d = 1f, e = 0f, f = 0f;
+        final float[] offsets = new float[MAX_GRADIENT_STOPS];
+        final int[] argbColors = new int[MAX_GRADIENT_STOPS];
+        int stopCount;
+
+        void reset() {
+            present = false;
+            stopCount = 0;
+        }
+
+        void beginLinear(int spread, float x1, float y1, float x2, float y2,
+                         float a, float b, float c, float d, float e, float f) {
+            this.present = true;
+            this.kind = Gradient.Kind.LINEAR;
+            this.spread = decodeSpreadMethod(spread);
+            this.x1 = x1; this.y1 = y1; this.x2 = x2; this.y2 = y2;
+            this.cx = this.cy = this.r = this.fx = this.fy = this.fr = 0f;
+            this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f;
+            this.stopCount = 0;
+        }
+
+        void beginRadial(int spread, float cx, float cy, float r, float fx, float fy, float fr,
+                         float a, float b, float c, float d, float e, float f) {
+            this.present = true;
+            this.kind = Gradient.Kind.RADIAL;
+            this.spread = decodeSpreadMethod(spread);
+            this.x1 = this.y1 = this.x2 = this.y2 = 0f;
+            this.cx = cx; this.cy = cy; this.r = r; this.fx = fx; this.fy = fy; this.fr = fr;
+            this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f;
+            this.stopCount = 0;
+        }
+
+        void addStop(float offset, int rgba) {
+            if (!present || stopCount >= MAX_GRADIENT_STOPS) return;
+            final float clamped = Math.max(0f, Math.min(1f, Float.isFinite(offset) ? offset : 0f));
+            offsets[stopCount] = clamped;
+            argbColors[stopCount] = argb(rgba);
+            stopCount++;
+        }
+
+        Gradient buildIfValid() {
+            if (!present || stopCount < 2) return null;
+            return new Gradient(
+                    kind,
+                    spread,
+                    x1, y1, x2, y2,
+                    cx, cy, r, fx, fy, fr,
+                    new float[] {a, b, c, d, e, f},
+                    Arrays.copyOf(offsets, stopCount),
+                    Arrays.copyOf(argbColors, stopCount),
+                    stopCount);
+        }
+    }
+
     private static final class Replay implements NvSvgPicture.Sink {
+        private static final byte SCOPE_CLIP = 1;
+        private static final byte SCOPE_LAYER = 2;
+
         private final PathCanvas canvas;
         private final float width;
         private final float height;
@@ -173,6 +365,15 @@ public final class SvgPicture {
         private boolean open;
         private float startX, startY, curX, curY;
 
+        private final GradientSlot fillSlot = new GradientSlot();
+        private final GradientSlot strokeSlot = new GradientSlot();
+        private int activeGradientSlot = -1;
+        private final float[] dashIntervals = new float[MAX_DASH_INTERVALS];
+        private int dashCount;
+        private float dashOffset;
+        private final byte[] scopeStack = new byte[MAX_SCOPE_DEPTH];
+        private int scopeDepth;
+
         Replay(PathCanvas canvas, float width, float height, boolean hasTint, int tint, boolean mirrorHorizontal) {
             this.canvas = canvas;
             this.width = width;
@@ -180,6 +381,14 @@ public final class SvgPicture {
             this.hasTint = hasTint;
             this.tint = tint;
             this.mirrorHorizontal = mirrorHorizontal;
+        }
+
+        private void resetPendingPaint() {
+            fillSlot.reset();
+            strokeSlot.reset();
+            activeGradientSlot = -1;
+            dashCount = 0;
+            dashOffset = 0f;
         }
 
         @Override
@@ -195,6 +404,7 @@ public final class SvgPicture {
 
         private boolean segment() {
             if (!drawable) return false;
+            activeGradientSlot = -1;
             hasPath = true;
             if (!open) {
                 open = true;
@@ -208,6 +418,7 @@ public final class SvgPicture {
         @Override
         public void onMoveTo(float x, float y) {
             if (!drawable) return;
+            activeGradientSlot = -1;
             hasPath = open = true;
             startX = curX = x;
             startY = curY = y;
@@ -240,7 +451,9 @@ public final class SvgPicture {
 
         @Override
         public void onClose() {
-            if (!drawable || !open) return;
+            if (!drawable) return;
+            activeGradientSlot = -1;
+            if (!open) return;
             canvas.close();
             open = false;
             curX = startX;
@@ -249,55 +462,162 @@ public final class SvgPicture {
 
         @Override
         public void onPaintPath(int flags, int fill, int stroke, float strokeWidth) {
-            if (!drawable || !hasPath) return;
+            if (!drawable || !hasPath) {
+                resetPendingPaint();
+                return;
+            }
             hasPath = open = false;
             curX = curY = 0f;
-            final boolean fills = (flags & PAINT_FILL) != 0;
-            final boolean strokes = (flags & PAINT_STROKE) != 0 && strokeWidth > 0f;
+
+            final boolean fillGradFlag = (flags & PAINT_FILL_GRADIENT) != 0;
+            final boolean strokeGradFlag = (flags & PAINT_STROKE_GRADIENT) != 0;
+            final Gradient fillGrad = fillGradFlag ? fillSlot.buildIfValid() : null;
+            final Gradient strokeGrad = (strokeGradFlag && strokeWidth > 0f) ? strokeSlot.buildIfValid() : null;
+            final boolean hasSolidFill = !fillGradFlag && (flags & PAINT_FILL) != 0;
+            final boolean hasSolidStroke = !strokeGradFlag && (flags & PAINT_STROKE) != 0 && strokeWidth > 0f;
+            final boolean fills = hasSolidFill || fillGrad != null;
+            final boolean strokes = hasSolidStroke || strokeGrad != null;
+            final StrokeDash dash = (strokes && dashCount >= 2)
+                    ? new StrokeDash(Arrays.copyOf(dashIntervals, dashCount), dashCount, dashOffset)
+                    : null;
+            resetPendingPaint();
+
             if (!fills && !strokes) {
                 canvas.reset();
                 return;
             }
-            canvas.paint(fills, argb(resolvePaint(fill, (flags & PAINT_FILL_CURRENT_COLOR) != 0, hasTint, tint)),
-                    (flags & PAINT_EVEN_ODD) != 0, strokes,
-                    argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint)), strokeWidth,
-                    decodeStrokeCap(flags), decodeStrokeJoin(flags));
+            final int fillArgb = hasSolidFill
+                    ? argb(resolvePaint(fill, (flags & PAINT_FILL_CURRENT_COLOR) != 0, hasTint, tint))
+                    : 0;
+            final int strokeArgb = hasSolidStroke
+                    ? argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint))
+                    : 0;
+            canvas.paint(
+                    fills,
+                    fillArgb,
+                    fillGrad,
+                    (flags & PAINT_EVEN_ODD) != 0,
+                    strokes,
+                    strokeArgb,
+                    strokeGrad,
+                    strokeWidth,
+                    decodeStrokeCap(flags),
+                    decodeStrokeJoin(flags),
+                    dash);
         }
 
         @Override
         public void onBeginLinearGradient(int slot, int spread, float x1, float y1, float x2, float y2,
-                                          float a, float b, float c, float d, float e, float f) {}
+                                          float a, float b, float c, float d, float e, float f) {
+            if (!drawable) return;
+            if (slot == GRADIENT_SLOT_FILL) {
+                fillSlot.beginLinear(spread, x1, y1, x2, y2, a, b, c, d, e, f);
+                activeGradientSlot = GRADIENT_SLOT_FILL;
+            } else if (slot == GRADIENT_SLOT_STROKE) {
+                strokeSlot.beginLinear(spread, x1, y1, x2, y2, a, b, c, d, e, f);
+                activeGradientSlot = GRADIENT_SLOT_STROKE;
+            } else {
+                activeGradientSlot = -1;
+            }
+        }
 
         @Override
         public void onBeginRadialGradient(int slot, int spread, float cx, float cy, float r,
                                           float fx, float fy, float fr,
-                                          float a, float b, float c, float d, float e, float f) {}
-
-        @Override
-        public void onGradientStop(float offset, int color) {}
-
-        @Override
-        public void onStrokeDashPair(float on, float off) {}
-
-        @Override
-        public void onStrokeDashOffset(float offset) {}
-
-        @Override
-        public void onPushClip(int evenOdd) {
-            if (!drawable || !hasPath) return;
-            hasPath = open = false;
-            curX = curY = 0f;
-            canvas.reset();
+                                          float a, float b, float c, float d, float e, float f) {
+            if (!drawable) return;
+            if (slot == GRADIENT_SLOT_FILL) {
+                fillSlot.beginRadial(spread, cx, cy, r, fx, fy, fr, a, b, c, d, e, f);
+                activeGradientSlot = GRADIENT_SLOT_FILL;
+            } else if (slot == GRADIENT_SLOT_STROKE) {
+                strokeSlot.beginRadial(spread, cx, cy, r, fx, fy, fr, a, b, c, d, e, f);
+                activeGradientSlot = GRADIENT_SLOT_STROKE;
+            } else {
+                activeGradientSlot = -1;
+            }
         }
 
         @Override
-        public void onPopClip() {}
+        public void onGradientStop(float offset, int color) {
+            if (!drawable) return;
+            if (activeGradientSlot == GRADIENT_SLOT_FILL) {
+                fillSlot.addStop(offset, color);
+            } else if (activeGradientSlot == GRADIENT_SLOT_STROKE) {
+                strokeSlot.addStop(offset, color);
+            }
+        }
+
+        @Override
+        public void onStrokeDashPair(float on, float off) {
+            if (!drawable) return;
+            activeGradientSlot = -1;
+            if (dashCount + 2 <= MAX_DASH_INTERVALS) {
+                dashIntervals[dashCount++] = on;
+                dashIntervals[dashCount++] = off;
+            }
+        }
+
+        @Override
+        public void onStrokeDashOffset(float offset) {
+            if (!drawable) return;
+            activeGradientSlot = -1;
+            dashOffset = offset;
+        }
+
+        @Override
+        public void onPushClip(int evenOdd) {
+            resetPendingPaint();
+            if (!drawable || !hasPath) return;
+            hasPath = open = false;
+            curX = curY = 0f;
+            if (scopeDepth < MAX_SCOPE_DEPTH) {
+                scopeStack[scopeDepth++] = SCOPE_CLIP;
+                canvas.pushClip(evenOdd != 0);
+            } else {
+                canvas.reset();
+            }
+        }
+
+        @Override
+        public void onPopClip() {
+            resetPendingPaint();
+            if (!drawable) return;
+            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_CLIP) {
+                scopeDepth--;
+                canvas.popClip();
+            }
+        }
 
         @Override
         public void onPushLayer(float opacity, float blurSigma, float shadowDx, float shadowDy,
-                                float shadowSigma, int shadowColor) {}
+                                float shadowSigma, int shadowColor) {
+            resetPendingPaint();
+            if (!drawable) return;
+            if (scopeDepth < MAX_SCOPE_DEPTH) {
+                scopeStack[scopeDepth++] = SCOPE_LAYER;
+                canvas.pushLayer(new LayerSpec(opacity, blurSigma, shadowDx, shadowDy, shadowSigma, argb(shadowColor)));
+            }
+        }
 
         @Override
-        public void onPopLayer() {}
+        public void onPopLayer() {
+            resetPendingPaint();
+            if (!drawable) return;
+            if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_LAYER) {
+                scopeDepth--;
+                canvas.popLayer();
+            }
+        }
+
+        void finish() {
+            while (scopeDepth > 0) {
+                final byte kind = scopeStack[--scopeDepth];
+                if (kind == SCOPE_CLIP) {
+                    canvas.popClip();
+                } else if (kind == SCOPE_LAYER) {
+                    canvas.popLayer();
+                }
+            }
+        }
     }
 }

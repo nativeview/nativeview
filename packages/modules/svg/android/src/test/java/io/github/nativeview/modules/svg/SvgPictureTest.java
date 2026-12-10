@@ -1,7 +1,10 @@
 package io.github.nativeview.modules.svg;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.nativeview.modules.svg.generated.NvSvgPicture;
@@ -11,12 +14,14 @@ import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
  * {@link SvgPicture}: the shared cross-host fixture ({@code packages/modules/svg/tests/fixtures})
- * replayed onto a recording {@link SvgPicture.PathCanvas}.
+ * and Figma illustration op-stream replayed onto a recording {@link SvgPicture.PathCanvas}.
  */
 class SvgPictureTest {
     private static Path fixturesDir() {
@@ -42,9 +47,43 @@ class SvgPictureTest {
         }
     }
 
+    private static final class PaintCall {
+        final boolean fill;
+        final int fillArgb;
+        final SvgPicture.Gradient fillGradient;
+        final boolean evenOdd;
+        final boolean stroke;
+        final int strokeArgb;
+        final SvgPicture.Gradient strokeGradient;
+        final float strokeWidth;
+        final int strokeCap;
+        final int strokeJoin;
+        final SvgPicture.StrokeDash strokeDash;
+
+        PaintCall(
+                boolean fill, int fillArgb, SvgPicture.Gradient fillGradient, boolean evenOdd,
+                boolean stroke, int strokeArgb, SvgPicture.Gradient strokeGradient,
+                float strokeWidth, int strokeCap, int strokeJoin, SvgPicture.StrokeDash strokeDash) {
+            this.fill = fill;
+            this.fillArgb = fillArgb;
+            this.fillGradient = fillGradient;
+            this.evenOdd = evenOdd;
+            this.stroke = stroke;
+            this.strokeArgb = strokeArgb;
+            this.strokeGradient = strokeGradient;
+            this.strokeWidth = strokeWidth;
+            this.strokeCap = strokeCap;
+            this.strokeJoin = strokeJoin;
+            this.strokeDash = strokeDash;
+        }
+    }
+
     private static final class Recorder implements SvgPicture.PathCanvas {
         final StringBuilder log = new StringBuilder();
         final StringBuilder paints = new StringBuilder();
+        final List<PaintCall> calls = new ArrayList<>();
+        final List<String> scopes = new ArrayList<>();
+        final List<SvgPicture.LayerSpec> pushedLayers = new ArrayList<>();
         float scaleX, scale, tx, ty;
         float lastMoveX = Float.NaN, lastMoveY = Float.NaN;
 
@@ -58,11 +97,45 @@ class SvgPictureTest {
         @Override public void reset() { log.append('_'); }
 
         @Override
-        public void paint(boolean fill, int fillArgb, boolean evenOdd, boolean stroke, int strokeArgb, float width,
-                          int strokeCap, int strokeJoin) {
+        public void paint(
+                boolean fill, int fillArgb, SvgPicture.Gradient fillGradient, boolean evenOdd,
+                boolean stroke, int strokeArgb, SvgPicture.Gradient strokeGradient, float width,
+                int strokeCap, int strokeJoin, SvgPicture.StrokeDash strokeDash) {
             log.append('|');
-            paints.append(fill ? String.format("F%08X%s", fillArgb, evenOdd ? "e" : "n") : "-")
-                    .append(stroke ? String.format("S%08X@%s", strokeArgb, width) : "-").append(';');
+            calls.add(new PaintCall(fill, fillArgb, fillGradient, evenOdd, stroke, strokeArgb,
+                    strokeGradient, width, strokeCap, strokeJoin, strokeDash));
+            paints.append(fill
+                    ? (fillGradient != null ? "FG" : String.format("F%08X%s", fillArgb, evenOdd ? "e" : "n"))
+                    : "-")
+                    .append(stroke
+                            ? (strokeGradient != null ? String.format("SG@%s", width) : String.format("S%08X@%s", strokeArgb, width))
+                            : "-")
+                    .append(';');
+        }
+
+        @Override
+        public void pushClip(boolean evenOdd) {
+            log.append(evenOdd ? '[' : '(');
+            scopes.add(evenOdd ? "pushClip:eo" : "pushClip:nz");
+        }
+
+        @Override
+        public void popClip() {
+            log.append(')');
+            scopes.add("popClip");
+        }
+
+        @Override
+        public void pushLayer(SvgPicture.LayerSpec spec) {
+            log.append('{');
+            scopes.add("pushLayer");
+            pushedLayers.add(spec);
+        }
+
+        @Override
+        public void popLayer() {
+            log.append('}');
+            scopes.add("popLayer");
         }
     }
 
@@ -182,5 +255,109 @@ class SvgPictureTest {
             p.putInt(NvSvgPicture.OP_PAINT_PATH).putInt(tc[0]).putInt(tc[1]).putInt(tc[2]).putFloat(1f);
             assertEquals(NvSvgPicture.Error.INVALID_FLAGS, NvSvgPicture.validate(p.array()));
         }
+    }
+
+    @Test
+    void replaysGradientsDashesClipsLayersWithStateIsolationAndUnwind() {
+        final byte[] bytes = new PictureBuilder(0f, 0f, 100f, 100f)
+                // Nested layer + nonzero & evenodd clips
+                .pushLayer(0.6f, 2.5f, 3f, 4f, 1.5f, PictureBuilder.rgba(10, 20, 30, 200))
+                .rect(10f, 10f, 80f, 80f)
+                .pushClip(false)
+                .rect(20f, 20f, 60f, 60f)
+                .pushClip(true)
+                // Shape 1: linear fill gradient + radial stroke gradient + stroke dash
+                .beginLinearGradient(
+                        SvgPicture.GRADIENT_SLOT_FILL, SvgPicture.SPREAD_REFLECT,
+                        0f, 0f, 100f, 0f,
+                        0f, 1f, -1f, 0f, 100f, 0f)
+                .stop(0f, PictureBuilder.rgba(255, 0, 0, 255))
+                .stop(0.5f, PictureBuilder.rgba(0, 255, 0, 128))
+                .stop(1f, PictureBuilder.rgba(0, 0, 255, 255))
+                .beginRadialGradient(
+                        SvgPicture.GRADIENT_SLOT_STROKE, SvgPicture.SPREAD_REPEAT,
+                        50f, 50f, 40f, 35f, 45f, 5f,
+                        1f, 0f, 0f, 1f, 0f, 0f)
+                .stop(0f, PictureBuilder.rgba(255, 255, 0, 255))
+                .stop(1f, PictureBuilder.rgba(0, 255, 255, 255))
+                .dashPair(8f, 4f)
+                .dashPair(2f, 4f)
+                .dashOffset(3.5f)
+                .rect(15f, 15f, 70f, 70f)
+                .paintPath(
+                        SvgPicture.PAINT_FILL | SvgPicture.PAINT_FILL_GRADIENT
+                                | SvgPicture.PAINT_STROKE | SvgPicture.PAINT_STROKE_GRADIENT,
+                        0, 0, 4f)
+                // Shape 2: plain solid fill + solid stroke (verifies zero state leakage)
+                .rect(0f, 0f, 10f, 10f)
+                .paintPath(
+                        SvgPicture.PAINT_FILL | SvgPicture.PAINT_STROKE,
+                        PictureBuilder.rgba(10, 20, 30, 255),
+                        PictureBuilder.rgba(40, 50, 60, 255),
+                        2f)
+                .popClip()
+                .popClip()
+                .popLayer()
+                .build();
+
+        final Recorder r = new Recorder();
+        assertTrue(SvgPicture.draw(bytes, 100f, 100f, false, 0, r));
+        assertEquals(2, r.calls.size());
+
+        // Verify Shape 1 gradients + dash
+        final PaintCall c1 = r.calls.get(0);
+        assertTrue(c1.fill);
+        assertNotNull(c1.fillGradient);
+        assertEquals(SvgPicture.Gradient.Kind.LINEAR, c1.fillGradient.kind);
+        assertEquals(SvgPicture.SPREAD_REFLECT, c1.fillGradient.spread);
+        assertEquals(3, c1.fillGradient.stopCount);
+        assertArrayEquals(new float[] {0f, 1f, -1f, 0f, 100f, 0f}, c1.fillGradient.transform, 1e-6f);
+        assertArrayEquals(new float[] {0f, 0.5f, 1f}, c1.fillGradient.offsets, 1e-6f);
+        assertArrayEquals(new int[] {0xFFFF0000, 0x8000FF00, 0xFF0000FF}, c1.fillGradient.argbColors);
+
+        assertTrue(c1.stroke);
+        assertNotNull(c1.strokeGradient);
+        assertEquals(SvgPicture.Gradient.Kind.RADIAL, c1.strokeGradient.kind);
+        assertEquals(SvgPicture.SPREAD_REPEAT, c1.strokeGradient.spread);
+        assertEquals(50f, c1.strokeGradient.cx);
+        assertEquals(40f, c1.strokeGradient.r);
+        assertEquals(35f, c1.strokeGradient.fx);
+        assertEquals(45f, c1.strokeGradient.fy);
+        assertEquals(5f, c1.strokeGradient.fr);
+        assertNotNull(c1.strokeDash);
+        assertEquals(4, c1.strokeDash.count);
+        assertArrayEquals(new float[] {8f, 4f, 2f, 4f}, c1.strokeDash.intervals, 1e-6f);
+        assertEquals(3.5f, c1.strokeDash.offset);
+
+        // Verify Shape 2 isolation
+        final PaintCall c2 = r.calls.get(1);
+        assertNull(c2.fillGradient);
+        assertNull(c2.strokeGradient);
+        assertNull(c2.strokeDash);
+        assertEquals(0xFF0A141E, c2.fillArgb);
+        assertEquals(0xFF28323C, c2.strokeArgb);
+
+        // Verify scopes & LayerSpec
+        assertEquals(List.of("pushLayer", "pushClip:nz", "pushClip:eo", "popClip", "popClip", "popLayer"), r.scopes);
+        assertEquals(1, r.pushedLayers.size());
+        final SvgPicture.LayerSpec layer = r.pushedLayers.get(0);
+        assertEquals(0.6f, layer.opacity, 1e-6f);
+        assertEquals(2.5f, layer.blurSigma, 1e-6f);
+        assertEquals(3f, layer.shadowDx, 1e-6f);
+        assertEquals(4f, layer.shadowDy, 1e-6f);
+        assertEquals(1.5f, layer.shadowSigma, 1e-6f);
+        assertEquals(0xC80A141E, layer.shadowArgb);
+
+        // Verify unclosed clip & layer scopes are automatically unwound in LIFO order
+        final byte[] unclosed = new PictureBuilder(0f, 0f, 100f, 100f)
+                .pushLayer(0.5f, 0f, 0f, 0f, 0f, 0)
+                .rect(0f, 0f, 50f, 50f)
+                .pushClip(true)
+                .rect(0f, 0f, 50f, 50f)
+                .paintPath(SvgPicture.PAINT_FILL, PictureBuilder.rgba(255, 0, 0, 255), 0, 0f)
+                .build();
+        final Recorder unwound = new Recorder();
+        assertTrue(SvgPicture.draw(unclosed, 100f, 100f, false, 0, unwound));
+        assertEquals(List.of("pushLayer", "pushClip:eo", "popClip", "popLayer"), unwound.scopes);
     }
 }
