@@ -138,6 +138,38 @@ void main() {
     expect(host.pendingRequestCount, 0);
   });
 
+  test('MemoryNotificationsHost reports foreground per activated action and kind', () {
+    final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
+    final client = NotificationsClient(host);
+    final req = notificationRequest(
+      'fg-1',
+      'New message',
+      url: 'myapp://chat/1',
+      actions: <NotificationAction>[
+        notificationButton('open', 'Open'),
+        notificationButton('archive', 'Archive', foreground: false),
+        notificationTextInput('reply', 'Reply', placeholder: 'Message'),
+        notificationTextInput('compose', 'Compose', placeholder: 'Message', foreground: true),
+      ],
+    );
+    for (final interact in <void Function()>[
+      () => host.simulateClick('fg-1'),
+      () => host.simulateClick('fg-1', actionIndex: 0),
+      () => host.simulateClick('fg-1', actionIndex: 1),
+      () => host.simulateReply('fg-1', 2, 'background reply'),
+      () => host.simulateReply('fg-1', 3, 'foreground reply'),
+      () => host.simulateDismiss('fg-1'),
+    ]) {
+      client.scheduleOrShow(req);
+      interact();
+    }
+    // Untracked notification: the action cannot be resolved, so it defaults to foreground.
+    host.simulateClick('gone', actionIndex: 1);
+    final polled = client.pollEvents();
+    expect(polled.map((e) => e.actionId), <String?>[null, 'open', 'archive', 'reply', 'compose', null, null]);
+    expect(polled.map((e) => e.foreground), <bool>[true, true, false, false, true, false, true]);
+  });
+
   test('MemoryNotificationsHost v2 scheduling, channels, badge, foreground policy, and push', () async {
     final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
     final client = NotificationsClient(host);

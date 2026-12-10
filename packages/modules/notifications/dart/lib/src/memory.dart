@@ -148,16 +148,19 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   }) {
     final request = _takeActive(id);
     final actions = request?.actions ?? const <NotificationAction>[];
+    final action = actionIndex != null && actionIndex < actions.length ? actions[actionIndex] : null;
     _pushBounded(
       _events,
       notificationEvent(
         kind,
         id,
-        actionId: actionIndex != null && actionIndex < actions.length ? actions[actionIndex].id : null,
+        actionId: action?.id,
         actionIndex: actionIndex,
         replyText: replyText,
         url: request?.url,
         data: request?.data ?? const <NotificationDataEntry>[],
+        // Body clicks open the app; untracked actions default to foreground like OS hosts.
+        foreground: action?.foreground ?? true,
       ),
       NvNotificationsPolicy.maxNotificationPendingEvents,
     );
@@ -174,14 +177,16 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   }
 
   /// Simulates the user clicking notification [id] (optionally action [actionIndex]); the event
-  /// carries the matched action id, deep-link url, and metadata of the delivered request.
+  /// carries the matched action id and `foreground` flag, deep-link url, and metadata of the
+  /// delivered request (body clicks are always foreground).
   void simulateClick(String id, {int? actionIndex}) {
     validateNotificationId(id);
     if (actionIndex != null) _validateActionIndex(actionIndex);
     _enqueueInteraction(NotificationEventKind.clicked, id, actionIndex);
   }
 
-  /// Simulates the user submitting inline reply [replyText] from action [actionIndex] of [id].
+  /// Simulates the user submitting inline reply [replyText] from action [actionIndex] of [id]
+  /// (`foreground` follows the text-input action, `false` by default).
   void simulateReply(String id, int actionIndex, String replyText) {
     validateNotificationId(id);
     _validateActionIndex(actionIndex);

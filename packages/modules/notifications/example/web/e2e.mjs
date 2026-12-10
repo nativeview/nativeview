@@ -238,12 +238,27 @@ async function main() {
     await step('action click relays clicked(actionId, actionIndex, url, data) once', async () => {
       assert.equal(await workerNotificationEvent(sw, 'notificationclick', 'order-42', 'open'), 'dispatched');
       const ev = await waitFor(page, `nv.events.find(([k, v]) => k === 'clicked' && v.id === 'order-42')`, 'clicked event');
-      assert.deepEqual(ev[1], { kind: 1, id: 'order-42', actionId: 'open', actionIndex: 0, replyText: null, url: '/orders/42', data: [{ key: 'order', value: '42' }], isRemote: false });
+      assert.deepEqual(ev[1], { kind: 1, id: 'order-42', actionId: 'open', actionIndex: 0, replyText: null, url: '/orders/42', data: [{ key: 'order', value: '42' }], isRemote: false, foreground: true });
       await sleep(300);
       assert.equal(await evalJs(page, `nv.events.filter(([k]) => k === 'clicked').length`), 1, 'de-duplicated');
       assert.deepEqual(await evalJs(page, `host.pollEvents().map((e) => e.actionId)`), ['open']);
       assert.equal(await shownNotification(page, 'order-42'), null, 'the worker closed it');
       assert.deepEqual(await evalJs(page, `host.listDelivered()`), []);
+    });
+
+    await step('background action click relays foreground: false', async () => {
+      await evalJs(page, `host.scheduleOrShow(${JSON.stringify(request('order-43', {
+        url: '/orders/43',
+        actions: [action('open', 'Open'), action('archive', 'Archive', false)],
+      }))}); true`);
+      assert.ok(await shownNotification(page, 'order-43'));
+      assert.equal(await workerNotificationEvent(sw, 'notificationclick', 'order-43', 'archive'), 'dispatched');
+      const ev = await waitFor(page, `nv.events.find(([k, v]) => k === 'clicked' && v.id === 'order-43')`, 'background click');
+      assert.equal(ev[1].actionId, 'archive');
+      assert.equal(ev[1].actionIndex, 1);
+      assert.equal(ev[1].foreground, false);
+      assert.deepEqual(await evalJs(page, `host.pollEvents().map((e) => [e.actionId, e.foreground])`), [['archive', false]]);
+      return 'foreground=false';
     });
 
     await step('close relays dismissed once', async () => {
@@ -270,6 +285,7 @@ async function main() {
       await workerNotificationEvent(sw, 'notificationclick', 'push-1', 'reply');
       const click = await waitFor(page, `nv.events.find(([k, v]) => k === 'clicked' && v.id === 'push-1')`, 'remote click');
       assert.equal(click[1].isRemote, true);
+      assert.equal(click[1].foreground, true, 'remote actions carry no background flag');
       assert.equal(click[1].actionId, 'reply');
       assert.equal(click[1].url, '/chat/9');
     });

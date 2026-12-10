@@ -162,7 +162,8 @@ fn data_summary(data: &[NotificationDataEntry]) -> String {
     format!("data {}", pairs.join(", "))
 }
 
-/// One event log row: `Replied chat-alex · action reply (#2) · reply "Sure" · url … · data …`.
+/// One event log row: `Replied chat-alex · action reply (#2) · reply "Sure" · url … · data … ·
+/// background` (`background` marks actions handled without opening the app).
 #[must_use]
 pub fn format_event_record(rec: &NotificationEventRecord) -> String {
     let verb = match rec.kind {
@@ -185,6 +186,9 @@ pub fn format_event_record(rec: &NotificationEventRecord) -> String {
     }
     if !rec.data.is_empty() {
         parts.push(data_summary(&rec.data));
+    }
+    if !rec.foreground && rec.kind != NotificationEventKind::Dismissed {
+        parts.push("background".to_owned());
     }
     if rec.is_remote {
         parts.push("remote".to_owned());

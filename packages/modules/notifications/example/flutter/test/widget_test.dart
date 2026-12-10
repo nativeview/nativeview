@@ -107,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       _textContaining('Replied notif-1 · action reply (#2) · reply "On my way" · url showcase://builds/1 · '
-          'data build=1, branch=main'),
+          'data build=1, branch=main · background'),
       findsOneWidget,
     );
 
@@ -123,7 +123,10 @@ void main() {
     await _tap(tester, find.byKey(const Key('preset-chat')));
     expect(find.byKey(const Key('delivered-chat-alex')), findsOneWidget);
     await _tap(tester, find.byKey(const Key('sim-click-chat-alex')));
-    expect(_textContaining('Clicked chat-alex · action like (#0) · url showcase://chat/alex · data thread=alex'),
+    // `like` is a background action: the log marks it so taps that stay put are visible.
+    expect(
+        _textContaining('Clicked chat-alex · action like (#0) · url showcase://chat/alex · data thread=alex · '
+            'background'),
         findsOneWidget);
 
     await _tap(tester, find.byKey(const Key('preset-chat')));

@@ -9,8 +9,8 @@
  *   and shows it unless it is data-only (`silent` or no `title`) or the foreground policy hides
  *   banners while a page is visible;
  * - `notificationclick`: closes the notification, focuses an open window (or opens `url`; actions
- *   with `foreground: false` do neither), and relays the click (with `actionId` / `actionIndex`,
- *   or a `replied` event with the text Chromium reports for a `type: 'text'` action) to that
+ *   with `foreground: false` do neither), and relays the click (with `actionId` / `actionIndex` /
+ *   `foreground`, or a `replied` event with the text Chromium reports for a `type: 'text'` action) to that
  *   window only, keeping it in a handoff until the page's host claims or acknowledges it so a tab
  *   opened by the click (cold launch) still sees it;
  * - `notificationclose`: relays `dismissed` to open pages;
@@ -30,7 +30,8 @@
  * }} Client
  * @typedef {{ waitUntil(p: Promise<unknown>): void }} Extendable
  * @typedef {Extendable & { data: { json(): unknown, text(): string } | null }} PushEvt
- * @typedef {Extendable & { notification: Notification, action: string, reply?: string | null }} NotificationEvt
+ * @typedef {Notification & { actions?: readonly { action: string, type?: string }[] }} ShownNotification
+ * @typedef {Extendable & { notification: ShownNotification, action: string, reply?: string | null }} NotificationEvt
  * @typedef {Extendable & { newSubscription?: PushSubscription | null, oldSubscription?: PushSubscription | null }} SubscriptionEvt
  * @typedef {Extendable & { data: any, source: Client | null }} MessageEvt
  * @typedef {{
@@ -337,8 +338,11 @@
     const d = notification.data ?? {};
     const actionIds = Array.isArray(d.nvActions) ? d.nvActions : [];
     const index = action ? actionIds.indexOf(action) : -1;
-    // Chromium answers a `type: 'text'` action with the typed text (`NotificationEvent.reply`).
-    const reply = action && typeof event.reply === 'string' ? event.reply : null;
+    // Chromium answers a `type: 'text'` action with the typed text (`NotificationEvent.reply`); it
+    // reports `reply: ''` for every other click, so only text actions count as replies.
+    const textAction = action !== '' && (notification.actions ?? []).some((a) => a.action === action && a.type === 'text');
+    const reply = textAction && typeof event.reply === 'string' ? event.reply : null;
+    const background = Array.isArray(d.nvBackground) && action !== '' && d.nvBackground.includes(action);
     const record = {
       kind: reply === null ? EVENT_CLICKED : EVENT_REPLIED,
       id: d.nvId ?? notification.tag,
@@ -348,8 +352,8 @@
       url: d.nvUrl ?? null,
       data: d.nvData ?? [],
       isRemote: d.nvRemote === true,
+      foreground: !background,
     };
-    const background = Array.isArray(d.nvBackground) && action !== '' && d.nvBackground.includes(action);
     const msg = envelope('event', { record });
     const held = holdForHandoff(msg);
     // Only the window the click lands in gets it (every tab acting on one tap would repeat it).
@@ -363,7 +367,7 @@
   const onClose = (event) => {
     /** @type {any} */
     const d = event.notification.data ?? {};
-    const record = { kind: EVENT_DISMISSED, id: d.nvId ?? event.notification.tag, isRemote: d.nvRemote === true };
+    const record = { kind: EVENT_DISMISSED, id: d.nvId ?? event.notification.tag, isRemote: d.nvRemote === true, foreground: false };
     return broadcast(envelope('event', { record }));
   };
 

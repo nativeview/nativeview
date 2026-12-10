@@ -454,6 +454,7 @@ class WebNotificationsHost {
         url: clicked ? request.url : null,
         data: clicked ? request.data : [],
         isRemote: false,
+        foreground: clicked, // In-page notifications only report body clicks.
       });
     };
     notif.onclick = () => settle(EVENT_CLICKED);

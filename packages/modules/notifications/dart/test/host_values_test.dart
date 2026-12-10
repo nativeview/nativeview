@@ -29,6 +29,15 @@ void main() {
       validateNotificationEvent(
           notificationEvent(NotificationEventKind.replied, 'chat-1', replyText: ''));
       validateNotificationEvent(notificationEvent(NotificationEventKind.dismissed, 'chat-1'));
+      // Background actions and replies are well-formed (`foreground: false`).
+      validateNotificationEvent(notificationEvent(
+        NotificationEventKind.replied,
+        'chat-1',
+        actionId: 'reply',
+        actionIndex: 0,
+        replyText: 'later',
+        foreground: false,
+      ));
       validateNotificationEvent(
           notificationEvent(NotificationEventKind.clicked, 'chat-1', actionId: 'open'));
     });
@@ -57,6 +66,7 @@ void main() {
         notificationEvent(NotificationEventKind.dismissed, 'ok', actionIndex: 0),
         notificationEvent(NotificationEventKind.dismissed, 'ok', url: 'myapp://x'),
         notificationEvent(NotificationEventKind.dismissed, 'ok', data: data),
+        notificationEvent(NotificationEventKind.dismissed, 'ok', foreground: true),
         notificationEvent(
           NotificationEventKind.clicked,
           'ok',

@@ -50,6 +50,7 @@ void main() {
       url: 'myapp://chat/1',
       data: const <NotificationDataEntry>[NotificationDataEntry(key: 'thread', value: '42')],
       isRemote: true,
+      foreground: false,
     );
     source.send(nvNotificationsEventClicked, wire(reply.encodeWire));
     source.send(nvNotificationsEventDismissed, 'chat-2');
@@ -70,6 +71,7 @@ void main() {
 
     expect(clicked.single.event.replyText, 'On my way');
     expect(clicked.single.event.isRemote, isTrue);
+    expect(clicked.single.event.foreground, isFalse, reason: 'background reply survives the wire');
     expect(clicked.single.event.data.single.value, '42');
     expect(dismissed.single.id, 'chat-2');
     expect(tokens.single.registration.token, 'a1b2c3');
@@ -108,6 +110,10 @@ void main() {
         nvNotificationsEventClicked,
         wire(notificationEvent(NotificationEventKind.dismissed, 'x', actionId: 'open').encodeWire),
       ],
+      <Object?>[
+        nvNotificationsEventClicked,
+        wire(notificationEvent(NotificationEventKind.dismissed, 'x', foreground: true).encodeWire),
+      ],
       <Object?>[nvNotificationsEventDismissed, 'bad id'],
       <Object?>[nvNotificationsEventPushTokenChanged, wire(const PushRegistration(
         transport: PushTransportKind.apns,
@@ -125,7 +131,7 @@ void main() {
 
     int codec(List<DirectException> errors) =>
         errors.where((e) => e.statusCode == ModStatus.codec.code).length;
-    expect(codec(clickedErrors), 3);
+    expect(codec(clickedErrors), 4);
     expect(codec(dismissedErrors), 1);
     expect(codec(tokenErrors), 1);
     expect(unroutable, hasLength(3), reason: 'events without a known name go to onAsyncError');

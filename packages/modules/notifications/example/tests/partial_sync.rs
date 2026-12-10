@@ -111,7 +111,7 @@ fn drained_events_and_successful_refresh_parts_survive_failing_queries() {
     h.press("action-poll-events");
     assert_eq!(
         h.text_of("notifications-events-readout"),
-        "Dismissed chat-alex\nClicked chat-alex · action like (#0) · url showcase://chat/alex · data thread=alex",
+        "Dismissed chat-alex\nClicked chat-alex · action like (#0) · url showcase://chat/alex · data thread=alex · background",
         "events drained before a failing list query must still be logged"
     );
     assert_eq!(h.text_of("notifications-status-readout"), "Status: IoError");

@@ -57,19 +57,21 @@ NotificationAction notificationButton(
       submitLabel: null,
     );
 
-/// Inline text-reply action (`UNTextInputNotificationAction` / Android `RemoteInput`).
+/// Inline text-reply action (`UNTextInputNotificationAction` / Android `RemoteInput`), handled in
+/// the background by default; set [foreground] `true` to open the app on submit.
 NotificationAction notificationTextInput(
   String id,
   String label, {
   required String placeholder,
   String submitLabel = 'Send',
+  bool foreground = false,
 }) =>
     NotificationAction(
       id: id,
       label: label,
       kind: NotificationActionKind.textInput,
       destructive: false,
-      foreground: false,
+      foreground: foreground,
       inputPlaceholder: placeholder,
       submitLabel: submitLabel,
     );
@@ -96,7 +98,8 @@ NotificationChannelSpec notificationChannel(
       groupId: groupId,
     );
 
-/// Event record with optional action/reply/url/data fields defaulted to empty.
+/// Event record with optional action/reply/url/data fields defaulted to empty. [foreground]
+/// defaults to `true` for clicks and replies and `false` for dismissals.
 NotificationEventRecord notificationEvent(
   NotificationEventKind kind,
   String id, {
@@ -106,6 +109,7 @@ NotificationEventRecord notificationEvent(
   String? url,
   List<NotificationDataEntry> data = const <NotificationDataEntry>[],
   bool isRemote = false,
+  bool? foreground,
 }) =>
     NotificationEventRecord(
       kind: kind,
@@ -116,6 +120,7 @@ NotificationEventRecord notificationEvent(
       url: url,
       data: data,
       isRemote: isRemote,
+      foreground: foreground ?? kind != NotificationEventKind.dismissed,
     );
 
 /// Push registration configuration (all fields optional).

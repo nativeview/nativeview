@@ -222,7 +222,7 @@ fn v2_surface_roundtrips_through_the_showcase() {
         "Push push-1 · title \"Inbox\" · silent · url showcase://inbox · data unread=2\n\
          Dismissed sync-done\n\
          Clicked order-1042 · action track (#0) · url showcase://orders/1042 · data order=1042, carrier=DHL\n\
-         Replied chat-alex · action reply (#2) · reply \"On my way\" · url showcase://chat/alex · data thread=alex"
+         Replied chat-alex · action reply (#2) · reply \"On my way\" · url showcase://chat/alex · data thread=alex · background"
     );
     assert_eq!(h.text_of("badge-events-count"), "Events: 4");
     assert_eq!(

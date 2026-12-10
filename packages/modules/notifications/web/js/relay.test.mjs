@@ -23,7 +23,7 @@ import {
   settle,
 } from './fixtures.mjs';
 import { bytesToBase64Url, whenActive } from './push.js';
-import { CHANNEL } from './sw_bridge.js';
+import { CHANNEL, eventRecordOf } from './sw_bridge.js';
 
 afterEach(cleanup);
 
@@ -277,4 +277,20 @@ test('whenActive settles for workers that activated or died before it listened',
   assert.equal(await whenActive(/** @type {any} */ (r1)), r1);
   await assert.rejects(() => whenActive(/** @type {any} */ (reg(worker('redundant')))), /redundant/);
   await assert.rejects(() => whenActive(/** @type {any} */ ({ active: null, installing: null, waiting: null })), /no installing worker/);
+});
+
+test('worker event records normalize `foreground` per kind', () => {
+  const base = { id: 'n-1', url: '/chat/1', data: [], isRemote: false };
+  const fg = (raw) => eventRecordOf({ ...base, ...raw })?.foreground;
+  // Body clicks always open the app, even when the worker omitted or cleared the flag.
+  assert.equal(fg({ kind: 1 }), true);
+  assert.equal(fg({ kind: 1, foreground: false }), true);
+  // Actions and replies follow the delivered action's flag.
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: true }), true);
+  assert.equal(fg({ kind: 1, actionId: 'archive', actionIndex: 1, foreground: false }), false);
+  assert.equal(fg({ kind: 3, actionId: 'reply', actionIndex: 2, replyText: 'ok', foreground: false }), false);
+  assert.equal(fg({ kind: 3, actionId: 'reply', actionIndex: 2, replyText: 'ok', foreground: true }), true);
+  // Only a literal `true` counts; dismissals never are foreground.
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: 1 }), false);
+  assert.equal(fg({ kind: 2, foreground: true }), false);
 });

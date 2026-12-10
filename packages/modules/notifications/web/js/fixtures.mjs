@@ -127,7 +127,7 @@ export function action(id, label = id, overrides = {}) {
 }
 
 export function eventRecord(kind, id, overrides = {}) {
-  return { kind, id, actionId: null, actionIndex: null, replyText: null, url: null, data: [], isRemote: false, ...overrides };
+  return { kind, id, actionId: null, actionIndex: null, replyText: null, url: null, data: [], isRemote: false, foreground: kind !== 2, ...overrides };
 }
 
 /** In-memory `BroadcastChannel`: delivers a clone to every other open instance of the name. */

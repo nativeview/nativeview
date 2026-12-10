@@ -194,7 +194,8 @@ test('worker clicks reach only the focused window once (BroadcastChannel + postM
   const second = visibleNotifications(env)[0];
   await worker.dispatch('notificationclick', { notification: second, action: 'mute' });
   assert.equal(env.pageClient.focusCalls, 1);
-  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'msg-2', { actionId: 'mute', actionIndex: 1 })]);
+  // A `foreground: false` action reports a background activation (the router stays put).
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'msg-2', { actionId: 'mute', actionIndex: 1, foreground: false })]);
 
   // Body click: no action id / index.
   host.scheduleOrShow(sampleReq('msg-3'));
@@ -236,6 +237,11 @@ test('text-input actions become inline reply fields and replies arrive sanitized
   await settle();
   await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: '', reply: 'x' });
   assert.deepEqual(host.pollEvents(), [eventRecord(1, 'r-3')]);
+  // Chromium reports `reply: ''` on button clicks too: a button action stays a click.
+  host.scheduleOrShow(sampleReq('r-4', { actions: [action('open', 'Open')] }));
+  await settle();
+  await worker.dispatch('notificationclick', { notification: visibleNotifications(env)[0], action: 'open', reply: '' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(1, 'r-4', { actionId: 'open', actionIndex: 0 })]);
 });
 
 test('dismissals broadcast on both channels arrive exactly once', async () => {
@@ -381,7 +387,8 @@ test('the page bridge ignores foreign traffic and bounds hostile worker payloads
   assert.equal(msg.data.length, P.maxNotificationDataEntries);
   assert.equal(msg.data[0].value.length, P.maxNotificationDataValueBytes);
   assert.equal(msg.receivedUnixMs > 0n, true);
-  assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null })]);
+  // An action click the worker did not mark `foreground` stays background.
+  assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null, foreground: false })]);
 });
 
 test('dispose closes the BroadcastChannel and detaches listeners; worker notifications stay', async () => {

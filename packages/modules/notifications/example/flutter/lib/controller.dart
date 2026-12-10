@@ -40,6 +40,7 @@ final class LoggedNotificationEvent {
       if (e.replyText != null) 'reply "${e.replyText}"',
       if (e.url != null) 'url ${e.url}',
       if (e.data.isNotEmpty) _data(e.data),
+      if (!e.foreground && e.kind != NotificationEventKind.dismissed) 'background',
       if (e.isRemote) 'remote',
     ]);
   }

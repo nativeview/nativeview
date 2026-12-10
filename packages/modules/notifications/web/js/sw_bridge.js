@@ -64,6 +64,8 @@ export function eventRecordOf(raw) {
     url: clicked ? linkOf(raw.url) : null,
     data: clicked ? boundedData(raw.data) : [],
     isRemote: raw.isRemote === true,
+    // Dismissals never open the app; body clicks always do; actions follow their own flag.
+    foreground: clicked && (raw.foreground === true || (kind === EVENT_CLICKED && actionId === null)),
   };
 }
 

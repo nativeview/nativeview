@@ -149,6 +149,7 @@ void main() {
       replyText: 'ship it',
       url: 'app://deploys/42',
       data: const <NotificationDataEntry>[NotificationDataEntry(key: 'k', value: 'v')],
+      foreground: false,
     );
     final recWireW = WireWriter();
     rec.encodeWire(recWireW);
@@ -161,12 +162,14 @@ void main() {
     expect(recFromWire.replyText, 'ship it');
     expect(recFromWire.data.single.key, 'k');
     expect(recFromWire.isRemote, isFalse);
+    expect(recFromWire.foreground, isFalse);
 
     final recBinW = BinWriter();
     rec.encodeBin(recBinW);
     final recFromBin = NotificationEventRecord.decodeBin(BinReader(recBinW.toBytes()));
     expect(recFromBin.id, 'deploy-42');
     expect(recFromBin.replyText, 'ship it');
+    expect(recFromBin.foreground, isFalse);
 
     final clickedEv = NotificationsClickedEvent(event: rec);
     final decodedClick = NotificationsClickedEvent.decodeWire(clickedEv.encodeWire());

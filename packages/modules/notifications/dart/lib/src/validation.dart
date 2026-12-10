@@ -301,7 +301,7 @@ void validatePushMessage(PushMessageRecord message) {
 
 /// Validates a [NotificationEventRecord] produced by a host: a valid `id`, and action, reply, url,
 /// and metadata fields that are well-formed and present only on the kinds that carry them
-/// (dismissals carry the id only; `replyText` belongs to replies).
+/// (dismissals carry the id only and are never `foreground`; `replyText` belongs to replies).
 void validateNotificationEvent(NotificationEventRecord event) {
   validateNotificationId(event.id);
   final isDismiss = event.kind == NotificationEventKind.dismissed;
@@ -323,6 +323,7 @@ void validateNotificationEvent(NotificationEventRecord event) {
     validateNotificationUrl(url);
   }
   if (isDismiss && event.data.isNotEmpty) _invalid('dismiss event must not carry data');
+  if (isDismiss && event.foreground) _invalid('dismiss event must not be foreground');
   validateNotificationData(event.data);
 }
 
