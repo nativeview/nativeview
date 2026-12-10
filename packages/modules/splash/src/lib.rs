@@ -4,9 +4,25 @@
 //! and exit-transition policy ([`contract`]), deterministic [`MemorySplash`] for headless tests,
 //! ergonomic [`SplashError`] and [`SplashHandle`] helpers, and optional `nativeview-view`
 //! integration ([`SplashHandoff`], [`provide_splash`], [`use_splash`]) behind `feature = "view"`.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use std::sync::Arc;
+//! use nativeview_splash::{MemorySplash, SplashExit, SplashHandle, SplashState};
+//!
+//! let mem = Arc::new(MemorySplash::new());
+//! let splash = SplashHandle::new(mem.clone());
+//!
+//! splash.prevent_auto_hide().unwrap();
+//! assert_eq!(splash.state().unwrap(), SplashState::Visible);
+//!
+//! splash.hide(SplashExit::fade(240)).unwrap();
+//! assert_eq!(splash.state().unwrap(), SplashState::Hidden);
+//! assert_eq!(mem.last_exit(), Some(SplashExit::fade(240)));
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 /// Shared splash configuration policy (`SPLASH_POLICY`) and contract validation rules.
