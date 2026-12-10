@@ -190,7 +190,7 @@ recipe! {
             status_bar,
         },
         base: {
-            root: "flex flex-col w-full min-w-0 rounded-md border border-border bg-surface",
+            root: "flex flex-col w-full min-w-0 overflow-hidden rounded-md border border-border bg-surface",
             toolbar: "flex flex-row flex-wrap w-full items-center justify-between gap-1.5 px-2 py-1.5 bg-subtle",
             toolbar_group: "flex flex-row flex-wrap items-center gap-1",
             mode_group: "flex flex-row items-center gap-1",
