@@ -88,6 +88,39 @@ fn commit_follows_progress_and_velocity_thresholds() {
     assert!(c.commits(0.9, -599.0));
     let strict = c.commit_progress(0.8).commit_velocity(2_000.0);
     assert!(!strict.commits(0.7, 1_999.0) && strict.commits(0.8, 0.0) && strict.commits(0.0, 2_000.0));
+    // NaN thresholds fall back to the defaults; negative ones count as 0.
+    let nan = c.commit_progress(f32::NAN).commit_velocity(f32::NAN);
+    assert_eq!([0.3, 0.45, 0.9].map(|p| nan.commits(p, 0.0)), [false, true, true]);
+    assert!(nan.commits(0.0, 600.0) && !nan.commits(0.9, -600.0));
+    let negative = c.commit_progress(-1.0).commit_velocity(-50.0);
+    assert!(negative.commits(0.0, 0.0), "progress 0 reaches a 0 threshold");
+    assert!(!negative.commits(0.9, -1.0), "any outward motion cancels at a 0 velocity threshold");
+}
+
+#[test]
+fn a_new_contact_releases_a_stuck_swipe_and_active_without_began_starts_in_place() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (a, r) = (Rc::clone(&log), Rc::clone(&log));
+    let mut c = EdgeSwipeScrubController::new(EdgeSwipeScrubConfig::new(KEY, ScreenEdge::LEFT))
+        .on_activate(move || a.borrow_mut().push("activate".to_string()))
+        .on_release(move |commit| r.borrow_mut().push(format!("release {commit}")));
+    // A host that never sends `Began`: the drift is measured from the first `Active`.
+    let first = run(&mut c, &[
+        event(P::Active, [40.0, 200.0], ScreenEdge::LEFT, 30.0, 0.0),
+        event(P::Update, [100.0, 230.0], ScreenEdge::LEFT, 90.0, 0.0),
+    ]);
+    assert_eq!(first, [scrub(0.1, (0.0, 0.0)), scrub(0.3, (0.0, 30.0))]);
+    // Its end is lost; the next contact's `Began` releases it before starting over.
+    let second = run(&mut c, &[
+        event(P::Began, [2.0, 50.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [32.0, 60.0], ScreenEdge::LEFT, 30.0, 0.0),
+        event(P::End, [32.0, 60.0], ScreenEdge::LEFT, 30.0, 0.0),
+    ]);
+    assert_eq!(second, [release(0.0, false), scrub(0.1, (0.0, 10.0)), release(0.0, false)]);
+    assert_eq!(*log.borrow(), ["activate", "release false", "activate", "release false"]);
+    // After a release, `Active` without `Began` seeds a fresh start again.
+    let third = run(&mut c, &[event(P::Active, [300.0, 400.0], ScreenEdge::LEFT, 30.0, 0.0)]);
+    assert_eq!(third, [scrub(0.1, (0.0, 0.0))]);
 }
 
 #[test]

@@ -1,5 +1,8 @@
 //! [`Timeline`]: animations of several [`MotionValue`]s on one schedule.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
 use super::stagger::{stagger, StaggerFrom};
 use crate::spring::MotionPreference;
 use crate::value::{with_delay, with_sequence, MotionAnimation, MotionValue, MAX_ANIMATION_NODES};
@@ -17,6 +20,8 @@ pub struct TimelineSegment {
     pub animation: MotionAnimation,
     /// Where the value rests after it, as scheduled.
     end_value: f32,
+    /// The velocity it ends with (a contiguous next step of the value inherits it).
+    end_velocity: f32,
 }
 
 impl TimelineSegment {
@@ -32,15 +37,17 @@ impl TimelineSegment {
 /// `stagger_to`.
 ///
 /// Durations are resolved when a step is added, by the same resolver that plays the animation
-/// (a spring's settle time from the value it will start at), so the schedule is exact for
-/// timing, decay, and spring steps alike. A value plays one step at a time: a step scheduled
-/// while an earlier step of the same value still runs starts when that one ends.
+/// (a spring's settle time from the value and velocity it will start with), so the schedule is
+/// exact for timing, decay, and spring steps alike. A value plays one step at a time: a step
+/// scheduled while an earlier step of the same value still runs starts when that one ends.
 ///
 /// [`Self::play`] starts every value at once with its steps folded into one
 /// `with_delay` / `with_sequence` animation, so the whole timeline runs wherever motion values
 /// run (native publish overrides, Skia, Web Animations with `delay`) without a per-frame driver.
 /// Folds longer than [`MAX_ANIMATION_NODES`] continue from a completion callback (on the frame
-/// the previous part ends).
+/// the previous part ends) only while the run is current: a later [`Self::play`] or
+/// [`Self::stop`], or anything that sets, cancels, or re-animates the value in between, ends it.
+/// A clone is a separate timeline with the same schedule.
 ///
 /// ```rust
 /// use nativeview_motion::value::{with_spring, with_timing};
@@ -59,11 +66,31 @@ impl TimelineSegment {
 /// while values.tick(1.0 / 120.0) {}
 /// assert_eq!((fade.get(), lift.get(), x.get()), (1.0, 0.0, 0.0));
 /// ```
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct Timeline {
     segments: Vec<TimelineSegment>,
     cursor_ms: u32,
     last_start_ms: u32,
+    /// Run epoch, bumped by every `play` / `stop`; continuations of older runs stop.
+    run: Arc<AtomicU64>,
+}
+
+impl Clone for Timeline {
+    fn clone(&self) -> Self {
+        Self {
+            segments: self.segments.clone(),
+            cursor_ms: self.cursor_ms,
+            last_start_ms: self.last_start_ms,
+            run: Arc::default(),
+        }
+    }
+}
+
+/// Equal schedules (the run state is not compared).
+impl PartialEq for Timeline {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.segments, self.cursor_ms, self.last_start_ms) == (&other.segments, other.cursor_ms, other.last_start_ms)
+    }
 }
 
 impl Timeline {
@@ -132,6 +159,7 @@ impl Timeline {
 
     /// Starts every step at its offset from now, replacing whatever the values were doing.
     pub fn play(&self) {
+        let run = self.run.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
         self.for_each_value(|value, steps| {
             let mut parts: Vec<MotionAnimation> = Vec::new();
             let mut t = 0u32;
@@ -148,12 +176,13 @@ impl Timeline {
                 append(&mut parts, step);
                 t = s.end_ms();
             }
-            play_parts(value, parts);
+            play_parts(value, parts, Arc::clone(&self.run), run);
         });
     }
 
     /// Stops every value of the timeline where it is.
     pub fn stop(&self) {
+        self.run.fetch_add(1, Ordering::AcqRel);
         self.for_each_value(|value, _| value.cancel());
     }
 
@@ -171,18 +200,25 @@ impl Timeline {
 
     fn schedule(mut self, at: u32, value: MotionValue<f32>, animation: MotionAnimation) -> Self {
         let previous = self.segments.iter().rev().find(|s| s.value == value);
-        let (start_ms, from) = match previous {
-            Some(p) => (at.max(p.end_ms()), p.end_value),
-            None => (at, value.get()),
+        let (start_ms, from, velocity) = match previous {
+            // A step right after the previous one continues with its velocity (as the folded
+            // sequence plays it); after a gap the value rests.
+            Some(p) => {
+                let start_ms = at.max(p.end_ms());
+                (start_ms, p.end_value, if start_ms == p.end_ms() { p.end_velocity } else { 0.0 })
+            }
+            None => (at, value.get(), 0.0),
         };
-        let resolved = animation.start(from, 0.0, MotionPreference::Full);
-        let duration_ms = ms(resolved.duration_s());
+        let resolved = animation.start(from, velocity, MotionPreference::Full);
+        let end = resolved.span(animation.root());
+        let finite = end.duration_s.is_finite();
         let segment = TimelineSegment {
             value,
             start_ms,
-            duration_ms,
+            duration_ms: ms(end.duration_s),
             animation,
-            end_value: resolved.final_value().unwrap_or(from),
+            end_value: if finite { end.end } else { from },
+            end_velocity: if finite { end.end_velocity } else { 0.0 },
         };
         self.cursor_ms = self.cursor_ms.max(segment.end_ms());
         self.last_start_ms = start_ms;
@@ -206,8 +242,10 @@ fn append(parts: &mut Vec<MotionAnimation>, step: MotionAnimation) {
     }
 }
 
-/// Plays `parts` back to back on `value`, each starting when the previous one finishes.
-fn play_parts(value: MotionValue<f32>, mut parts: Vec<MotionAnimation>) {
+/// Plays `parts` back to back on `value`, each starting when the previous one finishes, while
+/// `epoch` stays at `run` and nothing else touched the value in between (a completion callback
+/// can run after a `stop` / `play` / `set` that saw the part already finished).
+fn play_parts(value: MotionValue<f32>, mut parts: Vec<MotionAnimation>, epoch: Arc<AtomicU64>, run: u64) {
     if parts.is_empty() {
         return;
     }
@@ -215,9 +253,9 @@ fn play_parts(value: MotionValue<f32>, mut parts: Vec<MotionAnimation>) {
     if parts.is_empty() {
         return value.animate(first);
     }
-    value.animate_with_on_complete(first, move |finished| {
-        if finished {
-            play_parts(value, parts);
+    value.animate_keyed(first, move |finished, serial| {
+        if finished && epoch.load(Ordering::Acquire) == run && value.rests_after(serial) {
+            play_parts(value, parts, epoch, run);
         }
     });
 }

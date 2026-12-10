@@ -232,6 +232,29 @@ fn handle_scrub_and_release_drive_the_published_flight() {
     assert!(!hoisted(&f.rt, hero));
 }
 
+/// An edge swipe's activating event navigates and scrubs at once: the scrub is queued before
+/// the commit that creates the flight and must wait for that commit's layout, not be dropped.
+#[test]
+fn a_scrub_sent_with_the_navigation_applies_to_the_flight_it_creates() {
+    let mut f = Fixture::new();
+    let (list, thumb) = clipped_list(&mut f, "card");
+    let from = f.view(|v| painted(v, thumb, (0.0, 100.0)));
+    f.handle.scrub_shared(Key64::of("card"), 0.25, (0.0, 12.0));
+    let hero = open_detail(&mut f, list, thumb, "card");
+    let to = f.view(|v| {
+        let r = scene_rect(v, hero).unwrap();
+        HeroRect::new(r.x, r.y, r.width, r.height, 0.0)
+    });
+    for i in 0..3u64 {
+        f.rt.tick_ex(DT, 20 + i * 8).expect("tick");
+        let want = from.lerp(to, 0.25);
+        f.view(|v| near(painted(v, hero, (0.0, 0.0)), HeroRect { y: want.y + 12.0, ..want }, 1e-2));
+    }
+    f.handle.release_shared(Key64::of("card"), 0.0, 0.0, true);
+    f.settle();
+    assert!(!hoisted(&f.rt, hero));
+}
+
 #[test]
 fn c_abi_hook_publishes_the_same_frame_zero_shared_pose() {
     let rt = CAbiRuntime::new();

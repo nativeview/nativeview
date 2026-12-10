@@ -50,7 +50,8 @@ fn image_salt() -> u64 {
     let mut bytes = [0u8; 16];
     bytes[..8].copy_from_slice(&addr.to_le_bytes());
     bytes[8..].copy_from_slice(&clock.to_le_bytes());
-    nativeview_abi::xxh64(&bytes, 0) << 32
+    // Never zero: every token of this image carries the salt.
+    u64::from((nativeview_abi::xxh64(&bytes, 0) as u32).max(1)) << 32
 }
 
 impl ExitToken {

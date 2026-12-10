@@ -141,17 +141,18 @@ pub struct MotionBindModifier<T: MotionValueType> {
 }
 
 impl<T: MotionValueType> Modifier for MotionBindModifier<T> {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+    fn apply(self, _cx: &mut MountCx<'_>, node: NodeId) {
         let Self { value, channels } = self;
         for channel in channels.into_iter().flatten() {
             value.values().bind(node, channel, value);
         }
-        table_cleanup(move |_, n| {
+        // Unbinds as the scope disposes, whether or not the node is still live (an unmounted
+        // node's binding never outlives it, so Web drops its animations at once).
+        nativeview_reactive::on_cleanup(move || {
             for channel in channels.into_iter().flatten() {
-                value.values().unbind_value(n, channel, value);
+                value.values().unbind_value(node, channel, value);
             }
-        })
-        .apply(cx, node);
+        });
     }
 }
 

@@ -28,6 +28,33 @@ pub struct DragState {
 /// A drag callback.
 pub type DragCallback = Rc<dyn Fn(&DragState)>;
 
+/// The callbacks one drag step owes (`on_start` then `on_move`, or `on_end`), taken out of the
+/// controller so a caller holding it in a `RefCell` runs them unborrowed: a callback may then
+/// dispose the dragged node (its finalizer cancels the drag) without re-entering a borrow.
+#[must_use]
+pub(crate) struct DragCalls {
+    calls: [Option<DragCallback>; 2],
+    state: DragState,
+}
+
+impl DragCalls {
+    fn none() -> Self {
+        Self { calls: [None, None], state: DragState::default() }
+    }
+
+    /// Runs the calls in order; a later one runs only while `still_dragging()` (an earlier one
+    /// may have ended the drag).
+    pub(crate) fn run(self, still_dragging: impl Fn() -> bool) {
+        let [first, second] = self.calls;
+        let ran = first.inspect(|f| f(&self.state)).is_some();
+        if let Some(f) = second
+            && (!ran || still_dragging())
+        {
+            f(&self.state);
+        }
+    }
+}
+
 /// Moves two [`MotionValue`]s with a drag and settles them on release (see [`DragConfig`]).
 ///
 /// Feed it [`Self::begin`] when a contact goes down (a running settle stops where it is, so the
@@ -155,6 +182,11 @@ impl DragController {
     /// The drag moved to `(translation_x, translation_y)` since [`Self::begin`] (which runs
     /// first when it has not). Past the bounds the values resist (rubber band) or stop.
     pub fn update(&mut self, translation_x: f32, translation_y: f32) {
+        self.update_deferred(translation_x, translation_y).run(|| true);
+    }
+
+    /// [`Self::update`] returning its callbacks instead of running them.
+    pub(crate) fn update_deferred(&mut self, translation_x: f32, translation_y: f32) -> DragCalls {
         if !self.active {
             self.begin();
         }
@@ -165,23 +197,20 @@ impl DragController {
                 self.values[i].set(self.resisted(i, self.raw[i]));
             }
         }
-        let state = self.state([0.0; 2], None);
-        if !self.started {
-            self.started = true;
-            if let Some(f) = &self.on_start {
-                f(&state);
-            }
-        }
-        if let Some(f) = &self.on_move {
-            f(&state);
-        }
+        let start = if std::mem::replace(&mut self.started, true) { None } else { self.on_start.clone() };
+        DragCalls { calls: [start, self.on_move.clone()], state: self.state([0.0; 2], None) }
     }
 
     /// The contact lifted with `(velocity_x, velocity_y)` units/s: every dragged axis settles
     /// (see [`DragConfig`]). Ignored without a contact down.
     pub fn release(&mut self, velocity_x: f32, velocity_y: f32) {
+        self.release_deferred(velocity_x, velocity_y).run(|| true);
+    }
+
+    /// [`Self::release`] returning its callback instead of running it.
+    pub(crate) fn release_deferred(&mut self, velocity_x: f32, velocity_y: f32) -> DragCalls {
         if !self.active {
-            return;
+            return DragCalls::none();
         }
         self.active = false;
         let v = [velocity_x, velocity_y].map(|v| if v.is_finite() { v } else { 0.0 });
@@ -189,11 +218,8 @@ impl DragController {
         for i in self.axes() {
             target[i] = self.settle(i, v[i]);
         }
-        if std::mem::take(&mut self.started)
-            && let Some(f) = &self.on_end
-        {
-            f(&self.state(v, Some(target)));
-        }
+        let end = if std::mem::take(&mut self.started) { self.on_end.clone() } else { None };
+        DragCalls { calls: [end, None], state: self.state(v, Some(target)) }
     }
 
     /// The drag was cancelled (another gesture won, the OS took the contact): settles without
@@ -209,13 +235,22 @@ impl DragController {
     #[cfg(feature = "gestures")]
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     pub fn handle_pan(&mut self, ev: &nativeview_gestures::PanEvent) {
+        self.pan_deferred(ev).run(|| true);
+    }
+
+    /// [`Self::handle_pan`] returning its callbacks instead of running them.
+    #[cfg(feature = "gestures")]
+    pub(crate) fn pan_deferred(&mut self, ev: &nativeview_gestures::PanEvent) -> DragCalls {
         use nativeview_abi::NvGesturePhase as P;
         match ev.common.phase {
-            P::Began => self.begin(),
-            P::Active | P::Update => self.update(ev.translation_x, ev.translation_y),
-            P::End => self.release(ev.velocity_x, ev.velocity_y),
-            P::Failed | P::Cancelled => self.cancel(),
-            P::Undetermined => {}
+            P::Began => {
+                self.begin();
+                DragCalls::none()
+            }
+            P::Active | P::Update => self.update_deferred(ev.translation_x, ev.translation_y),
+            P::End => self.release_deferred(ev.velocity_x, ev.velocity_y),
+            P::Failed | P::Cancelled => self.release_deferred(0.0, 0.0),
+            P::Undetermined => DragCalls::none(),
         }
     }
 
@@ -272,13 +307,17 @@ impl DragController {
         let pos = mv.get();
         let (lo, hi) = self.range(i);
         let spring = |target: f32, v: f32| (target, Some(with_spring(target, c.spring_spec()).with_velocity(v)));
+        let snaps = c.snap_points()[i];
+        let project = |v: f32| pos + c.momentum_spec().map_or(0.0, |d| d.projected_distance(v));
         let (target, anim): (f32, Option<MotionAnimation>) = if pos < lo || pos > hi {
-            // Back from overscroll, with the velocity the resisted value moved at.
-            spring(pos.clamp(lo, hi), v * self.band_slope(i))
-        } else if !c.snap_points()[i].is_empty() {
-            let projected = pos + c.momentum_spec().map_or(0.0, |d| d.projected_distance(v));
-            spring(nearest(c.snap_points()[i], projected).clamp(lo, hi), v)
-        } else if let Some(decay) = c.momentum_spec().filter(|d| v.abs() > d.stop_velocity_eps) {
+            // Back from overscroll, with the velocity the resisted value moved at, to the
+            // detent that velocity carries it to (the nearest bound without detents).
+            let v = v * self.band_slope(i);
+            let target = if snaps.is_empty() { pos } else { nearest(snaps, project(v)) };
+            spring(target.clamp(lo, hi), v)
+        } else if !snaps.is_empty() {
+            spring(nearest(snaps, project(v)).clamp(lo, hi), v)
+        } else if let Some(decay) = c.momentum_spec().filter(|d| d.projected_distance(v) != 0.0) {
             let end = pos + decay.projected_distance(v);
             if (end < lo || end > hi) && self.band().is_some() {
                 // Flung past a bound: spring into it, overshooting with the remaining momentum.

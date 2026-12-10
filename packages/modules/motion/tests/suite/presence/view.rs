@@ -313,6 +313,31 @@ fn for_keyed_exiting_row_keeps_its_position() {
     assert_eq!(after, vec![before[0], before[2], during[3]]);
 }
 
+/// Exiting rows anchor the rows after them: `[1, 2, 3]` → exit 1 → exit 2 → re-enter 1 keeps
+/// `[1, 2 (exiting), 3]` instead of moving the exiting 2 to the front.
+#[test]
+fn a_reentering_row_keeps_the_exiting_row_after_it_in_place() {
+    let (cap, out) = slot();
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let rows = Signal::new(vec![1u32, 2, 3]);
+        cap.set(Some(rows));
+        container(Presence::for_keyed(PresenceMode::Sync, rows, |r: &u32| *r, |r: u32| {
+            Node::new().opacity(r as f32 / 10.0).exiting(SlideOutLeft::new().duration_ms(100))
+        }))
+    });
+    let rows = out.get().expect("signal");
+    let before = h.items();
+    h.set(rows, vec![2, 3]);
+    h.frames(2);
+    h.set(rows, vec![3]);
+    h.frames(2);
+    assert_eq!(h.items(), before, "both exit in place");
+    h.set(rows, vec![1, 3]);
+    assert_eq!(h.items(), before, "1 re-enters ahead of the still-exiting 2");
+    h.frames(30);
+    assert_eq!(h.items(), vec![before[0], before[2]]);
+}
+
 #[test]
 fn keyframe_exit_plays_on_animations_and_settles() {
     let fade = AnimationSpec::new("presence-test-out", 100, [KeyframeStep::at(1.0).opacity(0.0)]);

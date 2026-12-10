@@ -28,7 +28,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
 
 use crate::engine::{ChannelMask, SettledGroups};
-use crate::projection::ProjectionEngine;
+use crate::projection::{ProjectionCommand, ProjectionEngine};
 use crate::spring::MotionPreference;
 use crate::table::Motion;
 use layout::read_rect_specs;
@@ -66,6 +66,8 @@ pub struct DeclarativeMotionTickHook {
     command_scratch: Vec<MotionCommand>,
     publish_dirty: bool,
     projection: ProjectionEngine,
+    /// Scrub / release commands waiting for the layout that creates their flight.
+    pending_projection: Vec<ProjectionCommand>,
     tree: projection::TreeCache,
     proj_emitted: Vec<NodeId>,
     /// Where settled presence exits go: `None` = this image's [`crate::settle_exit`] registry.
@@ -115,6 +117,7 @@ impl DeclarativeMotionTickHook {
             command_scratch: Vec::new(),
             publish_dirty: false,
             projection: ProjectionEngine::with_preference(preference),
+            pending_projection: Vec::new(),
             tree: projection::TreeCache::default(),
             proj_emitted: Vec::new(),
             exit_sink: None,
@@ -461,6 +464,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     fn demand(&self) -> TickDemand {
         if !self.active_slots.is_empty()
             || self.projection.needs_tick()
+            || !self.pending_projection.is_empty()
             || self.shared.has_commands.load(Ordering::Acquire)
             || self.shared.preference().is_reduced() != self.last_applied_reduced
         {
@@ -588,6 +592,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.settled_typography.clear();
         self.settled_rect.clear();
         self.projection.reset();
+        self.pending_projection.clear();
         self.tree = projection::TreeCache::default();
         self.proj_emitted.clear();
         self.publish_dirty = false;

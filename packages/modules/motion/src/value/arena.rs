@@ -353,7 +353,7 @@ impl MotionValueArena {
     }
 
     /// Sets a source value immediately at monotonic `now_ms` (or the arena clock): cancels its
-    /// animation (completion `false`), feeds the drag velocity tracker, and updates every
+    /// animation (completion `false`; bumps [`Self::animation_serial`]), feeds the drag velocity tracker, and updates every
     /// derived value. Derived values ignore `set`.
     pub fn set(&mut self, id: MotionValueId, value: f32, now_ms: Option<u64>) {
         self.sync_clock();
@@ -362,8 +362,10 @@ impl MotionValueArena {
         }
         let now_ms = now_ms.unwrap_or_else(|| ((self.clock)() * 1000.0) as u64);
         self.finish_callback(id.index(), false);
+        let serial = self.serial();
         let slot = &mut self.slots[id.index()];
         slot.anim = None;
+        slot.anim_serial = serial;
         slot.tracker.record_at(value - slot.value, now_ms);
         slot.velocity = slot.tracker.velocity_at(now_ms);
         slot.set_at_s = self.time_s;
@@ -400,8 +402,15 @@ impl MotionValueArena {
     }
 
     /// Stops `id`'s animation at its current value (velocity `0`; callback receives `false`).
+    /// Bumps [`Self::animation_serial`] even when the animation already ended, so continuations
+    /// keyed to it (a `Timeline`'s next part) see the interruption.
     pub fn cancel(&mut self, id: MotionValueId) {
         self.sync_clock();
+        if self.slot(id).is_none() {
+            return;
+        }
+        let serial = self.serial();
+        self.slots[id.index()].anim_serial = serial;
         if self.animation(id).is_none() {
             return;
         }

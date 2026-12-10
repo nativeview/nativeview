@@ -400,7 +400,9 @@ impl MotionWebSystem {
 
     /// Scrubs or releases a shared-element flight between commits: the running projection
     /// animations are replaced from the engine's state (read back through `currentTime`).
-    /// Returns `false` when the element has no flight.
+    /// Returns `false` when the element has no flight yet; the next commit (within
+    /// [`projection::PENDING_COMMAND_TTL_MS`]) applies the command to the flight it starts, so
+    /// a scrub sent with the event that navigates is not lost.
     pub fn apply_projection_command(&self, cmd: nativeview_motion::projection::ProjectionCommand) -> bool {
         #[cfg(target_arch = "wasm32")]
         {

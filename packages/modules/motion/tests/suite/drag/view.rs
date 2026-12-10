@@ -1,7 +1,7 @@
 //! `PanEvent` dispatch and the `.drag(..)` modifier on a `ReactiveSurface` whose scene runs the
 //! gesture engine (`install_gestures`), driven by raw touch samples like a host.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent::{PointerDown as Down, PointerMove as Move, PointerUp as Up};
@@ -9,14 +9,16 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, FrameId, InteractionEvent, NodeId, NvGesturePhase as P, RawPointerInput, SurfaceId,
     TimestampUs, NV_POINTER_TYPE_TOUCH,
 };
-use nativeview_engine::{FrameTickHook, Viewport};
-use nativeview_gestures::install_gestures;
+use nativeview_engine::Viewport;
+use nativeview_gestures::{install_gestures, ScreenEdge};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_motion::value::{MotionChannel, MotionValue};
 use nativeview_motion::{
-    DragAxis, DragConfig, DragController, MotionValueTickHook, MotionValues, NodeMotionExt, SpringSpec,
+    DragAxis, DragConfig, DragController, EdgeSwipeScrubConfig, EdgeSwipeScrubController, Key64, MotionValues,
+    NodeMotionExt, SpringSpec,
 };
-use nativeview_reactive::Signal;
+use nativeview_motion::projection::ProjectionCommand;
+use nativeview_reactive::{current_scope_id, dispose_scope, ScopeId, Signal};
 use nativeview_store::Length;
 use nativeview_tables::tables::{core_realization_order, Layout, Position};
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
@@ -164,24 +166,31 @@ struct Card {
 }
 
 fn card(config: DragConfig) -> Card {
+    card_with(move |node, x, y| node.drag(config.clone(), x, y)).0
+}
+
+/// A card whose node `make` decorates; also returns the scope that owns the node.
+fn card_with(make: impl Fn(Node, MotionValue<f32>, MotionValue<f32>) -> Node + 'static) -> (Card, ScopeId) {
     let values = MotionValues::new();
     let (x, y) = (values.create(0.0), values.create(0.0));
     let slot = Rc::new(Cell::new(NodeId::NULL));
     let shown = Rc::new(Cell::new(None));
-    let (s, sh) = (Rc::clone(&slot), Rc::clone(&shown));
+    let scope = Rc::new(Cell::new(None));
+    let (s, sh, sc) = (Rc::clone(&slot), Rc::clone(&shown), Rc::clone(&scope));
+    let make = Rc::new(make);
     let fx = Fx::new(move || {
         let visible = Signal::new(true);
         sh.set(Some(visible));
+        let (s, sc, make) = (Rc::clone(&s), Rc::clone(&sc), Rc::clone(&make));
         Node::new().child(Show::new(visible, move || {
-            Node::new()
-                .with(place(&s))
-                .spring_transition(SpringSpec::snappy())
-                .drag(config.clone(), x, y)
-                .motion_opacity(values.create(1.0))
+            sc.set(Some(current_scope_id()));
+            let node = Node::new().with(place(&s)).spring_transition(SpringSpec::snappy());
+            make(node, x, y).motion_opacity(values.create(1.0))
         }))
     });
     let node = slot.get();
-    Card { fx, values, x, y, node, shown: shown.get().expect("mounted") }
+    let card = Card { fx, values, x, y, node, shown: shown.get().expect("mounted") };
+    (card, scope.get().expect("scope"))
 }
 
 #[test]
@@ -225,12 +234,86 @@ fn unmounting_mid_drag_settles_and_removes_the_bindings() {
     c.fx.reconcile();
     assert!(!c.fx.surface.store().is_live(c.node));
     assert!(c.y.is_animating(), "the interrupted drag settles back into its bounds");
-    // The publish hook drops a removed node's bindings on its next frame.
-    let mut hook = MotionValueTickHook::new(c.values);
-    let _ = hook.tick(&mut c.fx.surface.store_mut().tx(), 1.0 / 120.0, 0);
     assert!(bound(c.values, c.node).is_empty(), "no binding outlives the node");
     settle(c.values);
     assert_eq!(c.y.get(), 0.0);
+}
+
+/// Callbacks run after the drag's `RefCell` borrow ends: one that synchronously disposes the
+/// dragged node's scope (its finalizer cancels the drag) neither panics nor loses that cancel.
+#[test]
+fn a_drag_callback_that_unmounts_the_node_ends_the_drag_once() {
+    for unmount_in in ["on_start", "on_end"] {
+        let (starts, moves, ends) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let scope: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
+        let unmount = {
+            let scope = Rc::clone(&scope);
+            move || dispose_scope(scope.get().expect("scope"))
+        };
+        let (st, mv, en) = (Rc::clone(&starts), Rc::clone(&moves), Rc::clone(&ends));
+        let (c, owner) = card_with(move |node, x, y| {
+            let (st, mv, en, unmount) = (Rc::clone(&st), Rc::clone(&mv), Rc::clone(&en), unmount.clone());
+            let um = unmount.clone();
+            node.drag_with(
+                DragController::new(DragConfig::new().axis(DragAxis::X).bounds_x(0.0, 300.0), x, y)
+                    .on_start(move |_| {
+                        st.set(st.get() + 1);
+                        if unmount_in == "on_start" {
+                            unmount();
+                        }
+                    })
+                    .on_move(move |_| mv.set(mv.get() + 1))
+                    .on_end(move |_| {
+                        en.set(en.get() + 1);
+                        if unmount_in == "on_end" {
+                            um();
+                        }
+                    }),
+            )
+        });
+        scope.set(Some(owner));
+        let mut fx = c.fx;
+        fx.touch(Down, 0, 50.0, 50.0);
+        let t = fx.drag(0, [50.0, 50.0], [190.0, 50.0], 4);
+        fx.touch(Up, t + 16, 190.0, 50.0);
+        assert_eq!((starts.get(), ends.get()), (1, 1), "{unmount_in}: the drag ended exactly once");
+        if unmount_in == "on_start" {
+            assert_eq!(moves.get(), 0, "no move after the unmount ended the drag");
+        }
+        assert!(bound(c.values, c.node).is_empty(), "{unmount_in}: bindings left with the node");
+        settle(c.values);
+    }
+}
+
+/// `on_activate` usually navigates; when that unmounts the swiping node, its finalizer releases
+/// the flight (once) and the activating event's scrub is not sent after that release.
+#[test]
+fn an_edge_swipe_whose_on_activate_unmounts_the_node_releases_once() {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let scope: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
+    let (lg, sc) = (Rc::clone(&log), Rc::clone(&scope));
+    let (c, owner) = card_with(move |node, _, _| {
+        let (on_activate, on_release, sink, sc) = (Rc::clone(&lg), Rc::clone(&lg), Rc::clone(&lg), Rc::clone(&sc));
+        let controller = EdgeSwipeScrubController::new(EdgeSwipeScrubConfig::new(Key64::of("photo"), ScreenEdge::LEFT))
+            .on_activate(move || {
+                on_activate.borrow_mut().push("activate".into());
+                dispose_scope(sc.get().expect("scope"));
+            })
+            .on_release(move |commit| on_release.borrow_mut().push(format!("on_release {commit}")));
+        node.edge_swipe_scrub_with(controller, move |cmd| {
+            sink.borrow_mut().push(match cmd {
+                ProjectionCommand::Scrub { .. } => "scrub".into(),
+                ProjectionCommand::ReleaseProgress { commit, .. } => format!("release {commit}"),
+                other => format!("{other:?}"),
+            });
+        })
+    });
+    scope.set(Some(owner));
+    let mut fx = c.fx;
+    fx.touch(Down, 0, 2.0, 100.0);
+    let t = fx.drag(0, [2.0, 100.0], [120.0, 100.0], 6);
+    fx.touch(Up, t + 16, 120.0, 100.0);
+    assert_eq!(*log.borrow(), ["activate", "release false", "on_release false"]);
 }
 
 #[test]

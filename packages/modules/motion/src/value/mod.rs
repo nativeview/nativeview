@@ -52,7 +52,8 @@ mod modifiers;
 mod player;
 
 use std::marker::PhantomData;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::SlotWaker;
@@ -432,6 +433,29 @@ impl MotionValue<f32> {
         if let Some(cb) = cb {
             cb(false);
         }
+    }
+
+    /// [`Self::animate_with_on_complete`] whose callback also receives the started animation's
+    /// serial (see [`MotionValueArena::animation_serial`]), recorded under the start's lock so
+    /// even an animation that completes at once reports its own serial.
+    pub(crate) fn animate_keyed(&self, animation: MotionAnimation, on_complete: impl FnOnce(bool, u32) + Send + 'static) {
+        let serial = Arc::new(AtomicU32::new(0));
+        let started = Arc::clone(&serial);
+        let cb: CompletionCallback = Box::new(move |finished| on_complete(finished, started.load(Ordering::Relaxed)));
+        let mut cb = Some(cb);
+        self.live(|a| {
+            a.animate(self.id, animation, cb.take());
+            serial.store(a.animation_serial(self.id), Ordering::Relaxed);
+        });
+        if let Some(cb) = cb {
+            cb(false);
+        }
+    }
+
+    /// Whether the value rests where animation `serial` left it: nothing animated, set, or
+    /// cancelled it since.
+    pub(crate) fn rests_after(&self, serial: u32) -> bool {
+        self.live(|a| a.animation(self.id).is_none() && a.animation_serial(self.id) == serial).unwrap_or(false)
     }
 
     /// Stops the running animation at its current value.

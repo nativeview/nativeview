@@ -151,23 +151,30 @@ impl DeclarativeMotionTickHook {
     }
 
     pub(super) fn projection_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], kinds: &[u8], flags: u32) {
-        if self.projection.tracked_len() == 0 {
-            return;
+        if self.projection.tracked_len() > 0 {
+            let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
+            self.projection.on_layout(&StoreLayout { store, rects, kinds }, scroll_only);
         }
-        let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
-        self.projection.on_layout(&StoreLayout { store, rects, kinds }, scroll_only);
+        self.apply_pending_projection();
         self.projection_dirty();
     }
 
     pub(super) fn projection_layout_cached(&mut self, rects: &[NvLayoutRect], kinds: &[u8], flags: u32) {
-        if self.projection.tracked_len() == 0 {
-            return;
+        if self.projection.tracked_len() > 0 {
+            let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
+            let tree = core::mem::take(&mut self.tree);
+            self.projection.on_layout(&CachedLayout { tree: &tree, rects, kinds }, scroll_only);
+            self.tree = tree;
         }
-        let scroll_only = flags & NV_LAYOUT_FLAG_SCROLL_ONLY != 0;
-        let tree = core::mem::take(&mut self.tree);
-        self.projection.on_layout(&CachedLayout { tree: &tree, rects, kinds }, scroll_only);
-        self.tree = tree;
+        self.apply_pending_projection();
         self.projection_dirty();
+    }
+
+    /// Applies the scrub / release commands drained since the last layout.
+    fn apply_pending_projection(&mut self) {
+        for cmd in self.pending_projection.drain(..) {
+            self.publish_dirty |= self.projection.apply(cmd);
+        }
     }
 
     pub(super) fn projection_scroll(&mut self, offsets: &[NvScrollOffset]) {
@@ -180,6 +187,10 @@ impl DeclarativeMotionTickHook {
     }
 
     pub(super) fn projection_tick(&mut self, dt_s: f32) {
+        // Without a layout pass to wait for (a scrub `Update`), commands apply on the tick.
+        if !self.pending_projection.is_empty() && !self.projection.needs_layout() {
+            self.apply_pending_projection();
+        }
         if self.projection.tick(dt_s) {
             self.projection_dirty();
         }

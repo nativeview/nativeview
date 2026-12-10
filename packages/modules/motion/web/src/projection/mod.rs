@@ -44,6 +44,9 @@ use nativeview_tables::transform::Transform2D;
 pub const PROJECTION_ANIMATION_ID: &str = "nv-projection";
 /// Keyframe stops per projection animation at most.
 const MAX_STOPS: usize = 64;
+/// How long a scrub / release command for an element without a flight waits for the commit
+/// that starts one (an edge swipe's activating event navigates and scrubs at once).
+pub const PENDING_COMMAND_TTL_MS: f64 = 250.0;
 
 /// One projection keyframe (CSS values for `Element.animate`).
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +268,8 @@ struct State {
     engine: ProjectionEngine,
     /// `performance.now()` of the last advance (TTL clock when no animation runs).
     clock_ms: Option<f64>,
+    /// Commands sent before their flight existed, with when they were sent.
+    pending: Vec<(ProjectionCommand, f64)>,
 }
 
 impl State {
@@ -310,20 +315,39 @@ impl WebProjection {
     pub fn after_commit(&self, store: &NodeStore, measure: &dyn Fn(NodeId) -> Option<LayoutRect>) -> Vec<ProjectionAnimation> {
         let mut st = self.state();
         if st.engine.tracked_len() == 0 {
+            st.pending.clear();
             return Vec::new();
         }
         st.engine.on_layout(&MeasuredLayout { store, measure }, false);
+        // Commands that waited for this commit's flights (expired ones are dropped).
+        let now_ms = st.clock_ms.unwrap_or(0.0);
+        let State { engine, pending, .. } = &mut *st;
+        for (cmd, at_ms) in pending.drain(..) {
+            if now_ms - at_ms <= PENDING_COMMAND_TTL_MS {
+                let _ = engine.apply(cmd);
+            }
+        }
         let _ = st.engine.drain_changed(|_| {});
         st.engine.drain_settled(|_| {});
         plan_projection(&st.engine)
     }
 
-    /// Advances like [`Self::before_commit`] and applies a scrub / release command; returns
-    /// `false` when its element has no flight.
+    /// Advances like [`Self::before_commit`] and applies a scrub / release command. Without a
+    /// flight for its element it returns `false` and [defers](Self::defer) the command.
     pub fn advance_and_apply(&self, now_ms: f64, animation_s: Option<f32>, cmd: ProjectionCommand) -> bool {
         let mut st = self.state();
         st.advance(now_ms, animation_s);
+        if !st.engine.has_shared_flight(cmd.layout_id()) {
+            st.pending.push((cmd, now_ms));
+            return false;
+        }
         st.engine.apply(cmd)
+    }
+
+    /// Queues `cmd` (sent at `now_ms`, before its element has a flight) for the next commit,
+    /// which applies it after measuring when it is at most [`PENDING_COMMAND_TTL_MS`] old.
+    pub fn defer(&self, cmd: ProjectionCommand, now_ms: f64) {
+        self.state().pending.push((cmd, now_ms));
     }
 
     /// `true` while the shared element `key` has a flight a [`ProjectionCommand`] can address.
@@ -358,6 +382,7 @@ impl WebProjection {
         let mut st = self.state();
         st.engine.reset();
         st.clock_ms = None;
+        st.pending.clear();
     }
 }
 

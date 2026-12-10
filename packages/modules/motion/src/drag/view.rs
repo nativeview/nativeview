@@ -38,11 +38,19 @@ impl Modifier for DragModifier {
         }
         let controller = Rc::new(RefCell::new(controller));
         let finalize = Rc::clone(&controller);
+        // Callbacks run after the borrow ends: one may unmount the node, whose finalizer
+        // borrows the controller again.
         let gesture = Gesture::pan()
             .config(|_| pan)
-            .on_state(move |e, _| controller.borrow_mut().handle_pan(e))
+            .on_state(move |e, _| {
+                let calls = controller.borrow_mut().pan_deferred(e);
+                calls.run(|| controller.borrow().is_dragging());
+            })
             // Unmounting mid-drag: settle where the drag left the values.
-            .on_finalize(move |_| finalize.borrow_mut().cancel());
+            .on_finalize(move |_| {
+                let calls = finalize.borrow_mut().release_deferred(0.0, 0.0);
+                calls.run(|| false);
+            });
         GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
     }
 }
@@ -69,10 +77,18 @@ impl Modifier for EdgeSwipeScrubModifier {
         let recognizer = controller.config().recognizer_config();
         let controller = Rc::new(RefCell::new(controller));
         let (finalize, finalize_sink) = (Rc::clone(&controller), Rc::clone(&sink));
+        // Effects run after the borrow ends: `on_activate` may unmount the node (pop its
+        // route), whose finalizer borrows the controller again.
         let gesture = Gesture::custom(EdgeSwipeRecognizer::KIND)
             .config(|_| recognizer)
-            .on_state(move |e, _| controller.borrow_mut().handle_event(e, |cmd| sink(cmd)))
-            .on_finalize(move |_| finalize.borrow_mut().cancel(|cmd| finalize_sink(cmd)));
+            .on_state(move |e, _| {
+                let fx = controller.borrow_mut().step(e);
+                fx.run(&mut |cmd| sink(cmd), || controller.borrow().is_active());
+            })
+            .on_finalize(move |_| {
+                let fx = finalize.borrow_mut().release(0.0, false);
+                fx.run(&mut |cmd| finalize_sink(cmd), || false);
+            });
         GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
     }
 }

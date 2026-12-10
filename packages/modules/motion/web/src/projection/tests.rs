@@ -331,3 +331,36 @@ fn a_very_soft_spring_capped_at_its_settle_limit_still_ends_settled_and_unlifted
     assert_eq!(last.offset, 1.0);
     assert_eq!(parse(&last.transform), [0.0, 0.0, 1.0, 1.0]);
 }
+
+/// An edge swipe's activating event navigates and scrubs at once: the scrub reaches the page
+/// before the commit that starts the flight, waits for it, and holds the flight at its progress.
+/// A command older than the TTL is dropped instead of freezing a later flight.
+#[test]
+fn a_scrub_sent_before_the_navigation_commit_applies_to_the_flight_it_starts() {
+    for (wait_ms, scrubbed) in [(16.0, true), (super::PENDING_COMMAND_TTL_MS + 50.0, false)] {
+        let mut p = Page::new();
+        let cfg = SharedElementConfig::new();
+        let (thumb, _) = p.commit(None, |tx| child(tx, shared(cfg)), |p, &t| p.set(t, rect(16.0, 40.0, 80.0, 80.0)));
+        let scrub = ProjectionCommand::Scrub { layout_id: Key64::of("photo"), progress: 0.5, drag_offset: (0.0, 0.0) };
+        assert!(!p.web.advance_and_apply(p.now_ms, None, scrub), "no flight yet");
+        p.now_ms += wait_ms;
+        let (hero, plan) = p.commit(
+            None,
+            |tx| {
+                tx.set_children(NodeId::ROOT, &[]);
+                tx.remove(thumb);
+                child(tx, shared(cfg))
+            },
+            |p, &hero| p.set(hero, rect(0.0, 0.0, 390.0, 260.0)),
+        );
+        let an = anim(&plan, hero);
+        assert_eq!(an.hold && an.duration_ms == 0.0, scrubbed, "waited {wait_ms} ms: {an:?}");
+        if scrubbed {
+            // Halfway between the thumbnail (center (56, 80), 80x80) and the hero (center
+            // (195, 130), 390x260).
+            let [tx, ty, sx, _] = parse(&an.frames[0].transform);
+            assert!((tx + 69.5).abs() < 0.5 && (ty + 25.0).abs() < 0.5, "{tx} {ty}");
+            assert!((sx - 235.0 / 390.0).abs() < 1e-2, "{sx}");
+        }
+    }
+}

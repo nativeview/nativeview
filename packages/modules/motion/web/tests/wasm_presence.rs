@@ -1,7 +1,8 @@
 //! Live headless-Chrome check of WAAPI presence exits on `WebBackend` + `MotionWebSystem`: a pose
-//! exit settles from `animation.finished` and clears its safety timer, a removed node clears it
-//! too, and keyframe exits with nothing to wait for (`display: none`, a detached element) settle
-//! in the commit instead of after the safety timeout.
+//! exit settles from `animation.finished` and clears its safety timer, a stalled one settles from
+//! the timer (which drops its own entry), a removed node clears it too, and keyframe exits with
+//! nothing to wait for (`display: none`, a detached element) settle in the commit instead of
+//! after the safety timeout.
 //!
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs"
 //!   cargo test -p nativeview-motion-web --target wasm32-unknown-unknown --test wasm_presence`
@@ -121,6 +122,24 @@ async fn pose_exit_settles_from_finished_and_clears_its_safety_timer() {
     sleep_ms(140).await;
     assert!(done.load(Ordering::SeqCst), "settled from animation.finished");
     assert_eq!(WebPresence::pending_safety_timers(), before, "safety timer cleared on settle");
+}
+
+#[wasm_bindgen_test]
+async fn a_fired_safety_timer_settles_and_drops_its_own_entry() {
+    let mut stage = Stage::new("nv-presence-stalled", fade_out);
+    let before = WebPresence::pending_safety_timers();
+    let done = stage.exit();
+    let el = stage.element();
+    // A paused animation never finishes: only the safety timer can end the exit.
+    let get = js_sys::Reflect::get(&el, &"getAnimations".into()).expect("getAnimations");
+    let anims: js_sys::Array = get.unchecked_into::<js_sys::Function>().call0(&el).expect("call").unchecked_into();
+    for a in anims.iter() {
+        a.unchecked_into::<web_sys::Animation>().pause().expect("pause");
+    }
+    assert_eq!(WebPresence::pending_safety_timers(), before + 1);
+    sleep_ms(400).await;
+    assert!(done.load(Ordering::SeqCst), "settled by the safety timer");
+    assert_eq!(WebPresence::pending_safety_timers(), before, "the fired timer dropped its entry");
 }
 
 #[wasm_bindgen_test]

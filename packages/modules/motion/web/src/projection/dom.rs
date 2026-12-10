@@ -334,10 +334,11 @@ pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &
 }
 
 /// Replaces the projection animations from the engine's state after a scrub / release command
-/// between commits (lifted elements stay lifted). Returns `false`, touching nothing, when the
-/// command's element has no flight.
+/// between commits (lifted elements stay lifted). Returns `false`, touching no animation, when
+/// the command's element has no flight yet: the next commit applies it.
 pub(crate) fn relaunch(proj: &WebProjection, cmd: ProjectionCommand) -> bool {
     if !proj.has_shared_flight(cmd.layout_id()) {
+        proj.defer(cmd, performance_now_ms());
         return false;
     }
     let inst = proj.id();

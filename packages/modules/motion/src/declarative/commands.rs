@@ -52,9 +52,9 @@ impl DeclarativeMotionTickHook {
                         }
                     }
                 }
-                MotionCommand::Projection(cmd) => {
-                    self.publish_dirty |= self.projection.apply(cmd);
-                }
+                // Applied after the next layout (or tick), like Skia: a scrub sent with the
+                // event that navigates needs the flight that navigation's layout creates.
+                MotionCommand::Projection(cmd) => self.pending_projection.push(cmd),
             }
         }
         self.command_scratch.clear();

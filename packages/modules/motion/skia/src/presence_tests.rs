@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use nativeview_backend_skia::SkiaFrameHook;
 use nativeview_motion::{
-    is_exit_pending, on_exit_settled, update_presence_motion, write_starting_pose,
+    is_exit_pending, on_exit_settled, update_presence_motion, write_animations, write_starting_pose,
     write_transitions, AnimationSpec, Animations, EnterExitPreset, ExitToken, FadeOut,
     KeyframeStep, Motion, SlideInUp, SpringSpec, TransitionSpec,
 };
@@ -223,4 +223,34 @@ fn keyframe_exit_ended_by_an_in_place_resource_edit_reports_at_once() {
     tx.commit_into(&mut changes);
     driver.after_commit(&store, &changes, &targets(&store));
     assert!(done.load(Ordering::SeqCst), "reported in the commit that ended the keyframes");
+}
+
+/// Clearing (or replacing) the exiting node's `animations` ends its keyframe exit in that
+/// commit, even when the keyframes resource itself stays alive (shared with another node).
+#[test]
+fn keyframe_exit_ended_by_clearing_its_animations_reports_at_once() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let (node, other) = (tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[node, other]);
+    let long = [AnimationSpec::new("presence-skia-shared-out", 1000, [KeyframeStep::at(1.0).opacity(0.0)])];
+    write_animations(&mut tx, node, &long);
+    write_animations(&mut tx, other, &long);
+    tx.commit_into(&mut changes);
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    let token = ExitToken::next();
+    let done = listen(token);
+    set_exiting(&mut store, &mut driver, node, Some(token));
+    driver.advance(DT);
+    assert!(!done.load(Ordering::SeqCst), "keyframe exit still playing");
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    write_animations(&mut tx, node, &[]);
+    tx.commit_into(&mut changes);
+    assert!(changes.resources_released.is_empty(), "the keyframes stay alive for the other node");
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(done.load(Ordering::SeqCst), "reported in the commit that cleared the keyframes");
 }

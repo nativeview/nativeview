@@ -20,6 +20,7 @@ fn tick(w: &web_sys::Window, cb: &js_sys::Function) {
     let _ = w.request_animation_frame(cb);
     let _ = js_sys::Reflect::get(w, &"requestAnimationFrame".into());
     let _ = w.cancel_request_animation_frame_soon();
+    let request_animation_frame_count = 0; // a longer identifier, not a frame request
 }
 #[cfg(test)]
 mod tests {
@@ -28,6 +29,13 @@ mod tests {
 "#;
     let hits = motion_guard::scan_source("web/src/x.rs", src, motion_guard::RAF_TOKENS, REASON);
     assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [4, 5], "{hits:?}");
+
+    // Bundled JS / TS is scanned with the same tokens (comments skipped).
+    let js = "// requestAnimationFrame is banned\nexport function loop(cb) {\n  window.requestAnimationFrame(cb);\n  const requestAnimationFrameCount = 0;\n}\n";
+    for rel in ["web/src/glue.js", "web/src/glue.ts"] {
+        let hits = motion_guard::scan_source(rel, js, motion_guard::RAF_TOKENS, REASON);
+        assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [3], "{rel}: {hits:?}");
+    }
 }
 
 /// Enforces [INV:motion-single-engine].
@@ -45,12 +53,16 @@ fn step(s: &mut Driver) {
     let decay = nativeview_physics::DecayState::with(0.0, 10.0);
     let t = TimedTransition::new(spec, 0.0, 1.0);
     let ok = MySpringState::new(); // another type that merely ends with the name
+    let literal = SpringState { value: 0.0, velocity: 0.0, target: 1.0 };
+    let turbofish = <TimedTransition>::new(spec, 0.0, 1.0);
+    let also_ok = SpringStateLike::new(); // another type that merely starts with the name
 }
+type Solver = nativeview_physics::DecayState;
 #[cfg(test)]
 mod tests {
     fn reference() { let _ = SpringState::new(0.0, 1.0); }
 }
 "#;
     let hits = motion_guard::scan_source("skia/src/x.rs", src, motion_guard::SOLVER_TOKENS, REASON);
-    assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [4, 5, 6], "{hits:?}");
+    assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [4, 5, 6, 8, 9, 12], "{hits:?}");
 }

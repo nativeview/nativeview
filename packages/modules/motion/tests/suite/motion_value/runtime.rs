@@ -21,7 +21,8 @@ use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
 use nativeview_tables::tables::{Layout, Transform, Visual};
 use nativeview_test_support::count_allocs;
-use nativeview_view::{Node, ReactiveSurface};
+use nativeview_reactive::{current_scope_id, dispose_scope, Signal};
+use nativeview_view::{Node, ReactiveSurface, Show};
 
 use crate::common::{make_runtime, read_prop, submit_delta};
 
@@ -233,6 +234,42 @@ fn view_bindings_animate_without_rerendering_or_committing() {
     drop(surface);
     assert!(!x.is_live(), "scope disposal releases the value");
     assert!(values.with_arena_ref(|a| a.bindings().is_empty()), "and its bindings");
+}
+
+/// Unmounting a bound node unbinds it as its scope disposes, also when the disposal carries
+/// no transaction (a host or renderer disposing the scope directly): no frame is needed and
+/// no binding (or Web animation) outlives the node.
+#[test]
+fn unmounting_a_bound_node_drops_its_binding_at_once() {
+    for direct in [false, true] {
+        let values = MotionValues::new();
+        let x = values.create(0.0);
+        let (shown, scope) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
+        let (sh, sc) = (Rc::clone(&shown), Rc::clone(&scope));
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let visible = Signal::new(true);
+            sh.set(Some(visible));
+            let sc = Rc::clone(&sc);
+            Node::new().child(Show::new(visible, move || {
+                sc.set(Some(current_scope_id()));
+                Node::new().child(Node::new().motion_x(x))
+            }))
+        });
+        let _ = surface.reconcile(FrameId(1));
+        let parent = surface.store().children(NodeId::ROOT)[0];
+        let node = surface.store().children(surface.store().children(parent)[0])[0];
+        let bound = |values: MotionValues| values.with_arena_ref(|a| a.bindings_of(node).len());
+        assert_eq!(bound(values), 1);
+        if direct {
+            surface.in_root_scope(|| dispose_scope(scope.get().expect("scope")));
+        } else {
+            surface.in_root_scope(|| shown.get().expect("mounted").set(false));
+            let _ = surface.reconcile(FrameId(2));
+            assert!(!surface.store().is_live(node));
+        }
+        assert_eq!(bound(values), 0, "direct: {direct}: the unmount itself unbinds");
+        assert!(x.is_live(), "a value owned outside the scope survives");
+    }
 }
 
 #[test]

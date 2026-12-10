@@ -7,8 +7,11 @@
 //!   transitions only through `nativeview-motion`'s shared engine, so its production sources
 //!   never construct a `SpringState`, `DecayState` or `TimedTransition` themselves.
 //!
-//! Comments are ignored; string literals are scanned (a `Reflect` lookup of
-//! `"requestAnimationFrame"` is still a frame request). `#[cfg(test)]` code is exempt.
+//! Tokens match as whole identifiers (so a struct literal, alias, or `<SpringState>::new` is
+//! caught while `MySpringState` or `request_animation_frame_count` is not). Comments are ignored;
+//! string literals are scanned (a `Reflect` lookup of `"requestAnimationFrame"` is still a frame
+//! request). Every production source is scanned (Rust and any bundled JS / TS); `#[cfg(test)]`
+//! code is exempt.
 
 use crate::source::lexer::{Strip, strip_path};
 use crate::source_files::{line_in_ranges, rust_cfg_test_ranges};
@@ -20,8 +23,8 @@ pub const MOTION_WEB_SRC: &str = "packages/modules/motion/web/src";
 pub const MOTION_SKIA_SRC: &str = "packages/modules/motion/skia/src";
 /// Frame-request spellings banned from [`MOTION_WEB_SRC`].
 pub const RAF_TOKENS: &[&str] = &["request_animation_frame", "requestAnimationFrame"];
-/// Solver constructions banned from [`MOTION_SKIA_SRC`].
-pub const SOLVER_TOKENS: &[&str] = &["SpringState::", "DecayState::", "TimedTransition::"];
+/// Solver types banned from [`MOTION_SKIA_SRC`] (any use: construction, literal, or alias).
+pub const SOLVER_TOKENS: &[&str] = &["SpringState", "DecayState", "TimedTransition"];
 
 /// Enforces `[INV:motion-web-zero-raf]`.
 pub fn check_motion_web_zero_raf(idx: &RepoIndex) -> Vec<Violation> {
@@ -45,7 +48,7 @@ pub fn check_motion_single_engine(idx: &RepoIndex) -> Vec<Violation> {
 
 fn scan_dir(idx: &RepoIndex, dir: &str, tokens: &[&str], reason: &str) -> Vec<Violation> {
     let mut out = Vec::new();
-    for rel in idx.rs_files_under(dir) {
+    for rel in idx.files_under(dir) {
         if !idx.is_production_source(&rel) {
             continue;
         }
@@ -73,9 +76,11 @@ pub fn scan_source(rel: &str, raw: &str, tokens: &[&str], reason: &str) -> Vec<V
     out
 }
 
-/// `token` in `line`, not preceded by an identifier character.
+/// `token` in `line` as a whole identifier: neither preceded nor followed by an identifier
+/// character.
 fn contains_token(line: &str, token: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     line.match_indices(token).any(|(at, _)| {
-        !line[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_')
+        !line[..at].chars().next_back().is_some_and(ident) && !line[at + token.len()..].chars().next().is_some_and(ident)
     })
 }

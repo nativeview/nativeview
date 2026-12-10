@@ -1,6 +1,10 @@
 //! `Timeline`: `to` / `with` / `at` / `wait` / `stagger_to` offsets, same-value steps folded into
 //! one sequence (and chained past `MAX_ANIMATION_NODES`), `stop`, spring durations, reduced
-//! motion, and saturation — checked against `MotionValues::tick` frame by frame.
+//! motion, saturation, inherited velocities, and stale continuations after `stop` / `play` /
+//! `set` (ticked and clocked) — checked against `MotionValues::tick` frame by frame.
+
+use std::cell::Cell;
+use std::sync::Arc;
 
 use nativeview_motion::value::{with_repeat, with_spring, with_timing, MotionAnimation, MotionValue, Repeat};
 use nativeview_motion::{EasingCurve, MotionPreference, MotionValues, SpringSpec, StaggerFrom, Timeline};
@@ -106,9 +110,10 @@ fn spring_steps_last_as_long_as_they_take_to_settle() {
     let values = MotionValues::new();
     let (x, y) = (values.create(0.0), values.create(0.0));
     let spring = with_spring(100.0, SpringSpec::snappy());
-    let from_50 = (spring.start(50.0, 0.0, MotionPreference::Full).duration_s() * 1000.0).round() as u32;
+    // The linear step ends at 50 moving at 500 units/s; the spring continues from both.
+    let from_50 = (spring.start(50.0, 500.0, MotionPreference::Full).duration_s() * 1000.0).round() as u32;
     let tl = Timeline::new().to(x, linear(50.0, 100)).to(x, spring).to(y, linear(1.0, 10));
-    assert_eq!(tl.segments()[1].duration_ms, from_50, "resolved from the value the previous step leaves");
+    assert_eq!(tl.segments()[1].duration_ms, from_50, "resolved from the state the previous step leaves");
     assert_eq!(tl.segments()[2].start_ms, 100 + from_50);
     tl.play();
     let mut now = 0;
@@ -188,4 +193,144 @@ fn infinite_and_empty_timelines_saturate_without_panicking() {
     empty.play();
     empty.stop();
     assert!(!values.tick(MS));
+}
+
+/// Twelve steps of rising durations: several parts, each with its own duration.
+fn chained(x: MotionValue<f32>) -> Timeline {
+    let mut tl = Timeline::new();
+    for i in 0..12 {
+        tl = tl.wait(10).to(x, linear(if i % 2 == 0 { 100.0 } else { 0.0 }, 20 + i));
+    }
+    tl
+}
+
+fn running_duration_s(x: MotionValue<f32>) -> Option<f32> {
+    x.values().with_arena_ref(|a| a.animation(x.id()).map(|an| an.duration_s()))
+}
+
+thread_local! {
+    static NOW_S: Cell<f64> = const { Cell::new(0.0) };
+}
+
+fn test_clock() -> f64 {
+    NOW_S.with(Cell::get)
+}
+
+fn set_now(s: f64) {
+    NOW_S.with(|c| c.set(s));
+}
+
+/// A clocked arena (the Web mode: nothing ticks, every access advances to the clock).
+fn clocked() -> MotionValues {
+    set_now(0.0);
+    let values = MotionValues::new();
+    values.with_arena(|a| a.set_clock(test_clock, true));
+    values
+}
+
+/// In clocked mode a finished part's continuation runs on the next access, which may be the
+/// `stop` / `play` / `set` itself: none of them may be undone by the stale continuation.
+#[test]
+fn clocked_continuations_never_resurrect_a_stopped_restarted_or_set_value() {
+    let start = |values: MotionValues| {
+        let x = values.create(0.0);
+        let tl = chained(x);
+        tl.play();
+        let part0 = running_duration_s(x).expect("first part");
+        assert!(part0 < tl.total_duration_ms() as f32 / 1000.0, "the schedule spans several parts");
+        set_now(f64::from(part0) + 0.001);
+        (x, tl, part0)
+    };
+
+    // `stop` after the first part ended but before anything read the value.
+    let (x, tl, _) = start(clocked());
+    tl.stop();
+    assert!(!x.is_animating(), "stop wins over the first part's continuation");
+    set_now(10.0);
+    assert!(!x.is_animating());
+
+    // `set` in the same window.
+    let (x, _tl, _) = start(clocked());
+    x.set(7.0);
+    set_now(10.0);
+    assert_eq!((x.get(), x.is_animating()), (7.0, false), "set wins over the continuation");
+
+    // `cancel` of the value alone in the same window.
+    let (x, _tl, _) = start(clocked());
+    x.cancel();
+    set_now(10.0);
+    assert!(!x.is_animating(), "cancel wins over the continuation");
+
+    // `play` in the same window restarts from the first part, not the old run's second.
+    let (x, tl, part0) = start(clocked());
+    tl.play();
+    assert_eq!(running_duration_s(x), Some(part0), "the new run's first part plays");
+}
+
+/// Ticked mode: another value's completion callback stops or restarts the timeline on the very
+/// tick its first part ends (that part's continuation is already queued behind it).
+#[test]
+fn same_tick_callbacks_that_stop_or_restart_the_timeline_win() {
+    for restart in [false, true] {
+        let values = MotionValues::new();
+        // Created first, so its callback runs before `x`'s continuation on the shared tick.
+        let trigger = values.create(0.0);
+        let x = values.create(0.0);
+        let tl = Arc::new(chained(x));
+        tl.play();
+        let part0 = running_duration_s(x).expect("first part");
+        let control = Arc::clone(&tl);
+        trigger.animate_with_on_complete(linear(1.0, 1), move |_| {
+            if restart {
+                control.play();
+            } else {
+                control.stop();
+            }
+        });
+        values.tick(part0 + 0.0005);
+        if restart {
+            assert_eq!(running_duration_s(x), Some(part0), "restarted at the first part");
+        } else {
+            assert!(!x.is_animating(), "stopped for good");
+        }
+    }
+}
+
+/// A step right after a step that ends moving inherits its end velocity, so the spring's settle
+/// time (and every step after it) is scheduled for that velocity.
+#[test]
+fn contiguous_steps_schedule_with_the_inherited_velocity() {
+    let values = MotionValues::new();
+    let (x, y) = (values.create(0.0), values.create(0.0));
+    let tl = Timeline::new()
+        .to(x, linear(100.0, 50))
+        .to(x, with_spring(100.0, SpringSpec::bouncy()))
+        .to(y, linear(1.0, 10));
+    let s = tl.segments().to_vec();
+    assert_eq!(s[1].start_ms, 50);
+    assert!(s[1].duration_ms > 250, "launched at 2000 units/s, the spring rings: {}", s[1].duration_ms);
+    assert_eq!(s[2].start_ms, s[1].end_ms(), "y waits for the spring to settle");
+
+    tl.play();
+    let mut now = 0;
+    advance(values, &mut now, s[2].start_ms - 2);
+    assert_eq!(y.get(), 0.0, "y has not started while x still rings");
+    assert!(x.is_animating());
+    advance(values, &mut now, s[2].start_ms + 2);
+    assert!(!x.is_animating(), "x settled when y starts");
+    advance(values, &mut now, s[2].end_ms() + 2);
+    at_all(&[(x, 100.0), (y, 1.0)]);
+}
+
+#[test]
+fn clones_compare_by_schedule_and_run_independently() {
+    let values = MotionValues::new();
+    let x = values.create(0.0);
+    let tl = chained(x);
+    let copy = tl.clone();
+    assert_eq!(tl, copy);
+    assert_ne!(tl, copy.clone().wait(1));
+    copy.play();
+    tl.stop();
+    assert!(!x.is_animating(), "stopping either one stops the shared values");
 }

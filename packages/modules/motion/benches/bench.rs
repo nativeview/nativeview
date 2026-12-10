@@ -1,8 +1,17 @@
 //! Criterion micro-benchmarks for `nativeview-motion` hot paths: closed-form spring steps, the
-//! `MotionClock` slab tick, and spring easing sampling.
+//! `MotionClock` slab tick, spring easing sampling, and 120 Hz frames with 100 active nodes
+//! (declarative transitions, layout projection with shared elements, a motion value graph),
+//! drag updates, and timeline starts.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "bench/projection.rs"]
+mod projection;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "bench/values.rs"]
+mod values;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -67,10 +76,10 @@ mod native {
         let mut changes = ChangeSet::default();
         let mut enc = WireEncoder::default();
         let mut buf = Vec::new();
-        let mut nodes = Vec::with_capacity(64);
+        let mut nodes = Vec::with_capacity(100);
         {
             let mut tx = src.tx();
-            for _ in 0..64 {
+            for _ in 0..100 {
                 let n = tx.create();
                 tx.edit::<Layout>(n)
                     .width(Length::points(64.0))
@@ -118,7 +127,7 @@ mod native {
         let _ = rt.tick_ex(1.0 / 120.0, 10).expect("warm");
 
         let mut now_ms = 20u64;
-        c.bench_function("motion_declarative_runtime_tick_64_nodes", |b| {
+        c.bench_function("motion_declarative_runtime_tick_100_nodes", |b| {
             b.iter(|| {
                 now_ms = now_ms.wrapping_add(1);
                 let out = rt
@@ -129,7 +138,7 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_motion);
+    criterion_group!(benches, bench_motion, crate::projection::bench, crate::values::bench);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

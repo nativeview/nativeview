@@ -60,9 +60,13 @@ fn settle_after(token: ExitToken, promise: Option<Promise>, timeout_ms: f64) {
     };
     cancel_wait(token);
     if let Some(window) = web_sys::window() {
-        // The timer only reports: its entry (and callback) is dropped by the promise or by
-        // `cancel_wait`, never while it runs.
-        let callback = Closure::<dyn FnMut()>::new(move || settle_exit(token));
+        // A fired timer drops its own entry (wasm-bindgen defers freeing a closure dropped
+        // while it runs), so an exit whose promise never settles leaks nothing.
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            let fired = TIMERS.with(|t| t.borrow_mut().remove(&token));
+            drop(fired);
+            settle_exit(token);
+        });
         let delay = timeout_ms.clamp(0.0, f64::from(i32::MAX)) as i32;
         match window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), delay) {
             Ok(handle) => TIMERS.with(|t| t.borrow_mut().insert(token, (handle, callback))),

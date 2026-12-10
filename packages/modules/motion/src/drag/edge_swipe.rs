@@ -109,8 +109,46 @@ impl EdgeSwipeScrubConfig {
 
     /// Whether a release at `progress` moving inward at `velocity` dp/s commits: a fast inward
     /// fling always does; past `commit_progress` it does unless flung back outward as fast.
+    /// Negative thresholds count as `0`; NaN ones as the defaults.
     pub fn commits(&self, progress: f32, velocity: f32) -> bool {
-        velocity >= self.commit_velocity || (progress >= self.commit_progress && velocity > -self.commit_velocity)
+        let at = non_negative(self.commit_progress, DEFAULT_COMMIT_PROGRESS);
+        let fling = non_negative(self.commit_velocity, DEFAULT_COMMIT_VELOCITY);
+        velocity >= fling || (progress >= at && velocity > -fling)
+    }
+}
+
+/// `on_release(commit)` of an [`EdgeSwipeScrubController`].
+type ReleaseCallback = Rc<dyn Fn(bool)>;
+
+/// Callbacks and commands one edge-swipe event owes, in order: the release of a swipe that
+/// ended (its command, then `on_release`), `on_activate`, then the scrub. Taken out of the
+/// controller so a caller holding it in a `RefCell` runs them unborrowed: `on_activate` may
+/// then dispose the swipe's node (its finalizer cancels the swipe) without re-entering a borrow.
+#[must_use]
+#[derive(Default)]
+pub(crate) struct ScrubEffects {
+    release: Option<ProjectionCommand>,
+    on_release: Option<(ReleaseCallback, bool)>,
+    activate: Option<Rc<dyn Fn()>>,
+    scrub: Option<ProjectionCommand>,
+}
+
+impl ScrubEffects {
+    /// Runs the effects; the scrub after an `on_activate` is sent only while `still_active()`
+    /// (the callback may have ended the swipe).
+    pub(crate) fn run(self, sink: &mut impl FnMut(ProjectionCommand), still_active: impl Fn() -> bool) {
+        if let Some(cmd) = self.release {
+            sink(cmd);
+        }
+        if let Some((f, commit)) = self.on_release {
+            f(commit);
+        }
+        let activated = self.activate.inspect(|f| f()).is_some();
+        if let Some(cmd) = self.scrub
+            && (!activated || still_active())
+        {
+            sink(cmd);
+        }
     }
 }
 
@@ -129,9 +167,11 @@ pub struct EdgeSwipeScrubController {
     config: EdgeSwipeScrubConfig,
     start: [f32; 2],
     progress: f32,
+    /// `Began` seeded `start` for the current contact.
+    began: bool,
     active: bool,
     on_activate: Option<Rc<dyn Fn()>>,
-    on_release: Option<Rc<dyn Fn(bool)>>,
+    on_release: Option<ReleaseCallback>,
 }
 
 impl std::fmt::Debug for EdgeSwipeScrubController {
@@ -147,7 +187,7 @@ impl std::fmt::Debug for EdgeSwipeScrubController {
 impl EdgeSwipeScrubController {
     /// A controller for `config`.
     pub fn new(config: EdgeSwipeScrubConfig) -> Self {
-        Self { config, start: [0.0; 2], progress: 0.0, active: false, on_activate: None, on_release: None }
+        Self { config, start: [0.0; 2], progress: 0.0, began: false, active: false, on_activate: None, on_release: None }
     }
 
     /// Runs `f` when the swipe activates (before its first scrub).
@@ -183,33 +223,43 @@ impl EdgeSwipeScrubController {
     }
 
     /// Handles one edge-swipe event (`payload = [edge, inward dp, inward dp/s]`), sending the
-    /// resulting commands to `sink`.
+    /// resulting commands to `sink`. A `Began` while a swipe is still active (its end was lost)
+    /// releases that one first; `Active` without `Began` starts from its own position.
     pub fn handle_event(&mut self, ev: &CustomEvent, mut sink: impl FnMut(ProjectionCommand)) {
+        self.step(ev).run(&mut sink, || true);
+    }
+
+    /// [`Self::handle_event`] returning its effects instead of running them.
+    pub(crate) fn step(&mut self, ev: &CustomEvent) -> ScrubEffects {
         let c = ev.common;
         match c.phase {
             NvGesturePhase::Began => {
-                (self.start, self.progress, self.active) = ([c.x, c.y], 0.0, false);
+                let fx = self.release(0.0, false);
+                (self.start, self.progress, self.began) = ([c.x, c.y], 0.0, true);
+                fx
             }
             NvGesturePhase::Active | NvGesturePhase::Update => {
-                if !self.active {
-                    self.active = true;
-                    if let Some(f) = &self.on_activate {
-                        f();
-                    }
+                let mut fx = ScrubEffects::default();
+                if !std::mem::replace(&mut self.began, true) {
+                    self.start = [c.x, c.y];
+                }
+                if !std::mem::replace(&mut self.active, true) {
+                    fx.activate = self.on_activate.clone();
                 }
                 self.progress = (finite_or_zero(ev.payload.f32(1)) / self.config.travel()).clamp(0.0, 1.0);
                 let edge = ScreenEdge::from_bits_truncate(ev.payload.0[0] as u8);
                 let (dx, dy) = (finite_or_zero(c.x - self.start[0]), finite_or_zero(c.y - self.start[1]));
                 let drag_offset = if edge.intersects(ScreenEdge::LEFT | ScreenEdge::RIGHT) { (0.0, dy) } else { (dx, 0.0) };
-                sink(ProjectionCommand::Scrub { layout_id: self.config.layout_id, progress: self.progress, drag_offset });
+                fx.scrub = Some(ProjectionCommand::Scrub { layout_id: self.config.layout_id, progress: self.progress, drag_offset });
+                fx
             }
             NvGesturePhase::End => {
                 let velocity = finite_or_zero(ev.payload.f32(2));
                 let commit = self.config.commits(self.progress, velocity);
-                self.release(velocity / self.config.travel(), commit, &mut sink);
+                self.release(velocity / self.config.travel(), commit)
             }
-            NvGesturePhase::Failed | NvGesturePhase::Cancelled => self.cancel(sink),
-            NvGesturePhase::Undetermined => {}
+            NvGesturePhase::Failed | NvGesturePhase::Cancelled => self.release(0.0, false),
+            NvGesturePhase::Undetermined => ScrubEffects::default(),
         }
     }
 
@@ -221,17 +271,25 @@ impl EdgeSwipeScrubController {
 
     /// Ends an active swipe without committing (its node unmounted mid-swipe, say).
     pub fn cancel(&mut self, mut sink: impl FnMut(ProjectionCommand)) {
-        self.release(0.0, false, &mut sink);
+        self.release(0.0, false).run(&mut sink, || true);
     }
 
-    fn release(&mut self, progress_per_s: f32, commit: bool, sink: &mut impl FnMut(ProjectionCommand)) {
+    /// Ends the contact; an active swipe releases its flight.
+    pub(crate) fn release(&mut self, progress_per_s: f32, commit: bool) -> ScrubEffects {
+        self.began = false;
         if !std::mem::take(&mut self.active) {
-            return;
+            return ScrubEffects::default();
         }
-        sink(ProjectionCommand::ReleaseProgress { layout_id: self.config.layout_id, progress_per_s, commit });
-        if let Some(f) = &self.on_release {
-            f(commit);
+        ScrubEffects {
+            release: Some(ProjectionCommand::ReleaseProgress { layout_id: self.config.layout_id, progress_per_s, commit }),
+            on_release: self.on_release.clone().map(|f| (f, commit)),
+            ..ScrubEffects::default()
         }
     }
 }
 
+/// `v`, `0` when negative, `default` when NaN.
+#[inline]
+fn non_negative(v: f32, default: f32) -> f32 {
+    if v.is_nan() { default } else { v.max(0.0) }
+}

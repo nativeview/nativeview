@@ -192,9 +192,9 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
                 }
                 _ => {}
             }
-            if present {
-                anchor = Some(self.entries[i].key.clone());
-            }
+            // Exiting children anchor too: one exiting after another keeps its place even
+            // when the earlier one re-enters.
+            anchor = Some(self.entries[i].key.clone());
         }
         let mut i = 0;
         while i < self.entries.len() {

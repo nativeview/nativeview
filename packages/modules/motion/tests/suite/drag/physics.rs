@@ -141,6 +141,50 @@ fn snap_points_pick_the_detent_nearest_to_the_projected_stop() {
     assert_eq!(rest, 0.0);
 }
 
+/// Released from overscroll, a value with detents settles on a detent (never on a bare bound
+/// between inset detents), projected with the resisted velocity it moved at.
+#[test]
+fn overscroll_releases_onto_the_detent_the_resisted_fling_reaches() {
+    let sheet = || DragConfig::new().axis(DragAxis::Y).bounds_y(0.0, 600.0).snap_points_y([100.0, 300.0, 500.0]);
+    let decay = DecaySpec::apple();
+    for (raw, v, want) in [(-80.0, 0.0, 100.0), (-80.0, 1_500.0, 300.0), (-80.0, 6_000.0, 500.0), (700.0, 0.0, 500.0), (700.0, -2_000.0, 300.0)] {
+        let (values, mut d) = drag(sheet());
+        let ended = Rc::new(RefCell::new(None));
+        let e = Rc::clone(&ended);
+        d = d.on_end(move |s| *e.borrow_mut() = Some(*s));
+        d.update(0.0, raw);
+        let pos = d.y().get();
+        assert!(!(0.0..=600.0).contains(&pos), "overscrolled: {pos}");
+        d.release(0.0, v);
+        let launch = d.y().velocity();
+        assert!(launch.abs() <= v.abs() && launch.signum() * v.signum() >= 0.0, "resisted launch velocity: {launch}");
+        let projected = pos + decay.projected_distance(launch);
+        settle(values);
+        assert_eq!(d.y().get(), want, "{raw} @ {v} dp/s (shown {pos}, projects to {projected})");
+        assert_eq!(ended.borrow().expect("on_end").target_y, want);
+    }
+}
+
+/// Momentum is decided by the decay's own sanitized threshold, so an unsanitized
+/// `stop_velocity_eps` (NaN, negative) neither blocks a fling nor launches one at rest.
+#[test]
+fn momentum_uses_the_decays_sanitized_stop_threshold() {
+    for eps in [f32::NAN, -1.0, 0.0] {
+        let spec = DecaySpec { stop_velocity_eps: eps, ..DecaySpec::apple() };
+        let (values, mut d) = drag(DragConfig::new().axis(DragAxis::X).momentum(Some(spec)));
+        d.update(10.0, 0.0);
+        d.release(800.0, 0.0);
+        assert!(d.x().is_animating(), "eps {eps}: a fling coasts");
+        settle(values);
+        close(d.x().get(), 10.0 + spec.projected_distance(800.0), 0.5);
+
+        let (_, mut d) = drag(DragConfig::new().axis(DragAxis::X).momentum(Some(spec)));
+        d.update(10.0, 0.0);
+        d.release(0.0, 0.0);
+        assert!(!d.x().is_animating(), "eps {eps}: a release at rest stays");
+    }
+}
+
 #[test]
 fn momentum_coasts_and_springs_into_a_bound_it_would_fly_past() {
     let decay = DecaySpec::apple();
