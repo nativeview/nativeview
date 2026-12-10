@@ -161,6 +161,8 @@ public enum NvSceneRenderer {
             // The node's paint matrix in surface coordinates (its own box, shadows, outline and
             // descendants), exactly as Skia / Flutter / the Web compose `nv.transform`.
             let m = transform.matrix(x: Float(rect.minX), y: Float(rect.minY), width: Float(rect.width), height: Float(rect.height))
+            // A zero scale collapses the subtree to nothing (and would poison the context's CTM).
+            guard m.isInvertible else { return }
             ctx.concatenate(CGAffineTransform(a: CGFloat(m.a), b: CGFloat(m.b), c: CGFloat(m.c), d: CGFloat(m.d), tx: CGFloat(m.tx), ty: CGFloat(m.ty)))
         }
         let hasArea = rect.width > 0 && rect.height > 0

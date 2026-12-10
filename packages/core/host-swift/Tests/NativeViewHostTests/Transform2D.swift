@@ -41,6 +41,14 @@ final class Transform2DTests: XCTestCase {
         assertMaps(surf, 40, 40, 100, 20)
     }
 
+    func testInvertibility() {
+        XCTAssertTrue(NvAffine2D.identity.isInvertible)
+        XCTAssertTrue(NvTransform2D(scaleX: 2, rotateDeg: 30).matrix(width: 10, height: 10).isInvertible)
+        XCTAssertFalse(NvTransform2D(scaleX: 0).matrix(width: 10, height: 10).isInvertible)
+        XCTAssertFalse(NvTransform2D(scaleX: 1e-5, scaleY: 1e-5, rotateDeg: 45).matrix(width: 10, height: 10).isInvertible)
+        XCTAssertFalse(NvAffine2D(a: .infinity, b: 0, c: 0, d: 1, tx: 0, ty: 0).isInvertible)
+    }
+
     func testSealing() {
         let t = NvTransform2D(translateX: .nan, translateY: .infinity, scaleX: .nan, scaleY: -.infinity,
                               rotateDeg: .nan, originX: 7, originY: .nan)

@@ -75,4 +75,28 @@ final class NvTransformPaintTests: XCTestCase {
         // translate(100, 10) scaleY(0.5) about the bottom edge: 140..180 x 180..200.
         XCTAssertTrue(isBlue(pixel(img, 160, 190)) && isBg(pixel(img, 160, 175)) && isBg(pixel(img, 60, 170)), "translate + bottom-anchored scaleY")
     }
+
+    @MainActor
+    func testZeroScaleCollapsesTheSubtree() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let gone = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 80, height: 80))
+        let child = s.node(parent: gone, rect: CGRect(x: 20, y: 20, width: 60, height: 60))
+        s.setChildren(root, [gone])
+        s.setChildren(gone, [child])
+        s.visual(root) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(240, 240, 240)) }
+        s.visual(gone) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(220, 38, 38)) }
+        s.visual(child) { SceneBuilder.put(&$0, NvTables.Visual.background, SceneBuilder.rgba(37, 99, 235)) }
+        transform(&s, gone, sx: 0, sy: 1, deg: 30)
+        MockRuntime.shared.scenesBySurface[71] = s
+        let c = try NvSurfaceController(surfaceId: 71, getInterface: noApp, runtimeApi: MockRuntime.api)
+        c.store.sync()
+        let v = Canvas { ctx, _ in NvSceneRenderer.draw(store: c.store, into: &ctx) }.frame(width: 100, height: 100)
+        let r = ImageRenderer(content: v); r.scale = 1
+        let img = try XCTUnwrap(r.cgImage)
+        for (x, y) in [(50, 50), (15, 15), (85, 85), (50, 20)] {
+            let p = pixel(img, x, y)
+            XCTAssertTrue(p.r > 230 && p.g > 230 && p.b > 230, "(\(x), \(y)) shows only the root: \(p)")
+        }
+    }
 }

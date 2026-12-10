@@ -19,6 +19,13 @@ public struct NvAffine2D: Equatable, Sendable {
     }
 
     public func map(x: Float, y: Float) -> (x: Float, y: Float) { (a * x + c * y + tx, b * x + d * y + ty) }
+
+    /// `false` for a singular matrix (a zero scale): it paints and hit-tests nothing (the
+    /// `1e-8` determinant threshold of `nv/host/transform.hpp`).
+    public var isInvertible: Bool {
+        let det = a * d - b * c
+        return det.isFinite && abs(det) >= 1e-8
+    }
 }
 
 /// One node's sealed `nv.transform` row (identity when the node has none).

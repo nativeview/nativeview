@@ -1,12 +1,17 @@
 package io.github.nativeview.android
 
+import android.view.View
 import android.widget.FrameLayout
+import io.github.nativeview.android.internal.NvViewTransform
 import io.github.nativeview.host.PackedTable
+import io.github.nativeview.host.Transform2D
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -115,5 +120,38 @@ class NvViewTransformTest {
         renderer.apply(resized.reader(), host)
         assertEquals(200f, v.pivotX, 0f)
         assertEquals(120f, v.pivotY, 0f)
+    }
+
+    @Test
+    fun untransformedViewsKeepTheDefaultPivot() {
+        val s = scene(1L) { t ->
+            transform(t, 3, deg = 45f, ox = 0f, oy = 0f)
+            transform(t, 4)
+            transform(t, 6, sx = 2f, sy = 1f, deg = 90f)
+        }
+        renderer.apply(s.reader(), host)
+        assertTrue(renderer.viewOf(s.id(3))!!.isPivotSet)
+        // No row, an identity row and the animation-matrix path never pin a pivot.
+        for (i in intArrayOf(2, 4, 5, 6)) assertFalse("node $i", renderer.viewOf(s.id(i))!!.isPivotSet)
+
+        // Dropping the transform restores the center pivot platform animations rely on.
+        val reset = scene(2L) { }
+        renderer.apply(reset.reader(), host)
+        assertFalse(renderer.viewOf(reset.id(3))!!.isPivotSet)
+    }
+
+    @Test
+    fun aNonFiniteDensityPaintsAtOneToOne() {
+        val v = View(context)
+        val t = Transform2D().set(5f, 0f, 1f, 1f, 0f, 0.5f, 0.5f)
+        for (d in floatArrayOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            NvViewTransform.apply(v, t, 10, 10, d)
+            assertEquals("density $d", 5f, v.translationX, 0f)
+        }
+        val shear = Transform2D().set(0f, 0f, 2f, 1f, 90f, 0f, 0f)
+        NvViewTransform.apply(v, shear, 10, 10, Float.NaN)
+        val values = FloatArray(9)
+        v.animationMatrix!!.getValues(values)
+        for (x in values) assertTrue(x.isFinite())
     }
 }

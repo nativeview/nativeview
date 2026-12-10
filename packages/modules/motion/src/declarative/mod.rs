@@ -597,8 +597,11 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.pending_projection.clear();
         self.tree = projection::TreeCache::default();
         self.proj_emitted.clear();
-        // Deferred `Enter` / `Exit` of the discarded scene would hit recycled `NodeId`s.
+        // Deferred and still-queued commands of the discarded scene would hit recycled
+        // `NodeId`s (a stale `Exit` would hide a new node); losing a command queued for the next
+        // scene before its first commit only skips that entry animation.
         self.store_commands.clear();
+        self.discard_queued_commands();
         self.publish_dirty = false;
     }
 }

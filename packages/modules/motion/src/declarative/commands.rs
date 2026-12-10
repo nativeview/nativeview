@@ -26,6 +26,13 @@ impl DeclarativeMotionTickHook {
         true
     }
 
+    /// Drops every command queued on the handle and not yet drained.
+    pub(super) fn discard_queued_commands(&mut self) {
+        let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
+        cmds.clear();
+        self.shared.has_commands.store(false, Ordering::Release);
+    }
+
     /// Applies queued commands with a `NodeStore` view: first the `Enter` / `Exit` commands a
     /// storeless tick deferred ([`Self::drain_storeless_commands`]), then newly queued ones.
     pub(super) fn drain_commands<S: MotionSource>(&mut self, src: &S) {
@@ -221,5 +228,22 @@ mod tests {
         assert_eq!(deferred(&hook).len(), 2);
         hook.on_scene_reset();
         assert!(deferred(&hook).is_empty(), "recycled ids of the next scene never receive them");
+    }
+
+    #[test]
+    fn scene_reset_drops_commands_still_queued_on_the_handle() {
+        let mut hook = DeclarativeMotionTickHook::new();
+        let handle = hook.handle();
+        handle.trigger_exit(node(5), MotionPose::default());
+        handle.cancel_exit(node(6));
+        hook.on_scene_reset();
+        assert!(!hook.take_queued_commands(), "the old scene's queue never drains into the new one");
+        hook.drain_storeless_commands();
+        assert!(deferred(&hook).is_empty());
+
+        // The handle keeps working for the new scene.
+        handle.trigger_enter(node(5), MotionPose::default());
+        hook.drain_storeless_commands();
+        assert_eq!(deferred(&hook), [("enter", node(5))]);
     }
 }
