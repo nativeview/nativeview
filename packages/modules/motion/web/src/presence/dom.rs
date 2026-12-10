@@ -6,35 +6,9 @@ use nativeview_motion::{settle_exit, ExitToken};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::waapi_dom::{element_animate, element_animations, on_settled};
+
 use super::{PresenceFill, PresenceSegment, PRESENCE_ANIMATION_ID, SAFETY_MARGIN_MS};
-
-#[wasm_bindgen]
-extern "C" {
-    /// An `Element` viewed through the Web Animations API.
-    #[wasm_bindgen(extends = web_sys::Element)]
-    type Animatable;
-
-    /// `Element.prototype.animate(keyframes, options)`.
-    #[wasm_bindgen(method, catch, js_name = animate)]
-    fn animate(this: &Animatable, keyframes: &Array, options: &Object) -> Result<web_sys::Animation, JsValue>;
-
-    /// `Element.prototype.getAnimations()`.
-    #[wasm_bindgen(method, js_name = getAnimations)]
-    fn get_animations(this: &Animatable) -> Array;
-
-    /// A promise whose `then` takes plain function values.
-    #[wasm_bindgen(extends = Promise)]
-    type Thenable;
-
-    /// `Promise.prototype.then(onFulfilled, onRejected)`.
-    #[wasm_bindgen(method, js_name = then)]
-    fn then(this: &Thenable, on_fulfilled: &JsValue, on_rejected: &JsValue) -> Promise;
-}
-
-/// Every `Animation` targeting `el`.
-fn animations(el: &web_sys::Element) -> impl Iterator<Item = web_sys::Animation> {
-    el.unchecked_ref::<Animatable>().get_animations().into_iter().map(JsCast::unchecked_into::<web_sys::Animation>)
-}
 
 fn set(obj: &Object, key: &str, value: &JsValue) {
     let _ = Reflect::set(obj, &JsValue::from_str(key), value);
@@ -42,7 +16,7 @@ fn set(obj: &Object, key: &str, value: &JsValue) {
 
 /// `el`'s running presence animation.
 fn presence_animation(el: &web_sys::Element) -> Option<web_sys::Animation> {
-    animations(el).find(|a| a.id() == PRESENCE_ANIMATION_ID)
+    element_animations(el).find(|a| a.id() == PRESENCE_ANIMATION_ID)
 }
 
 /// `currentTime` of `el`'s presence animation (milliseconds since its start, delay included).
@@ -62,7 +36,7 @@ pub(super) fn prefers_reduced_motion() -> bool {
 fn settle_after(token: ExitToken, promise: Option<Promise>, timeout_ms: f64) {
     if let Some(promise) = promise {
         let once = Closure::once_into_js(move |_: JsValue| settle_exit(token));
-        let _ = promise.unchecked_ref::<Thenable>().then(&once, &once);
+        on_settled(&promise, &once);
     }
     let timer = Closure::once_into_js(move || settle_exit(token));
     let delay = timeout_ms.clamp(0.0, f64::from(i32::MAX)) as i32;
@@ -100,7 +74,7 @@ pub(super) fn animate(el: &web_sys::Element, segment: &PresenceSegment, fill: Pr
         PresenceFill::Forwards => "forwards",
     };
     set(&options, "fill", &JsValue::from_str(fill));
-    let anim = el.unchecked_ref::<Animatable>().animate(&keyframes, &options).ok();
+    let anim = element_animate(el, &keyframes, &options);
     if let Some(token) = settle {
         let finished = anim.as_ref().and_then(|a| a.finished().ok());
         settle_after(token, finished, duration + delay + SAFETY_MARGIN_MS);
@@ -111,7 +85,7 @@ pub(super) fn animate(el: &web_sys::Element, segment: &PresenceSegment, fill: Pr
 /// after `timeout_ms`.
 pub(super) fn await_keyframes(el: &web_sys::Element, token: ExitToken, timeout_ms: f64) {
     let finished = Array::new();
-    for anim in animations(el) {
+    for anim in element_animations(el) {
         let is_css_animation = Reflect::has(&anim, &JsValue::from_str("animationName")).unwrap_or(false);
         if is_css_animation && let Ok(p) = anim.finished() {
             finished.push(&p);

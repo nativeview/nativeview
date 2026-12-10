@@ -244,8 +244,6 @@ impl Driver {
             let _ = js_sys::Reflect::set(&frame, &key, &JsValue::from_str(&self.css));
             frames.set(i as u32, frame.into());
         }
-        // `Element.animate(keyframes, options)` through `Reflect`: web-sys gates its typed
-        // binding behind `web_sys_unstable_apis`.
         let options = js_sys::Object::new();
         let set = |k: &str, v: JsValue| {
             let _ = js_sys::Reflect::set(&options, &JsValue::from_str(k), &v);
@@ -268,10 +266,6 @@ impl Driver {
                 WaapiFill::Forwards => "forwards",
             }),
         );
-        js_sys::Reflect::get(el, &JsValue::from_str("animate"))
-            .ok()
-            .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
-            .and_then(|f| f.call2(el, &frames, &options).ok())
-            .and_then(|a| a.dyn_into::<Animation>().ok())
+        crate::waapi_dom::element_animate(el, &frames, &options)
     }
 }

@@ -27,6 +27,8 @@ mod keyframes;
 pub mod presence;
 mod scroll_anim;
 pub mod waapi_value;
+#[cfg(target_arch = "wasm32")]
+mod waapi_dom;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
