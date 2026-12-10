@@ -23,6 +23,7 @@ public final class HostTestMain {
         FontVariationsAndFillTest.run(c);
         BoxShapeAndEffectsTest.run(c);
         IdlePreallocPlannerTest.run(c);
+        Transform2DTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);
     }

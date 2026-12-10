@@ -404,6 +404,7 @@ object NvSceneCapture {
             scrollPaging = scrollPaging,
             wantsScrollSnap = wantsScrollSnap,
             layoutDirection = s.facts().layoutDirectionAt(i),
+            transform = NvTransform.of(s, t, i),
         )
     }
 

@@ -6,6 +6,7 @@ import android.widget.TextView;
 
 import io.github.nativeview.android.NvAndroidComponent;
 import io.github.nativeview.host.SceneSemantics.Kind;
+import io.github.nativeview.host.Transform2D;
 
 /** One live node's realized View and what {@code NvSceneRenderer} last applied to it. */
 public final class NvViewNode {
@@ -34,6 +35,8 @@ public final class NvViewNode {
     public float y;
     public float w = -1f;
     public float h = -1f;
+    /** Sealed {@code nv.transform} last painted ({@link NvViewTransform}); identity without a row. */
+    public final Transform2D transform = new Transform2D();
 
     /** Published table slot for a component node, or {@code -1} for core views. */
     public final int componentSlot;

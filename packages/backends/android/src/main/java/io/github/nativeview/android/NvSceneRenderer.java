@@ -502,9 +502,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (parent != null && parent.kind == Kind.SCROLL) scrollSync.sizeScrollOnce(parent, pass);
         }
         final int wPx = NvViewStyle.px(w, density);
-        NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
-        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
         final int hPx = NvViewStyle.px(h, density);
+        NvViewStyle.bindTextHandoff(n, textMeasurer, wPx);
+        NvViewTransform.apply(n.view, n.transform.read(s, tables.transform, i), wPx, hPx, density);
+        if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
         n.x = x; n.y = y; n.w = w; n.h = h;
         final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams

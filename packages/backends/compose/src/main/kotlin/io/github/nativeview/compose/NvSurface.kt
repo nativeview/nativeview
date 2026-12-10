@@ -390,6 +390,7 @@ internal fun NvNodeContent(
         var base = Modifier
             .offset(x.dp, y.dp)
             .size(w.dp, h.dp)
+            .nvTransform(node.transform, density.density)
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null
         val snapshot = node.component

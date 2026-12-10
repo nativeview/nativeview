@@ -11,6 +11,7 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.android.internal.NvViewNode;
 import io.github.nativeview.android.internal.NvViewStyle;
+import io.github.nativeview.android.internal.NvViewTransform;
 import io.github.nativeview.host.CloseBatch;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.OverlayFocusRestore;
@@ -203,6 +204,8 @@ final class NvOverlayLayer {
             final float h = Math.max(0f, ov.height(k));
             final int wPx = NvViewStyle.px(w, density);
             renderer.bindTextHandoff(node, wPx);
+            NvViewTransform.apply(node.view, node.transform.read(s, renderer.tables().transform, s.resolve(ovId)),
+                    wPx, NvViewStyle.px(h, density), density);
             if (forcePlace || x != node.x || y != node.y || w != node.w || h != node.h || node.view.getParent() != overlayRoot) {
                 node.x = x;
                 node.y = y;

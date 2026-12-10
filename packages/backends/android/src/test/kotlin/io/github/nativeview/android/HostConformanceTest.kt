@@ -225,13 +225,14 @@ class HostConformanceTest {
             return false
         }
 
+        /** Layout box in the surface (`nv.transform` moves paint, not the box: no `translation`). */
         private fun boundsInRoot(v: View): FloatArray {
             var x = 0f
             var y = 0f
             var cur: View? = v
             while (cur != null && cur !== surface) {
-                x += cur.left + cur.translationX
-                y += cur.top + cur.translationY
+                x += cur.left
+                y += cur.top
                 cur = cur.parent as? View
             }
             return floatArrayOf(x, y, v.width.toFloat(), v.height.toFloat())

@@ -28,6 +28,7 @@ public final class SceneSemantics {
         public TableReader accessibility;
         public TableReader debugId;
         public TableReader overlay;
+        public TableReader transform;
 
         public Tables bind(SceneReader s) {
             layout = s.findTable(NvTables.Layout.KEY);
@@ -39,6 +40,7 @@ public final class SceneSemantics {
             accessibility = s.findTable(NvTables.Accessibility.KEY);
             debugId = s.findTable(NvTables.DebugId.KEY);
             overlay = s.findTable(NvTables.Overlay.KEY);
+            transform = s.findTable(NvTables.Transform.KEY);
             return this;
         }
     }

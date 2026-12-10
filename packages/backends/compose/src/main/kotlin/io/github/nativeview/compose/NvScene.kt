@@ -155,6 +155,8 @@ data class NvNode(
     val wantsScrollSnap: Boolean = false,
     /** Resolved per-node layout direction (`NvTables.Values.LayoutDirection`, 0 = LTR, 1 = RTL). */
     val layoutDirection: Int = 0,
+    /** Published `nv.transform` (`null`: identity), painted by `nvTransform`. */
+    val transform: NvTransform? = null,
 ) {
     val scrollsHorizontally: Boolean
         get() = scrollAxes == NvTables.Values.ScrollAxes.HORIZONTAL || scrollAxes == NvTables.Values.ScrollAxes.BOTH
