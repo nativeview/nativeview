@@ -180,8 +180,8 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
             acc += vt.progress(black_box(400.0), 120.0, 350.0, 500.0);
         }
 
-        // 8. 4-axis FlipFlight4D: step, 3-way retarget, scroll shift, scrub + release, reverse,
-        // analytical eval_at, and distortion-correction helpers.
+        // 8. 4-axis FlipFlight4D: step, 3-way retarget, scroll shift, scrub + finger/progress
+        // release, reverse, analytical eval_at, and distortion-correction helpers.
         let from = HeroRect::new(16.0, 40.0, 80.0, 80.0, 12.0);
         let to = HeroRect::new(0.0, 0.0, 390.0, 260.0, 0.0);
         let c = HeroRect::new(220.0, 520.0, 120.0, 120.0, 60.0);
@@ -195,6 +195,10 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
                     flight4.release(black_box(900.0), black_box(-300.0), true);
                 }
                 45 => flight4.reverse(),
+                60 => {
+                    let _ = flight4.scrub(0.3, (0.0, 0.0));
+                    flight4.release_with_progress_velocity(black_box(-2.5), false);
+                }
                 _ => {}
             }
             let tf = flight4.step(black_box(1.0 / 120.0));

@@ -150,7 +150,8 @@ impl HeroRegistry {
         self.with_store(HeroStore::active_flight_count)
     }
 
-    /// Returns the default [`SpringSpec`] for hero flights.
+    /// Returns the default [`SpringSpec`] for hero flights ([`crate::hero::DEFAULT_HERO_SPRING`] unless
+    /// overridden).
     #[inline]
     pub fn default_spring(&self) -> SpringSpec {
         self.with_store(HeroStore::default_spring)

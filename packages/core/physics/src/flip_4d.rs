@@ -13,6 +13,8 @@ use crate::{finite_or, non_negative_or, FlipTransform, HeroRect, SpringSpec, Spr
 const MIN_SCALE: f32 = 1e-3;
 /// Squared-length threshold below which a from→to delta is treated as zero.
 const MIN_DELTA_SQ: f64 = 1e-12;
+/// From→to corner-radius change below which a radius-only flight reports no progress ratio.
+const MIN_RADIUS_DELTA: f64 = 1e-6;
 
 /// Axis indices into the 4-axis geometry `[center_x, center_y, width, height]`.
 const CX: usize = 0;
@@ -134,6 +136,9 @@ impl FlipFlight4D {
 
     /// Seconds until every axis settles from the current state (`0.0` when settled or
     /// scrubbing) — the WAAPI `duration` for the remaining flight.
+    ///
+    /// Capped at `10.0` seconds per axis ([`SpringState::settle_duration_s`]): with an undamped
+    /// or very soft spec the flight can still be moving at the reported duration.
     pub fn settle_duration_s(&self) -> f32 {
         if self.scrub.is_some() {
             return 0.0;
@@ -170,8 +175,15 @@ impl FlipFlight4D {
     ///
     /// Web hosts call this with a WAAPI animation's `currentTime / 1000.0` to recover the live
     /// pose and velocity before launching a velocity-preserving replacement animation. While
-    /// scrubbing, returns the scrub pose with zero velocity.
+    /// scrubbing, returns the scrub pose with zero velocity. Under reduced motion, returns the
+    /// snapped target pose with zero velocity (what the next [`Self::step`] produces, even
+    /// while scrubbing).
     pub fn eval_at(&self, t_s: f32) -> (FlipTransform, [f32; 4]) {
+        if self.reduced_motion {
+            let mut snapped = *self;
+            snapped.retarget_springs();
+            return (snapped.sample(), [0.0; 4]);
+        }
         if self.scrub.is_some() {
             return (self.sample(), [0.0; 4]);
         }
@@ -238,10 +250,9 @@ impl FlipFlight4D {
     ///
     /// Width, height, and radius receive the matching progress rate: the finger velocity
     /// projected onto the from→to center delta, scaled by each axis's from→to change (zero
-    /// when the centers coincide). Non-finite velocities are treated as `0.0`.
+    /// when the centers coincide; use [`Self::release_with_progress_velocity`] for a gesture
+    /// measured in progress). Non-finite velocities are treated as `0.0`.
     pub fn release(&mut self, vel_x: f32, vel_y: f32, commit_to_target: bool) {
-        self.scrub = None;
-        self.forward = commit_to_target;
         let (vx, vy) = (finite_or(vel_x, 0.0), finite_or(vel_y, 0.0));
         let (g_from, g_to) = (geometry(self.from), geometry(self.to));
         let (dx, dy) = (
@@ -254,11 +265,36 @@ impl FlipFlight4D {
         } else {
             0.0
         };
+        self.launch(rate, Some((vx, vy)), commit_to_target);
+    }
+
+    /// Hands control from scrubbing back to the springs toward `to` (`commit_to_target`) or
+    /// `from` with a normalized progress velocity `progress_per_s` (progress/s along from→to,
+    /// e.g. an edge-swipe-back gesture).
+    ///
+    /// Every axis (center x/y, width, height, radius) receives `progress_per_s` times its own
+    /// from→to change, so flights whose endpoints share a center (centered modal expansion,
+    /// in-place resize, radius-only morph) keep the gesture's momentum. Non-finite rates are
+    /// treated as `0.0`.
+    pub fn release_with_progress_velocity(&mut self, progress_per_s: f32, commit_to_target: bool) {
+        self.launch(f64::from(finite_or(progress_per_s, 0.0)), None, commit_to_target);
+    }
+
+    /// Ends scrubbing, seeds all five springs with `rate` progress/s along from→to (the center
+    /// axes with `center_velocity` instead when given), and retargets toward
+    /// [`Self::target_rect`].
+    fn launch(&mut self, rate: f64, center_velocity: Option<(f32, f32)>, commit_to_target: bool) {
+        self.scrub = None;
+        self.forward = commit_to_target;
         let along = |from: f32, to: f32| (rate * f64::from(to - from)) as f32;
-        self.axes[CX].velocity = vx;
-        self.axes[CY].velocity = vy;
-        self.axes[W].velocity = along(g_from[W], g_to[W]);
-        self.axes[H].velocity = along(g_from[H], g_to[H]);
+        let (g_from, g_to) = (geometry(self.from), geometry(self.to));
+        for (axis, (from, to)) in self.axes.iter_mut().zip(g_from.into_iter().zip(g_to)) {
+            axis.velocity = along(from, to);
+        }
+        if let Some((vx, vy)) = center_velocity {
+            self.axes[CX].velocity = vx;
+            self.axes[CY].velocity = vy;
+        }
         self.radius.velocity = along(self.from.border_radius, self.to.border_radius);
         self.retarget_springs();
     }
@@ -307,12 +343,14 @@ impl FlipFlight4D {
         let current = HeroRect::new(g[CX] - 0.5 * w, g[CY] - 0.5 * h, w, h, radius.max(0.0));
         let progress = match self.scrub {
             Some(scrub) => scrub.progress,
-            None => self.projected_progress(g),
+            None => self.projected_progress(g, radius),
         };
         FlipTransform::from_rects(current, self.to, progress)
     }
 
-    fn projected_progress(&self, g: [f32; 4]) -> f32 {
+    /// Least-squares progress of geometry `g` along the from→to geometry delta, falling back to
+    /// the radius ratio for a radius-only morph.
+    fn projected_progress(&self, g: [f32; 4], radius: f32) -> f32 {
         let (g_from, g_to) = (geometry(self.from), geometry(self.to));
         let (mut num, mut den) = (0.0_f64, 0.0_f64);
         for i in 0..4 {
@@ -320,8 +358,11 @@ impl FlipFlight4D {
             num += (f64::from(g[i]) - f64::from(g_from[i])) * d;
             den += d * d;
         }
+        let d_radius = f64::from(self.to.border_radius) - f64::from(self.from.border_radius);
         if den > MIN_DELTA_SQ {
             (num / den) as f32
+        } else if d_radius.abs() > MIN_RADIUS_DELTA {
+            ((f64::from(radius) - f64::from(self.from.border_radius)) / d_radius) as f32
         } else if self.forward {
             1.0
         } else {

@@ -21,6 +21,15 @@ pub type HeroTag = Cow<'static, str>;
 /// Default maximum number of ownerless departed tag snapshots retained before LRU eviction.
 pub const DEFAULT_MAX_DEPARTED_ENTRIES: usize = 64;
 
+/// Default hero flight spring: [`SpringSpec::snappy`] with dp-scale rest thresholds (`0.05` dp,
+/// `0.5` dp/s), so a flight settles once its remaining motion is invisible instead of
+/// integrating a sub-pixel tail at the generic `1e-3` thresholds.
+pub const DEFAULT_HERO_SPRING: SpringSpec = SpringSpec {
+    rest_displacement: 0.05,
+    rest_velocity: 0.5,
+    ..SpringSpec::snappy()
+};
+
 /// Pure, `wasm32`-clean registry of shared-element snapshots and active [`FlipFlight4D`] solvers.
 #[derive(Debug, Clone)]
 pub struct HeroStore {
@@ -41,7 +50,7 @@ impl Default for HeroStore {
 }
 
 impl HeroStore {
-    /// Creates an empty [`HeroStore`] using [`SpringSpec::snappy`] as its default flight spring.
+    /// Creates an empty [`HeroStore`] using [`DEFAULT_HERO_SPRING`] as its default flight spring.
     #[inline]
     pub fn new() -> Self {
         Self {
@@ -50,7 +59,7 @@ impl HeroStore {
             departed_clock: 0,
             visual_clock: 0,
             max_departed: DEFAULT_MAX_DEPARTED_ENTRIES,
-            default_spring: SpringSpec::snappy(),
+            default_spring: DEFAULT_HERO_SPRING,
             reduced_motion: false,
         }
     }

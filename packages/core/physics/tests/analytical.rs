@@ -403,3 +403,140 @@ fn decay_waapi_stops_follow_eval_at_clamped() {
     assert_stop_shape(&buf[..n], 9.0, 9.0);
     assert_eq!(sample_decay_waapi_stops(&DecayState::new(0.0, 900.0), &spec, None, &mut buf[..1]).0, 0);
 }
+
+#[test]
+fn spring_waapi_stop_count_saturates_for_stiff_undamped_springs() {
+    // `omega0 ~ 1.8e19` (and `1e9` on 32-bit `usize`) makes the half-oscillation stop budget
+    // exceed `usize::MAX`; the count must saturate to the buffer instead of overflowing.
+    let state = SpringState::new(0.0, 100.0);
+    for spec in [
+        SpringSpec::from_raw(1e18, 0.0, 1.0),
+        SpringSpec::from_raw(f32::MAX, 0.0, 1.0),
+        SpringSpec::from_raw(f32::MAX, 0.0, 1e-30),
+    ] {
+        let mut buf = [WaapiStop::default(); 48];
+        let (count, duration) = sample_spring_waapi_stops(&state, &spec, &mut buf);
+        assert_eq!(count, buf.len(), "{spec:?}");
+        assert_eq!(duration, 10.0, "undamped springs report the 10 s cap");
+        assert_stop_shape(&buf[..count], 0.0, 100.0);
+    }
+}
+
+#[test]
+fn spring_waapi_two_stop_buffer_writes_start_and_target() {
+    let state = SpringState::with_velocity(5.0, -40.0, 90.0);
+    let mut buf = [WaapiStop { offset: 9.0, value: 9.0 }; 3];
+    let (count, duration) = sample_spring_waapi_stops(&state, &SpringSpec::bouncy(), &mut buf[..2]);
+    assert_eq!((count, duration), (2, state.settle_duration_s(&SpringSpec::bouncy())));
+    assert_stop_shape(&buf[..2], 5.0, 90.0);
+    assert_eq!(buf[2], WaapiStop { offset: 9.0, value: 9.0 });
+}
+
+#[test]
+fn lightly_damped_waapi_stops_resolve_late_half_oscillations() {
+    // `zeta <= 0.1`: dozens of half-oscillations of constant period. Grading the quadrature
+    // grid by `omega0 * T` left late cells several periods wide (7.1 % / 0.57 % error at
+    // `zeta = 0.02 / 0.05`). At `zeta = 0.02` the 4-stops-per-half-oscillation budget, not the
+    // grid, bounds the error.
+    for (zeta, max_rel_err) in [(0.02_f32, 5e-2_f32), (0.05, 5e-3), (0.1, 5e-3), (0.2, 5e-3), (0.39, 5e-3)] {
+        let spec = SpringSpec::from_damping_ratio(zeta, 0.4);
+        let state = SpringState::new(0.0, 100.0);
+        let mut buf = [WaapiStop::default(); 512];
+        let (count, duration) = sample_spring_waapi_stops(&state, &spec, &mut buf);
+        let stops = &buf[..count];
+        assert_stop_shape(stops, 0.0, 100.0);
+        let (mut peak, mut max_err) = (0.0_f32, 0.0_f32);
+        for k in 0..=20_000 {
+            let u = k as f32 / 20_000.0;
+            let analytic = state.eval_at(&spec, u * duration).0;
+            peak = peak.max((analytic - 100.0).abs());
+            max_err = max_err.max((interpolate(stops, u) - analytic).abs());
+        }
+        assert!(max_err <= max_rel_err * peak, "zeta {zeta}: {count} stops, err {max_err} / peak {peak}");
+    }
+}
+
+#[test]
+fn critically_damped_velocity_avoids_cancellation_at_small_t() {
+    // `x0 = -1e15`, `omega0 = 1e3`: `omega0 * x0 = -1e18` (f64 ULP 128) dwarfs `v0 = 1e3`.
+    let spec = SpringSpec::from_omega(1e3);
+    let state = SpringState::with_velocity(0.0, 1e3, 1e15);
+    let t = 1e-18_f32;
+    let (w, v0, x0, tt) = (1e3_f64, 1e3_f64, -1e15_f64, f64::from(t));
+    let expected = (-w * tt).exp() * (v0 - w * (v0 + w * x0) * tt);
+    let (_, v) = state.eval_at(&spec, t);
+    assert!((f64::from(v) - expected).abs() <= 1e-6 * expected.abs(), "{v} vs {expected}");
+}
+
+#[test]
+fn decay_settles_at_exactly_stop_eps_and_under_a_sub_eps_velocity_cap() {
+    let apple = DecaySpec::apple();
+    for v in [10.0_f32, -10.0] {
+        let at_eps = DecayState::new(3.0, v);
+        assert!(at_eps.is_settled(&apple));
+        assert_eq!(at_eps.settle_duration_s(&apple), 0.0);
+        assert_eq!(at_eps.eval_at(&apple, at_eps.settle_duration_s(&apple)), (3.0, 0.0));
+    }
+    assert!(!DecayState::new(3.0, 10.001).is_settled(&apple));
+
+    // `max_velocity <= stop_velocity_eps`: every launch is clamped below the stop threshold.
+    let capped = DecaySpec::new(0.998, 50.0, 20.0);
+    for state in [DecayState::new(7.0, 5000.0), DecayState::new(7.0, -20.0)] {
+        assert!(state.is_settled(&capped));
+        assert_eq!(state.settle_duration_s(&capped), 0.0);
+        assert_eq!(state.eval_at(&capped, 0.0), (7.0, 0.0));
+        assert_eq!(state.eval_at(&capped, 0.3), (7.0, 0.0));
+        let mut stepped = state;
+        assert!(stepped.step(&capped, 1.0 / 60.0));
+        assert_eq!(stepped, DecayState::settled(7.0));
+        let mut buf = [WaapiStop::default(); 8];
+        let (n, d) = sample_decay_waapi_stops(&state, &capped, None, &mut buf);
+        assert_eq!((n, d), (2, 0.0));
+        assert_stop_shape(&buf[..n], 7.0, 7.0);
+    }
+}
+
+#[test]
+fn decay_on_a_bound_moving_outward_stops_immediately_at_sub_micro_velocity() {
+    // `stop_velocity_eps = 1e-9` keeps a `5e-7` velocity active.
+    let spec = DecaySpec::new(0.998, 1e-9, 6000.0);
+    for (state, bound) in [(DecayState::new(300.0, 5e-7), 300.0), (DecayState::new(-300.0, -5e-7), -300.0)] {
+        assert!(!state.is_settled(&spec));
+        assert_eq!(state.eval_at_clamped(&spec, 0.0, -300.0, 300.0), (bound, 0.0));
+        assert_eq!(state.eval_at_clamped(&spec, 2.0, -300.0, 300.0), (bound, 0.0));
+        let mut buf = [WaapiStop::default(); 8];
+        let (n, d) = sample_decay_waapi_stops(&state, &spec, Some((-300.0, 300.0)), &mut buf);
+        assert_eq!((n, d), (2, 0.0));
+        assert_stop_shape(&buf[..n], bound, bound);
+    }
+    // A sub-micro velocity still reaches a target within its projected distance.
+    let t = spec.time_to_reach(0.0, 5e-7, 1e-7).expect("within projected distance");
+    assert!((spec.evaluate(0.0, 5e-7, t).0 - 1e-7).abs() < 1e-12);
+    assert!(spec.time_to_reach(0.0, 5e-7, 1e-6).is_none());
+    assert!(spec.time_to_reach(0.0, 0.0, 0.0).is_none());
+}
+
+#[test]
+fn degenerate_infinite_clamp_ranges_are_unbounded() {
+    let spec = DecaySpec::apple();
+    let fling = DecayState::new(5.0, 1000.0);
+    let (lo, hi) = (f32::NEG_INFINITY, f32::INFINITY);
+    let mut free = [WaapiStop::default(); 32];
+    let (free_n, free_d) = sample_decay_waapi_stops(&fling, &spec, None, &mut free);
+    for (a, b) in [
+        (f32::INFINITY, f32::INFINITY),
+        (f32::NEG_INFINITY, f32::NEG_INFINITY),
+        (f32::INFINITY, f32::NAN),
+        (f32::NAN, f32::NEG_INFINITY),
+    ] {
+        for t in [0.0_f32, 0.1, 10.0] {
+            let clamped = fling.eval_at_clamped(&spec, t, a, b);
+            assert_eq!(clamped, fling.eval_at_clamped(&spec, t, lo, hi), "({a}, {b}) at {t}");
+            assert!(clamped.0.is_finite());
+        }
+        let mut buf = [WaapiStop::default(); 32];
+        let (n, d) = sample_decay_waapi_stops(&fling, &spec, Some((a, b)), &mut buf);
+        assert_eq!((n, d), (free_n, free_d));
+        assert_eq!(buf[..n], free[..free_n], "({a}, {b})");
+    }
+}

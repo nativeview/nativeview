@@ -345,3 +345,95 @@ fn alpha_compensated_crossfade_never_dips_below_full_coverage() {
     let naive = 1.0 - (1.0 - 0.5_f32) * (1.0 - 0.5);
     assert_eq!(naive, 0.75);
 }
+
+#[test]
+fn progress_velocity_release_keeps_momentum_when_centers_coincide() {
+    // Centered modal expansion / in-place resize: the centers coincide, so a center-projected
+    // release would drop the whole gesture velocity.
+    let from = HeroRect::new(100.0, 100.0, 40.0, 40.0, 4.0);
+    let to = HeroRect::new(80.0, 80.0, 80.0, 80.0, 8.0);
+    let mut flight = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    flight.scrub(0.5, (0.0, 0.0));
+    flight.release_with_progress_velocity(2.0, true);
+    assert!(flight.is_forward() && !flight.is_scrubbing());
+    assert_eq!(flight.velocity(), [0.0, 0.0, 80.0, 80.0]);
+    let mut coasting = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    coasting.scrub(0.5, (0.0, 0.0));
+    coasting.release_with_progress_velocity(0.0, true);
+    let (fast, slow) = (flight.step(DT), coasting.step(DT));
+    assert!(fast.current_rect.width > slow.current_rect.width);
+    assert!(fast.border_radius > slow.border_radius);
+    assert_eq!(center(fast.current_rect), center(to));
+    run_to_rest(&mut flight);
+    assert_eq!(flight.sample().current_rect, to);
+
+    // Cancelling swipe-back: negative progress rate flies back toward `from`.
+    let mut cancel = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    cancel.scrub(0.5, (0.0, 0.0));
+    cancel.release_with_progress_velocity(-1.5, false);
+    assert!(!cancel.is_forward());
+    assert_eq!(cancel.velocity(), [0.0, 0.0, -60.0, -60.0]);
+    run_to_rest(&mut cancel);
+    assert_eq!(cancel.sample().current_rect, from);
+
+    // Progress velocity matches the finger velocity along a path with center travel.
+    let mut along = FlipFlight4D::new(A, B, SpringSpec::snappy());
+    along.scrub(0.4, (0.0, 0.0));
+    along.release_with_progress_velocity(2.0, true);
+    let (ca, cb) = (center(A), center(B));
+    let expected = [2.0 * (cb.0 - ca.0), 2.0 * (cb.1 - ca.1), 2.0 * (B.width - A.width), 2.0 * (B.height - A.height)];
+    for (v, e) in along.velocity().into_iter().zip(expected) {
+        assert!((v - e).abs() <= 1e-3 * e.abs().max(1.0), "{v} vs {e}");
+    }
+
+    // Non-finite rates release with zero velocity.
+    let mut nan = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    nan.scrub(0.5, (0.0, 0.0));
+    nan.release_with_progress_velocity(f32::NAN, true);
+    assert_eq!(nan.velocity(), [0.0; 4]);
+}
+
+#[test]
+fn radius_only_morph_reports_progress_and_keeps_release_momentum() {
+    let from = HeroRect::new(10.0, 20.0, 100.0, 100.0, 0.0);
+    let to = HeroRect::new(10.0, 20.0, 100.0, 100.0, 50.0);
+    let mut flight = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    assert!(!flight.is_settled());
+    assert_eq!(flight.sample().progress, 0.0);
+    flight.scrub(0.5, (0.0, 0.0));
+    assert_eq!(flight.sample().border_radius, 25.0);
+    flight.release_with_progress_velocity(0.0, true);
+    // Unscrubbed progress follows the radius ratio instead of jumping to `1.0`.
+    assert_eq!(flight.sample().progress, 0.5);
+
+    let mut fast = FlipFlight4D::new(from, to, SpringSpec::snappy());
+    fast.scrub(0.5, (0.0, 0.0));
+    fast.release_with_progress_velocity(3.0, true);
+    let (moving, coasting) = (fast.step(DT), flight.step(DT));
+    assert!(moving.border_radius > coasting.border_radius, "{moving:?} vs {coasting:?}");
+    assert!((moving.progress - moving.border_radius / 50.0).abs() < 1e-6);
+    run_to_rest(&mut fast);
+    assert_eq!(fast.sample().border_radius, 50.0);
+    assert_eq!(fast.sample().progress, 1.0);
+}
+
+#[test]
+fn reduced_motion_eval_at_matches_step_while_scrubbing() {
+    let mut flight = FlipFlight4D::new(A, B, SpringSpec::bouncy()).with_reduced_motion(true);
+    let scrubbed = flight.scrub(0.5, (10.0, 0.0));
+    assert!(!scrubbed.is_identity());
+    let (evaluated, velocity) = flight.eval_at(0.25);
+    assert_eq!(velocity, [0.0; 4]);
+    assert!(evaluated.is_identity());
+    assert_eq!(evaluated, flight.step(DT));
+
+    flight.reverse();
+    flight.scrub(0.3, (0.0, 0.0));
+    let (evaluated, _) = flight.eval_at(0.0);
+    assert_eq!(evaluated.current_rect, A);
+    assert_eq!(evaluated, flight.step(DT));
+
+    flight.release_with_progress_velocity(4.0, true);
+    assert_eq!(flight.velocity(), [0.0; 4]);
+    assert!(flight.sample().is_identity());
+}

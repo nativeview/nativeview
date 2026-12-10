@@ -35,17 +35,6 @@ pub(super) fn clamp_back_progress(bp: f32) -> f32 {
     }
 }
 
-/// Releases `flight` with a normalized progress velocity (progress/s, e.g. from a swipe-back
-/// gesture), converted into the equivalent center velocity along the from→to path so
-/// [`FlipFlight4D::release`] derives the matching size and radius rates.
-fn release_with_progress_velocity(flight: &mut FlipFlight4D, progress_per_s: f32, commit: bool) {
-    let rate = if progress_per_s.is_finite() { progress_per_s } else { 0.0 };
-    let (from, to) = (flight.from_rect(), flight.to_rect());
-    let vx = rate * ((to.x + 0.5 * to.width) - (from.x + 0.5 * from.width));
-    let vy = rate * ((to.y + 0.5 * to.height) - (from.y + 0.5 * from.height));
-    flight.release(vx, vy, commit);
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(super) struct HeroOwner {
     pub(super) mount_id: u64,
@@ -202,7 +191,7 @@ impl HeroEntry {
         let Some(flight) = self.flight.as_mut() else {
             return false;
         };
-        release_with_progress_velocity(flight, velocity_per_s, commit);
+        flight.release_with_progress_velocity(velocity_per_s, commit);
         self.finish_or_mark(clock);
         true
     }

@@ -73,12 +73,15 @@ impl Trajectory {
         }
     }
 
-    /// Fastest exponential/oscillation rate in `1/s` (`omega0` for `zeta <= 1`, `-r2` otherwise).
+    /// Rate in `1/s` at which the trajectory's fastest non-oscillatory component decays: the
+    /// amplitude envelope rate `alpha = zeta * omega0` when under-damped (not the oscillation
+    /// frequency, which stays constant over the whole flight), `omega0` when critical, and the
+    /// fast mode `-r2` when over-damped. Continuous across `zeta == 1`.
     #[inline]
-    pub(crate) const fn fast_rate(&self) -> f64 {
+    pub(crate) const fn transient_rate(&self) -> f64 {
         match self.regime {
             Regime::Over { r2, .. } => -r2,
-            Regime::Under { .. } | Regime::Critical { .. } => self.omega0,
+            Regime::Under { .. } | Regime::Critical { .. } => self.alpha,
         }
     }
 
@@ -113,7 +116,9 @@ impl Trajectory {
             Regime::Critical { a, b } => {
                 let w = self.omega0;
                 let decay = (-w * t).exp();
-                (decay * (a + b * t), decay * (b - w * (a + b * t)))
+                // `v = e^(-w t) (b - w (a + b t))` with `b = v0 + w a`, written without the
+                // `w a - w a` cancellation at small `t`.
+                (decay * (a + b * t), decay * (self.v0 - w * b * t))
             }
             Regime::Over { r1, r2, c1, c2 } => {
                 let e1 = (r1 * t).exp();

@@ -143,9 +143,12 @@ impl DecaySpec {
         }
     }
 
-    /// Exact closed-form elapsed time `t >= 0` when a trajectory starting at
-    /// `(start_pos, start_vel)` (with `start_vel` clamped to `[-self.max_velocity,
+    /// Exact closed-form elapsed time `t >= 0` when the free (never-stopping) trajectory starting
+    /// at `(start_pos, start_vel)` (with `start_vel` clamped to `[-self.max_velocity,
     /// self.max_velocity]`) reaches `target_pos`, or `None` if unreachable.
+    ///
+    /// Any non-zero velocity reaches `target_pos == start_pos` at `t == 0.0`; a zero velocity
+    /// reaches nothing.
     #[inline]
     pub fn time_to_reach(&self, start_pos: f32, start_vel: f32, target_pos: f32) -> Option<f32> {
         if !start_pos.is_finite() || !start_vel.is_finite() || !target_pos.is_finite() {
@@ -153,7 +156,9 @@ impl DecaySpec {
         }
         let max_v = self.max_vel_f64();
         let v0 = f64::from(start_vel).clamp(-max_v, max_v);
-        if v0.abs() <= 1e-6 {
+        // `|k (target - start) / v0| <= 693 * 7e38 / 1.4e-45 ~ 3e86` stays finite in `f64` for
+        // every non-zero `f32` velocity, so only an exact zero is unsolvable.
+        if v0 == 0.0 {
             return None;
         }
         let k = self.decay_rate();
@@ -260,14 +265,15 @@ impl DecayState {
         }
     }
 
-    /// Returns `true` when velocity is below `spec.stop_velocity_eps` or state is non-finite.
+    /// Returns `true` when the velocity (clamped to `spec.max_velocity`, as in
+    /// [`DecaySpec::stop_time_s`]) is at or below `spec.stop_velocity_eps`, or the state is
+    /// non-finite.
     #[inline]
     pub fn is_settled(&self, spec: &DecaySpec) -> bool {
         if !self.value.is_finite() || !self.velocity.is_finite() {
             return true;
         }
-        let eps = positive_or(spec.stop_velocity_eps, DEFAULT_STOP_VELOCITY_EPS);
-        self.velocity.abs() < eps
+        f64::from(self.velocity).abs().min(spec.max_vel_f64()) <= spec.stop_eps_f64()
     }
 
     /// Exact closed-form time in seconds until `|v(t)|` decays to `spec.stop_velocity_eps`
@@ -392,12 +398,20 @@ impl DecayState {
     }
 }
 
-/// Sanitizes a clamp range: NaN bounds become unbounded and swapped bounds are reordered.
+/// Sanitizes a clamp range: NaN bounds become unbounded, swapped bounds are reordered, and an
+/// empty infinite range (`(inf, inf)`, `(-inf, -inf)`) becomes fully unbounded so clamping
+/// never produces a non-finite value.
 #[inline]
 pub(crate) fn sanitize_range(min: f32, max: f32) -> (f32, f32) {
     let lo = if min.is_nan() { f32::NEG_INFINITY } else { min };
     let hi = if max.is_nan() { f32::INFINITY } else { max };
-    if lo <= hi { (lo, hi) } else { (hi, lo) }
+    if lo == hi && !lo.is_finite() {
+        (f32::NEG_INFINITY, f32::INFINITY)
+    } else if lo <= hi {
+        (lo, hi)
+    } else {
+        (hi, lo)
+    }
 }
 
 #[inline]

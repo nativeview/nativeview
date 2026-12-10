@@ -22,7 +22,7 @@ const STOPS_PER_HALF_OSCILLATION: f64 = 4.0;
 const QUADRATURE: usize = 256;
 /// Density floor as a fraction of the mean density, so near-settled tails keep resolution.
 const DENSITY_FLOOR: f64 = 0.05;
-/// Largest ratio between the last and first quadrature cell widths.
+/// Largest ratio between the last and first quadrature cell widths of a graded grid.
 const MAX_GRID_GRADING: f64 = 1e6;
 
 /// One WAAPI keyframe stop: `{ offset, <property>: value }`.
@@ -41,8 +41,13 @@ pub struct WaapiStop {
 /// (the current value) and the last is exactly `{ 1.0, target }`. The stop count adapts to the
 /// number of half-oscillations within the settle window (24 for a monotone spring, 4 more per
 /// half-oscillation) and is capped at `out.len()`. Stops are placed where they equalize the
-/// linear-interpolation error of WAAPI `easing: "linear"` playback (dense where the curve bends). Every stop satisfies `value == state.eval_at(spec, offset * duration_s).0` up to `f32`
-/// rounding of the time.
+/// linear-interpolation error of WAAPI `easing: "linear"` playback (dense where the curve
+/// bends). Every stop before the last satisfies `value == state.eval_at(spec, offset *
+/// duration_s).0` up to `f32` rounding of the time.
+///
+/// `duration_s` is capped at `10.0` seconds (see [`SpringState::settle_duration_s`]): an
+/// undamped or very soft spring that is still moving at `10.0` s jumps from its last sampled
+/// value to `target` at the final stop.
 ///
 /// A settled spring yields two stops and `duration_s == 0.0`; `out.len() < 2` writes nothing
 /// and returns `(0, duration_s)`.
@@ -70,12 +75,14 @@ pub fn sample_spring_waapi_stops(
     let target = finite_or(state.target, 0.0);
     let trajectory = SpringState { target, ..*state }.trajectory(spec);
     let half_oscillations = trajectory.damped_frequency() * f64::from(duration_s) / PI;
-    let wanted = BASE_STOPS + (half_oscillations * STOPS_PER_HALF_OSCILLATION).ceil() as usize;
+    // Float-to-int `as` saturates (NaN -> 0, +inf -> usize::MAX); `saturating_add` keeps a stiff
+    // undamped spring (billions of half-oscillations) from overflowing past `usize::MAX`.
+    let oscillation_stops = (half_oscillations * STOPS_PER_HALF_OSCILLATION).ceil() as usize;
     let count = fill_stops(
         out,
-        wanted,
+        BASE_STOPS.saturating_add(oscillation_stops),
         duration_s,
-        trajectory.fast_rate(),
+        trajectory.transient_rate(),
         target,
         |t| state.eval_at(spec, t).0,
         |t| {
@@ -137,20 +144,21 @@ pub fn sample_decay_waapi_stops(
 
 /// Writes `min(wanted, out.len())` stops sampled from `eval` over `[0, duration_s]`, forcing the
 /// last stop to `{ 1.0, end }`. `value(t)` is the exact stop value; `accel(t)` the analytic
-/// acceleration within `[0, duration_s)`; `fast_rate` (1/s) is the trajectory's fastest
-/// exponential/oscillation rate.
+/// acceleration within `[0, duration_s)`; `transient_rate` (1/s) is the decay rate of the
+/// trajectory's fastest non-oscillatory component.
 ///
 /// Piecewise-linear interpolation error on a segment of length `h` is about `h^2 |x''| / 8`, so
 /// stops are placed to equidistribute `integral sqrt(|x''(t)|) dt` (the error-optimal density),
 /// floored at a fraction of its mean so settling tails keep some resolution. The density is
 /// integrated on a fixed stack quadrature grid, geometrically graded by
-/// `fast_rate * duration_s` so microsecond-scale transients of stiff springs are resolved, then
-/// inverted piecewise-linearly.
+/// `transient_rate * duration_s` so microsecond-scale transients of stiff springs are resolved
+/// while lightly damped oscillations keep near-uniform resolution, then inverted
+/// piecewise-linearly.
 fn fill_stops(
     out: &mut [WaapiStop],
     wanted: usize,
     duration_s: f32,
-    fast_rate: f64,
+    transient_rate: f64,
     end: f32,
     value: impl Fn(f32) -> f32,
     accel: impl Fn(f64) -> f64,
@@ -163,7 +171,18 @@ fn fill_stops(
     } else {
         2
     };
-    let grid = graded_grid(f64::from(duration_s), fast_rate);
+    if count == 2 {
+        out[0] = WaapiStop {
+            offset: 0.0,
+            value: value(0.0),
+        };
+        out[1] = WaapiStop {
+            offset: 1.0,
+            value: end,
+        };
+        return 2;
+    }
+    let grid = graded_grid(f64::from(duration_s), transient_rate);
 
     // cumulative[i] = integral of the floored density over the first `i` cells (midpoint rule).
     let mut cumulative = [0.0_f64; QUADRATURE + 1];
@@ -214,12 +233,12 @@ fn fill_stops(
     count
 }
 
-/// Quadrature nodes `t_i = T (r^(i/N) - 1) / (r - 1)` with grading ratio `r = fast_rate * T`
-/// (clamped to `[1, MAX_GRID_GRADING]`; uniform when `r` is near `1`), built incrementally with a
-/// single `exp`.
-fn graded_grid(duration: f64, fast_rate: f64) -> [f64; QUADRATURE + 1] {
+/// Quadrature nodes `t_i = T (r^(i/N) - 1) / (r - 1)` with grading ratio
+/// `r = transient_rate * T` (clamped to `[1, MAX_GRID_GRADING]`; uniform when `r` is near `1`),
+/// built incrementally with a single `exp`.
+fn graded_grid(duration: f64, transient_rate: f64) -> [f64; QUADRATURE + 1] {
     let mut grid = [0.0_f64; QUADRATURE + 1];
-    let ratio = (fast_rate * duration).clamp(1.0, MAX_GRID_GRADING);
+    let ratio = (transient_rate * duration).clamp(1.0, MAX_GRID_GRADING);
     let ln_ratio = if ratio.is_finite() { ratio.ln() } else { 0.0 };
     if ln_ratio > 1e-6 {
         let step = (ln_ratio / QUADRATURE as f64).exp();
