@@ -9,13 +9,35 @@ publish = false
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-motion = { workspace = true, features = ["style"] }
+nativeview-physics = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Animation",
+    "CssStyleDeclaration",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlHeadElement",
+    "Performance",
+    "Window",
+] }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }
 nativeview-motion = { workspace = true, features = ["style"] }
 nativeview-style = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = "0.4.80"
+wasm-bindgen-test = { workspace = true }
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

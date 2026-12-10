@@ -1,7 +1,9 @@
 //! Web DOM & SSR adapter for `nativeview-motion` ([`MotionWebSystem`]): zero-JS native CSS
 //! `transition` compilation with springs expressed as CSS `linear()` easings, `@keyframes`
 //! animations, `@starting-style` mount entry poses, scroll-driven animations, and automatic
-//! `@media (prefers-reduced-motion:reduce)` handling. No script runs per frame.
+//! `@media (prefers-reduced-motion:reduce)` handling. [`waapi_value`] plays
+//! `nativeview_motion::value` motion values with compiled Web Animations. No script runs per
+//! frame.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -23,6 +25,7 @@ use nativeview_tables::transform::Transform2D;
 
 mod keyframes;
 mod scroll_anim;
+pub mod waapi_value;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -5229,14 +5229,20 @@ name = "nativeview-motion-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-motion",
+ "nativeview-physics",
  "nativeview-store",
  "nativeview-style",
  "nativeview-tables",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]
