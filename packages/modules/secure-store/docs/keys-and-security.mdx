@@ -1,0 +1,75 @@
+---
+title: "Keys, Limits & Security"
+description: "Namespace (service, account) keys, stay within platform payload limits, and understand the encryption, concurrency, and scope boundaries of nativeview-secure-store."
+order: 2
+---
+
+# Keys, Limits & Security
+
+## Key Validation & Namespacing
+
+Every secret is addressed by two strings: `service` and `account`.
+
+- **Recommended `service`**: Use a reverse-DNS application identifier such as `"com.example.myapp"` (or `"com.example.myapp.staging"` to isolate environments). On macOS, Windows, and Linux, the OS vault is shared across applications for the same OS user, so a generic service name like `"app"` risks colliding with other software.
+- **Recommended `account`**: Identify the specific credential or user, such as `"oauth.refresh_token"` or `"user:42:db_key"`.
+
+`validate_key(service, account)` rejects empty strings with `ServiceError::InvalidArg` (mapped to `NvModStatus::InvalidArg`). In addition, every OS backend (Apple, Android, Windows, Linux, and Dart) rejects embedded NUL bytes (`'\0'`) with `NvModStatus::InvalidArg`.
+
+```rust
+use nativeview_host_services::ServiceError;
+use nativeview_secure_store::validate_key;
+
+assert!(validate_key("com.example.myapp", "refresh_token").is_ok());
+assert!(matches!(
+    validate_key("", "refresh_token"),
+    Err(ServiceError::InvalidArg(_))
+));
+assert!(matches!(
+    validate_key("com.example.myapp", ""),
+    Err(ServiceError::InvalidArg(_))
+));
+```
+
+## Size & Key Limits
+
+OS credential vaults are built for small secrets, not general-purpose blobs. The tightest hard limits come from Win32 Credential Manager:
+
+| Constraint | Cross-Platform Safe Limit | Enforced By |
+| :--- | :--- | :--- |
+| **Secret payload** | `<= 2,560` bytes | Windows (`CredWriteW` rejects larger blobs with `InvalidArg`) |
+| **`account` length** | `<= 513` UTF-16 code units | Windows (`UserName` field limit; returns `InvalidArg`) |
+| **Combined key (`nv:<service>/<account>`)** | `<= 32,767` UTF-16 code units | Windows (`TargetName` field limit; returns `InvalidArg`) |
+| **NUL bytes (`\0`)** | Forbidden in `service` and `account` | Apple, Android, Windows, Linux, and Dart hosts (`InvalidArg`) |
+
+<Callout kind="warning" title="Storing secrets larger than 2.5 KiB">
+  If you need to protect a larger payload (such as a multi-kilobyte certificate chain or an encrypted local database), generate a 32-byte symmetric key, store only that 32-byte key in `nativeview-secure-store`, and store the encrypted payload in `nativeview-storage` or your app's data directory.
+</Callout>
+
+## Security Properties & Scope Boundaries
+
+### What each OS backend guarantees today
+
+- **Apple (iOS & signed macOS 10.15+)**: Items are stored as `kSecClassGenericPassword` in the Data Protection Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. They stay encrypted when the device is cold-booted before first unlock, and are excluded from device backups and iCloud Keychain sync.
+- **Android**: `AndroidSecureStoreHost` generates a non-exportable 256-bit AES key in `AndroidKeyStore` (`AES/GCM/NoPadding`, 128-bit authentication tag, randomized IV required). Each secret is written to `noBackupFilesDir/nativeview_secure_store/<sha256>.bin` with Additional Authenticated Data (`NVSSv1:<svcLen>:<accLen>:<service><account>`), preventing ciphertext-swapping across keys, and committed via `fsync` + atomic move so a crash never truncates an existing secret.
+- **Windows**: `CredWriteW` stores `CRED_TYPE_GENERIC` entries with `CRED_PERSIST_LOCAL_MACHINE` (protected by the Windows user credential store, non-roaming) and scrubs the temporary stack copy of the secret with `SecureZeroMemory` immediately after `CredWriteW` returns.
+- **Linux**: Items are stored in the default Freedesktop Secret Service collection (`/org/freedesktop/secrets/aliases/default`) with attributes `{nv_app: "nv", service, account}`.
+
+### Current scope boundaries
+
+Be aware of what the current API does **not** expose:
+
+- **No per-item biometric or passcode prompts**: There are no `LAContext`, `SecAccessControl`, Android `BiometricPrompt`, or StrongBox configuration flags yet. If a workflow requires biometric confirmation, gate access in your app before reading the secret.
+- **No iCloud Keychain or cloud sync toggle**: Apple items are always stored `ThisDeviceOnly`, Android files live in `noBackupFilesDir`, and Windows uses `CRED_PERSIST_LOCAL_MACHINE`.
+- **Linux D-Bus session transport**: The Linux GIO core opens a `"plain"` Secret Service session over the local user's D-Bus session bus (the daemon still encrypts secrets at rest in the keyring, but bytes travel unencrypted over the local Unix domain socket).
+- **Zeroizing in Rust callers**: `get` returns `Option<Vec<u8>>`. If your threat model requires wiping secrets from process heap memory after use, zeroize the returned buffer before dropping it.
+
+## Concurrency & Blocking Behavior
+
+All `SecureStoreBackend`, `SecureStoreService`, and `DirectSecureStoreClient` operations are **synchronous** and thread-safe:
+
+- **macOS legacy keychain fallback**: Calls serialize on an internal `pthread_mutex_t` while temporarily disabling interactive `SecKeychain` prompts so concurrent threads cannot race `SecKeychainSetUserInteractionAllowed`.
+- **Android**: File reads, atomic writes, and deletes synchronize on a per-host lock; key creation uses double-checked locking with a `@Volatile` cache.
+- **Windows**: Stateless Win32 `Cred*` calls; safe to call concurrently.
+- **Linux**: Opens a fresh session D-Bus connection per call with a 2,000 ms timeout per D-Bus round-trip.
+
+Because OS keychain IPC and disk `fsync` can block for milliseconds (or up to 2 seconds on a stalled Linux D-Bus daemon), avoid calling `get`/`set`/`delete` inside a tight frame-render loop; cache derived session state in memory or run infrequent reads/writes off the render path.

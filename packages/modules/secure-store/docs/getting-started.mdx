@@ -1,0 +1,193 @@
+---
+title: "Getting Started"
+description: "Install nativeview-secure-store, configure platform build requirements, wire NativeSecureStore or DirectSecureStoreClient, and handle errors."
+order: 1
+---
+
+# Getting Started
+
+This guide covers adding `nativeview-secure-store` to a workspace app, enabling the OS-native cores in host binaries, and performing basic CRUD and error handling.
+
+## 1. Add the Dependency
+
+`nativeview-secure-store` exposes two Cargo features:
+
+- `spec` (enabled by default): includes the `SecureStoreBackend` trait, `SecureStoreService`, `DirectSecureStoreClient`, `MemorySecureStore`, and `validate_key`, without linking any OS keychain libraries.
+- `native`: compiles and links the platform C/Objective-C cores (`Security.framework` on Apple, `advapi32`/`kernel32` on Windows, `gio-2.0` on Linux) and enables `NativeSecureStore`.
+
+<Steps>
+  <Step title="Pure-spec app crates and dynamically loaded dylibs">
+    Leave `native` disabled in shared UI crates and hot-reloaded app libraries so only the host process links the OS keychain core:
+
+```toml
+[dependencies]
+nativeview-secure-store = { workspace = true }
+```
+  </Step>
+  <Step title="Host binaries that call OS vaults directly from Rust">
+    Enable the `native` feature in the desktop or mobile host binary that owns the OS capability:
+
+```toml
+[dependencies]
+nativeview-secure-store = { workspace = true, features = ["native"] }
+```
+  </Step>
+</Steps>
+
+## 2. Platform Setup & Build Requirements
+
+<Tabs default="Apple">
+  <Tab label="Apple">
+    - **iOS & signed macOS apps**: No Info.plist usage description is required. For macOS 10.15+, signing with a Team ID and Keychain Sharing / App ID entitlements enables the modern Data Protection Keychain (`kSecUseDataProtectionKeychain`), so app updates retain access without per-binary ACL prompts.
+    - **Unsigned macOS CLI / test binaries**: Automatically fall back to the legacy `login.keychain-db` inside a non-interactive scope (`SecKeychainSetUserInteractionAllowed(false)`).
+    - **Frameworks**: `build.rs` automatically links `Foundation`, `CoreFoundation`, and `Security` when the `native` feature is enabled.
+  </Tab>
+  <Tab label="Android">
+    - No runtime permissions or manifest permissions are required.
+    - Wire `AndroidSecureStoreHost(context)` in your Kotlin host shell. It generates a non-exportable AES-256-GCM key in `AndroidKeyStore` on first use and stores encrypted envelopes under `context.noBackupFilesDir/nativeview_secure_store`.
+    - Rust `NativeSecureStore` does not call `AndroidKeyStore` directly; Android apps access secure storage through `DirectSecureStoreClient` backed by `AndroidSecureStoreHost`.
+  </Tab>
+  <Tab label="Windows">
+    - No manifest capabilities or elevation are required.
+    - `build.rs` automatically links `advapi32` and `kernel32` when `native` is enabled.
+    - Credentials are written to the current user's Windows Credential Manager (`CRED_PERSIST_LOCAL_MACHINE`).
+  </Tab>
+  <Tab label="Linux">
+    - **Build dependency**: Install GLib/GIO development headers (`libglib2.0-dev` on Debian/Ubuntu, `glib2-devel` on Fedora) so `pkg-config` finds `gio-2.0`. Without `gio-2.0`, the crate still compiles but `NativeSecureStore` returns `NvModStatus::Unsupported`.
+    - **Runtime dependency**: A session D-Bus daemon and a Freedesktop Secret Service provider (such as `gnome-keyring-daemon` or KWallet with Secret Service enabled).
+  </Tab>
+</Tabs>
+
+## 3. Wire the Backend
+
+### Single-binary apps (`ServiceSlots`)
+
+Register either `NativeSecureStore` (in production desktop builds) or `MemorySecureStore` (in headless/unsupported targets) in `ServiceSlotsBuilder`:
+
+```rust,no_run
+use std::sync::Arc;
+
+use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_secure_store::{
+    MemorySecureStore, SecureStoreBackend, SecureStoreService,
+};
+
+fn build_service() -> Arc<SecureStoreService> {
+    #[cfg(all(
+        feature = "native",
+        any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
+    ))]
+    {
+        Arc::new(SecureStoreService::new(Arc::new(
+            nativeview_secure_store::NativeSecureStore::new(),
+        )))
+    }
+    #[cfg(not(all(
+        feature = "native",
+        any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
+    )))]
+    {
+        Arc::new(SecureStoreService::new(Arc::new(MemorySecureStore::new())))
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let slots = ServiceSlotsBuilder::new()
+        .set::<SecureStoreService>(build_service())
+        .build();
+
+    let store = slots
+        .get::<SecureStoreService>()
+        .expect("SecureStoreService registered");
+    store.set("com.example.myapp", "api_key", b"sk_live_123")?;
+    Ok(())
+}
+```
+
+### Cross-language hosts (`DirectSecureStoreClient`)
+
+When a Swift (`AppleSecureStoreHost`), Kotlin (`AndroidSecureStoreHost`), C++ (`WinSecureStoreHost` / `LinuxSecureStoreHost`), or Dart (`DartSecureStoreHost`) host provides the capability, register host ops on the host side and call `DirectSecureStoreClient` on the Rust side:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_abi::SurfaceToken;
+use nativeview_secure_store::{
+    box_secure_store_host_ops, DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend,
+};
+
+let backend = Arc::new(MemorySecureStore::new());
+let owned_ops = box_secure_store_host_ops(backend);
+let client = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+
+client.set("com.example.myapp", "session", &[0x01, 0x02, 0x03])?;
+assert_eq!(
+    client.get("com.example.myapp", "session")?,
+    Some(vec![0x01, 0x02, 0x03])
+);
+# Ok::<(), nativeview_abi::NvModStatus>(())
+```
+
+## 4. Store, Read, Update, and Delete
+
+- **`set(service, account, secret)`**: Inserts a new entry or overwrites an existing one. Accepts arbitrary bytes, including empty slices (`b""`).
+- **`get(service, account)`**: Returns `Ok(Some(Vec<u8>))` if present, or `Ok(None)` if absent.
+- **`delete(service, account)`**: Returns `Ok(true)` if an entry was removed, or `Ok(false)` if no entry existed (idempotent).
+
+```rust
+use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
+
+let store = MemorySecureStore::new();
+let service = "com.example.myapp";
+let account = "oauth.access_token";
+
+// Missing key returns Ok(None), not Err(NotFound).
+assert_eq!(store.get(service, account)?, None);
+
+// Insert and overwrite with raw binary data.
+store.set(service, account, b"v1-token")?;
+store.set(service, account, &[0x00, 0xFF, 0x42])?;
+assert_eq!(store.get(service, account)?, Some(vec![0x00, 0xFF, 0x42]));
+
+// Empty payloads are valid and distinct from a missing key.
+store.set(service, account, b"")?;
+assert_eq!(store.get(service, account)?, Some(Vec::new()));
+
+// Delete is idempotent.
+assert!(store.delete(service, account)?);
+assert!(!store.delete(service, account)?);
+# Ok::<(), nativeview_abi::NvModStatus>(())
+```
+
+## 5. Handle `NvModStatus` Errors
+
+Every operation returns `Result<T, NvModStatus>`. Because `SecureStoreRules` normalizes `NvModStatus::NotFound` to `Ok(None)` on `get` and `Ok(false)` on `delete`, callers only need to handle real failure modes:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
+
+fn load_token(store: &dyn SecureStoreBackend, account: &str) -> Result<Option<String>, String> {
+    match store.get("com.example.myapp", account) {
+        Ok(Some(bytes)) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| "stored token is not valid UTF-8".to_string()),
+        Ok(None) => Ok(None),
+        Err(NvModStatus::InvalidArg) => Err("service or account key is invalid".into()),
+        Err(NvModStatus::PermissionDenied) => {
+            Err("OS vault is locked or denied access; prompt user to sign in again".into())
+        }
+        Err(NvModStatus::Unsupported) => {
+            Err("no OS secure credential store is available on this platform".into())
+        }
+        Err(NvModStatus::Cancelled) => Err("OS authentication was cancelled by the user".into()),
+        Err(NvModStatus::IoError) => Err("OS credential store I/O or decryption failure".into()),
+        Err(other) => Err(format!("unexpected secure-store error: {other:?}")),
+    }
+}
+
+let store = MemorySecureStore::new();
+assert_eq!(load_token(&store, "primary").unwrap(), None);
+assert!(load_token(&store, "").is_err());
+```

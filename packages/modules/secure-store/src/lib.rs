@@ -1,12 +1,26 @@
-//! Secure credential store capability (`NV_MOD_SECURE_STORE_SERVICE_ID`) backed by
-//! `src/spec.rs`.
+//! OS-backed secure credential storage for Native View Engine: Keychain on macOS and iOS,
+//! `AndroidKeyStore` AES-256-GCM on Android, Credential Manager on Windows, Freedesktop Secret
+//! Service (over GIO GDBus) on Linux, and [`MemorySecureStore`] for headless tests.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
-//! (`SLOT_SECURE_STORE`), wire-free Direct-First C-ABI ops ([`NvModSecureStoreHostOps`] /
-//! [`DirectSecureStoreClient`]), deterministic [`MemorySecureStore`], and opt-in OS Keychain /
-//! Credential Manager `NativeSecureStore` (behind feature `native`).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Full guides—including platform entitlements, `(service, account)` key limits, security scope,
+//! and testing recipes—live in [`packages/modules/secure-store/docs/`](https://nativeview.org/docs/modules/secure-store).
+//!
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_secure_store::{MemorySecureStore, SecureStoreBackend};
+//!
+//! let store = MemorySecureStore::new();
+//! store.set("com.example.myapp", "refresh_token", b"tok_live_9f8a").unwrap();
+//! assert_eq!(
+//!     store.get("com.example.myapp", "refresh_token").unwrap().as_deref(),
+//!     Some(&b"tok_live_9f8a"[..])
+//! );
+//! assert!(store.delete("com.example.myapp", "refresh_token").unwrap());
+//! ```
+//!
+//! Enable the `native` feature in host binaries to use `NativeSecureStore`, or bind a platform
+//! host over [`DirectSecureStoreClient`] / [`SecureStoreService`].
 
 pub mod spec;
 #[cfg(feature = "native")]
@@ -126,5 +140,20 @@ impl SecureStoreBackend for MemorySecureStore {
             .remove(&(service.to_owned(), account.to_owned()))
             .is_some())
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/keys-and-security.mdx")]
+    mod keys_and_security {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }
 
