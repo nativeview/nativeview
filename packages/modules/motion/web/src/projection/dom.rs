@@ -1,56 +1,123 @@
 //! `wasm32` DOM side of [`super::WebProjection`]: `getBoundingClientRect()` measurement,
-//! `element.animate(...)` launches, cancellation with `currentTime` read-back, top-layer lifting
-//! (`popover="manual"` / `position: fixed` + placeholder), and ghost marking. Event-driven only.
+//! `element.animate(...)` launches, cancellation with `currentTime` read-back, and the `finish`
+//! listeners that restore lifted and ghost elements ([`super::lift`]). Event-driven only.
+//!
+//! Every [`super::WebProjection`] keeps its running state in a thread-local registry under its
+//! id, so surfaces never cancel or restore each other's animations. A `finish` listener is owned
+//! by its entry and cleared before the animation is cancelled (a cancelled animation never
+//! fires it), and checks the launch serial, so a replaced flight is never restored by a stale
+//! one.
 
 use std::cell::RefCell;
 
-use js_sys::{Array, Function, Object, Reflect};
+use js_sys::{Array, Object};
 use nativeview_abi::hash::HashMap;
+use nativeview_backend_web::performance_now_ms;
 use nativeview_engine::LayoutRect;
+use nativeview_motion::projection::ProjectionCommand;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use web_sys::{Animation, Element};
 
-use crate::waapi_dom::{element_animate, on_settled, prefers_reduced_motion};
+use crate::waapi_dom::{call0, element_animate, element_hold, prefers_reduced_motion, set};
 
+use super::lift::{mark_ghost, unmark_ghost, Lifted};
 use super::{ProjectionAnimation, WebProjection, PROJECTION_ANIMATION_ID};
 
-/// An element lifted into the top layer for a shared-element flight.
-struct Lifted {
-    el: web_sys::HtmlElement,
-    placeholder: web_sys::Element,
-    style: Option<String>,
-    popover: bool,
+/// One launched projection animation.
+struct Entry {
+    node: NodeId,
+    anim: Animation,
+    duration_ms: f64,
+    /// `fill: "forwards"`: kept until the next commit.
+    hold: bool,
+    /// Still lifted once finished.
+    hold_promote: bool,
+    serial: u64,
+    on_finish: Option<Closure<dyn FnMut()>>,
+}
+
+impl Entry {
+    fn cancel(self) {
+        if self.on_finish.is_some() {
+            self.anim.set_onfinish(None);
+        }
+        self.anim.cancel();
+    }
+
+    /// `currentTime` while the animation is still playing (holds and finished animations carry
+    /// no flight time).
+    fn playing_ms(&self) -> Option<f64> {
+        let t = self.anim.current_time()?;
+        (self.duration_ms > 0.0 && t.is_finite() && t >= 0.0 && t < self.duration_ms).then_some(t)
+    }
 }
 
 #[derive(Default)]
 struct Running {
-    animations: Vec<(NodeId, web_sys::Element, web_sys::Animation)>,
+    serial: u64,
+    entries: Vec<Entry>,
     lifted: HashMap<NodeId, Lifted>,
-    ghosts: Vec<(web_sys::Element, Option<String>)>,
+    ghosts: HashMap<NodeId, Element>,
+    /// Tracked nodes' elements as of the last commit (scrub / release relaunches target them).
+    elements: HashMap<NodeId, Element>,
+    /// Structural CSS of the posed nodes as of the last commit (placeholders of lifts started
+    /// between commits).
+    placement: HashMap<NodeId, String>,
+}
+
+impl Running {
+    /// Cancels every animation; returns the largest `currentTime` (seconds) of those still
+    /// playing (`None` when none was: the engine then advances by wall time).
+    fn cancel_animations(&mut self) -> Option<f32> {
+        let mut elapsed: Option<f64> = None;
+        for e in self.entries.drain(..) {
+            if let Some(t) = e.playing_ms() {
+                elapsed = Some(elapsed.map_or(t, |x| x.max(t)));
+            }
+            e.cancel();
+        }
+        elapsed.map(|ms| (ms / 1000.0) as f32)
+    }
+
+    fn restore(&mut self, node: NodeId) {
+        if let Some(l) = self.lifted.remove(&node) {
+            l.unlift();
+        }
+        if let Some(g) = self.ghosts.remove(&node) {
+            unmark_ghost(&g);
+        }
+    }
+
+    fn restore_all(&mut self) {
+        for (_, l) in self.lifted.drain() {
+            l.unlift();
+        }
+        for (_, g) in self.ghosts.drain() {
+            unmark_ghost(&g);
+        }
+    }
 }
 
 thread_local! {
-    static RUNNING: RefCell<Running> = RefCell::new(Running::default());
+    static INSTANCES: RefCell<HashMap<u64, Running>> = RefCell::default();
 }
 
-/// Computed properties copied inline when an element is lifted, so the UA `[popover]` styles
-/// (border, padding, Canvas colors, `overflow: auto`) never show through.
-const KEEP: [&str; 21] = [
-    "background-color", "background-image", "color", "padding-top", "padding-right",
-    "padding-bottom", "padding-left", "border-top-width", "border-right-width",
-    "border-bottom-width", "border-left-width", "border-top-style", "border-right-style",
-    "border-bottom-style", "border-left-style", "border-top-color", "border-right-color",
-    "border-bottom-color", "border-left-color", "overflow-x", "overflow-y",
-];
-/// Placement properties the in-flow placeholder copies.
-const PLACE: [&str; 6] = ["margin", "flex", "grid-area", "align-self", "justify-self", "order"];
-
-fn set(obj: &Object, key: &str, value: &JsValue) {
-    let _ = Reflect::set(obj, &JsValue::from_str(key), value);
+fn with<R>(id: u64, f: impl FnOnce(&mut Running) -> R) -> R {
+    INSTANCES.with(|m| f(m.borrow_mut().entry(id).or_default()))
 }
 
-fn rect_of(el: &web_sys::Element) -> Option<LayoutRect> {
+/// Cancels instance `id`'s animations, restores its elements, and drops its state.
+pub(super) fn forget(id: u64) {
+    let running = INSTANCES.with(|m| m.try_borrow_mut().ok().and_then(|mut m| m.remove(&id)));
+    if let Some(mut r) = running {
+        r.cancel_animations();
+        r.restore_all();
+    }
+}
+
+fn rect_of(el: &Element) -> Option<LayoutRect> {
     if !el.is_connected() {
         return None;
     }
@@ -59,127 +126,39 @@ fn rect_of(el: &web_sys::Element) -> Option<LayoutRect> {
     (rect.width > 0.0 || rect.height > 0.0).then_some(rect)
 }
 
-fn now_ms() -> f64 {
-    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
-}
-
-fn computed(el: &web_sys::Element) -> Option<web_sys::CssStyleDeclaration> {
-    web_sys::window()?.get_computed_style(el).ok().flatten()
-}
-
-fn call0(target: &JsValue, method: &str) -> bool {
-    Reflect::get(target, &JsValue::from_str(method))
-        .ok()
-        .and_then(|f| f.dyn_into::<Function>().ok())
-        .is_some_and(|f| f.call0(target).is_ok())
-}
-
-fn lift(node: NodeId, el: &web_sys::Element, rect: LayoutRect, running: &mut Running) {
-    let (Some(html), Some(parent), Some(doc)) =
-        (el.dyn_ref::<web_sys::HtmlElement>(), el.parent_node(), el.owner_document())
-    else {
-        return;
-    };
-    let Some(cs) = computed(el) else {
-        return;
-    };
-    let Ok(placeholder) = doc.create_element("div") else {
-        return;
-    };
-    let mut ph = format!(
-        "box-sizing:border-box;width:{}px;height:{}px;visibility:hidden;pointer-events:none;",
-        rect.width, rect.height
-    );
-    for p in PLACE {
-        if let Ok(v) = cs.get_property_value(p) {
-            ph.push_str(&format!("{p}:{v};"));
+/// Runs `f` with a measurement of layout boxes: the authored transforms of tracked nodes are
+/// held at `none` meanwhile (the engine applies them itself, so a measured box must not include
+/// them; ancestors without projection stay measured as painted).
+fn measure_layout<R>(
+    proj: &WebProjection,
+    live: &HashMap<NodeId, Element>,
+    f: impl FnOnce(&dyn Fn(NodeId) -> Option<LayoutRect>) -> R,
+) -> R {
+    let mut neutral: Vec<Animation> = Vec::new();
+    proj.for_each_tracked(|id, transformed| {
+        if transformed && let Some(el) = live.get(&id) {
+            let frame = Object::new();
+            set(&frame, "transform", &JsValue::from_str("none"));
+            neutral.extend(element_hold(el, &frame));
         }
+    });
+    let out = f(&|id| live.get(&id).and_then(rect_of));
+    for a in neutral {
+        a.cancel();
     }
-    let _ = placeholder.set_attribute("style", &ph);
-    let _ = placeholder.set_attribute("aria-hidden", "true");
-    let _ = parent.insert_before(&placeholder, Some(el));
-    let saved = el.get_attribute("style");
-    let mut style = saved.clone().unwrap_or_default();
-    for p in KEEP {
-        if let Ok(v) = cs.get_property_value(p) {
-            style.push_str(&format!(";{p}:{v}"));
-        }
-    }
-    style.push_str(&format!(
-        ";position:fixed;left:{}px;top:{}px;right:auto;bottom:auto;width:{}px;height:{}px;margin:0;box-sizing:border-box;max-width:none;max-height:none",
-        rect.x, rect.y, rect.width, rect.height
-    ));
-    let _ = el.set_attribute("style", &style);
-    let popover = Reflect::has(el, &JsValue::from_str("showPopover")).unwrap_or(false)
-        && el.set_attribute("popover", "manual").is_ok()
-        && call0(el, "showPopover");
-    if !popover {
-        let _ = el.set_attribute("style", &format!("{style};z-index:2147483647"));
-    }
-    running.lifted.insert(node, Lifted { el: html.clone(), placeholder, style: saved, popover });
+    out
 }
 
-fn unlift(l: Lifted) {
-    if l.popover {
-        call0(&l.el, "hidePopover");
-        let _ = l.el.remove_attribute("popover");
-    }
-    match l.style {
-        Some(s) => drop(l.el.set_attribute("style", &s)),
-        None => drop(l.el.remove_attribute("style")),
-    }
-    l.placeholder.remove();
-}
-
-fn mark_ghost(el: &web_sys::Element, running: &mut Running) {
-    running.ghosts.push((el.clone(), el.get_attribute("aria-hidden")));
-    let _ = el.set_attribute("aria-hidden", "true");
-    if let Some(h) = el.dyn_ref::<web_sys::HtmlElement>() {
-        let _ = h.style().set_property("pointer-events", "none");
-    }
-}
-
-/// Cancels every projection animation, restores lifted and ghost elements, and returns the
-/// largest `currentTime` (seconds) among them.
-fn stop_all() -> Option<f32> {
-    RUNNING.with(|r| {
-        let mut r = r.borrow_mut();
-        let mut elapsed: Option<f64> = None;
-        for (_, _, anim) in r.animations.drain(..) {
-            if let Some(t) = anim.current_time() {
-                elapsed = Some(elapsed.map_or(t, |e: f64| e.max(t)));
-            }
-            anim.cancel();
-        }
-        for (_, l) in r.lifted.drain() {
-            unlift(l);
-        }
-        for (el, aria) in r.ghosts.drain(..) {
-            match aria {
-                Some(a) => drop(el.set_attribute("aria-hidden", &a)),
-                None => drop(el.remove_attribute("aria-hidden")),
-            }
-            if let Some(h) = el.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = h.style().remove_property("pointer-events");
-            }
-        }
-        elapsed.map(|ms| (ms / 1000.0) as f32)
-    })
-}
-
-fn launch(el: &web_sys::Element, a: &ProjectionAnimation, running: &mut Running) {
-    if a.promote
-        && let Some(rect) = rect_of(el)
-    {
-        lift(a.node, el, rect, running);
-    }
-    if a.ghost {
-        mark_ghost(el, running);
-    }
-    let keyframes = Array::new();
-    for f in &a.frames {
+fn keyframes(a: &ProjectionAnimation) -> Array {
+    let out = Array::new();
+    // A zero-duration hold has one keyframe: its end (an explicit `offset: 0` would let the
+    // browser synthesize the end from the underlying style).
+    let frames = if a.duration_ms > 0.0 { &a.frames[..] } else { &a.frames[a.frames.len().saturating_sub(1)..] };
+    for f in frames {
         let obj = Object::new();
-        set(&obj, "offset", &JsValue::from_f64(f64::from(f.offset)));
+        if a.duration_ms > 0.0 {
+            set(&obj, "offset", &JsValue::from_f64(f64::from(f.offset)));
+        }
         set(&obj, "transform", &JsValue::from_str(&f.transform));
         set(&obj, "transformOrigin", &JsValue::from_str("50% 50%"));
         if let Some(r) = &f.border_radius {
@@ -191,82 +170,160 @@ fn launch(el: &web_sys::Element, a: &ProjectionAnimation, running: &mut Running)
         if let Some(c) = &f.clip_path {
             set(&obj, "clipPath", &JsValue::from_str(c));
         }
-        keyframes.push(&obj);
+        out.push(&obj);
+    }
+    out
+}
+
+/// `finish` of instance `inst`'s animation of `node` launched with `serial`.
+fn finished(inst: u64, node: NodeId, serial: u64) {
+    INSTANCES.with(|m| {
+        let Ok(mut m) = m.try_borrow_mut() else {
+            return;
+        };
+        let Some(r) = m.get_mut(&inst) else {
+            return;
+        };
+        let Some(pos) = r.entries.iter().position(|e| e.node == node && e.serial == serial) else {
+            return;
+        };
+        let (hold, hold_promote) = (r.entries[pos].hold, r.entries[pos].hold_promote);
+        if !hold_promote && let Some(l) = r.lifted.remove(&node) {
+            l.unlift();
+        }
+        if hold {
+            // The held pose (and a ghost's `inert`) stays until the next commit.
+            let e = &mut r.entries[pos];
+            e.anim.set_onfinish(None);
+            e.on_finish = None;
+        } else {
+            if let Some(g) = r.ghosts.remove(&node) {
+                unmark_ghost(&g);
+            }
+            let e = r.entries.swap_remove(pos);
+            e.anim.set_onfinish(None);
+        }
+    });
+}
+
+fn launch(inst: u64, serial: u64, r: &mut Running, el: &Element, a: &ProjectionAnimation) {
+    if !a.promote {
+        if let Some(l) = r.lifted.remove(&a.node) {
+            l.unlift();
+        }
+    } else if !r.lifted.contains_key(&a.node)
+        && let Some(rect) = a.layout
+    {
+        let placement = r.placement.get(&a.node).map_or("", String::as_str);
+        if let Some(l) = Lifted::lift(el, rect, placement) {
+            r.lifted.insert(a.node, l);
+        }
+    }
+    if a.ghost {
+        r.ghosts.entry(a.node).or_insert_with(|| mark_ghost(el));
+    } else if let Some(g) = r.ghosts.remove(&a.node) {
+        unmark_ghost(&g);
     }
     let options = Object::new();
     set(&options, "id", &JsValue::from_str(PROJECTION_ANIMATION_ID));
-    set(&options, "duration", &JsValue::from_f64(a.duration_ms.max(1.0)));
+    set(&options, "duration", &JsValue::from_f64(a.duration_ms.max(0.0)));
     set(&options, "easing", &JsValue::from_str("linear"));
     set(&options, "fill", &JsValue::from_str(if a.hold { "forwards" } else { "none" }));
-    let Some(anim) = element_animate(el, &keyframes, &options) else {
+    let Some(anim) = element_animate(el, &keyframes(a), &options) else {
+        r.restore(a.node);
         return;
     };
-    if !a.hold
-        && (a.promote || a.ghost)
-        && let Ok(finished) = anim.finished()
-    {
-        let node = a.node;
-        let el = el.clone();
-        let done = Closure::once_into_js(move |_: JsValue| restore_one(node, &el));
-        on_settled(&finished, &done);
+    if a.hold {
+        call0(&anim, "persist");
     }
-    running.animations.push((a.node, el.clone(), anim));
-}
-
-/// Restores `node` after its animation finished (a cancelled animation was already restored).
-fn restore_one(node: NodeId, el: &web_sys::Element) {
-    RUNNING.with(|r| {
-        let mut r = r.borrow_mut();
-        if let Some(l) = r.lifted.remove(&node) {
-            unlift(l);
-        }
-        if let Some(pos) = r.ghosts.iter().position(|(g, _)| g == el) {
-            let (g, aria) = r.ghosts.swap_remove(pos);
-            match aria {
-                Some(a) => drop(g.set_attribute("aria-hidden", &a)),
-                None => drop(g.remove_attribute("aria-hidden")),
-            }
-            if let Some(h) = g.dyn_ref::<web_sys::HtmlElement>() {
-                let _ = h.style().remove_property("pointer-events");
-            }
-        }
-        r.animations.retain(|(n, _, _)| *n != node);
+    let restores = (a.promote && !a.hold_promote) || (a.ghost && !a.hold);
+    let on_finish = (a.duration_ms > 0.0 && restores).then(|| {
+        let node = a.node;
+        let c: Closure<dyn FnMut()> = Closure::new(move || finished(inst, node, serial));
+        anim.set_onfinish(Some(c.as_ref().unchecked_ref()));
+        c
+    });
+    r.entries.push(Entry {
+        node: a.node,
+        anim,
+        duration_ms: a.duration_ms,
+        hold: a.hold,
+        hold_promote: a.hold_promote,
+        serial,
+        on_finish,
     });
 }
 
-fn launch_all(animations: &[ProjectionAnimation], element: impl Fn(NodeId) -> Option<web_sys::Element>) {
-    RUNNING.with(|r| {
-        let mut r = r.borrow_mut();
-        for a in animations {
-            if let Some(el) = element(a.node) {
-                launch(&el, a, &mut r);
-            }
+/// Launches `animations` on the tracked elements, then restores lifts and ghosts no animation
+/// claims any more.
+fn launch_all(inst: u64, r: &mut Running, animations: &[ProjectionAnimation]) {
+    r.serial += 1;
+    let serial = r.serial;
+    for a in animations {
+        if let Some(el) = r.elements.get(&a.node).cloned() {
+            launch(inst, serial, r, &el, a);
         }
-    });
+    }
+    let posed = |n: &NodeId, f: fn(&ProjectionAnimation) -> bool| animations.iter().any(|a| a.node == *n && f(a));
+    let stale_lifts: Vec<NodeId> = r.lifted.keys().filter(|n| !posed(n, |a| a.promote)).copied().collect();
+    for n in stale_lifts {
+        if let Some(l) = r.lifted.remove(&n) {
+            l.unlift();
+        }
+    }
+    let stale_ghosts: Vec<NodeId> = r.ghosts.keys().filter(|n| !posed(n, |a| a.ghost)).copied().collect();
+    for n in stale_ghosts {
+        if let Some(g) = r.ghosts.remove(&n) {
+            unmark_ghost(&g);
+        }
+    }
 }
 
-/// Frame hook before the DOM changes: stop projection animations (reading their
-/// `currentTime`), then advance the engine and apply the commit against the previous frame.
-pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, changes: &ChangeSet, live: &HashMap<NodeId, web_sys::Element>) {
-    let elapsed = stop_all();
+/// Frame hook before the DOM changes: cancel projection animations (reading their
+/// `currentTime`) and restore lifted and ghost elements, then advance the engine and apply the
+/// commit against the previous frame.
+pub(crate) fn before_live_commit(proj: &WebProjection, store: &NodeStore, changes: &ChangeSet, live: &HashMap<NodeId, Element>) {
+    let elapsed = with(proj.id(), |r| {
+        let elapsed = r.cancel_animations();
+        r.restore_all();
+        elapsed
+    });
     proj.set_reduced_motion(prefers_reduced_motion());
-    proj.before_commit(store, changes, now_ms(), elapsed, &|id| live.get(&id).and_then(rect_of));
+    measure_layout(proj, live, |m| proj.before_commit(store, changes, performance_now_ms(), elapsed, m));
 }
 
 /// Frame hook after the DOM is reconciled: measure, plan, and launch before paint.
-pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &HashMap<NodeId, web_sys::Element>) {
-    let animations = proj.after_commit(store, &|id| live.get(&id).and_then(rect_of));
-    launch_all(&animations, |id| live.get(&id).cloned());
+pub(crate) fn after_live_commit(proj: &WebProjection, store: &NodeStore, live: &HashMap<NodeId, Element>) {
+    let animations = measure_layout(proj, live, |m| proj.after_commit(store, m));
+    let inst = proj.id();
+    with(inst, |r| {
+        r.elements.clear();
+        proj.for_each_tracked(|id, _| {
+            if let Some(el) = live.get(&id) {
+                r.elements.insert(id, el.clone());
+            }
+        });
+        r.placement.clear();
+        for a in animations.iter().filter(|a| a.promote) {
+            let mut css = String::new();
+            nativeview_backend_web::css::write_store_node_css(store, a.node, false, &mut css);
+            r.placement.insert(a.node, css);
+        }
+        launch_all(inst, r, &animations);
+    });
 }
 
-/// Relaunches every projection animation from the engine's current state on the elements
-/// already animating (scrub / release commands between commits).
-pub(crate) fn relaunch(proj: &WebProjection, cmd: nativeview_motion::projection::ProjectionCommand) -> bool {
-    let elements: Vec<(NodeId, web_sys::Element)> =
-        RUNNING.with(|r| r.borrow().animations.iter().map(|(n, e, _)| (*n, e.clone())).collect());
-    let elapsed = stop_all();
-    let applied = proj.advance_and_apply(now_ms(), elapsed, cmd);
+/// Replaces the projection animations from the engine's state after a scrub / release command
+/// between commits (lifted elements stay lifted). Returns `false`, touching nothing, when the
+/// command's element has no flight.
+pub(crate) fn relaunch(proj: &WebProjection, cmd: ProjectionCommand) -> bool {
+    if !proj.has_shared_flight(cmd.layout_id()) {
+        return false;
+    }
+    let inst = proj.id();
+    let elapsed = with(inst, Running::cancel_animations);
+    let applied = proj.advance_and_apply(performance_now_ms(), elapsed, cmd);
     let animations = proj.plan();
-    launch_all(&animations, |id| elements.iter().find(|(n, _)| *n == id).map(|(_, e)| e.clone()));
+    with(inst, |r| launch_all(inst, r, &animations));
     applied
 }

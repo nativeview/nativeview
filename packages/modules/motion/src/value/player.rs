@@ -318,8 +318,9 @@ fn timing_velocity(from: f32, to: f32, duration_s: f32, easing: EasingCurve, p: 
     if v.is_finite() { v } else { 0.0 }
 }
 
+/// `(value, velocity)` clamped to `min..=max`; a clamped value stops (`velocity` `0.0`).
 #[inline]
-fn clamp_state((value, velocity): (f32, f32), min: f32, max: f32) -> (f32, f32) {
+pub fn clamp_state((value, velocity): (f32, f32), min: f32, max: f32) -> (f32, f32) {
     if value < min {
         (min, 0.0)
     } else if value > max {

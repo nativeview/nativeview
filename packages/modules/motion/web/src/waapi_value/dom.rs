@@ -23,7 +23,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Animation, Element};
 
-use crate::waapi_dom::element_animate;
+use crate::waapi_dom::{element_animate, element_hold, set};
 
 use super::{
     channel_css, compile_waapi_track, format_channel_value, transform_group, ValueChain, WaapiDirection,
@@ -109,27 +109,7 @@ fn with_driver<R>(values: MotionValues, f: impl FnOnce(&mut Driver) -> R) -> Opt
 }
 
 fn now_s() -> f64 {
-    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now() / 1000.0)
-}
-
-#[inline]
-fn set(obj: &js_sys::Object, key: &str, value: &JsValue) {
-    let _ = js_sys::Reflect::set(obj, &JsValue::from_str(key), value);
-}
-
-/// Holds `frame` indefinitely: a persisted zero-duration `fill: forwards` animation (persisted so
-/// the browser never auto-removes it when another animation replaces the same property).
-fn hold(el: &Element, frame: js_sys::Object) -> Option<Animation> {
-    let options = js_sys::Object::new();
-    set(&options, "duration", &JsValue::from_f64(0.0));
-    set(&options, "fill", &JsValue::from_str("forwards"));
-    let anim = element_animate(el, &js_sys::Array::of1(&frame), &options)?;
-    if let Ok(persist) = js_sys::Reflect::get(&anim, &JsValue::from_str("persist"))
-        && let Ok(persist) = persist.dyn_into::<js_sys::Function>()
-    {
-        let _ = persist.call0(&anim);
-    }
-    Some(anim)
+    nativeview_backend_web::performance_now_ms() / 1000.0
 }
 
 /// Plays `values` in the browser: bound channels of elements under `root` (or the whole
@@ -266,7 +246,7 @@ impl Driver {
         let frame = js_sys::Object::new();
         let (property, value) = TRANSFORM_STYLE[group];
         set(&frame, property, &JsValue::from_str(value));
-        if let Some(anim) = hold(el, frame) {
+        if let Some(anim) = element_hold(el, &frame) {
             self.composers.insert((node, group), anim);
         }
     }
@@ -311,7 +291,7 @@ impl Driver {
         // the live value is held until it is replaced.
         let rest = plan.as_ref().and_then(|p| p.end).unwrap_or(current);
         let frame = self.keyframe(channel, rest);
-        let mut running = Running { root, tracks: Vec::new(), hold: hold(&el, frame), on_finish: None };
+        let mut running = Running { root, tracks: Vec::new(), hold: element_hold(&el, &frame), on_finish: None };
         // Cancel only after the new hold exists so the property never falls back for a frame.
         if let Some(previous) = previous {
             previous.cancel();

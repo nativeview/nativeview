@@ -14,7 +14,7 @@ use nativeview_motion::{
     write_layout_projection, LayoutAnimMode, LayoutProjection, SharedContentMode,
     SharedElementConfig, SharedTransitionMode,
 };
-use nativeview_physics::alpha_compensated_crossfade;
+use nativeview_physics::{alpha_compensated_crossfade, sample_spring_waapi_stops, SpringSpec, SpringState, WaapiStop};
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 use nativeview_tables::tables::register_core_tables;
 
@@ -103,7 +103,7 @@ fn layout_move_plans_an_inverted_first_keyframe_that_lands_on_identity() {
     let last = an.frames.last().unwrap();
     assert_eq!(last.offset, 1.0);
     assert_eq!(parse(&last.transform), [0.0, 0.0, 1.0, 1.0]);
-    assert!(an.frames.windows(2).all(|w| w[0].offset <= w[1].offset), "offsets never decrease");
+    assert!(an.frames.windows(2).all(|w| w[0].offset < w[1].offset), "offsets strictly increase (no duplicate stops)");
     assert!(an.frames.len() >= 8, "springs are sampled, not two-keyframe tweens");
 }
 
@@ -231,4 +231,80 @@ fn reduced_motion_cross_fade_plans_opacity_only() {
         assert!((an.duration_ms - 120.0).abs() < 1e-3);
     }
     assert_eq!(anim(&plan, hero).frames[0].opacity, Some(0.0));
+}
+
+#[test]
+fn a_covered_owner_at_rest_is_held_by_one_end_keyframe() {
+    let mut p = Page::new();
+    let (hero, _) = swap(&mut p, SharedElementConfig::new());
+    // A second owner mounts on top and flies; once it settles the first stays covered.
+    let (top, _) = p.commit(None, |tx| child(tx, shared(SharedElementConfig::new())), |p, &t| p.set(t, rect(0.0, 300.0, 390.0, 260.0)));
+    let plan = settle(&mut p);
+    let held = anim(&plan, hero);
+    assert!(held.hold && held.ghost && !held.promote && held.duration_ms == 0.0, "{held:?}");
+    assert_eq!(held.frames.len(), 1, "a single end keyframe (no synthesized end from the underlying style)");
+    assert_eq!(held.frames[0].opacity, Some(0.0));
+    assert!(plan.iter().all(|a| a.node != top), "the settled lead has no pose");
+}
+
+/// Commits nothing until every flight settled (wall time through `advance_and_apply`); returns
+/// the plan of the settled state.
+fn settle(p: &mut Page) -> Vec<ProjectionAnimation> {
+    p.now_ms += 1.0;
+    let noop = ProjectionCommand::Drop { layout_id: Key64::of("none") };
+    let _ = p.web.advance_and_apply(p.now_ms, None, noop);
+    p.now_ms += 5000.0;
+    let _ = p.web.advance_and_apply(p.now_ms, None, noop);
+    p.web.plan()
+}
+
+#[test]
+fn a_reparented_shared_node_flies_although_before_commit_saw_the_new_parents() {
+    let mut p = Page::new();
+    let ((left, right, card), _) = p.commit(
+        None,
+        |tx| {
+            let (left, right) = (child(tx, None), child(tx, None));
+            let card = tx.create();
+            tx.set_children(left, &[card]);
+            write_layout_projection(tx, card, shared(SharedElementConfig::new()));
+            (left, right, card)
+        },
+        |p, &(l, r, c)| {
+            p.set(l, rect(0.0, 0.0, 200.0, 400.0));
+            p.set(r, rect(200.0, 0.0, 200.0, 400.0));
+            p.set(c, rect(16.0, 40.0, 80.0, 80.0));
+        },
+    );
+    let (_, plan) = p.commit(
+        None,
+        |tx| {
+            tx.set_children(left, &[]);
+            tx.set_children(right, &[card]);
+        },
+        |p, _| p.set(card, rect(260.0, 120.0, 80.0, 80.0)),
+    );
+    let an = anim(&plan, card);
+    assert!(an.promote && an.duration_ms > 100.0, "LiveTransfer flight in the top layer");
+    let [tx, ty, ..] = parse(&an.frames[0].transform);
+    assert!((tx + 244.0).abs() < 1e-2 && (ty + 80.0).abs() < 1e-2, "starts on the old box: {tx} {ty}");
+    assert_eq!(an.layout, Some(rect(260.0, 120.0, 80.0, 80.0)), "lifted onto its new layout box");
+}
+
+#[test]
+fn stops_follow_the_spring_of_the_running_flight() {
+    let slow = SpringSpec { stiffness: 30.0, damping: 4.0, ..SpringSpec::snappy() };
+    let spec = Some(LayoutProjection { spring: Some(slow), ..LayoutProjection::new(LayoutAnimMode::Bounds) });
+    let mut p = Page::new();
+    let (a, _) = p.commit(None, |tx| child(tx, spec), |p, &a| p.set(a, rect(0.0, 0.0, 100.0, 100.0)));
+    let (_, plan) = p.commit(None, |tx| tx.set_children(NodeId::ROOT, &[a]), |p, _| p.set(a, rect(300.0, 0.0, 100.0, 100.0)));
+    let an = anim(&plan, a);
+    let mut stops = [WaapiStop::default(); 64];
+    let (n, unit_s) = sample_spring_waapi_stops(&SpringState::new(0.0, 1.0), &slow, &mut stops);
+    let duration_s = an.duration_ms as f32 / 1000.0;
+    let expected: Vec<f32> = stops[..n].iter().map(|s| s.offset * unit_s).filter(|&t| t > 0.0 && t < duration_s).collect();
+    assert!(expected.len() >= 4);
+    for (f, t) in an.frames[1..].iter().zip(&expected) {
+        assert!((f.offset * duration_s - t).abs() < 1e-3, "stop at {t}s, planned {}", f.offset * duration_s);
+    }
 }

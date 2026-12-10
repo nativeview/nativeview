@@ -70,7 +70,7 @@ pub use modifiers::{
     with_clamp, with_decay, with_delay, with_repeat, with_sequence, with_spring, with_timing,
     AnimationNode, MotionAnimation, Repeat, MAX_ANIMATION_NODES,
 };
-pub use player::{ActiveAnimation, ResolvedSpan};
+pub use player::{clamp_state, ActiveAnimation, ResolvedSpan};
 pub(crate) use modifiers::sanitize_bounds;
 
 #[cfg(feature = "view")]

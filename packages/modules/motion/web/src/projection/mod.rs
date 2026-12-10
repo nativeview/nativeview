@@ -3,29 +3,35 @@
 //! The Web runs the same [`ProjectionEngine`] as native hosts, fed with viewport rectangles
 //! measured by `getBoundingClientRect()`:
 //!
-//! 1. `before_live_commit` (the DOM still shows the previous frame): the engine is advanced by
-//!    the running projection animations' `currentTime` (closed-form springs, so the state is
-//!    exact), resting boxes are re-measured, the commit's mounts / unmounts are applied, and
-//!    every projection animation is cancelled so the next measurement sees layout boxes.
+//! 1. `before_live_commit` (the DOM still shows the previous frame): every projection animation
+//!    is cancelled, the engine is advanced by their `currentTime` (closed-form springs, so the
+//!    state is exact), resting boxes are re-read for scrolling since the last commit
+//!    ([`ProjectionEngine::refresh_rects`]), and the commit's mounts / unmounts are applied.
 //! 2. `after_live_commit` (DOM reconciled and styled, before paint): every tracked element is
-//!    measured, the engine starts or retargets flights (keeping velocity), and
-//!    [`plan_projection`] samples the engine forward in time into one `element.animate(...)`
-//!    per posed element (`transform`, elliptical `borderRadius`, `opacity`, `clipPath`),
-//!    launched synchronously, so the first painted frame already shows the inverted pose.
+//!    measured (authored transforms of tracked nodes neutralized, so the engine sees layout
+//!    boxes and applies those transforms itself), the engine starts or retargets flights
+//!    (keeping velocity), and [`plan_projection`] samples the engine forward in time into one
+//!    `element.animate(...)` per posed element (`transform`, elliptical `borderRadius`,
+//!    `opacity`, `clipPath`), launched synchronously, so the first painted frame already shows
+//!    the inverted pose.
 //!
 //! Shared-element flights are lifted into the top layer while they run (`popover="manual"` +
-//! `showPopover()`, else `position: fixed`, with an in-flow placeholder) and restored on
-//! `animation.finished`. No per-frame script runs: the browser plays every frame.
+//! `showPopover()`, else `position: fixed`, with an in-flow placeholder) and restored by the
+//! animation's `finish` event. No per-frame script runs: the browser plays every frame.
 
 #[cfg(target_arch = "wasm32")]
 mod dom;
+#[cfg(target_arch = "wasm32")]
+mod lift;
 #[cfg(test)]
 mod tests;
 
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use nativeview_abi::num::write_f32;
+use nativeview_abi::Key64;
 use nativeview_engine::LayoutRect;
 use nativeview_motion::projection::{ProjectedPose, ProjectionLayout};
 use nativeview_motion::projection::{ProjectionCommand, DEFAULT_PROJECTION_SPRING};
@@ -42,7 +48,7 @@ const MAX_STOPS: usize = 64;
 /// One projection keyframe (CSS values for `Element.animate`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectionKeyframe {
-    /// Offset in `[0, 1]`.
+    /// Offset in `[0, 1]` (ignored by a zero-duration hold, whose single keyframe is its end).
     pub offset: f32,
     /// `transform` (center origin).
     pub transform: String,
@@ -59,17 +65,23 @@ pub struct ProjectionKeyframe {
 pub struct ProjectionAnimation {
     /// Animated node.
     pub node: NodeId,
-    /// Total duration in milliseconds (`easing: "linear"` between stops).
+    /// Total duration in milliseconds (`easing: "linear"` between stops); `0.0` for a pose held
+    /// as is (one keyframe).
     pub duration_ms: f64,
     /// Keyframes, offsets `0.0 ..= 1.0`.
     pub frames: Vec<ProjectionKeyframe>,
     /// Lift into the top layer while running.
     pub promote: bool,
+    /// Still lifted once the animation ends (a flight held at its source).
+    pub hold_promote: bool,
     /// Keep the last frame (`fill: "forwards"`): a held pose (hidden covered owner, cancelled
     /// scrub) that lasts until the next commit.
     pub hold: bool,
-    /// A ghost (cross-fading or covered source): `pointer-events: none` + `aria-hidden`.
+    /// A ghost (cross-fading or covered source): `inert` (no hit testing, focus, or
+    /// accessibility tree).
     pub ghost: bool,
+    /// Viewport layout box the keyframes are relative to (where a lifted element is placed).
+    pub layout: Option<LayoutRect>,
 }
 
 /// Viewport rectangles measured in one pass.
@@ -145,7 +157,8 @@ fn stop_times(spec: &SpringSpec, duration_s: f32, out: &mut Vec<f32>) {
     let (n, unit_s) = sample_spring_waapi_stops(&SpringState::new(0.0, 1.0), spec, &mut stops);
     for s in &stops[..n] {
         let t = s.offset * unit_s;
-        if t < duration_s {
+        // The pose at `0.0` is the first keyframe already.
+        if t > 0.0 && t < duration_s {
             out.push(t);
         }
     }
@@ -157,9 +170,10 @@ fn stop_times(spec: &SpringSpec, duration_s: f32, out: &mut Vec<f32>) {
 }
 
 /// Samples `engine` forward in time into one animation per posed node (the engine itself is
-/// not advanced). Nodes whose pose ends before the last stop get identity keyframes from then
-/// on, so the animation lands exactly on the laid-out box.
-pub fn plan_projection(engine: &ProjectionEngine, spec: SpringSpec) -> Vec<ProjectionAnimation> {
+/// not advanced), with stops placed along the spring of the flight that settles last. Nodes
+/// whose pose ends before the last stop get identity keyframes from then on, so the animation
+/// lands exactly on the laid-out box. With nothing running, every pose is held as is.
+pub fn plan_projection(engine: &ProjectionEngine) -> Vec<ProjectionAnimation> {
     let mut posed: Vec<(NodeId, ProjectedPose)> = Vec::new();
     engine.for_each_pose_with_base(|id, pose, _, _| posed.push((id, *pose)));
     if posed.is_empty() {
@@ -168,6 +182,7 @@ pub fn plan_projection(engine: &ProjectionEngine, spec: SpringSpec) -> Vec<Proje
     let duration_s = engine.remaining_s();
     let mut times = Vec::with_capacity(MAX_STOPS + 24);
     if duration_s > 0.0 {
+        let spec = engine.longest_flight_spring().unwrap_or(DEFAULT_PROJECTION_SPRING);
         stop_times(&spec, duration_s, &mut times);
     }
     let mut frames: Vec<Vec<(f32, ProjectedPose)>> = posed.iter().map(|&(_, p)| vec![(0.0, p)]).collect();
@@ -196,7 +211,7 @@ pub fn plan_projection(engine: &ProjectionEngine, spec: SpringSpec) -> Vec<Proje
                     let mut transform = String::with_capacity(64);
                     css_transform(p.center_transform(base_tf), &mut transform);
                     ProjectionKeyframe {
-                        offset: if duration_s > 0.0 { (t / duration_s).clamp(0.0, 1.0) } else { 0.0 },
+                        offset: if duration_s > 0.0 { (t / duration_s).clamp(0.0, 1.0) } else { 1.0 },
                         transform,
                         border_radius: any_radius.then(|| {
                             let (rx, ry) = p.radius_xy.unwrap_or((radius, radius));
@@ -209,22 +224,34 @@ pub fn plan_projection(engine: &ProjectionEngine, spec: SpringSpec) -> Vec<Proje
                 .collect::<Vec<_>>();
             // A cross-fading source or a covered owner: posed by someone else's flight.
             let ghost = first.opacity.is_some() && !engine.is_flying(id);
+            let last = samples.last().map_or(first, |&(_, p)| p);
             ProjectionAnimation {
                 node: id,
                 duration_ms: f64::from(duration_s) * 1000.0,
                 frames,
                 promote: first.promote,
-                hold: duration_s <= 0.0 || !samples.last().is_some_and(|(_, p)| p.is_none()),
+                hold_promote: last.promote,
+                hold: duration_s <= 0.0 || !last.is_none(),
                 ghost,
+                layout: engine.layout_of(id),
             }
         })
         .collect()
 }
 
-/// Projection state of one [`crate::MotionWebSystem`].
-#[derive(Debug, Default)]
+/// Projection state of one [`crate::MotionWebSystem`]. On `wasm32` its running animations,
+/// lifted elements, and ghosts live in a thread-local registry under [`Self::id`].
+#[derive(Debug)]
 pub struct WebProjection {
     state: Mutex<State>,
+    id: u64,
+}
+
+impl Default for WebProjection {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self { state: Mutex::default(), id: NEXT.fetch_add(1, Ordering::Relaxed) }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -245,9 +272,19 @@ impl State {
 }
 
 impl WebProjection {
-    /// Advances the engine by `elapsed_s` (projection animations' `currentTime`, or wall time
-    /// when none runs) and applies the commit; `measure` re-reads resting boxes from the
-    /// previous frame's DOM first.
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Key of this instance's DOM state.
+    #[inline]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Advances the engine by `animation_s` (the cancelled projection animations' `currentTime`,
+    /// or wall time when none ran), re-reads resting boxes of the previous frame through
+    /// `measure` (scrolling since the last commit), and applies the commit.
     pub fn before_commit(
         &self,
         store: &NodeStore,
@@ -256,58 +293,72 @@ impl WebProjection {
         animation_s: Option<f32>,
         measure: &dyn Fn(NodeId) -> Option<LayoutRect>,
     ) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state();
         st.advance(now_ms, animation_s);
-        if st.engine.tracked_len() > 0 {
-            // Flying nodes keep their last layout box (their element still shows the flight).
-            let mut boxes: Vec<(NodeId, Option<LayoutRect>)> = Vec::new();
-            st.engine.for_each_tracked(|id| {
-                let rect = if st.engine.is_flying(id) { st.engine.layout_of(id) } else { measure(id) };
-                boxes.push((id, rect));
-            });
-            let lookup = |id: NodeId| boxes.iter().find(|(n, _)| *n == id).and_then(|(_, r)| *r);
-            st.engine.on_layout(&MeasuredLayout { store, measure: &lookup }, true);
-        }
+        st.engine.refresh_rects(measure);
         let detached = changes.table(Motion::slot()).map_or(&[][..], |t| t.detached.as_slice());
         st.engine.on_commit(store, &changes.created, &changes.touched, &changes.removed, detached);
     }
 
     /// Measures the committed DOM and plans the animations to launch now.
     pub fn after_commit(&self, store: &NodeStore, measure: &dyn Fn(NodeId) -> Option<LayoutRect>) -> Vec<ProjectionAnimation> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state();
         if st.engine.tracked_len() == 0 {
             return Vec::new();
         }
         st.engine.on_layout(&MeasuredLayout { store, measure }, false);
         let _ = st.engine.drain_changed(|_| {});
         st.engine.drain_settled(|_| {});
-        plan_projection(&st.engine, DEFAULT_PROJECTION_SPRING)
+        plan_projection(&st.engine)
     }
 
     /// Advances like [`Self::before_commit`] and applies a scrub / release command; returns
     /// `false` when its element has no flight.
     pub fn advance_and_apply(&self, now_ms: f64, animation_s: Option<f32>, cmd: ProjectionCommand) -> bool {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.state();
         st.advance(now_ms, animation_s);
         st.engine.apply(cmd)
     }
 
+    /// `true` while the shared element `key` has a flight a [`ProjectionCommand`] can address.
+    pub fn has_shared_flight(&self, key: Key64) -> bool {
+        self.state().engine.has_shared_flight(key)
+    }
+
+    /// Calls `f(node, authored transform is not identity)` for every tracked node.
+    pub fn for_each_tracked(&self, mut f: impl FnMut(NodeId, bool)) {
+        let st = self.state();
+        st.engine.for_each_tracked(|id| {
+            f(id, st.engine.authored(id).is_some_and(|(tf, _, _)| !tf.is_identity()));
+        });
+    }
+
     /// Plans animations from the engine's current state (no measurement).
     pub fn plan(&self) -> Vec<ProjectionAnimation> {
-        plan_projection(&self.state.lock().unwrap_or_else(|e| e.into_inner()).engine, DEFAULT_PROJECTION_SPRING)
+        plan_projection(&self.state().engine)
     }
 
     /// Applies `prefers-reduced-motion`.
     pub fn set_reduced_motion(&self, reduced: bool) {
         let pref = nativeview_motion::MotionPreference::from_reduced_motion(reduced);
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).engine.set_preference(pref);
+        self.state().engine.set_preference(pref);
     }
 
-    /// Clears all state.
+    /// Clears all state (and, on `wasm32`, cancels this instance's animations and restores
+    /// lifted and ghost elements).
     pub fn reset(&self) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(target_arch = "wasm32")]
+        dom::forget(self.id);
+        let mut st = self.state();
         st.engine.reset();
         st.clock_ms = None;
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for WebProjection {
+    fn drop(&mut self) {
+        dom::forget(self.id);
     }
 }
 

@@ -6,13 +6,14 @@ use wasm_bindgen::JsCast;
 
 pub use crate::document_host::{find_owned_by_id, owned_target};
 
+/// The browser's `performance.now()` in milliseconds (`0.0` without a window).
+pub fn performance_now_ms() -> f64 {
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+}
+
 /// Returns the browser `performance.now()` timestamp in microseconds.
 pub fn now_us() -> TimestampUs {
-    let us = web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| (p.now() * 1000.0) as u64)
-        .unwrap_or(0);
-    TimestampUs(us)
+    TimestampUs((performance_now_ms() * 1000.0) as u64)
 }
 
 /// Converts a DOM [`web_sys::EventTarget`] (element or text node) into its owning [`web_sys::Element`].

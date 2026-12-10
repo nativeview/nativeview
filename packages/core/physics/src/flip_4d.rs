@@ -120,6 +120,12 @@ impl FlipFlight4D {
         self.scrub.is_some()
     }
 
+    /// Spring every axis follows.
+    #[inline]
+    pub const fn spec(&self) -> SpringSpec {
+        self.spec
+    }
+
     /// Live 4-axis velocity `[vx, vy, vw, vh]` in dp/s (center x, center y, width, height).
     #[inline]
     pub fn velocity(&self) -> [f32; 4] {

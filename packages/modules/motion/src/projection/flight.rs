@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{Key64, NodeId};
-use nativeview_physics::FlipFlight4D;
+use nativeview_physics::{FlipFlight4D, SpringSpec};
 
 use super::engine::{Flight, ProjectionEngine};
 use super::observe::hero_differs;
@@ -174,6 +174,23 @@ impl ProjectionEngine {
         true
     }
 
+    /// `true` while the shared element `key` has a flight [`Self::apply`] can address.
+    #[inline]
+    pub fn has_shared_flight(&self, key: Key64) -> bool {
+        self.flying_lead(key).is_some()
+    }
+
+    /// Spring of the running flight that settles last (`None` when only fades or holds run):
+    /// adapters that pre-sample flights place their stops along it.
+    pub fn longest_flight_spring(&self) -> Option<SpringSpec> {
+        self.tracked
+            .iter()
+            .filter_map(|&s| self.node(s)?.flight.filter(|f| !f.hold && f.fade.is_none()))
+            .map(|f| (f.f.settle_duration_s(), f.f.spec()))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, spec)| spec)
+    }
+
     /// Live flight of `id` (viewport coordinates), for adapters that compile it elsewhere.
     pub fn flight_of(&self, id: NodeId) -> Option<&FlipFlight4D> {
         self.node(self.slot_of(id)?)?.flight.as_ref().map(|f| &f.f)
@@ -215,6 +232,19 @@ pub enum ProjectionCommand {
         /// Shared-element key.
         layout_id: Key64,
     },
+}
+
+impl ProjectionCommand {
+    /// The shared-element key the command addresses.
+    #[inline]
+    pub fn layout_id(&self) -> Key64 {
+        match *self {
+            Self::Scrub { layout_id, .. }
+            | Self::Release { layout_id, .. }
+            | Self::ReleaseProgress { layout_id, .. }
+            | Self::Drop { layout_id } => layout_id,
+        }
+    }
 }
 
 impl ProjectionEngine {
@@ -261,6 +291,11 @@ impl ProjectionHandle {
     /// Queues a [`ProjectionCommand::Release`].
     pub fn release_shared(&self, layout_id: Key64, vel_x: f32, vel_y: f32, commit: bool) {
         self.send(ProjectionCommand::Release { layout_id, velocity: (vel_x, vel_y), commit });
+    }
+
+    /// Queues a [`ProjectionCommand::Drop`].
+    pub fn drop_shared(&self, layout_id: Key64) {
+        self.send(ProjectionCommand::Drop { layout_id });
     }
 
     /// Queues a [`ProjectionCommand::ReleaseProgress`].

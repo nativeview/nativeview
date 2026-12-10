@@ -104,11 +104,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Producers: `nativeview-motion`'s `ProjectionEngine` (hook and Skia `MotionDriver`) sets both bits.
 
 - [ ] **Animation System Pillar 2B + 2C follow-ups (layout projection and shared elements landed on the hook, Skia, and Web WAAPI)**
-  - Web measures boxes with `getBoundingClientRect()`, which includes the element's own authored transform, so a transformed `layout` element animates from/to its transformed bounds. A lifted (top-layer) element is `position: fixed` at its measured box with computed padding, border, colors, and overflow copied inline; it does not follow later scrolling of its former container, and styles that depend on its in-flow parent (percent sizes of descendants, inherited custom properties) see the top layer instead.
-  - Web projection animations are planned on commits only; a window resize or scroll between commits does not retarget a running animation until the next commit.
+  - Web measures boxes with `getBoundingClientRect()` while the authored transforms of tracked nodes are held at `none`; transforms of untracked ancestors stay in the measured boxes. A lifted (top-layer) element is held `position: fixed` at its layout box by a Web Animation; it does not follow later scrolling of its former container, and styles that depend on its in-flow parent (percent sizes of descendants, inherited custom properties) see the top layer instead. Its placeholder copies the node's `NodeStore` CSS, so placement from responsive / state rules of other layers is not reproduced.
+  - Web projection animations are planned on commits and projection commands only; a window resize or scroll between commits shifts running flights at the next commit, not while they run.
   - Canonical viewport rects subtract ancestor scroll offsets and apply authored ancestor transforms as of the last layout; sticky offsets and overlay-origin deltas (`LaidOutScene::visual_rect_of`) are not applied, and scroll is applied at the top of each projection segment, so a scroller under a scaled ancestor shifts flights by the unscaled delta.
   - Only `PreserveAspect` nodes are counter-scaled; text leaves inside a `Bounds` flight are not corrected automatically.
-  - A cross-fading or covered source stays hit-testable on native hosts and Skia (Web marks it `pointer-events: none` / `aria-hidden`).
+  - A cross-fading or covered source stays hit-testable on native hosts and Skia (Web marks it `inert`).
   - Rebase `nativeview-router::Hero` / `HeroStore` onto `ProjectionEngine` (`layout_id` + route-stack ownership already match its semantics).
   - Slice 2D live dogfooding (grid→detail with a clipping scroll list, 3-way tab pill, photo `ClipMorph`, swipe-back scrub) on Web Chrome CDP, Skia desktop, macOS/iOS Simulator, Android Emulator, and Flutter.
 

@@ -3,6 +3,7 @@
 //! authored transform, then every ancestor's (posed) transform and scroll offset, or only scroll
 //! offsets for top-layer promoted nodes.
 
+mod flip_review;
 mod layout_flip;
 mod review_regressions;
 mod shared_elements;

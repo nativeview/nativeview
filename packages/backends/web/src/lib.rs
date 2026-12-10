@@ -109,6 +109,8 @@ pub use table as table_system;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::microtask;
 #[cfg(target_arch = "wasm32")]
+pub use events::wasm_helpers::performance_now_ms;
+#[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::{dom_move, focus_recovery, scroll_dom};
 
 #[cfg(test)]

@@ -35,12 +35,6 @@ impl Drop for HotReloadSocket {
     }
 }
 
-fn browser_now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map_or(0.0, |p| p.now())
-}
-
 fn send_msg(ws: &web_sys::WebSocket, msg: &HotPatchMsg) {
     if ws.ready_state() == web_sys::WebSocket::OPEN
         && let Ok(b) = msg.to_bytes()
@@ -93,7 +87,7 @@ pub(crate) fn connect_hot_reload(
     let ws_msg = socket.clone();
     let on_message =
         Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
-            let t0 = browser_now_ms();
+            let t0 = nativeview_backend_web::performance_now_ms();
             let bytes = nv_extract_binary_message(&ev.data());
             let Some(session) = (!bytes.is_empty()).then(|| session.upgrade()).flatten() else {
                 return;
@@ -112,7 +106,7 @@ pub(crate) fn connect_hot_reload(
                 }
                 Err(e) => (0, Err(format!("invalid NV_HOT_PATCH frame: {e}"))),
             };
-            let applied_ms = (browser_now_ms() - t0).max(0.0).round() as u64;
+            let applied_ms = (nativeview_backend_web::performance_now_ms() - t0).max(0.0).round() as u64;
             match res {
                 Ok(HotReloadAction::TemplatePatched {
                     generation,
@@ -120,7 +114,7 @@ pub(crate) fn connect_hot_reload(
                     ..
                 }) => {
                     let mut ms = String::new();
-                    nativeview_abi::num::write_f64(&mut ms, (browser_now_ms() - t0).max(0.0));
+                    nativeview_abi::num::write_f64(&mut ms, (nativeview_backend_web::performance_now_ms() - t0).max(0.0));
                     set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));
                     send_msg(
                         &ws_msg,

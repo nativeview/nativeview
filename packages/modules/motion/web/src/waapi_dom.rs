@@ -39,9 +39,36 @@ pub(crate) fn element_animations(el: &web_sys::Element) -> impl Iterator<Item = 
     el.unchecked_ref::<Animatable>().get_animations().into_iter().map(JsCast::unchecked_into::<web_sys::Animation>)
 }
 
+/// `obj[key] = value` (keyframe and option objects).
+#[inline]
+pub(crate) fn set(obj: &Object, key: &str, value: &JsValue) {
+    let _ = js_sys::Reflect::set(obj, &JsValue::from_str(key), value);
+}
+
 /// `promise.then(f, f)`: calls the function value `f` once `promise` settles either way.
 pub(crate) fn on_settled(promise: &Promise, f: &JsValue) {
     let _ = promise.unchecked_ref::<Thenable>().then(f, f);
+}
+
+/// Calls the zero-argument JS method `method` of `target`; `false` when it is missing or throws.
+pub(crate) fn call0(target: &JsValue, method: &str) -> bool {
+    js_sys::Reflect::get(target, &JsValue::from_str(method))
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .is_some_and(|f| f.call0(target).is_ok())
+}
+
+/// Holds `frame` on `el` until cancelled: a persisted zero-duration `fill: forwards` animation
+/// whose single keyframe is its end (persisted so the browser never auto-removes it when another
+/// animation replaces the same properties). The backend owns `style`
+/// (`[INV:web-plugin-dom-ownership]`), and an animation composites above it.
+pub(crate) fn element_hold(el: &web_sys::Element, frame: &Object) -> Option<web_sys::Animation> {
+    let options = Object::new();
+    set(&options, "duration", &JsValue::from_f64(0.0));
+    set(&options, "fill", &JsValue::from_str("forwards"));
+    let anim = element_animate(el, &Array::of1(frame), &options)?;
+    call0(&anim, "persist");
+    Some(anim)
 }
 
 /// `matchMedia("(prefers-reduced-motion: reduce)").matches`.

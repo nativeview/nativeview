@@ -481,6 +481,10 @@ impl ProjectionEngine {
         n.radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
         n.opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
         n.base_tf = base_tf;
+        // A new shared key must be claimed (and matched) by a layout pass.
+        if old.layout_id != spec.layout_id && spec.is_shared() {
+            n.observed = false;
+        }
         // Ownership is claimed at the first visible layout (`claim_owner`), so a hidden owner
         // never covers a visible one.
         if old.layout_id != spec.layout_id && n.owner_seq != 0 {

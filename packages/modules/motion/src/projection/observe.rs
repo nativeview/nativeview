@@ -57,6 +57,39 @@ impl ProjectionEngine {
         self.resolve();
     }
 
+    /// Re-reads the laid-out boxes of visible nodes between commits (the page scrolled or
+    /// resized) without walking the tree: parents, reparent detection, and ownership are left to
+    /// the next [`Self::on_layout`], so a commit's structure is never observed against boxes of
+    /// the previous frame. Moved boxes carry their flights (velocity untouched) like a
+    /// scroll-only layout pass.
+    pub fn refresh_rects(&mut self, rect: impl Fn(NodeId) -> Option<LayoutRect>) {
+        let mut moved = false;
+        for i in 0..self.tracked.len() {
+            let slot = self.tracked[i];
+            let Some(n) = self.node(slot) else {
+                continue;
+            };
+            let (Some(prev), Some(r)) = (n.layout, rect(n.id).filter(|r| r.is_finite())) else {
+                continue;
+            };
+            let r = LayoutRect { width: r.width.max(0.0), height: r.height.max(0.0), ..r };
+            if !rect_differs(prev, r) {
+                continue;
+            }
+            moved = true;
+            let rest_parent = self.parent_map(slot, false, false);
+            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            n.layout = Some(r);
+            n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, r), &rest_parent);
+            if let Some(f) = n.flight.as_mut() {
+                f.f.shift_by(r.x - prev.x, r.y - prev.y);
+            }
+        }
+        if moved {
+            self.resolve();
+        }
+    }
+
     /// Walks `slot`'s ancestors: depth, nearest tracked ancestor, the static authored-transform
     /// chain below it, and the ancestor list used for scroll sums.
     fn observe_tree<L: ProjectionLayout>(&mut self, layout: &L, slot: u32) {

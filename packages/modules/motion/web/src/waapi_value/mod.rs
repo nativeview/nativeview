@@ -24,6 +24,7 @@ pub use dom::install_motion_value_driver;
 
 use nativeview_abi::ColorRgba;
 use nativeview_motion::value::{
+    clamp_state,
     ActiveAnimation, AnimationNode, ColorMapping, MotionChannel, MotionValueArena, MotionValueId,
     ScalarMapping, ValueKind, MAX_INTERPOLATE_STOPS,
 };
@@ -339,17 +340,6 @@ fn append_reversed(body: &mut Vec<Sample>, d: f32) {
     }
 }
 
-#[inline]
-fn clamped(v: f32, vel: f32, (lo, hi): (f32, f32)) -> (f32, f32) {
-    if v < lo {
-        (lo, 0.0)
-    } else if v > hi {
-        (hi, 0.0)
-    } else {
-        (v, vel)
-    }
-}
-
 /// Compiles `active` (from its start) mapped through `chain` into WAAPI tracks.
 pub fn compile_waapi_track(active: &ActiveAnimation, chain: &ValueChain) -> WaapiAnimationPlan {
     let mut c = Compiler {
@@ -418,7 +408,7 @@ impl Compiler<'_> {
                 }
                 if d <= 0.0 || iterations == 0.0 {
                     let span = self.active.span(idx);
-                    let (v, vel) = clamped(span.end, span.end_velocity, clamp);
+                    let (v, vel) = clamp_state((span.end, span.end_velocity), clamp.0, clamp.1);
                     return push(&mut self.cur, Sample { t: t0, v, vel });
                 }
                 self.flush(t0);
@@ -503,7 +493,7 @@ impl Compiler<'_> {
     #[inline]
     fn sample(&self, idx: u8, t: f32, t0: f32, clamp: (f32, f32), out: &mut Vec<Sample>) {
         let (v, vel) = self.active.eval_node(idx, t);
-        let (v, vel) = clamped(v, vel, clamp);
+        let (v, vel) = clamp_state((v, vel), clamp.0, clamp.1);
         push(out, Sample { t: t0 + t, v, vel });
     }
 
@@ -519,7 +509,7 @@ impl Compiler<'_> {
         let span = self.active.span(idx);
         let d = span.duration_s;
         if d <= 0.0 {
-            let (v, vel) = clamped(span.end, span.end_velocity, clamp);
+            let (v, vel) = clamp_state((span.end, span.end_velocity), clamp.0, clamp.1);
             return push(out, Sample { t: t0, v, vel });
         }
         match self.node(idx) {

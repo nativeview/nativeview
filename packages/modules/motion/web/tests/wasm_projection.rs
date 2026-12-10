@@ -1,8 +1,9 @@
 //! Live headless-Chrome check of the Web projection frame hooks: a reorder of `layout` boxes
-//! paints the previous positions on the first frame and glides to the new ones, and a shared
+//! paints the previous positions on the first frame and glides to the new ones; a shared
 //! element mounted inside an `overflow: hidden` box flies from the unmounted thumbnail in the
-//! top layer (`:popover-open`), is restored on `animation.finished`, and no
-//! `requestAnimationFrame` is ever requested.
+//! top layer (`:popover-open`) and is restored when its animation finishes; interrupted flights,
+//! cross-fades, scrubbing, `LiveTransfer` reparenting through `WebBackend`, authored
+//! transforms, and per-surface state behave; and no `requestAnimationFrame` is ever requested.
 //!
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs"
 //!   cargo test -p nativeview-motion-web --target wasm32-unknown-unknown --test wasm_projection`
@@ -11,11 +12,13 @@
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::{Key64, NodeId};
-use nativeview_backend_web::WebTableSystem;
-use nativeview_motion::{write_layout_projection, LayoutAnimMode, LayoutProjection};
+use nativeview_backend_web::{WebBackend, WebTableSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_motion::projection::ProjectionCommand;
+use nativeview_motion::{write_layout_projection, LayoutAnimMode, LayoutProjection, SharedElementConfig, SharedTransitionMode};
 use nativeview_motion_web::MotionWebSystem;
-use nativeview_store::{ChangeSet, NodeStore, Transaction};
-use nativeview_tables::tables::register_core_tables;
+use nativeview_store::{ChangeSet, Length, NodeStore, Transaction};
+use nativeview_tables::tables::{register_core_tables, Layout, Transform};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
@@ -171,4 +174,286 @@ async fn shared_element_flies_in_the_top_layer_and_is_restored() {
     near(rect(&hero_el), [300.0, 200.0, 160.0, 90.0], 0.5);
     assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
     clip_el.remove();
+}
+
+/// A shared flight: thumbnail `thumb_el` at (20, 20) unmounts (or stays, for `CrossFade`) and
+/// `hero_el` mounts inside an `overflow: hidden` box at (300, 200).
+struct Flight {
+    sys: MotionWebSystem,
+    store: NodeStore,
+    live: HashMap<NodeId, web_sys::Element>,
+    thumb_el: web_sys::Element,
+    hero_el: web_sys::Element,
+    clip_el: web_sys::Element,
+    from: [f32; 4],
+}
+
+impl Flight {
+    fn start(cfg: SharedElementConfig, keep_thumb: bool) -> Self {
+        register_core_tables();
+        install_raf_counter();
+        let sys = MotionWebSystem::new();
+        let thumb_el = div("position:absolute;left:20px;top:20px;width:60px;height:60px;background:red");
+        let clip_el = div("position:absolute;left:300px;top:200px;width:100px;height:100px;overflow:hidden");
+        let body = doc().body().expect("body");
+        body.append_child(&thumb_el).expect("dom");
+        body.append_child(&clip_el).expect("dom");
+        let spec = Some(LayoutProjection { layout_id: Key64::of("photo"), shared: cfg, ..LayoutProjection::new(LayoutAnimMode::None) });
+        let mut store = NodeStore::new();
+        let (thumb, c1) = commit(&mut store, |tx| {
+            let t = tx.create();
+            tx.set_children(NodeId::ROOT, &[t]);
+            write_layout_projection(tx, t, spec);
+            t
+        });
+        let mut live: HashMap<NodeId, web_sys::Element> = HashMap::default();
+        live.insert(thumb, thumb_el.clone());
+        sys.before_live_commit(&store, &c1, &live);
+        sys.after_live_commit(&store, &live);
+        let from = rect(&thumb_el);
+        let (hero, c2) = commit(&mut store, |tx| {
+            if !keep_thumb {
+                tx.set_children(NodeId::ROOT, &[]);
+                tx.remove(thumb);
+            }
+            let h = tx.create();
+            let mut kids = tx.store().children(NodeId::ROOT).to_vec();
+            kids.push(h);
+            tx.set_children(NodeId::ROOT, &kids);
+            write_layout_projection(tx, h, spec);
+            h
+        });
+        sys.before_live_commit(&store, &c2, &live);
+        if !keep_thumb {
+            thumb_el.remove();
+            live.remove(&thumb);
+        }
+        let hero_el = div("width:160px;height:90px;background:blue");
+        clip_el.append_child(&hero_el).expect("dom");
+        live.insert(hero, hero_el.clone());
+        sys.after_live_commit(&store, &live);
+        Self { sys, store, live, thumb_el, hero_el, clip_el, from }
+    }
+
+    /// A commit that changes nothing structural (cancels, re-measures, relaunches).
+    fn recommit(&mut self) {
+        let ((), c) = commit(&mut self.store, |_| ());
+        self.sys.before_live_commit(&self.store, &c, &self.live);
+        self.sys.after_live_commit(&self.store, &self.live);
+    }
+
+    fn placeholders(&self) -> u32 {
+        doc().query_selector_all("[data-nv-proj-ph]").expect("query").length()
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.sys.reset();
+        self.thumb_el.remove();
+        self.clip_el.remove();
+    }
+}
+
+fn lifted(el: &web_sys::Element) -> bool {
+    el.matches(":popover-open").unwrap_or(false)
+}
+
+fn opacity(el: &web_sys::Element) -> f64 {
+    let cs = web_sys::window().expect("window").get_computed_style(el).expect("cs").expect("cs");
+    cs.get_property_value("opacity").expect("opacity").parse().expect("number")
+}
+
+#[wasm_bindgen_test]
+async fn an_interrupted_promoted_flight_stays_lifted_past_the_cancellation() {
+    let mut f = Flight::start(SharedElementConfig::new(), false);
+    sleep_ms(80).await;
+    let mid = rect(&f.hero_el);
+    f.recommit();
+    assert!(lifted(&f.hero_el), "relifted by the replacement flight");
+    near(rect(&f.hero_el), mid, 3.0);
+    // The cancelled animation's settlement (microtasks) must not restore the new flight.
+    sleep_ms(30).await;
+    assert!(lifted(&f.hero_el), "still in the top layer after the cancelled animation settled");
+    assert_eq!(f.placeholders(), 1, "exactly one placeholder");
+    assert_eq!(projection_animations(&f.hero_el), 1);
+    sleep_ms(1500).await;
+    assert!(!lifted(&f.hero_el) && f.placeholders() == 0, "restored once the replacement finished");
+    assert!(f.hero_el.get_attribute("data-nv-proj-lift").is_none());
+    near(rect(&f.hero_el), [300.0, 200.0, 160.0, 90.0], 0.5);
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+}
+
+#[wasm_bindgen_test]
+async fn a_cross_faded_source_stays_hidden_and_leaves_the_top_layer_after_settling() {
+    let mut f = Flight::start(SharedElementConfig::new().transition(SharedTransitionMode::CrossFade), true);
+    assert!(lifted(&f.thumb_el) && lifted(&f.hero_el), "both fly in the top layer");
+    assert!(f.thumb_el.has_attribute("inert"), "the source is a ghost");
+    assert_eq!(f.placeholders(), 2);
+    sleep_ms(1500).await;
+    assert!(!lifted(&f.thumb_el) && !lifted(&f.hero_el), "both left the top layer");
+    assert_eq!(f.placeholders(), 0, "placeholders removed");
+    assert_eq!(opacity(&f.thumb_el), 0.0, "the covered source stays hidden");
+    assert!(f.thumb_el.has_attribute("inert"));
+    near(rect(&f.thumb_el), f.from, 0.5);
+    // At rest a commit holds the covered owner with a zero-duration pose that must outlive 1 ms.
+    f.recommit();
+    sleep_ms(50).await;
+    assert_eq!(opacity(&f.thumb_el), 0.0, "held, not snapped back to the underlying opacity");
+    assert!(f.thumb_el.has_attribute("inert") && !lifted(&f.thumb_el));
+    assert_eq!(opacity(&f.hero_el), 1.0);
+    assert_eq!(f.thumb_el.get_attribute("style").as_deref(), Some("position:absolute;left:20px;top:20px;width:60px;height:60px;background:red"));
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+}
+
+#[wasm_bindgen_test]
+async fn scrub_release_and_drop_keep_one_lift_and_hold_their_pose() {
+    let f = Flight::start(SharedElementConfig::new(), false);
+    let key = Key64::of("photo");
+    let ph = doc().query_selector("[data-nv-proj-ph]").expect("query").expect("placeholder");
+    let other = ProjectionCommand::Scrub { layout_id: Key64::of("none"), progress: 0.5, drag_offset: (0.0, 0.0) };
+    assert!(!f.sys.apply_projection_command(other), "no flight under that key");
+    assert_eq!(projection_animations(&f.hero_el), 1, "a no-op command cancels nothing");
+    for progress in [0.25, 0.5] {
+        assert!(f.sys.apply_projection_command(ProjectionCommand::Scrub { layout_id: key, progress, drag_offset: (0.0, 0.0) }));
+        assert!(lifted(&f.hero_el));
+        let same = doc().query_selector("[data-nv-proj-ph]").expect("query").expect("placeholder");
+        assert!(same.is_same_node(Some(&ph)), "the lift survives scrubbing (no popover thrash)");
+    }
+    let scrubbed = rect(&f.hero_el);
+    assert!(scrubbed[0] > f.from[0] + 10.0 && scrubbed[0] < 300.0 - 10.0, "half way: {scrubbed:?}");
+    sleep_ms(50).await;
+    near(rect(&f.hero_el), scrubbed, 0.5);
+    assert!(f.sys.apply_projection_command(ProjectionCommand::Release { layout_id: key, velocity: (0.0, 0.0), commit: false }));
+    sleep_ms(1500).await;
+    near(rect(&f.hero_el), f.from, 0.6);
+    assert!(lifted(&f.hero_el), "held at the source in the top layer");
+    assert!(f.sys.apply_projection_command(ProjectionCommand::Drop { layout_id: key }));
+    assert!(!lifted(&f.hero_el) && f.placeholders() == 0);
+    near(rect(&f.hero_el), [300.0, 200.0, 160.0, 90.0], 0.5);
+    assert_eq!(projection_animations(&f.hero_el), 0);
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+}
+
+/// `WebBackend` mounted into a fresh container with [`MotionWebSystem`].
+struct Stage {
+    container: web_sys::Element,
+    backend: WebBackend,
+    store: NodeStore,
+}
+
+impl Stage {
+    fn new() -> Self {
+        register_core_tables();
+        install_raf_counter();
+        let container = div("position:absolute;left:0;top:0;width:400px;height:400px;display:flex;flex-direction:column");
+        doc().body().expect("body").append_child(&container).expect("dom");
+        let mut backend = WebBackend::mount_into(container.clone());
+        backend.register_table_system(MotionWebSystem::new());
+        Self { container, backend, store: NodeStore::new() }
+    }
+
+    fn commit<R>(&mut self, f: impl FnOnce(&mut Transaction<'_>) -> R) -> R {
+        let (out, changes) = commit(&mut self.store, f);
+        self.backend.commit(&self.store, &changes).expect("commit");
+        out
+    }
+
+    fn el(&self, id: NodeId) -> web_sys::Element {
+        self.container.query_selector(&format!("[data-nv-id=\"{}\"]", id.raw())).expect("query").expect("element")
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        self.container.remove();
+    }
+}
+
+fn sized(tx: &mut Transaction<'_>, n: NodeId, w: f32, h: f32) {
+    tx.edit::<Layout>(n).width(Length::points(w)).height(Length::points(h));
+}
+
+#[wasm_bindgen_test]
+async fn live_transfer_reparenting_flies_through_the_web_backend() {
+    let mut s = Stage::new();
+    let spec = Some(LayoutProjection { layout_id: Key64::of("card"), ..LayoutProjection::new(LayoutAnimMode::None) });
+    let (top, bottom, card) = s.commit(|tx| {
+        let (top, bottom, card) = (tx.create(), tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[top, bottom]);
+        sized(tx, top, 400.0, 150.0);
+        sized(tx, bottom, 400.0, 150.0);
+        sized(tx, card, 80.0, 60.0);
+        tx.set_children(top, &[card]);
+        write_layout_projection(tx, card, spec);
+        (top, bottom, card)
+    });
+    let card_el = s.el(card);
+    let from = rect(&card_el);
+    s.commit(|tx| {
+        tx.set_children(top, &[]);
+        tx.set_children(bottom, &[card]);
+    });
+    assert_eq!(projection_animations(&card_el), 1, "the reparented node flies");
+    assert!(lifted(&card_el), "LiveTransfer flies in the top layer");
+    near(rect(&card_el), from, 0.6);
+    sleep_ms(1500).await;
+    assert!(!lifted(&card_el));
+    near(rect(&card_el), [from[0], from[1] + 150.0, 80.0, 60.0], 0.5);
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+}
+
+#[wasm_bindgen_test]
+async fn an_authored_transform_is_applied_once_while_projecting() {
+    let mut s = Stage::new();
+    let a = s.commit(|tx| {
+        let a = tx.create();
+        tx.set_children(NodeId::ROOT, &[a]);
+        sized(tx, a, 100.0, 50.0);
+        tx.edit::<Transform>(a).translate_x(20.0).scale_x(2.0);
+        write_layout_projection(tx, a, Some(LayoutProjection::new(LayoutAnimMode::Bounds)));
+        a
+    });
+    let el = s.el(a);
+    let before = rect(&el);
+    assert!((before[2] - 200.0).abs() < 0.5, "scaled by the authored transform: {before:?}");
+    s.commit(|tx| {
+        tx.edit::<Layout>(a).margin_top(Length::points(100.0));
+    });
+    assert_eq!(projection_animations(&el), 1);
+    near(rect(&el), before, 0.6);
+    sleep_ms(1500).await;
+    near(rect(&el), [before[0], before[1] + 100.0, before[2], before[3]], 0.5);
+}
+
+#[wasm_bindgen_test]
+async fn surfaces_keep_their_own_flights_and_reset_cancels_without_frames() {
+    let (mut s1, mut s2) = (Stage::new(), Stage::new());
+    let bounds = Some(LayoutProjection::new(LayoutAnimMode::Bounds));
+    let mount = |s: &mut Stage| {
+        s.commit(|tx| {
+            let a = tx.create();
+            tx.set_children(NodeId::ROOT, &[a]);
+            sized(tx, a, 100.0, 50.0);
+            write_layout_projection(tx, a, bounds);
+            a
+        })
+    };
+    let (a1, a2) = (mount(&mut s1), mount(&mut s2));
+    let (e1, e2) = (s1.el(a1), s2.el(a2));
+    s1.commit(|tx| {
+        tx.edit::<Layout>(a1).margin_top(Length::points(120.0));
+    });
+    assert_eq!(projection_animations(&e1), 1);
+    // Another surface's commit never cancels this one's flight.
+    s2.commit(|tx| {
+        tx.edit::<Layout>(a2).margin_top(Length::points(60.0));
+    });
+    assert_eq!((projection_animations(&e1), projection_animations(&e2)), (1, 1));
+    s1.backend.reset();
+    assert_eq!(projection_animations(&e1), 0, "reset cancels the surface's animations");
+    assert_eq!(projection_animations(&e2), 1, "and only its own");
+    sleep_ms(1500).await;
+    assert_eq!(projection_animations(&e2), 0);
+    assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
 }

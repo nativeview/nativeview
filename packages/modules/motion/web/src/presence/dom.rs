@@ -9,14 +9,10 @@ use nativeview_motion::{settle_exit, ExitToken};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::waapi_dom::{element_animate, element_animations, on_settled};
+use crate::waapi_dom::{element_animate, element_animations, on_settled, set};
 pub(super) use crate::waapi_dom::prefers_reduced_motion;
 
 use super::{PresenceFill, PresenceSegment, PRESENCE_ANIMATION_ID, SAFETY_MARGIN_MS};
-
-fn set(obj: &Object, key: &str, value: &JsValue) {
-    let _ = Reflect::set(obj, &JsValue::from_str(key), value);
-}
 
 /// `el`'s running presence animation.
 fn presence_animation(el: &web_sys::Element) -> Option<web_sys::Animation> {

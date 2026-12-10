@@ -33,10 +33,11 @@ impl DeclarativeMotionTickHook {
         };
         self.sync_commit_changes(&src, delta);
         self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached(), src.removed());
-        if self.projection.tracked_len() > 0 || src.created().iter().any(|&id| crate::projection::ProjectionSource::projection(&src, id).is_some()) {
+        self.projection_commit(&src, src.created(), src.touched(), src.removed(), src.motion_detached());
+        // After the commit, so a projection first attached to a `touched` node also gets parents.
+        if self.projection.tracked_len() > 0 {
             src.copy_parents_into(self.tree.parents_mut());
         }
-        self.projection_commit(&src, src.created(), src.touched(), src.removed(), src.motion_detached());
         self.projection_replay_cached_layout(src.created());
         if !self.scroll_driven_slots.is_empty() {
             src.copy_parents_into(&mut self.cached_parents);

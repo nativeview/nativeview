@@ -275,6 +275,7 @@ fn motion_web_never_schedules_animation_frames() {
         ("waapi_value/dom.rs", include_str!("waapi_value/dom.rs")),
         ("projection/mod.rs", include_str!("projection/mod.rs")),
         ("projection/dom.rs", include_str!("projection/dom.rs")),
+        ("projection/lift.rs", include_str!("projection/lift.rs")),
     ] {
         let needle = concat!("request_", "animation_frame");
         assert!(!src.contains(needle), "{file} must stay pure CSS (no rAF loop)");
