@@ -7,6 +7,8 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_svg_flutter/nativeview_svg_flutter.dart';
 
+import 'src/stream_builder.dart';
+
 /// `nv.svg` on Flutter: the shared cross-host fixture (`packages/modules/svg/tests/fixtures`)
 /// painted through `dart:ui` paths, standalone and through [NvSvgTablePainter].
 const String _fixtures = '../tests/fixtures';
@@ -411,6 +413,197 @@ void main() {
     );
     expect(pixelAt(rtlPx, 48, 33, 12), (255, 0, 0, 255));
     expect(pixelAt(rtlPx, 48, 14, 12).$4, 0);
+  });
+
+  test('linear gradients render horizontal, rotated Affine2D, and Pad/Reflect/Repeat spread modes', () async {
+    final horiz = (SvgStreamBuilder(100, 100)
+          ..linearGradient(
+            x1: 0, y1: 0, x2: 100, y2: 0,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..rect(0, 0, 100, 100)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient))
+        .build();
+    final hPx = await rasterize(
+      100, 100,
+      (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), horiz),
+    );
+    expect(pixelAt(hPx, 100, 2, 50).$1, greaterThan(240));
+    expect(pixelAt(hPx, 100, 2, 50).$3, lessThan(15));
+    expect((pixelAt(hPx, 100, 50, 50).$1 - 128).abs(), lessThanOrEqualTo(6));
+    expect((pixelAt(hPx, 100, 50, 50).$3 - 128).abs(), lessThanOrEqualTo(6));
+    expect(pixelAt(hPx, 100, 98, 50).$3, greaterThan(240));
+
+    // 90-degree rotation matrix(0 1 -1 0 100 0): maps (0,0)->(100,0) and (100,0)->(100,100),
+    // turning a horizontal gradient into a vertical top-red -> bottom-blue gradient.
+    final rotated = (SvgStreamBuilder(100, 100)
+          ..linearGradient(
+            x1: 0, y1: 0, x2: 100, y2: 0,
+            a: 0, b: 1, c: -1, d: 0, e: 100, f: 0,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..rect(0, 0, 100, 100)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient))
+        .build();
+    final rotPx = await rasterize(
+      100, 100,
+      (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), rotated),
+    );
+    expect(pixelAt(rotPx, 100, 15, 2).$1, greaterThan(240));
+    expect(pixelAt(rotPx, 100, 15, 2), pixelAt(rotPx, 100, 85, 2));
+    expect(pixelAt(rotPx, 100, 15, 98).$3, greaterThan(240));
+
+    Uint8List makeSpread(int spread) => (SvgStreamBuilder(100, 40)
+          ..linearGradient(
+            spread: spread, x1: 20, y1: 0, x2: 40, y2: 0,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..rect(0, 0, 100, 40)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient))
+        .build();
+    final padPx = await rasterize(100, 40, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 40), makeSpread(nvSvgSpreadPad)));
+    final reflPx = await rasterize(100, 40, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 40), makeSpread(nvSvgSpreadReflect)));
+    final repPx = await rasterize(100, 40, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 40), makeSpread(nvSvgSpreadRepeat)));
+
+    expect(pixelAt(padPx, 100, 5, 20), (255, 0, 0, 255));
+    expect(pixelAt(padPx, 100, 60, 20), (0, 0, 255, 255));
+    expect(pixelAt(reflPx, 100, 60, 20).$1, greaterThan(235));
+    expect(pixelAt(reflPx, 100, 80, 20).$3, greaterThan(235));
+    expect(pixelAt(repPx, 100, 41, 20).$1, greaterThan(220));
+    expect(pixelAt(repPx, 100, 59, 20).$3, greaterThan(220));
+    expect(pixelAt(repPx, 100, 61, 20).$1, greaterThan(220));
+  });
+
+  test('radial gradients support focal circles and elliptical Affine2D transforms', () async {
+    final focal = (SvgStreamBuilder(100, 100)
+          ..radialGradient(
+            cx: 50, cy: 50, r: 40, fx: 30, fy: 50, fr: 10,
+            stops: [(0.0, packRgba(255, 255, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..rect(0, 0, 100, 100)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient))
+        .build();
+    final fPx = await rasterize(100, 100, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), focal));
+    expect(pixelAt(fPx, 100, 35, 50).$1, greaterThan(245));
+    expect(pixelAt(fPx, 100, 35, 50).$2, greaterThan(245));
+    expect(pixelAt(fPx, 100, 35, 50).$3, lessThan(10));
+    expect(pixelAt(fPx, 100, 70, 50).$3, greaterThan(120));
+    expect(pixelAt(fPx, 100, 95, 50), (0, 0, 255, 255));
+
+    // Scale(1.6, 0.5) about (50,50): rx=48 horizontally, ry=15 vertically.
+    final ellipse = (SvgStreamBuilder(100, 100)
+          ..radialGradient(
+            cx: 50, cy: 50, r: 30, a: 1.6, d: 0.5, e: -30, f: 25,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..rect(0, 0, 100, 100)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient))
+        .build();
+    final ePx = await rasterize(100, 100, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), ellipse));
+    expect(pixelAt(ePx, 100, 74, 50).$1, greaterThan(100));
+    expect(pixelAt(ePx, 100, 74, 50).$3, greaterThan(100));
+    expect(pixelAt(ePx, 100, 50, 74), (0, 0, 255, 255));
+  });
+
+  test('gradient stroke and dashed stroke with dashOffset render dashes and transparent gaps', () async {
+    Uint8List makeDashed(double offset) => (SvgStreamBuilder(100, 40)
+          ..linearGradient(
+            slot: nvSvgGradientSlotStroke,
+            x1: 0, y1: 20, x2: 100, y2: 20,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 0, 255))],
+          )
+          ..dash([(12.0, 8.0)], offset: offset)
+          ..moveTo(0, 20)
+          ..lineTo(100, 20)
+          ..paintPath(
+            flags: nvSvgPaintStroke | nvSvgPaintStrokeGradient | nvSvgPaintStrokeCapButt | nvSvgPaintStrokeJoinMiter,
+            strokeWidth: 8.0,
+          ))
+        .build();
+
+    final d0 = await rasterize(100, 40, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 40), makeDashed(0.0)));
+    expect(pixelAt(d0, 100, 6, 20).$1, greaterThan(220));
+    expect(pixelAt(d0, 100, 16, 20).$4, 0, reason: 'gap at x=16 must be transparent');
+    expect(pixelAt(d0, 100, 86, 20).$3, greaterThan(200));
+    expect(pixelAt(d0, 100, 36, 20).$4, 0, reason: 'gap at x=36 must be transparent');
+
+    final d6 = await rasterize(100, 40, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 40), makeDashed(6.0)));
+    expect(pixelAt(d6, 100, 3, 20).$1, greaterThan(230));
+    expect(pixelAt(d6, 100, 10, 20).$4, 0, reason: 'shifted gap at x=10 must be transparent');
+    expect(pixelAt(d6, 100, 20, 20).$1, greaterThan(180));
+  });
+
+  test('nested NonZero and EvenOdd clip paths clip a gradient rect', () async {
+    final clipped = (SvgStreamBuilder(100, 100)
+          ..rect(10, 10, 80, 80)
+          ..pushClip(evenOdd: false)
+          ..rect(20, 20, 60, 60)
+          ..rect(35, 35, 30, 30)
+          ..pushClip(evenOdd: true)
+          ..linearGradient(
+            x1: 0, y1: 0, x2: 100, y2: 0,
+            stops: [(0.0, packRgba(255, 0, 0)), (1.0, packRgba(0, 255, 0))],
+          )
+          ..rect(0, 0, 100, 100)
+          ..paintPath(flags: nvSvgPaintFill | nvSvgPaintFillGradient)
+          ..popClip()
+          ..popClip())
+        .build();
+    final px = await rasterize(100, 100, (c) => NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), clipped));
+    expect(pixelAt(px, 100, 5, 5).$4, 0);
+    expect(pixelAt(px, 100, 15, 15).$4, 0);
+    expect(pixelAt(px, 100, 50, 50).$4, 0, reason: 'even-odd donut hole must stay unclipped');
+    expect(pixelAt(px, 100, 25, 50).$1, greaterThan(170));
+    expect(pixelAt(px, 100, 75, 50).$2, greaterThan(170));
+  });
+
+  test('group opacity, Gaussian blur, and drop-shadow layers composite cleanly', () async {
+    // 1. Group opacity isolates overlapping red & blue squares (zero red bleed in overlap).
+    final groupOp = (SvgStreamBuilder(100, 100)
+          ..pushLayer(opacity: 0.5)
+          ..rect(10, 10, 60, 60)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(255, 0, 0))
+          ..rect(30, 30, 60, 60)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(0, 0, 255))
+          ..popLayer())
+        .build();
+    final opPx = await rasterize(100, 100, (c) {
+      c.drawColor(const Color(0xFF000000), BlendMode.src);
+      NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), groupOp);
+    });
+    expect((pixelAt(opPx, 100, 18, 18).$1 - 128).abs(), lessThanOrEqualTo(4));
+    expect(pixelAt(opPx, 100, 50, 50).$1, 0, reason: 'overlap must not double-blend red beneath blue');
+    expect((pixelAt(opPx, 100, 50, 50).$3 - 128).abs(), lessThanOrEqualTo(4));
+
+    // 2. Gaussian blur produces halo outside [30..70].
+    final blurred = (SvgStreamBuilder(100, 100)
+          ..pushLayer(blurSigma: 4.0)
+          ..rect(30, 30, 40, 40)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(255, 255, 255))
+          ..popLayer())
+        .build();
+    final blurPx = await rasterize(100, 100, (c) {
+      c.drawColor(const Color(0xFF000000), BlendMode.src);
+      NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), blurred);
+    });
+    expect(pixelAt(blurPx, 100, 50, 50).$1, greaterThan(245));
+    expect(pixelAt(blurPx, 100, 26, 50).$1, inInclusiveRange(15, 200));
+    expect(pixelAt(blurPx, 100, 2, 50), (0, 0, 0, 255));
+
+    // 3. Drop shadow renders offset red shadow behind crisp blue foreground.
+    final shadowed = (SvgStreamBuilder(100, 100)
+          ..pushLayer(shadowDx: 14, shadowDy: 16, shadowSigma: 4, shadowColor: packRgba(255, 0, 0, 220))
+          ..rect(20, 20, 40, 40)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(0, 0, 255))
+          ..popLayer())
+        .build();
+    final shPx = await rasterize(100, 100, (c) {
+      c.drawColor(const Color(0xFF000000), BlendMode.src);
+      NvSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), shadowed);
+    });
+    expect(pixelAt(shPx, 100, 40, 40), (0, 0, 255, 255));
+    expect(pixelAt(shPx, 100, 68, 70).$1, greaterThan(120));
+    expect(pixelAt(shPx, 100, 68, 70).$3, 0);
   });
 }
 

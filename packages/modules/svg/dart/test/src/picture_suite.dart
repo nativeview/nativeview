@@ -60,25 +60,27 @@ final class _SvgLogSink implements NvSvgPictureSink {
   void onPaintPath(int flags, int fillRgba, int strokeRgba, double strokeWidth) =>
       events.add('P:$flags,$fillRgba,$strokeRgba,$strokeWidth');
 
+  static String _f(double v) => v.toStringAsFixed(1);
+
   @override
   void onBeginLinearGradient(int slot, int spread, double x1, double y1, double x2, double y2,
       double a, double b, double c, double d, double e, double f) =>
-      events.add('LG:$slot,$spread');
+      events.add('LG:$slot,$spread,${_f(x1)},${_f(y1)},${_f(x2)},${_f(y2)},${_f(a)},${_f(b)},${_f(c)},${_f(d)},${_f(e)},${_f(f)}');
 
   @override
   void onBeginRadialGradient(int slot, int spread, double cx, double cy, double r,
       double fx, double fy, double fr,
       double a, double b, double c, double d, double e, double f) =>
-      events.add('RG:$slot,$spread');
+      events.add('RG:$slot,$spread,${_f(cx)},${_f(cy)},${_f(r)},${_f(fx)},${_f(fy)},${_f(fr)},${_f(a)},${_f(b)},${_f(c)},${_f(d)},${_f(e)},${_f(f)}');
 
   @override
-  void onGradientStop(double offset, int color) => events.add('GS:$offset,$color');
+  void onGradientStop(double offset, int color) => events.add('GS:${_f(offset)},$color');
 
   @override
-  void onStrokeDashPair(double on, double off) => events.add('SD:$on,$off');
+  void onStrokeDashPair(double on, double off) => events.add('SD:${_f(on)},${_f(off)}');
 
   @override
-  void onStrokeDashOffset(double offset) => events.add('SO:$offset');
+  void onStrokeDashOffset(double offset) => events.add('SO:${_f(offset)}');
 
   @override
   void onPushClip(int evenOdd) => events.add('PC:$evenOdd');
@@ -89,7 +91,7 @@ final class _SvgLogSink implements NvSvgPictureSink {
   @override
   void onPushLayer(double opacity, double blurSigma, double shadowDx, double shadowDy,
       double shadowSigma, int shadowColor) =>
-      events.add('PL:$opacity,$blurSigma');
+      events.add('PL:${_f(opacity)},${_f(blurSigma)},${_f(shadowDx)},${_f(shadowDy)},${_f(shadowSigma)},$shadowColor');
 
   @override
   void onPopLayer() => events.add('XL');
@@ -164,13 +166,19 @@ void runSvgPictureSuite(SvgCheck c, {List<(int, int, int)>? roundingVectors}) {
   c.eq(validErr, null, 'valid picture flags');
   c.eq(seenFlags, nvSvgPaintFill | nvSvgPaintStroke, 'seenFlags captures paint flags');
   for (final (label, flags, fill, stroke) in [
-    ('unknown flag bit', 1 << 5, 0, 0),
+    ('unknown flag bit', 1 << 11, 0, 0),
     ('fill currentColor without fill', nvSvgPaintFillCurrentColor, 0, 0),
     ('stroke currentColor without stroke', nvSvgPaintStrokeCurrentColor, 0, 0),
+    ('stroke cap butt without stroke', nvSvgPaintStrokeCapButt, 0, 0),
+    ('stroke join miter without stroke', nvSvgPaintStrokeJoinMiter, 0, 0),
+    ('fill gradient without fill', nvSvgPaintFillGradient, 0, 0),
+    ('stroke gradient without stroke', nvSvgPaintStrokeGradient, 0, 0),
     ('absent fill non-zero word', 0, 0xFF0000FF, 0),
     ('absent stroke non-zero word', 0, 0, 0xFF0000FF),
     ('fill currentColor non-zero rgb', nvSvgPaintFill | nvSvgPaintFillCurrentColor, 0xFF000001, 0),
     ('stroke currentColor non-zero rgb', nvSvgPaintStroke | nvSvgPaintStrokeCurrentColor, 0, 0xFF010000),
+    ('fill gradient non-zero fill word', nvSvgPaintFill | nvSvgPaintFillGradient, 0xFF0000FF, 0),
+    ('stroke gradient non-zero stroke word', nvSvgPaintStroke | nvSvgPaintStrokeGradient, 0, 0xFF0000FF),
   ]) {
     final bad = _words(<int>[
       1, 0, 0, _f32(0), _f32(0), _f32(10), _f32(10),
@@ -178,6 +186,141 @@ void runSvgPictureSuite(SvgCheck c, {List<(int, int, int)>? roundingVectors}) {
     ]);
     c.eq(NvSvgPicture.validate(bad), NvSvgPictureError.invalidFlags, label);
   }
+
+  // Illustration subset opcodes: gradients, stops, stroke dashes, clips, and layers.
+  final illustration = _words(<int>[
+    18, // opCount
+    0xAABBCCDD, 0x12345678,
+    _f32(0.0), _f32(0.0), _f32(100.0), _f32(100.0),
+    // 1: PushLayer(opacity=0.5, blur=2.0, dx=4.0, dy=6.0, shadowSigma=3.0, shadowColor=0xDC0000FF)
+    NvSvgPicture.opPushLayer, _f32(0.5), _f32(2.0), _f32(4.0), _f32(6.0), _f32(3.0), 0xDC0000FF,
+    // 2-5: clip rect + PushClip(evenOdd=1)
+    NvSvgPicture.opMoveTo, _f32(10.0), _f32(10.0),
+    NvSvgPicture.opLineTo, _f32(90.0), _f32(90.0),
+    NvSvgPicture.opClose,
+    NvSvgPicture.opPushClip, 1,
+    // 6-8: linear gradient fill + 2 stops
+    NvSvgPicture.opBeginLinearGradient, nvSvgGradientSlotFill, nvSvgSpreadReflect,
+    _f32(0.0), _f32(0.0), _f32(100.0), _f32(0.0),
+    _f32(1.0), _f32(0.0), _f32(0.0), _f32(1.0), _f32(0.0), _f32(0.0),
+    NvSvgPicture.opGradientStop, _f32(0.0), 0xFF0000FF,
+    NvSvgPicture.opGradientStop, _f32(1.0), 0xFFFF0000,
+    // 9-11: radial gradient stroke + 2 stops
+    NvSvgPicture.opBeginRadialGradient, nvSvgGradientSlotStroke, nvSvgSpreadRepeat,
+    _f32(50.0), _f32(50.0), _f32(40.0), _f32(30.0), _f32(50.0), _f32(5.0),
+    _f32(1.5), _f32(0.0), _f32(0.0), _f32(0.5), _f32(-25.0), _f32(25.0),
+    NvSvgPicture.opGradientStop, _f32(0.0), 0xFF00FF00,
+    NvSvgPicture.opGradientStop, _f32(1.0), 0xFFFFFFFF,
+    // 12-13: stroke dash pair + offset
+    NvSvgPicture.opStrokeDashPair, _f32(8.0), _f32(4.0),
+    NvSvgPicture.opStrokeDashOffset, _f32(-2.0),
+    // 14-16: path + PaintPath(fill+stroke gradients, butt cap, bevel join)
+    NvSvgPicture.opMoveTo, _f32(0.0), _f32(0.0),
+    NvSvgPicture.opLineTo, _f32(100.0), _f32(100.0),
+    NvSvgPicture.opPaintPath,
+    nvSvgPaintFill | nvSvgPaintStroke | nvSvgPaintFillGradient | nvSvgPaintStrokeGradient |
+        nvSvgPaintStrokeCapButt | nvSvgPaintStrokeJoinBevel,
+    0, 0, _f32(4.0),
+    // 17-18: PopClip, PopLayer
+    NvSvgPicture.opPopClip,
+    NvSvgPicture.opPopLayer,
+  ]);
+  final illPadded = Uint8List(illustration.length + 7)..setRange(5, 5 + illustration.length, illustration);
+  final illSliced = Uint8List.sublistView(illPadded, 5, 5 + illustration.length);
+  final (illErr, illFlags) = NvSvgPicture.validateWithFlags(illSliced);
+  c.eq(illErr, null, 'illustration stream validates');
+  c.eq(
+    illFlags,
+    nvSvgPaintFill | nvSvgPaintStroke | nvSvgPaintFillGradient | nvSvgPaintStrokeGradient |
+        nvSvgPaintStrokeCapButt | nvSvgPaintStrokeJoinBevel,
+    'illustration seenFlags captures gradient and cap/join flags',
+  );
+  final illSink = _SvgLogSink();
+  c.eq(NvSvgPicture.decode(illSliced, illSink), null, 'illustration stream decodes from offset subview');
+  c.eq(illSink.events.length, 19, 'illustration header + 18 ops');
+  c.eq(illSink.events[1], 'PL:0.5,2.0,4.0,6.0,3.0,${0xDC0000FF}', 'PushLayer args');
+  c.eq(illSink.events[5], 'PC:1', 'PushClip evenOdd');
+  c.eq(illSink.events[6], 'LG:0,1,0.0,0.0,100.0,0.0,1.0,0.0,0.0,1.0,0.0,0.0', 'BeginLinearGradient args');
+  c.eq(illSink.events[7], 'GS:0.0,${0xFF0000FF}', 'GradientStop 0');
+  c.eq(illSink.events[9], 'RG:1,2,50.0,50.0,40.0,30.0,50.0,5.0,1.5,0.0,0.0,0.5,-25.0,25.0', 'BeginRadialGradient args');
+  c.eq(illSink.events[12], 'SD:8.0,4.0', 'StrokeDashPair args');
+  c.eq(illSink.events[13], 'SO:-2.0', 'StrokeDashOffset args');
+  c.eq(illSink.events[17], 'XC', 'PopClip');
+  c.eq(illSink.events[18], 'XL', 'PopLayer');
+
+  // Strict float validation on new illustration opcodes (negative non-neg fields, NaN coords).
+  for (final (label, ops, expectedErr) in [
+    (
+      'negative radial r',
+      <int>[
+        NvSvgPicture.opBeginRadialGradient, 0, 0,
+        _f32(0), _f32(0), _f32(-1.0), _f32(0), _f32(0), _f32(0),
+        _f32(1), _f32(0), _f32(0), _f32(1), _f32(0), _f32(0),
+      ],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative radial fr',
+      <int>[
+        NvSvgPicture.opBeginRadialGradient, 0, 0,
+        _f32(0), _f32(0), _f32(10.0), _f32(0), _f32(0), _f32(-0.5),
+        _f32(1), _f32(0), _f32(0), _f32(1), _f32(0), _f32(0),
+      ],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative gradient stop offset',
+      <int>[NvSvgPicture.opGradientStop, _f32(-0.1), 0xFF000000],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative dash on',
+      <int>[NvSvgPicture.opStrokeDashPair, _f32(-1.0), _f32(2.0)],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative dash off',
+      <int>[NvSvgPicture.opStrokeDashPair, _f32(2.0), _f32(-1.0)],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'NaN dash offset',
+      <int>[NvSvgPicture.opStrokeDashOffset, _f32(double.nan)],
+      NvSvgPictureError.nonFiniteFloat,
+    ),
+    (
+      'negative layer opacity',
+      <int>[NvSvgPicture.opPushLayer, _f32(-0.5), _f32(0), _f32(0), _f32(0), _f32(0), 0],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative layer blurSigma',
+      <int>[NvSvgPicture.opPushLayer, _f32(1.0), _f32(-2.0), _f32(0), _f32(0), _f32(0), 0],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'negative layer shadowSigma',
+      <int>[NvSvgPicture.opPushLayer, _f32(1.0), _f32(0), _f32(0), _f32(0), _f32(-1.0), 0],
+      NvSvgPictureError.negativeFloat,
+    ),
+    (
+      'Inf linear gradient matrix',
+      <int>[
+        NvSvgPicture.opBeginLinearGradient, 0, 0,
+        _f32(0), _f32(0), _f32(10), _f32(0),
+        _f32(double.infinity), _f32(0), _f32(0), _f32(1), _f32(0), _f32(0),
+      ],
+      NvSvgPictureError.nonFiniteFloat,
+    ),
+  ]) {
+    final bad = _words(<int>[1, 0, 0, _f32(0), _f32(0), _f32(10), _f32(10), ...ops]);
+    c.eq(NvSvgPicture.validate(bad), expectedErr, label);
+  }
+  c.eq(
+    NvSvgPicture.validate(Uint8List.sublistView(illustration, 0, illustration.length - 4)),
+    NvSvgPictureError.truncated,
+    'truncated illustration stream',
+  );
 
   // Helper parity with Rust nativeview_svg (rounding vectors loaded from native_paint.expect on VM).
   final vectors = roundingVectors ?? const <(int, int, int)>[(204, 153, 122), (128, 129, 65), (254, 1, 1)];

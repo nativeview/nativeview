@@ -9,6 +9,16 @@ import 'nv_svg_tables.generated.dart';
 /// Resource kind of `nv.svg` pictures (`nv.res.svg_picture`), single-sourced from [SvgTable].
 const Key64 svgPictureResourceKind = SvgTable.pictureResourceKind;
 
+/// Fixed upper bounds and discriminants matching `packages/modules/svg/src/desc.rs`.
+const int nvSvgMaxGradientStops = 64;
+const int nvSvgMaxDashPairs = 16;
+const int nvSvgMaxScopeDepth = 32;
+const int nvSvgGradientSlotFill = 0;
+const int nvSvgGradientSlotStroke = 1;
+const int nvSvgSpreadPad = 0;
+const int nvSvgSpreadReflect = 1;
+const int nvSvgSpreadRepeat = 2;
+
 /// `PaintPath.flags` bits single-sourced from [NvSvgPicture].
 const int nvSvgPaintFill = NvSvgPicture.paintFill;
 const int nvSvgPaintStroke = NvSvgPicture.paintStroke;
