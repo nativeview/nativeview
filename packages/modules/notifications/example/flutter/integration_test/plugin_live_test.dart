@@ -1,6 +1,11 @@
 // Runs the notifications plugin against the real OS on a device / simulator / desktop app:
 //   flutter create --platforms=<platform> . && flutter test integration_test -d <device>
+// On iOS the plugin pod needs iOS 16: set `platform :ios, '16.0'` in `ios/Podfile` and
+// `IPHONEOS_DEPLOYMENT_TARGET = 16.0` in `ios/Runner.xcodeproj` after `flutter create`.
 // Results depend on the OS permission state, so each step logs what the platform returned.
+// `flutter test` installs over an existing app (keeping its grant) but uninstalls it afterwards, so
+// a second iOS run starts at `notDetermined`. To cover the granted path, grant permission in the
+// showcase (`flutter run`, "Request permission") first; `--no-uninstall` keeps it for later runs.
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
