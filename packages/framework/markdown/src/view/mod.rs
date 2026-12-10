@@ -5,37 +5,39 @@
 mod callbacks;
 
 pub use callbacks::{
-    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
+    MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn, MarkdownLinkCallback,
+    MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownToggleTaskCallback,
+    try_use_markdown_callbacks,
 };
 pub(crate) use callbacks::{
-    dispatch_anchor_link, dispatch_markdown_link, dispatch_markdown_link_context,
-    dispatch_standalone_copy,
+    MarkdownSelectable, dispatch_anchor_link, dispatch_markdown_link,
+    dispatch_markdown_link_context, dispatch_standalone_copy, dispatch_toggle_task,
 };
+use callbacks::{provide_markdown_selectable, user_select_for};
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_mdx::{
-    parse_markdown_body_with_highlighter, Block, CodeHighlighter, Frontmatter, StreamDelta,
-    StreamOptions, StreamingMarkdownParser,
+    Block, CodeHighlighter, Frontmatter, StreamDelta, StreamOptions, StreamingMarkdownParser,
+    parse_markdown_body_with_highlighter,
 };
-use nativeview_reactive::{create_effect, provide_context, SharedSignal};
+use nativeview_reactive::{SharedSignal, create_effect, provide_context};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::use_theme;
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, View};
+use nativeview_view::{AnyView, AriaProps, Match, Node, OptProp, Prop, View, component};
 
-use crate::blocks::BlocksView;
+use crate::blocks::{BlocksView, count_task_items, provide_task_index};
 use crate::code_block::{
     has_mutable_ambient_code_highlighter, provide_ambient_code_highlighter,
     provide_defer_code_highlighting, provide_mutable_ambient_code_highlighter,
     try_use_ambient_code_highlighter,
 };
 use crate::recipes::{
-    merge_slot_and_class, provide_prose_slot_overrides, try_use_markdown_recipe_theme,
-    MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseSlots,
+    MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownProseSlots, merge_slot_and_class,
+    provide_prose_slot_overrides, try_use_markdown_recipe_theme,
 };
 
 /// Standalone read-only CommonMark + GFM + MDX renderer requiring only an enclosing
@@ -68,7 +70,13 @@ pub fn MarkdownView(
     /// slots.
     #[prop(default)]
     slots: MarkdownProseSlots,
+    /// Whether prose and code text can be selected and copied natively (`UserSelect::Text`).
+    /// Chrome such as code line numbers, Copy buttons, and heading anchors is never selectable.
+    #[prop(default = true)]
+    selectable: Prop<bool>,
 ) -> impl View {
+    let selectable = selectable.into_copy();
+    provide_markdown_selectable(selectable);
     let active_highlighter = callbacks
         .as_ref()
         .and_then(|c| c.code_highlighter.clone())
@@ -109,7 +117,7 @@ pub fn MarkdownView(
             merge_slot_and_class(base, slot_root.clone(), class_copy.get())
         })
         .style(move || {
-            let mut st = TypedStyle::new();
+            let mut st = TypedStyle::new().user_select(user_select_for(selectable.get()));
             if let Some(dir) = direction.get() {
                 st = st.direction(dir);
             }
@@ -307,8 +315,13 @@ fn StreamingTailBlocksView(
     blocks: Vec<Block>,
     scope_prefix: String,
     defer_code_highlighting: bool,
+    /// Number of task items in the committed prefix when task toggling is enabled.
+    task_base: Option<usize>,
 ) -> impl View {
     provide_defer_code_highlighting(defer_code_highlighting);
+    if let Some(base) = task_base {
+        provide_task_index(&blocks, base);
+    }
     BlocksView::new(blocks, scope_prefix)
 }
 
@@ -341,7 +354,17 @@ pub fn StreamingMarkdownView(
     /// slots.
     #[prop(default)]
     slots: MarkdownProseSlots,
+    /// Whether prose and code text can be selected and copied natively (`UserSelect::Text`).
+    /// Chrome such as code line numbers, Copy buttons, and heading anchors is never selectable.
+    #[prop(default = true)]
+    selectable: Prop<bool>,
 ) -> impl View {
+    let selectable = selectable.into_copy();
+    provide_markdown_selectable(selectable);
+    let has_toggle_task = callbacks
+        .as_ref()
+        .or(try_use_markdown_callbacks().as_ref())
+        .is_some_and(|c| c.on_toggle_task.is_some());
     let initial_highlighter = callbacks
         .as_ref()
         .and_then(|c| c.code_highlighter.clone())
@@ -401,58 +424,54 @@ pub fn StreamingMarkdownView(
             merge_slot_and_class(base, slot_root.clone(), class_copy.get())
         })
         .style(move || {
-            let mut st = TypedStyle::new().gap(use_theme().scaled_control_px(14.0));
+            let mut st = TypedStyle::new()
+                .gap(use_theme().scaled_control_px(14.0))
+                .user_select(user_select_for(selectable.get()));
             if let Some(dir) = direction.get() {
                 st = st.direction(dir);
             }
             st
         })
-        .child(Match::new(
-            move || committed_sub.get(),
-            {
-                let sc = Rc::clone(&committed_scope);
-                let ambient = committed_ambient;
-                move |_rev: &u64| {
-                    let (current_hl, blocks) = {
-                        let guard = committed_parser
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        (guard.code_highlighter(), guard.committed().to_vec())
-                    };
-                    ambient.sync_highlighter(current_hl);
-                    if blocks.is_empty() {
-                        AnyView::empty()
-                    } else {
-                        AnyView::new(BlocksView::new(blocks, (*sc).clone()))
-                    }
+        .child(Match::new(move || committed_sub.get(), {
+            let sc = Rc::clone(&committed_scope);
+            let ambient = committed_ambient;
+            move |_rev: &u64| {
+                let (current_hl, blocks) = {
+                    let guard = committed_parser.lock().unwrap_or_else(|e| e.into_inner());
+                    (guard.code_highlighter(), guard.committed().to_vec())
+                };
+                ambient.sync_highlighter(current_hl);
+                if blocks.is_empty() {
+                    AnyView::empty()
+                } else {
+                    AnyView::new(BlocksView::new(blocks, (*sc).clone()))
                 }
-            },
-        ))
-        .child(Match::new(
-            move || tail_sub.get(),
-            {
-                let sc = Rc::clone(&tail_scope);
-                let ambient = tail_ambient;
-                move |_rev: &u64| {
-                    let (current_hl, defer, blocks) = {
-                        let guard = tail_parser.lock().unwrap_or_else(|e| e.into_inner());
-                        (
-                            guard.code_highlighter(),
-                            !guard.options().highlight_streaming_code,
-                            guard.tail().to_vec(),
-                        )
-                    };
-                    ambient.sync_highlighter(current_hl);
-                    if blocks.is_empty() {
-                        AnyView::empty()
-                    } else {
-                        AnyView::new(StreamingTailBlocksView::new(
-                            blocks,
-                            (*sc).clone(),
-                            defer,
-                        ))
-                    }
+            }
+        }))
+        .child(Match::new(move || tail_sub.get(), {
+            let sc = Rc::clone(&tail_scope);
+            let ambient = tail_ambient;
+            move |_rev: &u64| {
+                let (current_hl, defer, blocks, task_base) = {
+                    let guard = tail_parser.lock().unwrap_or_else(|e| e.into_inner());
+                    (
+                        guard.code_highlighter(),
+                        !guard.options().highlight_streaming_code,
+                        guard.tail().to_vec(),
+                        has_toggle_task.then(|| count_task_items(guard.committed())),
+                    )
+                };
+                ambient.sync_highlighter(current_hl);
+                if blocks.is_empty() {
+                    AnyView::empty()
+                } else {
+                    AnyView::new(StreamingTailBlocksView::new(
+                        blocks,
+                        (*sc).clone(),
+                        defer,
+                        task_base,
+                    ))
                 }
-            },
-        ))
+            }
+        }))
 }

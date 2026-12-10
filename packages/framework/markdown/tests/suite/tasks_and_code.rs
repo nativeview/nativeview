@@ -1,0 +1,255 @@
+//! Interactive task-list checkboxes (`on_toggle_task`) and code-block selection / horizontal
+//! scrolling.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nativeview_abi::{FrameId, NodeId};
+use nativeview_engine::StoreBackend;
+use nativeview_markdown::{
+    MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle, StreamingMarkdownView,
+};
+use nativeview_store::NodeStore;
+use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{
+    Accessibility, AriaRole, AriaTriState, DebugId, Interaction, Overflow, Scroll, ScrollAxes,
+    UserSelect, Visual,
+};
+
+use crate::rich_text_support::{
+    all_by_test_id, dfs, effective_user_select, key_down, mount, mount_markdown, own_user_select,
+    paragraph_root_of, press,
+};
+
+type Toggles = Rc<RefCell<Vec<(usize, bool)>>>;
+
+const TASKS: &str = "\
+- [ ] first
+- [x] second
+  - [ ] nested third
+- plain
+
+> - [x] quoted fourth
+
+:::callout{kind=\"info\" title=\"Todo\"}
+- [ ] callout fifth
+:::
+
+<Callout kind=\"tip\">
+- [x] component sixth
+</Callout>
+";
+
+fn by_slot(store: &NodeStore, slot: &str) -> Vec<NodeId> {
+    dfs(store)
+        .into_iter()
+        .filter(|&id| {
+            store
+                .try_row::<DebugId>(id)
+                .is_some_and(|d| d.slot() == slot)
+        })
+        .collect()
+}
+
+fn checkbox(store: &NodeStore, index: usize) -> NodeId {
+    store
+        .get_by_test_id(&format!("md-task-checkbox-{index}"))
+        .unwrap_or_else(|_| panic!("task checkbox {index}"))
+}
+
+#[test]
+fn task_checkboxes_toggle_with_document_order_indices_via_press_and_keyboard() {
+    let toggles: Toggles = Rc::default();
+    let log = Rc::clone(&toggles);
+    let (mut surface, _backend) = mount(720.0, move || {
+        let cbs = MarkdownCallbacks::new()
+            .with_on_toggle_task(move |idx, checked| log.borrow_mut().push((idx, checked)));
+        MarkdownView::new(TASKS.to_owned()).callbacks(Some(cbs))
+    });
+
+    let expected = [false, true, false, true, false, true];
+    let store = surface.store();
+    for (idx, &checked) in expected.iter().enumerate() {
+        let id = checkbox(store, idx);
+        let a11y = store.try_row::<Accessibility>(id).expect("checkbox a11y");
+        assert_eq!(a11y.role(), Some(AriaRole::Checkbox), "task {idx}");
+        let want = if checked {
+            AriaTriState::True
+        } else {
+            AriaTriState::False
+        };
+        assert_eq!(a11y.checked(), Some(want), "task {idx}");
+        assert!(
+            store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| i.focusable())
+        );
+        assert_eq!(effective_user_select(store, id), UserSelect::None);
+    }
+    assert!(
+        store.get_by_test_id("md-task-checkbox-6").is_err(),
+        "exactly six tasks"
+    );
+    // Item text stays selectable prose next to the non-selectable control.
+    let text_root = paragraph_root_of(store, "nested third");
+    assert_eq!(own_user_select(store, text_root), UserSelect::Text);
+
+    let first = checkbox(surface.store(), 0);
+    press(&mut surface, first);
+    let second = checkbox(surface.store(), 1);
+    press(&mut surface, second);
+    let nested = checkbox(surface.store(), 2);
+    key_down(&mut surface, nested, " ");
+    let quoted = checkbox(surface.store(), 3);
+    key_down(&mut surface, quoted, "Enter");
+    let callout = checkbox(surface.store(), 4);
+    key_down(&mut surface, callout, "a");
+    press(&mut surface, callout);
+    let component = checkbox(surface.store(), 5);
+    press(&mut surface, component);
+
+    assert_eq!(
+        toggles.borrow().as_slice(),
+        [
+            (0, true),
+            (1, false),
+            (2, true),
+            (3, false),
+            (4, true),
+            (5, false)
+        ]
+    );
+}
+
+#[test]
+fn task_markers_stay_static_without_on_toggle_task() {
+    let (surface, _backend) = mount_markdown(TASKS);
+    let store = surface.store();
+    assert!(all_by_test_id(store, "md-task-checkbox-0").is_empty());
+    let checkbox_roles = dfs(store)
+        .into_iter()
+        .filter(|&id| {
+            store
+                .try_row::<Accessibility>(id)
+                .is_some_and(|a| a.role() == Some(AriaRole::Checkbox))
+        })
+        .count();
+    assert_eq!(checkbox_roles, 0);
+    let markers = by_slot(store, "md-list-marker");
+    assert_eq!(markers.len(), 7, "six task markers + one bullet");
+    for m in markers {
+        assert_eq!(own_user_select(store, m), UserSelect::None);
+        assert!(
+            store
+                .try_row::<Interaction>(m)
+                .is_none_or(|i| !i.focusable())
+        );
+    }
+}
+
+#[test]
+fn streaming_tail_tasks_continue_committed_task_numbering() {
+    let toggles: Toggles = Rc::default();
+    let log = Rc::clone(&toggles);
+    let handle = StreamingMarkdownHandle::new();
+    let view_handle = handle.clone();
+    let (mut surface, mut backend) = mount(720.0, move || {
+        let cbs = MarkdownCallbacks::new()
+            .with_on_toggle_task(move |idx, checked| log.borrow_mut().push((idx, checked)));
+        StreamingMarkdownView::new(view_handle).callbacks(Some(cbs))
+    });
+    handle.push_chunk("- [ ] one\n- [x] two\n\nNext paragraph.\n\n");
+    handle.push_chunk("- [ ] three\n- [x] four");
+    assert!(handle.committed_len() >= 2, "first list committed");
+    assert_eq!(handle.tail_len(), 1, "second list still streaming");
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("stream frame");
+
+    let four = checkbox(surface.store(), 3);
+    press(&mut surface, four);
+    let two = checkbox(surface.store(), 1);
+    key_down(&mut surface, two, " ");
+    assert_eq!(toggles.borrow().as_slice(), [(3, false), (1, false)]);
+}
+
+const CODE: &str = "\
+```rust showLineNumbers
+let very_long_identifier_number_one = another_really_long_function_name(argument_one, argument_two, argument_three);
+fn short() {}
+```
+";
+
+#[test]
+fn code_block_selects_tokens_not_chrome_and_scrolls_long_lines_horizontally() {
+    let (surface, backend) = mount(320.0, || MarkdownView::new(CODE.to_owned()));
+    let store = surface.store();
+
+    let line_roots = all_by_test_id(store, "docs-code-tokens");
+    assert_eq!(line_roots.len(), 2);
+    for &root in &line_roots {
+        assert!(
+            store.is_inline_context_root(root),
+            "one NvParagraphSpan per code line"
+        );
+        assert_eq!(own_user_select(store, root), UserSelect::Text);
+    }
+    assert_eq!(paragraph_root_of(store, "let"), line_roots[0]);
+    assert_eq!(paragraph_root_of(store, "fn"), line_roots[1]);
+
+    let numbers = by_slot(store, "md-code-line-number");
+    assert_eq!(numbers.len(), 2);
+    for &n in &numbers {
+        assert_eq!(own_user_select(store, n), UserSelect::None, "gutter");
+    }
+    for slot in ["md-code-line-marker", "md-code-header"] {
+        for id in by_slot(store, slot) {
+            assert_eq!(own_user_select(store, id), UserSelect::None, "{slot}");
+        }
+    }
+    for slot in ["md-code-copy", "md-code-copy-label", "md-code-lang"] {
+        for id in by_slot(store, slot) {
+            assert_eq!(effective_user_select(store, id), UserSelect::None, "{slot}");
+        }
+    }
+    let copy = store
+        .get_by_test_id("docs-code-copy-md-0")
+        .expect("copy button");
+    assert_eq!(effective_user_select(store, copy), UserSelect::None);
+
+    let body = by_slot(store, "md-code-body")[0];
+    assert_eq!(
+        store.try_row::<Scroll>(body).map(|s| s.axes()),
+        Some(ScrollAxes::Horizontal)
+    );
+    assert_eq!(
+        store.try_row::<Visual>(body).map(|v| v.overflow_x()),
+        Some(Overflow::Auto)
+    );
+
+    let lines = store
+        .get_by_test_id("docs-code-lines")
+        .expect("lines column");
+    let body_rect = backend.layout_of(body).expect("body rect");
+    let lines_rect = backend.layout_of(lines).expect("lines rect");
+    assert!(
+        body_rect.width <= 320.0,
+        "body fits the viewport: {body_rect:?}"
+    );
+    assert!(
+        lines_rect.width > body_rect.width * 1.5,
+        "long line overflows into horizontal scroll: lines={lines_rect:?} body={body_rect:?}"
+    );
+    let long = backend.layout_of(line_roots[0]).expect("long line");
+    let short = backend.layout_of(line_roots[1]).expect("short line");
+    assert!(
+        long.height < short.height * 1.5,
+        "code lines never wrap: long={long:?} short={short:?}"
+    );
+    let number_rect = backend.layout_of(numbers[0]).expect("gutter rect");
+    let number_rect_2 = backend.layout_of(numbers[1]).expect("gutter rect 2");
+    assert!(
+        (number_rect.x - number_rect_2.x).abs() < 0.5,
+        "gutter stays aligned"
+    );
+}

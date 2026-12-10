@@ -4,29 +4,32 @@
 mod ambient;
 
 pub use ambient::{
-    has_ambient_code_highlighter, has_matching_ambient_code_highlighter,
+    AmbientCodeHighlighter, has_ambient_code_highlighter, has_matching_ambient_code_highlighter,
     has_mutable_ambient_code_highlighter, highlight_with_ambient_highlighter,
     provide_ambient_code_highlighter, provide_defer_code_highlighting,
     provide_mutable_ambient_code_highlighter, try_use_ambient_code_highlighter,
-    AmbientCodeHighlighter,
 };
 
 use nativeview_abi::{ColorRgba, FlexAlign};
-use nativeview_mdx::{highlight_code, CodeBlock, HighlightLine};
+use nativeview_mdx::{CodeBlock, HighlightLine, highlight_code};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaRole, Display, Overflow, WhiteSpace};
-use nativeview_ui::{accent_indicator, use_theme, with_pressable_states, Separator};
-use nativeview_view::{component, AnyView, AriaProps, Node, Prop, Show, Text, View};
+use nativeview_tables::tables::{
+    AlignSelf, AriaLive, AriaRole, Overflow, ScrollAxes, UserSelect, WhiteSpace,
+};
+use nativeview_ui::{
+    AttributedText, Separator, accent_indicator, use_theme, with_pressable_states,
+};
+use nativeview_view::{AnyView, AriaProps, Node, Prop, ScrollProps, Show, Text, View, component};
 
-use crate::host::{try_use_markdown_host_context, MarkdownHostContext};
-use crate::html::{focusable_mod, html_data_attrs, scroll_y};
+use crate::host::{MarkdownHostContext, try_use_markdown_host_context};
+use crate::html::{focusable_mod, html_data_attrs};
 use crate::recipes::{
-    merge_slot_and_class, try_use_markdown_recipe_theme, CodeBlockRecipe, CodeBlockRecipeProps,
-    CodeBlockSlots,
+    CodeBlockRecipe, CodeBlockRecipeProps, CodeBlockSlots, merge_slot_and_class,
+    try_use_markdown_recipe_theme,
 };
 use crate::theme::syntax_color;
-use crate::view::dispatch_standalone_copy;
+use crate::view::{MarkdownSelectable, dispatch_standalone_copy};
 
 use ambient::{is_code_highlighting_deferred, resolve_active_highlighter};
 
@@ -55,30 +58,18 @@ pub fn CodeBlockView(
             if ambient.prehighlighted_at_parse() && !block.highlighted.is_empty() {
                 Some(block.highlighted.clone())
             } else {
-                ambient.highlight_cached(
-                    block.lang.as_deref(),
-                    &block.code,
-                    &block.highlight_lines,
-                )
+                ambient.highlight_cached(block.lang.as_deref(), &block.code, &block.highlight_lines)
             }
         } else {
             winner.and_then(|h| {
-                h.highlight(
-                    block.lang.as_deref(),
-                    &block.code,
-                    &block.highlight_lines,
-                )
+                h.highlight(block.lang.as_deref(), &block.code, &block.highlight_lines)
             })
         };
         custom.unwrap_or_else(|| {
             if !block.highlighted.is_empty() {
                 block.highlighted.clone()
             } else {
-                highlight_code(
-                    block.lang.as_deref(),
-                    &block.code,
-                    &block.highlight_lines,
-                )
+                highlight_code(block.lang.as_deref(), &block.code, &block.highlight_lines)
             }
         })
     };
@@ -128,6 +119,7 @@ pub fn HighlightedCodeView(
     slots: CodeBlockSlots,
 ) -> impl View {
     let host = try_use_markdown_host_context();
+    let selectable = MarkdownSelectable::ambient();
     let local_copied = LocalSignal::new(false);
     let class_copy = class.into_copy();
     let recipe_theme = try_use_markdown_recipe_theme();
@@ -216,6 +208,7 @@ pub fn HighlightedCodeView(
                         .font_family(theme.typography.code.family.css())
                         .white_space(WhiteSpace::Pre)
                         .color(theme.syntax.plain)
+                        .user_select(selectable.user_select())
                 })),
         )
     } else {
@@ -229,15 +222,9 @@ pub fn HighlightedCodeView(
                 let sl_num = slot_line_number.clone();
 
                 let tokens_view: AnyView = if line.tokens.is_empty() {
-                    AnyView::new(Text(" ").style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .display(Display::Inline)
-                            .font_size(theme.typography.code.size)
-                            .font_family(theme.typography.code.family.css())
-                            .white_space(WhiteSpace::Pre)
-                            .color(theme.syntax.plain)
-                    }))
+                    AnyView::new(
+                        Text(" ").style(move || TypedStyle::new().color(use_theme().syntax.plain)),
+                    )
                 } else {
                     let spans: Vec<AnyView> = line
                         .tokens
@@ -253,12 +240,7 @@ pub fn HighlightedCodeView(
                                     )]))
                                     .style(move || {
                                         let theme = use_theme();
-                                        TypedStyle::new()
-                                            .display(Display::Inline)
-                                            .font_size(theme.typography.code.size)
-                                            .font_family(theme.typography.code.family.css())
-                                            .white_space(WhiteSpace::Pre)
-                                            .color(syntax_color(&theme.syntax, kind))
+                                        TypedStyle::new().color(syntax_color(&theme.syntax, kind))
                                     }),
                             )
                         })
@@ -276,6 +258,7 @@ pub fn HighlightedCodeView(
                                 .min_width_px(theme.scaled_control_px(26.0))
                                 .font_size(theme.typography.label.size)
                                 .font_family(theme.typography.code.family.css())
+                                .user_select(UserSelect::None)
                         })
                 });
 
@@ -300,24 +283,13 @@ pub fn HighlightedCodeView(
                                 } else {
                                     ColorRgba::TRANSPARENT
                                 };
-                                TypedStyle::new().bg(marker_color)
+                                TypedStyle::new()
+                                    .bg(marker_color)
+                                    .user_select(UserSelect::None)
                             }),
                     )
                     .child(line_no_view)
-                    .child(
-                        Node::new()
-                            .test_id("docs-code-tokens")
-                            .style(move || {
-                                let theme = use_theme();
-                                TypedStyle::new()
-                                    .display(Display::Block)
-                                    .flex_row()
-                                    .flex_grow(1.0)
-                                    .white_space(WhiteSpace::Pre)
-                                    .line_height_ratio(theme.typography.code.line_height)
-                            })
-                            .child(tokens_view),
-                    );
+                    .child(code_line_paragraph(tokens_view, selectable));
                 if is_highlighted {
                     row = row.with(html_data_attrs(vec![(
                         "data-line-highlighted".to_owned(),
@@ -334,13 +306,12 @@ pub fn HighlightedCodeView(
         .test_id(frame_tid)
         .data_slot("md-code-block")
         .aria(AriaProps::new().role(AriaRole::CodeBlock).label(a11y_label))
-        .class(move || {
-            merge_slot_and_class(resolve_cb().root, slot_root.clone(), class_copy.get())
-        })
+        .class(move || merge_slot_and_class(resolve_cb().root, slot_root.clone(), class_copy.get()))
         .child(
             Node::new()
                 .data_slot("md-code-header")
                 .class(move || resolve_cb().header.merge(slot_header.clone()))
+                .style(TypedStyle::new().user_select(UserSelect::None))
                 .child(
                     Node::new()
                         .style(
@@ -395,9 +366,7 @@ pub fn HighlightedCodeView(
                                         theme.border.default
                                     };
                                     with_pressable_states(
-                                        TypedStyle::new()
-                                            .bg(copy_bg)
-                                            .border(1.0, copy_border),
+                                        TypedStyle::new().bg(copy_bg).border(1.0, copy_border),
                                         &theme,
                                         copy_bg,
                                         false,
@@ -485,8 +454,45 @@ pub fn HighlightedCodeView(
             Node::new()
                 .data_slot("md-code-body")
                 .aria(AriaProps::new().role(AriaRole::Code))
-                .with(scroll_y())
+                .with(ScrollProps::new().axes(ScrollAxes::Horizontal))
                 .class(move || resolve_cb().body.merge(slot_body.clone()))
-                .child(body_view),
+                .style(TypedStyle::new().overflow_x(Overflow::Auto))
+                .child(
+                    // Content-width column: lines never wrap (`WhiteSpace::Pre`), so the column
+                    // grows to the longest line and the body scrolls horizontally, while
+                    // `min-width: 100%` keeps short blocks and highlight rows full-width.
+                    Node::new()
+                        .test_id("docs-code-lines")
+                        .style(
+                            TypedStyle::new()
+                                .flex_col()
+                                .flex_shrink(0.0)
+                                .align_self(AlignSelf::FlexStart)
+                                .min_width_pct(100.0),
+                        )
+                        .child(body_view),
+                ),
         )
+}
+
+/// One code line as a single `NvParagraphSpan` root: syntax tokens are inline runs sharing the
+/// code font, `WhiteSpace::Pre` (no wrapping), and the ambient selection policy.
+fn code_line_paragraph(tokens: AnyView, selectable: MarkdownSelectable) -> AttributedText {
+    AttributedText::new()
+        .test_id("docs-code-tokens")
+        .children(tokens)
+        .nv_style(move || {
+            let theme = use_theme();
+            Some(
+                TypedStyle::new()
+                    .flex_grow(1.0)
+                    .flex_shrink(0.0)
+                    .font_size(theme.typography.code.size)
+                    .font_family(theme.typography.code.family.css())
+                    .line_height_ratio(theme.typography.code.line_height)
+                    .white_space(WhiteSpace::Pre)
+                    .color(theme.syntax.plain)
+                    .user_select(selectable.user_select()),
+            )
+        })
 }

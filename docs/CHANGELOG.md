@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Markdown Slice 4: Inline Rich Text, Native Selection, Code Scrolling & Interactive Tasks (`packages/framework/markdown`)
+
+- **Inline rich text (`InlinesView`)**: text-compatible inlines (text, strong, emphasis, strikethrough, inline code, links, autolinks, hard breaks, and inline math without the `math` feature) are flattened with accumulated formatting into styled runs under one `NvParagraphSpan` root (`AttributedText`), replacing the per-node `flex_row().flex_wrap()` container. Links are one inline node (`AriaRole::Link`, `href`, hover/active/focus-visible state rules, press + context menu) wrapping their runs, so compiled paragraphs carry `NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS` and per-run hit testing on every host. Images, inline components, rendered math, and host inline-code overrides partition a paragraph into contiguous text segments interleaved with the widget boxes; a link containing an image renders as a boxed link. Headings, list items, blockquotes, callouts, and table cells all use this path.
+- **Selection**: `selectable: Prop<bool>` (default `true`) on `MarkdownView` / `StreamingMarkdownView` sets `UserSelect::Text` / `None` on the article root, paragraph roots, and code lines via an ambient context; code gutters/markers, the code header (language badge, Copy), list markers, task checkboxes, and heading anchors are always `UserSelect::None`.
+- **Code blocks**: each code line is one `NvParagraphSpan` (`WhiteSpace::Pre`); the body is a horizontal scroll container (`ScrollAxes::Horizontal`, `overflow-x: auto`) over a content-width line column, so long lines scroll instead of clipping while line numbers stay aligned.
+- **Task lists**: `MarkdownCallbacks::with_on_toggle_task(Fn(usize, bool))` renders task markers as `Pressable` checkboxes (`AriaRole::Checkbox`, `aria-checked`, focusable, pointer + `Enter`/`Space`). Indices come from absolute AST source lines, so numbering is stable across nested lists, blockquotes, directives, MDX components, and streaming tails (the tail continues the committed prefix's count).
+- **Tests**: Headless paragraph-compilation tests (single root, run weights/italic/strike/background/interactive flags, nested formatting, link press/context-menu bubbling, widget partitioning, `selectable` on/off, task indices via press/`Space`/`Enter` including streaming, code-block selection and horizontal overflow layout), Web SSR (`<strong>`/`<em>`/anchor nesting, `user-select` CSS), and Skia (`paragraph_text`, inline run bounds, link run hit testing).
+
+---
+
 ## Text Input Selection Sync Review Fixes — Skia & Web (`packages/modules/text-input/{skia,web}`, `packages/backends/{web,skia-desktop}`)
 
 - **`selection_gen` re-arming**: a request withdrawn to `selection_gen == 0` resets the applied baseline on Web (`InputSyncTracker`) and Skia, so `1 -> 0 -> 1` applies again (previously stuck after the first `1`).

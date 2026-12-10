@@ -1,30 +1,105 @@
 //! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables,
 //! blockquotes, rules, code blocks, math, directives, and MDX components).
 
-use nativeview_abi::FlexAlign;
-use nativeview_mdx::{Block, ListItem, MdxTableAlign};
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FlexAlign};
+use nativeview_mdx::{Block, DirectiveBlock, ListItem, MdxTableAlign};
+use nativeview_reactive::{provide_context, try_use_context};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaRole, AriaTriState, UserSelect};
 use nativeview_ui::{
-    link_href_modifier, use_theme, with_subtle_nav_states, Separator, Table,
-    TableAlign as UiTableAlign, TableBody, TableCell, TableHead, TableHeaderCell, TableHeaderScope,
-    TableRow,
+    PressActivationKeys, Pressable, Separator, Table, TableAlign as UiTableAlign, TableBody,
+    TableCell, TableHead, TableHeaderCell, TableHeaderScope, TableRow, link_href_modifier,
+    use_theme, with_pressable_states, with_subtle_nav_states,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{AnyView, AriaProps, Node, Text, View, component};
 
 use crate::code_block::CodeBlockView;
 use crate::components::ComponentBlockView;
 use crate::directives::DirectiveBlockView;
 use crate::host::try_use_markdown_host_context;
 use crate::html::{data_slot_mod, focusable_mod, html_data_attrs};
-use crate::inlines::InlinesView;
+use crate::inlines::{InlinesView, inlines_plain_text};
 use crate::math::MathBlockView;
 use crate::recipes::{
     resolve_prose_slots, try_use_markdown_recipe_theme, try_use_prose_slot_overrides,
 };
 use crate::view::{
-    dispatch_anchor_link, dispatch_markdown_link_context, try_use_markdown_callbacks,
+    dispatch_anchor_link, dispatch_markdown_link_context, dispatch_toggle_task,
+    try_use_markdown_callbacks,
 };
+
+/// Document-order task-item numbering: `base` plus the rank of an item's (absolute, 1-based)
+/// source line among all task-item lines of the rendered document.
+#[derive(Clone)]
+struct TaskIndex {
+    base: usize,
+    lines: Rc<[usize]>,
+}
+
+impl TaskIndex {
+    fn of(&self, line: usize) -> usize {
+        self.base + self.lines.partition_point(|&l| l < line)
+    }
+}
+
+/// Visits the source line of every GFM task item in `blocks`, including items nested inside
+/// lists, blockquotes, directives, and MDX components.
+fn visit_task_lines<F: FnMut(usize)>(blocks: &[Block], f: &mut F) {
+    for block in blocks {
+        match block {
+            Block::List { items, .. } => {
+                for item in items {
+                    if item.checked.is_some() {
+                        f(item.line);
+                    }
+                    visit_task_lines(&item.blocks, f);
+                }
+            }
+            Block::Blockquote { blocks, .. }
+            | Block::Directive(
+                DirectiveBlock::Callout { blocks, .. }
+                | DirectiveBlock::Demo { blocks, .. }
+                | DirectiveBlock::Custom { blocks, .. },
+            ) => visit_task_lines(blocks, f),
+            Block::Directive(DirectiveBlock::Tabs { items, .. }) => {
+                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
+            }
+            Block::Directive(DirectiveBlock::Steps { items, .. }) => {
+                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
+            }
+            Block::Directive(DirectiveBlock::Cards { items, .. }) => {
+                items.iter().for_each(|i| visit_task_lines(&i.blocks, f));
+            }
+            Block::Component(comp) => visit_task_lines(&comp.children, f),
+            _ => {}
+        }
+    }
+}
+
+/// Number of GFM task items in `blocks` (used as the task-index base of a streaming tail).
+pub(crate) fn count_task_items(blocks: &[Block]) -> usize {
+    let mut n = 0;
+    visit_task_lines(blocks, &mut |_| n += 1);
+    n
+}
+
+/// Provides document-order task numbering for `blocks`, offset by `base` preceding tasks.
+pub(crate) fn provide_task_index(blocks: &[Block], base: usize) {
+    let mut lines = Vec::new();
+    visit_task_lines(blocks, &mut |line| lines.push(line));
+    lines.sort_unstable();
+    provide_context(TaskIndex {
+        base,
+        lines: lines.into(),
+    });
+}
+
+#[inline]
+fn task_toggle_enabled() -> bool {
+    try_use_markdown_callbacks().is_some_and(|c| c.on_toggle_task.is_some())
+}
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
 #[component]
@@ -34,6 +109,9 @@ pub fn BlocksView(
     /// Stable prefix for generated child scope keys and test IDs.
     scope_prefix: String,
 ) -> impl View {
+    if task_toggle_enabled() && try_use_context::<TaskIndex>().is_none() {
+        provide_task_index(&blocks, 0);
+    }
     let children: Vec<AnyView> = blocks
         .into_iter()
         .enumerate()
@@ -96,7 +174,8 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
                             TypedStyle::new()
                                 .padding_xy(5.0, 2.0)
                                 .radius(4.0)
-                                .flex_shrink(0.0),
+                                .flex_shrink(0.0)
+                                .user_select(UserSelect::None),
                             &theme,
                             false,
                         )
@@ -252,6 +331,9 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
 fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> impl View {
     let recipe_theme = try_use_markdown_recipe_theme();
     let slot_overrides = try_use_prose_slot_overrides();
+    let task_index = task_toggle_enabled()
+        .then(try_use_context::<TaskIndex>)
+        .flatten();
 
     let item_views: Vec<AnyView> = items
         .into_iter()
@@ -273,6 +355,31 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
             });
             let ov_item = slot_overrides.clone();
             let ov_marker = slot_overrides.clone();
+            let marker_text = Text(marker)
+                .class(move || resolve_prose_slots(recipe_theme, ov_marker.as_ref()).list_marker)
+                .style(move || {
+                    let theme = use_theme();
+                    let marker_color = match checked {
+                        Some(true) => theme.status.success.text,
+                        Some(false) => theme.text.secondary,
+                        None => theme.status.accent.text,
+                    };
+                    TypedStyle::new()
+                        .font_size(theme.typography.body.size)
+                        .line_height_ratio(theme.typography.docs_body.line_height)
+                        .color(marker_color)
+                        .min_width_px(theme.scaled_control_px(18.0))
+                        .user_select(UserSelect::None)
+                });
+            let marker_view = match (checked, task_index.as_ref()) {
+                (Some(is_checked), Some(ti)) => AnyView::new(task_checkbox(
+                    ti.of(item.line),
+                    is_checked,
+                    task_label(&item),
+                    AnyView::new(marker_text),
+                )),
+                _ => AnyView::new(marker_text.data_slot("md-list-marker")),
+            };
             AnyView::new(
                 Node::new()
                     .data_slot("md-list-item")
@@ -282,26 +389,7 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
                             .checked(checked_aria),
                     )
                     .class(move || resolve_prose_slots(recipe_theme, ov_item.as_ref()).list_item)
-                    .child(
-                        Text(marker)
-                            .data_slot("md-list-marker")
-                            .class(move || {
-                                resolve_prose_slots(recipe_theme, ov_marker.as_ref()).list_marker
-                            })
-                            .style(move || {
-                                let theme = use_theme();
-                                let marker_color = match checked {
-                                    Some(true) => theme.status.success.text,
-                                    Some(false) => theme.text.secondary,
-                                    None => theme.status.accent.text,
-                                };
-                                TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .line_height_ratio(theme.typography.docs_body.line_height)
-                                    .color(marker_color)
-                                    .min_width_px(theme.scaled_control_px(18.0))
-                            }),
-                    )
+                    .child(marker_view)
                     .child(
                         Node::new()
                             .style(
@@ -325,6 +413,45 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
         .aria(AriaProps::new().role(AriaRole::List))
         .class(move || resolve_prose_slots(recipe_theme, slot_overrides.as_ref()).list)
         .children(item_views)
+}
+
+/// Accessible label of a task item: the plain text of its leading paragraph.
+fn task_label(item: &ListItem) -> String {
+    match item.blocks.first() {
+        Some(Block::Paragraph { content, .. }) => inlines_plain_text(content),
+        _ => format!("Task {}", item.line),
+    }
+}
+
+/// Interactive GFM task checkbox (`AriaRole::Checkbox`, `aria-checked`, focusable, pointer press
+/// and `Enter` / `Space` activation) dispatching `on_toggle_task(index, !checked)`.
+fn task_checkbox(index: usize, checked: bool, label: String, glyph: AnyView) -> impl View {
+    Pressable::builder()
+        .test_id(format!("md-task-checkbox-{index}"))
+        .data_slot("md-list-marker")
+        .aria_role(AriaRole::Checkbox)
+        .aria_checked(Some(if checked {
+            AriaTriState::True
+        } else {
+            AriaTriState::False
+        }))
+        .activation_keys(PressActivationKeys::EnterAndSpace)
+        .accessibility_label(label)
+        .nv_style(move || {
+            let theme = use_theme();
+            Some(with_pressable_states(
+                TypedStyle::new()
+                    .radius(4.0)
+                    .flex_shrink(0.0)
+                    .user_select(UserSelect::None),
+                &theme,
+                ColorRgba::TRANSPARENT,
+                false,
+            ))
+        })
+        .on_press(move |()| dispatch_toggle_task(index, !checked))
+        .children(glyph)
+        .build()
 }
 
 #[component]
@@ -372,9 +499,7 @@ fn TableView(
                 )
             })
             .collect();
-        AnyView::new(
-            TableHead::new().children(TableRow::new().row_index(1u32).children(th_cells)),
-        )
+        AnyView::new(TableHead::new().children(TableRow::new().row_index(1u32).children(th_cells)))
     });
 
     let body_el = (!rows.is_empty()).then(|| {

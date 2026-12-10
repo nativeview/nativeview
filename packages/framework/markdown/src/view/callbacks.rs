@@ -5,7 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_mdx::{Block, CodeHighlighter};
-use nativeview_reactive::{try_use_context, LocalSignal};
+use nativeview_reactive::{CopyProp, LocalSignal, provide_context, try_use_context};
+use nativeview_tables::tables::UserSelect;
 use nativeview_view::AnyView;
 
 use crate::host::MarkdownHostContext;
@@ -30,6 +31,9 @@ pub type MarkdownLinkCallback = Rc<dyn Fn(&str)>;
 pub type MarkdownLinkContextCallback = Rc<dyn Fn(&MarkdownLinkContext)>;
 /// Callback invoked when a code block's Copy button inside [`super::MarkdownView`] is pressed.
 pub type MarkdownCopyCallback = Rc<dyn Fn(&str)>;
+/// Callback invoked when a GFM task-list checkbox is toggled, receiving the 0-based task index in
+/// document order and the new `checked` state.
+pub type MarkdownToggleTaskCallback = Rc<dyn Fn(usize, bool)>;
 /// Custom block renderer hook for overriding default [`Block`] rendering inside
 /// [`super::MarkdownView`].
 pub type MarkdownCustomBlockFn = Rc<dyn Fn(&Block) -> Option<AnyView>>;
@@ -45,6 +49,12 @@ pub struct MarkdownCallbacks {
     pub on_link_context_menu: Option<MarkdownLinkContextCallback>,
     /// Invoked when a fenced code block's Copy button is pressed.
     pub on_copy_code: Option<MarkdownCopyCallback>,
+    /// Invoked when a GFM task-list checkbox is toggled with `(task_index, checked)`, where
+    /// `task_index` counts every task item (`- [ ]` / `- [x]`) in document order across nested
+    /// lists, blockquotes, and directives. When set, task checkboxes render as focusable
+    /// interactive controls; when `None`, they stay static indicators. The view does not mutate
+    /// the source: update it from the callback to reflect the new state.
+    pub on_toggle_task: Option<MarkdownToggleTaskCallback>,
     /// Optional custom renderer for any [`Block`]. Return `Some(view)` to override default
     /// rendering (e.g. custom MDX `<Component />` or embedded widget blocks).
     pub custom_block: Option<MarkdownCustomBlockFn>,
@@ -70,10 +80,7 @@ impl MarkdownCallbacks {
 
     /// Attaches a link context-menu / long-press handler.
     #[must_use]
-    pub fn with_on_link_context_menu(
-        mut self,
-        f: impl Fn(&MarkdownLinkContext) + 'static,
-    ) -> Self {
+    pub fn with_on_link_context_menu(mut self, f: impl Fn(&MarkdownLinkContext) + 'static) -> Self {
         self.on_link_context_menu = Some(Rc::new(f));
         self
     }
@@ -82,6 +89,13 @@ impl MarkdownCallbacks {
     #[must_use]
     pub fn with_on_copy_code(mut self, f: impl Fn(&str) + 'static) -> Self {
         self.on_copy_code = Some(Rc::new(f));
+        self
+    }
+
+    /// Attaches a task-list checkbox toggle handler receiving `(task_index, checked)`.
+    #[must_use]
+    pub fn with_on_toggle_task(mut self, f: impl Fn(usize, bool) + 'static) -> Self {
+        self.on_toggle_task = Some(Rc::new(f));
         self
     }
 
@@ -167,4 +181,46 @@ pub(crate) fn dispatch_standalone_copy(code: &str, local_copied: LocalSignal<boo
         cb(code);
     }
     local_copied.set(true);
+}
+
+#[derive(Clone, Copy)]
+struct AmbientSelectable(CopyProp<bool>);
+
+/// Provides the `selectable` flag of an enclosing [`super::MarkdownView`] /
+/// [`super::StreamingMarkdownView`] to descendant prose and code renderers.
+pub(crate) fn provide_markdown_selectable(selectable: CopyProp<bool>) {
+    provide_context(AmbientSelectable(selectable));
+}
+
+/// Ambient text-selection policy captured at component construction (defaults to selectable when
+/// rendered outside a `MarkdownView`).
+#[derive(Clone, Copy)]
+pub(crate) struct MarkdownSelectable(Option<CopyProp<bool>>);
+
+impl MarkdownSelectable {
+    pub(crate) fn ambient() -> Self {
+        Self(try_use_context::<AmbientSelectable>().map(|a| a.0))
+    }
+
+    /// `UserSelect::Text` for selectable prose / code, `UserSelect::None` otherwise.
+    pub(crate) fn user_select(self) -> UserSelect {
+        user_select_for(self.0.is_none_or(|p| p.get()))
+    }
+}
+
+/// Maps a `selectable` flag to `UserSelect::Text` / `UserSelect::None`.
+#[inline]
+pub(crate) fn user_select_for(selectable: bool) -> UserSelect {
+    if selectable {
+        UserSelect::Text
+    } else {
+        UserSelect::None
+    }
+}
+
+/// Shared task-checkbox toggle dispatcher.
+pub(crate) fn dispatch_toggle_task(index: usize, checked: bool) {
+    if let Some(cb) = try_use_markdown_callbacks().and_then(|c| c.on_toggle_task) {
+        cb(index, checked);
+    }
 }

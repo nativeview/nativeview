@@ -41,10 +41,12 @@ nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-linking-web = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-backend-skia = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
