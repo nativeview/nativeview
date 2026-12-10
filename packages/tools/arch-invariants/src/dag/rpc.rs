@@ -436,8 +436,8 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 
 /// Narrow allowlist of crates permitted to inherit an unavoidable upstream `fnv` edge:
 /// - Optional HTTP/2 server transport crates (`hyperium/h2 -> fnv`, tracked in `docs/UPSTREAM.md`).
-/// - `packages/modules/shader/compiler` and `packages/modules/shader/macros`
-///   (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
+/// - `packages/modules/shader/compiler`, `packages/modules/shader/macros`, `packages/tools/cli`,
+///   and `packages/tools/xtask` (`wesl 0.6 -> wgsl-parse -> logos -> logos-derive -> logos-codegen -> fnv`,
 ///   compile-time proc-macro only, zero runtime or wasm linkage; tracked in `docs/UPSTREAM.md`).
 fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
     if matches!(
@@ -452,7 +452,10 @@ fn allowed_upstream_fnv_wrapper(dir: &str) -> Option<&'static str> {
     }
     if matches!(
         dir,
-        "packages/modules/shader/compiler" | "packages/modules/shader/macros"
+        "packages/modules/shader/compiler"
+            | "packages/modules/shader/macros"
+            | "packages/tools/cli"
+            | "packages/tools/xtask"
     ) {
         return Some("logos-codegen");
     }
@@ -501,8 +504,8 @@ fn fnv_reached_exclusively_via<'g>(
 
 /// Ensures zero workspace packages take a direct or transitive runtime/build dependency on `fnv`,
 /// permitting ONLY the narrow unavoidable upstream `h2 -> fnv` edge on optional HTTP/2 server
-/// transport crates and `logos-codegen -> fnv` (compile-time proc-macro only) on
-/// `packages/modules/shader/compiler`.
+/// transport crates and `logos-codegen -> fnv` (compile-time proc-macro only) on the WESL shader
+/// compiler/macro/CLI/xtask crates.
 pub fn check_zero_fnv_crate_dep(graph: &PackageGraph) -> Vec<Violation> {
     let specs = rpc_platform_specs();
     let ws = graph.resolve_workspace();

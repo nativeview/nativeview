@@ -7,18 +7,18 @@ use super::{ShaderCheckReport, ShaderCompileReport};
 
 /// Formats a Makefile-style dependency file listing all emitted output targets and resolved WESL
 /// source dependencies.
-pub fn format_depfile(targets: &[PathBuf], dependencies: &[PathBuf]) -> String {
+pub fn format_depfile(targets: &[PathBuf], dependencies: &[PathBuf]) -> Result<String, String> {
     let lhs = targets
         .iter()
         .map(|p| escape_depfile_path(p))
-        .collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()?
         .join(" ");
     let rhs = dependencies
         .iter()
         .map(|p| escape_depfile_path(p))
-        .collect::<Vec<_>>()
+        .collect::<Result<Vec<_>, _>>()?
         .join(" ");
-    format!("{lhs}: {rhs}\n")
+    Ok(format!("{lhs}: {rhs}\n"))
 }
 
 /// Formats a human-readable summary of [`ShaderCheckReport`].
@@ -117,19 +117,65 @@ pub(super) fn format_compile_report(report: &ShaderCompileReport) -> String {
     out
 }
 
-fn escape_depfile_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let mut out = String::with_capacity(raw.len());
-    for (idx, ch) in raw.chars().enumerate() {
-        match ch {
-            ' ' => out.push_str("\\ "),
-            '#' => out.push_str("\\#"),
-            '$' => out.push_str("$$"),
-            ':' if !(idx == 1 && raw.as_bytes()[0].is_ascii_alphabetic()) => {
-                out.push_str("\\:");
-            }
-            _ => out.push(ch),
+fn strip_windows_verbatim_drive_prefix(raw: &str) -> &str {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest;
         }
     }
-    out
+    raw
+}
+
+fn escape_depfile_path(path: &Path) -> Result<String, String> {
+    let raw = path.to_string_lossy();
+    let stripped = strip_windows_verbatim_drive_prefix(&raw);
+    let mut out = String::with_capacity(stripped.len());
+    let mut pending_backslashes: usize = 0;
+
+    for (idx, ch) in stripped.chars().enumerate() {
+        match ch {
+            '\\' => {
+                pending_backslashes += 1;
+                out.push('\\');
+            }
+            ' ' | '\t' | '#' => {
+                for _ in 0..pending_backslashes {
+                    out.push('\\');
+                }
+                pending_backslashes = 0;
+                out.push('\\');
+                out.push(ch);
+            }
+            ':' if !(idx == 1 && stripped.as_bytes()[0].is_ascii_alphabetic()) => {
+                for _ in 0..pending_backslashes {
+                    out.push('\\');
+                }
+                pending_backslashes = 0;
+                out.push_str("\\:");
+            }
+            '$' => {
+                pending_backslashes = 0;
+                out.push_str("$$");
+            }
+            '\n' | '\r' | '\0' => {
+                return Err(format!(
+                    "depfile path `{}` contains unsupported control character",
+                    path.display()
+                ));
+            }
+            _ => {
+                pending_backslashes = 0;
+                out.push(ch);
+            }
+        }
+    }
+    for _ in 0..pending_backslashes {
+        out.push('\\');
+    }
+    Ok(out)
 }

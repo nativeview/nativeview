@@ -72,9 +72,7 @@ pub fn include_shader(input: TokenStream) -> TokenStream {
 
 fn expand_inline_shader(input: ShaderInput) -> syn::Result<proc_macro2::TokenStream> {
     let source_text = input.source.value();
-    let needs_wesl = !input.options.features.is_empty()
-        || source_text.contains("@if")
-        || has_wesl_import_stmt(&source_text);
+    let needs_wesl = needs_wesl_preprocessing(&source_text, !input.options.features.is_empty());
 
     let compiled = if needs_wesl {
         let mut modules = BTreeMap::new();
@@ -85,7 +83,85 @@ fn expand_inline_shader(input: ShaderInput) -> syn::Result<proc_macro2::TokenStr
     }
     .map_err(|err| syn::Error::new(input.source.span(), err.to_string()))?;
 
-    generate_shader_module(&input.decl, &compiled, &[])
+    generate_shader_module(&input.decl, &compiled, &[], None)
+}
+
+fn needs_wesl_preprocessing(src: &str, has_features: bool) -> bool {
+    if has_features {
+        return true;
+    }
+    let stripped = strip_wgsl_comments(src);
+    has_wesl_if_attr(&stripped) || has_wesl_import_stmt(&stripped)
+}
+
+/// Strips WGSL `//` line comments and nested `/* ... */` block comments while preserving line
+/// breaks and replacing block comments with a separating space.
+fn strip_wgsl_comments(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    let mut block_depth: usize = 0;
+
+    while i < bytes.len() {
+        if block_depth > 0 {
+            if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+                block_depth += 1;
+                i += 2;
+            } else if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
+                block_depth -= 1;
+                i += 2;
+                if block_depth == 0 {
+                    out.push(' ');
+                }
+            } else {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            block_depth = 1;
+            i += 2;
+        } else {
+            let Some(ch) = src[i..].chars().next() else {
+                break;
+            };
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Detects WESL `@if(...)` conditional attributes, permitting optional whitespace between `@`,
+/// `if`, and `(`.
+fn has_wesl_if_attr(stripped: &str) -> bool {
+    let bytes = stripped.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'@' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if bytes[j..].starts_with(b"if") {
+                let mut k = j + 2;
+                while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if bytes.get(k) == Some(&b'(') {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 fn has_wesl_import_stmt(src: &str) -> bool {
@@ -191,7 +267,7 @@ fn expand_include_shader(input: IncludeShaderInput) -> syn::Result<proc_macro2::
         syn::Error::new(input.path.span(), sanitized)
     })?;
 
-    generate_shader_module(&input.decl, &out.compiled, &out.dependencies)
+    generate_shader_module(&input.decl, &out.compiled, &out.dependencies, Some(&canon_manifest))
 }
 
 fn resolve_manifest_rel_path(
@@ -248,4 +324,40 @@ fn sanitize_manifest_paths(msg: &str, manifest_dir: &Path, canon_manifest: &Path
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{needs_wesl_preprocessing, strip_wgsl_comments};
+
+    #[test]
+    fn strip_wgsl_comments_handles_line_and_nested_block_comments() {
+        let src = r#"
+// @if(disabled_in_line_comment)
+/* outer /* nested @if(also_comment) */ import ignored::mod; */
+@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }
+"#;
+        let stripped = strip_wgsl_comments(src);
+        assert!(!stripped.contains("disabled_in_line_comment"));
+        assert!(!stripped.contains("also_comment"));
+        assert!(!stripped.contains("ignored::mod"));
+        assert!(stripped.contains("@fragment fn fs_main"));
+    }
+
+    #[test]
+    fn wesl_detection_ignores_comments_and_handles_whitespace_in_if_attr() {
+        assert!(!needs_wesl_preprocessing(
+            "// @if(foo)\n/* /* @if(bar) */ import a::b; */\n@fragment fn fs_main() {}",
+            false
+        ));
+        assert!(!needs_wesl_preprocessing(
+            "@if_not_wesl\n@fragment fn fs_main() {}",
+            false
+        ));
+        assert!(needs_wesl_preprocessing("@if(foo)\nfn f() {}", false));
+        assert!(needs_wesl_preprocessing("@ if (foo)\nfn f() {}", false));
+        assert!(needs_wesl_preprocessing("@/*c*/if(foo)\nfn f() {}", false));
+        assert!(needs_wesl_preprocessing("/* header */ import pkg::foo;\n", false));
+        assert!(needs_wesl_preprocessing("@fragment fn fs_main() {}", true));
+    }
 }

@@ -4,10 +4,11 @@
 //! non-Rust host toolchains (Swift, Kotlin, Dart, C++, TypeScript).
 
 mod format;
+mod io;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use clap::{Args, Subcommand};
 use nativeview_shader::{ShaderLanguage, ShaderSource};
@@ -20,6 +21,7 @@ use serde::Serialize;
 
 pub use self::format::{format_check_report, format_depfile};
 use self::format::format_compile_report;
+use self::io::{ensure_parent_dir, write_atomic};
 
 /// Ordered list of all supported shader targets and their emitted artifact suffixes.
 const ALL_TARGETS: &[(ShaderLanguage, TargetMask, &str)] = &[
@@ -162,6 +164,23 @@ pub struct ShaderCompileReport {
     pub depfile_path: Option<PathBuf>,
 }
 
+#[derive(Serialize)]
+struct ShaderCheckJsonError<'a> {
+    ok: bool,
+    error: &'a str,
+}
+
+fn emit_json_check_error(err: &str) {
+    let payload = ShaderCheckJsonError {
+        ok: false,
+        error: err,
+    };
+    match serde_json::to_string_pretty(&payload) {
+        Ok(json) => println!("{json}"),
+        Err(ser_err) => eprintln!("error: {err} (failed to serialize JSON error: {ser_err})"),
+    }
+}
+
 /// CLI entrypoint for `nv shader`.
 pub fn cmd_shader(action: ShaderAction) {
     match action {
@@ -171,7 +190,9 @@ pub fn cmd_shader(action: ShaderAction) {
                     match serde_json::to_string_pretty(&report) {
                         Ok(json) => println!("{json}"),
                         Err(err) => {
-                            eprintln!("error: failed to serialize JSON report: {err}");
+                            emit_json_check_error(&format!(
+                                "failed to serialize JSON report: {err}"
+                            ));
                             std::process::exit(1);
                         }
                     }
@@ -180,7 +201,11 @@ pub fn cmd_shader(action: ShaderAction) {
                 }
             }
             Err(err) => {
-                eprintln!("error: {err}");
+                if args.json {
+                    emit_json_check_error(&err);
+                } else {
+                    eprintln!("error: {err}");
+                }
                 std::process::exit(1);
             }
         },
@@ -207,6 +232,7 @@ pub fn parse_target_mask(raw: &str) -> Result<TargetMask, String> {
     }
 
     let mut mask = TargetMask::empty();
+    let mut saw_all = false;
     for token in trimmed.split(',') {
         let item = token.trim();
         if item.is_empty() {
@@ -215,10 +241,15 @@ pub fn parse_target_mask(raw: &str) -> Result<TargetMask, String> {
             ));
         }
         let bit = if item.eq_ignore_ascii_case("all") {
+            if saw_all || !mask.is_empty() {
+                return Err(format!("duplicate shader target `{item}`"));
+            }
+            saw_all = true;
             TargetMask::ALL
         } else if item.eq_ignore_ascii_case("sksl") {
             TargetMask::SKSL
-        } else if item.eq_ignore_ascii_case("glsl-es300") {
+        } else if item.eq_ignore_ascii_case("glsl-es300") || item.eq_ignore_ascii_case("glsl_es300")
+        {
             TargetMask::GLSL_ES300
         } else if item.eq_ignore_ascii_case("wgsl") {
             TargetMask::WGSL
@@ -233,6 +264,9 @@ pub fn parse_target_mask(raw: &str) -> Result<TargetMask, String> {
                 "unknown shader target `{item}`; expected `all` or comma-separated subset of `sksl,glsl-es300,wgsl,msl,hlsl,spirv`"
             ));
         };
+        if bit != TargetMask::ALL && mask.contains(bit) {
+            return Err(format!("duplicate shader target `{item}`"));
+        }
         mask |= bit;
     }
 
@@ -240,6 +274,17 @@ pub fn parse_target_mask(raw: &str) -> Result<TargetMask, String> {
         return Err("at least one shader target must be selected".to_owned());
     }
     Ok(mask)
+}
+
+fn is_valid_feature_ident(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// Parses repeatable `--feature <name>=<true|false>` flags into a feature map.
@@ -252,9 +297,9 @@ pub fn parse_feature_flags(raw: &[String]) -> Result<BTreeMap<String, bool>, Str
             ));
         };
         let name = key.trim();
-        if name.is_empty() {
+        if !is_valid_feature_ident(name) {
             return Err(format!(
-                "invalid --feature `{entry}`: feature name must be non-empty"
+                "invalid --feature `{entry}`: feature name `{name}` must match [A-Za-z_][A-Za-z0-9_]*"
             ));
         }
         let enabled = match val.trim() {
@@ -266,7 +311,9 @@ pub fn parse_feature_flags(raw: &[String]) -> Result<BTreeMap<String, bool>, Str
                 ));
             }
         };
-        features.insert(name.to_owned(), enabled);
+        if features.insert(name.to_owned(), enabled).is_some() {
+            return Err(format!("duplicate --feature flag `{name}`"));
+        }
     }
     Ok(features)
 }
@@ -383,8 +430,7 @@ pub fn run_shader_compile(args: &ShaderCompileArgs) -> Result<ShaderCompileRepor
                 for word in words {
                     spv_bytes.extend_from_slice(&word.to_le_bytes());
                 }
-                fs::write(&out_path, &spv_bytes)
-                    .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+                write_atomic(&out_path, &spv_bytes)?;
             } else {
                 let text = compiled
                     .compiled
@@ -393,8 +439,7 @@ pub fn run_shader_compile(args: &ShaderCompileArgs) -> Result<ShaderCompileRepor
                     .ok_or_else(|| {
                         format!("missing {} payload for selected target", lang.as_str())
                     })?;
-                fs::write(&out_path, text.as_bytes())
-                    .map_err(|e| format!("failed to write `{}`: {e}", out_path.display()))?;
+                write_atomic(&out_path, text.as_bytes())?;
             }
             emitted_files.push(out_path);
         }
@@ -402,8 +447,7 @@ pub fn run_shader_compile(args: &ShaderCompileArgs) -> Result<ShaderCompileRepor
 
     if let Some(ref path) = bundle_path {
         ensure_parent_dir(path)?;
-        fs::write(path, &bundle_bytes)
-            .map_err(|e| format!("failed to write bundle `{}`: {e}", path.display()))?;
+        write_atomic(path, &bundle_bytes)?;
     }
 
     let depfile_path = if let Some(ref dep_path) = args.depfile {
@@ -412,9 +456,8 @@ pub fn run_shader_compile(args: &ShaderCompileArgs) -> Result<ShaderCompileRepor
         if let Some(ref path) = bundle_path {
             dep_targets.push(path.clone());
         }
-        let depfile_text = format_depfile(&dep_targets, &compiled.dependencies);
-        fs::write(dep_path, depfile_text.as_bytes())
-            .map_err(|e| format!("failed to write depfile `{}`: {e}", dep_path.display()))?;
+        let depfile_text = format_depfile(&dep_targets, &compiled.dependencies)?;
+        write_atomic(dep_path, depfile_text.as_bytes())?;
         Some(dep_path.clone())
     } else {
         None
@@ -443,10 +486,21 @@ fn compile_from_args(
             root_dir.display()
         ));
     }
-    let candidate_entry = if entry.is_absolute() || entry.exists() {
+    let candidate_entry = if entry.is_absolute() {
         entry.to_path_buf()
     } else {
-        root_dir.join(entry)
+        let joined = root_dir.join(entry);
+        if joined.is_file() {
+            joined
+        } else if entry.is_file() {
+            entry.to_path_buf()
+        } else {
+            return Err(format!(
+                "shader entry file not found: checked `{}` and `{}`",
+                joined.display(),
+                entry.display()
+            ));
+        }
     };
     if !candidate_entry.is_file() {
         return Err(format!(
@@ -456,7 +510,7 @@ fn compile_from_args(
     }
 
     let opts = CompileOptions { targets, features };
-    compile_wesl_file(entry, &root_dir, &opts).map_err(|err| err.to_string())
+    compile_wesl_file(&candidate_entry, &root_dir, &opts).map_err(|err| err.to_string())
 }
 
 fn build_check_report(
@@ -546,7 +600,12 @@ fn resolve_root_dir(entry: &Path, root: Option<&Path>) -> PathBuf {
 
 fn resolve_output_stem(entry: &Path, name: Option<&str>) -> Result<String, String> {
     let stem = match name {
-        Some(s) => s.trim().to_owned(),
+        Some(raw) => {
+            if raw.bytes().any(|b| b < 0x20 || b == 0x7F) {
+                return Err(format!("invalid output stem `{raw}`"));
+            }
+            raw.trim().to_owned()
+        }
         None => entry
             .file_stem()
             .and_then(|s| s.to_str())
@@ -558,21 +617,16 @@ fn resolve_output_stem(entry: &Path, name: Option<&str>) -> Result<String, Strin
         || stem == ".."
         || stem.contains('/')
         || stem.contains('\\')
-        || stem.contains('\0')
+        || stem.contains(':')
+        || stem.bytes().any(|b| b < 0x20 || b == 0x7F)
     {
         return Err(format!("invalid output stem `{stem}`"));
     }
-    Ok(stem)
-}
-
-fn ensure_parent_dir(path: &Path) -> Result<(), String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create directory `{}`: {e}", parent.display()))?;
+    let mut components = Path::new(&stem).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(stem),
+        _ => Err(format!("invalid output stem `{stem}`")),
     }
-    Ok(())
 }
 
 #[cfg(test)]

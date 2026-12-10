@@ -1,0 +1,5 @@
+error: shader `path` `../Cargo.toml` must not traverse outside CARGO_MANIFEST_DIR
+ --> tests/ui/path_traversal.rs:5:12
+  |
+5 |     path = "../Cargo.toml";
+  |            ^^^^^^^^^^^^^^^

@@ -310,16 +310,22 @@ fn shader_compile_emits_all_six_targets_bundle_and_depfile_and_roundtrips() {
     let depfile = fs::read_to_string(&depfile_path).expect("read depfile");
     let canon_entry = fs::canonicalize(&entry_path).expect("canon entry");
     let canon_palette = fs::canonicalize(&palette_path).expect("canon palette");
-    let (lhs, rhs) = depfile.split_once(':').expect("depfile colon");
+    let (lhs, rhs) = depfile
+        .split_once(": ")
+        .expect("depfile target/dependency separator");
     assert!(lhs.contains("hero_card.sksl"), "depfile lhs: {lhs}");
     assert!(lhs.contains("card.nvshader"), "depfile lhs: {lhs}");
+    let entry_str = canon_entry.display().to_string();
+    let palette_str = canon_palette.display().to_string();
+    let expected_entry = entry_str.strip_prefix(r"\\?\").unwrap_or(&entry_str);
+    let expected_palette = palette_str.strip_prefix(r"\\?\").unwrap_or(&palette_str);
     assert!(
-        rhs.contains(&canon_entry.display().to_string()),
-        "depfile rhs missing entry: {rhs}"
+        rhs.contains(expected_entry),
+        "depfile rhs missing entry `{expected_entry}`: {rhs}"
     );
     assert!(
-        rhs.contains(&canon_palette.display().to_string()),
-        "depfile rhs missing palette: {rhs}"
+        rhs.contains(expected_palette),
+        "depfile rhs missing palette `{expected_palette}`: {rhs}"
     );
 }
 
@@ -412,4 +418,89 @@ fn shader_compile_target_subset_and_bundle_only_and_emit_bundle() {
     assert_eq!(rel_report.entry_point, "fs_main");
     assert_eq!(rel_report.targets.len(), 1);
     assert_eq!(rel_report.targets[0].language, "wgsl");
+}
+
+#[test]
+fn shader_check_root_entry_precedence_wins_over_conflicting_cwd_file_and_dir() {
+    let dir = TempDir::new().expect("tempdir");
+    let cwd_dir = dir.path().join("cwd");
+    let root_dir = dir.path().join("shaders_root");
+    fs::create_dir_all(&cwd_dir).unwrap();
+    fs::create_dir_all(&root_dir).unwrap();
+
+    // Case 1: CWD has a directory with the exact same name as the relative shader under `--root`.
+    fs::create_dir_all(cwd_dir.join("conflict_dir.wgsl")).unwrap();
+    fs::write(root_dir.join("conflict_dir.wgsl"), VALID_WGSL).unwrap();
+    let out_dir_conflict = nv_bin()
+        .current_dir(&cwd_dir)
+        .args([
+            "shader",
+            "check",
+            "conflict_dir.wgsl",
+            "--root",
+            root_dir.to_str().unwrap(),
+            "--targets",
+            "wgsl",
+        ])
+        .output()
+        .expect("run nv shader check with conflicting cwd dir");
+    assert!(
+        out_dir_conflict.status.success(),
+        "expected `--root` shader to win over conflicting CWD dir, stderr: {}",
+        String::from_utf8_lossy(&out_dir_conflict.stderr)
+    );
+
+    // Case 2: CWD has an invalid WGSL file with the same name while `--root` has the valid shader.
+    fs::write(cwd_dir.join("conflict_file.wgsl"), "INVALID WGSL {{{{").unwrap();
+    fs::write(root_dir.join("conflict_file.wgsl"), VALID_WGSL).unwrap();
+    let out_file_conflict = nv_bin()
+        .current_dir(&cwd_dir)
+        .args([
+            "shader",
+            "check",
+            "conflict_file.wgsl",
+            "--root",
+            root_dir.to_str().unwrap(),
+            "--targets",
+            "glsl_es300",
+            "--json",
+        ])
+        .output()
+        .expect("run nv shader check with conflicting cwd file");
+    assert!(
+        out_file_conflict.status.success(),
+        "expected `--root` shader to win over conflicting CWD file, stdout: {}, stderr: {}",
+        String::from_utf8_lossy(&out_file_conflict.stdout),
+        String::from_utf8_lossy(&out_file_conflict.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&out_file_conflict.stdout).expect("valid JSON output");
+    assert_eq!(parsed["entry_point"], "fs_main");
+    assert_eq!(parsed["targets"][0]["language"], "glsl-es300");
+}
+
+#[test]
+fn shader_check_json_failure_emits_structured_json_error() {
+    let dir = TempDir::new().expect("tempdir");
+    let bad = dir.path().join("broken.wgsl");
+    fs::write(&bad, "@fragment fn fs_main() -> @location(0) vec4<f32> { broken( }").unwrap();
+
+    let out = nv_bin()
+        .args(["shader", "check", bad.to_str().unwrap(), "--json"])
+        .output()
+        .expect("run nv shader check --json on invalid shader");
+    assert!(
+        !out.status.success(),
+        "invalid shader must exit non-zero under --json"
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "expected structured JSON error on stdout, parse err: {e}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(parsed["ok"], serde_json::Value::Bool(false));
+    let err_msg = parsed["error"].as_str().expect("error string field");
+    assert!(!err_msg.is_empty(), "error message must be non-empty");
 }

@@ -24,7 +24,7 @@ shader! {
             uCenter: vec2<f32>,
             uWeights: vec3<f32>,
             uMode: i32,
-            uSteps: u32,
+            uSteps: i32,
         };
         @group(0) @binding(0) var<uniform> u: Uniforms;
 
@@ -137,6 +137,108 @@ include_shader! {
     pub struct NestedCardShader;
     path = "tests/shaders/nested/card.wesl";
     targets = [sksl, glsl_es300, wgsl];
+}
+
+shader! {
+    /// Non-SkSL shader exercising typed `u32` uniform setters and bit-preserving storage.
+    pub struct UintUniformShader;
+    source = r#"
+        struct Uniforms {
+            iResolution: vec2<f32>,
+            uSeed: u32,
+            uMask: u32,
+        };
+        @group(0) @binding(0) var<uniform> u: Uniforms;
+
+        @fragment
+        fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+            let uv = pos.xy / max(u.iResolution, vec2<f32>(1.0));
+            let s = f32((u.uSeed ^ u.uMask) & 255u) / 255.0;
+            return vec4<f32>(uv, s, 1.0);
+        }
+    "#;
+    targets = [glsl_es300, wgsl, msl, hlsl, spirv];
+}
+
+shader! {
+    /// Verifies `#[cfg(any())]` gates every emitted item cleanly (struct, builder, impls).
+    #[cfg(any())]
+    pub struct DisabledCfgShader;
+    source = r#"
+        struct Uniforms { uGain: f32 };
+        @group(0) @binding(0) var<uniform> u: Uniforms;
+        @fragment fn fs_main() -> @location(0) vec4<f32> {
+            return vec4<f32>(u.uGain, 0.0, 0.0, 1.0);
+        }
+    "#;
+    targets = [wgsl];
+}
+
+include_shader! {
+    /// Verifies `#[cfg(any())]` also gates `include_shader!` dep_block and generated items.
+    #[cfg(any())]
+    pub struct DisabledCfgIncludeShader;
+    path = "tests/shaders/nested/card.wesl";
+    targets = [wgsl];
+}
+
+shader! {
+    #[allow(dead_code)]
+    struct UnusedAllowedShader;
+    source = r#"
+        struct Uniforms { uGain: f32 };
+        @group(0) @binding(0) var<uniform> u: Uniforms;
+        @fragment fn fs_main() -> @location(0) vec4<f32> {
+            return vec4<f32>(u.uGain, 0.0, 0.0, 1.0);
+        }
+    "#;
+    targets = [wgsl];
+}
+
+shader! {
+    #[allow(dead_code)]
+    #[deprecated(note = "testing deprecated attribute propagation")]
+    struct DeprecatedShader;
+    source = r#"
+        struct Uniforms { uGain: f32 };
+        @group(0) @binding(0) var<uniform> u: Uniforms;
+        @fragment fn fs_main() -> @location(0) vec4<f32> {
+            return vec4<f32>(u.uGain, 0.0, 0.0, 1.0);
+        }
+    "#;
+    targets = [wgsl];
+}
+
+shader! {
+    /// Verifies raw-keyword feature flags (`r#gen`, `box`) and comment-stripped WESL detection.
+    pub struct RawFeatureAndCommentsShader;
+    source = r#"
+        // @if(ignored_comment_flag)
+        /* outer /* @if(also_ignored) */ import ignored::fake; */
+        @fragment
+        fn fs_main() -> @location(0) vec4<f32> {
+            @ if (gen)
+            return vec4<f32>(0.9, 0.1, 0.2, 1.0);
+            @if(!gen)
+            return vec4<f32>(0.1, 0.2, 0.9, 1.0);
+        }
+    "#;
+    targets = [sksl, wgsl];
+    features = [r#gen = true, box = false];
+}
+
+shader! {
+    /// Pure WGSL shader with `@if` / `import` only inside comments must bypass WESL preprocessing.
+    pub struct CommentOnlyWgslShader;
+    source = r#"
+        // @if(not_defined)
+        /* nested /* @if(nope) */ import nonexistent::module; */
+        @fragment
+        fn fs_main() -> @location(0) vec4<f32> {
+            return vec4<f32>(0.2, 0.4, 0.6, 1.0);
+        }
+    "#;
+    targets = [wgsl];
 }
 
 fn assert_marker_traits<T: core::fmt::Debug + Clone + Copy + Default>() {}
@@ -448,4 +550,45 @@ fn no_implicit_prelude_hygiene_builds_valid_view() {
     assert!(view.flags().animate());
     assert!(no_prelude_hygiene::HygieneShader::SKSL.is_some());
     assert!(no_prelude_hygiene::HygieneShader::WGSL.is_some());
+}
+
+#[test]
+fn non_sksl_targets_support_u32_uniforms_with_bit_preserving_setters() {
+    assert!(UintUniformShader::SKSL.is_none());
+    assert!(UintUniformShader::GLSL_ES300.is_some());
+    assert!(UintUniformShader::WGSL.is_some());
+    assert!(UintUniformShader::MSL.is_some());
+    assert!(UintUniformShader::HLSL.is_some());
+    assert!(UintUniformShader::SPIRV.is_some());
+
+    let high_bit: u32 = 0x8000_0001;
+    let mask: u32 = 42;
+    let view = UintUniformShader::view()
+        .u_seed(high_bit)
+        .u_mask(mask)
+        .into_view();
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = view.create(&mut tx);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Shader>(node).expect("uint shader row");
+    let uniforms = store
+        .resource::<ShaderUniforms>(row.uniforms())
+        .expect("uint shader uniforms");
+    assert_eq!(
+        uniforms.get("uSeed"),
+        Some(ShaderUniformValue::Int(high_bit.cast_signed()))
+    );
+    assert_eq!(uniforms.get("uMask"), Some(ShaderUniformValue::Int(42)));
+}
+
+#[test]
+fn raw_keyword_features_and_comment_only_wgsl_detection_work() {
+    let wgsl = RawFeatureAndCommentsShader::WGSL.expect("wgsl");
+    assert!(wgsl.contains("0.9"), "expected @if(gen) branch: {wgsl}");
+    assert!(!wgsl.contains("0.9, 0.2"), "unexpected branch: {wgsl}");
+    assert!(CommentOnlyWgslShader::WGSL.is_some());
 }

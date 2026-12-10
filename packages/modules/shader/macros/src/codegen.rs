@@ -2,7 +2,7 @@
 //! and reflection-generated typed uniform builders.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use nativeview_shader::ShaderLanguage;
 use nativeview_shader_compiler::{CompiledShader, UniformField, UniformFieldKind};
@@ -36,11 +36,33 @@ pub(crate) fn generate_shader_module(
     decl: &ShaderDecl,
     compiled: &CompiledShader,
     dependencies: &[PathBuf],
+    canon_manifest: Option<&Path>,
 ) -> syn::Result<TokenStream> {
     let attrs = &decl.attrs;
     let vis = &decl.vis;
     let struct_ident = &decl.ident;
     let builder_ident = format_ident!("{}Builder", struct_ident);
+
+    let mut cfg_attrs = Vec::new();
+    let mut allow_attrs = Vec::new();
+    let mut expect_attrs = Vec::new();
+    let mut deprecated_attrs = Vec::new();
+    for attr in attrs {
+        if attr.path().is_ident("cfg") {
+            cfg_attrs.push(attr);
+        } else if attr.path().is_ident("allow") {
+            allow_attrs.push(attr);
+        } else if attr.path().is_ident("expect") {
+            expect_attrs.push(attr);
+        } else if attr.path().is_ident("deprecated") {
+            deprecated_attrs.push(attr);
+        }
+    }
+    let allow_deprecated_internal = if deprecated_attrs.is_empty() {
+        quote! {}
+    } else {
+        quote! { #[allow(deprecated)] }
+    };
 
     let src = &compiled.source;
     let sksl_opt = src.for_language(ShaderLanguage::Sksl);
@@ -108,20 +130,16 @@ pub(crate) fn generate_shader_module(
 
     let mut dep_includes = Vec::with_capacity(dependencies.len());
     for dep in dependencies {
-        let Some(dep_str) = dep.to_str() else {
-            return Err(syn::Error::new(
-                struct_ident.span(),
-                format!("non-UTF-8 shader dependency path `{}`", dep.display()),
-            ));
-        };
+        let include_expr = dep_include_tokens(dep, canon_manifest, struct_ident.span())?;
         dep_includes.push(quote! {
-            const _: &[u8] = ::core::include_bytes!(#dep_str);
+            const _: &[u8] = #include_expr;
         });
     }
     let dep_block = if dep_includes.is_empty() {
         quote! {}
     } else {
         quote! {
+            #(#cfg_attrs)*
             const _: () = {
                 #(#dep_includes)*
             };
@@ -142,6 +160,11 @@ pub(crate) fn generate_shader_module(
         #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::default::Default)]
         #vis struct #struct_ident;
 
+        #(#cfg_attrs)*
+        #(#allow_attrs)*
+        #(#expect_attrs)*
+        #(#deprecated_attrs)*
+        #allow_deprecated_internal
         impl #struct_ident {
             /// Pre-compiled SkSL / AGSL fragment shader source, if enabled in `targets`.
             pub const SKSL: ::core::option::Option<&'static str> = #sksl_const;
@@ -178,12 +201,22 @@ pub(crate) fn generate_shader_module(
             }
         }
 
+        #(#cfg_attrs)*
+        #(#allow_attrs)*
+        #(#expect_attrs)*
+        #(#deprecated_attrs)*
+        #allow_deprecated_internal
         #[doc = #builder_doc]
         #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq)]
         #vis struct #builder_ident {
             inner: ::nativeview_shader::ShaderView,
         }
 
+        #(#cfg_attrs)*
+        #(#allow_attrs)*
+        #(#expect_attrs)*
+        #(#deprecated_attrs)*
+        #allow_deprecated_internal
         impl #builder_ident {
             #(#uniform_setters)*
 
@@ -222,6 +255,9 @@ pub(crate) fn generate_shader_module(
             }
         }
 
+        #(#cfg_attrs)*
+        #(#allow_attrs)*
+        #allow_deprecated_internal
         impl ::core::convert::From<#builder_ident> for ::nativeview_shader::ShaderView {
             #[inline]
             fn from(builder: #builder_ident) -> Self {
@@ -229,6 +265,69 @@ pub(crate) fn generate_shader_module(
             }
         }
     })
+}
+
+fn dep_include_tokens(
+    dep: &Path,
+    canon_manifest: Option<&Path>,
+    span: Span,
+) -> syn::Result<TokenStream> {
+    if let Some(manifest) = canon_manifest
+        && let Ok(rel) = dep.strip_prefix(manifest)
+    {
+        let mut parts = Vec::new();
+        for comp in rel.components() {
+            match comp {
+                Component::Normal(os) => {
+                    let Some(seg) = os.to_str() else {
+                        return Err(syn::Error::new(
+                            span,
+                            format!("non-UTF-8 shader dependency path `{}`", dep.display()),
+                        ));
+                    };
+                    parts.push(seg);
+                }
+                Component::CurDir => {}
+                _ => {
+                    parts.clear();
+                    break;
+                }
+            }
+        }
+        if !parts.is_empty() {
+            let rel_unix = parts.join("/");
+            return Ok(quote! {
+                ::core::include_bytes!(::core::concat!(
+                    ::core::env!("CARGO_MANIFEST_DIR"),
+                    "/",
+                    #rel_unix
+                ))
+            });
+        }
+    }
+
+    let Some(raw) = dep.to_str() else {
+        return Err(syn::Error::new(
+            span,
+            format!("non-UTF-8 shader dependency path `{}`", dep.display()),
+        ));
+    };
+    let dep_str = strip_windows_verbatim_drive(raw);
+    Ok(quote! { ::core::include_bytes!(#dep_str) })
+}
+
+fn strip_windows_verbatim_drive(raw: &str) -> &str {
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return rest;
+        }
+    }
+    raw
 }
 
 fn opt_str_tokens(value: Option<&str>) -> TokenStream {
@@ -332,12 +431,16 @@ fn generate_uniform_setters(fields: &[UniformField], span: Span) -> syn::Result<
                 });
             }
             UniformFieldKind::Uint => {
-                let doc = format!("Sets the `{raw_name}` (`u32`) uniform.");
+                let doc = format!(
+                    "Sets the `{raw_name}` (`u32`) uniform.\n\n\
+                     Stored as a bit-preserving two's-complement [`::nativeview_shader::ShaderUniformValue::Int`]; \
+                     `u32` uniforms are not supported on SkSL ES2 targets."
+                );
                 setters.push(quote! {
                     #[doc = #doc]
                     #[inline]
                     pub fn #method_ident(mut self, value: u32) -> Self {
-                        self.inner = self.inner.uniform_int(#raw_name, value as i32);
+                        self.inner = self.inner.uniform_int(#raw_name, value.cast_signed());
                         self
                     }
                 });
@@ -414,7 +517,13 @@ pub(crate) fn camel_to_snake(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::camel_to_snake;
+    use std::path::PathBuf;
+
+    use nativeview_shader_compiler::{CompileOptions, compile_wesl_file};
+    use quote::quote;
+
+    use super::{camel_to_snake, generate_shader_module};
+    use crate::parse::ShaderDecl;
 
     #[test]
     fn camel_to_snake_handles_standard_and_acronym_uniform_names() {
@@ -428,5 +537,50 @@ mod tests {
         assert_eq!(camel_to_snake("already_snake"), "already_snake");
         assert_eq!(camel_to_snake("PascalCaseName"), "pascal_case_name");
         assert_eq!(camel_to_snake("_pad0"), "_pad0");
+    }
+
+    #[test]
+    fn generate_shader_module_emits_manifest_relative_include_bytes_for_every_transitive_wesl_dep() {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let canon_manifest = std::fs::canonicalize(&manifest_dir).expect("canon manifest");
+        let root = canon_manifest.join("tests").join("shaders");
+        let entry = root.join("aurora.wesl");
+
+        let mut opts = CompileOptions::default();
+        opts.features.insert("vivid".to_owned(), true);
+        let out = compile_wesl_file(&entry, &root, &opts).expect("compile aurora.wesl");
+        assert!(
+            out.dependencies.len() >= 3,
+            "expected aurora.wesl + transitive palette & wave imports, got {:?}",
+            out.dependencies
+        );
+
+        let decl: ShaderDecl = syn::parse2(quote! {
+            #[cfg(test)]
+            #[allow(dead_code)]
+            pub struct TestAurora;
+        })
+        .expect("parse decl");
+        let tokens =
+            generate_shader_module(&decl, &out.compiled, &out.dependencies, Some(&canon_manifest))
+                .expect("generate module");
+        let rendered = tokens.to_string();
+
+        assert!(rendered.contains("include_bytes"));
+        assert!(rendered.contains("CARGO_MANIFEST_DIR"));
+        assert!(
+            !rendered.contains(r"\\?\"),
+            "must never emit Windows verbatim prefix: {rendered}"
+        );
+        for expected_rel in [
+            "tests/shaders/aurora.wesl",
+            "tests/shaders/palette/colors.wesl",
+            "tests/shaders/math/waves.wesl",
+        ] {
+            assert!(
+                rendered.contains(expected_rel),
+                "generated tokens missing manifest-relative include_bytes! for `{expected_rel}`:\n{rendered}"
+            );
+        }
     }
 }

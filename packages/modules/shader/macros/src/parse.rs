@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use nativeview_shader_compiler::{CompileOptions, TargetMask};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Attribute, Ident, LitBool, LitStr, Token, Visibility, bracketed};
@@ -221,7 +222,7 @@ struct FeatureEntry {
 
 impl Parse for FeatureEntry {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let name: Ident = input.parse()?;
+        let name = input.call(Ident::parse_any)?;
         let enabled = if input.peek(Token![=]) {
             let _eq: Token![=] = input.parse()?;
             let lit: LitBool = input.parse()?;
@@ -239,7 +240,7 @@ fn parse_feature_list(input: ParseStream<'_>) -> syn::Result<BTreeMap<String, bo
     let entries: Punctuated<FeatureEntry, Token![,]> = Punctuated::parse_terminated(&content)?;
     let mut map = BTreeMap::new();
     for entry in entries {
-        let key = entry.name.to_string();
+        let key = entry.name.unraw().to_string();
         if map.insert(key.clone(), entry.enabled).is_some() {
             return Err(syn::Error::new(
                 entry.name.span(),

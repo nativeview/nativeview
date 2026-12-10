@@ -1,0 +1,5 @@
+error: uniform `timeS` generates setter `time_s`, which collides with built-in builder method `time_s`
+ --> tests/ui/reserved_method_collision.rs:4:16
+  |
+4 |     pub struct ReservedMethodShader;
+  |                ^^^^^^^^^^^^^^^^^^^^

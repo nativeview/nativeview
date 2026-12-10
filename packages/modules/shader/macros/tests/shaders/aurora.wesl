@@ -10,7 +10,7 @@ struct Uniforms {
     uSpeed: f32,
     uMode: i32,
     uWeights: vec3<f32>,
-    uSteps: u32,
+    uSteps: i32,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
