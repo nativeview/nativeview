@@ -413,8 +413,9 @@ final class _PathSink implements NvSvgPictureSink {
       return;
     }
     final clampedOpacity = opacity.clamp(0.0, 1.0);
+    final clampedBlur = blurSigma.isFinite ? blurSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
     final hasOpacity = clampedOpacity < 1.0;
-    final hasBlur = blurSigma > 0.0;
+    final hasBlur = clampedBlur > 0.0;
     _scopes.add(_scopeLayerDirect);
     if (!hasOpacity && !hasBlur) {
       c.save();
@@ -426,8 +427,8 @@ final class _PathSink implements NvSvgPictureSink {
     }
     if (hasBlur) {
       layerPaint.imageFilter = ui.ImageFilter.blur(
-        sigmaX: blurSigma,
-        sigmaY: blurSigma,
+        sigmaX: clampedBlur,
+        sigmaY: clampedBlur,
         tileMode: TileMode.decal,
       );
     }

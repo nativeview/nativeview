@@ -155,7 +155,7 @@ impl<'a> Style<'a> {
             }
             "fill-opacity" => self.fill_opacity = opacity(name, value)?,
             "stroke-opacity" => self.stroke_opacity = opacity(name, value)?,
-            "opacity" => self.opacity *= opacity(name, value)?,
+            "opacity" => self.opacity = opacity(name, value)?,
             "color" => self.color = Some(color(value).ok_or_else(|| invalid(name, value))?),
             "clip-path" => self.clip_path = optional_url_ref(name, value)?,
             "filter" => self.filter = optional_url_ref(name, value)?,

@@ -31,6 +31,9 @@ pub const MAX_SVG_GRADIENT_STOPS: usize = 64;
 pub const MAX_SVG_DASH_PAIRS: usize = 16;
 /// Maximum combined nesting depth of clip and layer scopes in one picture.
 pub const MAX_SVG_SCOPE_DEPTH: usize = 32;
+/// Maximum Gaussian blur or drop-shadow standard deviation (`stdDeviation`) accepted in a flat
+/// `nv.res.svg_picture` stream (bounds blur kernel radii against GPU/CPU DoS).
+pub const MAX_SVG_FILTER_SIGMA: f32 = 256.0;
 
 /// Gradient slot discriminant targeting a shape's fill paint.
 pub const GRADIENT_SLOT_FILL: u32 = 0;

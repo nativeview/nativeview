@@ -7,22 +7,35 @@ use roxmltree::Node;
 use super::geometry::{build_geometry_path, cmd_coords, transform_path};
 use super::values::{color, invalid, length, number_list, opacity, transform};
 use super::{is_svg, SvgMarkupError, SVG_NS, XLINK_NS};
+use crate::desc::MAX_SVG_FILTER_SIGMA;
 use crate::gradient::{Affine2D, DropShadow, LayerEffect};
 use crate::path_parser::coord_valid;
 use crate::shape::{FillRule, VectorPathCmd};
 use crate::{ColorRgba, MAX_SVG_CMDS};
+
+/// Result of resolving a referenced `<clipPath>` element.
+pub(super) enum ResolvedClip {
+    /// Non-empty clipping path in `viewBox` space.
+    Path(Vec<VectorPathCmd>, FillRule),
+    /// Referenced `<clipPath>` has no visible geometry and clips out its entire target.
+    Empty,
+}
+
+fn norm_zero(v: f32) -> f32 {
+    if v == 0.0 { 0.0 } else { v }
+}
 
 fn node_href<'a>(node: Node<'a, 'a>) -> Option<&'a str> {
     node.attribute("href")
         .or_else(|| node.attribute((XLINK_NS, "href")))
 }
 
-/// Resolves `clip-path="url(#id)"` into `(path_cmds, fill_rule)` in `viewBox` space.
+/// Resolves `clip-path="url(#id)"` into [`ResolvedClip`] in `viewBox` space.
 pub(super) fn resolve_clip_path<'a>(
     id: &str,
     by_id: &HashMap<&'a str, Node<'a, 'a>>,
     element_transform: Affine2D,
-) -> Result<Option<(Vec<VectorPathCmd>, FillRule)>, SvgMarkupError> {
+) -> Result<ResolvedClip, SvgMarkupError> {
     let target = *by_id
         .get(id)
         .ok_or_else(|| invalid("clip-path", &format!("url(#{id})")))?;
@@ -44,9 +57,9 @@ pub(super) fn resolve_clip_path<'a>(
         return Err(SvgMarkupError::TooLarge);
     }
     if out.is_empty() {
-        Ok(None)
+        Ok(ResolvedClip::Empty)
     } else {
-        Ok(Some((out, fill_rule)))
+        Ok(ResolvedClip::Path(out, fill_rule))
     }
 }
 
@@ -160,13 +173,14 @@ fn collect_clip_node<'a>(
     }
 }
 
-/// Resolves `filter="url(#id)"` containing `<feGaussianBlur>` and/or `<feDropShadow>`.
+/// Resolves `filter="url(#id)"` containing `<feGaussianBlur>` and/or `<feDropShadow>` into
+/// innermost-first [`LayerEffect`]s preserving primitive execution order.
 pub(super) fn resolve_filter<'a>(
     id: &str,
     by_id: &HashMap<&'a str, Node<'a, 'a>>,
     element_transform: Affine2D,
     inherited_color: Option<ColorRgba>,
-) -> Result<Option<LayerEffect>, SvgMarkupError> {
+) -> Result<Vec<LayerEffect>, SvgMarkupError> {
     let target = *by_id
         .get(id)
         .ok_or_else(|| invalid("filter", &format!("url(#{id})")))?;
@@ -184,8 +198,7 @@ pub(super) fn resolve_filter<'a>(
             })?
     };
 
-    let mut blur_sigma = 0.0f32;
-    let mut drop_shadow: Option<DropShadow> = None;
+    let mut layers: Vec<LayerEffect> = Vec::new();
 
     for child in target.children().filter(Node::is_element) {
         if !matches!(child.tag_name().namespace(), None | Some(SVG_NS)) {
@@ -195,11 +208,23 @@ pub(super) fn resolve_filter<'a>(
         match tag {
             "feGaussianBlur" => {
                 let sigma = parse_std_deviation(child.attribute("stdDeviation"), 0.0)?;
-                let scaled = sigma * scale;
-                if !coord_valid(scaled) {
+                let scaled = norm_zero(sigma * scale);
+                if !scaled.is_finite() || scaled < 0.0 || scaled > MAX_SVG_FILTER_SIGMA {
                     return Err(SvgMarkupError::CoordinateOutOfRange);
                 }
-                blur_sigma = blur_sigma.max(scaled);
+                if scaled > 0.0 {
+                    if let Some(last) = layers.last_mut()
+                        && last.drop_shadow.is_none()
+                    {
+                        let combined = last.blur_sigma.hypot(scaled);
+                        if !combined.is_finite() || combined > MAX_SVG_FILTER_SIGMA {
+                            return Err(SvgMarkupError::CoordinateOutOfRange);
+                        }
+                        last.blur_sigma = combined;
+                    } else {
+                        layers.push(LayerEffect::blur(scaled));
+                    }
+                }
             }
             "feDropShadow" => {
                 let dx = child.attribute("dx").map_or(Ok(2.0), |v| length("dx", v))?;
@@ -236,17 +261,32 @@ pub(super) fn resolve_filter<'a>(
                     }
                 }
                 let a = (f32::from(flood_color.a) * flood_opacity).round() as u8;
-                let (sdx, sdy, ssigma) = (dx * scale, dy * scale, sigma * scale);
-                if !coord_valid(sdx) || !coord_valid(sdy) || !coord_valid(ssigma) {
+                let sdx = norm_zero(element_transform.a * dx + element_transform.c * dy);
+                let sdy = norm_zero(element_transform.b * dx + element_transform.d * dy);
+                let ssigma = norm_zero(sigma * scale);
+                if !coord_valid(sdx)
+                    || !coord_valid(sdy)
+                    || !ssigma.is_finite()
+                    || ssigma < 0.0
+                    || ssigma > MAX_SVG_FILTER_SIGMA
+                {
                     return Err(SvgMarkupError::CoordinateOutOfRange);
                 }
                 if a > 0 {
-                    drop_shadow = Some(DropShadow {
+                    let sh = DropShadow {
                         dx: sdx,
                         dy: sdy,
                         sigma: ssigma,
                         color: ColorRgba { a, ..flood_color },
-                    });
+                    };
+                    if let Some(last) = layers.last_mut()
+                        && last.drop_shadow.is_none()
+                    {
+                        // `LayerEffect` executes `blur -> drop_shadow`, so a preceding blur merges cleanly.
+                        last.drop_shadow = Some(sh);
+                    } else {
+                        layers.push(LayerEffect::drop_shadow(sh));
+                    }
                 }
             }
             "title" | "desc" | "metadata" => {}
@@ -254,12 +294,7 @@ pub(super) fn resolve_filter<'a>(
         }
     }
 
-    let effect = LayerEffect {
-        opacity: 1.0,
-        blur_sigma,
-        drop_shadow,
-    };
-    Ok(effect.is_active().then_some(effect))
+    Ok(layers)
 }
 
 fn parse_std_deviation(raw: Option<&str>, default: f32) -> Result<f32, SvgMarkupError> {

@@ -326,8 +326,10 @@ void compositeSvgShadowLayer(Canvas parent, SvgShadowLayer layer, {required bool
     try {
       // SVG filter order: blur -> drop_shadow -> opacity.
       // Convolution of two Gaussians with sigmas s1, s2 is a single Gaussian with sqrt(s1^2 + s2^2).
+      final blurSigma = layer.blurSigma.isFinite ? layer.blurSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
+      final shadowSigma = layer.shadowSigma.isFinite ? layer.shadowSigma.clamp(0.0, nvSvgMaxFilterSigma) : 0.0;
       final effectiveShadowSigma =
-          math.sqrt(layer.blurSigma * layer.blurSigma + layer.shadowSigma * layer.shadowSigma);
+          math.sqrt(blurSigma * blurSigma + shadowSigma * shadowSigma).clamp(0.0, nvSvgMaxFilterSigma);
       final tintFilter = ColorFilter.mode(nvColor(layer.shadowColor), BlendMode.srcIn);
       final shadowPaint = Paint();
       if (effectiveShadowSigma > 0.0) {
@@ -350,13 +352,13 @@ void compositeSvgShadowLayer(Canvas parent, SvgShadowLayer layer, {required bool
       parent.restore();
       parent.restore();
 
-      if (layer.blurSigma > 0.0) {
+      if (blurSigma > 0.0) {
         parent.saveLayer(
           null,
           Paint()
             ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: layer.blurSigma,
-              sigmaY: layer.blurSigma,
+              sigmaX: blurSigma,
+              sigmaY: blurSigma,
               tileMode: TileMode.decal,
             ),
         );

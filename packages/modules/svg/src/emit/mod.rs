@@ -317,16 +317,33 @@ pub(super) fn write_filter_def(
     };
     let pad_x = blur_pad + shadow_pad_x;
     let pad_y = blur_pad + shadow_pad_y;
+    let clamp_bound = |v: f64| -> f32 {
+        if v.is_finite() {
+            v.clamp(-f64::from(MAX_SVG_COORD_ABS), f64::from(MAX_SVG_COORD_ABS)) as f32
+        } else if v.is_sign_negative() {
+            -MAX_SVG_COORD_ABS
+        } else if v.is_sign_positive() {
+            MAX_SVG_COORD_ABS
+        } else {
+            0.0
+        }
+    };
+    let x0 = clamp_bound(f64::from(vx) - f64::from(pad_x));
+    let x1 = clamp_bound(f64::from(vx) + f64::from(vw) + f64::from(pad_x));
+    let y0 = clamp_bound(f64::from(vy) - f64::from(pad_y));
+    let y1 = clamp_bound(f64::from(vy) + f64::from(vh) + f64::from(pad_y));
+    let fw = (x1 - x0).max(vw);
+    let fh = (y1 - y0).max(vh);
     out.push_str("<filter id=\"");
     write_id(prefix, 'f', idx, out);
     out.push_str("\" filterUnits=\"userSpaceOnUse\" x=\"");
-    write_f32(out, sanitize_coord(vx - pad_x));
+    write_f32(out, x0);
     out.push_str("\" y=\"");
-    write_f32(out, sanitize_coord(vy - pad_y));
+    write_f32(out, y0);
     out.push_str("\" width=\"");
-    write_f32(out, sanitize_coord(vw + pad_x * 2.0));
+    write_f32(out, fw);
     out.push_str("\" height=\"");
-    write_f32(out, sanitize_coord(vh + pad_y * 2.0));
+    write_f32(out, fh);
     out.push_str("\" color-interpolation-filters=\"sRGB\">");
     if effect.blur_sigma > 0.0 && effect.blur_sigma.is_finite() {
         out.push_str("<feGaussianBlur stdDeviation=\"");

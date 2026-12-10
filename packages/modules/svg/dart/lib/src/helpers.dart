@@ -13,6 +13,7 @@ const Key64 svgPictureResourceKind = SvgTable.pictureResourceKind;
 const int nvSvgMaxGradientStops = 64;
 const int nvSvgMaxDashPairs = 16;
 const int nvSvgMaxScopeDepth = 32;
+const double nvSvgMaxFilterSigma = 256.0;
 const int nvSvgGradientSlotFill = 0;
 const int nvSvgGradientSlotStroke = 1;
 const int nvSvgSpreadPad = 0;

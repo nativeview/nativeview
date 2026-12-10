@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 264" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 276" fill="none">
   <defs>
     <!-- Grounding studio shadow under machined titanium plateau -->
-    <filter id="chassisShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="chassisShadow" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#000000" flood-opacity="0.72"/>
     </filter>
     <!-- Soft grounding shadow under elevated anodized titanium lens bezels -->
-    <filter id="lensShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="lensShadow" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="6" stdDeviation="5.5" flood-color="#000000" flood-opacity="0.78"/>
     </filter>
     <!-- Subtle shadow under True Tone flash & LiDAR bezels -->
-    <filter id="opticShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="opticShadow" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.65"/>
     </filter>
 

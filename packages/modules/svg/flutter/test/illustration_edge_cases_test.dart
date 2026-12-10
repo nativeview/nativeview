@@ -171,4 +171,22 @@ void main() {
     final uPx = await _rasterizeOnBlack(100, 100, unbalanced);
     expect(pixelAt(uPx, 100, 40, 40).$2, greaterThan(150));
   });
+
+  test('extreme blur and shadow sigmas clamp safely to nvSvgMaxFilterSigma', () async {
+    final hugeBlur = (SvgStreamBuilder(60, 60)
+          ..pushLayer(blurSigma: 1e6)
+          ..rect(15, 15, 30, 30)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(255, 0, 0))
+          ..popLayer())
+        .build();
+    final hugeShadow = (SvgStreamBuilder(60, 60)
+          ..pushLayer(blurSigma: 1e6, shadowDx: 4, shadowDy: 4, shadowSigma: 1e6, shadowColor: packRgba(0, 255, 0))
+          ..rect(15, 15, 30, 30)
+          ..paintPath(flags: nvSvgPaintFill, fill: packRgba(255, 0, 0))
+          ..popLayer())
+        .build();
+    // Must complete without DoS/exception and leave canvas save stack balanced.
+    expect((await _rasterizeOnBlack(60, 60, hugeBlur)).length, 60 * 60 * 4);
+    expect((await _rasterizeOnBlack(60, 60, hugeShadow)).length, 60 * 60 * 4);
+  });
 }

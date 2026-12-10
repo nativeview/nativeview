@@ -6,6 +6,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod color_matrix;
 mod filter;
 mod lower;
 mod paint;

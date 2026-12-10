@@ -5,14 +5,16 @@ use nativeview_codec::validate_flat_op_bit_flags;
 use nativeview_store::MAX_RESOURCE_WORDS;
 
 use crate::desc::{
-    op_payload_words, GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS,
-    MAX_SVG_SCOPE_DEPTH, OP_BEGIN_LINEAR_GRADIENT, OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO,
-    OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO, OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER,
-    OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO, OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR,
-    PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT, PAINT_FLAG_BITS, PAINT_STROKE,
-    PAINT_STROKE_CAP_BUTT, PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR,
-    PAINT_STROKE_GRADIENT, PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER,
+    op_payload_words, GRADIENT_SLOT_FILL, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA,
+    MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH, OP_BEGIN_LINEAR_GRADIENT,
+    OP_BEGIN_RADIAL_GRADIENT, OP_CLOSE, OP_CUBIC_TO, OP_GRADIENT_STOP, OP_LINE_TO, OP_MOVE_TO,
+    OP_PAINT_PATH, OP_POP_CLIP, OP_POP_LAYER, OP_PUSH_CLIP, OP_PUSH_LAYER, OP_QUAD_TO,
+    OP_STROKE_DASH_OFFSET, OP_STROKE_DASH_PAIR, PAINT_FILL, PAINT_FILL_CURRENT_COLOR,
+    PAINT_FILL_GRADIENT, PAINT_FLAG_BITS, PAINT_STROKE, PAINT_STROKE_CAP_BUTT,
+    PAINT_STROKE_CAP_SQUARE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT,
+    PAINT_STROKE_JOIN_BEVEL, PAINT_STROKE_JOIN_MITER,
 };
+use crate::path_parser::MAX_SVG_COORD_ABS;
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
 use super::{HASHED_FROM, HEADER_WORDS, SVG_PICTURE_KIND};
@@ -362,7 +364,14 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedS
                 let shadow_dy = f32::from_bits(sdy_bits);
                 let shadow_sigma = f32::from_bits(ssigma_bits);
                 let shadow_a = (scolor >> 24) as u8;
-                if opacity > 1.0 {
+                if opacity > 1.0
+                    || blur_sigma > MAX_SVG_FILTER_SIGMA
+                    || shadow_sigma > MAX_SVG_FILTER_SIGMA
+                    || shadow_dx < -MAX_SVG_COORD_ABS
+                    || shadow_dx > MAX_SVG_COORD_ABS
+                    || shadow_dy < -MAX_SVG_COORD_ABS
+                    || shadow_dy > MAX_SVG_COORD_ABS
+                {
                     return None;
                 }
                 if !(opacity < 1.0 || blur_sigma > 0.0 || shadow_a > 0) {

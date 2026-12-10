@@ -353,3 +353,93 @@ fn adversarial_sizes_and_mutations_never_panic() {
         }
     }
 }
+
+#[test]
+fn filter_drop_shadow_offset_respects_rotation_and_primitive_order() {
+    // 1. 90° rotation transforms feDropShadow (dx=4, dy=0) via linear matrix -> (0, 4).
+    let rotated = parse(
+        r##"<defs>
+            <filter id="ds"><feDropShadow dx="4" dy="0" stdDeviation="2" flood-color="#000"/></filter>
+        </defs>
+        <g transform="rotate(90)" filter="url(#ds)"><rect x="0" y="0" width="8" height="8" fill="#f00"/></g>"##,
+    )
+    .expect("rotated drop shadow");
+    let items = rotated.items();
+    let [nativeview_svg::SvgItem::Layer { effect, .. }] = items.as_ref() else {
+        panic!("expected single Layer, got {:?}", items);
+    };
+    let sh = effect.drop_shadow.expect("drop shadow");
+    assert!(sh.dx.abs() < 1e-4 && (sh.dy - 4.0).abs() < 1e-4, "got ({}, {})", sh.dx, sh.dy);
+    assert!((sh.sigma - 2.0).abs() < 1e-4);
+
+    // 2. Repeated <feGaussianBlur> combines in quadrature (hypot(3, 4) == 5, not max == 4).
+    let quad = parse(
+        r##"<defs>
+            <filter id="b"><feGaussianBlur stdDeviation="3"/><feGaussianBlur stdDeviation="4"/></filter>
+        </defs>
+        <rect x="2" y="2" width="10" height="10" fill="#f00" filter="url(#b)"/>"##,
+    )
+    .expect("quadrature blur");
+    let q_items = quad.items();
+    let [nativeview_svg::SvgItem::Layer { effect: q_eff, .. }] = q_items.as_ref() else {
+        panic!("expected single blur Layer, got {:?}", q_items);
+    };
+    assert!((q_eff.blur_sigma - 5.0).abs() < 1e-4, "got {}", q_eff.blur_sigma);
+
+    // 3. <feDropShadow> followed by <feGaussianBlur> nests outer blur around inner drop shadow.
+    let nested = parse(
+        r##"<defs>
+            <filter id="sb">
+                <feDropShadow dx="2" dy="3" stdDeviation="1" flood-color="#000"/>
+                <feGaussianBlur stdDeviation="2.5"/>
+            </filter>
+        </defs>
+        <g filter="url(#sb)"><rect x="2" y="2" width="10" height="10" fill="#0f0"/></g>"##,
+    )
+    .expect("drop_shadow -> blur");
+    let n_items = nested.items();
+    let [nativeview_svg::SvgItem::Layer { effect: outer, children }] = n_items.as_ref() else {
+        panic!("expected outer Layer, got {:?}", n_items);
+    };
+    assert!((outer.blur_sigma - 2.5).abs() < 1e-4 && outer.drop_shadow.is_none());
+    let [nativeview_svg::SvgItem::Layer { effect: inner, .. }] = children.as_ref() else {
+        panic!("expected inner Layer, got {:?}", children);
+    };
+    assert_eq!(inner.blur_sigma, 0.0);
+    let inner_sh = inner.drop_shadow.expect("inner drop shadow");
+    assert!((inner_sh.dx - 2.0).abs() < 1e-4 && (inner_sh.dy - 3.0).abs() < 1e-4);
+}
+
+#[test]
+fn empty_clip_path_clips_out_entire_target() {
+    for body in [
+        r##"<defs><clipPath id="e"/></defs><rect x="0" y="0" width="10" height="10" clip-path="url(#e)"/>"##,
+        r##"<defs><clipPath id="e"/></defs><g clip-path="url(#e)"><rect x="0" y="0" width="10" height="10"/></g>"##,
+        r##"<defs><clipPath id="e"/><rect id="r" x="0" y="0" width="10" height="10"/></defs><use href="#r" clip-path="url(#e)"/>"##,
+    ] {
+        let pic = parse(body).expect("empty clipPath must parse");
+        assert_eq!(pic.shape_count(), 0, "empty clipPath must emit zero shapes: {body}");
+        assert!(pic.items().is_empty(), "empty clipPath must emit zero items: {body}");
+    }
+    let root_clipped = SvgPicture::from_markup(&format!(
+        r#"<svg {NS} viewBox="0 0 24 24" clip-path="url(#e)"><defs><clipPath id="e"/></defs><rect width="10" height="10"/></svg>"#
+    ))
+    .expect("root empty clipPath");
+    assert_eq!(root_clipped.shape_count(), 0);
+}
+
+#[test]
+fn inline_style_opacity_overrides_opacity_attribute() {
+    // Shape: style="opacity: 0.8" overrides opacity="0.5" -> alpha = round(255 * 0.8) = 204 (not 102).
+    let shape = one(r##"<rect x="0" y="0" width="10" height="10" fill="#ff0000" opacity="0.5" style="opacity: 0.8"/>"##);
+    assert_eq!(shape.fill, fixed(ColorRgba::rgba(255, 0, 0, 204)));
+
+    // Group: style="opacity: 0.8" overrides opacity="0.5" on the isolated Layer.
+    let grp = parse(r##"<g opacity="0.5" style="opacity: 0.8"><rect x="0" y="0" width="10" height="10" fill="#ff0000"/></g>"##)
+        .expect("group style opacity override");
+    let items = grp.items();
+    let [nativeview_svg::SvgItem::Layer { effect, .. }] = items.as_ref() else {
+        panic!("expected Layer, got {:?}", items);
+    };
+    assert!((effect.opacity - 0.8).abs() < 1e-4, "got {}", effect.opacity);
+}

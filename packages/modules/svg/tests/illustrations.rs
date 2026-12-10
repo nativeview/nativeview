@@ -9,9 +9,9 @@ use nativeview_svg::{
     Affine2D, ColorRgba, DropShadow, FillRule, Gradient, GradientStop, LayerEffect,
     LinearGradient, Paint, RadialGradient, SpreadMethod, StrokeCap, StrokeDash, StrokeJoin,
     SvgItem, SvgPicture, SvgStreamOp, VectorPathCmd, VectorShape, GRADIENT_SLOT_FILL,
-    GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_GRADIENT_STOPS, MAX_SVG_SCOPE_DEPTH,
-    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT, PAINT_STROKE,
-    PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT, SPREAD_PAD, SPREAD_REPEAT,
+    GRADIENT_SLOT_STROKE, MAX_SVG_DASH_PAIRS, MAX_SVG_FILTER_SIGMA, MAX_SVG_GRADIENT_STOPS,
+    MAX_SVG_SCOPE_DEPTH, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_FILL_GRADIENT,
+    PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR, PAINT_STROKE_GRADIENT, SPREAD_PAD, SPREAD_REPEAT,
 };
 
 const OP_MOVE_TO: u32 = 1;
@@ -352,6 +352,23 @@ fn adversarial_validation_rejects_every_malformed_extended_stream() {
         assert!(!SvgPicture::validate(&build_raw(2, &bad_shadow_dx)));
         let bad_shadow_rgb = [OP_PUSH_LAYER, f(0.5), f(0.0), f(0.0), f(0.0), f(0.0), 0x0000_00FF, OP_POP_LAYER];
         assert!(!SvgPicture::validate(&build_raw(2, &bad_shadow_rgb)));
+
+        // Upper-bound DoS guards on PushLayer filter sigmas and shadow offsets.
+        let ok_max_sigma = [
+            OP_PUSH_LAYER, f(1.0), f(MAX_SVG_FILTER_SIGMA),
+            f(1.0e7), f(-1.0e7), f(MAX_SVG_FILTER_SIGMA), 0xFF00_0000, OP_POP_LAYER,
+        ];
+        assert!(SvgPicture::validate(&build_raw(2, &ok_max_sigma)));
+        for bad in [
+            [OP_PUSH_LAYER, f(1.0), f(MAX_SVG_FILTER_SIGMA + 1.0), f(0.0), f(0.0), f(0.0), 0, OP_POP_LAYER],
+            [OP_PUSH_LAYER, f(1.0), f(f32::MAX), f(0.0), f(0.0), f(0.0), 0, OP_POP_LAYER],
+            [OP_PUSH_LAYER, f(1.0), f(0.0), f(0.0), f(0.0), f(MAX_SVG_FILTER_SIGMA + 1.0), 0xFF00_0000, OP_POP_LAYER],
+            [OP_PUSH_LAYER, f(1.0), f(0.0), f(1.0e7 + 1.0), f(0.0), f(1.0), 0xFF00_0000, OP_POP_LAYER],
+            [OP_PUSH_LAYER, f(1.0), f(0.0), f(-1.0e7 - 1.0), f(0.0), f(1.0), 0xFF00_0000, OP_POP_LAYER],
+            [OP_PUSH_LAYER, f(1.0), f(0.0), f(0.0), f(f32::MAX), f(1.0), 0xFF00_0000, OP_POP_LAYER],
+        ] {
+            assert!(!SvgPicture::validate(&build_raw(2, &bad)), "oversized PushLayer params must fail");
+        }
     }
 
     // 8. Dash invariants: zero-length dash, > 16 pairs, dash without stroke, offset without pairs, duplicate offset.
@@ -463,6 +480,28 @@ fn inline_svg_defs_emission_and_prefix_scoping() {
     let op_html = op_only.to_inline_svg_html(24.0, 24.0, None);
     assert!(!op_html.contains("<defs>"), "{op_html}");
     assert!(op_html.contains("<g opacity=\"0.5\">"), "{op_html}");
+
+    // Extreme filter padding clamps endpoints independently so `[vx, vx + vw]` always stays covered.
+    let huge_pad = SvgPicture::from_items(
+        (100.0, 200.0, 50.0, 60.0),
+        vec![SvgItem::Layer {
+            effect: LayerEffect::drop_shadow(DropShadow {
+                dx: 1.0e7,
+                dy: 1.0e7,
+                sigma: 200.0,
+                color: ColorRgba::BLACK,
+            }),
+            children: Arc::from([SvgItem::Shape(VectorShape::filled(
+                rect_cmds(100.0, 200.0, 50.0, 60.0),
+                ColorRgba::BLACK,
+            ))]),
+        }],
+    );
+    let huge_html = huge_pad.to_inline_svg_html(50.0, 60.0, None);
+    assert!(
+        huge_html.contains("filterUnits=\"userSpaceOnUse\" x=\"-10000000\" y=\"-10000000\" width=\"20000000\" height=\"20000000\""),
+        "clamped filter box must cover full [-1e7, +1e7] range around viewBox: {huge_html}"
+    );
 }
 
 #[cfg(feature = "markup")]

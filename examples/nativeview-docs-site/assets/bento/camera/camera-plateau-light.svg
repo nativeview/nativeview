@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 264" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 276" fill="none">
   <defs>
     <!-- Soft Apple Keynote studio grounding shadow on light ceramic surface -->
-    <filter id="chassisShadowLight" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="chassisShadowLight" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.22"/>
     </filter>
     <!-- Crisp elevated shadow under natural silver titanium lens bezels -->
-    <filter id="lensShadowLight" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="lensShadowLight" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.28"/>
     </filter>
     <!-- Subtle depth shadow under flash & LiDAR bezels -->
-    <filter id="opticShadowLight" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+    <filter id="opticShadowLight" x="0" y="0" width="320" height="276" filterUnits="userSpaceOnUse">
       <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.22"/>
     </filter>
 

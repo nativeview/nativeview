@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use self::defs::{resolve_clip_path, resolve_filter};
+use self::defs::{resolve_clip_path, resolve_filter, ResolvedClip};
 use self::geometry::{build_geometry_path, cmd_coords, stroke_joins, transform_path};
 use self::gradient::{path_bbox, resolve_gradient, ResolvedGradient};
 use self::style::Style;
@@ -143,13 +143,15 @@ impl SvgPicture {
             return Ok(Self::new(vb, Vec::new()));
         }
         let mut items = Vec::new();
-        let (clip, layer, added_scopes) = builder.resolve_scope_wrappers(&style, 0)?;
+        let Some((clip, layers, added_scopes)) = builder.resolve_scope_wrappers(&style, 0)? else {
+            return Ok(Self::new(vb, Vec::new()));
+        };
         let mut child_style = style;
         child_style.opacity = 1.0;
         child_style.clip_path = None;
         child_style.filter = None;
         builder.element_children(root, &child_style, 0, added_scopes, &mut items)?;
-        let items = wrap_items(items, clip, layer);
+        let items = wrap_items(items, clip, layers);
         if items.iter().all(|it| matches!(it, SvgItem::Shape(_))) {
             let shapes: Vec<VectorShape> = items
                 .into_iter()
@@ -186,16 +188,18 @@ fn view_box(root: Node<'_, '_>) -> Result<(f32, f32, f32, f32), SvgMarkupError> 
 fn wrap_items(
     mut children: Vec<SvgItem>,
     clip: Option<(Vec<VectorPathCmd>, FillRule)>,
-    layer: Option<LayerEffect>,
+    layers: Vec<LayerEffect>,
 ) -> Vec<SvgItem> {
     if children.is_empty() {
         return children;
     }
-    if let Some(effect) = layer {
-        children = vec![SvgItem::Layer {
-            effect,
-            children: Arc::from(children),
-        }];
+    for effect in layers {
+        if effect.is_active() {
+            children = vec![SvgItem::Layer {
+                effect,
+                children: Arc::from(children),
+            }];
+        }
     }
     if let Some((path, fill_rule)) = clip {
         children = vec![SvgItem::Clip {
@@ -217,33 +221,41 @@ struct Builder<'a> {
 
 type ScopeWrappers = (
     Option<(Vec<VectorPathCmd>, FillRule)>,
-    Option<LayerEffect>,
+    Vec<LayerEffect>,
     usize,
 );
 
 impl<'a> Builder<'a> {
+    /// Resolves `clip-path`, `filter`, and `opacity` wrappers for a container element.
+    /// Returns `Ok(None)` when an empty `<clipPath/>` clips out the entire target.
     fn resolve_scope_wrappers(
         &self,
         style: &Style<'a>,
         scope_depth: usize,
-    ) -> Result<ScopeWrappers, SvgMarkupError> {
+    ) -> Result<Option<ScopeWrappers>, SvgMarkupError> {
         let clip = match style.clip_path {
-            Some(id) => resolve_clip_path(id, &self.by_id, style.transform)?,
+            Some(id) => match resolve_clip_path(id, &self.by_id, style.transform)? {
+                ResolvedClip::Empty => return Ok(None),
+                ResolvedClip::Path(path, rule) => Some((path, rule)),
+            },
             None => None,
         };
-        let mut layer = match style.filter {
+        let mut layers = match style.filter {
             Some(id) => resolve_filter(id, &self.by_id, style.transform, style.color)?,
-            None => None,
+            None => Vec::new(),
         };
         if style.opacity < 1.0 {
-            let eff = layer.get_or_insert(LayerEffect::default());
-            eff.opacity = (eff.opacity * style.opacity).clamp(0.0, 1.0);
+            if let Some(outer) = layers.last_mut() {
+                outer.opacity = (outer.opacity * style.opacity).clamp(0.0, 1.0);
+            } else {
+                layers.push(LayerEffect::opacity(style.opacity));
+            }
         }
-        let added = usize::from(clip.is_some()) + usize::from(layer.is_some());
+        let added = usize::from(clip.is_some()) + layers.len();
         if scope_depth + added > MAX_SVG_SCOPE_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
-        Ok((clip, layer, added))
+        Ok(Some((clip, layers, added)))
     }
 
     fn element_children(
@@ -294,10 +306,12 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         if name == "g" {
-            let (clip, layer, added) = self.resolve_scope_wrappers(&s, scope_depth)?;
+            let Some((clip, layers, added)) = self.resolve_scope_wrappers(&s, scope_depth)? else {
+                return Ok(());
+            };
             let mut group_items = Vec::new();
             self.element_children(child, &s, depth + 1, scope_depth + added, &mut group_items)?;
-            out.extend(wrap_items(group_items, clip, layer));
+            out.extend(wrap_items(group_items, clip, layers));
         } else if name == "use" {
             let href = child
                 .attribute("href")
@@ -314,10 +328,12 @@ impl<'a> Builder<'a> {
             if tx != 0.0 || ty != 0.0 {
                 s.transform = s.transform * Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty);
             }
-            let (clip, layer, added) = self.resolve_scope_wrappers(&s, scope_depth)?;
+            let Some((clip, layers, added)) = self.resolve_scope_wrappers(&s, scope_depth)? else {
+                return Ok(());
+            };
             let mut use_items = Vec::new();
             self.visit_element(target, &s, depth + 1, scope_depth + added, &mut use_items)?;
-            out.extend(wrap_items(use_items, clip, layer));
+            out.extend(wrap_items(use_items, clip, layers));
         } else {
             self.shape(child, name, &s, scope_depth, out)?;
         }
@@ -340,12 +356,12 @@ impl<'a> Builder<'a> {
 
         let has_fill_paint = name != "line" && !matches!(s.fill, PaintValue::None);
         let has_stroke_paint = !matches!(s.stroke, PaintValue::None) && s.stroke_width > 0.0;
-        let filter_effect = match s.filter {
+        let mut filter_layers = match s.filter {
             Some(id) => resolve_filter(id, &self.by_id, s.transform, s.color)?,
-            None => None,
+            None => Vec::new(),
         };
         let needs_layer_for_opacity =
-            s.opacity < 1.0 && (filter_effect.is_some() || (has_fill_paint && has_stroke_paint));
+            s.opacity < 1.0 && (!filter_layers.is_empty() || (has_fill_paint && has_stroke_paint));
         let fold_opacity = if needs_layer_for_opacity {
             1.0
         } else {
@@ -458,26 +474,27 @@ impl<'a> Builder<'a> {
         {
             return Err(SvgMarkupError::CoordinateOutOfRange);
         }
+        let clip = match s.clip_path {
+            Some(id) => match resolve_clip_path(id, &self.by_id, s.transform)? {
+                ResolvedClip::Empty => return Ok(()),
+                ResolvedClip::Path(path, rule) => Some((path, rule)),
+            },
+            None => None,
+        };
         self.cmds += path.len();
         self.shape_count += 1;
         if self.shape_count > MAX_SVG_SHAPES || self.cmds > MAX_SVG_CMDS {
             return Err(SvgMarkupError::TooLarge);
         }
 
-        let clip = match s.clip_path {
-            Some(id) => resolve_clip_path(id, &self.by_id, s.transform)?,
-            None => None,
-        };
-        let layer = if needs_layer_for_opacity || filter_effect.is_some() {
-            let mut eff = filter_effect.unwrap_or_default();
-            if needs_layer_for_opacity {
-                eff.opacity = (eff.opacity * s.opacity).clamp(0.0, 1.0);
+        if needs_layer_for_opacity {
+            if let Some(outer) = filter_layers.last_mut() {
+                outer.opacity = (outer.opacity * s.opacity).clamp(0.0, 1.0);
+            } else {
+                filter_layers.push(LayerEffect::opacity(s.opacity));
             }
-            eff.is_active().then_some(eff)
-        } else {
-            None
-        };
-        let added = usize::from(clip.is_some()) + usize::from(layer.is_some());
+        }
+        let added = usize::from(clip.is_some()) + filter_layers.len();
         if scope_depth + added > MAX_SVG_SCOPE_DEPTH {
             return Err(SvgMarkupError::TooLarge);
         }
@@ -494,7 +511,7 @@ impl<'a> Builder<'a> {
             stroke_gradient,
             stroke_dash,
         });
-        out.extend(wrap_items(vec![item], clip, layer));
+        out.extend(wrap_items(vec![item], clip, filter_layers));
         Ok(())
     }
 }
