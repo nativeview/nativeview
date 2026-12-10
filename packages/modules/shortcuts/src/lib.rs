@@ -1,17 +1,17 @@
-//! Declarative, priority-scoped keyboard shortcuts (`nv.shortcuts`) for
+//! Declarative, priority-scoped keyboard shortcuts for
 //! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-shortcuts` provides a sparse 1-word [`Shortcuts`] table attached only to root
-//! shortcut providers (`0 B` on all other nodes), a flat [`ShortcutBindings`] word-buffer resource,
-//! a zero-allocation priority-scoped [`ShortcutRegistry`], and [`ActiveShortcuts`] for synchronous
-//! `preventDefault()` checks across native desktop and web hosts.
+//! `nativeview-shortcuts` provides a priority-scoped [`ShortcutRegistry`], cross-platform primary
+//! modifier mapping (`⌘` on Apple platforms, `Ctrl` on Windows/Linux/Android), layout-independent
+//! physical keys, text-input and IME composition guards, and [`ActiveShortcuts`] for synchronous
+//! `preventDefault()` checks across native and web hosts.
 //!
 //! ![nativeview-shortcuts Scoped Keyboard Chords](https://nativeview.org/assets/docs/module-shortcuts.svg)
 //!
 //! ## Quick Start
 //!
-//! Register scoped shortcuts, format platform-idiomatic hints (`⌘K` vs `Ctrl+K`), and resolve key
-//! events with zero allocations:
+//! Register scoped shortcuts, format platform-appropriate hints (`⌘K` vs `Ctrl+K`), and resolve
+//! key events:
 //!
 //! ```rust
 //! use nativeview_shortcuts::{
@@ -46,13 +46,12 @@
 //!
 //! ## Key Types & Modules
 //!
-//! - [`Shortcuts`] (`nv.shortcuts`) & [`ShortcutBindings`] — sparse table and flat resource
-//!   publishing active [`PackedShortcutRule`]s to hosts.
-//! - [`ShortcutRegistry`], [`ShortcutSpec`], [`KeyTrigger`], & [`ShortcutInput`] — priority-scoped
-//!   binding registry with IME-safe, zero-allocation resolution.
+//! - [`ShortcutRegistry`], [`ShortcutSpec`], [`KeyTrigger`], and [`ShortcutInput`] — priority-scoped
+//!   shortcut registry with modal barriers, text-input filtering, and IME suppression.
 //! - [`keys`] ([`ModFlags`], [`PhysicalKeyCode`], [`NamedShortcutKey`], [`PlatformKeyStyle`]) —
-//!   portable W3C key/modifier vocabulary.
-//! - [`ActiveShortcuts`] — incremental store-synced cache for synchronous `preventDefault()`.
+//!   portable W3C key and modifier vocabulary.
+//! - [`Shortcuts`] (`nv.shortcuts`), [`ShortcutBindings`], and [`ActiveShortcuts`] — store table,
+//!   resource, and incremental cache for synchronous host `preventDefault()` checks.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -212,4 +211,16 @@ impl ActiveShortcuts {
     ) -> bool {
         Self::slice_matches_prevent_default(&self.rules, input, platform)
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

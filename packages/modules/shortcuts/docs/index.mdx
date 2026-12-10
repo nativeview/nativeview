@@ -1,0 +1,91 @@
+---
+title: "Shortcuts (nativeview-shortcuts)"
+description: "Declarative, priority-scoped keyboard shortcuts for Native View Engine with cross-platform primary modifiers, layout-independent physical keys, IME and text-input guards, and synchronous preventDefault() coordination."
+order: 0
+---
+
+# Shortcuts (`nativeview-shortcuts`)
+
+`nativeview-shortcuts` provides declarative, priority-scoped keyboard shortcut registration, matching, and keycap hint formatting for Native View Engine applications. Use it when your app needs global commands (like <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd>), modal shortcut barriers (like <Kbd>Esc</Kbd> inside a dialog), or international keyboard support without leaking shortcuts into text inputs or IME composition sessions.
+
+## Quickstart
+
+Add `nativeview-shortcuts` to `Cargo.toml`, then register a scope and resolve a key event:
+
+```rust
+use nativeview_shortcuts::{
+    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
+};
+
+fn main() {
+    let mut registry = ShortcutRegistry::new();
+    let global = registry.push_scope(0, true, false);
+
+    // Primary+K maps to Cmd+K on Apple platforms and Ctrl+K on Windows/Linux/Android.
+    let open_palette = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
+        .allow_in_text_input();
+    let palette_id = registry.register(global, open_palette);
+
+    // Format platform-appropriate keycap hints for menus or tooltips.
+    let mut apple_hint = String::new();
+    open_palette.format_into(PlatformKeyStyle::Apple, &mut apple_hint);
+    assert_eq!(apple_hint, "⌘K");
+
+    let mut standard_hint = String::new();
+    open_palette.format_into(PlatformKeyStyle::Standard, &mut standard_hint);
+    assert_eq!(standard_hint, "Ctrl+K");
+
+    // Resolve an incoming keydown event.
+    let event = ShortcutInput {
+        key: "k",
+        code: "KeyK",
+        meta: true,
+        in_text_input: true,
+        ..ShortcutInput::default()
+    };
+    assert_eq!(registry.resolve(&event, PlatformKeyStyle::Apple), Some(palette_id));
+}
+```
+
+## Capabilities
+
+- **Three trigger modes (`KeyTrigger`)**: match physical W3C `KeyboardEvent.code` positions (`PhysicalKeyCode`), layout-aware characters (`LogicalChar`), or named keys (`NamedShortcutKey`) with cross-browser alias normalization (`"Esc"` → `Escape`, `"Del"` → `Delete`, `" "` / `"Space"` / `"Spacebar"` → `Space`).
+- **Cross-platform primary modifier (`ModFlags::PRIMARY`)**: resolves to `Meta` (`⌘`) on Apple platforms and `Ctrl` on Windows, Linux, and Android, with matching `format_into` hint formatting.
+- **Priority scopes and modal barriers (`ShortcutRegistry`)**: scopes dispatch by `(priority DESC, order DESC)` and can set `blocks_lower_scopes` so an open dialog blocks background shortcuts while remaining silent when inactive.
+- **Built-in input safety**: suppresses shortcuts during IME composition (`is_composing`, `key_code == 229`, `"Process"`, `"Dead"`), blocks shortcuts inside text inputs by default (`ShortcutInputPolicy::BlockInTextInput`), and ignores auto-repeat unless opted in.
+- **Synchronous `preventDefault()` coordination (`Shortcuts`, `ActiveShortcuts`)**: publishes up to `MAX_SHORTCUT_BINDINGS` (256) packed rules into the `nv.shortcuts` store table so host interceptors decide `preventDefault()` synchronously before dispatch.
+
+<Callout type="info">
+`nativeview-shortcuts` models single-stroke modifier+key chords (such as `PRIMARY+Shift+P` or `Escape`). Multi-key sequences (such as pressing `g` then `d`) are not built in and should be layered in app state if needed.
+</Callout>
+
+## Supported Platforms
+
+`nativeview-shortcuts` is a pure Rust core crate paired with an optional `SurfaceRuntime` interceptor (`feature = "runtime"`) and a Web backend plugin (`nativeview-shortcuts-web`). It has no separate Swift, Kotlin, C++, or Dart host bindings: native and desktop hosts forward `KeyDown` events into `SurfaceRuntime`, where `ShortcutsRuntimeInterceptor` and `ShortcutRegistry` evaluate rules identically on every target.
+
+| Platform | `ModFlags::PRIMARY` | Keycap Format | `preventDefault()` / Host Wiring | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** | `Meta` (`⌘`) | `⌃⌥⇧⌘` + key | `ShortcutsRuntimeInterceptor` (`runtime` feature) | `PlatformKeyStyle::Apple` selected at compile time |
+| **Windows** | `Ctrl` | `Ctrl+Alt+Shift+Meta+` | `ShortcutsRuntimeInterceptor` (`runtime` feature) | `PlatformKeyStyle::Standard` selected at compile time |
+| **Linux** | `Ctrl` | `Ctrl+Alt+Shift+Meta+` | `ShortcutsRuntimeInterceptor` (`runtime` feature) | `PlatformKeyStyle::Standard` selected at compile time |
+| **Web (`wasm32`)** | `Meta` on Apple browsers, `Ctrl` elsewhere | Detected via `PlatformKeyStyle::from_browser_strings` | `nativeview-shortcuts-web` (`install_shortcuts_web`) on `keydown` | Browser-reserved chords (`Cmd+W`, `Ctrl+T`) cannot be intercepted |
+| **iOS** | `Meta` (`⌘`) | `⌃⌥⇧⌘` + key | `ShortcutsRuntimeInterceptor` (`runtime` feature) | Applies to external hardware keyboards |
+| **Android** | `Ctrl` | `Ctrl+Alt+Shift+Meta+` | `ShortcutsRuntimeInterceptor` (`runtime` feature) | Applies to external hardware keyboards; virtual keyboards use ASCII fallback when `code` is empty |
+| **Headless / Tests** | Explicit `PlatformKeyStyle` | Explicit `PlatformKeyStyle` | Direct `ShortcutRegistry` / `ActiveShortcuts` or `SurfaceRuntime` | Deterministic synthetic `ShortcutInput` testing with no OS window |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/shortcuts/getting-started"
+    description="Install the crate, choose physical vs logical vs named triggers, configure priority scopes and modal barriers, validate portability, and sync ActiveShortcuts."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/shortcuts/testing-and-platforms"
+    description="Run headless shortcut tests with synthetic events, handle browser-reserved chords, text-input focus, IME composition, and avoid common pitfalls."
+  />
+</Cards>
+
+A runnable desktop and web showcase lives in `packages/modules/shortcuts/example/`.

@@ -8,15 +8,15 @@
 
 Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-shortcuts) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/shortcuts)
+[Docs](https://nativeview.org/docs/modules/shortcuts) · [API Reference](https://docs.rs/nativeview-shortcuts) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/shortcuts)
 
-Declarative, priority-scoped keyboard shortcuts (`nv.shortcuts`) for
+Declarative, priority-scoped keyboard shortcuts for
 [Native View Engine](https://docs.rs/nativeview).
 
-`nativeview-shortcuts` provides a sparse 1-word [`Shortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=Shortcuts) table attached only to root
-shortcut providers (`0 B` on all other nodes), a flat [`ShortcutBindings`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutBindings) word-buffer resource,
-a zero-allocation priority-scoped [`ShortcutRegistry`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutRegistry), and [`ActiveShortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ActiveShortcuts) for synchronous
-`preventDefault()` checks across native desktop and web hosts.
+`nativeview-shortcuts` provides a priority-scoped [`ShortcutRegistry`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutRegistry), cross-platform primary
+modifier mapping (`⌘` on Apple platforms, `Ctrl` on Windows/Linux/Android), layout-independent
+physical keys, text-input and IME composition guards, and [`ActiveShortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ActiveShortcuts) for synchronous
+`preventDefault()` checks across native and web hosts.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-shortcuts-dark.svg">
@@ -26,8 +26,8 @@ a zero-allocation priority-scoped [`ShortcutRegistry`](https://docs.rs/nativevie
 
 ## Quick Start
 
-Register scoped shortcuts, format platform-idiomatic hints (`⌘K` vs `Ctrl+K`), and resolve key
-events with zero allocations:
+Register scoped shortcuts, format platform-appropriate hints (`⌘K` vs `Ctrl+K`), and resolve
+key events:
 
 ```rust
 use nativeview_shortcuts::{
@@ -62,13 +62,12 @@ assert_eq!(reg.resolve(&input, PlatformKeyStyle::Apple), Some(id));
 
 ## Key Types & Modules
 
-- [`Shortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=Shortcuts) (`nv.shortcuts`) & [`ShortcutBindings`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutBindings) — sparse table and flat resource
-  publishing active [`PackedShortcutRule`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=PackedShortcutRule)s to hosts.
-- [`ShortcutRegistry`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutRegistry), [`ShortcutSpec`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutSpec), [`KeyTrigger`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=KeyTrigger), & [`ShortcutInput`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutInput) — priority-scoped
-  binding registry with IME-safe, zero-allocation resolution.
+- [`ShortcutRegistry`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutRegistry), [`ShortcutSpec`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutSpec), [`KeyTrigger`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=KeyTrigger), and [`ShortcutInput`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutInput) — priority-scoped
+  shortcut registry with modal barriers, text-input filtering, and IME suppression.
 - [`keys`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=keys) ([`ModFlags`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ModFlags), [`PhysicalKeyCode`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=PhysicalKeyCode), [`NamedShortcutKey`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=NamedShortcutKey), [`PlatformKeyStyle`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=PlatformKeyStyle)) —
-  portable W3C key/modifier vocabulary.
-- [`ActiveShortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ActiveShortcuts) — incremental store-synced cache for synchronous `preventDefault()`.
+  portable W3C key and modifier vocabulary.
+- [`Shortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=Shortcuts) (`nv.shortcuts`), [`ShortcutBindings`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutBindings), and [`ActiveShortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ActiveShortcuts) — store table,
+  resource, and incremental cache for synchronous host `preventDefault()` checks.
 
 ## License
 

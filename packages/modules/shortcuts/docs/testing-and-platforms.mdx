@@ -1,0 +1,170 @@
+---
+title: "Testing & Platforms"
+description: "Test keyboard shortcuts headlessly with synthetic ShortcutInput events and understand browser, OS, IME, text-input, and mobile keyboard behavior."
+order: 2
+---
+
+# Testing & Platforms
+
+Because `ShortcutRegistry` and `ActiveShortcuts` operate on borrowed `ShortcutInput` snapshots with no OS window dependency, you can test every shortcut chord, scope transition, and platform convention deterministically in unit tests.
+
+## Headless Testing Recipe
+
+The test below exercises physical Cyrillic input, AZERTY logical `Cmd+Z`, shifted `?` punctuation, text-input isolation, IME composition suppression, auto-repeat suppression, and a modal barrier in a single headless test:
+
+```rust
+use nativeview_shortcuts::{
+    ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry,
+    ShortcutSpec,
+};
+
+fn main() {
+    let mut reg = ShortcutRegistry::new();
+    let global = reg.push_scope(0, true, false);
+    let modal = reg.push_scope(100, false, true);
+
+    let cmd_k = reg.register(
+        global,
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+    );
+    let undo = reg.register(global, ShortcutSpec::logical_char(ModFlags::PRIMARY, 'z'));
+    let help = reg.register(global, ShortcutSpec::logical_char(ModFlags::EMPTY, '?'));
+    let slash = reg.register(global, ShortcutSpec::logical_char(ModFlags::EMPTY, '/'));
+    let esc = reg.register(
+        modal,
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape).allow_in_text_input(),
+    );
+
+    // 1. Physical `PRIMARY+KeyK` fires on Cyrillic layout (`key = "л"`, `code = "KeyK"`).
+    let cyrillic_apple = ShortcutInput {
+        key: "л",
+        code: "KeyK",
+        meta: true,
+        ..Default::default()
+    };
+    assert_eq!(reg.resolve(&cyrillic_apple, PlatformKeyStyle::Apple), Some(cmd_k));
+    assert_eq!(reg.resolve(&cyrillic_apple, PlatformKeyStyle::Standard), None);
+
+    let cyrillic_std = ShortcutInput {
+        key: "л",
+        code: "KeyK",
+        ctrl: true,
+        ..Default::default()
+    };
+    assert_eq!(reg.resolve(&cyrillic_std, PlatformKeyStyle::Standard), Some(cmd_k));
+
+    // 2. Logical `PRIMARY+'z'` follows the character on AZERTY (`code = "KeyW"`).
+    let azerty_undo = ShortcutInput {
+        key: "z",
+        code: "KeyW",
+        meta: true,
+        ..Default::default()
+    };
+    assert_eq!(reg.resolve(&azerty_undo, PlatformKeyStyle::Apple), Some(undo));
+
+    // 3. Shifted punctuation (`?`) matches without specifying `ModFlags::SHIFT`.
+    let question = ShortcutInput {
+        key: "?",
+        code: "Slash",
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(reg.resolve(&question, PlatformKeyStyle::Apple), Some(help));
+
+    // 4. Text-input suppression blocks bare `/` while allowing `PRIMARY+KeyK`.
+    let slash_in_input = ShortcutInput {
+        key: "/",
+        code: "Slash",
+        in_text_input: true,
+        ..Default::default()
+    };
+    assert_eq!(reg.resolve(&slash_in_input, PlatformKeyStyle::Apple), None);
+    let slash_outside = ShortcutInput { in_text_input: false, ..slash_in_input };
+    assert_eq!(reg.resolve(&slash_outside, PlatformKeyStyle::Apple), Some(slash));
+
+    let cmd_k_in_input = ShortcutInput { in_text_input: true, ..cyrillic_apple };
+    assert_eq!(reg.resolve(&cmd_k_in_input, PlatformKeyStyle::Apple), Some(cmd_k));
+
+    // 5. IME composition suppresses all shortcuts across every browser/OS signal.
+    for ime_event in [
+        ShortcutInput { is_composing: true, ..cyrillic_apple },
+        ShortcutInput { key_code: 229, ..cyrillic_apple },
+        ShortcutInput { key: "Process", ..cyrillic_apple },
+        ShortcutInput { key: "Dead", ..cyrillic_apple },
+    ] {
+        assert_eq!(reg.resolve(&ime_event, PlatformKeyStyle::Apple), None);
+    }
+
+    // 6. Auto-repeat is suppressed unless `.allow_repeat(true)` was configured.
+    let repeated = ShortcutInput { repeat: true, ..cyrillic_apple };
+    assert_eq!(reg.resolve(&repeated, PlatformKeyStyle::Apple), None);
+
+    // 7. Activating the modal scope blocks global shortcuts and enables `Escape`.
+    assert!(reg.set_scope_active(modal, true));
+    assert_eq!(reg.resolve(&cyrillic_apple, PlatformKeyStyle::Apple), None);
+    let esc_event = ShortcutInput { key: "Esc", code: "Escape", ..Default::default() };
+    assert_eq!(reg.resolve(&esc_event, PlatformKeyStyle::Apple), Some(esc));
+}
+```
+
+If your test runs against `SurfaceRuntime` (with `features = ["runtime"]`), install `install_shortcuts_runtime(&mut runtime, PlatformKeyStyle::Apple)` and dispatch synthetic `KeyDown` batches via `runtime.dispatch_events_with_outcome(...)` to verify `Disposition::ConsumedPreventDefault` vs `Disposition::PassThrough`.
+
+## Platform Caveats
+
+### Browser-Reserved Shortcuts (Web)
+
+On Web (`wasm32`), `nativeview-shortcuts-web` attaches a `WebTableSystem` and `InputInterceptor` that sets `prevent_default` synchronously during `keydown`. That intercepts page-level browser actions such as <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd> (Save Page), <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd> (address bar focus), <Kbd>⌘P</Kbd> / <Kbd>Ctrl+P</Kbd> (Print), and `/` (Firefox Quick Find).
+
+<Callout type="warning">
+Browsers reserve window- and tab-management chords such as <Kbd>⌘W</Kbd> / <Kbd>Ctrl+W</Kbd> (close tab), <Kbd>⌘T</Kbd> / <Kbd>Ctrl+T</Kbd> (new tab), <Kbd>⌘N</Kbd> / <Kbd>Ctrl+N</Kbd> (new window), and <Kbd>⌘Q</Kbd> / <Kbd>Ctrl+Shift+T</Kbd> at the browser chrome level. Those events either never reach JavaScript or cannot be cancelled with `preventDefault()`. Pick alternative chords for web-deployed apps.
+</Callout>
+
+### Text-Input Focus Suppression
+
+All `ShortcutSpec` constructors default to `ShortcutInputPolicy::BlockInTextInput`. When `ShortcutInput::in_text_input` is `true` (focus is inside a text input, textarea, or contenteditable element), shortcuts are skipped so single-key navigation (like `J`, `K`, `/`, or `?`) never steals typed characters.
+
+Opt in explicitly with `.allow_in_text_input()` only for chords that users expect to work inside text fields, such as <Kbd>⌘K</Kbd> / <Kbd>Ctrl+K</Kbd>, <Kbd>⌘S</Kbd> / <Kbd>Ctrl+S</Kbd>, and <Kbd>Esc</Kbd>.
+
+### IME Composition
+
+`ShortcutInput::is_ime_composition()` returns `true` whenever any of these signals is present:
+
+- `is_composing == true` (W3C `KeyboardEvent.isComposing`),
+- `key_code == 229` (legacy IME composition keyCode used by Chromium and Safari),
+- `key == "Process"` or `key == "Dead"` (dead-key accent sequences and CJK/Korean IMEs).
+
+Both `ShortcutRegistry::resolve` and `ActiveShortcuts::matches_prevent_default` return early on IME events so composition keys (such as `Enter` to commit kanji or `Escape` to cancel a candidate list) are never intercepted.
+
+### macOS vs Windows/Linux Modifier Labels
+
+`ShortcutSpec::format_into` renders platform-native keycap labels:
+
+| Modifier / Key | `PlatformKeyStyle::Apple` | `PlatformKeyStyle::Standard` |
+| :--- | :--- | :--- |
+| `ModFlags::PRIMARY` | <Kbd>⌘</Kbd> | <Kbd>Ctrl+</Kbd> |
+| `ModFlags::CTRL` | <Kbd>⌃</Kbd> | <Kbd>Ctrl+</Kbd> |
+| `ModFlags::ALT` | <Kbd>⌥</Kbd> | <Kbd>Alt+</Kbd> |
+| `ModFlags::SHIFT` | <Kbd>⇧</Kbd> | <Kbd>Shift+</Kbd> |
+| `ModFlags::META` | <Kbd>⌘</Kbd> | <Kbd>Meta+</Kbd> |
+| `NamedShortcutKey::Enter` | <Kbd>↩</Kbd> | <Kbd>Enter</Kbd> |
+| `NamedShortcutKey::Escape` | <Kbd>⎋</Kbd> | <Kbd>Esc</Kbd> |
+| `NamedShortcutKey::Tab` | <Kbd>⇥</Kbd> | <Kbd>Tab</Kbd> |
+| `NamedShortcutKey::Backspace` | <Kbd>⌫</Kbd> | <Kbd>Backspace</Kbd> |
+| `NamedShortcutKey::Delete` | <Kbd>⌦</Kbd> | <Kbd>Del</Kbd> |
+
+On Apple platforms, modifiers are concatenated without `+` in Apple's standard order (`⌃⌥⇧⌘`), so `PRIMARY | SHIFT` + `KeyP` formats as `⇧⌘P`. On Standard platforms, modifiers are joined with `+` (`Ctrl+Shift+P`).
+
+### Mobile Hardware Keyboards (iOS & Android)
+
+- **iOS**: `PlatformKeyStyle::current_compile_target()` resolves to `Apple`, so `ModFlags::PRIMARY` matches the external keyboard's Command (`Meta`) key.
+- **Android**: `PlatformKeyStyle::current_compile_target()` resolves to `Standard`, so `ModFlags::PRIMARY` matches `Ctrl`.
+- **Empty `code` strings**: virtual keyboards and minimal synthetic events sometimes leave `ShortcutInput::code` empty. For `KeyTrigger::Physical`, `PackedShortcutRule` automatically falls back to `PhysicalKeyCode::from_ascii_fallback` when `key` is a single ASCII character.
+
+## Gotchas & Troubleshooting
+
+- **Background shortcuts stop working after closing a dialog**: Check that the modal's `ShortcutScope` sets `active: false` when closed (`set_scope_active(modal, false)`). An active scope with `blocks_lower_scopes: true` blocks all lower-priority scopes even if the dialog is visually hidden.
+- **`Alt` + letter shortcut works on Windows/Linux but not macOS**: On macOS, Option+letter produces a composed character instead of the ASCII letter, so `LogicalChar` with `ModFlags::ALT` is rejected by `validate_portable()` and intentionally returns `false` on `PlatformKeyStyle::Apple`. Switch to `ShortcutSpec::physical(ModFlags::ALT, PhysicalKeyCode::KeyA)`.
+- **`preventDefault()` is not called even though a lower scope has `prevent_default(true)`**: `ActiveShortcuts::matches_prevent_default` inspects only the highest-priority matching rule. If a higher-priority scope binds the same key with `.prevent_default(false)`, it shadows the lower scope.
+- **Rules beyond 256 are dropped when syncing to hosts**: `ShortcutBindings` caps serialization at `MAX_SHORTCUT_BINDINGS` (256) active rules per resource blob and rejects invalid rules in `FlatResource::write_words` / `validate`. Keep inactive scopes deactivated so only reachable rules are collected.
+- **Detached provider subtrees stop firing**: `ActiveShortcuts::refresh_from_store` only includes `Shortcuts` rows on nodes that are connected to `NodeId::ROOT`. If a provider node is detached (even while still live in `NodeStore`), its rules are cleared on `sync` and restored when re-attached.
+- **Wire replica fails to decode `nv.shortcuts`**: Call `nativeview_shortcuts::register_shortcuts_tables()` before decoding wire frames in processes that do not install `nativeview-shortcuts-web`.
