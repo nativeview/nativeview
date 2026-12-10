@@ -13,7 +13,7 @@ use nativeview_backend_web::{WebBackend, NV_BASE_RESET_CSS};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_reactive::Signal;
 use nativeview_store::{Length, NodeId};
-use nativeview_tables::tables::{Layout, Overflow, Position, Visual};
+use nativeview_tables::tables::{Layout, Overflow, Position, Scroll, ScrollAxes, Visual};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
@@ -539,6 +539,17 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
             .overflow_x(),
         Overflow::Auto
     );
+    let wrapper_scroll_axes = |h: &UiHarness| {
+        h.surface
+            .store()
+            .try_row::<Scroll>(h.find("wrap"))
+            .map(|r| r.axes())
+    };
+    assert_eq!(
+        wrapper_scroll_axes(&h),
+        Some(ScrollAxes::Horizontal),
+        "non-sticky wrapper must be a native horizontal scroll container (Scroll row)"
+    );
 
     h.press("toggle-all");
     assert_eq!(
@@ -597,6 +608,11 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
         Overflow::Visible,
         "sticky_header=true must clear overflow-x:auto on wrapper"
     );
+    assert_eq!(
+        wrapper_scroll_axes(&h),
+        None,
+        "sticky_header=true must detach the wrapper Scroll row"
+    );
 
     h.press("toggle-all");
     assert_eq!(h.find("tbl"), initial_tbl_id);
@@ -611,6 +627,7 @@ fn table_reactive_context_toggles_dense_striped_sticky_and_caption_without_remou
             .overflow_x(),
         Overflow::Auto
     );
+    assert_eq!(wrapper_scroll_axes(&h), Some(ScrollAxes::Horizontal));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

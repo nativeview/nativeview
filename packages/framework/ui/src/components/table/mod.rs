@@ -15,10 +15,11 @@ use nativeview_reactive::{
     create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
 };
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_tables::tables::{AriaRole, AriaTriState, Scroll, ScrollAxes};
 use nativeview_tables::{CursorKind, StylePatchExt};
 use nativeview_view::{
-    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps,
+    Show, Text, WhenTableModifier,
 };
 
 use crate::components::interactive::{active_bg, hover_bg, InteractionProps};
@@ -65,7 +66,9 @@ pub(super) fn resolve_table_recipe(props: &TableRecipeProps) -> TableSlots {
 }
 
 /// Root semantic table container (`<table>` on Web, AccessKit `Role::Table` on native) wrapped in
-/// a rounded border container (horizontally scrollable unless `sticky_header` is enabled).
+/// a rounded border container (horizontally scrollable unless `sticky_header` is enabled: a native
+/// horizontal scroll container on every host, which a sticky header must not get between it and
+/// the page scroller).
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Table(
@@ -173,6 +176,12 @@ pub fn Table(
             let theme = use_theme();
             table_wrapper_style(&theme, sticky_header.get())
         })
+        // `overflow-x: auto` alone scrolls on Web and Skia; retained native views (UIKit, AppKit,
+        // Android, GTK, …) realize a scroll view only for a `Scroll` row.
+        .with(WhenTableModifier::<Scroll, _, _>::new(
+            move || !sticky_header.get(),
+            || ScrollProps::new().axes(ScrollAxes::Horizontal),
+        ))
         .child(
             Node::new()
                 .test_id(test_id)
