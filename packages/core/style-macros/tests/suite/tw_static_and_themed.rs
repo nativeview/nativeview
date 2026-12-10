@@ -453,3 +453,67 @@ fn animate_presets_lower_compose_via_cn_and_respect_guards() {
     let dark = scheme.resolve(&ThemeValues::dark(), &env);
     assert_eq!(dark.motion_style().and_then(|m| m.animation), Some(AnimationPreset::None));
 }
+
+#[test]
+fn motion_preference_and_direction_guards_toggle_motion_utilities_at_runtime() {
+    use nativeview_style::{AnimationPreset, TransitionTarget};
+
+    let theme = ThemeValues::light();
+    let env = |reduced_motion: bool, is_rtl: bool| StyleEnv {
+        reduced_motion,
+        is_rtl,
+        ..StyleEnv::new(PlatformKind::Ios)
+    };
+    let motion = |spec: &StyleSpec, env: &StyleEnv| spec.resolve(&theme, env).motion_style().copied();
+    let anim = |spec: &StyleSpec, env: &StyleEnv| motion(spec, env).and_then(|m| m.animation);
+
+    let spin = tw!("animate-spin motion-reduce:animate-none");
+    assert!(spin.is_theme_dependent() && !spin.is_pure_semantic());
+    assert_eq!(anim(&spin, &env(false, false)), Some(AnimationPreset::Spin));
+    assert_eq!(anim(&spin, &env(true, false)), Some(AnimationPreset::None));
+
+    let safe = tw!("motion-safe:animate-bounce");
+    assert_eq!(anim(&safe, &env(false, false)), Some(AnimationPreset::Bounce));
+    assert_eq!(anim(&safe, &env(true, false)), None);
+
+    let transition = tw!("transition-colors duration-200 motion-reduce:transition-none");
+    let full = motion(&transition, &env(false, false)).expect("motion spec");
+    assert_eq!(full.target, Some(TransitionTarget::Colors));
+    assert_eq!(full.duration_ms, Some(200));
+    let reduced = motion(&transition, &env(true, false)).expect("reduced motion spec");
+    assert_eq!(reduced.target, Some(TransitionTarget::None));
+    assert_eq!(reduced.duration_ms, Some(200));
+
+    let timing = tw!("transition-opacity motion-safe:duration-500 motion-reduce:duration-0");
+    assert_eq!(motion(&timing, &env(false, false)).and_then(|m| m.duration_ms), Some(500));
+    assert_eq!(motion(&timing, &env(true, false)).and_then(|m| m.duration_ms), Some(0));
+
+    let rtl = tw!("rtl:animate-spin");
+    assert_eq!(anim(&rtl, &env(false, true)), Some(AnimationPreset::Spin));
+    assert_eq!(anim(&rtl, &env(false, false)), None);
+
+    // A later `cn(...)` layer guarded by `motion-reduce:` overrides only under reduced motion.
+    let layered = cn((tw!("animate-ping"), tw!("motion-reduce:animate-none")));
+    assert_eq!(anim(&layered, &env(false, false)), Some(AnimationPreset::Ping));
+    assert_eq!(anim(&layered, &env(true, false)), Some(AnimationPreset::None));
+
+    // Env-guarded motion keeps a non-motion `motion-reduce:` utility on its media rule.
+    let mixed = tw!("animate-pulse motion-reduce:animate-none motion-reduce:opacity-50");
+    assert_eq!(anim(&mixed, &env(true, false)), Some(AnimationPreset::None));
+    assert_eq!(anim(&mixed, &env(false, false)), Some(AnimationPreset::Pulse));
+}
+
+#[test]
+fn semantic_color_with_animate_preset_stays_store_semantic() {
+    use nativeview_style::{AnimationPreset, TypedStyle};
+
+    let spec = tw!("bg-surface animate-spin");
+    assert!(spec.is_pure_semantic(), "{spec:?}");
+    let env = StyleEnv::default();
+    let light = spec.resolve(&ThemeValues::light(), &env);
+    assert_eq!(light.motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));
+    assert_eq!(light, tw!("bg-surface").resolve(&ThemeValues::light(), &env).animate_spin());
+    assert_ne!(light, TypedStyle::new().animate_spin(), "semantic background must resolve");
+    let dark = spec.resolve(&ThemeValues::dark(), &env);
+    assert_eq!(dark.motion_style().and_then(|m| m.animation), Some(AnimationPreset::Spin));
+}

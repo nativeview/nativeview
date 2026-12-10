@@ -8,8 +8,6 @@
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
 
-pub use nativeview_abi::AnimationPreset;
-
 use nativeview_physics::{EasingCurve, SpringSpec};
 use nativeview_store::{NodeId, Transaction};
 
@@ -38,6 +36,31 @@ pub enum TransitionTarget {
     Layout = 4,
     /// Every animatable property (`transition-all`).
     All = 5,
+}
+
+/// Built-in looping keyframe animation preset (Tailwind `animate-*`); keyframes are evaluated by
+/// `nativeview-motion`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnimationPreset {
+    /// Explicitly disables keyframe animation (`animate-none`), overriding presets merged from
+    /// earlier style layers.
+    None = 0,
+    /// Full `360deg` rotation per second, linear, infinite (`animate-spin`).
+    Spin = 1,
+    /// Opacity `1 -> 0.5 -> 1` over 2 s with `cubic-bezier(0.4, 0, 0.6, 1)`, infinite
+    /// (`animate-pulse`).
+    Pulse = 2,
+    /// Vertical `translateY(-25%) <-> 0` bounce over 1 s, infinite (`animate-bounce`).
+    Bounce = 3,
+    /// Scale `1 -> 2` while fading opacity `1 -> 0` over 1 s with `cubic-bezier(0, 0, 0.2, 1)`,
+    /// infinite (`animate-ping`).
+    Ping = 4,
+}
+
+impl AnimationPreset {
+    /// All [`AnimationPreset`] variants in discriminant order.
+    pub const ALL: &'static [Self] = &[Self::None, Self::Spin, Self::Pulse, Self::Bounce, Self::Ping];
 }
 
 /// Callback registered by `nativeview-motion` to apply a [`MotionStyleSpec`] onto `NodeStore`.
@@ -424,7 +447,7 @@ impl TypedStyle {
 
     /// Sets the built-in keyframe animation preset (`animate-*`).
     #[inline]
-    pub fn animate(mut self, preset: AnimationPreset) -> Self {
+    pub fn animate_preset(mut self, preset: AnimationPreset) -> Self {
         self.extension_mut::<MotionStyleSpec>().animation = Some(preset);
         self
     }
@@ -432,30 +455,30 @@ impl TypedStyle {
     /// Explicitly disables keyframe animation (`animate-none`), overriding merged or prior presets.
     #[inline]
     pub fn animate_none(self) -> Self {
-        self.animate(AnimationPreset::None)
+        self.animate_preset(AnimationPreset::None)
     }
 
     /// Rotates `360deg` per second, linear, infinite (`animate-spin`).
     #[inline]
     pub fn animate_spin(self) -> Self {
-        self.animate(AnimationPreset::Spin)
+        self.animate_preset(AnimationPreset::Spin)
     }
 
     /// Pulses opacity `1 -> 0.5 -> 1` every 2 s, infinite (`animate-pulse`).
     #[inline]
     pub fn animate_pulse(self) -> Self {
-        self.animate(AnimationPreset::Pulse)
+        self.animate_preset(AnimationPreset::Pulse)
     }
 
     /// Bounces vertically by `-25%` of the node height every second, infinite (`animate-bounce`).
     #[inline]
     pub fn animate_bounce(self) -> Self {
-        self.animate(AnimationPreset::Bounce)
+        self.animate_preset(AnimationPreset::Bounce)
     }
 
     /// Scales to `2x` while fading out every second, infinite (`animate-ping`).
     #[inline]
     pub fn animate_ping(self) -> Self {
-        self.animate(AnimationPreset::Ping)
+        self.animate_preset(AnimationPreset::Ping)
     }
 }

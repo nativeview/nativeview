@@ -3,6 +3,7 @@
 mod analyze;
 mod color_lower;
 mod lower;
+mod state_flag;
 mod transition_lower;
 mod values;
 

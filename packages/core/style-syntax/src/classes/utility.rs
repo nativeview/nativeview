@@ -9,10 +9,8 @@ use crate::css::CssLength;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
-pub use nativeview_abi::AnimationPreset;
-
 pub use crate::classes::effects::{
-    CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
+    AnimationPreset, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
     OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
     TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
     TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,

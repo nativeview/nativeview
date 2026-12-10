@@ -279,9 +279,7 @@ pub use sink::{
     NV_DIRECT_BATCH_NO_OP_INDEX, NV_DIRECT_BATCH_VERSION, NV_DIRECT_EVENT_FLAG_RETAINED,
     NV_DIRECT_METHOD_SUBMIT_BATCH, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
 };
-pub use style_types::{
-    AnimationPreset, ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,
-};
+pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 #[cfg(feature = "wire")]
 pub use value::{
     encode_bin_value, encode_bin_value_to_vec, BinArrayIter, BinArrayWriter, BinMapIter,

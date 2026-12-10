@@ -1,14 +1,10 @@
 //! `MotionStyleSpec` keyframe animation preset (`animate-*`) builders, merge/override semantics,
-//! equality, color-channel clearing, and `register_motion_style_hook` apply/clear delivery.
+//! equality, and color-channel clearing.
 
-use std::sync::Mutex;
-
-use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
 use nativeview_style::{
     AnimationPreset, MotionStyleSpec, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT,
-    StyleExtension, TransitionTarget, TypedStyle, register_motion_style_hook,
+    StyleExtension, TransitionTarget, TypedStyle,
 };
-use nativeview_tables::tables::register_core_tables;
 
 type Builder = fn(TypedStyle) -> TypedStyle;
 
@@ -53,7 +49,7 @@ fn every_preset_builder_sets_only_the_animation_field() {
             "{preset:?} must not imply a transition target"
         );
         // Generic `animate(preset)` is identical to the named builder.
-        assert_eq!(TypedStyle::new().animate(preset), s);
+        assert_eq!(TypedStyle::new().animate_preset(preset), s);
     }
     assert_eq!(
         AnimationPreset::ALL
@@ -170,79 +166,5 @@ fn color_channel_clear_keeps_animation_only_specs() {
             ..MotionStyleSpec::new()
         }
         .is_empty()
-    );
-}
-
-/// One hook call: `(node, "apply" | "clear", spec animation, previous spec animation)`.
-type HookEntry = (
-    NodeId,
-    &'static str,
-    Option<AnimationPreset>,
-    Option<Option<AnimationPreset>>,
-);
-
-static HOOK_LOG: Mutex<Vec<HookEntry>> = Mutex::new(Vec::new());
-
-fn record_apply(
-    spec: &MotionStyleSpec,
-    prev: Option<&MotionStyleSpec>,
-    _tx: &mut Transaction<'_>,
-    node: NodeId,
-) {
-    HOOK_LOG
-        .lock()
-        .expect("log")
-        .push((node, "apply", spec.animation, prev.map(|p| p.animation)));
-}
-
-fn record_clear(spec: &MotionStyleSpec, _tx: &mut Transaction<'_>, node: NodeId) {
-    HOOK_LOG
-        .lock()
-        .expect("log")
-        .push((node, "clear", spec.animation, None));
-}
-
-#[test]
-fn motion_hook_receives_animation_preset_on_apply_and_clear() {
-    register_core_tables();
-    register_motion_style_hook(record_apply, record_clear);
-
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let node = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.commit_into(&mut changes);
-        n
-    };
-    let spin = TypedStyle::new().animate_spin();
-    let none = TypedStyle::new().animate_none();
-    {
-        let mut tx = store.tx();
-        spin.apply_to_tx_with_prev(None, &mut tx, node, None);
-        none.apply_to_tx_with_prev(Some(&spin), &mut tx, node, None);
-        none.clear_diff_from(None, &mut tx, node, None);
-        tx.commit_into(&mut changes);
-    }
-
-    let log: Vec<_> = HOOK_LOG
-        .lock()
-        .expect("log")
-        .iter()
-        .filter(|(n, ..)| *n == node)
-        .map(|&(_, kind, anim, prev)| (kind, anim, prev))
-        .collect();
-    assert_eq!(
-        log,
-        [
-            ("apply", Some(AnimationPreset::Spin), None),
-            (
-                "apply",
-                Some(AnimationPreset::None),
-                Some(Some(AnimationPreset::Spin))
-            ),
-            ("clear", Some(AnimationPreset::None), None),
-        ]
     );
 }

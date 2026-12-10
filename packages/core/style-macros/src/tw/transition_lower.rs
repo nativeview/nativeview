@@ -19,6 +19,32 @@ pub(crate) fn lower_transition_preset(target: TokenStream, preset: TransitionPre
     }
 }
 
+/// Returns `true` for utilities stored on `MotionStyleSpec` (a `StyleExtension`), which only the
+/// base `TypedStyle` can carry.
+pub(crate) fn is_motion_utility(u: &UtilityDecl) -> bool {
+    matches!(
+        u,
+        UtilityDecl::Transition(_)
+            | UtilityDecl::DurationMs(_)
+            | UtilityDecl::DelayMs(_)
+            | UtilityDecl::Ease(_)
+            | UtilityDecl::Animate(_)
+    )
+}
+
+/// Compile error for a motion utility under a state, viewport breakpoint, or container variant:
+/// those lower to `PendingStylePatch` rules, which cannot carry `MotionStyleSpec`.
+pub(crate) fn motion_variant_error(span: Span) -> syn::Error {
+    syn::Error::new(
+        span,
+        "`transition-*`, `duration-*`, `delay-*`, `ease-*`, and `animate-*` cannot be combined with \
+         state, viewport breakpoint, or container variants (`hover:`, `md:`, `@md:`); apply them \
+         unconditionally or under platform (`ios:`), color-scheme (`dark:`, `light:`), direction \
+         (`rtl:`, `ltr:`), motion-preference (`motion-reduce:`, `motion-safe:`), or pointer \
+         (`pointer-coarse:`, `pointer-fine:`) variants",
+    )
+}
+
 pub(crate) fn lower_animation_preset(target: TokenStream, preset: AnimationPreset) -> TokenStream {
     match preset {
         AnimationPreset::None => quote! { #target.animate_none() },
@@ -153,27 +179,92 @@ mod tests {
     }
 
     #[test]
-    fn animate_under_state_media_container_or_starting_variants_errors_at_compile_time() {
-        for class in [
-            "hover:animate-spin",
-            "group-hover:animate-bounce",
-            "md:animate-pulse",
-            "motion-reduce:animate-none",
-            "@md:animate-ping",
-            "dark:focus:animate-spin",
-        ] {
-            let err = compile_tw_str(class, Span::call_site())
-                .expect_err(class)
-                .to_string();
-            assert!(
-                err.contains("`animate-*` cannot be combined with state, media, or container variants"),
-                "`{class}`: {err}"
-            );
+    fn motion_utilities_under_state_viewport_or_container_variants_error_at_compile_time() {
+        let variants = [
+            "hover:",
+            "group-hover:",
+            "data-[state=open]:",
+            "md:",
+            "max-sm:",
+            "@md:",
+            "@anchored-any:",
+            "dark:focus:",
+            "hover:motion-reduce:",
+            "md:motion-safe:",
+            "@md:pointer-coarse:",
+        ];
+        let utilities = [
+            "animate-spin",
+            "animate-none",
+            "transition-colors",
+            "transition-none",
+            "duration-300",
+            "delay-75",
+            "ease-in",
+            "ease-[cubic-bezier(0.4,0,0.2,1)]",
+        ];
+        for variant in variants {
+            for utility in utilities {
+                let class = format!("{variant}{utility}");
+                let err = compile_tw_str(&class, Span::call_site())
+                    .expect_err(&class)
+                    .to_string();
+                assert!(
+                    err.contains("cannot be combined with state, viewport breakpoint, or container")
+                        && err.contains("`motion-reduce:`, `motion-safe:`")
+                        && err.contains("`rtl:`, `ltr:`"),
+                    "`{class}`: {err}"
+                );
+            }
         }
         let err = compile_tw_str("starting:animate-spin", Span::call_site())
             .expect_err("starting:animate-spin")
             .to_string();
         assert!(err.contains("unsupported `starting:` utility"), "{err}");
+    }
+
+    #[test]
+    fn motion_utilities_under_env_preference_variants_lower_to_guarded_base_style() {
+        for (class, guard, builder) in [
+            ("motion-reduce:animate-none", "if __nv_env . reduced_motion", ". animate_none ()"),
+            ("motion-safe:animate-bounce", "if ! __nv_env . reduced_motion", ". animate_bounce ()"),
+            ("motion-reduce:transition-none", "if __nv_env . reduced_motion", ". transition_none ()"),
+            ("motion-safe:duration-300", "if ! __nv_env . reduced_motion", ". duration_ms (300u32)"),
+            ("motion-reduce:delay-0", "if __nv_env . reduced_motion", ". delay_ms (0u32)"),
+            ("motion-safe:ease-in", "if ! __nv_env . reduced_motion", ". ease_in ()"),
+            ("pointer-coarse:animate-ping", "if __nv_env . coarse_pointer", ". animate_ping ()"),
+            ("pointer-fine:transition-colors", "if ! __nv_env . coarse_pointer", ". transition_colors ()"),
+            ("rtl:animate-spin", "if __nv_env . is_rtl", ". animate_spin ()"),
+            ("ltr:motion-reduce:animate-none", "if ! __nv_env . is_rtl && __nv_env . reduced_motion", ". animate_none ()"),
+            ("ios:motion-safe:animate-pulse", "&& ! __nv_env . reduced_motion", ". animate_pulse ()"),
+        ] {
+            let out = compile_tw_str(class, Span::call_site())
+                .unwrap_or_else(|e| panic!("`{class}` must lower: {e}"))
+                .to_string();
+            assert!(out.contains("StyleSpec :: themed"), "`{class}` must be env-dependent: {out}");
+            assert!(out.contains(guard), "`{class}` missing guard `{guard}`: {out}");
+            assert!(out.contains(builder), "`{class}` missing builder `{builder}`: {out}");
+            assert!(!out.contains("at_with"), "`{class}` must not emit a media rule: {out}");
+        }
+    }
+
+    #[test]
+    fn motion_preference_on_non_motion_utility_keeps_media_rule() {
+        let out = compile_tw_str("motion-reduce:animate-none motion-reduce:opacity-50", Span::call_site())
+            .expect("mixed motion-reduce stack must lower")
+            .to_string();
+        assert!(out.contains("if __nv_env . reduced_motion"), "{out}");
+        assert!(out.contains(". animate_none ()"), "{out}");
+        assert!(out.contains("at_with") && out.contains("and_reduced_motion (true)"), "{out}");
+    }
+
+    #[test]
+    fn contradictory_motion_preferences_emit_nothing() {
+        let out = compile_tw_str("motion-reduce:motion-safe:animate-spin", Span::call_site())
+            .expect("impossible stack must compile")
+            .to_string();
+        assert!(!out.contains("animate_spin"), "{out}");
+        assert!(out.contains("StyleSpec :: from_owned"), "{out}");
     }
 
     #[test]

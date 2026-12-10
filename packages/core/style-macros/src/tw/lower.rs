@@ -10,6 +10,7 @@ use quote::quote;
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::transition_lower::{
     lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
+    motion_variant_error,
 };
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
@@ -466,9 +467,10 @@ pub(crate) fn lower_utility(
         | UtilityDecl::DurationMs(_)
         | UtilityDecl::DelayMs(_)
         | UtilityDecl::Ease(_)
+        | UtilityDecl::Animate(_)
             if is_patch =>
         {
-            target
+            return Err(motion_variant_error(span));
         }
         UtilityDecl::Transition(preset) => lower_transition_preset(target, *preset),
         UtilityDecl::DurationMs(ms) => {
@@ -480,14 +482,6 @@ pub(crate) fn lower_utility(
             quote! { #target.delay_ms(#ms_u32) }
         }
         UtilityDecl::Ease(kind) => lower_easing(target, kind, span)?,
-        UtilityDecl::Animate(_) if is_patch => {
-            return Err(syn::Error::new(
-                span,
-                "`animate-*` cannot be combined with state, media, or container variants \
-                 (`hover:`, `md:`, `motion-reduce:`, `@md:`); apply it unconditionally or under a \
-                 platform/color-scheme variant",
-            ));
-        }
         UtilityDecl::Animate(preset) => lower_animation_preset(target, *preset),
     };
     Ok(out)

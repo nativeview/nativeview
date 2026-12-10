@@ -10,6 +10,8 @@ use nativeview_style_syntax::{
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
+use super::state_flag::StateFlag;
+use super::transition_lower::is_motion_utility;
 use crate::color_math::color_expr_is_dynamic;
 
 /// Classified variant stack for a single [`ParsedClass`].
@@ -24,6 +26,10 @@ pub(crate) struct ClassifiedVariants {
     pub(crate) media_max_px: Option<u16>,
     pub(crate) media_reduced_motion: Option<bool>,
     pub(crate) media_pointer_coarse: Option<bool>,
+    /// Motion/pointer preferences evaluated as runtime `__nv_env` guards instead of `@media`
+    /// rules (see [`ClassifiedVariants::promote_env_preferences`]).
+    pub(crate) env_reduced_motion: Option<bool>,
+    pub(crate) env_pointer_coarse: Option<bool>,
     /// Ancestor `@container` bounds.
     pub(crate) container_name: Option<String>,
     pub(crate) container_min_px: Option<u16>,
@@ -36,59 +42,6 @@ pub(crate) struct ClassifiedVariants {
     /// Set when contradictory mutually-exclusive variants appear on the same class
     /// (for example `rtl:ltr:` or `motion-reduce:motion-safe:`).
     pub(crate) impossible: bool,
-}
-
-/// InteractionState flag name mapped 1:1 to `nativeview_tables::interaction::InteractionState`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum StateFlag {
-    Hover,
-    Focus,
-    FocusVisible,
-    FocusWithin,
-    Active,
-    Disabled,
-    DragOver,
-    Open,
-    Checked,
-    Indeterminate,
-    Selected,
-    Invalid,
-    ReadOnly,
-    GroupHover,
-    GroupFocus,
-    GroupFocusVisible,
-    GroupFocusWithin,
-    GroupActive,
-    GroupOpen,
-    GroupDisabled,
-}
-
-impl StateFlag {
-    pub(crate) fn tokens(self) -> TokenStream {
-        let s = quote! { ::nativeview_style::__macro_support::InteractionState };
-        match self {
-            Self::Hover => quote! { #s::HOVER },
-            Self::Focus => quote! { #s::FOCUS },
-            Self::FocusVisible => quote! { #s::FOCUS_VISIBLE },
-            Self::FocusWithin => quote! { #s::FOCUS_WITHIN },
-            Self::Active => quote! { #s::ACTIVE },
-            Self::Disabled => quote! { #s::DISABLED },
-            Self::DragOver => quote! { #s::DRAG_OVER },
-            Self::Open => quote! { #s::OPEN },
-            Self::Checked => quote! { #s::CHECKED },
-            Self::Indeterminate => quote! { #s::INDETERMINATE },
-            Self::Selected => quote! { #s::SELECTED },
-            Self::Invalid => quote! { #s::INVALID },
-            Self::ReadOnly => quote! { #s::READ_ONLY },
-            Self::GroupHover => quote! { #s::GROUP_HOVER },
-            Self::GroupFocus => quote! { #s::GROUP_FOCUS },
-            Self::GroupFocusVisible => quote! { #s::GROUP_FOCUS_VISIBLE },
-            Self::GroupFocusWithin => quote! { #s::GROUP_FOCUS_WITHIN },
-            Self::GroupActive => quote! { #s::GROUP_ACTIVE },
-            Self::GroupOpen => quote! { #s::GROUP_OPEN },
-            Self::GroupDisabled => quote! { #s::GROUP_DISABLED },
-        }
-    }
 }
 
 impl ClassifiedVariants {
@@ -203,7 +156,21 @@ impl ClassifiedVariants {
             }
         }
 
+        out.promote_env_preferences(&cls.utility);
         Ok(out)
+    }
+
+    /// Moves `motion-*` / `pointer-*` predicates from `@media` rules to runtime `__nv_env` guards
+    /// when no media rule can carry them: state and container rules have no media slot, and
+    /// motion utilities (`transition-*`, `animate-*`, ...) are `StyleExtension`s that a
+    /// `PendingStylePatch` cannot hold, so they need the base style unless a viewport breakpoint
+    /// forces a media rule.
+    fn promote_env_preferences(&mut self, utility: &UtilityDecl) {
+        let motion_on_base = is_motion_utility(utility) && !self.has_viewport_media();
+        if self.has_state() || self.has_container() || motion_on_base {
+            self.env_reduced_motion = self.media_reduced_motion.take();
+            self.env_pointer_coarse = self.media_pointer_coarse.take();
+        }
     }
 
     fn push_state(&mut self, flag: StateFlag) {
@@ -217,16 +184,11 @@ impl ClassifiedVariants {
         if self.impossible {
             return false;
         }
-        if !self.platforms.is_empty() || !self.color_schemes.is_empty() || self.rtl.is_some() {
-            return true;
-        }
-        // Motion/pointer paired with state or container evaluate against `__nv_env`.
-        if (!self.states.is_empty() || self.has_container())
-            && (self.media_reduced_motion.is_some() || self.media_pointer_coarse.is_some())
-        {
-            return true;
-        }
-        false
+        !self.platforms.is_empty()
+            || !self.color_schemes.is_empty()
+            || self.rtl.is_some()
+            || self.env_reduced_motion.is_some()
+            || self.env_pointer_coarse.is_some()
     }
 
     pub(crate) fn has_state(&self) -> bool {
@@ -286,21 +248,19 @@ impl ClassifiedVariants {
                 quote! { !__nv_env.is_rtl }
             });
         }
-        if self.has_state() || self.has_container() {
-            if let Some(rm) = self.media_reduced_motion {
-                conds.push(if rm {
-                    quote! { __nv_env.reduced_motion }
-                } else {
-                    quote! { !__nv_env.reduced_motion }
-                });
-            }
-            if let Some(cp) = self.media_pointer_coarse {
-                conds.push(if cp {
-                    quote! { __nv_env.coarse_pointer }
-                } else {
-                    quote! { !__nv_env.coarse_pointer }
-                });
-            }
+        if let Some(rm) = self.env_reduced_motion {
+            conds.push(if rm {
+                quote! { __nv_env.reduced_motion }
+            } else {
+                quote! { !__nv_env.reduced_motion }
+            });
+        }
+        if let Some(cp) = self.env_pointer_coarse {
+            conds.push(if cp {
+                quote! { __nv_env.coarse_pointer }
+            } else {
+                quote! { !__nv_env.coarse_pointer }
+            });
         }
         if conds.is_empty() {
             None
