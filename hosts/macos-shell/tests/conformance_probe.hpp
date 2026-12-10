@@ -199,24 +199,26 @@ class MacConformanceProbe final : public Suite::Probe {
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {
+    // The composited layer tree (layer transforms included; `cacheDisplayInRect:` redraws views
+    // through `drawRect:` and ignores them), rendered Y-down into one sRGB pixel.
     const NSSize size = root_.bounds.size;
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
-                                                                    pixelsWide:static_cast<NSInteger>(size.width)
-                                                                    pixelsHigh:static_cast<NSInteger>(size.height)
-                                                                 bitsPerSample:8
-                                                               samplesPerPixel:4
-                                                                      hasAlpha:YES
-                                                                      isPlanar:NO
-                                                                colorSpaceName:NSDeviceRGBColorSpace
-                                                                   bytesPerRow:0
-                                                                  bitsPerPixel:0];
-    rep.size = size;
-    [root_ cacheDisplayInRect:root_.bounds toBitmapImageRep:rep];
-    NSColor *c = [[rep colorAtX:NSInteger(x) y:NSInteger(y)] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    if (c == nil) return std::nullopt;
-    const auto byte = [](CGFloat f) { return uint32_t(std::lround(std::clamp(f, 0.0, 1.0) * 255.0)); };
-    return byte(c.redComponent) << 24u | byte(c.greenComponent) << 16u | byte(c.blueComponent) << 8u |
-           byte(c.alphaComponent);
+    if (x < 0.0f || y < 0.0f || x >= float(size.width) || y >= float(size.height)) return std::nullopt;
+    [root_ displayIfNeeded];
+    [CATransaction flush];
+    uint8_t px[4] = {0, 0, 0, 0};
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(px, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (ctx == nullptr) return std::nullopt;
+    // Y-down root point (floor(x) + 0.5, floor(y) + 0.5) lands on the 1x1 context's only pixel.
+    CGContextTranslateCTM(ctx, -std::floor(x), std::floor(y) + 1.0);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    [root_.layer renderInContext:ctx];
+    CGContextRelease(ctx);
+    const auto straight = [&](uint8_t c) {
+      return px[3] == 0 ? 0u : uint32_t(std::min(255L, std::lround(double(c) * 255.0 / double(px[3]))));
+    };
+    return straight(px[0]) << 24u | straight(px[1]) << 16u | straight(px[2]) << 8u | uint32_t(px[3]);
   }
 
   void focus(uint32_t node) override {

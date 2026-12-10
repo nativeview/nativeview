@@ -232,17 +232,7 @@ void sync_outline_layer_host(CALayer *layer) {
         [host insertSublayer:outline above:layer];
       }
     }
-    CGRect targetFrame = layer.frame;
-#if TARGET_OS_OSX
-    if (CGRectIsEmpty(targetFrame) && [layer.delegate isKindOfClass:[NSView class]]) {
-      targetFrame = ((NSView *)layer.delegate).frame;
-    }
-#endif
-    if (!CGRectEqualToRect(outline.frame, targetFrame)) outline.frame = targetFrame;
-    if (outline.opacity != layer.opacity) outline.opacity = layer.opacity;
-    if (outline.hidden != layer.hidden) outline.hidden = layer.hidden;
-    if (outline.zPosition != layer.zPosition) outline.zPosition = layer.zPosition;
-    if (!CATransform3DEqualToTransform(outline.transform, layer.transform)) outline.transform = layer.transform;
+    mirror_layer_geometry(outline, layer);
   } else {
     if (outline.superlayer != layer) {
       [outline removeFromSuperlayer];

@@ -116,9 +116,7 @@ void composite_calayer_tree(CGContextRef ctx, CALayer *layer, CALayer *rootLayer
   const id contents = layer.contents;
   const bool isIoSurface =
       contents != nil && CFGetTypeID((__bridge CFTypeRef)contents) == IOSurfaceGetTypeID();
-  const bool isStandalone = (layer != rootLayer && layer.delegate == nil);
-
-  if (isIoSurface || isStandalone) {
+  if (isIoSurface) {
     CGContextSaveGState(ctx);
     CGContextSetAlpha(ctx, effAlpha);
     if (layer.masksToBounds && cgBox.size.width > 0.0 && cgBox.size.height > 0.0) {
@@ -133,26 +131,13 @@ void composite_calayer_tree(CGContextRef ctx, CALayer *layer, CALayer *rootLayer
         CGContextClipToRect(ctx, cgBox);
       }
     }
-    if (isStandalone && layer.backgroundColor != nullptr) {
-      CGContextSetFillColorWithColor(ctx, layer.backgroundColor);
-      CGContextFillRect(ctx, cgBox);
-    }
-    if (isIoSurface) {
-      CGImageRef surfImg = create_cgimage_from_iosurface((__bridge IOSurfaceRef)contents);
-      if (surfImg != nullptr) {
-        const CGRect drawRect =
-            apply_gravity(cgBox, static_cast<CGFloat>(CGImageGetWidth(surfImg)),
-                          static_cast<CGFloat>(CGImageGetHeight(surfImg)), layer.contentsGravity);
-        CGContextDrawImage(ctx, drawRect, surfImg);
-        CGImageRelease(surfImg);
-      }
-    } else if (isStandalone && contents != nil &&
-               CFGetTypeID((__bridge CFTypeRef)contents) == CGImageGetTypeID()) {
-      CGImageRef img = (__bridge CGImageRef)contents;
+    CGImageRef surfImg = create_cgimage_from_iosurface((__bridge IOSurfaceRef)contents);
+    if (surfImg != nullptr) {
       const CGRect drawRect =
-          apply_gravity(cgBox, static_cast<CGFloat>(CGImageGetWidth(img)),
-                        static_cast<CGFloat>(CGImageGetHeight(img)), layer.contentsGravity);
-      CGContextDrawImage(ctx, drawRect, img);
+          apply_gravity(cgBox, static_cast<CGFloat>(CGImageGetWidth(surfImg)),
+                        static_cast<CGFloat>(CGImageGetHeight(surfImg)), layer.contentsGravity);
+      CGContextDrawImage(ctx, drawRect, surfImg);
+      CGImageRelease(surfImg);
     }
     CGContextRestoreGState(ctx);
   }
@@ -243,28 +228,22 @@ bool capture_view_to_png(NSView *rootView, int width_dips, int height_dips, floa
 
     CGContextClearRect(ctx, CGRectMake(0.0, 0.0, static_cast<CGFloat>(px_w), static_cast<CGFloat>(px_h)));
 
-    // Pass 1: AppKit controls, labels, `drawRect:` (`NvApplePaintHostView`), and layer-backed views.
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:nullptr
-                      pixelsWide:static_cast<NSInteger>(px_w)
-                      pixelsHigh:static_cast<NSInteger>(px_h)
-                   bitsPerSample:8
-                 samplesPerPixel:4
-                        hasAlpha:YES
-                        isPlanar:NO
-                  colorSpaceName:NSCalibratedRGBColorSpace
-                     bytesPerRow:0
-                    bitsPerPixel:0];
-    if (rep != nil) {
-      rep.size = NSMakeSize(static_cast<CGFloat>(width_dips), static_cast<CGFloat>(height_dips));
-      [rootView cacheDisplayInRect:rootView.bounds toBitmapImageRep:rep];
-      if (CGImageRef appkitImg = rep.CGImage; appkitImg != nullptr) {
-        CGContextDrawImage(
-            ctx, CGRectMake(0.0, 0.0, static_cast<CGFloat>(px_w), static_cast<CGFloat>(px_h)), appkitImg);
+    // Pass 1: the composited layer tree (backgrounds, borders, AppKit controls and labels,
+    // `drawRect:` content, and every layer transform: `cacheDisplayInRect:` redraws views
+    // through `drawRect:` and drops `nv.transform`), Y-down.
+    if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
+      CGContextSaveGState(ctx);
+      if (rootLayer.geometryFlipped) {
+        CGContextTranslateCTM(ctx, 0.0, static_cast<CGFloat>(px_h));
+        CGContextScaleCTM(ctx, cgScale, -cgScale);
+      } else {
+        CGContextScaleCTM(ctx, cgScale, cgScale);
       }
+      [rootLayer renderInContext:ctx];
+      CGContextRestoreGState(ctx);
     }
 
-    // Pass 2: Composite `IOSurfaceRef`-backed `GpuSurface` sublayers and standalone `CALayer`s.
+    // Pass 2: `IOSurfaceRef`-backed `GpuSurface` contents, which `renderInContext:` cannot read.
     if (CALayer *rootLayer = rootView.layer; rootLayer != nil) {
       const bool rootFlipped = rootLayer.geometryFlipped || rootView.isFlipped;
       composite_calayer_tree(ctx, rootLayer, rootLayer, rootFlipped, cgScale, px_h, 1.0);

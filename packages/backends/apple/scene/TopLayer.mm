@@ -155,7 +155,7 @@ void TopLayerHost::set(const TopLayerPolicy &policy, std::span<NvPlatformView *c
       stack_.push_back(scrim);
     }
     const CGRect frame = CGRectMake(ov.x, ov.y, ov.width, ov.height);
-    if (!CGRectEqualToRect(v.frame, frame)) v.frame = frame;
+    set_view_frame(v, frame);
 #if !TARGET_OS_OSX
     v.accessibilityViewIsModal = i == modal ? YES : NO;
     v.accessibilityElementsHidden = policy.is_inert(i) ? YES : NO;

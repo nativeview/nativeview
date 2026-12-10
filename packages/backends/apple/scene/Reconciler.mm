@@ -484,8 +484,9 @@ struct NvAppleAdapter {
 
   void place(AppleView &h, const NodeGeometry &g) {
     const CGRect local = cg_rect(g.local);
-    if (!CGRectEqualToRect(h.view.frame, local)) {
-      h.view.frame = local;
+    const bool moved = nv::apple::set_view_frame(h.view, local);
+    nv::apple::set_view_transform(h.view, g.transform);
+    if (moved) {
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
       nv::apple::sync_clip_path_mask(h.view.layer, local.size);
       nv::apple::sync_box_shape_layers(h.view.layer, local.size);

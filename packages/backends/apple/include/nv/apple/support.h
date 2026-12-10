@@ -29,6 +29,7 @@ typedef UIFont NvPlatformFont;
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/platform/apple_objc.hpp>
 #include <nv/host/core_resources.hpp>
+#include <nv/host/transform.hpp>
 
 #include <cstdint>
 #include <span>
@@ -262,6 +263,19 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 /// `CALayer` background, border, corner radius (`apply_corner_radius` over `box`), opacity,
 /// z-order, clipping, and layout-neutral `nv.outline` layer from `style`.
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+
+/// Places `view` at its untransformed layout `frame` without disturbing (or being distorted by)
+/// its layer transform. Returns `true` when the frame changed.
+bool set_view_frame(NvPlatformView *_Nullable view, CGRect frame);
+
+/// Paints `transform` (`nv.transform`, the reference `Transform2D::to_matrix_2d` matrix over the
+/// view's untransformed box) as `view.layer.transform`, around the layer's anchor point and in
+/// its parent's orientation; identity clears it. Call after `set_view_frame`.
+void set_view_transform(NvPlatformView *_Nullable view, const nv::host::Transform2D &transform);
+
+/// Mirrors `layer`'s geometry (bounds size, anchor, position, transform), opacity, hidden state
+/// and zPosition onto a `sibling` layer in the same superlayer (outline / shaped paint hosts).
+void mirror_layer_geometry(CALayer *_Nullable sibling, CALayer *_Nullable layer);
 
 /// Synchronizes an attached outward `nv.outline` sibling layer with `layer`'s current superlayer,
 /// frame, opacity, hidden state, and zPosition (O(1) no-op when `layer` has no outline).

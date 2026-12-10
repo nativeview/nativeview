@@ -322,18 +322,8 @@ void sync_box_shape_layer_host(CALayer *layer) {
         [host insertSublayer:paint below:layer];
       }
     }
-    CGRect targetFrame = layer.frame;
-#if TARGET_OS_OSX
-    if (CGRectIsEmpty(targetFrame) && [layer.delegate isKindOfClass:[NSView class]]) {
-      targetFrame = ((NSView *)layer.delegate).frame;
-    }
-#endif
     if (paint.geometryFlipped != layer.geometryFlipped) paint.geometryFlipped = layer.geometryFlipped;
-    if (!CGRectEqualToRect(paint.frame, targetFrame)) paint.frame = targetFrame;
-    if (paint.opacity != layer.opacity) paint.opacity = layer.opacity;
-    if (paint.hidden != layer.hidden) paint.hidden = layer.hidden;
-    if (paint.zPosition != layer.zPosition) paint.zPosition = layer.zPosition;
-    if (!CATransform3DEqualToTransform(paint.transform, layer.transform)) paint.transform = layer.transform;
+    mirror_layer_geometry(paint, layer);
   } else {
     if (paint.superlayer != layer) {
       [paint removeFromSuperlayer];
