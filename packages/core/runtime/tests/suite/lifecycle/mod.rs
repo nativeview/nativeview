@@ -1,6 +1,4 @@
-mod app_async_wake;
-mod app_clock;
-mod app_files;
+mod app;
 mod close_request;
 mod direct_alloc_guards;
 mod direct_hot_reload_trampoline;

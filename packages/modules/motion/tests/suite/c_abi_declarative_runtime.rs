@@ -1,6 +1,7 @@
-//! Live C-ABI end-to-end tests for [`nv_motion_install_declarative_hook`] running across
-//! `nv_runtime_get_interface` (`NvRuntimeApi::add_tick_hook`, `set_reduced_motion`,
-//! `remove_tick_hook`), including a `CountingAlloc` zero-allocation steady-state proof.
+//! Live C-ABI end-to-end tests for `DeclarativeMotionTickHook` registered as an `AppTickHook`
+//! vtable through `nv_runtime_get_interface` (`NvRuntimeApi::add_tick_hook`,
+//! `set_reduced_motion`, `remove_tick_hook`), including a `CountingAlloc` zero-allocation
+//! steady-state proof.
 
 use super::common::{read_prop, scene_dirty_indices, scene_moved_indices, scene_rect, table_dirty_owners};
 use nativeview_abi::{
@@ -9,8 +10,8 @@ use nativeview_abi::{
     NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_motion::{
-    nv_motion_install_declarative_hook, EasingCurve, Motion, SpringSpec, TransitionProperty,
-    TransitionSpec, Transitions,
+    DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec,
+    Transitions,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -45,14 +46,9 @@ impl CAbiRuntime {
         Self { api, handle }
     }
 
+    /// Registers a fresh [`DeclarativeMotionTickHook`] through its `AppTickHook` vtable.
     pub(crate) fn install_motion(&self) -> u64 {
-        let mut hook_id = 0u64;
-        // SAFETY: `self.api`, `self.handle`, and `&raw mut hook_id` are valid for this call.
-        let rc =
-            unsafe { nv_motion_install_declarative_hook(self.api, self.handle, &raw mut hook_id) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32(), "install hook failed: {rc}");
-        assert_ne!(hook_id, 0);
-        hook_id
+        super::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
     }
 
     pub(crate) fn remove_hook(&self, hook_id: u64) -> i32 {
@@ -375,6 +371,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
         destroy: Some(count_destroy),
         on_layout: None,
         on_scroll: None,
+        bind_waker: None,
     };
     let mut out_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
@@ -391,43 +388,9 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
     // Runtime must NOT call `destroy` on failed `add_tick_hook` — caller keeps ownership.
     assert_eq!(DESTROYS.load(Ordering::SeqCst), 0);
 
-    // Also exercise `nv_motion_install_declarative_hook` under `SceneBusy` (must cleanly free
-    // its own `ctx` exactly once without double-free).
-    // SAFETY: `rt.api`, `rt.handle`, and `out_id` are valid pointers.
-    let rc_motion = unsafe { nv_motion_install_declarative_hook(rt.api, rt.handle, &raw mut out_id) };
-    assert_eq!(rc_motion, NvRuntimeStatus::Busy.as_i32());
-
     // SAFETY: Balances the `scene_acquire` above on `rt.handle`.
     let rc_rel = unsafe { (rt.api.scene_release)(rt.handle) };
     assert_eq!(rc_rel, NvRuntimeStatus::Ok.as_i32());
-}
-
-#[test]
-fn c_abi_install_rejects_pre_v17_runtime_api_without_oob_read() {
-    #[repr(C)]
-    struct PreV17Header {
-        abi_version: u32,
-        struct_size: u32,
-        schema_hash: u64,
-    }
-    let old = PreV17Header {
-        abi_version: 16,
-        struct_size: (16 + 55 * core::mem::size_of::<usize>()) as u32,
-        schema_hash: 0,
-    };
-    let rt = CAbiRuntime::new();
-    let mut out_id = 0u64;
-    // SAFETY: `old` provides the 8-byte `(abi_version, struct_size)` header required by
-    // `nv_motion_install_declarative_hook` before rejecting pre-v17 tables.
-    let rc = unsafe {
-        nv_motion_install_declarative_hook(
-            (&raw const old).cast::<NvRuntimeApi>(),
-            rt.handle,
-            &raw mut out_id,
-        )
-    };
-    assert_eq!(rc, NvRuntimeStatus::Unsupported.as_i32());
-    assert_eq!(out_id, 0);
 }
 
 #[test]
@@ -547,6 +510,7 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         destroy: None,
         on_layout: None,
         on_scroll: None,
+        bind_waker: None,
     };
     let mut hook_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.

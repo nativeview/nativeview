@@ -174,31 +174,4 @@ impl DeclarativeMotionTickHook {
         }
         self.demand()
     }
-
-    /// C-ABI `on_layout` entry point backed by raw post-layout `rects` and effective laid-out
-    /// `box_kinds` slabs plus `flags` (`NV_LAYOUT_FLAG_*`).
-    ///
-    /// # Safety
-    /// When `node_capacity > 0`, `rects` and `box_kinds` must be valid for `node_capacity` entries
-    /// for the duration of this synchronous call.
-    pub(crate) unsafe fn on_layout_view(
-        &mut self,
-        rects: *const NvLayoutRect,
-        box_kinds: *const u8,
-        node_capacity: u32,
-        flags: u32,
-    ) -> TickDemand {
-        if node_capacity == 0 || rects.is_null() || box_kinds.is_null() {
-            return TickDemand::Idle;
-        }
-        let len = node_capacity as usize;
-        // SAFETY: Caller guarantees both slabs remain readable for `len` entries during this call.
-        let r_slice = unsafe { core::slice::from_raw_parts(rects, len) };
-        // SAFETY: Caller guarantees both slabs remain readable for `len` entries during this call.
-        let k_slice = unsafe { core::slice::from_raw_parts(box_kinds, len) };
-        let demand = self.sync_layout_rects(r_slice, k_slice, flags);
-        self.cache_scroll_layout(r_slice, k_slice);
-        self.projection_layout_cached(r_slice, k_slice, flags);
-        demand.merge(FrameTickHook::demand(self))
-    }
 }

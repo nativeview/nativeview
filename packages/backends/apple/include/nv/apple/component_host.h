@@ -63,8 +63,6 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) on this host's reconciler.
 - (void)registerTablePlugin:(std::shared_ptr<nv::apple::ComponentPlugin>)plugin;
-/// Runs `fn` with the live `(NvRuntimeApi, NvRuntimeHandle)` pair (e.g. tick-hook plugins); returns `NO` when torn down.
-- (BOOL)withRuntimeHandle:(void (^)(const NvRuntimeApi *api, NvRuntimeHandle handle))fn;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;

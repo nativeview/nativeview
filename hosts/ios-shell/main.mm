@@ -3,7 +3,6 @@
 #import "OsModules.h"
 #import "RCTNvComponentView.h"
 #import <nv/apple/component_host.h>
-#include <nv/motion/runtime_hook.hpp>
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
 #import "e2e/probe.h"
 #endif
@@ -18,13 +17,6 @@ void register_opted_in_plugins(RCTNvComponentView *componentView) {
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
   nv::ios::register_view_plugins(componentView);
 #endif
-  if (componentView != nil) {
-    if (NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:componentView]) {
-      [host withRuntimeHandle:^(const NvRuntimeApi *api, NvRuntimeHandle handle) {
-        (void)nv::motion::install_declarative_hook(api, handle);
-      }];
-    }
-  }
 }
 
 std::atomic<uint32_t> gNextIosSurfaceId{1u};

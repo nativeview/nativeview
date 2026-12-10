@@ -77,7 +77,8 @@ pub use tick::{
     NvCommitResourcePayloadFn, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn,
     NvPublishOverride, NvScrollContainer, NvTickHookCollectFn, NvTickHookCommitFn,
     NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn, NvTickHookReducedMotionFn,
-    NvTickHookScrollFn, NvTickHookTickFn, NvTickHookVoidFn, NvTickHookVtable, NvTickOutcome,
+    NvTickHookAddFn, NvTickHookBindWakerFn, NvTickHookRegistrar, NvTickHookScrollFn, NvTickHookTickFn,
+    NvTickHookVoidFn, NvTickHookVtable, NvTickHookWakeFn, NvTickHooksApi, NvTickOutcome,
     NV_LAYOUT_FLAG_SCROLL_ONLY, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT,
     NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,
@@ -594,6 +595,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvScrollContainer as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvCommitView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickHookVtable as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTickHookRegistrar as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvGestureSettings as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),
@@ -602,7 +604,8 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvWmToggleDebounce as NvStructSchema>::SCHEMA),
 ];
 
-const RUNTIME_VTABLES: &[AbiVtableDescriptor] = &[<NvRuntimeApi as NvVtableSchema>::SCHEMA];
+const RUNTIME_VTABLES: &[AbiVtableDescriptor] =
+    &[<NvRuntimeApi as NvVtableSchema>::SCHEMA, <NvTickHooksApi as NvVtableSchema>::SCHEMA];
 
 /// Returns the single-source-of-truth Runtime ABI descriptor derived directly from the compiled
 /// `#[derive(NvAbi)]` types in `packages/core/abi/src/runtime/`.

@@ -58,7 +58,7 @@ use nativeview_desktop_menu::{
     DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
+use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, TickHookRegistrar};
 use nativeview_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
 use nativeview_reactive::{try_use_context, LocalSignal};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
@@ -336,6 +336,12 @@ impl NvApp for KitchenSinkModule {
 
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         self.app.poll_work(waker)
+    }
+
+    fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
+        // Transitions, keyframes, presence, shared elements, and the animation card's motion
+        // values (`MotionValues::global()`) run from this image on native hosts.
+        let _ = nativeview_motion::install_tick_hooks(hooks, nativeview_motion::MotionValues::global());
     }
 
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {

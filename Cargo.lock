@@ -5279,7 +5279,6 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
- "nativeview-app",
  "nativeview-engine",
  "nativeview-gestures",
  "nativeview-layout",
@@ -5292,14 +5291,6 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
- "nativeview-workspace-hack",
-]
-
-[[package]]
-name = "nativeview-motion-cdylib"
-version = "0.1.0"
-dependencies = [
- "nativeview-motion",
  "nativeview-workspace-hack",
 ]
 

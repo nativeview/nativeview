@@ -23,44 +23,21 @@ const EXIT_POSE: usize = EXIT_SPEC + TRANSITION_STRIDE;
 /// `[flags, token_lo, token_hi, enter_spec(7), exit_spec(7), exit_pose(13)]`.
 const PRESENCE_WORDS: usize = EXIT_POSE + POSE_WORDS;
 
-/// Identifier of one exit request, unique across the images loaded in a process and across their
-/// reloads.
+/// Identifier of one exit request.
 ///
 /// Motion backends report the end of the exit with [`crate::settle_exit`]; a cancelled or
-/// replaced exit gets a fresh token, so late reports for an old one are ignored. The high 32 bits
-/// are a per-image salt, so a settled-exit event broadcast from `libnv_motion` never matches a
-/// token of another app image (or of the previous generation of a hot-reloaded one).
+/// replaced exit gets a fresh token, so late reports for an old one are ignored.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExitToken(NonZeroU64);
 
-/// Next token of this image; `0` until the first [`ExitToken::next`] seeds it with the salt.
-static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
-
-/// Per-image salt in the high 32 bits: this image's address of [`NEXT_TOKEN`] mixed with the
-/// wall clock (a reloaded image may land at the same address).
-fn image_salt() -> u64 {
-    let addr = (&raw const NEXT_TOKEN) as usize as u64;
-    #[cfg(not(target_arch = "wasm32"))]
-    let clock = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
-    #[cfg(target_arch = "wasm32")]
-    let clock = 0u64;
-    let mut bytes = [0u8; 16];
-    bytes[..8].copy_from_slice(&addr.to_le_bytes());
-    bytes[8..].copy_from_slice(&clock.to_le_bytes());
-    // Never zero: every token of this image carries the salt.
-    u64::from((nativeview_abi::xxh64(&bytes, 0) as u32).max(1)) << 32
-}
+/// Next token of this image.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 impl ExitToken {
     /// Allocates the next token (increasing within one image).
     #[inline]
     pub fn next() -> Self {
-        if NEXT_TOKEN.load(Ordering::Relaxed) == 0 {
-            let _ = NEXT_TOKEN.compare_exchange(0, image_salt() | 1, Ordering::Relaxed, Ordering::Relaxed);
-        }
         let raw = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
         Self(NonZeroU64::new(raw).unwrap_or(NonZeroU64::MIN))
     }

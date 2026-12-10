@@ -22,7 +22,6 @@ add_subdirectory(
 
 add_executable(nv_gtk_shell main.cpp)
 nv_set_desktop_warnings(nv_gtk_shell)
-target_include_directories(nv_gtk_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
 target_link_libraries(nv_gtk_shell PRIVATE nv::backend_gtk)
 nv_link_gtk_os_modules(nv_gtk_shell)
 nv_link_app_scene_module(nv_gtk_shell gtk)

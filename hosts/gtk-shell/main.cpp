@@ -8,7 +8,6 @@
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/host/shell_session.hpp>
-#include <nv/motion/runtime_hook.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -61,7 +60,6 @@ int run_screenshot(LaunchState& s) {
   {
     NvGtkHost host({1u, static_cast<float>(s.width), static_cast<float>(s.height), s.scale});
     nv::host_modules::register_component_plugins(host, s.direct_modules.optional_modules());
-    (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
     if (!nv::host::attach_launch_app(host, s, s.shared_module, "nv-gtk-shell")) {
       rc = 1;
     } else {
@@ -121,7 +119,6 @@ void on_activate(GtkApplication* app, gpointer data) {
   s->wm.set_application(app);
   s->wm.set_host_initializer([s](NvGtkHost& h) {
     nv::host_modules::register_component_plugins(h, s->direct_modules.optional_modules());
-    (void)nv::motion::install_declarative_hook(h.session().runtime().api(), h.session().runtime().handle());
   });
   s->shared_module = nv::host::load_launch_module(api, *s, "nv-gtk-shell");
   auto& app_scene = s->direct_modules.app_scene();

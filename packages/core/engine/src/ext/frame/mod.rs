@@ -281,6 +281,11 @@ pub trait FrameTickHook: Send {
     fn set_reduced_motion(&mut self, _reduced: bool) -> TickDemand {
         TickDemand::Idle
     }
+
+    /// Receives the [`SlotWaker`] of this hook's runtime slot right after registration, so state
+    /// changed outside a frame (e.g. a value animated from an event handler) can schedule one.
+    #[inline]
+    fn bind_waker(&mut self, _waker: SlotWaker) {}
 }
 
 /// Zero-allocation wall-clock epoch source mapping monotonic `now_ms` to Unix epoch milliseconds.

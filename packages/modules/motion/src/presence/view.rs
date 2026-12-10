@@ -19,7 +19,6 @@ use nativeview_view::{
 
 use super::presets::{EnterExitPreset, PresetMotion};
 use super::resource::update_presence_motion;
-use super::settle::{settle_exit_event, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE};
 use super::state::{EntryCx, EntryShared, RootSnapshot};
 use crate::table::{write_animations, write_starting_pose};
 
@@ -386,8 +385,6 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
                 e.shared.forget_all();
             }
         });
-        // A hook loaded from `libnv_motion` (another image) reports settled exits as push events.
-        nativeview_app::use_direct_event(EXIT_SETTLED_SERVICE, EXIT_SETTLED_EVENT, settle_exit_event);
         let Self { mut read_keys, render, .. } = self;
         let mut keys = Vec::new();
         create_effect_with_payload_in_scope(scope, move |payload| {

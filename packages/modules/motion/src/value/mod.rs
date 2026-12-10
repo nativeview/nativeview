@@ -56,9 +56,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use nativeview_abi::{ColorRgba, NodeId};
-use nativeview_engine::SlotWaker;
 
 use crate::spring::{MotionPreference, SpringSpec};
+use crate::waker::DriverWaker;
 
 pub use arena::{CompletionCallback, MotionValueArena, MotionValueId, MotionValueObserver};
 use arena::Completions;
@@ -87,7 +87,8 @@ mod tests;
 
 struct Shared {
     arena: Mutex<MotionValueArena>,
-    waker: Mutex<Option<SlotWaker>>,
+    /// The driving hook's waker, tagged with that hook's [`MotionValueTickHook`] id.
+    waker: Mutex<Option<(u64, DriverWaker)>>,
 }
 
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
@@ -155,7 +156,7 @@ impl MotionValues {
             let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
             (result, wake, done)
         };
-        if wake && let Some(waker) = lock(&self.shared.waker).as_ref() {
+        if wake && let Some((_, waker)) = lock(&self.shared.waker).as_ref() {
             waker.wake();
         }
         Self::run_completions(&mut done);
@@ -209,13 +210,24 @@ impl MotionValues {
         self.with_arena_ref(MotionValueArena::needs_frame)
     }
 
-    /// Wakes `waker`'s runtime slot whenever `set` / `animate` / binding changes need a frame.
-    pub fn bind_waker(&self, waker: SlotWaker) {
+    /// Makes `set` / `animate` / binding changes wake the driver of hook `owner` (see
+    /// `MotionValueTickHook::bind_waker`), waking it now if a frame is already pending.
+    pub(crate) fn bind_waker(&self, owner: u64, waker: DriverWaker) {
         let wake = self.with_arena_ref(|a| a.needs_frame() || a.publish_dirty);
+        let mut slot = lock(&self.shared.waker);
         if wake {
             waker.wake();
         }
-        *lock(&self.shared.waker) = Some(waker);
+        *slot = Some((owner, waker));
+    }
+
+    /// Clears the waker bound by hook `owner` (another hook's binding stays). Waits for an
+    /// in-flight wake, which runs under the same lock.
+    pub(crate) fn unbind_waker(&self, owner: u64) {
+        let mut slot = lock(&self.shared.waker);
+        if slot.as_ref().is_some_and(|(o, _)| *o == owner) {
+            *slot = None;
+        }
     }
 
     /// Applies the user's motion preference to running and future animations.

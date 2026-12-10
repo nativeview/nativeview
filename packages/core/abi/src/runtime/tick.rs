@@ -1,5 +1,6 @@
 //! Per-frame tick outcome record, demand constants, and generic module-free C-ABI `FrameTickHook`
-//! plugin contract (`NvPublishOverride`, `NvCommitView`, `NvTickHookVtable`) for
+//! plugin contract (`NvPublishOverride`, `NvCommitView`, `NvTickHookVtable`, and the app-side
+//! `NvTickHookRegistrar` / `NvTickHooksApi`) for
 //! [`super::NvRuntimeApi::tick_ex`], [`super::NvRuntimeApi::add_tick_hook`], and
 //! [`super::NvRuntimeApi::set_reduced_motion`].
 
@@ -8,7 +9,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nativeview_abi_macros::{abi_callbacks, abi_consts, NvAbi};
 
-use crate::ffi::NvBufferSlice;
+use crate::ffi::{NvAppHandle, NvBufferSlice, NV_IFACE_TICK_HOOKS};
 use crate::id::NodeId;
 use crate::table::NvTableView;
 
@@ -279,6 +280,25 @@ abi_callbacks! {
         container_count: u32,
         out_next_ms: *mut u32,
     ) -> u32;
+
+    /// Wakes the runtime slot of the tick hook that received it through `bind_waker`, so its next
+    /// frame runs even when nothing was committed. Callable from any thread until the hook's
+    /// `destroy` returns.
+    pub type NvTickHookWakeFn = unsafe extern "C" fn(wake_ctx: *mut c_void);
+
+    /// Hands a C-ABI tick hook the wake callback of its runtime slot right after registration
+    /// (`wake(wake_ctx)` is valid until the hook's `destroy` returns).
+    pub type NvTickHookBindWakerFn =
+        unsafe extern "C" fn(ctx: *mut c_void, wake: NvTickHookWakeFn, wake_ctx: *mut c_void);
+
+    /// Registers one C-ABI tick hook through an [`NvTickHookRegistrar`]. On `NV_RUNTIME_OK` the
+    /// runtime owns `ctx` (it calls `hook.destroy(ctx)` when it removes the hook); on any other
+    /// status the caller still owns `ctx`.
+    pub type NvTickHookAddFn = unsafe extern "C" fn(
+        registrar_ctx: *mut c_void,
+        hook: *const NvTickHookVtable,
+        ctx: *mut c_void,
+    ) -> i32;
 }
 
 /// 24-byte cascaded scroll-container descriptor handed to [`NvTickHookVtable::on_scroll`] and
@@ -377,7 +397,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 96)]
+#[nativeview_abi(size_64 = 104)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -418,6 +438,35 @@ pub struct NvTickHookVtable {
     /// Optional scroll-offset and scroll-container observer invoked before `collect_publish_overrides`.
     #[nativeview_abi(offset64 = 88)]
     pub on_scroll: Option<NvTickHookScrollFn>,
+    /// Optional receiver of the hook's slot wake callback, called once right after registration.
+    #[nativeview_abi(offset64 = 96)]
+    pub bind_waker: Option<NvTickHookBindWakerFn>,
+}
+
+/// Registrar the runtime passes to an app's [`NvTickHooksApi::install`]: the app registers its
+/// tick hooks for that surface through `add(ctx, ..)`, and the runtime removes and destroys them
+/// before it destroys or hot-swaps the app.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(size_64 = 16)]
+pub struct NvTickHookRegistrar {
+    /// Opaque runtime context passed back to `add`.
+    #[nativeview_abi(offset64 = 0)]
+    pub ctx: *mut c_void,
+    /// Registers one hook (see [`NvTickHookAddFn`]).
+    #[nativeview_abi(offset64 = 8)]
+    pub add: NvTickHookAddFn,
+}
+
+/// Optional app interface (`NV_IFACE_TICK_HOOKS = 10`): frame tick hooks the app image supplies
+/// for each surface (e.g. its animation drivers), so they run against the app's own statics.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_TICK_HOOKS)]
+pub struct NvTickHooksApi {
+    /// Registers the app's tick hooks for `handle` through `registrar` (valid only during the
+    /// call). Called once after the app is attached, before its first render.
+    pub install: unsafe extern "C" fn(handle: NvAppHandle, registrar: *const NvTickHookRegistrar),
 }
 
 const _: () = {
@@ -450,5 +499,6 @@ const _: () = {
     assert!(offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
 
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 11 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 12 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookRegistrar>() == 2 * size_of::<*const u8>());
 };

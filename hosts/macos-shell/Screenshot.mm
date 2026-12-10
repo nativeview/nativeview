@@ -8,7 +8,6 @@
 
 #include <nv/apple/demo_app.hpp>
 #include <nv/host/runtime_session.hpp>
-#include <nv/motion/runtime_hook.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -53,9 +52,6 @@ int run_headless_screenshot(const nv::host::LaunchOptions &opts,
     nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
     NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView];
     if (host != nil) {
-      [host withRuntimeHandle:^(const NvRuntimeApi *rtApi, NvRuntimeHandle handle) {
-        (void)nv::motion::install_declarative_hook(rtApi, handle);
-      }];
       [host updateSurfaceWidth:static_cast<float>(opts.width)
                         height:static_cast<float>(opts.height)
                    scaleFactor:opts.scale];

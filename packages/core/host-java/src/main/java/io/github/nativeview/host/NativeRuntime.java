@@ -226,17 +226,6 @@ public final class NativeRuntime {
     /** Forwards live OS `prefers-reduced-motion` (`true` = reduce). */
     public static native int setReducedMotion(long handle, boolean reduced);
 
-    /**
-     * Installs a C-ABI tick hook plugin exporting {@code symbol}
-     * ({@code int32_t (*)(const NvRuntimeApi*, NvRuntimeHandle, uint64_t*)}) from {@code libraryPath}
-     * ({@code null}/empty searches loaded process libraries), writing its hook id to {@code outHookId[0]}.
-     */
-    public static native int installTickHookPlugin(
-            long handle, String libraryPath, String symbol, long[] outHookId);
-
-    /** Removes a previously installed tick hook by {@code hookId}. */
-    public static native int removeTickHook(long handle, long hookId);
-
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 

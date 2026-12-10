@@ -23,7 +23,6 @@ add_subdirectory(
 
 add_executable(nv_qt_shell main.cpp)
 nv_set_desktop_warnings(nv_qt_shell QT_MSVC)
-target_include_directories(nv_qt_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
 target_link_libraries(nv_qt_shell PRIVATE nv::backend_qt)
 nv_link_qt_os_modules(nv_qt_shell)
 nv_link_app_scene_module(nv_qt_shell qt)

@@ -22,6 +22,36 @@ pub struct TickOutcome {
     pub demand: TickDemand,
 }
 
+impl RuntimeInner {
+    /// Removes and drops hook `id`, scheduling a publish that restores the values its overrides
+    /// covered; returns `(removed, wake_host)`.
+    pub(crate) fn remove_tick_hook_locked(&mut self, id: TickHookId) -> (bool, bool) {
+        let had_overrides = self.state.override_buffers.has_prev_overrides()
+            || self.state.top_layer_shadow.is_active()
+            || self.state.tick_hooks.has_publish_overrides();
+        let removed = self.state.tick_hooks.remove(id);
+        let wake = removed && had_overrides;
+        if wake {
+            self.state.needs_publish = true;
+        }
+        (removed, wake)
+    }
+
+    /// Removes and destroys every tick hook the attached app registered, while its image is
+    /// still loaded (before the app is dropped, detached, or hot-swapped).
+    pub(crate) fn remove_app_tick_hooks(&mut self) {
+        for id in std::mem::take(&mut self.app_tick_hooks) {
+            let _ = self.remove_tick_hook_locked(id);
+        }
+    }
+
+    /// Takes the attached app out after removing its tick hooks.
+    pub(crate) fn take_app(&mut self) -> Option<Box<dyn crate::app::RuntimeApp>> {
+        self.remove_app_tick_hooks();
+        self.app.take()
+    }
+}
+
 impl SurfaceRuntime {
     /// Returns a cross-thread-safe [`FrameWaker`] bound directly to this surface's [`crate::WakeBridge`].
     ///
@@ -111,16 +141,45 @@ impl SurfaceRuntime {
 
     fn push_hook_locked(
         inner: &mut crate::state::RuntimeInner,
+        frame_waker: &FrameWaker,
         priority: TickPriority,
         mut hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, usize, bool) {
-        let (extra_demand, seed_dirty) = Self::seed_hook_locked(inner, hook.as_mut());
+        let seeded = Self::seed_hook_locked(inner, hook.as_mut());
+        Self::push_seeded_locked(inner, frame_waker, priority, hook, seeded)
+    }
+
+    /// Seeds and registers a hook built under the held write lock. `arm_ownership` runs right
+    /// before registration (nothing after it can fail), so C-ABI callers keep ownership of `ctx`
+    /// on every error or panic path. Returns the hook id, its stable slot, and whether the host
+    /// must be woken.
+    pub(crate) fn push_scoped_locked<H: FrameTickHook + 'static>(
+        inner: &mut crate::state::RuntimeInner,
+        frame_waker: &FrameWaker,
+        priority: TickPriority,
+        build: impl FnOnce() -> Box<H>,
+        arm_ownership: impl FnOnce(&mut H),
+    ) -> (TickHookId, usize, bool) {
+        let mut hook = build();
+        let seeded = Self::seed_hook_locked(inner, hook.as_mut());
+        arm_ownership(&mut hook);
+        Self::push_seeded_locked(inner, frame_waker, priority, hook, seeded)
+    }
+
+    /// Hands a seeded hook its slot's [`SlotWaker`] and registers it.
+    fn push_seeded_locked(
+        inner: &mut crate::state::RuntimeInner,
+        frame_waker: &FrameWaker,
+        priority: TickPriority,
+        mut hook: Box<dyn FrameTickHook>,
+        (extra_demand, seed_dirty): (TickDemand, bool),
+    ) -> (TickHookId, usize, bool) {
+        hook.bind_waker(frame_waker.slot(inner.state.tick_hooks.next_slot()));
         let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
         if !extra_demand.is_idle() {
             inner.state.tick_hooks.merge_slot_demand(slot, extra_demand);
         }
-        let combined = demand.merge(extra_demand);
-        (id, slot, !combined.is_idle() || seed_dirty)
+        (id, slot, !demand.merge(extra_demand).is_idle() || seed_dirty)
     }
 
     pub(crate) fn add_tick_hook_with_priority_shared(
@@ -128,38 +187,13 @@ impl SurfaceRuntime {
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
+        let waker = &self.core.frame_waker;
         let (id, slot, should_wake) =
-            self.with_write(|inner| Ok(Self::push_hook_locked(inner, priority, hook)))?;
+            self.with_write(|inner| Ok(Self::push_hook_locked(inner, waker, priority, hook)))?;
         if should_wake {
             self.core.wake.trigger();
         }
-        Ok((id, self.core.frame_waker.slot(slot)))
-    }
-
-    /// Installs a hook built only after acquiring the exclusive runtime lock; `arm_ownership`
-    /// runs immediately before `push_with_priority` so C-ABI callers retain ownership of `ctx`
-    /// on every error or panic path and transfer ownership iff `NV_RUNTIME_OK` is returned.
-    pub(crate) fn add_tick_hook_with_priority_scoped<H: FrameTickHook + 'static>(
-        &self,
-        priority: TickPriority,
-        build: impl FnOnce() -> Box<H>,
-        arm_ownership: impl FnOnce(&mut H),
-    ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
-        let (id, slot, should_wake) = self.with_write(|inner| {
-            let mut hook = build();
-            let (extra_demand, seed_dirty) = Self::seed_hook_locked(inner, hook.as_mut());
-            arm_ownership(&mut hook);
-            let (id, slot, demand) = inner.state.tick_hooks.push_with_priority(priority, hook);
-            if !extra_demand.is_idle() {
-                inner.state.tick_hooks.merge_slot_demand(slot, extra_demand);
-            }
-            let combined = demand.merge(extra_demand);
-            Ok((id, slot, !combined.is_idle() || seed_dirty))
-        })?;
-        if should_wake {
-            self.core.wake.trigger();
-        }
-        Ok((id, self.core.frame_waker.slot(slot)))
+        Ok((id, waker.slot(slot)))
     }
 
     /// Removes a previously registered [`FrameTickHook`] by `id` without shifting any other
@@ -169,17 +203,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn remove_tick_hook_shared(&self, id: TickHookId) -> Result<bool, RuntimeError> {
-        let (removed, should_wake) = self.with_write(|inner| {
-            let had_overrides = inner.state.override_buffers.has_prev_overrides()
-                || inner.state.top_layer_shadow.is_active()
-                || inner.state.tick_hooks.has_publish_overrides();
-            let removed = inner.state.tick_hooks.remove(id);
-            let wake = removed && had_overrides;
-            if wake {
-                inner.state.needs_publish = true;
-            }
-            Ok((removed, wake))
-        })?;
+        let (removed, should_wake) = self.with_write(|inner| Ok(inner.remove_tick_hook_locked(id)))?;
         if should_wake {
             self.core.wake.trigger();
         }

@@ -122,6 +122,7 @@ macro_rules! export_nv_app {
                 NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
                 NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
                 NV_IFACE_FRAME, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
+                NV_IFACE_TICK_HOOKS, NvTickHookRegistrar, NvTickHooksApi,
             };
             use $crate::app::exported::ExportedApp;
             use $crate::NvApp;
@@ -501,6 +502,26 @@ macro_rules! export_nv_app {
                 demand: __nv_tick_demand,
             };
 
+            unsafe extern "C" fn __nv_install_tick_hooks(
+                handle: NvAppHandle,
+                registrar: *const NvTickHookRegistrar,
+            ) {
+                if handle.is_null() || registrar.is_null() {
+                    return;
+                }
+                $crate::app::ffi_catch_unwind("NvTickHooksApi::install", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
+                    // SAFETY: The runtime passes a valid registrar for the duration of this call.
+                    let mut hooks = unsafe { $crate::app::tick_hooks::TickHookRegistrar::from_raw(&*registrar) };
+                    app.install_tick_hooks(&mut hooks);
+                });
+            }
+
+            static __NV_TICK_HOOKS_API: NvTickHooksApi = NvTickHooksApi {
+                install: __nv_install_tick_hooks,
+            };
+
             static __NV_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
                 create: __nv_create,
                 destroy: __nv_destroy,
@@ -552,6 +573,9 @@ macro_rules! export_nv_app {
                     }
                     NV_IFACE_POINTER => &__NV_POINTER_API as *const NvPointerApi as *const c_void,
                     NV_IFACE_FRAME => &__NV_FRAME_API as *const NvFrameApi as *const c_void,
+                    NV_IFACE_TICK_HOOKS => {
+                        &__NV_TICK_HOOKS_API as *const NvTickHooksApi as *const c_void
+                    }
                     _ => ::std::ptr::null(),
                 }
             }
@@ -564,6 +588,7 @@ pub mod exported;
 pub mod frame;
 pub mod module;
 pub mod pointer;
+pub mod tick_hooks;
 
 #[cfg(test)]
 mod tests;

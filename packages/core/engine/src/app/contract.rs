@@ -53,6 +53,12 @@ pub trait NvApp: Sized + 'static {
         TickDemand::Idle
     }
 
+    /// Registers the frame tick hooks that drive this app's own state (e.g. its animation
+    /// drivers) on the surface runtime, once after the app is attached and before its first
+    /// render. The runtime removes them before it destroys or hot-swaps the app
+    /// (`export_nv_app!` carries this over `NvTickHooksApi`).
+    fn install_tick_hooks(&mut self, _hooks: &mut super::tick_hooks::TickHookRegistrar<'_>) {}
+
     /// Polls the app's async tasks (timers, fetches) against `waker`, which a task woken later
     /// fires to request a frame. Returns `true` when work became ready and a render must follow.
     fn poll_work(&mut self, _waker: &core::task::Waker) -> bool {

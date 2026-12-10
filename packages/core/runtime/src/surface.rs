@@ -199,7 +199,7 @@ impl SurfaceRuntime {
                 Arc::clone(&self.core.wake),
                 Arc::clone(&self.core.pair_connected),
             )?;
-            let old_app = inner.app.take();
+            let old_app = inner.take_app();
             let old_binding = inner.host_binding.take();
             let old_direct = inner.direct_binding.take();
             drop(inner.module_attachment.take());
@@ -298,7 +298,7 @@ impl SurfaceRuntime {
         let (was_non_empty, old_app, old_binding, old_direct, old_attachment) =
             self.with_write(|inner| {
                 let was_non_empty = inner.app.is_some() && inner.has_non_empty_scene();
-                let old_app = inner.app.take();
+                let old_app = inner.take_app();
                 let old_binding = inner.host_binding.take();
                 let old_direct = inner.direct_binding.take();
                 let old_attachment = inner.module_attachment.take();

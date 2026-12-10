@@ -172,7 +172,8 @@
 //! ```
 //!
 //! Hosts play all of it without per-host code: `DeclarativeMotionTickHook` and
-//! [`MotionValueTickHook`] on `SurfaceRuntime`, `nativeview-motion-skia` (`MotionDriver`,
+//! [`MotionValueTickHook`] on `SurfaceRuntime` (a native app registers both with
+//! [`install_tick_hooks`]), `nativeview-motion-skia` (`MotionDriver`,
 //! `MotionValueSkiaHook`) on Skia, and `nativeview-motion-web` (CSS, `@keyframes`, and Web
 //! Animations, with no `requestAnimationFrame` loop) in the browser.
 //!
@@ -217,14 +218,15 @@
 //!   departed TTL) run by [`ProjectionEngine`], with `LayoutGroup` scoping and scrub / release
 //!   commands for interactive transitions.
 //! - [`choreography`] — [`stagger`] delays and [`Timeline`] schedules over motion values.
-//! - [`c_api`] — C-ABI vtable entry points for native host shells.
+//! - [`install_tick_hooks`] — registers the declarative and motion-value hooks from a native app's
+//!   `NvApp::install_tick_hooks`, so native hosts play everything above.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
-pub mod c_api;
+mod app_hooks;
 pub mod choreography;
 mod clock;
 mod declarative;
@@ -243,14 +245,12 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod tick_hook;
+mod waker;
 pub mod value;
 #[cfg(feature = "view")]
 pub mod view_ext;
 
-pub use c_api::{
-    nv_motion_declarative_hook_create, nv_motion_declarative_hook_vtable,
-    nv_motion_install_declarative_hook,
-};
+pub use app_hooks::install_tick_hooks;
 pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTransition};
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
@@ -286,8 +286,8 @@ pub use keyframes::{
 };
 pub use pose::{MotionPose, StartingPose, StartingPoseView};
 pub use presence::{
-    encode_exit_settled, forget_exit, is_exit_pending, on_exit_settled, read_presence_motion,
-    settle_exit, settle_exit_event, update_presence_motion, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE, write_presence_motion, EnterExitPreset, ExitToken, FadeIn, FadeOut,
+    forget_exit, is_exit_pending, on_exit_settled, read_presence_motion, settle_exit,
+    update_presence_motion, write_presence_motion, EnterExitPreset, ExitToken, FadeIn, FadeOut,
     PresenceMotion, PresenceMotionView, PresetMotion, ScaleIn, ScaleOut, SlideInDown, SlideInLeft,
     SlideInRight, SlideInUp, SlideOutDown, SlideOutLeft, SlideOutRight, SlideOutUp, ZoomIn,
     ZoomOut,
@@ -306,6 +306,7 @@ pub use table::{
 };
 pub use declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook};
 pub use tick_hook::MotionRuntimeTickHook;
+pub use waker::DriverWaker;
 #[cfg(feature = "view")]
 pub use view_ext::{
     animate_modifier, motion_bind_modifier, scroll_animation_modifier, starting_pose_modifier,

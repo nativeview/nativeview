@@ -265,3 +265,20 @@ pub fn make_counting_runtime() -> (SurfaceRuntime, Arc<AtomicUsize>) {
         .build();
     (rt, passes)
 }
+
+/// Registers `hook` through its `AppTickHook` vtable with `NvRuntimeApi::add_tick_hook` (the
+/// C-ABI path a native app's hooks take), returning the hook id.
+pub fn add_app_tick_hook<H: nativeview_engine::AppTickHook>(
+    api: &nativeview_abi::NvRuntimeApi,
+    handle: nativeview_abi::NvRuntimeHandle,
+    hook: H,
+) -> u64 {
+    let vtable = nativeview_engine::app::tick_hooks::tick_hook_vtable::<H>();
+    let ctx = Box::into_raw(Box::new(hook)).cast();
+    let mut hook_id = 0u64;
+    // SAFETY: `vtable` matches `ctx`; the runtime owns `ctx` on success.
+    let rc = unsafe { (api.add_tick_hook)(handle, &raw const vtable, ctx, &raw mut hook_id) };
+    assert_eq!(rc, nativeview_abi::NvRuntimeStatus::Ok.as_i32(), "add_tick_hook failed: {rc}");
+    assert_ne!(hook_id, 0);
+    hook_id
+}

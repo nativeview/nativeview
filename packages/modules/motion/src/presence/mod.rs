@@ -5,8 +5,7 @@
 //!   [`crate::DeclarativeMotionTickHook`], `nativeview-motion-skia`'s `MotionDriver`, and
 //!   `nativeview-motion-web`'s `MotionWebSystem` (Web Animations API).
 //! - Backends report a finished exit with [`settle_exit`]; [`on_exit_settled`] registers the
-//!   listener. A hook loaded from `libnv_motion` reports it as a Direct-FFI push event instead
-//!   ([`EXIT_SETTLED_SERVICE`]), which [`Presence`] forwards to [`settle_exit_event`].
+//!   listener.
 //! - [`EnterExitPreset`] and the named presets ([`FadeIn`], [`SlideOutDown`], [`ScaleIn`], ...).
 //! - With `feature = "view"`: [`Presence`] (`show`, `match_key`, `for_keyed`) keeps removed
 //!   children mounted until their `.exiting(...)` animations settle, in [`PresenceMode::Sync`],
@@ -32,9 +31,6 @@ pub use resource::{
     read_presence_motion, update_presence_motion, write_presence_motion, ExitToken,
     PresenceMotion, PresenceMotionView,
 };
-pub use settle::{
-    encode_exit_settled, forget_exit, is_exit_pending, on_exit_settled, settle_exit,
-    settle_exit_event, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE,
-};
+pub use settle::{forget_exit, is_exit_pending, on_exit_settled, settle_exit};
 #[cfg(feature = "view")]
 pub use view::{entering_modifier, exiting_modifier, Presence, PresenceMode};

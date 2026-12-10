@@ -1,5 +1,6 @@
 //! Generic, module-free C-ABI [`FrameTickHook`] adapter (`CAbiTickHook`) and `NvRuntimeApi`
-//! entry points (`set_reduced_motion`, `add_tick_hook`, `remove_tick_hook`).
+//! entry points (`set_reduced_motion`, `add_tick_hook`, `remove_tick_hook`), plus the
+//! `NvTickHookRegistrar` through which an attached app registers its own tick hooks.
 
 use core::ffi::c_void;
 
@@ -7,18 +8,21 @@ use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
     NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset,
-    NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
+    NvTickHookRegistrar, NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_RECT,
     NV_SETTLED_RECT,
     NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
-    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickHookId, TickPriority,
+    FrameTickHook, FrameWaker, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand, TickHookId,
+    TickPriority,
 };
 use nativeview_store::{ChangeSet, NodeStore, ResourceId, ResourceStore, Transaction};
 use nativeview_tables::transform::Transform2D;
 
 use super::{with_runtime, write_opt, SendPtr};
 use crate::builder::RuntimeError;
+use crate::state::RuntimeInner;
+use crate::surface::SurfaceRuntime;
 
 #[inline]
 fn demand_from_abi(raw: u32, next_ms: u32) -> TickDemand {
@@ -140,6 +144,15 @@ unsafe extern "C" fn emit_settled_override(
     }
 }
 
+/// [`nativeview_abi::NvTickHookWakeFn`] handed to C-ABI hooks: wakes the hook's runtime slot.
+unsafe extern "C" fn slot_wake(wake_ctx: *mut c_void) {
+    if wake_ctx.is_null() {
+        return;
+    }
+    // SAFETY: `wake_ctx` is the `CAbiTickHook::waker` box, alive until after `destroy` returned.
+    unsafe { &*wake_ctx.cast::<SlotWaker>() }.wake();
+}
+
 /// Zero-alloc steady-state [`FrameTickHook`] wrapping a caller-supplied [`NvTickHookVtable`].
 struct CAbiTickHook {
     vtable: NvTickHookVtable,
@@ -147,6 +160,9 @@ struct CAbiTickHook {
     /// Armed immediately before `push_with_priority`; while `false`, `Drop` leaves `ctx` to the
     /// caller so failed/panicking `add_tick_hook` calls never double-free `ctx`.
     owns_ctx: bool,
+    /// The slot waker handed to `vtable.bind_waker`; boxed so its address stays stable, and
+    /// dropped only after `destroy` returned (fields drop after `Drop::drop`).
+    waker: Option<Box<SlotWaker>>,
     /// Reusable `NvTableView` scratch populated and cleared synchronously inside `on_commit`
     /// (capacity stays warm for 0 allocs; never retains borrowed pointers across calls).
     tables: Vec<NvTableView>,
@@ -309,6 +325,16 @@ impl FrameTickHook for CAbiTickHook {
         }
     }
 
+    fn bind_waker(&mut self, waker: SlotWaker) {
+        let Some(f) = self.vtable.bind_waker else {
+            return;
+        };
+        let waker = self.waker.insert(Box::new(waker));
+        let wake_ctx = core::ptr::from_ref::<SlotWaker>(waker).cast_mut().cast();
+        // SAFETY: `ctx` is live; `wake_ctx` stays valid until after `destroy` returns.
+        unsafe { f(self.ctx.as_ptr(), slot_wake, wake_ctx) };
+    }
+
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         let Some(f) = self.vtable.set_reduced_motion else {
             return TickDemand::Idle;
@@ -329,6 +355,57 @@ pub(super) unsafe extern "C" fn rt_set_reduced_motion(
     })
 }
 
+/// Validates and copies a caller's [`NvTickHookVtable`] (`struct_size`, required `tick`).
+///
+/// # Safety
+/// `hook` is null or points to at least a readable leading `u32` `struct_size`.
+unsafe fn read_vtable(hook: *const NvTickHookVtable) -> Result<NvTickHookVtable, RuntimeError> {
+    if hook.is_null() || !hook.is_aligned() {
+        return Err(RuntimeError::InvalidArg("null or misaligned NvTickHookVtable"));
+    }
+    // Read `struct_size` first so shorter vtables never trigger an out-of-bounds read.
+    // SAFETY: Non-null, aligned `hook` points to at least its leading `u32` `struct_size` field.
+    let struct_size = unsafe { hook.cast::<u32>().read() } as usize;
+    if struct_size != core::mem::size_of::<NvTickHookVtable>() {
+        return Err(RuntimeError::InvalidArg("NvTickHookVtable::struct_size mismatch"));
+    }
+    // SAFETY: Verified `struct_size == size_of::<NvTickHookVtable>()` and alignment above.
+    let vtable = unsafe { hook.read() };
+    if vtable.tick.is_none() {
+        return Err(RuntimeError::InvalidArg("NvTickHookVtable::tick callback is required"));
+    }
+    Ok(vtable)
+}
+
+/// Registers the C-ABI hook `(hook, ctx)` under the held write lock; `ctx` transfers to the
+/// runtime only on `Ok`. Returns the hook id and whether the host must be woken.
+///
+/// # Safety
+/// `hook` follows [`read_vtable`]'s contract and `ctx` is the context its callbacks expect.
+unsafe fn push_c_abi_hook_locked(
+    inner: &mut RuntimeInner,
+    frame_waker: &FrameWaker,
+    hook: *const NvTickHookVtable,
+    ctx: *mut c_void,
+) -> Result<(TickHookId, bool), RuntimeError> {
+    // SAFETY: Forwarded caller contract.
+    let vtable = unsafe { read_vtable(hook) }?;
+    let priority = TickPriority(vtable.priority.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
+    let build = || {
+        Box::new(CAbiTickHook {
+            vtable,
+            ctx: SendPtr(ctx),
+            owns_ctx: false,
+            waker: None,
+            tables: Vec::new(),
+            dirty_buf: Vec::new(),
+        })
+    };
+    let (id, _slot, wake) =
+        SurfaceRuntime::push_scoped_locked(inner, frame_waker, priority, build, |h| h.owns_ctx = true);
+    Ok((id, wake))
+}
+
 pub(super) unsafe extern "C" fn rt_add_tick_hook(
     handle: NvRuntimeHandle,
     hook: *const NvTickHookVtable,
@@ -336,43 +413,60 @@ pub(super) unsafe extern "C" fn rt_add_tick_hook(
     out_hook_id: *mut u64,
 ) -> i32 {
     with_runtime("nv_runtime::add_tick_hook", handle, |rt| {
-        if hook.is_null() || !hook.is_aligned() {
-            return Err(RuntimeError::InvalidArg("null or misaligned NvTickHookVtable"));
+        let waker = &rt.core.frame_waker;
+        // SAFETY: The `add_tick_hook` ABI contract covers `hook` and `ctx`.
+        let (id, wake) = rt.with_write(|inner| unsafe { push_c_abi_hook_locked(inner, waker, hook, ctx) })?;
+        if wake {
+            rt.core.wake.trigger();
         }
-        // Read `struct_size` first so shorter/older vtables never trigger an OOB read.
-        // SAFETY: Non-null, aligned `hook` points to at least its leading `u32` `struct_size` field.
-        let struct_size = unsafe { hook.cast::<u32>().read() } as usize;
-        if struct_size != core::mem::size_of::<NvTickHookVtable>() {
-            return Err(RuntimeError::InvalidArg(
-                "NvTickHookVtable::struct_size mismatch",
-            ));
-        }
-        // SAFETY: Verified `struct_size == size_of::<NvTickHookVtable>()` and alignment above.
-        let vtable = unsafe { hook.read() };
-        if vtable.tick.is_none() {
-            return Err(RuntimeError::InvalidArg(
-                "NvTickHookVtable::tick callback is required",
-            ));
-        }
-        let priority = TickPriority(vtable.priority.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
-        let ctx_ptr = SendPtr(ctx);
-        let (id, _waker) = rt.add_tick_hook_with_priority_scoped(
-            priority,
-            move || {
-                Box::new(CAbiTickHook {
-                    vtable,
-                    ctx: ctx_ptr,
-                    owns_ctx: false,
-                    tables: Vec::new(),
-                    dirty_buf: Vec::new(),
-                })
-            },
-            |adapter| adapter.owns_ctx = true,
-        )?;
         // SAFETY: `out_hook_id` is null or a valid caller out slot.
         unsafe { write_opt(out_hook_id, id.raw()) };
         Ok(())
     })
+}
+
+/// The runtime state an app's [`NvTickHookRegistrar`] registers into.
+struct AppHookInstaller<'a> {
+    inner: &'a mut RuntimeInner,
+    frame_waker: &'a FrameWaker,
+    wake: bool,
+}
+
+unsafe extern "C" fn registrar_add(registrar_ctx: *mut c_void, hook: *const NvTickHookVtable, ctx: *mut c_void) -> i32 {
+    if registrar_ctx.is_null() {
+        return NvRuntimeStatus::InvalidArg.as_i32();
+    }
+    super::runtime_catch_unwind("NvTickHookRegistrar::add", NvRuntimeStatus::Panic.as_i32(), || {
+        // SAFETY: `install_app_tick_hooks` passes its live installer for the synchronous install.
+        let installer = unsafe { &mut *registrar_ctx.cast::<AppHookInstaller<'_>>() };
+        // SAFETY: The `NvTickHookAddFn` contract covers `hook` and `ctx`.
+        match unsafe { push_c_abi_hook_locked(installer.inner, installer.frame_waker, hook, ctx) } {
+            Ok((id, wake)) => {
+                installer.inner.app_tick_hooks.push(id);
+                installer.wake |= wake;
+                NvRuntimeStatus::Ok.as_i32()
+            }
+            Err(e) => e.status().as_i32(),
+        }
+    })
+}
+
+impl RuntimeInner {
+    /// Registers the attached app's own tick hooks ([`crate::app::RuntimeApp::install_tick_hooks`])
+    /// right after it is attached, before its first commit; returns whether the host must be
+    /// woken. [`Self::take_app`] removes them again before the app is dropped.
+    pub(crate) fn install_app_tick_hooks(&mut self, frame_waker: &FrameWaker) -> bool {
+        debug_assert!(self.app_tick_hooks.is_empty(), "previous app's tick hooks still registered");
+        let Some(mut app) = self.app.take() else {
+            return false;
+        };
+        let mut installer = AppHookInstaller { inner: self, frame_waker, wake: false };
+        let registrar = NvTickHookRegistrar { ctx: (&raw mut installer).cast(), add: registrar_add };
+        app.install_tick_hooks(&registrar);
+        let wake = installer.wake;
+        self.app = Some(app);
+        wake
+    }
 }
 
 pub(super) unsafe extern "C" fn rt_remove_tick_hook(

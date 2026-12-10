@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{Key64, NodeId, NvLayoutRect};
 use nativeview_engine::{
-    NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
+    NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
     OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
     OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
 };
 
 use crate::scroll_anim::ScrollDrivenValues;
+use crate::waker::DriverWaker;
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
 use crate::engine::{
@@ -34,7 +35,7 @@ pub(super) enum MotionCommand {
 pub(super) struct SharedMotionControl {
     pub(super) reduced_motion: AtomicBool,
     pub(super) has_commands: AtomicBool,
-    pub(super) waker: Mutex<Option<SlotWaker>>,
+    pub(super) waker: Mutex<Option<DriverWaker>>,
     pub(super) commands: Mutex<Vec<MotionCommand>>,
 }
 
@@ -57,15 +58,16 @@ impl SharedMotionControl {
         MotionPreference::from_reduced_motion(self.reduced_motion.load(Ordering::Acquire))
     }
 
+    /// Wakes the bound driver under the waker lock, so unbinding waits for an in-flight wake.
     pub(super) fn wake(&self) {
-        let waker = self
-            .waker
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(w) = waker {
+        if let Some(w) = self.waker.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             w.wake();
         }
+    }
+
+    /// Clears the bound driver waker (the hook that owns it is going away).
+    pub(super) fn unbind_waker(&self) {
+        *self.waker.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -77,12 +79,10 @@ pub struct DeclarativeMotionHandle {
 }
 
 impl DeclarativeMotionHandle {
-    /// Binds the [`SlotWaker`] returned by `SurfaceRuntime::add_tick_hook*`.
-    pub fn bind_waker(&self, waker: SlotWaker) {
-        {
-            let mut slot = self.shared.waker.lock().unwrap_or_else(|e| e.into_inner());
-            *slot = Some(waker);
-        }
+    /// Binds the driver's waker, so queued commands wake it (the runtime binds the hook's own
+    /// slot on registration; see `FrameTickHook::bind_waker`).
+    pub fn bind_waker(&self, waker: impl Into<DriverWaker>) {
+        *self.shared.waker.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.into());
         if self.shared.has_commands.load(Ordering::Acquire) {
             self.shared.wake();
         }

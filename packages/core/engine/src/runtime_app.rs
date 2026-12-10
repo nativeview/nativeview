@@ -65,6 +65,11 @@ pub trait RuntimeApp {
     /// them as pending captures before each pointer's next sample.
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
 
+    /// Registers the app's own frame tick hooks through the runtime's `registrar` (see
+    /// [`crate::NvApp::install_tick_hooks`]); `nv_runtime::SurfaceRuntime` calls it once after
+    /// attaching the app and removes every hook registered here before it drops the app.
+    fn install_tick_hooks(&mut self, _registrar: &nativeview_abi::NvTickHookRegistrar) {}
+
     /// Borrows the app's authoritative `NodeStore` when running in zero-copy direct mode.
     fn direct_store(&self) -> Option<&NodeStore> {
         None

@@ -2,6 +2,7 @@
 //! [`super::FrameTickHook`]s to `SurfaceRuntime::publish_scene` without mutating `NodeStore`.
 
 use nativeview_abi::{
+    NvPublishOverride,
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
     NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
     NV_OVERRIDE_TOP_LAYER_PROMOTE,
@@ -81,6 +82,36 @@ pub struct NodePublishOverride {
 }
 
 impl NodePublishOverride {
+    /// The C-ABI record of this override.
+    pub const fn to_abi(&self) -> NvPublishOverride {
+        NvPublishOverride {
+            node_id: self.node,
+            mask: self.mask,
+            background: self.background.to_u32(),
+            border_color: self.border_color.to_u32(),
+            border_radius: self.border_radius,
+            opacity: self.opacity,
+            text_color: self.text_color.to_u32(),
+            translate_x: self.transform.translate_x,
+            translate_y: self.transform.translate_y,
+            scale_x: self.transform.scale_x,
+            scale_y: self.transform.scale_y,
+            rotate_deg: self.transform.rotate_deg,
+            origin_x: self.transform.origin_x,
+            origin_y: self.transform.origin_y,
+            rect_x: self.rect.x,
+            rect_y: self.rect.y,
+            rect_width: self.rect.width,
+            rect_height: self.rect.height,
+            clip_x: self.clip_rect.x,
+            clip_y: self.clip_rect.y,
+            clip_width: self.clip_rect.width,
+            clip_height: self.clip_rect.height,
+            clip_radius: self.clip_radius,
+            _reserved: 0,
+        }
+    }
+
     /// Creates an empty override targeting `node`.
     #[inline]
     pub const fn new(node: NodeId) -> Self {

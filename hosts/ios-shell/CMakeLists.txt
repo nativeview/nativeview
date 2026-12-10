@@ -42,7 +42,6 @@ else()
   target_link_options(nv_ios_shell PRIVATE -Wl,-rpath,@executable_path/Frameworks)
   set(_nv_ios_target nv_ios_shell)
 endif()
-target_include_directories(${_nv_ios_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
 target_compile_definitions(${_nv_ios_target} PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
   NV_ENABLE_E2E_PROBE=$<BOOL:${NV_ENABLE_E2E_PROBE}>

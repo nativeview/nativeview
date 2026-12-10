@@ -429,7 +429,7 @@ impl RuntimeBuilder {
         let tick_hooks = FrameTickRegistry::from_entries_with_on_wake(self.tick_hooks, wake_cb);
         let frame_waker = tick_hooks.waker();
 
-        SurfaceRuntime {
+        let runtime = SurfaceRuntime {
             core: Arc::new(crate::control_block::SurfaceRuntimeCore {
                 surface_id: self.surface_id,
                 lock: SceneLock::new(),
@@ -451,6 +451,7 @@ impl RuntimeBuilder {
                 destroyed: AtomicBool::new(false),
                 inner: UnsafeCell::new(RuntimeInner {
                 app,
+                app_tick_hooks: Vec::new(),
                 host_binding,
                 direct_binding,
                 module_attachment: None,
@@ -519,6 +520,11 @@ impl RuntimeBuilder {
                 },
             }),
             }),
+        };
+        let core = &runtime.core;
+        if core.with_write(|inner| Ok(inner.install_app_tick_hooks(&core.frame_waker))).unwrap_or(false) {
+            core.wake.trigger();
         }
+        runtime
     }
 }

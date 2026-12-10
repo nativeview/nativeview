@@ -3,8 +3,10 @@
 //! `ScenePublishOverrides` on every native host without touching `NodeStore`.
 
 use nativeview_abi::{ColorRgba, NodeId};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use nativeview_engine::{
-    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickPriority, OVERRIDE_BACKGROUND,
+    FrameTickHook, NodePublishOverride, SlotWaker, ScenePublishOverrides, TickDemand, TickPriority, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG,
     OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
@@ -14,6 +16,7 @@ use nativeview_store::Transaction;
 use super::arena::{Completions, MotionValueArena, MotionValueId};
 use super::MotionValues;
 use crate::spring::MotionPreference;
+use crate::waker::DriverWaker;
 
 /// A node property a motion value drives directly.
 #[repr(u8)]
@@ -272,12 +275,23 @@ impl MotionValueArena {
 /// `ScenePublishOverrides` (every native host reads them from `NvSceneView`).
 ///
 /// Register it on the `SurfaceRuntime` with [`Self::PRIORITY`]
-/// (`add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, ..)`) and pass the returned
-/// `SlotWaker` to [`MotionValues::bind_waker`] so `set` / `animate` wake an idle runtime. Animating values never commit to `NodeStore` and never notify reactive
+/// (`add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, ..)`), or from a native app with
+/// [`crate::install_tick_hooks`]; the runtime hands it its slot's waker, so `set` / `animate`
+/// wake an idle runtime. Animating values never commit to `NodeStore` and never notify reactive
 /// signals; the hook reports `TickDemand::Idle` once every animation settled.
 pub struct MotionValueTickHook {
     values: MotionValues,
     completions: Completions,
+    /// Tags the arena waker this hook bound, so dropping it clears only its own.
+    id: u64,
+    /// Released-binding scratch of the C-ABI collect path (capacity kept).
+    scratch: ScenePublishOverrides,
+}
+
+impl Drop for MotionValueTickHook {
+    fn drop(&mut self) {
+        self.values.unbind_waker(self.id);
+    }
 }
 
 impl MotionValueTickHook {
@@ -288,10 +302,39 @@ impl MotionValueTickHook {
 
     /// Creates a hook driving `values`.
     pub fn new(values: MotionValues) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         Self {
             values,
             completions: Vec::with_capacity(16),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            scratch: ScenePublishOverrides::default(),
         }
+    }
+
+    #[inline]
+    pub(crate) fn scratch_mut(&mut self) -> &mut ScenePublishOverrides {
+        &mut self.scratch
+    }
+
+    /// Advances the arena by `dt_s` after dropping bindings of nodes `live` rejects, then runs
+    /// finished completion callbacks. Returns the demand for the next frame.
+    pub(crate) fn advance(&mut self, dt_s: f32, live: impl FnMut(NodeId) -> bool) -> TickDemand {
+        let needs = self.values.tick_collecting(dt_s, &mut self.completions, |a| {
+            if !a.bindings().is_empty() {
+                a.retain_bound_nodes(live);
+            }
+        }, |_| {});
+        if self.completions.is_empty() {
+            return demand_of(needs);
+        }
+        MotionValues::run_completions(&mut self.completions);
+        // Callbacks may have started new animations (their bindings publish with this frame).
+        demand_of(self.values.with_arena_ref(MotionValueArena::needs_frame))
+    }
+
+    /// Binds the arena's waker to this hook's driver.
+    pub(crate) fn bind_driver(&self, waker: DriverWaker) {
+        self.values.bind_waker(self.id, waker);
     }
 
     /// The driven arena.
@@ -318,17 +361,11 @@ impl FrameTickHook for MotionValueTickHook {
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
         let store = tx.store();
-        let needs = self.values.tick_collecting(dt_s, &mut self.completions, |a| {
-            if !a.bindings().is_empty() {
-                a.retain_bound_nodes(|n| store.is_live(n));
-            }
-        }, |_| {});
-        if self.completions.is_empty() {
-            return demand_of(needs);
-        }
-        MotionValues::run_completions(&mut self.completions);
-        // Callbacks may have started new animations (their bindings publish with this frame).
-        demand_of(self.values.with_arena_ref(MotionValueArena::needs_frame))
+        self.advance(dt_s, |n| store.is_live(n))
+    }
+
+    fn bind_waker(&mut self, waker: SlotWaker) {
+        self.bind_driver(waker.into());
     }
 
     fn has_publish_overrides(&self) -> bool {

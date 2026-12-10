@@ -15,12 +15,6 @@
 #include <limits>
 #include <span>
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
-
 using nv::android::AndroidSurface;
 using nv::android::clear_exception;
 using nv::android::direct_buffer_span;
@@ -355,53 +349,6 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setReducedMo
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
   return status_of(*s, s->session.set_reduced_motion(reduced != JNI_FALSE));
-}
-
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_installTickHookPlugin(
-    JNIEnv* env, jclass, jlong handle, jstring library_path, jstring symbol_name, jlongArray out_hook_id) {
-  AndroidSurface* s = owned_surface(handle);
-  if (s == nullptr || symbol_name == nullptr) return NV_RUNTIME_INVALID_ARG;
-  const std::string sym = nv::android::utf8_of(env, symbol_name);
-  if (sym.empty()) return NV_RUNTIME_INVALID_ARG;
-  const std::string lib = library_path != nullptr ? nv::android::utf8_of(env, library_path) : std::string();
-  using InstallFn = int32_t (*)(const NvRuntimeApi*, NvRuntimeHandle, uint64_t*);
-  InstallFn install_fn = nullptr;
-#if defined(_WIN32)
-  HMODULE mod = nullptr;
-  if (!lib.empty()) {
-    const int n = ::MultiByteToWideChar(CP_UTF8, 0, lib.c_str(), -1, nullptr, 0);
-    std::wstring wpath(n > 0 ? static_cast<size_t>(n) : 0u, L'\0');
-    if (n > 0) ::MultiByteToWideChar(CP_UTF8, 0, lib.c_str(), -1, wpath.data(), n);
-    mod = !wpath.empty() ? ::LoadLibraryW(wpath.c_str()) : nullptr;
-    if (mod == nullptr) return NV_RUNTIME_NOT_FOUND;
-  }
-  FARPROC raw = ::GetProcAddress(mod != nullptr ? mod : ::GetModuleHandleW(nullptr), sym.c_str());
-  const auto close_lib = [&]() { if (mod != nullptr) ::FreeLibrary(mod); };
-#else
-  void* dl = lib.empty() ? nullptr : ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
-  if (!lib.empty() && dl == nullptr) return NV_RUNTIME_NOT_FOUND;
-  void* raw = ::dlsym(dl != nullptr ? dl : RTLD_DEFAULT, sym.c_str());
-  const auto close_lib = [&]() { if (dl != nullptr) ::dlclose(dl); };
-#endif
-  if (raw == nullptr) { close_lib(); return NV_RUNTIME_NOT_FOUND; }
-  static_assert(sizeof(install_fn) == sizeof(raw));
-  std::memcpy(&install_fn, &raw, sizeof(install_fn));
-  uint64_t hook_id = 0u;
-  const auto st = static_cast<NvRuntimeStatus>(install_fn(s->session.api(), s->session.handle(), &hook_id));
-  if (st != NV_RUNTIME_OK) {
-    close_lib();
-  } else if (out_hook_id != nullptr && env->GetArrayLength(out_hook_id) >= 1) {
-    const jlong out = static_cast<jlong>(hook_id);
-    env->SetLongArrayRegion(out_hook_id, 0, 1, &out);
-  }
-  return status_of(*s, st);
-}
-
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_removeTickHook(
-    JNIEnv*, jclass, jlong handle, jlong hook_id) {
-  AndroidSurface* s = owned_surface(handle);
-  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
-  return status_of(*s, s->session.remove_tick_hook(static_cast<uint64_t>(hook_id)));
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasurer(JNIEnv* env, jclass, jlong handle,

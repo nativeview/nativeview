@@ -1,5 +1,5 @@
 //! Adversarial review parity & edge-case tests for declarative scroll-driven animations:
-//! - C-ABI `nv_motion_install_declarative_hook` end-to-end scroll-driven evaluation + 0-alloc proof
+//! - C-ABI (`AppTickHook` vtable) end-to-end scroll-driven evaluation + 0-alloc proof
 //! - `DeclarativeMotionHandle::set_reduced_motion` when `active_slots` is empty
 //! - `:hover` / `StyleCascade` `Transform` channel preservation alongside scroll `TranslateY`
 //! - RTL horizontal scroll containers (`scroll_x` in `[-max_x, 0.0]`, left-overflowing children)
@@ -14,7 +14,7 @@ use nativeview_abi::{
 };
 use nativeview_engine::{AppFrame, RuntimeApp, TickPriority, Viewport};
 use nativeview_motion::{
-    nv_motion_install_declarative_hook, write_scroll_animations, DeclarativeMotionTickHook,
+    write_scroll_animations, DeclarativeMotionTickHook,
     ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource, ViewTimelineRange,
 };
 use nativeview_store::wire::WireEncoder;
@@ -61,13 +61,7 @@ impl CAbiRuntime {
     }
 
     fn install_motion(&self) -> u64 {
-        let mut hook_id = 0u64;
-        // SAFETY: `self.api`, `self.handle`, and `&raw mut hook_id` are valid.
-        let rc =
-            unsafe { nv_motion_install_declarative_hook(self.api, self.handle, &raw mut hook_id) };
-        assert_eq!(rc, NvRuntimeStatus::Ok.as_i32());
-        assert_ne!(hook_id, 0);
-        hook_id
+        super::common::add_app_tick_hook(self.api, self.handle, DeclarativeMotionTickHook::new())
     }
 
     fn submit_delta(&self, store: &NodeStore, changes: &ChangeSet, enc: &mut WireEncoder, buf: &mut Vec<u8>) {

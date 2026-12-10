@@ -10,7 +10,6 @@
 #include <nv/windows/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
-#include <nv/motion/runtime_hook.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 
 #include <atomic>
@@ -86,7 +85,6 @@ int screenshot(nv::host::LaunchOptions& o) {
         &error);
     if (host != nullptr) {
       nv::host_modules::register_component_plugins(*host, direct_modules.optional_modules());
-      (void)nv::motion::install_declarative_hook(host->session().runtime().api(), host->session().runtime().handle());
     }
     if (host == nullptr) {
       std::cerr << "[nv-windows-shell] " << error << "\n";
@@ -145,7 +143,6 @@ int run_window(nv::host::LaunchOptions& o) {
     wm.set_window_hooks(nv::win::make_win_shell_window_hooks());
     wm.set_host_initializer([&direct_modules](NvWinHost& h) {
       nv::host_modules::register_component_plugins(h, direct_modules.optional_modules());
-      (void)nv::motion::install_declarative_hook(h.session().runtime().api(), h.session().runtime().handle());
     });
     auto& app_scene = direct_modules.app_scene();
     nv::os_modules::wire_snake_wm_to_app_scene(

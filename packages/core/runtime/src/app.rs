@@ -5,9 +5,9 @@ use nativeview_abi::{
     query_interface, query_interface_prefix, slab_ptr, DispatchResult, FrameId, HostServiceId,
     NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvFrameApi,
     NvGetInterfaceFn, NvHostApi, NvHostCallbacks, NvLayoutApi, NvPointerApi, NvPropsRef,
-    NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, SurfaceId, ValidatedEvents,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT,
-    NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
+    NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, NvTickHookRegistrar, NvTickHooksApi, SurfaceId,
+    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST,
+    NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_IFACE_TICK_HOOKS, NV_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_engine::loader::StagedDylib;
@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerCaptureRequest;
-use nativeview_engine::{AppWake, HotPatchMsg, NvApp, NvAppModule, WakeBridge};
+use nativeview_engine::{AppWake, HotPatchMsg, NvApp, NvAppModule, TickHookRegistrar, WakeBridge};
 
 use crate::builder::RuntimeError;
 
@@ -90,6 +90,12 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
 
     fn tick_demand(&self, now_ms: u64) -> TickDemand {
         self.app.tick_demand(now_ms)
+    }
+
+    fn install_tick_hooks(&mut self, registrar: &NvTickHookRegistrar) {
+        // SAFETY: The runtime passes its registrar for this synchronous call only.
+        let mut hooks = unsafe { TickHookRegistrar::from_raw(registrar) };
+        self.app.install_tick_hooks(&mut hooks);
     }
 
     fn poll_async_work(&mut self) -> bool {
@@ -169,6 +175,7 @@ pub struct CAbiAppAdapter {
     direct_host_api: Option<NvDirectHostApi>,
     pointer_api: Option<NvPointerApi>,
     frame_api: Option<NvFrameApi>,
+    tick_hooks_api: Option<NvTickHooksApi>,
     patch_scratch: Vec<u8>,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
@@ -197,7 +204,8 @@ unsafe extern "C" fn c_abi_wake_trampoline(ctx: *mut std::ffi::c_void) {
 
 impl CAbiAppAdapter {
     /// Instantiates an app handle by querying `NV_IFACE_SURFACE` (required) plus the optional
-    /// `NV_IFACE_COMPONENT` and `NV_IFACE_DEV` tables from `get_iface`.
+    /// interface tables (`NV_IFACE_COMPONENT`, `NV_IFACE_DEV`, `NV_IFACE_TICK_HOOKS`, ...) from
+    /// `get_iface`.
     ///
     /// Fails with [`RuntimeError::Unsupported`] when the surface table is missing or partial, and
     /// [`RuntimeError::InvalidArg`] when `create` returns a NULL app handle.
@@ -238,6 +246,8 @@ impl CAbiAppAdapter {
         let pointer_api = unsafe { query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER) };
         // SAFETY: As above.
         let frame_api = unsafe { query_interface::<NvFrameApi>(get_iface, NV_IFACE_FRAME) };
+        // SAFETY: As above.
+        let tick_hooks_api = unsafe { query_interface::<NvTickHooksApi>(get_iface, NV_IFACE_TICK_HOOKS) };
 
         // SAFETY: `surface_api.create` returns a freshly allocated opaque app handle or null.
         let handle = unsafe { (surface_api.create)(surface_id) };
@@ -254,6 +264,7 @@ impl CAbiAppAdapter {
             direct_host_api,
             pointer_api,
             frame_api,
+            tick_hooks_api,
             patch_scratch: Vec::new(),
             close_request: false,
             key_outcome: nativeview_abi::KeyOutcome::Consumed,
@@ -350,6 +361,14 @@ impl RuntimeApp for CAbiAppAdapter {
             // SAFETY: `self.handle` is live and `api` was resolved from the same module.
             unsafe { nativeview_engine::app::frame::read_tick_demand(api, self.handle, now_ms) }
         })
+    }
+
+    fn install_tick_hooks(&mut self, registrar: &NvTickHookRegistrar) {
+        if let Some(api) = self.tick_hooks_api {
+            // SAFETY: `self.handle` is live, `api` was resolved from the same module, and
+            // `registrar` is valid for this synchronous call.
+            unsafe { (api.install)(self.handle, registrar) };
+        }
     }
 
     fn poll_async_work(&mut self) -> bool {

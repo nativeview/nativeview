@@ -33,8 +33,7 @@ add_executable(nv_macos_shell
   Screenshot.mm
 )
 target_include_directories(nv_macos_shell PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
+  "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(nv_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_shell PRIVATE
   nv::backend_apple
@@ -97,6 +96,7 @@ foreach(_entry
   shortcuts:input/shortcuts
   press_focus:input/press_focus
   markdown_editor:platform/markdown_editor
+  motion_card:platform/motion_card
   blur:rendering/blur
   conformance:conformance
   pack_conformance:pack_conformance
@@ -120,6 +120,7 @@ target_link_libraries(nv_macos_top_layer_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_shortcuts_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple)
+target_link_libraries(nv_macos_motion_card_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple "-framework QuartzCore")
 target_link_libraries(nv_macos_blur_test PRIVATE nv::blur_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
@@ -131,8 +132,7 @@ add_executable(nv_macos_screenshot_hot_reload_test
   Modules.mm
 )
 target_include_directories(nv_macos_screenshot_hot_reload_test PRIVATE
-  "${CMAKE_CURRENT_SOURCE_DIR}"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
+  "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(nv_macos_screenshot_hot_reload_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nv_macos_screenshot_hot_reload_test PRIVATE
   NV_TEST_NO_SURFACE_DYLIB="$<TARGET_FILE:nv_test_dylib_no_surface>"

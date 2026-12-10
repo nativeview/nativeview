@@ -150,7 +150,7 @@ pub use ffi::{
     NvSurfaceApi, NvSurfaceWakeFn, NV_ABI_MAGIC, NV_ABI_VERSION, NV_CORE_ABI_SCHEMA_HASH,
     NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED,
     NV_DISPATCH_RESULT_UNCONSUMED_KEY,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_TICK_HOOKS,
     NV_IFACE_POINTER, NV_IFACE_SURFACE,
 };
 pub use host::{
@@ -203,7 +203,8 @@ pub use runtime::{
     NvCommitResourcePayloadFn, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn,
     NvPublishOverride, NvScrollContainer, NvTickHookCollectFn, NvTickHookCommitFn,
     NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn, NvTickHookReducedMotionFn,
-    NvTickHookScrollFn, NvTickHookTickFn, NvTickHookVoidFn, NvTickHookVtable,
+    NvTickHookAddFn, NvTickHookBindWakerFn, NvTickHookRegistrar, NvTickHookScrollFn, NvTickHookTickFn,
+    NvTickHookVoidFn, NvTickHookVtable, NvTickHookWakeFn, NvTickHooksApi,
     NV_LAYOUT_FLAG_SCROLL_ONLY, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
     NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_CLIP_RECT, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT,
     NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TOP_LAYER_PROMOTE,

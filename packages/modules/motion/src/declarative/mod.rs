@@ -22,8 +22,8 @@ mod state;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{NodeId, NvDirectEventSink, NvLayoutRect, NvScrollContainer, NvScrollOffset};
-use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
+use nativeview_abi::{NodeId, NvLayoutRect, NvScrollContainer, NvScrollOffset};
+use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, SlotWaker, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
 
@@ -70,8 +70,6 @@ pub struct DeclarativeMotionTickHook {
     pending_projection: Vec<ProjectionCommand>,
     tree: projection::TreeCache,
     proj_emitted: Vec<NodeId>,
-    /// Where settled presence exits go: `None` = this image's [`crate::settle_exit`] registry.
-    exit_sink: Option<NvDirectEventSink>,
 }
 
 impl Default for DeclarativeMotionTickHook {
@@ -120,17 +118,7 @@ impl DeclarativeMotionTickHook {
             pending_projection: Vec::new(),
             tree: projection::TreeCache::default(),
             proj_emitted: Vec::new(),
-            exit_sink: None,
         }
-    }
-
-    /// Reports settled presence exits as Direct-FFI push events through `sink`
-    /// ([`crate::EXIT_SETTLED_SERVICE`]) instead of this image's [`crate::settle_exit`] registry.
-    ///
-    /// `nv_motion_install_declarative_hook` sets the runtime's `direct_event_emit`, so a hook
-    /// loaded from `libnv_motion` reaches `Presence` in the app image.
-    pub fn report_exits_to(&mut self, sink: NvDirectEventSink) {
-        self.exit_sink = sink.emit_fn.is_some().then_some(sink);
     }
 
     /// Returns a cloneable thread-safe [`DeclarativeMotionHandle`].
@@ -438,7 +426,7 @@ impl DeclarativeMotionTickHook {
             }
             self.emit_settled(id, settled, rect_settled);
             if let Some(token) = settled_exit {
-                presence::report_exit(self.exit_sink, token);
+                crate::presence::settle_exit(token);
             }
             if now_holding_exit {
                 self.mark_exit_hold_slot(idx);
@@ -459,7 +447,18 @@ struct CommitChangeSlices<'a> {
     responsive_detached: &'a [NodeId],
 }
 
+impl Drop for DeclarativeMotionTickHook {
+    fn drop(&mut self) {
+        // Handles may outlive the hook; their waker must not outlive the hook's runtime slot.
+        self.shared.unbind_waker();
+    }
+}
+
 impl FrameTickHook for DeclarativeMotionTickHook {
+    fn bind_waker(&mut self, waker: SlotWaker) {
+        self.handle().bind_waker(waker);
+    }
+
     #[inline]
     fn demand(&self) -> TickDemand {
         if !self.active_slots.is_empty()

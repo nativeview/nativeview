@@ -102,28 +102,12 @@ fn settle_calls_the_listener_once_and_forget_drops_it() {
 }
 
 #[test]
-fn settled_exit_event_round_trips_and_ignores_malformed_payloads() {
-    let calls = Arc::new(AtomicU32::new(0));
-    let token = ExitToken::next();
-    let c = Arc::clone(&calls);
-    on_exit_settled(token, move || {
-        c.fetch_add(1, Ordering::SeqCst);
-    });
-    let payload = encode_exit_settled(token);
-    settle_exit_event(&payload[..7]);
-    settle_exit_event(&[0; 8]);
-    settle_exit_event(&[payload.as_slice(), &[0]].concat());
-    assert_eq!(calls.load(Ordering::SeqCst), 0, "malformed payloads settle nothing");
-    settle_exit_event(&payload);
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn exit_tokens_carry_a_per_image_salt() {
+fn exit_tokens_increase_and_are_never_zero() {
     let (a, b) = (ExitToken::next(), ExitToken::next());
-    assert_eq!(a.get() >> 32, b.get() >> 32, "one salt per image");
-    assert_ne!(a.get() >> 32, 0, "salted");
+    assert_ne!(a.get(), 0);
     assert_eq!(b.get(), a.get() + 1);
+    assert_eq!(ExitToken::from_raw(a.get()), Some(a));
+    assert_eq!(ExitToken::from_raw(0), None);
 }
 
 #[test]

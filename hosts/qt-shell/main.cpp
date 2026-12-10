@@ -21,7 +21,6 @@
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/host/shell_session.hpp>
-#include <nv/motion/runtime_hook.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 
 #include <QApplication>
@@ -112,7 +111,6 @@ int run_screenshot(LaunchOptions& o, NvQtDirectModules& direct_modules,
   std::string err;
   auto init_host = [&](QtHost& host) {
     nv::host_modules::register_component_plugins(host, direct_modules.optional_modules());
-    (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
   };
   bool ok = false;
 #ifdef NV_QT_HAS_QUICK
@@ -148,7 +146,6 @@ int run_shell(QApplication& qapp, LaunchOptions& o, NvQtDirectModules& direct_mo
   NvQtWindowManager wm;
   wm.setHostInitializer([&direct_modules](QtHost& host) {
     nv::host_modules::register_component_plugins(host, direct_modules.optional_modules());
-    (void)nv::motion::install_declarative_hook(host.session().runtime().api(), host.session().runtime().handle());
   });
   NvQtStatePersister persister(wm, o);
   auto& app_scene = direct_modules.app_scene();

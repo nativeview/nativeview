@@ -177,6 +177,9 @@ pub(crate) struct RuntimeInner {
     // `app` MUST be declared before `host_binding` and `direct_binding` so Rust's field drop order
     // destroys the app before its host bindings even if `SurfaceRuntime::drop` ever skips cleanup.
     pub(crate) app: Option<Box<dyn RuntimeApp>>,
+    /// Tick hooks `app` registered through `install_tick_hooks`; removed (destroying them in the
+    /// app's still-loaded image) before `app` is dropped, detached, or swapped.
+    pub(crate) app_tick_hooks: Vec<nativeview_engine::TickHookId>,
     pub(crate) host_binding: Option<OwnerBindingHandle>,
     pub(crate) direct_binding: Option<DirectSurfaceBinding>,
     pub(crate) module_attachment: Option<crate::module::ModuleAttachmentGuard>,

@@ -35,10 +35,9 @@ fn bound_values_reach_the_published_scene_and_idle_when_settled() {
     rt.set_wake_callback(Arc::new(move || {
         w.fetch_add(1, Ordering::Relaxed);
     }));
-    let (_id, waker) = rt
+    let _ = rt
         .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
         .expect("add hook");
-    values.bind_waker(waker);
 
     let mut src = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -123,10 +122,9 @@ fn hundred_plus_values_at_120hz_allocate_nothing() {
 
     let mut rt = make_runtime();
     let values = MotionValues::new();
-    let (_id, waker) = rt
+    let _ = rt
         .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
         .expect("add hook");
-    values.bind_waker(waker);
 
     let mut src = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -277,10 +275,9 @@ fn bound_channels_override_declarative_transform_transitions_in_any_registration
     let mut rt = make_runtime();
     let values = MotionValues::new();
     // Registered first, dispatched after the declarative hook (and its whole-transform overrides).
-    let (_id, waker) = rt
+    let _ = rt
         .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
         .expect("add value hook");
-    values.bind_waker(waker);
     let declarative = DeclarativeMotionTickHook::new();
     let handle = declarative.handle();
     let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(declarative)).expect("add hook");

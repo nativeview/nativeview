@@ -158,6 +158,8 @@ pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
 /// Optional frame-clock interface ([`NvFrameApi`]).
 pub const NV_IFACE_FRAME: InterfaceId = InterfaceId(9);
+/// Optional app tick-hook interface ID ([`crate::NvTickHooksApi`]).
+pub const NV_IFACE_TICK_HOOKS: InterfaceId = InterfaceId(10);
 
 /// Copies the modular C-ABI vtable `T` returned by `get_iface(id)`, or returns `None` when the
 /// module returns NULL, an unaligned pointer, or leaves any of the first `required_slots` pointer

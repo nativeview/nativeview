@@ -45,7 +45,7 @@ impl ProjectionLayout for StoreLayout<'_> {
 }
 
 /// Parents and non-identity authored transforms copied from C-ABI commit views (hosts that
-/// drive the hook through `nv_motion_install_declarative_hook` have no `NodeStore`).
+/// drive an app-registered hook over the C ABI have no `NodeStore`).
 #[derive(Debug, Default)]
 pub(super) struct TreeCache {
     parents: Vec<NodeId>,

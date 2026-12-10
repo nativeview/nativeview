@@ -37,7 +37,6 @@ add_library(nv::host_java_jni ALIAS nv_android_shell)
 add_library(nativeview::host_java_jni ALIAS nv_android_shell)
 target_include_directories(nv_android_shell PRIVATE
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
-  "${NV_REPO_ROOT}/packages/modules/motion/cxx/include"
   ${NV_ANDROID_DIRECT_JNI_INCLUDES}
 )
 if(NOT MSVC)

@@ -167,7 +167,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .enums
         .iter()
         .any(|e| e.name == "NvGestureTouchPhase" && e.repr == "u8" && e.variants.len() == 5));
-    assert_eq!(core.vtables.len(), 7);
+    assert_eq!(core.vtables.len(), 8);
     assert!(core.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvPointerCaptureRequest" && s.size == 12
@@ -242,9 +242,18 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         alias_names,
         ["NvRuntimeHandle", "NvModuleHandle", "NvOverlayFlags", "NvOverlayLayer"]
     );
-    assert_eq!(rt.callbacks.len(), 19);
+    assert_eq!(rt.callbacks.len(), 22);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 24);
+    assert_eq!(rt.records.len(), 25);
+    assert!(rt.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookVtable" && s.size == 104
+    )));
+    assert!(rt.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvTickHookRegistrar" && s.size == 16
+    )));
+    assert!(rt.vtables.iter().any(|v| v.name == "NvTickHooksApi" && v.methods.len() == 1));
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvScrollContainer" && s.size == 24
@@ -269,7 +278,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvWmOpenDesc" && s.size == 76
     )));
-    assert_eq!(rt.vtables.len(), 1);
+    assert_eq!(rt.vtables.len(), 2);
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);

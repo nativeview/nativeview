@@ -62,7 +62,7 @@ impl Drop for SurfaceRuntimeCore {
         // Unregister from any `RuntimeModule` before tearing down the app.
         drop(inner.module_attachment.take());
         unbind_and_drop_app_with_direct(
-            inner.app.take(),
+            inner.take_app(),
             inner.host_binding.take(),
             inner.direct_binding.take(),
             &self.host_router,

@@ -178,7 +178,8 @@ let _store = ReactiveSurface::render_to_store(|| {
 ```
 
 Hosts play all of it without per-host code: `DeclarativeMotionTickHook` and
-[`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook) on `SurfaceRuntime`, `nativeview-motion-skia` (`MotionDriver`,
+[`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook) on `SurfaceRuntime` (a native app registers both with
+[`install_tick_hooks`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=install_tick_hooks)), `nativeview-motion-skia` (`MotionDriver`,
 `MotionValueSkiaHook`) on Skia, and `nativeview-motion-web` (CSS, `@keyframes`, and Web
 Animations, with no `requestAnimationFrame` loop) in the browser.
 
@@ -223,7 +224,8 @@ Animations, with no `requestAnimationFrame` loop) in the browser.
   departed TTL) run by [`ProjectionEngine`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=ProjectionEngine), with `LayoutGroup` scoping and scrub / release
   commands for interactive transitions.
 - [`choreography`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=choreography) — [`stagger`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=stagger) delays and [`Timeline`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Timeline) schedules over motion values.
-- [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
+- [`install_tick_hooks`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=install_tick_hooks) — registers the declarative and motion-value hooks from a native app's
+  `NvApp::install_tick_hooks`, so native hosts play everything above.
 
 ## License
 

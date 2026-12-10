@@ -187,19 +187,6 @@ final class RuntimeSession {
   void setReducedMotion(bool reduced) =>
       api.check(api.setReducedMotion(_live, reduced ? 1 : 0), 'set_reduced_motion');
 
-  /// Installs a C-ABI tick hook plugin exported by [library] via [symbol]
-  /// (`int32_t (*)(const NvRuntimeApi*, NvRuntimeHandle, uint64_t*)`) and returns its hook id.
-  int installTickHookPlugin(ffi.DynamicLibrary library, {required String symbol}) {
-    final install = library.lookupFunction<
-        ffi.Int32 Function(ffi.Pointer<NvRuntimeApi>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint64>),
-        int Function(ffi.Pointer<NvRuntimeApi>, ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Uint64>)>(symbol);
-    api.check(install(api.vtable, _live, _outU64), symbol);
-    return _outU64.value;
-  }
-
-  /// Removes a previously installed tick hook by [hookId].
-  void removeTickHook(int hookId) => api.check(api.removeTickHook(_live, hookId), 'remove_tick_hook');
-
   /// Attaches the module behind [getInterface] (a `nv_get_interface` symbol); replaces any app.
   void attachApp(ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> getInterface, {ffi.DynamicLibrary? keepAlive}) {
     api.check(api.attachAppInterface(_live, getInterface), 'attach_app_interface');

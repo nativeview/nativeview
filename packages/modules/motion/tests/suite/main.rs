@@ -5,6 +5,7 @@ nativeview_test_support::install_counting_allocator!();
 mod common;
 
 mod anchor_glide;
+mod app_hooks;
 mod anchor_glide_edge_cases;
 mod c_abi_declarative_runtime;
 mod choreography;

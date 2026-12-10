@@ -150,6 +150,10 @@ impl FrameTickRegistry {
         self.push_with_priority(TickPriority::NORMAL, hook)
     }
 
+    /// The stable slot index the next pushed hook receives.
+    #[inline]
+    pub fn next_slot(&self) -> usize { self.slots.len() }
+
     /// Registers a hook at `priority` without shifting any existing slot index, returning
     /// `(id, stable_slot, initial_demand)`.
     pub fn push_with_priority(

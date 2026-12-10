@@ -81,7 +81,9 @@ impl SurfaceRuntimeCore {
                 let Some(committed_direct) = guard.direct_binding.take() else {
                     return Err(RuntimeError::Poisoned);
                 };
-                let old_app = inner.app.replace(committed_app);
+                let old_app = inner.take_app();
+                inner.app = Some(committed_app);
+                let hooks_wake = inner.install_app_tick_hooks(&self.frame_waker);
                 let old_binding = inner.host_binding.replace(committed_binding);
                 let old_direct = inner.direct_binding.replace(committed_direct);
                 let old_attachment = match replace_module_guard.take() {
@@ -99,6 +101,7 @@ impl SurfaceRuntimeCore {
                         old_direct,
                         old_pair,
                         should_wake: pending
+                            || hooks_wake
                             || app_requested_frame
                             || seeded > 0
                             || latched_window,

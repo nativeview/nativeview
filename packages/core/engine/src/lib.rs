@@ -123,6 +123,7 @@ use nativeview_store::{ChangeSet, NodeStore};
 pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
+pub use app::tick_hooks::{AppTickHook, PublishOverrideSink, TickHookRegistrar, TickHookWaker};
 pub use app_module::NvAppModule;
 pub use ext::frame::{
     FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
