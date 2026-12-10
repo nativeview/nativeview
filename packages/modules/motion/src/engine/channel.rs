@@ -1,0 +1,355 @@
+//! One animated channel ([`ChannelAnim`]): a velocity-preserving closed-form spring or an eased
+//! [`TimedTransition`] over any [`ChannelValue`] (`f32`, premultiplied [`ColorRgba`],
+//! 7-axis [`Transform2D`]), with zero allocations.
+
+use nativeview_abi::ColorRgba;
+use nativeview_physics::EasingCurve;
+use nativeview_tables::transform::Transform2D;
+
+use crate::clock::TimedTransition;
+use crate::interpolate::{lerp_color_rgba, lerp_f32, lerp_transform_2d};
+use crate::spring::{MotionPreference, SpringSpec, SpringState};
+use crate::table::TransitionSpec;
+
+/// A value one [`ChannelAnim`] can animate: decomposes into independent spring axes and
+/// interpolates linearly for eased timed transitions.
+pub trait ChannelValue: Copy + PartialEq {
+    /// Fixed-size spring axis array (`[SpringState; N]`).
+    type Springs: Copy + core::fmt::Debug + AsRef<[SpringState]> + AsMut<[SpringState]>;
+
+    /// Builds resting-velocity spring axes starting at `from` and targeting `to`.
+    fn springs_between(from: Self, to: Self) -> Self::Springs;
+    /// Retargets every axis toward `to`, keeping each axis' live value and velocity.
+    fn retarget_springs(springs: &mut Self::Springs, to: Self);
+    /// Reassembles the in-flight value from spring axes.
+    fn from_springs(springs: &Self::Springs) -> Self;
+    /// Interpolates `from -> to` at eased progress `t`.
+    fn lerp(from: Self, to: Self, t: f32) -> Self;
+    /// Whether `a` and `b` differ beyond the per-type tolerance.
+    fn differs(a: Self, b: Self) -> bool;
+    /// Whether `target` can be animated toward (non-finite scalars cannot).
+    #[inline]
+    fn is_valid_target(self) -> bool {
+        true
+    }
+}
+
+impl ChannelValue for f32 {
+    type Springs = [SpringState; 1];
+
+    #[inline]
+    fn springs_between(from: Self, to: Self) -> Self::Springs {
+        [SpringState::new(from, to)]
+    }
+    #[inline]
+    fn retarget_springs(springs: &mut Self::Springs, to: Self) {
+        springs[0].retarget(to);
+    }
+    #[inline]
+    fn from_springs(springs: &Self::Springs) -> Self {
+        springs[0].value
+    }
+    #[inline]
+    fn lerp(from: Self, to: Self, t: f32) -> Self {
+        lerp_f32(from, to, t)
+    }
+    #[inline]
+    fn differs(a: Self, b: Self) -> bool {
+        (a - b).abs() > 1e-4
+    }
+    #[inline]
+    fn is_valid_target(self) -> bool {
+        self.is_finite()
+    }
+}
+
+#[inline]
+fn color_to_premul(c: ColorRgba) -> [f32; 4] {
+    let a = f32::from(c.a) / 255.0;
+    [f32::from(c.r) * a, f32::from(c.g) * a, f32::from(c.b) * a, a * 255.0]
+}
+
+impl ChannelValue for ColorRgba {
+    type Springs = [SpringState; 4];
+
+    #[inline]
+    fn springs_between(from: Self, to: Self) -> Self::Springs {
+        let (src, dst) = (color_to_premul(from), color_to_premul(to));
+        core::array::from_fn(|i| SpringState::new(src[i], dst[i]))
+    }
+    #[inline]
+    fn retarget_springs(springs: &mut Self::Springs, to: Self) {
+        let dst = color_to_premul(to);
+        for (s, d) in springs.iter_mut().zip(dst) {
+            s.retarget(d);
+        }
+    }
+    #[inline]
+    fn from_springs(springs: &Self::Springs) -> Self {
+        let a_255 = springs[3].value.clamp(0.0, 255.0);
+        let a = a_255 / 255.0;
+        if a <= 1e-4 {
+            return ColorRgba::TRANSPARENT;
+        }
+        let ch = |i: usize| (springs[i].value / a).round().clamp(0.0, 255.0) as u8;
+        ColorRgba::rgba(ch(0), ch(1), ch(2), a_255.round() as u8)
+    }
+    #[inline]
+    fn lerp(from: Self, to: Self, t: f32) -> Self {
+        lerp_color_rgba(from, to, t)
+    }
+    #[inline]
+    fn differs(a: Self, b: Self) -> bool {
+        a != b
+    }
+}
+
+#[inline]
+fn tf_to_axes(tf: &Transform2D) -> [f32; 7] {
+    [
+        tf.translate_x,
+        tf.translate_y,
+        tf.scale_x,
+        tf.scale_y,
+        tf.rotate_deg,
+        tf.origin_x,
+        tf.origin_y,
+    ]
+}
+
+impl ChannelValue for Transform2D {
+    type Springs = [SpringState; 7];
+
+    #[inline]
+    fn springs_between(from: Self, to: Self) -> Self::Springs {
+        let (src, dst) = (tf_to_axes(&from), tf_to_axes(&to));
+        core::array::from_fn(|i| SpringState::new(src[i], dst[i]))
+    }
+    #[inline]
+    fn retarget_springs(springs: &mut Self::Springs, to: Self) {
+        for (s, d) in springs.iter_mut().zip(tf_to_axes(&to)) {
+            s.retarget(d);
+        }
+    }
+    #[inline]
+    fn from_springs(a: &Self::Springs) -> Self {
+        Transform2D {
+            translate_x: a[0].value,
+            translate_y: a[1].value,
+            scale_x: a[2].value,
+            scale_y: a[3].value,
+            rotate_deg: a[4].value,
+            origin_x: a[5].value.clamp(0.0, 1.0),
+            origin_y: a[6].value.clamp(0.0, 1.0),
+        }
+    }
+    #[inline]
+    fn lerp(from: Self, to: Self, t: f32) -> Self {
+        lerp_transform_2d(&from, &to, t)
+    }
+    #[inline]
+    fn differs(a: Self, b: Self) -> bool {
+        tf_to_axes(&a).iter().zip(tf_to_axes(&b)).any(|(x, y)| (x - y).abs() > 1e-4)
+    }
+}
+
+/// Whether two [`Transform2D`] values differ on any axis beyond `1e-4`.
+#[inline]
+pub fn transform_differs(a: &Transform2D, b: &Transform2D) -> bool {
+    Transform2D::differs(*a, *b)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Kind<V: ChannelValue> {
+    Spring {
+        spec: SpringSpec,
+        springs: V::Springs,
+        target: V,
+        delay_s: f32,
+        reduced_motion_instant: bool,
+    },
+    Timed {
+        from: V,
+        to: V,
+        timer: TimedTransition,
+    },
+}
+
+/// One in-flight channel animation.
+///
+/// Springs keep each axis' live value and velocity when retargeted mid-flight; eased transitions
+/// restart from the currently painted value. A freshly started or retargeted channel does not
+/// advance until [`Self::clear_just_started`] runs, so its starting value is presented for one
+/// frame before the first step (hosts that present synchronously clear it right away).
+#[derive(Debug, Clone, Copy)]
+pub struct ChannelAnim<V: ChannelValue> {
+    kind: Kind<V>,
+    just_started: bool,
+}
+
+/// Scalar channel (`opacity`, `border_radius`, one layout-rect axis).
+pub type ScalarAnim = ChannelAnim<f32>;
+/// Premultiplied RGBA color channel (`background`, `border_color`, `text_color`).
+pub type ColorAnim = ChannelAnim<ColorRgba>;
+/// 7-axis 2D transform channel.
+pub type TransformAnim = ChannelAnim<Transform2D>;
+
+impl<V: ChannelValue> ChannelAnim<V> {
+    /// Starts an animation from `current` toward `target` under `spec`, or retargets `existing`.
+    ///
+    /// A spring retargeting an in-flight spring keeps its live value and velocity; anything else
+    /// starts from `current`. Returns `None` when nothing needs animating: invalid target,
+    /// reduced-motion instant snap, already at rest, or a zero-length transition.
+    pub fn start_or_retarget(
+        existing: Option<Self>,
+        current: V,
+        target: V,
+        spec: &TransitionSpec,
+        pref: MotionPreference,
+    ) -> Option<Self> {
+        if !target.is_valid_target() || (pref.is_reduced() && spec.reduced_motion_instant) {
+            return None;
+        }
+        let from = if current.is_valid_target() { current } else { target };
+        let kind = if let EasingCurve::Spring(raw) = spec.easing {
+            let spring = SpringSpec::new(raw.stiffness, raw.damping, raw.mass);
+            let springs = match existing {
+                Some(Self { kind: Kind::Spring { mut springs, .. }, .. }) => {
+                    V::retarget_springs(&mut springs, target);
+                    springs
+                }
+                _ => V::springs_between(from, target),
+            };
+            let delay_s = spec.delay_s().max(0.0);
+            if delay_s <= 0.0 && springs.as_ref().iter().all(|s| s.is_settled(&spring)) {
+                return None;
+            }
+            Kind::Spring {
+                spec: spring,
+                springs,
+                target,
+                delay_s,
+                reduced_motion_instant: spec.reduced_motion_instant,
+            }
+        } else {
+            if !V::differs(from, target) {
+                return None;
+            }
+            let mut timer = TimedTransition::new(0.0, 1.0, spec);
+            if timer.step(0.0, pref) {
+                return None;
+            }
+            Kind::Timed { from, to: target, timer }
+        };
+        Some(Self { kind, just_started: true })
+    }
+
+    /// The value to present this frame.
+    #[inline]
+    pub fn current(&self) -> V {
+        match &self.kind {
+            Kind::Spring { spec, springs, target, .. } => spring_current(spec, springs, *target),
+            Kind::Timed { from, to, timer } => V::lerp(*from, *to, timer.progress()),
+        }
+    }
+
+    /// The live spring axes (value and velocity per axis), or `None` for eased transitions.
+    #[inline]
+    pub fn springs(&self) -> Option<&[SpringState]> {
+        match &self.kind {
+            Kind::Spring { springs, .. } => Some(springs.as_ref()),
+            Kind::Timed { .. } => None,
+        }
+    }
+
+    /// Allows the next [`Self::step`] to advance after the starting value was presented.
+    #[inline]
+    pub fn clear_just_started(&mut self) {
+        self.just_started = false;
+    }
+
+    /// Advances by `dt_s` seconds (delay first); returns `(settled, presented_value_changed)`.
+    /// Under reduced motion, channels whose spec asks for an instant snap jump to their target.
+    pub fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
+        let instant = pref.is_reduced()
+            && match &self.kind {
+                Kind::Spring { reduced_motion_instant, .. } => *reduced_motion_instant,
+                Kind::Timed { timer, .. } => timer.reduced_motion_instant,
+            };
+        if instant {
+            match &mut self.kind {
+                Kind::Spring { springs, delay_s, .. } => {
+                    springs.as_mut().iter_mut().for_each(SpringState::snap_to_target);
+                    *delay_s = 0.0;
+                }
+                Kind::Timed { timer, .. } => timer.snap_to_target(),
+            }
+            self.just_started = false;
+            return (true, true);
+        }
+        if self.just_started {
+            return (false, false);
+        }
+        match &mut self.kind {
+            Kind::Spring { spec, springs, target, delay_s, .. } => {
+                let dt = consume_delay(delay_s, dt_s);
+                if dt <= 0.0 {
+                    return (false, false);
+                }
+                let before = spring_current(spec, springs, *target);
+                let mut settled = true;
+                for s in springs.as_mut() {
+                    settled &= s.step(spec, dt);
+                }
+                (settled, settled || spring_current(spec, springs, *target) != before)
+            }
+            Kind::Timed { timer, .. } => {
+                let before = timer.progress();
+                let settled = timer.step(dt_s, pref);
+                (settled, settled || timer.progress().to_bits() != before.to_bits())
+            }
+        }
+    }
+}
+
+impl ScalarAnim {
+    /// Shifts the current value and target by finite `delta` without resetting elapsed progress,
+    /// delay, or spring velocity (scroll-only anchor updates).
+    #[inline]
+    pub fn shift_by(&mut self, delta: f32) {
+        if !(delta.is_finite() && delta != 0.0) {
+            return;
+        }
+        match &mut self.kind {
+            Kind::Spring { springs, target, .. } => {
+                springs[0].value += delta;
+                springs[0].target += delta;
+                *target += delta;
+            }
+            Kind::Timed { from, to, .. } => {
+                *from += delta;
+                *to += delta;
+            }
+        }
+    }
+}
+
+#[inline]
+fn spring_current<V: ChannelValue>(spec: &SpringSpec, springs: &V::Springs, target: V) -> V {
+    if springs.as_ref().iter().all(|s| s.is_settled(spec)) {
+        target
+    } else {
+        V::from_springs(springs)
+    }
+}
+
+/// Consumes the remaining `delay_s` (always `>= 0`) from `dt_s`; returns the time left to step.
+#[inline]
+fn consume_delay(delay_s: &mut f32, dt_s: f32) -> f32 {
+    if !(dt_s.is_finite() && dt_s > 0.0) {
+        return 0.0;
+    }
+    let used = dt_s.min(*delay_s);
+    *delay_s -= used;
+    dt_s - used
+}

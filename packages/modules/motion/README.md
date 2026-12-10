@@ -73,6 +73,9 @@ tx.commit_into(&mut ChangeSet::default());
   and cubic-bezier/step easing with `prefers-reduced-motion` support.
 - [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook), [`DeclarativeMotionHandle`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionHandle), [`MotionPose`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionPose), &
   [`MotionRuntimeTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionRuntimeTickHook) — `FrameTickHook` adapters for `SurfaceRuntime`.
+- [`engine`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine) — the channel state machine shared by [`DeclarativeMotionTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DeclarativeMotionTickHook) and the Skia
+  `MotionDriver`: [`engine::NodeChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine::NodeChannels) (colors, radius, opacity, transform) and
+  [`engine::RectChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine::RectChannels) (anchored layout rect), keeping spring velocity across retargets.
 - [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
 
 ## License

@@ -8,6 +8,7 @@ use crate::scroll_anim::{
     evaluate_scroll_animation_channels_for_axes, ScrollAnimationsView, ScrollContainerGeometry,
     ScrollDrivenValues, ScrollSubjectGeometry,
 };
+use crate::engine::SettledGroups;
 use crate::spring::MotionPreference;
 
 use super::source::MotionSource;
@@ -123,15 +124,19 @@ impl DeclarativeMotionTickHook {
         if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
             state.has_scroll_anim = false;
             state.scroll_scrollers_valid = false;
-            vis_settled = state.scroll_active.has_visual() && !state.has_visual_anim();
-            tf_settled = state.scroll_active.has_transform() && state.transform.is_none();
+            vis_settled = state.scroll_active.has_visual() && !state.channels.has_visual();
+            tf_settled = state.scroll_active.has_transform() && state.channels.transform.is_none();
             state.scroll_v_scroller = None;
             state.scroll_h_scroller = None;
             state.scroll_spec_words.clear();
             state.scroll_active = ScrollDrivenValues::default();
         }
         self.clear_scroll_driven_slot(idx);
-        self.emit_settled(id, vis_settled, false, tf_settled, false);
+        self.emit_settled(
+                id,
+                SettledGroups { visual: vis_settled, text: false, transform: tf_settled },
+                false,
+            );
     }
 
     /// Refreshes cached `ScrollAnimations` flat words for all scroll-driven slots (catches
@@ -331,16 +336,20 @@ impl DeclarativeMotionTickHook {
             let prev = state.scroll_active;
             changed = prev.compositor_differs(&next_active) || prev.paint_differs(&next_active);
             vis_settled =
-                prev.has_visual() && !next_active.has_visual() && !state.has_visual_anim();
+                prev.has_visual() && !next_active.has_visual() && !state.channels.has_visual();
             tf_settled =
-                prev.has_transform() && !next_active.has_transform() && state.transform.is_none();
+                prev.has_transform() && !next_active.has_transform() && state.channels.transform.is_none();
             state.scroll_active = next_active;
         }
         if changed {
             self.publish_dirty = true;
         }
         if vis_settled || tf_settled {
-            self.emit_settled(id, vis_settled, false, tf_settled, false);
+            self.emit_settled(
+                id,
+                SettledGroups { visual: vis_settled, text: false, transform: tf_settled },
+                false,
+            );
         }
     }
 

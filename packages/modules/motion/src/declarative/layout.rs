@@ -6,24 +6,18 @@
 use nativeview_abi::{NvLayoutRect, NV_BOX_KIND_BOX, NV_LAYOUT_FLAG_SCROLL_ONLY};
 use nativeview_engine::{FrameTickHook, TickDemand};
 
-use crate::table::{TransitionProperty, TransitionSpec};
+use crate::engine::{rect_axis_specs, SettledGroups};
+use crate::table::TransitionSpec;
 
-use super::channels::ScalarAnim;
 use super::source::MotionSource;
 use super::DeclarativeMotionTickHook;
-
-const RECT_SPEC_IDX: [usize; 4] = [0, 0, 1, 2]; // x->Inset, y->Inset, w->Width, h->Height
 
 #[inline]
 pub(super) fn read_rect_specs<S: MotionSource>(
     src: &S,
     id: nativeview_abi::NodeId,
-) -> [Option<TransitionSpec>; 3] {
-    [
-        src.resolve_spec(id, TransitionProperty::Inset),
-        src.resolve_spec(id, TransitionProperty::Width),
-        src.resolve_spec(id, TransitionProperty::Height),
-    ]
+) -> [Option<TransitionSpec>; 4] {
+    rect_axis_specs(|p| src.resolve_spec(id, p))
 }
 
 #[inline]
@@ -66,7 +60,7 @@ impl DeclarativeMotionTickHook {
             .slots
             .get(idx)
             .and_then(Option::as_ref)
-            .map(|s| (s.id, s.is_anchored, s.has_rect_anim()))
+            .map(|s| (s.id, s.is_anchored, s.rect.is_active()))
         else {
             return;
         };
@@ -74,7 +68,7 @@ impl DeclarativeMotionTickHook {
         let specs = if is_anchored {
             read_rect_specs(src, id)
         } else {
-            [None; 3]
+            [None; 4]
         };
         let mut rect_cancelled = false;
         let mut has_active = false;
@@ -83,19 +77,11 @@ impl DeclarativeMotionTickHook {
             state.rect_specs = specs;
             if !is_anchored && (was_anchored || had_rect_anim) {
                 state.target_rect = None;
-                if state.has_rect_anim() {
-                    state.rect = [None; 4];
-                    rect_cancelled = true;
-                }
+                rect_cancelled = state.rect.is_active();
+                state.rect.clear();
             } else if had_rect_anim {
-                for axis in 0..4 {
-                    if state.rect[axis].is_some() && specs[RECT_SPEC_IDX[axis]].is_none() {
-                        state.rect[axis] = None;
-                    }
-                }
-                if !state.has_rect_anim() {
-                    rect_cancelled = true;
-                }
+                state.rect.cancel_unspecified(&specs);
+                rect_cancelled = !state.rect.is_active();
             }
             has_active = state.has_active();
         }
@@ -105,7 +91,7 @@ impl DeclarativeMotionTickHook {
             self.clear_anchored_slot(idx);
         }
         if rect_cancelled {
-            self.emit_settled(id, false, false, false, true);
+            self.emit_settled(id, SettledGroups::default(), true);
             if !has_active {
                 self.clear_active_slot(idx);
             }
@@ -140,12 +126,12 @@ impl DeclarativeMotionTickHook {
             .then(|| rects[idx])
             .filter(|&r| r.is_finite());
             let Some(raw_r) = raw_next else {
-                let had_rect = state.has_rect_anim();
+                let had_rect = state.rect.is_active();
                 state.target_rect = None;
                 if had_rect {
-                    state.rect = [None; 4];
+                    state.rect.clear();
                     let still_active = state.has_active();
-                    self.emit_settled(id, false, false, false, true);
+                    self.emit_settled(id, SettledGroups::default(), true);
                     if !still_active {
                         self.clear_active_slot(idx);
                     }
@@ -167,67 +153,24 @@ impl DeclarativeMotionTickHook {
                 continue;
             }
 
+            let prev_a = rect_axes(prev_r);
+            let next_a = rect_axes(next_r);
+            state.target_rect = Some(next_r);
             if scroll_only {
-                let prev_a = rect_axes(prev_r);
-                let next_a = rect_axes(next_r);
-                state.target_rect = Some(next_r);
-                let mut shifted_active = false;
-                for axis in 0..4 {
-                    if let Some(anim) = state.rect[axis].as_mut() {
-                        let d = next_a[axis] - prev_a[axis];
-                        if d.is_finite() && d != 0.0 {
-                            anim.shift_by(d);
-                            shifted_active = true;
-                        }
-                    }
-                }
-                if shifted_active {
+                if state.rect.shift(prev_a, next_a) {
                     self.publish_dirty = true;
                 }
                 continue;
             }
 
-            let cur_r = state.current_rect().unwrap_or(prev_r);
-            let had_rect = state.has_rect_anim();
+            let had_rect = state.rect.is_active();
             let specs = state.rect_specs;
-            state.target_rect = Some(next_r);
-
-            let prev_a = rect_axes(prev_r);
-            let cur_a = rect_axes(cur_r);
-            let next_a = rect_axes(next_r);
-            let mut started_or_changed = false;
-            for axis in 0..4 {
-                let spec = specs[RECT_SPEC_IDX[axis]];
-                let axis_changed = (prev_a[axis] - next_a[axis]).abs() > 1e-4;
-                if axis_changed {
-                    state.rect[axis] = spec.and_then(|s| {
-                        ScalarAnim::start_or_retarget(
-                            state.rect[axis],
-                            cur_a[axis],
-                            next_a[axis],
-                            &s,
-                            pref,
-                        )
-                    });
-                    started_or_changed |= state.rect[axis].is_some();
-                } else if state.rect[axis].is_some() {
-                    let cancel = match spec {
-                        None => true,
-                        Some(s) => pref.is_reduced() && s.reduced_motion_instant,
-                    };
-                    if cancel {
-                        state.rect[axis] = None;
-                        started_or_changed = true;
-                    }
-                }
-            }
-            let has_rect = state.has_rect_anim();
+            let changed = state.rect.retarget(prev_a, next_a, &specs, pref);
             let has_active = state.has_active();
-            let rect_cancelled = had_rect && !has_rect;
-            if rect_cancelled {
-                self.emit_settled(id, false, false, false, true);
+            if had_rect && !state.rect.is_active() {
+                self.emit_settled(id, SettledGroups::default(), true);
             }
-            if started_or_changed {
+            if changed {
                 self.publish_dirty = true;
             }
             if has_active {

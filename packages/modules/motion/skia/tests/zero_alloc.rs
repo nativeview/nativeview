@@ -217,3 +217,86 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
     );
     assert!(!backend.needs_next_frame());
 }
+
+#[test]
+fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_motion::SpringSpec;
+    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_tables::transform::Transform2D;
+
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let nodes: Vec<NodeId> = {
+        let mut tx = store.tx();
+        let nodes: Vec<NodeId> = (0..32).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        for &n in &nodes {
+            tx.edit::<Motion>(n).transitions(Some(&Transitions::new([TransitionSpec::spring(
+                TransitionProperty::All,
+                SpringSpec::gentle(),
+            )])));
+        }
+        tx.commit_into(&mut changes);
+        nodes
+    };
+    let pose = |k: f32| {
+        move |_| NodeTargets {
+            visual: VisualSnapshot {
+                background: ColorRgba::rgb((k * 200.0) as u8, 40, 90),
+                border_color: ColorRgba::rgb(10, (k * 250.0) as u8, 30),
+                border_radius: k * 20.0,
+                opacity: 0.2 + k * 0.6,
+                text_color: ColorRgba::rgb(0, 0, (k * 255.0) as u8),
+                ..VisualSnapshot::default()
+            },
+            transform: Transform2D { translate_x: k * 300.0, scale_x: 1.0 + k, ..Transform2D::IDENTITY },
+        }
+    };
+    let (a, b, c) = (pose(0.0), pose(1.0), pose(0.4));
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &a);
+    driver.sync_nodes(&store, &nodes, &b);
+    let mut comp = Vec::with_capacity(64);
+    let mut paint = Vec::with_capacity(64);
+    // Warm: every node animates every channel.
+    assert!(driver.advance_collecting(1.0 / 120.0, &mut comp, &mut paint));
+    assert_eq!((comp.len(), paint.len()), (32, 32), "each node pushed once per dirty list");
+
+    let mut style = VisualSnapshot::default();
+    let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
+        for frame in 0..120u32 {
+            comp.clear();
+            paint.clear();
+            assert!(driver.advance_collecting(1.0 / 120.0, &mut comp, &mut paint));
+            if frame % 20 == 10 {
+                // Mid-flight spring interruptions on already-active nodes.
+                let to: &dyn Fn(NodeId) -> NodeTargets = if frame % 40 == 10 { &c } else { &b };
+                driver.sync_nodes(&store, &nodes, to);
+            }
+            for &n in &nodes {
+                driver.apply_visual(n, &mut style);
+                black_box(driver.resolve_transform(n, None));
+            }
+        }
+    });
+    assert_eq!((allocs, bytes), (0, 0), "active 120 Hz spring ticks and retargets must not allocate");
+
+    for _ in 0..4000 {
+        if !driver.needs_next_frame() {
+            break;
+        }
+        comp.clear();
+        paint.clear();
+        driver.advance_collecting(1.0 / 120.0, &mut comp, &mut paint);
+    }
+    assert!(!driver.needs_next_frame(), "springs settle");
+    let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
+        for _ in 0..120 {
+            assert!(!driver.advance_collecting(1.0 / 120.0, &mut comp, &mut paint));
+        }
+    });
+    assert_eq!((allocs, bytes), (0, 0), "idle ticks must not allocate");
+}

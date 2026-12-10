@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animation System Pillar 1 — Slice 1A: Shared Motion Engine (`packages/modules/motion`, `packages/modules/motion/skia`, [docs/design/animation-system.md](./design/animation-system.md))
+
+- **`nativeview_motion::engine`**: generic `ChannelAnim<V>` (`ScalarAnim` / `ColorAnim` / `TransformAnim`) replaces the three hand-copied spring/timed channel kinds; `NodeChannels` (mask-driven retarget + grouped step for background, border color, radius, opacity, text color, transform) and `RectChannels` (anchored rect axes) hold the retarget/step state machine once.
+- **`DeclarativeMotionTickHook`**: state sync, `trigger_enter` / `trigger_exit`, and anchored-rect layout run on `NodeChannels` / `RectChannels`; public API and C-ABI vtable unchanged.
+- **Skia `MotionDriver`**: drops its `TimedTransition`-only visual/transform channels and `RectAxisAnim`; spring transitions interrupted mid-flight now keep live velocity on every channel, and a single per-node channel map replaces the epoch-marked composite dedup.
+- **Tests**: engine unit tests (velocity preservation for scalar/color/transform, eased restarts, delay remainder, start deferral, reduced motion, rect shift/cancel), Skia velocity/delay/reduced-motion tests, frame-for-frame `DeclarativeMotionTickHook` ↔ `MotionDriver` trajectory parity, and `CountingAlloc == 0` guards for engine channels and Skia spring ticks/retargets/idle.
+
+---
+
 ## Post-S6 Styling Follow-Ups & Slice S7 Store-Native Token Palette (`packages/core/{abi,tables,store,layout,runtime,style,style-syntax,style-macros,view}`, `packages/backends/{web,skia,swiftui}`, `packages/modules/motion`, `packages/framework/ui`, `hosts/{cxx,java,dart}`, `examples/{studio-workspace,kitchen-sink}`, `docs/content/guides/styling.mdx`)
 
 - **`tw!` `animate-*` Keyframe Presets — Style Layer (Animation System Pillar 1)**:

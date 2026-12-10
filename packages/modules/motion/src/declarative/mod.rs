@@ -9,7 +9,6 @@
 //! sleeps at `TickDemand::Idle` once settled, and performs zero heap allocations in steady state.
 
 mod c_abi_bridge;
-mod channels;
 mod commands;
 mod layout;
 mod scroll;
@@ -24,13 +23,12 @@ use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverride
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
 
+use crate::engine::{ChannelMask, SettledGroups};
 use crate::spring::MotionPreference;
-use crate::table::{Motion, TransitionProperty};
-use channels::transform_differs;
-use commands::{update_color_channel, update_scalar_channel, update_transform_channel};
+use crate::table::Motion;
 use layout::read_rect_specs;
 use source::MotionSource;
-use state::{MotionCommand, NodeMotionState, SharedMotionControl};
+use state::{hold_groups, MotionCommand, NodeMotionState, SharedMotionControl};
 
 pub use state::{DeclarativeMotionHandle, MotionPose};
 
@@ -168,23 +166,16 @@ impl DeclarativeMotionTickHook {
         Some(hold)
     }
 
-    pub(super) fn emit_settled(
-        &mut self,
-        id: NodeId,
-        visual: bool,
-        text: bool,
-        tf: bool,
-        rect: bool,
-    ) {
-        if visual {
+    pub(super) fn emit_settled(&mut self, id: NodeId, groups: SettledGroups, rect: bool) {
+        if groups.visual {
             self.settled_visual.push(id);
             self.publish_dirty = true;
         }
-        if text {
+        if groups.text {
             self.settled_typography.push(id);
             self.publish_dirty = true;
         }
-        if tf {
+        if groups.transform {
             self.settled_transform.push(id);
             self.publish_dirty = true;
         }
@@ -199,18 +190,10 @@ impl DeclarativeMotionTickHook {
             return;
         };
         if emit_settled {
-            let hold = state.exit_hold;
-            self.emit_settled(
-                state.id,
-                state.has_visual_anim()
-                    || state.scroll_active.has_visual()
-                    || hold.is_some_and(|h| h.has_visual()),
-                state.text_color.is_some() || hold.is_some_and(|h| h.has_text_color()),
-                state.transform.is_some()
-                    || state.scroll_active.has_transform()
-                    || hold.is_some_and(|h| h.has_transform()),
-                state.has_rect_anim(),
-            );
+            let mut groups = state.published_groups();
+            groups.visual |= state.scroll_active.has_visual();
+            groups.transform |= state.scroll_active.has_transform();
+            self.emit_settled(state.id, groups, state.rect.is_active());
         }
         if state.in_active_list
             && let Some(pos) = self.active_slots.iter().position(|&s| s == idx)
@@ -265,12 +248,11 @@ impl DeclarativeMotionTickHook {
             self.untrack_slot(idx, false);
         }
         let is_anchored = src.is_anchored(id);
-        let rect_specs = if is_anchored { read_rect_specs(src, id) } else { [None; 3] };
+        let rect_specs = if is_anchored { read_rect_specs(src, id) } else { [None; 4] };
         let has_scroll_anim = src.has_scroll_animations(id);
         self.slots[idx] = Some(NodeMotionState::new(
             id,
-            src.read_visual(id),
-            src.read_transform(id),
+            src.read_targets(id),
             is_anchored,
             rect_specs,
             has_scroll_anim,
@@ -295,64 +277,23 @@ impl DeclarativeMotionTickHook {
             return;
         };
         let id = state.id;
-        let next_vis = src.read_visual(id);
-        let next_tf = src.read_transform(id);
-        let prev_vis = state.target_visual;
-        let prev_tf = state.target_transform;
-
-        let vis_changed = prev_vis != next_vis;
-        let tf_changed = transform_differs(&prev_tf, &next_tf);
-        if !vis_changed && !tf_changed {
+        let next = src.read_targets(id);
+        let mask = ChannelMask::differing(&state.target, &next);
+        if mask.is_empty() {
             return;
         }
+        let cur = state.current_values();
+        state.target = next;
 
-        let cur_vis = state.current_visual();
-        let cur_tf = state.current_transform();
-        state.target_visual = next_vis;
-        state.target_transform = next_tf;
-
-        let mut started_or_changed = false;
-        let mut visual_cancelled = false;
-        let mut text_cancelled = false;
-        let mut tf_cancelled = false;
-
-        if let Some(hold) = self.take_exit_hold(idx) {
-            visual_cancelled |= hold.has_visual();
-            text_cancelled |= hold.has_text_color();
-            tf_cancelled |= hold.has_transform();
-        }
+        let mut cancelled = hold_groups(self.take_exit_hold(idx));
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;
         };
-
-        if prev_vis.background != next_vis.background {
-            let (s, c) = update_color_channel(&mut state.background, src, id, TransitionProperty::BackgroundColor, true, cur_vis.background, next_vis.background, pref);
-            started_or_changed |= s; visual_cancelled |= c;
-        }
-        if prev_vis.border_color != next_vis.border_color {
-            let (s, c) = update_color_channel(&mut state.border_color, src, id, TransitionProperty::BorderColor, true, cur_vis.border_color, next_vis.border_color, pref);
-            started_or_changed |= s; visual_cancelled |= c;
-        }
-        if (prev_vis.border_radius - next_vis.border_radius).abs() > 1e-4 {
-            let (s, c) = update_scalar_channel(&mut state.border_radius, src, id, TransitionProperty::BorderRadius, true, cur_vis.border_radius, next_vis.border_radius, pref);
-            started_or_changed |= s; visual_cancelled |= c;
-        }
-        if (prev_vis.opacity - next_vis.opacity).abs() > 1e-4 {
-            let (s, c) = update_scalar_channel(&mut state.opacity, src, id, TransitionProperty::Opacity, true, cur_vis.opacity, next_vis.opacity, pref);
-            started_or_changed |= s; visual_cancelled |= c;
-        }
-        if prev_vis.text_color != next_vis.text_color {
-            let (s, c) = update_color_channel(&mut state.text_color, src, id, TransitionProperty::Color, true, cur_vis.text_color, next_vis.text_color, pref);
-            started_or_changed |= s; text_cancelled |= c;
-        }
-        if tf_changed {
-            let (s, c) = update_transform_channel(&mut state.transform, src, id, true, cur_tf, next_tf, pref);
-            started_or_changed |= s; tf_cancelled |= c;
-        }
-
+        let out = state.channels.retarget(mask, true, &cur, &next, |p| src.resolve_spec(id, p), pref);
+        cancelled.merge(out.cancelled);
         let has_active = state.has_active();
-        self.emit_settled(id, visual_cancelled, text_cancelled, tf_cancelled, false);
-        if started_or_changed {
+        self.emit_settled(id, cancelled, false);
+        if out.started {
             self.publish_dirty = true;
         }
         if has_active {
@@ -433,8 +374,7 @@ impl DeclarativeMotionTickHook {
                 continue;
             }
             let id = state.id;
-            let (moved, vis_settled, text_settled, tf_settled, rect_settled) =
-                state.step(dt_s, pref);
+            let (moved, settled, rect_settled) = state.step(dt_s, pref);
             if moved {
                 self.publish_dirty = true;
             }
@@ -446,7 +386,7 @@ impl DeclarativeMotionTickHook {
             } else {
                 i += 1;
             }
-            self.emit_settled(id, vis_settled, text_settled, tf_settled, rect_settled);
+            self.emit_settled(id, settled, rect_settled);
             if now_holding_exit {
                 self.mark_exit_hold_slot(idx);
             }

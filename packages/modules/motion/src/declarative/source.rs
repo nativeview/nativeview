@@ -15,7 +15,7 @@ use crate::table::{
     TransitionSpec, Transitions,
 };
 
-use super::state::TrackedVisual;
+use crate::engine::ChannelValues;
 
 pub(super) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
@@ -23,8 +23,7 @@ pub(super) trait MotionSource {
     fn has_scroll_animations(&self, id: NodeId) -> bool;
     fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool;
     fn is_anchored(&self, id: NodeId) -> bool;
-    fn read_visual(&self, id: NodeId) -> TrackedVisual;
-    fn read_transform(&self, id: NodeId) -> Transform2D;
+    fn read_targets(&self, id: NodeId) -> ChannelValues;
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec>;
 }
 
@@ -71,8 +70,8 @@ impl MotionSource for NodeStore {
             .is_some_and(|r| r.has_anchor_target())
     }
 
-    fn read_visual(&self, id: NodeId) -> TrackedVisual {
-        let mut out = TrackedVisual::default();
+    fn read_targets(&self, id: NodeId) -> ChannelValues {
+        let mut out = ChannelValues::default();
         if let Some(v) = self.try_row::<Visual>(id) {
             out.background = ColorRgba::from(v.background());
             out.border_color = ColorRgba::from(v.border_color());
@@ -82,12 +81,8 @@ impl MotionSource for NodeStore {
         if let Some(t) = self.try_row::<Typography>(id) {
             out.text_color = ColorRgba::from(t.color());
         }
-        out
-    }
-
-    fn read_transform(&self, id: NodeId) -> Transform2D {
-        match self.try_row::<Transform>(id) {
-            Some(t) => Transform2D {
+        if let Some(t) = self.try_row::<Transform>(id) {
+            out.transform = Transform2D {
                 translate_x: t.translate_x(),
                 translate_y: t.translate_y(),
                 scale_x: t.scale_x(),
@@ -95,9 +90,9 @@ impl MotionSource for NodeStore {
                 rotate_deg: t.rotate_deg(),
                 origin_x: t.origin_x(),
                 origin_y: t.origin_y(),
-            },
-            None => Transform2D::IDENTITY,
+            };
         }
+        out
     }
 
     #[inline]
@@ -409,8 +404,8 @@ impl MotionSource for CommitViewSource<'_> {
         w[Responsive::ANCHOR_TARGET.word() as usize + 1] != 0
     }
 
-    fn read_visual(&self, id: NodeId) -> TrackedVisual {
-        let mut out = TrackedVisual::default();
+    fn read_targets(&self, id: NodeId) -> ChannelValues {
+        let mut out = ChannelValues::default();
         if let Some(view) = self.visual
             && let Some(w) = self.table_row_words(view, id, Visual::DESC.words())
         {
@@ -424,25 +419,20 @@ impl MotionSource for CommitViewSource<'_> {
         {
             out.text_color = ColorRgba::from(Typography::COLOR.get(w));
         }
-        out
-    }
-
-    fn read_transform(&self, id: NodeId) -> Transform2D {
-        let Some(view) = self.transform else {
-            return Transform2D::IDENTITY;
-        };
-        let Some(w) = self.table_row_words(view, id, Transform::DESC.words()) else {
-            return Transform2D::IDENTITY;
-        };
-        Transform2D {
-            translate_x: Transform::TRANSLATE_X.get(w),
-            translate_y: Transform::TRANSLATE_Y.get(w),
-            scale_x: Transform::SCALE_X.get(w),
-            scale_y: Transform::SCALE_Y.get(w),
-            rotate_deg: Transform::ROTATE_DEG.get(w),
-            origin_x: Transform::ORIGIN_X.get(w),
-            origin_y: Transform::ORIGIN_Y.get(w),
+        if let Some(view) = self.transform
+            && let Some(w) = self.table_row_words(view, id, Transform::DESC.words())
+        {
+            out.transform = Transform2D {
+                translate_x: Transform::TRANSLATE_X.get(w),
+                translate_y: Transform::TRANSLATE_Y.get(w),
+                scale_x: Transform::SCALE_X.get(w),
+                scale_y: Transform::SCALE_Y.get(w),
+                rotate_deg: Transform::ROTATE_DEG.get(w),
+                origin_x: Transform::ORIGIN_X.get(w),
+                origin_y: Transform::ORIGIN_Y.get(w),
+            };
         }
+        out
     }
 
     fn resolve_spec(&self, id: NodeId, prop: TransitionProperty) -> Option<TransitionSpec> {

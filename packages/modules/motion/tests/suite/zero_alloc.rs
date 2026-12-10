@@ -116,3 +116,53 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
     assert!(steps > 0, "active MotionRuntimeTickHook must advance live tracks");
     assert_eq!(active_allocs, 0, "active MotionRuntimeTickHook must perform 0 heap allocations");
 }
+
+#[test]
+fn engine_node_and_rect_channels_step_and_retarget_allocate_nothing() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_motion::engine::{
+        rect_axis_specs, ChannelMask, ChannelValues, NodeChannels, RectChannels,
+    };
+    use nativeview_motion::MotionPreference;
+    use nativeview_tables::transform::Transform2D;
+
+    let spec = TransitionSpec::spring(TransitionProperty::All, SpringSpec::gentle());
+    let a = ChannelValues::default();
+    let b = ChannelValues {
+        background: ColorRgba::rgb(200, 100, 50),
+        border_color: ColorRgba::WHITE,
+        border_radius: 12.0,
+        opacity: 0.25,
+        text_color: ColorRgba::rgb(9, 9, 200),
+        transform: Transform2D { translate_x: 80.0, rotate_deg: 30.0, ..Transform2D::IDENTITY },
+    };
+    let mask = ChannelMask::differing(&a, &b);
+    let specs = rect_axis_specs(|_| Some(spec));
+    let mut nodes = [NodeChannels::default(); 64];
+    let mut rects = [RectChannels::default(); 64];
+    let pref = MotionPreference::Full;
+    let (moved, allocs) = count_allocs(|| {
+        let mut moved = 0usize;
+        for (n, r) in nodes.iter_mut().zip(rects.iter_mut()) {
+            n.retarget(mask, true, &a, &b, |_| Some(spec), pref);
+            r.retarget([0.0; 4], [50.0, 20.0, 100.0, 40.0], &specs, pref);
+            n.clear_just_started();
+            r.clear_just_started();
+        }
+        for frame in 0..240u32 {
+            for (n, r) in nodes.iter_mut().zip(rects.iter_mut()) {
+                if frame == 30 {
+                    let cur = n.overlay(b);
+                    n.retarget(mask, true, &cur, &a, |_| Some(spec), pref);
+                    r.retarget([50.0, 20.0, 100.0, 40.0], [10.0, 0.0, 60.0, 30.0], &specs, pref);
+                }
+                moved += usize::from(n.step(1.0 / 120.0, pref).moved());
+                moved += usize::from(r.step(1.0 / 120.0, pref).0);
+                std::hint::black_box(n.overlay(a));
+            }
+        }
+        moved
+    });
+    assert!(moved > 0);
+    assert_eq!(allocs, 0, "engine channel retarget/step/overlay must not allocate");
+}

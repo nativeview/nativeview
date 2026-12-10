@@ -5,165 +5,31 @@
 
 use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_engine::LayoutRect;
-use nativeview_motion::{
-    resolve_transition_for, EasingCurve, Motion, MotionPreference, SpringSpec, SpringState,
-    TimedTransition, TransitionProperty, TransitionSpec, Transitions,
-};
+use nativeview_motion::engine::{rect_axis_specs, RectChannels};
+use nativeview_motion::{resolve_transition_for, Motion, MotionPreference, Transitions};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     is_closed_overlay, Display, Layout, Overlay, Position, Responsive, Transform,
 };
 
-const RECT_PROPS: [TransitionProperty; 4] = [
-    TransitionProperty::Inset,
-    TransitionProperty::Inset,
-    TransitionProperty::Width,
-    TransitionProperty::Height,
-];
-
-#[derive(Debug, Clone, Copy)]
-enum RectAxisAnim {
-    Timed(TimedTransition),
-    Spring {
-        spec: SpringSpec,
-        state: SpringState,
-        delay_rem_s: f32,
-        reduced_instant: bool,
-    },
-}
-
-impl RectAxisAnim {
-    fn from_spec(from: f32, to: f32, spec: &TransitionSpec, pref: MotionPreference) -> Option<Self> {
-        if pref.is_reduced() && spec.reduced_motion_instant {
-            return None;
-        }
-        match spec.easing {
-            EasingCurve::Spring(spring) => {
-                let mut state = SpringState::new(from, to);
-                let delay_rem_s = spec.delay_ms.0 as f32 / 1000.0;
-                if delay_rem_s <= 0.0 && state.is_settled(&spring) {
-                    return None;
-                }
-                state.value = from;
-                Some(Self::Spring {
-                    spec: spring,
-                    state,
-                    delay_rem_s,
-                    reduced_instant: spec.reduced_motion_instant,
-                })
-            }
-            _ => {
-                let mut t = TimedTransition::new(from, to, spec);
-                (!t.step(0.0, pref)).then_some(Self::Timed(t))
-            }
-        }
-    }
-
-    fn retarget(
-        existing: Option<Self>,
-        from: f32,
-        to: f32,
-        spec: &TransitionSpec,
-        pref: MotionPreference,
-    ) -> Option<Self> {
-        if pref.is_reduced() && spec.reduced_motion_instant {
-            return None;
-        }
-        if let (Some(Self::Spring { mut state, .. }), EasingCurve::Spring(spring)) =
-            (existing, spec.easing)
-        {
-            state.retarget(to);
-            let delay_rem_s = spec.delay_ms.0 as f32 / 1000.0;
-            if delay_rem_s <= 0.0 && state.is_settled(&spring) {
-                return None;
-            }
-            return Some(Self::Spring {
-                spec: spring,
-                state,
-                delay_rem_s,
-                reduced_instant: spec.reduced_motion_instant,
-            });
-        }
-        Self::from_spec(from, to, spec, pref)
-    }
-
-    #[inline]
-    fn value(&self) -> f32 {
-        match *self {
-            Self::Timed(ref t) => t.value,
-            Self::Spring { state, .. } => state.value,
-        }
-    }
-
-    #[inline]
-    fn shift_by(&mut self, delta: f32) {
-        if !delta.is_finite() || delta == 0.0 {
-            return;
-        }
-        match self {
-            Self::Timed(t) => t.shift_by(delta),
-            Self::Spring { state, .. } => {
-                state.value += delta;
-                state.target += delta;
-            }
-        }
-    }
-
-    fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
-        let before = self.value();
-        match self {
-            Self::Timed(t) => {
-                let settled = t.step(dt_s, pref);
-                (settled, settled || t.value.to_bits() != before.to_bits())
-            }
-            Self::Spring { spec, state, delay_rem_s, reduced_instant } => {
-                if pref.is_reduced() && *reduced_instant {
-                    state.snap_to_target();
-                    return (true, true);
-                }
-                if dt_s.is_finite() && dt_s > 0.0 {
-                    let mut rem = dt_s;
-                    if *delay_rem_s > 0.0 {
-                        let used = rem.min(*delay_rem_s);
-                        *delay_rem_s -= used;
-                        rem -= used;
-                    }
-                    if rem > 0.0 {
-                        state.step(spec, rem);
-                    }
-                }
-                let settled = *delay_rem_s <= 0.0 && state.is_settled(spec);
-                if settled {
-                    state.snap_to_target();
-                }
-                (settled, settled || state.value.to_bits() != before.to_bits())
-            }
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 struct RectNodeState {
     seeded: bool,
     target: [f32; 4],
-    axes: [Option<RectAxisAnim>; 4],
+    rect: RectChannels,
     descendants: Vec<(NodeId, LayoutRect)>,
 }
 
 impl RectNodeState {
     #[inline]
     fn is_active(&self) -> bool {
-        self.axes.iter().any(Option::is_some)
+        self.rect.is_active()
     }
 
     #[inline]
     fn current_rect(&self) -> LayoutRect {
-        LayoutRect {
-            x: self.axes[0].map_or(self.target[0], |a| a.value()),
-            y: self.axes[1].map_or(self.target[1], |a| a.value()),
-            width: self.axes[2].map_or(self.target[2], |a| a.value()).max(0.0),
-            height: self.axes[3].map_or(self.target[3], |a| a.value()).max(0.0),
-        }
+        let [x, y, width, height] = self.rect.current(self.target);
+        LayoutRect { x, y, width, height }
     }
 
     #[inline]
@@ -358,7 +224,7 @@ impl RectGlideStore {
                 if let Some(st) = self.states.get_mut(&id) {
                     let was_active = st.is_active();
                     st.seeded = false;
-                    st.axes = [None; 4];
+                    st.rect.clear();
                     if was_active {
                         newly_settled.push(id);
                     }
@@ -371,45 +237,26 @@ impl RectGlideStore {
             let st = self.states.entry(id).or_insert_with(|| RectNodeState {
                 seeded: false,
                 target: next,
-                axes: [None; 4],
+                rect: RectChannels::default(),
                 descendants: Vec::new(),
             });
             let was_active = st.is_active();
             if !st.seeded {
                 st.seeded = true;
                 st.target = next;
-                st.axes = [None; 4];
+                st.rect.clear();
                 continue;
             }
-            let prev = st.target;
             if scroll_only {
-                let (dx, dy) = (next[0] - prev[0], next[1] - prev[1]);
-                if let Some(ref mut ax) = st.axes[0] {
-                    ax.shift_by(dx);
-                }
-                if let Some(ref mut ay) = st.axes[1] {
-                    ay.shift_by(dy);
-                }
-                st.target = next;
+                st.rect.shift(st.target, next);
             } else {
-                for a in 0..4 {
-                    let spec = specs.and_then(|s| resolve_transition_for(s.iter(), RECT_PROPS[a]));
-                    match spec {
-                        None => st.axes[a] = None,
-                        Some(sp) if pref.is_reduced() && sp.reduced_motion_instant => {
-                            st.axes[a] = None;
-                        }
-                        Some(sp) => {
-                            if (prev[a] - next[a]).abs() > 1e-4 {
-                                let cur_val = st.axes[a].map_or(prev[a], |ax| ax.value());
-                                st.axes[a] =
-                                    RectAxisAnim::retarget(st.axes[a], cur_val, next[a], &sp, pref);
-                            }
-                        }
-                    }
-                }
-                st.target = next;
+                let specs =
+                    rect_axis_specs(|p| specs.and_then(|s| resolve_transition_for(s.iter(), p)));
+                // Skia paints the starting rect in this frame; the next `step` already advances.
+                st.rect.retarget(st.target, next, &specs, pref);
+                st.rect.clear_just_started();
             }
+            st.target = next;
             if st.is_active() {
                 active_gliders.insert(id);
             } else if was_active {
@@ -466,16 +313,7 @@ impl RectGlideStore {
             if !st.is_active() {
                 continue;
             }
-            let mut any_moved = false;
-            for slot in &mut st.axes {
-                if let Some(ax) = slot {
-                    let (settled, moved) = ax.step(dt_s, pref);
-                    any_moved |= moved;
-                    if settled {
-                        *slot = None;
-                    }
-                }
-            }
+            let (any_moved, _) = st.rect.step(dt_s, pref);
             if any_moved {
                 changed = true;
                 if st.is_active() {

@@ -1,0 +1,333 @@
+//! `MotionDriver` runs the shared `nativeview_motion::engine`: mid-flight spring interruptions
+//! keep live velocity on every visual and transform channel, trajectories match
+//! `DeclarativeMotionTickHook` frame for frame, delays hold the painted value, and reduced motion
+//! snaps (or keeps opt-out springs running).
+
+use nativeview_abi::ColorRgba;
+use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+use nativeview_engine::{
+    FrameTickHook, NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TRANSFORM,
+};
+use nativeview_motion::engine::ChannelValues;
+use nativeview_motion::{
+    DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, SpringState, TransitionProperty,
+    TransitionSpec, Transitions,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{register_core_tables, Transform, Typography, Visual};
+use nativeview_tables::transform::Transform2D;
+
+use crate::{channel_values, MotionDriver};
+
+const DT: f32 = 1.0 / 120.0;
+
+fn spring() -> SpringSpec {
+    SpringSpec::new(170.0, 12.0, 1.0)
+}
+
+fn springs_everywhere() -> Vec<TransitionSpec> {
+    vec![TransitionSpec::spring(TransitionProperty::All, spring())]
+}
+
+/// Authored values of the six channels.
+#[derive(Clone, Copy)]
+struct Pose {
+    bg: ColorRgba,
+    border: ColorRgba,
+    radius: f32,
+    opacity: f32,
+    text: ColorRgba,
+    tx: f32,
+    scale: f32,
+}
+
+const A: Pose = Pose {
+    bg: ColorRgba::rgb(0, 0, 0),
+    border: ColorRgba::rgb(0, 40, 80),
+    radius: 0.0,
+    opacity: 0.0,
+    text: ColorRgba::rgb(0, 0, 0),
+    tx: 0.0,
+    scale: 1.0,
+};
+const B: Pose = Pose {
+    bg: ColorRgba::rgb(255, 200, 100),
+    border: ColorRgba::rgb(240, 10, 200),
+    radius: 24.0,
+    opacity: 1.0,
+    text: ColorRgba::rgb(250, 250, 250),
+    tx: 200.0,
+    scale: 2.0,
+};
+
+fn apply_pose(tx: &mut Transaction<'_>, node: NodeId, p: Pose) {
+    tx.edit::<Visual>(node)
+        .background(Rgba::from(p.bg))
+        .border_color(Rgba::from(p.border))
+        .border_radius(p.radius)
+        .opacity(p.opacity);
+    tx.edit::<Typography>(node).color(Rgba::from(p.text));
+    tx.edit::<Transform>(node).translate_x(p.tx).scale_x(p.scale);
+}
+
+fn write_pose(store: &mut NodeStore, node: NodeId, p: Pose) -> ChangeSet {
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    apply_pose(&mut tx, node, p);
+    tx.commit_into(&mut changes);
+    changes
+}
+
+fn setup(specs: &[TransitionSpec]) -> (NodeStore, NodeId, ChangeSet) {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new(specs.to_vec())));
+        apply_pose(&mut tx, n, A);
+        tx.commit_into(&mut changes);
+        n
+    };
+    (store, node, changes)
+}
+
+/// Skia's resolved paint targets, read straight from the store rows.
+fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ {
+    |id| {
+        let v = store.try_row::<Visual>(id);
+        let t = store.try_row::<Transform>(id);
+        NodeTargets {
+            visual: VisualSnapshot {
+                background: v.as_ref().map_or(ColorRgba::TRANSPARENT, |v| v.background().into()),
+                border_color: v.as_ref().map_or(ColorRgba::TRANSPARENT, |v| v.border_color().into()),
+                border_radius: v.as_ref().map_or(0.0, |v| v.border_radius()),
+                opacity: v.as_ref().map_or(1.0, |v| v.opacity()),
+                text_color: store
+                    .try_row::<Typography>(id)
+                    .map_or(ColorRgba::BLACK, |t| t.color().into()),
+                ..VisualSnapshot::default()
+            },
+            transform: t.map_or(Transform2D::IDENTITY, |t| Transform2D {
+                translate_x: t.translate_x(),
+                translate_y: t.translate_y(),
+                scale_x: t.scale_x(),
+                scale_y: t.scale_y(),
+                rotate_deg: t.rotate_deg(),
+                origin_x: t.origin_x(),
+                origin_y: t.origin_y(),
+            }),
+        }
+    }
+}
+
+fn driver_values(driver: &MotionDriver, store: &NodeStore, node: NodeId) -> ChannelValues {
+    let t = targets(store)(node);
+    let mut style = t.visual;
+    driver.apply_visual(node, &mut style);
+    channel_values(&style, driver.resolve_transform(node, Some(t.transform)).expect("transform"))
+}
+
+fn hook_values(ov: Option<&NodePublishOverride>, base: ChannelValues) -> ChannelValues {
+    let Some(ov) = ov else {
+        return base;
+    };
+    let has = |f| ov.mask & f != 0;
+    ChannelValues {
+        background: if has(OVERRIDE_BACKGROUND) { ov.background } else { base.background },
+        border_color: if has(OVERRIDE_BORDER_COLOR) { ov.border_color } else { base.border_color },
+        border_radius: if has(OVERRIDE_BORDER_RADIUS) { ov.border_radius } else { base.border_radius },
+        opacity: if has(OVERRIDE_OPACITY) { ov.opacity } else { base.opacity },
+        text_color: if has(OVERRIDE_TEXT_COLOR) { ov.text_color } else { base.text_color },
+        transform: if has(OVERRIDE_TRANSFORM) { ov.transform } else { base.transform },
+    }
+}
+
+/// Native-host frame: tick then publish (a commit frame's tick only presents the start value).
+fn hook_frame(hook: &mut DeclarativeMotionTickHook, store: &mut NodeStore, node: NodeId) -> ChannelValues {
+    let mut scratch = ChangeSet::default();
+    let mut tx = store.tx();
+    hook.tick(&mut tx, DT, 0);
+    tx.commit_into(&mut scratch);
+    let mut out = ScenePublishOverrides::default();
+    hook.collect_publish_overrides(&mut out);
+    let t = targets(store)(node);
+    hook_values(out.entries.iter().find(|o| o.node == node), channel_values(&t.visual, t.transform))
+}
+
+/// Paint-relevant presented value of every channel, as `f32` axes for direction checks.
+fn axes(v: &ChannelValues) -> [f32; 9] {
+    [
+        f32::from(v.background.r),
+        f32::from(v.border_color.r),
+        v.border_radius,
+        v.opacity,
+        f32::from(v.text_color.r),
+        v.transform.translate_x,
+        v.transform.scale_x,
+        f32::from(v.background.g),
+        f32::from(v.border_color.b),
+    ]
+}
+
+#[test]
+fn skia_spring_interruption_keeps_velocity_on_every_channel() {
+    let (mut store, node, changes) = setup(&springs_everywhere());
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    let changes = write_pose(&mut store, node, B);
+    driver.after_commit(&store, &changes, &targets(&store));
+
+    let mut reference = [
+        SpringState::new(A.radius, B.radius),
+        SpringState::new(A.opacity, B.opacity),
+        SpringState::new(A.tx, B.tx),
+        SpringState::new(A.scale, B.scale),
+    ];
+    let scalars = |v: &ChannelValues| [v.border_radius, v.opacity, v.transform.translate_x, v.transform.scale_x];
+    let mut prev = driver_values(&driver, &store, node);
+    let mut cur = prev;
+    for _ in 0..5 {
+        assert!(driver.advance(DT));
+        prev = cur;
+        cur = driver_values(&driver, &store, node);
+        for r in &mut reference {
+            r.step(&spring(), DT);
+        }
+        for (r, v) in reference.iter().zip(scalars(&cur)) {
+            assert_eq!(r.value.to_bits(), v.to_bits(), "scalar channels follow the reference spring");
+        }
+    }
+    for (i, (p, c)) in axes(&prev).iter().zip(axes(&cur)).enumerate() {
+        assert!(c > *p, "axis {i} rises toward B before the interruption ({p} -> {c})");
+    }
+
+    // Interrupt mid-flight back to A (below every current value).
+    let changes = write_pose(&mut store, node, A);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert_eq!(driver_values(&driver, &store, node), cur, "retarget paints the in-flight value");
+    for (r, to) in reference.iter_mut().zip([A.radius, A.opacity, A.tx, A.scale]) {
+        r.retarget(to);
+    }
+    assert!(driver.advance(DT));
+    let next = driver_values(&driver, &store, node);
+    for r in &mut reference {
+        r.step(&spring(), DT);
+    }
+    for (r, v) in reference.iter().zip(scalars(&next)) {
+        assert_eq!(r.value.to_bits(), v.to_bits(), "velocity carried through the retarget");
+    }
+    // A rest restart would immediately fall toward A; live velocity keeps every axis rising.
+    for (i, (c, n)) in axes(&cur).iter().zip(axes(&next)).enumerate() {
+        assert!(n > *c, "axis {i} keeps its momentum after the interruption ({c} -> {n})");
+    }
+    for _ in 0..2000 {
+        if !driver.advance(DT) {
+            break;
+        }
+    }
+    assert!(!driver.needs_next_frame());
+    let t = targets(&store)(node);
+    assert_eq!(driver_values(&driver, &store, node), channel_values(&t.visual, t.transform));
+}
+
+#[test]
+fn skia_driver_and_declarative_hook_trajectories_match_frame_for_frame() {
+    let specs = [
+        TransitionSpec::spring(TransitionProperty::BackgroundColor, spring()),
+        TransitionSpec::new(TransitionProperty::BorderColor, 150).easing(EasingCurve::Linear).delay_ms(30),
+        TransitionSpec::spring(TransitionProperty::BorderRadius, SpringSpec::bouncy()).delay_ms(20),
+        TransitionSpec::spring(TransitionProperty::Opacity, SpringSpec::snappy()),
+        TransitionSpec::new(TransitionProperty::Color, 200).easing(EasingCurve::EaseInOut),
+        TransitionSpec::spring(TransitionProperty::Transform, spring()),
+    ];
+    let (mut store, node, changes) = setup(&specs);
+    let mut driver = MotionDriver::new();
+    let mut hook = DeclarativeMotionTickHook::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    hook.on_commit(&store, &changes);
+
+    let mut frames = 0usize;
+    for (pose, run) in [(B, 14usize), (A, usize::MAX)] {
+        let changes = write_pose(&mut store, node, pose);
+        driver.after_commit(&store, &changes, &targets(&store));
+        hook.on_commit(&store, &changes);
+        // Commit frame: both present the retarget start value without stepping.
+        assert_eq!(hook_frame(&mut hook, &mut store, node), driver_values(&driver, &store, node));
+        for _ in 0..run {
+            driver.advance(DT);
+            let h = hook_frame(&mut hook, &mut store, node);
+            assert_eq!(h, driver_values(&driver, &store, node), "frame {frames}");
+            frames += 1;
+            let hook_idle = hook.active_node_count() == 0;
+            assert_eq!(hook_idle, !driver.needs_next_frame(), "both settle on frame {frames}");
+            if hook_idle {
+                break;
+            }
+            assert!(frames < 4000, "settles");
+        }
+    }
+    assert!(hook.active_node_count() == 0 && !driver.needs_next_frame());
+}
+
+#[test]
+fn skia_spring_delay_holds_the_painted_value_then_steps_the_remainder() {
+    let (mut store, node, changes) = setup(&[TransitionSpec::spring(TransitionProperty::Opacity, spring()).delay_ms(50)]);
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    let changes = write_pose(&mut store, node, Pose { opacity: 1.0, ..A });
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(driver.needs_next_frame());
+    let (mut paint, mut comp) = (Vec::new(), Vec::new());
+    assert!(!driver.advance_collecting(0.04, &mut comp, &mut paint), "inside the delay");
+    assert!(comp.is_empty() && paint.is_empty());
+    assert_eq!(driver_values(&driver, &store, node).opacity, 0.0);
+    assert!(driver.advance_collecting(0.02, &mut comp, &mut paint));
+    assert_eq!((comp.as_slice(), paint.is_empty()), (&[node][..], true), "opacity is composite-only");
+    let mut reference = SpringState::new(0.0, 1.0);
+    reference.step(&spring(), 0.01);
+    // `0.04 + 0.02 - 0.05` leaves `0.01 ± 1 ulp` of stepping time.
+    assert!((driver_values(&driver, &store, node).opacity - reference.value).abs() < 1e-6);
+}
+
+#[test]
+fn skia_reduced_motion_snaps_in_flight_springs_and_keeps_opt_outs() {
+    let (mut store, node, changes) = setup(&springs_everywhere());
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    let changes = write_pose(&mut store, node, B);
+    driver.after_commit(&store, &changes, &targets(&store));
+    for _ in 0..4 {
+        driver.advance(DT);
+    }
+    let (mut comp, mut paint) = (Vec::new(), Vec::new());
+    assert!(driver.set_reduce_animations_collecting(&store, true, &mut comp, &mut paint));
+    assert!(!driver.needs_next_frame(), "every in-flight spring snapped");
+    assert_eq!(comp, [node]);
+    assert_eq!(paint, [node]);
+    let at_b = driver_values(&driver, &store, node);
+    let t = targets(&store)(node);
+    assert_eq!(at_b, channel_values(&t.visual, t.transform));
+    // New retargets under reduced motion jump.
+    let changes = write_pose(&mut store, node, A);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(!driver.needs_next_frame());
+
+    // Opt-out specs keep springing under reduced motion.
+    let keep = [TransitionSpec::spring(TransitionProperty::All, spring()).reduced_motion_instant(false)];
+    let (mut store, node, changes) = setup(&keep);
+    let mut driver = MotionDriver::new();
+    driver.set_reduce_animations(true);
+    driver.after_commit(&store, &changes, &targets(&store));
+    let changes = write_pose(&mut store, node, B);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(driver.needs_next_frame());
+    assert!(driver.advance(DT));
+    let mid = driver_values(&driver, &store, node);
+    assert!(mid.opacity > 0.0 && mid.opacity < 1.0 && mid.transform.translate_x < B.tx);
+}

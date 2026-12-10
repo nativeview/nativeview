@@ -87,11 +87,15 @@ Native & Skia Runtime Path (Zero-Alloc 120 Hz)            Web Path (Pure CSS / W
 
 ### 3.1 Unifying `MotionDriver` (Skia) and `DeclarativeMotionTickHook` (Native Hosts)
 
-Today [`MotionDriver`](file:///Users/user/Developer/Developer/respond/native-view-engine/packages/modules/motion/skia/src/lib.rs) reimplements visual/transform transitions using `TimedTransition` (dropping live spring velocity on interruption) while [`DeclarativeMotionTickHook`](file:///Users/user/Developer/Developer/respond/native-view-engine/packages/modules/motion/src/declarative/mod.rs) implements real `SpringState` channels.
+Before Slice 1A, `MotionDriver` reimplemented visual/transform transitions with `TimedTransition` only (dropping live spring velocity on interruption) and duplicated the anchored-rect axis state machine (`RectAxisAnim`), while `DeclarativeMotionTickHook` ran real `SpringState` channels.
 
-- Extract a backend-agnostic `MotionEngine` struct inside `packages/modules/motion/src/engine/` operating over `MotionSource` (reading `NodeStore` directly or via C-ABI view) and emitting `ScenePublishOverrides` / per-node overrides.
-- Both `DeclarativeMotionTickHook` and `MotionDriver` become thin ~100-line adapters over `MotionEngine`.
-- Result: 100% identical spring physics, velocity-preserving interruption, `@keyframes`, `@starting-style`, scroll-driven animations, FLIP layout, and Shared Elements across Skia and all 9 native hosts.
+**Shipped in Slice 1A** — `nativeview_motion::engine` (`packages/modules/motion/src/engine/`):
+
+- `ChannelAnim<V: ChannelValue>` (`ScalarAnim`, `ColorAnim`, `TransformAnim`): one generic spring/eased state machine (start-or-retarget with velocity preservation, delay consumption, one-frame start deferral, reduced-motion snap, scroll `shift_by`).
+- `NodeChannels`: a node's background, border color, corner radius, opacity, text color, and transform channels, retargeted by `ChannelMask` (state changes, `MotionPose` enter/exit) and stepped together with paint/composite/settle-group reporting.
+- `RectChannels`: 4-axis anchored layout rect (`retarget`, `shift`, `cancel_unspecified`).
+- `DeclarativeMotionTickHook` (sync, enter/exit commands, layout) and Skia `MotionDriver` (visual, transform, `layout_rect.rs`) both drive these; Skia clears the start deferral immediately because it paints the start value in the commit frame.
+- Node tracking stays per adapter: the hook keeps dense slots and publishes `ScenePublishOverrides` (exit holds, scroll-driven values, C-ABI sources), while Skia receives state-rule-resolved `NodeTargets` and applies values at paint time. Slice 1B extends `NodeChannels` with keyframe tracks so both adapters gain `@keyframes` at once.
 
 ### 3.2 Declarative `@keyframes` (`nv.res.animations`)
 
@@ -261,7 +265,7 @@ view! {
 Each pillar ships as small, independently landable, verified slices:
 
 ### Pillar 1 — Unified Engine, `@keyframes` & `@starting-style`
-- **Slice 1A**: Extract shared `MotionEngine` from `DeclarativeMotionTickHook`; rebase `nativeview-motion-skia::MotionDriver` onto `MotionEngine` (fixing Skia mid-flight spring velocity preservation + `CountingAlloc == 0` guard).
+- **Slice 1A** (shipped): shared `nativeview_motion::engine` channel state machine (`ChannelAnim`, `NodeChannels`, `RectChannels`) under `DeclarativeMotionTickHook` and `nativeview-motion-skia::MotionDriver` (Skia mid-flight spring velocity preservation, hook↔driver trajectory parity tests, `CountingAlloc == 0` guards).
 - **Slice 1B**: Add `Keyframes` / `AnimationSpec` (`nv.res.animations`), `tw!` `animate-{spin,pulse,bounce,ping}`, `MotionEngine` keyframe stepping, and Web `@keyframes` compilation.
 - **Slice 1C**: Automatic `@starting-style` (Web CSS + Native/Skia frame-0 entry), `NodeMotionExt` modifiers, and live visual verification across Skia + Web Chrome CDP + macOS/iOS/Android/Flutter.
 

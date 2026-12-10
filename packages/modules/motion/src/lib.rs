@@ -57,6 +57,9 @@
 //!   and cubic-bezier/step easing with `prefers-reduced-motion` support.
 //! - [`DeclarativeMotionTickHook`], [`DeclarativeMotionHandle`], [`MotionPose`], &
 //!   [`MotionRuntimeTickHook`] — `FrameTickHook` adapters for `SurfaceRuntime`.
+//! - [`engine`] — the channel state machine shared by [`DeclarativeMotionTickHook`] and the Skia
+//!   `MotionDriver`: [`engine::NodeChannels`] (colors, radius, opacity, transform) and
+//!   [`engine::RectChannels`] (anchored layout rect), keeping spring velocity across retargets.
 //! - [`c_api`] — C-ABI vtable entry points for native host shells.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -67,6 +70,7 @@
 pub mod c_api;
 mod clock;
 mod declarative;
+pub mod engine;
 mod interpolate;
 mod scroll_anim;
 mod spring;
