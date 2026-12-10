@@ -27,7 +27,9 @@ use std::sync::Arc;
 use nativeview_abi::HostServiceId;
 use nativeview_app::{try_use_direct_host, use_direct_event, DirectHostHandle};
 use nativeview_host_services::{ServiceError, ServiceSlots};
-use nativeview_reactive::{create_effect, provide_context_in_scope, try_use_context, ScopeId};
+use nativeview_reactive::{
+    create_effect, on_cleanup, provide_context_in_scope, try_use_context, untrack, ScopeId,
+};
 
 use crate::deeplink::DeepLinkConfig;
 use crate::route::Routable;
@@ -70,6 +72,14 @@ impl<K: 'static> LaunchSync<K> {
     pub fn mark(&self, rev: u64) -> bool {
         self.0.replace(Some(rev)) != Some(rev)
     }
+
+    /// Forgets `rev` if it is still the synced revision, so the next drainer mounted at the same
+    /// binding revision drains again (entries queued while no drainer was mounted).
+    pub fn release(&self, rev: u64) {
+        if self.0.get() == Some(rev) {
+            self.0.set(None);
+        }
+    }
 }
 
 fn log_drain_error(op: &str, err: &ServiceError) {
@@ -86,20 +96,33 @@ type HostDrainFn = dyn Fn(Option<&DirectHostHandle>, Option<&ServiceSlots>);
 
 /// Installs reactive draining of host queue `K` inside the active scope: once on mount (from
 /// `ServiceSlots` when no Direct-FFI host exists), once per new Direct-FFI binding revision
-/// (deduplicated per surface by [`LaunchSync<K>`]), and on every `wake_events` push event of
-/// `service_id` (payloads ignored: the queue is the source of truth).
+/// (deduplicated per surface by [`LaunchSync<K>`], released again when the scope disposes so a
+/// remount at the same revision drains what queued in between), and on every `wake_events` push
+/// event of `service_id` (payloads ignored: the queue is the source of truth). Drains run
+/// untracked, so signals read by `drain` never subscribe the binding-revision effect.
 fn install_host_drain<K: 'static>(
     service_id: HostServiceId,
     wake_events: &[u32],
     explicit_slots: Option<Arc<ServiceSlots>>,
     drain: impl Fn(Option<&DirectHostHandle>, Option<&ServiceSlots>) + 'static,
 ) {
-    let drain: Rc<HostDrainFn> = Rc::new(drain);
+    let drain: Rc<HostDrainFn> = Rc::new(
+        move |host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>| {
+            untrack(|| drain(host, slots));
+        },
+    );
     let host = try_use_direct_host();
     let slots = explicit_slots.or_else(try_use_context::<Arc<ServiceSlots>>);
 
     if let Some(host_for_rev) = host.clone() {
         let sync = LaunchSync::<K>::from_root();
+        let owned_rev = Rc::new(Cell::new(None::<u64>));
+        let (sync_cleanup, owned_cleanup) = (sync.clone(), Rc::clone(&owned_rev));
+        on_cleanup(move || {
+            if let Some(rev) = owned_cleanup.get() {
+                sync_cleanup.release(rev);
+            }
+        });
         let last_rev = Cell::new(None::<u64>);
         let slots_eff = slots.clone();
         let drain_eff = Rc::clone(&drain);
@@ -116,6 +139,7 @@ fn install_host_drain<K: 'static>(
                     drain_eff(None, slots_eff.as_deref());
                 }
             } else if sync.mark(current_rev) {
+                owned_rev.set(Some(current_rev));
                 drain_eff(Some(&host_for_rev), slots_eff.as_deref());
             }
         });

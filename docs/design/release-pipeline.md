@@ -15,7 +15,7 @@ This specification defines the complete, single-phase `v0.1.0` release architect
 | # | Channel | Namespace / Coordinates | Wave 1 Count | Auth / Trust Model |
 |---|---|---|---|---|
 | 1 | **GitHub Releases** + **Homebrew Tap** | `github.com/nativeview/nativeview` + `nativeview/homebrew-tap` | 20 archives + 2 installers + `SHA256SUMS.txt` + formula | `GITHUB_TOKEN` + GitHub App + SLSA L3 (`actions/attest-build-provenance@v2`) |
-| 2 | **crates.io** | `nativeview`, `nativeview-*`, `nativeview-cli` (`nv`) | **124 crates** (14 topological layers) | OIDC Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) |
+| 2 | **crates.io** | `nativeview`, `nativeview-*`, `nativeview-cli` (`nv`) | **125 crates** (14 topological layers) | OIDC Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) |
 | 3 | **npm** | `@nativeview/*` | **17 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules + `@nativeview/canvas`) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
 | 4 | **SwiftPM** | `github.com/nativeview/nativeview-swift` (tag `0.1.0`) | **33 library products** + 1 `.binaryTarget` (`NvRuntime`) | GitHub App push + SHA-256 pinned `.xcframework.zip` |
 | 5 | **Maven Central** | `io.github.nativeview:*` | **33 artifacts** (1 JAR + 32 AARs incl. runtime) | Sonatype Central Portal (`com.vanniktech.maven.publish`) + GPG signing |
@@ -53,7 +53,7 @@ flowchart TD
     TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\ngenerated-abi.tar.gz + Layer-0 cargo package"]
     GATE --> MAT["Stage 2: Consolidated Native Matrix (5 build runners)\nbuild-apple (1 macOS runner: XCFramework + CLI + runtimes)\nbuild-runtimes (Linux x64/arm64, Windows x64, Android 4-ABI)\n+ build-sdk & build-npm-stage (Rust-free, consume generated-abi)"]
     MAT --> GH["Stage 3: GitHub Release + SLSA Provenance\nCLI binaries, SDK .tar.{gz,zst}, NvRuntime.xcframework.zip,\nlibnv_runtime, nv-skia-shell, nv_accessibility_windows, installers, SHA256SUMS.txt"]
-    GH --> CRATES["Stage 4a: crates.io\n124 crates across 14 layers\n(OIDC Trusted Publishing)"]
+    GH --> CRATES["Stage 4a: crates.io\n125 crates across 14 layers\n(OIDC Trusted Publishing)"]
     GH --> MAVEN["Stage 4b: Maven Central\n33 io.github.nativeview:* artifacts\n+ repo1.maven.org 200 OK poll"]
     GH --> SWIFT["Stage 4c: SwiftPM Mirror\nnativeview/nativeview-swift tag X.Y.Z\n(.binaryTarget URL + SHA256)"]
     GH --> PUB["Stage 4d: pub.dev\n29 nativeview_* packages\n(Tag-triggered OIDC)"]
@@ -202,7 +202,7 @@ Stage 4e runs **after Stages 4a–4f all pass** (and is skipped on pre-releases)
 
 A mechanical audit of all **215 Cargo workspace members** against `[INV:publish-closure-clean]` and `cargo metadata --no-deps` (`publish != false`) established the live publishable closure:
 
-1. **Wave 1 production closure: 124 crates across 14 topological layers:** Dynamically computed by `scripts/publish-crates.sh` from `cargo metadata` (every workspace crate with `publish != false`, zero normal/build/optional dependencies on any `publish = false` crate):
+1. **Wave 1 production closure: 125 crates across 14 topological layers:** Dynamically computed by `scripts/publish-crates.sh` from `cargo metadata` (every workspace crate with `publish != false`, zero normal/build/optional dependencies on any `publish = false` crate):
    - **27 core crates** (`packages/core/*`: `abi`, `abi-macros`, `app`, `codec`, `codegen`, `compositor`, `crdt`, `engine`, `hash`, `host-services`, `hot-reload`, `hybrid-macros`, `hybrid-spec`, `interop`, `layout`, `physics`, `reactive`, `resources`, `runtime`, `store`, `style`, `tables`, `view`, `view-macros`, `view-syntax`, `wire`, `wire-core`).
    - **5 Rust backends** (`packages/backends/*`: `headless`, `skia`, `skia-desktop`, `web`, `web-runtime`).
    - **20 framework crates** (`packages/framework/*`: full UI, routing, RPC, server, SSR, Hyper/Web/WASI-P2 HTTP, Query, Sync, i18n, Icons, Math, Timer, MDX, Docs).
@@ -212,7 +212,7 @@ A mechanical audit of all **215 Cargo workspace members** against `[INV:publish-
    - **Dev-dependency version trap:** Root `[workspace.dependencies]` sets `version = "0.1.0"` on `publish = false` dev-only crates (`nativeview-test-support`, `nativeview-golden`, `nativeview-bench-schema`, `nativeview-progress-schema`, `nativeview-scaffold`). Because `version` is set, `cargo package` retains them as crates.io dev-deps instead of stripping path-only dev-deps. **Fix:** remove `version` from those 5 entries in root `[workspace.dependencies]`.
    - **`[[bench]]` packaging conflict with `nativeview-test-support` (8 relocated bench targets):** Move `CountingAlloc`-backed Criterion benchmark targets from Wave 1 crates (`cli`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`, updating `packages/tools/arch-invariants/src/hygiene/bench.rs` to recognize workspace-centralized benchmarks) so `nativeview-test-support` remains strictly `publish = false` and every Wave 1 crate passes `cargo package --locked` **without `--no-verify`**.
    - **Path dependency missing `version`:** `packages/framework/sync/Cargo.toml` (`nativeview-interop`) and `packages/modules/storage/Cargo.toml` (`nativeview-abi`) omit `version = "0.1.0"`. **Fix:** add `version = "0.1.0"`.
-   - **Missing `description` & bloated module tarballs:** Populate `description`, `readme = "README.md"`, `homepage.workspace = true`, `repository.workspace = true`, `keywords`, and `categories` on all 124 Wave 1 crates; add tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env` (whose `build.rs` scripts already have zero `..` parent-dir reads) so `android/`, `apple/` SwiftPM wrappers, `dart/`, and `example/` subtrees are excluded from Rust tarballs.
+   - **Missing `description` & bloated module tarballs:** Populate `description`, `readme = "README.md"`, `homepage.workspace = true`, `repository.workspace = true`, `keywords`, and `categories` on all 125 Wave 1 crates; add tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env` (whose `build.rs` scripts already have zero `..` parent-dir reads) so `android/`, `apple/` SwiftPM wrappers, `dart/`, and `example/` subtrees are excluded from Rust tarballs.
    - **Out-of-crate `include_str!` test fixtures:** Self-contain external fixture files inside `packages/core/hybrid-spec`, `packages/core/hybrid-macros`, and `packages/core/codegen`.
    - **Explicit `publish = false`:** Set `publish = false` on all 91 non-Wave-1 crates (examples, both Rust host shells, internal tools, cdylib/internal helpers, and non-Wave-1 modules).
 
@@ -233,7 +233,7 @@ W1 splits `packages/tools/cli` into a slim, pure-Rust, zero-`skia-safe` user CLI
 5. `packages/tools/cli/src/dev/` (`skia.rs`, `web.rs`, `session.rs`): spawn prebuilt `nv-skia-shell` for desktop; for `nv dev --web`, compile and serve the consumer app's standalone `[features] web` target (`nativeview-backend-web-runtime`) in PWA/WASM mode with zero dependency on `hosts/web-shell`.
 6. `packages/tools/cli/src/build/apple/xcframework.rs`: migrate from `find_workspace_root()` to `resolve_sdk_root`.
 
-### 5.3 Exact Wave 1 Publishable Crate Graph (124 Crates, 14 Topological Layers)
+### 5.3 Exact Wave 1 Publishable Crate Graph (125 Crates, 14 Topological Layers)
 
 Verified mechanically via `cargo metadata --no-deps` and `[INV:publish-closure-clean]`: **0 normal, build, or optional dependencies** from any crate below onto any `publish = false` crate.
 
@@ -248,16 +248,16 @@ Verified mechanically via `cargo metadata --no-deps` and `[INV:publish-closure-c
 | **Layer 6** | 6 | `nativeview-accessibility`, `nativeview-date-text`, `nativeview-hot-reload`, `nativeview-layout`, `nativeview-motion`, `nativeview-reactive` |
 | **Layer 7** | 17 | `nativeview-backend-headless`, `nativeview-button`, `nativeview-checkbox`, `nativeview-color-picker`, `nativeview-compositor`, `nativeview-date-picker`, `nativeview-image`, `nativeview-interop`, `nativeview-progress`, `nativeview-scroll-physics`, `nativeview-segmented-control`, `nativeview-select`, `nativeview-slider`, `nativeview-stepper`, `nativeview-svg`, `nativeview-time-picker`, `nativeview-toggle` |
 | **Layer 8** | 4 | `nativeview-backend-skia`, `nativeview-host-services`, `nativeview-icons`, `nativeview-view` |
-| **Layer 9** | 29 | `nativeview-adaptive-paint`, `nativeview-app`, `nativeview-backend-web`, `nativeview-button-skia`, `nativeview-canvas-skia`, `nativeview-checkbox-skia`, `nativeview-clipboard`, `nativeview-color-picker-skia`, `nativeview-date-picker-skia`, `nativeview-gpu-canvas`, `nativeview-icons-macros`, `nativeview-image-skia`, `nativeview-linking`, `nativeview-math`, `nativeview-native-component`, `nativeview-progress-skia`, `nativeview-runtime`, `nativeview-segmented-control-skia`, `nativeview-select-skia`, `nativeview-shader`, `nativeview-share`, `nativeview-slider-skia`, `nativeview-stepper-skia`, `nativeview-system-env`, `nativeview-text-input-skia`, `nativeview-time-picker-skia`, `nativeview-toggle-skia`, `nativeview-web-auth`, `nativeview-web-html` |
+| **Layer 9** | 30 | `nativeview-adaptive-paint`, `nativeview-app`, `nativeview-backend-web`, `nativeview-button-skia`, `nativeview-canvas-skia`, `nativeview-checkbox-skia`, `nativeview-clipboard`, `nativeview-color-picker-skia`, `nativeview-date-picker-skia`, `nativeview-gpu-canvas`, `nativeview-icons-macros`, `nativeview-image-skia`, `nativeview-linking`, `nativeview-math`, `nativeview-native-component`, `nativeview-notifications`, `nativeview-progress-skia`, `nativeview-runtime`, `nativeview-segmented-control-skia`, `nativeview-select-skia`, `nativeview-shader`, `nativeview-share`, `nativeview-slider-skia`, `nativeview-stepper-skia`, `nativeview-system-env`, `nativeview-text-input-skia`, `nativeview-time-picker-skia`, `nativeview-toggle-skia`, `nativeview-web-auth`, `nativeview-web-html` |
 | **Layer 10** | 25 | `nativeview-backend-skia-desktop`, `nativeview-backend-web-runtime`, `nativeview-button-web`, `nativeview-checkbox-web`, `nativeview-cli`, `nativeview-color-picker-web`, `nativeview-date-picker-web`, `nativeview-gpu-canvas-skia`, `nativeview-gpu-canvas-wgpu`, `nativeview-haptics`, `nativeview-native-component-skia`, `nativeview-native-component-web`, `nativeview-progress-web`, `nativeview-query-view`, `nativeview-router`, `nativeview-segmented-control-web`, `nativeview-select-web`, `nativeview-shortcuts`, `nativeview-slider-web`, `nativeview-stepper-web`, `nativeview-sync-view`, `nativeview-time-picker-web`, `nativeview-toggle-web`, `nativeview-tv`, `nativeview-web-html-web` |
 | **Layer 11** | 3 | `nativeview-ssr`, `nativeview-sync-server`, `nativeview-ui` |
 | **Layer 12** | 1 | `nativeview-docs` |
 | **Layer 13** | 1 | `nativeview` *(umbrella facade crate at `packages/nativeview/`)* |
-| **Total** | **124** | **27 core + 5 backends + 20 framework + 69 modules + 2 tools (`nativeview-cli`, `nativeview-module-build`) + 1 umbrella** |
+| **Total** | **125** | **27 core + 5 backends + 20 framework + 70 modules + 2 tools (`nativeview-cli`, `nativeview-module-build`) + 1 umbrella** |
 
 ### 5.4 Exact `nativeview` Umbrella Facade Feature Table (`packages/nativeview/Cargo.toml`)
 
-Every feature in `packages/nativeview/Cargo.toml` activates **only** crates inside the 124-crate Wave 1 closure:
+Every feature in `packages/nativeview/Cargo.toml` activates **only** crates inside the 125-crate Wave 1 closure:
 
 | Feature | Default | Enables | Target Use Case |
 |---|---|---|---|
@@ -282,7 +282,7 @@ Every feature in `packages/nativeview/Cargo.toml` activates **only** crates insi
 | `codegen` | No | `nativeview-codegen`, `nativeview-hybrid-spec`, `nativeview-hybrid-macros`, `nativeview-module-build` | Third-party capability module authoring kit |
 | `full` | No | `fullstack`, `desktop`, `docs`, `tv`, `rpc-wire`, `rpc-web`, `rpc-wasip2`, `sync-web`, `sync-server` | All Wave 1 library capabilities (CI / docs.rs full check) |
 
-### 5.5 Exact Crates Staying `publish = false` (91 Crates)
+### 5.5 Exact Crates Staying `publish = false` (90 Crates)
 
 | Category | Count | Crates (`publish = false`) | Reason / Wave 2 Promotion Criteria |
 |---|---|---|---|
@@ -290,7 +290,7 @@ Every feature in `packages/nativeview/Cargo.toml` activates **only** crates insi
 | **Rust Host Shells** | 2 | `nativeview-skia-shell`, `nativeview-web-shell` | `nv-skia-shell` ships as a prebuilt GitHub Release binary; `hosts/web-shell` hardcodes workspace demos. |
 | **Internal Core / Framework** | 2 | `nativeview-runtime-cdylib`, `nativeview-hybrid-web` | Internal `cdylib` packaging target and internal WASM host binding helper. |
 | **Internal & Dev Tools** | 15 | `nativeview-abi-codegen`, `nativeview-arch-invariants`, `nativeview-bench`, `nativeview-bench-schema`, `nativeview-golden`, `nativeview-host-conformance`, `nativeview-host-fixtures`, `nativeview-import-rn-tests`, `nativeview-progress-schema`, `nativeview-repo-tools`, `nativeview-scaffold`, `nativeview-test-support`, `nativeview-web-dom-bench`, `nativeview-workspace-hack`, `nativeview-xtask` | Monorepo CI guards, benchmarks, golden diffing, fixture generators, contributor scaffolding, workspace-hack, and test allocator. |
-| **Deferred & Non-Wave-1 Modules / Leaves** | 60 | `nativeview-accessibility-web`, `nativeview-accessibility-windows`, `nativeview-app-scene`, `nativeview-app-scene-web`, `nativeview-assets`, `nativeview-blur`, `nativeview-blur-skia`, `nativeview-blur-web`, `nativeview-camera`, `nativeview-camera-skia`, `nativeview-camera-web`, `nativeview-canvas-web`, `nativeview-charts-skia`, `nativeview-charts-web`, `nativeview-clipboard-web`, `nativeview-date-text-skia`, `nativeview-date-text-web`, `nativeview-desktop-menu`, `nativeview-desktop-menu-web`, `nativeview-filesystem`, `nativeview-gauge-skia`, `nativeview-gauge-web`, `nativeview-haptics-web`, `nativeview-image-web`, `nativeview-inspector`, `nativeview-inspector-skia`, `nativeview-inspector-web`, `nativeview-island-web`, `nativeview-layout-yoga`, `nativeview-linking-web`, `nativeview-motion-cdylib`, `nativeview-motion-skia`, `nativeview-motion-web`, `nativeview-notifications`, `nativeview-notifications-web`, `nativeview-secure-store`, `nativeview-shader-skia`, `nativeview-shader-web`, `nativeview-share-web`, `nativeview-shortcuts-web`, `nativeview-storage`, `nativeview-storage-web`, `nativeview-svg-macros`, `nativeview-svg-skia`, `nativeview-svg-web`, `nativeview-system-env-web`, `nativeview-text-input-web`, `nativeview-tv-web`, `nativeview-video`, `nativeview-video-skia`, `nativeview-video-web`, `nativeview-web-auth-web`, `nativeview-web-element`, `nativeview-web-element-web`, `nativeview-webview`, `nativeview-webview-web`, `nativeview-widgets`, `nativeview-widgets-macros`, `nativeview-widgets-view`, `nativeview-widgets-web` | Deferred to Wave 2 crates.io release or distributed via prebuilt host/SDK packages (`accessibility-windows` DLL, `motion-cdylib`, etc.). |
+| **Deferred & Non-Wave-1 Modules / Leaves** | 59 | `nativeview-accessibility-web`, `nativeview-accessibility-windows`, `nativeview-app-scene`, `nativeview-app-scene-web`, `nativeview-assets`, `nativeview-blur`, `nativeview-blur-skia`, `nativeview-blur-web`, `nativeview-camera`, `nativeview-camera-skia`, `nativeview-camera-web`, `nativeview-canvas-web`, `nativeview-charts-skia`, `nativeview-charts-web`, `nativeview-clipboard-web`, `nativeview-date-text-skia`, `nativeview-date-text-web`, `nativeview-desktop-menu`, `nativeview-desktop-menu-web`, `nativeview-filesystem`, `nativeview-gauge-skia`, `nativeview-gauge-web`, `nativeview-haptics-web`, `nativeview-image-web`, `nativeview-inspector`, `nativeview-inspector-skia`, `nativeview-inspector-web`, `nativeview-island-web`, `nativeview-layout-yoga`, `nativeview-linking-web`, `nativeview-motion-cdylib`, `nativeview-motion-skia`, `nativeview-motion-web`, `nativeview-notifications-web`, `nativeview-secure-store`, `nativeview-shader-skia`, `nativeview-shader-web`, `nativeview-share-web`, `nativeview-shortcuts-web`, `nativeview-storage`, `nativeview-storage-web`, `nativeview-svg-macros`, `nativeview-svg-skia`, `nativeview-svg-web`, `nativeview-system-env-web`, `nativeview-text-input-web`, `nativeview-tv-web`, `nativeview-video`, `nativeview-video-skia`, `nativeview-video-web`, `nativeview-web-auth-web`, `nativeview-web-element`, `nativeview-web-element-web`, `nativeview-webview`, `nativeview-webview-web`, `nativeview-widgets`, `nativeview-widgets-macros`, `nativeview-widgets-view`, `nativeview-widgets-web` | Deferred to Wave 2 crates.io release or distributed via prebuilt host/SDK packages (`accessibility-windows` DLL, `motion-cdylib`, etc.). |
 
 ### 5.6 Mechanical Invariant `[INV:publish-closure-clean]`
 
@@ -302,10 +302,10 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 
 ### 5.7 crates.io OIDC Publishing & Rate-Limit Strategy
 
-- **Rate limits:** crates.io enforces **5 burst + 1 every 10 minutes** for brand-new crate names (`v0.1.0` launch of 124 new crates = ~19.8 hours without a burst grant) and **30 burst + 1/minute** for subsequent versions (`v0.1.1+` = ~94 minutes).
+- **Rate limits:** crates.io enforces **5 burst + 1 every 10 minutes** for brand-new crate names (`v0.1.0` launch of 125 new crates = ~20 hours without a burst grant) and **30 burst + 1/minute** for subsequent versions (`v0.1.1+` = ~94 minutes).
 - **Mandatory pre-tag gate (§12.6):** Obtain written confirmation of a temporary new-crate burst grant from `help@crates.io` at least 7 days before `v0.1.0`.
 - **Resumable layer publisher (`scripts/publish-crates.sh`):** Checks `https://crates.io/api/v1/crates/<name>/<ver>` (HTTP 200 → skip), publishes Layer 0 → Layer 13, polls the crates.io sparse index between layers, honors HTTP `429 Retry-After`, and supports proactive `--pace-seconds <N>` / `NV_CRATES_PACE_SECONDS` throttling with post-sleep OIDC token refresh.
-- **OIDC transition:** `v0.1.0-rc.1` creates all 124 crate names using a temporary 24-hour `publish-new`-scoped token in the `release` GitHub Environment, immediately followed by configuring Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) on all 124 crates and revoking the bootstrap token before tagging `v0.1.0`.
+- **OIDC transition:** `v0.1.0-rc.1` creates all 125 crate names using a temporary 24-hour `publish-new`-scoped token in the `release` GitHub Environment, immediately followed by configuring Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) on all 125 crates and revoking the bootstrap token before tagging `v0.1.0`.
 
 ---
 
@@ -632,7 +632,7 @@ Once the atomic `nativeview` / `nv` rename lands on `main`, **W1 through W5 exec
 
 ```mermaid
 flowchart LR
-    REN["Atomic Rename on main"] --> W1["W1: Cargo Wave 1 (124),\nUmbrella, CLI/xtask,\nDioxus & Bench Cleanup"]
+    REN["Atomic Rename on main"] --> W1["W1: Cargo Wave 1 (125),\nUmbrella, CLI/xtask,\nDioxus & Bench Cleanup"]
     REN --> W2["W2: GitHub Releases,\nSDK .tar.{gz,zst}, CMake,\nInstallers & Homebrew"]
     REN --> W3["W3: npm @nativeview/* (16)\nKits, CLI Wrappers &\n6 Browser/WASM Modules"]
     REN --> W4["W4: SwiftPM Mirror,\nXCFramework &\nMaven Central Gradle"]
@@ -646,13 +646,13 @@ flowchart LR
 
 > **Historical (W1–W6 plan):** Dioxus steps below (fork cleanup, `check-upstream-dioxus.sh`, `ci-upstream-dioxus`) are obsolete since Dioxus was removed in M5 ([INV:zero-dioxus]).
 
-### Workstream W1 — Cargo Wave 1 (124 Crates), `nativeview` Umbrella, `nativeview-cli` / `nativeview-xtask` Split & Dioxus Fork Cleanup
+### Workstream W1 — Cargo Wave 1 (125 Crates), `nativeview` Umbrella, `nativeview-cli` / `nativeview-xtask` Split & Dioxus Fork Cleanup
 
 - **Scope & Files:**
   - `Cargo.toml`: remove `version = "0.1.0"` from the 5 `publish = false` dev-only entries in `[workspace.dependencies]`; add `packages/nativeview` and `packages/tools/xtask` to `members`.
   - `packages/core/dioxus/Cargo.toml` & `packages/framework/ui/Cargo.toml`: drop the 2 `dioxus-core/subsecond` feature forwards; update `docs/UPSTREAM.md` with opt-in `[patch.crates-io]` instructions.
   - `packages/framework/sync/Cargo.toml` & `packages/modules/storage/Cargo.toml`: add missing `version = "0.1.0"` on path deps.
-  - All 124 Wave 1 `Cargo.toml` files: populate `description`, `readme`, `homepage.workspace`, `repository.workspace`, `keywords`, `categories`, and tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env`.
+  - All 125 Wave 1 `Cargo.toml` files: populate `description`, `readme`, `homepage.workspace`, `repository.workspace`, `keywords`, `categories`, and tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env`.
   - All 91 non-Wave-1 `Cargo.toml` files: set `publish = false`.
   - Move the 8 `nativeview-test-support`-dependent `[[bench]]` targets (`cli`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`) and update `packages/tools/arch-invariants/src/hygiene/bench.rs`.
   - `packages/core/{hybrid-spec,hybrid-macros,codegen}`: self-contain out-of-crate `include_str!` test fixtures.
@@ -769,10 +769,10 @@ Complete these manual setup steps **once** before tagging `v0.1.0-rc.1`:
 
 ### 12.2 crates.io Bootstrap & OIDC Transition
 
-1. **At least 7 days before `v0.1.0`:** Email `help@crates.io` requesting a temporary new-crate publish burst increase for initial launch of the **124 `nativeview-*` crates** (link `github.com/nativeview/nativeview`). Do not tag `v0.1.0-rc.1` until granted.
+1. **At least 7 days before `v0.1.0`:** Email `help@crates.io` requesting a temporary new-crate publish burst increase for initial launch of the **125 `nativeview-*` crates** (link `github.com/nativeview/nativeview`). Do not tag `v0.1.0-rc.1` until granted.
 2. Create a temporary 24-hour crates.io API token (`publish-new` + `publish-update`) as `CRATES_IO_BOOTSTRAP_TOKEN` in the `release` GitHub Environment **for `v0.1.0-rc.1` initial creation only**.
-3. Immediately after `v0.1.0-rc.1` creates all 124 crates:
-   - Configure **Trusted Publishing** (`GitHub Actions`, owner `nativeview`, repo `nativeview`, workflow `release.yml`, environment `release`) on every one of the 124 crates.
+3. Immediately after `v0.1.0-rc.1` creates all 125 crates:
+   - Configure **Trusted Publishing** (`GitHub Actions`, owner `nativeview`, repo `nativeview`, workflow `release.yml`, environment `release`) on every one of the 125 crates.
    - Delete `CRATES_IO_BOOTSTRAP_TOKEN` from GitHub Environment secrets and revoke it on crates.io so `v0.1.0` and all subsequent releases run 100% tokenless via `rust-lang/crates-io-auth-action@v1`.
 
 ### 12.3 npm (`@nativeview` Scope) Bootstrap & OIDC Transition
@@ -800,7 +800,7 @@ Complete these manual setup steps **once** before tagging `v0.1.0-rc.1`:
 ### 12.6 Final Go / No-Go Checklist for `v0.1.0`
 
 - [ ] Atomic `nativeview` / `nv` rename landed on `main` and `./scripts/check-all.sh` is green.
-- [ ] Written confirmation of `help@crates.io` temporary new-crate burst limit grant received for the 124 Wave 1 crates.
+- [ ] Written confirmation of `help@crates.io` temporary new-crate burst limit grant received for the 125 Wave 1 crates.
 - [ ] Workstreams W1–W6 merged to `main`; `[INV:publish-closure-clean]` and `ci-upstream-dioxus` are green; Layer-0 `cargo package --locked` (without `--no-verify`) passes.
 - [ ] All Wave 1 areas audited in `docs/progress.json` (`cargo xtask progress check` green).
 - [ ] `v0.1.0-rc.1` published cleanly across all 7 channels, Stage 4 idempotent re-run verified, and `scripts/smoke-release.sh` passed in clean-room CI environments.

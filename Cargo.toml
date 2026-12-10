@@ -385,7 +385,7 @@ nativeview-motion-web = { path = "packages/modules/motion/web" }
 nativeview-native-component = { version = "0.1.0", path = "packages/modules/native-component" }
 nativeview-native-component-skia = { version = "0.1.0", path = "packages/modules/native-component/skia" }
 nativeview-native-component-web = { version = "0.1.0", path = "packages/modules/native-component/web" }
-nativeview-notifications = { path = "packages/modules/notifications" }
+nativeview-notifications = { version = "0.1.0", path = "packages/modules/notifications" }
 nativeview-notifications-web = { path = "packages/modules/notifications/web" }
 nativeview-progress = { version = "0.1.0", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "0.1.0", path = "packages/modules/progress/skia" }

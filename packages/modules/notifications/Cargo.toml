@@ -4,7 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV native OS notifications capability module (NV_MOD_NOTIFICATIONS_SERVICE_ID = 0x0015)"
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "notifications", "push", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewNotificationsAppleCore/**", "windows/core.c", "windows/core.h", "windows/include/**", "linux/core.c", "linux/include/**", "cxx/include/nv/notifications/**"]
+
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["spec"]

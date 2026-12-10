@@ -43,7 +43,7 @@ enum AppTab {
     Docs,
 }
 
-fn collect_texts(store: &NodeStore) -> Vec<String> {
+pub(crate) fn collect_texts(store: &NodeStore) -> Vec<String> {
     let mut out = Vec::new();
     for (idx, row) in store.node_rows().iter().enumerate().skip(1) {
         if !row.is_live() {

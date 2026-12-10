@@ -38,8 +38,9 @@ struct SubtreeMount<R: Routable> {
     child: Option<AnyView>,
 }
 
-/// Provides shared navigation contexts (`Navigator`, `BackGestureState`, `HeroRegistry`, `Outlet`,
-/// optional `ModalHost`) and mounts `SystemBackBridge` plus the router subtree.
+/// Provides shared navigation contexts (`BackGestureState`, `HeroRegistry`, `Outlet`, optional
+/// `ModalHost`) and mounts `SystemBackBridge` plus the router subtree. Callers provide
+/// `Navigator` (and `TabNavigator`) earlier, before deep-link drains can run hooks.
 fn mount_router_subtree<R: Routable>(
     router_scope: ScopeId,
     nav: Navigator<R>,
@@ -52,7 +53,6 @@ fn mount_router_subtree<R: Routable>(
         subtree.edge_swipe.unwrap_or_default(),
     );
     let hero = HeroRegistry::new_in_scope(router_scope);
-    provide_context_in_scope(router_scope, nav);
     provide_context_in_scope(router_scope, gesture);
     provide_context_in_scope(router_scope, hero);
     provide_context_in_scope(
@@ -367,6 +367,9 @@ impl<R: Routable> View for RouterProvider<R> {
                 hook(router_scope, nav, &shared_driver);
             }
 
+            // Navigation contexts exist before the first drain, so `on_notification_event` hooks
+            // can use `use_router()`; the subtree mounts after it and renders the linked route.
+            provide_context_in_scope(router_scope, nav);
             self.deep_links.install(move |route| {
                 let _ = nav.apply_deep_link(route);
             });
@@ -573,6 +576,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 active_tab_index,
             };
 
+            provide_context_in_scope(router_scope, nav);
+            provide_context_in_scope(router_scope, tab_nav);
             self.deep_links.install(move |route| {
                 let _ = tab_nav.apply_deep_link(route);
             });
@@ -581,7 +586,6 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 on_cleanup(cb);
             }
 
-            provide_context_in_scope(router_scope, tab_nav);
             mount_router_subtree(
                 router_scope,
                 nav,

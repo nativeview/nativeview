@@ -231,8 +231,10 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
-    /// Drains up to [`crate::MAX_PENDING_URLS`] pending URLs from Direct-FFI or `ServiceSlots`,
-    /// matches each against `config`, and applies every matched route via [`Self::apply_deep_link`].
+    /// Drains up to [`crate::MAX_PENDING_URLS`] pending deep-link URLs (`take_pending_url()`, the
+    /// linking queue only) from Direct-FFI or `ServiceSlots`, matches each against `config`, and
+    /// applies every matched route via [`Self::apply_deep_link`]. Notification taps drain through
+    /// [`crate::drain_notification_routes`] (automatic under `with_deep_links`).
     pub fn drain_pending_deep_links(
         &self,
         config: &DeepLinkConfig,
@@ -405,8 +407,10 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         res
     }
 
-    /// Drains up to [`crate::MAX_PENDING_URLS`] pending URLs from Direct-FFI or `ServiceSlots`,
-    /// matches each against `config`, and applies every matched route via [`Self::apply_deep_link`].
+    /// Drains up to [`crate::MAX_PENDING_URLS`] pending deep-link URLs (`take_pending_url()`, the
+    /// linking queue only) from Direct-FFI or `ServiceSlots`, matches each against `config`, and
+    /// applies every matched route via [`Self::apply_deep_link`]. Notification taps drain through
+    /// [`crate::drain_notification_routes`] (automatic under `with_deep_links`).
     pub fn drain_pending_deep_links(
         &self,
         config: &DeepLinkConfig,
