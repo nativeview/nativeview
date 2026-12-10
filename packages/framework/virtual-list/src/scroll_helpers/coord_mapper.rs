@@ -196,7 +196,6 @@ impl CoordMapper {
         let v0 = self.page_visual_origin;
         let l0 = self.page_logical_origin;
         let span = self.page_span_active;
-        let v1 = v0.saturating_add(span);
         let l1 = l0.saturating_add(span);
 
         if clamped_log >= l0 && clamped_log <= l1 {
