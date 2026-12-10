@@ -1,40 +1,52 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-assets`
 
-Standalone `asset://<rel>` bundled-resource capability module (`packages/modules/assets`, **Capability Module layer**): one path policy for application-bundled files on every platform.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- `BundleAssetSource` (`AssetSource` named `"bundle"`), `register_bundle_assets()` (registers it in `AssetSourceChain::global()`), `bundle_asset_root()`
-- `asset_web_url(uri)` / `WEB_ASSET_BASE` (`asset://<rel>` → document-base-relative `assets/<rel>`)
-- `strip_asset_scheme`, `ASSET_SCHEME`, `asset_status_result`, `NV_ASSET_STATUS_NAMES`
+[Module Docs](https://nativeview.org/docs/modules/assets) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/assets)
+
+Read-only bundled application assets via `asset://<rel>` URIs across Apple, Linux, Windows,
+Android, Web, and Flutter. `BundleAssetSource` and `BundleFontSource` plug into
+[`nativeview_resources::AssetSourceChain`](https://docs.rs/nativeview-resources/latest/nativeview_resources/?search=AssetSourceChain) and [`nativeview_resources::FontSourceChain`](https://docs.rs/nativeview-resources/latest/nativeview_resources/?search=FontSourceChain), and
+`asset_web_url` maps the same URIs to document-base-relative `assets/<rel>` URLs for Web
+hosts under one traversal-safe, 32 MiB-capped policy.
+
+## Quickstart
 
 ```rust
-use nativeview_assets::asset_web_url;
+use nativeview_assets::{asset_web_url, BundleAssetSource};
+use nativeview_resources::{AssetError, AssetSource};
 
+let dir = std::env::temp_dir().join(format!("nv_assets_doc_{}", std::process::id()));
+std::fs::create_dir_all(dir.join("icons")).unwrap();
+std::fs::write(dir.join("icons/logo.txt"), b"nativeview").unwrap();
+
+let bundle = BundleAssetSource::from_dir(&dir);
+let payload = bundle.load("asset://icons/logo.txt").unwrap().unwrap();
+assert_eq!(&*payload.bytes, b"nativeview");
+assert_eq!(bundle.load("asset://../secret.txt"), Some(Err(AssetError::PathTraversal)));
 assert_eq!(asset_web_url("asset://icons/a b.png").unwrap().unwrap(), "assets/icons/a%20b.png");
-assert!(asset_web_url("asset://../secret").unwrap().is_err());
+
+let _ = std::fs::remove_dir_all(&dir);
 ```
 
-## Platform cores
+## Platforms
 
-| Platform | Root / resolution | Consumer |
-| --- | --- | --- |
-| macOS, iOS | `apple/Sources/NativeViewAssetsAppleCore` + header-only `cxx/include/nv/assets/apple.h`: an `.app`'s macOS `Contents/Resources` / iOS `<bundle>/assets` (never Info.plist, the executable, or signatures), else `<exe dir>/assets` (`native` feature) | `hosts/skia-shell` (`register_bundle_assets`), Apple image leaf (`decoder.m`, AppKit/UIKit/SwiftUI) |
-| Linux, Windows | `<exe dir>/assets` via `read_contained_file` | `hosts/skia-shell` |
-| Android | `AssetManager` in the image leaf (`NvAssetPath.java` mirrors the policy + 32 MiB cap) | Android/Compose image leaves |
-| Web | `asset_web_url` → `assets/<rel>` fetched by the browser | `nativeview-image-web` (`<img src>`, SSR + DOM) |
+- **macOS / iOS (`native` feature)**: `NSBundle` core (`Contents/Resources` on macOS `.app`,
+  `<bundle>/assets` on iOS `.app`, `<exe dir>/assets` when unbundled).
+- **Linux & Windows**: `<exe dir>/assets` via Rust `BundleAssetSource` and C++20 `file.hpp`.
+- **Web (`wasm32`)**: `asset_web_url` maps to document-base-relative `assets/<rel>` fetched by
+  the browser (`BundleAssetSource::load` validates paths then returns `AssetError::Unsupported`).
+- **Android & Flutter**: Native leaves resolve `asset://` via `AssetManager` / `AssetBundle`
+  using the same path policy and 32 MiB cap.
 
-Every resolver: strict percent-decoding, rejection of `..`/`.`/absolute/`\`/NUL/drive paths, symlink containment, regular files only, `DEFAULT_MAX_ASSET_BYTES` cap. Parity is enforced by `tests/fixtures/relative_paths.tsv`, replayed by the Rust, Swift, and Android Java suites.
+See the guides in `packages/modules/assets/docs/` (`index.mdx`, `getting-started.mdx`, and
+`testing-and-platforms.mdx`) for setup, bundled fonts, headless testing, and platform details.
 
-## Dependency Invariants
+## License
 
-- **Depends on**: `nativeview-resources`, `nativeview-store`.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, `serde_json`, or `hosts/*`.
-
-## Verification
-
-```bash
-cargo test -p nativeview-assets
-(cd packages/modules/assets && swift test)
-cargo check --target wasm32-unknown-unknown -p nativeview-assets -p nativeview-image-web
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

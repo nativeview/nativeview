@@ -1,0 +1,297 @@
+---
+title: "DateText (nativeview-date-text)"
+description: "Live countdown, timer, relative-time, and UTC date/time text nodes with boundary-exact ticking across Web, Skia, Apple, Android, Windows, Linux, Qt, and Flutter."
+order: 0
+---
+
+# DateText (`nativeview-date-text`)
+
+`nativeview-date-text` provides the sparse `DateText` (`nv.date_text`) node table, deterministic zero-allocation text formatters, UTC calendar helpers, and `DateTextTickHook` for live countdowns, stopwatches, relative durations, and timestamps.
+
+Use `nativeview-date-text` instead of updating a plain `Text` node from a reactive timer when displaying live time values:
+
+- **Boundary-exact ticking**: `DateTextTickHook` computes the exact millisecond delay until the next visible string changes (1 s, 1 min, or 1 hr cadence) and returns `TickDemand::Idle` once a countdown expires or only static rows remain.
+- **Selective repaints**: Only rows whose formatted string actually changed are marked paint-dirty, without mutating authored table words or re-running `view!` reconciliation.
+- **Native host ticking**: Apple SwiftUI (`NvDateTextView`) and Android `RemoteViews` (`DateTextRemoteViews`) lower live rows to OS-managed `Text(timerInterval:countsDown:)` and `Chronometer` views.
+
+## Quickstart
+
+Format a bounded countdown and an ISO-8601 UTC timestamp into a stack-allocated `StackTextBuf` (zero heap allocations):
+
+```rust
+use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
+
+fn main() {
+    let mut buf = StackTextBuf::new();
+
+    // Countdown from epoch 1_000..=1_095 evaluated at now = 1_030 -> 65s remaining ("1:05")
+    DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "0:00", 1_030, &mut buf);
+    assert_eq!(buf.as_str(), "1:05");
+
+    // Leap-day UTC timestamp -> "2024-02-29T14:05:09Z"
+    buf.clear();
+    write_iso8601_utc(1_709_215_509, &mut buf);
+    assert_eq!(buf.as_str(), "2024-02-29T14:05:09Z");
+}
+```
+
+## Formatting Modes (`DateTextMode`)
+
+Every `DateText` row stores `start_epoch_s: i64`, `target_epoch_s: i64`, `mode: DateTextMode`, and `fallback: Str`. An epoch value of `0` means unset.
+
+| Mode | Wire Token (`as_str()`) | Behavior | Anchor & Fallback Rules | Example Output |
+| :--- | :--- | :--- | :--- | :--- |
+| `Timer` | `"timer"` | Unsigned distance to/from `target_epoch_s`, or elapsed time since `start_epoch_s` | Uses `target` if non-zero, else `start`; both `0` renders `fallback` (or `"0:00"`) | `1:05`, `1:01:05` |
+| `BoundedCountdown` | `"bounded-countdown"` | Remaining time clamped at `0:00` once `now >= target`; holds at `target - start` while `now < start` | Both `0` renders `fallback` (or `"0:00"`); `start >= target` stays `"0:00"` | `1:35`, `0:00` |
+| `Relative` | `"relative"` | Unsigned compact duration (`s`, `m`, `h`, `d`) | `target == 0` with non-empty `fallback` renders `fallback` | `45s`, `2h 15m`, `3d` |
+| `Offset` | `"offset"` | Signed compact relative offset (`+future`, `-past`, `now`) | `target == 0` with non-empty `fallback` renders `fallback` | `+5m`, `-2h`, `now` |
+| `Time` | `"time"` | Static UTC wall-clock time (`HH:MM`) | `target == 0` with non-empty `fallback` renders `fallback` | `14:05` |
+| `Date` | `"date"` | Static UTC calendar date (`YYYY-MM-DD`) | `target == 0` with non-empty `fallback` renders `fallback` | `2024-02-29` |
+
+`utc_components` and `write_iso8601_utc` use Howard Hinnant's civil-from-days integer algorithm, handling leap years, pre-1970 negative epochs, and the full `i64::MIN..=i64::MAX` range without overflow:
+
+```rust
+use nativeview_date_text::{utc_components, DateText, DateTextMode, StackTextBuf};
+
+fn main() {
+    assert_eq!(utc_components(1_709_215_509), (2024, 2, 29, 14, 5, 9));
+    assert_eq!(utc_components(-1), (1969, 12, 31, 23, 59, 59));
+
+    let mut buf = StackTextBuf::new();
+
+    // BoundedCountdown holds at (target - start) before start_epoch_s and clamps at 0:00 after target.
+    DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "--", 900, &mut buf);
+    assert_eq!(buf.as_str(), "1:35");
+
+    buf.clear();
+    DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "--", 2_000, &mut buf);
+    assert_eq!(buf.as_str(), "0:00");
+
+    // Signed offset distinguishes future, past, and exact match.
+    buf.clear();
+    DateText::format_into(0, 1_300, DateTextMode::Offset, "", 1_000, &mut buf);
+    assert_eq!(buf.as_str(), "+5m");
+}
+```
+
+## Authoring `DateText` Nodes
+
+### Direct `NodeStore` Usage
+
+Write `DateText` rows in any `NodeStore` transaction via `tx.edit::<DateText>(node)` or `DateTextValue::write(&mut tx, node)`. Read rows back with `store.try_row::<DateText>(node)` and format them with `resolve_str`, which borrows `fallback` directly when active (avoiding 64-byte `StackTextBuf` truncation for long fallbacks):
+
+```rust
+use nativeview_date_text::{DateText, DateTextMode, StackTextBuf};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<DateText>(n)
+            .start_epoch_s(1_700_000_000)
+            .target_epoch_s(1_700_000_125)
+            .mode(DateTextMode::BoundedCountdown)
+            .fallback("0:00");
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let row = store.try_row::<DateText>(node).expect("DateText row");
+    assert!(row.is_time_varying());
+    assert_eq!(row.datetime_epoch_s(), Some(1_700_000_125));
+
+    let mut buf = StackTextBuf::new();
+    assert_eq!(row.resolve_str(1_700_000_060, &mut buf), "1:05");
+}
+```
+
+### In `view!` Components
+
+Attach `DateText` to a styled `Node` using `table_effect`. Because `DateText` sets `inherits_typography`, font size, weight, alignment, and color from `TypedStyle` apply automatically across all rendering hosts:
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_date_text::{DateText, DateTextMode};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::TextAlign;
+use nativeview_view::{AriaProps, View, component, table_effect, view};
+
+#[component]
+pub fn CountdownBadge(start_s: i64, target_s: i64) -> impl View {
+    let mode = LocalSignal::new(DateTextMode::BoundedCountdown);
+
+    let date_text = table_effect(
+        move || (start_s, target_s, mode.get()),
+        |tx, node, &(start, target, mode)| {
+            tx.edit::<DateText>(node)
+                .start_epoch_s(start)
+                .target_epoch_s(target)
+                .mode(mode)
+                .fallback("0:00");
+        },
+    );
+
+    view! {
+        Node(
+            test_id: "countdown-badge",
+            aria: AriaProps::new().label("Remaining time"),
+            with: date_text,
+            style: TypedStyle::new()
+                .width_px(180.0)
+                .height_px(36.0)
+                .font_size(24.0)
+                .font_weight(700)
+                .text_align(TextAlign::Left)
+                .color(ColorRgba::rgb(56, 189, 248)),
+        )
+    }
+}
+```
+
+## Live Ticking with `DateTextTickHook`
+
+Register `DateTextTickHook` on your runtime session at `TickPriority::TIMER`. On each wake, `DateTextTickHook`:
+
+1. Scans all `DateText` rows in `NodeStore` and computes the earliest millisecond boundary where any visible string will change.
+2. Marks only rows whose formatted string actually changed paint-dirty (`mark_table_paint_dirty::<DateText>`).
+3. Returns `TickDemand::AfterMs(ms)` for the next boundary, or `TickDemand::Idle` when all rows are static or expired.
+
+```rust
+use nativeview_date_text::{DateText, DateTextMode, DateTextTickHook};
+use nativeview_engine::{FrameTickHook, TickDemand};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let countdown = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<DateText>(n)
+            .start_epoch_s(1_000)
+            .target_epoch_s(1_002)
+            .mode(DateTextMode::BoundedCountdown)
+            .fallback("0:00");
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Deterministic wall clock anchored at epoch 1_000s (1_000_000 ms).
+    let mut hook = DateTextTickHook::with_epoch_offset_ms(1_000_000);
+
+    // At t = 1_000.250s, next visible change is 750ms away (1_001.000s).
+    {
+        let mut tx = store.tx();
+        assert_eq!(hook.tick(&mut tx, 0.016, 250), TickDemand::AfterMs(750));
+        tx.commit_into(&mut changes);
+    }
+
+    // At t = 1_001.000s, countdown changes ("0:02" -> "0:01") and marks the row paint-dirty.
+    {
+        let mut tx = store.tx();
+        assert_eq!(hook.tick(&mut tx, 0.016, 1_000), TickDemand::AfterMs(1_000));
+        tx.commit_into(&mut changes);
+        assert!(changes.touched.contains(&countdown));
+    }
+
+    // At t = 1_002.000s, countdown reaches 0:00 and transitions to Idle (0% CPU).
+    {
+        let mut tx = store.tx();
+        assert_eq!(hook.tick(&mut tx, 0.016, 2_000), TickDemand::Idle);
+        tx.commit_into(&mut changes);
+        assert!(changes.touched.contains(&countdown));
+    }
+}
+```
+
+### Wiring Desktop and Browser Hosts
+
+<Tabs>
+<Tab label="Skia Desktop">
+
+Register `DateTextSkiaSystem` on `ShellSkiaBackend` (or `SkiaBackend`) and `DateTextTickHook::new()` on the session:
+
+```rust,ignore
+use nativeview_date_text::DateTextTickHook;
+use nativeview_date_text_skia::DateTextSkiaSystem;
+use nativeview_engine::TickPriority;
+
+// Inside DesktopHostBridge::configure_backend:
+backend.register_table_system(DateTextSkiaSystem::new());
+
+// On DesktopWindowHost before host.run():
+host.session_mut()
+    .add_tick_hook_with_priority(TickPriority::TIMER, Box::new(DateTextTickHook::new()));
+```
+
+</Tab>
+<Tab label="Web (WASM & SSR)">
+
+`DateTextTickHook::new()` is gated behind `#[cfg(not(target_arch = "wasm32"))]`. On `wasm32`, supply the browser wall clock via `WallClock::custom`:
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+use nativeview_date_text::DateTextTickHook;
+use nativeview_date_text_web::DateTextWebSystem;
+use nativeview_engine::{TickPriority, WallClock};
+
+fn browser_now_epoch_ms(_monotonic_ms: u64) -> i64 {
+    js_sys::Date::now() as i64
+}
+
+// Register the <time datetime="..."> DOM/SSR table system:
+fn register_web(reg: &mut WebTableRegistry) {
+    reg.register(DateTextWebSystem::new());
+}
+
+// Attach the tick hook to the mounted WebSurfaceController session:
+let hook = DateTextTickHook::with_wall_clock(WallClock::custom(browser_now_epoch_ms));
+session.add_tick_hook_with_priority(TickPriority::TIMER, Box::new(hook));
+```
+
+</Tab>
+</Tabs>
+
+## Supported Platforms
+
+| Platform / Host | Implementation | Live Ticking & Semantics |
+| :--- | :--- | :--- |
+| **Web (WASM & SSR)** | `nativeview-date-text-web` (`DateTextWebSystem`) | Renders `<time data-nv-date-mode="..." datetime="YYYY-MM-DDTHH:MM:SSZ">` with HTML-escaped fallback; driven by `DateTextTickHook::with_wall_clock` |
+| **Skia Desktop** | `nativeview-date-text-skia` (`DateTextSkiaSystem`) | Stack-buffered glyph painting honoring inherited `Typography`; driven by `DateTextTickHook::new()` |
+| **Apple (SwiftUI & WidgetKit)** | `NativeViewDateTextApple` (`NvDateTextView`), `NativeViewDateTextSwiftUI` (`NvDateTextPaintComponent`), `apple/Plugin.mm` (CoreText) | `NvDateTextView` lowers to OS-live `Text(timerInterval:countsDown:)` / `Text(date, style:)` with `.monospacedDigit()` (safe Foundation/ICU range `0001`..`9999`); `NvDateTextPaintComponent` and CoreText paint deterministically into canvas contexts |
+| **Android (Views & RemoteViews)** | `NvDateTextAndroidComponent`, `DateTextRemoteViews` | Views component uses coalesced 1 Hz main-looper repaint + `DateTextCanvasPainter`; `DateTextRemoteViews` lowers live timers/countdowns to Android `Chronometer` (API 24+ `setChronometerCountDown`) and static/relative/fallback rows to `TextView` |
+| **Jetpack Compose** | `NvDateTextComposeComponent` | Immutable `NvDateTextSnapshot` painted via `DateTextCanvasPainter` with `NvComposeSecondTicker` |
+| **Windows** | `nv::date_text_windows::make_date_text_paint_component` (DirectWrite/Direct2D), `adaptive_card.hpp` | Direct2D/DirectWrite text painting; Adaptive Cards 1.5 `TextBlock` JSON emitter for Windows widgets |
+| **Linux (GTK4)** | `nv::date_text_gtk::make_date_text_paint_component` | Pango + Cairo painting inside `GtkPaintComponent` |
+| **Qt 6 (Widgets & Quick)** | `nv::date_text_qt::make_date_text_paint_component` | Shared `QPainter` painting inside `QtPaintComponent` |
+| **Dart / Flutter** | `nativeview_date_text_dart` (`format.dart`), `nativeview_date_text_flutter` (`NvTablePainter`) | Pure-Dart formatter matching Rust output; Flutter `TextPainter` with self-cleaning 1 Hz one-shot repaint ticker |
+| **Headless / Tests** | `DateText::format_into`, `DateTextTickHook::with_epoch_offset_ms`, `DateTextSkiaSystem::with_fixed_now`, `DateTextWebSystem::with_fixed_now` | Deterministic, zero-clock, zero-window verification |
+
+## Testing & Troubleshooting
+
+### Deterministic Headless Testing
+
+Pin the wall clock in tests so rendered text, HTML snapshots, and Skia frames never depend on wall time:
+
+- **Core & tick hook**: `DateTextTickHook::with_epoch_offset_ms(epoch_ms_at_zero)` maps monotonic frame time `now_ms` to `epoch_ms_at_zero + now_ms`.
+- **Skia**: `DateTextSkiaSystem::with_fixed_now(epoch_s)`.
+- **Web / SSR**: `DateTextWebSystem::with_fixed_now(epoch_s)`.
+- **SwiftUI**: `NvDateTextPaintComponent(fixedNowEpochS: epochS)`.
+
+### Common Pitfalls
+
+<Callout kind="warning" title="wasm32 Wall Clock Requirement">
+`DateTextTickHook::new()` and `Default` are only compiled on `#[cfg(not(target_arch = "wasm32"))]`. On `wasm32`, construct the hook with `DateTextTickHook::with_wall_clock(WallClock::custom(...))` or `DateTextTickHook::with_epoch_offset_ms(...)`.
+</Callout>
+
+- **Unset epoch sentinel (`0`)**: `start_epoch_s == 0` and `target_epoch_s == 0` mean unset. Provide a `fallback` string when an anchor is absent; prefer `DateTextRef::resolve_str` over writing into `StackTextBuf` directly so fallback strings longer than 64 bytes are borrowed verbatim without truncation.
+- **Inverted `BoundedCountdown` bounds**: When `start_epoch_s != 0 && start_epoch_s >= target_epoch_s`, `BoundedCountdown` formats `"0:00"` and `DateTextTickHook` immediately returns `TickDemand::Idle`.
+- **UTC vs. OS-localized `Time` / `Date`**: Rust, Web, Skia, C++ (GTK/Qt/Windows/CoreText), Android Canvas, and Dart format `DateTextMode::Time` (`HH:MM`) and `DateTextMode::Date` (`YYYY-MM-DD`) in UTC. Apple's `NvDateTextView` delegates to SwiftUI `Text(_:style:)`, which formats in the device's locale and time zone and falls back to static text outside `0001-01-01`..`9999-12-31`.
+
+A runnable cross-platform showcase exercising all 6 modes, 5 timestamp presets, 3 UTC reference epochs, and target nudges lives in `packages/modules/date-text/example/`.

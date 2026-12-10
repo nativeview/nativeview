@@ -1,0 +1,221 @@
+---
+title: "Surfaces, Flyouts & Presence"
+description: "Configure surface roles, singleton windows, anchored flyouts with debounce and hibernation, modal sheets with close vetoes, adaptive presence, and display metrics."
+order: 2
+---
+
+# Surfaces, Flyouts & Presence
+
+Every window, panel, popover, sheet, or Picture-in-Picture scene is described declaratively by `SurfaceOpenSpec`. This guide walks through each capability and its runtime lifecycle.
+
+## Surface Roles & Constructors
+
+Use the built-in constructors on `SurfaceOpenSpec` to get sensible defaults for flags, singleton behavior, dismissal policy, and materials, then chain `.with_initial_props(...)` or `.with_size_limits(...)` as needed:
+
+<ApiTable title="SurfaceOpenSpec Constructors">
+
+| Constructor | `SurfaceRole` | Singleton | Notable Defaults |
+| --- | --- | --- | --- |
+| `SurfaceOpenSpec::primary(key, title, w, h)` | `Primary` | `true` | Standard top-level app window (`DismissPolicy::Manual`, `SurfaceMaterial::Opaque`). |
+| `SurfaceOpenSpec::secondary_singleton(key, title, w, h)` | `Secondary` | `true` | Independent secondary window (e.g. Settings, Inspector). Re-opening focuses the existing window. |
+| `SurfaceOpenSpec::floating_panel(key, title, w, h)` | `FloatingPanel` | `false` | `RESIZABLE \| ALWAYS_ON_TOP \| TRANSPARENT`, `SurfaceMaterial::WindowBackdrop`, `follow_active_space = true`. |
+| `SurfaceOpenSpec::picture_in_picture(key, title, w, h)` | `PictureInPicture` | `true` | `RESIZABLE \| ALWAYS_ON_TOP`. Check `caps.supports_pip` before opening. |
+| `SurfaceOpenSpec::status_flyout(key, tray_id, rect, size)` | `AnchoredFlyout` | `true` | `FlyoutAnchorKind::StatusItem`, `FlyoutSizing::Intrinsic`, `DismissPolicy::Transient`, `SurfaceMaterial::PopoverVibrancy`, `hibernate_on_dismiss = true`, `follow_active_space = true`. |
+| `SurfaceOpenSpec::surface_flyout(key, parent, rect, size)` | `AnchoredFlyout` | `true` | `FlyoutAnchorKind::SurfaceRect` inside `parent`, `FlyoutSizing::Intrinsic`, `DismissPolicy::Transient`, `SurfaceMaterial::PopoverVibrancy`. |
+| `SurfaceOpenSpec::sheet(key, parent, title, size)` | `Sheet` | `false` | `WindowFlags::MODAL`, attached to `parent` (`parent_surface_id` must be non-zero). |
+
+</ApiTable>
+
+```rust
+use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, Size2f, SurfaceOpenSpec};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+
+    let spec = SurfaceOpenSpec::secondary_singleton("inspector", "Inspector", 420.0, 600.0)
+        .with_size_limits(
+            Some(Size2f::new(320.0, 400.0)),
+            Some(Size2f::new(720.0, 1000.0)),
+        )
+        .with_initial_props(b"tab=layout".to_vec());
+
+    let first_id = scene.open_surface(spec.clone())?;
+    // Calling open_surface again with the same singleton key focuses the existing surface.
+    let second_id = scene.open_surface(spec)?;
+    assert_eq!(first_id, second_id);
+    assert_eq!(scene.open_surface_count(), 1);
+    Ok(())
+}
+```
+
+## Process Presence & App Badges
+
+`AppPresence` controls how the OS represents your process in the Dock, taskbar, and app switcher, and whether the process exits when the last visible window closes:
+
+- `AppPresence::Standard`: Normal foreground app with a Dock/taskbar icon.
+- `AppPresence::Accessory`: Background or menu-bar app with no Dock/taskbar icon; stays alive with zero visible surfaces.
+- `AppPresence::Adaptive`: Starts as `Accessory`, automatically promotes to `Standard` while any `Primary` or `Secondary` window is open, and returns to `Accessory` once only headless or `AnchoredFlyout` surfaces remain.
+
+```rust
+use nativeview_app_scene::{AppPresence, AppSceneBackend, MemoryAppScene, SurfaceOpenSpec};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    scene.set_app_presence(AppPresence::Adaptive)?;
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+    assert!(!scene.should_exit_on_last_window_closed());
+
+    // Opening a secondary window promotes Adaptive -> Standard.
+    let sid = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "prefs", "Preferences", 560.0, 420.0,
+    ))?;
+    assert_eq!(scene.effective_presence(), AppPresence::Standard);
+
+    // Update or clear the OS app badge.
+    scene.set_app_badge(Some("4".into()))?;
+    scene.set_app_badge(None)?;
+
+    // Closing the window demotes Adaptive back to Accessory.
+    scene.close_surface(sid, true)?;
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+
+    // Explicitly request application quit when the user clicks "Quit".
+    scene.request_app_quit()?;
+    assert_eq!(scene.quit_requests(), 1);
+    Ok(())
+}
+```
+
+## Anchored Flyouts, Hibernation & Re-anchoring
+
+Status-item and surface-anchored flyouts use `toggle_surface` rather than `open_surface` so clicking the same trigger opens, hibernates, or re-shows the flyout atomically:
+
+1. **Hibernation (`hibernate_on_dismiss = true`)**: Dismissing or toggling off a flyout transitions it to `SceneState::Hibernated` (pausing its frame clock and evicting GPU swapchains) while keeping the `SurfaceId` and UI state intact. The next toggle resumes the same `SurfaceId`.
+2. **Toggle debounce (`TRAY_TOGGLE_DEBOUNCE_MS = 200`)**: When an outside click lands on the status item itself, the OS dismisses the flyout immediately before delivering the status-item click. `toggle_surface` suppresses a reopen within 200 ms for the same anchor rect so the flyout does not bounce back open.
+3. **Live re-anchoring (`reanchor_flyout`)**: If the anchor moves (for example, a button shifts or a display changes scale), call `reanchor_flyout` with a `FlyoutReanchorSpec` to reposition the open flyout within the display work area without closing it.
+
+```rust
+use nativeview_app_scene::{
+    AppSceneBackend, FlyoutAnchorKind, FlyoutEdge, FlyoutReanchorSpec, MemoryAppScene,
+    ScreenRect, Size2f, SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    let spec = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+        Size2f::new(320.0, 240.0),
+    );
+
+    // First toggle opens the flyout.
+    let fid = scene.toggle_surface(spec.clone())?.expect("flyout opened");
+
+    // Reposition the open flyout relative to a new screen rect without closing it.
+    scene.reanchor_flyout(FlyoutReanchorSpec {
+        surface_id: fid,
+        anchor_kind: FlyoutAnchorKind::ScreenRect,
+        anchor_id: 0,
+        anchor_rect: Some(ScreenRect::new(400.0, 100.0, 40.0, 20.0)),
+        preferred_edge: FlyoutEdge::Bottom,
+    })?;
+
+    // Second toggle hibernates it (surface stays allocated, visible count drops to 0).
+    assert_eq!(scene.toggle_surface(spec.clone())?, None);
+    assert_eq!(scene.open_surface_count(), 1);
+    assert_eq!(scene.visible_surface_count(), 0);
+
+    // Third toggle resumes the same surface ID.
+    let resumed = scene.toggle_surface(spec)?.expect("flyout resumed");
+    assert_eq!(resumed, fid);
+    Ok(())
+}
+```
+
+<Callout kind="tip" title="Flyout chrome & materials">
+Choose `FlyoutChrome::FloatingPanel` for borderless panels or `FlyoutChrome::AttachedPopover` for native OS popovers with an arrow where available (macOS `NSPopover`, iPadOS `UIPopoverPresentationController`). Set `FlyoutSizing::Intrinsic` when the flyout should size itself to its measured content clamped to `[min_size, max_size]` and the display work area.
+</Callout>
+
+## Close Requests, Vetoes & Modal Sheets
+
+For non-hibernating windows, calling `close_surface(id, false)` (or clicking the OS close button) emits `SurfaceLifecycleKind::CloseRequested` instead of destroying the window immediately. Your app checks for unsaved changes and replies with `respond_close_request(id, allow)`:
+
+- `allow = false` cancels the close and keeps the window open.
+- `allow = true` closes the window and emits `SurfaceLifecycleKind::Closed`.
+- `close_surface(id, true)` forces an immediate close without waiting for a veto reply.
+
+Parent-owned modal sheets (`SurfaceOpenSpec::sheet`) block focus and close requests on their parent window until the sheet is closed.
+
+```rust
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::{
+    AppSceneBackend, AppSceneEvent, MemoryAppScene, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    let editor_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "editor", "Document.md", 800.0, 600.0,
+    ))?;
+    let _ = scene.take_events();
+
+    // Soft close requests confirmation from the app.
+    scene.close_surface(editor_id, false)?;
+    assert_eq!(scene.open_surface_count(), 1);
+    assert!(scene.take_events().iter().any(|ev| matches!(
+        ev,
+        AppSceneEvent::SurfaceLifecycle { surface_id, kind: SurfaceLifecycleKind::CloseRequested }
+            if *surface_id == SurfaceId::from_raw(editor_id).unwrap()
+    )));
+
+    // Veto the close (e.g. unsaved document) and open a confirmation sheet.
+    scene.respond_close_request(editor_id, false)?;
+    let sheet_id = scene.open_surface(SurfaceOpenSpec::sheet(
+        "unsaved_confirm",
+        SurfaceId::from_raw(editor_id).unwrap(),
+        "Save changes?",
+        Size2f::new(360.0, 180.0),
+    ))?;
+    assert_eq!(scene.open_surface_count(), 2);
+
+    // Close the sheet, then confirm closing the editor.
+    scene.close_surface(sheet_id, true)?;
+    scene.close_surface(editor_id, false)?;
+    scene.respond_close_request(editor_id, true)?;
+    assert_eq!(scene.open_surface_count(), 0);
+    Ok(())
+}
+```
+
+## Display Work-Area Metrics
+
+Call `list_displays()` to inspect every connected display's full bounds, usable work area (excluding menu bars, docks, taskbars, and system insets), scale factor, and primary flag:
+
+```rust
+use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, ScreenRect};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    let displays = scene.list_displays()?;
+
+    let primary = displays
+        .iter()
+        .find(|d| d.is_primary)
+        .or_else(|| displays.first())
+        .expect("at least one display");
+
+    // Center a 600x400 window inside the primary display's usable work area.
+    let w = 600.0;
+    let h = 400.0;
+    let centered = ScreenRect::new(
+        primary.work_x + (primary.work_width - w) * 0.5,
+        primary.work_y + (primary.work_height - h) * 0.5,
+        w,
+        h,
+    );
+    assert!(centered.width > 0.0 && centered.height > 0.0);
+    assert!(primary.scale_factor > 0.0);
+    Ok(())
+}
+```

@@ -1,0 +1,84 @@
+---
+title: "Assets (nativeview-assets)"
+description: "Read-only bundled application assets via asset:// URIs across Apple, Linux, Windows, Android, Web, and Flutter with a single path and containment policy."
+order: 0
+---
+
+# Assets (`nativeview-assets`)
+
+`nativeview-assets` resolves read-only files packaged with your application using `asset://<rel>` URIs. It provides `BundleAssetSource` (plugging into `AssetSourceChain`), `BundleFontSource` (plugging into `FontSourceChain`), and `asset_web_url` for browser hosts, all enforcing the same strict percent-decoding, path-traversal, symlink-containment, regular-file, and 32 MiB byte-cap policy.
+
+## When to Use `nativeview-assets`
+
+- **Use `nativeview-assets`** for static, read-only files shipped inside your app bundle or alongside your binary: images, icons, fonts, shaders, JSON/TOML configs, and static fixtures referenced via `asset://<rel>`.
+- **Use `nativeview-filesystem`** for user-selected files, file dialogs, or mutable files in OS standard directories (Documents, Cache, AppData).
+- **Use `nativeview-storage`** for key-value preferences, structured SQLite data, or OS keychain secrets.
+
+## 10-Second Quickstart
+
+Paste this into `fn main()` to load a bundled file from an explicit directory, reject a traversal attempt, and map the same URI for Web:
+
+```rust
+use nativeview_assets::{asset_web_url, BundleAssetSource};
+use nativeview_resources::{AssetError, AssetSource};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("nv_assets_qs_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("icons"))?;
+    std::fs::write(dir.join("icons/logo.txt"), b"nativeview")?;
+
+    let bundle = BundleAssetSource::from_dir(&dir);
+
+    // Load a bundled file by asset:// URI.
+    let payload = bundle.load("asset://icons/logo.txt").expect("asset:// handled")?;
+    assert_eq!(&*payload.bytes, b"nativeview");
+
+    // Path traversal is rejected before touching the filesystem.
+    assert_eq!(bundle.load("asset://../secret.txt"), Some(Err(AssetError::PathTraversal)));
+
+    // Map the same URI to a document-base-relative URL for Web hosts.
+    let web_url = asset_web_url("asset://icons/logo.txt").expect("asset:// handled")?;
+    assert_eq!(web_url, "assets/icons/logo.txt");
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+In a real desktop or Apple host binary, call `register_bundle_assets()` (and optionally `register_bundle_fonts()`) once at startup so `AssetSourceChain::global()` and `FontSourceChain::global()` resolve `asset://` URIs automatically.
+
+## Key Capabilities
+
+- **Single `asset://` path policy**: Case-insensitive scheme matching, ASCII whitespace trimming, strict percent-decoding, UTF-8 validation, traversal/NUL/Windows-device rejection, canonical symlink containment, regular-file checks, and a configurable byte cap (default `DEFAULT_MAX_ASSET_BYTES`, 32 MiB).
+- **Pluggable global registration**: `register_bundle_assets()` installs `BundleAssetSource::discover()` into `AssetSourceChain::global()` under `"bundle"`; `register_bundle_fonts()` installs `BundleFontSource::discover()` into `FontSourceChain::global()` under `"bundle-font"`.
+- **Bundled font resolution**: `BundleFontSource` resolves font families (`asset://fonts/<slug>.{ttf,otf,ttc}` with bold/italic variants) and direct `asset://` font URIs.
+- **Web URL mapping**: `asset_web_url()` validates and re-encodes `asset://<rel>` into document-base-relative `assets/<rel>` URLs so query (`?`), fragment (`#`), and percent (`%`) characters cannot alter URL meaning.
+
+## Supported Platforms
+
+Every native leaf and host binding enforces the same path policy vectors (`tests/fixtures/relative_paths.tsv` and `tests/fixtures/uris.tsv`) and 32 MiB default limit.
+
+| Platform | Bundle Root / Resolver | Host / Leaf Binding |
+| :--- | :--- | :--- |
+| macOS (`.app`, `native` feature) | `NSBundle.mainBundle.resourcePath` (`Contents/Resources`) via `apple/Sources/NativeViewAssetsAppleCore` + `cxx/include/nv/assets/apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
+| iOS (`.app`, `native` feature) | `<bundle>/assets` (isolates `Info.plist`, executable, provisioning, and `_CodeSignature`) via `apple.h` | Rust `BundleAssetSource`, `NativeViewAssetsAppleCore` SwiftPM library, Apple image leaf |
+| Linux & Windows (and unbundled Apple) | `<exe dir>/assets` via `nativeview_resources::read_contained_file` | Rust `BundleAssetSource`; C++20 header `cxx/include/nv/assets/file.hpp` (`nv::assets::read`) for GTK, Qt, and Windows image leaves |
+| Web (`wasm32`) | Browser fetch from document-base-relative `assets/<rel>` via `asset_web_url` | `nativeview-image-web` (`<img src>`, SSR + DOM); `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
+| Android | Android `AssetManager` in the Android/Compose image leaf (`NvAssetPath.java`) | Android/Compose leaves; Rust `BundleAssetSource::load` validates paths then returns `AssetError::Unsupported` |
+| Flutter | Flutter `AssetBundle` under `assets/` (`NvAssetPath` in Dart) | Flutter image leaf |
+| Headless / Tests | Explicit directory via `BundleAssetSource::from_dir(&dir)` | All non-WASM Rust targets, zero OS bundle required |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/assets/getting-started"
+    description="Cargo setup, asset:// URI syntax, registering bundle assets and fonts, cross-platform cfg wiring, and handling AssetError."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/assets/testing-and-platforms"
+    description="Headless test recipes, per-platform bundle layouts and caveats, security containment guarantees, and troubleshooting."
+  />
+</Cards>

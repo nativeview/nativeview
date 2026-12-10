@@ -1,49 +1,42 @@
-//! Composable multi-touch and trackpad gestures for [Native View Engine](https://docs.rs/nativeview).
+//! Composable touch, pen, mouse, and trackpad gestures for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! A node's gestures are a tree of recognizers ([`TapConfig`], [`LongPressConfig`],
-//! [`PanConfig`], [`SwipeConfig`], [`PinchConfig`], [`RotateConfig`], [`ManualConfig`] and
-//! registered custom recognizers) composed with `Simultaneous`, `Exclusive`, `Race` and
-//! `Sequenced` ([`GestureSpec`]), related to gestures on other nodes through [`GestureHandle`]s,
-//! and compiled into the sparse `nv.gesture` table ([`GestureTable`]: two words on gesture nodes,
-//! nothing elsewhere).
-//!
-//! [`GestureEngineState`] recognizes them with zero steady-state allocations: every recognizer
-//! follows one state machine (`Undetermined → Began → Active → End`, or `Failed` / `Cancelled`),
-//! competes with the recognizers of the other nodes under the same contacts (innermost first,
-//! [`TreePriority`]), and arbitrates with the host's scrolling and long-press menus. Recognized
-//! gestures leave as 64-byte `NV_TABLE_GESTURE` events ([`GestureEvent`]).
+//! Attach callback-bearing `view::Gesture`s to `view!` nodes via `view::NodeGestureExt`
+//! (`view` feature), or compile [`NodeGestures`] specs directly into the sparse `nv.gesture`
+//! table ([`GestureTable`]). [`GestureEngineState`] evaluates tap, long-press, pan, swipe, pinch,
+//! rotate, manual, and custom recognizers with arena disambiguation, cross-node [`GestureHandle`]
+//! relations, and zero steady-state allocations.
 //!
 //! ```
 //! use nativeview_gestures::{GestureSpec, NodeGestures, PanConfig, TapConfig};
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore};
 //!
-//! let row_swipe = NodeGestures::new()
-//!     .gesture(GestureSpec::exclusive([
-//!         GestureSpec::tap(TapConfig::new().count(2)),
-//!         GestureSpec::tap(TapConfig::new()),
-//!     ]))
-//!     .simultaneous_gesture(PanConfig::horizontal())
-//!     .compile()
-//!     .unwrap();
+//! fn main() -> Result<(), nativeview_gestures::GraphError> {
+//!     let row_gestures = NodeGestures::new()
+//!         .gesture(GestureSpec::exclusive([
+//!             GestureSpec::tap(TapConfig::new().count(2)),
+//!             GestureSpec::tap(TapConfig::new()),
+//!         ]))
+//!         .simultaneous_gesture(PanConfig::horizontal())
+//!         .compile()?;
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let row = tx.create();
-//! tx.set_children(NodeId::ROOT, &[row]);
-//! row_swipe.write(&mut tx, row);
-//! tx.commit_into(&mut ChangeSet::default());
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let row = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[row]);
+//!     row_gestures.write(&mut tx, row);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!     Ok(())
+//! }
 //! ```
 //!
-//! With the `layout` feature, [`install_gestures`] puts a [`RuntimeGestureEngine`] on a
-//! `LaidOutScene`. With the `view` feature, [`view::NodeGestureExt`] attaches callback-bearing
-//! [`view::Gesture`]s to `nativeview-view` nodes.
+//! Runs inside host scenes on Skia desktop (`install_gestures` / `layout` feature), Web
+//! (`nativeview-gestures-web`), and Flutter (`libnv_runtime`), with automatic surface-level
+//! recognition fallback on hosts without a host gesture engine. See `docs/` for full guides.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod compose;
 mod config;
@@ -93,3 +86,18 @@ pub use table::{GestureNodeFlags, GestureTable, GestureTableValue, derived_touch
 pub use view::{
     Gesture, GestureEventType, GestureModifier, IntoGesture, ManualTouchAction, NodeGestureExt,
 };
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/composition-and-custom.mdx")]
+    mod composition_and_custom {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}

@@ -2,22 +2,16 @@ package io.github.nativeview.android.internal;
 
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
-import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 
 import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.Rgba;
 
 import java.util.Arrays;
 import java.util.Objects;
@@ -82,19 +76,13 @@ public final class NvBoxShapeDrawable extends Drawable {
         }
     }
 
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final NvBackgroundFillPainter fillPainter = new NvBackgroundFillPainter();
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final NvShapeShadowPainter shadowPainter = new NvShapeShadowPainter();
     private final Path outerPath = new Path();
     private final Path innerPath = new Path();
-    private final float[] gradGeom = new float[4];
-    private final Matrix gradMatrix = new Matrix();
 
     private byte[] shapeBytes;
-    private BackgroundFill bgFill;
-    private int bgArgb;
-    private long bgWideColor;
-    private boolean hasWideFill;
     private int borderArgb;
     private float borderPx;
     private BoxShadows shadows;
@@ -103,12 +91,8 @@ public final class NvBoxShapeDrawable extends Drawable {
     private float builtW = -1f, builtH = -1f;
     private int builtLeft = Integer.MIN_VALUE, builtTop = Integer.MIN_VALUE;
     private boolean hasOuterPath, hasInnerPath, innerPathBuilt;
-    private Shader cachedShader;
-    private float cachedShaderW = -1f, cachedShaderH = -1f;
-    private int cachedShaderLeft = Integer.MIN_VALUE, cachedShaderTop = Integer.MIN_VALUE;
 
     public NvBoxShapeDrawable() {
-        fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -129,10 +113,7 @@ public final class NvBoxShapeDrawable extends Drawable {
         final float d = Float.isFinite(density) && density > 0f ? density : 1f;
         final float bw = Float.isFinite(borderPx) && borderPx > 0f ? borderPx : 0f;
         if (Arrays.equals(this.shapeBytes, shapeBytes)
-                && Objects.equals(this.bgFill, fill)
-                && this.bgArgb == bgArgb
-                && this.hasWideFill == hasWideFill
-                && (!hasWideFill || this.bgWideColor == bgWideColor)
+                && fillPainter.equalsState(fill, bgArgb, bgWideColor, hasWideFill)
                 && this.borderArgb == borderArgb
                 && Float.floatToRawIntBits(this.borderPx) == Float.floatToRawIntBits(bw)
                 && Objects.equals(this.shadows, shadows)
@@ -140,17 +121,12 @@ public final class NvBoxShapeDrawable extends Drawable {
             return;
         }
         this.shapeBytes = shapeBytes;
-        this.bgFill = fill;
-        this.bgArgb = bgArgb;
-        this.bgWideColor = bgWideColor;
-        this.hasWideFill = hasWideFill;
+        fillPainter.update(fill, bgArgb, bgWideColor, hasWideFill);
         this.borderArgb = borderArgb;
         this.borderPx = bw;
         this.shadows = shadows;
         this.density = d;
         builtW = -1f;
-        cachedShader = null;
-        cachedShaderW = -1f;
         invalidateSelf();
     }
 
@@ -184,73 +160,6 @@ public final class NvBoxShapeDrawable extends Drawable {
 
     private Path activeInnerPath() { return borderPx > 0f ? innerPath : outerPath; }
 
-    private void paintFill(Canvas canvas, Rect b, float w, float h) {
-        if (bgFill != null && bgFill.isGradient()) {
-            final int stops = bgFill.stopCount();
-            if (stops <= 0) return;
-            if (stops == 1) {
-                final int c = bgFill.stopRgba(0);
-                if (Rgba.a(c) == 0) return;
-                fillPaint.setShader(null);
-                fillPaint.setColor(Rgba.toArgb(c));
-                canvas.drawPath(outerPath, fillPaint);
-                return;
-            }
-            if (cachedShader == null || cachedShaderW != w || cachedShaderH != h
-                    || cachedShaderLeft != b.left || cachedShaderTop != b.top) {
-                cachedShader = buildGradientShader(bgFill, b.left, b.top, w, h);
-                cachedShaderW = w;
-                cachedShaderH = h;
-                cachedShaderLeft = b.left;
-                cachedShaderTop = b.top;
-            }
-            if (cachedShader != null) {
-                fillPaint.setColor(0xFFFFFFFF);
-                fillPaint.setShader(cachedShader);
-                canvas.drawPath(outerPath, fillPaint);
-                fillPaint.setShader(null);
-            } else if (bgFill.isRadial()) {
-                final int c = bgFill.stopRgba(stops - 1);
-                if (Rgba.a(c) != 0) {
-                    fillPaint.setShader(null);
-                    fillPaint.setColor(Rgba.toArgb(c));
-                    canvas.drawPath(outerPath, fillPaint);
-                }
-            }
-            return;
-        }
-        if (hasWideFill || (bgArgb >>> 24) != 0) {
-            fillPaint.setShader(null);
-            if (hasWideFill && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                fillPaint.setColor(bgWideColor);
-            } else {
-                fillPaint.setColor(bgArgb);
-            }
-            canvas.drawPath(outerPath, fillPaint);
-        }
-    }
-
-    private Shader buildGradientShader(BackgroundFill fill, float x, float y, float w, float h) {
-        final int[] colors = fill.stopArgbsCopy();
-        final float[] positions = fill.stopOffsetsCopy();
-        if (fill.isLinear()) {
-            fill.linearEndpoints(x, y, w, h, gradGeom);
-            return new LinearGradient(
-                    gradGeom[0], gradGeom[1], gradGeom[2], gradGeom[3], colors, positions, Shader.TileMode.CLAMP);
-        }
-        fill.radialGeometry(x, y, w, h, gradGeom);
-        final float cx = gradGeom[0], cy = gradGeom[1], rx = gradGeom[2], ry = gradGeom[3];
-        if (rx <= 1e-6f || ry <= 1e-6f) return null;
-        final float r = Math.max(rx, ry);
-        final RadialGradient grad = new RadialGradient(cx, cy, r, colors, positions, Shader.TileMode.CLAMP);
-        if (Math.abs(rx - ry) > 1e-4f) {
-            gradMatrix.reset();
-            gradMatrix.setScale(rx / r, ry / r, cx, cy);
-            grad.setLocalMatrix(gradMatrix);
-        }
-        return grad;
-    }
-
     @Override
     public void draw(Canvas canvas) {
         final Rect b = getBounds();
@@ -259,7 +168,7 @@ public final class NvBoxShapeDrawable extends Drawable {
         ensureOuterPath(b, w, h);
         if (!hasOuterPath) return;
         shadowPainter.paintOuter(canvas, shadows, shapeBytes, outerPath, b.left, b.top, w, h, borderPx, density);
-        paintFill(canvas, b, w, h);
+        fillPainter.paint(canvas, outerPath, b, w, h);
         if (shadows != null && shadows.hasInset && ensureInnerPath(b, w, h)) {
             shadowPainter.paintInset(canvas, shadows, shapeBytes, activeInnerPath(), b.left, b.top, w, h, borderPx, density);
         }
@@ -267,13 +176,13 @@ public final class NvBoxShapeDrawable extends Drawable {
     }
 
     @Override public void setAlpha(int alpha) {
-        fillPaint.setAlpha(alpha);
+        fillPainter.setAlpha(alpha);
         strokePaint.setAlpha(alpha);
         shadowPainter.setAlpha(alpha);
     }
 
     @Override public void setColorFilter(ColorFilter cf) {
-        fillPaint.setColorFilter(cf);
+        fillPainter.setColorFilter(cf);
         strokePaint.setColorFilter(cf);
         shadowPainter.setColorFilter(cf);
     }

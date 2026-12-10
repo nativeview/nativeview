@@ -1,0 +1,106 @@
+---
+title: "Testing & Platform Details"
+description: "Run deterministic headless tests with MemorySystemEnv and DirectSystemEnvClient, understand threading guarantees, and review per-platform nuances."
+order: 3
+---
+
+# Testing & Platform Details
+
+## Headless Testing with `MemorySystemEnv`
+
+`MemorySystemEnv` is an in-memory `SystemEnvBackend` with direct mutation methods (`set_theme`, `set_locale`), listener callbacks (`add_listener`), and `TypedEventBus` helpers (`set_theme_and_publish`, `set_locale_and_publish`). Use it to test dark-mode toggles, high-contrast styling, RTL switching, and font-scale clamping without touching OS settings.
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_system_env::{
+    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvEvent, TextDirection, ThemeSnapshot,
+};
+
+fn main() {
+    let mem = MemorySystemEnv::new();
+    let log = Arc::new(Mutex::new(Vec::<SystemEnvEvent>::new()));
+    let log_cb = Arc::clone(&log);
+
+    mem.add_listener(move |ev| {
+        log_cb.lock().unwrap().push(ev.clone());
+    });
+
+    let dark = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        reduced_motion: true,
+        ..ThemeSnapshot::default()
+    };
+    let ar = LocaleSnapshot {
+        tag: "ar-SA".into(),
+        language: "ar".into(),
+        region: "SA".into(),
+        text_direction: TextDirection::Rtl,
+        uses_24h_clock: false,
+        timezone: "Asia/Riyadh".into(),
+    };
+
+    mem.set_theme(dark);
+    mem.set_locale(ar.clone());
+
+    assert_eq!(mem.theme(), dark);
+    assert_eq!(mem.locale(), ar);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![
+            SystemEnvEvent::ThemeChanged(dark),
+            SystemEnvEvent::LocaleChanged(ar),
+        ]
+    );
+}
+```
+
+## Testing Direct-FFI Clients Without an OS Host
+
+To exercise the exact `DirectSystemEnvClient` code path your `view!` components use, box `MemorySystemEnv` with `box_system_env_host_ops` and construct a client with `DirectSystemEnvClient::from_owned_ops`:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_system_env::{
+    box_system_env_host_ops, ColorScheme, DirectSystemEnvClient, MemorySystemEnv,
+    SystemEnvBackend as _, ThemeSnapshot,
+};
+
+fn main() {
+    let mem = Arc::new(MemorySystemEnv::new());
+    mem.set_theme(ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        scale_factor_x100: 200,
+        ..ThemeSnapshot::default()
+    });
+
+    let owned_ops = box_system_env_host_ops(Arc::clone(&mem));
+    let client = DirectSystemEnvClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops table");
+
+    let theme = ThemeSnapshot::from(client.get_theme().expect("get_theme"));
+    assert_eq!(theme.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(theme.scale_factor(), 2.0);
+}
+```
+
+## Threading & Concurrency Guarantees
+
+- **`MemorySystemEnv`**: thread-safe (`Send + Sync`), backed by an internal `Mutex` with poison recovery. Listener callbacks are cloned and invoked *after* releasing the lock, so listeners may safely read `mem.theme()` or `mem.locale()` without deadlocking.
+- **Apple (`NativeSystemEnv` / `AppleSystemEnvHost`)**: `nv_system_env_apple_get_theme` reads directly when called on the main thread or in a headless macOS CLI process where `NSApp == nil`; otherwise it synchronously dispatches to the main queue (`dispatch_sync(dispatch_get_main_queue(), ...)`). Locale reads use `NSLocale.autoupdatingCurrentLocale` and are safe from any thread.
+- **Windows (`NativeSystemEnv` / `windows/Core.cpp`)**: registry, `SystemParametersInfoW`, DWM, and `GetDpiForSystem` calls are safe from any thread. Passing an `HWND` in the C++ host queries per-window DPI via `GetDpiForWindow`.
+- **Linux (`NativeSystemEnv` / `gtk/Core.cpp` / `qt/Core.cpp`)**: `NativeSystemEnv` queries the XDG Desktop Portal over D-Bus (when built with `gio-2.0`) or falls back to environment variables and `settings.ini`. The GTK4 and Qt6 C++ hosts sample toolkit state on the UI thread and cache snapshots for cross-thread reads.
+- **Web (`nativeview-system-env-web`)**: runs on the browser main thread (`wasm32`). Dropping `SystemEnvObservation` immediately unsubscribes its JS event listeners before freeing the Rust callback.
+
+## Platform Nuances & Binding Boundaries
+
+<Callout kind="info" title="Honest platform limits">
+Fields that an OS or browser does not expose fall back to documented defaults rather than failing the whole snapshot query.
+</Callout>
+
+- **Web (`nativeview-system-env-web` / `@nativeview/system-env`)**: Browsers do not expose the OS accent color, so `accent_rgba` defaults to `#007AFF`. Contrast checks both `(prefers-contrast: more)` and `(forced-colors: active)`. On Safari, font scaling measures `-apple-system-body` Dynamic Type (17px base on iOS/iPadOS, 13px base on macOS); other browsers measure a hidden `1em` DOM probe. Live DPR changes are tracked with a re-armed `(resolution: <dpr>dppx)` media query plus a `resize` fallback for emulated DPR.
+- **Android (`AndroidSystemEnvHost`)**: `contrast` uses `UiModeManager.contrast >= 0.5` on Android 14+ (API 34) and reports `Standard` on older API levels. `reduced_motion` is `true` when `Settings.Global.ANIMATOR_DURATION_SCALE == 0.0`. `reduced_transparency` is always `false`. Live updates require forwarding `Activity.onConfigurationChanged` into `AndroidSystemEnvHost.onConfigurationChanged`.
+- **Windows**: `LocaleSnapshot.timezone` is populated from `GetDynamicTimeZoneInformation().TimeZoneKeyName` (Windows timezone IDs such as `"Pacific Standard Time"`), not IANA identifiers.
+- **Linux without `gio-2.0`**: When `pkg-config` cannot find `gio-2.0` at build time, `NativeSystemEnv` still compiles and returns `Dark` if `GTK_THEME` contains `"dark"` (case-insensitive), `contrast: Standard`, `reduced_motion: false`, `reduced_transparency: false`, default accent `#3584E4`, text scale from `NV_TEXT_SCALE` / `GTK_TEXT_SCALE` / `gtk-3.0/settings.ini`, and `scale_factor_x100: 100`.
+- **Dart / Flutter (`nativeview_system_env_dart`)**: `PlatformSystemEnvProvider` probes `Platform.localeName` and `DateTime.now().timeZoneName`, leaving theme fields at configurable defaults. For real Flutter apps, implement `SystemEnvSnapshotProvider` backed by `MediaQuery` / `PlatformDispatcher` and pass it to `DartSystemEnvHost`.
+- **JavaScript / TypeScript (`packages/modules/system-env/js`)**: Exports generated TypeScript types alongside `createSystemEnvHost` from `web/js/host.js` for non-Rust browser embedders.

@@ -1,0 +1,185 @@
+---
+title: "Setup & Embedding in view!"
+description: "Add nativeview-webview to your app, bind a WebView session to a view! node, check capabilities, and wire platform hosts."
+order: 1
+---
+
+# Setup & Embedding in `view!`
+
+`nativeview-webview` separates **presentation** from **control**:
+
+- The `WebView` table (`nv.web_view`) attaches an existing `session_id` to a layout node in `NodeStore` and controls `scrollable` and SSR-only `initial_url`.
+- `DirectWebViewClient` creates sessions, navigates, loads HTML, posts messages, and evaluates JavaScript.
+
+## 1. Add the Dependency
+
+Add `nativeview-webview` to your app crate's `Cargo.toml`. When targeting Web (WASM), also add `nativeview-webview-web` under a `wasm32` target dependency:
+
+```toml
+[dependencies]
+nativeview-webview = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-webview-web = { workspace = true }
+```
+
+`nativeview-webview` is a pure-Rust specification and test-backend crate with zero OS framework links, so hot-reloadable app libraries stay decoupled from native platform SDKs.
+
+## 2. Attach `WebView` to a `view!` Node
+
+Write the `WebView` table onto a layout `Node` using `table_effect`. Keep `session_id` at `0` until a session is created; once `client.create_session(...)` returns a non-zero `session_id`, updating the signal binds the live OS WebView (or `<iframe>` on Web) to that node.
+
+```rust,ignore
+use nativeview_app::{use_direct_event, use_direct_host};
+use nativeview_reactive::SharedSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{component, table_effect, view, View};
+use nativeview_webview::{
+    DirectWebViewClient, WebView, WebViewConfig, WebViewDirectEvent,
+    EVENT_ERROR, EVENT_LOAD_END, EVENT_LOAD_START, EVENT_MESSAGE,
+    NV_MOD_WEB_VIEW_SERVICE_ID,
+};
+use std::sync::Arc;
+
+#[component]
+pub fn EmbeddedDocsView() -> impl View {
+    let host = use_direct_host();
+    let session_id = SharedSignal::new(0u32);
+    let snap = session_id.subscribe();
+
+    // Subscribe to host push events for this surface.
+    for event_id in [EVENT_LOAD_START, EVENT_LOAD_END, EVENT_ERROR, EVENT_MESSAGE] {
+        use_direct_event(NV_MOD_WEB_VIEW_SERVICE_ID, event_id, move |payload| {
+            if let Some(event) = WebViewDirectEvent::read_direct(event_id, payload) {
+                match event {
+                    WebViewDirectEvent::LoadEnd { url, .. } => {
+                        let _ = url;
+                    }
+                    WebViewDirectEvent::Error { code, message, .. } => {
+                        let _ = (code, message);
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    // Bind the `nv.web_view` presentation table to a layout node.
+    let snap_table = snap.clone();
+    let webview_modifier = table_effect(
+        move || snap_table.with(|sid| *sid),
+        move |tx, node, &sid| {
+            tx.edit::<WebView>(node)
+                .session_id(sid)
+                .scrollable(true)
+                .initial_url("https://nativeview.org/docs");
+        },
+    );
+
+    // Resolve `DirectWebViewClient` from `host` inside a button handler or effect:
+    let _resolve = move || -> Option<DirectWebViewClient> {
+        let env = host.peek_env()?;
+        // SAFETY: `env` stays valid while the host remains bound to this surface.
+        unsafe { DirectWebViewClient::from_env(env, Arc::clone(host.local_async())) }
+    };
+
+    view! {
+        Node(
+            test_id: "docs-webview",
+            with: webview_modifier,
+            style: TypedStyle::col().width_pct(100.0).height_px(480.0),
+        )
+    }
+}
+```
+
+### `WebView` Table Fields
+
+| Field | Type | Default | Role |
+| :--- | :--- | :--- | :--- |
+| `session_id` | `u32` | `0` | Links the node to a live session created via `create_session`. `0` means unbound. |
+| `scrollable` | `bool` | `true` | Enables or disables scrolling on the embedded view (`scrolling="no"` on Web when `false`). |
+| `initial_url` | `Str` | `""` | SSR / `session_id == 0` bootstrap URL only. Once `session_id != 0`, navigation is driven exclusively by `DirectWebViewClient`. |
+
+You can also inspect or mutate the `WebView` table directly in `NodeStore`:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_webview::WebView;
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let node = tx.create();
+tx.set_children(NodeId::ROOT, &[node]);
+tx.edit::<WebView>(node)
+    .session_id(0)
+    .scrollable(true)
+    .initial_url("https://example.com");
+let mut changes = ChangeSet::default();
+tx.commit_into(&mut changes);
+
+let row = store.try_row::<WebView>(node).expect("WebView row");
+assert_eq!(row.session_id(), 0);
+assert!(row.scrollable());
+assert_eq!(row.initial_url(), "https://example.com");
+```
+
+## 3. Check Host Capabilities at Runtime
+
+Capability flags are returned as an 8-byte `WebViewCapabilities` value with zero heap allocations. Query them once the host binds so your UI adapts cleanly on platforms with restricted engines (such as sandboxed browser iframes or tvOS/watchOS):
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_webview::{box_web_view_host_ops, DirectWebViewClient, MemoryWebView};
+
+let ops = box_web_view_host_ops(Arc::new(MemoryWebView::new()));
+let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("WebView client");
+
+let caps = client.capabilities().expect("query capabilities");
+if !caps.supported {
+    // Render a fallback message or open an external link.
+}
+let show_history_buttons = caps.supports_history_query;
+let show_eval_console = caps.supports_evaluate_script;
+assert!(show_history_buttons && show_eval_console);
+```
+
+## 4. Platform Host Wiring
+
+Native host shells register the WebView backend automatically via package metadata. When writing a custom host shell or Web WASM entrypoint, wire the platform leaf as follows:
+
+<Tabs>
+  <Tab label="Web (WASM)">
+On `wasm32`, register `WebViewWebSystem` on `WebBackend` via `install_webview_web` and wire `web_web_view()`, `web_web_view_host_ops(...)`, and `subscribe_web_web_view(...)` into your `WebDirectState`:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn install_web_host(backend: &mut nativeview_backend_web::WebBackend) {
+    nativeview_webview_web::install_webview_web(backend);
+}
+```
+
+During SSR, `WebViewWebSystem` renders `<iframe sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" src="...">` from `initial_url` when `session_id == 0`. On client hydration, `commit_node` never overwrites `src` directly; instead it dispatches a bubbling `nvwebview` event so the JS host adopts matching SSR content without reloading the iframe.
+  </Tab>
+  <Tab label="iOS & macOS">
+Link `nv::webview_view_apple` (C++/ObjC host `AppleWebViewHost` + `make_webview_table_plugin`) or use the SwiftUI overlay package in `packages/modules/webview/swiftui/`. All `WKWebView` operations are dispatched synchronously to the main thread inside the Objective-C core.
+  </Tab>
+  <Tab label="Android">
+Instantiate `AndroidWebViewHost(context, eventSink)` from `io.github.nativeview.webview` and attach the `nv.web_view` component adapter (`Component.kt`). Ensure your app manifest declares `<uses-permission android:name="android.permission.INTERNET" />` when loading remote `https://` URLs.
+  </Tab>
+  <Tab label="Windows, GTK & Qt">
+- **Windows**: Link `nv::webview_windows` (`WinWebViewHost` + `make_webview_component`). Requires Microsoft Edge WebView2 Runtime (`WebView2Loader.dll`) at runtime; if absent, `capabilities().supported` is `false`.
+- **Linux (GTK4)**: Link `nv::webview_gtk` (`GtkWebViewHost` + `make_webview_component`) built with WebKitGTK 6.0 (`NV_HAS_WEBKITGTK`).
+- **Linux (Qt 6)**: Link `nv::webview_qt` (`QtWebViewHost` + `make_webview_component`) built with Qt 6 WebEngineWidgets (`NV_HAS_QT_WEBENGINE`).
+  </Tab>
+  <Tab label="Dart & Flutter">
+Import `package:nativeview_webview_flutter/nativeview_webview_flutter.dart` for `NvWebViewTableOverlay` and `FlutterWebViewChannelBackend`, or `package:nativeview_webview_dart/nativeview_webview_dart.dart` (and `web.dart` on `dart2js`/Flutter Web) for pure-Dart host bindings.
+  </Tab>
+</Tabs>
+
+## Next Steps
+
+- [Sessions, Navigation & History](/modules/webview/navigation-and-lifecycle) — manage session lifecycle, history, inline HTML, and push events.
+- [JavaScript Bridge & Messaging](/modules/webview/javascript-bridge) — exchange messages and evaluate scripts.

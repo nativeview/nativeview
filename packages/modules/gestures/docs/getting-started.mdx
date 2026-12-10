@@ -1,0 +1,198 @@
+---
+title: "Quickstart & View Authoring"
+description: "Install nativeview-gestures, attach gestures in view!, configure OS thresholds and touch-action, or compile low-level NodeGestures graphs."
+order: 1
+---
+
+# Quickstart & View Authoring
+
+## Cargo Features
+
+Add `nativeview-gestures` to `Cargo.toml` with the features your layer needs:
+
+```toml
+[dependencies]
+# Core specs, compiler, engine, events, and custom recognizers only:
+nativeview-gestures = { version = "0.1" }
+
+# For view! authoring (NodeGestureExt, Gesture callbacks, automatic touch-action):
+nativeview-gestures = { version = "0.1", features = ["view"] }
+
+# For host scenes using LaidOutScene (RuntimeGestureEngine, install_gestures):
+nativeview-gestures = { version = "0.1", features = ["layout"] }
+```
+
+Web hosts additionally depend on `nativeview-gestures-web` under `#[cfg(target_arch = "wasm32")]` (covered in [Platform Setup & Headless Testing](/modules/gestures/testing-and-platforms)).
+
+## Attaching Gestures in `view!`
+
+With the `view` feature enabled, import `nativeview_gestures::view::{Gesture, NodeGestureExt}` to attach gestures to `Node` and `LeafNode` either as `view!` named arguments or as builder methods.
+
+### Shorthands
+
+`NodeGestureExt` provides single-purpose shorthands for common interactions:
+
+| Shorthand | Fires On | Priority |
+| :--- | :--- | :--- |
+| `on_double_tap(f)` | `End` (`TapEvent`) | `gesture` (default) |
+| `on_long_press(f)` | `Start` / `Active` (`LongPressEvent`) | `gesture` (default) |
+| `on_pan(f)` / `on_pan_with(PanConfig, f)` | `Start`, `Update`, `End` (`PanEvent`; inspect `e.common.phase`) | `gesture` (default) |
+| `on_swipe(SwipeDirection, f)` | `End` (`SwipeEvent`) | `gesture` (default) |
+| `on_pinch(f)` | `Start`, `Update`, `End` (`PinchEvent`) | `simultaneous_gesture` |
+| `on_rotate(f)` | `Start`, `Update`, `End` (`RotateEvent`) | `simultaneous_gesture` |
+
+`on_pinch` and `on_rotate` attach as `simultaneous_gesture`, so adding both to a node lets them run together without extra wiring.
+
+### Typed `Gesture` Callbacks
+
+Use `Gesture` constructors (`tap`, `double_tap`, `long_press`, `pan`, `pan_horizontal`, `pan_vertical`, `swipe`, `pinch`, `rotate`, `manual`, `custom`) when you need full lifecycle callbacks or configuration:
+
+- `on_begin`: first contact down (recognizer entered `Began`).
+- `on_start` (alias `on_activate`): recognizer won arbitration and activated.
+- `on_update`: each subsequent pointer or trackpad sample while active.
+- `on_end`: recognizer completed normally.
+- `on_cancel`: recognizer was cancelled after activating (for example, by a higher-priority gesture or OS interruption).
+- `on_finalize(completed: bool)`: always runs when a recognizer leaves `Began` or `Active` (`true` after `End`; `false` after `Failed`, `Cancelled`, or node unmount mid-gesture).
+
+<Callout kind="info">
+The activating event (`on_start`) already carries the gesture's value. A short trackpad pinch can activate and end without an intermediate `on_update`, so apply transform state in `on_start`, `on_update`, and `on_end`, then commit or reset in `on_finalize`.
+</Callout>
+
+```rust
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_reactive::Signal;
+use nativeview_view::{Node, ReactiveSurface, view};
+
+fn main() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let scale = Signal::new(1.0f32);
+        let angle = Signal::new(0.0f32);
+        let offset = Signal::new((0.0f32, 0.0f32));
+
+        let taps = Gesture::exclusive(
+            Gesture::double_tap().on_end(move |_| {
+                scale.set(1.0);
+                angle.set(0.0);
+                offset.set((0.0, 0.0));
+            }),
+            Gesture::tap().on_end(|_| println!("toggle HUD")),
+        );
+
+        let transform = Gesture::simultaneous3(
+            Gesture::pinch()
+                .on_start(move |e| scale.set(e.scale))
+                .on_update(move |e| scale.set(e.scale))
+                .on_end(move |e| scale.set(e.scale)),
+            Gesture::rotate()
+                .on_start(move |e| angle.set(e.rotation_rad))
+                .on_update(move |e| angle.set(e.rotation_rad))
+                .on_end(move |e| angle.set(e.rotation_rad)),
+            Gesture::pan()
+                .on_start(move |e| offset.set((e.translation_x, e.translation_y)))
+                .on_update(move |e| offset.set((e.translation_x, e.translation_y)))
+                .on_end(move |e| offset.set((e.translation_x, e.translation_y))),
+        );
+
+        view! {
+            Node(gesture: taps, simultaneous_gesture: transform) {}
+        }
+    });
+
+    surface.reconcile(FrameId(1));
+}
+```
+
+Every gesture modifier on a node merges into its single `nv.gesture` row. Adding or removing a gesture dynamically while another gesture on the same node is running replaces the node's graph, cancels the running gesture, and calls its `on_finalize(false)`.
+
+## Configuration, OS Defaults, and Pointer Filters
+
+Numeric thresholds set to `0` (or `0.0`) inherit the live OS setting from `NvGestureSettings`:
+
+- **Touch slop**: `8 dp` (`4 px` for mouse drag slop)
+- **Long-press duration**: `500 ms`
+- **Double-tap window**: `300 ms`
+- **Tap press duration**: `500 ms` (`TapConfig::DEFAULT_MAX_DURATION_MS`) and multi-tap spacing `40 dp` (`TapConfig::DEFAULT_SPACING_DP`)
+- **Swipe release velocity**: `300 dp/s`
+
+Every recognizer except `PinchConfig` and `RotateConfig` accepts a `PointerFilter` via builder methods (`pointer_kinds`, `buttons`, `min_pointers`, `max_pointers`):
+
+- `PointerKinds`: `MOUSE`, `PEN`, `TOUCH` (default: `PointerKinds::ALL`).
+- `ButtonMask`: `PRIMARY`, `AUXILIARY`, `SECONDARY` (default: `ButtonMask::PRIMARY`; touch contacts always qualify as primary).
+- `min_pointers` / `max_pointers`: valid range `1..=10` (default: `1..=10`).
+
+`PanConfig` also accepts `OffsetRange` bounds (`active_offset_x/y`, `fail_offset_x/y`) from either `OffsetRange::symmetric(d)`, an inclusive range (`-12.0..=12.0`), or a single `f32` (`p >= 0.0` means `(-inf, p]`; `p < 0.0` means `[p, inf)`).
+
+```rust
+use nativeview_gestures::{ButtonMask, PointerKinds};
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+fn main() {
+    let canvas_pan = Node::new().gesture(
+        Gesture::pan()
+            .pointer_kinds(PointerKinds::MOUSE | PointerKinds::PEN)
+            .buttons(ButtonMask::AUXILIARY)
+            .active_offset_x(-8.0..=8.0)
+            .fail_offset_y(-6.0..=6.0)
+            .on_update(|e| println!("dx={} dy={}", e.delta_x, e.delta_y)),
+    );
+    let _ = canvas_pan;
+}
+```
+
+## Automatic `touch-action` Derivation
+
+When you attach gestures in `view!`, the surface writes the minimal `Interaction::TOUCH_ACTION` value derived by `derived_touch_action(flags)` so native scroll views and browsers keep scrolling along unclaimed axes:
+
+| Gestures on Node | Derived `TouchAction` |
+| :--- | :--- |
+| Horizontal pan or swipe only | `TouchAction::PAN_Y` (vertical scroll stays native) |
+| Vertical pan or swipe only | `TouchAction::PAN_X` (horizontal scroll stays native) |
+| Both axes, pinch, rotate, or manual | `TouchAction::NONE` |
+| Taps or long press only | `TouchAction::MANIPULATION` (disables double-tap zoom) |
+| No recognizers | `TouchAction::AUTO` |
+
+If your app sets `Interaction::TOUCH_ACTION` explicitly or calls `.manual_touch_action()` on the node, your explicit setting always wins and `nativeview-gestures` does not overwrite it.
+
+## Low-Level `NodeStore` Authoring
+
+When building scenes directly against `NodeStore` (without the `view` feature), construct a `NodeGestures` builder, call `.compile()`, handle `GraphError`, and write the compiled `GestureTableValue` into a transaction:
+
+```rust
+use nativeview_gestures::{
+    GestureSpec, GraphError, NodeGestures, OffsetRange, PanConfig, TapConfig,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() -> Result<(), GraphError> {
+    let row_gestures = NodeGestures::new()
+        .gesture(GestureSpec::exclusive([
+            GestureSpec::tap(TapConfig::new().count(2)),
+            GestureSpec::tap(TapConfig::new()),
+        ]))
+        .simultaneous_gesture(
+            PanConfig::new()
+                .active_offset_x(OffsetRange::symmetric(12.0))
+                .fail_offset_y(OffsetRange::symmetric(6.0)),
+        )
+        .compile()?;
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let row = tx.create();
+    tx.set_children(NodeId::ROOT, &[row]);
+    row_gestures.write(&mut tx, row);
+    tx.commit_into(&mut ChangeSet::default());
+
+    // Invalid graphs return typed GraphError variants rather than panicking:
+    assert_eq!(NodeGestures::new().compile(), Err(GraphError::Empty));
+    assert_eq!(
+        GestureSpec::pan(PanConfig::new().min_pointers(0)).compile(),
+        Err(GraphError::InvalidRecognizer { slot: 0 })
+    );
+    Ok(())
+}
+```
+
+`GraphError` variants: `Empty`, `EmptyGroup`, `TooManyLeaves` (`> 16`), `TooManyGroups` (`> 16`), `TooManyRelations` (`> 16`), and `InvalidRecognizer { slot }` (for example `min_pointers == 0`, `min_pointers > max_pointers`, `max_pointers > 10`, or `NaN` thresholds).

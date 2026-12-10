@@ -1,0 +1,187 @@
+---
+title: "Springs, Transitions & Keyframes"
+description: "Feature flags, declarative transitions, spring specs, keyframes, starting poses, scroll-driven animations, MotionValues, drag, and timelines."
+order: 1
+---
+
+# Springs, Transitions & Keyframes
+
+## Installation & Feature Flags
+
+Add `nativeview-motion` to your `Cargo.toml` and enable the integration layers you use:
+
+```toml
+[dependencies]
+nativeview-motion = { version = "0.1", features = ["view", "style", "gestures"] }
+```
+
+- **Default (no features)**: `MotionClock`, `SpringSpec`, `SpringState`, `TransitionSpec`, `AnimationSpec`, `MotionPose`, `ScrollAnimationSpec`, `MotionValues`, `ProjectionEngine`, `DragConfig`, `DragController`, `Timeline`, and `install_tick_hooks`.
+- **`style`**: `TypedStyleMotionExt`, `MotionStyleSpec`, and `register_motion_style_hook()` so `nativeview-style` transition/animation utilities lower into `nv.motion`.
+- **`view`**: `NodeMotionExt` modifiers on `nativeview_view::Node` (`.transition`, `.spring_transition`, `.animate`, `.starting_pose`, `.scroll_animation`, `.motion_*`, `.entering`, `.exiting`, `.layout*`, `.layout_id*`), `Presence`, `LayoutGroup`, and the `use_motion_value` hook family.
+- **`gestures`**: `DragController::handle_pan`, `EdgeSwipeScrubConfig` / `EdgeSwipeScrubController`, and (with `view`) `.drag(...)` / `.edge_swipe_scrub(...)` modifiers wired to `nativeview-gestures`.
+
+## Declarative Transitions & Springs
+
+Attach `TransitionSpec`s to a node with `.transition(...)` or `.spring_transition(...)` (or `write_transitions` on a `NodeStore` transaction). When a visual channel changes on a later commit, the active driver interpolates from the currently painted value and preserves spring velocity across mid-flight retargets.
+
+`SpringSpec` provides four const presets—`SpringSpec::snappy()`, `SpringSpec::gentle()`, `SpringSpec::bouncy()`, and `SpringSpec::stiff()`—as well as `SpringSpec::new(stiffness, damping, mass)`, `SpringSpec::from_damping_ratio(ratio, response_s)`, and `SpringSpec::from_duration_bounce(duration_s, bounce)`.
+
+```rust
+# #[cfg(feature = "view")]
+# fn main() {
+use nativeview_motion::{
+    EasingCurve, NodeMotionExt, SpringSpec, TransitionProperty, TransitionSpec, Transitions,
+};
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    let custom_transitions = Transitions::new([
+        TransitionSpec::new(TransitionProperty::Opacity, 180)
+            .easing(EasingCurve::EaseOut),
+        TransitionSpec::spring(TransitionProperty::Transform, SpringSpec::snappy())
+            .delay_ms(20),
+    ]);
+
+    Node::new()
+        .child(Node::new().transition(custom_transitions))
+        .child(Node::new().spring_transition(SpringSpec::gentle()))
+});
+# }
+# #[cfg(not(feature = "view"))]
+# fn main() {}
+```
+
+If you author transitions through `nativeview-style` (`TypedStyle`), call `register_motion_style_hook()` once during app startup (both `MotionDriver::new()` and `DeclarativeMotionTickHook::new()` call it automatically when `feature = "style"` is enabled).
+
+## Keyframes & Mount Starting Poses
+
+`AnimationSpec` describes CSS-compatible `@keyframes` animations with built-in presets (`AnimationSpec::spin()`, `pulse()`, `bounce()`, `ping()`) and custom `KeyframeStep` builders. Replacing a node's animation restarts it only when its `id` (`Key64`) changes.
+
+`StartingPose` (`MotionPose`) sets a node's initial frame on mount so its `Transitions` animate from that pose to its authored style:
+
+```rust
+use nativeview_motion::{
+    write_animations, write_starting_pose, write_transitions, AnimationDirection,
+    AnimationFillMode, AnimationSpec, KeyframeStep, MotionPose, ReducedMotionBehavior,
+    TransitionSpec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let breathe = AnimationSpec::new(
+        "breathe",
+        1200,
+        [
+            KeyframeStep::at(0.0).opacity(0.6).scale(0.96),
+            KeyframeStep::at(0.5).opacity(1.0).scale(1.04),
+            KeyframeStep::at(1.0).opacity(0.6).scale(0.96),
+        ],
+    )
+    .infinite()
+    .direction(AnimationDirection::Normal)
+    .fill_mode(AnimationFillMode::Both)
+    .reduced_motion(ReducedMotionBehavior::FadeOnly);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let spinner = tx.create();
+    let badge = tx.create();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[spinner, badge, card]);
+
+    write_animations(&mut tx, spinner, &[AnimationSpec::spin()]);
+    write_animations(&mut tx, badge, &[breathe]);
+    write_transitions(&mut tx, card, &[TransitionSpec::all(200)]);
+    write_starting_pose(&mut tx, card, Some(MotionPose::new().opacity(0.0)));
+    tx.commit_into(&mut ChangeSet::default());
+}
+```
+
+## Scroll-Driven Animations
+
+`ScrollAnimationSpec` maps scroll progress from a `ScrollTimelineSource` (`nearest_scroll` or `view` with a `ViewTimelineRange`) to a `ScrollDrivenProperty` (`Opacity`, `TranslateX`, `TranslateY`, `ScaleX`, `ScaleY`, `RotateDeg`, or `BorderRadius`):
+
+```rust
+use nativeview_motion::{
+    write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource,
+    ViewTimelineRange,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let fade_in_on_entry = ScrollAnimationSpec::from_to(
+        ScrollDrivenProperty::Opacity,
+        ScrollTimelineSource::view(false, ViewTimelineRange::Entry),
+        0.0,
+        1.0,
+    );
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let hero = tx.create();
+    tx.set_children(NodeId::ROOT, &[hero]);
+    write_scroll_animations(&mut tx, hero, &[fade_in_on_entry]);
+    tx.commit_into(&mut ChangeSet::default());
+}
+```
+
+## Zero-Rerender `MotionValue`s, Drag & Timelines
+
+When an animation updates every frame (a dragged slider, spring follower, or multi-step cascade), use `MotionValue` instead of re-rendering a reactive signal. Bind values directly to node channels with `.motion_x(...)`, `.motion_y(...)`, `.motion_scale(...)`, `.motion_scale_x(...)`, `.motion_scale_y(...)`, `.motion_rotate(...)`, `.motion_opacity(...)`, `.motion_radius(...)`, `.motion_bg(...)`, `.motion_border_color(...)`, or `.motion_text_color(...)`.
+
+Composable animation builders (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`, `with_clamp`) drive individual values or feed a `Timeline` with `stagger` delays:
+
+```rust
+# #[cfg(all(feature = "view", feature = "gestures"))]
+# fn main() {
+use nativeview_abi::ColorRgba;
+use nativeview_motion::value::{
+    use_derived_color, use_motion_value, with_spring, with_timing, ColorMapping, Extrapolation,
+};
+use nativeview_motion::{
+    DecaySpec, DragAxis, DragConfig, EasingCurve, NodeMotionExt, RubberBandSpec, SpringSpec,
+    StaggerFrom, Timeline,
+};
+use nativeview_view::{Node, ReactiveSurface};
+
+let _store = ReactiveSurface::render_to_store(|| {
+    let (x, y) = (use_motion_value(0.0), use_motion_value(0.0));
+    let knob = DragConfig::new()
+        .axis(DragAxis::X)
+        .bounds_x(0.0, 240.0)
+        .elastic(Some(RubberBandSpec::apple()))
+        .momentum(Some(DecaySpec::apple()))
+        .snap_points_x([0.0, 120.0, 240.0]);
+
+    let tint = use_derived_color(
+        x,
+        ColorMapping::interpolate(
+            &[0.0, 240.0],
+            &[ColorRgba::rgb(37, 99, 235), ColorRgba::rgb(16, 185, 129)],
+            Extrapolation::Clamp,
+        ),
+    );
+
+    let bars: Vec<_> = (0..4).map(|_| use_motion_value(0.25)).collect();
+    let timeline = Timeline::new()
+        .stagger_to(&bars, 60, StaggerFrom::First, |_| {
+            with_spring(1.0, SpringSpec::bouncy())
+        })
+        .wait(150)
+        .stagger_to(&bars, 40, StaggerFrom::Last, |_| {
+            with_timing(0.25, 300, EasingCurve::EaseInOut)
+        });
+    assert!(timeline.total_duration_ms() > 150 + 3 * 40 + 300);
+
+    let mut row = Node::new().child(Node::new().motion_bg(tint).drag(knob, x, y));
+    for &height in &bars {
+        row = row.child(Node::new().motion_scale_y(height));
+    }
+    row
+});
+# }
+# #[cfg(not(all(feature = "view", feature = "gestures")))]
+# fn main() {}
+```
+
+Call `timeline.play()` from an event handler to start the schedule, or `timeline.stop()` to freeze every value where it stands.

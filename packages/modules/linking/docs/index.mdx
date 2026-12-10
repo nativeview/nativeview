@@ -1,0 +1,91 @@
+---
+title: "Linking (nativeview-linking)"
+description: "Cross-platform external URL opening, incoming deep links, Universal Links and App Links, URL validation, and declarative nv.link hyperlinks for Native View Engine."
+order: 0
+---
+
+# Linking (`nativeview-linking`)
+
+`nativeview-linking` opens external URLs in the operating system's default handler, receives and queues incoming deep links (custom URL schemes, Universal Links, and Android App Links), validates URLs against a shared cross-language policy, and provides the declarative `Link` (`nv.link`) hyperlink table.
+
+Use `nativeview-linking` when your app needs to open web pages, `mailto:` / `tel:` links, or third-party app schemes; handle cold-start and runtime deep links; or attach hyperlink semantics (`<a>` on Web, drag-and-drop `text/uri-list` everywhere) to UI nodes.
+
+## 10-Second Quickstart
+
+Paste this into `fn main()` to validate URLs, open an external link, and drain an incoming deep link using the in-memory `MemoryLinking` backend (swap in the host's `DirectLinkingClient` or `NativeLinking` in production):
+
+```rust
+use nativeview_linking::{
+    is_safe_external_link_url, validate_linking_url, LinkingBackend, MemoryLinking,
+};
+
+fn main() {
+    // Shared URL validation across Rust, C/C++, Swift, Kotlin/Java, and Dart:
+    assert_eq!(validate_linking_url("  myapp://docs/42 \n").unwrap(), "myapp://docs/42");
+    assert!(is_safe_external_link_url("https://nativeview.org/docs"));
+    assert!(!is_safe_external_link_url("javascript:alert(1)"));
+
+    // Open an external URL and drain a queued incoming deep link:
+    let linking = MemoryLinking::new();
+    assert!(linking.can_open_url("https://nativeview.org/docs").unwrap());
+    linking.open_url("https://nativeview.org/docs").unwrap();
+    assert_eq!(linking.opened_urls(), vec!["https://nativeview.org/docs"]);
+
+    linking.enqueue_url("myapp://items/7").unwrap();
+    assert_eq!(
+        linking.take_pending_url().unwrap().as_deref(),
+        Some("myapp://items/7")
+    );
+}
+```
+
+## Capabilities
+
+- **External URL launching** (`open_url`, `can_open_url`) via each platform's native handler, rejecting malformed inputs and blocked schemes before reaching OS APIs.
+- **Incoming deep-link queue** (`take_pending_url`, `LinkingEvent::UrlReceived`): bounded 16-entry FIFO (`MAX_PENDING_URLS`) with per-surface targeting or broadcast (`BROADCAST_SURFACE = 0`), idempotent cold-start launch replay, and preservation across hot reloads.
+- **Single-source URL validation** (`validate_linking_url`, `validate_external_link_url`, `is_safe_external_link_url`): shared rules across Rust, C/ObjC, Swift, Java/Kotlin, and Dart leaves.
+- **Declarative hyperlinks** (`Link` / `nv.link` sparse table): attaches `href`, `LinkTarget`, and `LinkRel` to UI nodes, renders sanitized `<a href target rel>` elements on Web (`LinkWebSystem`), and supplies `text/uri-list` drag payloads (`LinkDragContributor`).
+- **Desktop single-instance forwarding** (opt-in `native` feature): intercepts `kAEGetURL` on macOS, `WM_COPYDATA` on Windows, and `AF_UNIX` sockets on Linux via `NativeLinking` and `OsDeepLinkHookGuard`.
+- **Headless testing**: deterministic in-memory `MemoryLinking` backend with no OS prompts or browser launches.
+
+## Supported Platforms
+
+Every platform leaf implements the same `LinkingBackend` contract and URL validation rules.
+
+| Platform | Outgoing URLs | Incoming Deep Links | Host Binding / Notes |
+| :--- | :--- | :--- | :--- |
+| **iOS** | `UIApplication.shared.open` / `canOpenURL` | `AppleLinkingHost` via `.onOpenURL`, `SceneDelegate`, or `AppDelegate` | Requires `LSApplicationQueriesSchemes` in `Info.plist` for `can_open_url` on custom schemes |
+| **macOS** | `NSWorkspace.shared.open` / `URLForApplicationToOpenURL` | `AppleLinkingHost` or `NativeLinking` (`kAEGetURL` Apple Event hook) | Pre-checks LaunchServices to avoid Finder alerts on unregistered schemes |
+| **Android** | `Intent.ACTION_VIEW` (`CATEGORY_BROWSABLE`) / `PackageManager.resolveActivity` | `ActivityLinking` (`onCreate`, `onNewIntent`, `onSaveInstanceState`, `onDestroy`) | Requires `<queries>` in `AndroidManifest.xml` on Android 11+ for `can_open_url` |
+| **Windows** | `ShellExecuteW` / `AssocQueryStringW` | `NativeLinking` (`WM_COPYDATA` `HWND_MESSAGE` single-instance listener) | Blocks local/shell/Office schemes and single-letter drive paths |
+| **Linux** | GIO `g_app_info_launch_default_for_uri` (`xdg-open` fallback) | `NativeLinking` (POSIX `AF_UNIX` single-instance listener in `$XDG_RUNTIME_DIR`) | Detects Flatpak / `GTK_USE_PORTAL=1` for sandboxed portal launching |
+| **Web (WASM)** | `window.open(url, "_blank", "noopener,noreferrer")` | Initial `location.href` captured once on module load before `history.pushState` | `open_url` allows only `http://`, `https://`, `mailto:`, and `tel:`; `LinkWebSystem` renders `<a>` |
+| **Flutter / Dart** | `LinkingPlatformAdapter` (bound by the host) | `DartLinkingHost` / `WebLinkingHost` (`handleIncomingUrl`, `deliverLaunchUrl`) | Defaults to `UnsupportedLinkingAdapter` until a platform URL launcher adapter is supplied |
+| **Qt / C++** | OS `LinkingHostBase` (`AppleLinkingHost`, `WinLinkingHost`, `LinuxLinkingHost`) | `QtFileOpenBridge` forwards `QEvent::FileOpen` into `LinkingHostBase` | Pure-Qt event filter over the canonical OS C++ host |
+| **Headless / Tests** | `MemoryLinking` (records `opened_urls()`) | `enqueue_url` / `enqueue_launch_url` | Default schemes: `https`, `http`, `mailto`, `nv` |
+
+<Callout kind="info" title="Host vs. App Dependency Boundary">
+  Keep the default `spec` feature in app crates and hot-reloadable dynamic libraries. Enable the `native` feature only in host binaries that directly link the macOS/iOS, Windows, or Linux C/ObjC cores.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/linking/getting-started"
+    description="Add the crate, open external URLs, drain deep links, validate schemes, use the nv.link table, and handle status errors."
+  />
+  <Card
+    title="Deep Links & Universal Links"
+    href="/modules/linking/deep-links-and-universal-links"
+    description="Configure custom URL schemes, iOS Universal Links, Android App Links, desktop single-instance forwarding, and route dispatch."
+  />
+  <Card
+    title="Testing & Platform Setup"
+    href="/modules/linking/testing-and-platforms"
+    description="Write headless tests with MemoryLinking and PendingUrlQueue, review platform caveats, and troubleshoot common issues."
+  />
+</Cards>
+
+A runnable cross-platform showcase app lives in `packages/modules/linking/example/`.

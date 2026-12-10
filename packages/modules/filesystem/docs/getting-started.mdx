@@ -1,0 +1,160 @@
+---
+title: "Getting Started"
+description: "Install nativeview-filesystem, resolve OS standard directories, read and write app files, wire DirectFilesystemClient in view! apps, and handle errors."
+order: 1
+---
+
+# Getting Started
+
+This guide covers adding `nativeview-filesystem`, resolving standard OS directories, writing files inside your app's directory, wiring the client into a `view!` app or single-binary host, and matching error variants.
+
+## 1. Add the Dependency
+
+```toml
+[dependencies]
+# Default (`spec` feature only): client types, traits, MemoryFilesystem, and StandardPathAssetSource.
+nativeview-filesystem = "0.1"
+```
+
+### Feature Flags
+
+- **`spec`** *(default)*: Provides `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`, `FilesystemBackend`, `FilesystemAsyncBackend`, `DirectFilesystemClient`, `FilesystemService`, `MemoryFilesystem`, and `StandardPathAssetSource`. Links no OS frameworks.
+- **`native`** *(opt-in)*: Compiles and links the per-OS C/Objective-C core (AppKit/UIKit on Apple, Win32/COM on Windows, GIO XDG Portal on Linux) and enables `NativeFilesystem` and `native_standard_path`.
+
+<Callout kind="warning" title="Hot-reloadable app libraries">
+Keep the `native` feature disabled in dynamically loaded app dylibs. Enable `native` only in host binaries, standalone desktop CLIs, or OS integration tests so only the host process links platform frameworks.
+</Callout>
+
+## 2. Resolve OS Standard Directories
+
+`StandardPathKind` defines six directory categories:
+
+| Variant | Typical Purpose |
+| :--- | :--- |
+| `StandardPathKind::Data` | Persistent application data (databases, user state) |
+| `StandardPathKind::Cache` | Regenerable cached files the OS may reclaim |
+| `StandardPathKind::Config` | Application configuration and preferences |
+| `StandardPathKind::Temp` | Short-lived temporary files |
+| `StandardPathKind::Documents` | User-visible documents folder |
+| `StandardPathKind::Downloads` | User downloads folder (`Unsupported` on iOS) |
+
+Always append your own application directory segment (such as your bundle ID or crate name) under `Data`, `Cache`, or `Config` instead of writing directly into the shared OS root.
+
+When the `native` feature is enabled, you can resolve paths directly with `native_standard_path` or `NativeFilesystem::new()`:
+
+```rust
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+{
+    use std::path::PathBuf;
+    use nativeview_filesystem::{native_standard_path, StandardPathKind};
+
+    let cache_root = native_standard_path(StandardPathKind::Cache)
+        .expect("resolve OS cache directory");
+    let app_cache = PathBuf::from(cache_root).join("com.example.notes");
+    assert!(!app_cache.as_os_str().is_empty());
+}
+```
+
+## 3. Read and Write Files Under a Resolved Directory
+
+`nativeview-filesystem` resolves paths and runs OS dialogs; for ordinary file I/O on local paths, use `std::fs`:
+
+```rust
+use std::path::PathBuf;
+use nativeview_filesystem::{FilesystemBackend, MemoryFilesystem, StandardPathKind};
+
+let temp_root = std::env::temp_dir().join(format!("nv_fs_doc_{}", std::process::id()));
+let fs = MemoryFilesystem::new();
+fs.set_standard_path(StandardPathKind::Data, temp_root.to_string_lossy().into_owned());
+
+let data_dir = PathBuf::from(fs.standard_path(StandardPathKind::Data).unwrap())
+    .join("com.example.notes");
+std::fs::create_dir_all(&data_dir).unwrap();
+
+let note_path = data_dir.join("welcome.txt");
+std::fs::write(&note_path, b"hello from nativeview-filesystem").unwrap();
+assert_eq!(std::fs::read_to_string(&note_path).unwrap(), "hello from nativeview-filesystem");
+
+let _ = std::fs::remove_dir_all(&temp_root);
+```
+
+## 4. Wiring in an App
+
+<Tabs default="view! App (Direct-FFI Host)">
+  <Tab label="view! App (Direct-FFI Host)">
+
+Inside a `view!` component, obtain the bound `DirectFilesystemClient` from `use_direct_host()`. Both `FilesystemBackend` (for `standard_path`) and `FilesystemAsyncBackend` (for `pick_files` and `save_file`) are implemented on `DirectFilesystemClient`.
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_app::{use_direct_host, DirectHostHandle};
+use nativeview_filesystem::{
+    DirectFilesystemClient, FilesystemBackend as _, StandardPathKind,
+};
+
+fn resolve_client(host: &DirectHostHandle) -> Option<DirectFilesystemClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
+    unsafe { DirectFilesystemClient::from_env(env, Arc::clone(host.local_async())) }
+}
+
+// Inside a #[component] handler:
+let host = use_direct_host();
+if let Some(client) = resolve_client(&host) {
+    if let Ok(docs) = client.standard_path(StandardPathKind::Documents) {
+        // Use `docs`...
+        let _ = docs;
+    }
+}
+```
+
+  </Tab>
+  <Tab label="Single-Binary Host (ServiceSlots)">
+
+For single-binary apps and tests without an FFI host boundary, register a `FilesystemService` in `ServiceSlotsBuilder`:
+
+```rust
+use std::sync::Arc;
+use nativeview_filesystem::{
+    FilesystemService, MemoryFilesystem, StandardPathKind,
+};
+use nativeview_host_services::ServiceSlotsBuilder;
+
+let backend = Arc::new(MemoryFilesystem::new());
+let slots = ServiceSlotsBuilder::new()
+    .set::<FilesystemService>(Arc::new(FilesystemService::new(backend)))
+    .build();
+
+let fs = slots.get::<FilesystemService>().expect("filesystem slot registered");
+assert_eq!(fs.standard_path(StandardPathKind::Config).unwrap(), "/mem/config");
+```
+
+  </Tab>
+</Tabs>
+
+## 5. Handling Errors
+
+All `FilesystemBackend`, `FilesystemAsyncBackend`, `DirectFilesystemClient`, and `FilesystemService` methods return `Result<T, NvModStatus>`. Handle the variants your app can encounter:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_filesystem::{FilesystemBackend, MemoryFilesystem, StandardPathKind};
+
+fn describe_path_lookup(fs: &impl FilesystemBackend, kind: StandardPathKind) -> String {
+    match fs.standard_path(kind) {
+        Ok(path) => path,
+        Err(NvModStatus::Unsupported) => "not available on this platform".into(),
+        Err(NvModStatus::PermissionDenied) => "permission denied by OS".into(),
+        Err(NvModStatus::NotFound) => "directory not configured".into(),
+        Err(NvModStatus::InvalidArg) => "invalid directory kind".into(),
+        Err(NvModStatus::Cancelled) => "operation cancelled".into(),
+        Err(NvModStatus::IoError) => "OS I/O error".into(),
+        Err(other) => format!("unexpected status: {other:?}"),
+    }
+}
+
+let fs = MemoryFilesystem::new();
+assert_eq!(describe_path_lookup(&fs, StandardPathKind::Cache), "/mem/cache");
+```
+
+When calling `native_standard_path` directly (with the `native` feature), match on `nativeview_host_services::ServiceError` (`Unsupported`, `PermissionDenied`, `InvalidArg`, `Cancelled`, `IoError`). For `nv-path://` asset errors (`AssetError`), see [File Pickers & Sandboxed Assets](/modules/filesystem/pickers-and-sandboxing).

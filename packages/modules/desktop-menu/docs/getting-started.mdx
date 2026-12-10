@@ -1,0 +1,260 @@
+---
+title: "Getting Started & Menu Trees"
+description: "Add nativeview-desktop-menu, build validated menu trees with MenuBuilder, parse and match portable accelerators, attach app or window menu bars, and handle menu events."
+order: 1
+---
+
+# Getting Started & Menu Trees
+
+<Steps>
+  <Step title="Add the Dependency">
+
+Add `nativeview-desktop-menu` to your app crate:
+
+```toml
+[dependencies]
+nativeview-desktop-menu = { workspace = true }
+```
+
+The default `spec` feature provides the menu schema, `MenuBuilder`, `Accelerator`, `validate`, `DirectDesktopMenuClient`, and `MemoryDesktopMenu` without linking any OS frameworks.
+
+The OS implementation (`NativeDesktopMenu`) is behind the opt-in `native` feature and should only be enabled by host binaries (such as a custom desktop shell):
+
+```toml
+# Host binaries only:
+[dependencies]
+nativeview-desktop-menu = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Hot-reloadable app libraries">
+Build your app crate in its own `cargo build -p <your-app>` invocation. Building an app dylib together with a host binary or `--workspace` unifies Cargo features and links the native OS core into the app library as well.
+</Callout>
+
+  </Step>
+  <Step title="Obtain a Client">
+
+Inside a `view!` component, read the host handle with `use_direct_host()` and construct a `DirectDesktopMenuClient`. It implements `DesktopMenuBackend` and returns `None` when no host is bound or the host does not expose desktop menus:
+
+```rust,ignore
+use std::sync::Arc;
+
+use nativeview_app::DirectHostHandle;
+use nativeview_desktop_menu::DirectDesktopMenuClient;
+
+pub fn desktop_menu_client(host: &DirectHostHandle) -> Option<DirectDesktopMenuClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` stays valid until the host unbinds.
+    unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(host.local_async())) }
+}
+```
+
+In single-binary Rust setups or tests, you can also wrap any `DesktopMenuBackend` in `DesktopMenuService` inside `ServiceSlots`, or call `box_desktop_menu_host_ops` and `DirectDesktopMenuClient::from_owned_ops`.
+
+  </Step>
+  <Step title="Build a Menu Tree">
+
+`MenuBuilder` constructs a validated, topologically ordered `MenuTree` (parents always precede children) without manual `parent_id` bookkeeping. It supports actions, submenus, separators, checkboxes, mutually exclusive radio groups, and platform `PredefinedMenuRole` entries:
+
+```rust
+use nativeview_desktop_menu::{MenuBuilder, MenuItemKind, PredefinedMenuRole};
+
+let tree = MenuBuilder::new()
+    .submenu(1, "File", |m| {
+        m.action(10, "New", "CmdOrCtrl+N")
+            .action_enabled(11, "Save", "CmdOrCtrl+S", false)
+            .separator(12)
+            .checkbox(13, "Word Wrap", "Alt+Z", true)
+            .submenu(14, "Theme", |sub| {
+                sub.radio(15, "System", "", 1, true)
+                    .radio(16, "Dark", "", 1, false)
+                    .radio(17, "Light", "", 1, false)
+            })
+            .separator(18)
+            .predefined(19, PredefinedMenuRole::Quit)
+    })
+    .submenu(2, "Edit", |m| {
+        m.predefined(20, PredefinedMenuRole::Undo)
+            .predefined(21, PredefinedMenuRole::Redo)
+            .separator(22)
+            .predefined(23, PredefinedMenuRole::Cut)
+            .predefined(24, PredefinedMenuRole::Copy)
+            .predefined(25, PredefinedMenuRole::Paste)
+            .predefined(26, PredefinedMenuRole::SelectAll)
+    })
+    .build()
+    .expect("valid menu tree");
+
+assert_eq!(tree.items()[0].kind, MenuItemKind::Submenu);
+assert_eq!(tree.items()[0].parent_id, 0);
+assert_eq!(tree.items()[1].parent_id, 1);
+```
+
+### Predefined Roles
+
+`PredefinedMenuRole` maps standard OS menu items to native platform behavior (such as AppKit responder selectors on macOS):
+
+- Application: `About`, `Hide`, `HideOthers`, `ShowAll`, `Quit`
+- Editing: `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `SelectAll`
+- Window: `Minimize`, `Zoom`, `FullScreen`, `CloseWindow`
+- Custom items: `None` (used automatically by `action`, `checkbox`, `radio`, `separator`, and `submenu`)
+
+### Structural Limits
+
+`MenuBuilder::build` and every backend method validate the flat `Vec<MenuItemSpec>` before touching OS APIs (`validate_menu_items`):
+
+- At most `MAX_MENU_ITEMS` (`2048`) items per menu tree.
+- Nesting depth up to `MAX_MENU_DEPTH` (`16`), where root items are depth `1`.
+- Every `id` must be non-zero and unique within the table.
+- `parent_id` must be `0` (root) or refer to an earlier `MenuItemKind::Submenu` item.
+- `label` and `accelerator` strings must not contain interior NUL (`\0`) bytes.
+
+  </Step>
+  <Step title="Attach a Menu Bar and Patch Items">
+
+Always check `capabilities()` before calling `set_app_menu` or `set_window_menu`: macOS exposes an application-wide menu bar (`has_app_menu_bar`), while Windows and Qt 6 on Windows/Linux expose per-window menu bars (`has_window_menu_bar`).
+
+Once installed, update labels, enabled state, or checkmarks in place with `update_item` (`MenuItemPatch`) instead of rebuilding the whole menu tree:
+
+```rust
+use nativeview_desktop_menu::{
+    DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, MenuItemPatch,
+};
+
+let backend = MemoryDesktopMenu::new();
+let items = MenuBuilder::new()
+    .submenu(1, "File", |m| {
+        m.action_enabled(10, "Save", "CmdOrCtrl+S", false)
+            .checkbox(11, "Auto-Save", "", false)
+    })
+    .build_items()
+    .expect("valid menu");
+
+let caps = backend.capabilities().expect("capabilities");
+if caps.has_app_menu_bar {
+    backend.set_app_menu(items.clone()).expect("set app menu");
+} else if caps.has_window_menu_bar {
+    let surface_id = 1;
+    backend
+        .set_window_menu(surface_id, items)
+        .expect("set window menu");
+}
+
+// Enable Save and check Auto-Save without rebuilding the menu.
+backend
+    .update_item(MenuItemPatch {
+        item_id: 10,
+        label: Some("Save*".to_owned()),
+        enabled: Some(true),
+        checked: None,
+    })
+    .expect("patch Save");
+backend
+    .update_item(MenuItemPatch {
+        item_id: 11,
+        label: None,
+        enabled: None,
+        checked: Some(true),
+    })
+    .expect("patch Auto-Save");
+
+let menu = backend.app_menu();
+assert!(menu.iter().find(|i| i.id == 10).unwrap().enabled);
+assert!(menu.iter().find(|i| i.id == 11).unwrap().checked);
+```
+
+  </Step>
+  <Step title="Handle Menu Activation Events">
+
+Menu clicks arrive as `DesktopMenuEvent::MenuAction { source, surface_id, item_id }`. When decoding Direct-FFI push events from a host event sink, call `DesktopMenuEvent::read_direct(event_id, payload)`:
+
+```rust
+use nativeview_desktop_menu::{
+    DesktopMenuEvent, MenuEventSource, EVENT_MENU_ACTION,
+};
+
+fn handle_event(event: DesktopMenuEvent) -> &'static str {
+    match event {
+        DesktopMenuEvent::MenuAction {
+            source: MenuEventSource::AppMenuBar | MenuEventSource::WindowMenuBar,
+            item_id: 10,
+            ..
+        } => "save",
+        DesktopMenuEvent::MenuAction {
+            source: MenuEventSource::ContextMenu,
+            item_id,
+            ..
+        } if item_id == 200 => "inspect",
+        DesktopMenuEvent::MenuAction {
+            source: MenuEventSource::TrayMenu,
+            ..
+        } => "tray-action",
+        DesktopMenuEvent::ContextMenuClosed { .. } => "context-closed",
+        DesktopMenuEvent::TrayActivated { .. } => "tray-click",
+        DesktopMenuEvent::TrayAvailabilityChanged { .. } => "tray-availability",
+        _ => "other",
+    }
+}
+
+// Invalid or unknown payloads return None instead of panicking.
+assert_eq!(DesktopMenuEvent::read_direct(EVENT_MENU_ACTION, &[]), None);
+assert_eq!(
+    handle_event(DesktopMenuEvent::MenuAction {
+        source: MenuEventSource::AppMenuBar,
+        surface_id: 0,
+        item_id: 10,
+    }),
+    "save"
+);
+```
+
+  </Step>
+</Steps>
+
+## Keyboard Accelerators
+
+Use `Accelerator` to parse portable shortcut strings, format them for display in your UI, or match live key events with zero heap allocations.
+
+Supported modifier tokens (case-insensitive, separated by `+`):
+
+- `CmdOrCtrl` / `CommandOrControl` — resolves to <Kbd>⌘</Kbd> on macOS and <Kbd>Ctrl</Kbd> on Windows and Linux.
+- `Cmd` / `Command` / `Meta` / `Super`
+- `Ctrl` / `Control`
+- `Alt` / `Option`
+- `Shift`
+
+Keys include ASCII letters (`A`–`Z`), digits (`0`–`9`), DOM `KeyboardEvent.code` forms (`KeyS`, `Digit1`), function keys (`F1`–`F24`), navigation/editing keys (`Enter`/`Return`, `Escape`/`Esc`, `Tab`, `Space`, `Backspace`, `Delete`/`Del`, `Insert`/`Ins`, `Home`, `End`, `PageUp`, `PageDown`, `Up`/`Down`/`Left`/`Right`), and punctuation (`+` via trailing `++` or `Plus`, `-`/`Minus`, `,`/`Comma`, etc.).
+
+```rust
+use nativeview_desktop_menu::{Accelerator, AcceleratorPlatform};
+
+let save = Accelerator::parse("CmdOrCtrl+Shift+S").expect("valid accelerator");
+assert_eq!(save.format_for_platform(AcceleratorPlatform::MacOs), "⇧⌘S");
+assert_eq!(
+    save.format_for_platform(AcceleratorPlatform::Windows),
+    "Ctrl+Shift+S"
+);
+assert_eq!(
+    save.format_for_platform(AcceleratorPlatform::Linux),
+    "Ctrl+Shift+S"
+);
+
+// Zero-allocation matching against a live key event (key, ctrl, shift, alt, meta, platform):
+assert!(Accelerator::matches_str(
+    "CmdOrCtrl+Shift+S",
+    "KeyS",
+    false,
+    true,
+    false,
+    true,
+    AcceleratorPlatform::MacOs,
+));
+assert!(Accelerator::matches_str(
+    "CmdOrCtrl++",
+    "+",
+    true,
+    false,
+    false,
+    false,
+    AcceleratorPlatform::Linux,
+));
+```

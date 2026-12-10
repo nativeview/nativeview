@@ -1,0 +1,257 @@
+---
+title: "Elements, Forms & Streaming SSR"
+description: "Complete recipes for HtmlSemantics, HtmlInvoker, HtmlForm, HtmlFormControl, HtmlTableCell, HtmlDataAttrs, WebHtml, and StreamBoundary."
+order: 2
+---
+
+# Elements, Forms & Streaming SSR
+
+Each capability in `nativeview-web-html` is stored in a sparse `NodeStore` table so nodes pay zero memory when they do not use HTML5-specific fields.
+
+## Table Overview
+
+| Table | Wire Name | Purpose |
+| :--- | :--- | :--- |
+| `HtmlSemantics` | `nv.html.semantics` | Element tag override (`SemanticElement`), `open`, `closedby`, `popover`, `popovertargetaction`, `data_nv_open`. |
+| `HtmlInvoker` | `nv.html.invoker` | Declarative Invoker Commands (`popovertarget`, `commandfor`, `command`). |
+| `HtmlForm` | `nv.html.form` | Native `<form>` attributes (`action`, `target`, `name`, `method`, `enctype`, `novalidate`) and `HtmlFormEvent::Submit`. |
+| `HtmlFormControl` | `nv.html.form_control` | Form-associated button/control attributes (`name`, `form`, `value`, `formaction`, `button_type`, `formmethod`). |
+| `HtmlTableCell` | `nv.html.table_cell` | `<th>`/`<td>` attributes (`scope`, `colspan`, `rowspan`, `headers`, `abbr`). |
+| `HtmlDataAttrs` | `nv.html.data_attrs` | Custom `data-*` attribute pairs backed by `DataAttrList`. |
+| `WebHtml` | `nv.web_html` | Trusted inner-HTML fragment with a validated wrapper `tag`. |
+| `StreamBoundary` | `nv.stream_boundary` | Declarative Shadow DOM `data-nv-stream-slot`, `data-nv-suspense`, and `data-nv-slot-role`. |
+
+## Semantic Elements, Dialogs, Popovers & Invokers
+
+`SemanticElement` covers 32 structural HTML5 tags: landmarks (`Nav`, `Main`, `Article`, `Aside`, `Header`, `Footer`, `Section`), disclosures and overlays (`Dialog`, `Details`, `Summary`), forms and controls (`Form`, `Button`, `Label`), phrasing/code (`Paragraph`, `Span`, `Strong`, `Em`, `Strike`, `Code`, `Kbd`, `Br`, `Pre`), and tables (`Table`, `Caption`, `Colgroup`, `Col`, `Thead`, `Tbody`, `Tfoot`, `Tr`, `Th`, `Td`). Convert between enum and lowercase tag name with `as_html_tag()` and case-insensitive `SemanticElement::parse(...)`.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{
+    ClosedBy, HtmlInvoker, HtmlSemantics, PopoverAction, PopoverMode, SemanticElement,
+};
+
+fn main() {
+    assert_eq!(SemanticElement::Dialog.as_html_tag(), "dialog");
+    assert_eq!(SemanticElement::parse("  NAV "), Some(SemanticElement::Nav));
+    assert_eq!(SemanticElement::parse("marquee"), None);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let trigger = tx.create();
+    let dialog = tx.create();
+    let popover = tx.create();
+    tx.set_children(NodeId::ROOT, &[trigger, dialog, popover]);
+
+    tx.edit::<HtmlSemantics>(trigger)
+        .element(Some(SemanticElement::Button))
+        .popover_action(Some(PopoverAction::Toggle));
+    tx.edit::<HtmlInvoker>(trigger)
+        .command("show-modal")
+        .command_for("confirm-dialog")
+        .popover_target("help-popover");
+
+    tx.edit::<HtmlSemantics>(dialog)
+        .element(Some(SemanticElement::Dialog))
+        .closed_by(Some(ClosedBy::CloseRequest))
+        .open(true);
+
+    tx.edit::<HtmlSemantics>(popover)
+        .popover(Some(PopoverMode::Auto))
+        .data_nv_open(true);
+
+    tx.commit_into(&mut ChangeSet::default());
+
+    let trig = store.try_row::<HtmlInvoker>(trigger).expect("invoker");
+    assert_eq!(trig.command(), "show-modal");
+    assert_eq!(trig.command_for(), "confirm-dialog");
+    assert_eq!(
+        store.try_row::<HtmlSemantics>(popover).expect("popover").popover(),
+        Some(PopoverMode::Auto),
+    );
+}
+```
+
+### Live Browser Top-Layer Behavior (`nativeview-web-html-web`)
+
+- **`<dialog>` modality**: `HtmlSemanticsWebSystem` watches `Accessibility` and `Overlay` from `nativeview-tables`. When `Accessibility::modal` is `true` or `Overlay::layer == OverlayLayer::Modal`, it opens the dialog with `showModal()` (otherwise `show()`) after DOM placement so `:modal`, `::backdrop`, and `inert` stay intact. `Overlay::backdrop_color` is emitted as `--nv-backdrop:<color>;`.
+- **`[popover]` state**: `showPopover()` / `hidePopover()` tracks `OverlayFlags::OPEN` (when `Overlay` is attached) or `HtmlSemantics::data_nv_open`. Pure declarative popovers without `Overlay` or `data_nv_open` are preserved if the user opened them before hydration.
+- **Native close & emulated light dismiss**: Browser `close` and `toggle` (`newState === "closed"`) events bridge back to the app as `Custom { name: "close" }` and are swept ahead of keydown/focus events so focus recovery stays synchronized. Overlays whose HTML mode lacks native light dismiss (such as `PopoverMode::Manual` with light dismiss enabled, or `ClosedBy::Any` in browsers without `HTMLDialogElement.prototype.closedBy`) use a single capture `pointerdown` listener active only while such an overlay is open.
+
+## Native Forms & Submission Delegation
+
+Attach `HtmlForm` to a container node (realized as `<form>`) and `HtmlFormControl` to `<button>` controls. Listen for `HtmlFormEvent::Submit` on the form node; on live WASM DOM, `HtmlFormWebSystem` attaches a lazy root `submit` listener only while at least one listener is active, calls `preventDefault()`, and emits `HtmlFormEvent::Submit`.
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{
+    html_form_event, ButtonType, FormEnctype, FormMethod, HtmlForm, HtmlFormControl,
+    HtmlFormEvent, HtmlFormEventBufExt, HtmlSemantics, SemanticElement,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let form = tx.create();
+    let submit_btn = tx.create();
+    tx.set_children(NodeId::ROOT, &[form]);
+    tx.set_children(form, &[submit_btn]);
+
+    tx.edit::<HtmlForm>(form)
+        .action("/api/subscribe")
+        .method(Some(FormMethod::Post))
+        .enctype(Some(FormEnctype::UrlEncoded))
+        .name("newsletter")
+        .novalidate(true)
+        .listen(HtmlFormEvent::Submit);
+
+    tx.edit::<HtmlSemantics>(submit_btn)
+        .element(Some(SemanticElement::Button));
+    tx.edit::<HtmlFormControl>(submit_btn)
+        .name("intent")
+        .value("subscribe")
+        .button_type(Some(ButtonType::Submit))
+        .form_action("/api/subscribe-fast")
+        .form_method(Some(FormMethod::Post));
+
+    tx.commit_into(&mut ChangeSet::default());
+
+    let form_row = store.try_row::<HtmlForm>(form).expect("form");
+    assert_eq!(form_row.method(), Some(FormMethod::Post));
+    assert!(form_row.listeners().contains(HtmlFormEvent::Submit));
+
+    // Decode HtmlFormEvent::Submit from an EventBatchBuf.
+    let mut batch = EventBatchBuf::new();
+    batch.push_form_submit(SurfaceId::ROOT, form, TimestampUs(42), "email=a@example.com");
+    let ev = batch.as_validated().get(0).expect("submit event");
+    assert_eq!(html_form_event(&ev), Some(HtmlFormEvent::Submit));
+    assert_eq!(ev.text(), "email=a@example.com");
+}
+```
+
+- **Safe URL filtering**: `HtmlForm::action` and `HtmlFormControl::form_action` are checked with `is_safe_web_url`; unsafe schemes such as `javascript:` are omitted from both SSR and live DOM attributes.
+- **Pre-hydration replay**: `HtmlFormWebSystem` opts into `WebTableCaps::SUBMIT_TARGET`, so form submissions captured before WASM hydration finishes replay as `HtmlFormEvent::Submit` targeting the hydrated `<form>` node while still hydrating all form children normally.
+
+## Data Tables & Custom `data-*` Attributes
+
+`HtmlTableCell` stays separate from `HtmlSemantics` so non-table nodes remain compact. `colspan` and `rowspan` values of `0` or `1` are omitted from HTML output; values `> 1` emit `colspan="..."` / `rowspan="..."`.
+
+`HtmlDataAttrs` stores a flat `DataAttrList` resource (sorted and deduplicated by `DataAttrList::from_pairs`, capped at 256 pairs and 64 KiB per string). On Web, keys without a `data-` prefix automatically receive one (`"tier"` becomes `data-tier`), and every pair is validated with `is_safe_web_attr`.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{
+    DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let th = tx.create();
+    tx.set_children(NodeId::ROOT, &[th]);
+
+    tx.edit::<HtmlSemantics>(th).element(Some(SemanticElement::Th));
+    tx.edit::<HtmlTableCell>(th)
+        .scope(Some(HtmlCellScope::Col))
+        .colspan(2)
+        .abbr("Rev");
+
+    // Duplicate keys deduplicate during canonical sorting.
+    let attrs = DataAttrList::from_pairs(vec![
+        ("column".into(), "revenue".into()),
+        ("data-sort".into(), "asc".into()),
+        ("column".into(), "revenue".into()),
+    ]);
+    tx.edit::<HtmlDataAttrs>(th).entries(Some(&attrs));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let cell = store.try_row::<HtmlTableCell>(th).expect("cell");
+    assert_eq!(cell.scope(), Some(HtmlCellScope::Col));
+    assert_eq!(cell.colspan(), 2);
+
+    let view = store
+        .resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(th).unwrap().entries())
+        .expect("data attrs");
+    let pairs: Vec<(&str, &str)> = view.iter().collect();
+    assert_eq!(pairs, vec![("column", "revenue"), ("data-sort", "asc")]);
+}
+```
+
+## Trusted Raw HTML (`WebHtml` / `RawHtml`)
+
+<Callout kind="warning" title="Trusted Markup Only">
+`WebHtml::html` is emitted verbatim into SSR HTML and live DOM `Element::set_inner_html`. Never write unsanitized user input into `WebHtml::html` or `RawHtml::new(...)`; pass only static author-controlled markup or HTML sanitized through an allow-list sanitizer.
+</Callout>
+
+`WebHtml::tag` defaults to `"div"` when empty or rejected by `is_safe_custom_tag`. When using `feature = "view"`, `RawHtml` wraps `LeafNode` so callers cannot attach `NodeStore` children to a node whose inner DOM is owned by `WebHtml::html`.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::WebHtml;
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let prose = tx.create();
+    tx.set_children(NodeId::ROOT, &[prose]);
+    tx.edit::<WebHtml>(prose)
+        .tag("article")
+        .html("<p>Static <strong>trusted</strong> markup.</p>");
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<WebHtml>(prose).expect("WebHtml");
+    assert_eq!(row.tag(), "article");
+    assert!(row.html().contains("<strong>trusted</strong>"));
+}
+```
+
+## Streaming SSR & Hydration Boundaries (`StreamBoundary`)
+
+`StreamBoundary` drives Declarative Shadow DOM out-of-order streaming shells and structural hydration through three attributes:
+
+- `stream_slot` -> `data-nv-stream-slot` (`NV_STREAM_SLOT_ATTR`): names a pending streaming `<slot>` root.
+- `suspense` -> `data-nv-suspense` (`NV_SUSPENSE_ATTR`): marks a suspense wrapper container whose children swap when the slot resolves.
+- `slot_role` -> `data-nv-slot-role` (`NV_STREAM_SLOT_ROLE_ATTR`): distinguishes `StreamSlotRole::Output` (`"output"`, replaceable async content) from `StreamSlotRole::Input` (`"input"`, active `<form>` / `<input>` controls that must not be overwritten live).
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{
+    StreamBoundary, StreamSlotRole, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
+    NV_SUSPENSE_ATTR,
+};
+
+fn main() {
+    assert_eq!(NV_STREAM_SLOT_ATTR, "data-nv-stream-slot");
+    assert_eq!(NV_SUSPENSE_ATTR, "data-nv-suspense");
+    assert_eq!(NV_STREAM_SLOT_ROLE_ATTR, "data-nv-slot-role");
+    assert_eq!(StreamSlotRole::from_attr("input"), Some(StreamSlotRole::Input));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let wrapper = tx.create();
+    let feed = tx.create();
+    let composer = tx.create();
+    tx.set_children(NodeId::ROOT, &[wrapper, composer]);
+    tx.set_children(wrapper, &[feed]);
+
+    tx.edit::<StreamBoundary>(wrapper).suspense("susp-feed");
+    tx.edit::<StreamBoundary>(feed)
+        .stream_slot("feed")
+        .slot_role(Some(StreamSlotRole::Output));
+    tx.edit::<StreamBoundary>(composer)
+        .stream_slot("composer")
+        .slot_role(Some(StreamSlotRole::Input));
+
+    tx.commit_into(&mut ChangeSet::default());
+
+    assert_eq!(store.try_row::<StreamBoundary>(wrapper).unwrap().suspense(), "susp-feed");
+    assert_eq!(store.try_row::<StreamBoundary>(composer).unwrap().slot_role(), Some(StreamSlotRole::Input));
+}
+```
+
+<Callout kind="warning" title="Avoid Foster-Parenting Parents for Stream Slots">
+Do not place a `StreamBoundary::stream_slot` node as a direct child of HTML foster-parenting elements (`<table>`, `<thead>`, `<tbody>`, `<tfoot>`, `<tr>`, or `<select>`). `WebBackend::render_ssr_streaming_shell` rejects those placements with `StreamingError::InvalidSlotPlacement` because browsers hoist `<template shadowrootmode>` / `<slot>` nodes out of those elements during HTML parsing. Wrap the entire table or place the slot inside a `<td>` / `<div>` instead.
+</Callout>
+
+When using `StreamSlot` or `StreamSlotModifier`, setting `slot_id` to `""` automatically clears `slot_role` to `None` so an inactive slot never leaves a dangling `data-nv-slot-role` attribute.

@@ -1,7 +1,9 @@
-//! Registry of all 6 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
+//! Registry of all 7 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
 
+pub mod box_shapes;
 pub mod canvas_draw1;
 pub mod crdt_simulator;
+pub mod modules;
 pub mod native_controls;
 pub mod router_sandbox;
 pub mod ui;
@@ -11,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 
+use box_shapes::{BOX_SHAPES_SOURCE, BoxShapesDemo};
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 use native_controls::{NATIVE_CONTROLS_SOURCE, NativeControlsDemo};
@@ -18,7 +21,7 @@ use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
 use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
-/// Build a fresh [`PlaygroundRegistry`] containing all 6 interactive docs demos.
+/// Build a fresh [`PlaygroundRegistry`] containing all 7 interactive docs demos.
 pub fn build_playground_registry() -> PlaygroundRegistry {
     let mut reg = PlaygroundRegistry::new();
 
@@ -100,12 +103,22 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         CrdtSimulatorDemo::new,
     );
 
+    reg.register(
+        PlaygroundMeta::new("box-shapes", "Shapes, Cutouts & Clipping", BOX_SHAPES_SOURCE)
+            .with_description(
+                "Switch one card between corner cutouts, corner styles, edge notches, callouts, and rounded polygons; toggle border, shadow, and child clipping.",
+            )
+            .with_default_height(380),
+        BoxShapesDemo::new,
+    );
+
     crate::bento::register_bento_playgrounds(&mut reg);
+    modules::register_all(&mut reg);
 
     reg
 }
 
-/// Returns the shared cached `Arc<PlaygroundRegistry>` for all 6 official playgrounds.
+/// Returns the shared cached `Arc<PlaygroundRegistry>` for all 7 official playgrounds.
 pub fn nv_docs_playground_registry() -> Arc<PlaygroundRegistry> {
     static REGISTRY: OnceLock<Arc<PlaygroundRegistry>> = OnceLock::new();
     Arc::clone(REGISTRY.get_or_init(|| Arc::new(build_playground_registry())))

@@ -1,0 +1,130 @@
+---
+title: "Format Pipelines, OCR & Limits"
+description: "How nativeview-document-extract detects formats, parses PDF/DOCX/HTML/RTF/text, enforces decompression caps, and integrates custom OCR backends."
+order: 2
+---
+
+# Format Pipelines, OCR & Limits
+
+## Format Detection (`detect_kind` and `detect_mime`)
+
+Format detection inspects **magic bytes first**, then the filename extension, and finally a plain-text heuristic (sampling up to the first 4,096 bytes for UTF-16 BOMs or text without NUL bytes and at most 5% control characters):
+
+```rust
+use nativeview_document_extract::{detect_kind, detect_mime, DocumentKind};
+
+fn main() {
+    // Magic bytes win even if the filename extension is misleading.
+    let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0];
+    let kind = detect_kind("misnamed.txt", &png);
+    assert_eq!(kind, DocumentKind::Image);
+    assert_eq!(detect_mime(kind, "misnamed.txt", &png), "image/png");
+
+    let pdf_kind = detect_kind("upload.bin", b"%PDF-1.7\n");
+    assert_eq!(pdf_kind, DocumentKind::Pdf);
+    assert_eq!(detect_mime(pdf_kind, "upload.bin", b"%PDF-1.7\n"), "application/pdf");
+}
+```
+
+Generic `.zip` archives that do not contain `word/document.xml` (or `[Content_Types].xml` + `word/`) and do not carry a `.docx` extension are classified as `DocumentKind::Unknown`.
+
+## Per-Format Extraction Pipelines
+
+### Plain Text and Markdown
+- Recognizes `.txt`, `.text`, `.csv`, `.tsv`, `.json`, `.eml`, `.log`, `.xml`, `.yaml`, `.yml`, `.toml`, `.ini`, `.cfg`, `.md`, `.markdown`, and `.mdx`.
+- Decodes UTF-8, UTF-8 BOM, UTF-16LE/BE BOM, and falls back to Windows-1252 / Latin-1 when invalid UTF-8 is encountered (recording a warning in `ExtractedDocument::warnings`).
+- Strips embedded NUL bytes (with a warning) and normalizes CRLF/CR line endings and excess blank lines.
+
+### HTML
+- Strips `<script>`, `<style>`, `<noscript>`, `<head>`, and `<!-- ... -->` comment blocks.
+- Inserts line breaks around block elements (`p`, `div`, `section`, `h1`–`h6`, `tr`, `table`, `blockquote`, `pre`, `hr`), prefixes `<li>` items with `- `, and separates `<td>`/`<th>` cells with `\t`.
+- Decodes numeric character references (`&#33;`, `&#x20AC;`) and common named entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;`, `&sect;`, `&euro;`, typographic dashes/quotes, and German umlauts/`&szlig;`).
+
+### RTF
+- Skips non-body destinations (`\fonttbl`, `\colortbl`, `\stylesheet`, `\info`, `\pict`, `\object`, `\header`, `\footer`, `\listtable`, `\revtbl`, `\generator`, and ignorable `{\*\...}` groups).
+- Decodes `\par`, `\line`, `\tab`, typographic quotes/dashes, `\'hh` Windows-1252 hex escapes, and `\uN` Unicode escapes while honoring `\ucN` fallback character counts.
+
+### DOCX (Pure-Rust ZIP + XML)
+- Parses the ZIP central directory directly with `flate2` (Stored and Deflate methods) and reads XML with `roxmltree`.
+- Extracts sorted `word/header*.xml`, `word/document.xml`, and sorted `word/footer*.xml` in order.
+- Preserves paragraphs, tabs, soft line breaks (`<w:br/>`), non-breaking hyphens, and table rows (`\t`-separated cells).
+- Skips tracked deletions (`<w:del>`, `<w:delText>`) and field instruction codes (`<w:instrText>`). Malformed header or footer parts add a warning instead of aborting the whole document.
+
+### PDF
+1. **When `ocr.is_available()` is `true`**: calls `ocr.extract_pdf(bytes, opts)`.
+   - On macOS/iOS with feature `native`, `NativeDocumentOcr` opens the buffer with `PDFKit` (`PDFDocument`), reads `page.string` per page, and automatically rasterizes pages with fewer than 16 non-whitespace embedded characters for `Vision` (`VNRecognizeTextRequest`) OCR when `opts.enable_ocr` is `true`.
+   - If `ocr.extract_pdf` returns `Err(ExtractError::UnsupportedFormat(_))`, extraction falls back to the pure-Rust PDF parser.
+2. **Pure-Rust embedded PDF extractor**: scans uncompressed and `/FlateDecode` streams (zlib or raw deflate), skips `/Image` XObjects, parses `ToUnicode` CMap tables (`beginbfchar` / `beginbfrange`), literal/hex strings, UTF-16BE BOM, WinAnsi encoding, and `BT`/`ET`/`Tj`/`TJ`/`'`/`"`/`T*`/`Td`/`TD` operators.
+   - If no embedded text is found while `opts.enable_ocr` is `true` and no OCR backend is available, extraction succeeds with empty text and appends a warning.
+
+### Raster Images
+- Supports PNG, JPEG, TIFF, HEIC/HEIF, BMP, WebP, and GIF detection.
+- Requires `opts.enable_ocr == true`; otherwise returns `ExtractError::UnsupportedFormat`.
+- On Apple (`native`), decodes via `ImageIO` (`CGImageSource`), preserves EXIF orientation (`kCGImagePropertyOrientation`), and runs `Vision` OCR.
+
+## Safety and Resource Limits
+
+All decompression and rasterization paths enforce hard caps so untrusted user uploads cannot exhaust memory:
+
+| Guard | Limit | Error / Behavior |
+| :--- | :--- | :--- |
+| Input file / buffer size | `ExtractOptions::max_file_bytes` (default `32 MiB`) | `ExtractError::FileTooLarge` (checked via `fs::metadata` before reading in `extract_file`) |
+| Output text length | `ExtractOptions::max_output_chars` (default `500,000` chars) | Truncated at UTF-8 `char` boundary; `ExtractedDocument::truncated = true` |
+| DOCX ZIP entry count | `4,096` entries | `ExtractError::ZipBomb` |
+| Single ZIP entry / PDF stream | `16 MiB` uncompressed | `ExtractError::ZipBomb` |
+| Cumulative ZIP / PDF streams | `32 MiB` uncompressed per document | `ExtractError::ZipBomb` (DOCX) or stops stream scan with a warning (PDF) |
+| Compression ratio (entries > 64 KiB) | `100x` uncompressed-to-compressed | `ExtractError::ZipBomb` |
+| Apple scanned-PDF rasterization | ~200 DPI, capped at `2,600 px` per edge (~27 MiB RGBA max) | Scaled down automatically per page |
+
+## Implementing a Custom `DocumentOcrBackend`
+
+To plug in an external OCR engine (for example on Windows, Linux, Android, or Web), implement `DocumentOcrBackend` (`Send + Sync`) and pass it to `extract_bytes_with_ocr`. Returning `Err(ExtractError::UnsupportedFormat(_))` from `extract_pdf` lets the pure-Rust embedded PDF extractor handle text-based PDFs automatically:
+
+```rust
+use nativeview_document_extract::{
+    extract_bytes_with_ocr, DocumentOcrBackend, ExtractError, ExtractOptions, OcrResult,
+};
+
+struct StubImageOcr;
+
+impl DocumentOcrBackend for StubImageOcr {
+    fn is_available(&self) -> bool {
+        true
+    }
+
+    fn extract_pdf(
+        &self,
+        _pdf_bytes: &[u8],
+        _opts: &ExtractOptions,
+    ) -> Result<OcrResult, ExtractError> {
+        // Delegate embedded-text PDFs to the pure-Rust parser.
+        Err(ExtractError::UnsupportedFormat("PDF OCR not implemented".into()))
+    }
+
+    fn ocr_image(
+        &self,
+        _image_bytes: &[u8],
+        opts: &ExtractOptions,
+    ) -> Result<OcrResult, ExtractError> {
+        let lang = opts.ocr_languages.first().map(String::as_str).unwrap_or("und");
+        Ok(OcrResult {
+            text: format!("Recognized receipt ({lang})"),
+            page_count: None,
+            used_ocr: true,
+            warnings: Vec::new(),
+        })
+    }
+}
+
+fn main() -> Result<(), ExtractError> {
+    let png_magic = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+    let opts = ExtractOptions {
+        ocr_languages: vec!["en-US".into()],
+        ..ExtractOptions::default()
+    };
+    let doc = extract_bytes_with_ocr("receipt.png", &png_magic, &opts, &StubImageOcr)?;
+    assert!(doc.used_ocr);
+    assert_eq!(doc.text, "Recognized receipt (en-US)");
+    Ok(())
+}
+```

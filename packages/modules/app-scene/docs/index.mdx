@@ -1,0 +1,89 @@
+---
+title: "App Scene (nativeview-app-scene)"
+description: "Multi-window and multi-surface lifecycle, process presence, anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display work-area metrics."
+order: 0
+---
+
+# App Scene (`nativeview-app-scene`)
+
+`nativeview-app-scene` manages the lifecycle of multiple surfaces in a Native View Engine application: primary and secondary windows, floating panels, anchored flyouts and popovers, parent-owned modal sheets, and Picture-in-Picture scenes. It also controls process presence (`Standard`, `Accessory`, `Adaptive`), OS app badges, close-request vetoes, and display work-area discovery.
+
+Use `nativeview-app-scene` when your app opens more than one window or surface, runs as a menu-bar / system-tray utility that stays alive with zero visible windows, presents anchored popovers or modal sheets, or inspects display bounds and scale factors.
+
+- Pair with `nativeview-desktop-menu` when anchoring a flyout to a macOS status item, Windows notification-area icon, or Linux tray icon via `SurfaceOpenSpec::status_flyout`.
+- Use `nativeview-app-scene` together with `nativeview-view` (`view!`) to render each surface's UI and react to lifecycle, bounds, state, display, and presence events.
+
+## 10-Second Quickstart
+
+Run this directly in `fn main()` against the built-in `MemoryAppScene` backend to open a singleton window, toggle a status-item flyout, and inspect display metrics:
+
+```rust
+use nativeview_app_scene::{
+    AppPresence, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+
+    // Run as an accessory process until a primary or secondary window opens.
+    scene.set_app_presence(AppPresence::Adaptive)?;
+    scene.set_app_badge(Some("2".into()))?;
+
+    // Open a singleton Settings window (re-opening returns the same surface ID).
+    let settings_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "settings", "Settings", 680.0, 480.0,
+    ))?;
+    assert_eq!(scene.effective_presence(), AppPresence::Standard);
+
+    // Toggle a transient flyout anchored to status item #1.
+    let flyout_spec = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+        Size2f::new(340.0, 480.0),
+    );
+    let flyout_id = scene.toggle_surface(flyout_spec.clone())?.expect("flyout opened");
+    assert_ne!(flyout_id, settings_id);
+
+    // Query connected displays and logical work areas.
+    let displays = scene.list_displays()?;
+    assert!(!displays.is_empty());
+
+    // Close the window; Adaptive presence returns to Accessory.
+    scene.close_surface(settings_id, true)?;
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+    Ok(())
+}
+```
+
+## Capabilities
+
+Query `capabilities()` at runtime before relying on optional OS features so your UI degrades cleanly on platforms that do not expose them:
+
+- **Multi-surface lifecycle**: Open, toggle, focus, resize, retitle, hibernate, and close surfaces with deterministic singleton keys (`SurfaceOpenSpec`).
+- **Process presence & badges**: Switch between `Standard`, `Accessory`, and `Adaptive` process presence, update OS launcher/Dock badges (`set_app_badge`), and request clean app termination (`request_app_quit`).
+- **Anchored flyouts & popovers**: Anchor transient or pinned surfaces to a status item, a parent surface rectangle, or a screen rectangle, with automatic work-area clamping, intrinsic sizing, hibernation on dismiss, and 200 ms toggle debounce.
+- **Sheets & close vetoes**: Present parent-owned modal sheets (`SurfaceOpenSpec::sheet`) and intercept close requests (`SurfaceLifecycleKind::CloseRequested` + `respond_close_request`).
+- **Display metrics**: Read logical bounds, work area (excluding menu bar / taskbar / insets), scale factor, and primary monitor status (`list_displays`).
+
+## Supported Platforms
+
+| Platform / Host | Underlying APIs | Key Capabilities & Limits |
+| --- | --- | --- |
+| **macOS** | AppKit (`NSWindow`, `NSPanel`, `NSPopover`, `NSVisualEffectView`, `NSApp.dockTile`, `NSScreen`) | Full support: multi-surface, accessory/adaptive presence, status-item & surface flyouts, sheets, PiP, vibrancy/backdrop materials, Dock badge. |
+| **iOS / iPadOS / visionOS** | UIKit (`UIWindowScene`, `UISheetPresentationController`, `UIPopoverPresentationController`, `UIScreen`) | Multi-surface when `UIApplication.supportsMultipleScenes` is enabled; sheets, backdrop materials, and app badge supported; anchored flyouts on iPadOS/visionOS. No accessory mode, global positioning, status-item anchor, or PiP (`supports_pip = false`). |
+| **Windows** | Win32 (`CreateWindowExW`, `SetWindowPos`, `ITaskbarList3::SetOverlayIcon`, `dwmapi`) | Multi-surface, accessory/adaptive presence, anchored flyouts, status-item anchor, global positioning, taskbar overlay badge. `supports_backdrop_material = false`. |
+| **Linux (GTK4)** | GTK4 (`GtkWindow`, `GdkMonitor`, optional `libgtk4-layer-shell.so.0`), GIO/GDBus launcher badge | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning on Wayland requires `gtk4-layer-shell`. `supports_pip = false`, `supports_backdrop_material = false`. |
+| **Linux (Qt6)** | Qt6 (`QGuiApplication`, `QScreen`), GIO/GDBus launcher badge | Multi-surface, accessory/adaptive presence, anchored flyouts, sheets, optional DBus badge. Global positioning is X11-only (`false` on Wayland). `supports_backdrop_material = false`. |
+| **Android** | `Activity`, bottom-sheet `Dialog`, `PictureInPictureParams` (API 26+), `DisplayMetrics` / `WindowInsets`, launcher badge broadcast | Sheets and app badges supported; multi-surface and flyouts on large screens; PiP when device reports `FEATURE_PICTURE_IN_PICTURE`. No accessory mode, status-item anchor, global positioning, or backdrop material. |
+| **Web (`wasm32`)** | `nativeview-app-scene-web` (`window.open`, Document PiP, DOM `[popover]`, `navigator.setAppBadge`, MV3 `chrome.action` popup) | Multi-surface popups, Document PiP where supported, `[popover]` flyouts, extension popup clamped to 800×600, badges. No accessory mode, sheets, or global positioning. |
+| **JS / TS & Dart / Flutter** | `@nativeview/app-scene` (TS/JS), `nativeview_app_scene_dart` (`dart:ffi` + web-safe `web.dart`) | Generated host bindings delegating to the active browser or native host. |
+| **Headless / SSR & Tests** | `MemoryAppScene` (in-memory) and `WebAppScene::headless()` (SSR) | `MemoryAppScene` runs full `WindowManager`, debounce, and validation logic deterministically without OS windows. `WebAppScene::headless()` reports all-`false` capabilities. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card title="Getting Started" href="getting-started" description="Add the crate, obtain a client in a view! component or host, subscribe to events, and handle errors." />
+  <Card title="Surfaces, Flyouts & Presence" href="surfaces-and-flyouts" description="Configure surface roles, singleton windows, anchored flyouts, close vetoes, adaptive presence, and display metrics." />
+  <Card title="Testing & Platform Parity" href="testing-and-platforms" description="Write deterministic tests with MemoryAppScene, wire HostAppScene, review validation limits, and check OS caveats." />
+</Cards>

@@ -2,11 +2,9 @@
 //!
 //! `nativeview-gauge` defines the platform-agnostic [`Gauge`] (`nv.gauge`) sparse `NodeStore`
 //! table, [`GaugeStyle`] presentation variants, owned [`GaugeValue`] snapshots, and branch-safe
-//! fraction normalization shared across SwiftUI, Compose, GTK, Qt, Windows, Skia, and Web renderers.
-//!
-//! Most applications access this capability through the [`nativeview`](https://crates.io/crates/nativeview)
-//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-gauge` directly when writing
-//! custom renderers, hosts, or pure-data view models.
+//! fraction normalization (`f64` span arithmetic, clamping, and `NaN`/degenerate-bound safety)
+//! shared across Web, Skia, Apple (CoreGraphics / SwiftUI), Android (Views / Compose / RemoteViews),
+//! Windows (Direct2D), Linux (GTK4), Qt 6, and Flutter renderers.
 //!
 //! ![nativeview-gauge Circular, Arc, and Linear Styles](https://nativeview.org/assets/docs/module-gauge.svg)
 //!
@@ -16,39 +14,42 @@
 //!
 //! ```rust
 //! use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
-//! # use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 //!
-//! // Clamp and normalize values into [0.0, 1.0] (NaN / inverted bounds safely yield 0.0).
-//! assert_eq!(Gauge::normalize(72.0, 0.0, 100.0), 0.72);
-//! assert_eq!(Gauge::normalize(f32::NAN, 0.0, 100.0), 0.0);
+//! fn main() {
+//!     // Clamp and normalize values into [0.0, 1.0] (NaN / inverted bounds safely yield 0.0).
+//!     assert_eq!(Gauge::normalize(72.0, 0.0, 100.0), 0.72);
+//!     assert_eq!(Gauge::normalize(f32::NAN, 0.0, 100.0), 0.0);
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let node = tx.create();
-//! tx.set_children(NodeId::ROOT, &[node]);
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
 //!
-//! GaugeValue {
-//!     value: 72.0,
-//!     min: 0.0,
-//!     max: 100.0,
-//!     style: GaugeStyle::CircularCapacity,
-//!     label: "Battery".into(),
-//!     value_text: "72%".into(),
-//!     tint: Some(Rgba::rgb(52, 199, 89)),
+//!     GaugeValue {
+//!         value: 72.0,
+//!         min: 0.0,
+//!         max: 100.0,
+//!         style: GaugeStyle::CircularCapacity,
+//!         label: "Battery".into(),
+//!         value_text: "72%".into(),
+//!         tint: Some(Rgba::rgb(52, 199, 89)),
+//!     }
+//!     .write(&mut tx, node);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<Gauge>(node).expect("gauge row");
+//!     assert!((row.normalized_fraction() - 0.72).abs() < 1e-6);
+//!     assert!(row.style().is_circular());
 //! }
-//! .write(&mut tx, node);
-//! tx.commit_into(&mut ChangeSet::default());
-//!
-//! let row = store.try_row::<Gauge>(node).expect("gauge row");
-//! assert!((row.normalized_fraction() - 0.72).abs() < 1e-6);
-//! assert!(row.style().is_circular());
 //! ```
 //!
-//! ## Key Types
+//! ## Key Types & Guides
 //!
 //! - [`Gauge`] — Sparse `nv.gauge` table storing numeric bounds, presentation style, labels, and tint.
 //! - [`GaugeValue`] / [`GaugeRef`] / [`GaugeMut`] — Generated owned snapshot, zero-copy reader, and fluent writer.
 //! - [`GaugeStyle`] — Circular arc, circular capacity ring, linear bar, and linear capacity bar styles.
+//! - Full platform matrix, `view!` recipes, and troubleshooting: [Gauge Guide](https://nativeview.org/docs/modules/gauge).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -210,6 +211,12 @@ impl GaugeValue {
     pub fn normalized_fraction(&self) -> f32 {
         Gauge::normalize(self.value, self.min, self.max)
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
 }
 
 #[cfg(test)]

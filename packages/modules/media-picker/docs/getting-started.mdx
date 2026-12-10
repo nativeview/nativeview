@@ -1,6 +1,6 @@
 ---
 title: "Modal Pick & Capture"
-description: "Install nativeview-media-picker, query platform capabilities, and use pick_media and capture_media."
+description: "Install nativeview-media-picker, register SLOT_MEDIA_PICKER, query platform capabilities, and use pick_media and capture_media."
 order: 1
 ---
 
@@ -15,37 +15,85 @@ Add `nativeview-media-picker` to your crate's `Cargo.toml`:
 nativeview-media-picker = "0.1"
 ```
 
-Register the host handler on `SLOT_MEDIA_PICKER` when building your runtime. On Web and Skia, register the companion table system (`nativeview_media_picker_web::register` or `nativeview_media_picker_skia::register`) if you also mount Tier 2 inline pickers.
+Register a `MediaPickerService` on `SLOT_MEDIA_PICKER` when building your runtime's service slots:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_media_picker::{MediaPickerService, MemoryMediaPicker};
+
+let host = Arc::new(MemoryMediaPicker::new());
+let slots = ServiceSlotsBuilder::new()
+    .set::<MediaPickerService>(Arc::new(MediaPickerService::new(host)))
+    .build();
+
+let service = slots
+    .get::<MediaPickerService>()
+    .expect("MediaPickerService registered");
+let caps = service.capabilities(SurfaceToken::NULL).expect("capabilities");
+assert!(caps.supports_photo_picker);
+```
+
+On Web and Skia, also register the companion table system (`nativeview_media_picker_web::register` or `nativeview_media_picker_skia::register`) when mounting Tier 2 inline pickers.
 
 ## Querying Capabilities
 
-Check `capabilities()` before presenting controls that depend on optional platform features (such as embedded inline grids or system camera sheets):
+Check `capabilities()` before showing controls that depend on optional platform features (such as embedded inline grids or system camera sheets). `MediaPickerCapabilities` is an 8-byte plain-old-data struct and steady-state queries allocate zero heap memory:
 
 ```rust
-use nativeview_media_picker::{MediaPickerCapabilities, MediaPickerClient};
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_media_picker::{
+    box_media_picker_host_ops, DirectMediaPickerClient, MediaPickerCapabilities, MemoryMediaPicker,
+};
 
-fn check_caps(client: &MediaPickerClient) -> MediaPickerCapabilities {
+fn check_caps(client: &DirectMediaPickerClient) -> MediaPickerCapabilities {
     client.capabilities().expect("capabilities query")
 }
+
+let host = Arc::new(MemoryMediaPicker::new());
+let ops = box_media_picker_host_ops(host);
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+let caps = check_caps(&client);
+assert!(caps.supports_photo_picker);
+assert!(caps.supports_multi_select);
 ```
 
-`MediaPickerCapabilities` is an 8-byte plain-old-data struct with boolean flags:
+`MediaPickerCapabilities` exposes six boolean flags:
 
-- `supports_photo_picker`
-- `supports_embedded_picker`
-- `supports_system_camera`
-- `supports_video`
-- `supports_multi_select`
-- `supports_ordered_selection`
+- `supports_photo_picker` — host can present Tier 1 modal selection (`pick_media`).
+- `supports_embedded_picker` — host can mount a Tier 2 inline picker (`open_embedded`).
+- `supports_system_camera` — host can launch the OS camera sheet (`capture_media`).
+- `supports_video` — host supports video selection and/or capture.
+- `supports_multi_select` — host supports selecting more than one item (`max_selection != 1`).
+- `supports_ordered_selection` — host shows numbered badges and preserves selection order.
 
 ## Picking Photos and Videos (`pick_media`)
 
-`pick_media` opens the OS media picker and delivers a `Result<Vec<PickedMedia>, NvModStatus>` to its completion callback containing only the assets the user selected. Raw media bytes are never copied across FFI; each `PickedMedia` carries a scoped `uri_or_path`, `asset_id`, `mime_type`, `kind` (`MediaKind::Image`, `Video`, or `LivePhoto`), dimensions, duration, file size, and an optional `thumbnail_uri`.
+`pick_media` opens the OS media picker and invokes its completion callback with `Result<Vec<PickedMedia>, NvModStatus>`. Receiving `Ok(vec![])` means the user cancelled without selecting anything.
+
+Each `PickedMedia` carries:
+
+- `asset_id: String` — stable picker-scoped identifier (used for preselection and continuous deselection).
+- `uri_or_path: String` — scoped local file path, Android `content://` URI, or Web `blob:` URL.
+- `mime_type: String` — e.g. `image/jpeg`, `image/heic`, `video/mp4`.
+- `kind: MediaKind` — `MediaKind::Image`, `MediaKind::Video`, or `MediaKind::LivePhoto`.
+- `width: u32`, `height: u32`, `duration_ms: u64`, `file_size_bytes: u64` (`0` when unknown without decoding).
+- `thumbnail_uri: Option<String>` — optional local preview thumbnail URI/path when `include_thumbnails: true`.
 
 ```rust
-use nativeview_media_picker::{MediaFilter, MediaPickerClient, MediaPickerOptions};
+use std::sync::{Arc, Mutex};
+use nativeview_abi::SurfaceToken;
+use nativeview_media_picker::{
+    box_media_picker_host_ops, DirectMediaPickerClient, MediaFilter, MediaKind, MediaPickerOptions,
+    MemoryMediaPicker, PickedMedia,
+};
 
-fn pick_up_to_five_images(client: &MediaPickerClient) {
+fn pick_up_to_five_images(client: &DirectMediaPickerClient) -> Vec<PickedMedia> {
+    let out = Arc::new(Mutex::new(Vec::new()));
+    let out_cb = out.clone();
     client.pick_media(
         MediaPickerOptions {
             filter: MediaFilter::Images,
@@ -54,43 +102,112 @@ fn pick_up_to_five_images(client: &MediaPickerClient) {
             include_thumbnails: false,
             preselected_asset_ids: Vec::new(),
         },
-        Box::new(|result| {
+        Box::new(move |result| {
             if let Ok(items) = result {
-                for item in items {
-                    println!(
-                        "{} ({}x{}, {})",
-                        item.uri_or_path, item.width, item.height, item.mime_type
-                    );
-                }
+                *out_cb.lock().expect("lock") = items;
             }
         }),
     );
+    out.lock().expect("lock").clone()
 }
+
+let host = Arc::new(MemoryMediaPicker::new());
+host.enqueue_pick_result(Ok(vec![PickedMedia {
+    asset_id: "img-1".into(),
+    uri_or_path: "file:///tmp/img-1.jpg".into(),
+    mime_type: "image/jpeg".into(),
+    kind: MediaKind::Image,
+    width: 1200,
+    height: 900,
+    duration_ms: 0,
+    file_size_bytes: 98_304,
+    thumbnail_uri: None,
+}]));
+let ops = box_media_picker_host_ops(host);
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+assert_eq!(pick_up_to_five_images(&client).len(), 1);
 ```
 
-Set `max_selection: 0` for unlimited multi-selection (up to the platform's own cap). Receiving an empty `Vec` means the user dismissed the picker without choosing any items.
+Set `max_selection: 0` to allow multi-selection up to `MEDIA_PICKER_MAX_SELECTION` (`100`) or the platform's own cap. `MediaFilter::LivePhotos` falls back to still images on platforms without Live Photos.
 
 ## Capturing with the OS Camera Sheet (`capture_media`)
 
-`capture_media` hands off to the OS camera UI (`UIImagePickerController` on iOS, `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` on Android, `<input type="file" capture>` on Web) and delivers `Result<Option<PickedMedia>, NvModStatus>` (`Ok(None)` when cancelled):
+`capture_media` hands off to the OS camera UI (`UIImagePickerController` on iOS, `ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` on Android, `<input type="file" capture>` on Web) and delivers `Result<Option<PickedMedia>, NvModStatus>`. Receiving `Ok(None)` means the user dismissed the camera without capturing.
 
 ```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::SurfaceToken;
 use nativeview_media_picker::{
-    MediaCameraFacing, MediaCaptureMode, MediaPickerClient, SystemCaptureOptions,
+    box_media_picker_host_ops, DirectMediaPickerClient, MediaCameraFacing, MediaCaptureMode,
+    MediaKind, MemoryMediaPicker, PickedMedia, SystemCaptureOptions,
 };
 
-fn take_photo(client: &MediaPickerClient) {
+fn take_photo(client: &DirectMediaPickerClient) -> Option<PickedMedia> {
+    let captured = Arc::new(Mutex::new(None));
+    let captured_cb = captured.clone();
     client.capture_media(
         SystemCaptureOptions {
             mode: MediaCaptureMode::Photo,
             facing: MediaCameraFacing::Back,
             max_video_duration_secs: 0,
         },
-        Box::new(|result| {
-            if let Ok(Some(photo)) = result {
-                println!("captured {}", photo.uri_or_path);
+        Box::new(move |result| {
+            if let Ok(item) = result {
+                *captured_cb.lock().expect("lock") = item;
             }
         }),
     );
+    captured.lock().expect("lock").take()
 }
+
+let host = Arc::new(MemoryMediaPicker::new());
+host.enqueue_capture_result(Ok(Some(PickedMedia {
+    asset_id: "cap-1".into(),
+    uri_or_path: "file:///tmp/cap-1.jpg".into(),
+    mime_type: "image/jpeg".into(),
+    kind: MediaKind::Image,
+    width: 4032,
+    height: 3024,
+    duration_ms: 0,
+    file_size_bytes: 1_240_000,
+    thumbnail_uri: None,
+})));
+let ops = box_media_picker_host_ops(host);
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+assert_eq!(take_photo(&client).unwrap().asset_id, "cap-1");
+```
+
+## Validation & Error Handling
+
+The shared contract (`MediaPickerRules`) validates options before invoking any host backend and returns `NvModStatus` errors deterministically:
+
+- `NvModStatus::InvalidArg` — `max_selection > MEDIA_PICKER_MAX_SELECTION` (`100`), `max_video_duration_secs > MEDIA_PICKER_MAX_VIDEO_DURATION_SECS` (`3600`), more than `MEDIA_PICKER_MAX_ASSET_IDS` (`100`) preselected IDs, empty or control-character asset IDs, or `preselected_asset_ids.len() > max_selection` (when `max_selection > 0`).
+- `NvModStatus::Unsupported` — the host does not support the requested capability (for example `capture_media` on macOS, Windows, or Linux).
+- `NvModStatus::NotFound` — an embedded session operation referenced an unknown or another surface's `picker_id`.
+
+You can also validate user-configured options upfront using `validate_picker_options` and `validate_capture_options`:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_media_picker::{
+    validate_capture_options, validate_picker_options, MediaCameraFacing, MediaCaptureMode,
+    MediaFilter, MediaPickerOptions, SystemCaptureOptions, MEDIA_PICKER_MAX_SELECTION,
+    MEDIA_PICKER_MAX_VIDEO_DURATION_SECS,
+};
+
+let bad_pick = MediaPickerOptions {
+    filter: MediaFilter::Images,
+    max_selection: MEDIA_PICKER_MAX_SELECTION + 1,
+    ordered_selection: false,
+    include_thumbnails: false,
+    preselected_asset_ids: Vec::new(),
+};
+assert_eq!(validate_picker_options(&bad_pick), Err(NvModStatus::InvalidArg));
+
+let bad_capture = SystemCaptureOptions {
+    mode: MediaCaptureMode::Video,
+    facing: MediaCameraFacing::Front,
+    max_video_duration_secs: MEDIA_PICKER_MAX_VIDEO_DURATION_SECS + 1,
+};
+assert_eq!(validate_capture_options(&bad_capture), Err(NvModStatus::InvalidArg));
 ```

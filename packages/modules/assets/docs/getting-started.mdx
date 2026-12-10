@@ -1,0 +1,197 @@
+---
+title: "Getting Started"
+description: "Add nativeview-assets, register bundled files and fonts, wire cross-platform cfg paths, and match AssetError variants."
+order: 1
+---
+
+# Getting Started
+
+## 1. Add the Dependency
+
+Add `nativeview-assets` (and `nativeview-resources` when calling `AssetSource` or matching `AssetError` directly) to your crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-assets = { workspace = true }
+nativeview-resources = { workspace = true }
+```
+
+By default, `nativeview-assets` links no OS frameworks. On Apple `.app` hosts, enable the `native` feature in the host binary only so `bundle_asset_root()` and `BundleAssetSource` resolve through `NSBundle`:
+
+```toml
+# Host shell binaries on macOS / iOS only:
+[dependencies]
+nativeview-assets = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Keep `native` Out of Hot-Reloadable App Libraries">
+Enable `nativeview-assets/native` only in the host executable, not in dynamically loaded app crates. Without `native`, Apple targets fall back to `<exe dir>/assets`, matching Linux and Windows development runs.
+</Callout>
+
+## 2. `asset://` URI Syntax & Validation
+
+An `asset://` URI has the form `asset://<relative-path>`:
+
+- Leading and trailing ASCII whitespace (` `, `\t`, `\n`, `\v`, `\f`, `\r`) is trimmed before matching.
+- The `asset://` scheme is matched ASCII case-insensitively (`ASSET://`, `Asset://`).
+- `strip_asset_scheme(uri)` returns `Some(percent_encoded_rel)` for `asset://` URIs and `None` for any other scheme (`file://`, `https://`, `assets://`, `asset:/`).
+- Relative paths are strictly percent-decoded as UTF-8. Empty paths, empty segments (`a//b`, trailing `/`), `.` or `..` segments, leading `/`, `\` or `:`, decoded NUL bytes (`%00`), and Windows reserved device names (`CON`, `NUL`, `COM1`, `LPT1`, etc.) are rejected.
+
+```rust
+use nativeview_assets::{asset_web_url, strip_asset_scheme};
+use nativeview_resources::AssetError;
+
+assert_eq!(strip_asset_scheme("  AsSeT://icons/mark.png\t"), Some("icons/mark.png"));
+assert_eq!(strip_asset_scheme("https://example.com/mark.png"), None);
+
+// Spaces and reserved URL characters are validated and re-encoded for Web.
+assert_eq!(
+    asset_web_url("asset://badges/amber tile?.png"),
+    Some(Ok("assets/badges/amber%20tile%3F.png".to_owned())),
+);
+assert_eq!(
+    asset_web_url("asset://%2e%2e/secret.txt"),
+    Some(Err(AssetError::PathTraversal)),
+);
+```
+
+## 3. Register & Resolve Bundled Assets
+
+Call `register_bundle_assets()` once during host startup to register `BundleAssetSource::discover()` in `AssetSourceChain::global()` under `"bundle"`. Re-registering replaces the existing `"bundle"` entry instead of duplicating it.
+
+```rust
+use nativeview_assets::{
+    bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME,
+};
+use nativeview_resources::{AssetSource, AssetSourceChain, DEFAULT_MAX_ASSET_BYTES};
+
+// Startup registration (desktop / Apple host):
+let registered = register_bundle_assets();
+assert_eq!(registered.name(), BUNDLE_ASSET_SOURCE_NAME);
+assert_eq!(registered.max_bytes(), DEFAULT_MAX_ASSET_BYTES);
+assert_eq!(registered.root(), bundle_asset_root().as_deref());
+
+// Any consumer (e.g. Image, custom loaders) can load via AssetSourceChain::global():
+let _maybe_result = AssetSourceChain::global().load("asset://icons/app.png");
+```
+
+For custom roots or tighter size limits, construct `BundleAssetSource::from_dir` with `.with_max_bytes(limit)`:
+
+```rust
+use nativeview_assets::BundleAssetSource;
+use nativeview_resources::{AssetError, AssetSource};
+
+let dir = std::env::temp_dir().join(format!("nv_assets_typed_{}", std::process::id()));
+std::fs::create_dir_all(dir.join("config"))?;
+std::fs::write(dir.join("config/app.txt"), "theme=dark\n")?;
+std::fs::write(dir.join("config/blob.bin"), [0x89, 0x50, 0x4E, 0x47])?;
+
+let source = BundleAssetSource::from_dir(&dir).with_max_bytes(1024 * 1024);
+
+// UTF-8 text read:
+let text_payload = source.load("asset://config/app.txt").expect("handled")?;
+let text = std::str::from_utf8(&text_payload.bytes)?;
+assert_eq!(text, "theme=dark\n");
+
+// Binary read (AssetBytes derefs to &[u8], or converts via into_vec()):
+let bin_payload = source.load("asset://config/blob.bin").expect("handled")?;
+assert_eq!(&bin_payload.bytes[..4], &[0x89, 0x50, 0x4E, 0x47]);
+
+// Enforcing a tighter cap (inclusive):
+let tiny = BundleAssetSource::from_dir(&dir).with_max_bytes(2);
+assert_eq!(
+    tiny.load("asset://config/blob.bin"),
+    Some(Err(AssetError::TooLarge { size: 4, limit: 2 })),
+);
+
+let _ = std::fs::remove_dir_all(&dir);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## 4. Bundled Fonts with `BundleFontSource`
+
+`BundleFontSource` wraps `BundleAssetSource` to implement `FontSource`. Call `register_bundle_fonts()` at startup to register it in `FontSourceChain::global()` under `"bundle-font"`.
+
+When resolving a `FontQuery`, `BundleFontSource` converts the family name to a lowercase ASCII slug (`"JetBrains Mono"` → `"jetbrains-mono"`) and searches `<root>/fonts/` (configurable with `.with_fonts_dir(...)`) across `.ttf`, `.otf`, and `.ttc`:
+
+- `weight >= 600` and `italic == true`: probes `-bold-italic`, then `-bold`, then `-italic`, then base.
+- `weight >= 600`: probes `-bold`, then base.
+- `italic == true`: probes `-italic`, then base.
+- Regular: probes base (`<slug>.{ttf,otf,ttc}`).
+
+When a variant falls back (for example, `-bold-italic` missing and `-bold` loaded instead), `FontFaceData` reports the actual matched `weight` and `italic` values. Direct `asset://` font URIs are also supported via `FontSource::load_uri`.
+
+```rust
+use nativeview_assets::{BundleAssetSource, BundleFontSource};
+use nativeview_resources::{FontFormat, FontQuery, FontSource};
+
+let dir = std::env::temp_dir().join(format!("nv_assets_fonts_{}", std::process::id()));
+std::fs::create_dir_all(dir.join("fonts"))?;
+std::fs::write(dir.join("fonts/inter.ttf"), [0x00, 0x01, 0x00, 0x00, 1, 2, 3, 4])?;
+std::fs::write(dir.join("fonts/inter-bold.otf"), *b"OTTObold")?;
+
+let fonts = BundleFontSource::new(BundleAssetSource::from_dir(&dir));
+
+let regular = fonts.load_font(&FontQuery::new("Inter")).expect("found")?;
+assert_eq!(regular.format(), FontFormat::TrueType);
+assert_eq!(regular.weight, 400);
+
+let bold = fonts.load_font(&FontQuery::new("Inter").with_weight(700)).expect("found")?;
+assert_eq!(bold.format(), FontFormat::OpenType);
+assert_eq!(bold.weight, 700);
+
+let direct = fonts.load_uri("asset://fonts/inter.ttf").expect("found")?;
+assert_eq!(&*direct.bytes, &[0x00, 0x01, 0x00, 0x00, 1, 2, 3, 4]);
+
+let _ = std::fs::remove_dir_all(&dir);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## 5. Cross-Platform `#[cfg]` Wiring
+
+Use `asset_web_url` on `wasm32` targets where the browser fetches assets from `assets/<rel>`, and `register_bundle_assets()` on desktop and Apple hosts:
+
+```rust
+use nativeview_assets::asset_web_url;
+
+pub fn init_assets() {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    {
+        let _ = nativeview_assets::register_bundle_assets();
+        let _ = nativeview_assets::register_bundle_fonts();
+    }
+}
+
+pub fn resolve_web_src(uri: &str) -> Option<String> {
+    asset_web_url(uri).and_then(Result::ok)
+}
+
+init_assets();
+assert_eq!(resolve_web_src("asset://icons/logo.png").as_deref(), Some("assets/icons/logo.png"));
+```
+
+## 6. Handling `AssetError`
+
+`BundleAssetSource::load` returns `Option<Result<AssetPayload, AssetError>>`: `None` means the URI is not `asset://`; `Some(Err(err))` reports the exact policy or filesystem failure:
+
+```rust
+use nativeview_resources::AssetError;
+
+fn describe_asset_error(err: &AssetError) -> String {
+    match err {
+        AssetError::NotFound => "bundled asset not found".to_owned(),
+        AssetError::InvalidUri(msg) => format!("malformed asset:// URI: {msg}"),
+        AssetError::InvalidEncoding => "asset path is not valid UTF-8".to_owned(),
+        AssetError::PathTraversal => "asset path escaped bundle root".to_owned(),
+        AssetError::NotRegularFile => "asset path is a directory, FIFO, or device".to_owned(),
+        AssetError::TooLarge { size, limit } => {
+            format!("asset size {size} exceeds limit {limit} bytes")
+        }
+        AssetError::Io(msg) => format!("filesystem I/O error: {msg}"),
+        AssetError::Unsupported => "platform resolves asset:// natively, not via Rust fs".to_owned(),
+    }
+}
+
+assert!(describe_asset_error(&AssetError::PathTraversal).contains("escaped"));
+assert!(describe_asset_error(&AssetError::TooLarge { size: 40, limit: 32 }).contains("32"));
+```

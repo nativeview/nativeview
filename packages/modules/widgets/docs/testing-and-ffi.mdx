@@ -1,0 +1,201 @@
+---
+title: "Testing, Studio Preview & C ABI"
+description: "Test widget timelines, actions, budgets, and Worker caches headlessly in cargo test, preview widgets in the browser with nativeview-widgets-web, and integrate the stateless C ABI."
+order: 5
+---
+
+# Testing, Studio Preview & C ABI
+
+You can verify almost every layer of your widgets — domain folding, action dispatch, optimistic HTTP rollbacks, scene budgets, and worker caching — directly in `cargo test` with zero simulators or OS hosts.
+
+## Headless Testing in Rust
+
+Use `NvWidgetBatch::begin_with` to test any `WidgetProducer` without touching the process-wide `WidgetRuntime` singleton, and assert budget errors (`WidgetError::BudgetExceeded`, `WidgetError::InlineRasterForbidden`) directly:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_widgets::{
+    BudgetKind, NvWidgetBatch, WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily,
+    WidgetProducer, WidgetTimelineMeta, MAX_WIDGET_NODES,
+};
+
+struct OversizedSession {
+    store: NodeStore,
+    changes: ChangeSet,
+}
+
+impl WidgetBatchSession for OversizedSession {
+    fn render_entry(&mut self, _input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
+        self.store = NodeStore::new();
+        let mut tx = self.store.tx();
+        // Root (1) + MAX_WIDGET_NODES children = MAX_WIDGET_NODES + 1 live nodes -> exceeds cap.
+        let mut children = Vec::with_capacity(MAX_WIDGET_NODES);
+        for _ in 0..MAX_WIDGET_NODES {
+            children.push(tx.create());
+        }
+        tx.set_children(NodeId::ROOT, &children);
+        tx.commit_into(&mut self.changes);
+        Ok(&self.store)
+    }
+
+    fn current_store(&self) -> Option<&NodeStore> {
+        Some(&self.store)
+    }
+}
+
+struct OversizedProducer;
+
+impl WidgetProducer for OversizedProducer {
+    fn get_timeline(
+        &self,
+        _kind: &str,
+        _family: WidgetFamily,
+        _config: &[u8],
+    ) -> Result<WidgetTimelineMeta, WidgetError> {
+        Ok(WidgetTimelineMeta::default())
+    }
+
+    fn begin_batch(
+        &self,
+        _kind: &str,
+        _family: WidgetFamily,
+        _config: &[u8],
+    ) -> Result<Box<dyn WidgetBatchSession>, WidgetError> {
+        Ok(Box::new(OversizedSession {
+            store: NodeStore::new(),
+            changes: ChangeSet::default(),
+        }))
+    }
+}
+
+fn main() -> Result<(), WidgetError> {
+    let mut batch =
+        NvWidgetBatch::begin_with(&OversizedProducer, "demo", WidgetFamily::SystemSmall, &[])?;
+    let err = batch.render_entry_view(1_700_000_000, &[]).unwrap_err();
+    assert_eq!(
+        err,
+        WidgetError::BudgetExceeded {
+            kind: BudgetKind::Nodes,
+            actual: MAX_WIDGET_NODES + 1,
+            limit: MAX_WIDGET_NODES,
+        }
+    );
+    Ok(())
+}
+```
+
+On non-Wasm targets, you can also test `WidgetLocalWorker` session reuse and eviction deterministically via `worker.stats()` and `worker.evict_idle()`:
+
+```rust
+# #[cfg(not(target_arch = "wasm32"))]
+# fn main() -> Result<(), nativeview_widgets::WidgetError> {
+use std::sync::Arc;
+use std::time::Duration;
+use nativeview_store::NodeStore;
+use nativeview_widgets::{
+    WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily, WidgetLocalWorker,
+    WidgetProducer, WidgetTimelineMeta, WidgetWorkerConfig,
+};
+
+struct EmptySession(NodeStore);
+impl WidgetBatchSession for EmptySession {
+    fn render_entry(&mut self, _: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
+        Ok(&self.0)
+    }
+    fn current_store(&self) -> Option<&NodeStore> {
+        Some(&self.0)
+    }
+}
+
+struct EmptyProducer;
+impl WidgetProducer for EmptyProducer {
+    fn get_timeline(&self, _: &str, _: WidgetFamily, _: &[u8]) -> Result<WidgetTimelineMeta, WidgetError> {
+        Ok(WidgetTimelineMeta::default())
+    }
+    fn begin_batch(&self, _: &str, _: WidgetFamily, _: &[u8]) -> Result<Box<dyn WidgetBatchSession>, WidgetError> {
+        Ok(Box::new(EmptySession(NodeStore::new())))
+    }
+}
+
+let worker = WidgetLocalWorker::spawn_with_config(
+    Arc::new(EmptyProducer),
+    WidgetWorkerConfig {
+        max_cached_sessions: 4,
+        idle_ttl: Duration::from_secs(30),
+    },
+)?;
+
+let input = WidgetEntryInput {
+    kind: "demo",
+    family: WidgetFamily::SystemSmall,
+    config: &[],
+    effective_epoch_s: 1_700_000_000,
+    state_bytes: &[],
+};
+let frame1 = worker.render(input)?;
+let frame2 = worker.render(input)?;
+assert!(frame2.frame_id() > frame1.frame_id());
+
+let stats = worker.stats()?;
+assert_eq!(stats.cache_misses, 1);
+assert_eq!(stats.cache_hits, 1);
+# Ok(())
+# }
+# #[cfg(target_arch = "wasm32")]
+# fn main() {}
+```
+
+## Browser & SSR Preview (`nativeview-widgets-web`)
+
+`nativeview-widgets-web` compiles identically on native targets and `wasm32-unknown-unknown` with zero OS dependencies. Use it to render interactive widget previews across all 15 `WidgetFamily` sizes in a browser or SSR test harness:
+
+```rust,ignore
+use nativeview_widgets::WidgetFamily;
+use nativeview_widgets_web::{
+    dimensions_for_family, WidgetPreviewAppearance, WidgetPreviewConfig, WidgetPreviewSsr,
+};
+
+let dims = dimensions_for_family(WidgetFamily::SystemMedium);
+assert!(dims.width_px > dims.height_px);
+
+let cfg = WidgetPreviewConfig {
+    family: WidgetFamily::SystemMedium,
+    appearance: WidgetPreviewAppearance::Dark,
+    ..Default::default()
+};
+let _ssr = WidgetPreviewSsr::new(cfg);
+```
+
+## Stateless Provider C ABI (`include/nv/widgets/scene.h`)
+
+Native widget extensions (Swift WidgetKit `.appex`, Android JNI `AppWidgetProvider`, Windows C++ `IWidgetProvider`) install your Rust runtime once at startup:
+
+```rust,no_run
+use std::path::PathBuf;
+use std::sync::Arc;
+use nativeview_widgets::{WidgetActionRouter, WidgetProducer, WidgetRuntime};
+
+fn init_widget_runtime(producer: Arc<dyn WidgetProducer>, router: Arc<WidgetActionRouter>) {
+    let _ = WidgetRuntime::install(WidgetRuntime::new(producer, router));
+    WidgetRuntime::set_container_dir(PathBuf::from("/path/to/shared/container"));
+}
+```
+
+Once installed, the host calls the 10 `extern "C"` entry points declared in `include/nv/widgets/scene.h`. Every function catches panics before crossing FFI and returns an `NvRuntimeStatus` code:
+
+| Function | Ownership & Threading Contract |
+| :--- | :--- |
+| `nv_widget_configure_container(dir)` | Thread-safe. Sets the shared container path for `widget-state.nv` and `outbox/`. |
+| `nv_widget_get_timeline(kind, family, cfg, cfg_len, out_meta)` | Thread-safe. Allocates an owned `NvBufferSlice` containing `WidgetTimelineMeta`; caller must free with `nv_widget_free_buffer`. |
+| `nv_widget_dispatch_action(req_ptr, req_len, out_result)` | Thread-safe. Decodes `WidgetActionRequest`, dispatches via `WidgetActionRouter`, and returns an owned `WidgetActionResult` buffer. |
+| `nv_widget_complete_http_action(resp_ptr, resp_len, out_result)` | Thread-safe. Settles a prior `PerformHttp` op from `HttpActionCompletion` and returns an owned `WidgetActionResult` buffer. |
+| `nv_widget_list_config_options(kind, query, out_options)` | Thread-safe. Returns an owned `Vec<WidgetConfigOption>` buffer. |
+| `nv_widget_free_buffer(buf)` | Frees an owned `NvBufferSlice` returned by the 4 functions above. Safe no-op on `{ NULL, 0 }`. |
+| `nv_widget_batch_begin(kind, family, cfg, cfg_len, out_status)` | Opens a thread-confined `NvWidgetBatch*` bound to the calling `ThreadId`. |
+| `nv_widget_batch_render(batch, epoch_s, state_ptr, state_len, out_status)` | Must be called on the owning thread. Returns a borrowed `*const NvSceneView` valid until the next `batch_render` or `batch_end`. |
+| `nv_widget_batch_resource_payload(batch, resource_id, out_kind, out_payload)` | Must be called on the owning thread. Returns a **borrowed** `NvBufferSlice` valid until the next `batch_render` or `batch_end` — **never** pass it to `nv_widget_free_buffer`. |
+| `nv_widget_batch_end(batch)` | Must be called on the owning thread. Drops the batch; safe no-op on `NULL`. |
+
+<Callout kind="warning">
+`nv_widget_batch_render`, `nv_widget_batch_resource_payload`, and `nv_widget_batch_end` enforce owner-thread confinement. Calling `batch_render` or `batch_resource_payload` from another thread fails with `NvRuntimeStatus::Busy`.
+</Callout>

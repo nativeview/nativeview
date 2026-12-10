@@ -1,4 +1,4 @@
-//! Deterministic in-memory [`VideoBackend`](crate::VideoBackend) for tests, SSR, and headless harnesses.
+//! Deterministic in-memory [`VideoBackend`] for tests, SSR, and headless harnesses.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU32;

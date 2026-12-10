@@ -1,47 +1,65 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-web-auth`
 
-Browser-based OAuth / OIDC authentication capability module for NativeView applications.
+[![crates.io](https://img.shields.io/crates/v/nativeview-web-auth.svg)](https://crates.io/crates/nativeview-web-auth)
+[![docs.rs](https://docs.rs/nativeview-web-auth/badge.svg)](https://docs.rs/nativeview-web-auth)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Platform Implementations
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **macOS & iOS**: `ASWebAuthenticationSession` (`AuthenticationServices.framework`), honoring `ephemeral_session` via `prefersEphemeralWebBrowserSession` and mapping user dismissal (`ASWebAuthenticationSessionErrorCodeCanceledLogin`) to `WebAuthOutcome::Cancelled`.
-- **Android**: Custom Tabs (`Intent.ACTION_VIEW` with Custom Tabs session extras and default-browser fallback, zero AndroidX) with `deliverCallbackUri` and `onHostResume` activity hooks.
-- **Web**: Same-origin browser popup (`window.open`) listening for same-origin `postMessage` and `BroadcastChannel` callbacks while polling `popup.closed` for user cancellation.
-- **Linux**: RFC 8252 ephemeral TCP loopback listener (`127.0.0.1:0`) with self-pipe cancel wakeup and `GIO` (`g_app_info_launch_default_for_uri`) / `xdg-open` browser launch.
-- **Windows**: RFC 8252 ephemeral Winsock2 loopback listener (`127.0.0.1:0`) with `WSAEventSelect` cancel wakeup and `ShellExecuteW` browser launch.
+[Docs](https://nativeview.org/docs/modules/web-auth) · [API Reference](https://docs.rs/nativeview-web-auth) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/web-auth)
 
-## Validation & Session Rules
+Browser-based OAuth 2.0, OIDC, and SSO authentication for NativeView applications.
 
-- `url` must use `https://` with a non-empty host or `http://` strictly on a loopback host (`127.0.0.1`, `[::1]`, or `localhost`), with no control characters, whitespace, or userinfo, and at most 8,192 bytes.
-- `callback_scheme` must follow RFC 3986 (`[A-Za-z][A-Za-z0-9+.-]*`, 1 to 64 ASCII characters) and must not be a disallowed scheme (`javascript`, `data`, `file`, `about`, `vbscript`, `blob`, `filesystem`).
-- Only one authentication session may be active per host at a time. Starting a second concurrent `authenticate` call while one is in-flight fails with `NvModStatus::InvalidArg`.
+Presents an OS-managed browser session ([`WebAuthService`](https://docs.rs/nativeview-web-auth/latest/nativeview_web_auth/?search=WebAuthService) / [`DirectWebAuthClient`](https://docs.rs/nativeview-web-auth/latest/nativeview_web_auth/?search=DirectWebAuthClient)),
+validates authorization URLs and callback schemes via [`WebAuthRules`](https://docs.rs/nativeview-web-auth/latest/nativeview_web_auth/?search=WebAuthRules), enforces one active
+session per host, and returns the redirect callback URL so your app can extract the
+authorization code with [`extract_query_param`](https://docs.rs/nativeview-web-auth/latest/nativeview_web_auth/?search=extract_query_param).
 
-## Usage
+# Quickstart
 
 ```rust
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use nativeview_web_auth::{
-    extract_query_param, MemoryWebAuth, WebAuthOutcome, WebAuthRequest, WebAuthService,
+    extract_query_param, MemoryWebAuth, WebAuthError, WebAuthOutcome, WebAuthRequest,
+    WebAuthService,
 };
 
-let service = WebAuthService::new(Arc::new(MemoryWebAuth::new()));
-assert!(service.can_authenticate().unwrap());
+fn main() -> Result<(), WebAuthError> {
+    let service = WebAuthService::new(Arc::new(MemoryWebAuth::new()));
+    assert!(service.can_authenticate()?);
 
-let request = WebAuthRequest::new(
-    "https://accounts.example.com/authorize?client_id=demo&redirect_uri=nvauth%3A%2F%2Fcallback",
-    "nvauth",
-)
-.with_ephemeral_session(true);
+    let req = WebAuthRequest::new(
+        "https://accounts.example.com/authorize?client_id=demo&redirect_uri=myapp%3A%2F%2Fcallback",
+        "myapp",
+    )
+    .with_ephemeral_session(true);
 
-service.authenticate(
-    request,
-    Box::new(|result| {
-        if let Ok(auth) = result
-            && auth.outcome == WebAuthOutcome::Completed
-            && let Some(url) = auth.callback_url.as_deref()
-        {
-            let _code = extract_query_param(url, "code");
-        }
-    }),
-);
+    let out = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&out);
+    service.authenticate(req, Box::new(move |res| *slot.lock().expect("lock") = Some(res)));
+
+    let auth = out.lock().expect("lock").take().expect("fired")?;
+    if auth.outcome == WebAuthOutcome::Completed {
+        let code = extract_query_param(auth.callback_url.as_deref().unwrap(), "code");
+        assert!(code.is_some());
+    }
+    Ok(())
+}
 ```
+
+# Platforms
+
+- **macOS & iOS**: `ASWebAuthenticationSession` (`AuthenticationServices.framework`).
+- **Android**: Custom Tabs (`Intent.ACTION_VIEW`, zero AndroidX) with default-browser fallback.
+- **Web (WASM)**: Browser popup (`window.open`) + same-origin `postMessage` / `BroadcastChannel` via `nativeview-web-auth-web`.
+- **Linux & Windows**: RFC 8252 ephemeral TCP loopback (`127.0.0.1:0`) + `GIO`/`xdg-open` (Linux) or `ShellExecuteW` (Windows), enabled via the `native` feature.
+- **Headless / Tests**: Deterministic [`MemoryWebAuth`](https://docs.rs/nativeview-web-auth/latest/nativeview_web_auth/?search=MemoryWebAuth).
+
+See the module guides in `docs/` (`index.mdx`, `getting-started.mdx`,
+`validation-and-callbacks.mdx`, `testing-and-platforms.mdx`) for full setup and recipes.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

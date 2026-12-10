@@ -1,0 +1,191 @@
+---
+title: "Surfaces, Shaders & Lifecycle"
+description: "Mount GpuSurface nodes in view!, render with nativeview-gpu-canvas-wgpu, manage GpuSurfaceFrameHub and zero-copy pools, and handle cleanup."
+order: 2
+---
+
+# Surfaces, Shaders & Lifecycle
+
+Rendering a `GpuScene2D` inside a Native View Engine UI separates **scene state** (`GpuScene2D`), **GPU rasterization** (`nativeview-gpu-canvas-wgpu`), and **UI presentation** (`GpuSurface` + `GpuSurfaceFrameHub`).
+
+## Declarative `GpuSurface` in `view!`
+
+With the default `view` feature enabled, `GpuSurface` (`nv.gpu_surface` sparse `NvTable`) binds a UI node directly to a live external-texture `surface_id` without going through `Image` or `ImageCache`.
+
+Use `gpu_surface_view` for a full-bleed viewport, or attach `GpuSurfaceModifier` to any styled `Node`:
+
+```rust
+use nativeview_gpu_canvas::{gpu_surface_view, GpuSurfaceModifier};
+use nativeview_style::TypedStyle;
+use nativeview_view::Node;
+
+let surface_id: u32 = 1;
+let frame_rev: u32 = 1;
+
+// Full-bleed helper (width: 100%, height: 100%)
+let full_bleed = gpu_surface_view(surface_id, frame_rev, "gpu-canvas-viewport");
+
+// Or attach GpuSurfaceModifier directly with custom TypedStyle layout
+let sized_card = Node::new()
+    .test_id("minimap-canvas")
+    .with(GpuSurfaceModifier {
+        surface_id,
+        frame_rev,
+    })
+    .style(|| {
+        TypedStyle::new()
+            .width_px(320.0)
+            .height_px(200.0)
+            .border_radius(8.0)
+    });
+
+let _ = (full_bleed, sized_card);
+```
+
+In a reactive `view!` component, increment `frame_rev` whenever you publish a new frame if your host relies on table-driven paint invalidation, and always remove the surface on unmount:
+
+```rust,ignore
+use nativeview_gpu_canvas::{GpuSurfaceFrameHub, GpuSurfaceModifier};
+use nativeview_reactive::{LocalSignal, on_cleanup};
+use nativeview_style::TypedStyle;
+use nativeview_view::{Node, View, component};
+
+#[component]
+pub fn CanvasPanel(surface_id: u32) -> impl View {
+    let frame_rev = LocalSignal::new(0u32);
+
+    on_cleanup(move || {
+        GpuSurfaceFrameHub::shared().remove_surface(surface_id);
+    });
+
+    Node::new()
+        .test_id("canvas-panel")
+        .with(GpuSurfaceModifier {
+            surface_id,
+            frame_rev: frame_rev.get(),
+        })
+        .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0))
+}
+```
+
+## `wgpu` Pipelines & Shaders
+
+`nativeview-gpu-canvas` exports four portable WGSL shaders in `nativeview_gpu_canvas::shaders`:
+
+- `EDGES_WGSL` — anti-aliased quadratic Bézier and straight edges.
+- `ROUNDED_RECTS_WGSL` — anti-aliased SDF rounded rectangles with optional stroke.
+- `CIRCLES_WGSL` — anti-aliased SDF circles with optional stroke.
+- `LABELS_WGSL` — R8/SDF glyph quads sampled from `GlyphAtlas`.
+
+`nativeview-gpu-canvas-wgpu` wraps these four pipelines in `GpuCanvasRenderer`, drawing in painter order (`edges` → `rects` → `circles` → `labels`) in at most **4 instanced draw calls per frame**. Its grow-only GPU vertex buffers upload only when `scene.geometry_generation()` or `scene.glyphs_generation()` advances, so pan/zoom frames perform only a 32-byte `CameraUniform` write.
+
+```rust,ignore
+use nativeview_gpu_canvas::GpuScene2D;
+use nativeview_gpu_canvas_wgpu::{GpuCanvasRenderer, RendererConfig};
+
+fn render_frame<'a>(
+    renderer: &'a mut GpuCanvasRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pass: &mut wgpu::RenderPass<'a>,
+    scene: &GpuScene2D,
+) {
+    let stats = renderer.sync(device, queue, scene);
+    renderer.render(pass);
+    // `stats.geometry_uploaded` is false on pure pan/zoom frames.
+    let _ = stats;
+}
+
+let config = RendererConfig::new(wgpu::TextureFormat::Bgra8UnormSrgb);
+let _ = config;
+```
+
+## Frame Publishing, Pools, and Host Fallback
+
+`GpuSurfaceFrameHub` holds the latest `ExternalFrameLease` per non-zero `surface_id` (mapped via `gpu_surface_texture_id`). Every `publish_surface` call:
+
+1. Updates the local `ExternalFrameHub` (used by Skia desktop, Web, and headless tests) and invokes any bound `FrameWakeFn`.
+2. Forwards the frame to a bound Direct-FFI host (`bind_direct_host_env` or `bind_direct_client`) or the global Direct-FFI registry when present.
+3. For GPU-backed leases, sends a 48-byte POD `GpuFrameDescriptor` via `publish_gpu_frame`. If the host does not advertise support for that backing (or returns `NvModStatus::Unsupported`), the hub automatically maps CPU pixels and falls back to `publish_cpu_frame`.
+
+```rust
+use nativeview_gpu_canvas::{cpu_rgba_lease, GpuSurfaceFrameHub};
+
+fn publish_solid_frame(hub: &GpuSurfaceFrameHub, surface_id: u32) -> Result<(), String> {
+    let (width, height) = (4u32, 4u32);
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for px in rgba.chunks_exact_mut(4) {
+        px.copy_from_slice(&[56, 189, 248, 255]);
+    }
+
+    let lease = cpu_rgba_lease(surface_id, width, height, 1, rgba)?;
+    if !hub.publish_surface(surface_id, lease) {
+        return Err("surface_id must be non-zero".to_owned());
+    }
+
+    let latest = hub
+        .acquire_latest_surface(surface_id)
+        .ok_or_else(|| "expected published lease".to_owned())?;
+    assert_eq!(latest.frame().width, width);
+    assert_eq!(latest.frame().frame_seq, 1);
+
+    assert!(hub.remove_surface(surface_id));
+    Ok(())
+}
+
+publish_solid_frame(&GpuSurfaceFrameHub::new(), 1).expect("frame lifecycle");
+```
+
+### Zero-Copy Ring Pools (`nativeview-gpu-canvas-wgpu`)
+
+On native desktop targets, `nativeview-gpu-canvas-wgpu` provides 3-slot (cap 4) triple-buffered render-target pools backed by OS-shared GPU surfaces (`SurfaceRingState`):
+
+- **macOS / iOS**: `MetalIoSurfacePool` (`iosurface` feature) renders straight into `BGRA8` `IOSurface` textures wrapped via `wgpu`'s Metal HAL, imported zero-copy by Skia's `CVMetalTextureCache` and AppKit/UIKit `CALayer.contents`.
+- **Linux**: `DmaBufPool` (`dmabuf` feature) exports linear `BGRA8` Vulkan DMA-BUF file descriptors for GTK4 `GdkDmabufTextureBuilder` (returns `None` if `VK_KHR_external_memory_fd` is unavailable).
+- **Windows**: `DxgiSharedPool` (`dxgi-shared` feature) exports DX12 shared NT handles imported by `nv_gpu_canvas_windows` via `ID3D11Device1::OpenSharedResource1`.
+
+<Callout kind="warning" title="Lifecycle & Cleanup Rules">
+- **`surface_id == 0` is reserved**: `gpu_surface_texture_id(0)` returns `ExternalTextureId::NONE`, and `publish_surface(0, _)` returns `false`.
+- **Always call `remove_surface(surface_id)` on unmount**: dropping a UI node without removing its surface leaves the last GPU handle or CPU buffer retained in both the local hub and native host `FrameStore`. Call `hub.clear()` on full app teardown.
+- **Unbind Direct-FFI before host teardown**: pass `hub.bind_direct_host_env(None)` when `NvApp::bind_direct_host(None)` fires so no stale host ops table is called after teardown.
+- **Drop order with Skia**: when shutting down a Skia + `wgpu` desktop window, drop Skia surfaces and `DirectContext` before tearing down native GPU devices or windows.
+- **OS-kernel handle retention**: `publish_gpu_frame` borrows `raw_handle` only for the synchronous call; native hosts must synchronously retain an OS-owned handle (`IOSurfaceLookup`/`CFRetain`, `DuplicateHandle`, `fcntl(F_DUPFD_CLOEXEC)`, `AHardwareBuffer_acquire`) before returning.
+</Callout>
+
+## Platform Wiring (`wasm32` vs Native)
+
+Register the matching backend table system once when configuring your host runtime:
+
+<Tabs default="Skia Desktop">
+<Tab label="Skia Desktop">
+
+```rust,ignore
+#[cfg(not(target_arch = "wasm32"))]
+{
+    use std::sync::Arc;
+    use nativeview_gpu_canvas_skia::{GpuSurfaceFrameHub, GpuSurfaceSkiaSystem};
+
+    let hub = GpuSurfaceFrameHub::shared();
+    backend.register_table_system(GpuSurfaceSkiaSystem::with_hub(Arc::clone(&hub)));
+    let _ = backend.register_external_frame_source(hub);
+}
+```
+
+</Tab>
+<Tab label="Web (wasm32)">
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+{
+    use std::sync::Arc;
+    use nativeview_gpu_canvas_web::{GpuSurfaceFrameHub, GpuSurfaceWebSystem};
+
+    let hub = GpuSurfaceFrameHub::shared();
+    web_registry.register(GpuSurfaceWebSystem::with_hub(Arc::clone(&hub)));
+}
+```
+
+</Tab>
+</Tabs>
+
+On `wasm32`, `GpuSurfaceWebSystem` uploads CPU-mappable RGBA8/BGRA8 frames into an HTML5 `<canvas>` via Canvas 2D `putImageData` with `object-fit:contain`. If you prefer vector Canvas 2D drawing on Web without CPU pixel upload, you can also project `scene.cull_visible(...)` into a `nativeview-canvas` `DrawList` (as `packages/modules/gpu-canvas/example/src/web.rs` demonstrates).

@@ -1,0 +1,134 @@
+---
+title: "Lifecycle & Configuration"
+description: "Parse opaque island configuration safely, compute collision-free persistence keys, drive IslandState transitions, and build external wasm32 island bundles."
+order: 2
+---
+
+# Lifecycle & Configuration
+
+## Parsing `IslandConfig` Safely
+
+External islands receive their configuration as a single query-encoded string via `mount_island(app, mountId, config)` rather than reading `window.location`. `IslandConfig::parse` decodes `%XX` escapes for `sync` (or `ws`), `room`, `token`, and `reset` (`1`, `true`, or bare `reset`), and `effective_ws_url()` re-encodes `room` and `token` with `percent_encode` so values containing `&`, `=`, or `#` cannot inject extra query parameters or URL fragments:
+
+```rust
+use nativeview_island::{percent_decode, percent_encode, IslandConfig};
+
+fn main() {
+    let cfg = IslandConfig::parse(
+        "sync=wss%3A%2F%2Fsync.example.test%2Fws%3Fv%3D1&room=a%26admin%3D1&token=t%23frag&reset=1",
+    );
+    assert_eq!(cfg.sync_url.as_deref(), Some("wss://sync.example.test/ws?v=1"));
+    assert_eq!(cfg.room.as_deref(), Some("a&admin=1"));
+    assert_eq!(cfg.token.as_deref(), Some("t#frag"));
+    assert!(cfg.reset);
+
+    // Query and fragment delimiters are percent-encoded before appending.
+    assert_eq!(
+        cfg.effective_ws_url().as_deref(),
+        Some("wss://sync.example.test/ws?v=1&room=a%26admin%3D1&token=t%23frag"),
+    );
+
+    // Direct RFC 3986 unreserved-byte percent codec helpers.
+    let mut encoded = String::new();
+    percent_encode("room/alpha 1", &mut encoded);
+    assert_eq!(encoded, "room%2Falpha%201");
+    assert_eq!(percent_decode(&encoded), "room/alpha 1");
+}
+```
+
+## Collision-Free Persistence Keys
+
+When the same island app mounts multiple times on one page, scope local storage or snapshot keys with `island_storage_key(slug, instance)`. Standalone apps (`None`) use `slug` directly; island instances percent-encode both `slug` and `instance` around `:` so colons in either segment can never collide:
+
+```rust
+use nativeview_island::island_storage_key;
+
+fn main() {
+    assert_eq!(island_storage_key("notes", None), "notes");
+    assert_eq!(island_storage_key("notes", Some("card-1")), "notes:card-1");
+
+    let key_a = island_storage_key("a:b", Some("c"));
+    let key_b = island_storage_key("a", Some("b:c"));
+    assert_ne!(key_a, key_b);
+    assert_eq!(key_a, "a%3Ab:c");
+    assert_eq!(key_b, "a:b%3Ac");
+}
+```
+
+## Controller Lifecycle State Machine (`IslandState`)
+
+`IslandState` models the exact lifecycle of a mounted island controller. Calling `transition(IslandCommand)` mutates the state and returns the `IslandAction` side effect the host should execute:
+
+- **`Active` → `Suspend`** returns `IslandAction::SuspendLive` and moves to `Suspended { pending_reset: false }`.
+- **`Suspended` → `Reset`** returns `IslandAction::ClearAndUnmount` and marks `pending_reset: true`, deferring remount until the next `Resume`.
+- **`Suspended { pending_reset: true }` → `Resume`** returns `IslandAction::RemountFresh` and returns to `Active`.
+- **`Active` or `Suspended` → `Unmount`** returns `IslandAction::Unmount` and enters `Destroyed`.
+- **`Destroyed` → any command** returns `IslandAction::Noop`; an unmounted island is never resurrected.
+
+```rust
+use nativeview_island::{IslandAction, IslandCommand, IslandState};
+
+fn main() {
+    let mut state = IslandState::Active;
+
+    // Suspend while off-screen, then reset while suspended.
+    assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::SuspendLive);
+    assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::Noop);
+    assert_eq!(state.transition(IslandCommand::Reset), IslandAction::ClearAndUnmount);
+    assert_eq!(state, IslandState::Suspended { pending_reset: true });
+
+    // Resuming after a deferred reset remounts from a clean slate.
+    assert_eq!(state.transition(IslandCommand::Resume), IslandAction::RemountFresh);
+    assert_eq!(state, IslandState::Active);
+
+    // Unmount enters the absorbing Destroyed state.
+    assert_eq!(state.transition(IslandCommand::Unmount), IslandAction::Unmount);
+    assert_eq!(state, IslandState::Destroyed);
+    assert_eq!(state.transition(IslandCommand::Resume), IslandAction::Noop);
+    assert_eq!(state.transition(IslandCommand::Reset), IslandAction::Noop);
+}
+```
+
+## Authoring an External Island Bundle (`wasm32`)
+
+When an `Island`'s trigger fires, `nativeview-island-web` imports `src`, awaits `module.default()` once per URL (memoized in `document.__nvHost.modules[src]`), and calls:
+
+```text
+mount_island(app: string, mountId: string, config: string) -> IslandController
+```
+
+For Rust/WASM island bundles, implement `IslandMountHandle` and return `nativeview_island_web::IslandController` from your `#[wasm_bindgen]` `mount_island` export. `IslandController` wraps `IslandState` and exposes `suspend()`, `resume()`, `reset()`, `unmount()`, `mount_id`, `is_hydrated()`, and `hydration_mismatch_count()` to the host loader:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_island_web::{IslandController, IslandMountHandle};
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::prelude::*;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn mount_island(app: &str, mount_id: &str, config: &str) -> Result<IslandController, JsValue> {
+    IslandController::mount(
+        app,
+        mount_id,
+        config,
+        Box::new(|slug, id, cfg, hydrate, force_reset| {
+            // Mount or hydrate your island surface into `#<id>` using `cfg`.
+            let _ = (slug, id, cfg, hydrate, force_reset);
+            todo!("return Box<dyn IslandMountHandle>")
+        }),
+        Box::new(|slug, id| {
+            // Clear persisted storage for `nativeview_island::island_storage_key(slug, Some(id))`.
+            let _ = (slug, id);
+        }),
+    )
+}
+```
+
+### In-Place Updates vs Full Remounts
+
+The browser loader distinguishes lightweight lifecycle updates from identity changes on `Island`:
+
+- **Bumping `generation`**: calls `ctrl.reset()` in place (or appends `reset=1` if the module has not finished loading yet).
+- **Toggling `suspended`**: calls `ctrl.suspend()` / `ctrl.resume()` (or pauses/re-schedules a pending trigger).
+- **Changing `app`, `src`, `instance`, or `config`**: unmounts and drops the existing instance, then mounts a fresh instance with the new props while keeping `module.default()` memoized for unchanged `src`.

@@ -1,0 +1,323 @@
+---
+title: "Checkbox (nativeview-checkbox)"
+description: "Tri-state native checkbox primitive (Unchecked, Checked, Indeterminate), accessibility semantics, layout measurement, and view! integration across Apple, Android, Windows, Linux, Web, Flutter, and Skia."
+order: 0
+---
+
+# Checkbox (`nativeview-checkbox`)
+
+`nativeview-checkbox` provides the semantic tri-state checkbox primitive (`nv.checkbox`) for Native View Engine. It models `Unchecked`, `Checked`, and `Indeterminate` as a single `CheckboxState` enum, defines shared default geometry and colors (`policy::CHECKBOX_POLICY`), and ships an opt-in intrinsic layout hook (`CheckboxMeasureHook`, behind `feature = "layout"`).
+
+Use `nativeview-checkbox` (and `NativeCheckbox` in `nativeview-ui`) when you want OS-native checkbox controls and tri-state selection semantics (for example, a "Select all" parent checkbox). Consider these alternatives when another control fits better:
+
+- **`nativeview-switch`** — binary on/off toggles that take effect immediately and never have an indeterminate state.
+- **`nativeview-radio`** — mutually exclusive single-choice groups.
+- **`Checkbox` in `nativeview-ui`** — a shadow-tree composite built on `Pressable` with `class` and `slots` recipe styling when you want fully custom box/label chrome instead of a platform control.
+
+## Interactive Demo
+
+<LiveDemo id="module-checkbox" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-checkbox` to your `Cargo.toml` (enable `features = ["layout"]` if you register `CheckboxMeasureHook` with `LaidOutScene`):
+
+```toml
+[dependencies]
+nativeview-checkbox = { version = "0.1", features = ["layout"] }
+nativeview-store = "0.1"
+```
+
+Create a `Checkbox` node, write its tri-state value into a `NodeStore` transaction, and read it back:
+
+```rust
+use nativeview_checkbox::{Checkbox, CheckboxState, CheckboxValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    CheckboxValue {
+        state: CheckboxState::Indeterminate,
+        disabled: false,
+        label: "Select all".to_owned(),
+        tint: Some(Rgba::rgb(37, 99, 235)),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Checkbox>(node).expect("checkbox row");
+    assert_eq!(row.state(), CheckboxState::Indeterminate);
+    assert_eq!(row.state().as_aria_str(), "mixed");
+    assert_eq!(row.state().toggled(), CheckboxState::Checked);
+    assert!(!row.disabled());
+    assert_eq!(row.label(), "Select all");
+    assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));
+}
+```
+
+## Capabilities & API Overview
+
+### `Checkbox` Table (`nv.checkbox`)
+
+Every checkbox node stores four fields in the sparse `Checkbox` table:
+
+| Field | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `state` | `CheckboxState` | `CheckboxState::Unchecked` | Current tri-state value (`Unchecked`, `Checked`, `Indeterminate`). |
+| `disabled` | `bool` | `false` | Disables user interaction on this checkbox (combined with `Interaction::disabled`). |
+| `label` | `Str` | `""` | Fallback accessible label (and native control label on desktop hosts where applicable). |
+| `tint` | `Option<Rgba>` | `None` | Optional accent tint color for `Checked` and `Indeterminate` states. Falls back to `policy::checkbox_accent_color()` (`#2563EB`). |
+
+You can write fields individually with `tx.edit::<Checkbox>(node)` or all at once via `CheckboxValue { ... }.write(&mut tx, node)`.
+
+### Tri-State `CheckboxState`
+
+`CheckboxState` eliminates invalid `(checked: true, indeterminate: true)` combinations and standardizes toggle transitions across every platform:
+
+```rust
+use nativeview_checkbox::CheckboxState;
+
+fn main() {
+    // Canonical toggle transition: Indeterminate and Unchecked -> Checked; Checked -> Unchecked
+    assert_eq!(CheckboxState::Unchecked.toggled(), CheckboxState::Checked);
+    assert_eq!(CheckboxState::Indeterminate.toggled(), CheckboxState::Checked);
+    assert_eq!(CheckboxState::Checked.toggled(), CheckboxState::Unchecked);
+
+    assert!(CheckboxState::Indeterminate.toggled_bool());
+    assert!(!CheckboxState::Checked.toggled_bool());
+
+    // ARIA and diagnostic tokens
+    assert_eq!(CheckboxState::Unchecked.as_aria_str(), "false");
+    assert_eq!(CheckboxState::Checked.as_aria_str(), "true");
+    assert_eq!(CheckboxState::Indeterminate.as_aria_str(), "mixed");
+    assert_eq!(CheckboxState::Indeterminate.keyword(), "indeterminate");
+
+    // Case-insensitive, trimmed parsing of both keywords and ARIA tokens
+    assert_eq!(CheckboxState::parse(" mixed "), Some(CheckboxState::Indeterminate));
+    assert_eq!(CheckboxState::parse("TRUE"), Some(CheckboxState::Checked));
+    assert_eq!(CheckboxState::parse("unchecked"), Some(CheckboxState::Unchecked));
+    assert_eq!(CheckboxState::parse("unknown"), None);
+
+    // Boolean conversion
+    assert_eq!(CheckboxState::from(true), CheckboxState::Checked);
+    assert_eq!(CheckboxState::from(false), CheckboxState::Unchecked);
+}
+```
+
+### Default Policy (`policy::CHECKBOX_POLICY`)
+
+All platform leaves share a single-source geometry and color policy exported in `nativeview_checkbox::policy`:
+
+- `checkbox_box_size()` — `20.0` logical px (`CHECKBOX_BOX_SIZE_PX`)
+- `checkbox_corner_radius()` — `5.0` logical px (`CHECKBOX_RADIUS_PX`)
+- `checkbox_border_width()` — `2.0` logical px (`CHECKBOX_BORDER_PX`)
+- `checkbox_accent_color()` — `#2563EB` (`CHECKBOX_ACCENT_RGBA`)
+- `checkbox_border_color()` — `#94A3B8` (`CHECKBOX_BORDER_RGBA`)
+- `checkbox_check_color()` — `#FFFFFF` (`CHECKBOX_CHECK_RGBA`)
+- `checkbox_fill_color()` — transparent (`CHECKBOX_FILL_RGBA`)
+- `checkbox_disabled_color()` — `#94A3B8` at 50% alpha (`CHECKBOX_DISABLED_RGBA`)
+
+## `view!` Integration (`NativeCheckbox`)
+
+In application code using `nativeview-ui`, mount a standalone native checkbox with `NativeCheckbox` and pair it with a `Text` label in a `Row`. `NativeCheckbox` renders a zero-child leaf node carrying `nv.checkbox`.
+
+Here is a realistic "Select all" parent-child checklist that computes `CheckboxState::Indeterminate` when some items are selected:
+
+```rust,ignore
+use nativeview_checkbox::CheckboxState;
+use nativeview_ui::prelude::*;
+
+fn select_all_state(items: &[bool]) -> CheckboxState {
+    let selected = items.iter().filter(|&&v| v).count();
+    if selected == 0 {
+        CheckboxState::Unchecked
+    } else if selected == items.len() {
+        CheckboxState::Checked
+    } else {
+        CheckboxState::Indeterminate
+    }
+}
+
+pub fn PermissionsChecklist() -> impl View {
+    let items = LocalSignal::new(vec![true, false, true]);
+    let parent_state = move || select_all_state(&items.get());
+
+    view! {
+        Col(gap: 10.0) {
+            Row(nv_style: TypedStyle::new().align_items(FlexAlign::Center).gap(10.0)) {
+                NativeCheckbox(
+                    checked: parent_state,
+                    label: "Select all permissions",
+                    tint: ColorRgba::rgb(37, 99, 235),
+                    on_change: move |next_checked: bool| {
+                        let len = items.peek().len();
+                        items.set(vec![next_checked; len]);
+                    },
+                    nv_style: TypedStyle::new().flex_shrink(0.0),
+                )
+                Text("Select all permissions")
+            }
+        }
+    }
+}
+```
+
+<Callout kind="info" title="Controlled State Model">
+Every host adapter treats `nv.checkbox` as a controlled component: clicking or pressing Space dispatches the press/change event to Rust and snaps the native widget back until your state handler commits the new `Checkbox::state`. Always update your signal or store row inside `on_change`.
+</Callout>
+
+## Accessibility & Composite Mode
+
+- **ARIA & platform roles**: Standalone checkboxes expose checkbox semantics across every host (`aria-checked="false"|"true"|"mixed"` on Web, `NSAccessibilityCheckBoxRole` on macOS, `ToggleButton`/`Selected` traits on iOS, `Role.Checkbox` + `ToggleableState` in Compose, `Semantics(checked:, mixed:)` in Flutter, `GTK_ACCESSIBLE_ROLE_CHECKBOX` in GTK4, `QAccessible::CheckBox` in Qt).
+- **Accessible label precedence**: When a node has an explicit `Accessibility::label`, hosts prefer it; otherwise `Checkbox::label` serves as the fallback accessible label. Keep `Checkbox::label` populated even when rendering a separate sibling `Text` node so screen readers announce the control clearly.
+- **Disabled state**: Effective disabled state is `Checkbox::disabled || Interaction::disabled` (including ancestor `Interaction::disabled` on C++ hosts). Disabled checkboxes ignore pointer and keyboard activation and dim to 50% opacity unless an explicit `Visual::opacity` is set.
+- **Composite mode (visual children)**: If a `Checkbox` node owns visible child nodes (children without `Display::None`), host adapters defer box painting and native control replacement to the children while keeping checkbox ARIA/accessibility state synchronized.
+
+## Intrinsic Layout (`CheckboxMeasureHook`)
+
+Enable `feature = "layout"` and register `CheckboxMeasureHook` on `LaidOutScene` so standalone `nv.checkbox` nodes measure to their `20x20` logical px intrinsic box size without explicit `width`/`height`:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_checkbox::{Checkbox, CheckboxMeasureHook, CheckboxState};
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(120.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Checkbox>(node)
+            .state(CheckboxState::Checked)
+            .label("Accept terms");
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport {
+        width: 320.0,
+        height: 120.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(Checkbox::slot(), Arc::new(CheckboxMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(node).expect("checkbox layout rect");
+    assert!((rect.width - 20.0).abs() < 0.01);
+    assert!((rect.height - 20.0).abs() < 0.01);
+}
+```
+
+`CheckboxMeasureHook` honors explicit `known_dimensions`, subtracts explicit `Layout` padding and `Visual::border_width` to avoid double-padding, ignores `Display::None` children, and returns `None` (deferring to child layout) when visual children exist.
+
+## Host Registration (Web & Skia)
+
+When wiring a custom Web or Skia host directly, register the matching adapter crate on its table registry:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    nativeview_checkbox_web::register(registry);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia(registry: &mut nativeview_backend_skia::SkiaTableRegistry) {
+    nativeview_checkbox_skia::register(registry);
+}
+```
+
+On Apple, Android, Compose, Windows, GTK4, Qt, and Flutter hosts, the module's native component is discovered via `[package.metadata.nativeview.component]` and wired by the host shell.
+
+## Supported Platforms
+
+| Platform / Host | Underlying API / Control | Tri-State & Tint | Host Notes & Boundaries |
+| :--- | :--- | :--- | :--- |
+| **macOS (AppKit)** | `NSButton` (`NSButtonTypeSwitch`) | `NSControlStateValueOff` / `On` / `Mixed`; `contentTintColor` | Controlled activation; `NSAccessibilityCheckBoxRole`. |
+| **iOS (UIKit)** | `UIButton` (`UIButtonTypeSystem`) | SF Symbols (`square`, `checkmark.square.fill`, `minus.square.fill`); `tintColor` | iOS has no native tri-state checkbox control; SF Symbol button exposes `ToggleButton` / `Selected` accessibility traits. |
+| **Apple (SwiftUI)** | macOS `Toggle` (`.toggleStyle(.checkbox)`); iOS/visionOS SF Symbol `Button` | Mixed bindings on macOS `Toggle(sources:isOn:)`; `.tint(...)` | `accessibilityValue` reports `"mixed"` / `"1"` / `"0"`. |
+| **Android (View)** | `android.widget.CheckBox` | Custom `IndeterminateDrawable` for `Indeterminate`; `setButtonTintList` | Controlled `OnCheckedChangeListener` snaps back until Rust commits; `setContentDescription` fallback. |
+| **Android (Compose)** | Material 3 `TriStateCheckbox` | `ToggleableState.Off` / `On` / `Indeterminate`; `CheckboxDefaults.colors` | Uses `Modifier.triStateToggleable` with `Role.Checkbox`; switches to styled `Box` with `clickable` when visual children exist. |
+| **Windows (Win32 / D2D)** | Win32 `BUTTON` (`BS_3STATE`); Direct2D paint fallback | `BM_SETCHECK` (`BST_UNCHECKED` / `BST_CHECKED` / `BST_INDETERMINATE`) | Controlled `BN_CLICKED` dispatch without auto-mutation; D2D fallback paints rounded rect + check/dash. |
+| **Linux (GTK4)** | `GtkCheckButton` | `gtk_check_button_set_inconsistent` + `set_active`; CSS `check:indeterminate` tint | `GTK_ACCESSIBLE_ROLE_CHECKBOX`; uses `GtkFixed` container with checkbox role when visual children exist. |
+| **Desktop (Qt Widgets)** | `QCheckBox` (`setTristate(true)`) | `Qt::Unchecked` / `Checked` / `PartiallyChecked`; `QPalette::Accent` | Controlled `nextCheckState()` forwards press to Rust; accent tint requires Qt 6.6+. |
+| **Desktop (Qt Quick)** | `QQuickPaintedItem` (`QPainter`) | Painted rounded rect + check/dash via shared C++ geometry | No native Qt Quick checkbox control; parent `NvQtQuickItem` owns input and `QAccessible::CheckBox` semantics. |
+| **Web (WASM & SSR)** | `<input type="checkbox">` | `.checked` / `.indeterminate` IDL sync + `aria-checked`; `--nv-checkbox-tint` / `accent-color` | Styles emit in `@layer nv-base` below user `TypedStyle`; Space `keydown` guard prevents browser double-toggle. |
+| **Skia** | Skia `Canvas` (`CheckboxSkiaSystem`) | Rounded rect + checkmark/dash stroke; offscreen alpha layer for disabled | Visual painting only; pointer hit-testing, focus, and accessibility are host-owned. |
+| **Flutter / Dart** | Material `Checkbox(tristate: true)` overlay + `Canvas` fallback | `bool?` tri-state (`false` / `true` / `null`); `fillColor` / `checkColor` | Overlay wraps in `Semantics(checked:, mixed:)` and `AbsorbPointer` when disabled; `NvCheckboxTablePainter` paints when no overlay is mounted. |
+| **Headless / Tests** | `NodeStore` + `LaidOutScene` (`CheckboxMeasureHook`) | Full tri-state table + zero-allocation reads and measurement | Runs without a windowing system or OS host. |
+
+## Testing
+
+Because `nativeview-checkbox` has zero OS or UI-kit dependencies, you can test state transitions, ARIA mapping, and layout measurement directly in `cargo test`:
+
+```rust
+use nativeview_checkbox::{Checkbox, CheckboxState, CheckboxValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn toggle_checkbox(store: &mut NodeStore, node: NodeId) -> CheckboxState {
+    let (next, disabled) = {
+        let row = store.try_row::<Checkbox>(node).expect("checkbox row");
+        (row.state().toggled(), row.disabled())
+    };
+    if disabled {
+        return store.try_row::<Checkbox>(node).expect("row").state();
+    }
+    let mut tx = store.tx();
+    tx.edit::<Checkbox>(node).state(next);
+    tx.commit_into(&mut ChangeSet::default());
+    next
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let node = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        CheckboxValue {
+            state: CheckboxState::Indeterminate,
+            disabled: false,
+            label: "Select all".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, node);
+        tx.commit_into(&mut ChangeSet::default());
+        node
+    };
+
+    assert_eq!(toggle_checkbox(&mut store, node), CheckboxState::Checked);
+    assert_eq!(toggle_checkbox(&mut store, node), CheckboxState::Unchecked);
+
+    // Disabled checkbox ignores toggle
+    {
+        let mut tx = store.tx();
+        tx.edit::<Checkbox>(node).disabled(true);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    assert_eq!(toggle_checkbox(&mut store, node), CheckboxState::Unchecked);
+}
+```
+
+## Troubleshooting
+
+- **Clicking the checkbox flashes and snaps back to its previous state**: All host adapters run in controlled mode. Ensure your `on_change` callback updates the underlying signal or commits the new `Checkbox::state` to `NodeStore`.
+- **Standalone checkbox measures as `0x0` in `LaidOutScene`**: Enable `features = ["layout"]` on `nativeview-checkbox` and call `scene.register_measure_hook(Checkbox::slot(), Arc::new(CheckboxMeasureHook))` before `commit_frame`.
+- **Custom `tint` does not change color on Qt Widgets**: `QPalette::Accent` is only available on Qt 6.6 and newer; older Qt 6 builds keep the system palette accent while preserving the native checkmark indicator.
+- **Native checkbox chrome disappears when adding child elements**: Any visible child node puts the checkbox into composite mode so custom child UI can render without double chrome. Place adjacent text labels as sibling nodes in a `Row` rather than children of `NativeCheckbox`.

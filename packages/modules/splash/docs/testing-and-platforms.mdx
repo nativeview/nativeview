@@ -1,0 +1,167 @@
+---
+title: "Testing & Platforms"
+description: "Write deterministic headless splash tests with MemorySplash and review platform-specific launch artifacts, safe zones, and runtime hosts."
+order: 3
+---
+
+# Testing & Platforms
+
+This guide covers headless unit and lifecycle testing with `MemorySplash` and documents build-time and runtime splash behavior on each supported platform.
+
+## Deterministic Headless Testing with `MemorySplash`
+
+`MemorySplash` is a thread-safe `SplashBackend` that starts in `SplashState::Visible` and runs with zero OS windows or timers. It enforces the exact same `SplashRules` validation as every native host and records:
+
+- `auto_hide_prevented()` and `prevent_auto_hide_calls()`
+- `hide_calls()`, `last_exit()`, and `exit_history()`
+- `with_metrics(...)` / `set_metrics(...)` for testing `SplashMetrics`-aligned layouts
+- `with_deferred_settling(true)` / `finish_hide()` for testing `Visible -> Hiding -> Hidden` animated exit lifecycles
+- `reset()` for re-running transitions in the same test
+
+```rust
+use std::sync::Arc;
+use nativeview_splash::{
+    MemorySplash, SplashExit, SplashHandle, SplashMetrics, SplashState,
+};
+
+let mem = Arc::new(
+    MemorySplash::with_metrics(SplashMetrics {
+        visible: true,
+        has_icon_rect: true,
+        icon_x: 150.0,
+        icon_y: 366.0,
+        icon_width: 112.0,
+        icon_height: 112.0,
+        viewport_width: 412.0,
+        viewport_height: 844.0,
+    })
+    .with_deferred_settling(true),
+);
+let splash = SplashHandle::new(mem.clone());
+
+splash.prevent_auto_hide()?;
+assert!(mem.auto_hide_prevented());
+assert_eq!(splash.state()?, SplashState::Visible);
+
+let m = splash.metrics()?;
+assert!(m.has_icon_rect);
+assert_eq!((m.icon_width, m.icon_height), (112.0, 112.0));
+
+// Animated exits pause in `Hiding` when deferred settling is enabled
+splash.hide(SplashExit::scale_fade(240, 1.08))?;
+assert_eq!(splash.state()?, SplashState::Hiding);
+assert_eq!(mem.last_exit(), Some(SplashExit::scale_fade(240, 1.08)));
+
+// Settle the animation deterministically
+assert!(mem.finish_hide());
+assert_eq!(splash.state()?, SplashState::Hidden);
+# Ok::<(), nativeview_splash::SplashError>(())
+```
+
+### Testing `SplashHandoff` with `provide_splash` / `provide_splash_backend`
+
+Inject a `MemorySplash` into any reactive view tree with `provide_splash_backend(Arc::clone(&mem))` (or `provide_splash(handle)`), then drive `ReactiveSurface::reconcile` and `surface.tick(...)` to verify post-paint dismissal without a window:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_engine::ext::frame::TickDemand;
+use nativeview_reactive::Signal;
+use nativeview_splash::{
+    provide_splash_backend, MemorySplash, SplashBackend, SplashExit, SplashHandoff, SplashState,
+};
+use nativeview_tables::tables::register_core_tables;
+use nativeview_view::{Node, ReactiveSurface, Text};
+
+register_core_tables();
+let mem = Arc::new(MemorySplash::new());
+let mem_mount = Arc::clone(&mem);
+let ready_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+let ready_out = Rc::clone(&ready_slot);
+
+let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+    provide_splash_backend(Arc::clone(&mem_mount));
+    let ready = Signal::new(false);
+    ready_out.set(Some(ready));
+
+    SplashHandoff::new(
+        ready,
+        |_metrics| Node::new().children(Text("InAppSplash")),
+        || Node::new().children(Text("Home")),
+    )
+});
+
+// Frame 1 mounts the in-app splash and arms the post-paint tick without hiding yet
+surface.reconcile(FrameId(1));
+assert!(mem.auto_hide_prevented());
+assert_eq!(mem.state(), Ok(SplashState::Visible));
+assert_eq!(mem.hide_calls(), 0);
+assert_eq!(surface.tick_demand(0), TickDemand::NextFrame);
+
+// Post-paint tick fires `hide(Instant)` once and returns to Idle
+assert!(surface.tick(16));
+assert_eq!(mem.state(), Ok(SplashState::Hidden));
+assert_eq!(mem.last_exit(), Some(SplashExit::instant()));
+assert_eq!(surface.tick_demand(16), TickDemand::Idle);
+
+// Switching `ready` to `true` swaps to `Home` without calling `hide` again
+{
+    let _enter = surface.runtime().enter();
+    ready_slot.get().unwrap().set(true);
+}
+surface.reconcile(FrameId(2));
+assert_eq!(mem.hide_calls(), 1);
+```
+
+## Platform Build & Runtime Notes
+
+### iOS
+
+- **Build artifacts (`cargo nv build -t ios` / `-t ios-sim`):** Generates an `Assets.xcassets` catalog containing `NvSplashBackground.colorset` (with light and optional dark appearance entries) and `NvSplashImage.imageset` (`@1x`, `@2x`, `@3x` rasterized PNGs), compiles it via `xcrun actool` into `Assets.car`, and writes `UILaunchScreen` (`UIColorName`, `UIImageName`, `UIImageRespectsSafeAreaInsets = false`) plus `NvSplash*` keys into `Info.plist`.
+- **Runtime:** The UIKit overlay attaches to `UIWindow`, holds the launch screen across frame 1 when `hold = "manual"` or `prevent_auto_hide()` is active, reports icon coordinates in logical window points, and downgrades `ScaleFade` zoom when iOS Reduce Motion is enabled.
+
+### Android
+
+- **Build artifacts (`cargo nv build -t android`):** Emits `Theme.NvSplash` (`res/values/styles.xml` and `res/values-v31/styles.xml`), `res/values/colors.xml` (+ `res/values-night/colors.xml`), `res/drawable/nv_splash_layer.xml`, `nv.splash.*` `<meta-data>` entries in `AndroidManifest.xml`, and `mdpi`–`xxxhdpi` PNG icons packaged via `aapt2` (View shell) or Gradle/AGP (Compose shell).
+- **Circular safe zone:** Android 12+ masks the 288 dp splash icon canvas to a central 192 dp circle (`2/3` of the canvas width). The CLI rasterizer pads your artwork inside that circular safe zone automatically so rectangular or fanned marks are never clipped.
+- **Runtime:** On Android 12+ (API 31+), `NativeSplashHost` hooks the OS `android.window.SplashScreen` via `setOnExitAnimationListener` and computes the centered icon rect in `dp`. On API 24–30, it mounts `SplashLegacyOverlay` (`FrameLayout`) with zero AndroidX dependency.
+
+### Web & PWA
+
+- **Build artifacts (`cargo nv build -t web`):** Stages splash images under `assets/`, emits `manifest.webmanifest` (setting `background_color` and `theme_color` from `[app.splash].background`) with `<link rel="manifest" href="manifest.webmanifest">`, and injects `<style id="nv-splash-style">` and `<div id="nv-splash" data-nv-splash-hold="...">` into `index.html`. Dark backgrounds use `@media (prefers-color-scheme: dark)` and dark images use `<picture><source media="(prefers-color-scheme: dark)" ...>`. Injection is idempotent: if your `index.html` already authors `id="nv-splash"`, `nv build` leaves it untouched.
+- **Runtime (`nativeview-splash-web`):** `WebSplash` drives `Fade` and `ScaleFade` via the Web Animations API, suppresses zoom under `prefers-reduced-motion: reduce`, measures icon coordinates with `getBoundingClientRect()`, and removes `#nv-splash` and `#nv-splash-style` once hidden.
+
+### macOS
+
+- **Build artifacts (`cargo nv build -t macos`):** Rasterizes `@1x` and `@2x` PNGs (`NvSplashImage`, plus optional `NvSplashImageDark`) into `Contents/Resources/` and writes `NvSplashBackground`, `NvSplashDarkBackground`, `NvSplashImageWidth`, `NvSplashHold`, `NvSplashImage`, and `NvSplashDarkImage` into `Contents/Info.plist`.
+- **Runtime:** The AppKit host attaches an `NSView` overlay over the window's content view, follows system dark appearance, and reports icon coordinates in window points.
+
+### Skia Desktop (`nativeview-splash-skia`)
+
+- `SkiaSplashHost` implements `SplashBackend` and starts `Hidden` by default for unconfigured desktop launches, or `Visible` when built via `SkiaSplashConfig::from_env()` (reading `NV_SPLASH_BACKGROUND`, `NV_SPLASH_DARK_BACKGROUND`, `NV_SPLASH_IMAGE_WIDTH`, `NV_SPLASH_HOLD`) or `SkiaSplashHost::with_config(...)`.
+- Pair `SkiaSplashHost` with `SkiaSplashPaintLayer` (`host.paint_layer()`) to render the overlay on top of the Skia scene, advancing animated exits monotonically via `host.tick(now_ms)`. Use `set_dark_mode(bool)` and `set_reduced_motion(bool)` to track OS appearance and accessibility settings.
+
+### Linux (GTK4 / Qt 6)
+
+- Both desktop hosts share the C11 splash state machine and validation contract.
+- **GTK4:** Mounts a `GtkOverlay` layer over the application surface.
+- **Qt 6:** Mounts a `QWidget` overlay driven by `QPropertyAnimation` and tracks dark mode via `QStyleHints`.
+
+### Windows
+
+- Renders a `WS_EX_LAYERED` Win32 overlay window composited with `AlphaBlend`, scaling layout and icon metrics with per-monitor DPI via `GetDpiForWindow`.
+
+### Dart & Flutter
+
+- `nativeview_splash_dart` provides `DartSplashHost` and the generated policy/validation types (`package:nativeview_splash_dart/web.dart` is pure-Dart with zero `dart:ffi`).
+- `nativeview_splash_flutter` provides `FlutterSplashAdapter` and the `NvSplashOverlay` widget, which renders the background and centered artwork over your app `child`, measures live viewport and icon bounds via `RenderBox`, animates `Fade`/`ScaleFade` with `AnimationController` (`Curves.easeOutCubic`), and disables `ScaleFade` zoom when `MediaQuery.disableAnimations` is active.
+
+## Troubleshooting
+
+- **Splash screen never dismisses:** Check whether `hold = "manual"` is set in `nativeview.toml` or `prevent_auto_hide()` was called without a matching `hide(...)` (or without setting `SplashHandoff`'s `ready` signal to `true`). In custom headless runners, pump `surface.tick(now_ms)` after `reconcile(...)` whenever `tick_demand` is `TickDemand::NextFrame`.
+- **Blank flash between OS splash and in-app splash:** Use `SplashHandoff::new(...)` instead of calling `hide()` manually during initial render. `SplashHandoff` waits for the post-paint frame tick after frame 1 commits before calling `hide(SplashExit::instant())`.
+- **`SplashError::Validation` returned from `hide`:** Verify `duration_ms <= 5000`, `SplashExitKind::Instant` has `duration_ms == 0`, and `SplashExitKind::ScaleFade` uses a finite `scale` within `0.50..=3.00`.
+- **`metrics().has_icon_rect` is `false`:** Expected when no `image` is configured in `[app.splash]`, when the splash is already `Hidden`, or before the host view has laid out. Provide a fallback centered layout in `splash_view(metrics)` when `!metrics.has_icon_rect`.

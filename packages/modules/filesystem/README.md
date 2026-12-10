@@ -1,31 +1,77 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-filesystem`
 
-Standalone opt-in file picker and standard OS paths capability module (`packages/modules/filesystem`, **Capability Module layer**) with `MemoryFilesystem`, OS `NativeFilesystem`, and async Direct-FFI file pickers.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- `NV_MOD_FILESYSTEM_SERVICE_ID`, `StandardPathKind`, `FileFilter`, `FilePickerOptions`, `SaveFileOptions`
-- `NativeFilesystem`, `native_standard_path`, `MemoryFilesystem`, `FilesystemBackend`, `FilesystemAsyncBackend`
-- `METHOD_STANDARD_PATH`, `METHOD_PICK_FILES`, `METHOD_SAVE_FILE`, `DirectFilesystemClient`, `NvModFilesystemHostOps`, `box_filesystem_host_ops`, `box_filesystem_backend_host_ops`
+[Module Docs](https://nativeview.org/docs/modules/filesystem) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/filesystem)
+
+Cross-platform standard OS directories, asynchronous native file/folder pickers, and sandboxed
+`nv-path://` asset loading for **Native View Engine**.
+
+## Capabilities
+
+- **Standard OS directories** (`StandardPathKind`): Resolve `Data`, `Cache`, `Config`,
+  `Temp`, `Documents`, and `Downloads` across macOS, iOS, Android, Windows, and Linux.
+- **Asynchronous native pickers**: Open single files, multiple files, folders (`pick_files`
+  with `FilePickerOptions` and `FileFilter`), and save dialogs (`save_file` with
+  `SaveFileOptions`) without blocking the UI thread.
+- **Sandboxed `nv-path://` assets**: Serve app-scoped files under `<OS dir>/<app_dir>/<rel>`
+  via `StandardPathAssetSource` and `register_standard_path_assets` with traversal,
+  symlink-escape, regular-file, and byte-size guards.
+- **Headless testing**: Use `MemoryFilesystem` for deterministic tests with no OS dialogs or
+  disk side effects.
+
+## Quick Start
 
 ```rust
-use nativeview_filesystem::{FileFilter, FilePickerOptions};
-
-let opts = FilePickerOptions {
-    allow_multiple: true,
-    filters: vec![FileFilter::new("Images", ["png"])],
-    ..Default::default()
+use std::sync::{Arc, Mutex};
+use nativeview_filesystem::{
+    FileFilter, FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend,
+    MemoryFilesystem, StandardPathKind,
 };
-assert!(opts.allow_multiple);
+
+let fs = MemoryFilesystem::new();
+let docs = fs.standard_path(StandardPathKind::Documents).unwrap();
+assert_eq!(docs, "/mem/documents");
+
+let picked = Arc::new(Mutex::new(Vec::new()));
+let picked_out = Arc::clone(&picked);
+fs.pick_files(
+    FilePickerOptions {
+        title: Some("Open Document".into()),
+        initial_dir: Some(docs),
+        filters: vec![FileFilter::new("Documents", ["txt", "md"])],
+        allow_multiple: false,
+        pick_directories: false,
+    },
+    Box::new(move |res| {
+        if let Ok(paths) = res {
+            *picked_out.lock().unwrap() = paths;
+        }
+    }),
+);
+assert_eq!(*picked.lock().unwrap(), vec!["/mem/documents/sample.txt"]);
 ```
 
-## Dependency Invariants
+## Features
 
-- **Depends on**: `nativeview-abi`, `nativeview-host-services`.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`.
+- `spec` *(default)*: Client types, traits, `MemoryFilesystem`, and
+  `StandardPathAssetSource`. Links no OS frameworks — keep this default for app dynamic
+  libraries.
+- `native` *(opt-in)*: Compiles and links the per-OS C/Objective-C core (AppKit/UIKit,
+  Win32/COM, Linux GIO XDG Portal) and enables `NativeFilesystem` and `native_standard_path`.
+  Enable only in host binaries or OS integration tests.
 
-## Verification
+## Documentation & Example
 
-```bash
-cargo test -p nativeview-filesystem
-```
+- Full module guides: [Filesystem Docs](https://nativeview.org/docs/modules/filesystem)
+  (colocated in `packages/modules/filesystem/docs/`)
+- Runnable demo app: `packages/modules/filesystem/example/`
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

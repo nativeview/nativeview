@@ -1,0 +1,209 @@
+---
+title: "Platform Setup & Testing"
+description: "Configure macOS, iOS, Android, Web, Linux, Windows, and Flutter hosts, and write deterministic headless tests with MemoryWebAuth."
+order: 3
+---
+
+# Platform Setup & Testing
+
+## Platform Configuration
+
+<Tabs>
+  <Tab label="macOS & iOS">
+`NativeWebAuth` (Rust with `features = ["native"]`) and `AppleWebAuthHost` (Swift) both call the shared `NativeViewWebAuthAppleCore` (`ASWebAuthenticationSession`).
+
+- **Presentation anchor**: Automatically resolves `NSApp.keyWindow` / `mainWindow` on macOS or the foreground `UIWindowScene`'s key `UIWindow` on iOS. Running without a window (for example in a headless CLI test) returns `WebAuthError::Unsupported`.
+- **Ephemeral sessions**: `request.ephemeral_session = true` sets `prefersEphemeralWebBrowserSession = YES`, avoiding the iOS SSO consent prompt and skipping shared Safari cookies.
+- **Cancellation**: User dismissal (`ASWebAuthenticationSessionErrorCodeCanceledLogin`) maps to `Ok(WebAuthResult { outcome: WebAuthOutcome::Cancelled, callback_url: None })`.
+- **Info.plist**: `ASWebAuthenticationSession` intercepts its own `callback_scheme` without requiring a `CFBundleURLTypes` entry unless your app also opens that scheme outside an active auth session.
+  </Tab>
+  <Tab label="Android">
+The Android leaf (`AndroidWebAuthHost` / `NativeWebAuthHost`) uses pure Android SDK Custom Tabs (`Intent.ACTION_VIEW` with `android.support.customtabs.extra.SESSION`, zero AndroidX) and falls back to the default browser when no Custom Tabs provider is installed.
+
+1. Register an `<intent-filter>` for your callback scheme in `AndroidManifest.xml`:
+
+```xml
+<activity
+    android:name=".MainActivity"
+    android:launchMode="singleTask"
+    android:exported="true">
+  <intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="myapp" android:host="callback" />
+  </intent-filter>
+</activity>
+```
+
+2. Wire `ActivityWebAuth` into your `Activity` lifecycle so redirect intents and browser dismissals are delivered reliably:
+
+```kotlin
+class MainActivity : Activity() {
+    private var webAuth: ActivityWebAuth? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        webAuth = ActivityWebAuth.onCreate(this, intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        webAuth?.deliverCallbackUri(intent.data)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        webAuth?.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webAuth?.onResume()
+    }
+
+    override fun onDestroy() {
+        webAuth?.onDestroy()
+        webAuth = null
+        super.onDestroy()
+    }
+}
+```
+  </Tab>
+  <Tab label="Web (WASM)">
+On `wasm32`, wire `nativeview-web-auth-web` into your host runtime (see `packages/modules/web-auth/example/src/mount.rs` for the full setup):
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn make_web_auth_service() -> nativeview_web_auth::WebAuthService {
+    nativeview_web_auth_web::web_web_auth_service()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn make_web_auth_service() -> nativeview_web_auth::WebAuthService {
+    use std::sync::Arc;
+    nativeview_web_auth::WebAuthService::new(Arc::new(
+        nativeview_web_auth::MemoryWebAuth::new(),
+    ))
+}
+```
+
+- **User gesture**: Call `authenticate` directly from a button press or click handler. If the browser blocks `window.open`, `authenticate` fails with `WebAuthError::PermissionDenied`.
+- **Origin**: The page must be served from a non-opaque origin (`https://` or `http://localhost`, not `file://` or a sandboxed iframe with an opaque `"null"` origin).
+  </Tab>
+  <Tab label="Linux & Windows">
+Enable `features = ["native"]` on the desktop host binary and instantiate `NativeWebAuth::new()`:
+
+```rust,no_run
+use std::sync::Arc;
+use nativeview_web_auth::{NativeWebAuth, WebAuthService};
+
+let service = WebAuthService::new(Arc::new(NativeWebAuth::new()));
+let available = service.can_authenticate().expect("probe");
+println!("web auth available: {available}");
+```
+
+- **Linux**: `can_authenticate()` returns `true` when `DISPLAY` or `WAYLAND_DISPLAY` is set. Launches the system browser with `GIO` (`g_app_info_launch_default_for_uri`) when compiled with GIO support, falling back to `xdg-open`.
+- **Windows**: Initializes Winsock2 and launches the default browser via `ShellExecuteW`.
+- **Callback scheme**: Both desktop cores require `callback_scheme == "http"` (RFC 8252 loopback). Passing a custom scheme returns `WebAuthError::Unsupported`.
+  </Tab>
+  <Tab label="Dart & Flutter">
+- **Dart Direct-FFI**: Construct `DartWebAuthHost(adapter: ...)` and wrap it in `WebAuthClient(host)`.
+- **Flutter**: `FlutterWebAuthAdapter` bridges `MethodChannel('io.github.nativeview.webauth/host')` to the native Android, iOS, and macOS plugins, and falls back to `UnsupportedWebAuthAdapter` on other targets.
+- **Cold-start availability**: `canAuthenticateSync()` cannot synchronously await a Flutter `MethodChannel`, so it returns the last cached value (`false` initially) while refreshing in the background. Call `await adapter.primeCache()` (or `await adapter.canAuthenticateAsync()`) during app startup when you need an accurate initial availability check.
+  </Tab>
+</Tabs>
+
+## Headless Testing with `MemoryWebAuth`
+
+`MemoryWebAuth` implements both `WebAuthBackend` and `WebAuthAsyncBackend`, enforces the single-active-session rule and `WebAuthRules`, and records every validated request.
+
+### Immediate Modes
+
+Use `MemoryAuthMode::ImmediateComplete`, `ImmediateCancel`, or `ImmediateError` for fast unit tests:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::NvModStatus;
+use nativeview_web_auth::{
+    MemoryAuthMode, MemoryWebAuth, WebAuthError, WebAuthOutcome, WebAuthRequest, WebAuthService,
+};
+
+let mem = Arc::new(MemoryWebAuth::with_mode(MemoryAuthMode::ImmediateCancel));
+let service = WebAuthService::new(Arc::clone(&mem));
+
+let out = Arc::new(Mutex::new(None));
+let slot = Arc::clone(&out);
+service.authenticate(
+    WebAuthRequest::new("https://idp.example.com/authorize", "myapp"),
+    Box::new(move |res| *slot.lock().expect("lock") = Some(res)),
+);
+let res = out.lock().expect("lock").take().expect("fired").expect("ok");
+assert_eq!(res.outcome, WebAuthOutcome::Cancelled);
+
+// Switch to error injection to test popup-blocked or offline handling.
+mem.set_mode(MemoryAuthMode::ImmediateError(NvModStatus::PermissionDenied));
+let err_out = Arc::new(Mutex::new(None));
+let err_slot = Arc::clone(&err_out);
+service.authenticate(
+    WebAuthRequest::new("https://idp.example.com/authorize", "myapp"),
+    Box::new(move |res| *err_slot.lock().expect("lock") = Some(res)),
+);
+let status = err_out
+    .lock()
+    .expect("lock")
+    .take()
+    .expect("fired")
+    .expect_err("expected error");
+assert_eq!(WebAuthError::from(status), WebAuthError::PermissionDenied);
+assert_eq!(mem.recorded_requests().len(), 2);
+```
+
+### Deferred Mode & Concurrent Session Testing
+
+Use `MemoryAuthMode::Deferred` to test loading states, single-active-session rejection, and asynchronous completion via `complete_pending`, `cancel_pending`, or `fail_pending`:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::NvModStatus;
+use nativeview_web_auth::{
+    extract_query_param, MemoryAuthMode, MemoryWebAuth, WebAuthOutcome, WebAuthRequest,
+    WebAuthService,
+};
+
+let mem = Arc::new(MemoryWebAuth::with_mode(MemoryAuthMode::Deferred));
+let service = WebAuthService::new(Arc::clone(&mem));
+
+let first = Arc::new(Mutex::new(None));
+let first_slot = Arc::clone(&first);
+let req_id = service.authenticate(
+    WebAuthRequest::new("https://idp.example.com/authorize?state=s1", "myapp"),
+    Box::new(move |res| *first_slot.lock().expect("lock") = Some(res)),
+);
+assert!(req_id.is_some());
+assert!(mem.has_active_session());
+
+// A concurrent authenticate call fails with InvalidArg while session 1 stays active.
+let second = Arc::new(Mutex::new(None));
+let second_slot = Arc::clone(&second);
+service.authenticate(
+    WebAuthRequest::new("https://idp.example.com/authorize?state=s2", "myapp"),
+    Box::new(move |res| *second_slot.lock().expect("lock") = Some(res)),
+);
+assert_eq!(
+    second.lock().expect("lock").take(),
+    Some(Err(NvModStatus::InvalidArg))
+);
+
+// Deliver the simulated IdP redirect to complete session 1.
+mem.complete_pending("myapp://callback?code=test-code&state=s1")
+    .expect("complete");
+let auth = first.lock().expect("lock").take().expect("fired").expect("ok");
+assert_eq!(auth.outcome, WebAuthOutcome::Completed);
+assert_eq!(
+    extract_query_param(auth.callback_url.as_deref().unwrap(), "code").as_deref(),
+    Some("test-code")
+);
+assert!(!mem.has_active_session());
+```

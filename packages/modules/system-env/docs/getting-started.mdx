@@ -1,0 +1,207 @@
+---
+title: "Installation & Quickstart"
+description: "Add nativeview-system-env to your app, configure feature flags and platform hosts, query snapshots over DirectSystemEnvClient or ServiceSlots, and handle errors."
+order: 1
+---
+
+# Installation & Quickstart
+
+## 1. Add the Dependency
+
+Add `nativeview-system-env` to your app crate with its default `spec` feature:
+
+```toml
+[dependencies]
+nativeview-system-env = { workspace = true }
+```
+
+The default `spec` feature includes `ThemeSnapshot`, `RawThemeSnapshot`, `LocaleSnapshot`, `TextDirection`, `SystemEnvBackend`, `DirectSystemEnvClient`, `SystemEnvService`, `SystemEnvBridge`, `MemorySystemEnv`, and the pure-Rust parsers. It links no OS libraries.
+
+Only host binaries that need the compiled Apple, Win32, or Linux GIO OS cores should enable the `native` feature:
+
+```toml
+# Host binaries only (for example a custom desktop shell):
+[dependencies]
+nativeview-system-env = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Hot-reloadable app libraries">
+Keep `native` disabled on dynamically loaded app libraries, and build your app crate with `cargo build -p <your-app>`. Building it alongside a host binary in one command unifies Cargo features and links the OS core into the app dylib.
+</Callout>
+
+## 2. Platform Setup
+
+Standard Native View desktop and mobile shells register the OS system-environment host automatically. If you embed Native View in a custom shell or target Web/Android/Dart, wire the leaf for your platform:
+
+<Tabs default="Apple">
+  <Tab label="Apple">
+In a Swift host (macOS or iOS), instantiate `AppleSystemEnvHost` from the `NativeViewSystemEnvApple` package target and register it with your host ops table. Calling its observer lifecycle methods pushes live `theme_changed` and `locale_changed` events whenever appearance, accessibility settings, display scale, locale, or timezone change.
+
+For Rust-only macOS/iOS host binaries, enable the `native` feature and use `NativeSystemEnv::new()`, which links `NativeViewSystemEnvAppleCore` (AppKit on macOS, UIKit on iOS).
+  </Tab>
+  <Tab label="Android">
+Create `AndroidSystemEnvHost(applicationContext)` from the `nativeview-system-env` Android module, attach the Direct-FFI event sink, and forward Activity configuration updates so dark mode, font scale, and locale changes emit live events:
+
+```kotlin
+override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    systemEnvHost.onConfigurationChanged(newConfig)
+}
+```
+  </Tab>
+  <Tab label="Web">
+Add `nativeview-system-env-web` to your `wasm32` crate, box `WebSystemEnv` into Direct-FFI ops, and subscribe `WebSystemEnvHost` to your surface's event sink:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
+use nativeview_system_env_web::{web_system_env_host_ops, WebSystemEnv, WebSystemEnvHost};
+
+let env_host = Arc::new(WebSystemEnv::default());
+let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(web_system_env_host_ops(env_host))];
+let direct = WebDirectState::new(surface, ops);
+let _sub = WebSystemEnvHost::subscribe(direct.event_sink(), surface)
+    .expect("subscribe browser system-env events");
+```
+
+For standalone browser apps without a Direct-FFI event queue, use `nativeview_system_env_web::observe` (covered in [Live Events, Theme & Locale](/modules/system-env/events-and-styling#wasm32-vs-native-wiring)).
+  </Tab>
+  <Tab label="Windows">
+Enable the `native` feature in your Windows host binary to link `nv_system_env_win_core` (`advapi32`, `dwmapi`, `user32`, `kernel32`), or use the C++ Windows host leaf (`windows/Core.cpp`) which forwards `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_DWMCOLORIZATIONCOLORCHANGED`, and `WM_DPICHANGED` into retained events.
+  </Tab>
+  <Tab label="Linux">
+Enable the `native` feature on Linux. When `gio-2.0` is found via `pkg-config` at build time, `build.rs` sets `nv_linux_gio` and links the XDG Desktop Portal D-Bus core. If `gio-2.0` is absent, `NativeSystemEnv` compiles a pure-Rust fallback reading `GTK_THEME`, `NV_TEXT_SCALE`, `GTK_TEXT_SCALE`, `gtk-3.0/settings.ini`, and `LC_*`/`LANG`/`TZ`.
+
+C++ shells on Linux can use the GTK4 leaf (`gtk/Core.cpp`) or Qt6 leaf (`qt/Core.cpp`) for live signal-driven events.
+  </Tab>
+  <Tab label="Dart & Flutter">
+Import `package:nativeview_system_env_dart/nativeview_system_env_dart.dart` on Dart VM / Flutter mobile & desktop (or `package:nativeview_system_env_dart/web.dart` on Flutter Web). Create `DartSystemEnvHost` with a `SystemEnvSnapshotProvider` that reads your Flutter `MediaQueryData` / `PlatformDispatcher`, attach the event sink via `attachEventSink`, and call `notifyThemeChanged()` / `notifyLocaleChanged()` when metrics change.
+  </Tab>
+</Tabs>
+
+## 3. Query from a `view!` Component
+
+Inside a `view!` component, call `use_direct_host()` to resolve a `DirectSystemEnvClient`, and register `use_direct_event` handlers for `EVENT_THEME_CHANGED` and `EVENT_LOCALE_CHANGED`:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_app::{use_direct_event, use_direct_host, DirectHostHandle};
+use nativeview_reactive::{create_effect, untrack, LocalSignal};
+use nativeview_system_env::{
+    decode_system_env_locale_changed, decode_system_env_theme_changed, DirectSystemEnvClient,
+    LocaleSnapshot, SystemEnvBackend as _, ThemeSnapshot, EVENT_LOCALE_CHANGED,
+    EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
+};
+
+fn resolve_client(host: &DirectHostHandle) -> Option<DirectSystemEnvClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
+    unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(host.local_async())) }
+}
+
+pub fn use_system_env() -> (LocalSignal<ThemeSnapshot>, LocalSignal<LocaleSnapshot>) {
+    let host = use_direct_host();
+    let theme = LocalSignal::new(ThemeSnapshot::default());
+    let locale = LocalSignal::new(LocaleSnapshot::default());
+
+    let host_init = host.clone();
+    create_effect(move || {
+        let _rev = host_init.binding_revision();
+        untrack(|| {
+            if let Some(client) = resolve_client(&host_init) {
+                if let Ok(raw) = client.get_theme() {
+                    theme.set(ThemeSnapshot::from(raw));
+                }
+                if let Ok(loc) = client.get_locale() {
+                    locale.set(loc);
+                }
+            }
+        });
+    });
+
+    use_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED, move |bytes| {
+        if let Ok(ev) = decode_system_env_theme_changed(bytes) {
+            theme.set(ThemeSnapshot::from(ev.snapshot));
+        }
+    });
+
+    use_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_LOCALE_CHANGED, move |bytes| {
+        if let Ok(ev) = decode_system_env_locale_changed(bytes) {
+            locale.set(ev.locale);
+        }
+    });
+
+    (theme, locale)
+}
+```
+
+## 4. Query via `ServiceSlots` or `NativeSystemEnv`
+
+Outside `view!` (for example in a host binary or background service), you can bind any `SystemEnvBackend` into `ServiceSlots` via `SystemEnvService` and read `theme_snapshot()` directly:
+
+```rust
+use std::sync::Arc;
+use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_system_env::{
+    ColorScheme, MemorySystemEnv, SystemEnvBackend as _, SystemEnvService, ThemeSnapshot,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = Arc::new(MemorySystemEnv::with_initial(
+        ThemeSnapshot {
+            color_scheme: Some(ColorScheme::Dark),
+            ..ThemeSnapshot::default()
+        },
+        Default::default(),
+    ));
+
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(SystemEnvService::new(backend))
+        .build();
+
+    let svc = slots.get::<SystemEnvService>().expect("system_env slot registered");
+    let theme = svc.theme_snapshot().expect("read theme snapshot");
+    let locale = svc.get_locale().expect("read locale snapshot");
+
+    assert_eq!(theme.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(locale.tag, "en-US");
+    Ok(())
+}
+```
+
+When the `native` feature is enabled in a host binary, pass `Arc::new(NativeSystemEnv::new())` to `SystemEnvService::new` to query the live OS:
+
+```rust,no_run
+use nativeview_system_env::{NativeSystemEnv, SystemEnvBackend as _, ThemeSnapshot};
+
+fn main() {
+    let os = NativeSystemEnv::new();
+    let theme = ThemeSnapshot::from(os.get_theme().expect("OS theme query"));
+    let locale = os.get_locale().expect("OS locale query");
+    println!("scheme={:?} scale={}x locale={}", theme.color_scheme, theme.font_scale(), locale.tag);
+}
+```
+
+## 5. Error Handling
+
+Backend calls (`SystemEnvBackend::get_theme`, `SystemEnvBackend::get_locale`, `SystemEnvService::theme_snapshot`) return `Result<T, NvModStatus>`. Bridge and codec helpers (`SystemEnvBridge::sync_from_backend`, `ThemeSnapshot::from_repr_c_bytes`, `decode_locale_changed_event`) return `Result<T, ServiceError>`.
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_system_env::{SystemEnvBackend, ThemeSnapshot};
+
+fn read_theme_or_default(backend: &dyn SystemEnvBackend) -> ThemeSnapshot {
+    match backend.get_theme() {
+        Ok(raw) => ThemeSnapshot::from(raw),
+        Err(NvModStatus::Unsupported | NvModStatus::NotFound) => ThemeSnapshot::default(),
+        Err(_) => ThemeSnapshot::default(),
+    }
+}
+
+fn main() {
+    let mem = nativeview_system_env::MemorySystemEnv::new();
+    let snap = read_theme_or_default(&mem);
+    assert_eq!(snap.font_scale(), 1.0);
+}
+```

@@ -1,0 +1,106 @@
+---
+title: "Platforms & Testing"
+description: "Platform host boundaries, threading guarantees, headless testing patterns, and zero-allocation verification for nativeview-tv."
+order: 4
+---
+
+# Platforms & Testing
+
+This page documents what each platform leaf owns, where host boundaries stop, and how to test TV focus and input deterministically without hardware remotes.
+
+## Platform Behavior & Host Boundaries
+
+### Rust Core (`nativeview-tv`)
+
+- **Targets**: All Rust targets (desktop, mobile, `wasm32`, headless CI).
+- **Feature gates**: `runtime` (default) adds `TvRuntimeInput` and `TvBackCallback` for `nv_runtime::SurfaceRuntime`. With `default-features = false`, the crate depends only on `nativeview-layout` and `nativeview-store`.
+- **Concurrency**: `SpatialFocusEngine`, `SpatialFocusPolicy`, `RepeatThrottle`, and `GamepadRepeater` are plain single-threaded Rust structs with no global state or OS locks. Run them on the UI / runtime thread that owns `NodeStore` and `SurfaceRuntime`.
+
+### Web & Smart TV (`nativeview-tv-web`)
+
+- **Targets**: `wasm32` enables DOM focusable discovery (`[data-nv-id]` + `getBoundingClientRect`), vendor key registration, and the W3C Gamepad `requestAnimationFrame` poller. Off `wasm32`, `nativeview-tv-web` compiles the pure `rules` and controller logic without DOM APIs so unit tests run natively.
+- **Vendor runtime hooks**:
+  - **Tizen**: `register_platform_keys` registers the supported subset of `TIZEN_REGISTERED_KEYS` via `tizen.tvinputdevice.registerKeyBatch`; `exit_to_platform` calls `tizen.application.getCurrentApplication().exit()`.
+  - **webOS**: `exit_to_platform` calls `webOS.platformBack()`.
+  - **Xbox Edge / WebView2**: While the Gamepad poller is active, `swap_gamepad_input_emulation("gamepad")` suppresses duplicate keyboard emulation and restores the prior mode on `disable_gamepad()` / `uninstall()`.
+- **Lifecycle**: `WebTvController` is an `Rc`-backed handle (`!Send`). Install it on a mounted `WebBackend`, capture `WeakWebTvController` in `set_action_handler`, and call `uninstall` on surface teardown.
+
+### Android TV / Fire TV (`io.github.nativeview:nativeview-tv-android`)
+
+- **Package**: Pure Kotlin Android library (`minSdk 24`, `compileSdk 35`, Java/Kotlin 17).
+- **Boundary**: There is no JNI link between `nativeview-tv-android` and the Rust `nativeview-tv` crate. `NvTvKeyMapper` maps Android `KeyEvent` keycodes to `NvTvAction`, `NvTvInputBridge` applies repeat throttling (100 ms default) and encodes key events via `NvTvEventRingWire`, `NvTvOverscanInsets` computes 5% title-safe insets, and `NvTvEnvironmentDetector` checks Leanback, television UI mode, and Fire TV `AFT*` device signals.
+
+### Platforms Without a Dedicated TV Host Wrapper
+
+Apple tvOS / SwiftUI, native Windows, native Linux, and Flutter do not have a separate TV host wrapper crate yet. Applications on those hosts use `nativeview-tv`'s Rust `SpatialFocusEngine`, `SpatialFocusPolicy`, `TvRuntimeInput`, and `TvOverscanInsets` directly.
+
+## Headless Testing
+
+Because `SpatialFocusEngine`, `SpatialFocusPolicy`, `RepeatThrottle`, `map_web_tv_key`, and `GamepadRepeater` have no OS dependencies, you can verify navigation graphs, modal focus traps, and vendor remote key tables in fast `cargo test` runs.
+
+```rust
+use nativeview_store::NodeId;
+use nativeview_tv::{
+    FocusDirection, FocusOutcome, RemoteAction, RemoteInput, RemoteTimestampUs,
+    SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
+};
+
+fn main() {
+    let mut engine = SpatialFocusEngine::new();
+    let sidebar = SpatialFocusGroupId(1);
+    let content = SpatialFocusGroupId(2);
+    let nav_home = NodeId::from_raw(1).unwrap();
+    let nav_search = NodeId::from_raw(2).unwrap();
+    let card_1 = NodeId::from_raw(3).unwrap();
+
+    engine.register_all([
+        SpatialFocusNode::new(nav_home, SpatialRect::new(0.0, 0.0, 160.0, 60.0))
+            .with_group(sidebar),
+        SpatialFocusNode::new(nav_search, SpatialRect::new(0.0, 80.0, 160.0, 60.0))
+            .with_group(sidebar),
+        SpatialFocusNode::new(card_1, SpatialRect::new(200.0, 0.0, 220.0, 140.0))
+            .with_group(content),
+    ]);
+
+    assert!(engine.set_focus(nav_search));
+    let right = RemoteInput {
+        action: RemoteAction::Move(FocusDirection::Right),
+        repeat: false,
+        timestamp_us: RemoteTimestampUs::new(10_000),
+    };
+    assert_eq!(engine.handle_input(right), FocusOutcome::Moved(card_1));
+
+    // Moving back left restores nav_search rather than jumping to nav_home.
+    let left = RemoteInput {
+        action: RemoteAction::Move(FocusDirection::Left),
+        repeat: false,
+        timestamp_us: RemoteTimestampUs::new(20_000),
+    };
+    assert_eq!(engine.handle_input(left), FocusOutcome::Moved(nav_search));
+}
+```
+
+### Zero-Allocation Hot Paths
+
+Once `SpatialFocusEngine` has registered nodes and visited each focus group, warm calls to `move_focus`, `handle_input`, `map_web_tv_key`, `GamepadRepeater::update`, and `SpatialFocusPolicy::traverse` perform zero heap allocations. The crate's integration suite verifies this with `nativeview_test_support::count_allocs`.
+
+### Running the Test Suites
+
+<Tabs>
+  <Tab label="Rust Core">
+```bash
+cargo test -p nativeview-tv
+cargo test --doc -p nativeview-tv
+```
+  </Tab>
+  <Tab label="Web Controller">
+```bash
+cargo test -p nativeview-tv-web
+```
+  </Tab>
+  <Tab label="Android TV Bridge">
+```bash
+./scripts/test-android.sh :nativeview-tv-android:testDebugUnitTest
+```
+  </Tab>
+</Tabs>

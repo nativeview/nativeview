@@ -1,0 +1,91 @@
+---
+title: "Splash Screen (nativeview-splash)"
+description: "Declarative OS launch screens, manual hold control, live icon geometry metrics, and reactive handoff transitions across mobile, desktop, Web, and Flutter."
+order: 0
+---
+
+# Splash Screen (`nativeview-splash`)
+
+`nativeview-splash` configures your application's native OS launch screen from `nativeview.toml`, holds it across cold start until your app is ready, exposes the live OS splash icon bounds (`SplashMetrics`), and orchestrates exit or shared-element handoff transitions across mobile, desktop, Web, and Flutter targets.
+
+## Choosing Between `[app.splash]` and `SplashHandoff`
+
+Most apps fall into one of two launch patterns:
+
+| Pattern | Configuration & API | Best For |
+| :--- | :--- | :--- |
+| **Build-time OS splash** | `[app.splash]` in `nativeview.toml` (`hold = "first-frame"`, or `SplashHandoff::fade` / `SplashHandoff::scale_fade`) | A solid light/dark background with a centered static `.svg` or `.png` logo that appears on cold start and fades out once initial data loads. |
+| **In-app animated handoff** | `[app.splash]` with `hold = "manual"` + `SplashHandoff::new` + `nativeview-motion` | Multi-element launch compositions, wordmarks, loading controls, or shared-element transitions that morph artwork from the OS icon rect into the home screen. |
+
+<Callout kind="info" title="Why OS launch screens stay static">
+iOS `UILaunchScreen` and Android 12+ `SplashScreen` render before your application binary executes, so they accept only a static background color and centered artwork. Use `[app.splash]` to cover cold start, then hand off on frame 1 to `SplashHandoff::new` whenever you need animation or multiple elements.
+</Callout>
+
+## Quickstart
+
+Declare your launch screen once in `nativeview.toml`:
+
+```toml
+[app.splash]
+background = "#1D42FF"
+dark_background = "#1128A8"
+image = "assets/logo.svg"
+image_width = 120
+hold = "first-frame"
+```
+
+Then hold and dismiss the launch screen from Rust using `SplashHandle` (or wrap your root view with `SplashHandoff` when `features = ["view"]` is enabled):
+
+```rust
+use std::sync::Arc;
+use nativeview_splash::{MemorySplash, SplashExit, SplashHandle, SplashState};
+
+// In production, call `use_splash()` inside a `view!` component.
+// `MemorySplash` provides the same `SplashBackend` contract in headless tests.
+let backend = Arc::new(MemorySplash::new());
+let splash = SplashHandle::new(backend.clone());
+
+splash.prevent_auto_hide()?;
+assert_eq!(splash.state()?, SplashState::Visible);
+
+splash.hide(SplashExit::fade(240))?;
+assert_eq!(splash.state()?, SplashState::Hidden);
+assert_eq!(backend.last_exit(), Some(SplashExit::fade(240)));
+# Ok::<(), nativeview_splash::SplashError>(())
+```
+
+## Supported Platforms
+
+| Platform | Build-Time Artifact (`cargo nv build`) | Runtime Host |
+| :--- | :--- | :--- |
+| **iOS** | `Assets.car` (`NvSplashBackground`, `NvSplashImage` `@1x`/`@2x`/`@3x`) + `UILaunchScreen` in `Info.plist` | UIKit overlay on `UIWindow` |
+| **Android** | `Theme.NvSplash`, `values`/`values-night` colors, `values-v31/styles.xml`, `mdpi`–`xxxhdpi` adaptive PNGs | API 31+ `android.window.SplashScreen`; API 24–30 `SplashLegacyOverlay` |
+| **Web / PWA** | `#nv-splash` + `#nv-splash-style` in `index.html`, `manifest.webmanifest`, staged `assets/` | `nativeview-splash-web` (`WebSplash`, Web Animations API) |
+| **macOS** | `Contents/Resources/` `@1x`/`@2x` PNGs + `NvSplash*` keys in `Info.plist` | AppKit `NSView` overlay on `NSWindow` |
+| **Skia Desktop** | `NV_SPLASH_*` environment config or `SkiaSplashConfig` | `nativeview-splash-skia` (`SkiaSplashHost` + `SkiaSplashPaintLayer`) |
+| **Linux (GTK4 / Qt 6)** | Shared C11 state machine | GTK4 `GtkOverlay`; Qt 6 `QWidget` + `QPropertyAnimation` |
+| **Windows** | Shared C11 state machine | Win32 `WS_EX_LAYERED` + `AlphaBlend` overlay with per-monitor DPI |
+| **Dart & Flutter** | `nativeview_splash_dart` + `nativeview_splash_flutter` | `DartSplashHost` + `NvSplashOverlay` (`AnimationController` + `RenderBox`) |
+| **Headless / Tests** | None required | `MemorySplash` |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/splash/getting-started"
+    description="Add nativeview-splash, configure [app.splash] in nativeview.toml, use SplashHandoff::fade / scale_fade, and drive the splash imperatively with use_splash()."
+  />
+  <Card
+    title="Shared-Element Handoff"
+    href="/modules/splash/shared-element-handoff"
+    description="Hold the OS splash manually, align your first frame to SplashMetrics, dismiss post-paint with SplashExit::instant(), and morph elements with nativeview-motion."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/splash/testing-and-platforms"
+    description="Write deterministic headless tests with MemorySplash and review platform-specific build artifacts, safe zones, and reduced-motion behavior."
+  />
+</Cards>
+
+A runnable example pairing `[app.splash]` and `SplashHandoff::new` with a 3-card `nativeview-motion` transition lives in `packages/modules/splash/example/`.

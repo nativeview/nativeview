@@ -1,0 +1,171 @@
+---
+title: "Actions, Text Editing & Epochs"
+description: "Prevent stale actions with StoreEpoch IDs, translate AccessKit ActionRequests into A11yAction values, and handle TextInput masking and UTF-8 selection offsets."
+order: 3
+---
+
+# Actions, Text Editing & Epochs
+
+Assistive technologies deliver `accesskit::ActionRequest` values asynchronously, often from another thread (such as a Windows COM MTA callback) or queued while your app is resetting its `NodeStore` during a Tier-2 hot reload. `nativeview-accessibility` guards every action with a monotonic `StoreEpoch`.
+
+## Epoch-Tagged Node IDs
+
+Every `accesskit::NodeId` emitted by `AccessKitTreeBridge` packs a 31-bit non-zero `StoreEpoch` into bits `32..63`, the `NodeId` into bits `0..32`, and uses bit `63` to distinguish synthetic `Role::TextRun` children from primary nodes:
+
+- `encode_store_node_id(epoch, id)` / `bridge.encode_store_node_id(id)` — encodes a primary node (`bit 63 = 0`).
+- `encode_text_run_id(epoch, owner)` — encodes the synthetic `TextRun` child owned by a `TextInput` (`bit 63 = 1`).
+- `decode_a11y_id(a11y_id, current_epoch)` — returns `Some(DecodedA11yId::Node(id) | DecodedA11yId::TextRun(owner))` only when the embedded epoch matches and the low 32 bits form a non-null `NodeId`.
+- `decode_store_node_id(a11y_id, current_epoch)` — returns `Some(NodeId)` only for primary nodes in the current epoch.
+
+Whenever your host replaces `NodeStore` or performs a keyframe reset, call `bridge.advance_epoch()`. That bumps `StoreEpoch` (`next()` wraps `0x7FFF_FFFF` back to `1`), clears cached hashes, and ensures any queued `ActionRequest` targeting the old store returns `None`.
+
+## Translating `ActionRequest`s
+
+Call `bridge.translate_action(&req)` (which uses `DEFAULT_SCROLL_STEP_ITEM = 40.0` and `DEFAULT_SCROLL_STEP_PAGE = 240.0` logical pixels) or `translate_action_request(&req, epoch, step_item, step_page)` for custom scroll steps.
+
+<ApiTable title="Supported ActionRequest Translations" caption="Actions translated to ResolvedA11yAction { target, action }.">
+
+| AccessKit `Action` | Resulting `A11yAction` | Validation Rules |
+| :--- | :--- | :--- |
+| `Click`, `Focus`, `Blur`, `Expand`, `Collapse`, `Increment`, `Decrement`, `ShowContextMenu`, `ScrollIntoView` | Matching `A11yAction` variant | Valid `TreeId::ROOT` and matching `StoreEpoch`. |
+| `ScrollUp` / `ScrollDown` / `ScrollLeft` / `ScrollRight` | `ScrollBy { dx, dy }` | Uses `scroll_step_page` for `ScrollUnit::Page`, otherwise `scroll_step_item`. |
+| `SetScrollOffset` | `SetScrollOffset { x, y }` | Rejects non-finite (`NaN` / `inf`) coordinates. |
+| `SetValue` | `SetValue(String)` or `SetNumericValue(f64)` | Rejects non-finite numeric values. |
+| `ReplaceSelectedText` | `ReplaceSelectedText(String)` | Requires `ActionData::Value`. |
+| `SetTextSelection` | `SetTextSelection { anchor_char, focus_char }` | Both `anchor.node` and `focus.node` must decode in the current epoch and share the same `owner()` as `target_node`. |
+
+</ApiTable>
+
+Requests targeting a non-root `TreeId`, a stale `StoreEpoch`, or unsupported actions (`CustomAction`, `HideTooltip`, `ShowTooltip`, `ScrollToPoint`, `SetSequentialFocusNavigationStartingPoint`) return `None`.
+
+```rust
+use accesskit::{Action, ActionData, ActionRequest, ScrollUnit, TreeId};
+use nativeview_accessibility::{
+    A11yAction, A11yGeometryProvider, AccessKitTreeBridge, DEFAULT_SCROLL_STEP_PAGE,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+struct UnitGeo;
+impl A11yGeometryProvider for UnitGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 300.0, height: 200.0 })
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let list = tx.create();
+    tx.set_children(NodeId::ROOT, &[list]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let _ = bridge.build_full_tree_update(&store, &UnitGeo, "List");
+    let old_id = bridge.encode_store_node_id(list);
+
+    let scroll_req = ActionRequest {
+        action: Action::ScrollDown,
+        target_tree: TreeId::ROOT,
+        target_node: old_id,
+        data: Some(ActionData::ScrollUnit(ScrollUnit::Page)),
+    };
+    let resolved = bridge.translate_action(&scroll_req).expect("scroll action");
+    assert_eq!(resolved.target, list);
+    assert_eq!(
+        resolved.action,
+        A11yAction::ScrollBy { dx: 0.0, dy: DEFAULT_SCROLL_STEP_PAGE }
+    );
+
+    // After a store reset or hot reload, advance_epoch rejects queued stale actions.
+    bridge.advance_epoch();
+    assert!(bridge.translate_action(&scroll_req).is_none());
+}
+```
+
+## `TextInput` Projection, Masking, and Selection Math
+
+When a node carries a `nativeview_text_input::TextInput` row, `AccessKitTreeBridge`:
+
+- Emits a synthetic `Role::TextRun` child (`encode_text_run_id`) holding the displayed value, per-character UTF-8 byte lengths (`character_lengths`), and bounds.
+- Masks password fields (`secure() == true` or `InputKind::Password`) with `'•'` per character so plaintext secrets are never exposed in the accessibility tree.
+- Projects `A11yGeometryProvider::text_selection_bytes(id)` (UTF-8 byte offsets) into AccessKit's Unicode scalar (`char`) indices using `byte_offset_to_char_index`.
+- Translates incoming `Action::SetTextSelection` requests back to `A11yAction::SetTextSelection { anchor_char, focus_char }`, which your host converts to UTF-8 byte offsets with `char_index_to_byte_offset`.
+
+```rust
+use std::borrow::Cow;
+use accesskit::{
+    Action, ActionData, ActionRequest, Role, TextPosition, TextSelection, TreeId,
+};
+use nativeview_accessibility::{
+    byte_offset_to_char_index, char_index_to_byte_offset, encode_text_run_id, A11yAction,
+    A11yGeometryProvider, AccessKitTreeBridge,
+};
+use nativeview_engine::LayoutRect;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::TextInput;
+
+struct InputGeo {
+    input: NodeId,
+    text: String,
+    selection_bytes: (usize, usize),
+}
+
+impl A11yGeometryProvider for InputGeo {
+    fn layout_rect(&self, _id: NodeId) -> Option<LayoutRect> {
+        Some(LayoutRect { x: 0.0, y: 0.0, width: 240.0, height: 32.0 })
+    }
+    fn focused_node(&self) -> Option<NodeId> {
+        Some(self.input)
+    }
+    fn text_input_value(&self, id: NodeId) -> Option<Cow<'_, str>> {
+        (id == self.input).then(|| Cow::Borrowed(self.text.as_str()))
+    }
+    fn text_selection_bytes(&self, id: NodeId) -> Option<(usize, usize)> {
+        (id == self.input).then_some(self.selection_bytes)
+    }
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let field = tx.create();
+    let secret = tx.create();
+    tx.edit::<TextInput>(field).value("café");
+    tx.edit::<TextInput>(secret).secure(true).value("hunter2");
+    tx.set_children(NodeId::ROOT, &[field, secret]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let text = "café".to_owned(); // 'é' is 2 bytes in UTF-8
+    let geo = InputGeo { input: field, text: text.clone(), selection_bytes: (3, text.len()) };
+
+    let mut bridge = AccessKitTreeBridge::new();
+    let update = bridge.build_full_tree_update(&store, &geo, "Login");
+
+    // Password input masks every character with '•'.
+    let secret_run_id = encode_text_run_id(bridge.epoch(), secret);
+    let secret_run = update.nodes.iter().find(|(id, _)| *id == secret_run_id).unwrap().1.clone();
+    assert_eq!(secret_run.role(), Role::TextRun);
+    assert_eq!(secret_run.value(), Some("•••••••"));
+
+    // Convert UTF-8 byte offsets <-> Unicode scalar indices safely around multibyte chars.
+    assert_eq!(byte_offset_to_char_index(&text, 3), 3);
+    assert_eq!(byte_offset_to_char_index(&text, text.len()), 4);
+    assert_eq!(char_index_to_byte_offset(&text, 4), text.len());
+
+    // Translate a SetTextSelection targeting the synthetic TextRun child.
+    let field_run_id = encode_text_run_id(bridge.epoch(), field);
+    let sel_req = ActionRequest {
+        action: Action::SetTextSelection,
+        target_tree: TreeId::ROOT,
+        target_node: field_run_id,
+        data: Some(ActionData::SetTextSelection(TextSelection {
+            anchor: TextPosition { node: field_run_id, character_index: 0 },
+            focus: TextPosition { node: field_run_id, character_index: 4 },
+        })),
+    };
+    let resolved = bridge.translate_action(&sel_req).expect("valid selection");
+    assert_eq!(resolved.target, field);
+    assert_eq!(resolved.action, A11yAction::SetTextSelection { anchor_char: 0, focus_char: 4 });
+}
+```

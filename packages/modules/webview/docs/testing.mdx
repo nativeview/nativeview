@@ -1,0 +1,115 @@
+---
+title: "Headless Testing & Errors"
+description: "Test WebView flows deterministically in CI with MemoryWebView, inspect session snapshots, simulate events, and handle NvModStatus errors."
+order: 5
+---
+
+# Headless Testing & Errors
+
+`MemoryWebView` implements the full `WebViewBackend` and `WebViewAsyncBackend` traits in pure Rust with deterministic navigation history, URL and message validation, surface ownership, and event emission — no browser binary or OS WebView required.
+
+## Testing with `MemoryWebView`
+
+Use `MemoryWebView` in unit tests and headless UI tests to:
+
+- Verify navigation history, inline HTML, `allows_back_forward`, `javascript_enabled`, `user_agent`, posted messages, and evaluated scripts via `session_snapshot(session_id)` (`MemoryWebViewSessionSnapshot`).
+- Inject deterministic script evaluation responses via `set_script_evaluator`.
+- Mark presentation attachment via `set_attached(session_id, true)`.
+- Simulate inbound page messages (`emit_page_message`) and navigation failures (`emit_navigation_error`) into an attached `NvDirectEventSink`.
+
+```rust
+use core::ffi::c_void;
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+    WebViewDirectEvent, NV_MOD_WEB_VIEW_SERVICE_ID,
+};
+
+#[derive(Default)]
+struct EventLog(Mutex<Vec<WebViewDirectEvent>>);
+
+unsafe extern "C" fn capture_event(
+    ctx: *mut c_void,
+    _target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    _flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    if service_id != NV_MOD_WEB_VIEW_SERVICE_ID || ctx.is_null() {
+        return NvModStatus::InvalidArg.as_i32();
+    }
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: Direct-FFI emit passes a valid slice for the call duration.
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    };
+    if let Some(ev) = WebViewDirectEvent::read_direct(event_id, bytes) {
+        // SAFETY: `ctx` points to `log` for the lifetime of the test.
+        let log = unsafe { &*(ctx as *const EventLog) };
+        log.0.lock().expect("lock").push(ev);
+    }
+    NvModStatus::Ok.as_i32()
+}
+
+let log = Box::new(EventLog::default());
+let sink = NvDirectEventSink {
+    sink_ctx: (&*log as *const EventLog) as *mut c_void,
+    emit_fn: Some(capture_event),
+};
+
+let mem = Arc::new(MemoryWebView::new());
+mem.set_event_sink(Some(sink));
+mem.set_script_evaluator(Some(Arc::new(|sid, js| Ok(format!("s{sid}:{js}")))));
+
+let surface = SurfaceToken::new(SurfaceId::from_raw_or_null(1), 1);
+let ops = box_web_view_host_ops(Arc::clone(&mem));
+let client = DirectWebViewClient::from_owned_ops(&ops, surface).expect("client");
+
+let sid = client
+    .create_session(WebViewConfig {
+        initial_url: "https://example.com/login".into(),
+        allows_back_forward: true,
+        javascript_enabled: true,
+        user_agent: None,
+    })
+    .expect("create session");
+
+mem.set_attached(sid, true).expect("attach");
+client.post_message(sid, "hello").expect("post_message");
+mem.emit_page_message(sid, "ack").expect("emit_page_message");
+mem.emit_navigation_error(sid, -1009, "offline").expect("emit_error");
+
+let snap = mem.session_snapshot(sid).expect("snapshot");
+assert!(snap.attached);
+assert_eq!(snap.posted_messages, vec!["hello"]);
+
+let events = log.0.lock().expect("lock");
+assert!(events.iter().any(|ev| matches!(
+    ev,
+    WebViewDirectEvent::Message { session_id, body } if *session_id == sid && body == "ack"
+)));
+assert!(events.iter().any(|ev| matches!(
+    ev,
+    WebViewDirectEvent::Error { session_id, code: -1009, .. } if *session_id == sid
+)));
+
+// Clear the sink before dropping `log`.
+mem.set_event_sink(None);
+```
+
+## Error Reference (`NvModStatus`)
+
+Every fallible method on `DirectWebViewClient` returns `Result<T, NvModStatus>`:
+
+| Status | Typical Cause | Recommended Handling |
+| :--- | :--- | :--- |
+| `InvalidArg` | Disallowed or oversized URL (`> MAX_URL_BYTES`), disallowed `base_url` in `load_html`, or message body exceeding `MAX_MESSAGE_BYTES` | Validate user input with `is_safe_webview_url` / `validate_message_body` and display a validation message |
+| `NotFound` | Unknown `session_id`, already-closed session, or session owned by another `SurfaceToken` (or unmounted iframe on Web `post_message`) | Reset local `session_id` to `0` and recreate the session if needed |
+| `PermissionDenied` | `go_back` / `go_forward` when `allows_back_forward == false`; `post_message` / `evaluate_script` when `javascript_enabled == false`; or sandbox-blocked operations on Web | Check `WebViewCapabilities` and session config flags before calling |
+| `Unsupported` | Platform lacks a WebView engine (e.g., tvOS/watchOS, Windows without `WebView2Loader.dll`, Linux without WebKitGTK/Qt WebEngine) | Check `capabilities().supported` on host bind and render a fallback view |
+| `Cancelled` | In-flight `evaluate_script` cancelled via `client.cancel(request_id)`, `close_session`, or `on_surface_teardown` | Treat as normal cancellation and ignore stale results |
+| `InternalError` | Underlying OS WebView or iframe bridge failed unexpectedly | Surface a retry option or reload the session |

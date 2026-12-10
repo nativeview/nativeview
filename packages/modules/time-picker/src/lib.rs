@@ -1,16 +1,72 @@
-//! Semantic native time picker schema (`nv.time_picker`), wall-clock seconds helpers,
-//! and [`TimePickerEvent`] ABI for [Native View Engine](https://docs.rs/nativeview).
+//! Native wall-clock time picker primitive (`nv.time_picker`) for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-time-picker` is a pure-spec capability module with zero backend or UI-kit
-//! dependencies. It defines the [`TimePicker`] word table (`#[derive(NvTable)]`),
-//! [`TimePickerEvent`] (`Change`), [`TimePickerEventBufExt`], [`policy::TIME_PICKER_POLICY`], and
+//! `nativeview-time-picker` defines the [`TimePicker`] node table (`0..=86_399` seconds since
+//! midnight, `TIME_NONE = -1`), stack-only wall-clock formatting/parsing/stepping helpers,
+//! [`TimePickerEvent::Change`] ABI, cross-host [`policy::TIME_PICKER_POLICY`] defaults, and the
 //! opt-in `TimePickerMeasureHook` (`feature = "layout"`).
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_time_picker::{
+//!     TimePicker, TimePickerEvent, TimePickerEventBufExt, TimePickerValue, format_iso_time,
+//!     pack_time, time_picker_event_value,
+//! };
+//!
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!
+//!     let t = pack_time(14, 30, 0).expect("valid time");
+//!     TimePickerValue {
+//!         value: t,
+//!         min: pack_time(9, 0, 0).expect("valid min"),
+//!         max: pack_time(17, 0, 0).expect("valid max"),
+//!         step_seconds: 60,
+//!         use_24h: true,
+//!         disabled: false,
+//!         placeholder: "HH:MM".to_owned(),
+//!         label: "Meeting time".to_owned(),
+//!         tint: None,
+//!     }
+//!     .write(&mut tx, node);
+//!     tx.edit::<TimePicker>(node).listen(TimePickerEvent::Change);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<TimePicker>(node).expect("time picker row");
+//!     let mut buf = [0u8; 8];
+//!     assert_eq!(format_iso_time(row.value(), false, &mut buf), Some("14:30"));
+//!
+//!     let mut events = EventBatchBuf::new();
+//!     events.push_time_picker_change(SurfaceId::ROOT, node, TimestampUs(100), t);
+//!     let validated = events.as_validated();
+//!     assert_eq!(time_picker_event_value(&validated.get(0).unwrap()), Some(Some(t)));
+//! }
+//! ```
+//!
+//! # Platform Support
+//!
+//! Platform leaves render `<input type="time">` on Web, `NSDatePicker` on macOS, `UIDatePicker`
+//! on iOS/visionOS, `TimePickerDialog` on Android Views, Material 3 `TimePicker` on Jetpack
+//! Compose, `SysDateTimePick32` (+ Direct2D fallback) on Windows, `GtkSpinButton` + AM/PM toggle
+//! on GTK4, `QTimeEdit` / `QQuickPaintedItem` on Qt, `showTimePicker` on Flutter, and a painted
+//! trigger box with keyboard/pointer helpers on Skia. See the full guide in `docs/index.mdx`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+}
 
 #[cfg(feature = "layout")]
 pub mod layout_hooks;

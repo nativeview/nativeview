@@ -60,7 +60,7 @@ impl ExitToken {
 
 /// A node's enter/exit presence motion (`nv.res.presence` on [`Motion`]).
 ///
-/// Written by the `.entering(...)` / `.exiting(...)` modifiers and by [`crate::Presence`]; read by
+/// Written by the `.entering(...)` / `.exiting(...)` modifiers and by `Presence`; read by
 /// every motion backend:
 ///
 /// - `enter` animates the node's [`crate::StartingPose`] entry (instead of its

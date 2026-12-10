@@ -1,0 +1,94 @@
+---
+title: "Scroll Physics (nativeview-scroll-physics)"
+description: "Momentum scrolling, asymptotic rubber-banding, smooth wheel easing, nested scroll chaining, and snap-point physics for Native View Engine."
+order: 0
+---
+
+# Scroll Physics (`nativeview-scroll-physics`)
+
+`nativeview-scroll-physics` implements `nativeview_layout::ScrollPhysicsEngine` for [Native View Engine](https://nativeview.org). It drives inertial fling deceleration, rubber-band overscroll, discrete mouse-wheel smoothing, momentum chaining across nested scroll containers, and snap-point settling on top of the analytical solvers in `nativeview-physics`.
+
+Use `nativeview-scroll-physics` whenever your app renders through `LaidOutScene` (such as `SkiaBackend` on desktop or mobile) and wants platform-tuned scrolling or custom per-container snap/overscroll rules. If you only need standalone spring, decay, or rubber-band math outside scroll containers, use `nativeview-physics` directly.
+
+## 10-Second Quickstart
+
+Create a platform preset engine with `PlatformScrollPhysics`, or compose custom boundary, fling, snap, and wheel rules with `ComposedScrollBehavior`:
+
+```rust
+use nativeview_scroll_physics::{
+    ComposedScrollBehavior, DetentSnap, ExponentialDecayFling, InstantWheel,
+    PlatformScrollPhysics, RubberBandBoundary, ScrollBehavior, ScrollPhysicsProfile, SnapQuery,
+    SpringReturn,
+};
+
+fn main() {
+    // Ready-to-install platform preset (Apple, Android, Windows, or Linux).
+    let engine = PlatformScrollPhysics::apple();
+    assert_eq!(engine.profile(), ScrollPhysicsProfile::Apple);
+
+    // Or compose a bottom-sheet behavior with inline snap detents.
+    let sheet = ComposedScrollBehavior::new()
+        .with_boundary(RubberBandBoundary::default())
+        .with_fling(ExponentialDecayFling::default())
+        .with_snap(DetentSnap::new(&[0.0, 280.0, 640.0]))
+        .with_wheel(InstantWheel)
+        .with_spring(SpringReturn::apple());
+
+    let target = sheet.snap_target(SnapQuery {
+        position: 240.0,
+        velocity: 120.0,
+        projected_position: 310.0,
+        viewport: 640.0,
+        max_offset: 640.0,
+    });
+    assert_eq!(target, Some(280.0));
+}
+```
+
+## Capabilities
+
+- **Platform presets (`ScrollPhysicsProfile`)**: tuned deceleration, return spring frequency, wheel line step, smooth-wheel time constant, and default bounce rules for `Apple`, `Android`, `Windows`, and `Linux`.
+- **Composable behaviors (`ComposedScrollBehavior`)**: combine independent `BoundaryPhysics`, `FlingPhysics`, `SnapPhysics`, `WheelPhysics`, and `SpringReturn` policies into a `PooledScrollPhysics` engine.
+- **Snap-point targeting**: built-in `FreeScroll`, `PageSnap` (viewport-multiple paging), `FixedExtentSnap` (uniform item spacing with optional leading offset), and `DetentSnap` (up to `MAX_DETENT_STOPS = 8` inline stops with no heap allocation).
+- **Per-container overrides (`ScrollPhysics` / `nv.scroll_physics`)**: sparse table row attached to individual scroll containers to override boundary mode, snap mode, snap extent, deceleration, spring frequency, or smooth-wheel tau without affecting sibling or ancestor containers.
+- **Nested scroll chaining & overscroll**: honors `OverscrollBehavior::{Auto, Contain, None}` and top-layer boundaries when transferring residual drag or momentum to ancestor containers.
+- **Reduced motion & snap events**: `set_reduced_motion(true)` disables smooth-wheel animation and settles snaps immediately; settled snaps are reported once via `LaidOutScene::last_physics_snapped_nodes`.
+- **Fixed-capacity pool**: idle scroll containers hold 0 bytes of physics state; up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) concurrently animating or stretched containers live in an inline fixed-size pool.
+
+## Supported Platforms
+
+`nativeview-scroll-physics` is a pure-Rust crate with no platform-specific FFI dependencies. It plugs into any host or test harness that drives `nativeview_layout::LaidOutScene`.
+
+| Target / Host | Default Preset | Runtime Integration | Notes |
+| :--- | :--- | :--- | :--- |
+| **macOS** (Skia desktop) | `ScrollPhysicsProfile::Apple` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | `synthetic_momentum` defaults to `false` so AppKit native trackpad momentum is not doubled. |
+| **iOS** (Skia) | `ScrollPhysicsProfile::Apple` | `install_platform_scroll_physics` on `LaidOutScene` | Rubber-band bounce on by default; synthetic momentum on. |
+| **Android** (Skia) | `ScrollPhysicsProfile::Android` | `install_platform_scroll_physics` on `LaidOutScene` | Elastic bounce on by default; `OverScroller`-tuned deceleration. |
+| **Windows** (Skia desktop) | `ScrollPhysicsProfile::Windows` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`48 px`/line wheel step); containers can still opt in to bounce. |
+| **Linux** (Skia desktop) | `ScrollPhysicsProfile::Linux` | `install_platform_scroll_physics` on `LaidOutScene` / `SkiaBackend` | Hard clamp by default (`40 px`/line wheel step); containers can still opt in to bounce. |
+| **Web / WASM** (`wasm32`) | `ScrollPhysicsProfile::Linux` | Direct solver/engine calls in Rust/WASM | Compiles cleanly to `wasm32`. DOM scroll containers use the browser's native scroller. |
+| **Headless Rust tests** | Any profile | `LaidOutScene<TaffyStoreLayout>` | Deterministic frame stepping (`step_scroll_physics`) with no window or GPU required. |
+
+<Callout kind="info">
+Native widget hosts (Apple SwiftUI/AppKit `UIScrollView`/`NSScrollView`, Android Compose, and Flutter) use their platform scroll views directly. Use `nativeview-scroll-physics` for `LaidOutScene` / Skia surfaces or when evaluating scroll trajectories in shared Rust logic.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/scroll-physics/getting-started"
+    description="Add the crate, install a platform preset on LaidOutScene or SkiaBackend, step frames, and wire nv.scroll_physics in view!."
+  />
+  <Card
+    title="Custom Behaviors & Per-Container Overrides"
+    href="/modules/scroll-physics/behaviors-and-overrides"
+    description="Combine BoundaryPhysics, FlingPhysics, SnapPhysics, and WheelPhysics, or override individual containers via ScrollPhysics."
+  />
+  <Card
+    title="Testing & Platform Support"
+    href="/modules/scroll-physics/testing-and-platforms"
+    description="Drive deterministic headless scroll tests, verify snap events, and handle macOS momentum, reduced motion, and WASM."
+  />
+</Cards>

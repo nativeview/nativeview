@@ -1,0 +1,175 @@
+---
+title: "Installation & Rendering"
+description: "Configure Cargo features, render images in view! or NodeStore, control fit and sampling modes, and wire desktop and web backends."
+order: 1
+---
+
+# Installation & Rendering
+
+Add `nativeview-image` to your crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-image = "0.1"
+```
+
+## Feature Flags
+
+| Feature | Default | Purpose |
+| :--- | :---: | :--- |
+| `https` | No | Enables synchronous `rustls` TLS (`rustls` + `rustls-native-certs`) for `https://` URLs in `StdHttpTransport` (non-`wasm32` only). |
+| `layout` | No | Enables `layout_hooks::ImageMeasureHook` (`LeafMeasureHook`) for intrinsic replaced-element sizing in `nativeview-layout`. |
+| `c-api` | No | Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols for native C++/Swift/Java/Dart hosts. Leave disabled in Rust application dylibs. |
+
+<Callout kind="info" title="No default features">
+All three features are opt-in. Core scene tables (`Image`, `ImageSrc`), `ImageCache`, the pure-Rust PNG codec, and `data:`/`file://` loaders work with default features disabled.
+</Callout>
+
+## Rendering an Image in `view!`
+
+In reactive UI apps built on `nativeview-ui` and `nativeview-view`, pass `ImageSrc`, `ImageFit`, `ImageSampling`, optional `tint`, and intrinsic size hints to the `Image` component:
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::Image;
+use nativeview_view::{View, component, view};
+
+#[component]
+pub fn AvatarCard() -> impl View {
+    let fit = LocalSignal::new(ImageFit::Cover);
+
+    view! {
+        Image(
+            test_id: "avatar",
+            src: move || ImageSrc::Url("asset://images/avatar.png".to_owned()),
+            alt: move || "User profile photo".to_owned(),
+            fit: move || fit.get(),
+            sampling: move || ImageSampling::Auto,
+            tint: move || None::<ColorRgba>,
+            intrinsic_width: move || Some(128),
+            intrinsic_height: move || Some(128),
+            nv_style: move || TypedStyle::new().width_px(64.0).height_px(64.0).radius(32.0),
+        )
+    }
+}
+```
+
+## Writing `nv.image` Directly to `NodeStore`
+
+`ImageSrc` supports both URI strings (`ImageSrc::Url`) and inline encoded bytes (`ImageSrc::EncodedBytes`, capped at `MAX_IMAGE_BYTES` = 32 MiB). Read the resource back with `read_image_src` to borrow `ImageSrcView` without allocating:
+
+```rust
+use std::sync::Arc;
+use nativeview_image::{
+    encode_rgba_png, read_image_src, Image, ImageFit, ImageSrc, ImageSrcView,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let png = encode_rgba_png(2, 2, &[255, 0, 128, 255].repeat(4))?;
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        let src = ImageSrc::EncodedBytes(Arc::from(png.as_slice()));
+        tx.edit::<Image>(n)
+            .src(Some(&src))
+            .alt("Inline badge")
+            .fit(ImageFit::ScaleDown)
+            .intrinsic_width(Some(2))
+            .intrinsic_height(Some(2));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let row = store.try_row::<Image>(node).expect("image row");
+    match read_image_src(&store, row.src()) {
+        Some(ImageSrcView::EncodedBytes(bytes)) => assert_eq!(bytes, png.as_slice()),
+        other => panic!("unexpected source: {other:?}"),
+    }
+    Ok(())
+}
+```
+
+## Fit, Sampling, and Intrinsic Sizing
+
+`nativeview-image` re-exports placement and sampling helpers from `nativeview-media-fit`:
+
+- **`ImageFit`**: `Cover` (fill box, cropping excess), `Contain` (letterbox inside box), `Fill` (stretch to box), `None` (draw at natural 1:1 size), and `ScaleDown` (`None` when smaller than box, `Contain` when larger).
+- **`ImageSampling`**: `Auto` (selects nearest for exact 1:1, trilinear for minification, linear/cubic as appropriate), `Nearest` (pixel-art / crisp edges; emits `image-rendering: pixelated` on Web), `Linear`, `Trilinear`, and `Cubic`.
+
+```rust
+use nativeview_image::{
+    compute_placement, resolve_sampling_mode, ImageFit, ImageSampling, ResolvedSampling,
+};
+
+let placement = compute_placement(0.0, 0.0, 400.0, 200.0, 100, 100, ImageFit::Contain)
+    .expect("valid placement");
+assert_eq!((placement.dst_w, placement.dst_h), (200.0, 200.0));
+assert_eq!(placement.dst_x, 100.0);
+
+let exact = resolve_sampling_mode(ImageSampling::Auto, true, false);
+assert_eq!(exact, ResolvedSampling::Nearest);
+
+let pixel_art = resolve_sampling_mode(ImageSampling::Nearest, false, false);
+assert_eq!(pixel_art, ResolvedSampling::Nearest);
+```
+
+When using `nativeview-layout`, enable the `layout` feature and register `ImageMeasureHook` so nodes with `intrinsic_width` / `intrinsic_height` compute replaced-element sizes and preserve aspect ratios automatically.
+
+## Wiring Desktop and Web Backends
+
+Register the platform table system when setting up your app backend:
+
+<Tabs default="Desktop (Skia)">
+  <Tab label="Desktop (Skia)">
+Attach `ImageSkiaSystem` from `nativeview-image-skia` to your Skia backend. It registers `SkiaImageResourceDecoder` for JPEG, WebP, GIF, BMP, and ICO behind the pure-Rust PNG decoder and caches `SkImage` GPU/CPU textures per presenter.
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_backend_skia_desktop::{CoreHostServices, DesktopHostBridge, ShellSkiaBackend};
+use nativeview_image::ImageCache;
+use nativeview_image_skia::ImageSkiaSystem;
+
+pub struct AppBridge {
+    core: Arc<CoreHostServices>,
+    cache: Arc<ImageCache>,
+}
+
+impl DesktopHostBridge for AppBridge {
+    fn core_services(&self) -> &Arc<CoreHostServices> {
+        &self.core
+    }
+
+    fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+        backend.register_table_system(ImageSkiaSystem::with_cache(Arc::clone(&self.cache)));
+    }
+}
+```
+  </Tab>
+  <Tab label="Web (wasm32)">
+Gate the web table system under `#[cfg(target_arch = "wasm32")]` and register `ImageWebSystem` from `nativeview-image-web`. It emits void `<img>` elements with sanitized `src` attributes, `alt`, CSS `object-fit`, and `image-rendering: pixelated` when `ImageSampling::Nearest` is set.
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web::WebTableRegistry;
+#[cfg(target_arch = "wasm32")]
+use nativeview_image_web::ImageWebSystem;
+
+#[cfg(target_arch = "wasm32")]
+pub fn register_web_tables(reg: &mut WebTableRegistry) {
+    reg.register(ImageWebSystem::new());
+}
+```
+  </Tab>
+</Tabs>
+
+## Drag-and-Drop Payloads
+
+To let users drag `nv.image` nodes out of a scene, register `ImageDragContributor` on your `DragPayloadRegistry` with `register_image_drag_contributor(&mut registry)`. It contributes `text/uri-list` for URL-backed images and falls back to `text/plain` using the node's non-empty `alt` text.

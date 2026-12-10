@@ -1,0 +1,125 @@
+---
+title: "Validation & Limits"
+description: "Cross-host SHADER_POLICY caps, zero-allocation text and SPIR-V ingress validation, and handling every ShaderValidationError variant."
+order: 3
+---
+
+# Validation & Limits
+
+Every `ShaderSource` and `ShaderUniforms` resource is validated before interning into `NodeStore` and re-validated at flat-word ingress. This prevents oversized payloads, control characters, unbalanced syntax, or corrupt SPIR-V headers from reaching platform GPU compilers.
+
+## Cross-Host Policy Constants (`SHADER_POLICY`)
+
+All limits and flag bitmasks are defined once in `nativeview_shader::policy::SHADER_POLICY` and code-generated into the C, Swift, Java, and Dart host leaves so every platform enforces the exact same bounds:
+
+| Constant | Value | Applies To |
+| :--- | :--- | :--- |
+| `MAX_SHADER_UNIFORMS` | `32` | Maximum uniform entries per `ShaderUniforms` buffer |
+| `MAX_UNIFORM_NAME_BYTES` | `64` | Maximum UTF-8 byte length of one uniform identifier |
+| `MAX_SHADER_SOURCE_BYTES` | `65_536` (64 KiB) | Maximum UTF-8 byte length per text target in `ShaderSource` |
+| `MAX_SHADER_SPIRV_BYTES` | `262_144` (256 KiB) | Maximum byte length of an aligned SPIR-V payload |
+| `SHADER_SPIRV_MIN_WORDS` | `5` | Minimum 32-bit SPIR-V header length (magic, version, generator, bound, schema) |
+| `SHADER_SPIRV_MAGIC` | Standard LE magic word | Required `words[0]` header word for valid SPIR-V |
+| `MAX_SHADER_RASTER_DIM` | `2048` | Maximum per-axis rasterization dimension in physical pixels across host renderers |
+
+## Validating Text Shaders
+
+`validate_shader_text(lang, src)` performs a single zero-allocation pass over `src`. It skips `//` line comments and `/* ... */` block comments (including nested `/* /* */ */` block comments for `ShaderLanguage::Wgsl`), checks for NUL or disallowed ASCII control characters, verifies balanced `(...)` and `{...}` delimiters, and checks for the target's required entry-point token:
+
+- `Sksl` / `GlslEs300`: identifier `main`
+- `Wgsl`: `@fragment` attribute
+- `Msl`: `fragment` identifier or `[[stitchable]]` attribute
+- `Hlsl`: identifier `main` or `fs_main`
+- `Spirv`: returns `Err(ShaderValidationError::BinaryTargetNotText)` (use `validate_spirv_words` or `validate_spirv_bytes` instead)
+
+```rust
+use nativeview_shader::{
+    MAX_SHADER_SOURCE_BYTES, ShaderLanguage, ShaderValidationError, validate_shader_text,
+};
+
+fn main() {
+    // Valid SkSL passes.
+    assert!(validate_shader_text(
+        ShaderLanguage::Sksl,
+        "half4 main(float2 p) { return half4(1.0); }",
+    ).is_ok());
+
+    // Empty or whitespace-only source.
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Sksl, "   \n\t "),
+        Err(ShaderValidationError::Empty),
+    );
+
+    // Oversized source (> 64 KiB).
+    let huge = "a".repeat(MAX_SHADER_SOURCE_BYTES + 1);
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Sksl, &huge),
+        Err(ShaderValidationError::TooLarge),
+    );
+
+    // Disallowed control byte (NUL).
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Sksl, "half4 main(float2 p) {\0}"),
+        Err(ShaderValidationError::DisallowedControlChar),
+    );
+
+    // Unbalanced delimiters.
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Wgsl, "@fragment fn fs_main() { "),
+        Err(ShaderValidationError::UnbalancedDelimiters),
+    );
+
+    // Missing entry point (comments do not count).
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::GlslEs300, "// void main() {}\nfloat f() { return 1.0; }"),
+        Err(ShaderValidationError::MissingEntryPoint),
+    );
+
+    // Binary target passed to text validator.
+    assert_eq!(
+        validate_shader_text(ShaderLanguage::Spirv, "anything"),
+        Err(ShaderValidationError::BinaryTargetNotText),
+    );
+}
+```
+
+## Validating Binary SPIR-V
+
+`validate_spirv_words` and `validate_spirv_bytes` verify alignment (multiple of 4 bytes), size bounds (`SHADER_SPIRV_MIN_WORDS..=MAX_SHADER_SPIRV_BYTES / 4`), `SHADER_SPIRV_MAGIC` in `words[0]`, a non-zero ID bound in `words[3]`, and a zero reserved schema word in `words[4]`:
+
+```rust
+use nativeview_shader::{
+    SHADER_SPIRV_MAGIC, ShaderSource, ShaderValidationError, validate_spirv_bytes,
+    validate_spirv_words,
+};
+
+fn main() {
+    // Minimal 5-word SPIR-V 1.3 header: [magic, version, generator, bound, schema].
+    let spirv_1_3_version: u32 = (1 << 16) | (3 << 8);
+    let valid_words = [SHADER_SPIRV_MAGIC, spirv_1_3_version, 0, 1, 0];
+    assert!(validate_spirv_words(&valid_words).is_ok());
+
+    // Encode little-endian bytes and construct a ShaderSource bundle.
+    let mut bytes = Vec::with_capacity(valid_words.len() * 4);
+    for w in valid_words {
+        bytes.extend_from_slice(&w.to_le_bytes());
+    }
+    assert!(validate_spirv_bytes(&bytes).is_ok());
+    let src = ShaderSource::spirv_bytes(&bytes).expect("valid SPIR-V bytes");
+    assert_eq!(src.spirv_words(), Some(valid_words.as_slice()));
+
+    // Unaligned byte slice or zero bound fails with InvalidSpirv.
+    assert_eq!(
+        validate_spirv_bytes(&bytes[..19]),
+        Err(ShaderValidationError::InvalidSpirv),
+    );
+    assert_eq!(
+        validate_spirv_words(&[SHADER_SPIRV_MAGIC, spirv_1_3_version, 0, 0, 0]),
+        Err(ShaderValidationError::InvalidSpirv),
+    );
+}
+```
+
+<Callout kind="info" title="What happens if an invalid ShaderSource is written?">
+  Calling `ShaderSource::validate_targets()` lets you surface validation errors in your UI before committing. If an invalid `ShaderSource` is passed directly to a `NodeStore` transaction, `FlatResource::write_words` returns `false` and the store refuses to intern the malformed resource rather than forwarding it to a host GPU driver.
+</Callout>

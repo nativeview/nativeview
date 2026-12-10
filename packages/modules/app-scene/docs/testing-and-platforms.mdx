@@ -1,0 +1,170 @@
+---
+title: "Testing & Platform Parity"
+description: "Test multi-surface logic deterministically with MemoryAppScene, wire HostAppScene in native hosts, review ingress validation limits, and check platform caveats."
+order: 3
+---
+
+# Testing & Platform Parity
+
+`nativeview-app-scene` ships a deterministic in-memory backend for unit tests, a shared host coordinator for native shells, single-source ingress validation limits, and platform leaves across desktop, mobile, and web.
+
+## Deterministic Testing with `MemoryAppScene`
+
+`MemoryAppScene` implements `AppSceneBackend` on top of the same `WindowManager` and `ToggleDebounce` logic used by production hosts, without creating OS windows. Use its test helpers to drive synthetic clocks, display layouts, capabilities, and event assertions:
+
+```rust
+use nativeview_app_scene::{
+    AppSceneBackend, AppSceneCapabilities, DisplayInfo, MemoryAppScene, ScreenRect, Size2f,
+    SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+
+    // Override capabilities to test fallback paths (e.g. a host without PiP).
+    let mut caps = scene.capabilities()?;
+    caps.supports_pip = false;
+    scene.set_capabilities(caps);
+    assert!(!scene.capabilities()?.supports_pip);
+
+    // Inject a custom display configuration and inspect the resulting event.
+    scene.set_displays(vec![DisplayInfo {
+        display_id: 2,
+        bounds_x: 0.0,
+        bounds_y: 0.0,
+        bounds_width: 2560.0,
+        bounds_height: 1440.0,
+        work_x: 0.0,
+        work_y: 25.0,
+        work_width: 2560.0,
+        work_height: 1415.0,
+        scale_factor: 2.0,
+        is_primary: true,
+        reserved0: 0,
+        reserved1: 0,
+        reserved2: 0,
+    }]);
+    assert_eq!(scene.list_displays()?[0].display_id, 2);
+
+    // Test status-item toggle debounce with a synthetic monotonic clock.
+    let anchor = ScreenRect::new(1380.0, 0.0, 28.0, 25.0);
+    let flyout = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(anchor),
+        Size2f::new(320.0, 240.0),
+    );
+    scene.set_clock_ns(1_000_000_000);
+    scene.record_flyout_dismissal(Some(anchor));
+
+    // Inside the 200 ms debounce window -> suppressed (returns None).
+    scene.set_clock_ns(1_050_000_000);
+    assert_eq!(scene.toggle_surface(flyout.clone())?, None);
+
+    // Past the 200 ms debounce window -> opens normally.
+    scene.set_clock_ns(1_300_000_000);
+    assert!(scene.toggle_surface(flyout)?.is_some());
+    Ok(())
+}
+```
+
+## Host Coordinator (`HostAppScene`)
+
+When building a custom native host with `features = ["native"]`, `HostAppScene` combines `WindowManager`, flyout bounds computation, debounce tracking, and `NativeAppScenePlatform`. It emits `AppSceneCommand` values through `set_command_sink` for the host event loop to realize on the UI thread, resolves status-item anchors through `StatusItemAnchorResolver`, and classifies OS close-button clicks with `request_os_close` (`OsCloseAction::BlockedByModal`, `Hibernate`, `CloseRequested`, or `Ignore`).
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvDirectEventSink, SurfaceId};
+use nativeview_app_scene::{
+    AppPresence, AppSceneBackend, AppSceneCommand, HostAppScene, NativeAppScenePlatform,
+    OsCloseAction, Size2f, SurfaceOpenSpec,
+};
+use nativeview_interop::SurfacePresentation;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sink = NvDirectEventSink {
+        sink_ctx: core::ptr::null_mut(),
+        emit_fn: None,
+    };
+    let platform = Arc::new(NativeAppScenePlatform::new(sink));
+    let scene = HostAppScene::with_platform(platform, sink);
+
+    let commands = Arc::new(Mutex::new(Vec::<AppSceneCommand>::new()));
+    let commands_cb = Arc::clone(&commands);
+    scene.set_command_sink(Arc::new(move |cmd| {
+        commands_cb.lock().unwrap().push(cmd);
+    }));
+
+    scene.register_initial_surface(
+        SurfaceId::ROOT,
+        "controller",
+        SurfacePresentation::Headless,
+        AppPresence::Adaptive,
+    )?;
+
+    let win_raw = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "settings", "Settings", 480.0, 360.0,
+    ))?;
+    let win_id = SurfaceId::from_raw(win_raw).unwrap();
+
+    // Opening a modal sheet blocks OS close requests on its parent window.
+    let sheet_raw = scene.open_surface(SurfaceOpenSpec::sheet(
+        "confirm",
+        win_id,
+        "Confirm",
+        Size2f::new(300.0, 160.0),
+    ))?;
+    let sheet_id = SurfaceId::from_raw(sheet_raw).unwrap();
+
+    assert_eq!(
+        scene.request_os_close(win_id),
+        OsCloseAction::BlockedByModal(sheet_id)
+    );
+    assert!(!commands.lock().unwrap().is_empty());
+    Ok(())
+}
+```
+
+## Validation & Policy Limits
+
+All platform leaves enforce the same single-source policy constants (`APP_SCENE_POLICY` and `APP_SCENE_SURFACE_POLICY`) via `AppSceneRules`:
+
+<ApiTable title="Policy & Ingress Validation Constants">
+
+| Constant | Value | Enforced Rule |
+| --- | --- | --- |
+| `MAX_SURFACE_KEY_BYTES` | `128` | `surface_key` must be non-empty, `<= 128` UTF-8 bytes, and contain no ASCII control characters. |
+| `MAX_WINDOW_TITLE_BYTES` | `16_384` | `title` must be `<= 16_384` UTF-8 bytes and contain no NUL bytes. |
+| `MAX_APP_BADGE_BYTES` | `64` | Optional badge label must be `<= 64` UTF-8 bytes and contain no ASCII control characters. |
+| `MAX_INITIAL_PROPS_BYTES` | `1_048_576` (1 MiB) | `initial_props` payload cap per `open_surface` call. |
+| `FLYOUT_SCREEN_MARGIN_PX` | `8` | Minimum logical pixel margin between a clamped flyout and display work-area edges. |
+| `FLYOUT_ANCHOR_GAP_PX` | `6` | Default logical pixel gap between a flyout and its anchor rectangle. |
+| `TRAY_TOGGLE_DEBOUNCE_MS` | `200` | Debounce window suppressing outside-click dismiss + status-item click reopen bounce. |
+| `MAX_TRAY_ICON_FRAMES` / `MAX_TRAY_ICON_DIM_PX` | `4` / `256` | Shared tray icon frame count and dimension caps. |
+
+</ApiTable>
+
+## Platform Behavior & Caveats
+
+All platform leaves marshal OS window and UI mutations onto the platform main thread (AppKit/UIKit main queue, Win32/GTK/Qt UI dispatch gate, Android main `Looper`). `MemoryAppScene` and `HostAppScene` are `Send + Sync`.
+
+<Tabs default="Apple">
+  <Tab label="Apple">
+    - **macOS**: Implemented on AppKit (`NSWindow`, `NSPanel`, `NSPopover`, `NSVisualEffectView`, `NSApp.dockTile`, `NSScreen`). Supports all `AppSceneCapabilities` flags, including `Adaptive` presence, vibrancy materials, and `follow_active_space` over full-screen Spaces.
+    - **iOS / iPadOS / visionOS**: Implemented on UIKit (`UIWindowScene`, `UISheetPresentationController`, `UIPopoverPresentationController`, `UIScreen`). `supports_multi_surface` reflects `UIApplication.supportsMultipleScenes`. Anchored flyouts are available on iPadOS and visionOS. `supports_pip`, `supports_accessory_mode`, `supports_status_item_anchor`, and `supports_global_positioning` are `false`.
+  </Tab>
+  <Tab label="Windows & Linux">
+    - **Windows**: Implemented on Win32 (`CreateWindowExW`, `SetWindowPos`, `ITaskbarList3::SetOverlayIcon`, `dwmapi`). `supports_backdrop_material` is `false` (DWM Acrylic/Mica requires premultiplied transparent composition).
+    - **Linux (GTK4)**: Uses `GtkWindow`, `GdkMonitor`, and GIO/GDBus (`com.canonical.Unity.LauncherEntry`) for app badges when a session bus is active. On Wayland, global flyout positioning dynamically loads `libgtk4-layer-shell.so.0`; when unavailable, `supports_global_positioning` is `false`. `supports_pip` and `supports_backdrop_material` are `false`.
+    - **Linux (Qt6)**: Uses `QGuiApplication`, `QScreen`, and the shared GIO/GDBus launcher badge core. `supports_global_positioning` is `false` under Wayland and `supports_backdrop_material` is `false`.
+  </Tab>
+  <Tab label="Android">
+    - Implemented in Kotlin (`AndroidAppSceneHost`) using `Activity`, bottom-sheet `Dialog`, `DisplayMetrics` / `WindowInsets`, launcher badge broadcasts, and `PictureInPictureParams` on API 26+ when the device advertises `FEATURE_PICTURE_IN_PICTURE`.
+    - `supports_multi_surface` and `supports_anchored_flyout` depend on large-screen / multi-window layout support. `supports_accessory_mode`, `supports_status_item_anchor`, `supports_global_positioning`, and `supports_backdrop_material` are `false`.
+  </Tab>
+  <Tab label="Web, JS & Dart">
+    - **Web (`nativeview-app-scene-web`)**: On `wasm32`, `WebAppScene::new()` binds to `window.open`, Document Picture-in-Picture (`documentPictureInPicture.requestWindow`), DOM `[popover]`, `navigator.setAppBadge`, and MV3 WebExtension `chrome.action` popups (clamped to `EXTENSION_POPUP_MAX_WIDTH_PX` 800 × `EXTENSION_POPUP_MAX_HEIGHT_PX` 600). Outside `wasm32`, or via `WebAppScene::headless()`, it uses `HeadlessBrowser` with all-`false` capabilities.
+    - **JS / TS (`@nativeview/app-scene`)**: Re-exports generated TypeScript types and `createAppSceneHost` for browser and extension environments.
+    - **Dart / Flutter (`nativeview_app_scene_dart`)**: Provides generated `dart:ffi` host bindings by default, plus `package:nativeview_app_scene_dart/web.dart` for pure-Dart web-safe imports without `dart:ffi`.
+  </Tab>
+</Tabs>

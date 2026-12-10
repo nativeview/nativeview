@@ -1,0 +1,4 @@
+index = "Overview"
+getting-started = "Installation & Extraction"
+pipelines-and-limits = "Format Pipelines, OCR & Limits"
+testing-and-platforms = "Platform Setup & Testing"

@@ -1,76 +1,35 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-share`
 
-Cross-platform native share sheet capability module for NativeView.
+[![crates.io](https://img.shields.io/crates/v/nativeview-share.svg)](https://crates.io/crates/nativeview-share)
+[![docs.rs](https://docs.rs/nativeview-share/badge.svg)](https://docs.rs/nativeview-share)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Platform Support
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
+[Docs](https://nativeview.org/docs/modules/share) · [API Reference](https://docs.rs/nativeview-share) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/share)
+
+Cross-platform native OS share sheet and Web Share API capability module (`SLOT_SHARE`).
+
+`nativeview-share` provides a single Direct-FFI specification ([`spec`](https://docs.rs/nativeview-share/latest/nativeview_share/?search=spec)), shared payload
+validation ([`contract`](https://docs.rs/nativeview-share/latest/nativeview_share/?search=contract)), a deterministic [`MemoryShare`](https://docs.rs/nativeview-share/latest/nativeview_share/?search=MemoryShare) backend for headless tests,
+[`SharePayload`](https://docs.rs/nativeview-share/latest/nativeview_share/?search=SharePayload) builders, [`ShareError`](https://docs.rs/nativeview-share/latest/nativeview_share/?search=ShareError) mappings, and opt-in native OS backends behind the
+`native` Cargo feature (`NativeShare`):
+
+- **iOS**: `UIActivityViewController` on the top-most view controller (iPad popover centered).
 - **macOS**: `NSSharingServicePicker` anchored to the active key or main window.
-- **iOS**: `UIActivityViewController` presented on the top-most view controller with iPad popover anchoring.
-- **Android**: Android SDK `Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` wrapped in `Intent.createChooser` (zero AndroidX).
-- **Web**: Browser Web Share API (`navigator.share` and `navigator.canShare`) via `nativeview-share-web`.
-- **Linux**: XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over GIO with `xdg-email` and `xdg-open` fallbacks.
-- **Windows**: Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` (loaded dynamically from `combase.dll`) with a `ShellExecuteW` `mailto:` fallback on desktop sessions.
-- **Dart & Flutter**: Pure-Dart web-safe types and adapters (`nativeview_share_dart`) plus a Flutter plugin (`nativeview_share_flutter`).
+- **Android**: Pure Android SDK `Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` via
+  `Intent.createChooser` (zero AndroidX; `content://` URIs for files on API 24+).
+- **Windows**: Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` (`combase.dll`) with
+  `ShellExecuteW` `mailto:` fallback.
+- **Linux**: XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over GIO with `xdg-email`
+  and `xdg-open` fallbacks.
+- **Web**: Browser Web Share API (`navigator.share` / `navigator.canShare`) via
+  `nativeview-share-web`.
 
-## Quick Start
+See `packages/modules/share/docs/` for the full app-developer guides.
 
-Build a `SharePayload` with at least one of non-empty `text`, a valid `url` (`http://`, `https://`, or `mailto:`), or up to 16 `file_paths`:
+## License
 
-```rust
-use std::sync::Arc;
-use nativeview_share::{MemoryShare, SharePayload, ShareService};
-
-let backend = Arc::new(MemoryShare::new());
-let service = ShareService::new(backend);
-
-assert_eq!(service.can_share(), Ok(true));
-
-let payload = SharePayload::text("Check out NativeView")
-    .with_title("Share NativeView")
-    .with_url("https://nativeview.org");
-
-assert!(payload.validate().is_ok());
-```
-
-Inside a NativeView component, resolve `DirectShareClient` from the active host environment:
-
-```rust,ignore
-use std::sync::Arc;
-use nativeview_app::use_direct_host;
-use nativeview_share::{DirectShareClient, ShareAsyncBackend as _, ShareOutcome, SharePayload};
-
-let host = use_direct_host();
-if let Some(env) = host.peek_env() {
-    let client = unsafe { DirectShareClient::from_env(env, Arc::clone(host.local_async())) };
-    if let Some(client) = client {
-        let payload = SharePayload::url("https://nativeview.org").with_title("NativeView");
-        let _ = client.share(
-            payload,
-            Box::new(|result| match result {
-                Ok(res) if res.outcome == ShareOutcome::Completed => {
-                    // Shared successfully; inspect `res.activity_type` if provided by the OS.
-                }
-                Ok(_) => {
-                    // User dismissed the share sheet.
-                }
-                Err(_status) => {
-                    // Unsupported runtime, permission denied, or validation failure.
-                }
-            }),
-        );
-    }
-}
-```
-
-## Validation Rules
-
-Every platform enforces the same contract before invoking the OS share sheet:
-
-- At least one of non-empty `text`, non-empty `url`, or non-empty `file_paths` is required.
-- `url` accepts only `http://`, `https://`, and `mailto:` schemes (up to 8,192 bytes) and rejects `javascript:`, `data:`, `file:`, whitespace, and control characters.
-- `file_paths` accepts up to 16 non-empty entries without NUL or control characters. On Web, file path sharing returns `Unsupported`; on Android API 24+, `file://` URIs are rejected in favor of `content://` URIs.
-- `title` and `subject` are bounded to 256 bytes and disallow NUL and control characters. `text` is bounded to 32,768 bytes and disallows NUL and non-whitespace control characters.
-
-## Standalone Showcase
-
-See [`example/`](example/README.md) for a runnable Skia desktop and Web/WASM interactive showcase.
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

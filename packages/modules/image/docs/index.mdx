@@ -1,0 +1,108 @@
+---
+title: "Image (nativeview-image)"
+description: "Cross-platform image rendering, decoding, quantized LRU caching, fit/sampling layout, and on-disk HTTP caching for Native View Engine."
+order: 0
+---
+
+# Image (`nativeview-image`)
+
+`nativeview-image` provides the `nv.image` scene table, `nv.res.image_src` resource format, placement and sampling helpers, a bounded quantized LRU `ImageCache` with pure-Rust streaming PNG decoding, pluggable `AssetSource` and `ResourceDecoder` chains, and the `nv_image_cache_*` C ABI policy engine shared across native hosts.
+
+Use `nativeview-image` when your app displays raster images from bundled assets (`asset://`), local files (`file://`), inline `data:` URIs, raw encoded bytes (`ImageSrc::EncodedBytes`), or remote `http(s)://` URLs. For bundled asset path policies see `nativeview-assets`; for shared resource chains and memory-pressure coordination see `nativeview-resources`; for low-level object-fit and sampling math without caching see `nativeview-media-fit`.
+
+## Quickstart
+
+Encode a PNG, cache and decode it with `ImageCache`, and store an `Image` node in `NodeStore`:
+
+```rust
+use nativeview_image::{
+    encode_rgba_png, read_image_src, Image, ImageCache, ImageFit, ImageSampling, ImageSrc,
+    ImageSrcView,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Encode a 2x2 opaque blue RGBA image and register it in a bounded cache.
+    let rgba = [34u8, 102, 238, 255].repeat(4);
+    let png = encode_rgba_png(2, 2, &rgba)?;
+
+    let cache = ImageCache::new(32, 8 * 1024 * 1024);
+    let key = cache.register_png_bytes(&png)?;
+    let decoded = cache.get(&key).expect("cached image");
+    assert_eq!((decoded.width(), decoded.height()), (2, 2));
+    assert_eq!(decoded.pixel_clamped(0, 0).b, 238);
+
+    // 2. Write an `nv.image` row into a scene and read `ImageSrc` back without copying.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        let src = ImageSrc::from("asset://images/hero.png");
+        tx.edit::<Image>(n)
+            .src(Some(&src))
+            .alt("Hero banner")
+            .fit(ImageFit::Contain)
+            .sampling(ImageSampling::Auto)
+            .intrinsic_width(Some(640))
+            .intrinsic_height(Some(360));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let row = store.try_row::<Image>(node).expect("image row");
+    assert_eq!(row.alt(), "Hero banner");
+    assert_eq!(
+        read_image_src(&store, row.src()),
+        Some(ImageSrcView::Url("asset://images/hero.png")),
+    );
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Scene representation (`nv.image`)**: 7-word sparse table (`Image`) holding `src`, `alt`, `fit` (`ImageFit`), `sampling` (`ImageSampling`), optional `tint`, and optional `intrinsic_width` / `intrinsic_height` hints.
+- **URL and inline byte sources (`nv.res.image_src`)**: `ImageSrc::Url(String)` for URI schemes and `ImageSrc::EncodedBytes(Arc<[u8]>)` (up to `MAX_IMAGE_BYTES`, 32 MiB) for in-memory payloads, read back as zero-copy `ImageSrcView`.
+- **Quantized bounded LRU cache (`ImageCache`)**: 13 half-octave decode buckets (`32..=4096` px), hysteresis reuse, placeholder retention during async loads, lock-free 16-byte `ImageSlotHandle` liveness checks, and `MemoryPressureHub` trimming.
+- **Pure-Rust PNG + pluggable pipelines**: Built-in streaming downscaling PNG decoder (`PngResourceDecoder`) and `data:`/`file://` sources, extensible with `AssetSource` and `ResourceDecoder` chains (such as `nativeview-image-skia`'s `SkiaImageResourceDecoder` for JPEG, WebP, GIF, BMP, and ICO).
+- **HTTP fetching and atomic disk cache**: Off-UI `HttpImageAssetSource` (optional `https` feature for rustls TLS) and `DiskImageCache` / `CachingAssetSource` on non-`wasm32` targets.
+- **Layout and drag-and-drop integration**: Optional `ImageMeasureHook` (`layout` feature) for intrinsic replaced-element sizing and `ImageDragContributor` for dragging image URLs or `alt` text.
+
+## Supported Platforms
+
+| Platform / Target | Host / OS APIs | Supported URI Schemes & Sources | Notes & Host Boundaries |
+| :--- | :--- | :--- | :--- |
+| **Web** (`nativeview-image-web`) | Void `<img>`, CSS `object-fit`, `image-rendering: pixelated` | Safe `http(s)://`, `data:`, `asset://` (mapped to `assets/<rel>`) | Browser handles decoding and caching. `ImageSrc::EncodedBytes` is not emitted as an `<img>` `src` (use `data:` URIs). `disk_cache` and `http_source` are excluded on `wasm32`. |
+| **Skia Desktop** (`nativeview-image-skia`) | Pure-Rust PNG + `skia_safe::Codec` (JPEG, WebP, GIF, BMP, ICO, PNG, ISO-BMFF), `SlabLru` `SkImage` cache | `data:`, `file://`, `asset://`, `nv-mem://`, inline bytes; `http(s)://` with `HttpImageAssetSource` | Native IDCT downscaling via Skia codec; GPU textures drop before the device. |
+| **macOS & iOS** (`nv::image_apple`) | ImageIO `CGImageSource` thumbnail downscaling, CoreGraphics (`NSImage` / `UIImage`), `NSURLSession` + `NSURLCache` | `data:` (including `image/rgba`), `file://`, `asset://` (`NSBundle`), `http(s)://`, inline bytes | `NSURLCache` defaults to 8 MiB memory / 128 MiB disk. |
+| **SwiftUI** (`NativeViewImageSwiftUI`) | `NativeViewAppleImageCore` (ImageIO), `NvImageCache.shared`, `Image(decorative:scale:)` | Same as macOS & iOS | Async `DispatchQueue` decode with failed-decode backoff and template tinting. |
+| **Android Views** (`io.github.nativeview.modules.image`) | `ImageDecoder` (API 28+) with two-pass `BitmapFactory` fallback (`inSampleSize`), `HttpURLConnection`, `NvDiskImageCache` | `data:`, `file://`, `asset://` (`AssetManager`), `http(s)://`, inline bytes | Uses software bitmap allocator; disk cache stored under `getCacheDir()/nv-img-disk`. |
+| **Jetpack Compose** (`NvImageComposeComponent`) | Reuses Android `NvBitmapCache`, `Bitmap.asImageBitmap()`, `ContentScale`, `ColorFilter.tint` | Same as Android Views | Shares memory and disk caches with the Android Views leaf. |
+| **Windows** (`nv::image_windows`) | WIC (`IWICBitmapDecoder`, `32bppPBGRA`) + Direct2D `ID2D1Bitmap` | `asset://`, `data:` base64, local `file://` paths, inline bytes | No built-in `http(s)://` fetch in the C++ leaf. |
+| **Linux — GTK4** (`nv::image_gtk`) | `GdkTexture` + `GtkPicture` (`content_fit`) with bounded LRU cache | `asset://`, `data:` base64, local `file://`, inline bytes | No built-in `http(s)://` fetch in the C++ leaf. |
+| **Qt** (`nv::image_qt`) | `QImage` (`RGBA8888_Premultiplied`) + `QPainter::drawImage` (`NvQtImageCache`) | `asset://`, `data:` base64, local `file://`, inline bytes | No built-in `http(s)://` fetch in the C++ leaf. |
+| **Flutter** (`nativeview_image_flutter`) | `dart:ui` `instantiateImageCodec` / `decodeImageFromPixels`, `Canvas.drawImageRect` | `data:` (encoded & `image/rgba`), `asset://` (`rootBundle`), `file://` (`dart:io`, non-web), inline bytes | Bounded LRU with in-flight deduplication; no built-in `http(s)://` fetch. |
+| **Dart** (`nativeview_image_dart`) | Wire codec for `ImageSrc` and shared `IMAGE_CACHE_POLICY` constants | Wire encoding/decoding only | No pixel decoding in pure Dart. |
+| **Headless / Rust Tests** | `ImageCache` (`DecodeMode::Sync`), pure-Rust PNG & `data:image/rgba` | `data:`, `file://`, `nv-mem://`, inline bytes, custom `AssetSource` | Deterministic, no GPU or OS window required. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & Rendering"
+    href="/modules/image/getting-started"
+    description="Cargo feature flags, rendering images in view!, nv.image scene rows, fit/sampling modes, layout hooks, and desktop/web wiring."
+  />
+  <Card
+    title="Decoding, Formats & Caching"
+    href="/modules/image/decoding-and-caching"
+    description="Quantized decode buckets, ImageCache lookup and prefetch, HTTP + disk caching, custom sources/decoders, memory pressure, and errors."
+  />
+  <Card
+    title="Testing & Platform Behavior"
+    href="/modules/image/testing-and-platforms"
+    description="Deterministic headless tests, fake clocks and worker control, wasm32 and C++ host caveats, C ABI boundaries, and concurrency."
+  />
+</Cards>

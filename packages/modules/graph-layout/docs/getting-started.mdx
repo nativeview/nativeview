@@ -1,0 +1,191 @@
+---
+title: "Building Graphs & Layouts"
+description: "Construct hierarchical graphs, resolve cycle-safe forests, tune nested overview layouts, aggregate LOD edge bundles, and call low-level force and hex packing primitives."
+order: 1
+---
+
+# Building Graphs & Layouts
+
+## Installation
+
+Add `nativeview-graph-layout` to your crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-graph-layout = "0.1"
+```
+
+## Constructing a Hierarchical `Graph`
+
+`Graph` stores nodes and directed edges in Structure-of-Arrays (SoA) vectors addressed by dense 0-based `NodeIndex` and `EdgeIndex` handles. Each node has an optional parent (`Option<NodeIndex>`) and an integer `order` key used to sort siblings deterministically. Each edge carries an opaque `EdgeKind` tag for filtering and LOD bundling.
+
+You can build a graph incrementally with `add_node` / `add_node_ordered` / `add_edge`, or load existing flat arrays directly with `Graph::from_parts`:
+
+```rust
+use nativeview_graph_layout::{EdgeKind, Graph};
+
+const DATAFLOW: EdgeKind = EdgeKind::new(1);
+const CONTROL: EdgeKind = EdgeKind::new(2);
+
+let mut graph = Graph::with_capacity(5, 3);
+let core = graph.add_node_ordered(None, 0);
+let ui = graph.add_node_ordered(None, 1);
+
+let store = graph.add_node_ordered(Some(core), 10);
+let reactive = graph.add_node_ordered(Some(core), 20);
+let view = graph.add_node_ordered(Some(ui), 0);
+
+graph.add_edge(store, reactive, DATAFLOW);
+graph.add_edge(reactive, view, CONTROL);
+graph.add_edge(store, view, DATAFLOW);
+
+assert_eq!(graph.node_count(), 5);
+assert_eq!(graph.edge_count(), 3);
+```
+
+<Callout kind="info" title="Deterministic sibling ordering">
+When two siblings share the same `order` value (including the default `0` from `add_node`), `Forest::new` breaks ties by `NodeIndex`. Use `Forest::with_sibling_cmp` if you want to sort siblings by external metadata such as display name.
+</Callout>
+
+## Resolving the Hierarchy with `Forest`
+
+`Forest::new(&graph)` validates all parent pointers in a single pass and builds sorted `children`, `roots`, and `depth` tables:
+
+- Out-of-range parent indices and `NodeIndex::INVALID` become roots (`None`).
+- Parent cycles (including self-parents) are broken so every node on the cycle becomes a root while descendants below the cycle remain attached.
+
+```rust
+use nativeview_graph_layout::{Forest, Graph, NodeIndex};
+
+// Build a graph containing a 2-node parent cycle (0 <-> 1) and a child (2 -> 0).
+let graph = Graph::from_parts(
+    vec![
+        Some(NodeIndex::new(1)),
+        Some(NodeIndex::new(0)),
+        Some(NodeIndex::new(0)),
+    ],
+    vec![0; 3],
+    vec![],
+    vec![],
+    vec![],
+);
+
+let forest = Forest::new(&graph);
+assert_eq!(forest.roots, [NodeIndex::new(0), NodeIndex::new(1)]);
+assert_eq!(forest.parent[2], Some(NodeIndex::new(0)));
+assert_eq!(forest.depth[2], 1);
+assert_eq!(forest.cluster(NodeIndex::new(2)), NodeIndex::new(0));
+assert!(forest.is_leaf(NodeIndex::new(2)));
+assert!(!forest.is_leaf(NodeIndex::new(0)));
+```
+
+`Forest` also provides `forest.root(node)` to find the top-level ancestor and `forest.chain(node, &mut buf)` to write the root-to-node ancestor chain into a reusable buffer without allocating per call.
+
+## Computing Nested Overview Layouts
+
+`overview(&graph, &forest, &params)` lays out the hierarchy bottom-up from the deepest clusters to the roots:
+
+1. Sibling groups containing only leaves are packed on a hexagonal disc (`pack::hex`) spaced by `2 * leaf_radius + leaf_gap`.
+2. Sibling groups containing at least one cluster are placed by the Barnes-Hut circle force solver (`force::layout`). Every cross-branch edge is lifted to the two siblings directly below their lowest common ancestor with logarithmic spring weight `1.0 + ln(count)`.
+3. Each parent receives an enclosing circle around its children plus `cluster_pad`.
+
+```rust
+use nativeview_graph_layout::force::ForceParams;
+use nativeview_graph_layout::{EdgeKind, Forest, Graph, OverviewParams, overview};
+
+let mut graph = Graph::new();
+let c0 = graph.add_node(None);
+let c1 = graph.add_node(None);
+let a = graph.add_node(Some(c0));
+let b = graph.add_node(Some(c0));
+let c = graph.add_node(Some(c1));
+graph.add_edge(a, b, EdgeKind::DEFAULT);
+graph.add_edge(b, c, EdgeKind::DEFAULT);
+
+let params = OverviewParams {
+    leaf_radius: 1.0,
+    leaf_gap: 0.85,
+    cluster_pad: 1.65,
+    force: ForceParams {
+        iterations: 300,
+        link_gap: 5.0,
+        ..ForceParams::default()
+    },
+};
+
+let forest = Forest::new(&graph);
+let layout = overview(&graph, &forest, &params);
+
+// Cluster radii enclose their children plus cluster_pad:
+assert!(layout.radius[c0.index()] > layout.radius[a.index()]);
+assert!(layout.pos.iter().all(|p| p.is_finite()));
+```
+
+### `OverviewParams` & `ForceParams` Defaults
+
+| Field | Default | Effect |
+| :--- | :--- | :--- |
+| `OverviewParams::leaf_radius` | `1.0` | World-space circle radius of every leaf node. |
+| `OverviewParams::leaf_gap` | `0.8` | Minimum edge-to-edge gap between packed leaf siblings (also floors `force.padding`). |
+| `OverviewParams::cluster_pad` | `1.5` | Extra radius added around a cluster's enclosing circle. |
+| `ForceParams::iterations` | `300` | Velocity-Verlet simulation iterations. |
+| `ForceParams::theta` | `0.9` | Barnes-Hut quadtree opening angle (`side / dist < theta`). |
+| `ForceParams::charge` | `0.3` | Repulsion coefficient scaled by `1 + r^2`. |
+| `ForceParams::link_gap` | `5.0` | Preferred gap beyond touching between linked sibling clusters. |
+| `ForceParams::gravity` | `0.1` | Pull toward the origin keeping disconnected clusters compact. |
+| `ForceParams::velocity_decay` | `0.4` | Per-step velocity damping in `[0.0, 1.0]`. |
+| `ForceParams::padding` | `1.0` | Minimum clearance enforced by sweep-and-prune separation. |
+| `ForceParams::seed` | `force::DEFAULT_SEED` | Deterministic `splitmix64` seed for initial phyllotaxis jitter. |
+
+Non-finite or negative numeric parameters are sanitized to safe fallbacks rather than producing `NaN`.
+
+## Cluster-Level LOD Edge Bundling
+
+When zoomed out, drawing every leaf-to-leaf edge creates visual clutter. `bundles(&graph, &forest)` collapses all edges whose endpoints belong to different clusters (`forest.cluster(from) != forest.cluster(to)`) into sorted `Bundle` records keyed by `(from, to, kind)`:
+
+```rust
+use nativeview_graph_layout::{EdgeKind, Forest, Graph, bundles};
+
+let kind_rpc = EdgeKind::new(1);
+let mut graph = Graph::new();
+let frontend = graph.add_node(None);
+let backend = graph.add_node(None);
+let page = graph.add_node(Some(frontend));
+let worker = graph.add_node(Some(frontend));
+let api = graph.add_node(Some(backend));
+
+graph.add_edge(page, api, kind_rpc);
+graph.add_edge(worker, api, kind_rpc);
+graph.add_edge(page, worker, kind_rpc); // intra-cluster: excluded from bundles
+
+let forest = Forest::new(&graph);
+let lod = bundles(&graph, &forest);
+assert_eq!(lod.len(), 1);
+assert_eq!(lod[0].from, frontend);
+assert_eq!(lod[0].to, backend);
+assert_eq!(lod[0].kind, kind_rpc);
+assert_eq!(lod[0].count, 2);
+```
+
+## Low-Level `pack` and `force` Primitives
+
+If you manage your own node hierarchy or want to place arbitrary weighted circles directly, call `pack::hex` or `force::layout` without constructing a `Graph`:
+
+```rust
+use nativeview_graph_layout::force::{self, ForceParams, Link, max_overlap};
+use nativeview_graph_layout::pack;
+
+// Stable prefix-preserving hexagonal packing for 7 equal discs:
+let disc_pts = pack::hex(7, 1.0, 0.5);
+assert_eq!(disc_pts.len(), 7);
+assert!(max_overlap(&disc_pts, &[1.0; 7], 0.5) < 1e-4);
+
+// Weighted circle placement with exact non-overlap separation:
+let radii = [3.0, 3.0, 1.5, 4.0];
+let links = [Link { a: 0, b: 1, w: 4.0 }, Link { a: 1, b: 3, w: 1.0 }];
+let fp = ForceParams::default();
+let positions = force::layout(&radii, &links, &fp);
+assert!(max_overlap(&positions, &radii, fp.padding) < 1e-3);
+```
+
+`force::collide(&mut pos, &radii, padding, strength)` is also public if you want to run incremental sweep-and-prune overlap separation passes on custom positions.

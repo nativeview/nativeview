@@ -1,0 +1,212 @@
+---
+title: "Getting Started & View Mounting"
+description: "Add nativeview-native-component, mount NativeComponentView in view! with reactive props and events, import React Native Fabric specs, and handle encoding limits."
+order: 1
+---
+
+# Getting Started & View Mounting
+
+## 1. Add the Dependency
+
+Add `nativeview-native-component` to your crate. With default features (`default = []`), it provides the `NativeComponent` table, `NativeComponentValue`, `NativeComponentProps`, `placeholder_label`, `WEB_EVENT`, and the `policy` constants with no UI framework dependencies.
+
+Enable the `view` feature in app crates that mount `NativeComponentView` inside `view!`:
+
+```toml
+[dependencies]
+# Core table, props resource, and policy constants only:
+nativeview-native-component = { workspace = true }
+
+# App crates mounting inside `view!`:
+nativeview-native-component = { workspace = true, features = ["view"] }
+```
+
+The `view` feature re-exports `NativeComponentView`, `Callback`, and `TypedStyle`.
+
+## 2. Mount a Component in `view!`
+
+`NativeComponentView::new(name, encode)` creates a `nv.native_component` node whose `encode` closure runs inside a reactive effect. Any signal read inside `encode` automatically re-encodes the `NvBinValue` props map and updates the host view on the next commit.
+
+Use `.on_payload(...)` for events carrying binary `NvBinValue` payloads, `.on_unit(...)` for payload-less events, `.style(...)` for static or reactive `TypedStyle`, `.test_id(...)` for test targeting, and `.children(...)` for slotted NativeView children:
+
+```rust,ignore
+use nativeview_abi::{BinValueView, BinWriter};
+use nativeview_native_component::{Callback, NativeComponentView, TypedStyle};
+use nativeview_reactive::Signal;
+use nativeview_view::{component, view, View};
+
+#[derive(Debug, Clone)]
+struct RateEvent {
+    rating: i64,
+}
+
+fn decode_rate_event(bytes: &[u8]) -> Option<RateEvent> {
+    let view = BinValueView::parse(bytes).ok()?;
+    let rating = view.map_get("rating")?.as_i64()?;
+    Some(RateEvent { rating })
+}
+
+#[component]
+pub fn RatingPanel() -> impl View {
+    let rating = Signal::new(3i64);
+    let rating_for_props = rating.clone();
+    let rating_for_event = rating.clone();
+    let rating_for_reset = rating.clone();
+
+    let on_rate = Callback::new(move |ev: RateEvent| {
+        rating_for_event.set(ev.rating);
+    });
+    let on_reset = Callback::new(move |()| {
+        rating_for_reset.set(0);
+    });
+
+    NativeComponentView::new("RatingCard", move || {
+        let current = rating_for_props.get();
+        let mut w = BinWriter::new();
+        w.map(|m| {
+            m.key("title").str("Release Readiness");
+            m.key("rating").i64(current);
+            m.key("maxRating").i64(5);
+            m.key("interactive").bool(true);
+        });
+        w.finish()
+    })
+    .on_payload("onRate", Some(on_rate), decode_rate_event)
+    .on_unit("onReset", Some(on_reset))
+    .test_id("rating-card-node")
+    .style(TypedStyle::col().width_pct(100.0).height_px(136.0).radius(10.0))
+    .children(Box::new(|| {
+        view! {
+            Text("Slotted NV child")
+        }
+    }))
+}
+```
+
+If `.on_payload` receives bytes that `decode` rejects (`None`), the event is silently dropped instead of panicking. Passing `None` as the handler skips registering a listener for that event.
+
+## 3. Import React Native Fabric Specs (`import-rn`)
+
+Instead of hand-writing `BinWriter` closures and event decoders, you can generate typed `view!` components directly from standard React Native Fabric `*NativeComponent.ts` specs using `nativeview_codegen::import_rn_file` in `build.rs` (or the `nv codegen import-rn` CLI).
+
+<Steps>
+  <Step title="Define or copy a Fabric TypeScript spec">
+
+```ts
+import type { ColorValue, ViewProps } from 'react-native';
+import type {
+  DirectEventHandler,
+  Double,
+  Int32,
+  WithDefault,
+} from 'react-native/Libraries/Types/CodegenTypes';
+import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
+
+type RateEvent = Readonly<{
+  rating: Int32;
+  previousRating: Int32;
+  source: string;
+}>;
+
+export interface NativeProps extends ViewProps {
+  title: string;
+  rating?: WithDefault<Int32, 3>;
+  maxRating?: WithDefault<Int32, 5>;
+  interactive?: WithDefault<boolean, true>;
+  accentColor?: ColorValue;
+  highlightOpacity?: WithDefault<Double, 1.0>;
+  onRate?: DirectEventHandler<RateEvent>;
+  onReset?: DirectEventHandler<null>;
+}
+
+export default codegenNativeComponent<NativeProps>('RatingCard');
+```
+
+  </Step>
+  <Step title="Generate Rust bindings into OUT_DIR in build.rs">
+
+```rust,ignore
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest_dir = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let spec = manifest_dir.join("specs").join("RatingCardNativeComponent.ts");
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+
+    println!("cargo:rerun-if-changed={}", spec.display());
+
+    let generated = nativeview_codegen::import_rn_file(&spec)?;
+    let written = generated.write_to_dir(&out_dir)?;
+
+    let mut index = String::new();
+    for path in written {
+        let _ = writeln!(index, "include!({:?});", path.display().to_string());
+    }
+    std::fs::write(out_dir.join("imported.rs"), index)?;
+    Ok(())
+}
+```
+
+  </Step>
+  <Step title="Include and mount the generated component in view!">
+
+```rust,ignore
+include!(concat!(env!("OUT_DIR"), "/imported.rs"));
+
+// Inside a #[component] view!:
+rating_card::RatingCard(
+    title: "Release Readiness".to_owned(),
+    rating: move || current_rating.get(),
+    max_rating: 5,
+    interactive: true,
+    on_rate: move |ev: rating_card::RatingCardRateEvent| {
+        current_rating.set(ev.rating);
+    },
+    on_reset: move |()| current_rating.set(0),
+    test_id: "rating-card-node",
+    style: TypedStyle::col().width_pct(100.0).height_px(136.0),
+)
+```
+
+  </Step>
+</Steps>
+
+The generated component exports `COMPONENT_NAME` (for registering the matching host factory), strongly typed event structs with `decode_bin` / `to_bin_bytes`, and a `view!` function backed by `NativeComponentView`.
+
+## 4. Props Encoding Errors and Policy Limits
+
+All hosts enforce the same limits exported from `nativeview_native_component::policy` (and re-exported at the crate root):
+
+- **`NATIVE_COMPONENT_MAX_NAME_BYTES`** (`256` UTF-8 bytes) — component names longer than 256 bytes never resolve in any host registry and render the placeholder instead.
+- **`MAX_PROPS_BYTES` / `NATIVE_COMPONENT_MAX_PROPS_BYTES`** (`1_048_576` bytes / 1 MiB) — maximum encoded `NvBinValue` props buffer size.
+- **`NativeComponentProps::from_map`** returns `Result<NativeComponentProps, nativeview_abi::DecodeError>`. Inside `NativeComponentView`, if `encode()` returns `Err(_)` or the encoded bytes exceed `MAX_PROPS_BYTES`, no props resource is written and hosts receive an empty props slice.
+
+```rust
+use nativeview_native_component::{
+    NativeComponentProps, MAX_PROPS_BYTES, NATIVE_COMPONENT_MAX_NAME_BYTES,
+};
+use nativeview_store::FlatResource;
+
+fn main() -> Result<(), nativeview_abi::DecodeError> {
+    assert_eq!(NATIVE_COMPONENT_MAX_NAME_BYTES, 256);
+    assert_eq!(MAX_PROPS_BYTES, 1 << 20);
+
+    // Valid props serialize into 4-byte-aligned FlatResource words.
+    let props = NativeComponentProps::from_map(|m| {
+        m.key("zoom").i64(12);
+    })?;
+    let mut words = Vec::new();
+    assert!(props.write_words(&mut words));
+    assert!(NativeComponentProps::validate(&words));
+
+    // Payloads larger than MAX_PROPS_BYTES are rejected without mutating the buffer.
+    let oversized = NativeComponentProps(vec![0u8; MAX_PROPS_BYTES + 1].into());
+    let mut out = Vec::new();
+    assert!(!oversized.write_words(&mut out));
+    assert!(out.is_empty());
+    Ok(())
+}
+```
+
+Next, register host factories so each platform realizes your component names: [Host Registries, Props & Events](/modules/native-component/host-registries).

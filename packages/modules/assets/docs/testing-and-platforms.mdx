@@ -1,0 +1,97 @@
+---
+title: "Testing & Platforms"
+description: "Headless testing recipes, per-platform bundle layouts and caveats, containment guarantees, and troubleshooting for nativeview-assets."
+order: 2
+---
+
+# Testing & Platforms
+
+## Headless Testing Recipe
+
+Because `BundleAssetSource::from_dir` and `BundleFontSource::new` accept any directory without touching `NSBundle` or `AssetSourceChain::global()`, you can test asset and font loading deterministically in parallel `cargo test` runs:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_assets::{BundleAssetSource, BundleFontSource};
+use nativeview_resources::{
+    AssetError, AssetSource, AssetSourceChain, FontQuery, FontSource, FontSourceChain,
+};
+
+let root = std::env::temp_dir().join(format!("nv_assets_headless_{}", std::process::id()));
+std::fs::create_dir_all(root.join("images"))?;
+std::fs::create_dir_all(root.join("fonts"))?;
+std::fs::write(root.join("images/hero.bin"), b"hero-bytes")?;
+std::fs::write(root.join("fonts/mono.ttf"), [0x00, 0x01, 0x00, 0x00])?;
+
+// Isolated chains avoid cross-test interference on global singletons.
+let asset_source = Arc::new(BundleAssetSource::from_dir(&root).with_max_bytes(64 * 1024));
+let assets = AssetSourceChain::with_sources([Arc::clone(&asset_source) as Arc<dyn AssetSource>]);
+
+let font_source = Arc::new(BundleFontSource::new((*asset_source).clone()));
+let fonts = FontSourceChain::with_sources([font_source as Arc<dyn FontSource>]);
+
+let hero = assets.load("asset://images/hero.bin").expect("handled")?;
+assert_eq!(&*hero.bytes, b"hero-bytes");
+assert_eq!(assets.load("asset://missing.bin"), Some(Err(AssetError::NotFound)));
+assert_eq!(assets.load("asset://../escape.bin"), Some(Err(AssetError::PathTraversal)));
+
+let face = fonts.load_font(&FontQuery::new("Mono")).expect("found")?;
+assert_eq!(&*face.bytes, &[0x00, 0x01, 0x00, 0x00]);
+
+let _ = std::fs::remove_dir_all(&root);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Platform Caveats & Bundle Layouts
+
+<Tabs>
+  <Tab label="Apple (macOS & iOS)">
+When compiled with the `native` feature, `bundle_asset_root()` queries `NSBundle.mainBundle`:
+
+- **macOS `.app` bundle**: resolves to `<App>.app/Contents/Resources`. Place files directly under `Contents/Resources/` (for example, `Contents/Resources/icons/logo.png` for `asset://icons/logo.png`).
+- **iOS `.app` bundle**: resolves to `<App>.app/assets`. The extra `assets/` subdirectory prevents `asset://` URIs from reaching `Info.plist`, the app binary, `embedded.mobileprovision`, or `_CodeSignature` at the bundle root.
+- **Unbundled runs (`cargo run`, `cargo test`, CLI tools)** or builds without the `native` feature: resolves to `<exe dir>/assets`.
+
+Apple's Objective-C core (`apple/Sources/NativeViewAssetsAppleCore`) and header `cxx/include/nv/assets/apple.h` are shared between Rust `BundleAssetSource` and the Apple image leaf so both enforce identical roots and limits.
+  </Tab>
+  <Tab label="Linux & Windows">
+`bundle_asset_root()` returns `<exe dir>/assets` (derived from `std::env::current_exe()`). Copy your app's `assets/` directory next to the compiled binary during packaging.
+
+Native C++ image leaves (GTK, Qt, Windows) include `cxx/include/nv/assets/file.hpp` (`nv::assets::read`), which resolves `<executable dir>/assets` using `/proc/self/exe` on Linux and `GetModuleFileNameW` on Windows.
+  </Tab>
+  <Tab label="Web (WASM)">
+`bundle_asset_root()` returns `None` on `wasm32`, and `BundleAssetSource::load` validates the relative path before returning `Err(AssetError::Unsupported)`.
+
+Instead, Web leaves (`nativeview-image-web`) call `asset_web_url("asset://<rel>")`, which validates the path and re-encodes it into a document-base-relative URL under `assets/` (`WEB_ASSET_BASE`). Serve your bundled files from `<document-base>/assets/`.
+
+Only RFC 3986 unreserved characters (`A-Z`, `a-z`, `0-9`, `-`, `.`, `_`, `~`) and `/` remain literal; spaces, `?`, `#`, `%`, and `:` are percent-encoded so an asset filename can never inject a query string or fragment.
+  </Tab>
+  <Tab label="Android & Flutter">
+- **Android**: `bundle_asset_root()` returns `None` in Rust. Android/Compose image leaves resolve `asset://` directly through Android's `AssetManager` using `NvAssetPath.java` (same path policy and 32 MiB cap). Package files in `src/main/assets/`.
+- **Flutter**: The Flutter image leaf resolves `asset://` through Flutter's `AssetBundle` under `assets/` using `NvAssetPath` in Dart. Declare the directory under `flutter: assets:` in `pubspec.yaml`.
+  </Tab>
+</Tabs>
+
+## Security & Containment Guarantees
+
+Every resolver (Rust, Apple ObjC, C++, Android Java, Dart, and Web URL mapping) enforces the same rules:
+
+- **Strict decoding**: Malformed `%` escapes return `InvalidUri`; non-UTF-8 decoded bytes return `InvalidEncoding`; decoded NUL (`%00`) returns `PathTraversal`.
+- **No escape segments**: Leading `/`, any `\` or `:` (Windows drive letters and NTFS alternate data streams), `.` or `..` (literal or percent-encoded), and Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, including superscript digits `¹²³`) are rejected with `PathTraversal`.
+- **Canonical symlink containment**: Both the bundle root and target path are canonicalized before reading. Symlinks that stay inside the bundle root are allowed; symlinks pointing outside the root—including sibling directories sharing a name prefix such as `root-evil`—return `PathTraversal`.
+- **Regular files only**: Directories, FIFOs/named pipes, and device nodes return `NotRegularFile` and are opened with `O_NONBLOCK | O_NOFOLLOW` on Unix so a swapped FIFO never blocks the caller.
+- **Inclusive byte cap**: Files larger than `max_bytes` (default 32 MiB) return `TooLarge { size, limit }`. The cap is checked both before reading and while streaming in case a file grows mid-read.
+
+<Callout kind="info" title="Synchronous Blocking I/O">
+`BundleAssetSource::load` and `BundleFontSource::load_font` perform synchronous, bounded filesystem reads. For large images or textures, route `asset://` URIs through `Image` / `AssetSourceChain` so decoding runs off the main UI frame tick.
+</Callout>
+
+## Gotchas & Troubleshooting
+
+- **`AssetError::NotFound` inside a macOS or iOS `.app` bundle**: Verify the host binary enables `features = ["native"]` on `nativeview-assets`. Without `native`, Apple targets look in `<exe dir>/assets` (`Contents/MacOS/assets` inside a macOS `.app`) instead of `Contents/Resources`.
+- **Different root during `cargo test` on macOS**: `cargo test` binaries are not inside an `.app` bundle, so `bundle_asset_root()` falls back to `<exe dir>/assets`. Use `BundleAssetSource::from_dir` in unit tests instead of relying on `bundle_asset_root()`.
+- **File exactly equal to `max_bytes`**: The byte cap is inclusive (`size <= max_bytes` succeeds; `size == max_bytes + 1` returns `AssetError::TooLarge`).
+- **`AssetError::Unsupported` on Web or Android**: `BundleAssetSource::load` intentionally returns `Unsupported` on platforms without a local bundle filesystem root. On Web, map the URI with `asset_web_url` and let the browser fetch it; on Android, let the native leaf read from `AssetManager`.
+- **DPI variants and MIME types**: `BundleAssetSource` returns raw file bytes with `AssetPayload.media_type == None` and does not automatically select `@2x`/`@3x` image variants. Pass explicit variant paths or sniff container bytes (`FontFormat::sniff`, image decoders) in the consumer.
+- **Font fallback metadata**: If you request weight `700` + `italic: true` and only `<slug>-bold.otf` exists, `BundleFontSource` returns that bold face with `weight: 700, italic: false` so shapers know whether to synthesize oblique slanting.

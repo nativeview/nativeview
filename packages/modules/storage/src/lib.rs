@@ -1,10 +1,35 @@
-//! Standalone embedded crash-safe binary KV / record store (`NV_STORAGE_WAL` append-only WAL) with
-//! direct [`KvStore`], [`KvStoreManager`], [`StorageBackend`], [`NativeStorage`], and
-//! [`MemoryStorage`] APIs.
+//! Embedded crash-safe binary key-value store for persistent application state, offline caches,
+//! and structured local records. Each namespace uses an append-only write-ahead log (WAL) with
+//! per-record checksums, torn-tail recovery, atomic batches, ordered prefix scans, and on-demand
+//! compaction. For credentials or secrets, use `nativeview-secure-store` instead.
 //!
-//! Pure Rust library with zero dependency on `nativeview-engine`, `nativeview-store`, or `nativeview-host-services`.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_storage::{KvStore, StorageError};
+//!
+//! fn main() -> Result<(), StorageError> {
+//!     let mut store = KvStore::in_memory();
+//!     store.put(b"settings:theme", b"dark")?;
+//!     assert_eq!(store.get(b"settings:theme")?.as_deref(), Some(b"dark".as_slice()));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! For multi-namespace persistence on disk, use [`NativeStorage::with_root_dir`] via
+//! [`StorageBackend`]; for headless tests, use [`MemoryStorage`].
+//!
+//! ## Platforms
+//!
+//! - **iOS, macOS, Android, Windows, Linux:** [`NativeStorage`] / [`KvStore`] (`.nv-wal` on disk)
+//! - **Web (WASM):** `nativeview-storage-web` (`BrowserStorage` over `window.localStorage`)
+//! - **Apple / Android / C++20 / Dart & Flutter:** Native and Direct-FFI host bindings in `packages/modules/storage/`
+//! - **Tests:** [`MemoryStorage`] / [`KvStore::in_memory`]
+//!
+//! ## Guides
+//!
+//! See the [Storage module guides](https://nativeview.org/docs/modules/storage) for setup,
+//! cross-platform backend selection, atomic batches, prefix scans, compaction, and host bindings.
 
 pub mod spec;
 
@@ -219,4 +244,19 @@ pub fn validate_batch(ops: &[StorageWriteOp]) -> Result<(), StorageError> {
         }
     }
     Ok(())
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
+
+    #[doc = include_str!("../docs/batches-scans-and-compaction.mdx")]
+    pub struct BatchesScansAndCompactionMdx;
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    pub struct TestingAndPlatformsMdx;
 }

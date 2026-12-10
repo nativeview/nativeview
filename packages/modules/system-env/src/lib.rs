@@ -1,42 +1,38 @@
-//! Live system theme ([`ThemeSnapshot`]) and locale ([`LocaleSnapshot`]) capability module
-//! for [Native View Engine](https://docs.rs/nativeview).
+//! Live system theme ([`ThemeSnapshot`]), accessibility, display scaling, and locale
+//! ([`LocaleSnapshot`]) capability module for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
-//! appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and
-//! timezone through:
-//! - Lock-free [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch (`SLOT_SYSTEM_ENV`).
-//! - Wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`] / [`DirectSystemEnvClient`]).
-//! - Zero-serialization typed updates with retained replay via [`SystemEnvBridge`] and
-//!   [`TypedEventBus`].
-//! - Pure-Rust POSIX/BCP-47 locale and Linux text-scale parsers ([`parse_locale_tag`],
-//!   [`parse_linux_text_scale`]) plus deterministic [`MemorySystemEnv`] for headless tests.
+//! Query OS appearance (light/dark), contrast, reduced motion, reduced transparency, accent color,
+//! typography scale, display backing scale, BCP-47 locale, text direction, 24-hour clock, and
+//! timezone, and observe live retained updates across Apple (macOS/iOS/watchOS), Android, Web
+//! (`nativeview-system-env-web`), Windows, Linux (XDG Portal / GTK4 / Qt6), Dart/Flutter, and
+//! headless [`MemorySystemEnv`] tests.
 //!
-//! ![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+//! Full guides live in `packages/modules/system-env/docs/` (installation, `view!` / `TypedStyle`
+//! recipes, `wasm32` wiring, threading, and platform nuances).
 //!
 //! ## Quick Start
-//!
-//! Publish and observe live system theme and locale snapshots through [`MemorySystemEnv`] and
-//! [`SystemEnvBridge`]:
 //!
 //! ```rust
 //! use nativeview_host_services::TypedEventBus;
 //! use nativeview_system_env::{
-//!     parse_locale_tag, ColorScheme, MemorySystemEnv, SystemEnvBridge, TextDirection, ThemeSnapshot,
+//!     parse_locale_tag, ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBridge,
+//!     TextDirection, ThemeSnapshot,
 //! };
 //!
 //! let env = MemorySystemEnv::new();
 //! let bus = TypedEventBus::new();
 //!
-//! // Update the in-memory theme and publish a retained snapshot onto the event bus.
 //! let dark = ThemeSnapshot {
 //!     color_scheme: Some(ColorScheme::Dark),
+//!     contrast: ContrastLevel::High,
 //!     reduced_motion: true,
+//!     font_scale_x1000: 1250,
 //!     ..ThemeSnapshot::default()
 //! };
 //! env.set_theme_and_publish(&bus, dark);
 //! assert_eq!(env.theme().color_scheme, Some(ColorScheme::Dark));
+//! assert_eq!(env.theme().font_scale(), 1.25);
 //!
-//! // Parse POSIX or BCP-47 locale identifiers into a normalized snapshot.
 //! let locale = parse_locale_tag("ar_EG.UTF-8", Some("Africa/Cairo".into()), true);
 //! assert_eq!(locale.tag, "ar-EG");
 //! assert_eq!(locale.text_direction, TextDirection::Rtl);
@@ -46,16 +42,17 @@
 //!
 //! | Feature | Enables |
 //! | :--- | :--- |
-//! | `spec` *(default)* | Pure-Rust ABI types, codecs, [`MemorySystemEnv`], [`SystemEnvBridge`], and parsers. |
-//! | `native` | Links the canonical Apple/Win32/Linux OS cores and exposes `native::NativeSystemEnv`. |
+//! | `spec` *(default)* | Pure-Rust ABI types, codecs, [`DirectSystemEnvClient`], [`SystemEnvService`], [`SystemEnvBridge`], [`MemorySystemEnv`], and parsers. Links no OS libraries. |
+//! | `native` | Links the Apple (AppKit/UIKit), Win32, and Linux (GIO Portal / fallback) OS cores and exposes `native::NativeSystemEnv`. Enable in host binaries only. |
 //!
-//! ## Key Types & Modules
+//! ## Platform Summary
 //!
-//! - [`ThemeSnapshot`] & [`RawThemeSnapshot`] — 12-byte `#[repr(C)]` POD theme/accessibility snapshot.
-//! - [`LocaleSnapshot`] & [`TextDirection`] — normalized BCP-47 language/region, clock, and timezone info.
-//! - [`SystemEnvBridge`] & [`SystemEnvEvent`] — zero-serialization [`TypedEventBus`] publisher and subscriber helpers.
-//! - [`MemorySystemEnv`] — deterministic in-memory [`SystemEnvBackend`] for tests and headless surfaces.
-//! - [`spec`] — generated hybrid C-ABI contract, host ops table, and event codecs.
+//! - **Apple**: AppKit / UIKit (`AppleSystemEnvHost`, `NativeSystemEnv`).
+//! - **Android**: `Configuration`, `UiModeManager`, `DisplayMetrics`, `DateFormat` (`AndroidSystemEnvHost`).
+//! - **Web**: `matchMedia`, `devicePixelRatio`, font probe, `navigator.language`, `Intl` (`nativeview-system-env-web`).
+//! - **Windows**: Registry Personalize/Accessibility, `SystemParametersInfoW`, DWM, `GetDpiForWindow` (`NativeSystemEnv`, `windows/Core.cpp`).
+//! - **Linux**: XDG Desktop Portal (`gio-2.0`) or env/`settings.ini` fallback, plus GTK4 and Qt6 hosts.
+//! - **Tests**: deterministic in-memory [`MemorySystemEnv`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -581,5 +578,20 @@ impl SystemEnvBackend for MemorySystemEnv {
     fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
         Ok(self.locale())
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStartedMdx;
+
+    #[doc = include_str!("../docs/events-and-styling.mdx")]
+    pub struct EventsAndStylingMdx;
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    pub struct TestingAndPlatformsMdx;
 }
 

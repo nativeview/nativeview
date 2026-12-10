@@ -1,0 +1,100 @@
+---
+title: "Charts (nativeview-charts)"
+description: "Declarative data-oriented chart primitives for Native View Engine: bar, stacked bar, line, area, sparkline, treemap, and heatmap charts with shared axes, palettes, hit-testing, and cross-platform renderers."
+order: 0
+---
+
+# Charts (`nativeview-charts`)
+
+`nativeview-charts` provides declarative chart specifications (`ChartSpec`), semantic 14-slot color palettes (`ChartPalette`), nice-tick linear and `log10` axis layout, 2-level squarified treemaps, deterministic hit-testing, and pure-Rust SVG emitters for Native View Engine.
+
+Use `nativeview-charts` when your app needs structured data visualizations—metrics dashboards, sparklines, breakdown treemaps, or 2D heatmaps—with shared layout math across every host backend. For arbitrary freeform vector drawing or custom shaders, use a `canvas` node instead.
+
+## Interactive Demo
+
+<LiveDemo id="module-charts" hydrate="visible" />
+
+## 10-Second Quickstart
+
+Build a `ChartSpec` and render a standalone SVG document with zero OS or browser setup:
+
+```rust
+use nativeview_charts::{
+    render_standalone_svg, AxisFormat, ChartColorSlot, ChartPalette, ChartReferenceLine,
+    ChartSeries, ChartSpec,
+};
+
+fn main() {
+    let spec = ChartSpec::bar()
+        .show_grid(true)
+        .show_axes(true)
+        .show_legend(true)
+        .y_format(AxisFormat::Number)
+        .x_labels(["Q1", "Q2", "Q3", "Q4"])
+        .series(ChartSeries::from_ys(
+            "Revenue",
+            ChartColorSlot::Series0,
+            [42.0, 58.0, 71.0, 84.0],
+        ))
+        .series(ChartSeries::from_ys(
+            "Target",
+            ChartColorSlot::Series1,
+            [40.0, 55.0, 65.0, 80.0],
+        ))
+        .reference_line(ChartReferenceLine::y_threshold(75.0, "Goal"));
+
+    let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
+    assert!(svg.starts_with("<svg "));
+    assert!(svg.ends_with("</svg>"));
+    assert!(svg.contains("Revenue"));
+}
+```
+
+## Capabilities
+
+- **Seven chart kinds** — `Bar` (vertical or horizontal), `StackedBar`, `Line`, `Area`, `Sparkline`, 2-level nested squarified `Treemap`, and 2D `Heatmap`.
+- **Shared axis and layout engine** — Wilkinson/Heckbert nice ticks for `AxisScale::Linear` and `AxisScale::Log10`, explicit domain bounds, non-overlapping X-axis tick thinning, and built-in unit formatters (`Auto`, `Number`, `Percent`, `DurationNs`, `Bytes`).
+- **Semantic 14-slot palettes** — Built-in `ChartPalette::DEFAULT_DARK` and `ChartPalette::DEFAULT_LIGHT` presets plus custom `Rgba` palettes; on Web, colors emit as `--nv-chart-*` CSS custom properties so theme changes do not rebuild SVG DOM.
+- **Interactive selection and hit-testing** — Deterministic `hit_test_chart` for treemap tiles and heatmap cells, paired with the `Chart` (`nv.chart`) sparse node table and `ChartEvent::Select`.
+- **Standalone and Web SVG output** — Pure-Rust `render_standalone_svg` for reports, emails, and server-side rendering, plus CSP-safe `write_web_svg_inner_with_options` for browser mounts.
+- **Cross-host visual parity** — Built-in `160x96` canonical fixtures and pixel verifiers in `nativeview_charts::parity`.
+
+## Supported Platforms
+
+Every platform leaf renders all seven `ChartKind` variants from the same flat `ChartSpec` and `ChartPalette` binary resources. Interactive tap selection and accessibility bindings vary by host:
+
+| Platform | Underlying API | Host Leaf / Entry Point | Selection & Accessibility |
+| :--- | :--- | :--- | :--- |
+| **Web (WASM & SSR)** | Inline `<svg>` + CSS custom properties | `nativeview-charts-web` (`ChartWebSystem`) | Interactive tile/cell selection (`ChartEvent::Select`), `role="button"`, `aria-pressed`, `data-selected` |
+| **Desktop Skia** | Skia `PluginCanvas` | `nativeview-charts-skia` (`ChartSkiaSystem`) | Paint-only with selection highlight; call `hit_test_chart` on pointer events |
+| **iOS & macOS (SwiftUI)** | SwiftUI + Swift Charts | `NativeViewChartsApple` (`NvChartView`) | Interactive `Button` selection overlay on tiles/cells, VoiceOver labels, `AXChartDescriptor` |
+| **iOS & macOS (Canvas / AppKit)** | SwiftUI `Canvas` / CoreGraphics + CoreText | `NativeViewChartsSwiftUI` (`NvChartPaintComponent`), `nv::charts::apple::make_charts_paint_component` | Paint-only with selection highlight |
+| **Android (View)** | Android `Canvas` + `Paint` + `GestureDetector` | `ChartCanvasView` | Tap selection via `ChartLayout.hitTestChart` (`OnSelectListener`), `contentDescription` (no per-tile accessibility nodes) |
+| **Android (Jetpack Compose)** | Compose `DrawScope` / `nativeCanvas` | `NvChartsComposeComponent` | Paint-only with selection highlight |
+| **Windows** | Direct2D + DirectWrite | `nv::charts_windows::make_charts_paint_component` | Paint-only with selection highlight |
+| **Linux (GTK4)** | Cairo + Pango | `nv::charts_gtk::make_charts_paint_component` | Paint-only with selection highlight |
+| **Linux (Qt 6)** | `QPainter` + `QFont` | `nv::charts_qt::make_charts_paint_component` | Paint-only with selection highlight |
+| **Flutter / Dart** | Flutter `Canvas` + `TextPainter` | `nativeview_charts_flutter` (`NvChartPainter`, `NvChartTablePainter`) | Paint-only (`hitTestChart` exists in `nativeview_charts_dart`, not wired to gestures or `Semantics`) |
+| **Headless / Server** | Pure Rust | `nativeview-charts` (`render_standalone_svg`, `geometry`, `parity`) | Full layout, `hit_test_chart`, and SVG export with zero GPU or browser |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & App Wiring"
+    href="/modules/charts/getting-started"
+    description="Install the crate, attach Chart table state inside view!, register Web and Skia host systems, and handle ChartEvent::Select."
+  />
+  <Card
+    title="Chart Types, Axes & Palettes"
+    href="/modules/charts/chart-types-and-styling"
+    description="Configure all seven chart kinds, linear and log10 axes, unit formatters, reference lines, treemap weighting, custom palettes, and spec limits."
+  />
+  <Card
+    title="Testing & Platform Support"
+    href="/modules/charts/testing-and-platforms"
+    description="Write headless layout, hit-test, event, and SVG tests, verify 160x96 parity fixtures, and review host-specific caveats."
+  />
+</Cards>
+
+A complete runnable showcase app covering Desktop Skia, Web WASM, macOS, Android, GTK, Qt, and Flutter lives in `packages/modules/charts/example/`.

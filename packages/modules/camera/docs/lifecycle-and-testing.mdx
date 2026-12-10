@@ -8,17 +8,14 @@ order: 7
 
 ## Subscribing to Camera Events
 
-Use `use_direct_event` (for host-wide events) and `use_direct_session_event` (filtered to your active `session_id`) inside your component:
+Use `use_direct_event` (for host-wide events) and `use_direct_session_event` (filtered to your active `session_id`) inside a `view!` component, and decode payloads with `CameraEvent::read_direct` or the per-event decoders:
 
-```rust
+```rust,ignore
 use nativeview_app::{use_direct_event, use_direct_session_event};
 use nativeview_camera::{
-    EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR, EVENT_INTERRUPTED,
-    EVENT_RECORDING_PROGRESS, EVENT_SESSION_STATE_CHANGED,
-    EVENT_THERMAL_STATE_CHANGED, NV_MOD_CAMERA_SERVICE_ID,
-    decode_camera_error, decode_camera_interrupted,
-    decode_camera_recording_progress, decode_camera_session_state_changed,
-    decode_camera_thermal_state_changed,
+    CameraEvent, EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR, EVENT_INTERRUPTED,
+    EVENT_RECORDING_PROGRESS, EVENT_SESSION_STATE_CHANGED, EVENT_THERMAL_STATE_CHANGED,
+    EVENT_VIDEO_EFFECTS_CHANGED, NV_MOD_CAMERA_SERVICE_ID,
 };
 use nativeview_reactive::LocalSignal;
 
@@ -28,62 +25,33 @@ pub fn subscribe_camera_events(session_id: LocalSignal<u32>) {
         (sid != 0).then_some(sid)
     };
 
-    use_direct_session_event(
-        NV_MOD_CAMERA_SERVICE_ID,
+    for event_id in [
         EVENT_SESSION_STATE_CHANGED,
-        active_sid.clone(),
-        move |payload| {
-            if let Ok(ev) = decode_camera_session_state_changed(payload) {
-                let _ = (ev.session_id, ev.state);
-            }
-        },
-    );
-
-    use_direct_session_event(
-        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_INTERRUPTED,
-        active_sid.clone(),
-        move |payload| {
-            if let Ok(ev) = decode_camera_interrupted(payload) {
-                let _ = (ev.session_id, ev.reason);
-            }
-        },
-    );
-
-    use_direct_session_event(
-        NV_MOD_CAMERA_SERVICE_ID,
         EVENT_RECORDING_PROGRESS,
-        active_sid,
-        move |payload| {
-            if let Ok(ev) = decode_camera_recording_progress(payload) {
-                let _ = (ev.duration_ms, ev.bytes_written);
+        EVENT_VIDEO_EFFECTS_CHANGED,
+    ] {
+        use_direct_session_event(
+            NV_MOD_CAMERA_SERVICE_ID,
+            event_id,
+            active_sid.clone(),
+            move |payload| {
+                if let Some(event) = CameraEvent::read_direct(event_id, payload) {
+                    let _ = event;
+                }
+            },
+        );
+    }
+
+    for event_id in [EVENT_DEVICE_LIST_CHANGED, EVENT_THERMAL_STATE_CHANGED, EVENT_ERROR] {
+        use_direct_event(NV_MOD_CAMERA_SERVICE_ID, event_id, move |payload| {
+            if let Some(CameraEvent::Error { session_id, code, message }) =
+                CameraEvent::read_direct(event_id, payload)
+            {
+                eprintln!("Camera error [session #{session_id}] ({code}): {message}");
             }
-        },
-    );
-
-    use_direct_event(
-        NV_MOD_CAMERA_SERVICE_ID,
-        EVENT_THERMAL_STATE_CHANGED,
-        move |payload| {
-            if let Ok(ev) = decode_camera_thermal_state_changed(payload) {
-                let _ = ev.state;
-            }
-        },
-    );
-
-    use_direct_event(NV_MOD_CAMERA_SERVICE_ID, EVENT_ERROR, move |payload| {
-        if let Ok(ev) = decode_camera_error(payload) {
-            eprintln!("Camera error [session #{}] ({}): {}", ev.session_id, ev.code, ev.message);
-        }
-    });
-
-    use_direct_event(
-        NV_MOD_CAMERA_SERVICE_ID,
-        EVENT_DEVICE_LIST_CHANGED,
-        move |_| {
-            // Re-query `client.list_devices()` to update available cameras.
-        },
-    );
+        });
+    }
 }
 ```
 
@@ -99,7 +67,7 @@ pub fn subscribe_camera_events(session_id: LocalSignal<u32>) {
 
 ## Interruption & Thermal Helpers
 
-`nativeview-camera` includes two state helpers for consistent lifecycle handling across platforms:
+`nativeview-camera` includes two pure-Rust state helpers for consistent lifecycle handling across platforms:
 
 - **`InterruptionStateMachine`** tracks whether preview and recording were running before an OS interruption (`Backgrounded`, `InUseByAnotherClient`, `AudioDeviceInUse`, `SystemPressure`, `DeviceDisconnected`) and returns whether to pause/resume capture or release hardware.
 - **`ThermalDegradationPolicy`** maps `CameraThermalState` (`Nominal`, `Fair`, `Serious`, `Critical`) to a target FPS cap, HDR/multi-cam disable flags, and whether active recording should pause.
@@ -129,23 +97,65 @@ assert!(action.disable_hdr && action.disable_multi_cam);
 
 ## Testing Without Hardware (`MemoryCameraBackend`)
 
-`MemoryCameraBackend` implements `CameraBackend` in memory with virtual back and front devices and capture formats, so UI and control flows can be tested in CI without a physical camera:
+`MemoryCameraBackend` implements the camera backend in memory with virtual back and front devices, formats, photo/snapshot/video recording simulation, and video-effects state, so app logic and UI flows can be tested in CI without a physical camera:
 
 ```rust
-use nativeview_abi::SurfaceToken;
-use nativeview_camera::{CameraBackend, CameraPermissionState, MemoryCameraBackend};
+use nativeview_camera::{
+    CameraPermissionState, CameraSessionConfig, MemoryCameraBackend, PhotoCaptureFormat,
+    RecordingOptions, SnapshotOptions,
+};
 
 let backend = MemoryCameraBackend::new();
-let caps = backend.capabilities(SurfaceToken::ROOT).unwrap();
+let caps = backend.capabilities().expect("capabilities");
 assert!(caps.has_camera);
 
-let devices = backend.list_devices(SurfaceToken::ROOT).unwrap();
+let devices = backend.list_devices().expect("devices");
 assert!(!devices.is_empty());
 
-// Simulate denied permissions to test your app's fallback UI:
+// Open a session, take a snapshot, and record a short clip:
+let sid = backend
+    .open_session(CameraSessionConfig {
+        device_id: devices[0].id.clone(),
+        enable_video: true,
+        active: true,
+        ..CameraSessionConfig::default()
+    })
+    .expect("open session");
+
+let snap = backend
+    .take_snapshot(
+        sid,
+        SnapshotOptions {
+            quality: 85,
+            output_path: None,
+            format: PhotoCaptureFormat::Jpeg,
+        },
+    )
+    .expect("snapshot");
+assert!(snap.width > 0);
+
+backend
+    .start_recording(
+        sid,
+        RecordingOptions {
+            output_path: "/tmp/test-clip.mp4".into(),
+            enable_audio: false,
+            max_duration_ms: 10_000,
+            max_file_size_bytes: 0,
+            video_bitrate_bps: 4_000_000,
+        },
+    )
+    .expect("start recording");
+backend.pause_recording(sid).expect("pause");
+backend.resume_recording(sid).expect("resume");
+let video = backend.stop_recording(sid).expect("stop recording");
+assert_eq!(video.file_path, "/tmp/test-clip.mp4");
+backend.close_session(sid).expect("close session");
+
+// Simulate denied permissions to test fallback UI:
 backend.set_permission(CameraPermissionState::Denied, CameraPermissionState::Denied);
 assert_eq!(
-    backend.check_permission(SurfaceToken::ROOT, false).unwrap(),
+    backend.check_permission(false).expect("check permission"),
     CameraPermissionState::Denied
 );
 ```

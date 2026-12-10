@@ -323,6 +323,10 @@ Pure semantic-color utility expressions compile to `StyleSpec::Semantic`. Instea
 
 Styles that depend on layout lengths or custom Rust closures use `StyleSpec::Themed` and share cached `Arc<PackedStyle>` values per theme epoch through `ThemeStyleCache`.
 
+## Custom Shapes
+
+`rounded-{tl,tr,br,bl}-*` sets single corner radii and `corner-{round,squircle,bevel,scoop,notch}` (or `corner-tl-scoop` for one corner) sets the corner style. For outlines beyond four corners, such as corner cutouts, ticket notches, speech-bubble arrows, and rounded polygons, use `TypedStyle::border_shape(BoxShape::...)`; `TypedStyle::clip_path` clips content to a separate shape. See [Shapes, Cutouts & Clipping](/guides/shapes).
+
 ## Further Reading
 
 - Full utility, variant, token, and CSS `@theme` support matrix: [docs/STYLE-SUPPORT.md](https://github.com/nativeview/nativeview/blob/main/docs/STYLE-SUPPORT.md)

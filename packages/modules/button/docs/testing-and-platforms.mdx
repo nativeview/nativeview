@@ -1,0 +1,132 @@
+---
+title: "Testing & Platform Behavior"
+description: "Headless layout and zero-allocation testing, host registration across Web, Skia, Apple, Windows, Linux, Android, and Flutter, and common pitfalls."
+order: 3
+---
+
+# Testing & Platform Behavior
+
+`nativeview-button` is designed to be tested headlessly in CI without a windowing server, and to wire into each platform host through explicit plugin registration.
+
+## Headless & Zero-Allocation Testing
+
+Steady-state row reads, policy lookups, and `ButtonMeasureHook::measure` perform zero heap allocations. You can verify both layout behavior and allocation budgets in unit tests using `NodeStore`, `LaidOutScene`, and `nativeview_test_support::count_allocs`.
+
+```rust
+use nativeview_button::policy::{button_height, button_variant_fill};
+use nativeview_button::{Button, ButtonMeasureHook, ButtonSize, ButtonVariant, Pressable};
+use nativeview_layout::{
+    AvailableSpace, HeuristicTextMeasurer, LeafMeasureContext, LeafMeasureHook,
+    ResolvedTextStyle, Size,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::register_core_tables;
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let btn = tx.create();
+    let press = tx.create();
+    tx.set_children(NodeId::ROOT, &[btn, press]);
+    tx.edit::<Button>(btn)
+        .label("Submit")
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Md);
+    tx.edit::<Pressable>(press).disabled(true);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Button>(btn).expect("button row");
+    assert_eq!(button_height(row.size()), 38.0);
+    assert_eq!(button_variant_fill(row.variant()).a(), 255);
+    assert!(store.try_row::<Pressable>(press).expect("pressable row").disabled());
+
+    let measurer = HeuristicTextMeasurer;
+    let resolved = ResolvedTextStyle::default();
+    let ctx = LeafMeasureContext {
+        store: &store,
+        node: btn,
+        known_dimensions: Size { width: None, height: None },
+        available_space: Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        text_measurer: &measurer,
+        resolved_text: &resolved,
+        aspect_ratio: None,
+    };
+
+    let measured = ButtonMeasureHook.measure(&ctx).expect("intrinsic size");
+    assert!(measured.width > 0.0 && measured.height >= 38.0);
+}
+```
+
+<Callout kind="tip" title="Guarding zero-allocation hot paths">
+  To assert zero heap allocations in an integration test binary, install `nativeview_test_support::install_counting_allocator!()` and wrap your read or `ButtonMeasureHook::measure` loop in `nativeview_test_support::count_allocs(|| ...)`.
+</Callout>
+
+## Platform Adapter Registration
+
+Register the leaf adapter matching each host your application targets:
+
+<Tabs>
+<Tab label="Web (DOM & SSR)">
+
+Call `nativeview_button_web::register` on your `WebTableRegistry` (both on `wasm32` and during server-side rendering). It registers `ButtonWebSystem` and `PressableWebSystem`.
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+pub fn register_web_plugins(registry: &mut WebTableRegistry) {
+    nativeview_button_web::register(registry);
+}
+```
+
+- `ButtonWebSystem` renders `<button type="..." data-nv-button-variant="..." data-nv-button-size="...">`, sets `--nv-button-tint` inline when `tint` is set, and escapes `label` into inner text when no visual children exist.
+- `PressableWebSystem` renders `<button type="..." data-nv-pressable="">` (when the node's `AriaRole` is button-compatible) and emits the `PRESSABLE_RESET_CLASS` (`nv-pressable`) rule in `@layer nv-base`.
+
+</Tab>
+<Tab label="Skia">
+
+Call `nativeview_button_skia::register` on your `SkiaTableRegistry`.
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+
+pub fn register_skia_plugins(registry: &mut SkiaTableRegistry) {
+    nativeview_button_skia::register(registry);
+}
+```
+
+- `ButtonSkiaSystem` paints the rounded rectangle, border (`Secondary`/`Outline`), centered clipped `label`, or three loading dots when `loading` is `true`, adapting default `Secondary`/`Outline`/`Ghost` colors for dark mode.
+- `Pressable` requires no custom Skia painter; the core compositor paints its children directly.
+
+</Tab>
+<Tab label="Apple, Windows & Linux">
+
+Native C++ and Objective-C++ hosts register their component factories from `packages/modules/button/`:
+
+- **macOS / iOS (AppKit & UIKit)**: `nv::button::apple::make_button_view_component` (`<nv/button/apple/plugin.h>`)
+- **SwiftUI**: `NvButtonOverlayComponent` and `NvPressableOverlayComponent` (`NativeViewButtonSwiftUI`)
+- **Windows (Win32)**: `nv::button_windows::make_button_components` (`<nv/button/windows/component.hpp>`)
+- **Linux (GTK4)**: `nv::button_gtk::make_button_components` (`<nv/button/gtk/component.hpp>`)
+- **Desktop (Qt 6)**: `nv::button_qt::make_button_components` (`<nv/button/qt/component.hpp>`)
+
+</Tab>
+<Tab label="Android & Flutter">
+
+- **Android Views**: register `NvButtonAndroidComponent` and `NvPressableAndroidComponent` from `io.github.nativeview.modules.button`.
+- **Jetpack Compose**: register `NvButtonComposeComponent` and `NvPressableComposeComponent` from `io.github.nativeview.modules.button.compose`.
+- **Flutter**: pass `NvButtonFlutterOverlay()` and `NvPressableFlutterOverlay()` to `NvCanvasView.overlays` (and optionally `NvButtonTablePainter` for canvas-only rendering) from `package:nativeview_button_flutter/nativeview_button_flutter.dart`.
+
+</Tab>
+</Tabs>
+
+## Common Pitfalls
+
+<Callout kind="warning" title="Avoid these integration mistakes">
+  - **Missing `layout` feature**: `ButtonMeasureHook` is gated behind `#[cfg(feature = "layout")]`. Without registering it on `LaidOutScene`, standalone `Button` nodes will not receive intrinsic label sizing.
+  - **Mixing `label` with visual children**: Adding any visible child (anything other than `Display::None`) to a `Button` makes every host defer to the child subtree and suppress `label`. Use `Pressable` when you want custom child content.
+  - **Styling loading buttons with `:disabled` on Web**: Because `loading` intentionally omits the HTML `disabled` attribute to preserve focus, target `[aria-busy="true"]` or `[aria-disabled="true"]` (or `TypedStyle` state rules) instead of `:disabled`.
+</Callout>

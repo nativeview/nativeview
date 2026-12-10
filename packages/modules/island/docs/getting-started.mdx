@@ -1,0 +1,164 @@
+---
+title: "Getting Started"
+description: "Install nativeview-island, author Island and IslandRegion nodes in NodeStore or view!, register Web SSR and wasm32 systems, and choose a hydration trigger."
+order: 1
+---
+
+# Getting Started
+
+## Installation
+
+Add `nativeview-island` directly, or enable the `web` or `docs` feature on the `nativeview` umbrella crate (which re-exports it as `nativeview::island`):
+
+```toml
+[dependencies]
+nativeview-island = "0.1"
+```
+
+When rendering SSR HTML or hydrating in a browser with `nativeview-backend-web`, also depend on the workspace web leaf `nativeview-island-web` to register `IslandWebSystem` and `IslandRegionWebSystem`.
+
+## Writing Island Tables to `NodeStore`
+
+Both `Island` (`nv.island`) and `IslandRegion` (`nv.island.region`) are sparse `NvTable` schemas. Write them inside a `NodeStore` transaction via their generated `IslandValue` and `IslandRegionValue` structs:
+
+```rust
+use nativeview_island::{
+    Island, IslandRegion, IslandRegionValue, IslandTrigger, IslandValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let (island_node, region_node) = {
+        let mut tx = store.tx();
+
+        // External ES/WASM island: must have no store children.
+        let island_node = tx.create();
+        tx.append_child(NodeId::ROOT, island_node);
+        IslandValue {
+            app: "counter".into(),
+            src: "/islands/counter.js".into(),
+            instance: "counter-hero".into(),
+            config: "sync=wss%3A%2F%2Fsync.example.test%2Fws&room=lobby".into(),
+            trigger: IslandTrigger::Visible,
+            generation: 0,
+            suspended: false,
+        }
+        .write(&mut tx, island_node);
+
+        // In-tree region: host keeps ownership of its child subtree.
+        let region_node = tx.create();
+        tx.append_child(NodeId::ROOT, region_node);
+        IslandRegionValue {
+            id: "docs-demo".into(),
+            trigger: IslandTrigger::Interaction,
+        }
+        .write(&mut tx, region_node);
+
+        let child = tx.create();
+        tx.append_child(region_node, child);
+
+        tx.commit_into(&mut ChangeSet::default());
+        (island_node, region_node)
+    };
+
+    let island = store.try_row::<Island>(island_node).expect("island row");
+    assert_eq!(island.instance(), "counter-hero");
+    assert_eq!(island.trigger(), IslandTrigger::Visible);
+
+    let region = store.try_row::<IslandRegion>(region_node).expect("region row");
+    assert_eq!(region.id(), "docs-demo");
+    assert_eq!(region.trigger(), IslandTrigger::Interaction);
+}
+```
+
+<Callout kind="warning">
+  An `Island` node must have no `NodeStore` children. `IslandWebSystem::owns_children()` returns `true` so the host renderer never pairs, reconciles, or deletes DOM nodes inside the island's mount root.
+</Callout>
+
+## Wiring Islands in `view!`
+
+In reactive `view!` components, attach static `IslandRegion` metadata with `table_fn` and reactive `Island` properties (`config`, `generation`, `suspended`) with `table_effect`. Wrap conditional islands in `Show::new` so hiding them removes the host node and triggers clean browser unmounting:
+
+```rust,ignore
+use nativeview_island::{Island, IslandRegion, IslandTrigger};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{Show, View, component, table_effect, table_fn, view};
+
+#[component]
+pub fn DashboardPage() -> impl View {
+    let mounted = LocalSignal::new(true);
+    let suspended = LocalSignal::new(false);
+    let generation = LocalSignal::new(0u32);
+
+    let interactive_region = table_fn(|tx, node| {
+        tx.edit::<IslandRegion>(node)
+            .id("pricing-calculator")
+            .trigger(IslandTrigger::Interaction);
+    });
+
+    view! {
+        Node(style: TypedStyle::col().gap(16.0)) {
+            {
+                Show::new(move || mounted.get(), move || {
+                    let island_mod = table_effect(
+                        move || (generation.get(), suspended.get()),
+                        move |tx, node, &(cur_gen, cur_suspended)| {
+                            tx.edit::<Island>(node)
+                                .app("counter")
+                                .src("/islands/counter.js")
+                                .instance("dashboard-counter")
+                                .config("room=lobby")
+                                .trigger(IslandTrigger::Visible)
+                                .generation(cur_gen)
+                                .suspended(cur_suspended);
+                        },
+                    );
+                    view! { Node(with: island_mod) }
+                })
+            }
+
+            Node(with: interactive_region, style: TypedStyle::col().gap(8.0)) {
+                Text("Stays static until pointerdown, focusin, or keydown.")
+            }
+        }
+    }
+}
+```
+
+## Registering Web SSR and Browser Systems
+
+Register both `IslandWebSystem` and `IslandRegionWebSystem` on `WebBackend`'s table registry with `register_island_systems`. On SSR servers, pass a `with_frame0` callback to embed server-rendered HTML inside each island's unadopted mount root; in the browser (`wasm32`), leave `frame0` unset so the host preserves whatever the server rendered:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_backend_web::WebBackend;
+use nativeview_island_web::{IslandWebSystem, register_island_systems};
+use nativeview_store::NodeStore;
+
+pub fn render_page_ssr(store: &NodeStore) -> String {
+    let mut web = WebBackend::new();
+    let system = IslandWebSystem::new().with_frame0(Arc::new(|app, instance| {
+        Some(format!("<p class=\"frame0\">Loading {app} ({instance})</p>"))
+    }));
+    register_island_systems(web.renderer_mut().registry_mut(), system);
+    web.render_ssr(store).html
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn register_browser_islands(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    register_island_systems(registry, IslandWebSystem::new());
+}
+```
+
+## Choosing a Hydration Trigger (`IslandTrigger`)
+
+| Variant | `as_str()` | Parsed Aliases | Browser Activation Mechanism |
+| :--- | :--- | :--- | :--- |
+| `IslandTrigger::Load` (default) | `"load"` | `"load"`, `"eager"`, `"immediate"` | Activates in a microtask immediately after host commit. |
+| `IslandTrigger::Visible` | `"visible"` | `"visible"`, `"viewport"` | `IntersectionObserver` with `rootMargin: "200px"` (falls back to microtask if unavailable). |
+| `IslandTrigger::Idle` | `"idle"` | `"idle"` | `requestIdleCallback` with `{ timeout: 2000 }` (`setTimeout(..., 200)` fallback). |
+| `IslandTrigger::Interaction` | `"interaction"` | `"interaction"`, `"interact"`, `"event"` | Capture-phase `pointerdown`, `focusin`, or `keydown` listener on the island element. |
+
+Use `IslandTrigger::parse` when validating untrusted directive strings (returning `None` on unknown input) or `IslandTrigger::parse_or` when a default fallback is desired.

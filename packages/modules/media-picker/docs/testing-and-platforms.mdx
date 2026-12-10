@@ -1,35 +1,55 @@
 ---
 title: "Platform Setup & Testing"
-description: "OS configuration requirements and deterministic headless testing with MemoryMediaPicker."
+description: "OS configuration requirements, Web/Skia/Flutter host wiring, and deterministic headless testing with MemoryMediaPicker."
 order: 4
 ---
 
 # Platform Setup & Testing
 
-## Platform Notes
+## Platform Setup
 
-- **iOS**:
-  - `pick_media` and `open_embedded` use `PHPickerViewController` and do not require `NSPhotoLibraryUsageDescription`.
-  - `capture_media` uses `UIImagePickerController` and requires `NSCameraUsageDescription` in `Info.plist` (plus `NSMicrophoneUsageDescription` when capturing video).
-- **Android**:
-  - `pick_media` uses `MediaStore.ACTION_PICK_IMAGES` and requires no storage or media permissions.
-  - `capture_media` uses `MediaStore.ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE` with an app-provided `FileProvider` URI via `createCaptureOutputUri`. `AndroidMediaPickerHost` checks `Activity.RESULT_OK` directly because camera apps return a `null` result `Intent` when `EXTRA_OUTPUT` is set.
-- **Linux**:
-  - `nv_media_picker_linux_capabilities()` checks for `/usr/bin/zenity` or `/usr/local/bin/zenity`. If `zenity` is not installed, `supports_photo_picker` reports `false`.
-- **Windows**:
-  - Uses Win32 `IFileOpenDialog` initialized on a dedicated worker thread so modal presentation does not block the UI thread.
+<Tabs>
+  <Tab label="iOS & macOS">
+    - **iOS modal & embedded pickers**: `pick_media` and `open_embedded` use `PHPickerViewController` and do **not** require `NSPhotoLibraryUsageDescription`.
+    - **iOS system camera sheet**: `capture_media` uses `UIImagePickerController` and requires `NSCameraUsageDescription` in `Info.plist` (plus `NSMicrophoneUsageDescription` when capturing video).
+    - **iOS 17+ inline grid**: `supports_embedded_picker` is `true` on iOS 17+ and `false` on iOS 16 and macOS.
+    - **macOS**: `pick_media` presents a filtered `NSOpenPanel`. `supports_system_camera` and `supports_embedded_picker` are `false`.
+  </Tab>
+  <Tab label="Android">
+    - **Modal picker**: `pick_media` launches `MediaStore.ACTION_PICK_IMAGES` and requires no storage or media permissions.
+    - **System camera sheet**: `capture_media` launches `MediaStore.ACTION_IMAGE_CAPTURE` or `MediaStore.ACTION_VIDEO_CAPTURE` using an app-provided `FileProvider` URI from `createCaptureOutputUri`. `AndroidMediaPickerHost` inspects `Activity.RESULT_OK` directly because camera apps return a `null` result `Intent` when `EXTRA_OUTPUT` is set.
+    - **Embedded inline grid**: `EmbeddedPhotoPickerRegistry` performs a runtime check for `android.widget.photopicker.EmbeddedPhotoPickerProviderFactory` on Android 14+ (API 34+ / Extension 15+) so the module compiles across API 24..36 and lights up out-of-process `SurfaceView` grids only where supported.
+  </Tab>
+  <Tab label="Web & Skia">
+    - **Web (WASM)**: Register `nativeview_media_picker_web::register` (or `install_media_picker_web`) on your `WebBackend` so `nv.media_picker` nodes emit `data-nv-media-picker-id`, `data-nv-media-picker-interactive`, and `data-nv-media-picker-radius` attributes and dispatch the bubbling `nvmediapicker` event for `js/host.js`. Object `blob:` URLs created for inline dropzone selections are revoked automatically on `deselect_items`, `close_embedded`, and `onSurfaceTeardown`.
+    - **Skia desktop**: Register `nativeview_media_picker_skia::register` on your `SkiaTableRegistry`. By default `MediaPickerSkiaSystem` paints a dashed rounded dropzone; pass `.with_painter(...)` to draw a custom simulated grid in showcases.
+  </Tab>
+  <Tab label="Windows, Linux & Flutter">
+    - **Windows**: `pick_media` runs Win32 `IFileOpenDialog` on a dedicated worker thread so modal presentation never blocks the UI thread. `supports_system_camera` and `supports_embedded_picker` are `false`.
+    - **Linux**: `nv_media_picker_linux_capabilities()` checks `/usr/bin/zenity` and `/usr/local/bin/zenity`. If `zenity` is not installed, `supports_photo_picker` reports `false`.
+    - **Flutter / Dart**: Wire `DartMediaPickerHost` (`HybridMediaPickerHost`) with `onPickMedia` / `onCaptureMedia` callbacks and embed `NativeMediaPickerView` (`UiKitView` on iOS, `AndroidView` on Android, `fallbackBuilder` on desktop/web).
+  </Tab>
+</Tabs>
 
 ## Headless Testing with `MemoryMediaPicker`
 
-Use `MemoryMediaPicker` in unit and integration tests to script deterministic modal pick results, camera captures, and embedded selection changes without OS UI:
+Use `MemoryMediaPicker` in unit and integration tests to script deterministic modal pick results, camera captures, embedded selection updates, and capability profiles without OS UI:
 
 ```rust
 use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_media_picker::{
-    MediaFilter, MediaKind, MediaPickerClient, MediaPickerOptions, MemoryMediaPicker, PickedMedia,
+    box_media_picker_host_ops, DirectMediaPickerClient, EmbeddedCloseReason, EmbeddedPickerOptions,
+    MediaFilter, MediaKind, MediaPickerBackend, MediaPickerCapabilities, MediaPickerOptions,
+    MemoryMediaPicker, MemoryMediaPickerEvent, PickedMedia,
 };
 
-let host = MemoryMediaPicker::new();
+let host = Arc::new(MemoryMediaPicker::new());
+let ops = box_media_picker_host_ops(host.clone());
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+
+// 1. Script a Tier 1 modal pick.
 host.enqueue_pick_result(Ok(vec![PickedMedia {
     asset_id: "asset-1".into(),
     uri_or_path: "file:///tmp/photo.jpg".into(),
@@ -59,6 +79,57 @@ client.pick_media(
 let items = picked.lock().expect("lock").take().unwrap().expect("ok");
 assert_eq!(items.len(), 1);
 assert_eq!(items[0].asset_id, "asset-1");
+
+// 2. Drive a Tier 2 embedded session and observe dismiss events.
+let picker_id = client
+    .open_embedded(EmbeddedPickerOptions {
+        filter: MediaFilter::Images,
+        max_selection: 4,
+        ordered_selection: true,
+        continuous_selection: true,
+        show_search_bar: false,
+        show_albums: true,
+        accent_color_rgba: 0,
+        preselected_asset_ids: Vec::new(),
+    })
+    .expect("open_embedded");
+
+host.simulate_dismiss(picker_id).expect("simulate_dismiss");
+assert!(matches!(
+    host.events().last(),
+    Some(MemoryMediaPickerEvent::EmbeddedClosed {
+        picker_id: id,
+        reason: EmbeddedCloseReason::UserDismissed,
+    }) if *id == picker_id
+));
+
+// 3. Test desktop fallback paths with custom capabilities.
+let desktop = MemoryMediaPicker::with_capabilities(MediaPickerCapabilities {
+    supports_photo_picker: true,
+    supports_embedded_picker: false,
+    supports_system_camera: false,
+    supports_video: true,
+    supports_multi_select: true,
+    supports_ordered_selection: false,
+    reserved0: 0,
+    reserved1: 0,
+});
+assert_eq!(
+    desktop.open_embedded(
+        SurfaceToken::NULL,
+        EmbeddedPickerOptions {
+            filter: MediaFilter::Images,
+            max_selection: 1,
+            ordered_selection: false,
+            continuous_selection: false,
+            show_search_bar: false,
+            show_albums: false,
+            accent_color_rgba: 0,
+            preselected_asset_ids: Vec::new(),
+        },
+    ),
+    Err(NvModStatus::Unsupported)
+);
 ```
 
-`MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts. Steady-state `capabilities()` calls and `MediaPicker` table reads are guarded by a `CountingAlloc` zero-allocation test in `packages/modules/media-picker/tests/zero_alloc.rs`.
+`MemoryMediaPicker` enforces per-surface session isolation, `max_selection` clamping, `update_embedded` selection truncation, and `deselect_items` updates identically to the native hosts. Steady-state `capabilities()` calls and `MediaPicker` table reads are verified to make zero heap allocations in `packages/modules/media-picker/tests/zero_alloc.rs`.

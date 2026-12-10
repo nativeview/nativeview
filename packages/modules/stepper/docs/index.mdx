@@ -1,0 +1,296 @@
+---
+title: "Stepper (nativeview-stepper)"
+description: "Native numeric stepper primitive (nv.stepper): bounded and wrapping step math, RTL keyboard navigation, StepperEvent ABI, theme policy, intrinsic layout measurement, and cross-platform host adapters."
+order: 0
+---
+
+# Stepper (`nativeview-stepper`)
+
+`nativeview-stepper` defines the semantic `nv.stepper` node table (`Stepper`), its `Change` / `Commit` event ABI (`StepperEvent`), grid-aligned bounded and wrapping step math, single-source default geometry and light/dark colors (`policy::STEPPER_POLICY`), and an opt-in intrinsic layout hook (`StepperMeasureHook`).
+
+Use `nativeview-stepper` when a user needs to increment or decrement a numeric value in discrete steps (quantities, copy counts, retry limits, zoom increments). For continuous range scrubbing, use `nativeview-slider`; for arbitrary typed numeric input, use `nativeview-text-input`; for choosing among a small set of labeled options, use `nativeview-segmented-control`. In declarative `view!` trees, prefer the `NativeStepper` component from `nativeview-ui`, which writes this table and wires reactive callbacks for you.
+
+## Interactive Demo
+
+<LiveDemo id="module-stepper" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-stepper` (and `nativeview-store` / `nativeview-abi` when driving the table directly) to `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-stepper = { workspace = true }
+```
+
+Create a `Stepper` row in a `NodeStore`, advance its value with `step_stepper_value`, and emit + decode a `StepperEvent::Change`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_stepper::{
+    Stepper, StepperEvent, StepperEventBufExt, StepperValue, step_stepper_value,
+    stepper_event_value,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    StepperValue {
+        value: 2.0,
+        min: 0.0,
+        max: 10.0,
+        step: 1.0,
+        wraps: false,
+        disabled: false,
+        label: "Quantity".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.edit::<Stepper>(node).listen(StepperEvent::Change);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Stepper>(node).expect("stepper row");
+    let next = step_stepper_value(row.value(), row.min(), row.max(), row.step(), row.wraps(), 1)
+        .expect("increment within bounds");
+    assert_eq!(next, 3.0);
+
+    let mut events = EventBatchBuf::new();
+    events.push_stepper_change(SurfaceId::ROOT, node, TimestampUs(100), next);
+    let validated = events.as_validated();
+    let decoded = stepper_event_value(&validated.get(0).expect("event"));
+    assert_eq!(decoded, Some((StepperEvent::Change, 3.0)));
+}
+```
+
+## Capabilities
+
+- **Semantic node table (`Stepper`)**: sparse `nv.stepper` table with `value`, `min`, `max`, `step`, `wraps`, `disabled`, `label`, and `tint`.
+- **Grid-aligned bounds, stepping, and wrapping**: `f64` grid arithmetic relative to `min` prevents decimal drift (such as `0.1` repeated 10 times) and premature wrapping, while `can_decrement` and `can_increment` stay in lockstep with `step_stepper_value`.
+- **RTL-aware keyboard navigation**: `resolve_stepper_nav_key` maps `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Home`, and `End` to the next value, flipping horizontal arrows when `is_rtl` is `true`.
+- **Event ABI**: `StepperEvent::Change` and `StepperEvent::Commit` carry the IEEE-754 `f32` value in inline `payload[0]`, canonicalizing `-0.0` to `0.0` and rejecting `NaN`/infinity on decode.
+- **Cross-host default policy**: `policy::STEPPER_POLICY` single-sources default size (`94×32` logical px, `64px` min-content width), corner radius (`8px`), border width (`1px`), disabled alpha (`0.5`), and light/dark RGBA tokens across Rust, C++, Swift, Java, Dart, and TypeScript.
+- **Opt-in intrinsic measurement (`feature = "layout"`)**: `StepperMeasureHook` implements `LeafMeasureHook` for `LaidOutScene` without heap allocations.
+
+## Table Schema & Defaults
+
+| Field | Type | Default | Notes |
+| :--- | :--- | :--- | :--- |
+| `value` | `f32` | `0.0` | Current numeric value; clamped into `[min, max]` by hosts and helpers. |
+| `min` | `f32` | `0.0` | Lower bound. Inverted `(min > max)` pairs are swapped; non-finite bounds collapse to `(0.0, 0.0)`. |
+| `max` | `f32` | `100.0` | Upper bound. |
+| `step` | `f32` | `1.0` | Step increment. Non-finite or `<= 0.0` values fall back to `1.0`. |
+| `wraps` | `bool` | `false` | When `true`, stepping past `max` from `max` wraps to `min` (and below `min` from `min` wraps to `max`). |
+| `disabled` | `bool` | `false` | Disables user interaction. Hosts also honor core `Interaction::disabled`. |
+| `label` | `Str` | `""` | Accessible fallback label when no explicit `Accessibility::label` is set. |
+| `tint` | `Option<Rgba>` | `None` | Optional accent tint overriding the default glyph/tint color. |
+
+## Recipes
+
+### Declarative `view!` with `NativeStepper`
+
+In app UI code built with `nativeview-ui`, mount `NativeStepper` directly inside `view!`. Pass `TypedStyle` via `nv_style` and wire `on_change` / `on_commit` to reactive state:
+
+```rust,ignore
+use nativeview_reactive::Signal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::NativeStepper;
+use nativeview_view::{Node, View, view};
+
+pub fn quantity_row(value: Signal<f64>, wraps: Signal<bool>) -> impl View {
+    view! {
+        Node(style: TypedStyle::new().flex_row().gap(10.0)) {
+            NativeStepper(
+                test_id: "quantity-stepper",
+                value: value,
+                min: 0.0,
+                max: 10.0,
+                step: 1.0,
+                wraps: wraps,
+                label: "Quantity",
+                on_change: move |v: f64| value.set(v),
+                on_commit: move |v: f64| value.set(v),
+                nv_style: TypedStyle::new().flex_shrink(0.0),
+            )
+        }
+    }
+}
+```
+
+### Bounds, Decimal Stepping & Wrapping
+
+`step_stepper_value` returns `None` when a step would not change the value (for example at `min`/`max` with `wraps: false`, when `delta_steps == 0`, or when the range is empty). Check `can_decrement` and `can_increment` to drive button enablement in custom renderers:
+
+```rust
+use nativeview_stepper::{
+    can_decrement, can_increment, clamp_stepper_value, normalize_stepper_bounds,
+    normalize_stepper_step, step_stepper_value,
+};
+
+fn main() {
+    // Inverted bounds are normalized; non-positive steps fall back to 1.0.
+    assert_eq!(normalize_stepper_bounds(10.0, 2.0), (2.0, 10.0));
+    assert_eq!(normalize_stepper_step(0.0), 1.0);
+    assert_eq!(clamp_stepper_value(15.0, 0.0, 10.0), 10.0);
+
+    // Decimal stepping hits exact bounds without floating-point drift.
+    let mut v = 0.0_f32;
+    for _ in 0..10 {
+        v = step_stepper_value(v, 0.0, 1.0, 0.1, true, 1).expect("step +0.1");
+    }
+    assert_eq!(v, 1.0);
+    assert_eq!(step_stepper_value(v, 0.0, 1.0, 0.1, true, 1), Some(0.0));
+
+    // Boundary flags match step_stepper_value.
+    assert!(!can_decrement(0.0, 0.0, 10.0, false, false));
+    assert!(can_decrement(0.0, 0.0, 10.0, true, false));
+    assert!(!can_increment(5.0, 0.0, 10.0, true, true)); // disabled
+}
+```
+
+### Accessibility & RTL Keyboard Navigation
+
+Attach a human-readable `label` on `Stepper` (or an explicit `Accessibility::label`, which takes precedence on hosts). Use `resolve_stepper_nav_key` to handle keyboard events consistently across LTR and RTL layouts:
+
+```rust
+use nativeview_stepper::resolve_stepper_nav_key;
+
+fn main() {
+    // Vertical arrows always increment/decrement regardless of layout direction.
+    assert_eq!(resolve_stepper_nav_key("ArrowUp", 5.0, 0.0, 10.0, 1.0, false, false), Some(6.0));
+    assert_eq!(resolve_stepper_nav_key("ArrowDown", 5.0, 0.0, 10.0, 1.0, false, true), Some(4.0));
+
+    // Horizontal arrows flip in RTL.
+    assert_eq!(resolve_stepper_nav_key("ArrowRight", 5.0, 0.0, 10.0, 1.0, false, false), Some(6.0));
+    assert_eq!(resolve_stepper_nav_key("ArrowRight", 5.0, 0.0, 10.0, 1.0, false, true), Some(4.0));
+    assert_eq!(resolve_stepper_nav_key("ArrowLeft", 5.0, 0.0, 10.0, 1.0, false, true), Some(6.0));
+
+    // Home and End jump directly to min and max (returning None if already there).
+    assert_eq!(resolve_stepper_nav_key("Home", 5.0, 0.0, 10.0, 1.0, false, false), Some(0.0));
+    assert_eq!(resolve_stepper_nav_key("End", 5.0, 0.0, 10.0, 1.0, false, false), Some(10.0));
+    assert_eq!(resolve_stepper_nav_key("Home", 0.0, 0.0, 10.0, 1.0, false, false), None);
+}
+```
+
+### Intrinsic Layout Measurement (`feature = "layout"`)
+
+Enable the `layout` feature to register `StepperMeasureHook` on `LaidOutScene`. Standalone `Stepper` nodes measure to `94×32` logical px (clamping down to `64px` under `MinContent`, honoring explicit `Layout` width/height, and subtracting padding/border to avoid double-padding). Nodes with visual children return `None` so layout measures the children instead:
+
+```toml
+[dependencies]
+nativeview-stepper = { workspace = true, features = ["layout"] }
+```
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_stepper::policy::{stepper_default_height, stepper_default_width};
+use nativeview_stepper::{Stepper, StepperMeasureHook};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(100.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Stepper>(n).value(3.0);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 300.0, height: 100.0, scale_factor: 1.0 });
+    scene.register_measure_hook(Stepper::slot(), Arc::new(StepperMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(node).expect("measured stepper");
+    assert_eq!(rect.width, stepper_default_width());
+    assert_eq!(rect.height, stepper_default_height());
+}
+```
+
+## Supported Platforms
+
+Every host shares the same `nv.stepper` table, `STEPPER_POLICY` geometry/colors, and `f64` grid-aligned step math. When a `Stepper` node has visual children, all hosts defer rendering to those children while keeping `nv.stepper` semantics intact.
+
+| Platform / Host | Implementation | Binding / Registration | Notes |
+| :--- | :--- | :--- | :--- |
+| **macOS** | Native `NSStepper` (`NvMacStepper` / `NvAppleStepperRepresentable`) | `NativeViewStepperApple`, C++ `nv::stepper_apple` | Virtual `[-1, 0, +1]` step-delta capture routes through shared `f64` math; supports autorepeat and accessibility min/max/value. |
+| **iOS & visionOS** | Native `UIStepper` (`NvAppleStepperRepresentable`) | `NativeViewStepperApple`, C++ `nv::stepper_apple` | Virtual delta capture avoids UIKit range exceptions; honors `tint` override and RTL layout direction. |
+| **SwiftUI** | `NvStepperOverlayComponent` / `NvSwiftUIStepperView` | `NativeViewStepperSwiftUI` | Wraps `NvAppleStepperRepresentable` on Apple OSes and dispatches `Change` + `Commit` through `NvSurfaceController`. |
+| **Web & SSR** | `<div class="nv nv-stepper" role="group">` with two `<button data-nv-stepper-op="dec\|inc">` | `nativeview_stepper_web::register` | In-place `wasm32` DOM patching preserves keyboard focus across boundary transitions; `@layer nv-base` light/dark CSS and `forced-colors` support. |
+| **Skia** | `StepperSkiaSystem` rounded split pill (`− \| +`) | `nativeview_stepper_skia::register` | Light/dark via `PluginCanvas::is_dark_color_scheme()`, per-half boundary dimming, zero-alloc RTL hit-testing and key/pointer dispatch. |
+| **Windows** | Win32 `NvStepperWin32` child HWND (`−` / `+` `BUTTON`s) + Direct2D `PaintComponent` | C++ `nv::stepper_windows` | DPI-aware font scaling, `WM_COMMAND` -> `Change` + `Commit`, RTL ordering, keyboard navigation with Rust `KeyDown` ownership. |
+| **Linux (GTK4)** | `.linked` horizontal `GtkBox` with `−` / `+` `GtkButton`s | C++ `nv::stepper_gtk` | Uses `GtkFixed` container when visual children exist; honors `tint`, typography, and dark theme tokens. |
+| **Desktop (Qt)** | `QToolButton` split pair (Widgets) / `StepperQuickItem` `QQuickPaintedItem` (Quick) | C++ `nv::stepper_qt` | Shared C++ geometry solver (`compute_stepper_geometry`) and `NvFocusableDeferredContainer` for composite children. |
+| **Android (Views)** | `LinearLayout` with two `Button`s (`GradientDrawable` + `RippleDrawable`) | `io.github.nativeview.modules.stepper.NvStepperAndroidComponent` | Zero-AndroidX; switches to `FrameLayout` when visual children exist; preserves native pointer ownership. |
+| **Android (Compose)** | Material3 `Row` / `Box` / `Text` split pill | `io.github.nativeview.modules.stepper.compose.NvStepperComposeComponent` | Honors `LocalLayoutDirection`, `isSystemInDarkTheme()`, `tint`, and Compose accessibility semantics. |
+| **Flutter & Dart** | `NvStepperFlutterOverlay` (`Material` split pill) + `nativeview_stepper_dart` | `nativeview_stepper_flutter`, `nativeview_stepper_dart` | Shared Dart stepping math, style resolution, `measureLeaf`, and `ownsNativePointer`. |
+| **TypeScript** | `f32`-exact stepping math and style helpers | `packages/modules/stepper/ts` | Utility bindings (`stepStepperValue`, `clampStepperValue`, `encodeStepperValue`, `decodeStepperValue`) for web/TS hosts. |
+| **Headless / Tests** | Pure-Rust `NodeStore` + `EventBatchBuf` + `StepperMeasureHook` | `nativeview-stepper` | Zero OS or GPU dependencies; runs in standard `cargo test`. |
+
+## Headless Testing
+
+Drive stepper state and event pipelines directly in unit tests without launching a window or browser. `EventBatchBuf` + `StepperEventBufExt` lets you simulate `Change` and `Commit` events and verify invalid payloads are rejected:
+
+```rust
+use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TableEventInput, TimestampUs};
+use nativeview_stepper::{
+    Stepper, StepperEvent, StepperEventBufExt, decode_stepper_value, encode_stepper_value,
+    stepper_event_value,
+};
+use nativeview_store::NodeId;
+
+fn main() {
+    let mut batch = EventBatchBuf::new();
+    batch.push_stepper_change(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(10), 4.0);
+    batch.push_stepper_commit(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(20), 4.0);
+
+    // Non-finite payloads are rejected on decode.
+    batch.push_event(
+        TableEventInput {
+            table: Stepper::KEY,
+            surface: SurfaceId::ROOT,
+            node: NodeId::ROOT,
+            timestamp: TimestampUs(30),
+            flags: EventFlags::EMPTY,
+            payload: [f32::NAN.to_bits(), 0, 0, 0, 0, 0],
+        },
+        StepperEvent::Change,
+        &[],
+    );
+
+    let validated = batch.as_validated();
+    assert_eq!(stepper_event_value(&validated.get(0).unwrap()), Some((StepperEvent::Change, 4.0)));
+    assert_eq!(stepper_event_value(&validated.get(1).unwrap()), Some((StepperEvent::Commit, 4.0)));
+    assert_eq!(stepper_event_value(&validated.get(2).unwrap()), None);
+
+    // -0.0 is canonicalized to +0.0 on both encode and decode.
+    assert_eq!(decode_stepper_value(encode_stepper_value(-0.0)), Some(0.0));
+}
+```
+
+## Troubleshooting
+
+<Callout kind="warning" title="No event fired at min or max">
+When `wraps` is `false`, `step_stepper_value` returns `None` if the value is already at `min` (decrement) or `max` (increment). Hosts intentionally suppress `Change` and `Commit` events at non-wrapping boundaries and disable the corresponding half button. Set `wraps: true` if you want boundary clicks to cycle to the opposite bound.
+</Callout>
+
+- **Range behaves as empty (`can_increment` and `can_decrement` are both `false`)**: Check whether `min == max` or either bound is `NaN`/`inf` (`normalize_stepper_bounds` maps non-finite bounds to `(0.0, 0.0)`).
+- **Step size ignored**: Any `step <= 0.0` or non-finite `step` falls back to `1.0` via `normalize_stepper_step`.
+- **`StepperMeasureHook` returns `None`**: The hook defers whenever the `Stepper` node has visible children (children with `Display::None` are ignored). Remove visual children for a standalone native stepper, or size the composite container via its children.
+- **No `Change` / `Commit` events received on Web**: Ensure `nativeview_stepper_web::register` is called on your `WebTableRegistry` and that the node registers `.listen(StepperEvent::Change)` / `.listen(StepperEvent::Commit)`.

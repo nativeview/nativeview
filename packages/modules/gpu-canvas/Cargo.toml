@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

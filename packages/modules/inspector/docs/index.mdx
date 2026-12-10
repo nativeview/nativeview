@@ -1,0 +1,185 @@
+---
+title: "Visual Layout Inspector (nativeview-inspector)"
+description: "Backend-agnostic visual layout inspector flags, box-model snapshots, recomposition heat tracking, and layout warning diagnostics for Native View Engine."
+order: 0
+---
+
+# Visual Layout Inspector (`nativeview-inspector`)
+
+`nativeview-inspector` provides the platform-agnostic data model for inspecting live Native View Engine node trees: overlay toggle bitflags, resolved CSS box-model snapshots, per-node dirty/paint heat tracking, and layout anomaly warnings.
+
+Use this crate when you want to expose an in-app layout inspector, build custom debug telemetry panels, or drive the Skia (`nativeview-inspector-skia`) and Web (`nativeview-inspector-web`) overlay leaves. Both leaves render strictly outside `NodeStore` so enabling the inspector never mutates your scene tree or triggers extra commits.
+
+For lower-level layout engine primitives (`ResolvedBoxEdges`, `StackingReasonFlags`, `SceneDirtyKind`), see `nativeview-layout`. A complete interactive desktop and Web showcase lives in `packages/modules/inspector/example/`.
+
+## Quickstart
+
+Add `nativeview-inspector` to `Cargo.toml` and toggle overlays, format box edges, or inspect layout warnings directly:
+
+```rust
+use nativeview_inspector::{
+    CompactEdges, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
+    LayoutWarningFlags, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
+};
+
+fn main() {
+    // Combine overlay flags with bitwise operators or builder methods.
+    let flags = InspectorFlags::BOX_MODEL
+        | InspectorFlags::PAINT_FLASHES
+        | InspectorFlags::LAYOUT_WARNINGS;
+    assert!(flags.is_enabled());
+    assert!(flags.contains(InspectorFlags::BOX_MODEL));
+    assert!(!flags.contains(InspectorFlags::PICKER_MODE));
+
+    // Toggle individual layers on or off.
+    let with_picker = flags.toggle(InspectorFlags::PICKER_MODE);
+    assert!(with_picker.contains(InspectorFlags::PICKER_MODE));
+
+    // Format [top, right, bottom, left] edges using compact CSS shorthand.
+    let padding = CompactEdges([12.0, 16.0, 12.0, 16.0]);
+    assert_eq!(padding.to_string(), "12/16");
+
+    // Inspect node snapshots and warning flags.
+    let snapshot = InspectorNodeSnapshot::default();
+    assert!(snapshot.warnings.is_empty());
+    let warnings = LayoutWarningFlags::OVERFLOW_CLIP.with(LayoutWarningFlags::OFFSCREEN);
+    assert!(warnings.contains(LayoutWarningFlags::OVERFLOW_CLIP));
+
+    // Track decaying paint flashes (18 frames at 60 Hz, capped at 256 active rects).
+    let mut heat = InspectorHeatTracker::new();
+    assert_eq!(DEFAULT_FLASH_TTL, 18);
+    assert_eq!(MAX_FLASH_RECTS, 256);
+    assert!(!heat.decay_frame());
+}
+```
+
+## Capabilities
+
+- **Overlay control (`InspectorFlags`)**: Independently enable `BOX_MODEL`, `PAINT_FLASHES`, `STACKING_BADGES`, `LAYOUT_WARNINGS`, and `PICKER_MODE`, or toggle the full set with `InspectorFlags::ALL` and `InspectorFlags::NONE`. Includes `InspectorFlags::is_toggle_shortcut` matching `F12` and `Cmd/Ctrl+Shift+I` (without `Alt`).
+- **Box-model & stacking snapshots (`InspectorNodeSnapshot`, `CompactEdges`)**: Stack-allocated snapshot of a node's border box, resolved `margin` / `border` / `padding` / content dimensions, derived `margin_box()`, `padding_box()`, and `content_box()` rectangles, stacking-context status (`is_real_sc`, `z_index`, `sc_reason`), and cumulative paint/layout/recompose counters.
+- **Layout diagnostics (`LayoutWarningFlags`)**: Detects three common layout defects without manual DOM/tree inspection:
+  - `ZERO_SIZE_COLLAPSE`: node has children or non-empty text yet resolved to `width <= 0` or `height <= 0`.
+  - `OVERFLOW_CLIP`: non-scrollable clipping container (`overflow: hidden`) whose content exceeds its padding box.
+  - `OFFSCREEN`: node's visual box lies completely outside the active viewport.
+- **Recomposition & paint-flash heat (`InspectorHeatTracker`, `NodeHeat`)**: Tracks per-node `dirty_commits`, `paint_reemits`, and `layout_commits` in a flat generation-checked table (`16 B` per slot) with decaying flash borders (`DEFAULT_FLASH_TTL = 18` frames, capped at `MAX_FLASH_RECTS = 256`).
+
+## Core Usage Patterns
+
+### Building an Inspector Toolbar State
+
+Store `InspectorFlags` in your app state to drive a debug toolbar. Leaving `PICKER_MODE` off by default lets toolbar buttons receive normal clicks while box-model and warning overlays stay visible:
+
+```rust
+use nativeview_inspector::InspectorFlags;
+
+const DEFAULT_DEV_OVERLAYS: InspectorFlags = InspectorFlags::BOX_MODEL
+    .with(InspectorFlags::PAINT_FLASHES)
+    .with(InspectorFlags::STACKING_BADGES)
+    .with(InspectorFlags::LAYOUT_WARNINGS);
+
+fn toggle_layer(current: InspectorFlags, bit: InspectorFlags) -> InspectorFlags {
+    current.toggle(bit)
+}
+
+fn main() {
+    let flags = DEFAULT_DEV_OVERLAYS;
+    assert!(!flags.contains(InspectorFlags::PICKER_MODE));
+
+    let next = toggle_layer(flags, InspectorFlags::PAINT_FLASHES);
+    assert!(!next.contains(InspectorFlags::PAINT_FLASHES));
+
+    // Round-trip safely through raw u8 bits (unknown bits are masked off).
+    let restored = InspectorFlags::from_bits_truncate(next.bits() | 0b1110_0000);
+    assert_eq!(restored, next);
+}
+```
+
+### Formatting Box-Model Edges & Warning Badges
+
+`CompactEdges` collapses uniform quads (`16`), vertical/horizontal pairs (`12/16`), and asymmetric edges (`12/10/8/14`) into compact HUD strings:
+
+```rust
+use nativeview_inspector::{CompactEdges, LayoutWarningFlags};
+
+fn format_warnings(w: LayoutWarningFlags) -> Vec<&'static str> {
+    let mut tags = Vec::new();
+    if w.contains(LayoutWarningFlags::ZERO_SIZE_COLLAPSE) {
+        tags.push("0x0");
+    }
+    if w.contains(LayoutWarningFlags::OVERFLOW_CLIP) {
+        tags.push("!CLIP");
+    }
+    if w.contains(LayoutWarningFlags::OFFSCREEN) {
+        tags.push("OFFSCREEN");
+    }
+    tags
+}
+
+fn main() {
+    assert_eq!(CompactEdges([8.0, 8.0, 8.0, 8.0]).to_string(), "8");
+    assert_eq!(CompactEdges([14.0, 18.0, 14.0, 18.0]).to_string(), "14/18");
+    assert_eq!(CompactEdges([12.0, 10.0, 8.0, 14.0]).to_string(), "12/10/8/14");
+
+    let w = LayoutWarningFlags::ZERO_SIZE_COLLAPSE.with(LayoutWarningFlags::OVERFLOW_CLIP);
+    assert_eq!(format_warnings(w), vec!["0x0", "!CLIP"]);
+}
+```
+
+### Managing Flash Lifetimes & Commit Counters
+
+`InspectorHeatTracker` is used internally by both `SkiaInspector` and `WebInspectorState`, and can also be instantiated directly for headless diagnostics or custom backends:
+
+```rust
+use nativeview_inspector::{InspectorHeatTracker, DEFAULT_FLASH_TTL};
+use nativeview_layout::SceneDirtyKind;
+
+fn main() {
+    let mut heat = InspectorHeatTracker::new();
+    heat.begin_commit(64, SceneDirtyKind::PaintOnly);
+    assert_eq!(heat.total_commits(), 1);
+    assert_eq!(heat.last_commit_kind(), SceneDirtyKind::PaintOnly);
+    assert!(!heat.needs_next_frame());
+
+    // Advance one frame (returns true while any flash border is still fading).
+    for _ in 0..DEFAULT_FLASH_TTL {
+        let _ = heat.decay_frame();
+    }
+
+    // Reset all counters and active flashes between scenes.
+    heat.clear();
+    assert_eq!(heat.total_commits(), 0);
+}
+```
+
+## Supported Platforms
+
+| Platform / Target | Crate | Rendering & Host API | Notes |
+| :--- | :--- | :--- | :--- |
+| **Skia (Desktop & Headless)** | `nativeview-inspector-skia` | `nativeview_backend_skia::PaintLayer` (`SkiaInspector`, `InspectorOverlayList`, `paint_inspector_overlays`) | Post-scene Skia canvas pass; `8 B` when disabled; 0 steady-state heap allocations when active; CPU & GPU parity at `1x`/`2x` |
+| **Web (WASM)** | `nativeview-inspector-web` | `nativeview_backend_web::DomOverlayLayer` (`WebInspectorState`, `WebBackendInspectorExt`, `install_inspector_shortcut`) | Isolated `ShadowRoot` HUD attached to `document.body` outside `mount_root`; hover/pin picker; CSS-transition paint flashes; `F12` / `Cmd+Shift+I` shortcut |
+| **Headless / Unit Tests** | `nativeview-inspector` + `nativeview-inspector-skia` | Pure-spec types + `GpuSurface::new_cpu` | Test flags, warnings, heat counters, and rendered overlay pixels in CI without a window or browser |
+| **Apple / Android / GTK / Qt / Windows / Flutter native hosts** | — | Not yet implemented as dedicated native host leaves | Apps using the Skia backend on desktop/mobile can attach `nativeview-inspector-skia`; native UIKit/SwiftUI/Compose/GTK/Qt/Win32/Flutter host overlays are not yet shipped |
+
+<Callout kind="info" title="Zero-cost when disabled">
+Both `SkiaInspector` and `WebBackend` store inspector state behind `Option<Box<...>>` (`8 B`, single branch when `InspectorFlags::NONE`). On Skia, opt-in Taffy box-edge capture is disabled until `BOX_MODEL` or `LAYOUT_WARNINGS` is turned on.
+</Callout>
+
+## Testing & Troubleshooting
+
+- **Box-model edges read as `0` right after enabling on Skia**: Use `SkiaInspector::set_flags_with_store(&mut backend, &store, flags)` instead of `set_flags` so the layout engine immediately recomputes resolved box edges for the current tree.
+- **Toolbar buttons stop responding when `InspectorFlags::ALL` is active**: `InspectorFlags::ALL` includes `PICKER_MODE`, which intercepts pointer events for node picking. Enable the four visual flags without `PICKER_MODE` when you want normal UI interaction alongside overlays.
+- **Web inspector disappears after viewport resize or backend swap**: Install `nativeview-inspector-web` inside `ReactiveWebApp::with_backend_setup` so the `DomOverlayLayer` is reattached whenever `replace_backend_with_viewport` runs.
+- **Running the crate's own test suites**:
+  - Spec crate & doctests: `cargo test -p nativeview-inspector`
+  - Skia overlay pixel & zero-allocation tests: `cargo test -p nativeview-inspector-skia`
+  - Web state & hook pruning tests: `cargo test -p nativeview-inspector-web`
+
+## Next Steps
+
+<Cards cols={2}>
+  <Card
+    title="Skia & Web Integration"
+    href="/modules/inspector/skia-and-web"
+    description="Attach SkiaInspector to SkiaBackend, wire WebBackendInspectorExt and F12 shortcuts on WASM, and verify overlays in headless tests."
+  />
+</Cards>

@@ -1,20 +1,22 @@
-//! Cross-platform native OS share sheet capability module (`SLOT_SHARE`).
+//! Cross-platform native OS share sheet and Web Share API capability module (`SLOT_SHARE`).
 //!
-//! Provides a single Direct-FFI specification ([`spec`]), shared payload validation ([`contract`]),
-//! deterministic [`MemoryShare`] for headless tests, ergonomic [`ShareError`] and [`SharePayload`]
-//! builders, and opt-in native OS backends behind the `native` Cargo feature:
+//! `nativeview-share` provides a single Direct-FFI specification ([`spec`]), shared payload
+//! validation ([`contract`]), a deterministic [`MemoryShare`] backend for headless tests,
+//! [`SharePayload`] builders, [`ShareError`] mappings, and opt-in native OS backends behind the
+//! `native` Cargo feature (`NativeShare`):
 //!
-//! - **macOS**: `NSSharingServicePicker` anchored to the active key/main window.
-//! - **iOS**: `UIActivityViewController` presented on the top-most view controller with iPad
-//!   popover anchor support.
-//! - **Android**: Pure Android SDK `Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` wrapped in
-//!   `Intent.createChooser` (zero AndroidX).
-//! - **Linux**: Pure-C11 XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over `GIO` with
-//!   `xdg-email` and `xdg-open` fallbacks.
-//! - **Windows**: Pure-C11 Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` dynamically
-//!   loaded from `combase.dll`, with `ShellExecuteW` `mailto:` fallback on desktop sessions.
+//! - **iOS**: `UIActivityViewController` on the top-most view controller (iPad popover centered).
+//! - **macOS**: `NSSharingServicePicker` anchored to the active key or main window.
+//! - **Android**: Pure Android SDK `Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` via
+//!   `Intent.createChooser` (zero AndroidX; `content://` URIs for files on API 24+).
+//! - **Windows**: Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` (`combase.dll`) with
+//!   `ShellExecuteW` `mailto:` fallback.
+//! - **Linux**: XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over GIO with `xdg-email`
+//!   and `xdg-open` fallbacks.
 //! - **Web**: Browser Web Share API (`navigator.share` / `navigator.canShare`) via
 //!   `nativeview-share-web`.
+//!
+//! See `packages/modules/share/docs/` for the full app-developer guides.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![warn(missing_docs)]
@@ -254,4 +256,14 @@ impl SharePayload {
 
 impl ServiceSlot for ShareService {
     const SLOT: ServiceSlotId = SLOT_SHARE;
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

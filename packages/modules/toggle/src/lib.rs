@@ -1,49 +1,50 @@
-//! Semantic toggle switch schema (`nv.toggle`) for [Native View Engine](https://docs.rs/nativeview).
+//! Semantic switch and toggle schema (`nv.toggle`) for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-toggle` is a pure-spec capability module with zero backend or UI-kit dependencies.
-//! It defines the [`Toggle`] word table (`#[derive(NvTable)]`) and [`ToggleValue`] authoring
-//! struct consumed by the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter host leaves.
-//! Carrying `label` and `tint` directly on the published row lets native widget lowerers read every
-//! toggle property in O(1) and skip synthetic fallback children.
+//! `nativeview-toggle` defines the [`Toggle`] sparse table, [`ToggleValue`] authoring struct,
+//! single-source default capsule geometry ([`TOGGLE_CAPSULE_WIDTH`], [`TOGGLE_CAPSULE_HEIGHT`]),
+//! and optional `ToggleMeasureHook` (behind the `layout` feature) consumed by the Apple
+//! (`NSSwitch`/`UISwitch`/SwiftUI/WidgetKit), Android (`Switch`/Compose/`RemoteViews`), Web
+//! (`<input type="checkbox" role="switch">`), Skia, GTK4 (`GtkSwitch`), Qt, Windows, and Flutter
+//! host leaves.
 //!
 //! ![nativeview-toggle Switch, Checkbox, and Radio Styles](https://nativeview.org/assets/docs/module-toggle.svg)
 //!
-//! ## Quick Start
-//!
-//! Author a [`Toggle`] row into a `NodeStore` using [`ToggleValue`] and read it back via the
-//! generated typed row handle:
+//! ## Quickstart
 //!
 //! ```rust
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 //! use nativeview_toggle::{Toggle, ToggleValue};
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let node = tx.create();
-//! tx.set_children(NodeId::ROOT, &[node]);
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
 //!
-//! ToggleValue {
-//!     checked: true,
-//!     disabled: false,
-//!     label: "Airplane Mode".to_owned(),
-//!     tint: Some(Rgba::rgb(52, 199, 89)),
+//!     ToggleValue {
+//!         checked: true,
+//!         disabled: false,
+//!         label: "Airplane Mode".to_owned(),
+//!         tint: Some(Rgba::rgb(52, 199, 89)),
+//!     }
+//!     .write(&mut tx, node);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<Toggle>(node).expect("toggle row");
+//!     assert!(row.checked());
+//!     assert!(!row.disabled());
+//!     assert_eq!(row.label(), "Airplane Mode");
+//!     assert_eq!(row.tint(), Some(Rgba::rgb(52, 199, 89)));
 //! }
-//! .write(&mut tx, node);
-//! tx.commit_into(&mut ChangeSet::default());
-//!
-//! let row = store.try_row::<Toggle>(node).expect("toggle row");
-//! assert!(row.checked());
-//! assert!(!row.disabled());
-//! assert_eq!(row.label(), "Airplane Mode");
-//! assert_eq!(row.tint(), Some(Rgba::rgb(52, 199, 89)));
 //! ```
 //!
-//! ## Key Types
+//! ## Platforms & Guides
 //!
-//! - [`Toggle`] — published sparse `nv.toggle` table schema with `checked`, `disabled`, `label`,
-//!   and optional `tint` columns.
-//! - [`ToggleValue`] — ergonomic owned value struct for writing a complete [`Toggle`] row in a
-//!   single `Transaction` call.
+//! Standalone `nv.toggle` nodes (no visual children) lower to native OS switches on macOS, iOS,
+//! Android, Compose, Web, GTK4, Qt, Windows, Flutter, and Skia; nodes with visual children defer
+//! rendering to their child tree while keeping accessibility state synced. See the
+//! [Toggle module guide](https://nativeview.org/docs/modules/toggle) for recipes, intrinsic layout
+//! sizing, host registration, and headless testing.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -102,6 +103,12 @@ pub struct Toggle {
     /// Optional custom accent tint color for the active track.
     #[effect(paint)]
     pub tint: Option<Rgba>,
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct Index;
 }
 
 #[cfg(test)]

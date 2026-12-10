@@ -1,0 +1,156 @@
+---
+title: "Reduced Motion, Platforms & Headless Testing"
+description: "Configure prefers-reduced-motion policies, wire Native, Skia, and Web hosts, and run deterministic headless animation tests."
+order: 3
+---
+
+# Reduced Motion, Platforms & Headless Testing
+
+## Respecting `prefers-reduced-motion`
+
+`MotionPreference` (`Full` or `Reduce`) flows from the OS accessibility setting (or `MotionPreference::from_media_env(&env)`) into `MotionClock`, `MotionValues`, `DeclarativeMotionTickHook`, `ProjectionEngine`, `MotionDriver`, and `MotionWebSystem`.
+
+Each animation layer lets you choose what happens when reduced motion is active:
+
+- **Transitions (`TransitionSpec`) & Scroll (`ScrollAnimationSpec`)**: `.reduced_motion_instant(true)` (the default) snaps immediately to the target; set `false` for non-vestibular changes such as color or opacity fades.
+- **Keyframes (`AnimationSpec`)**: `.reduced_motion(ReducedMotionBehavior::...)` supports `InstantEnd` (default), `Pause`, `FadeOnly`, and `Keep`.
+- **Shared elements (`SharedElementConfig`)**: `.reduced_motion(ReducedMotionSharedMode::Instant)` (default) jumps immediately, while `ReducedMotionSharedMode::CrossFade` cross-fades in place over `120 ms` with no spatial movement.
+- **Motion values & drag**: `MotionAnimation::reduced_motion_instant(true)` and `DragConfig::reduced_motion_instant(true)` snap on settle instead of bouncing.
+
+## Platform Host Wiring
+
+<Tabs>
+  <Tab label="Native Hosts (NvApp)">
+Register both declarative and motion-value tick hooks inside `NvApp::install_tick_hooks` using `nativeview_motion::install_tick_hooks`. All native hosts (macOS, iOS, Android, Windows, Linux GTK/Qt, Flutter) then animate `nv.motion` tables and `MotionValue` bindings without per-host code:
+
+```rust,ignore
+use nativeview_motion::{install_tick_hooks, DeclarativeMotionHandle, MotionValues};
+
+impl NvApp for MyApp {
+    fn install_tick_hooks(&mut self, hooks: &mut TickHookRegistrar<'_>) {
+        let handle: DeclarativeMotionHandle =
+            install_tick_hooks(hooks, MotionValues::global())
+                .expect("motion tick hooks registered");
+        // Keep `handle` if you need `set_reduced_motion`, `trigger_enter`, or `trigger_exit`.
+        self.motion = Some(handle);
+    }
+}
+```
+  </Tab>
+  <Tab label="Desktop Skia">
+Register `MotionDriver` and `MotionValueSkiaHook` from `nativeview-motion-skia` on your `SkiaBackend` (for example in `DesktopHostBridge::configure_backend`):
+
+```rust,ignore
+use nativeview_motion::MotionValues;
+use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
+
+fn configure_skia_motion(backend: &mut ShellSkiaBackend) {
+    let driver = MotionDriver::new();
+    let _projection_handle = driver.projection_handle();
+    backend.register_frame_hook(driver);
+    backend.register_frame_hook(MotionValueSkiaHook::new(MotionValues::global()));
+}
+```
+  </Tab>
+  <Tab label="Web (WASM & SSR)">
+On `wasm32`, register `MotionWebSystem` from `nativeview-motion-web` and install the Web Animations (WAAPI) driver for `MotionValue`s. Transitions, springs (`linear()`), `@keyframes`, `@starting-style`, scroll timelines, and `@media (prefers-reduced-motion:reduce)` compile to CSS with no per-frame JavaScript loop:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn mount_web(container_id: &str) -> Result<WebSurfaceController, JsValue> {
+    use nativeview_backend_web::WebTableRegistry;
+    use nativeview_backend_web_runtime::mount_reactive_app_with;
+    use nativeview_gestures_web::WebGestureSystem;
+    use nativeview_motion::MotionValues;
+    use nativeview_motion_web::waapi_value::install_motion_value_driver;
+    use nativeview_motion_web::MotionWebSystem;
+
+    let root = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(container_id));
+    install_motion_value_driver(MotionValues::global(), root);
+
+    mount_reactive_app_with(MyApp::new, container_id, |reg: &mut WebTableRegistry| {
+        reg.register(MotionWebSystem::new());
+        reg.register(WebGestureSystem::new());
+    })
+}
+```
+  </Tab>
+</Tabs>
+
+## Deterministic Headless Stepping & Testing
+
+Every motion engine steps deterministically in plain `cargo test` with no display server, event loop, or GPU.
+
+### Stepping `MotionClock` & Retargeting Mid-Flight
+
+```rust
+use nativeview_motion::{MotionClock, MotionKey, MotionPreference, SpringSpec};
+
+fn main() {
+    let mut clock = MotionClock::new();
+    let x = MotionKey::named("drawer_x");
+
+    clock.animate_spring(x, SpringSpec::snappy(), 0.0, 240.0);
+    for _ in 0..5 {
+        clock.tick(1.0 / 60.0);
+    }
+    let mid_value = clock.value(&x).expect("track active");
+    let mid_velocity = clock.velocity(&x).expect("velocity active");
+    assert!(mid_value > 0.0 && mid_value < 240.0);
+    assert!(mid_velocity > 0.0);
+
+    // Retargeting mid-flight preserves the current position and velocity.
+    clock.animate_spring(x, SpringSpec::snappy(), 0.0, 0.0);
+    assert_eq!(clock.value(&x), Some(mid_value));
+
+    // Under reduced motion, new springs snap immediately on the next tick.
+    let mut reduced = MotionClock::with_preference(MotionPreference::Reduce);
+    reduced.animate_spring(x, SpringSpec::snappy(), 0.0, 240.0);
+    reduced.tick(1.0 / 60.0);
+    assert!(!reduced.has_active_animations());
+    assert_eq!(reduced.value(&x), Some(240.0));
+}
+```
+
+### Stepping `MotionValues`, `Timeline` & `DragController`
+
+Create an isolated `MotionValues::new()` arena per test so parallel tests never share global state:
+
+```rust
+use nativeview_motion::value::with_timing;
+use nativeview_motion::{
+    DragAxis, DragConfig, DragController, EasingCurve, MotionValues, Timeline,
+};
+
+fn main() {
+    let values = MotionValues::new();
+    let x = values.create(0.0);
+    let y = values.create(0.0);
+
+    let mut drag = DragController::new(
+        DragConfig::new()
+            .axis(DragAxis::X)
+            .bounds_x(0.0, 200.0)
+            .snap_points_x([0.0, 100.0, 200.0]),
+        x,
+        y,
+    );
+    drag.begin();
+    drag.update(85.0, 0.0);
+    drag.release(0.0, 0.0);
+
+    while values.tick(1.0 / 60.0) {}
+    assert!((x.get() - 100.0).abs() < 0.5);
+
+    let timeline = Timeline::new().to(x, with_timing(200.0, 100, EasingCurve::Linear));
+    timeline.play();
+    while values.tick(1.0 / 60.0) {}
+    assert!((x.get() - 200.0).abs() < 1e-3);
+}
+```
+
+### Testing `Presence` Exit Settlement
+
+When testing components that use `Presence` without a running renderer, `on_exit_settled`, `is_exit_pending`, and `settle_exit` let you drive exit completion deterministically. For full end-to-end visual tests, see `packages/modules/motion/example/tests/skia.rs` (headless CPU Skia) and `packages/modules/motion/example/tests/wasm_browser.rs` (Web browser).

@@ -1,0 +1,95 @@
+---
+title: "Desktop Menu (nativeview-desktop-menu)"
+description: "Native OS menu bars, per-window menus, context menus, system tray icons, and portable keyboard shortcuts for Native View Engine."
+order: 0
+---
+
+# Desktop Menu (`nativeview-desktop-menu`)
+
+`nativeview-desktop-menu` gives desktop apps native application menu bars, per-window menu bars, non-blocking context menus, system tray / menu-bar status icons, and portable keyboard shortcut parsing and matching. It talks directly to each operating system's native APIs without GTK3, `muda`, `tray-icon`, or `libappindicator`.
+
+Use it when your app needs OS-rendered menus or a system tray icon that matches platform conventions (AppKit menus on macOS, Win32 `HMENU` and notification icons on Windows, `StatusNotifierItem` / GTK4 / Qt 6 on Linux) while degrading predictably on Web, mobile, and headless environments.
+
+## Quickstart
+
+Build a validated menu tree with `MenuBuilder`, attach it through `DesktopMenuBackend`, and patch a live item in place. This runs as-is against `MemoryDesktopMenu`; in a running app, call the same methods on `DirectDesktopMenuClient`:
+
+```rust
+use nativeview_desktop_menu::{
+    DesktopMenuBackend, MemoryDesktopMenu, MenuBuilder, MenuItemPatch, PredefinedMenuRole,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = MemoryDesktopMenu::new();
+
+    let tree = MenuBuilder::new()
+        .submenu(1, "File", |m| {
+            m.action(10, "New Document", "CmdOrCtrl+N")
+                .action(11, "Save", "CmdOrCtrl+S")
+                .separator(12)
+                .checkbox(13, "Auto-Save", "CmdOrCtrl+Shift+A", true)
+                .separator(14)
+                .predefined(15, PredefinedMenuRole::Quit)
+        })
+        .build()?;
+
+    let caps = backend.capabilities()?;
+    if caps.has_app_menu_bar {
+        backend.set_app_menu(tree.into_items())?;
+        backend.update_item(MenuItemPatch {
+            item_id: 11,
+            label: Some("Save Changes".to_owned()),
+            enabled: Some(true),
+            checked: None,
+        })?;
+    }
+
+    assert_eq!(backend.app_menu().len(), 7);
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **App and window menu bars** built from a flat parent-indexed `MenuTree` with actions, submenus, separators, checkboxes, radio groups, and `PredefinedMenuRole` entries.
+- **Incremental live updates** via `update_item` (`MenuItemPatch`) and `update_tray_icon` (`TrayIconPatch`) without rebuilding the full OS menu or status item.
+- **Non-blocking native context menus** positioned in logical surface coordinates (`ContextMenuRequest`), with `MenuAction` and `ContextMenuClosed` events.
+- **System tray / status bar icons** with multi-DPI RGBA8 frames (`TrayIconFrame`), macOS monochrome template masks, live status text where supported, split left/right-click handling, and `get_tray_anchor_rect` for flyout popovers.
+- **Zero-allocation keyboard shortcuts** via `Accelerator` for parsing `"CmdOrCtrl+Shift+P"`, formatting per-OS labels (`⌘⇧P` vs `Ctrl+Shift+P`), and matching live key events.
+- **Strict ingress validation** (`validate`) that checks DAG structure, depth, IDs, strings, and RGBA buffer dimensions before calling any OS API.
+- **Headless testing** with `MemoryDesktopMenu`, including simulated menu actions, context menu dismissals, tray clicks, and tray availability changes.
+
+## Supported Platforms
+
+Every capability can be probed at runtime with `capabilities()`. Operations a host does not support return `NvModStatus::Unsupported` rather than silently succeeding.
+
+| Host / Platform | App Menu Bar | Window Menu Bar | Context Menu | System Tray | Tray Title | Anchor Rect | Split Clicks |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| macOS (AppKit `NSMenu` / `NSStatusItem`) | Yes | No | Yes | Yes | Yes | Yes | Yes |
+| Windows (Win32 `HMENU` / `Shell_NotifyIconW`) | No | Yes (when `HWND` bound) | Yes | Yes | No | Yes | Yes |
+| Linux (Rust GIO `StatusNotifierItem`) | No | No | No | When watcher present | When tray available | No | When tray available |
+| Linux GTK4 (`GMenu` / `GtkPopoverMenu` / SNI) | Yes | Yes | Yes | When watcher present | When tray available | No | When tray available |
+| Qt 6 (`QMenuBar` / `QMenu` / `QSystemTrayIcon`) | macOS only | Yes | Yes | When tray available | No | When tray available | When tray available |
+| Web (`nativeview-desktop-menu-web`) | No | No | No | No | No | No | No |
+| iOS / Android | No | No | No | No | No | No | No |
+| Headless / Tests (`MemoryDesktopMenu`) | Configurable | Configurable | Configurable | Configurable | Configurable | Configurable | Configurable |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & Menu Trees"
+    href="/modules/desktop-menu/getting-started"
+    description="Add the crate, obtain a client, build menu trees with MenuBuilder, format and match accelerators, attach menu bars, and handle activation events."
+  />
+  <Card
+    title="Context Menus & System Tray"
+    href="/modules/desktop-menu/context-menus-and-tray"
+    description="Show non-blocking native context menus, configure multi-DPI tray icons, handle split clicks, position flyout popovers, and patch live tray state."
+  />
+  <Card
+    title="Testing & Platform Behavior"
+    href="/modules/desktop-menu/testing-and-platforms"
+    description="Write headless tests with MemoryDesktopMenu, understand macOS, Windows, Linux, and Web differences, and troubleshoot common status errors."
+  />
+</Cards>

@@ -10,7 +10,7 @@ use crate::spec::{
 
 nativeview_abi::nv_policy! {
     /// Media picker selection limits and payload bounds (`nativeview_media_picker::policy`).
-    pub policy MEDIA_PICKER_POLICY = "media_picker" in PolicyHome::Module("media-picker"), consumers [
+    pub policy MEDIA_PICKER_POLICY = "media-picker" in PolicyHome::Module("media-picker"), consumers [
         PolicyConsumer {
             lang: PolicyLang::C,
             path: "packages/modules/media-picker/cxx/include/",

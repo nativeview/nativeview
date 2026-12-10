@@ -42,7 +42,7 @@ impl AppClock {
 }
 
 impl RuntimeInner {
-    /// Re-reads the attached app's demand after a dispatch; `true` when it needs a frame.
+    /// Re-reads the attached app's demand after a dispatch or render; `true` when it needs a frame.
     pub(crate) fn refresh_app_demand(&mut self) -> bool {
         let deadline = &mut self.state.app_clock.deadline;
         match self.app.as_ref() {

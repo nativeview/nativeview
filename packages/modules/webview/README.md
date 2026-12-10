@@ -1,21 +1,66 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-webview`
 
-Pure-spec capability crate defining the Option 2B Synchronous-Handle Direct-FFI WebView contract (`interface_id = 0x001B`, `SLOT_WEBVIEW = 10`, `surface_scoped = true`) and the slim SSR-bootstrap `WebView` (`nv.web_view`) `NvTable`.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- Direct-FFI spec in `spec/webview.nv.rs`: `WebViewBackend` / `WebViewAsyncBackend`, `WebViewCapabilities`, `WebViewNavigationState`, `WebViewConfig`, and 4 non-retained events (`load_start`, `load_end`, `error`, `message`).
-- Slim `WebView` (`#[derive(NvTable)]`) with `session_id`, `scrollable`, and `initial_url` (0 commands, 0 table events).
-- Single-source URL and message-size policy (`src/policy.rs`) plus `MemoryWebView` test backend (`src/memory.rs`).
-- Platform adapters live in sibling subdirectories (`web/`, `apple/`).
+[Module Docs](https://nativeview.org/docs/modules/webview) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/webview)
 
-## Invariants
+Cross-platform embedded WebView module for **Native View Engine**.
 
-- Pure specification crate with zero backend, platform dependencies.
-- Enforces safe URL schemes (`https://`, `http://`, `about:blank`) and bounded UTF-8 lengths (`MAX_URL_BYTES = 8192`, `MAX_MESSAGE_BYTES = 262144`).
+Embed OS-native web views inside a `view!` layout with a shared Rust control plane for
+navigation, inline HTML, bidirectional JavaScript messaging, single-source URL allowlist
+enforcement, and deterministic headless testing.
 
-## Verification
+## Quickstart
 
-```bash
-cargo test --locked -p nativeview-webview
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let ops = box_web_view_host_ops(Arc::new(MemoryWebView::new()));
+    let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+        .expect("create WebView client");
+
+    let sid = client
+        .create_session(WebViewConfig {
+            initial_url: "https://example.com".into(),
+            allows_back_forward: true,
+            javascript_enabled: true,
+            user_agent: None,
+        })
+        .expect("create WebView session");
+
+    client.navigate(sid, "https://example.com/docs").expect("navigate");
+    assert_eq!(client.current_url(sid).expect("url"), "https://example.com/docs");
+    client.close_session(sid).expect("close session");
+    Ok(())
+}
 ```
+
+## Platform Support
+
+- **iOS & macOS**: `WKWebView` (`WebKit`) + SwiftUI overlay (tvOS/watchOS report `supported = false`)
+- **Android**: `android.webkit.WebView`
+- **Windows**: `WebView2` (`ICoreWebView2`, requires `WebView2Loader.dll`)
+- **Linux**: GTK4 (`WebKitGTK 6.0`) and Qt 6 (`Qt WebEngineWidgets` + `QWebChannel`)
+- **Web (WASM)**: Sandboxed `<iframe>` (`nativeview-webview-web`, `post_message` + `load_html` supported; `evaluate_script` and history queries disabled by sandbox)
+- **Dart & Flutter**: `nativeview_webview_dart` and `nativeview_webview_flutter`
+- **Headless / Tests**: `MemoryWebView` deterministic pure-Rust backend
+
+## Documentation & Example
+
+- Full module guides: `packages/modules/webview/docs/` (`index.mdx`, `getting-started.mdx`,
+  `navigation-and-lifecycle.mdx`, `javascript-bridge.mdx`, `security-and-policy.mdx`, `testing.mdx`)
+- Runnable showcase app: `packages/modules/webview/example/`
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

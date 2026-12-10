@@ -1,0 +1,189 @@
+---
+title: "Shared-Element Handoff"
+description: "Hand off from the OS launch screen to an in-app reactive splash aligned to SplashMetrics and morph elements into your home screen with nativeview-motion."
+order: 2
+---
+
+# Shared-Element Handoff
+
+To animate multiple elements out of the OS launch screen (such as fanning cards, revealing a wordmark, or morphing a logo into a header), pair `[app.splash]` (`hold = "manual"`) with `SplashHandoff::new` and `nativeview-motion`.
+
+## How the Handoff Works
+
+1. **Cold start (OS-owned):** The OS displays the static launch screen generated from `[app.splash]` (`hold = "manual"`).
+2. **Mount (`!ready`):** `SplashHandoff::new(ready, splash_view, content_view)` calls `prevent_auto_hide()`, queries live `SplashMetrics` while the OS splash is still visible, and mounts `splash_view(metrics)`.
+3. **Post-paint instant cut:** After frame 1 lays out and paints `splash_view`, `SplashHandoff` runs a `ViewFrameTick` that calls `hide(SplashExit::instant())` once. Because your in-app splash already occupies the exact same background and icon rect on screen, removing the OS layer produces no flash or blank frame.
+4. **Shared-element flight (`ready = true`):** Flipping `ready` swaps `splash_view` for `content_view`. Any nodes sharing a `layout_id` inside the same `LayoutGroup` fly smoothly from their splash geometry into their home-screen geometry.
+
+## Step 1: Set `hold = "manual"` in `nativeview.toml`
+
+Set `hold = "manual"` so the host never auto-dismisses the native launch screen before your reactive view has mounted and aligned itself:
+
+```toml
+[app.splash]
+background = "#1D42FF"
+dark_background = "#1128A8"
+image = "assets/cove-cards.svg"
+image_width = 112
+hold = "manual"
+```
+
+## Step 2: Provide a `LayoutGroup` and Mount `SplashHandoff::new`
+
+Call `LayoutGroup::provide(...)` above `SplashHandoff::new` so departing nodes in `splash_view` and arriving nodes in `content_view` share one projection registry:
+
+```rust
+use nativeview_motion::projection::LayoutGroup;
+use nativeview_reactive::LocalSignal;
+use nativeview_splash::{SplashHandoff, SplashMetrics};
+use nativeview_view::{component, view, View};
+
+fn in_app_splash(metrics: SplashMetrics, ready: LocalSignal<bool>) -> impl View {
+    let label = if metrics.has_icon_rect {
+        format!("Aligned to {:.0}x{:.0}", metrics.icon_width, metrics.icon_height)
+    } else {
+        "Centered fallback".to_owned()
+    };
+    view! {
+        Node(on_press: move |_| ready.set(true)) {
+            Text(label)
+        }
+    }
+}
+
+fn wallet_home() -> impl View {
+    view! {
+        Node {
+            Text("Wallet Home")
+        }
+    }
+}
+
+#[component]
+pub fn WalletApp() -> impl View {
+    LayoutGroup::provide("cove-splash");
+    let ready = LocalSignal::new(false);
+
+    SplashHandoff::new(
+        ready,
+        move |metrics| in_app_splash(metrics, ready),
+        wallet_home,
+    )
+}
+```
+
+<Callout kind="tip" title="Already ready on frame 0">
+If `ready` is already `true` when `SplashHandoff::new` mounts, it skips `splash_view`, mounts `content_view()` directly, and still dismisses the OS splash once post-paint with `SplashExit::instant()`.
+</Callout>
+
+## Step 3: Align Artwork to `SplashMetrics`
+
+`SplashMetrics` reports logical coordinates (`dp`/`pt`/`px`):
+
+- `visible`: whether the OS splash is currently visible (`Visible` or `Hiding`).
+- `has_icon_rect`: whether the host reported a valid icon bounding box.
+- `icon_x`, `icon_y`, `icon_width`, `icon_height`: top-left position and size of the OS splash artwork in viewport coordinates.
+- `viewport_width`, `viewport_height`: logical viewport dimensions.
+
+Always guard on `metrics.has_icon_rect && metrics.icon_width > 0.0 && metrics.icon_height > 0.0` so platforms without an icon image (or headless runs with empty metrics) fall back to centered layout:
+
+```rust
+use nativeview_splash::SplashMetrics;
+use nativeview_style::TypedStyle;
+
+const DEFAULT_MARK_SIZE: f32 = 112.0;
+
+fn aligned_mark_style(metrics: SplashMetrics) -> TypedStyle {
+    let has_rect = metrics.has_icon_rect && metrics.icon_width > 0.0 && metrics.icon_height > 0.0;
+    let mark_w = if has_rect { metrics.icon_width } else { DEFAULT_MARK_SIZE };
+    let mark_h = if has_rect { metrics.icon_height } else { DEFAULT_MARK_SIZE };
+
+    if has_rect {
+        TypedStyle::new()
+            .position_absolute()
+            .inset_left_px(metrics.icon_x)
+            .inset_top_px(metrics.icon_y)
+            .width_px(mark_w)
+            .height_px(mark_h)
+    } else {
+        TypedStyle::new()
+            .position_relative()
+            .width_px(mark_w)
+            .height_px(mark_h)
+    }
+}
+
+let reported = SplashMetrics {
+    visible: true,
+    has_icon_rect: true,
+    icon_x: 150.0,
+    icon_y: 366.0,
+    icon_width: 112.0,
+    icon_height: 112.0,
+    viewport_width: 412.0,
+    viewport_height: 844.0,
+};
+let _anchored = aligned_mark_style(reported);
+let _fallback = aligned_mark_style(SplashMetrics::empty());
+```
+
+## Step 4: Pair `.layout_id(...)` with `.starting_pose(...)` Rotation Un-Tilt
+
+Layout projection animates each shared element's bounding box (`x`, `y`, `width`, `height`) from its splash rect to its home-screen rect. When the splash artwork is rotated (such as fanned cards tilted at `-14°`, `-3°`, and `+8°`), combine `layout_id` and `layout_spring` with `starting_pose` and a `Transform` spring transition on the destination node so the rotation un-tilts in sync with the flight:
+
+```rust
+use nativeview_motion::{
+    MotionPose, NodeMotionExt, SpringSpec, TransitionProperty, TransitionSpec,
+};
+use nativeview_style::TypedStyle;
+use nativeview_tables::transform::Transform2D;
+use nativeview_view::{view, View};
+
+const CARD_ID_TRAVEL: &str = "cove-card-travel";
+const ANGLE_TRAVEL: f32 = 8.0;
+
+fn splash_travel_card() -> impl View {
+    view! {
+        Node(
+            layout_id: CARD_ID_TRAVEL,
+            layout_spring: SpringSpec::snappy(),
+            style: TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(21.0)
+                .inset_top_px(44.0)
+                .width_px(78.0)
+                .height_px(48.0)
+                .rotate(ANGLE_TRAVEL),
+        ) {}
+    }
+}
+
+fn home_travel_card() -> impl View {
+    view! {
+        Node(
+            layout_id: CARD_ID_TRAVEL,
+            layout_spring: SpringSpec::snappy(),
+            starting_pose: MotionPose::new().transform(Transform2D::rotate(ANGLE_TRAVEL)),
+            transition: TransitionSpec::spring(TransitionProperty::Transform, SpringSpec::snappy()),
+            style: TypedStyle::new()
+                .position_absolute()
+                .inset_left_px(0.0)
+                .inset_right_px(0.0)
+                .inset_top_px(92.0)
+                .height_px(152.0),
+        ) {
+            Text("Travel card")
+        }
+    }
+}
+# let _ = (splash_travel_card, home_travel_card);
+```
+
+## Full Example
+
+Inspect the complete Cove 3-card splash-to-wallet implementation in `packages/modules/splash/example`:
+
+- `packages/modules/splash/example/nativeview.toml` — `[app.splash]` manifest with `hold = "manual"`, cobalt light/dark backgrounds, and `assets/cove-cards.svg`.
+- `packages/modules/splash/example/src/app.rs` — `LayoutGroup::provide(...)` and `SplashHandoff::new(...)`.
+- `packages/modules/splash/example/src/splash_view.rs` — `SplashMetrics`-aligned 3-card fan and `Presence` wordmark exit.
+- `packages/modules/splash/example/src/wallet_deck.rs` — matching `layout_id` cards with `starting_pose` rotation un-tilt into the stacked home deck.

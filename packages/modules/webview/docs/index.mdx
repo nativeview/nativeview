@@ -1,0 +1,113 @@
+---
+title: "WebView (nativeview-webview)"
+description: "Cross-platform embedded WebView for Native View Engine: native WKWebView, Android WebView, WebView2, WebKitGTK, Qt WebEngine, sandboxed Web iframe, URL safety policy, and MemoryWebView."
+order: 0
+---
+
+# WebView (`nativeview-webview`)
+
+`nativeview-webview` embeds OS-native web views inside a `view!` layout with a shared Rust control plane for navigation, inline HTML, bidirectional JavaScript messaging, URL allowlist enforcement, and deterministic headless testing.
+
+Use `nativeview-webview` when your app needs to render live web content in-window — such as OAuth sign-in flows, payment checkouts, rich HTML previews, or documentation panels. If you only need raw HTTP requests without rendering a browser engine, use an HTTP client instead.
+
+## 10-Second Quickstart
+
+Create a WebView session, navigate to a validated URL, inspect navigation state, and close the session:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // In a live app, resolve `DirectWebViewClient` from `use_direct_host()`.
+    // `MemoryWebView` provides the same API for headless runs and unit tests.
+    let backend = Arc::new(MemoryWebView::new());
+    let ops = box_web_view_host_ops(backend);
+    let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+        .expect("create WebView client");
+
+    let session_id = client
+        .create_session(WebViewConfig {
+            initial_url: "https://example.com".into(),
+            allows_back_forward: true,
+            javascript_enabled: true,
+            user_agent: None,
+        })
+        .expect("create WebView session");
+
+    client
+        .navigate(session_id, "https://example.com/docs")
+        .expect("navigate");
+
+    let nav = client.navigation_state(session_id).expect("navigation state");
+    assert!(nav.can_go_back);
+    assert_eq!(
+        client.current_url(session_id).expect("current url"),
+        "https://example.com/docs"
+    );
+
+    client.close_session(session_id).expect("close session");
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Presentation in `view!`**: Attach any active `session_id` to a layout node via the `WebView` table, with `scrollable` control and SSR-only `initial_url` bootstrap.
+- **Navigation & history**: Navigate to validated URLs, load inline HTML with an optional base URL, reload, stop loading, traverse history (`go_back`, `go_forward`), toggle back/forward policy, and poll `WebViewNavigationState`.
+- **JavaScript bridge**: Send bounded UTF-8 messages to the hosted document (`post_message`), receive page messages via `WebViewDirectEvent::Message`, and run cancellable async JavaScript (`evaluate_script`).
+- **Single-source security policy**: Every host enforces the same URL allowlist (`https://`, `http://`, exact `about:blank`, max 8 KiB) and script-message size cap (256 KiB).
+- **Surface-scoped isolation**: Sessions belong to the `SurfaceToken` that created them; cross-surface calls fail with `NvModStatus::NotFound` and surface teardown closes owned sessions automatically.
+- **Headless testing**: Run deterministic unit and UI tests in CI with `MemoryWebView`, session snapshots, custom script evaluators, and simulated push events.
+
+## Supported Platforms
+
+| Platform | Underlying Engine | JS Eval | History Query | Notes |
+| :--- | :--- | :---: | :---: | :--- |
+| **iOS & macOS** | `WKWebView` (`WebKit`) + SwiftUI overlay | Yes | Yes | Main-thread dispatched in Objective-C core; tvOS and watchOS report `supported = false` (`Unsupported`) |
+| **Android** | `android.webkit.WebView` | Yes | Yes | Kotlin host (`AndroidWebViewHost`); enforces URL allowlist in `shouldOverrideUrlLoading` |
+| **Windows** | `WebView2` (`ICoreWebView2`) | Yes | Yes | Dynamically loads `WebView2Loader.dll`; reports `supported = false` if WebView2 runtime is absent |
+| **Linux (GTK4)** | `WebKitGTK 6.0` (`WebKitWebView`) | Yes | Yes | Active when built with `NV_HAS_WEBKITGTK`; otherwise reports `supported = false` |
+| **Linux (Qt 6)** | `Qt 6 WebEngineWidgets` + `QWebChannel` | Yes | Yes | Active when built with `NV_HAS_QT_WEBENGINE`; otherwise reports `supported = false` |
+| **Web (WASM)** | Sandboxed `HTMLIFrameElement` (`nativeview-webview-web`) | No | No | `sandbox="allow-scripts allow-forms"` (no `allow-same-origin`), `referrerpolicy="no-referrer"`, zero-reload SSR hydration; `post_message` and `load_html` (`srcdoc`) supported |
+| **Dart & Flutter** | `nativeview_webview_dart` / `nativeview_webview_flutter` | Host | Host | Pure-Dart bindings + Flutter overlay (`NvWebViewTableOverlay`) with Darwin `WKWebView` and Android `WebViewPlatformView` plugins |
+| **Headless / Tests** | `MemoryWebView` | Yes | Yes | Pure-Rust deterministic backend with `session_snapshot`, custom script evaluator, and event simulation |
+
+<Callout kind="info" title="Check capabilities before showing optional controls">
+Always call `client.capabilities()` before enabling UI controls for `evaluate_script` or history buttons (`go_back` / `go_forward`). On Web (WASM), browser iframe sandboxing sets `supports_evaluate_script` and `supports_history_query` to `false`.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Setup & Embedding in view!"
+    href="/modules/webview/getting-started"
+    description="Add the crate, bind a WebView session to a view! node, check host capabilities, and wire platform hosts including WASM."
+  />
+  <Card
+    title="Sessions, Navigation & History"
+    href="/modules/webview/navigation-and-lifecycle"
+    description="Configure sessions, navigate URLs, load inline HTML, manage history policy, decode push events, and handle surface teardown."
+  />
+  <Card
+    title="JavaScript Bridge & Messaging"
+    href="/modules/webview/javascript-bridge"
+    description="Exchange bounded messages between Rust and JavaScript across all platforms and run cancellable async evaluate_script calls."
+  />
+  <Card
+    title="URL Policy & Security"
+    href="/modules/webview/security-and-policy"
+    description="Understand the URL allowlist, iframe sandboxing, JavaScript toggles, and multi-surface session isolation."
+  />
+  <Card
+    title="Headless Testing & Errors"
+    href="/modules/webview/testing"
+    description="Test WebView flows deterministically with MemoryWebView, inspect session snapshots, and handle every NvModStatus error."
+  />
+</Cards>
+
+A complete runnable showcase covering desktop Skia, Web (WASM), macOS, iOS, Android, and Flutter lives in `packages/modules/webview/example/`.

@@ -1,0 +1,220 @@
+---
+title: "Getting Started"
+description: "Add nativeview-app-scene to your app or host, obtain a client, check runtime capabilities, subscribe to lifecycle events, and handle errors."
+order: 1
+---
+
+# Getting Started
+
+This guide covers adding `nativeview-app-scene` to your crate, obtaining a client from either a UI component or a host runtime, subscribing to push events, and matching errors.
+
+## Installation
+
+<Steps>
+  <Step title="Add nativeview-app-scene to Cargo.toml">
+App crates and dynamically loaded UI libraries should use the default `spec` feature only. Enable the `native` feature exclusively in host binaries that link the OS platform core and [`HostAppScene`](testing-and-platforms#host-coordinator-hostappscene).
+
+```toml
+# In your app crate (default `spec` feature only):
+[dependencies]
+nativeview-app-scene = { workspace = true }
+
+# In a native host binary that owns OS windows:
+[dependencies]
+nativeview-app-scene = { workspace = true, features = ["native"] }
+```
+  </Step>
+  <Step title="Check target-specific web setup (optional)">
+When targeting `wasm32`, pair your web host with `nativeview-app-scene-web` (`WebAppScene`), which binds to `window.open`, Document Picture-in-Picture, DOM `[popover]`, and WebExtension popups.
+
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-app-scene-web = { workspace = true }
+```
+  </Step>
+</Steps>
+
+<Callout kind="info" title="Keep the native feature out of app dylibs">
+Leaving `native` disabled on app crates avoids linking AppKit/UIKit into hot-reloaded UI libraries. Your app talks to the host through `DirectAppSceneClient` or `AppSceneService`.
+</Callout>
+
+## Obtaining a Client
+
+<Tabs default="In a view! Component">
+  <Tab label="In a view! Component">
+Inside a `view!` component running under a Native View Engine host, obtain `DirectAppSceneClient` from `use_direct_host()` and subscribe to push events with `use_direct_event`:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_app::{use_direct_event, use_direct_host};
+use nativeview_app_scene::spec::AppSceneBackend;
+use nativeview_app_scene::{
+    AppSceneEvent, DirectAppSceneClient, EVENT_SURFACE_LIFECYCLE,
+    NV_MOD_APP_SCENE_SERVICE_ID, SurfaceLifecycleKind, SurfaceOpenSpec,
+};
+use nativeview_view::{View, component, view};
+
+#[component]
+pub fn Toolbar() -> impl View {
+    let host = use_direct_host();
+
+    // Listen for close requests and lifecycle transitions from the host.
+    use_direct_event(NV_MOD_APP_SCENE_SERVICE_ID, EVENT_SURFACE_LIFECYCLE, move |payload| {
+        if let Some(AppSceneEvent::SurfaceLifecycle { surface_id, kind }) =
+            AppSceneEvent::read_direct(EVENT_SURFACE_LIFECYCLE, payload)
+        {
+            if kind == SurfaceLifecycleKind::CloseRequested {
+                // Decide whether to allow or veto the close request.
+            }
+        }
+    });
+
+    let open_settings = move || {
+        if let Some(env) = host.env() {
+            let async_tbl = Arc::clone(host.local_async());
+            // SAFETY: `env` belongs to the live host handle for this surface.
+            let scene = unsafe { DirectAppSceneClient::from_env(env, async_tbl) };
+            let _ = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+                "settings", "Settings", 680.0, 480.0,
+            ));
+        }
+    };
+
+    view! {
+        <button on_click=open_settings>"Open Settings"</button>
+    }
+}
+```
+  </Tab>
+  <Tab label="Via ServiceSlots">
+In-process hosts and tests register `AppSceneService` in `ServiceSlots` and retrieve it with zero serialization overhead:
+
+```rust
+use std::sync::Arc;
+use nativeview_app_scene::{
+    AppSceneService, MemoryAppScene, SurfaceOpenSpec,
+};
+use nativeview_host_services::ServiceSlotsBuilder;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let backend = Arc::new(MemoryAppScene::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(AppSceneService::new(backend))
+        .build();
+
+    let scene = slots
+        .get::<AppSceneService>()
+        .expect("AppSceneService registered");
+
+    let caps = scene.capabilities()?;
+    assert!(caps.supports_multi_surface);
+
+    let sid = scene.open_surface(SurfaceOpenSpec::primary(
+        "main", "Workspace", 1200.0, 800.0,
+    ))?;
+    assert_ne!(sid, 0);
+    Ok(())
+}
+```
+  </Tab>
+</Tabs>
+
+## Checking Runtime Capabilities
+
+Always inspect `AppSceneCapabilities` before presenting optional controls such as Picture-in-Picture buttons, accessory mode toggles, or backdrop blur options:
+
+```rust
+use nativeview_app_scene::{
+    AppPresence, AppSceneBackend, MemoryAppScene, SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    let caps = scene.capabilities()?;
+
+    if caps.supports_accessory_mode {
+        scene.set_app_presence(AppPresence::Adaptive)?;
+    }
+
+    if caps.supports_pip {
+        let _pip_id = scene.open_surface(SurfaceOpenSpec::picture_in_picture(
+            "player_pip", "Now Playing", 360.0, 202.0,
+        ))?;
+    }
+
+    if caps.supports_app_badge {
+        scene.set_app_badge(Some("1".into()))?;
+    }
+    Ok(())
+}
+```
+
+## Decoding Push Events
+
+The host pushes five typed events that decode via `AppSceneEvent::read_direct(event_id, payload)`:
+
+<ApiTable title="AppSceneEvent Constants & Variants">
+
+| Event Constant | Decoded Variant | When Emitted |
+| --- | --- | --- |
+| `EVENT_SURFACE_LIFECYCLE` | `AppSceneEvent::SurfaceLifecycle { surface_id, kind }` | Surface opened, shown, hibernated, close-requested, closed, focused, blurred, or transiently dismissed (`DismissedOutside` / `DismissedEscape`). |
+| `EVENT_SURFACE_BOUNDS_CHANGED` | `AppSceneEvent::SurfaceBoundsChanged { update }` | Surface moved, resized, re-anchored, or changed DPI scale factor (`SurfaceBoundsUpdate`). |
+| `EVENT_SURFACE_STATE_CHANGED` | `AppSceneEvent::SurfaceStateChanged { surface_id, state }` | Surface transitioned between `Normal`, `Minimized`, `Maximized`, `Fullscreen`, or `Hibernated`. |
+| `EVENT_DISPLAYS_CHANGED` | `AppSceneEvent::DisplaysChanged { displays }` | Monitor connected, disconnected, or display work-area / scale changed (retained). |
+| `EVENT_PRESENCE_CHANGED` | `AppSceneEvent::PresenceChanged { presence }` | App process presence updated (retained). |
+
+</ApiTable>
+
+```rust
+use nativeview_abi::SurfaceId;
+use nativeview_app_scene::{
+    AppSceneEvent, SurfaceLifecycleKind, EVENT_SURFACE_LIFECYCLE,
+};
+use nativeview_codec::{ByteWriter, NvEncode};
+
+fn main() {
+    // Decode a lifecycle push payload received from the host event sink.
+    let mut writer = ByteWriter::new();
+    7u32.encode(&mut writer).expect("encode surface_id");
+    (SurfaceLifecycleKind::Opened as u8)
+        .encode(&mut writer)
+        .expect("encode kind");
+
+    let event = AppSceneEvent::read_direct(EVENT_SURFACE_LIFECYCLE, writer.as_slice());
+    assert_eq!(
+        event,
+        Some(AppSceneEvent::SurfaceLifecycle {
+            surface_id: SurfaceId::new(7, 0),
+            kind: SurfaceLifecycleKind::Opened,
+        })
+    );
+}
+```
+
+## Error Handling
+
+All `AppSceneBackend` and `DirectAppSceneClient` methods return `Result<T, NvModStatus>`. Ingress validation runs consistently across every platform leaf before touching OS state:
+
+- `NvModStatus::InvalidArg`: Rejected input (empty/oversized `surface_key`, NUL byte in title, non-finite or sub-epsilon bounds, `min_size > max_size`, unknown `WindowFlags` bits, missing `parent_surface_id` for a `Sheet`, missing anchor for an `AnchoredFlyout`, or unknown `surface_id`).
+- `NvModStatus::Unsupported`: The active platform leaf does not implement the requested operation (for example, `WebAppScene::headless()` on SSR).
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_app_scene::{AppSceneBackend, MemoryAppScene, SurfaceOpenSpec};
+
+fn main() {
+    let scene = MemoryAppScene::new();
+
+    // Empty surface_key is rejected at ingress with NvModStatus::InvalidArg.
+    let err = scene
+        .open_surface(SurfaceOpenSpec::primary("", "Untitled", 800.0, 600.0))
+        .expect_err("empty key must fail");
+    assert_eq!(err, NvModStatus::InvalidArg);
+
+    // Non-existent surface_id is also rejected cleanly.
+    let close_err = scene
+        .close_surface(999, true)
+        .expect_err("unknown surface must fail");
+    assert_eq!(close_err, NvModStatus::InvalidArg);
+}
+```

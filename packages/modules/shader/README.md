@@ -1,44 +1,61 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-shader`
 
-Standalone portable fragment shader module (`nv.shader`) for Native View Engine.
+[![crates.io](https://img.shields.io/crates/v/nativeview-shader.svg)](https://crates.io/crates/nativeview-shader)
+[![docs.rs](https://docs.rs/nativeview-shader/badge.svg)](https://docs.rs/nativeview-shader)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-`nativeview-shader` is a platform-agnostic, `wasm32`-clean specification crate with zero Skia, Web, or OS dependencies. Pair it with `nativeview-shader-skia` for Skia `SkRuntimeEffect` rendering or `nativeview-shader-web` for WebGL2, Canvas2D fallback, and SSR CSS fallback rendering.
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-## Features
+[Docs](https://nativeview.org/docs/modules/shader) · [API Reference](https://docs.rs/nativeview-shader) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/shader)
 
-- **`Shader` (`nv.shader`)**: Sparse `NvTable` holding `preset`, custom `source`, typed `uniforms`, `time_s`, and bitflags (`animate`, `clip_to_bounds`, `paused`).
-- **`ShaderUniforms` (`nv.res.shader_uniforms`)**: Canonical, `xxh64`-sorted, finite-sanitized `FlatResource` supporting `Float`, `Vec2`, `Vec3`, `Vec4`, `Color`, and `Int` uniforms (up to 32 per buffer) with zero-allocation `ShaderUniformsView` iteration.
-- **`ShaderSource` (`nv.res.shader_source`)**: Validated multi-target custom shader bundle (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and 4-byte-aligned binary `SPIR-V`).
-- **Built-in presets & multi-target lowering**: `MeshGradient`, `AuroraGlow`, `RippleWave`, `NoiseGrain`, and `ChromaticGlass` compiled from single-source WESL (`shaders/*.wesl`) to SkSL, GLSL ES 3.00, WGSL, MSL, HLSL, aligned SPIR-V (`lower_preset` / `lower_preset_spirv`), and a zero-allocation CPU reference evaluator (`eval_preset_rgba`).
+Portable fragment shader surfaces (`nv.shader`) for Native View Engine apps.
 
-## Quick Start
+`nativeview-shader` is a `wasm32`-clean specification crate with zero Skia, Web, or OS
+dependencies. It provides the [`Shader`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=Shader) node table, [`ShaderView`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=ShaderView) builder, bounded typed
+[`ShaderUniforms`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=ShaderUniforms), validated multi-target [`ShaderSource`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=ShaderSource) bundles (`SkSL`, `GLSL ES 3.00`,
+`WGSL`, `MSL`, `HLSL`, and binary `SPIR-V`), 5 built-in WESL-lowered [`ShaderPreset`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=ShaderPreset) effects,
+and a zero-allocation CPU reference evaluator ([`eval_preset_rgba`](https://docs.rs/nativeview-shader/latest/nativeview_shader/?search=eval_preset_rgba)).
+
+# Quickstart
 
 ```rust
 use nativeview_abi::ColorRgba;
 use nativeview_shader::{
-    Shader, ShaderLanguage, ShaderPreset, ShaderUniforms, ShaderView, eval_preset_rgba,
-    lower_preset,
+    Shader, ShaderPreset, ShaderUniforms, ShaderView, eval_preset_rgba,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
-let uniforms = ShaderUniforms::new()
-    .with_color("uColorA", ColorRgba::rgb(28, 100, 242))
-    .with_color("uColorB", ColorRgba::rgb(126, 58, 242))
-    .with_float("uSpeed", 1.25);
+fn main() {
+    let uniforms = ShaderUniforms::new()
+        .with_color("uColorA", ColorRgba::rgb(28, 100, 242))
+        .with_float("uSpeed", 1.25);
 
-let mut store = NodeStore::new();
-let mut tx = store.tx();
-let node = ShaderView::preset(ShaderPreset::MeshGradient)
-    .uniforms(uniforms)
-    .time_s(0.5)
-    .animate(true)
-    .create(&mut tx);
-tx.set_children(NodeId::ROOT, &[node]);
-tx.commit_into(&mut ChangeSet::default());
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::preset(ShaderPreset::MeshGradient)
+        .uniforms(uniforms)
+        .time_s(0.5)
+        .animate(true)
+        .create(&mut tx);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut ChangeSet::default());
 
-let row = store.try_row::<Shader>(node).expect("shader row");
-let uview = store.resource::<ShaderUniforms>(row.uniforms());
-let rgba = eval_preset_rgba(row.preset(), 0.5, 0.5, row.time_s(), uview);
-assert_eq!(rgba[3], 255);
-assert!(lower_preset(ShaderPreset::MeshGradient, ShaderLanguage::Sksl).is_some());
+    let row = store.try_row::<Shader>(node).expect("shader row");
+    let uview = store.resource::<ShaderUniforms>(row.uniforms());
+    let rgba = eval_preset_rgba(row.preset(), 0.5, 0.5, row.time_s(), uview);
+    assert_eq!(rgba[3], 255);
+}
 ```
+
+# Platforms & Guides
+
+Pair with `nativeview-shader-skia` (`SkRuntimeEffect`), `nativeview-shader-web` (shared
+offscreen WebGL2, Canvas2D fallback, SSR CSS fallback), or the native Apple Metal, Android
+AGSL, Windows Direct2D/HLSL, GTK4, Qt 6, and Flutter leaves. For compile-time WESL shaders,
+see `nativeview-shader-macros` and the topic guides in `packages/modules/shader/docs/`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

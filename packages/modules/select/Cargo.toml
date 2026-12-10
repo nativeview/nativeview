@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Native select primitive (nv.select), SelectOptions resource, SelectEvent ABI, policy, and layout hook for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "select", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

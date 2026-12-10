@@ -1,0 +1,243 @@
+---
+title: "Getting Started & App Wiring"
+description: "Add nativeview-charts to your app, bind ChartSpec and ChartPalette in view!, register Web and Skia host adapters, and handle selection events."
+order: 1
+---
+
+# Getting Started & App Wiring
+
+## Installation
+
+Add `nativeview-charts` to your `Cargo.toml`, along with the host adapter crates your targets use:
+
+```toml
+[dependencies]
+nativeview-charts = "0.1"
+
+# For desktop Skia apps:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-charts-skia = "0.1"
+
+# For browser WASM / SSR apps:
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-charts-web = "0.1"
+```
+
+Applications using the `nativeview` umbrella crate with `features = ["ui"]` already have access to chart primitives; add `nativeview-charts` directly when you need standalone SVG rendering, custom host paint components, or headless layout utilities.
+
+## Wiring a Chart in `view!`
+
+Charts attach to a standard `Node` through the `Chart` (`nv.chart`) sparse node table. Keep `ChartSpec` and `ChartPalette` in separate `table_effect` modifiers so switching between light and dark themes updates only the palette resource without rebuilding geometry or rewriting Web SVG DOM:
+
+```rust,ignore
+use nativeview_charts::{
+    AxisFormat, Chart, ChartColorSlot, ChartPalette, ChartSeries, ChartSpec,
+};
+use nativeview_reactive::{LocalSignal, Memo};
+use nativeview_style::TypedStyle;
+use nativeview_view::{component, table_effect, view, View};
+
+#[component]
+pub fn RevenueChart() -> impl View {
+    let dark_mode = LocalSignal::new(true);
+    let quarter_values = LocalSignal::new(vec![42.0_f32, 58.0, 71.0, 84.0]);
+
+    let spec_memo = Memo::new(move || {
+        ChartSpec::bar()
+            .show_grid(true)
+            .show_axes(true)
+            .show_legend(true)
+            .y_format(AxisFormat::Number)
+            .x_labels(["Q1", "Q2", "Q3", "Q4"])
+            .series(ChartSeries::from_ys(
+                "Revenue",
+                ChartColorSlot::Series0,
+                quarter_values.get(),
+            ))
+    });
+
+    let spec_modifier = table_effect(
+        move || spec_memo.get(),
+        |tx, node, spec| {
+            tx.edit::<Chart>(node)
+                .spec(Some(spec))
+                .title("Quarterly Revenue")
+                .aria_label("Quarterly revenue bar chart");
+        },
+    );
+
+    let palette_modifier = table_effect(
+        move || {
+            if dark_mode.get() {
+                ChartPalette::DEFAULT_DARK
+            } else {
+                ChartPalette::DEFAULT_LIGHT
+            }
+        },
+        |tx, node, palette| {
+            tx.edit::<Chart>(node).palette(Some(palette));
+        },
+    );
+
+    view! {
+        Node(
+            test_id: "revenue-chart",
+            with: (spec_modifier, palette_modifier),
+            style: TypedStyle::new().width_px(640.0).height_px(320.0),
+        )
+    }
+}
+```
+
+<Callout kind="tip">
+Always give a chart `Node` explicit dimensions via `TypedStyle` (or flex sizing from a parent container). Both `ChartSkiaSystem` and native paint components paint inside the node's resolved layout rect; zero-size nodes are skipped.
+</Callout>
+
+## Registering Host Renderers
+
+`nativeview-charts` is decoupled from backends. Register the platform's table system or paint component when initializing your host surface:
+
+<Tabs>
+  <Tab label="Web (WASM)">
+
+Register `ChartWebSystem` on `WebTableRegistry` inside your `#[cfg(target_arch = "wasm32")]` mount entrypoint:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web::WebTableRegistry;
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web_runtime::{mount_reactive_app_with, WebSurfaceController};
+#[cfg(target_arch = "wasm32")]
+use nativeview_charts_web::ChartWebSystem;
+
+#[cfg(target_arch = "wasm32")]
+fn register_charts_web(reg: &mut WebTableRegistry) {
+    reg.register(ChartWebSystem);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn mount(container_id: &str) -> Result<WebSurfaceController, wasm_bindgen::JsValue> {
+    mount_reactive_app_with(RevenueChart::new, container_id, register_charts_web)
+}
+```
+
+  </Tab>
+  <Tab label="Desktop Skia">
+
+Register `ChartSkiaSystem` in `DesktopHostBridge::configure_backend`:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_charts_skia::ChartSkiaSystem;
+use nativeview_desktop_host::{
+    CoreHostServices, DesktopHostBridge, ShellSkiaBackend,
+};
+
+pub struct ChartDesktopBridge {
+    core: Arc<CoreHostServices>,
+}
+
+impl DesktopHostBridge for ChartDesktopBridge {
+    fn core_services(&self) -> &Arc<CoreHostServices> {
+        &self.core
+    }
+
+    fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+        backend.register_table_system(ChartSkiaSystem);
+    }
+}
+```
+
+  </Tab>
+  <Tab label="Native Host Leaves">
+
+Native shells register their language-specific paint component or view for the `nv.chart` table:
+
+- **Apple (ObjC++/C++):** `nv::charts::apple::make_charts_paint_component()` (`<nv/charts/apple/plugin.h>`)
+- **Apple (SwiftUI):** `NvChartView(model:onSelect:)` (`NativeViewChartsApple`) or `NvChartPaintComponent` (`NativeViewChartsSwiftUI`)
+- **Android / Compose:** `ChartCanvasView` (`io.github.nativeview.modules.charts`) or `NvChartsComposeComponent`
+- **Windows:** `nv::charts_windows::make_charts_paint_component()` (`<nv/charts/windows/paint_component.hpp>`)
+- **Linux GTK4:** `nv::charts_gtk::make_charts_paint_component()` (`<nv/charts/gtk/paint_component.hpp>`)
+- **Linux Qt 6:** `nv::charts_qt::make_charts_paint_component()` (`<nv/charts/qt/paint_component.hpp>`)
+- **Flutter:** `NvChartTablePainter` / `NvChartPainter` (`package:nativeview_charts_flutter/nativeview_charts_flutter.dart`)
+
+  </Tab>
+</Tabs>
+
+## Interactive Selection and Events
+
+Treemap tiles and heatmap cells support selection via `ChartSelection` (`group_idx` / `item_idx` for treemaps, or `row` / `col` for heatmaps) and `ChartEvent::Select`.
+
+On hosts that emit `ChartEvent::Select` (such as Web and native interactive hosts), decode incoming events with `chart_select_event` or `decode_chart_selection`, and mirror the active selection back onto the `Chart` row with `ChartValue::with_selection` or `selected_group` / `selected_item`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_charts::{
+    chart_select_event, ChartEventBufExt, ChartSelection, ChartValue,
+};
+use nativeview_store::NodeId;
+
+fn main() {
+    // 1. Emit a ChartEvent::Select into an event batch (as a host or test harness does).
+    let mut batch = EventBatchBuf::new();
+    let clicked = ChartSelection::new(1, 2);
+    batch.push_chart_select(SurfaceId::new(1, 0), NodeId::ROOT, TimestampUs(1_000), clicked);
+
+    // 2. Decode the validated event in your event dispatcher.
+    let validated = batch.as_validated();
+    let decoded = validated
+        .iter()
+        .find_map(|ev| chart_select_event(&ev))
+        .expect("ChartEvent::Select present");
+    assert_eq!(decoded, clicked);
+
+    // 3. Store the active selection on a ChartValue row.
+    let value = ChartValue::default().with_selection(Some(decoded));
+    assert_eq!(value.selection(), Some(ChartSelection::new(1, 2)));
+}
+```
+
+On paint-only hosts (such as Desktop Skia), pass chart-local pointer coordinates directly into `hit_test_chart(&spec, width, height, x, y)` to resolve the `Option<ChartSelection>`.
+
+## Standalone & Web SVG Export
+
+You can render any `ChartSpec` to SVG without a running UI runtime:
+
+- `render_standalone_svg(&spec, &palette, width, height)` returns a self-contained `<svg ...>...</svg>` string with resolved hex/`rgba(...)` colors, safe for Markdown, reports, or email.
+- `write_web_svg_inner_with_options(&spec, title, aria_label, width, height, opts, &mut out)` writes CSP-safe inner SVG markup referencing `var(--nv-chart-*)` CSS custom properties, with optional `WebSvgOptions { interactive, selected }` attributes for keyboard and screen-reader selection.
+
+```rust
+use nativeview_charts::{
+    write_web_svg_inner_with_options, ChartColorSlot, ChartHeatmapCell, ChartSelection,
+    ChartSpec, WebSvgOptions,
+};
+
+fn main() {
+    let spec = ChartSpec::heatmap()
+        .x_labels(["Mon", "Tue"])
+        .y_labels(["API", "DB"])
+        .heatmap_cell(ChartHeatmapCell::new(0, 0, 12.0, ChartColorSlot::Series0).label("12"))
+        .heatmap_cell(ChartHeatmapCell::new(0, 1, 28.0, ChartColorSlot::Series1).label("28"))
+        .heatmap_cell(ChartHeatmapCell::new(1, 0, 7.0, ChartColorSlot::Series0).label("7"))
+        .heatmap_cell(ChartHeatmapCell::new(1, 1, 41.0, ChartColorSlot::Series2).label("41"));
+
+    let mut inner = String::new();
+    let opts = WebSvgOptions {
+        interactive: true,
+        selected: Some(ChartSelection::new(1, 1)),
+    };
+    write_web_svg_inner_with_options(
+        &spec,
+        "Error Heatmap",
+        "Service errors by day",
+        320.0,
+        180.0,
+        opts,
+        &mut inner,
+    );
+
+    assert!(inner.contains("var(--nv-chart-"));
+    assert!(inner.contains("data-selected=\"true\""));
+    assert!(inner.contains("aria-pressed=\"true\""));
+}
+```

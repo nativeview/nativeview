@@ -1,0 +1,182 @@
+---
+title: "Installation & First Player"
+description: "Add nativeview-video to your app, resolve DirectVideoClient inside a view! component, bind the VideoPlayer table, and register Web or Skia host adapters."
+order: 1
+---
+
+# Installation & First Player
+
+`nativeview-video` separates control-plane calls from layout presentation so your app crate stays pure Rust without linking OS media frameworks directly.
+
+## Adding the Crate
+
+Add `nativeview-video` to your app crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-video = { workspace = true }
+```
+
+Host binaries add the matching platform leaf crate only where they boot the renderer:
+
+- **Web (`wasm32`) host**: `nativeview-video-web`
+- **Skia external-texture host**: `nativeview-video-skia`
+- **Native desktop/mobile hosts (Apple, Android, Windows, GTK4, Qt 6)**: linked by the host target via `[package.metadata.nativeview]`
+
+<Callout kind="info">
+Keep app libraries dependent only on `nativeview-video`. The host registers the platform backend at startup, and your UI code talks to it through `DirectVideoClient`.
+</Callout>
+
+## Control Plane vs. Presentation Plane
+
+Every video player in an app uses two cooperating pieces:
+
+1. **Control plane (`DirectVideoClient`)** — resolved from `use_direct_host()`. Creates and closes sessions, sends `play` / `pause` / `seek_ms` / volume / rate commands, and queries `VideoPlaybackSnapshot`.
+2. **Presentation table (`VideoPlayer`)** — attached to a `Node` in `view!` via `table_effect`. Holds `session_id`, `fit`, `controls`, `sampling`, `poster_uri`, and `initial_src`.
+
+Keeping them separate means seeking or polling playback state never dirties the layout tree, and swapping layout fit or overlays never restarts media decoding.
+
+## Building a Player Component in `view!`
+
+Resolve `DirectVideoClient` from `use_direct_host()`, subscribe to push events with `use_direct_event`, and bind the `VideoPlayer` table onto a styled `Node`:
+
+```rust,ignore
+use std::sync::Arc;
+
+use nativeview_app::{use_direct_event, use_direct_host, DirectHostHandle};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_video::{
+    DirectVideoClient, VideoEvent, VideoPlaybackState, VideoPlayer, VideoPlayerConfig,
+    VideoResizeMode, EVENT_ENDED, EVENT_ERROR, EVENT_PROGRESS, EVENT_READY, EVENT_STATE_CHANGED,
+    NV_MOD_VIDEO_SERVICE_ID,
+};
+use nativeview_view::{component, table_effect, view, View};
+
+fn resolve_video(host: &DirectHostHandle) -> Option<DirectVideoClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` remains valid until the host unbinds the surface.
+    unsafe { DirectVideoClient::from_env(env, Arc::clone(host.local_async())) }
+}
+
+#[component]
+pub fn SimpleVideoPlayer(src: String) -> impl View {
+    let host = use_direct_host();
+    let session_id = LocalSignal::new(0u32);
+    let playing = LocalSignal::new(false);
+
+    for event_id in [
+        EVENT_READY,
+        EVENT_STATE_CHANGED,
+        EVENT_PROGRESS,
+        EVENT_ENDED,
+        EVENT_ERROR,
+    ] {
+        use_direct_event(NV_MOD_VIDEO_SERVICE_ID, event_id, move |payload| {
+            if let Some(VideoEvent::StateChanged { state, .. }) =
+                VideoEvent::read_direct(event_id, payload)
+            {
+                playing.set(state == VideoPlaybackState::Playing);
+            }
+        });
+    }
+
+    let initial_src = src.clone();
+    let player_table = table_effect(
+        move || session_id.get(),
+        move |tx, node, &sid| {
+            tx.edit::<VideoPlayer>(node)
+                .session_id(sid)
+                .fit(VideoResizeMode::Contain)
+                .controls(true)
+                .initial_src(&initial_src);
+        },
+    );
+
+    let host_start = host.clone();
+    let src_start = src.clone();
+    view! {
+        Node(style: TypedStyle::col().width_pct(100.0).gap(12.0)) {
+            Node(
+                test_id: "video-surface",
+                with: player_table,
+                style: TypedStyle::new()
+                    .width_pct(100.0)
+                    .height_px(240.0)
+                    .radius(12.0),
+            )
+            Node(
+                test_id: "btn-start",
+                on_press: move |()| {
+                    if let Some(client) = resolve_video(&host_start) {
+                        if let Ok(sid) = client.create_session(VideoPlayerConfig {
+                            source_uri: src_start.clone(),
+                            autoplay: true,
+                            muted: true,
+                            looping: false,
+                            allow_background_audio: false,
+                            volume: 1.0,
+                            playback_rate: 1.0,
+                            progress_interval_ms: 250,
+                        }) {
+                            session_id.set(sid);
+                        }
+                    }
+                },
+            ) {
+                Text(move || if playing.get() { "Playing" } else { "Load & Play" })
+            }
+        }
+    }
+}
+```
+
+<Callout kind="warning">
+Always check `client.capabilities()` before assuming playback is supported. Hosts without a media runtime (for example watchOS, or Linux builds without GStreamer / Qt Multimedia) return `supported: false` and reject `create_session` with `NvModStatus::Unsupported`.
+</Callout>
+
+## Wiring Platform Hosts
+
+### Web (`wasm32`) Host
+
+In a `wasm32` entrypoint, register both the Direct-FFI ops (`web_video`, `web_video_host_ops`, `subscribe_web_video`) and the `<video>` DOM system (`install_video_web`):
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_video_web::{
+    install_video_web, subscribe_web_video, web_video, web_video_host_ops,
+};
+
+// 1. Create the page's WebVideo backend and box its Direct-FFI ops:
+//    let video = web_video();
+//    let ops = web_video_host_ops(Arc::clone(&video));
+//
+// 2. Subscribe to push events for the mounted surface (keep the handle alive):
+//    let _sub = subscribe_web_video(&video, direct.event_sink(), surface)?;
+//
+// 3. Register VideoWebSystem on WebBackend inside OwnedHostBridge::register_web_systems:
+//    install_video_web(backend);
+```
+
+On non-`wasm32` targets, `nativeview_video_web::web_video()` transparently returns a `MemoryVideo` configured with `MediaUriSchemePolicy::Web` so web host logic can be tested natively.
+
+### Skia External-Texture Host
+
+In a Skia host that supplies decoded frames through `ExternalFrameLease`, create a shared `VideoFrameHub` and register it on `SkiaTableRegistry`:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_backend_skia::SkiaTableRegistry;
+use nativeview_video_skia::{register_video_skia, VideoFrameHub};
+
+let hub = Arc::new(VideoFrameHub::new());
+let mut registry = SkiaTableRegistry::new();
+let _source_handle = register_video_skia(&mut registry, Arc::clone(&hub));
+
+// Publish decoded frames by session_id:
+// hub.publish_session(session_id, frame_lease);
+// Evict when a session closes:
+// hub.remove_session(session_id);
+```
+
+See [Playback, Seeking & Controls](/modules/video/playback-and-controls) next to configure transport controls, rate limits, and scrubbing.

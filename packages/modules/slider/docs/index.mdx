@@ -1,0 +1,328 @@
+---
+title: "Slider (nativeview-slider)"
+description: "Continuous and stepped native range sliders (nv.slider), SliderEvent ABI, range math, cross-host policy, and opt-in layout measurement."
+order: 0
+---
+
+# Slider (`nativeview-slider`)
+
+`nativeview-slider` defines the `nv.slider` node table (`Slider`), its `SliderEvent` (`Change`, `Commit`) ABI, pure-Rust range quantization and fraction math, shared cross-host geometry and color defaults (`policy::SLIDER_POLICY`), and an opt-in intrinsic layout hook (`SliderMeasureHook`, behind `feature = "layout"`).
+
+The crate itself has zero backend or UI-kit dependencies. Most app developers use `NativeSlider` from `nativeview-ui` inside `view!` components (which writes `SliderValue` rows and wires keyboard, pointer, and AccessKit support automatically), while custom runtimes, host adapters, and headless tests use `nativeview-slider` directly.
+
+## Interactive Demo
+
+<LiveDemo id="module-slider" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-slider` to your `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-slider = { workspace = true }
+# Enable `layout` if you register `SliderMeasureHook` with `LaidOutScene`:
+# nativeview-slider = { workspace = true, features = ["layout"] }
+```
+
+Create a `Slider` node in a `NodeStore`, subscribe to `Change` and `Commit` events, and decode incoming events:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_slider::{
+    Slider, SliderEvent, SliderEventBufExt, SliderValue, quantize_slider_value,
+    slider_event_value, slider_fraction,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    SliderValue {
+        value: 50.0,
+        min: 0.0,
+        max: 100.0,
+        step: 5.0,
+        disabled: false,
+        vertical: false,
+        label: "Volume".to_owned(),
+        tint: Some(Rgba::rgb(37, 99, 235)),
+    }
+    .write(&mut tx, node);
+    tx.edit::<Slider>(node)
+        .listen(SliderEvent::Change)
+        .listen(SliderEvent::Commit);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Slider>(node).expect("slider row");
+    assert!((slider_fraction(row.value(), row.min(), row.max()) - 0.5).abs() < 1e-6);
+
+    let mut events = EventBatchBuf::new();
+    let next = quantize_slider_value(63.0, row.min(), row.max(), row.step());
+    events.push_slider_change(SurfaceId::ROOT, node, TimestampUs(100), next);
+    events.push_slider_commit(SurfaceId::ROOT, node, TimestampUs(200), next);
+
+    let validated = events.as_validated();
+    assert_eq!(
+        slider_event_value(&validated.get(0).expect("change event")),
+        Some((SliderEvent::Change, 65.0))
+    );
+    assert_eq!(
+        slider_event_value(&validated.get(1).expect("commit event")),
+        Some((SliderEvent::Commit, 65.0))
+    );
+}
+```
+
+## Capabilities
+
+- **Continuous and stepped ranges**: `min` (default `0.0`), `max` (default `100.0`), and `step` (`0.0` or non-positive for continuous; positive for grid snapping anchored at `min` with `max` always reachable).
+- **Horizontal and vertical orientation**: `vertical: bool` switches layout defaults (`160x28` horizontal vs `28x160` vertical), rendering, and platform orientation.
+- **Controlled `Change` and `Commit` events**: `SliderEvent::Change` fires while dragging or stepping; `SliderEvent::Commit` fires when the user finishes an adjustment (pointer release, key step, or accessibility increment/decrement). Values travel in `payload[0]` via `encode_slider_value` / `decode_slider_value` with zero heap allocations.
+- **Accessibility and styling**: `label` provides a fallback accessible label directly on the row; `tint: Option<Rgba>` overrides the active track fill color; `disabled` suppresses interaction and dims the control.
+- **Opt-in intrinsic sizing**: `SliderMeasureHook` (`feature = "layout"`) plugs into `LaidOutScene` with zero heap allocations, subtracts explicit `Layout` padding and `Visual` border width to avoid double padding, preserves a `20px` thumb-diameter `MinContent` floor, and defers whenever visual children are present.
+- **Shared cross-host defaults**: `policy::SLIDER_POLICY` exports geometry (`160px` length, `28px` thickness, `4px` rail, `20px` thumb) and default colors (`#2563EB` fill, `#E2E8F0` track, `#FFFFFF` thumb, `#94A3B8` border and 50% disabled tint) to Rust, C++, Swift, Java, and Dart.
+
+## Supported Platforms
+
+| Platform / Host | Native Control / Renderer | Input, Keyboard & Accessibility | Vertical Orientation & Caveats |
+| :--- | :--- | :--- | :--- |
+| **Web (DOM & SSR)** (`nativeview-slider-web`) | `<input type="range">` for standalone nodes; preserves element tag for composite nodes | `input` → `Change`, `change` → `Commit`; `keydown` calls `preventDefault()` on navigation keys when Rust handles them; syncs `aria-valuemin/max/now`, `aria-orientation`, `aria-disabled`, and fallback `aria-label` | CSS `writing-mode: vertical-lr; direction: rtl`; sets `step="any"` for continuous or non-dividing steps so `max` stays reachable; snaps back DOM `.value` on controlled drift |
+| **Skia** (`nativeview-slider-skia`) | `SliderSkiaSystem` (`skia-safe` rail, fill, thumb) | **Paint-only leaf**; pointer drag, APG keyboard navigation, and AccessKit `setnumericvalue` are handled by the runtime / `NativeSlider` layer | Supports vertical layout, horizontal-only RTL mirroring, `tint`, and `disabled` via `save_layer_alpha_f`; defers when visual children exist |
+| **macOS (AppKit)** (`nv::slider_apple`) | `NSSlider` (`NvMacSlider`) | `NSSliderRole`, VoiceOver adjustable actions emit `Change` + `Commit` | Uses `NSSlider.vertical` natively |
+| **iOS (UIKit)** (`nv::slider_apple`) | `UISlider` (`NvIosSlider` inside `NvIosSliderContainer`) | `UIAccessibilityTraitAdjustable`; VoiceOver increment/decrement emit `Change` + `Commit` | Rotates inner `UISlider` `-90°` inside a non-transformed container; forces `Commit` on touch-up for iOS fluid sliders where `tracking` can read `NO` during drags |
+| **SwiftUI** (`NativeViewSliderSwiftUI`) | SwiftUI `Slider` (`NvSliderOverlayComponent`) | Binding `set` → `Change`, `onEditingChanged(false)` → `Commit`; tvOS falls back to `ProgressView` | `.rotationEffect(.degrees(-90))` with forced LTR |
+| **Android (Views)** (`io.github.nativeview.modules.slider`) | `android.widget.SeekBar` (`NvSliderAndroidComponent`) | `onProgressChanged` → `Change`, `onStopTrackingTouch` (and non-touch user key/TalkBack steps) → `Commit`; `setKeyProgressIncrement` | `SliderHostView` rotates `SeekBar` `-90°` and remaps touch coordinates; horizontal-only RTL mirroring |
+| **Android (Jetpack Compose)** (`NvSliderComposeComponent`) | Material 3 `Slider` | `onValueChange` → `Change`, `onValueChangeFinished` → `Commit`; semantics expose `progressBarRangeInfo` and `setProgress` | Custom `.layout` before `.graphicsLayer(rotationZ = -90f)` with forced LTR so hit-testing spans the full vertical track |
+| **Windows (Win32 / Direct2D)** (`nv::slider_windows`) | Win32 `TRACKBAR_CLASSW` (`msctls_trackbar32`) + Direct2D fallback painter | `WM_HSCROLL` / `WM_VSCROLL` → `Change`, `TB_ENDTRACK` → `Commit`; accessibility action dispatches `Change` + `Commit` | Native `TBS_VERT` with inverted trackbar position and remapped <Kbd>Home</Kbd>/<Kbd>End</Kbd> to match APG; horizontal-only `WS_EX_LAYOUTRTL` |
+| **Linux (GTK4)** (`nv::slider_gtk`) | `GtkScale` (`draw_value = FALSE`) | Native `GtkRange` pointer and arrow/<Kbd>Home</Kbd>/<Kbd>End</Kbd>/<Kbd>PageUp</Kbd>/<Kbd>PageDown</Kbd> keys; deferred idle `Commit` and release detection | `gtk_orientable_set_orientation` with inverted vertical range so bottom is `min` and top is `max` |
+| **Qt Widgets** (`nv::slider_qt`) | `QSlider` (`NvSliderWidget`, range `0..10000`) | `valueChanged` → `Change`, `sliderReleased` and nav-key release → `Commit`; `QAccessible::Slider`; tint via `QPalette::Accent` | Native `QSlider::setOrientation` |
+| **Qt Quick** (`nv::slider_qt`) | `QQuickPaintedItem` (`NvQtQuickSliderItem` via `QPainter`) | **Paint-only leaf** (`setAcceptedMouseButtons(Qt::NoButton)`); sets accessibility role and orientation | Uses shared `nv::slider::compute_slider_geometry` from `cxx/` |
+| **Flutter** (`nativeview_slider_flutter`) | `Slider.adaptive` (`NvSliderFlutterOverlay`) + `NvSliderTablePainter` fallback | `onChanged` → `Change`, `onChangeEnd` → `Commit`; `Semantics` with `value`, `increasedValue`/`decreasedValue`, and increase/decrease actions | `RotatedBox(quarterTurns: 3)` with horizontal-only RTL mirroring |
+| **Headless / Tests** (`nativeview-slider`) | In-memory `NodeStore` + `LaidOutScene` | Synthetic `EventBatchBuf::push_slider_change` / `push_slider_commit` | Runs on any target with zero OS dependencies |
+
+<Callout kind="info" title="Standalone vs composite sliders">
+When a `Slider` node has no visual children (`Display::None` children are ignored), platform hosts render and measure it as a standalone native slider. If you attach visual children to build a custom-drawn slider, `SliderMeasureHook` and the native renderers defer to the children while Web still syncs ARIA attributes.
+</Callout>
+
+## Usage Recipes
+
+### Using `NativeSlider` in `view!` Components
+
+In application UI built with `nativeview-ui`, prefer `NativeSlider`. It writes the `Slider` row, registers `Change` and `Commit` listeners, handles APG keyboard shortcuts (<Kbd>ArrowLeft</Kbd>/<Kbd>ArrowRight</Kbd>, <Kbd>ArrowUp</Kbd>/<Kbd>ArrowDown</Kbd>, <Kbd>Home</Kbd>, <Kbd>End</Kbd>, <Kbd>PageUp</Kbd>, <Kbd>PageDown</Kbd>), and supports direct pointer drag on paint-only backends like Skia:
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_ui::prelude::*;
+
+#[component]
+pub fn VolumeControl() -> impl View {
+    let volume = use_signal(|| 50.0_f64);
+    let committed = use_signal(|| 50.0_f64);
+
+    view! {
+        <NativeSlider
+            value={volume}
+            min={0.0}
+            max={100.0}
+            step={5.0}
+            label="Master volume"
+            tint={ColorRgba::rgb(37, 99, 235)}
+            on_change={move |v| volume.set(v)}
+            on_commit={move |v| committed.set(v)}
+        />
+    }
+}
+```
+
+Pass `orientation={Orientation::Vertical}` for a vertical fader, `disabled={true}` to block input, or `nv_style={...}` (`TypedStyle`) to override width, height, or margins (Web base slider styles live in `@layer nv-base`, strictly below user `@layer nv-s` rules).
+
+### Continuous, Stepped, and Safe Range Math
+
+All range math in `nativeview-slider` is pure Rust and safe against `NaN`, infinities, inverted bounds (`min > max`), zero-span ranges, and `-0.0`.
+
+- `step <= 0.0` (or `NaN`) means **continuous** (clamped to `[min, max]` without snapping).
+- `step > 0.0` snaps to the grid `min + k * step`, and `max` stays reachable even when `(max - min)` is not an integer multiple of `step`.
+
+```rust
+use nativeview_slider::{
+    decode_slider_value, encode_slider_value, normalize_slider_bounds,
+    quantize_slider_value, slider_fraction,
+};
+
+fn main() {
+    // Continuous: clamps without snapping
+    assert_eq!(quantize_slider_value(12.34, 0.0, 100.0, 0.0), 12.34);
+
+    // Stepped with non-dividing range (0..=10, step 3): snaps to 9.0 or 10.0
+    assert_eq!(quantize_slider_value(9.4, 0.0, 10.0, 3.0), 9.0);
+    assert_eq!(quantize_slider_value(9.6, 0.0, 10.0, 3.0), 10.0);
+
+    // Inverted bounds normalize cleanly
+    assert_eq!(normalize_slider_bounds(100.0, 0.0), (0.0, 100.0));
+    assert!((slider_fraction(25.0, 100.0, 0.0) - 0.25).abs() < 1e-6);
+
+    // Inline f32 payload codec canonicalizes -0.0 and rejects non-finite values
+    assert_eq!(encode_slider_value(-0.0), 0.0_f32.to_bits());
+    assert_eq!(decode_slider_value(encode_slider_value(42.5)), Some(42.5));
+    assert_eq!(decode_slider_value(encode_slider_value(f32::NAN)), None);
+}
+```
+
+### Opt-In Intrinsic Layout Measurement (`feature = "layout"`)
+
+Register `SliderMeasureHook` on `LaidOutScene` so standalone `Slider` nodes resolve their default size (`160x28` horizontal, `28x160` vertical) without requiring explicit `Layout` width/height:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_slider::policy::{slider_default_length, slider_thickness};
+use nativeview_slider::{Slider, SliderMeasureHook};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let horiz = tx.create();
+    let vert = tx.create();
+    tx.set_children(NodeId::ROOT, &[horiz, vert]);
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(400.0))
+        .height(Length::points(400.0))
+        .align_items(AlignItems::FlexStart);
+    tx.edit::<Slider>(horiz).value(50.0).label("Volume");
+    tx.edit::<Slider>(vert).value(25.0).vertical(true);
+    tx.commit_into(&mut changes);
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 400.0, height: 400.0, scale_factor: 1.0 });
+    scene.register_measure_hook(Slider::slot(), Arc::new(SliderMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let h = scene.layout_of(horiz).expect("horizontal slider layout");
+    let v = scene.layout_of(vert).expect("vertical slider layout");
+    assert!((h.width - slider_default_length()).abs() < 0.01);
+    assert!((h.height - slider_thickness()).abs() < 0.01);
+    assert!((v.width - slider_thickness()).abs() < 0.01);
+    assert!((v.height - slider_default_length()).abs() < 0.01);
+}
+```
+
+### Registering Platform Leaves in Custom Hosts
+
+Standard Native View Engine shells register slider leaves automatically via `[package.metadata.nativeview.component]`. If you assemble a custom host manually, register the matching leaf:
+
+<Tabs default="Web">
+  <Tab label="Web">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+let mut registry = WebTableRegistry::new();
+nativeview_slider_web::register(&mut registry);
+```
+
+  </Tab>
+  <Tab label="Skia">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+
+let mut registry = SkiaTableRegistry::new();
+nativeview_slider_skia::register(&mut registry);
+```
+
+  </Tab>
+  <Tab label="C++ Hosts (Apple / GTK / Qt / Windows)">
+
+```cpp
+// Apple (AppKit / UIKit): <nv/slider/apple/plugin.h>
+auto apple_slider = nv::slider::apple::make_slider_view_component();
+
+// GTK4: <nv/slider/gtk/component.hpp>
+auto gtk_slider = nv::slider_gtk::make_slider_component();
+
+// Qt (Widgets + Quick bundle): <nv/slider/qt/component.hpp>
+auto qt_slider = nv::slider_qt::make_slider_component();
+
+// Windows (Direct2D paint + Win32 TRACKBAR_CLASSW bundle): <nv/slider/windows/component.hpp>
+auto win_slider = nv::slider_windows::make_slider_component();
+```
+
+  </Tab>
+  <Tab label="Android / Compose / Flutter / SwiftUI">
+
+- **Android Views**: register `NvSliderAndroidComponent` (`io.github.nativeview.modules.slider`).
+- **Jetpack Compose**: register `NvSliderComposeComponent` (`io.github.nativeview.modules.slider.compose`).
+- **SwiftUI**: register `NvSliderOverlayComponent` (`NativeViewSliderSwiftUI`).
+- **Flutter**: register `NvSliderFlutterOverlay` (and optionally `NvSliderTablePainter`) from `package:nativeview_slider_flutter/nativeview_slider_flutter.dart`.
+
+  </Tab>
+</Tabs>
+
+## Testing
+
+Because `nativeview-slider` has no OS dependencies, you can test state transitions, `Change` vs `Commit` event handling, quantization edge cases, and layout sizing directly in `cargo test`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_slider::{
+    Slider, SliderEvent, SliderEventBufExt, quantize_slider_value, slider_event_value,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn apply_slider_events(store: &mut NodeStore, events: &EventBatchBuf) -> Option<f32> {
+    let mut committed = None;
+    let validated = events.as_validated();
+    for i in 0..validated.len() {
+        let Some(ev) = validated.get(i) else { continue };
+        let Some((kind, raw)) = slider_event_value(&ev) else { continue };
+        let Some(row) = store.try_row::<Slider>(ev.node()) else { continue };
+        if row.disabled() {
+            continue;
+        }
+        let next = quantize_slider_value(raw, row.min(), row.max(), row.step());
+        let mut tx = store.tx();
+        tx.edit::<Slider>(ev.node()).value(next);
+        tx.commit_into(&mut ChangeSet::default());
+        if kind == SliderEvent::Commit {
+            committed = Some(next);
+        }
+    }
+    committed
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let slider = tx.create();
+    tx.set_children(NodeId::ROOT, &[slider]);
+    tx.edit::<Slider>(slider).min(0.0).max(10.0).step(2.5).value(0.0);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_slider_change(SurfaceId::ROOT, slider, TimestampUs(1), 4.0);
+    batch.push_slider_commit(SurfaceId::ROOT, slider, TimestampUs(2), 7.2);
+
+    let committed = apply_slider_events(&mut store, &batch);
+    assert_eq!(committed, Some(7.5));
+    assert_eq!(store.try_row::<Slider>(slider).expect("row").value(), 7.5);
+}
+```
+
+## Troubleshooting
+
+- **Slider snaps back on Web when dragging**: `Slider` is controlled. If your app does not update `Slider::value` in response to `SliderEvent::Change` (or forgets `.listen(SliderEvent::Change)`), `nativeview-slider-web` snaps the DOM `<input>` value back to the store value on the next commit.
+- **`max` cannot be reached on a stepped slider**: Use `quantize_slider_value` when applying updates. For non-dividing steps (such as `0..=10` with `step = 3`), `quantize_slider_value` snaps values closer to `max` than the last grid stop directly to `max`, and the Web leaf emits `step="any"` so the browser does not block `max`.
+- **Slider does not paint or collapses when children are attached**: Adding any visible child (anything other than `Display::None`) turns the node into a composite slider; `SliderMeasureHook` returns `None` and native leaves defer rendering to the children. Remove visual children if you want the native control.
+- **No pointer drag on Skia or Qt Quick**: `nativeview-slider-skia` and `NvQtQuickSliderItem` are paint-only leaves. Use `NativeSlider` from `nativeview-ui` (or wire pointer/keyboard input in your custom runtime) to emit `SliderEvent::Change` and `SliderEvent::Commit`.
+- **Inverted `min` / `max` or `NaN` values**: `normalize_slider_bounds` swaps inverted bounds and maps non-finite bounds to `(0.0, 0.0)`, and `decode_slider_value` returns `None` for `NaN`/infinities. Check that `min < max` if a slider appears immobile (zero-span ranges disable interaction on native hosts).

@@ -3,7 +3,7 @@ name = "nativeview-camera"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV cross-platform camera module: Direct-FFI control-plane spec (0x0019), slim CameraPreviewTable, format negotiation, orientation policy, and zero-copy NvVideoFrame leases"
+description = "Cross-platform camera module for Native View Engine: live preview, photo/video/snapshot capture, optical and 3A controls, OS video effects, frame processing, and headless testing"
 publish = false
 
 [features]

@@ -1,0 +1,123 @@
+---
+title: "Built-in Presets & Uniforms"
+description: "Configure the 5 built-in ShaderPreset effects, build canonical ShaderUniforms buffers, and read uniform values with zero heap allocations."
+order: 1
+---
+
+# Built-in Presets & Uniforms
+
+`nativeview-shader` ships 5 built-in fragment presets (`ShaderPreset::BUILTINS`). Every preset is compiled from a single WESL source in `packages/modules/shader/shaders/` to all 6 GPU targets and mirrored in the CPU reference evaluator so optional uniforms resolve to identical defaults everywhere.
+
+## Built-in Presets Reference
+
+| Preset | Token (`as_str()`) | Uniforms & Defaults |
+| :--- | :--- | :--- |
+| `ShaderPreset::MeshGradient` | `"mesh-gradient"` | `uColorA` (`rgb(37, 99, 235)`), `uColorB` (`rgb(124, 58, 237)`), `uColorC` (`rgb(14, 165, 233)`), `uColorD` (`rgb(236, 72, 153)`), `uSpeed` (`1.0`) |
+| `ShaderPreset::AuroraGlow` | `"aurora-glow"` | `uPrimary` (`rgb(34, 211, 238)`), `uSecondary` (`rgb(168, 85, 247)`), `uBackground` (`rgb(9, 13, 28)`), `uIntensity` (`0.85`), `uSpeed` (`1.0`) |
+| `ShaderPreset::RippleWave` | `"ripple-wave"` | `uColorA` (`rgb(15, 23, 42)`), `uColorB` (`rgb(56, 189, 248)`), `uCenter` (`[0.5, 0.5]`), `uFrequency` (`18.0`), `uAmplitude` (`0.65`), `uSpeed` (`2.5`) |
+| `ShaderPreset::NoiseGrain` | `"noise-grain"` | `uTint` (`rgb(226, 232, 240)`), `uBackground` (`rgb(24, 24, 32)`), `uAmount` (`0.28`), `uScale` (`64.0`) |
+| `ShaderPreset::ChromaticGlass` | `"chromatic-glass"` | `uTint` (`rgb(30, 41, 59)`), `uDispersion` (`0.25`), `uIntensity` (`0.75`), `uSpeed` (`1.0`) |
+| `ShaderPreset::Custom` | `"custom"` | No built-in defaults; attach a `ShaderSource` via `ShaderView::custom(...)`. |
+
+You can inspect any preset's default declarations at runtime via `ShaderPreset::default_uniforms()`:
+
+```rust
+use nativeview_shader::ShaderPreset;
+
+fn main() {
+    assert_eq!(ShaderPreset::BUILTINS.len(), 5);
+    assert_eq!(ShaderPreset::AuroraGlow.as_str(), "aurora-glow");
+    assert!(ShaderPreset::AuroraGlow.is_builtin());
+    assert!(!ShaderPreset::Custom.is_builtin());
+
+    let defaults = ShaderPreset::RippleWave.default_uniforms();
+    assert!(defaults.iter().any(|d| d.name == "uFrequency"));
+    assert!(ShaderPreset::Custom.default_uniforms().is_empty());
+}
+```
+
+## Building `ShaderUniforms`
+
+`ShaderUniforms` stores up to `MAX_SHADER_UNIFORMS` (`32`) typed entries sorted canonically by `(UniformNameHash, name)`. Supported variants in `ShaderUniformValue` are:
+
+- `Float(f32)` — scalar 32-bit float
+- `Vec2([f32; 2])`, `Vec3([f32; 3])`, `Vec4([f32; 4])` — float vectors
+- `Color(ColorRgba)` — 8-bit sRGB RGBA bound as normalized `vec4` in `[0.0, 1.0]` (`color_to_f32`)
+- `Int(i32)` — signed 32-bit integer
+
+All float lanes are sanitized on insert via `sanitize_f32`: `NaN`, `±Inf`, and `-0.0` become `+0.0` so content hashing and deduplication stay deterministic across hosts.
+
+Use fluent `with_*` builders for static uniform names, or `try_with_*` / `set` when names come from user data or configuration:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_shader::{
+    ShaderUniformValue, ShaderUniforms, is_valid_uniform_name, sanitize_f32,
+};
+
+fn main() {
+    let uniforms = ShaderUniforms::new()
+        .with_color("uColorA", ColorRgba::rgb(15, 23, 42))
+        .with_color("uColorB", ColorRgba::rgb(56, 189, 248))
+        .with_vec2("uCenter", [0.25, 0.75])
+        .with_float("uFrequency", 24.0)
+        .with_int("uMode", 2);
+
+    assert_eq!(uniforms.len(), 5);
+    assert_eq!(uniforms.get("uFrequency"), Some(ShaderUniformValue::Float(24.0)));
+
+    // Non-finite floats and -0.0 canonicalize to +0.0.
+    assert_eq!(sanitize_f32(f32::NAN).to_bits(), 0.0_f32.to_bits());
+    assert_eq!(sanitize_f32(-0.0).to_bits(), 0.0_f32.to_bits());
+
+    // Fallible insertion rejects invalid identifiers (must match [A-Za-z_][A-Za-z0-9_]*).
+    assert!(is_valid_uniform_name("u_speed_2"));
+    assert!(!is_valid_uniform_name("2invalid"));
+    assert!(ShaderUniforms::new().try_with_float("bad-name", 1.0).is_none());
+}
+```
+
+<Callout kind="warning" title="Debug assertion on invalid uniform names">
+  The infallible builders (`with_float`, `with_color`, `ShaderView::uniform_float`, etc.) trigger a `debug_assert!` when a name fails `is_valid_uniform_name` or exceeds `MAX_SHADER_UNIFORMS` (`32`). Use `try_with_*`, `ShaderView::try_uniform`, or `ShaderUniforms::set` whenever uniform names are dynamic.
+</Callout>
+
+## Zero-Allocation Reads with `ShaderUniformsView`
+
+When `ShaderUniforms` is interned into a `NodeStore`, `store.resource::<ShaderUniforms>(row.uniforms())` returns a `ShaderUniformsView<'_>` borrowed directly from the validated flat word slab.
+
+For hot-path lookups, precompute `UniformNameHash::of("uSpeed")` at compile time (or reuse the exported preset constants `U_COLOR_A`, `U_SPEED`, `U_CENTER`, `U_INTENSITY`, etc.) and use `get_by_hash_and_name` or the `*_by_hash_or` helpers:
+
+```rust
+use nativeview_shader::{
+    Shader, ShaderPreset, ShaderUniformValue, ShaderUniforms, ShaderView, U_SPEED, UniformNameHash,
+};
+use nativeview_store::{ChangeSet, NodeStore};
+
+const U_CUSTOM_GAIN: UniformNameHash = UniformNameHash::of("uCustomGain");
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::preset(ShaderPreset::AuroraGlow)
+        .uniform_float("uSpeed", 1.5)
+        .uniform_float("uCustomGain", 0.75)
+        .create(&mut tx);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Shader>(node).expect("shader row");
+    let view = store
+        .resource::<ShaderUniforms>(row.uniforms())
+        .expect("uniforms view");
+
+    assert_eq!(view.len(), 2);
+    assert_eq!(view.float_by_hash_or(U_SPEED, 1.0), 1.5);
+    assert_eq!(
+        view.get_by_hash_and_name(U_CUSTOM_GAIN, "uCustomGain"),
+        Some(ShaderUniformValue::Float(0.75))
+    );
+
+    // Iterating entries yields borrowed names directly from the flat buffer.
+    let names: Vec<&str> = view.iter().map(|entry| entry.name).collect();
+    assert_eq!(names.len(), 2);
+}
+```

@@ -1,0 +1,133 @@
+---
+title: "Installation & Extraction"
+description: "Add nativeview-document-extract, choose pure-Rust vs native Apple OCR, configure ExtractOptions, handle ExtractError, and display results in UI."
+order: 1
+---
+
+# Installation & Extraction
+
+## Cargo Setup
+
+Add `nativeview-document-extract` to your crate's `Cargo.toml`. Leave default features empty for pure-Rust extraction on every target, or enable `native` in a desktop/iOS host binary that should link Apple `PDFKit` and `Vision`:
+
+```toml
+[dependencies]
+# Pure-Rust extraction (all targets, including wasm32 and app dylibs)
+nativeview-document-extract = { workspace = true }
+
+# Or enable Apple PDFKit + Vision OCR in a native host binary:
+# nativeview-document-extract = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Keep feature native off in hot-reloadable app dylibs">
+  Enabling `native` links Apple `PDFKit`, `Vision`, `ImageIO`, `CoreGraphics`, and `Foundation`. Leave `native` disabled in dynamically loaded app crates and `wasm32` targets so only host binaries that need OS OCR link those frameworks.
+</Callout>
+
+## Reading from Disk vs. In-Memory Buffers
+
+- **`extract_file(path, &opts)`** checks `std::fs::metadata(path)?.len()` against `opts.max_file_bytes` before allocating a buffer, reads the file, and extracts text using the file's basename as `ExtractedDocument::name`.
+- **`extract_bytes(name, bytes, &opts)`** extracts directly from a byte slice—use it for network payloads, dropped files, or `wasm32` targets where `std::fs` is unavailable.
+- **`extract_bytes_with_ocr(name, bytes, &opts, ocr)`** lets you inject any `&dyn DocumentOcrBackend` (for example `MemoryOcrBackend` in tests or a custom OCR provider).
+
+```rust
+use nativeview_document_extract::{extract_bytes, ExtractError, ExtractOptions};
+
+fn main() -> Result<(), ExtractError> {
+    let opts = ExtractOptions {
+        max_file_bytes: 8 * 1024 * 1024, // 8 MiB input cap
+        max_output_chars: 100_000,       // truncate safely at 100k chars
+        ocr_languages: vec!["en-US".into(), "de-DE".into()],
+        enable_ocr: true,
+    };
+
+    let md = b"# Release Notes\n\n- Fixed DOCX table cells.\n";
+    let doc = extract_bytes("notes.md", md, &opts)?;
+
+    assert_eq!(doc.kind.label(), "MD");
+    assert_eq!(doc.mime, "text/markdown");
+    assert!(doc.text.contains("Fixed DOCX table cells."));
+    assert!(doc.warnings.is_empty());
+    Ok(())
+}
+```
+
+### Configuring `ExtractOptions`
+
+| Field | Default | Behavior |
+| :--- | :--- | :--- |
+| `max_file_bytes` | `DEFAULT_MAX_FILE_BYTES` (32 MiB) | Inputs larger than this fail with `ExtractError::FileTooLarge`. Set to `0` to disable the byte cap. |
+| `max_output_chars` | `DEFAULT_MAX_OUTPUT_CHARS` (500,000) | Output longer than this is truncated at a UTF-8 `char` boundary and sets `doc.truncated = true`. Set to `0` to disable truncation. |
+| `ocr_languages` | `["de-DE", "en-US"]` | Preferred BCP-47 language tags in priority order passed to the OCR backend. |
+| `enable_ocr` | `true` | Enables OCR fallback on scanned PDF pages and image files. When `false`, images return `ExtractError::UnsupportedFormat`. |
+
+## Handling Errors
+
+`ExtractError` separates user-correctable problems (oversized files, unsupported formats) from corrupted inputs and decompression safety rejections:
+
+```rust
+use nativeview_document_extract::{extract_bytes, ExtractError, ExtractOptions};
+
+fn summarize_extraction(name: &str, bytes: &[u8]) -> String {
+    match extract_bytes(name, bytes, &ExtractOptions::default()) {
+        Ok(doc) => {
+            let suffix = if doc.truncated { " (truncated)" } else { "" };
+            format!("[{}] {} chars{}", doc.kind.label(), doc.text.chars().count(), suffix)
+        }
+        Err(ExtractError::FileTooLarge { size_bytes, limit_bytes }) => {
+            format!("File is {size_bytes} bytes; maximum allowed is {limit_bytes} bytes.")
+        }
+        Err(ExtractError::UnsupportedFormat(msg)) => {
+            format!("Cannot extract text from {name}: {msg}")
+        }
+        Err(ExtractError::ZipBomb(_)) => {
+            "Rejected archive: exceeded decompression safety limits.".into()
+        }
+        Err(ExtractError::MalformedArchive(_) | ExtractError::MalformedDocument(_)) => {
+            format!("{name} appears to be damaged or unreadable.")
+        }
+        Err(ExtractError::OcrFailed(msg)) => format!("OCR failed: {msg}"),
+        Err(ExtractError::Io(err)) => format!("Could not read file: {err}"),
+        Err(ExtractError::InvalidArgument(msg)) => format!("Invalid options: {msg}"),
+    }
+}
+
+fn main() {
+    let msg = summarize_extraction("blob.bin", &[0x00, 0x01, 0x02, 0x03]);
+    assert!(msg.starts_with("Cannot extract text from blob.bin:"));
+}
+```
+
+## Wiring into `nativeview-view` and `wasm32`
+
+On desktop and mobile targets, read a picked file path from disk on a worker thread; on `wasm32`, pass the uploaded `Vec<u8>` directly to `extract_bytes`. Once you have an `ExtractedDocument`, render its badge (`doc.kind.label()`), page count, warnings, and text preview with `view!` and `TypedStyle`:
+
+```rust,ignore
+use nativeview_document_extract::{extract_bytes, ExtractOptions, ExtractedDocument};
+use nativeview_view::{view, TypedStyle};
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_document(path: &std::path::Path) -> Result<ExtractedDocument, nativeview_document_extract::ExtractError> {
+    nativeview_document_extract::extract_file(path, &ExtractOptions::default())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_document_bytes(name: &str, bytes: &[u8]) -> Result<ExtractedDocument, nativeview_document_extract::ExtractError> {
+    extract_bytes(name, bytes, &ExtractOptions::default())
+}
+
+fn document_preview_card(doc: &ExtractedDocument) -> nativeview_view::VNode {
+    let badge_text = match doc.page_count {
+        Some(pages) => format!("{} · {} pages", doc.kind.label(), pages),
+        None => doc.kind.label().to_owned(),
+    };
+    let preview: String = doc.text.chars().take(400).collect();
+
+    view! {
+        <View style={TypedStyle::default()}>
+            <Text>{badge_text}</Text>
+            <Text>{doc.name.clone()}</Text>
+            <Text>{preview}</Text>
+        </View>
+    }
+}
+```

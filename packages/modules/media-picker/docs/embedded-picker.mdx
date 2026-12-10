@@ -6,34 +6,113 @@ order: 2
 
 # Embedded Inline Picker
 
-Tier 2 lets you embed the OS photo picker directly inside your own sheet, drawer, or popover rather than presenting a full-screen modal. Your app retains control over chrome, detents, tabs, and shared-element transitions while the OS renders the photo grid out-of-process with zero photo-library permissions.
+Tier 2 embeds the OS photo picker directly inside your own sheet, drawer, or popover rather than presenting a full-screen modal. Your app retains control over chrome, detents, tabs, and shared-element transitions while the OS renders the photo grid out-of-process with zero photo-library permissions.
+
+<Callout kind="info">
+Always check `capabilities().supports_embedded_picker` before calling `open_embedded`. On platforms where it is `false` (macOS, Windows, Linux, iOS 16, Android 13 and earlier), `open_embedded` returns `Err(NvModStatus::Unsupported)` and your UI should fall back to Tier 1 `pick_media`.
+</Callout>
 
 ## Lifecycle
 
-1. Call `open_embedded(EmbeddedPickerOptions)` to create a host session and obtain a non-zero `picker_id: u32`.
-2. Attach the `MediaPicker` (`nv.media_picker`) presentation table to a `view!` container node with that `picker_id`, `border_radius_dp`, and `interactive: true`.
-3. Receive live selection updates via `MediaPickerEvent::SelectionChanged { picker_id, items }`.
-4. Update selection limits or deselect individual assets (for example when the user taps an `×` chip in your composer) via `update_embedded` and `deselect_items`.
-5. Call `close_embedded(picker_id)` when the sheet or popover closes.
+<Steps>
+  <Step title="Open an embedded session">
+    Call `open_embedded(EmbeddedPickerOptions)` to create a surface-owned host session and obtain a non-zero `picker_id: u32`.
+  </Step>
+  <Step title="Bind the MediaPicker table to a view node">
+    Attach the `MediaPicker` (`nv.media_picker`) presentation table to a `view!` container node with that `picker_id`, `border_radius_dp`, and `interactive: true`.
+  </Step>
+  <Step title="React to live selection and close events">
+    Handle push events (`MediaPickerSelectionChangedEvent`, `MediaPickerEmbeddedClosedEvent`, and `MediaPickerErrorEvent`, discriminated by `MediaPickerEventKind`) to update your composer bar and close state.
+  </Step>
+  <Step title="Update limits or deselect items">
+    Call `update_embedded(picker_id, opts)` to adjust selection caps or accent colors, and `deselect_items(picker_id, asset_ids)` when the user removes a thumbnail chip from your composer.
+  </Step>
+  <Step title="Close the session">
+    Call `close_embedded(picker_id)` when the sheet or popover closes so the host releases the out-of-process view controller or `SurfaceView`.
+  </Step>
+</Steps>
+
+## Opening, Updating, and Closing a Session
 
 ```rust
-use nativeview_media_picker::{EmbeddedPickerOptions, MediaFilter, MediaPicker, MediaPickerClient};
-use nativeview_view::{table_effect, view, View};
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_media_picker::{
+    box_media_picker_host_ops, DirectMediaPickerClient, EmbeddedPickerOptions, MediaFilter,
+    MediaKind, MemoryMediaPicker, PickedMedia,
+};
 
-fn open_inline_session(client: &MediaPickerClient) -> u32 {
-    client
-        .open_embedded(EmbeddedPickerOptions {
-            filter: MediaFilter::ImagesAndVideos,
-            max_selection: 10,
-            ordered_selection: true,
-            continuous_selection: true,
-            show_search_bar: false,
-            show_albums: true,
-            accent_color_rgba: 0x0A84FFFF,
-            preselected_asset_ids: Vec::new(),
-        })
-        .expect("open_embedded")
-}
+let host = Arc::new(MemoryMediaPicker::new());
+let ops = box_media_picker_host_ops(host.clone());
+let client = DirectMediaPickerClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+
+let opts = EmbeddedPickerOptions {
+    filter: MediaFilter::ImagesAndVideos,
+    max_selection: 10,
+    ordered_selection: true,
+    continuous_selection: true,
+    show_search_bar: false,
+    show_albums: true,
+    accent_color_rgba: 0x0A84_FFFF,
+    preselected_asset_ids: Vec::new(),
+};
+let picker_id = client.open_embedded(opts.clone()).expect("open_embedded");
+assert_ne!(picker_id, 0);
+
+// Simulate a user tapping two photos in the inline grid.
+host.simulate_selection(
+    picker_id,
+    vec![
+        PickedMedia {
+            asset_id: "a1".into(),
+            uri_or_path: "file:///tmp/a1.jpg".into(),
+            mime_type: "image/jpeg".into(),
+            kind: MediaKind::Image,
+            width: 1600,
+            height: 1200,
+            duration_ms: 0,
+            file_size_bytes: 180_000,
+            thumbnail_uri: None,
+        },
+        PickedMedia {
+            asset_id: "a2".into(),
+            uri_or_path: "file:///tmp/a2.jpg".into(),
+            mime_type: "image/jpeg".into(),
+            kind: MediaKind::Image,
+            width: 1920,
+            height: 1080,
+            duration_ms: 0,
+            file_size_bytes: 210_000,
+            thumbnail_uri: None,
+        },
+    ],
+)
+.expect("simulate_selection");
+
+// Remove "a1" when the user taps the close badge on a composer chip.
+client
+    .deselect_items(picker_id, vec!["a1".into()])
+    .expect("deselect_items");
+assert_eq!(host.session_snapshot(picker_id).unwrap().selected.len(), 1);
+
+// Lower the selection cap dynamically.
+let mut narrower = opts;
+narrower.max_selection = 5;
+client
+    .update_embedded(picker_id, narrower)
+    .expect("update_embedded");
+
+client.close_embedded(picker_id).expect("close_embedded");
+```
+
+## Binding the `MediaPicker` Presentation Table
+
+`MediaPicker` (`nv.media_picker`) carries only presentation properties (`picker_id`, `border_radius_dp`, `interactive`). In a `view!` component, write it through `table_effect`:
+
+```rust,ignore
+use nativeview_media_picker::MediaPicker;
+use nativeview_view::{table_effect, view, View};
 
 fn embedded_grid_node(picker_id: u32) -> impl View {
     view! {
@@ -52,13 +131,40 @@ fn embedded_grid_node(picker_id: u32) -> impl View {
 }
 ```
 
+At the `NodeStore` layer, the same table row can be written and read directly without heap allocations:
+
+```rust
+use nativeview_media_picker::MediaPicker;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let node = tx.create();
+tx.set_children(NodeId::ROOT, &[node]);
+tx.edit::<MediaPicker>(node)
+    .picker_id(42)
+    .border_radius_dp(18.0)
+    .interactive(true);
+let mut changes = ChangeSet::default();
+tx.commit_into(&mut changes);
+
+let row = store.try_row::<MediaPicker>(node).expect("MediaPicker row");
+assert_eq!(row.picker_id(), 42);
+assert_eq!(row.border_radius_dp(), 18.0);
+assert!(row.interactive());
+```
+
+## Synchronizing Deselection & Close Reasons
+
+- **Continuous deselection**: When a user removes a previously picked thumbnail from your composer bar, call `deselect_items(picker_id, vec![asset_id])`. On iOS 17+ this invokes `deselectAssetsWithIdentifiers:` on the live `PHPickerViewController`, and on Android 14+/15+ it invokes `requestRevokeUriPermission` on the live `EmbeddedPhotoPickerSession`, updating the grid checkmarks immediately.
+- **Close reasons**: `EmbeddedCloseReason` distinguishes why an inline session ended:
+  - `EmbeddedCloseReason::Programmatic` — your app called `close_embedded`.
+  - `EmbeddedCloseReason::UserDismissed` — the user dismissed the picker inside OS chrome.
+  - `EmbeddedCloseReason::HostDetached` — the host surface tore down or the OS reclaimed the out-of-process session.
+
 ## Platform Behavior
 
-- **iOS 17+**: Mounts an out-of-process `PHPickerViewController` configured with `.continuous` (or `.continuousAndOrdered`) selection, `edgesWithoutContentMargins = .all`, and proper UIKit child view-controller containment inside `NvAppleMediaPickerContainer`.
+- **iOS 17+**: Mounts an out-of-process `PHPickerViewController` configured with `.continuous` (or `.continuousAndOrdered`) selection, `edgesWithoutContentMargins = .all`, and UIKit child view-controller containment inside `NvAppleMediaPickerContainer`.
 - **Android 14+/15+**: Tracks sessions in `EmbeddedPhotoPickerRegistry` for `SurfaceView`-backed `EmbeddedPhotoPickerProvider` mounting, isolated per surface token.
-- **Flutter**: `NativeMediaPickerView` mounts `UiKitView` on iOS and `AndroidView` on Android keyed by `ValueKey<int>(pickerId)`, falling back to a rounded placeholder widget when unbound or on desktop/web.
-- **Web & Skia**: Renders a rounded dropzone container (`dragover`, `drop`, and `click` on Web) that feeds selected files into the same `SelectionChanged` event stream.
-
-## Synchronizing Deselection
-
-When a user removes a previously picked thumbnail from your composer bar, call `deselect_items(picker_id, vec![asset_id])`. On iOS 17+ this invokes `deselectAssetsWithIdentifiers:` on the live `PHPickerViewController` so the checkmark badge updates immediately in the grid.
+- **Flutter**: `NativeMediaPickerView` mounts `UiKitView` on iOS and `AndroidView` on Android keyed by `ValueKey<int>(pickerId)`, falling back to `fallbackBuilder` (or a default dropzone prompt) when unbound or on desktop/web.
+- **Web & Skia**: Renders a rounded dropzone container (`dragover`, `drop`, and `click` on Web; dashed rounded surface or custom `MediaPickerSkiaPainter` on Skia) wired into the same selection flow.

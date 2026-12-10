@@ -1,0 +1,140 @@
+---
+title: "Getting Started"
+description: "Install nativeview-button, register backend adapters, create Button and Pressable nodes, and use them from view!."
+order: 1
+---
+
+# Getting Started
+
+This guide covers installing `nativeview-button`, writing `Button` and `Pressable` rows, registering host adapters, and using the higher-level `view!` components from `nativeview-ui`.
+
+## Installation
+
+<Steps>
+<Step title="Add nativeview-button to Cargo.toml">
+
+Add the core schema crate. Enable the optional `layout` feature if you register `ButtonMeasureHook` on `LaidOutScene`.
+
+```toml
+[dependencies]
+nativeview-button = { version = "0.1", features = ["layout"] }
+```
+
+</Step>
+<Step title="Add platform adapter crates where needed">
+
+If you embed the Web or Skia backends directly, add their leaf adapter crates:
+
+```toml
+[dependencies]
+nativeview-button-web = "0.1"
+nativeview-button-skia = "0.1"
+```
+
+</Step>
+<Step title="Register the adapters at startup">
+
+Register `nativeview_button_web::register`, `nativeview_button_skia::register`, and `ButtonMeasureHook` once when initializing your backend or `LaidOutScene` (see [Testing & Platform Behavior](/modules/button/testing-and-platforms)).
+
+</Step>
+</Steps>
+
+## Writing `Button` and `Pressable` Nodes
+
+You can populate a node either by writing a full value struct (`ButtonValue` / `PressableValue`) or by editing individual fields on a transaction (`tx.edit::<Button>(node)`). Unset fields take their table defaults (`ButtonVariant::Primary`, `ButtonSize::Md`, `ButtonRole::Button`, `disabled: false`, `loading: false`, `tint: None`).
+
+```rust
+use nativeview_button::{Button, ButtonRole, ButtonSize, ButtonVariant, Pressable};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (delete_btn, action_row) = {
+        let mut tx = store.tx();
+        let delete_btn = tx.create();
+        let action_row = tx.create();
+        tx.set_children(NodeId::ROOT, &[delete_btn, action_row]);
+
+        tx.edit::<Button>(delete_btn)
+            .label("Delete account")
+            .variant(ButtonVariant::Destructive)
+            .size(ButtonSize::Lg);
+
+        tx.edit::<Pressable>(action_row).role(ButtonRole::Button);
+        tx.commit_into(&mut changes);
+        (delete_btn, action_row)
+    };
+
+    let btn = store.try_row::<Button>(delete_btn).expect("button row");
+    assert_eq!(btn.label(), "Delete account");
+    assert_eq!(btn.variant(), ButtonVariant::Destructive);
+    assert_eq!(btn.size(), ButtonSize::Lg);
+    assert_eq!(btn.role(), ButtonRole::Button);
+    assert!(!btn.disabled());
+    assert!(!btn.loading());
+    assert_eq!(btn.tint(), None);
+
+    let press = store.try_row::<Pressable>(action_row).expect("pressable row");
+    assert_eq!(press.role(), ButtonRole::Button);
+    assert!(!press.disabled());
+}
+```
+
+## Using `NativeButton` and `Pressable` in `view!`
+
+Most applications build UI declaratively with `nativeview-ui` and `nativeview-view`. `NativeButton` emits a child-free node carrying `nv.button`, and `Pressable` wraps arbitrary children with `nv.pressable` semantics and keyboard activation:
+
+```rust,ignore
+use nativeview_reactive::signal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::{ButtonRole, ButtonSize, ButtonVariant, NativeButton, Pressable};
+use nativeview_view::view;
+
+pub fn Toolbar() -> impl nativeview_view::View {
+    let (saving, set_saving) = signal(false);
+
+    view! {
+        div {
+            NativeButton(
+                label: "Save changes",
+                variant: ButtonVariant::Primary,
+                size: ButtonSize::Md,
+                role: ButtonRole::Submit,
+                loading: saving,
+                on_press: move || set_saving.set(true),
+            )
+            Pressable(
+                role: ButtonRole::Button,
+                nv_style: TypedStyle::new().padding_px(12.0),
+                on_press: move || set_saving.set(false),
+            ) {
+                span { "Cancel" }
+            }
+        }
+    }
+}
+```
+
+## Parsing and Formatting Enum Keywords
+
+`ButtonVariant`, `ButtonSize`, and `ButtonRole` are `#[repr(u8)]` `WordEnum` types with case-insensitive `parse(&str)`, `const fn keyword(self) -> &'static str`, and `Display` implementations. These match the canonical HTML `data-nv-button-variant`, `data-nv-button-size`, and `<button type="...">` tokens.
+
+```rust
+use nativeview_button::{ButtonRole, ButtonSize, ButtonVariant};
+
+fn main() {
+    assert_eq!(ButtonVariant::parse("  DESTRUCTIVE "), Some(ButtonVariant::Destructive));
+    assert_eq!(ButtonVariant::Outline.keyword(), "outline");
+    assert_eq!(ButtonVariant::Ghost.to_string(), "ghost");
+    assert_eq!(ButtonVariant::parse("unknown"), None);
+
+    assert_eq!(ButtonSize::parse("sm"), Some(ButtonSize::Sm));
+    assert_eq!(ButtonSize::default(), ButtonSize::Md);
+    assert_eq!(ButtonSize::Lg.keyword(), "lg");
+
+    assert_eq!(ButtonRole::parse("Submit"), Some(ButtonRole::Submit));
+    assert_eq!(ButtonRole::Reset.keyword(), "reset");
+}
+```

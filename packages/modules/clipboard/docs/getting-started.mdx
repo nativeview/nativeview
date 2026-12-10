@@ -1,0 +1,175 @@
+---
+title: "Installation & Basics"
+description: "Add nativeview-clipboard to your Cargo.toml, choose spec vs native features, resolve a DirectClipboardClient, and handle sync, async, and error paths."
+order: 1
+---
+
+# Installation & Basics
+
+## Adding the Dependency
+
+Add `nativeview-clipboard` to your crate's `Cargo.toml`. Leave the default `spec` feature active in application libraries and hot-reloaded `cdylib` crates; enable `native` only in the host executable that links OS frameworks.
+
+```toml
+# In an app crate or hot-reloaded cdylib (default `spec` feature — zero OS links):
+[dependencies]
+nativeview-clipboard = "0.1"
+
+# In a standalone native host binary (macOS, iOS, Windows, Linux):
+[dependencies]
+nativeview-clipboard = { version = "0.1", features = ["native"] }
+```
+
+For browser (`wasm32`) hosts, depend on `nativeview-clipboard-web` and call `web_clipboard_service()` or `web_clipboard_host_ops(web_clipboard())` so the DOM `copy`, `cut`, and `paste` capture listeners attach at startup.
+
+<Callout kind="info" title="Hot-reloadable app libraries">
+Keep `native` disabled in dynamically loaded app `cdylib`s. Only the host process should link AppKit/UIKit, Win32, or Wayland/X11 libraries; app code talks to the host through `DirectClipboardClient`.
+</Callout>
+
+## Feature Flags
+
+| Feature | Default | What It Includes |
+| :--- | :---: | :--- |
+| `spec` | Yes | `ClipboardBackend`, `ClipboardAsyncBackend`, `ClipboardFormat`, `RichClipboardPayload`, `ClipboardService`, `DirectClipboardClient`, `MemoryClipboard`, `FallbackClipboard`, `ClipboardRules`, `cf_html`, `linux_proto`, and `linux_uri_list`. |
+| `native` | No | `NativeClipboard`, `NativeDisplayHandle`, and `NativeDisplayGuard` backed by Apple `NSPasteboard`/`UIPasteboard`, Win32 Clipboard, and Linux Wayland/X11. |
+
+## Wiring the Clipboard in Your App
+
+<Steps>
+  <Step title="Resolve a client from the host environment">
+
+When your app receives an `NvDirectHostEnv` (for example from `use_direct_host()` or `NvApp::bind_direct_host`), resolve a `DirectClipboardClient` safely with `try_from_host_env` (no `unsafe` required):
+
+```rust
+use nativeview_abi::NvDirectHostEnv;
+use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+
+fn copy_greeting(env: NvDirectHostEnv) -> bool {
+    let Some(client) = DirectClipboardClient::try_from_host_env(env) else {
+        return false;
+    };
+    client.write_text("Copied from Native View").is_ok()
+}
+```
+
+If your app uses hot-reloadable async callbacks, pass your shared `LocalAsyncTable` to `DirectClipboardClient::try_from_host_env_with_async(env, local_async)` so in-flight callbacks stay reload-safe.
+
+  </Step>
+  <Step title="Or register a backend in ServiceSlots (single-binary hosts)">
+
+In a single-binary host or integration test, register any `ClipboardBackend` in `ServiceSlots` via `ClipboardService`:
+
+```rust
+use std::sync::Arc;
+use nativeview_clipboard::{ClipboardBackend, ClipboardService, MemoryClipboard};
+use nativeview_host_services::ServiceSlotsBuilder;
+
+let backend = Arc::new(MemoryClipboard::new());
+let slots = ServiceSlotsBuilder::new()
+    .set_value(ClipboardService::new(backend))
+    .build();
+
+let clipboard = slots.get::<ClipboardService>().expect("clipboard slot registered");
+clipboard.write_text("Saved via ServiceSlots").unwrap();
+assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Saved via ServiceSlots"));
+```
+
+  </Step>
+</Steps>
+
+## Reading, Writing, Probing, and Clearing Text
+
+All synchronous text operations live on `ClipboardBackend`:
+
+```rust
+use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+
+let clipboard = MemoryClipboard::new();
+
+assert!(!clipboard.has_text().unwrap());
+assert_eq!(clipboard.read_text().unwrap(), None);
+
+clipboard.write_text("UTF-8 café 🚀").unwrap();
+assert!(clipboard.has_text().unwrap());
+assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("UTF-8 café 🚀"));
+
+// Empty text is accepted on write, but `has_text()` reports `false`.
+clipboard.write_text("").unwrap();
+assert!(!clipboard.has_text().unwrap());
+assert_eq!(clipboard.read_text().unwrap().as_deref(), Some(""));
+
+clipboard.clear().unwrap();
+assert_eq!(clipboard.read_text().unwrap(), None);
+```
+
+## Asynchronous Operations
+
+Browsers can only read the live system clipboard asynchronously (`navigator.clipboard.readText()`), and GTK4 requires async reads for remote images and file lists. Use `ClipboardAsyncBackend` whenever your code targets Web or GTK4 alongside native platforms:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_clipboard::{ClipboardAsyncBackend, MemoryClipboard};
+
+let clipboard = MemoryClipboard::new();
+let write_status = Arc::new(Mutex::new(None));
+let write_status_cb = Arc::clone(&write_status);
+
+let _req_id = clipboard.write_text_async(
+    "Async payload",
+    Box::new(move |res| {
+        *write_status_cb.lock().unwrap() = Some(res);
+    }),
+);
+assert_eq!(write_status.lock().unwrap().take(), Some(Ok(())));
+
+let read_out = Arc::new(Mutex::new(None));
+let read_out_cb = Arc::clone(&read_out);
+let _req_id = clipboard.read_text_async(Box::new(move |res| {
+    *read_out_cb.lock().unwrap() = Some(res);
+}));
+assert_eq!(
+    read_out.lock().unwrap().take().unwrap().unwrap().as_deref(),
+    Some("Async payload")
+);
+```
+
+On synchronous native backends (`MemoryClipboard`, `NativeClipboard` on Apple/Windows/Linux), `*_async` methods invoke the callback inline without spawning a thread. On Web, Android, GTK4, and Qt 6, they complete when the platform's async operation finishes.
+
+## Handling Errors (`NvModStatus`)
+
+Every `ClipboardBackend` and `ClipboardAsyncBackend` method reports failures as `nativeview_abi::NvModStatus`. Match the variants your UI should react to:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::NvModStatus;
+use nativeview_clipboard::{ClipboardBackend, ClipboardService, MemoryClipboard};
+
+fn write_and_describe(service: &ClipboardService, text: &str) -> &'static str {
+    match service.write_text(text) {
+        Ok(()) => "copied",
+        Err(NvModStatus::InvalidArg) => "invalid input (e.g. embedded NUL byte)",
+        Err(NvModStatus::PermissionDenied) => "clipboard permission denied by OS or browser",
+        Err(NvModStatus::Unsupported) => "clipboard operation unsupported on this platform",
+        Err(NvModStatus::Codec) => "clipboard data failed UTF-8 or format decoding",
+        Err(NvModStatus::IoError) => "OS clipboard timed out or failed I/O",
+        Err(NvModStatus::Cancelled) => "async clipboard request was cancelled",
+        Err(_) => "unexpected clipboard error",
+    }
+}
+
+let service = ClipboardService::new(Arc::new(MemoryClipboard::new()));
+assert_eq!(write_and_describe(&service, "ok"), "copied");
+assert_eq!(
+    write_and_describe(&service, "bad\0nul"),
+    "invalid input (e.g. embedded NUL byte)"
+);
+```
+
+| `NvModStatus` | Common Causes |
+| :--- | :--- |
+| `InvalidArg` | Embedded `\0` byte in text or file paths, empty `RichClipboardPayload`, invalid PNG signature or PNG `> 64 MiB`, empty or `> 4,096` file list, or remote/malformed `file://` URI on Apple. |
+| `PermissionDenied` | Browser rejected `navigator.clipboard` (missing permission, insecure context, or no user gesture); Android denied clipboard access while the app lacks focus or URI permission. |
+| `Unsupported` | No active display server on headless Linux; `write_files` on Web; PNG/file write on Android without a `FileProvider`; sync remote PNG/file read on GTK4 (use `*_async`). |
+| `Codec` | Remote peer returned non-UTF-8 text, corrupted `CF_HTML` offsets, non-PNG bytes labeled `image/png`, or invalid percent-escapes in `text/uri-list`. |
+| `IoError` | Win32 `OpenClipboard` contention timeout, Wayland/X11 2-second I/O timeout, or Android staging file write error. |
+| `Cancelled` | In-flight async clipboard request was cancelled before completion. |

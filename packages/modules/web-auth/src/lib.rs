@@ -1,24 +1,54 @@
-//! Cross-platform browser OAuth / SSO web authentication capability module (`SLOT_WEB_AUTH`).
+//! Browser-based OAuth 2.0, OIDC, and SSO authentication for NativeView applications.
 //!
-//! Provides a single Direct-FFI specification ([`spec`]), shared URL and callback-scheme
-//! validation ([`contract`]), ergonomic helpers ([`WebAuthError`], [`extract_query_param`]),
-//! deterministic [`MemoryWebAuth`] for headless tests, and opt-in native OS backends behind the
-//! `native` Cargo feature:
+//! Presents an OS-managed browser session ([`WebAuthService`] / [`DirectWebAuthClient`]),
+//! validates authorization URLs and callback schemes via [`WebAuthRules`], enforces one active
+//! session per host, and returns the redirect callback URL so your app can extract the
+//! authorization code with [`extract_query_param`].
 //!
-//! - **macOS / iOS**: `ASWebAuthenticationSession` (`AuthenticationServices.framework`) with
-//!   `prefersEphemeralWebBrowserSession`, active window presentation context provider, and
-//!   cancellation mapping.
-//! - **Linux**: Pure-C11 RFC 8252 ephemeral TCP loopback listener (`127.0.0.1:0`) with self-pipe
-//!   cancel wake and `GIO` (`g_app_info_launch_default_for_uri`) / `xdg-open` browser launch.
-//! - **Windows**: Pure-C11 RFC 8252 ephemeral Winsock2 loopback listener (`127.0.0.1:0`) with
-//!   `WSAEventSelect` cancel wake and `ShellExecuteW` browser launch.
-//! - **Android**: Pure Android SDK Custom Tabs (`Intent.ACTION_VIEW` with Custom Tabs session
-//!   extra, zero AndroidX) with `deliverCallbackUri` / `onHostResume` activity hooks.
-//! - **Web**: Browser popup OAuth flow (`window.open` + same-origin `postMessage` &
-//!   `BroadcastChannel` + `popup.closed` cancel detection) via `nativeview-web-auth-web`.
+//! # Quickstart
+//!
+//! ```rust
+//! use std::sync::{Arc, Mutex};
+//! use nativeview_web_auth::{
+//!     extract_query_param, MemoryWebAuth, WebAuthError, WebAuthOutcome, WebAuthRequest,
+//!     WebAuthService,
+//! };
+//!
+//! fn main() -> Result<(), WebAuthError> {
+//!     let service = WebAuthService::new(Arc::new(MemoryWebAuth::new()));
+//!     assert!(service.can_authenticate()?);
+//!
+//!     let req = WebAuthRequest::new(
+//!         "https://accounts.example.com/authorize?client_id=demo&redirect_uri=myapp%3A%2F%2Fcallback",
+//!         "myapp",
+//!     )
+//!     .with_ephemeral_session(true);
+//!
+//!     let out = Arc::new(Mutex::new(None));
+//!     let slot = Arc::clone(&out);
+//!     service.authenticate(req, Box::new(move |res| *slot.lock().expect("lock") = Some(res)));
+//!
+//!     let auth = out.lock().expect("lock").take().expect("fired")?;
+//!     if auth.outcome == WebAuthOutcome::Completed {
+//!         let code = extract_query_param(auth.callback_url.as_deref().unwrap(), "code");
+//!         assert!(code.is_some());
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! # Platforms
+//!
+//! - **macOS & iOS**: `ASWebAuthenticationSession` (`AuthenticationServices.framework`).
+//! - **Android**: Custom Tabs (`Intent.ACTION_VIEW`, zero AndroidX) with default-browser fallback.
+//! - **Web (WASM)**: Browser popup (`window.open`) + same-origin `postMessage` / `BroadcastChannel` via `nativeview-web-auth-web`.
+//! - **Linux & Windows**: RFC 8252 ephemeral TCP loopback (`127.0.0.1:0`) + `GIO`/`xdg-open` (Linux) or `ShellExecuteW` (Windows), enabled via the `native` feature.
+//! - **Headless / Tests**: Deterministic [`MemoryWebAuth`].
+//!
+//! See the module guides in `docs/` (`index.mdx`, `getting-started.mdx`,
+//! `validation-and-callbacks.mdx`, `testing-and-platforms.mdx`) for full setup and recipes.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use std::fmt;
@@ -212,4 +242,19 @@ fn percent_decode(input: &str) -> Option<String> {
 
 impl ServiceSlot for WebAuthService {
     const SLOT: ServiceSlotId = SLOT_WEB_AUTH;
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/validation-and-callbacks.mdx")]
+    mod validation_and_callbacks {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

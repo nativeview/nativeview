@@ -1,0 +1,325 @@
+---
+title: "Time Picker (nativeview-time-picker)"
+description: "Native wall-clock time picker (nv.time_picker) with 12h/24h display, step intervals, [min, max] bounds, stack-only formatting/parsing, and intrinsic layout measurement."
+order: 0
+---
+
+# Time Picker (`nativeview-time-picker`)
+
+`nativeview-time-picker` defines the semantic `nv.time_picker` node table (`TimePicker`), stack-only wall-clock seconds helpers, `TimePickerEvent::Change` ABI, cross-host `TIME_PICKER_POLICY` defaults, and an opt-in `TimePickerMeasureHook` for intrinsic layout sizing.
+
+Use `nativeview-time-picker` whenever your app needs a wall-clock time-of-day input (`00:00:00` through `23:59:59`) with native OS controls and consistent Rust state. For calendar dates, use `nativeview-date-picker`; for color selection, use `nativeview-color-picker`.
+
+## Interactive Demo
+
+<LiveDemo id="module-time-picker" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-time-picker` to `Cargo.toml` (enable the `layout` feature if you use `TimePickerMeasureHook` with `LaidOutScene`):
+
+```toml
+[dependencies]
+nativeview-time-picker = { version = "0.1", features = ["layout"] }
+```
+
+Create an `nv.time_picker` node bounded to business hours (`09:00`–`17:00`), format its value on the stack, and decode an incoming `TimePickerEvent::Change`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_time_picker::{
+    TimePicker, TimePickerEvent, TimePickerEventBufExt, TimePickerValue, format_display_time,
+    format_iso_time, pack_time, time_picker_event_value,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let picker = tx.create();
+    tx.set_children(NodeId::ROOT, &[picker]);
+
+    let initial = pack_time(14, 30, 0).expect("valid wall-clock time");
+    TimePickerValue {
+        value: initial,
+        min: pack_time(9, 0, 0).expect("valid min"),
+        max: pack_time(17, 0, 0).expect("valid max"),
+        step_seconds: 60,
+        use_24h: true,
+        disabled: false,
+        placeholder: "HH:MM".to_owned(),
+        label: "Meeting time".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, picker);
+    tx.edit::<TimePicker>(picker).listen(TimePickerEvent::Change);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TimePicker>(picker).expect("time picker row");
+    let mut iso_buf = [0u8; 8];
+    let mut disp_buf = [0u8; 11];
+    assert_eq!(format_iso_time(row.value(), false, &mut iso_buf), Some("14:30"));
+    assert_eq!(
+        format_display_time(row.value(), row.use_24h(), false, &mut disp_buf),
+        Some("14:30")
+    );
+
+    // Handle a native host change event.
+    let mut events = EventBatchBuf::new();
+    let updated = pack_time(15, 0, 0).expect("valid updated time");
+    events.push_time_picker_change(SurfaceId::ROOT, picker, TimestampUs(100), updated);
+    let validated = events.as_validated();
+    assert_eq!(
+        time_picker_event_value(&validated.get(0).expect("event")),
+        Some(Some(updated))
+    );
+}
+```
+
+## Capabilities
+
+- **Wall-clock seconds representation**: Stores time as seconds since midnight (`0..=86_399`, `MAX_TIME_SECONDS`) with `TIME_NONE` (`-1`) for unset or unbounded values. Because times are plain wall-clock seconds, they never shift across time zones or Daylight Saving Time transitions.
+- **12-hour and 24-hour formatting**: Toggle `use_24h` between 12-hour (`"2:30 PM"`) and 24-hour (`"14:30"`) display.
+- **Step intervals and seconds granularity**: `step_seconds` defaults to `60` (1 minute; `0` normalizes to `60`). Any normalized step not divisible by `60` (for example `15` or `30`) signals seconds-level granularity (`shows_seconds(step) == true`).
+- **Bounds normalization and clamping**: `normalize_time_bounds` swaps inverted `(min, max)` pairs and treats out-of-range values as `TIME_NONE`; `clamp_time` and `step_time_seconds` keep selections within `[min, max]`.
+- **Zero-allocation stack helpers**: `pack_time`, `unpack_time`, `parse_iso_time`, `format_iso_time`, `format_display_time`, `clamp_time`, and `step_time_seconds` operate on stack buffers (`[u8; 8]` / `[u8; 11]`) with zero heap allocations.
+- **Controlled events**: Native hosts emit `TimePickerEvent::Change` with `encode_time_payload(secs)` in `payload[0]` (`TIME_PAYLOAD_NONE` for cleared) and snap back uncontrolled DOM/control drift to the Rust-committed state.
+- **Composite deferral**: Adding any visible child node to an `nv.time_picker` node defers native control mounting across every host so you can build custom triggers while retaining `TimePicker` state and accessibility metadata. `Display::None` children are ignored.
+
+## Schema Reference
+
+Every field on `TimePicker` (`nv.time_picker`) has a default when created via `tx.edit::<TimePicker>(node)`:
+
+| Field | Type | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `value` | `i32` | `-1` (`TIME_NONE`) | Selected time in seconds since midnight (`0..=86_399`, `-1` = unset). |
+| `min` | `i32` | `-1` (`TIME_NONE`) | Minimum selectable time in seconds (`-1` = unbounded). |
+| `max` | `i32` | `-1` (`TIME_NONE`) | Maximum selectable time in seconds (`-1` = unbounded). |
+| `step_seconds` | `u32` | `60` | Step increment in seconds. `0` normalizes to `60`; `step % 60 != 0` enables seconds display. |
+| `use_24h` | `bool` | `false` | `true` for 24-hour clock (`14:30`), `false` for 12-hour clock (`2:30 PM`). |
+| `disabled` | `bool` | `false` | Disables interaction (combined with core `Interaction::disabled`). |
+| `placeholder` | `Str` | `""` | Text displayed when `value == TIME_NONE` on hosts with a custom trigger box. |
+| `label` | `Str` | `""` | Accessible fallback label used when core `Accessibility::label` is empty. |
+| `tint` | `Option<Rgba>` | `None` | Optional accent color for borders, clock glyph, or native control tint. |
+
+## Recipes
+
+### 12-Hour vs 24-Hour, Intervals, and Stepping
+
+Use `pack_time`, `shows_seconds`, `step_time_seconds`, `parse_iso_time`, and `format_display_time` for validation, keyboard stepping, and UI display without heap allocations:
+
+```rust
+use nativeview_time_picker::{
+    TIME_NONE, clamp_time, format_display_time, format_iso_time, normalize_step_seconds,
+    pack_time, parse_iso_time, shows_seconds, step_time_seconds, unpack_time,
+};
+
+fn main() {
+    // Parse strict ISO-8601 "HH:MM" or "HH:MM:SS" strings.
+    let start = parse_iso_time("09:00").expect("valid HH:MM");
+    let end = parse_iso_time("17:30:00").expect("valid HH:MM:SS");
+    assert_eq!(unpack_time(start), Some((9, 0, 0)));
+
+    // Non-minute steps enable seconds display; 0 normalizes to 60s.
+    assert_eq!(normalize_step_seconds(0), 60);
+    assert!(!shows_seconds(900)); // 15-minute intervals
+    assert!(shows_seconds(15));   // 15-second intervals
+
+    // Step forward from an unset picker: seeds at `min` when bounded.
+    let seeded = step_time_seconds(TIME_NONE, start, end, 900, 1);
+    assert_eq!(seeded, Some(start));
+
+    // Step forward by 15 minutes (900s) and clamp any out-of-range input.
+    let next = step_time_seconds(start, start, end, 900, 1).expect("stepped");
+    assert_eq!(next, pack_time(9, 15, 0).expect("09:15"));
+    assert_eq!(clamp_time(pack_time(20, 0, 0).unwrap(), start, end), end);
+
+    // Format for 12h and 24h display on the stack.
+    let afternoon = pack_time(14, 30, 45).expect("14:30:45");
+    let mut disp = [0u8; 11];
+    let mut iso = [0u8; 8];
+    assert_eq!(format_display_time(afternoon, false, true, &mut disp), Some("2:30:45 PM"));
+    assert_eq!(format_display_time(afternoon, true, false, &mut disp), Some("14:30"));
+    assert_eq!(format_iso_time(afternoon, true, &mut iso), Some("14:30:45"));
+}
+```
+
+### Handling `TimePickerEvent::Change` (Including Clear and Corrupt Payloads)
+
+`time_picker_event_value` returns `Option<Option<i32>>` so your event loop can distinguish a selected time, a cleared value, and an unrelated or invalid event:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::NodeId;
+use nativeview_time_picker::{
+    TIME_NONE, TimePickerEventBufExt, pack_time, time_picker_event_value,
+};
+
+fn main() {
+    let picker = NodeId::ROOT;
+    let mut batch = EventBatchBuf::new();
+    let noon = pack_time(12, 0, 0).expect("noon");
+
+    batch.push_time_picker_change(SurfaceId::ROOT, picker, TimestampUs(1), noon);
+    batch.push_time_picker_change(SurfaceId::ROOT, picker, TimestampUs(2), TIME_NONE);
+
+    let validated = batch.as_validated();
+    let mut selected: Option<i32> = None;
+    for i in 0..validated.len() {
+        let ev = validated.get(i).expect("event");
+        match time_picker_event_value(&ev) {
+            Some(Some(secs)) => selected = Some(secs), // user picked a time
+            Some(None) => selected = None,             // user cleared the picker
+            None => {}                                 // not a valid TimePickerEvent
+        }
+    }
+    assert_eq!(selected, None);
+}
+```
+
+### Intrinsic Sizing with `TimePickerMeasureHook` (`feature = "layout"`)
+
+Register `TimePickerMeasureHook` on `LaidOutScene` so standalone `nv.time_picker` nodes measure to the `TIME_PICKER_POLICY` default trigger size (`156×36` logical px, `100` px `MinContent` floor), respect explicit `Layout` dimensions and padding without double-padding, and defer automatically when visual children are attached:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+use nativeview_time_picker::{
+    TimePicker, TimePickerMeasureHook, pack_time,
+    policy::{time_picker_default_height, time_picker_default_width},
+};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let picker = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<TimePicker>(node)
+            .value(pack_time(9, 30, 0).expect("09:30"))
+            .use_24h(true);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport {
+        width: 400.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(TimePicker::slot(), Arc::new(TimePickerMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(picker).expect("laid-out rect");
+    assert!((rect.width - time_picker_default_width()).abs() < 0.01);
+    assert!((rect.height - time_picker_default_height()).abs() < 0.01);
+}
+```
+
+### Registering Web and Skia Host Leaves
+
+Core backends do not depend on capability modules. Register the platform leaf crate on your backend's table registry during app startup:
+
+<Tabs default="Web (DOM & SSR)">
+  <Tab label="Web (DOM & SSR)">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+let mut registry = WebTableRegistry::new();
+nativeview_time_picker_web::register(&mut registry);
+```
+
+  </Tab>
+  <Tab label="Skia Desktop">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+
+let mut registry = SkiaTableRegistry::new();
+nativeview_time_picker_skia::register(&mut registry);
+```
+
+  </Tab>
+</Tabs>
+
+On Skia, wire keyboard and pointer events to `nativeview_time_picker_skia::dispatch_key_down` (`ArrowUp`/`ArrowDown` by 1 step, `PageUp`/`PageDown` by 10 steps, `Backspace`/`Delete` to clear) and `dispatch_pointer_click` (steps forward by 1 step).
+
+## Supported Platforms & UI Differences
+
+Every platform leaf reads the same `nv.time_picker` table and single-sourced `TIME_PICKER_POLICY` defaults, then renders the most idiomatic OS control:
+
+| Platform / Host | Native Control | 12h / 24h (`use_24h`) | Intervals & Seconds (`step_seconds`) | Notes & Host Boundaries |
+| :--- | :--- | :--- | :--- | :--- |
+| **Web (DOM / SSR)** (`nativeview-time-picker-web`) | `<input type="time">` | Controlled by browser/OS locale | Passes `step="<seconds>"`; shows seconds when `step % 60 != 0` | Ignores `placeholder`; guards `validity.badInput` during typing and snaps back drift on microtask. |
+| **macOS** (AppKit & SwiftUI) | `NSDatePicker` (`.textFieldAndStepper`) | Enforced via `en_GB` (24h) / `en_US` (12h) | `.hourMinute` vs `.hourMinuteSecond` when `shows_seconds` is true | Anchored on UTC `2000-01-01` (zero DST drift); clamps `[min, max]`; defers snapback to next `MainActor` turn. |
+| **iOS / visionOS** (UIKit & SwiftUI) | `UIDatePicker` (`.time`, `.compact` pill) | Enforced via `en_GB` (24h) / `en_US` (12h) | Maps to `minuteInterval` (nearest divisor of 60 in `1..=30`) | `UIDatePicker` has no seconds wheel; sub-minute steps fall back to `minuteInterval = 1`. |
+| **Android Views** (zero-AndroidX) | `Button` trigger + `android.app.TimePickerDialog` | Passed to `TimePickerDialog(..., is24HourView)` | Dialog edits hours and minutes; trigger formats seconds if `shows_seconds` | Clamps confirmed time to `[min, max]`; respects dark mode and `placeholder` when unset. |
+| **Jetpack Compose** | Trigger `Row` + Material 3 `TimePicker` in `AlertDialog` | Passed to `rememberTimePickerState(is24Hour = ...)` | Dialog edits hours and minutes; trigger formats seconds if `shows_seconds` | Applies `tint` to Material 3 `primary`; clamps confirmed time to `[min, max]`. |
+| **Windows** (Win32 + Direct2D) | `SysDateTimePick32` (`DTS_TIMEFORMAT \| DTS_UPDOWN \| DTS_SHOWNONE`) | `DTM_SETFORMATW` (`HH:mm` / `h:mm tt`) | `HH:mm:ss` / `h:mm:ss tt` when `shows_seconds` is true | Supports unset state via `DTS_SHOWNONE`; includes Direct2D/DirectWrite `PaintComponent` fallback. |
+| **Linux (GTK4)** | Horizontal `GtkBox` with `GtkSpinButton` editors + AM/PM `GtkToggleButton` | Toggles 24h vs 12h + AM/PM button | Adds seconds `GtkSpinButton` when `shows_seconds` is true | Respects dark scheme, `Visual` overrides, and `tint`. |
+| **Qt (Widgets & Quick)** | `QTimeEdit` (Widgets) / `QQuickPaintedItem` trigger (Quick) | `HH:mm` vs `h:mm AP` | `HH:mm:ss` / `h:mm:ss AP` when `shows_seconds` is true | Uses `specialValueText` for `placeholder` when unset on Qt Widgets. |
+| **Skia** (`nativeview-time-picker-skia`) | Painted trigger box + vector clock glyph | `format_display_time(..., use_24h, ...)` | Shows seconds when `shows_seconds` is true; steps by `step_seconds` | RTL-aware glyph placement; dark/light `TIME_PICKER_POLICY` colors; keyboard & click dispatch helpers. |
+| **Flutter / Dart** | Trigger + vector clock glyph + `showTimePicker` | `MediaQuery(alwaysUse24HourFormat: use24h)` | Dialog edits hours and minutes; clamps to `[min, max]` | Registered via `NvTimePickerFlutterOverlay` in `NvCanvasView.overlays`. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `LaidOutScene` | Pure Rust helpers | Full `step_seconds` & `[min, max]` math | Runs without OS windows or GPU; steady-state reads and measure hook make 0 heap allocations. |
+
+<Callout kind="info" title="Why seconds and 12h/24h behave differently on some OS pickers">
+  Native controls follow their platform conventions: browsers format `<input type="time">` using the user's OS locale instead of `use_24h`, and mobile pickers (`UIDatePicker`, Android `TimePickerDialog`, Material 3 `TimePicker`, Flutter `showTimePicker`) edit hours and minutes rather than seconds. Your Rust state still stores exact seconds (`0..=86_399`) and clamps every event against `[min, max]`.
+</Callout>
+
+## Headless Testing
+
+Test time picker state transitions, bounds clamping, and event decoding directly in Rust unit tests without launching a window or browser:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_time_picker::{
+    TIME_NONE, TimePicker, TimePickerEventBufExt, clamp_time, pack_time, time_picker_event_value,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<TimePicker>(node)
+        .value(TIME_NONE)
+        .min(pack_time(8, 0, 0).unwrap())
+        .max(pack_time(18, 0, 0).unwrap())
+        .step_seconds(300);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TimePicker>(node).unwrap();
+    let mut events = EventBatchBuf::new();
+    // Simulate a host submitting 22:00 and clamp against the node's [min, max].
+    let raw = pack_time(22, 0, 0).unwrap();
+    let clamped = clamp_time(raw, row.min(), row.max());
+    events.push_time_picker_change(SurfaceId::ROOT, node, TimestampUs(1), clamped);
+
+    let validated = events.as_validated();
+    assert_eq!(
+        time_picker_event_value(&validated.get(0).unwrap()),
+        Some(Some(pack_time(18, 0, 0).unwrap()))
+    );
+}
+```
+
+## Troubleshooting
+
+- **Picker snaps back after user input**: `nv.time_picker` is controlled. If your app does not listen for `TimePickerEvent::Change` (via `tx.edit::<TimePicker>(node).listen(TimePickerEvent::Change)`) and commit the updated `value` back to `NodeStore`, native hosts snap the control back to the last committed Rust value.
+- **Seconds are hidden despite setting `step_seconds`**: Seconds display only when `normalize_step_seconds(step_seconds) % 60 != 0` (for example `1`, `15`, or `30`). Values like `0` (normalized to `60`), `60`, `300`, or `900` display hours and minutes only.
+- **Inverted `min` and `max` bounds**: `normalize_time_bounds(min, max)` swaps `min` and `max` if `min > max`, and treats values outside `0..=86_399` as `TIME_NONE` (unbounded).
+- **Native picker does not render when children are attached**: By design, adding any visible child node to an `nv.time_picker` node puts it in composite deferral mode across all hosts. Remove visible children (or set `Display::None`) to mount the standalone native control.

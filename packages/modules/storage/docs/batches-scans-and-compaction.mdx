@@ -1,0 +1,151 @@
+---
+title: "Batches, Scans & Compaction"
+description: "Use atomic write batches, ordered prefix scans, crash recovery, and WAL compaction in nativeview-storage."
+order: 2
+---
+
+# Batches, Scans & Compaction
+
+Beyond single-key reads and writes, `nativeview-storage` supports atomic multi-key transactions, lexicographical prefix queries, crash recovery, and log compaction.
+
+## Atomic Write Batches
+
+Use `commit_batch` with `StorageWriteOp::Put` and `StorageWriteOp::Delete` when multiple keys must update together. `commit_batch` validates every operation before writing; if any operation is invalid (for example, an empty key or a batch larger than `MAX_BATCH_OPS`), the call returns `StorageError::InvalidArg` and leaves the store unchanged.
+
+On disk, a non-empty batch is written as one checksummed WAL frame with a single `sync_data()` call. An empty slice (`&[]`) is a no-op and appends nothing to the log.
+
+```rust
+use nativeview_storage::{KvStore, StorageError, StorageWriteOp};
+
+let mut store = KvStore::in_memory();
+store.put(b"account:alice", b"100")?;
+store.put(b"account:bob", b"50")?;
+
+// Atomic transfer: both updates commit in one WAL frame
+store.commit_batch(&[
+    StorageWriteOp::Put {
+        key: b"account:alice".to_vec(),
+        value: b"75".to_vec(),
+    },
+    StorageWriteOp::Put {
+        key: b"account:bob".to_vec(),
+        value: b"75".to_vec(),
+    },
+    StorageWriteOp::Delete {
+        key: b"pending:tx-1".to_vec(),
+    },
+])?;
+
+assert_eq!(store.get_ref(b"account:alice")?, Some(b"75".as_slice()));
+assert_eq!(store.get_ref(b"account:bob")?, Some(b"75".as_slice()));
+
+// Invalid batch is rejected before any mutation applies
+let rejected = store.commit_batch(&[
+    StorageWriteOp::Put {
+        key: b"account:alice".to_vec(),
+        value: b"0".to_vec(),
+    },
+    StorageWriteOp::Delete { key: Vec::new() }, // empty key -> InvalidArg
+]);
+assert!(matches!(rejected, Err(StorageError::InvalidArg(_))));
+assert_eq!(store.get_ref(b"account:alice")?, Some(b"75".as_slice()));
+# Ok::<(), StorageError>(())
+```
+
+## Prefix Scanning
+
+Both `KvStore` and `StorageBackend` support lexicographical prefix scans, with a small signature difference:
+
+- `KvStore::scan_prefix(prefix, limit) -> Vec<StorageEntry>` is infallible.
+- `StorageBackend::scan_prefix(namespace, prefix, limit) -> Result<Vec<StorageEntry>, StorageError>` validates `namespace` and rejects prefixes longer than `MAX_KEY_LEN` with `StorageError::InvalidArg`.
+
+Passing an empty prefix (`b""`) scans all keys in the namespace. Passing `limit == 0` returns an empty `Vec`, and limits larger than `MAX_BATCH_OPS` (`65_536`) are clamped to `MAX_BATCH_OPS`.
+
+Structure keys with a consistent delimiter (such as `entity:id` or `bucket:timestamp:id`) so related records can be queried without scanning unrelated data:
+
+```rust
+use nativeview_storage::{KvStore, StorageEntry, StorageWriteOp};
+
+let mut store = KvStore::in_memory();
+store.commit_batch(&[
+    StorageWriteOp::Put { key: b"note:002".to_vec(), value: b"second".to_vec() },
+    StorageWriteOp::Put { key: b"note:001".to_vec(), value: b"first".to_vec() },
+    StorageWriteOp::Put { key: b"note:003".to_vec(), value: b"third".to_vec() },
+    StorageWriteOp::Put { key: b"meta:count".to_vec(), value: b"3".to_vec() },
+])?;
+
+// Returned in lexicographical byte order
+let first_two = store.scan_prefix(b"note:", 2);
+assert_eq!(
+    first_two,
+    vec![
+        StorageEntry { key: b"note:001".to_vec(), value: b"first".to_vec() },
+        StorageEntry { key: b"note:002".to_vec(), value: b"second".to_vec() },
+    ]
+);
+
+// Limit 0 returns an empty list
+assert!(store.scan_prefix(b"note:", 0).is_empty());
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+<Callout kind="info" title="Lexicographical ordering for numbers">
+Because keys are ordered by raw bytes, zero-pad decimal numbers (`note:001`, `note:002`) or encode integers as big-endian bytes (`id.to_be_bytes()`) so numeric order matches byte order.
+</Callout>
+
+## Crash Safety and Recovery Semantics
+
+`KvStore` appends each mutation to an append-only log and calls `sync_data()` before updating the in-memory index:
+
+- **Torn tail at EOF:** If the process crashes mid-write, the incomplete trailing bytes at the end of the file are detected on the next `KvStore::open`, truncated cleanly back to the last committed frame, and reported via `StorageOpenInfo::recovered_torn_tail == true`. All previously committed records remain intact.
+- **Mid-log corruption:** If bytes in the middle of the file are corrupted while valid committed frames follow them, `KvStore::open` refuses to silently drop data and returns `StorageError::Corrupt`.
+- **Write-failure rollback:** If a disk write or `sync_data()` fails at runtime, the store attempts to truncate back to the last committed offset. If rollback itself fails, the file handle is closed so subsequent writes fail with `StorageError::Io` instead of appending past damaged bytes.
+
+You can observe torn-tail recovery directly in memory with `KvStore::open_from_memory_log`:
+
+```rust
+use nativeview_storage::KvStore;
+
+let mut store = KvStore::in_memory();
+store.put(b"k1", b"committed")?;
+
+// Simulate an incomplete crash write appended to the end of the log
+let mut log = store.memory_log_bytes().expect("in-memory WAL").to_vec();
+log.extend_from_slice(b"partial-uncommitted-frame");
+
+let recovered = KvStore::open_from_memory_log(log)?;
+assert!(recovered.open_info().recovered_torn_tail);
+assert_eq!(recovered.get_ref(b"k1")?, Some(b"committed".as_slice()));
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+## Compaction
+
+Because the WAL is append-only, repeatedly overwriting or deleting keys grows the log file on disk. Call `compact()` periodically to rewrite only the current live keys into a fresh log and reclaim space.
+
+On disk, `compact()` streams live entries into a sibling `<file>.compact.tmp` file, flushes and syncs it, closes the active file handle (avoiding Windows rename sharing violations), atomically renames the temp file over the live log, syncs the parent directory on Unix, and reopens for subsequent appends.
+
+`compact()` returns `CompactStats` with `live_keys`, `bytes_before`, and `bytes_after`:
+
+```rust
+use nativeview_storage::KvStore;
+
+let mut store = KvStore::in_memory();
+for i in 0u32..50 {
+    store.put(b"hot:counter", &i.to_le_bytes())?;
+}
+store.put(b"config:mode", b"prod")?;
+
+let stats = store.compact()?;
+assert_eq!(stats.live_keys, 2);
+assert!(stats.bytes_after < stats.bytes_before);
+assert_eq!(store.log_bytes(), stats.bytes_after);
+assert_eq!(store.wal_frame_count(), 2);
+assert_eq!(
+    store.get_ref(b"hot:counter")?,
+    Some(&49u32.to_le_bytes()[..])
+);
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+To decide when to compact, inspect `KvStore::log_bytes()` (current WAL size in bytes) and `KvStore::wal_frame_count()` (committed frames appended since open or last compaction) alongside `open_info()` (live `key_count` and `log_bytes`). Trigger `compact()` when `wal_frame_count()` or `log_bytes()` grows well past your live key count or dataset size.

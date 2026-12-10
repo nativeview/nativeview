@@ -1,0 +1,193 @@
+---
+title: "Getting Started & Sharing"
+description: "Install nativeview-share, build and validate text, URL, and file payloads, wire DirectShareClient, and handle ShareOutcome and ShareError."
+order: 1
+---
+
+# Getting Started & Sharing
+
+## Installation
+
+Add `nativeview-share` to your app crate. Leave the `native` feature disabled on shared UI crates and dynamically loaded app libraries so only the host process links the OS share cores.
+
+```toml
+# App / UI crate (spec, SharePayload, DirectShareClient, MemoryShare)
+[dependencies]
+nativeview-share = { workspace = true }
+```
+
+Enable the `native` feature only in desktop or mobile host binaries that register `NativeShare` directly, and add `nativeview-share-web` in WASM web hosts:
+
+```toml
+# Desktop / mobile host binary (links Apple, Linux, and Windows OS share cores)
+[dependencies]
+nativeview-share = { workspace = true, features = ["native"] }
+
+# Web / WASM host crate (bridges navigator.share / navigator.canShare)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-share-web = { workspace = true }
+```
+
+<Callout kind="info">
+  On targets other than macOS, iOS, Linux, and Windows, `NativeShare` still compiles when the `native` feature is enabled, reports `can_share() == Ok(false)`, and settles `share(...)` with `NvModStatus::Unsupported`.
+</Callout>
+
+## Building and Validating Payloads
+
+Every share request takes a `SharePayload` containing at least one of visible `text`, a valid `url`, or one or more `file_paths`. Use the builder methods to construct payloads cleanly and call `.validate()` if you want to check user input before invoking the host:
+
+```rust
+use nativeview_share::{ShareError, SharePayload};
+
+// 1. Share a link with a title, body text, and email subject.
+let link = SharePayload::url("https://nativeview.org/docs")
+    .with_title("NativeView Documentation")
+    .with_text("Cross-platform native UI in Rust")
+    .with_subject("NativeView docs");
+assert!(link.validate().is_ok());
+
+// 2. Share one or more files with an optional caption.
+let files = SharePayload::files(["/tmp/report.pdf", "/tmp/summary.txt"])
+    .with_title("Monthly Report")
+    .with_text("Attached are this month's exports.");
+assert!(files.validate().is_ok());
+
+// 3. Invalid payloads (empty, whitespace-only, or blocked URL schemes) fail fast.
+assert_eq!(SharePayload::empty().validate(), Err(ShareError::Validation));
+assert_eq!(
+    SharePayload::url("javascript:alert(1)").validate(),
+    Err(ShareError::Validation)
+);
+```
+
+### Validation Limits (`ShareRules`)
+
+All host leaves enforce the same limits before dispatching to the OS:
+
+| Field | Rule / Limit |
+| :--- | :--- |
+| Content requirement | At least one of visible `text`, valid `url`, or non-empty `file_paths`. |
+| `title` / `subject` | Optional, up to `256` UTF-8 bytes (`MAX_SHARE_TITLE_BYTES`, `MAX_SHARE_SUBJECT_BYTES`). No NUL, ASCII control, or Unicode C1/Bidi control characters. |
+| `text` | Optional, up to `32,768` UTF-8 bytes (`MAX_SHARE_TEXT_BYTES`). Allows `\n`, `\r`, and `\t`; rejects NUL and other control/Bidi characters. |
+| `url` | Optional, up to `8,192` UTF-8 bytes (`MAX_SHARE_URL_BYTES`). Only `http://`, `https://`, and `mailto:` schemes with a non-empty host/remainder; rejects `javascript:`, `data:`, `file:`, whitespace, and control/Bidi characters. |
+| `file_paths` | Up to `16` entries (`MAX_SHARE_FILE_PATHS`), each `1..=4,096` UTF-8 bytes (`MAX_SHARE_FILE_PATH_BYTES`) with visible characters and no NUL/control/Bidi characters. |
+
+## Wiring in a NativeView App
+
+### Inside a UI Component (`DirectShareClient`)
+
+In a NativeView app, resolve `DirectShareClient` from the active `DirectHostHandle` via `use_direct_host()`, check `can_share()`, and invoke `share(...)` inside a user-triggered event handler:
+
+```rust,ignore
+use std::sync::Arc;
+use nativeview_app::use_direct_host;
+use nativeview_share::{
+    DirectShareClient, ShareAsyncBackend as _, ShareBackend as _, ShareError, ShareOutcome,
+    SharePayload,
+};
+
+let host = use_direct_host();
+if let Some(env) = host.peek_env() {
+    // SAFETY: `env` stays valid until the host unbinds the direct environment.
+    if let Some(client) =
+        unsafe { DirectShareClient::from_env(env, Arc::clone(host.local_async())) }
+    {
+        if client.can_share().unwrap_or(false) {
+            let payload = SharePayload::url("https://nativeview.org")
+                .with_title("Share NativeView")
+                .with_text("Built with NativeView");
+
+            let _request_id = client.share(
+                payload,
+                Box::new(|result| match result.map_err(ShareError::from) {
+                    Ok(res) if res.outcome == ShareOutcome::Completed => {
+                        // Inspect `res.activity_type` if the OS reported a target.
+                    }
+                    Ok(_) => {
+                        // User dismissed the share sheet without sharing.
+                    }
+                    Err(ShareError::PermissionDenied) => {
+                        // e.g. Web Share called outside a user click/tap gesture.
+                    }
+                    Err(ShareError::Unsupported) => {
+                        // Platform or payload combination is unsupported (e.g. files on Web/Windows).
+                    }
+                    Err(_err) => {
+                        // Validation, Cancelled, Io, or Internal host failure.
+                    }
+                }),
+            );
+        }
+    }
+}
+```
+
+### Registering a Backend on a Host
+
+Host processes box any `ShareBackend + ShareAsyncBackend` implementation into a Direct-FFI ops table with `box_share_host_ops`:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_share::{
+    box_share_host_ops, DirectShareClient, MemoryShare, ShareBackend,
+};
+
+// In a desktop/mobile host with `features = ["native"]`, pass `Arc::new(NativeShare::new())`.
+// On Web/WASM, use `nativeview_share_web::web_share_host_ops(nativeview_share_web::web_share())`.
+let owned_ops = box_share_host_ops(Arc::new(MemoryShare::new()));
+let client = DirectShareClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+    .expect("valid share ops table");
+
+assert_eq!(client.can_share(), Ok(true));
+```
+
+## Outcomes, Errors & Cancellation
+
+The completion callback receives `Result<ShareResult, NvModStatus>`. Convert `NvModStatus` with `ShareError::from` to match structured error cases:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_share::{ShareError, ShareOutcome, ShareResult};
+
+fn describe_outcome(result: Result<ShareResult, NvModStatus>) -> &'static str {
+    match result.map_err(ShareError::from) {
+        Ok(res) => match res.outcome {
+            ShareOutcome::Completed => "shared",
+            ShareOutcome::Dismissed => "dismissed",
+        },
+        Err(ShareError::Validation) => "invalid payload",
+        Err(ShareError::Unsupported) => "unsupported on this runtime",
+        Err(ShareError::PermissionDenied) => "permission or user gesture required",
+        Err(ShareError::Cancelled) => "cancelled programmatically",
+        Err(ShareError::Io) => "os or i/o error",
+        Err(ShareError::Internal) | Err(ShareError::Status(_)) => "internal host error",
+    }
+}
+
+assert_eq!(
+    describe_outcome(Ok(ShareResult {
+        outcome: ShareOutcome::Dismissed,
+        activity_type: None,
+    })),
+    "dismissed"
+);
+assert_eq!(
+    describe_outcome(Err(NvModStatus::PermissionDenied)),
+    "permission or user gesture required"
+);
+```
+
+### Cancelling In-Flight Requests
+
+`ShareAsyncBackend::share` returns `Option<u64>`:
+
+- `Some(request_id)` on asynchronous hosts (macOS, iOS, Linux, Android, Web, Dart/Flutter): pass `request_id` to `cancel(request_id)` to suppress the completion callback and cancel pending host state if the initiating view unmounts.
+- `None` when the backend settled synchronously (validation failures, `MemoryShare`, and Windows).
+
+## Popover & Window Positioning
+
+`SharePayload` does not accept a custom anchor rectangle. On platforms that require an anchor:
+
+- **iPadOS**: `UIActivityViewController` configures `popoverPresentationController` with a 1×1 `sourceRect` at the center of the top-most view controller's view and `permittedArrowDirections = 0`.
+- **macOS**: `NSSharingServicePicker` anchors to a 1×1 rect at the center of the active key or main window's `contentView`.

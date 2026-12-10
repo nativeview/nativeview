@@ -1,0 +1,230 @@
+---
+title: "Spatial Focus & Remote Input"
+description: "Configure focus groups, explicit neighbor overrides, modal focus traps, auto-repeat throttling, TV browser key normalization, and W3C Gamepad polling."
+order: 3
+---
+
+# Spatial Focus & Remote Input
+
+This guide covers the focus engine's navigation rules and every input normalizer shipped in `nativeview-tv`.
+
+## Focus Groups, Overrides, Wrap & Modal Traps
+
+`SpatialFocusEngine` combines geometric scoring with explicit app-level structure:
+
+- **Focus groups (`SpatialFocusGroupId`)**: When focus leaves a group (such as a horizontal shelf) and later returns to it, the engine restores that group's most recently focused eligible node. Up to `GROUP_MEMORY_CAPACITY` (`64`) groups are retained in LRU order.
+- **Explicit neighbors (`with_next`)**: Overrides geometric search for one direction. Setting a node's neighbor to its own `NodeId` pins focus in that direction.
+- **Axis wrap-around (`with_wrap_axis(true)`)**: Wraps to the far edge along the movement axis when no candidate lies ahead.
+- **Modal focus traps (`with_traps_focus(true)`)**: Confines navigation to the trapping group. If focus is currently outside an active trap (for example, a modal just opened), the next directional move pulls focus into the trap.
+- **Viewport-aware initial focus (`set_viewport`)**: When no node is focused, initial focus picks the top-left-most eligible node intersecting the viewport before falling back to off-screen nodes.
+
+```rust
+use nativeview_store::NodeId;
+use nativeview_tv::{
+    FocusDirection, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
+};
+
+fn main() {
+    let mut engine = SpatialFocusEngine::new();
+    let shelf_a = SpatialFocusGroupId(1);
+    let shelf_b = SpatialFocusGroupId(2);
+    let modal_group = SpatialFocusGroupId(99);
+
+    let a1 = NodeId::from_raw(1).unwrap();
+    let a2 = NodeId::from_raw(2).unwrap();
+    let b1 = NodeId::from_raw(3).unwrap();
+    let b2 = NodeId::from_raw(4).unwrap();
+
+    engine.register_all([
+        SpatialFocusNode::new(a1, SpatialRect::new(0.0, 0.0, 180.0, 100.0)).with_group(shelf_a),
+        SpatialFocusNode::new(a2, SpatialRect::new(200.0, 0.0, 180.0, 100.0)).with_group(shelf_a),
+        SpatialFocusNode::new(b1, SpatialRect::new(0.0, 140.0, 180.0, 100.0)).with_group(shelf_b),
+        SpatialFocusNode::new(b2, SpatialRect::new(200.0, 140.0, 180.0, 100.0)).with_group(shelf_b),
+    ]);
+
+    // Move across shelf A to a2, drop to shelf B, move left to b1, then go back up.
+    assert!(engine.set_focus(a1));
+    assert_eq!(engine.move_focus(FocusDirection::Right), Some(a2));
+    assert_eq!(engine.move_focus(FocusDirection::Down), Some(b2));
+    assert_eq!(engine.move_focus(FocusDirection::Left), Some(b1));
+    // Re-entering shelf A restores a2 from group LRU memory.
+    assert_eq!(engine.move_focus(FocusDirection::Up), Some(a2));
+
+    // Open a modal dialog with traps_focus(true): movement stays inside the modal.
+    let ok = NodeId::from_raw(10).unwrap();
+    let cancel = NodeId::from_raw(11).unwrap();
+    engine.register_all([
+        SpatialFocusNode::new(ok, SpatialRect::new(120.0, 60.0, 120.0, 50.0))
+            .with_group(modal_group)
+            .with_traps_focus(true),
+        SpatialFocusNode::new(cancel, SpatialRect::new(260.0, 60.0, 120.0, 50.0))
+            .with_group(modal_group)
+            .with_traps_focus(true)
+            .with_next(FocusDirection::Right, cancel), // self-pin right edge
+    ]);
+
+    // Focus was outside the modal; the next move pulls it into the trap.
+    assert_eq!(engine.move_focus(FocusDirection::Down), Some(ok));
+    assert_eq!(engine.move_focus(FocusDirection::Right), Some(cancel));
+    assert_eq!(engine.move_focus(FocusDirection::Right), None);
+    assert_eq!(engine.move_focus(FocusDirection::Up), None);
+}
+```
+
+When re-registering rects after a layout pass, call `engine.replace_nodes(...)` instead of `clear()`. `replace_nodes` preserves active focus, group memory (including shelves hidden behind an open modal), and buffer capacity.
+
+## Remote Actions and Auto-Repeat Throttling
+
+`RemoteAction` packs 35 actions into a dense `0..RemoteAction::CODE_COUNT` (`u8`) space: four `Move(FocusDirection)` variants, 21 unit actions (`Select`, `Back`, media transport, `Menu`, `ContextMenu`, `Info`, `Guide`, `ChannelUp`/`ChannelDown`, HbbTV color keys, `Exit`), and ten `Digit(DecimalDigit)` values.
+
+Feed timestamped `RemoteInput` events to `SpatialFocusEngine::handle_input`. `RepeatThrottle` drops auto-repeats for non-repeating actions (`Select`, `Back`, `PlayPause`, color keys) and rate-limits repeating actions (`Move`, `ChannelUp`, `ChannelDown`, `FastForward`, `Rewind`, `Digit`) to `DEFAULT_REPEAT_INTERVAL_US` (`100_000` us) by default. Call `engine.would_admit(&input)` before running layout work if you want to skip work for events that will be throttled.
+
+```rust
+use nativeview_store::NodeId;
+use nativeview_tv::{
+    FocusDirection, FocusOutcome, RemoteAction, RemoteInput, RemoteTimestampUs,
+    SpatialFocusEngine, SpatialFocusNode, SpatialRect, DEFAULT_REPEAT_INTERVAL_US,
+};
+
+fn main() {
+    let mut engine = SpatialFocusEngine::new();
+    let n1 = NodeId::from_raw(1).unwrap();
+    let n2 = NodeId::from_raw(2).unwrap();
+    let n3 = NodeId::from_raw(3).unwrap();
+    engine.register_all([
+        SpatialFocusNode::new(n1, SpatialRect::new(0.0, 0.0, 100.0, 80.0)),
+        SpatialFocusNode::new(n2, SpatialRect::new(120.0, 0.0, 100.0, 80.0)),
+        SpatialFocusNode::new(n3, SpatialRect::new(240.0, 0.0, 100.0, 80.0)),
+    ]);
+    assert!(engine.set_focus(n1));
+
+    // Fresh press passes immediately.
+    let first = RemoteInput {
+        action: RemoteAction::Move(FocusDirection::Right),
+        repeat: false,
+        timestamp_us: RemoteTimestampUs::new(1_000_000),
+    };
+    assert_eq!(engine.handle_input(first), FocusOutcome::Moved(n2));
+
+    // Repeat arriving 20 ms later is throttled (< 100 ms default).
+    let too_soon = RemoteInput {
+        action: RemoteAction::Move(FocusDirection::Right),
+        repeat: true,
+        timestamp_us: RemoteTimestampUs::new(1_020_000),
+    };
+    assert!(!engine.would_admit(&too_soon));
+    assert_eq!(engine.handle_input(too_soon), FocusOutcome::Throttled);
+
+    // Repeat arriving after DEFAULT_REPEAT_INTERVAL_US is admitted.
+    let due = RemoteInput {
+        action: RemoteAction::Move(FocusDirection::Right),
+        repeat: true,
+        timestamp_us: RemoteTimestampUs::new(1_000_000 + DEFAULT_REPEAT_INTERVAL_US),
+    };
+    assert_eq!(engine.handle_input(due), FocusOutcome::Moved(n3));
+
+    // Non-directional fresh presses are returned to the application; their repeats are dropped.
+    let select = RemoteInput {
+        action: RemoteAction::Select,
+        repeat: false,
+        timestamp_us: RemoteTimestampUs::new(1_200_000),
+    };
+    assert_eq!(engine.handle_input(select), FocusOutcome::Action(RemoteAction::Select));
+    let select_repeat = RemoteInput { repeat: true, ..select };
+    assert_eq!(engine.handle_input(select_repeat), FocusOutcome::Throttled);
+}
+```
+
+## TV Browser Key Normalization
+
+`map_web_tv_key` normalizes browser `keydown` fields (`WebKeyInput`) without `web-sys` or heap allocation. It resolves in four stages:
+
+1. **IME & text-input guard**: Active composition (`is_composing`, `IME_PROCESS_KEY_CODE == 229`, `"Process"`, `"Dead"`, `"Compose"`), command modifiers (`Ctrl`/`Meta`/`Alt`), and editing keys claimed by `TextInputContext` pass through as `None`.
+2. **W3C `KeyboardEvent.key`**: Standard names and common TV aliases (`RemoteAction::from_key_name`).
+3. **W3C `KeyboardEvent.code`**: Used only when `key` is empty or `"Unidentified"`.
+4. **Platform-scoped legacy `keyCode`**: Disambiguates vendor overlaps using `WebTvPlatform` (`Standard`, `Tizen`, `WebOs`, `AndroidTv`, `Xbox`, `PlayStation`) detected from `WebTvPlatform::from_user_agent`.
+
+```rust
+use nativeview_tv::{
+    map_web_tv_key, FocusDirection, RemoteAction, TextInputContext, WebKeyInput, WebTvPlatform,
+};
+
+fn main() {
+    let platform = WebTvPlatform::from_user_agent("Mozilla/5.0 (SMART-TV; Linux; Tizen 7.0)");
+    assert_eq!(platform, WebTvPlatform::Tizen);
+
+    // Ambiguous keyCode 19: Android TV leaks DPAD_UP; Standard/CE-HTML reports VK_PAUSE.
+    let code_19 = WebKeyInput {
+        key: "Unidentified",
+        key_code: 19,
+        ..WebKeyInput::default()
+    };
+    assert_eq!(
+        map_web_tv_key(WebTvPlatform::AndroidTv, &code_19),
+        Some(RemoteAction::Move(FocusDirection::Up)),
+    );
+    assert_eq!(
+        map_web_tv_key(WebTvPlatform::Standard, &code_19),
+        Some(RemoteAction::Pause),
+    );
+
+    // Inside a single-line <input>, Left/Right/Enter/digits stay with the input,
+    // while ArrowDown escapes to spatial navigation.
+    let left_in_input = WebKeyInput {
+        key: "ArrowLeft",
+        text_input: TextInputContext::SingleLine,
+        ..WebKeyInput::default()
+    };
+    assert_eq!(map_web_tv_key(WebTvPlatform::Standard, &left_in_input), None);
+
+    let down_in_input = WebKeyInput {
+        key: "ArrowDown",
+        text_input: TextInputContext::SingleLine,
+        ..WebKeyInput::default()
+    };
+    assert_eq!(
+        map_web_tv_key(WebTvPlatform::Standard, &down_in_input),
+        Some(RemoteAction::Move(FocusDirection::Down)),
+    );
+}
+```
+
+## W3C Gamepad Polling
+
+`GamepadRepeater` turns polled W3C standard-mapping `GamepadFrame` snapshots (from `navigator.getGamepads()`, SDL, or `GCController`) into edge-detected and hold-to-repeat `RemoteInput` events. Left-stick deflection picks the dominant axis only (diagonals never fire two moves) and uses release hysteresis (`GAMEPAD_AXIS_THRESHOLD = 0.5`, `GAMEPAD_AXIS_RELEASE = 0.3`) to prevent jitter.
+
+```rust
+use nativeview_tv::{
+    gamepad::{GAMEPAD_HOLD_DELAY_US, GAMEPAD_REPEAT_INTERVAL_US},
+    FocusDirection, GamepadFrame, GamepadRepeater, RemoteAction,
+};
+
+fn main() {
+    let mut pad = GamepadRepeater::new();
+    let mut events = Vec::new();
+
+    // Deflect left stick right at t = 0.
+    let right_stick = GamepadFrame {
+        pressed: 0,
+        axis_x: 0.85,
+        axis_y: 0.1,
+    };
+    pad.update(right_stick, 0, |ev| events.push(ev));
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].action, RemoteAction::Move(FocusDirection::Right));
+    assert!(!events[0].repeat);
+
+    // Holding past GAMEPAD_HOLD_DELAY_US emits the first auto-repeat.
+    pad.update(right_stick, GAMEPAD_HOLD_DELAY_US, |ev| events.push(ev));
+    assert_eq!(events.len(), 2);
+    assert!(events[1].repeat);
+
+    // Next repeat arrives after GAMEPAD_REPEAT_INTERVAL_US.
+    pad.update(
+        right_stick,
+        GAMEPAD_HOLD_DELAY_US + GAMEPAD_REPEAT_INTERVAL_US,
+        |ev| events.push(ev),
+    );
+    assert_eq!(events.len(), 3);
+}
+```

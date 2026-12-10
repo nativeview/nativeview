@@ -1,0 +1,204 @@
+---
+title: "Getting Started"
+description: "Install nativeview-linking, open external URLs, drain incoming deep links, enforce URL validation policies, attach nv.link tables, and handle errors."
+order: 1
+---
+
+# Getting Started
+
+This guide covers adding `nativeview-linking`, opening external URLs, draining incoming deep links, validating URLs, attaching declarative `nv.link` tables, and handling error statuses.
+
+## Installation
+
+Add `nativeview-linking` to your crate's `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-linking = "0.1"
+```
+
+### Feature Flags
+
+| Feature | Default | What It Enables |
+| :--- | :---: | :--- |
+| `spec` | Yes | `LinkingBackend`, `DirectLinkingClient`, `LinkingService`, `MemoryLinking`, `PendingUrlQueue`, URL validation functions, `LinkingEvent`, and the `Link` (`nv.link`) table |
+| `native` | No | `NativeLinking` and `OsDeepLinkHookGuard` backed by the macOS/iOS, Windows, and Linux C/ObjC OS cores |
+
+<Callout kind="warning" title="Keep native Out of App Dylibs">
+  Leave `native` disabled in shared UI crates and hot-reloadable dynamic libraries. Only the host process should enable `features = ["native"]` so OS hooks and native symbols are linked once.
+</Callout>
+
+On Web (`wasm32`), hosts add `nativeview-linking-web` for `WebLinking`, `web_linking_host_ops`, and `LinkWebSystem` (`install_linking_web`).
+
+## Opening External URLs
+
+All linking implementations share the `LinkingBackend` trait:
+
+- `can_open_url(&self, url: &str) -> Result<bool, NvModStatus>` checks whether the URL is valid and the platform has a registered handler.
+- `open_url(&self, url: &str) -> Result<(), NvModStatus>` launches the URL in the OS default handler.
+- `take_pending_url(&self) -> Result<Option<String>, NvModStatus>` pops the oldest queued deep link for the calling surface.
+
+In a host or app wired with `ServiceSlots` or Direct-FFI (`DirectLinkingClient`), call `can_open_url` before `open_url` when you want to adjust UI affordances or fall back gracefully:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_linking::{
+    DirectLinkingClient, LinkingBackend, LinkingService, MemoryLinking,
+};
+
+let backend = Arc::new(MemoryLinking::new());
+let slots = ServiceSlotsBuilder::new()
+    .set_value(LinkingService::new(Arc::clone(&backend)))
+    .build();
+
+// Call through ServiceSlots:
+let service = slots.get::<LinkingService>().expect("linking service registered");
+assert!(service.can_open_url("https://nativeview.org").unwrap());
+service.open_url("  https://nativeview.org/docs \n").unwrap();
+
+// Or call through DirectLinkingClient (the same API used inside view! components):
+let owned_ops = service.host_ops();
+let client = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+assert_eq!(client.open_url("not a url"), Err(NvModStatus::InvalidArg));
+assert_eq!(backend.opened_urls(), vec!["https://nativeview.org/docs"]);
+```
+
+Inside a `view!` component, obtain `DirectLinkingClient` from `use_direct_host()`:
+
+```rust,no_run
+# use std::sync::Arc;
+# use nativeview_abi::NvDirectHostEnv;
+# use nativeview_linking::DirectLinkingClient;
+// Inside a component with `let host = use_direct_host();`:
+// let client = host.peek_env().and_then(|env| unsafe {
+//     DirectLinkingClient::from_env(env, Arc::clone(host.local_async()))
+// });
+```
+
+## Draining Initial and Incoming Deep Links
+
+Hosts enqueue incoming deep links *before* emitting the payload-free `LinkingEvent::UrlReceived` push event. Always drain `take_pending_url()` in a bounded loop both **on initial mount** (for cold-start launch links) and **whenever `UrlReceived` arrives**:
+
+```rust
+use nativeview_abi::HostServiceId;
+use nativeview_host_services::{HostEventId, HostPushEvent};
+use nativeview_linking::{
+    decode_linking_event, LinkingBackend, LinkingEvent, MemoryLinking,
+    EVENT_URL_RECEIVED, MAX_PENDING_URLS, NV_MOD_LINKING_SERVICE_ID,
+};
+
+let linking = MemoryLinking::new();
+linking.enqueue_launch_url("myapp://projects/42").unwrap();
+linking.enqueue_url("myapp://settings/profile").unwrap();
+
+// Decode a host push event:
+let push = HostPushEvent {
+    service_id: HostServiceId(NV_MOD_LINKING_SERVICE_ID.0),
+    event_id: HostEventId(EVENT_URL_RECEIVED),
+    payload: Vec::new(),
+};
+assert_eq!(decode_linking_event(&push).unwrap(), Some(LinkingEvent::UrlReceived));
+
+// Drain all currently queued deep links in FIFO order:
+let drained: Vec<String> = std::iter::from_fn(|| linking.take_pending_url().unwrap())
+    .take(MAX_PENDING_URLS)
+    .collect();
+assert_eq!(drained, vec!["myapp://projects/42", "myapp://settings/profile"]);
+```
+
+See [Deep Links & Universal Links](/modules/linking/deep-links-and-universal-links) for queue capacity, per-surface targeting, and OS setup.
+
+## URL Validation and Scheme Rules
+
+`nativeview-linking` enforces two validation tiers, both single-sourced in `nativeview_linking::contract`:
+
+1. **`validate_linking_url(raw)`** — General deep-link contract, applied automatically by `LinkingRules` to every `open_url`, `can_open_url`, and `take_pending_url` call across all platforms:
+   - Trims leading and trailing ASCII whitespace (`SP`, `HT`, `LF`, `FF`, `CR`; vertical tab `0x0B` is *not* trimmed).
+   - Requires `1..=MAX_URL_BYTES` (`8192` bytes) of valid UTF-8.
+   - Rejects any interior byte `<= 0x20` (spaces, tabs, newlines, NUL, controls) or `0x7F`.
+   - Requires an RFC 3986 scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`) followed by `:` and a non-empty target.
+2. **`validate_external_link_url(raw)` / `is_safe_external_link_url(raw)`** — Strict external hyperlink filter for automatic link-press handlers and Web `open_url`:
+   - Accepts only `http://` and `https://` (with a non-empty `//authority` host), `mailto:`, and `tel:`.
+   - Rejects `javascript:`, `file:`, `data:`, `vbscript:`, custom app schemes, relative paths, and protocol-relative URLs (`//example.com`).
+
+```rust
+use nativeview_linking::{
+    is_safe_external_link_url, validate_external_link_url, validate_linking_url,
+};
+
+// General contract allows custom app schemes:
+assert_eq!(validate_linking_url("  myapp://doc/1 \r\n").unwrap(), "myapp://doc/1");
+assert!(validate_linking_url("has space://x").is_err());
+assert!(validate_linking_url("https:").is_err());
+
+// Strict external hyperlink policy allows only http(s), mailto, and tel:
+assert_eq!(
+    validate_external_link_url("https://nativeview.org/docs").unwrap(),
+    "https://nativeview.org/docs"
+);
+assert!(is_safe_external_link_url("mailto:support@nativeview.org"));
+assert!(is_safe_external_link_url("tel:+15551234567"));
+assert!(!is_safe_external_link_url("myapp://doc/1"));
+assert!(!is_safe_external_link_url("javascript:alert(1)"));
+assert!(!is_safe_external_link_url("file:///etc/passwd"));
+```
+
+Native OS leaves (Apple, Windows, Linux, Android, and Dart) additionally enforce an outgoing denylist that blocks `file:`, `javascript:`, `vbscript:`, `jscript:`, `data:`, `mhtml:`, `cmd:`, `shell:`, `powershell:`, `wsh:`, `search:`, `search-ms:`, `ms-msdt:`, `ms-cxh:`, `ms-officecmd:`, `ms-appinstaller:`, Microsoft Office `ms-*` schemes, single-letter drive prefixes (`C:\...`), and backslashes (`\`) before `?` or `#`.
+
+## Declarative `nv.link` Hyperlinks
+
+Attach the `Link` (`nv.link`) sparse table to any UI node to declare hyperlink semantics (`href`, `LinkTarget`, `LinkRel`):
+
+- On **Web**, `LinkWebSystem` (`nativeview_linking_web::install_linking_web`) renders nodes carrying `Link` as `<a>` elements with sanitized `href`, `target`, and `rel`. When `LinkTarget::Blank` is set, `LinkWebSystem` automatically adds `noopener noreferrer`.
+- For **drag-and-drop**, register `LinkDragContributor` (`register_link_drag_contributor`) so dragging a node with a non-empty `Link::href` produces a `text/uri-list` payload.
+
+```rust
+use nativeview_engine::drag::DragPayloadRegistry;
+use nativeview_linking::{
+    register_link_drag_contributor, Link, LinkRel, LinkTarget, LinkValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+let node = {
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    LinkValue {
+        href: "https://nativeview.org/docs".into(),
+        target: LinkTarget::Blank,
+        rel: LinkRel::NOOPENER | LinkRel::NOFOLLOW,
+    }
+    .write(&mut tx, n);
+    tx.commit_into(&mut changes);
+    n
+};
+
+let row = store.try_row::<Link>(node).expect("nv.link row");
+assert_eq!(row.href(), "https://nativeview.org/docs");
+assert_eq!(row.target(), LinkTarget::Blank);
+assert_eq!(row.rel(), LinkRel::NOOPENER | LinkRel::NOFOLLOW);
+
+let mut drag_registry = DragPayloadRegistry::new();
+register_link_drag_contributor(&mut drag_registry);
+let payload = drag_registry.resolve_internal_payload(&store, node, "", "");
+assert_eq!(payload.mime, "text/uri-list");
+assert_eq!(payload.uris, vec!["https://nativeview.org/docs"]);
+```
+
+## Error and Status Handling
+
+`LinkingBackend` methods return `Result<T, NvModStatus>`, while validation and local queue helpers (`validate_linking_url`, `MemoryLinking::enqueue_url`, `decode_linking_event`) return `Result<T, ServiceError>`.
+
+| Status / Error | When It Happens | How to Handle |
+| :--- | :--- | :--- |
+| `NvModStatus::InvalidArg` / `ServiceError::InvalidArg` | Empty URL, exceeds 8 KiB (`MAX_URL_BYTES`), contains whitespace/control bytes, invalid RFC 3986 scheme, missing `http(s)` authority, or blocked scheme on Apple/Linux/Android/Web | Validate user-supplied URLs with `validate_linking_url` or `validate_external_link_url` before calling `open_url` |
+| `NvModStatus::PermissionDenied` | Blocked dangerous scheme or backslash path on Windows (`nv_linking_win_is_safe_open_url`), or Android `SecurityException` | Treat as disallowed by security policy; do not retry |
+| `NvModStatus::Unsupported` | No handler registered (`MemoryLinking` scheme miss, Android `ActivityNotFoundException`), `window.open` unavailable on Web, `xdg-open` missing on non-GIO Linux, or unbound Dart adapter | Probe with `can_open_url` first or show a copy-link fallback |
+| `NvModStatus::IoError` | OS launch call failed (`NSWorkspace` has no app or `openURL:` returned false on macOS, `ShellExecuteW <= 32` on Windows, GIO/`xdg-open` exited non-zero on Linux) | Surface a non-fatal error banner or offer to copy the URL |
+| `NvModStatus::InternalError` | Unexpected OS exception or memory allocation failure | Log and recover without crashing |
+| `ServiceError::Codec` | `decode_linking_event` received an unknown event ID or non-empty payload on `EVENT_URL_RECEIVED` | Ignore malformed host push frames and log |

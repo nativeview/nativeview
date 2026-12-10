@@ -24,6 +24,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
+import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.ClipGeometry;
 
@@ -540,43 +541,42 @@ public final class NvBoxViews {
     static ScrollView newScrollView(Context context) { return new NvScrollView(context); }
     static HorizontalScrollView newHorizontalScrollView(Context context) { return new NvHorizontalScrollView(context); }
 
-    /** Fill + stroke drawable for G2 continuous corners and wide-gamut {@code WideSolid} backgrounds. */
+    /** Fill + stroke drawable for G2 continuous corners, wide-gamut {@code WideSolid}, and gradient backgrounds. */
     public static final class ContinuousBoxDrawable extends Drawable {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final NvBackgroundFillPainter fillPainter = new NvBackgroundFillPainter();
         private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path fillPath = new Path(), strokePath = new Path();
         private final RectF scratch = new RectF();
-        private int bgArgb, borderArgb;
-        private long bgWideColor;
-        private boolean hasWideFill, continuous;
+        private int borderArgb;
+        private boolean continuous;
         private float borderPx, radiusPx, builtW = -1f, builtH = -1f;
+        private int builtLeft = Integer.MIN_VALUE, builtTop = Integer.MIN_VALUE;
 
-        ContinuousBoxDrawable() { fillPaint.setStyle(Paint.Style.FILL); strokePaint.setStyle(Paint.Style.STROKE); }
+        ContinuousBoxDrawable() { strokePaint.setStyle(Paint.Style.STROKE); }
 
-        public boolean hasWideColor() { return hasWideFill; }
-        public long getFillColorLong() { return bgWideColor; }
-        public int getFillColorArgb() { return bgArgb; }
+        public boolean hasWideColor() { return fillPainter.hasWideColor(); }
+        public long getFillColorLong() { return fillPainter.getFillColorLong(); }
+        public int getFillColorArgb() { return fillPainter.getFillColorArgb(); }
+        public BackgroundFill getBackgroundFill() { return fillPainter.getBackgroundFill(); }
 
-        void update(int bg, long wideColor, boolean wide, int border, float bw, float r, boolean cont) {
-            if (bgArgb == bg && hasWideFill == wide && (!wide || bgWideColor == wideColor)
+        void update(BackgroundFill fill, int bg, long wideColor, boolean wide, int border, float bw, float r, boolean cont) {
+            if (fillPainter.equalsState(fill, bg, wideColor, wide)
                     && borderArgb == border && borderPx == bw && radiusPx == r && continuous == cont) return;
-            bgArgb = bg; bgWideColor = wideColor; hasWideFill = wide;
+            fillPainter.update(fill, bg, wideColor, wide);
             borderArgb = border; borderPx = bw; radiusPx = r; continuous = cont;
-            if (wide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) fillPaint.setColor(wideColor);
-            else fillPaint.setColor(bg);
             strokePaint.setColor(border); strokePaint.setStrokeWidth(bw);
             builtW = -1f; invalidateSelf();
         }
 
         private void ensurePaths(Rect b, float w, float h) {
-            if (builtW == w && builtH == h) return;
+            if (builtW == w && builtH == h && builtLeft == b.left && builtTop == b.top) return;
             buildRRectPath(fillPath, scratch, b.left, b.top, w, h, radiusPx, continuous);
             if (borderPx > 0f && (borderArgb >>> 24) != 0) {
                 final float ins = borderPx * 0.5f;
                 buildRRectPath(strokePath, scratch, b.left + ins, b.top + ins,
                         Math.max(0f, w - borderPx), Math.max(0f, h - borderPx), Math.max(0f, radiusPx - ins), continuous);
             }
-            builtW = w; builtH = h;
+            builtW = w; builtH = h; builtLeft = b.left; builtTop = b.top;
         }
 
         @Override public void getOutline(Outline outline) {
@@ -597,11 +597,11 @@ public final class NvBoxViews {
             final float w = b.width(), h = b.height();
             if (!(w > 0f) || !(h > 0f)) return;
             ensurePaths(b, w, h);
-            if (hasWideFill || (bgArgb >>> 24) != 0) canvas.drawPath(fillPath, fillPaint);
+            fillPainter.paint(canvas, fillPath, b, w, h);
             if (borderPx > 0f && (borderArgb >>> 24) != 0) canvas.drawPath(strokePath, strokePaint);
         }
-        @Override public void setAlpha(int alpha) { fillPaint.setAlpha(alpha); strokePaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { fillPaint.setColorFilter(cf); strokePaint.setColorFilter(cf); }
+        @Override public void setAlpha(int alpha) { fillPainter.setAlpha(alpha); strokePaint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { fillPainter.setColorFilter(cf); strokePaint.setColorFilter(cf); }
         @SuppressWarnings("deprecation")
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }

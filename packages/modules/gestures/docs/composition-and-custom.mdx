@@ -1,0 +1,183 @@
+---
+title: "Composition, Arbitration & Custom Recognizers"
+description: "Compose recognizers on one node, coordinate across nodes with GestureHandle, handle scroll arbitration, and build manual or custom recognizers."
+order: 2
+---
+
+# Composition, Arbitration & Custom Recognizers
+
+## Same-Node Composition
+
+Combine recognizers on a single node using four composition operators (`Composition`):
+
+- **`simultaneous`** (`simultaneous`, `simultaneous3`, `simultaneous_all`, or `.simultaneously_with(...)`): every child may be active at the same time (for example, pinch + rotate + pan on a photo).
+- **`exclusive`** (`exclusive`, `exclusive_all`, or `.exclusively_before(...)`): strict left-to-right priority; a later child activates only after every earlier child has failed, and an earlier child activating fails all later ones (for example, double-tap before single-tap).
+- **`race`** (`race`, `race_all`): the first child to activate wins; the others fail or cancel.
+- **`sequenced`** (`sequenced`, or `.sequenced_before(...)`): each child begins only after the previous one activated (or, for taps and swipes, completed) on the contacts that remain down.
+
+### Recipe: Drag-to-Reorder & Swipe-to-Dismiss
+
+```rust
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+fn main() {
+    // Hold to lift, then drag on the same finger:
+    let reorder_row = Node::new().gesture(Gesture::sequenced(
+        Gesture::long_press()
+            .min_duration_ms(350)
+            .on_start(|_| println!("lifted")),
+        Gesture::pan()
+            .on_update(|e| println!("drag dy={}", e.translation_y))
+            .on_finalize(|completed| println!("settle (completed: {completed})")),
+    ));
+
+    // Swipe-to-dismiss inside a vertical scroll view:
+    // activates after 12 dp horizontally, fails after 6 dp vertically so scroll wins.
+    let dismiss_card = Node::new().gesture(
+        Gesture::pan()
+            .active_offset_x(-12.0..=12.0)
+            .fail_offset_y(-6.0..=6.0)
+            .on_end(|e| println!("release vx={} dp/s", e.velocity_x)),
+    );
+
+    let _ = (reorder_row, dismiss_card);
+}
+```
+
+## Cross-Node Priority and `GestureHandle` Relations
+
+When contacts land inside nested gesture nodes, the **innermost node wins ties by default** (`TreePriority::Default`). Two node-level modifiers override tree order:
+
+- `high_priority_gesture(...)` (`TreePriority::High`): descendants wait until this gesture fails, and activating it cancels descendant gestures.
+- `simultaneous_gesture(...)` (`TreePriority::Simultaneous`): coexists with gestures on ancestors, descendants, and the same node.
+
+For targeted coordination between specific gestures on different nodes (including siblings or non-adjacent subtrees), allocate a `GestureHandle::new()` and declare a `RelationKind`:
+
+- `simultaneous_with(handle)`: both gestures may be active at once.
+- `require_to_fail(handle)`: this gesture activates only after `handle`'s gesture fails.
+- `blocks(handle)`: `handle`'s gesture waits for this gesture to fail.
+
+```rust
+use nativeview_gestures::GestureHandle;
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+fn main() {
+    let double_tap_handle = GestureHandle::new();
+
+    let outer_container = Node::new().gesture(
+        Gesture::tap()
+            .require_to_fail(double_tap_handle)
+            .on_end(|_| println!("outer single tap after inner double-tap failed")),
+    );
+
+    let inner_target = Node::new().gesture(
+        Gesture::double_tap()
+            .with_handle(double_tap_handle)
+            .on_end(|_| println!("inner double tap")),
+    );
+
+    let _ = (outer_container, inner_target);
+}
+```
+
+## Scroll and Context-Menu Arbitration
+
+When the gesture engine runs inside a host scene (`install_gestures` on Skia / `LaidOutScene`, or `install_gestures_web` on Web), it arbitrates directly with the scene's scrolling and context menus:
+
+- An activated pan, pinch, rotation, or long press claims its contacts from raw pointer listeners (`pointercancel`).
+- An activated pinch or rotation cancels a pending scroll on those contacts.
+- An activated long press suppresses the host's long-press context menu.
+- If a scroll or context menu wins first (`on_host_takeover`), gestures tracking those contacts are cancelled cleanly and their `on_finalize(false)` callbacks fire.
+
+## Manual Gestures
+
+Use `Gesture::manual()` (or `PanConfig::new().manual_activation(true)` with `on_state`) when your app wants raw contact snapshots and explicit state transitions via `GestureStateManager` (`begin`, `activate`, `fail`, `end`):
+
+```rust
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+fn main() {
+    let two_finger_knob = Node::new().gesture(
+        Gesture::manual()
+            .on_touches_move(|touches, manager| {
+                if touches.touches().len() == 2 {
+                    manager.activate();
+                }
+            })
+            .on_touches_up(|_, manager| {
+                manager.end();
+            }),
+    );
+    let _ = two_finger_knob;
+}
+```
+
+`GestureStateManager` pushes commands into the engine's fixed-capacity `GestureCommandQueue` (`MAX_PENDING_COMMANDS = 16`); each method returns `false` if the ring is full.
+
+## Custom Recognizers
+
+Implement the `GestureRecognizer` trait to add domain-specific recognizers with zero steady-state allocations. Register your factory on `GestureEngineState::registry_mut()` before running the scene; `RecognizerRegistry::register` preallocates `CUSTOM_INSTANCES_PER_KIND` (`4`) instances per kind up to `MAX_CUSTOM_KINDS` (`8`) kinds and returns `Result<RecognizerKindId, RegistryError>` (`RegistryError::Full` or `RegistryError::Duplicate`).
+
+Two custom recognizers are registered by default in `RecognizerRegistry::default()`:
+
+- **`EdgeSwipeRecognizer`**: drag starting within `margin_dp` (default `20.0`) of a `ScreenEdge` (`LEFT`, `RIGHT`, `TOP`, `BOTTOM`) and moving inward by `activation_dp`. Payload words: `[edge_bits, inward_dp (f32), inward_velocity_dp_s (f32)]`.
+- **`TwoFingerTapRecognizer`**: two simultaneous contacts lifting within `max_duration_ms` (default `300`) and `max_distance_dp`. Payload words: `[focal_x (f32), focal_y (f32), duration_ms (f32)]`.
+
+```rust
+use nativeview_engine::ext::gesture::PointerSample;
+use nativeview_engine::tracker::PointerKey;
+use nativeview_gestures::{
+    CustomConfig, CustomGesturePayload, EdgeSwipeRecognizer, GestureAction, GestureEngineState,
+    GestureRecognizer, PointerFilter, RecognizerCx, RecognizerKindId, RegistryError, ScreenEdge,
+    TwoFingerTapRecognizer,
+};
+
+const MY_KIND: RecognizerKindId = RecognizerKindId::of("app.quick_press");
+
+#[derive(Default, Debug)]
+struct QuickPress;
+
+impl GestureRecognizer for QuickPress {
+    fn kind_id(&self) -> RecognizerKindId {
+        MY_KIND
+    }
+
+    fn reset(&mut self) {}
+
+    fn on_pointer_down(&mut self, _cx: &mut RecognizerCx, _sample: &PointerSample) -> GestureAction {
+        GestureAction::Begin
+    }
+
+    fn on_pointer_move(&mut self, _cx: &mut RecognizerCx, _sample: &PointerSample) -> GestureAction {
+        GestureAction::None
+    }
+
+    fn on_pointer_up(&mut self, _cx: &mut RecognizerCx, sample: &PointerSample) -> GestureAction {
+        let payload = CustomGesturePayload([sample.x.to_bits(), sample.y.to_bits(), 0]);
+        GestureAction::End(payload)
+    }
+
+    fn on_pointer_cancel(&mut self, _cx: &mut RecognizerCx, _key: PointerKey) -> GestureAction {
+        GestureAction::Cancel
+    }
+}
+
+fn main() -> Result<(), RegistryError> {
+    let mut engine = GestureEngineState::new();
+    let registered = engine.registry_mut().register(|| Box::new(QuickPress))?;
+    assert_eq!(registered, MY_KIND);
+
+    // Built-in custom recognizers are already registered:
+    let _edge_cfg = EdgeSwipeRecognizer::config(ScreenEdge::LEFT | ScreenEdge::RIGHT, 20.0, 32.0);
+    let _two_finger_cfg = TwoFingerTapRecognizer::config(0, 0.0);
+    let _custom_cfg = CustomConfig {
+        kind_id: MY_KIND,
+        params: [0; 4],
+        pointers: PointerFilter::DEFAULT,
+    };
+    Ok(())
+}
+```

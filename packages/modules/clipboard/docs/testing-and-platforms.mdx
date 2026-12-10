@@ -1,0 +1,129 @@
+---
+title: "Testing & Platform Behavior"
+description: "Test clipboard flows deterministically with MemoryClipboard and FallbackClipboard, and handle platform rules across Web, iOS, Android, Linux, and Windows."
+order: 3
+---
+
+# Testing & Platform Behavior
+
+## Headless Testing with `MemoryClipboard`
+
+`MemoryClipboard` implements both `ClipboardBackend` and `ClipboardAsyncBackend` in memory with a `Mutex`, so unit and UI tests never touch the developer's system clipboard and run reliably on headless CI runners.
+
+To test the exact same Direct-FFI client path and `ClipboardRules` validation that production apps use, wrap `MemoryClipboard` in `ClipboardService` and construct a `DirectClipboardClient` from its boxed host ops:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, ClipboardService, DirectClipboardClient,
+    MemoryClipboard, RichClipboardPayload,
+};
+
+let memory = Arc::new(MemoryClipboard::new());
+let service = ClipboardService::new(Arc::clone(&memory));
+let owned_ops = service.host_ops();
+let client = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+    .expect("valid direct clipboard host ops");
+
+// Contract validation runs on every write through DirectClipboardClient.
+assert_eq!(client.write_text("bad\0nul"), Err(NvModStatus::InvalidArg));
+
+client
+    .write_rich(RichClipboardPayload {
+        plain_text: Some("Copied".into()),
+        html: Some("<em>Copied</em>".into()),
+        rtf: None,
+    })
+    .unwrap();
+
+assert!(client.has_format(ClipboardFormat::Html).unwrap());
+assert_eq!(memory.text().as_deref(), Some("Copied"));
+```
+
+## Graceful Fallback in Headless Environments (`FallbackClipboard`)
+
+On headless Linux containers or unsupported targets, OS backends return `Err(NvModStatus::Unsupported)`. Wrap an OS backend in `FallbackClipboard` when you want in-process copy/paste to keep working without failing:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_clipboard::{
+    ClipboardBackend, ClipboardFormat, FallbackClipboard, RichClipboardPayload,
+};
+
+struct UnsupportedBackend;
+
+impl ClipboardBackend for UnsupportedBackend {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn write_text(&self, _: &str) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn has_text(&self) -> Result<bool, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn clear(&self) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn read_rich(&self) -> Result<Option<RichClipboardPayload>, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn write_rich(&self, _: RichClipboardPayload) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn has_format(&self, _: ClipboardFormat) -> Result<bool, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn write_image_png(&self, _: &[u8]) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> { Err(NvModStatus::Unsupported) }
+    fn write_files(&self, _: Vec<String>) -> Result<(), NvModStatus> { Err(NvModStatus::Unsupported) }
+}
+
+let clipboard = FallbackClipboard::new(UnsupportedBackend);
+clipboard.write_text("Works even without a display server").unwrap();
+assert_eq!(
+    clipboard.read_text().unwrap().as_deref(),
+    Some("Works even without a display server")
+);
+```
+
+Whenever the inner backend succeeds on a write or `clear()`, `FallbackClipboard` clears its shadow `MemoryClipboard` so stale fallback data is never returned later.
+
+### Isolated macOS Pasteboard Tests
+
+When running native OS integration tests on macOS with the `native` feature enabled, create an isolated pasteboard with `NativeClipboard::with_pasteboard_name("com.example.test.<pid>")` instead of mutating the user's general pasteboard. Use a unique private name per instance: `NativeClipboard::drop` releases the named pasteboard globally.
+
+## Platform Caveats
+
+<Tabs>
+  <Tab label="Web (WASM)">
+
+- **Secure context and user gesture**: `navigator.clipboard.readText()`, `read()`, `writeText()`, and `write()` require a secure context (`https://` or `localhost`) and typically a recent user gesture (such as a button click). Denied calls return `NvModStatus::PermissionDenied`.
+- **Synchronous reads use a shadow buffer**: browsers do not provide a synchronous clipboard read API. `WebClipboardHost` listens to DOM `copy`, `cut`, and `paste` events at startup to populate an in-page shadow buffer for synchronous `read_text` / `read_rich` / `has_format` calls. Use `read_text_async`, `read_rich_async`, and `read_image_png_async` to read data copied from outside the page.
+- **File lists and RTF**: browsers cannot write OS file lists (`write_files` / `write_files_async` return `NvModStatus::Unsupported`), and `ClipboardItem` writes `text/plain`, `text/html`, and `image/png` (RTF is kept in the shadow buffer only).
+
+  </Tab>
+  <Tab label="iOS & macOS">
+
+- **iOS 16+ paste banner**: reading `UIPasteboard` content from another app shows the system paste confirmation banner. `has_text()` and `has_format()` inspect pasteboard metadata (`hasStrings` / UTIs) rather than reading the payload, so probing does not trigger the banner.
+- **File URLs**: `write_files` accepts local paths and local `file://` / `file://localhost/` URIs only. Remote hosts, unencoded spaces in `file://` URIs, and `%00` return `NvModStatus::InvalidArg`.
+- **Named pasteboards**: `NativeClipboard::with_pasteboard_name` is available on macOS only (`#[cfg(target_os = "macos")]`). Passing an empty string binds the general pasteboard without releasing it on drop.
+
+  </Tab>
+  <Tab label="Android">
+
+- **Android 12+ paste toast**: on API 28+, `has_text()` and `has_format()` inspect `ClipboardManager.primaryClipDescription` instead of `primaryClip`, avoiding the "pasted from your clipboard" toast during format checks.
+- **Focus requirement**: Android restricts background clipboard reads; calling `read_*` without window focus throws `SecurityException`, mapped to `NvModStatus::PermissionDenied`.
+- **PNG and file writes (API 24+)**: Android forbids exposing raw `file://` URIs across apps (`FileUriExposedException`). Configure `fileUriProvider` (backed by `FileProvider.getUriForFile(...)`) on `AndroidClipboardHost`; without it, `write_image_png` and `write_files` return `NvModStatus::Unsupported`.
+
+  </Tab>
+  <Tab label="Linux">
+
+- **Wayland display binding & focus**: `NativeClipboard` does not automatically discover a Wayland display. Windowing hosts must bind the live `wl_display*` with `NativeClipboard::bind_display_guard(&clipboard, NativeDisplayHandle::Wayland(ptr))` and drop the returned `NativeDisplayGuard` **before** tearing down the windowing display. Wayland compositors also require window focus and a recent seat input serial for `wl_data_device.set_selection`.
+- **X11**: connects lazily via `$DISPLAY` if no Wayland display is bound, and automatically switches to ICCCM `INCR` chunked transfers for large payloads. Because X11 clipboards are owned by the writing process, selections disappear when the process exits unless a clipboard manager persists them.
+- **GTK4 host**: synchronous reads of remote PNG images or file lists return `NvModStatus::Unsupported`; use `read_image_png_async` and `read_files_async`.
+- **Headless sessions**: with neither a bound Wayland display nor `$DISPLAY`, `NativeClipboard` returns `NvModStatus::Unsupported`.
+
+  </Tab>
+  <Tab label="Windows">
+
+- **Contention retries**: another application may briefly hold the Win32 clipboard lock. The native Win32 core retries `OpenClipboard` automatically and returns `NvModStatus::IoError` if contention persists.
+- **Formats**: maps plain text to `CF_UNICODETEXT`, HTML to `HTML Format` (`CF_HTML` framing handled automatically), RTF to `Rich Text Format`, PNG images to registered `PNG`, and file lists to `CF_HDROP`.
+
+  </Tab>
+</Tabs>
+
+## Gotchas & Troubleshooting
+
+- **`NvModStatus::InvalidArg` on text writes**: check for embedded `\0` bytes in strings (for example from C buffers read with fixed length). `validate_clipboard_text` rejects embedded NUL bytes on every platform to prevent silent truncation.
+- **`MemoryClipboard::write_text` vs `ClipboardService::write_text`**: calling `MemoryClipboard::write_text` directly bypasses `ClipboardRules` (which is enforced by `ClipboardService`, `DirectClipboardClient`, `WireClipboardClient`, and `NativeClipboard`). Test contract validation through `ClipboardService` or `DirectClipboardClient`, as shown in the headless testing recipe above.
+- **Linux Wayland shutdown crash or hang**: always hold `NativeDisplayGuard` in a field that drops **before** your `winit` / Wayland display handle is destroyed, or call `clipboard.detach_display()` explicitly during shutdown.
+- **Web `read_text()` returns `None` after copying from another app**: `read_text()` reads the in-page shadow buffer. Switch to `read_text_async()` inside a user-gesture handler (such as a Paste button's `on_press`) to query `navigator.clipboard.readText()`.

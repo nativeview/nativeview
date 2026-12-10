@@ -1,0 +1,110 @@
+---
+title: "Platforms, Rendering & Testing"
+description: "Target portability, background-thread execution, rendering with nativeview-svg or nativeview-gpu-canvas, and headless invariant testing."
+order: 3
+---
+
+# Platforms, Rendering & Testing
+
+## Target Portability & Thread Safety
+
+`nativeview-graph-layout` compiles with zero `unsafe` blocks and zero platform-specific `#[cfg]` branches in its library code. The `splitmix64` PRNG (`geom::Rng`), integer hex lattice sorting (`pack::hex`), Barnes-Hut quadtree, and `XXH64` codec produce identical output on x86_64, aarch64, and `wasm32-unknown-unknown`.
+
+All types (`Graph`, `Forest`, `Adjacency`, `OverviewLayout`, `FocusLayout`, `Bundle`) are plain owned Rust structs (`Send + Sync`) with no global state. For graphs with thousands of nodes, compute `Forest::new`, `overview`, and `encode` on a background thread (or Web Worker on `wasm32`) and send the finished `OverviewLayout` or `FocusLayout` back to the UI thread.
+
+## Rendering in NativeView Apps
+
+`nativeview-graph-layout` is renderer-agnostic. Choose the rendering crate that fits your graph size:
+
+- **Up to a few hundred nodes (`nativeview-svg`)**: Build an `SvgPicture` from `OverviewLayout` / `FocusLayout` inside a `Memo` and bind it to a `view!` node with `table_effect`. This pattern runs identically on Skia desktop and Web/WASM and is implemented end-to-end in `packages/modules/graph-layout/example/`.
+- **Thousands of nodes (`nativeview-gpu-canvas`)**: Enable the `graph-layout` feature on `nativeview-gpu-canvas` to upload `OverviewLayout` and `FocusLayout` geometry directly into instanced GPU buffers with `Camera2D` pan/zoom and spatial picking.
+
+```rust,ignore
+use nativeview_graph_layout::{Forest, Graph, OverviewParams, overview};
+use nativeview_reactive::{LocalSignal, Memo};
+use nativeview_style::TypedStyle;
+use nativeview_svg::{Svg, SvgPicture};
+use nativeview_view::{View, component, table_effect, view};
+
+#[component]
+fn GraphViewport(graph: LocalSignal<Graph>) -> impl View {
+    let picture = Memo::new(move || {
+        let g = graph.get();
+        let forest = Forest::new(&g);
+        let layout = overview(&g, &forest, &OverviewParams::default());
+        render_layout_to_svg(&g, &forest, &layout)
+    });
+
+    let attach_svg = table_effect(
+        move || picture.get(),
+        |tx, node, pic: SvgPicture| {
+            tx.edit::<Svg>(node).picture(Some(pic));
+        },
+    );
+
+    view! {
+        Node(
+            test_id: "graph-viewport",
+            with: attach_svg,
+            style: TypedStyle::new().width_px(960.0).height_px(540.0),
+        )
+    }
+}
+```
+
+## Headless Testing & Invariant Verification
+
+Because every layout function is pure and deterministic, you can test graph generation, non-overlap guarantees, parent enclosure, and cache round-trips directly in `cargo test` without launching a window or browser.
+
+Use `force::max_overlap` and `layout_digest` to assert geometric invariants and snapshot stability across refactors:
+
+```rust
+use nativeview_graph_layout::force::max_overlap;
+use nativeview_graph_layout::{
+    EdgeKind, Forest, Graph, OverviewParams, Pt, encode, layout_digest, overview,
+};
+
+let mut graph = Graph::new();
+let group = graph.add_node(None);
+for i in 0..12 {
+    let leaf = graph.add_node_ordered(Some(group), i);
+    if i > 0 {
+        graph.add_edge(leaf, group, EdgeKind::DEFAULT);
+    }
+}
+
+let forest = Forest::new(&graph);
+let params = OverviewParams::default();
+let layout = overview(&graph, &forest, &params);
+
+// 1. Every coordinate and radius is finite and positive:
+assert!(layout.pos.iter().all(|p| p.is_finite()));
+assert!(layout.radius.iter().all(|&r| r.is_finite() && r > 0.0));
+
+// 2. Siblings inside `group` satisfy the leaf_gap non-overlap invariant:
+let kids = &forest.children[group.index()];
+let kid_pos: Vec<Pt> = kids.iter().map(|&k| layout.pos[k.index()]).collect();
+let kid_rad: Vec<f32> = kids.iter().map(|&k| layout.radius[k.index()]).collect();
+assert!(max_overlap(&kid_pos, &kid_rad, params.leaf_gap) <= 1e-3);
+
+// 3. Every child fits inside its parent's circle minus cluster_pad:
+let parent_pos = layout.pos[group.index()];
+let parent_rad = layout.radius[group.index()];
+for &k in kids {
+    let reach = layout.pos[k.index()].dist(parent_pos) + layout.radius[k.index()];
+    assert!(reach <= parent_rad - params.cluster_pad + 1e-2);
+}
+
+// 4. Byte-for-byte determinism across repeated runs:
+let second = overview(&graph, &forest, &params);
+assert_eq!(layout_digest(&layout), layout_digest(&second));
+assert_eq!(encode("test", &layout), encode("test", &second));
+```
+
+## Benchmarks
+
+Criterion benchmarks for `overview`, `focus`, `bundles`, `shortest_path`, and `encode`/`decode` live in `packages/modules/graph-layout/benches/bench.rs`:
+
+```bash
+cargo bench -p nativeview-graph-layout
+```

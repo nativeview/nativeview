@@ -1,0 +1,93 @@
+---
+title: "Gestures (nativeview-gestures)"
+description: "Composable touch, pen, mouse, and trackpad gesture recognizers with arena disambiguation, cross-node relations, and custom recognizers."
+order: 0
+---
+
+# Gestures (`nativeview-gestures`)
+
+`nativeview-gestures` recognizes touch, pen, mouse, and trackpad gestures across Native View Engine scenes. Describe a node's gestures with the `view!` authoring API (`NodeGestureExt` and `Gesture`) or compile a `NodeGestures` graph directly into the sparse `nv.gesture` table; the engine evaluates pointer and trackpad input without steady-state allocations and dispatches typed `GestureEvent` values.
+
+Use `nativeview-gestures` whenever a view needs multi-touch recognition, gesture disambiguation (double-tap vs. single-tap, horizontal swipe inside a vertical scroll view, pinch + rotate + pan), or app-controlled manual/custom recognizers. For spring and drag physics driven by pan events, pair it with `nativeview-motion` (`DragController::handle_pan`); for raw pointer or scroll listeners without recognition, use `nativeview-tables` (`Interaction`, `Scroll`, `TouchAction`).
+
+## 10-Second Quickstart
+
+Add `nativeview-gestures` with the `view` feature (enabled automatically by `nativeview` with `ui`) and attach gestures to any `view!` node:
+
+```rust
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_gestures::SwipeDirection;
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_reactive::Signal;
+use nativeview_view::{Node, ReactiveSurface, view};
+
+fn main() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        let liked = Signal::new(false);
+        let zoom = Signal::new(1.0f32);
+
+        let card = view! {
+            Node(
+                on_double_tap: move |_| liked.set(true),
+                on_pinch: move |e| zoom.set(e.scale),
+            ) {}
+        };
+
+        card.on_swipe(SwipeDirection::LEFT, |e| {
+            println!("dismissed at {} dp/s", e.velocity_x);
+        })
+        .simultaneous_gesture(Gesture::rotate().on_update(|e| {
+            println!("angle {} rad", e.rotation_rad);
+        }))
+    });
+
+    surface.reconcile(FrameId(1));
+}
+```
+
+## Capabilities
+
+Every recognizer follows one state machine: `Undetermined -> Began -> Active -> End`, or `Failed` before activating / `Cancelled` after. Any recognizer that enters `Began` is guaranteed to finish with exactly one of `End`, `Failed`, or `Cancelled`, so press and drag visuals always reset cleanly via `on_finalize(completed)`.
+
+| Recognizer | Config Type | Recognized When |
+| :--- | :--- | :--- |
+| **Tap / Multi-Tap** | `TapConfig` | Contacts lift within slop and duration limits; multi-taps wait up to the double-tap window for each next tap. |
+| **Long Press** | `LongPressConfig` | Contacts stay within slop for `min_duration_ms`; remains active until lifted. |
+| **Pan** | `PanConfig` | Centroid exceeds `active_offset_x/y` (or `min_distance_dp`) before exceeding `fail_offset_x/y`. Presets: `free()`, `horizontal()`, `vertical()`. |
+| **Swipe** | `SwipeConfig` | Contact releases fast and far enough in an allowed `SwipeDirection`. |
+| **Pinch** | `PinchConfig` | Two or more contacts change spread, or a trackpad `Magnify` stream arrives. |
+| **Rotate** | `RotateConfig` | Two or more contacts rotate, or a trackpad `Rotate` stream arrives. |
+| **Manual** | `ManualConfig` | Begins on first contact; app transitions state via `GestureStateManager` (`activate`, `fail`, `end`). |
+| **Custom** | `CustomConfig` | Driven by any registered `GestureRecognizer`. Ships with `EdgeSwipeRecognizer` and `TwoFingerTapRecognizer`. |
+
+## Supported Platforms
+
+| Platform / Host | Engine Wiring | Input Sources & Notes |
+| :--- | :--- | :--- |
+| **Skia Desktop (macOS, Windows, Linux)** | `RuntimeGestureEngine` installed in `skia-shell` (`install_gestures` on `LaidOutScene`) | Mouse, touch, pen, and trackpad `Magnify` / `Rotate`; arbitrates with scene scroll and long-press menus. |
+| **Web (WASM / DOM)** | `nativeview-gestures-web` (`install_gestures_web` / `WebGestureSystem`) | W3C pointer events, `ctrl+wheel` trackpad pinch (Chrome, Edge, Firefox), Safari `gesturestart`/`gesturechange`/`gestureend`; syncs CSS `touch-action`; prevents page zoom on claimed pinch/rotate; zero listeners or timers when idle. |
+| **Flutter / Dart** | Embedded `libnv_runtime` via `NvCanvasView` | Runtime hosts the gesture engine (see `packages/modules/gestures/example/flutter/`). |
+| **Native hosts without host engine (iOS, macOS, Android, GTK, Qt, Windows)** | Automatic surface fallback (`view` feature) | `ReactiveSurface` recognizes gestures directly from pointer and trackpad events and schedules deadlines on `tick_demand` / `tick`. Does not arbitrate with native host scroll views in fallback mode. |
+| **Headless / Tests** | `LaidOutScene` + `install_gestures` (`layout` feature) or `ReactiveSurface` fallback | Deterministic synthetic pointer, trackpad, and frame-clock testing with zero-allocation checks via `nativeview_test_support::CountingAlloc`. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Quickstart & View Authoring"
+    href="/modules/gestures/getting-started"
+    description="Cargo features, view! shorthands, typed Gesture callbacks, OS threshold defaults, automatic touch-action derivation, and low-level NodeStore authoring."
+  />
+  <Card
+    title="Composition, Arbitration & Custom Recognizers"
+    href="/modules/gestures/composition-and-custom"
+    description="Simultaneous, exclusive, race, and sequenced groups, cross-node GestureHandle relations, scroll arbitration, manual gestures, and custom GestureRecognizer plugins."
+  />
+  <Card
+    title="Platform Setup & Headless Testing"
+    href="/modules/gestures/testing-and-platforms"
+    description="Host-scene engine vs. surface fallback, Web DOM integration, decoding raw gesture events, pool limits, and deterministic headless tests."
+  />
+</Cards>
+
+A runnable multi-panel showcase (transform canvas, swipe-to-dismiss cards, drag-to-reorder list, and custom/manual lab) lives in `packages/modules/gestures/example/`.

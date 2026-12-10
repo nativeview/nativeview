@@ -144,3 +144,65 @@ fn the_app_ticks_only_on_the_frames_it_asked_for() {
     }
     assert_eq!(probe.ticks.load(Ordering::Relaxed), 4, "idle again: no more ticks");
 }
+
+/// An app that registers/arms a frame tick during its initial `render_frame` (e.g.
+/// `SplashHandoff` arming a post-paint `ViewFrameTick` on mount with zero user input).
+struct MountTickApp {
+    mounted: bool,
+    pending: bool,
+    ticks: Arc<AtomicU32>,
+}
+
+impl RuntimeApp for MountTickApp {
+    fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+        if !self.mounted {
+            self.mounted = true;
+            self.pending = true;
+        }
+        AppFrame::Clean
+    }
+
+    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+        false
+    }
+
+    fn tick(&mut self, _now_ms: u64) -> bool {
+        self.ticks.fetch_add(1, Ordering::Relaxed);
+        std::mem::take(&mut self.pending)
+    }
+
+    fn tick_demand(&self, _now_ms: u64) -> TickDemand {
+        if self.pending { TickDemand::NextFrame } else { TickDemand::Idle }
+    }
+}
+
+#[test]
+fn render_armed_frame_tick_is_scheduled_without_input_dispatch() {
+    let ticks = Arc::new(AtomicU32::new(0));
+    let app = Box::new(MountTickApp {
+        mounted: false,
+        pending: false,
+        ticks: Arc::clone(&ticks),
+    });
+    let mut rt = RuntimeBuilder::new().viewport(viewport(400.0)).app(app).build();
+
+    // Frame 1 mounts the view, which arms a post-paint NextFrame tick without any input event.
+    let frame1 = rt.tick_ex(0.016, 16).unwrap();
+    assert_eq!(
+        frame1.demand,
+        TickDemand::NextFrame,
+        "mount-armed ViewFrameTick must report NextFrame so hosts pump frame 2"
+    );
+    assert_eq!(ticks.load(Ordering::Relaxed), 0, "tick fires after frame 1 commits, not before");
+
+    // Frame 2 runs the armed tick once and returns to Idle.
+    let frame2 = rt.tick_ex(0.016, 32).unwrap();
+    assert_eq!(ticks.load(Ordering::Relaxed), 1, "post-paint tick runs on frame 2");
+    assert_eq!(frame2.demand, TickDemand::Idle, "returns to Idle once the one-shot tick completes");
+
+    // Subsequent idle frames never tick again.
+    for now in [48, 64, 500] {
+        assert_eq!(rt.tick_ex(0.016, now).unwrap().demand, TickDemand::Idle);
+    }
+    assert_eq!(ticks.load(Ordering::Relaxed), 1);
+}

@@ -1,0 +1,174 @@
+---
+title: "Getting Started"
+description: "Add nativeview-select to your workspace, build a select control with NativeSelect or NodeStore, and wire platform host adapters."
+order: 1
+---
+
+# Getting Started
+
+## 1. Add the Dependency
+
+Add `nativeview-select` to your `Cargo.toml`. Enable the `layout` feature if you register `SelectMeasureHook` with `LaidOutScene`:
+
+```toml
+[dependencies]
+nativeview-select = { workspace = true, features = ["layout"] }
+```
+
+`nativeview-select` itself is a pure-spec crate with no backend or UI-kit dependencies. Host binaries add the platform adapter they render with:
+
+- **Web / WASM & SSR**: `nativeview-select-web`
+- **Skia**: `nativeview-select-skia`
+- **Native desktop & mobile shells**: linked via the module's CMake/SwiftPM/Gradle/Pub targets (`apple/`, `swiftui/`, `android/`, `compose/`, `windows/`, `gtk/`, `qt/`, `flutter/`).
+
+## 2. Using `NativeSelect` in `view!`
+
+App crates using `nativeview-ui` can render a native dropdown directly inside `view!` with `NativeSelect`, reactive state, and `TypedStyle`:
+
+```rust,ignore
+use nativeview_reactive::signal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::{ListOption, NativeSelect};
+use nativeview_view::{View, view};
+
+pub fn country_picker() -> impl View {
+    let selected = signal(Some("us".to_owned()));
+    let options = vec![
+        ListOption::new("us", "United States"),
+        ListOption::new("de", "Germany"),
+        ListOption::new("jp", "Japan").disabled(true),
+    ];
+
+    view! {
+        NativeSelect(
+            test_id: "country-select",
+            options: options,
+            value: move || selected.get(),
+            placeholder: "Choose a country",
+            accessibility_label: "Country",
+            on_change: move |value: String| selected.set(Some(value)),
+            nv_style: TypedStyle::new().width_pct(100.0),
+        )
+    }
+}
+```
+
+`NativeSelect` emits a child-free `LeafNode` backed by `nv.select`, wires `AriaRole::ComboBox`, maps `value` to `selected_index`, filters out disabled options in its `on_change` handler, and optionally participates in `FormView` via the `name` prop.
+
+## 3. Authoring `Select` Directly in `NodeStore`
+
+When building custom components or driving the engine directly, write a `SelectValue` (or use `tx.edit::<Select>(node)`) and subscribe to `SelectEvent::Change`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_select::{
+    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
+    select_event_index,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+
+        SelectValue {
+            options: Some(SelectOptions::new(vec![
+                SelectOptionItem::new("light", "Light"),
+                SelectOptionItem::new("dark", "Dark"),
+                SelectOptionItem::new("system", "System"),
+            ])),
+            selected_index: 2,
+            placeholder: "Theme".to_owned(),
+            disabled: false,
+            label: "Color theme".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, n);
+        tx.edit::<Select>(n).listen(SelectEvent::Change);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Simulate the host dispatching a user selection of index 1 ("Dark").
+    let mut batch = EventBatchBuf::new();
+    batch.push_select_change(SurfaceId::ROOT, node, TimestampUs(42), Some(1));
+
+    let validated = batch.as_validated();
+    if let Some(Some(next_idx)) = select_event_index(&validated.get(0).unwrap()) {
+        let mut tx = store.tx();
+        tx.edit::<Select>(node).selected_index(next_idx as i32);
+        tx.commit_into(&mut changes);
+    }
+
+    assert_eq!(store.try_row::<Select>(node).unwrap().selected_index(), 1);
+}
+```
+
+<Callout kind="info" title="Controlled Selection & Snapback">
+`nv.select` is strictly controlled. Selecting an option in a native host dispatches `SelectEvent::Change` with the chosen index; if your app does not commit the new `selected_index` (or if the user picks a disabled item), interactive hosts snap the native widget back to the last committed `selected_index`.
+</Callout>
+
+## 4. Registering Layout & Host Adapters
+
+Register `SelectMeasureHook` on your `LaidOutScene` so standalone `nv.select` nodes measure cleanly without explicit pixel dimensions:
+
+```rust
+use std::sync::Arc;
+use nativeview_layout::LaidOutScene;
+use nativeview_select::{Select, SelectMeasureHook};
+use nativeview_store::NvTable;
+
+fn main() {
+    let mut scene = LaidOutScene::default();
+    scene.register_measure_hook(Select::slot(), Arc::new(SelectMeasureHook));
+}
+```
+
+In host shells, register the matching rendering adapter at startup:
+
+<Tabs default="Web (WASM / SSR)">
+  <Tab label="Web (WASM / SSR)">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+pub fn register_web_tables(registry: &mut WebTableRegistry) {
+    nativeview_select_web::register(registry);
+}
+```
+
+`nativeview-select-web` compiles on both native targets (for SSR HTML emission) and `#[cfg(target_arch = "wasm32")]` (where it attaches live `<select>` DOM synchronization and `change` listeners).
+
+  </Tab>
+  <Tab label="Skia">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+
+pub fn register_skia_tables(registry: &mut SkiaTableRegistry) {
+    nativeview_select_skia::register(registry);
+}
+```
+
+`SelectSkiaSystem` paints the trigger box, label/placeholder, chevron, and disabled alpha. Pair it with a native overlay or custom popup if interactive menu selection is needed in a Skia-only shell.
+
+  </Tab>
+  <Tab label="Native Hosts (Apple / Android / Windows / Linux / Qt / Flutter)">
+
+Native host shells wire the module's platform factory automatically from `[package.metadata.nativeview.component.*]` in `packages/modules/select/Cargo.toml`:
+
+- **Apple (AppKit / UIKit)**: `nv::select::apple::make_select_view_component` (`<nv/select/apple/plugin.h>`)
+- **SwiftUI**: `NativeViewSelectSwiftUI` overlay component
+- **Android**: `NvSelectAndroidComponent` (Views) or `NvSelectComposeComponent` (Compose)
+- **Windows**: `nv::select_windows::make_select_component` (`<nv/select/windows/component.hpp>`)
+- **GTK4**: `nv::select_gtk::make_select_component` (`<nv/select/gtk/component.hpp>`)
+- **Qt 6**: `nv::select_qt::make_select_component` (`<nv/select/qt/component.hpp>`)
+- **Flutter**: `nativeview_select_flutter` overlay and table painter
+
+  </Tab>
+</Tabs>

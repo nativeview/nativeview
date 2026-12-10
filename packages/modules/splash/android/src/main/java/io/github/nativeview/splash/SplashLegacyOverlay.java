@@ -128,7 +128,7 @@ final class SplashLegacyOverlay {
         return content instanceof ViewGroup ? (ViewGroup) content : null;
     }
 
-    private static int resolveBackgroundColor(Activity activity, SplashConfig config) {
+    static int resolveBackgroundColor(Activity activity, SplashConfig config) {
         final int uiMode = activity.getResources().getConfiguration().uiMode;
         final boolean isDark =
                 (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;

@@ -1,0 +1,85 @@
+---
+title: "Haptics (nativeview-haptics)"
+description: "Cross-platform tactile haptic feedback for Native View Engine: declarative node triggers, imperative playback, batching, and headless test recording."
+order: 0
+---
+
+# Haptics (`nativeview-haptics`)
+
+`nativeview-haptics` adds tactile feedback to buttons, toggles, long-press actions, scroll-snap carousels, and imperative app events across iOS, macOS, watchOS, Android, Windows, Web, and Dart/Flutter, with an in-memory recorder for headless tests.
+
+Use **declarative haptics** (`NodeHapticExt` / `Haptic`) for UI controls so feedback fires immediately before event handlers with zero steady-state allocations, or **imperative haptics** (`HapticsBackend` / `DirectHapticsClient`) when feedback is driven by application state such as form validation or background completion.
+
+## Quickstart
+
+Add `nativeview-haptics` to `Cargo.toml` and run a self-contained example with `MemoryHaptics`:
+
+```rust
+use nativeview_haptics::{
+    HapticsBackend, ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic,
+    RecordedHaptic,
+};
+
+fn main() {
+    let haptics = MemoryHaptics::new();
+
+    haptics.impact(ImpactStyle::Medium).expect("impact");
+    haptics.notification(NotificationHaptic::Success).expect("notification");
+    haptics.selection().expect("selection");
+    haptics.interaction(InteractionHaptic::ToggleOn).expect("toggle on");
+
+    assert_eq!(
+        haptics.log(),
+        vec![
+            RecordedHaptic::Impact(ImpactStyle::Medium),
+            RecordedHaptic::Notification(NotificationHaptic::Success),
+            RecordedHaptic::Selection,
+            RecordedHaptic::Interaction(InteractionHaptic::ToggleOn),
+        ],
+    );
+}
+```
+
+## Key Capabilities
+
+- **Semantic feedback styles** — five impact intensities (`Light`, `Medium`, `Heavy`, `Soft`, `Rigid`), three notifications (`Success`, `Warning`, `Error`), selection ticks, and semantic interactions (`ToggleOn`, `ToggleOff`, `LongPress`).
+- **Declarative node triggers** — attach `.haptic(...)`, `.haptic_down(...)`, `.haptic_long_press(...)`, and `.haptic_snap(...)` to `view!` nodes. All four triggers pack into one sparse `Haptic` table word (nodes without haptics pay zero bytes).
+- **Pre-dispatch & generator warm-up** — declarative triggers fire before app callbacks (even if a handler panics), respect disabled subtrees, and automatically call `prepare` on `PointerDown` on native targets to reduce first-tap latency.
+- **Batched playback** — queue multiple haptic operations into a single `HapticsBatch` call across Direct-FFI or wire transports.
+- **Deterministic headless testing** — `MemoryHaptics` records every call (`RecordedHaptic`) in invocation order with no hardware required.
+
+## Supported Platforms
+
+| Platform | Underlying OS / Web API | Host Leaf | Notes |
+| :--- | :--- | :--- | :--- |
+| **iOS** | `UIImpactFeedbackGenerator`, `UINotificationFeedbackGenerator`, `UISelectionFeedbackGenerator` | `AppleHapticsHost` / `NativeHaptics` | All 12 styles supported; generators are cached and pre-warmed via `prepare`. Off-main-thread calls dispatch to the main queue. |
+| **macOS** | `NSHapticFeedbackManager` (`defaultPerformer`) | `AppleHapticsHost` / `NativeHaptics` | Force Touch trackpads. Notifications synthesize timed multi-tap sequences; `prepare` is a no-op. |
+| **watchOS** | `WKInterfaceDevice.playHaptic(_:)` | `AppleHapticsHost` | Maps styles to `WKHapticType`; `prepare` is a no-op. |
+| **Android & Compose** | `LocalHapticFeedback`, `View.performHapticFeedback`, `VibratorManager` / `Vibrator` (`VibrationEffect`) | `AndroidHapticsHost` + `BindComposeHaptics` | Prefers Compose performer, then `View.performHapticFeedback` (no `VIBRATE` permission), then `Vibrator` fallback. Reports `Unsupported` without hardware. |
+| **Windows** | `Windows.Devices.Haptics.SimpleHapticsController` (`VibrationDevice` & `PenDevice`) | `WinHapticsHost` / `NativeHaptics` | Haptic touchpads and Windows Ink pens (`bind_pen_pointer`). Reports `Unsupported` when no controller is attached. |
+| **Linux** | None (no standard desktop OS haptics API) | `UnsupportedHapticsHost` / `NativeHaptics` | Returns `NvModStatus::Unsupported` honestly; declarative triggers swallow `Unsupported` silently. |
+| **Web (Chromium / Android)** | `navigator.vibrate` (PWM timing patterns) | `WebHaptics` (`nativeview-haptics-web`) / `createHapticsHost` | Single-sourced PWM millisecond intervals (`HAPTICS_WEB_POLICY`). Returns `Unsupported` if blocked or unavailable. |
+| **Web (iOS 17.4+ Safari)** | `<input type="checkbox" switch>` trusted-tap overlay | `HapticWebSystem` (`nativeview-haptics-web`) | Activates `PressActivate` haptics on eligible buttons/nodes. `PressDown`, `LongPress`, `Snap`, and imperative calls are unavailable (`Unsupported`). |
+| **Dart / Flutter** | `HapticsPlatformAdapter` (e.g. Flutter `HapticFeedback`) | `DartHapticsHost` (`nativeview_haptics_dart`) | Defaults to `UnsupportedHapticsAdapter` until an app binds a platform adapter. |
+| **Headless / Tests** | In-memory log (`Vec<RecordedHaptic>`) | `MemoryHaptics` | Works on all targets; records every imperative, batched, and declarative call. |
+
+<Callout kind="info" title="Host Binding Boundary">
+App crates and dynamically loaded UI modules should depend on `nativeview-haptics` with default features (plus `view` or `runtime` as needed) and leave the `native` feature disabled. Only the host process links OS-native backends (`NativeHaptics`, `AppleHapticsHost`, `AndroidHapticsHost`, `WinHapticsHost`, or `WebHaptics`).
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/haptics/getting-started"
+    description="Configure Cargo features, attach declarative haptics in view!, trigger imperative and batched haptics, wire hosts, and handle NvModStatus."
+  />
+  <Card
+    title="Testing & Platform Behavior"
+    href="/modules/haptics/testing-and-platforms"
+    description="Write deterministic headless tests with MemoryHaptics, review OS-specific caveats (iOS, Android, macOS, Windows, Web), and troubleshoot common issues."
+  />
+</Cards>
+
+A runnable multi-platform showcase lives in `packages/modules/haptics/example/`.

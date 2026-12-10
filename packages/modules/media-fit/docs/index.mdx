@@ -1,0 +1,272 @@
+---
+title: "Media Fit (nativeview-media-fit)"
+description: "Pure aspect-preserving image and video placement, texture downscaling, and resampling filter math shared across all Native View Engine hosts."
+order: 0
+---
+
+# Media Fit (`nativeview-media-fit`)
+
+`nativeview-media-fit` provides the shared `ImageFit` and `ImageSampling` enums along with pure, stateless placement, downscaling, and resampling math used by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native rendering host.
+
+Use the higher-level media crates (`nativeview-image`, `nativeview-video`, `nativeview-camera`) for standard UI elements. Depend on `nativeview-media-fit` directly when you build custom `Canvas` renderers, media crop editors, thumbnail decode caches, or host renderers that must match engine framing pixel-for-pixel.
+
+## Quickstart
+
+Add `nativeview-media-fit` to `Cargo.toml` (enable the optional `serde` feature if you serialize `ImageFit` or `ImageSampling`):
+
+```toml
+[dependencies]
+nativeview-media-fit = "0.1"
+# Optional:
+# nativeview-media-fit = { version = "0.1", features = ["serde"] }
+```
+
+Compute a `Cover` source crop, cap decoded texture dimensions, and resolve a resampling policy in plain Rust with zero OS or GPU setup:
+
+```rust
+use nativeview_media_fit::{
+    compute_placement, compute_scaled_dimensions, resolve_sampling_mode, ImageFit,
+    ImageSampling, ResolvedSampling,
+};
+
+fn main() {
+    // 1. Fit a 200x100 frame into a 100x100 square with `object-fit: cover`.
+    let placement = compute_placement(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover)
+        .expect("positive finite dimensions");
+    assert_eq!((placement.src_x, placement.src_y, placement.src_w, placement.src_h), (50.0, 0.0, 100.0, 100.0));
+    assert_eq!((placement.dst_x, placement.dst_y, placement.dst_w, placement.dst_h), (0.0, 0.0, 100.0, 100.0));
+
+    // 2. Cap a 4000x2000 decode target to a 512px max edge while preserving aspect ratio.
+    assert_eq!(compute_scaled_dimensions(4000, 2000, 512), (512, 256));
+
+    // 3. Resolve `Auto` sampling for a minifying draw (not an exact 1:1 pixel copy).
+    assert_eq!(
+        resolve_sampling_mode(ImageSampling::Auto, false, true),
+        ResolvedSampling::Trilinear,
+    );
+}
+```
+
+## Fit Modes (`ImageFit`)
+
+`ImageFit` matches CSS `object-fit` semantics and defaults to `ImageFit::Cover`. All variants implement `WordEnum` for direct `NodeStore` storage and can be parsed from trimmed, case-insensitive strings via `ImageFit::parse`.
+
+| Variant | Default | `ImageFit::parse` tokens | Behavior |
+| :--- | :--- | :--- | :--- |
+| `ImageFit::Cover` | Yes | `"cover"` | Scales uniformly to fill the destination box, cropping overflow equally along one axis. |
+| `ImageFit::Contain` | No | `"contain"` | Scales uniformly to fit entirely inside the destination box, letterboxing or pillarboxing as needed. |
+| `ImageFit::Fill` | No | `"fill"`, `"stretch"` | Stretches independently along X and Y to match the destination box exactly. |
+| `ImageFit::None` | No | `"none"`, `"center"` | Keeps natural pixel dimensions centered in the destination box; crops if larger than the box. |
+| `ImageFit::ScaleDown` | No | `"scale-down"`, `"scaledown"` | Acts like `Contain` when `img_w > dst_w \|\| img_h > dst_h`, and like `None` otherwise. |
+
+```rust
+use nativeview_media_fit::{compute_placement, ImageFit};
+
+fn main() {
+    assert_eq!(ImageFit::default(), ImageFit::Cover);
+    assert_eq!(ImageFit::parse("  SCALE-DOWN "), Some(ImageFit::ScaleDown));
+    assert_eq!(ImageFit::parse("stretch"), Some(ImageFit::Fill));
+    assert_eq!(ImageFit::parse("center"), Some(ImageFit::None));
+    assert_eq!(ImageFit::parse("unknown"), None);
+
+    // `ScaleDown` leaves a 40x20 image unscaled inside a 100x100 box.
+    let small = compute_placement(0.0, 0.0, 100.0, 100.0, 40, 20, ImageFit::ScaleDown)
+        .expect("valid placement");
+    assert_eq!((small.dst_x, small.dst_y, small.dst_w, small.dst_h), (30.0, 40.0, 40.0, 20.0));
+
+    // `Contain` letterboxes a 200x100 image inside a 100x100 box at (10, 20).
+    let contain = compute_placement(10.0, 20.0, 100.0, 100.0, 200, 100, ImageFit::Contain)
+        .expect("valid placement");
+    assert_eq!((contain.dst_x, contain.dst_y, contain.dst_w, contain.dst_h), (10.0, 45.0, 100.0, 50.0));
+}
+```
+
+## Recipes
+
+### Downscaled Decode Caches Without Layout Shift
+
+When an image loader decodes a 4000x2000 photo into a smaller texture (for example, capped at 512px) to save memory, evaluating `ImageFit::None` or `ImageFit::ScaleDown` directly against the decoded size would shrink the rendered image. Use `compute_scaled_dimensions` to pick the decode target and `compute_placement_scaled` to compute layout against natural `(nat_w, nat_h)` while projecting `src_*` into decoded `(dec_w, dec_h)` texture coordinates:
+
+```rust
+use nativeview_media_fit::{compute_placement_scaled, compute_scaled_dimensions, ImageFit};
+
+fn main() {
+    let (nat_w, nat_h) = (4000, 2000);
+    let (dec_w, dec_h) = compute_scaled_dimensions(nat_w, nat_h, 512);
+    assert_eq!((dec_w, dec_h), (512, 256));
+
+    // Destination layout matches natural 4000x2000 geometry; `src_*` is in 512x256 texture pixels.
+    let p = compute_placement_scaled(0.0, 0.0, 200.0, 200.0, nat_w, nat_h, dec_w, dec_h, ImageFit::Cover)
+        .expect("valid scaled placement");
+    assert_eq!((p.src_x, p.src_y, p.src_w, p.src_h), (128.0, 0.0, 256.0, 256.0));
+    assert_eq!((p.dst_x, p.dst_y, p.dst_w, p.dst_h), (0.0, 0.0, 200.0, 200.0));
+}
+```
+
+<Callout kind="info" title="Never Upscales">
+`compute_scaled_dimensions` never enlarges an image smaller than `max_edge`, returns `(nat_w, nat_h)` when `max_edge == 0`, and clamps extreme aspect ratios to at least `1` pixel on the minor axis.
+</Callout>
+
+### Clipped-Container Hosts (`unclipped_image_dest_rect`)
+
+Canvas and GPU renderers typically sample a source sub-rectangle (`compute_placement`), whose `dst_*` is always clipped inside the destination box. Retained-mode view hosts (such as `CALayer`, `ImageView`, or clipped DOM/Compose containers) often draw the entire source image and let the container clip overflow. Use `unclipped_image_dest_rect` for those hosts:
+
+```rust
+use nativeview_media_fit::{unclipped_image_dest_rect, ImageFit};
+
+fn main() {
+    // `Cover` extends outside (0, 0, 100, 100) symmetrically so the host clips left and right edges.
+    let rect = unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Cover)
+        .expect("positive finite dimensions");
+    assert_eq!(rect, [-50.0, 0.0, 200.0, 100.0]);
+}
+```
+
+### Custom Anchor / Focal-Point Alignment
+
+`compute_placement` centers crops and letterboxes (`0.5, 0.5`). To align against a custom normalized anchor `(ax, ay)` in `[0.0, 1.0]` (for example `(0.0, 0.0)` for top-left or `(0.75, 0.25)` for a subject focal point), keep `src_w`/`src_h` and `dst_w`/`dst_h` from `compute_placement` and re-anchor `src_x`/`src_y` and `dst_x`/`dst_y`:
+
+```rust
+use nativeview_media_fit::{compute_placement, ImageFit, ImagePlacement};
+
+fn place_with_anchor(
+    dst_x: f32,
+    dst_y: f32,
+    dst_w: f32,
+    dst_h: f32,
+    img_w: u32,
+    img_h: u32,
+    fit: ImageFit,
+    anchor: (f32, f32),
+) -> Option<ImagePlacement> {
+    let base = compute_placement(dst_x, dst_y, dst_w, dst_h, img_w, img_h, fit)?;
+    let (ax, ay) = (anchor.0.clamp(0.0, 1.0), anchor.1.clamp(0.0, 1.0));
+    Some(ImagePlacement {
+        src_x: (img_w as f32 - base.src_w) * ax,
+        src_y: (img_h as f32 - base.src_h) * ay,
+        dst_x: dst_x + (dst_w - base.dst_w) * ax,
+        dst_y: dst_y + (dst_h - base.dst_h) * ay,
+        ..base
+    })
+}
+
+fn main() {
+    // Top-left anchor shifts a `Cover` crop to the left edge of the source image.
+    let top_left = place_with_anchor(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover, (0.0, 0.0))
+        .expect("valid placement");
+    assert_eq!((top_left.src_x, top_left.src_w), (0.0, 100.0));
+
+    // Bottom-right anchor aligns a `Contain` rect to the bottom edge of the container.
+    let bottom_right = place_with_anchor(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Contain, (1.0, 1.0))
+        .expect("valid placement");
+    assert_eq!((bottom_right.dst_x, bottom_right.dst_y), (0.0, 50.0));
+}
+```
+
+### Resolving GPU Resampling from a Transform Matrix
+
+`ImageSampling` captures author intent (`Auto`, `Nearest`, `Linear`, `High`) and parses CSS `image-rendering` tokens (`"auto"`, `"nearest"`/`"pixelated"`/`"crisp-edges"`, `"linear"`/`"smooth"`, `"high"`/`"high-quality"`). Combine `compute_matrix_sampling_flags` with `resolve_sampling_mode` to select a concrete `ResolvedSampling` filter (`Nearest`, `Linear`, `Trilinear`, or `Cubic`) from your local-to-device 4x4 matrix:
+
+| `ImageSampling` | Exact 1:1 (`is_exact`) | Minifying (`is_minifying`) | Magnifying (neither) |
+| :--- | :--- | :--- | :--- |
+| `Auto` *(default)* | `Nearest` | `Trilinear` | `Linear` |
+| `Nearest` | `Nearest` | `Nearest` | `Nearest` |
+| `Linear` | `Linear` | `Linear` | `Linear` |
+| `High` | `Nearest` | `Trilinear` | `Cubic` |
+
+```rust
+use nativeview_media_fit::{
+    compute_matrix_sampling_flags, resolve_sampling_mode, ImageSampling, ResolvedSampling,
+};
+
+fn main() {
+    // 2x HiDPI scale drawing a 128x128 source into a 64x64 logical box -> exact 1:1 physical draw.
+    let (is_exact, is_minifying) = compute_matrix_sampling_flags(
+        2.0, 0.0, 0.0, 2.0, // 2D linear terms (m00, m10, m01, m11)
+        0.0, 0.0, 1.0,      // perspective row (m30, m31, m33)
+        64.0, 64.0,         // logical dst_w, dst_h
+        128.0, 128.0,       // source src_w, src_h
+        true,               // allow_exact
+    );
+    assert_eq!((is_exact, is_minifying), (true, false));
+    assert_eq!(resolve_sampling_mode(ImageSampling::Auto, is_exact, is_minifying), ResolvedSampling::Nearest);
+
+    // 1x transform magnifying a 64x64 source into 128x128 with `High` uses bicubic filtering.
+    let (is_exact, is_minifying) = compute_matrix_sampling_flags(
+        1.0, 0.0, 0.0, 1.0,
+        0.0, 0.0, 1.0,
+        128.0, 128.0,
+        64.0, 64.0,
+        true,
+    );
+    assert_eq!((is_exact, is_minifying), (false, false));
+    assert_eq!(resolve_sampling_mode(ImageSampling::High, is_exact, is_minifying), ResolvedSampling::Cubic);
+}
+```
+
+### Wiring Into a `view!` Component
+
+In a Native View Engine app, keep `ImageFit` and `ImageSampling` in reactive signals and recompute placement inside a `Memo` or `table_effect` for custom `Canvas` drawing (see `packages/modules/media-fit/example/src/app.rs` for the full interactive showcase):
+
+```rust,ignore
+use nativeview_media_fit::{compute_placement, ImageFit};
+use nativeview_reactive::{LocalSignal, Memo};
+
+let fit = LocalSignal::new(ImageFit::Cover);
+let placement = Memo::new(move || {
+    compute_placement(0.0, 0.0, 320.0, 180.0, 1920, 1080, fit.get())
+});
+```
+
+## Supported Platforms
+
+All Rust functions are pure, stateless, allocation-free, and carry no `#[cfg]` target gates — they run identically on desktop, mobile, `wasm32`, and headless CI from any thread. Native host leaves mirror the same math using generated `ImageFit` and `ImageSampling` constants:
+
+| Platform / Host | Package / Header | Available API | Binding Notes |
+| :--- | :--- | :--- | :--- |
+| **Rust (Skia, Web/WASM, Headless)** | `nativeview-media-fit` | Full API (`ImageFit`, `ImageSampling`, `ImagePlacement`, `ResolvedSampling`, all 6 functions) | Canonical source of truth; zero OS dependencies. |
+| **C++20 (GTK, Qt, Windows)** | `nv/media_fit/placement.hpp` (`nv::media_fit`) | Full parity + `compute_placement_f` float-source overload | Header-only; uses generated `NV_IMAGE_FIT_*` and `NV_IMAGE_SAMPLING_*` constants. |
+| **Apple (macOS 13+, iOS 16+, tvOS 16+, watchOS 9+, visionOS 1+)** | SwiftPM `NativeViewMediaFit` | `NvImagePlacement.{compute, computeScaled, unclippedDestRect}`, `computeScaledDimensions`, `NvResolvedSampling`, `resolveSamplingMode` | Pure Swift 6 (`Sendable`); omits `computeMatrixSamplingFlags`. |
+| **Android / Java** | `io.github.nativeview.mediafit.MediaFitPlacement` | `compute`, `computeScaled`, `unclippedDestRect`, `computeScaledDimensions`, `resolveSamplingMode`, `computeMatrixSamplingFlags` | `computeMatrixSamplingFlags(srcW, srcH, dstPhysW, dstPhysH)` handles axis-aligned positive-scale draws only (no 4x4 matrix/shear). |
+| **Dart / Flutter** | `package:nativeview_media_fit_dart` | `NvMediaRect`, `NvImagePlacement.{compute, unclippedDestRect}`, `computeScaledDimensions`, `NvResolvedSampling`, `resolveSamplingMode` | Pure Dart (no `dart:ui` dependency); omits `computePlacementScaled` and `computeMatrixSamplingFlags`. |
+
+## Testing & Benchmarks
+
+Because `nativeview-media-fit` has no OS or GPU dependencies, test custom placement and anchor logic directly in standard `cargo test` unit tests by asserting geometric invariants across all 5 fit modes:
+
+```rust
+use nativeview_media_fit::{compute_placement, ImageFit};
+
+fn assert_placement_invariants(dst_w: f32, dst_h: f32, img_w: u32, img_h: u32, fit: ImageFit) {
+    let p = compute_placement(0.0, 0.0, dst_w, dst_h, img_w, img_h, fit)
+        .expect("valid positive inputs");
+    let eps = 1e-3;
+    assert!(p.dst_x >= -eps && p.dst_y >= -eps);
+    assert!(p.dst_x + p.dst_w <= dst_w + eps);
+    assert!(p.dst_y + p.dst_h <= dst_h + eps);
+    assert!(p.src_x >= -eps && p.src_y >= -eps);
+    assert!(p.src_x + p.src_w <= img_w as f32 + eps);
+    assert!(p.src_y + p.src_h <= img_h as f32 + eps);
+    if fit != ImageFit::Fill {
+        let sx = p.dst_w / p.src_w;
+        let sy = p.dst_h / p.src_h;
+        assert!((sx - sy).abs() < 1e-2, "non-Fill mode distorted aspect ratio");
+    }
+}
+
+fn main() {
+    for fit in [ImageFit::Cover, ImageFit::Contain, ImageFit::Fill, ImageFit::None, ImageFit::ScaleDown] {
+        assert_placement_invariants(240.0, 180.0, 640, 360, fit);
+        assert_placement_invariants(240.0, 180.0, 120, 80, fit);
+    }
+}
+```
+
+- **Micro-benchmarks**: `packages/modules/media-fit/benches/bench.rs` benchmarks `compute_placement`, `compute_placement_scaled`, and `compute_matrix_sampling_flags` via Criterion (`cargo bench -p nativeview-media-fit`).
+- **Interactive showcase**: `packages/modules/media-fit/example/` renders a live viewport, source-crop mini-map, anchor controls, decode caps, and sampling inspector across Skia desktop and Web/WASM.
+
+## Troubleshooting
+
+- **`compute_placement` or `unclipped_image_dest_rect` returns `None`**: Every input must be finite and strictly positive (`dst_w > 0.0`, `dst_h > 0.0`, `img_w > 0`, `img_h > 0`, and `dec_w > 0 && dec_h > 0` for `compute_placement_scaled`). Extreme values that overflow `f32` to `Inf` or `NaN` also return `None` rather than propagating invalid coordinates.
+- **`ImageFit::ScaleDown` does not upscale a small image**: By design, `ScaleDown` only behaves like `Contain` when the natural image exceeds the destination box on at least one axis; otherwise it renders at natural 1:1 size (`ImageFit::None`). Use `ImageFit::Contain` if small images should grow to fill the box.
+- **`compute_matrix_sampling_flags` returns `is_exact = false` on a 1:1 image**: Exact 1:1 sampling requires `allow_exact == true`, zero perspective (`|m30| < 1e-4`, `|m31| < 1e-4`, `|m33 - 1.0| < 1e-4`), no rotation or negative flip (`|m10| < 1e-4`, `|m01| < 1e-4`, `m00 > 0.0`, `m11 > 0.0`), and physical destination dimensions within `0.01` pixels of `(src_w, src_h)`.

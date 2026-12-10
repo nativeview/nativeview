@@ -1,39 +1,54 @@
-//! Semantic tri-state checkbox schema (`nv.checkbox`) for
+//! Tri-state native checkbox primitive (`nv.checkbox`) for
 //! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-checkbox` is a pure-spec capability module with zero backend or UI-kit
-//! dependencies. It defines the [`Checkbox`] word table (`#[derive(NvTable)]`), tri-state
-//! [`CheckboxState`] vocabulary, [`policy::CHECKBOX_POLICY`] constants, and opt-in
+//! `nativeview-checkbox` defines the [`Checkbox`] node table (`state`, `disabled`, `label`,
+//! `tint`), the [`CheckboxState`] tri-state enum (`Unchecked`, `Checked`, `Indeterminate`),
+//! shared cross-host geometry and color defaults in [`policy`], and the opt-in
 //! `CheckboxMeasureHook` (`feature = "layout"`).
 //!
-//! ## Quick Start
+//! ## Quickstart
 //!
 //! ```rust
 //! use nativeview_checkbox::{Checkbox, CheckboxState, CheckboxValue};
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let node = tx.create();
-//! tx.set_children(NodeId::ROOT, &[node]);
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
 //!
-//! CheckboxValue {
-//!     state: CheckboxState::Checked,
-//!     disabled: false,
-//!     label: "Accept terms".to_owned(),
-//!     tint: Some(Rgba::rgb(37, 99, 235)),
+//!     CheckboxValue {
+//!         state: CheckboxState::Indeterminate,
+//!         disabled: false,
+//!         label: "Select all".to_owned(),
+//!         tint: Some(Rgba::rgb(37, 99, 235)),
+//!     }
+//!     .write(&mut tx, node);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<Checkbox>(node).expect("checkbox row");
+//!     assert_eq!(row.state(), CheckboxState::Indeterminate);
+//!     assert_eq!(row.state().as_aria_str(), "mixed");
+//!     assert_eq!(row.state().toggled(), CheckboxState::Checked);
+//!     assert!(!row.disabled());
+//!     assert_eq!(row.label(), "Select all");
+//!     assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));
 //! }
-//! .write(&mut tx, node);
-//! tx.commit_into(&mut ChangeSet::default());
-//!
-//! let row = store.try_row::<Checkbox>(node).expect("checkbox row");
-//! assert_eq!(row.state(), CheckboxState::Checked);
-//! assert!(!row.disabled());
-//! assert_eq!(row.label(), "Accept terms");
-//! assert_eq!(row.tint(), Some(Rgba::rgb(37, 99, 235)));
 //! ```
+//!
+//! ## Platform Support
+//!
+//! Supported across macOS (AppKit `NSButton` / SwiftUI `Toggle`), iOS (UIKit / SwiftUI SF Symbol
+//! `Button`), Android (`CheckBox` / Jetpack Compose `TriStateCheckbox`), Windows (Win32
+//! `BS_3STATE` / Direct2D fallback), Linux (GTK4 `GtkCheckButton`, Qt Widgets `QCheckBox`, Qt
+//! Quick `QQuickPaintedItem`), Web (`<input type="checkbox">` with ARIA and IDL sync), Flutter
+//! (Material `Checkbox` overlay / `Canvas` fallback), Skia, and headless `NodeStore` tests.
+//!
+//! See the [Checkbox Guide](https://nativeview.org/docs/modules/checkbox) (`docs/index.mdx`) for
+//! `view!` integration (`NativeCheckbox`), accessibility rules, `CheckboxMeasureHook`, host
+//! registration, and troubleshooting.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
@@ -72,6 +87,12 @@ pub struct Checkbox {
 const _: () = assert!(Checkbox::DESC.key.0 == Key64::of("nv.checkbox").0);
 const _: () = assert!(Checkbox::DESC.fields.len() == 4);
 const _: () = assert!(core::mem::size_of::<CheckboxState>() == 1);
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+}
 
 #[cfg(test)]
 mod tests {

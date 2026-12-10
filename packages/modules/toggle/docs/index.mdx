@@ -1,0 +1,329 @@
+---
+title: "Toggle (nativeview-toggle)"
+description: "Semantic switch and toggle primitive (nv.toggle) with native OS widgets, intrinsic layout measurement, accessibility semantics, and headless testing."
+order: 0
+---
+
+# Toggle (`nativeview-toggle`)
+
+`nativeview-toggle` defines the `nv.toggle` table schema (`Toggle` and `ToggleValue`) and optional intrinsic layout hook (`ToggleMeasureHook`) for boolean on/off switches across Native View Engine hosts.
+
+Use `nativeview-toggle` for settings and instant on/off controls that represent a two-state switch. For multi-select lists or indeterminate tri-state checkboxes, use `nativeview-checkbox`; for one-shot actions, use `nativeview-button`; for continuous numeric ranges, use `nativeview-slider`.
+
+## Interactive Demo
+
+<LiveDemo id="module-toggle" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-toggle` (and `nativeview-store`) to your `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-store = "0.1"
+nativeview-toggle = { version = "0.1", features = ["layout"] }
+```
+
+Write a `Toggle` row into a `NodeStore` and read it back via the typed row handle:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_toggle::{Toggle, ToggleValue};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    ToggleValue {
+        checked: true,
+        disabled: false,
+        label: "Airplane Mode".to_owned(),
+        tint: Some(Rgba::rgb(52, 199, 89)),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Toggle>(node).expect("toggle row");
+    assert!(row.checked());
+    assert!(!row.disabled());
+    assert_eq!(row.label(), "Airplane Mode");
+    assert_eq!(row.tint(), Some(Rgba::rgb(52, 199, 89)));
+}
+```
+
+## Table Schema & Incremental Updates
+
+`Toggle` is a published sparse table (`nv.toggle`) with four columns:
+
+| Column | Type | Default | Effect | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| `checked` | `bool` | `false` | `paint`, `semantics` | Whether the switch is currently on. |
+| `disabled` | `bool` | `false` | `paint`, `semantics` | Disables user interaction and dims the control. |
+| `label` | `Str` | `""` | `paint`, `semantics` | Accessible label (and visible label in widget hosts). |
+| `tint` | `Option<Rgba>` | `None` | `paint` | Optional custom accent color for the active track. |
+
+Use `ToggleValue::write` to author a full row at once, or `tx.edit::<Toggle>(node)` to update individual columns without rewriting unchanged fields:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_toggle::Toggle;
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Toggle>(node)
+            .checked(false)
+            .label("Notifications")
+            .tint(Some(Rgba::rgb(0, 122, 255)));
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    // Flip only `checked` on a subsequent frame.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Toggle>(node).checked(true);
+        tx.commit_into(&mut changes);
+    }
+
+    let row = store.try_row::<Toggle>(node).expect("toggle row");
+    assert!(row.checked());
+    assert_eq!(row.label(), "Notifications");
+    assert_eq!(row.tint(), Some(Rgba::rgb(0, 122, 255)));
+}
+```
+
+## Standalone Native vs. Composite Switches
+
+Every platform leaf inspects whether a `Toggle` node has visual children (ignoring `Display::None` children):
+
+- **Standalone (no visual children)**: The host mounts or paints its native switch control (`NSSwitch`, `UISwitch`, `android.widget.Switch`, Material 3 `Switch`, `<input type="checkbox" role="switch">`, `GtkSwitch`, `QCheckBox`, Win32 `BUTTON`, Flutter `Switch.adaptive`, or Skia capsule). `Toggle::label` serves as the fallback accessibility label.
+- **Composite (has visual children)**: The host leaves the element tag and child tree untouched so custom track/thumb children render normally, while still syncing ARIA and platform accessibility state.
+
+In `nativeview-ui` apps using `view!`, `NativeSwitch` emits a standalone child-free `nv.toggle` node, while `Switch` emits a styled composite switch with track/thumb children:
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_reactive::signal;
+use nativeview_style::TypedStyle;
+use nativeview_ui::{NativeSwitch, Switch};
+use nativeview_view::{view, IntoAnyView};
+
+fn settings_row() -> impl IntoAnyView {
+    let wifi = signal(true);
+    let dark_mode = signal(false);
+
+    view! {
+        // Standalone native OS switch (no visual children)
+        NativeSwitch(
+            checked: wifi.get(),
+            label: "Wi-Fi",
+            tint: ColorRgba::rgb(52, 199, 89),
+            on_change: move |next| wifi.set(next),
+            nv_style: TypedStyle::new(),
+        )
+        // Composite styled switch (owns track/thumb visual children)
+        Switch(
+            checked: dark_mode.get(),
+            label: "Dark Mode",
+            on_change: move |next| dark_mode.set(next),
+        )
+    }
+}
+```
+
+<Callout kind="info" title="Accessibility & Disabled Precedence">
+If a node also carries an explicit `Accessibility` row (for example `role`, `checked`, or a non-empty `label`), hosts respect those explicit core attributes and use `Toggle::label` as the fallback. Similarly, a toggle is treated as disabled whenever either `Toggle::disabled` or `Interaction::disabled` is `true`.
+</Callout>
+
+## Intrinsic Layout Sizing (`layout` feature)
+
+Standalone switches have a single-source default capsule size of `44 × 24` logical points (`TOGGLE_CAPSULE_WIDTH` and `TOGGLE_CAPSULE_HEIGHT`, backed by `policy::TOGGLE_CAPSULE_WIDTH_PX` and `policy::TOGGLE_CAPSULE_HEIGHT_PX`).
+
+Enable the `layout` Cargo feature and register `ToggleMeasureHook` on your `LaidOutScene` so standalone switches measure accurately without manual width/height boilerplate:
+
+- Returns `44 × 24` logical points by default for standalone `Toggle` nodes (even when `label` is set, since `label` is an accessibility fallback on capsule-only switches).
+- Honors explicit `Layout::width` and `Layout::height` dimensions when provided.
+- Subtracts explicit `Layout` padding and `Visual::border_width` from the default `44 × 24` floor so styled switch containers do not double-pad.
+- Ignores `Display::None` children and defers (`None`) when any visible child exists.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+use nativeview_toggle::{
+    TOGGLE_CAPSULE_HEIGHT, TOGGLE_CAPSULE_WIDTH, Toggle, ToggleMeasureHook,
+};
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (default_sw, sized_sw) = {
+        let mut tx = store.tx();
+        let default_sw = tx.create();
+        let sized_sw = tx.create();
+        tx.set_children(NodeId::ROOT, &[default_sw, sized_sw]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(120.0))
+            .align_items(AlignItems::FlexStart);
+
+        tx.edit::<Toggle>(default_sw).checked(true).label("Wi-Fi");
+
+        tx.edit::<Toggle>(sized_sw).checked(false);
+        tx.edit::<Layout>(sized_sw)
+            .width(Length::points(60.0))
+            .height(Length::points(32.0));
+
+        tx.commit_into(&mut changes);
+        (default_sw, sized_sw)
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport {
+        width: 320.0,
+        height: 120.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(Toggle::slot(), Arc::new(ToggleMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let r_default = scene.layout_of(default_sw).expect("default toggle rect");
+    assert!((r_default.width - TOGGLE_CAPSULE_WIDTH).abs() < 0.01);
+    assert!((r_default.height - TOGGLE_CAPSULE_HEIGHT).abs() < 0.01);
+
+    let r_sized = scene.layout_of(sized_sw).expect("sized toggle rect");
+    assert!((r_sized.width - 60.0).abs() < 0.01);
+    assert!((r_sized.height - 32.0).abs() < 0.01);
+}
+```
+
+## Supported Platforms
+
+| Platform / Host | Standalone Control | Composite Fallback | Notes & Host Leaf |
+| :--- | :--- | :--- | :--- |
+| **macOS (AppKit)** | `NSSwitch` (`NvMacSwitch`) | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); first-click activation + focus forwarding. |
+| **iOS / visionOS (UIKit)** | `UISwitch` | Child container | `packages/modules/toggle/apple` (`nv::toggle_apple`); sets `UIAccessibilityTraitToggleButton`. |
+| **Apple SwiftUI / WidgetKit** | `NvToggleDisplayView` / `NvToggleWidgetView<Intent>` | Overlay deferral | `packages/modules/toggle/swiftui` (`NvToggleDescriptor`) + `apple` (`WidgetKit` requires iOS 17+ / macOS 14+). |
+| **Android (Views)** | `android.widget.Switch` | `FrameLayout` | `packages/modules/toggle/android` (`NvToggleAndroidComponent`); also provides `ToggleRemoteViews` (API 31+ `@RemoteView` `Switch`, API 24–30 compat) and `ToggleCanvasPainter`. |
+| **Android (Jetpack Compose)** | Material 3 `Switch` | Child container | `packages/modules/toggle/compose` (`NvToggleComposeComponent`); sets `Role.Switch` and `ToggleableState`. |
+| **Web (WASM & SSR)** | `<input type="checkbox" role="switch">` | Preserves tag/children, syncs ARIA | `packages/modules/toggle/web` (`nativeview-toggle-web`); `@layer nv-base` styles below user `@layer nv-s`, controlled snapback on `wasm32`. |
+| **Skia** | Rounded capsule track + circular thumb | Defers (`return false`) | `packages/modules/toggle/skia` (`nativeview-toggle-skia`); insets by `Layout` padding and `Visual::border_width`. |
+| **Windows** | Win32 `BUTTON` (`BS_CHECKBOX`) & Direct2D capsule | Child container | `packages/modules/toggle/windows` (`nv::toggle_windows`); DPI font scaling + `BN_CLICKED` dispatch. |
+| **Linux (GTK4)** | `GtkSwitch` | `GtkFixed` | `packages/modules/toggle/gtk` (`nv::toggle_gtk`); scoped CSS for `tint` and `Visual` overrides. |
+| **Qt (Widgets & Quick)** | `QCheckBox` (Widgets) / `QQuickPaintedItem` (Quick) | Child container | `packages/modules/toggle/qt` (`nv::toggle_qt`); Quick shares C++ `nv::toggle::paint_state`. |
+| **Flutter / Dart** | `Switch.adaptive` (`NvToggleFlutterOverlay`) | Defers to children | `packages/modules/toggle/flutter` & `dart`; wraps disabled controls in `AbsorbPointer` + `Semantics`, includes `NvToggleTablePainter`. |
+| **Headless / Tests** | `NodeStore` + `ToggleMeasureHook` | `NodeStore` | Zero OS or window dependencies; runs on all Rust targets. |
+
+## Host Registration
+
+Applications using the `nativeview` umbrella crate or standard host packs get `nv.toggle` registered automatically. When wiring a custom host registry directly, register the matching leaf adapter:
+
+<Tabs default="Web">
+  <Tab label="Web">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+
+let mut registry = WebTableRegistry::new();
+nativeview_toggle_web::register(&mut registry);
+```
+
+  </Tab>
+  <Tab label="Skia">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaTableRegistry;
+
+let mut registry = SkiaTableRegistry::new();
+nativeview_toggle_skia::register(&mut registry);
+```
+
+  </Tab>
+  <Tab label="Apple / GTK / Qt / Windows">
+
+Register the C++ / ObjC++ component factory exposed by the module metadata in `Cargo.toml`:
+
+- **Apple**: `nv::toggle::apple::make_toggle_view_component` (`<nv/toggle/apple/plugin.h>`)
+- **GTK4**: `nv::toggle_gtk::make_toggle_component` (`<nv/toggle/gtk/component.hpp>`)
+- **Qt**: `nv::toggle_qt::make_toggle_component` (`<nv/toggle/qt/component.hpp>`)
+- **Windows**: `nv::toggle_windows::make_toggle_component` (`<nv/toggle/windows/component.hpp>`)
+
+  </Tab>
+  <Tab label="Android / Compose / Flutter">
+
+- **Android Views**: register `NvToggleAndroidComponent` in `io.github.nativeview.modules.toggle`.
+- **Jetpack Compose**: register `NvToggleComposeComponent` in `io.github.nativeview.modules.toggle.compose`.
+- **Flutter**: register `NvToggleFlutterOverlay` (and optionally `NvToggleTablePainter`) from `package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart`.
+
+  </Tab>
+</Tabs>
+
+## Headless Testing
+
+Because `Toggle` is a plain `NodeStore` table and `ToggleMeasureHook` is a pure `LeafMeasureHook`, you can test state transitions, defaults, and layout geometry deterministically without a window or browser:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_toggle::{Toggle, ToggleValue};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (default_node, active_node) = {
+        let mut tx = store.tx();
+        let default_node = tx.create();
+        let active_node = tx.create();
+        tx.set_children(NodeId::ROOT, &[default_node, active_node]);
+
+        // Editing without setting fields populates schema defaults.
+        let _ = tx.edit::<Toggle>(default_node);
+
+        ToggleValue {
+            checked: true,
+            disabled: true,
+            label: "Do Not Disturb".to_owned(),
+            tint: Some(Rgba::rgb(175, 82, 222)),
+        }
+        .write(&mut tx, active_node);
+
+        tx.commit_into(&mut changes);
+        (default_node, active_node)
+    };
+
+    let def = store.try_row::<Toggle>(default_node).expect("default row");
+    assert!(!def.checked());
+    assert!(!def.disabled());
+    assert_eq!(def.label(), "");
+    assert_eq!(def.tint(), None);
+
+    let act = store.try_row::<Toggle>(active_node).expect("active row");
+    assert!(act.checked());
+    assert!(act.disabled());
+    assert_eq!(act.label(), "Do Not Disturb");
+    assert_eq!(act.tint(), Some(Rgba::rgb(175, 82, 222)));
+}
+```
+
+Steady-state `store.try_row::<Toggle>(node)` reads and `ToggleMeasureHook::measure` calls perform zero heap allocations (guarded in `packages/modules/toggle/tests/zero_alloc.rs`).
+
+## Troubleshooting
+
+- **Standalone switch lays out at `0 × 0`**: Enable the `layout` feature on `nativeview-toggle` and call `scene.register_measure_hook(Toggle::slot(), Arc::new(ToggleMeasureHook))` before `commit_frame`.
+- **Padding or border inflates the default capsule size**: `ToggleMeasureHook` subtracts explicit `Layout` padding and `Visual::border_width` from the `44 × 24` floor so standard styled containers stay `44 × 24`. If you need a larger switch, set explicit `Layout::width` and `Layout::height`.
+- **Native widget disappears when adding a child node**: Any visible child switches the node from standalone mode to composite deferral. Hidden children with `Display::None` are ignored and preserve standalone native rendering.
+- **Web checkbox snaps back immediately after clicking**: `ToggleWebSystem` enforces controlled state on `wasm32` via a post-dispatch microtask on `click` and synchronous `change` snapback. Make sure your press/change handler updates `Toggle::checked` in the `NodeStore`.
+- **Screen reader announces a different label than `Toggle::label`**: Explicit `Accessibility::label` takes precedence over `Toggle::label` across all hosts. Update `Accessibility::label` or leave it empty to fall back to `Toggle::label`.

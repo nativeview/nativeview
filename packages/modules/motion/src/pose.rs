@@ -7,8 +7,8 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::engine::{Channel, ChannelMask, ChannelValues};
 
-/// Optional per-channel pose used by [`DeclarativeMotionHandle::trigger_enter`] and
-/// [`DeclarativeMotionHandle::trigger_exit`].
+/// Optional per-channel pose used by [`crate::DeclarativeMotionHandle::trigger_enter`] and
+/// [`crate::DeclarativeMotionHandle::trigger_exit`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MotionPose {
     /// Optional background color override for the enter/exit endpoint.

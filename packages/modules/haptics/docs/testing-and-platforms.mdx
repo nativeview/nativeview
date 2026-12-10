@@ -1,0 +1,143 @@
+---
+title: "Testing & Platform Behavior"
+description: "Write headless haptic tests with MemoryHaptics, understand OS-specific constraints across iOS, macOS, Android, Windows, Linux, and Web, and troubleshoot common issues."
+order: 2
+---
+
+# Testing & Platform Behavior
+
+This guide shows how to test haptic flows deterministically without hardware and documents platform-specific OS behaviors and gotchas.
+
+## Headless Testing with `MemoryHaptics`
+
+`MemoryHaptics` implements `HapticsBackend` in memory and records every `impact`, `notification`, `selection`, `interaction`, `prepare`, and `execute_batch` call in order.
+
+The example below builds a real `NodeStore` with declarative `Haptic` rows and verifies press activation, `PointerDown` pre-warming, long-press isolation, and disabled-subtree suppression:
+
+```rust
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, PointerEventInput, SurfaceId, TimestampUs,
+    NV_POINTER_TYPE_TOUCH,
+};
+use nativeview_haptics::{
+    dispatch_haptic_event, Haptic, HapticStyle, HapticTrigger, HapticValue, ImpactStyle,
+    InteractionHaptic, MemoryHaptics, PressHaptic, RecordedHaptic,
+};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::tables::Interaction;
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (button, disabled_button) = {
+        let mut tx = store.tx();
+        let button = tx.create();
+        let disabled_parent = tx.create();
+        let disabled_button = tx.create();
+
+        tx.edit::<Interaction>(button).listeners(InteractionEvent::Press.into());
+        HapticValue::single(HapticTrigger::PressActivate, PressHaptic::Impact(ImpactStyle::Medium))
+            .with_trigger(HapticTrigger::LongPress, Some(PressHaptic::LongPress))
+            .write(&mut tx, button);
+
+        tx.edit::<Interaction>(disabled_parent).disabled(true);
+        tx.edit::<Interaction>(disabled_button).listeners(InteractionEvent::Press.into());
+        HapticValue::single(HapticTrigger::PressActivate, PressHaptic::Selection)
+            .write(&mut tx, disabled_button);
+        tx.set_children(disabled_parent, &[disabled_button]);
+
+        tx.set_children(NodeId::ROOT, &[button, disabled_parent]);
+        tx.commit_into(&mut changes);
+        (button, disabled_button)
+    };
+
+    let mem = MemoryHaptics::new();
+    let mut batch = EventBatchBuf::with_capacity(4, 0);
+    batch.push_pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons: 1,
+        pointer_type: NV_POINTER_TYPE_TOUCH,
+        flags: EventFlags::EMPTY,
+        ..PointerEventInput::at(
+            SurfaceId::ROOT,
+            button,
+            TimestampUs(1),
+            InteractionEvent::PointerDown,
+            10.0,
+            10.0,
+        )
+    });
+    batch.push_press(SurfaceId::ROOT, button, TimestampUs(2), 10.0, 10.0);
+    batch.push_context_menu(SurfaceId::ROOT, button, TimestampUs(3), 10.0, 10.0);
+    batch.push_press(SurfaceId::ROOT, disabled_button, TimestampUs(4), 10.0, 10.0);
+
+    let view = batch.as_validated();
+    for ev in view.iter() {
+        let _ = dispatch_haptic_event(&store, &ev, &mem);
+    }
+
+    assert_eq!(
+        mem.log(),
+        vec![
+            RecordedHaptic::Prepare(HapticStyle::ImpactMedium),
+            RecordedHaptic::Impact(ImpactStyle::Medium),
+            RecordedHaptic::Interaction(InteractionHaptic::LongPress),
+        ],
+    );
+
+    mem.clear();
+    assert!(mem.log().is_empty());
+}
+```
+
+For full `SurfaceRuntime` integration tests (including gesture-arena tap vs. drag-cancel and scroll-snap physics), install `MemoryHaptics` via `install_haptics_runtime(&mut runtime, Arc::clone(&mem))` and assert on `mem.log()`.
+
+## Platform Caveats
+
+### iOS
+
+- **UIKit generators & pre-warming:** `AppleHapticsHost` and `NativeHaptics` cache `UIImpactFeedbackGenerator`, `UINotificationFeedbackGenerator`, and `UISelectionFeedbackGenerator` instances and call `prepare` automatically after each trigger and on `PointerDown` for declarative controls. Calling `prepare` manually before an imperative gesture keeps Taptic Engine wake latency low.
+- **Main-thread safety:** Calls from background threads are dispatched asynchronously to the main queue.
+- **System settings:** iOS suppresses haptics when System Haptics are disabled in Settings, during Low Power Mode (depending on iOS version and thermal state), or while the app is backgrounded. `UIFeedbackGenerator` still returns `Ok(())`.
+- **iOS Simulator:** Calls succeed with `Ok(())` as silent no-ops because the Simulator has no Taptic Engine. Verify tactile feel on physical hardware.
+
+### macOS
+
+- **Force Touch hardware required:** Uses `NSHapticFeedbackManager.defaultPerformer`. Devices without a Force Touch trackpad (such as external mice or non-Force-Touch trackpads) silently ignore feedback while returning `Ok(())`.
+- **Notification sequences:** Because AppKit exposes three patterns (`Alignment`, `Generic`, `LevelChange`), notifications play short multi-tap sequences (`Success`: 2 taps, `Warning`: 2 taps, `Error`: 3 taps). Triggering another haptic while a sequence is in flight cancels any remaining delayed taps via an atomic generation counter.
+
+### Android & Jetpack Compose
+
+- **Three-tier dispatch priority:**
+  1. Attached `HapticStylePerformer` (for example `BindComposeHaptics(host)` using Compose `LocalHapticFeedback`).
+  2. Attached surface `View` (or `Activity.window.decorView`) via `View.performHapticFeedback`. This path **does not require `android.permission.VIBRATE`** and honors the user's system touch-feedback setting.
+  3. `VibratorManager` (API 31+) / `Vibrator` (`VibrationEffect.createPredefined` on API 29+, `createOneShot` on API 26+) when no `View` is attached or on API `< 30` for `Notification` styles (`CONFIRM` / `REJECT` were added in API 30).
+- **`VIBRATE` permission:** Only needed when falling back to `Vibrator`. If `android.permission.VIBRATE` is missing in `AndroidManifest.xml`, the `Vibrator` fallback returns `NvModStatus::PermissionDenied`.
+- **Silent / DND / Touch Feedback settings:** If the device has a vibrator and `View.performHapticFeedback` returns `false`, `AndroidHapticsHost` respects the user's system preference rather than bypassing it through `Vibrator`. Devices without a vibrator (`hasVibrator() == false`) return `NvModStatus::Unsupported`.
+
+### Windows
+
+- **Hardware scope:** `WinHapticsHost` and `NativeHaptics` query `Windows.Devices.Haptics.SimpleHapticsController` (`VibrationDevice` for haptic touchpads and `PenDevice` for Windows Ink haptic pens). Standard desktops without a haptic controller return `NvModStatus::Unsupported`.
+- **Windows Ink pens:** Call `WinHapticsHost::bind_pen_pointer(pointer_id)` when a Win32 pen pointer arrives to route haptics to the active stylus controller.
+
+### Linux
+
+- Desktop Linux has no standard OS haptics API. `NativeHaptics` and `UnsupportedHapticsHost` return `NvModStatus::Unsupported`, which declarative haptics swallow silently.
+
+### Web (Chromium / Android & iOS Safari)
+
+- **Android & Chromium (`navigator.vibrate`):** Every style maps to a single-sourced PWM millisecond pattern (`HAPTICS_WEB_POLICY`). Browsers require recent user activation (a tap or click); calling `impact`/`notification` outside a user gesture or inside a restricted iframe causes `navigator.vibrate` to return `false` or throw, which surfaces as `NvModStatus::Unsupported`.
+- **Desktop Safari & Firefox:** `navigator.vibrate` is absent; imperative calls return `NvModStatus::Unsupported`.
+- **iOS 17.4+ Safari (`HapticWebSystem`):** Because iOS Safari omits `navigator.vibrate`, `HapticWebSystem` attaches a hidden `<label data-nv-haptic><input type="checkbox" switch></label>` overlay onto eligible nodes with `HapticTrigger::PressActivate` so trusted user taps tick the Taptic Engine.
+  - **Overlay exclusions:** Automatically skipped for native form/interactive elements (`a`, `input`, `select`, `textarea`, `summary`, `details`, `label`, `option`), draggable nodes, and containers with interactive descendants (so the overlay never swallows child taps).
+  - **Unsupported triggers on iOS Safari:** `PressPhase::Down`, `LongPress`, `Snap`, and imperative calls do not fire on iOS Safari.
+
+## Gotchas & Troubleshooting
+
+- **Declarative haptic never fires on a disabled control:** Disabled subtrees (`Interaction::disabled(true)` on the node or any ancestor) intentionally suppress all haptic triggers (`PressActivate`, `PressDown`, `LongPress`, `Snap`).
+- **Inner button does not trigger an outer card's `PressDown` haptic:** On `PointerDown`, resolution walks up from the target to the nearest `Haptic` row, but stops if it hits an intervening ancestor that owns a `Press` or `PointerDown` listener without a haptic. Attach a haptic directly to the inner button if you want it to tick.
+- **`.haptic_snap(...)` on a non-scroll node does nothing:** `HapticModifier` passively subscribes to `ScrollEvent::Snap` only when the node already has a `Scroll` table row — it never turns a plain `Node` into a scroller. Attach `ScrollProps` alongside `.haptic_snap(...)`.
+- **No double-firing when both runtime and view interceptors are active:** If a host installs `install_haptics_runtime` on `SurfaceRuntime` and the UI also uses `NodeHapticExt` (`ViewHapticInterceptor`), a thread-local deduplication ring ensures each event fires at most once.
+- **All input modalities trigger declarative haptics:** Declarative haptics are not restricted to touch; mouse, pen, keyboard, and assistive-technology activation also fire the configured trigger (subject to platform hardware support).
+- **Linking errors in hot-reloaded app dylibs:** Do not enable the `native` Cargo feature in dynamically loaded app crates. Keep `native` in the host shell binary only.

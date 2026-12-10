@@ -1,0 +1,148 @@
+---
+title: "Testing & Platform Support"
+description: "Run deterministic headless scroll physics tests, verify snap settle events, and understand macOS momentum, reduced motion, nested chaining, and WASM behavior."
+order: 3
+---
+
+# Testing & Platform Support
+
+## Headless Deterministic Testing
+
+Because `PooledScrollPhysics` advances purely from explicit timestamps (`ScrollInputKind::SmoothPixels { phase, timestamp_ms }`) and frame deltas (`dt_s`), you can test drags, flings, overscroll, snap settlement, and nested chaining headlessly with `LaidOutScene<TaffyStoreLayout>` and zero windowing or GPU setup.
+
+<Callout kind="tip">
+Call `scene.set_scroll_synthetic_momentum(true)` in cross-platform tests so that macOS test runs exercise the same synthetic fling path as Linux, Windows, iOS, and Android.
+</Callout>
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::{LaidOutScene, ScrollInputKind, ScrollTouchPhase, TaffyStoreLayout};
+use nativeview_scroll_physics::{
+    ComposedScrollBehavior, NoFling, PageSnap, PooledScrollPhysics, SpringReturn,
+};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout, Scroll, ScrollAxes, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let pager = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let pages = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+        tx.edit::<Layout>(sc)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Row);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Horizontal);
+        tx.edit::<Layout>(pages)
+            .width(Length::points(1200.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[pages]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        sc
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 300.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    let behavior = ComposedScrollBehavior::new()
+        .with_snap(PageSnap)
+        .with_fling(NoFling)
+        .with_spring(SpringReturn::apple());
+    scene.set_scroll_physics(Box::new(PooledScrollPhysics::new(behavior)));
+    scene.set_scroll_synthetic_momentum(true);
+    scene.commit_frame(&store, &changes);
+
+    // Drag past halfway across page 0 (180 pt of a 300 pt viewport) and release.
+    let _ = scene.apply_scroll_chain(
+        &store,
+        pager,
+        180.0,
+        0.0,
+        ScrollInputKind::SmoothPixels {
+            phase: ScrollTouchPhase::Started,
+            timestamp_ms: 100,
+        },
+    );
+    let _ = scene.apply_scroll_chain(
+        &store,
+        pager,
+        0.0,
+        0.0,
+        ScrollInputKind::SmoothPixels {
+            phase: ScrollTouchPhase::Ended,
+            timestamp_ms: 300,
+        },
+    );
+
+    // Step at 120 Hz and verify the snap settle event fires once at page 1 (300 pt).
+    let mut snap_fires = 0usize;
+    for _ in 0..400 {
+        let (active, _) = scene.step_scroll_physics(&store, 1.0 / 120.0);
+        if scene.last_physics_snapped_nodes().contains(&pager) {
+            snap_fires += 1;
+            scene.clear_physics_snapped_nodes();
+        }
+        if !active {
+            break;
+        }
+    }
+
+    assert_eq!(snap_fires, 1);
+    assert!((scene.scroll_offset(pager).0 - 300.0).abs() < 0.5);
+}
+```
+
+### Snap Event Semantics
+
+- A snap event is recorded in `LaidOutScene::last_physics_snapped_nodes()` once when all snapping axes on a container reach rest (including 2D staggered snaps, which wait until both X and Y finish).
+- Stationary releases at the current snap stop and sub-threshold nudges returning to `drag_start_pos` do not emit spurious snap events.
+- Cancelling a snap (`cancel_scroll_physics`), interrupting it with a new gesture, performing an explicit programmatic seek, or unmounting the node suppresses pending snap events.
+- Call `scene.clear_physics_snapped_nodes()` after draining them so each settle is processed once.
+
+## Memory & Allocation Behavior
+
+- **Idle containers**: 0 bytes of physics state.
+- **Active pool**: `PooledScrollPhysics` stores up to `MAX_ACTIVE_SCROLL_ENTRIES` (`16`) `ActiveScrollEntry` records inline (no `Vec` or `HashMap`). When full, it evicts the oldest non-animating entry first, or the least-recently-active entry otherwise.
+- **Steady-state hot paths**: `PooledScrollPhysics::new` initializes the sparse `nv.scroll_physics` table slot up front so steady-state `apply_scroll_chain`, `step_scroll_physics`, per-container override lookup, and snap tracking perform 0 heap allocations.
+
+## Platform Nuances & Host Boundaries
+
+### macOS Native Momentum Rule
+
+On `target_os = "macos"`, AppKit delivers native OS trackpad momentum through `winit` `PixelDelta` events with `TouchPhase`. To prevent double momentum, `PooledScrollPhysics::new` initializes `synthetic_momentum` to `false` on macOS (`cfg!(not(target_os = "macos"))`).
+
+- Core touch drags that supply an explicit `release_velocity` in `ScrollGestureEnd` still launch synthetic momentum on all platforms.
+- You can inspect or override this behavior via `engine.synthetic_momentum()` and `scene.set_scroll_synthetic_momentum(bool)`.
+
+### Reduced Motion
+
+Calling `scene.set_scroll_reduced_motion(true)`:
+
+- Immediately settles any in-flight `AxisPhase::SmoothWheel` or `AxisPhase::Snap` animation to its target offset.
+- Records a snap event for settled `Snap` animations (but not for `SmoothWheel`).
+- Causes subsequent discrete wheel steps and drag-release snaps to land immediately with no spring or easing frames.
+
+### Nested Scroll Chaining
+
+When a child container hits `0.0` or `max_offset`:
+
+- `OverscrollBehavior::Auto` chains residual drag or boundary-impact momentum to the nearest scrollable ancestor with room along that axis, stopping at top-layer boundaries (such as modals or popovers). If no ancestor can consume the residual, the outermost eligible container absorbs rubber-band overscroll.
+- `OverscrollBehavior::Contain` keeps rubber-band stretch local to the container and blocks chaining to ancestors.
+- `OverscrollBehavior::None` blocks both chaining and rubber-band overscroll.
+
+### Web / WASM & Native Widget Hosts
+
+- **`wasm32`**: `nativeview-scroll-physics` has no OS-specific dependencies and compiles directly to `wasm32`. Browser DOM scroll containers rely on native browser scrolling, while WASM code can still instantiate `PlatformScrollPhysics` or `ComposedScrollBehavior` for custom canvases, previews, or telemetry.
+- **SwiftUI / AppKit, Android Compose, Flutter**: Native widget hosts delegate scrolling to platform scroll views (`UIScrollView`/`NSScrollView`, Android nested scrolling, Flutter `ScrollPhysics`). `nativeview-scroll-physics` is intended for `LaidOutScene`-driven surfaces such as `SkiaBackend`.

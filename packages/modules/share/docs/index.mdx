@@ -1,0 +1,82 @@
+---
+title: "Share (nativeview-share)"
+description: "Present native OS share sheets and the browser Web Share API for text, URLs, and files across iOS, macOS, Android, Windows, Linux, Web, and Flutter."
+order: 0
+---
+
+# Share (`nativeview-share`)
+
+`nativeview-share` presents the platform's native share sheet (or the browser Web Share API) to share plain text, links, and files from a NativeView app. Use it whenever you want users to send content to Mail, Messages, AirDrop, Nearby Share, or any other target installed on their device without integrating per-app SDKs.
+
+## Quickstart
+
+Paste this into `main.rs` with `nativeview-share` in your dependencies to build a validated `SharePayload`, check capability support, and run a share request against the built-in `MemoryShare` backend:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_share::{
+    MemoryShare, ShareAsyncBackend, ShareBackend, ShareOutcome, SharePayload,
+};
+
+fn main() {
+    let share = MemoryShare::new();
+    assert_eq!(share.can_share(), Ok(true));
+
+    let payload = SharePayload::url("https://nativeview.org")
+        .with_title("NativeView")
+        .with_text("Check out this page");
+    payload.validate().expect("payload satisfies ShareRules");
+
+    let settled = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&settled);
+    let _request_id = share.share(
+        payload,
+        Box::new(move |result| {
+            *slot.lock().unwrap() = Some(result);
+        }),
+    );
+
+    let res = settled.lock().unwrap().take().unwrap().expect("share succeeded");
+    assert_eq!(res.outcome, ShareOutcome::Completed);
+    assert_eq!(res.activity_type.as_deref(), Some("memory.share"));
+}
+```
+
+Inside a live NativeView UI component, replace `MemoryShare` with `DirectShareClient` resolved from the active host environment (see [Getting Started & Sharing](/modules/share/getting-started)).
+
+## Capabilities
+
+- **Structured payloads (`SharePayload`)**: Combine plain `text`, a `url` (`http://`, `https://`, or `mailto:`), up to 16 `file_paths`, plus optional `title` and email `subject` fields.
+- **Single-source validation (`ShareRules`)**: Every Rust, C, Swift, Java/Kotlin, JavaScript, and Dart entry point enforces the same byte limits, URL scheme allowlist, and control-character checks before opening an OS sheet.
+- **Capability probing (`can_share`)**: Query whether the current OS or browser runtime can present a share sheet before showing share actions.
+- **Outcome & cancellation reporting**: Receive `ShareOutcome::Completed` (with an optional platform `activity_type`) or `ShareOutcome::Dismissed`, and cancel in-flight requests where the host supports it.
+
+## Supported Platforms
+
+| Platform | Underlying Mechanism | Text & URLs | Files | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **iOS** | `UIActivityViewController` on top-most view controller | Yes | Local paths / `file://` | iPad popover anchors automatically to the view center. |
+| **macOS** | `NSSharingServicePicker` on key/main window | Yes | Local paths / `file://` | Anchors to the center of the active window's content view. |
+| **Android** | `Intent.ACTION_SEND` / `ACTION_SEND_MULTIPLE` via `Intent.createChooser` | Yes | `content://` URIs only | Pure Android SDK (no AndroidX). API 24+ rejects `file://` and bare paths; use `FileProvider`. |
+| **Windows** | Win32 `IDataTransferManagerInterop::ShowShareUIForWindow` (`combase.dll`) + `ShellExecuteW` `mailto:` fallback | Yes | No (`Unsupported`) | Requires an interactive STA UI thread with a visible window. |
+| **Linux** | XDG Desktop Portal (`org.freedesktop.portal.OpenURI`) over GIO + `xdg-email` / `xdg-open` fallbacks | Yes | Local paths / `file://` | Runs on a background worker thread; requires a Wayland/X11 session for CLI fallbacks. |
+| **Web (WASM)** | Browser Web Share API (`navigator.share` / `navigator.canShare`) via `nativeview-share-web` | Yes | No (`Unsupported`) | Requires transient user activation (click/tap gesture). |
+| **Dart & Flutter** | `nativeview_share_dart` + `nativeview_share_flutter` (`MethodChannel` on iOS/macOS/Android) | iOS, macOS, Android | iOS, macOS, Android | Unsupported Flutter targets (including Flutter Web) fall back to `UnsupportedShareAdapter`. |
+| **Headless / Tests** | `MemoryShare` | Yes | Yes (recorded) | Deterministic in-memory backend for unit tests, headless UI tests, and SSR. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & Sharing"
+    href="/modules/share/getting-started"
+    description="Add the crate, build and validate text, URL, and file payloads, wire DirectShareClient in an app, and handle outcomes and errors."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/share/testing-and-platforms"
+    description="Write deterministic headless tests with MemoryShare and handle platform caveats for Web, Android FileProvider, iPad, Windows, and Linux."
+  />
+</Cards>
+
+A runnable desktop and Web/WASM interactive showcase lives in `packages/modules/share/example/`.

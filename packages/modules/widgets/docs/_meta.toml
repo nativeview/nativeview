@@ -1,0 +1,6 @@
+index = "Overview"
+domain-and-outbox = "Domain State & Outbox"
+actions-and-rpc = "Interactive Actions & RPC"
+producers-and-timelines = "Producers, Timelines & Budgets"
+live-activities = "Live Activities & Host Control"
+testing-and-ffi = "Testing, Studio Preview & C ABI"

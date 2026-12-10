@@ -1,0 +1,95 @@
+---
+title: "Web HTML & Streaming Boundaries (nativeview-web-html)"
+description: "Semantic HTML5 element overrides, native forms, table cells, custom data-* attributes, trusted raw HTML fragments, and Declarative Shadow DOM streaming SSR boundaries for Native View Engine."
+order: 0
+---
+
+# Web HTML & Streaming Boundaries (`nativeview-web-html`)
+
+`nativeview-web-html` provides HTML5-specific `NodeStore` table schemas and optional `nativeview-view` builders so Web and SSR apps can emit native `<dialog>`, `[popover]`, `<details>`, `<form>`, `<table>`, `data-*` attributes, trusted raw HTML fragments, and Declarative Shadow DOM streaming slots without pulling browser-only concepts into the cross-platform `nativeview-tables` crate.
+
+Use `nativeview-web-html` when you need HTML5 element semantics or streaming SSR boundaries on the Web target. For cross-platform layout, text, focus, accessibility, and overlay state shared across desktop and mobile hosts, use `nativeview-tables`. To realize these tables in live WASM DOM and SSR HTML output, register the companion `nativeview-web-html-web` crate onto `nativeview-backend-web`'s `WebTableRegistry`.
+
+## 10-Second Quickstart
+
+Attach HTML5 semantics, custom `data-*` attributes, and a streaming SSR slot to `NodeStore` nodes in a standalone `fn main()`:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{
+    ClosedBy, DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement, StreamBoundary,
+    StreamSlotRole,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let dialog = tx.create();
+    let feed_slot = tx.create();
+    tx.set_children(NodeId::ROOT, &[dialog, feed_slot]);
+
+    tx.edit::<HtmlSemantics>(dialog)
+        .element(Some(SemanticElement::Dialog))
+        .closed_by(Some(ClosedBy::Any))
+        .open(true);
+
+    let attrs = DataAttrList::from_pairs(vec![("state".into(), "open".into())]);
+    tx.edit::<HtmlDataAttrs>(dialog).entries(Some(&attrs));
+
+    tx.edit::<StreamBoundary>(feed_slot)
+        .stream_slot("feed")
+        .slot_role(Some(StreamSlotRole::Output));
+
+    tx.commit_into(&mut ChangeSet::default());
+
+    let dialog_row = store
+        .try_row::<HtmlSemantics>(dialog)
+        .expect("HtmlSemantics row");
+    assert_eq!(dialog_row.element(), Some(SemanticElement::Dialog));
+    assert!(dialog_row.open());
+
+    let slot_row = store
+        .try_row::<StreamBoundary>(feed_slot)
+        .expect("StreamBoundary row");
+    assert_eq!(slot_row.stream_slot(), "feed");
+    assert_eq!(slot_row.slot_role(), Some(StreamSlotRole::Output));
+}
+```
+
+## Capabilities
+
+- **Semantic HTML5 tags & overlays (`HtmlSemantics`, `HtmlInvoker`)**: Override rendered tags across 32 HTML5 elements (`<nav>`, `<main>`, `<article>`, `<dialog>`, `<details>`, `<summary>`, `<table>`, `<button>`, `<label>`, and more), control `<dialog>` / `<details>` `open` and `closedby`, configure `[popover]` top-layer modes, and wire Declarative Invoker Commands (`command`, `commandfor`, `popovertarget`).
+- **Native forms & submission delegation (`HtmlForm`, `HtmlFormControl`, `HtmlFormEvent`)**: Emit `<form>` metadata (`action`, `method`, `enctype`, `target`, `name`, `novalidate`), associate submit/reset buttons (`type`, `form`, `formaction`, `formmethod`), and receive `HtmlFormEvent::Submit` with pre-hydration replay.
+- **Data tables (`HtmlTableCell`, `HtmlCellScope`)**: Set `scope`, `colspan`, `rowspan`, `headers`, and `abbr` on `<th>` and `<td>` cells.
+- **Custom `data-*` attributes (`HtmlDataAttrs`, `DataAttrList`)**: Attach sorted, deduplicated `(key, value)` pairs stored in flat resource words with zero-copy iteration.
+- **Trusted raw HTML (`WebHtml`, `RawHtml`)**: Render trusted inner HTML inside a validated wrapper tag via a child-free leaf view.
+- **Streaming SSR & hydration boundaries (`StreamBoundary`, `StreamSlotRole`, `StreamSlot`, `StreamBoundaryView`)**: Mark Declarative Shadow DOM pending slots (`data-nv-stream-slot`), suspense wrappers (`data-nv-suspense`), and replaceable `Output` vs stable `Input` slot roles (`data-nv-slot-role`).
+
+## Supported Platforms
+
+| Target / Environment | Realization | Notes |
+| :--- | :--- | :--- |
+| Web (WASM live DOM) | `nativeview-web-html-web` via `register_web_html_systems` | Full live DOM realization: semantic tags, `<dialog>` `showModal()`/`show()`/`close()`, `[popover]` top layer, emulated light dismiss, lazy `submit` delegation, `data-*` retention, `innerHTML`, and streaming boundary attributes. |
+| Web SSR & Streaming | `nativeview-web-html-web` + `nativeview-backend-web` | Identical HTML output for SSR and Declarative Shadow DOM streaming shells, including pre-hydration `HtmlFormEvent::Submit` replay and safe URL/tag/attribute filtering. |
+| Headless / Host Rust | `nativeview-web-html` (+ optional `WebStoreRenderer` / `WebBackend`) | Pure `NodeStore` tables and wire encoding work on every Rust target without a browser for unit, SSR, and hydration tests. |
+| Native Desktop & Mobile (Apple, Android, Windows, Linux, Skia, Flutter) | Schema-only (not realized) | `nativeview-web-html` compiles on all targets so shared UI crates stay portable, but non-web hosts ignore HTML5-specific tables and ship no Swift, Kotlin, C++, or Dart bindings. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & View Builders"
+    href="/modules/web-html/getting-started"
+    description="Add the crates, enable the view feature, register WebTableSystem plugins for WASM and SSR, and use RawHtml, StreamSlot, and StreamBoundaryView."
+  />
+  <Card
+    title="Elements, Forms & Streaming SSR"
+    href="/modules/web-html/elements-forms-and-streaming"
+    description="Recipes for semantic elements, dialogs and popovers, native forms, table cells, data-* attributes, trusted HTML, and Declarative Shadow DOM slots."
+  />
+  <Card
+    title="Testing & Platform Scope"
+    href="/modules/web-html/testing-and-platforms"
+    description="Test tables headless with NodeStore and WireEncoder, verify SSR and pre-hydration replay with WebBackend, and run wasm-bindgen browser tests."
+  />
+</Cards>

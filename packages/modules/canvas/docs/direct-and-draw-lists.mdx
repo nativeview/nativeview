@@ -1,0 +1,215 @@
+---
+title: "Direct Painting & Draw Lists"
+description: "Choose between recorded DrawList and in-process DirectCanvasRegistry, write one portable painter with write_canvas, animate with zero allocations, and rely on GuardedPainter."
+order: 2
+---
+
+# Direct Painting & Draw Lists
+
+`nativeview-canvas` supports two execution paths behind the same `CanvasPainter` trait:
+
+| Mode | How It Works | Supported Hosts | Best For |
+| :--- | :--- | :--- | :--- |
+| **Recorded `DrawList`** | Encodes ops into an immutable `Arc<[u32]>` (`nv.res.draw_list`) attached to `Canvas::draw_list`. | **All hosts** (Skia, Web, SSR, Apple, SwiftUI, Android, Compose, Windows, GTK4, Qt, Flutter) | Cross-platform apps, SSR, `Frame0File` snapshots, static or moderately changing charts. |
+| **Direct `DirectCanvasRegistry`** | Stores a generational `NodeId`-indexed paint closure invoked directly by the renderer at paint time. | **In-process Rust hosts** (`CanvasSkiaSystem::with_direct`, `CanvasWebSystem::with_direct`) | 60–120 Hz animations, large dynamic datasets, responsive canvases that depend on live layout `CanvasPaintSize`. |
+
+## Writing One Portable Painter with `write_canvas`
+
+Use `write_canvas` to share one draw function across both modes. When `direct` is `Some(&registry)`, it binds the closure directly; when `direct` is `None` (native hosts, SSR, wire transport), it records a `DrawList` at `fallback_size` directly into the store's reused scratch buffer:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{
+    write_canvas, Canvas, CanvasPaintSize, CanvasPainter, DirectCanvasRegistry, DrawList,
+    DrawListRecorder,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn paint_meter(p: &mut dyn CanvasPainter, size: CanvasPaintSize, ratio: f32) {
+    let clamped = ratio.clamp(0.0, 1.0);
+    p.clear(ColorRgba::rgb(15, 23, 42));
+    p.fill_rounded_rect(0.0, 0.0, size.width, size.height, 6.0, ColorRgba::rgb(30, 41, 59));
+    p.fill_rounded_rect(
+        2.0,
+        2.0,
+        (size.width - 4.0) * clamped,
+        size.height - 4.0,
+        4.0,
+        ColorRgba::rgb(16, 185, 129),
+    );
+}
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let registry = DirectCanvasRegistry::new();
+
+    // 1. In-process direct mode (Skia / Web with DirectCanvasRegistry):
+    let direct_node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        write_canvas(&mut tx, n, Some(&registry), CanvasPaintSize::new(200.0, 24.0), |p, sz| {
+            paint_meter(p, sz, 0.75);
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut probe = DrawListRecorder::new();
+    assert!(registry.paint(direct_node, &mut probe, CanvasPaintSize::new(320.0, 24.0)));
+    assert_eq!(probe.finish().len(), 3);
+
+    // 2. Recorded fallback mode (Apple, Android, Windows, GTK4, Qt, Flutter, SSR):
+    let recorded_node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[direct_node, n]);
+        write_canvas(&mut tx, n, None, CanvasPaintSize::new(200.0, 24.0), |p, sz| {
+            paint_meter(p, sz, 0.75);
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+    let row = store.try_row::<Canvas>(recorded_node).expect("canvas row");
+    let dl = store.resource::<DrawList>(row.draw_list()).expect("recorded draw list");
+    assert_eq!(dl.len(), 3);
+}
+```
+
+## Zero-Allocation Animation Patterns
+
+### Direct Mode: `bind` Once, `invalidate` Every Frame
+
+For animated canvases in direct mode, bind one closure that reads shared state (such as an `Arc<AtomicU32>` or lock-free ring buffer), then call `DirectCanvasRegistry::invalidate` each frame. `invalidate` bumps `Canvas::generation` without reallocating or re-boxing the closure. Call `unbind` when detaching a canvas so captured `Arc` state drops immediately:
+
+```rust
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{Canvas, CanvasPaintSize, DirectCanvasRegistry, DrawListRecorder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let reg = DirectCanvasRegistry::new();
+    let frame = Arc::new(AtomicU32::new(0));
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        let frame_cb = Arc::clone(&frame);
+        reg.bind(&mut tx, n, move |p, size| {
+            let offset = (frame_cb.load(Ordering::Relaxed) % 32) as f32;
+            p.clear(ColorRgba::BLACK);
+            p.fill_rect(offset, 4.0, size.width * 0.5, size.height - 8.0, ColorRgba::WHITE);
+        });
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    // Frame tick: update state and bump generation with zero closure reallocations.
+    frame.store(12, Ordering::Relaxed);
+    let next_gen = {
+        let mut tx = store.tx();
+        let g = reg.invalidate(&mut tx, node).expect("bound node");
+        tx.commit_into(&mut changes);
+        g
+    };
+    assert_eq!(store.try_row::<Canvas>(node).expect("row").generation(), next_gen);
+
+    let mut rec = DrawListRecorder::new();
+    assert!(reg.paint(node, &mut rec, CanvasPaintSize::new(120.0, 40.0)));
+    assert_eq!(rec.finish().len(), 2);
+
+    // Cleanly detach Canvas and release captured Arcs:
+    {
+        let mut tx = store.tx();
+        assert!(reg.unbind(&mut tx, node));
+        tx.commit_into(&mut changes);
+    }
+    assert!(reg.is_empty());
+}
+```
+
+<Callout kind="info" title="Generational NodeId safety and lock discipline">
+`DirectCanvasRegistry` verifies full generational `NodeId` equality on lookup, paint, invalidate, and remove — a recycled `NodeId` slot can never invoke an old node's closure. Locks are released before invoking or dropping user closures, so re-entrant `remove` or `invalidate` calls inside a paint callback will not deadlock.
+</Callout>
+
+### Recorded Mode: `DrawList::record_into_words`
+
+When updating a recorded `DrawList` every frame, use `draw_list_ephemeral_with` + `DrawList::record_into_words` to write flat `u32` words straight into `ResourceStore`'s reused scratch buffer without allocating an intermediate `Arc<[u32]>`:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{Canvas, DrawList};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Canvas>(n)
+            .draw_list_ephemeral_with(|out| {
+                DrawList::record_into_words(out, |rec| {
+                    rec.clear(ColorRgba::BLACK)
+                        .fill_rect(4.0, 4.0, 80.0, 24.0, ColorRgba::WHITE);
+                });
+                true
+            })
+            .generation(1);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let row = store.try_row::<Canvas>(node).expect("canvas row");
+    let dl = store.resource::<DrawList>(row.draw_list()).expect("draw list");
+    assert_eq!(dl.len(), 2);
+}
+```
+
+## Geometry Sanitization, Clip Balancing, and Limits
+
+`DrawListRecorder`, `SkiaCanvasPainter`, and `WebCanvas2dPainter` all run through `GuardedPainter<S>`, enforcing one canonical contract before any backend sees an operation:
+
+- **Hard wire limits**: `MAX_DRAW_OPS` (`65_536` ops per stream), `MAX_POLYLINE_POINTS` (`16_384` vertices per polyline), and `MAX_CLIP_DEPTH` (`64` nested clips).
+- **Degenerate & non-finite geometry**: `fill_rect`, `fill_rounded_rect`, `fill_circle`, `stroke_line`, and `stroke_polyline` silently drop ops with non-finite coordinates or non-positive width/height/radius. `fill_rounded_rect` clamps `radius` to `[0.0, min(w, h) * 0.5]`.
+- **NaN/Inf polyline splitting**: non-finite vertices inside `stroke_polyline` split the polyline into finite sub-segments instead of dropping the whole series or corrupting the stream.
+- **Overflow-balanced clipping & RAII unwind**: clips deeper than `MAX_CLIP_DEPTH` are tracked by `ClipDepthTracker` so matching `restore_clip` calls cancel overflow first, and any unclosed live clips unwind automatically when `GuardedPainter` drops (even on panic) or `DrawListRecorder::finish` completes.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{DrawList, DrawListRecorder, MAX_CLIP_DEPTH};
+use nativeview_store::FlatResource;
+
+fn main() {
+    let mut rec = DrawListRecorder::new();
+    // Negative radius clamps to 0.0; NaN rect and negative-radius circle are dropped.
+    rec.fill_rounded_rect(0.0, 0.0, 20.0, 10.0, -5.0, ColorRgba::WHITE)
+        .fill_rect(f32::NAN, 0.0, 10.0, 10.0, ColorRgba::WHITE)
+        .fill_circle(5.0, 5.0, -2.0, ColorRgba::WHITE)
+        // Splits into 2 valid segments around the NaN vertex:
+        .stroke_polyline(
+            &[(0.0, 0.0), (4.0, 4.0), (f32::NAN, 0.0), (8.0, 2.0)],
+            2.0,
+            ColorRgba::BLACK,
+        );
+
+    // Push 2 more clips than MAX_CLIP_DEPTH; unclosed clips unwind automatically on finish().
+    for _ in 0..(MAX_CLIP_DEPTH + 2) {
+        rec.clip_rect(0.0, 0.0, 20.0, 10.0);
+    }
+    let dl = rec.finish();
+    assert!(DrawList::validate(dl.words()));
+    // 1 rounded rect + 2 split polyline segments + 64 clips + 64 unwound restores
+    assert_eq!(dl.len(), 3 + MAX_CLIP_DEPTH * 2);
+}
+```
+
+If you construct a `DrawList` from raw `Vec<CanvasOp>` via `DrawList::from_ops` or decode untrusted words with `DrawList::try_from_words`, invalid payloads (unknown opcodes, trailing/truncated words, non-finite floats, or negative radius/width) are rejected cleanly without panicking.

@@ -1,34 +1,45 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-document-extract`
 
-Cross-platform document text extraction and OS-native OCR capability module (`packages/modules/document-extract`).
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Supported Formats
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- **Plain text & structured text**: `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.eml` (UTF-8, UTF-8/UTF-16 BOM, Windows-1252 / Latin-1 fallback).
-- **HTML & RTF**: tag/script/style stripping with entity decoding (HTML) and control-word/hex/Unicode decoding (RTF).
-- **DOCX**: pure-Rust bounded ZIP + XML extraction (`word/header*.xml`, `word/document.xml`, `word/footer*.xml`, paragraphs, tables, line breaks) with zip-bomb ratio and size limits.
-- **PDF**:
-  - On Apple (macOS/iOS, feature `native`): `PDFKit` per-page embedded text extraction with automatic `Vision` (`VNRecognizeTextRequest`) OCR fallback on scanned pages.
-  - On non-Apple targets or without `native`: pure-Rust PDF embedded text extractor (uncompressed and FlateDecode streams, `ToUnicode` CMap, UTF-16BE, WinAnsi) plus pluggable `DocumentOcrBackend`.
-- **Images** (PNG, JPEG, TIFF, HEIC, BMP, WebP): `Vision` OCR on Apple (`native`), or any custom `DocumentOcrBackend` (such as `MemoryOcrBackend` in tests).
+[Module Docs](https://nativeview.org/docs/modules/document-extract) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/document-extract)
 
-## Key Public API
+Cross-platform document text extraction (PDF, DOCX, HTML, RTF, Markdown, plain text) and
+pluggable OCR with bounded decompression and output limits.
 
-- `DocumentKind`, `ExtractOptions`, `ExtractedDocument`, `ExtractError`
-- `extract_file`, `extract_bytes`, `extract_bytes_with_ocr`
-- `DocumentOcrBackend`, `OcrResult`, `MemoryOcrBackend`, `NoopOcrBackend`, `NativeDocumentOcr` (behind feature `native`)
+# Quickstart
 
 ```rust
-use nativeview_document_extract::{extract_bytes, DocumentKind, ExtractOptions};
+use nativeview_document_extract::{extract_bytes, DocumentKind, ExtractError, ExtractOptions};
 
-let doc = extract_bytes("notice.html", b"<p>K&uuml;ndigung &sect; 573 BGB</p>", &ExtractOptions::default())?;
-assert_eq!(doc.kind, DocumentKind::Html);
-assert!(doc.text.contains("Kündigung § 573 BGB"));
-# Ok::<(), nativeview_document_extract::ExtractError>(())
+fn main() -> Result<(), ExtractError> {
+    let html = b"<p>Lease notice: 1,500 &euro; &amp; utilities.</p>";
+    let doc = extract_bytes("notice.html", html, &ExtractOptions::default())?;
+
+    assert_eq!(doc.kind, DocumentKind::Html);
+    assert!(doc.text.contains("1,500 € & utilities."));
+    Ok(())
+}
 ```
 
-## Verification
+# Platforms & Features
 
-```bash
-cargo test -p nativeview-document-extract --features native
-```
+- **Default (pure Rust, all targets including `wasm32`)**: plain text, Markdown, HTML, RTF,
+  DOCX (bounded ZIP + XML), and embedded-text PDFs.
+- **Feature `native` (macOS 10.15+ / iOS 13.0+)**: adds `NativeDocumentOcr` backed by Apple
+  `PDFKit` and `Vision` (`VNRecognizeTextRequest`) for scanned PDFs and raster images. Leave
+  disabled on `wasm32` and hot-reloadable app dylibs.
+- **Custom & headless OCR**: implement `DocumentOcrBackend` or use `MemoryOcrBackend` and
+  `NoopOcrBackend` with `extract_bytes_with_ocr`.
+
+See the guides in `docs/` (`index.mdx`, `getting-started.mdx`, `pipelines-and-limits.mdx`,
+`testing-and-platforms.mdx`) for format pipelines, safety limits, and UI recipes.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

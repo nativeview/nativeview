@@ -1,0 +1,107 @@
+---
+title: "Select (nativeview-select)"
+description: "Native dropdown and select picker primitive (nv.select) with flat option lists, placeholder text, disabled items, accent tinting, and cross-platform host adapters."
+order: 0
+---
+
+# Select (`nativeview-select`)
+
+`nativeview-select` defines the `nv.select` node table (`Select`), flat `SelectOptions` resource, `SelectEvent` change event, shared visual policy (`SELECT_POLICY`), and opt-in `SelectMeasureHook` for native dropdown pickers across Web, Apple, Android, Windows, Linux, Qt, Flutter, and Skia.
+
+Use `nativeview-select` when users pick a single value from a list of labeled options using the host platform's native dropdown control. For other input controls, see sibling modules: `nativeview-checkbox` (boolean check), `nativeview-toggle` (on/off switch), `nativeview-segmented-control` (inline mutually exclusive tabs), `nativeview-slider` (continuous range), and `nativeview-date-picker` (calendar dates). In `view!` apps, `nativeview-ui` wraps this table as `NativeSelect`.
+
+## Interactive Demo
+
+<LiveDemo id="module-select" hydrate="visible" />
+
+## Quickstart
+
+Paste this into `fn main()` to create a `Select` node with options, read its zero-copy option list, and decode a `SelectEvent::Change` event:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_select::{
+    Select, SelectEvent, SelectEventBufExt, SelectOptionItem, SelectOptions, SelectValue,
+    read_select_options, select_event_index,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    SelectValue {
+        options: Some(SelectOptions::new(vec![
+            SelectOptionItem::new("us", "United States"),
+            SelectOptionItem::new("de", "Germany"),
+            SelectOptionItem::new("jp", "Japan").disabled(true),
+        ])),
+        selected_index: 1,
+        placeholder: "Choose a country".to_owned(),
+        disabled: false,
+        label: "Country".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.edit::<Select>(node).listen(SelectEvent::Change);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Select>(node).expect("select row");
+    let opts = read_select_options(&store, row.options()).expect("options view");
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts.get(1).map(|o| o.label), Some("Germany"));
+    assert_eq!(opts.get(2).map(|o| o.disabled), Some(true));
+
+    let mut events = EventBatchBuf::new();
+    events.push_select_change(SurfaceId::ROOT, node, TimestampUs(100), Some(0));
+    let validated = events.as_validated();
+    assert_eq!(select_event_index(&validated.get(0).unwrap()), Some(Some(0)));
+}
+```
+
+## Capabilities
+
+- **Flat option lists (`SelectOptions`)**: Store up to `MAX_SELECT_OPTIONS` (2,048) options with separate `value` and `label` strings (up to `MAX_SELECT_STR_BYTES` = 1,024 UTF-8 bytes each) and per-option `disabled` flags, read with zero heap allocations via `SelectOptionsView`.
+- **Controlled selection & placeholder**: Track selection by zero-based `selected_index: i32` (`< 0` or out of bounds displays `placeholder`). Hosts emit `SelectEvent::Change` and snap back to the last committed index unless the app updates state.
+- **Disabled state & accent tint**: Disable the entire control (`disabled: true`) or individual options, and pass an optional `tint: Option<Rgba>` accent color alongside light/dark defaults in `SELECT_POLICY`.
+- **Keyboard & accessibility**: Native OS keyboard navigation and screen-reader roles out of the box, with `label` as a fallback accessible label when no explicit `Accessibility` table is set.
+- **Opt-in intrinsic layout**: Enable `feature = "layout"` for `SelectMeasureHook`, a zero-allocation `LeafMeasureHook` that measures the default `180x36` trigger box while respecting explicit `Layout` padding, `Visual` border width, `MinContent` width floors, and custom visual children.
+
+## Supported Platforms
+
+| Platform / Host | Underlying API | Interactive Popup | Notes |
+| :--- | :--- | :--- | :--- |
+| **Web (WASM & SSR)** (`nativeview-select-web`) | Native `<select>` + `<option>` | Yes | SSR + live DOM sync, controlled `change` snapback, `@layer nv-base` styles, `aria-label` / `aria-disabled` |
+| **macOS (AppKit)** (`apple/`) | `NSPopUpButton` | Yes | Synthetic placeholder item, `NSMenuItem.enabled`, `contentTintColor`, `NSAccessibilityPopUpButtonRole` |
+| **iOS (UIKit)** (`apple/`) | `UIButton` + `UIMenu` | Yes | `UIMenuElementAttributesDisabled`, checkmark on selected item, `tintColor`, UIKit accessibility traits |
+| **Apple (SwiftUI)** (`swiftui/`) | SwiftUI `Menu` + `Button` | Yes (macOS/iOS/visionOS) | Checkmark `Label`, `.disabled(...)`, `.tint(...)`; renders plain `Text` on other Apple targets |
+| **Android (Views)** (`android/`) | `android.widget.Spinner` (`MODE_DROPDOWN`) | Yes | Custom `SelectAdapter` with placeholder and disabled rows, controlled snapback, `ChevronDrawable` |
+| **Android (Jetpack Compose)** (`compose/`) | Material 3 `ExposedDropdownMenuBox` | Yes | `ExposedDropdownMenu` / `DropdownMenuItem`, disabled items, tint, `Modifier.semantics` |
+| **Windows (Win32)** (`windows/`) | `WC_COMBOBOXW` (`CBS_DROPDOWNLIST`) | Yes | `CBN_SELCHANGE` snapback, `WS_EX_LAYOUTRTL`, expand/collapse accessibility; Direct2D fallback is paint-only |
+| **Linux (GTK4)** (`gtk/`) | `GtkDropDown` | Yes | Custom `GtkListItemFactory` for placeholder/disabled rows, `GTK_ACCESSIBLE_ROLE_COMBO_BOX`, CSS tint |
+| **Desktop (Qt 6)** (`qt/`) | `QComboBox` (Qt Widgets) | Yes | `activated(int)` + `QSignalBlocker` sync; Qt Quick (`SelectQuickItem`) is paint-only |
+| **Flutter / Dart** (`flutter/`, `dart/`) | Material `DropdownButton` | Yes | `DropdownMenuItem(enabled: !disabled)`, hint text, canvas `NvSelectTablePainter` fallback |
+| **Skia** (`nativeview-select-skia`) | `SkiaTableSystem` canvas paint | Paint-only | Draws trigger box, label/placeholder, RTL-aware chevron, tint, and disabled alpha; no popup or input |
+| **Headless / CI** | `NodeStore` + `EventBatchBuf` | Synthetic events | Pure Rust, zero OS dependencies, `SelectMeasureHook` layout tests, `CountingAlloc` zero-alloc checks |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/select/getting-started"
+    description="Add the crate, wire NativeSelect in view! or NodeStore directly, and register host adapters."
+  />
+  <Card
+    title="Options, State & Accessibility"
+    href="/modules/select/options-and-accessibility"
+    description="Manage SelectOptions, placeholder and disabled items, accent tinting, keyboard behavior, and ARIA."
+  />
+  <Card
+    title="Testing & Platform Parity"
+    href="/modules/select/testing-and-platforms"
+    description="Run headless store, event, layout, and zero-alloc tests and review per-platform binding boundaries."
+  />
+</Cards>

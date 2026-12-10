@@ -1,0 +1,101 @@
+---
+title: "Yoga Layout Engine (nativeview-layout-yoga)"
+description: "Opt-in React Native Yoga C++20 StoreLayoutEngine for Native View Engine: flexbox layout, text and custom leaf measurement, incremental caching, top-layer overlays, and diagnostics."
+order: 0
+---
+
+# Yoga Layout Engine (`nativeview-layout-yoga`)
+
+`nativeview-layout-yoga` provides `YogaLayoutEngine`, an opt-in [`StoreLayoutEngine`] backed by Meta's React Native Yoga C++20 flexbox engine. It plugs into `RuntimeBuilder::layout(...)` or `LaidOutScene::new(...)` as a drop-in alternative to the default `TaffyStoreLayout` in `nativeview-layout`.
+
+Use `nativeview-layout-yoga` when you want exact React Native Yoga flexbox parity or side-by-side comparison against Yoga on native targets. Stick with the default `TaffyStoreLayout` when you need Web (`wasm32`) support, `@media` / `@container` responsive rules (`Responsive` table), or a pure-Rust build with no C++20 toolchain.
+
+## 10-Second Quickstart
+
+Create a `YogaLayoutEngine`, compute layout for a `NodeStore` tree, and inspect the resulting `LayoutRect`. When Yoga C++ sources were not compiled into the build, `YogaLayoutEngine::new()` returns `YogaUnavailableError` cleanly instead of failing to compile.
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout_yoga::YogaLayoutEngine;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let child = {
+        let mut tx = store.tx();
+        let child = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Column)
+            .padding_top(Length::points(16.0))
+            .padding_left(Length::points(16.0));
+        tx.edit::<Layout>(child)
+            .width(Length::points(200.0))
+            .height(Length::points(48.0));
+        tx.set_children(NodeId::ROOT, &[child]);
+        tx.commit_into(&mut changes);
+        child
+    };
+
+    if YogaLayoutEngine::is_available() {
+        let mut engine = YogaLayoutEngine::new()?;
+        let viewport = Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        };
+        engine.sync_changes(&store, &changes);
+        engine.compute_layout(&store, NodeId::ROOT, viewport);
+
+        let rect = engine.layout_of(child).expect("child layout rect");
+        assert_eq!((rect.x, rect.y, rect.width, rect.height), (16.0, 16.0, 200.0, 48.0));
+    }
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **React Native Yoga C++20 Flexbox**: reads `Layout`, `TextContent`, `Typography`, `Visual`, `Scroll`, `Overlay`, and `Interaction` directly from `NodeStore` word tables with pixel-grid rounding at the viewport `scale_factor`.
+- **Paragraph & custom leaf measurement**: bridges Yoga's `YGNodeSetMeasureFunc` to Rust `TextMeasurer` and `LeafMeasureHook` callbacks with panic isolation across the C FFI boundary.
+- **Zero-box inline text**: inline nodes (`INLINE`) allocate zero native Yoga nodes; inline runs are measured through their enclosing paragraph root.
+- **Incremental delta sync & clean-frame caching**: tracks layout, measure, typography, and overlay deltas so unchanged and paint-only frames skip Yoga recalculation and allocate zero bytes.
+- **Top-layer overlays, `display: contents`, and in-tree anchors**: hoists open `Overlay` roots to the layout root, flattens `display: contents` containers, and resolves in-tree anchor positioning after layout.
+- **Dry-run root measurement**: `measure_root` sizes a subtree against `SizeConstraints` on an isolated scratch Yoga tree without disturbing committed rects or caches.
+- **Diagnostics**: inspect allocated Yoga nodes (`yoga_node_count`, `has_yoga_node`), measure-hook ownership (`has_measure_hook_allocated`), and overlay hoist reconciliations (`hoist_reconcile_count`).
+
+## Supported Platforms
+
+Layout runs inside the Rust engine before scene publication. Native host shells (SwiftUI/AppKit, Android/Compose, C++/GTK/Qt/Windows, Flutter/Dart) read the computed `LayoutRect` values from the published scene and require no separate Yoga host bindings.
+
+| Platform | Status | Build / Runtime Details |
+| :--- | :--- | :--- |
+| **macOS** | Supported | Compiles pinned `facebook/yoga` C++20 sources via `cc` in `build.rs` when Yoga sources are available |
+| **Linux** | Supported | Same C++20 `cc` build; runs inside the Rust runtime on desktop/headless hosts |
+| **Windows** | Supported | Compiles with MSVC `/EHsc /GR` (or GNU `-fexceptions -frtti`) in C++20 mode |
+| **iOS** | Supported | Cross-compiled via `cc` into the Rust runtime static library |
+| **Android** | Supported | Cross-compiled via `cc` and links `log` (`cargo:rustc-link-lib=log`) |
+| **Web (`wasm32`)** | Stub fallback | `build.rs` skips C++ on `wasm32`; `is_available()` is `false` and `new()` returns `YogaUnavailableError` (use `TaffyStoreLayout`) |
+| **Headless / Tests** | Supported | Works with `RuntimeBuilder`, `LaidOutScene`, and `nativeview-backend-headless`; `NV_DISABLE_YOGA=1` tests the stub path |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/layout-yoga/getting-started"
+    description="Add the crate, fetch or point to Yoga C++20 sources, handle YogaUnavailableError, and wire YogaLayoutEngine into RuntimeBuilder or LaidOutScene."
+  />
+  <Card
+    title="Measurement, Caching & Diagnostics"
+    href="/modules/layout-yoga/measurement-and-caching"
+    description="Plug in TextMeasurer and LeafMeasureHook, run dry-run measure_root, understand clean-frame caching, and inspect engine diagnostics."
+  />
+  <Card
+    title="Testing & Platform Caveats"
+    href="/modules/layout-yoga/testing-and-platforms"
+    description="Configure CI environment variables, write Taffy-vs-Yoga parity and zero-allocation tests, and review engine limitations."
+  />
+</Cards>

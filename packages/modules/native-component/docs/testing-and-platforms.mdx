@@ -1,0 +1,114 @@
+---
+title: "Testing & Platform Details"
+description: "Verify native-component props, events, SSR markup, and Skia rendering headlessly, and review threading, re-entrancy, and platform caveats."
+order: 3
+---
+
+# Testing & Platform Details
+
+## 1. Unit Testing Props and Rows Without a Host
+
+Because `NativeComponent` and `NativeComponentProps` live in the platform-independent `nativeview-native-component` crate, you can test prop encoding, `NvBinValue` decoding, and row updates directly against `NodeStore` with no OS window or browser:
+
+```rust
+use nativeview_abi::BinValueView;
+use nativeview_native_component::{
+    NativeComponent, NativeComponentProps, NativeComponentValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() -> Result<(), nativeview_abi::DecodeError> {
+    let props = NativeComponentProps::from_map(|m| {
+        m.key("title").str("Audio Latency");
+        m.key("rating").i64(5);
+        m.key("interactive").bool(false);
+    })?;
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    NativeComponentValue {
+        component: "RatingCard".to_owned(),
+        props: Some(props),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<NativeComponent>(node).expect("row");
+    let raw = store.resource::<NativeComponentProps>(row.props()).expect("props");
+    let map = BinValueView::parse(raw)?;
+
+    assert_eq!(row.component(), "RatingCard");
+    assert_eq!(map.map_get("title").and_then(|v| v.as_str()), Some("Audio Latency"));
+    assert_eq!(map.map_get("rating").and_then(|v| v.as_i64()), Some(5));
+    assert_eq!(map.map_get("interactive").and_then(|v| v.as_bool()), Some(false));
+    Ok(())
+}
+```
+
+Steady-state reads of `NativeComponent` rows and `NativeComponentProps` resources perform zero heap allocations, guarded by `packages/modules/native-component/tests/zero_alloc.rs`.
+
+## 2. Headless Reactive UI, SSR, and Skia Tests
+
+For end-to-end verification in CI without launching a native window or browser:
+
+- **Headless reactive roundtrip** (`HeadlessBackend`): Mount your `view!` component in `ReactiveRuntimeApp`, inspect the committed `NativeComponent` row and `NativeComponentProps` via `BinValueView::parse`, and simulate host events with `EventBatchBuf::push_custom_with_flags`:
+
+```rust,ignore
+use nativeview_abi::{BinWriter, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
+use nativeview_app::ReactiveRuntimeApp;
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_tables::TestIdExt;
+
+let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, MyApp::new);
+let mut headless = HeadlessBackend::new();
+app.surface_mut().commit_to(FrameId(1), &mut headless).unwrap();
+
+let node = app.surface().store().get_by_test_id("rating-card-node").unwrap();
+
+let mut w = BinWriter::new();
+w.map(|m| { m.key("rating").i64(5); });
+let payload = w.finish().unwrap();
+
+let mut batch = EventBatchBuf::new();
+batch.push_custom_with_flags(
+    SurfaceId::ROOT,
+    node,
+    TimestampUs(1),
+    "onRate",
+    &payload,
+    EventFlags::NO_BUBBLE,
+);
+assert!(app.surface_mut().dispatch_events(batch.as_validated()));
+app.surface_mut().commit_to(FrameId(2), &mut headless).unwrap();
+```
+
+- **Web SSR verification** (`WebBackend`): Register `NativeComponentWebSystem` on `WebBackend`, commit a frame, and call `web.render_ssr_document(...)`. Verify that registered components emit `<your-tag data-nv-component="RatingCard">` and unregistered names emit `data-nv-unregistered=""`, inline placeholder CSS (`placeholder_css()`), and `placeholder_label(name)`.
+- **CPU Skia verification** (`SkiaBackend`): Register `NativeComponentSkiaSystem` on `SkiaBackend`, render the component's interior region, and assert that mutating props changes the rendered pixels while unregistered nodes paint the magenta placeholder fill.
+
+See `packages/modules/native-component/example/tests/headless.rs` and `packages/modules/native-component/example/tests/skia.rs` for full runnable test suites.
+
+## 3. Threading, Lifecycle, and Re-entrancy Rules
+
+- **Registry registration is thread-safe** on Apple (`NvLockedState`), Android (`ConcurrentHashMap`), and C++ (`std::mutex`). Factories registered after host startup take effect for nodes mounted afterwards.
+- **Factory view callbacks run on the UI / main thread**:
+  - Apple SwiftUI (`@MainActor`) and AppKit/UIKit (main thread).
+  - Android Views and Jetpack Compose (Android UI thread).
+  - GTK4, Qt 6, and Windows (toolkit UI thread).
+  - Flutter (widget build lifecycle).
+- **Event emission safety**:
+  - **Apple**: `NvNativeComponentEmit` is `@Sendable` and thread-safe; off-main calls hop to the main queue/actor and return `false` once the view is released or `name` is empty.
+  - **Android & Compose**: `Emitter.emit(name, data)` returns `false` and drops events emitted after `release`, while `update` is in progress (preventing re-entrant dispatch during reconciliation), or when `name` is empty.
+  - **Flutter**: `NvNativeComponentEmit` drops events and returns `false` when the widget or surface is disposed, `name` is empty, or `SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks`.
+  - **Web**: `NativeComponentWebSystem` intercepts `nv-native-component` on elements with `data-nv-component`, calls `ev.stopPropagation()` so enclosing components do not double-report it, and dispatches target-only (`bubbles: false`).
+
+## 4. Platform Caveats
+
+<Callout kind="warning" title="Platform-specific constraints">
+- **watchOS**: `NvNativeComponentOverlayComponent` reports `mountsNativeOverlays == false` and draws fallback placeholders via `paintFallback` instead of hosting native overlays.
+- **Web Custom Element names**: `NativeComponentWebSystem::with_element` panics if the tag is not a valid Custom Element name (must start with a lowercase ASCII letter, contain `-`, and have no uppercase letters).
+- **Web SSR vs WASM**: `el.nvProps` and the `nv-native-component` event bridge only run on `target_arch = "wasm32"`. SSR emits the Custom Element tag and `data-nv-component` attribute (plus `data-nv-unregistered` and placeholder styling when unregistered).
+- **Skia**: Renders via canvas painters (`NativePainter`), not OS child widgets. Painters must handle zero or non-finite bounds defensively; `NativeComponentSkiaSystem` skips painting when width or height is `<= 0` or non-finite.
+- **C++ hosts (GTK4 / Qt 6 / Windows)**: Component rename remounting uses a 16-bit `xxh64(name)` subtag; in the rare case of a 16-bit hash collision across a rename, the existing view is kept and a single warning is logged.
+</Callout>

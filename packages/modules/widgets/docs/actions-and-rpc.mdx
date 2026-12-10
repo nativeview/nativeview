@@ -1,0 +1,169 @@
+---
+title: "Interactive Actions & RPC"
+description: "Declare typed #[widget_action] and #[widget_rpc] handlers, bind toggles, wire WidgetActionRouter, and settle optimistic OS-native HTTP requests."
+order: 2
+---
+
+# Interactive Actions & RPC
+
+Interactive widgets on iOS (`AppIntent`), Android (`BroadcastReceiver`), and Windows (`IWidgetProvider::OnActionInvoked`) execute actions without launching your full app UI. `nativeview-widgets` represents every interactive control through two compile-time proc macros — `#[widget_action]` and `#[widget_rpc]` — and dispatches them through an explicit, sorted-slice `WidgetActionRouter` with zero static-init registration.
+
+## Local Actions (`#[widget_action]`)
+
+Annotate a pure constructor function that returns your `WidgetDomain::Op` with `#[widget_action]`:
+
+- `name = "<stable.action.name>"` (required): Hashed with `xxh64` into `ACTION_ID`. Keep it versioned and stable across releases.
+- `reload = "<widget_kind>"` (required): Widget kind returned in `WidgetActionResult::Completed { reload_kind }`.
+- `opens_app = true|false` (optional, default `false`): Sets `WIDGET_ACTION_OPENS_APP` so dispatch returns `WidgetActionResult::OpenApp { route }` instead of `Completed`.
+- `route = "<route>"` (optional, default `""`): Deep-link route passed when `opens_app = true`.
+- `#[toggle_value]` (optional, at most one `bool` parameter): Omitted from the UI call constructor and spliced at dispatch time from the OS toggle's runtime `bool` value.
+
+The macro emits a call function returning `WidgetActionCall<Op>` (or `WidgetToggleActionCall<Op>`) plus a companion module `<fn_name>::descriptor()` for registering with `WidgetActionRouter`.
+
+```rust
+use nativeview_codec::NvCodec;
+use nativeview_widgets::{
+    widget_action, WidgetActionBinding, WidgetActionRequest, WidgetActionResult,
+    WidgetActionRouter, WidgetDomain, WidgetOutboxStore,
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+struct LampDomain {
+    is_on: bool,
+    brightness: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+enum LampOp {
+    SetPower(bool),
+    SetBrightness(u8),
+}
+
+impl WidgetDomain for LampDomain {
+    type Op = LampOp;
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            LampOp::SetPower(on) => self.is_on = *on,
+            LampOp::SetBrightness(level) => self.brightness = *level,
+        }
+    }
+}
+
+#[widget_action(name = "lamp.v1.set_power", reload = "lamp")]
+fn set_power(#[toggle_value] on: bool) -> LampOp {
+    LampOp::SetPower(on)
+}
+
+#[widget_action(
+    name = "lamp.v1.open_dimmer",
+    reload = "lamp",
+    opens_app = true,
+    route = "/lamp/dimmer"
+)]
+fn open_dimmer(level: u8) -> LampOp {
+    LampOp::SetBrightness(level)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("nv-widgets-actions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let router = WidgetActionRouter::builder()
+        .action::<LampDomain>(set_power::descriptor())
+        .action::<LampDomain>(open_dimmer::descriptor())
+        .build()?;
+
+    // Dispatch a toggle action with runtime `toggle_value: Some(true)`.
+    let toggle_call = set_power();
+    let toggle_spec = toggle_call.spec();
+    let res = router.dispatch(
+        &dir,
+        &WidgetActionRequest {
+            action_id: toggle_spec.action_id,
+            schema_hash: toggle_spec.schema_hash,
+            payload: toggle_call.payload_bytes().to_vec(),
+            toggle_value: Some(true),
+            now_ns: 1_700_000_000_000_000_000,
+        },
+    )?;
+    assert_eq!(
+        res,
+        WidgetActionResult::Completed {
+            reload_kind: Some("lamp".to_owned()),
+        }
+    );
+
+    // Dispatch an app-opening action.
+    let open_call = open_dimmer(80);
+    let open_spec = open_call.spec();
+    let open_res = router.dispatch(
+        &dir,
+        &WidgetActionRequest {
+            action_id: open_spec.action_id,
+            schema_hash: open_spec.schema_hash,
+            payload: open_call.payload_bytes().to_vec(),
+            toggle_value: None,
+            now_ns: 1_700_000_000_000_000_001,
+        },
+    )?;
+    assert_eq!(
+        open_res,
+        WidgetActionResult::OpenApp {
+            route: "/lamp/dimmer".to_owned(),
+        }
+    );
+
+    let folded = WidgetOutboxStore::new(&dir).fold_state::<LampDomain>(1_700_000_000_000_000_002)?;
+    assert!(folded.domain.is_on);
+    assert_eq!(folded.domain.brightness, 80);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+## Async HTTP Actions (`#[widget_rpc]`)
+
+Widget extensions cannot run an embedded async runtime like Tokio without exceeding OS memory budgets. `#[widget_rpc]` delegates the HTTP call to the OS host's native HTTP stack (`URLSession` on Apple, `HttpURLConnection` on Android, WinRT `HttpClient` on Windows):
+
+1. Annotate a function returning `RpcWidgetIntent<P, Op>` with `#[widget_rpc(procedure = MyProc, reload = "kind", prefix = "/rpc")]`.
+2. Attach `.optimistic(op)` on the returned `RpcWidgetIntent` if you want the widget to show the expected state immediately while the network request is in flight.
+3. Register the descriptor via `WidgetActionRouter::builder().rpc(my_rpc::descriptor())`.
+4. When dispatched, `router.dispatch` writes a `PendingApply` (with TTL `pending_op_ttl_ns`, default 120 s) and returns `WidgetActionResult::PerformHttp { op_id, reload_kind, method: "POST", path, content_type, body, reload_optimistic }`, where `body` is CBOR-encoded via `nativeview_rpc::CborCodec`.
+5. Once the OS host finishes the HTTP call, it passes `HttpActionCompletion { op_id, reload_kind, http_status, err_kind, body }` into `router.complete_http_action` (or `nv_widget_complete_http_action` over C ABI). A `2xx` status with `HttpCompletionErrorKind::None` appends `CommitPending`; any other status or transport error (`Network`, `Timeout`, `Auth`, `Cancelled`, `Other`) appends `RollbackOp`.
+
+<Callout kind="warning">
+Every `#[widget_action]` and `#[widget_rpc]` embeds a compile-time `schema_hash`. If an OS widget renders an older binary's tree and dispatches it after an app upgrade changes the argument types, `WidgetActionRouter::dispatch` rejects decoding with `DispatchError::SchemaMismatch` (and the C ABI returns `WidgetActionResult::SchemaMismatch { reload_kind }`) so the host reloads the widget timeline cleanly instead of reading corrupt bytes.
+</Callout>
+
+## Wiring Actions in `view!` Components
+
+With `nativeview-widgets-view`, attach typed action handles directly to `Button` and `Switch` controls without writing `NodeStore` rows by hand:
+
+```rust,ignore
+use nativeview_ui::{Button, PressAction, Switch, ToggleAction};
+use nativeview_view::view;
+use nativeview_widgets_view::{
+    widget_press_action_for_domain, widget_toggle_action_for_domain,
+};
+
+// Inside a #[component] widget view:
+view! {
+    Switch(
+        checked: move || is_on.get(),
+        label: move || Some("Desk Lamp".to_owned()),
+        action: ToggleAction::from_modifier(
+            widget_toggle_action_for_domain::<LampDomain>(set_power()),
+        ),
+    )
+    Button(
+        action: PressAction::from_modifier(
+            widget_press_action_for_domain::<LampDomain>(open_dimmer(80)),
+        ),
+    ) {
+        Text("Dimmer")
+    }
+}
+```
+
+When building scenes directly on a `NodeStore` without `nativeview-view`, write the action table row via `WidgetActionBinding::write_to(&call, &mut tx, node)` (zero intermediate clones) or `WidgetActionRow::write(&mut tx, node, &call.to_action_row())`.

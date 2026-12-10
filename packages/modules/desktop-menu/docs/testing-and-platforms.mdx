@@ -1,0 +1,195 @@
+---
+title: "Testing & Platform Behavior"
+description: "Test menus and tray flows headlessly with MemoryDesktopMenu, handle OS-specific behavior on macOS, Windows, Linux, and Web, and resolve common errors."
+order: 3
+---
+
+# Testing & Platform Behavior
+
+## Headless Testing with `MemoryDesktopMenu`
+
+`MemoryDesktopMenu` implements the full `DesktopMenuBackend` contract in memory with the exact same ingress validation (`validate`) as the OS leaves. It lets you test menu construction, live patches, capability fallbacks, and event handling in `cargo test` without creating OS windows or status items.
+
+- `MemoryDesktopMenu::new()` advertises all capabilities as `true`.
+- `MemoryDesktopMenu::with_capabilities(...)` lets you simulate constrained hosts (such as Web, Windows without app menu bar, or Linux without tray anchor rects).
+- Inspection helpers (`app_menu()`, `window_menu(surface_id)`, `context_requests()`, `tray_icon(tray_id)`, `tray_count()`) let you assert exact state.
+- `set_tray_anchor_rect(tray_id, anchor)` overrides the returned `TrayAnchorRect`.
+- `simulate_menu_action`, `simulate_context_menu_closed`, `simulate_tray_activated`, and `simulate_tray_availability_changed` emit real encoded Direct-FFI events into an `NvDirectEventSink`.
+
+```rust
+use std::sync::{Arc, Mutex};
+
+use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_desktop_menu::{
+    box_desktop_menu_host_ops, BarEdge, ContextMenuRequest, DesktopMenuBackend,
+    DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient, MemoryDesktopMenu,
+    MenuBuilder, MenuEventSource, MenuItemPatch, TrayAnchorRect, TrayIconSpec, TrayTrigger,
+    NV_MOD_DESKTOP_MENU_SERVICE_ID,
+};
+
+let mem = Arc::new(MemoryDesktopMenu::new());
+let owned_ops = box_desktop_menu_host_ops(mem.clone());
+let client = DirectDesktopMenuClient::from_owned_ops(
+    &owned_ops,
+    SurfaceToken::new(SurfaceId::new(1, 0), 0),
+)
+.expect("valid host ops");
+
+// 1. Install app menu and patch an item.
+let items = MenuBuilder::new()
+    .submenu(1, "File", |m| m.action(10, "Save", "CmdOrCtrl+S"))
+    .build_items()
+    .expect("valid menu");
+client.set_app_menu(items).expect("set app menu");
+client
+    .update_item(MenuItemPatch {
+        item_id: 10,
+        label: Some("Saved".to_owned()),
+        enabled: Some(false),
+        checked: None,
+    })
+    .expect("update item");
+assert_eq!(mem.app_menu()[1].label, "Saved");
+
+// 2. Open a context menu and install a tray icon with a custom anchor rect.
+client
+    .show_context_menu(ContextMenuRequest {
+        request_id: 7,
+        surface_id: 1,
+        x: 64.0,
+        y: 32.0,
+        items: MenuBuilder::new().action(20, "Copy", "").build_items().unwrap(),
+    })
+    .expect("context menu");
+
+client
+    .set_tray_icon(TrayIconSpec {
+        tray_id: 1,
+        title: "OK".to_owned(),
+        tooltip: "App".to_owned(),
+        accessible_label: "App Status".to_owned(),
+        icon_frames: Vec::new(),
+        is_template: true,
+        visible: true,
+        menu_on_left_click: false,
+        menu_items: Vec::new(),
+    })
+    .expect("tray icon");
+
+let anchor = TrayAnchorRect {
+    x: 1120.0,
+    y: 0.0,
+    width: 24.0,
+    height: 22.0,
+    scale_factor: 2.0,
+    display_id: 1,
+    bar_edge: BarEdge::Top,
+    is_exact: true,
+    reserved0: 0,
+    reserved1: 0,
+};
+mem.set_tray_anchor_rect(1, anchor);
+assert_eq!(client.get_tray_anchor_rect(1), Ok(Some(anchor)));
+
+// 3. Capture simulated Direct-FFI events through NvDirectEventSink.
+let events: Arc<Mutex<Vec<DesktopMenuEvent>>> = Arc::new(Mutex::new(Vec::new()));
+unsafe extern "C" fn on_event(
+    ctx: *mut core::ffi::c_void,
+    _target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    _flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    assert_eq!(service_id, NV_MOD_DESKTOP_MENU_SERVICE_ID);
+    let list = unsafe { &*(ctx as *const Mutex<Vec<DesktopMenuEvent>>) };
+    let bytes = if len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    };
+    if let Some(ev) = DesktopMenuEvent::read_direct(event_id, bytes) {
+        list.lock().unwrap().push(ev);
+    }
+    NvModStatus::Ok.as_i32()
+}
+
+let sink = NvDirectEventSink {
+    sink_ctx: Arc::as_ptr(&events) as *mut core::ffi::c_void,
+    emit_fn: Some(on_event),
+};
+
+mem.simulate_menu_action(sink, SurfaceToken::NULL, MenuEventSource::AppMenuBar, 1, 10);
+mem.simulate_context_menu_closed(sink, SurfaceToken::NULL, 7);
+mem.simulate_tray_activated(sink, SurfaceToken::NULL, 1, TrayTrigger::LeftClick, anchor);
+mem.simulate_tray_availability_changed(sink, SurfaceToken::NULL, true);
+
+let got = events.lock().unwrap().clone();
+assert_eq!(got.len(), 4);
+assert_eq!(
+    got[0],
+    DesktopMenuEvent::MenuAction {
+        source: MenuEventSource::AppMenuBar,
+        surface_id: 1,
+        item_id: 10,
+    }
+);
+
+// 4. Verify fallback behavior on a capability-constrained host (e.g. Web).
+let web_like = MemoryDesktopMenu::with_capabilities(DesktopMenuCapabilities {
+    has_app_menu_bar: false,
+    has_window_menu_bar: false,
+    has_native_context_menu: false,
+    has_system_tray: false,
+    has_tray_title: false,
+    has_tray_anchor_rect: false,
+    has_tray_split_clicks: false,
+    reserved: 0,
+});
+assert_eq!(web_like.set_app_menu(Vec::new()), Err(NvModStatus::Unsupported));
+```
+
+## Platform Behavior & Caveats
+
+<Tabs default="macOS">
+  <Tab label="macOS">
+
+- **Application menu convention**: macOS uses a single global menu bar (`has_app_menu_bar: true`, `has_window_menu_bar: false`). Calling `set_window_menu` returns `NvModStatus::Unsupported`. By AppKit convention, the first top-level submenu becomes the application menu (holding `About`, `Hide`, `HideOthers`, `ShowAll`, and `Quit`).
+- **Main-thread safety**: AppKit (`NSMenu`, `NSStatusItem`) requires main-thread access. The macOS core automatically dispatches off-main calls onto the main queue so callers do not crash AppKit.
+- **Template icons and live titles**: Set `is_template: true` on monochrome tray icons so AppKit adapts them to light/dark/vibrancy menu bars. `title` renders live text directly on the `NSStatusBarButton` next to the icon (`has_tray_title: true`).
+
+  </Tab>
+  <Tab label="Windows">
+
+- **Per-window menu bars**: Windows attaches `HMENU` bars per window (`has_app_menu_bar: false`). Calling `set_app_menu` returns `NvModStatus::Unsupported`.
+- **HWND binding**: When embedding `NativeDesktopMenu` in a custom Windows Rust host, bind each window handle with `bind_window_hwnd(surface_id, hwnd)` on the thread that owns the `HWND`, and unbind it with `unbind_window_hwnd(surface_id)` before destroying the window. `has_window_menu_bar` reports `true` once a window is bound (or when the core hosts its own message window).
+- **Tray icons and Explorer restarts**: Tray icons use `Shell_NotifyIconW` with DPI-scaled `HICON`s (`SM_CXSMICON`) and `Shell_NotifyIconGetRect` for `get_tray_anchor_rect`. `has_tray_title` is `false` (Win32 notification icons do not display inline taskbar text). The core listens for `TaskbarCreated` and automatically re-registers live icons if `explorer.exe` restarts.
+- **Cleanup**: Removing a tray icon or dropping the backend deletes the notification icon, destroys owned `HICON`/`HMENU` handles, and removes window subclassing cleanly.
+
+  </Tab>
+  <Tab label="Linux">
+
+- **Rust `NativeDesktopMenu` (GIO SNI)**: Implements `org.kde.StatusNotifierItem` and `com.canonical.dbusmenu` over `GDBus` on a dedicated `GMainLoop` thread (zero GTK3 or `libappindicator`). `set_app_menu`, `set_window_menu`, and `show_context_menu` return `NvModStatus::Unsupported`; render menus in your portable UI on raw Linux shells. `has_system_tray` tracks whether a `StatusNotifierWatcher` is currently registered on the session bus and updates via `TrayAvailabilityChanged`.
+- **Wayland anchor rects**: Wayland does not expose global panel coordinates to clients, so `has_tray_anchor_rect` is `false` and `TrayAnchorRect::is_exact` is `false`. Position flyouts relative to the focused window or fall back to the tray's `menu_items`.
+- **GTK4 host**: Supports `has_app_menu_bar`, `has_window_menu_bar`, `has_native_context_menu`, and SNI tray (`GMenu` / `GtkPopoverMenu` / `GDBus`). `has_tray_anchor_rect` is `false`.
+- **Qt 6 host**: Supports `has_window_menu_bar`, `has_native_context_menu`, and `QSystemTrayIcon` (with `has_tray_anchor_rect` when the tray is available). `has_app_menu_bar` is `true` only on macOS; `has_tray_title` is `false`.
+
+  </Tab>
+  <Tab label="Web & Mobile">
+
+- **Web (`nativeview-desktop-menu-web`)**: Advertises all `DesktopMenuCapabilities` flags as `false`. Every mutator validates its arguments first (returning `NvModStatus::InvalidArg` on bad input) and then returns `NvModStatus::Unsupported`.
+- **iOS & Android**: Desktop menu bars and system trays are not applicable on mobile; no iOS or Android leaf is shipped (`apple_ios = false`).
+
+  </Tab>
+</Tabs>
+
+## Gotchas & Troubleshooting
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `NvModStatus::Unsupported` on `set_app_menu` or `set_window_menu` | macOS only supports `set_app_menu`; Windows only supports `set_window_menu`; Web and raw Linux GIO SNI support neither. | Check `capabilities().has_app_menu_bar` and `has_window_menu_bar` before calling. |
+| `NvModStatus::InvalidArg` on menu or tray calls | `id == 0`, duplicate `id`, `parent_id` pointing to a non-submenu or later item, depth `> 16`, item count `> 2048`, NUL byte in a string, `request_id == 0`, non-finite `x`/`y`, `tray_id == 0`, `> 4` icon frames, or `rgba.len() != width * height * 4`. | Use `MenuBuilder` so parent-before-child ordering is guaranteed, and verify RGBA dimensions (`1..=256`) and `scale_x100` (`0` or `50..=1000`). |
+| `NvModStatus::NotFound` on `update_item`, `update_tray_icon`, `remove_tray_icon`, or `get_tray_anchor_rect` | The item ID or tray ID is not currently installed on any active menu or tray. | Install the menu or tray icon first, and keep IDs synchronized across menu replacements. |
+| `get_tray_anchor_rect` returns `Ok(None)` | The tray icon is hidden (`visible: false`), or the platform does not expose tray coordinates (`has_tray_anchor_rect == false`, e.g. Wayland). | Ensure `visible: true` and fall back to a centered window or native tray menu when `None` is returned. |
+| Windows `set_window_menu` returns `Unsupported` | No `HWND` has been bound to `surface_id` yet, or `bind_window_hwnd` was called from a non-owning thread. | Call `NativeDesktopMenu::bind_window_hwnd(surface_id, hwnd)` on the window's owning UI thread. |

@@ -1,0 +1,260 @@
+---
+title: "Getting Started & Primitives"
+description: "Install nativeview-canvas, mount a Canvas node in view!, register Skia and Web plugins, draw all 8 vector primitives, and handle logical transforms and hit-testing."
+order: 1
+---
+
+# Getting Started & Primitives
+
+## Installation
+
+Add `nativeview-canvas` to your app crate. It is a pure-spec crate with zero backend dependencies. In your host binaries, also add the matching backend plugin crate (`nativeview-canvas-skia` for Skia desktop or `nativeview-canvas-web` for browser WASM/SSR):
+
+```toml
+[dependencies]
+nativeview-canvas = "0.1"
+nativeview-abi = "0.1"
+
+# Desktop Skia host binary:
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-canvas-skia = "0.1"
+
+# Browser WASM / Web SSR host binary:
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-canvas-web = "0.1"
+```
+
+## Mounting a `Canvas` in `view!`
+
+Attach the `Canvas` table to any `Node` via `table_effect`. Increment `generation` whenever you replace the ephemeral `DrawList` so backends mark the node dirty.
+
+<Callout kind="tip" title="Keep the canvas node borderless and unrounded">
+Wrap the `nv.canvas` node in a separate frame `Node` for borders, padding, and rounded corners. Keeping the inner canvas node borderless and unrounded ensures canvas-local coordinates map 1:1 to raster pixels on every host.
+</Callout>
+
+```rust,ignore
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{Canvas, DrawList};
+use nativeview_reactive::{LocalSignal, Memo};
+use nativeview_style::TypedStyle;
+use nativeview_view::{AriaProps, View, component, table_effect, view};
+
+#[component]
+pub fn TelemetryCard() -> impl View {
+    let samples = LocalSignal::new(vec![18.0_f32, 34.0, 29.0, 52.0, 48.0, 71.0]);
+    let generation = Rc::new(Cell::new(0u32));
+
+    let draw_list = Memo::new(move || {
+        samples.with(|pts| {
+            DrawList::sparkline(
+                pts,
+                320.0,
+                96.0,
+                ColorRgba::rgb(56, 189, 248),
+                ColorRgba::rgb(15, 23, 42),
+            )
+        })
+    });
+
+    let canvas_effect = table_effect(
+        move || draw_list.get(),
+        move |tx, node, dl| {
+            let next_gen = generation.get().wrapping_add(1).max(1);
+            generation.set(next_gen);
+            tx.edit::<Canvas>(node)
+                .draw_list_ephemeral(dl)
+                .generation(next_gen);
+        },
+    );
+
+    view! {
+        Node(
+            style: TypedStyle::new()
+                .width_px(330.0)
+                .height_px(106.0)
+                .padding(4.0)
+                .radius(10.0)
+                .border(1.0, ColorRgba::rgb(51, 65, 85))
+                .bg(ColorRgba::rgb(15, 23, 42)),
+        ) {
+            Node(
+                test_id: "telemetry-canvas",
+                aria: AriaProps::new().label("Telemetry sparkline"),
+                with: canvas_effect,
+                style: TypedStyle::new().width_px(320.0).height_px(96.0),
+            )
+        }
+    }
+}
+```
+
+## Registering Host Plugins
+
+Native hosts (Apple, Android, Compose, Windows, GTK4, Qt, Flutter) register their canvas paint component automatically when the module is linked. In Rust-driven Skia and Web hosts, register `CanvasSkiaSystem` or `CanvasWebSystem` on the backend:
+
+<Tabs>
+  <Tab label="Skia Desktop">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_canvas_skia::CanvasSkiaSystem;
+
+let mut backend = SkiaBackend::new();
+backend.register_table_system(CanvasSkiaSystem::new());
+// Or pass a DirectCanvasRegistry for in-process direct painting:
+// backend.register_table_system(CanvasSkiaSystem::with_direct(registry.clone()));
+```
+
+  </Tab>
+  <Tab label="Web (WASM / SSR)">
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web::WebTableRegistry;
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web_runtime::mount_reactive_app_with;
+#[cfg(target_arch = "wasm32")]
+use nativeview_canvas_web::CanvasWebSystem;
+
+#[cfg(target_arch = "wasm32")]
+fn mount_canvas_app() -> Result<(), wasm_bindgen::JsValue> {
+    let _controller = mount_reactive_app_with(
+        TelemetryCard::new,
+        "app-root",
+        |reg: &mut WebTableRegistry| {
+            reg.register(CanvasWebSystem::new());
+        },
+    )?;
+    Ok(())
+}
+```
+
+  </Tab>
+</Tabs>
+
+## The 8 Drawing Primitives
+
+Every `CanvasPainter` (including `DrawListRecorder`, `SkiaCanvasPainter`, and `WebCanvas2dPainter`) supports the same 8 operations in logical pixel coordinates (`(0, 0)` at top-left, `+x` right, `+y` down):
+
+| Method | Parameters | Behavior |
+| :--- | :--- | :--- |
+| `clear` | `color` | Clears the canvas bounds with `color` (including transparent clears `alpha == 0`). |
+| `fill_rect` | `x, y, w, h, color` | Fills an axis-aligned rectangle. Skipped when `w <= 0` or `h <= 0`. |
+| `fill_rounded_rect` | `x, y, w, h, radius, color` | Fills a rounded rectangle; `radius` is clamped to `[0, min(w, h) * 0.5]`. |
+| `fill_circle` | `cx, cy, radius, color` | Fills a circle centered at `(cx, cy)`. Skipped when `radius <= 0`. |
+| `stroke_line` | `x0, y0, x1, y1, width, color` | Strokes a line segment with round caps. Skipped when `width <= 0`. |
+| `stroke_polyline` | `points: &[(f32, f32)], width, color` | Strokes connected line segments with round caps/joins. A 1-point slice renders a round dot of diameter `width`. |
+| `clip_rect` | `x, y, w, h` | Pushes an axis-aligned clip rectangle (up to `MAX_CLIP_DEPTH = 64`). |
+| `restore_clip` | *(none)* | Pops the most recent clip rectangle. Restores without an active clip are ignored; unclosed clips unwind automatically. |
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{CanvasPainter, DrawList};
+
+fn paint_badge(p: &mut (impl CanvasPainter + ?Sized)) {
+    p.clear(ColorRgba::rgb(10, 20, 30));
+    p.fill_rounded_rect(4.0, 4.0, 112.0, 52.0, 8.0, ColorRgba::rgb(30, 41, 59));
+
+    // Clip inner bars to the card interior
+    p.clip_rect(8.0, 8.0, 104.0, 44.0);
+    p.fill_rect(12.0, 28.0, 18.0, 24.0, ColorRgba::rgb(56, 189, 248));
+    p.fill_rect(36.0, 18.0, 18.0, 34.0, ColorRgba::rgb(16, 185, 129));
+    p.stroke_line(8.0, 50.0, 112.0, 50.0, 1.5, ColorRgba::rgb(148, 163, 184));
+    p.stroke_polyline(&[(18.0, 24.0), (45.0, 14.0), (88.0, 22.0)], 2.0, ColorRgba::WHITE);
+    // 1-point polyline draws a crisp round marker dot
+    p.stroke_polyline(&[(88.0, 22.0)], 6.0, ColorRgba::rgb(245, 158, 11));
+    p.restore_clip();
+
+    // Outside the clip: corner status dot
+    p.fill_circle(110.0, 10.0, 4.0, ColorRgba::rgb(34, 197, 94));
+}
+
+fn main() {
+    let dl = DrawList::record(paint_badge);
+    assert_eq!(dl.len(), 10);
+}
+```
+
+## Built-in Sparklines
+
+`paint_sparkline` (into any `CanvasPainter`) and `DrawList::sparkline` (returning an immutable `DrawList`) draw a rounded frame, horizontal guide rails, a normalized polyline curve, and a highlighted terminal point. Non-finite samples (`NaN`, `Inf`) are skipped automatically, and series of up to 256 finite samples allocate zero heap memory on the stack:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{paint_sparkline, DrawList, DrawListRecorder};
+
+fn main() {
+    let samples = [12.0_f32, 19.5, f32::NAN, 16.0, 28.0, 24.5, 35.0];
+
+    let dl = DrawList::sparkline(
+        &samples,
+        240.0,
+        64.0,
+        ColorRgba::rgb(56, 189, 248),
+        ColorRgba::rgb(15, 23, 42),
+    );
+    assert!(!dl.is_empty());
+
+    // Or paint into an existing recorder / direct painter alongside other ops:
+    let mut rec = DrawListRecorder::with_capacity(16);
+    paint_sparkline(
+        &mut rec,
+        &samples,
+        240.0,
+        64.0,
+        ColorRgba::rgb(56, 189, 248),
+        ColorRgba::rgb(15, 23, 42),
+    );
+    assert_eq!(rec.finish(), dl);
+}
+```
+
+## Logical Transforms and Hit-Testing
+
+Because `DrawList` stores axis-aligned logical coordinates without a transform matrix stack, apply zoom/pan transforms in Rust before emitting primitives, and run hit-tests against the same logical geometry:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{CanvasPaintSize, CanvasPainter, DrawList};
+
+struct Viewport {
+    size: CanvasPaintSize,
+    zoom: f32,
+    pan: (f32, f32),
+}
+
+impl Viewport {
+    fn to_canvas(&self, x: f32, y: f32) -> (f32, f32) {
+        let cx = self.size.width * 0.5;
+        let cy = self.size.height * 0.5;
+        (cx + (x - cx + self.pan.0) * self.zoom, cy + (y - cy + self.pan.1) * self.zoom)
+    }
+
+    fn hit_circle(&self, pointer: (f32, f32), center: (f32, f32), radius: f32) -> bool {
+        let (cx, cy) = self.to_canvas(center.0, center.1);
+        let r = radius * self.zoom;
+        let dx = pointer.0 - cx;
+        let dy = pointer.1 - cy;
+        dx * dx + dy * dy <= r * r
+    }
+}
+
+fn main() {
+    let vp = Viewport {
+        size: CanvasPaintSize::new(320.0, 180.0),
+        zoom: 1.5,
+        pan: (10.0, 0.0),
+    };
+    let node_center = (160.0, 90.0);
+    let dl = DrawList::record(|p| {
+        let (cx, cy) = vp.to_canvas(node_center.0, node_center.1);
+        p.fill_circle(cx, cy, 12.0 * vp.zoom, ColorRgba::rgb(56, 189, 248));
+    });
+    assert_eq!(dl.len(), 1);
+    assert!(vp.hit_circle((175.0, 90.0), node_center, 12.0));
+    assert!(!vp.hit_circle((240.0, 90.0), node_center, 12.0));
+}
+```

@@ -1,6 +1,6 @@
 //! Gesture-driven physics: drags that move [`MotionValue`](crate::value::MotionValue)s with
 //! rubber-band bounds, momentum, and snap points ([`DragConfig`], [`DragController`]), and
-//! edge swipes that scrub a shared-element flight ([`EdgeSwipeScrubController`], feature
+//! edge swipes that scrub a shared-element flight (`EdgeSwipeScrubController`, feature
 //! `gestures`).
 //!
 //! The physics is single-sourced in `nativeview-physics` ([`RubberBandSpec`](crate::RubberBandSpec),

@@ -27,6 +27,9 @@ includeBuild("../../../media-fit/android") {
 includeBuild("../../../image/android") {
     name = "nativeview-image-android"
 }
+includeBuild("../../../linking/android") {
+    name = "nativeview-linking-android"
+}
 includeBuild("../../../svg/android") {
     name = "nativeview-svg-android"
 }

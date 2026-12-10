@@ -3,7 +3,7 @@
 //!
 //! `GpuSurfaceFrameHub` always updates its local [`ExternalFrameHub`] (for in-process Skia,
 //! headless renderers, and unit tests) and, when a native host registers the `GpuSurface`
-//! Direct-FFI service (`0x0020`, [`NvModGpuSurfaceHostOps`]) or one is explicitly bound,
+//! Direct-FFI service ([`crate::spec::NvModGpuSurfaceHostOps`]) or one is explicitly bound,
 //! forwards GPU handles via zero-alloc [`DirectGpuSurfaceClient::publish_gpu_frame`] with
 //! automatic fallback to [`DirectGpuSurfaceClient::publish_cpu_frame`] when the host does not
 //! support that GPU backing.

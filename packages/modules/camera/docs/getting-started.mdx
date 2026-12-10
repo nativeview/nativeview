@@ -1,6 +1,6 @@
 ---
 title: "Installation & Permissions"
-description: "Add nativeview-camera to your app, configure permissions in nativeview.toml, and request camera and microphone access at runtime."
+description: "Add nativeview-camera to your app, configure permissions in nativeview.toml, connect to the camera host, and request camera and microphone access at runtime."
 order: 1
 ---
 
@@ -17,13 +17,15 @@ Add `nativeview-camera` to your app crate's `Cargo.toml`:
 nativeview-camera = { workspace = true }
 ```
 
-By default, `nativeview-camera` compiles only the Rust client API and does not link OS camera frameworks into your app dynamic library. Only host shell binaries enable the `native` feature:
+By default (`spec` feature), `nativeview-camera` compiles only the Rust client API, preview table, format negotiation, orientation math, lifecycle helpers, and `MemoryCameraBackend`, without linking OS camera frameworks into your app dynamic library. Only host shell binaries enable the `native` feature:
 
 ```toml
 # Host shell binaries (e.g. desktop Skia shell) only:
 [dependencies]
 nativeview-camera = { workspace = true, features = ["native"] }
 ```
+
+Enable the optional `serde` feature if you need `Serialize`/`Deserialize` on preview enum types.
 
 <Callout kind="warning" title="Building App Dynamic Libraries">
 Build hot-reloadable app crates in their own `cargo build -p <your-app>` command rather than alongside a host shell binary or `--workspace`. Cargo feature unification across a single build would pull `nativeview-camera/native` into the app dylib.
@@ -35,6 +37,7 @@ Configure camera and microphone permissions in your app's `nativeview.toml` (see
 
 <Tabs>
   <Tab label="nativeview.toml (Apple & Android)">
+
 ```toml
 [apple.usage_descriptions]
 NSCameraUsageDescription = "Camera access is needed for live preview, photos, and video recording."
@@ -49,9 +52,11 @@ permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
 ```
 
 Omit `NSMicrophoneUsageDescription`, `com.apple.security.device.audio-input`, and `RECORD_AUDIO` if your app does not record audio.
+
   </Tab>
   <Tab label="Windows">
-Unpackaged desktop apps use Media Foundation directly without manifest changes. Packaged MSIX apps must declare `webcam` (and `microphone` for audio recording) in `Package.appxmanifest`:
+
+Unpackaged desktop apps use Media Foundation directly without manifest changes, subject to the user's Windows Camera privacy setting. Packaged MSIX apps must declare `webcam` (and `microphone` for audio recording) in `Package.appxmanifest`:
 
 ```xml
 <Capabilities>
@@ -59,64 +64,63 @@ Unpackaged desktop apps use Media Foundation directly without manifest changes. 
   <DeviceCapability Name="microphone" />
 </Capabilities>
 ```
+
   </Tab>
   <Tab label="Linux">
+
 PipeWire uses the XDG Desktop Camera Portal in sandboxed apps (Flatpak/Snap). When falling back to direct `/dev/video*` V4L2 devices outside PipeWire, the user account needs access to the `video` group.
+
   </Tab>
   <Tab label="Web (WASM)">
+
 Browser camera access requires a secure context (`https://` or `http://localhost`). If the app is embedded inside an `<iframe>`, include `allow="camera; microphone"` on the iframe element.
+
   </Tab>
 </Tabs>
 
 ## 3. Check Capabilities & Request Permission
 
-Inside a `view!` component, obtain the host handle with `use_direct_host()`, construct a `DirectCameraClient`, inspect capabilities, and request permission when needed:
+Acquire a `DirectCameraClient` from the host registry with `DirectCameraClient::from_global(SurfaceToken::default())`, inspect hardware capabilities, and request permission when `check_permission` returns `NotDetermined`:
 
-```rust
-use std::sync::Arc;
-
-use nativeview_app::DirectHostHandle;
+```rust,no_run
+use nativeview_abi::SurfaceToken;
 use nativeview_camera::{CameraPermissionState, DirectCameraClient};
 
-pub fn request_access(host: &DirectHostHandle, include_audio: bool) {
-    let Some(env) = host.peek_env() else {
-        return;
-    };
-    let local_async = Arc::clone(host.local_async());
-    // SAFETY: `env` stays valid while bound by the active host runtime.
-    let Some(client) = (unsafe { DirectCameraClient::from_env(env, local_async) }) else {
-        return;
-    };
+pub fn request_access(include_audio: bool) -> Option<u64> {
+    let client = DirectCameraClient::from_global(SurfaceToken::default())?;
 
-    if let Ok(caps) = client.capabilities() {
-        if !caps.has_camera {
-            // For example on iOS Simulator or a desktop without a webcam.
-            return;
-        }
+    let caps = client.capabilities().ok()?;
+    if !caps.has_camera {
+        // For example on iOS Simulator or a desktop without a webcam.
+        return None;
     }
 
     match client.check_permission(include_audio) {
         Ok(CameraPermissionState::Granted) => {
             // Ready to enumerate devices and open a session.
+            None
         }
-        Ok(CameraPermissionState::NotDetermined) => {
-            let _req_id = client.request_permission(
-                include_audio,
-                Box::new(move |result| match result {
-                    Ok(CameraPermissionState::Granted) => { /* proceed */ }
-                    Ok(other) => { /* denied or restricted: {other:?} */ }
-                    Err(_status) => { /* host error */ }
-                }),
-            );
-        }
+        Ok(CameraPermissionState::NotDetermined) => client.request_permission(
+            include_audio,
+            Box::new(move |result| match result {
+                Ok(CameraPermissionState::Granted) => { /* proceed */ }
+                Ok(other) => {
+                    let _ = other; // Denied or Restricted
+                }
+                Err(status) => {
+                    eprintln!("request_permission failed: {status:?}");
+                }
+            }),
+        ),
         Ok(CameraPermissionState::Denied | CameraPermissionState::Restricted) | Err(_) => {
             // Prompt the user to enable camera access in OS Settings.
+            None
         }
     }
 }
 ```
 
-Async calls such as `request_permission`, `open_session`, `take_photo`, and `stop_recording` return an `Option<u64>` request ID. If your component unmounts before a request finishes, pass that ID to `client.cancel(req_id)`.
+Async methods (`request_permission`, `open_session`, `configure_session`, `take_photo`, `take_snapshot`, `start_recording`, and `stop_recording`) return `Option<u64>` holding a request ID. If your component unmounts before a request completes, pass that ID to `client.cancel(req_id)`.
 
 <Callout kind="info" title="Denied Permissions">
 On iOS, macOS, and Android, `request_permission` only displays the system dialog when `check_permission` is `NotDetermined`. Once denied, show a button that opens OS Settings (for example with `nativeview-linking`).

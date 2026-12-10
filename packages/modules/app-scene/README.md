@@ -1,9 +1,59 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-app-scene`
 
-Standalone opt-in capability module for multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`), anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display work-area discovery.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Architecture
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- **Direct-FFI spec**: `spec/app_scene.nv.rs` defines C-ABI POD structs (`AppSceneCapabilities`, `ScreenRect`, `Size2f`, `DisplayInfo`, `SurfaceBoundsUpdate`), typed lifecycle/bounds/state/display/presence events, and host ops (`NvModAppSceneHostOps` / `DirectAppSceneClient`).
-- **Single-source policy**: `src/policy.rs` declares `APP_SCENE_POLICY` via `nativeview_abi::nv_policy!`, rendered into host languages by `nv codegen abi`.
-- **Validation & testing**: `src/validate.rs` enforces strict ingress bounds/key/title checks; `src/memory.rs` provides `MemoryAppScene` backed by single-source `nativeview-interop::WindowManager` and `ToggleDebounce`.
+[Module Docs](https://nativeview.org/docs/modules/app-scene) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/app-scene)
+
+Multi-window and multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`),
+anchored flyouts and popovers, parent-owned modal sheets, Picture-in-Picture, app badges, and
+display work-area metrics for Native View Engine applications.
+
+## Quickstart
+
+```rust
+use nativeview_app_scene::{
+    AppPresence, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = MemoryAppScene::new();
+    scene.set_app_presence(AppPresence::Adaptive)?;
+
+    let settings_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+        "settings", "Settings", 680.0, 480.0,
+    ))?;
+    assert_eq!(scene.effective_presence(), AppPresence::Standard);
+
+    let flyout = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+        Size2f::new(340.0, 480.0),
+    );
+    let _flyout_id = scene.toggle_surface(flyout)?.expect("flyout opened");
+
+    scene.close_surface(settings_id, true)?;
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+    Ok(())
+}
+```
+
+## Platform Support
+
+Backed by native platform leaves on macOS (AppKit), iOS/iPadOS/visionOS (UIKit), Windows
+(Win32), Linux (GTK4 and Qt6), Android (Kotlin `Activity` / bottom sheets / PiP), Web
+(`wasm32` `window.open`, Document PiP, `[popover]`, MV3 extension popups), JS/TS, and
+Dart/Flutter, plus deterministic headless testing via `MemoryAppScene`.
+
+See the full guides in `docs/` (rendered at <https://nativeview.org/docs/modules/app-scene>)
+for component wiring, anchored flyout sizing and debounce, close-request vetoes, host
+coordination (`HostAppScene`), and per-platform capability details.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -3,6 +3,7 @@ name = "nativeview-blur"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Platform-native backdrop blur surface table (nv.blur_surface), material tiers, intensity clamping, and tint overlay specification."
 publish = false
 
 [dependencies]

@@ -438,7 +438,7 @@ pub trait ScrollBehavior: Send {
     }
 }
 
-/// Zero-overhead static combinator stacking independent boundary, fling, snap, wheel, and spring
+/// Static combinator stacking independent boundary, fling, snap, wheel, and spring
 /// return decorators.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComposedScrollBehavior<B, F, S, W> {

@@ -1,0 +1,121 @@
+---
+title: "Events, Capabilities & Errors"
+description: "Probe VideoCapabilities at runtime, subscribe to Direct-FFI push events, track VideoPlaybackState transitions, and handle NvModStatus errors and surface teardown."
+order: 4
+---
+
+# Events, Capabilities & Errors
+
+Video playback is asynchronous by nature: metadata arrives after network/file probing, buffering starts and stops, and streams reach end-of-item or fail. `nativeview-video` delivers these updates as surface-scoped push events while keeping capability checks and state queries synchronous.
+
+## Probing Capabilities
+
+Call `capabilities()` (8-byte POD, zero allocations) before constructing playback UI or enabling optional controls:
+
+| Field | Meaning | Current Built-In Host Status |
+| :--- | :--- | :--- |
+| `supported` | Host can create playback sessions | `true` on iOS, macOS, Android, Windows (with `mfplay.dll`), Linux GTK4 (with GStreamer), Qt 6 (with Qt Multimedia), Web, and `MemoryVideo`; `false` on watchOS or builds without a media runtime. |
+| `supports_hardware_decode` | Host uses OS hardware video decoding | `true` when `supported` is `true`. |
+| `supports_external_texture` | Host publishes frames into an external texture pipeline | `false` on built-in OS view hosts (`AVPlayerLayer`, `SurfaceView`, `<video>`, etc.); `true` on `MemoryVideo` and Skia hosts backed by `VideoFrameHub`. |
+| `supports_rate_control` | Host supports `set_playback_rate` | `true` on Apple, Windows, GTK4, Qt 6, Web, and Android API 23+; `false` on Android below API 23. |
+| `supports_pip` | Host supports Picture-in-Picture | Currently `false` across all built-in hosts. Gate any PiP button on `caps.supports_pip`. |
+
+```rust
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_video::{MemoryVideo, VideoBackend};
+
+fn main() -> Result<(), NvModStatus> {
+    let backend = MemoryVideo::new();
+    let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+
+    let caps = backend.capabilities(surface)?;
+    if !caps.supported {
+        return Ok(());
+    }
+    assert!(caps.supports_hardware_decode);
+    assert!(caps.supports_rate_control);
+    // Gate optional PiP controls on `caps.supports_pip` so they only appear when a host supports it.
+    let show_pip_button = caps.supports_pip;
+    assert!(!show_pip_button);
+    Ok(())
+}
+```
+
+## Subscribing to Push Events
+
+The control plane emits five typed push events:
+
+| Event Constant | `VideoEvent` Variant | When Fired |
+| :--- | :--- | :--- |
+| `EVENT_READY` | `VideoEvent::Ready { session_id, duration_ms, width, height }` | Media metadata (duration and natural pixel dimensions) becomes available. |
+| `EVENT_STATE_CHANGED` | `VideoEvent::StateChanged { session_id, state }` | Playback lifecycle transitions between `VideoPlaybackState` values. |
+| `EVENT_PROGRESS` | `VideoEvent::Progress { session_id, position_ms, duration_ms, buffered_ms }` | Periodic progress tick while `progress_interval_ms > 0`. |
+| `EVENT_ENDED` | `VideoEvent::Ended { session_id }` | Playback reaches the end of the current media item. |
+| `EVENT_ERROR` | `VideoEvent::Error { session_id, code, message }` | Loading, decoding, or playback fails. |
+
+In a `view!` component, register handlers with `use_direct_event` and decode payloads with `VideoEvent::read_direct`:
+
+```rust,ignore
+use nativeview_app::use_direct_event;
+use nativeview_video::{
+    VideoEvent, EVENT_ENDED, EVENT_ERROR, EVENT_PROGRESS, EVENT_READY,
+    EVENT_STATE_CHANGED, NV_MOD_VIDEO_SERVICE_ID,
+};
+
+for event_id in [
+    EVENT_READY,
+    EVENT_STATE_CHANGED,
+    EVENT_PROGRESS,
+    EVENT_ENDED,
+    EVENT_ERROR,
+] {
+    use_direct_event(NV_MOD_VIDEO_SERVICE_ID, event_id, move |payload| {
+        match VideoEvent::read_direct(event_id, payload) {
+            Some(VideoEvent::Ready { session_id, duration_ms, width, height }) => {
+                // Store natural aspect ratio and duration for the scrubber.
+                let _ = (session_id, duration_ms, width, height);
+            }
+            Some(VideoEvent::StateChanged { session_id, state }) => {
+                let _ = (session_id, state);
+            }
+            Some(VideoEvent::Progress { session_id, position_ms, duration_ms, buffered_ms }) => {
+                let _ = (session_id, position_ms, duration_ms, buffered_ms);
+            }
+            Some(VideoEvent::Ended { session_id }) => {
+                let _ = session_id;
+            }
+            Some(VideoEvent::Error { session_id, code, message }) => {
+                let _ = (session_id, code, message);
+            }
+            None => {}
+        }
+    });
+}
+```
+
+<Callout kind="info">
+Set `progress_interval_ms: 0` when you do not display a live timecode or scrubber. With `0`, hosts stop their progress timer completely instead of firing unused events.
+</Callout>
+
+## Lifecycle States (`VideoPlaybackState`)
+
+A session's `VideoPlaybackSnapshot.state` is always one of eight states:
+
+- `Idle` — session created with an empty `source_uri`, waiting for `set_source`.
+- `Loading` — source assigned; host is probing container headers and codecs.
+- `Ready` — metadata loaded (`Ready` event fired), paused at start position.
+- `Playing` — actively decoding and presenting frames.
+- `Paused` — playback halted via `pause()` or view detach when `allow_background_audio == false`.
+- `Buffering` — playback stalled waiting for network or decoder data.
+- `Ended` — reached end-of-item with `looping == false`.
+- `Failed` — unrecoverable load or decode error (`Error` event fired). Call `set_source` with a valid URI or close the session to recover.
+
+## Error Handling & Surface Isolation
+
+Control-plane calls return `Result<T, NvModStatus>`:
+
+- `NvModStatus::InvalidArg` — URI failed `validate_media_uri`, volume was `NaN`/`±inf`, or playback rate was `<= 0.0` / non-finite.
+- `NvModStatus::NotFound` — `session_id` does not exist, was already closed, or belongs to a different surface. Cross-surface probes always return `NotFound` before validating arguments so one surface cannot probe another surface's sessions.
+- `NvModStatus::Unsupported` — the host has no video runtime available (for example watchOS, missing `mfplay.dll`, or Linux built without GStreamer / Qt Multimedia).
+
+When a window or surface tears down (`on_surface_teardown`), the host automatically closes every session owned by that surface so decoders and audio streams are never leaked.

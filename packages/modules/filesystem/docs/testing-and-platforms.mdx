@@ -1,0 +1,133 @@
+---
+title: "Testing & Platform Behavior"
+description: "Headless testing with MemoryFilesystem and platform-specific details for macOS, iOS, Android SAF, Windows, Linux XDG Portal, Web, and Dart/Flutter."
+order: 3
+---
+
+# Testing & Platform Behavior
+
+Use `MemoryFilesystem` to test directory lookups, file pickers, error paths, and `nv-path://` asset loading in CI without opening OS dialogs. Then account for each platform's real OS behavior when shipping.
+
+## Headless Testing Recipe
+
+`MemoryFilesystem` implements both `FilesystemBackend` and `FilesystemAsyncBackend`. You can point its standard paths at a temporary directory for real file I/O tests, stub picker results (including user dismissal and cancellation), and test through `DirectFilesystemClient::from_owned_ops` to exercise the Direct C-ABI path end to end:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_filesystem::{
+    box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
+    FilesystemAsyncBackend, FilesystemBackend, MemoryFilesystem, SaveFileOptions,
+    StandardPathKind,
+};
+
+fn await_pick(
+    client: &impl FilesystemAsyncBackend,
+    opts: FilePickerOptions,
+) -> Result<Vec<String>, NvModStatus> {
+    let slot = Arc::new(Mutex::new(None));
+    let out = Arc::clone(&slot);
+    let _ = client.pick_files(opts, Box::new(move |r| *out.lock().unwrap() = Some(r)));
+    slot.lock().unwrap().take().expect("pick_files callback fired")
+}
+
+let fs = Arc::new(MemoryFilesystem::new());
+fs.set_standard_path(StandardPathKind::Documents, "/tmp/test-docs");
+
+let owned_ops = box_filesystem_host_ops(Arc::clone(&fs));
+let client = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+    .expect("valid host ops");
+
+assert_eq!(client.standard_path(StandardPathKind::Documents).unwrap(), "/tmp/test-docs");
+
+let opts = FilePickerOptions {
+    title: Some("Pick Config".into()),
+    initial_dir: None,
+    filters: vec![FileFilter::new("TOML", ["toml"])],
+    allow_multiple: false,
+    pick_directories: false,
+};
+
+// 1. User selects a file.
+fs.set_pick_files_result(Ok(vec!["/tmp/test-docs/app.toml".into()]));
+assert_eq!(await_pick(&client, opts.clone()), Ok(vec!["/tmp/test-docs/app.toml".into()]));
+
+// 2. User dismisses the dialog (empty Ok).
+fs.set_pick_files_result(Ok(Vec::new()));
+assert_eq!(await_pick(&client, opts.clone()), Ok(Vec::new()));
+
+// 3. Programmatic cancellation (Err(Cancelled)).
+fs.set_pick_files_result(Err(NvModStatus::Cancelled));
+assert_eq!(await_pick(&client, opts), Err(NvModStatus::Cancelled));
+
+// 4. Save dialog dismissal returns Ok(None).
+fs.set_save_file_result(Ok(None));
+let save_slot = Arc::new(Mutex::new(None));
+let save_out = Arc::clone(&save_slot);
+let _ = client.save_file(
+    SaveFileOptions {
+        title: None,
+        default_name: Some("out.toml".into()),
+        initial_dir: None,
+        filters: vec![],
+    },
+    Box::new(move |r| *save_out.lock().unwrap() = Some(r)),
+);
+assert_eq!(save_slot.lock().unwrap().take().unwrap(), Ok(None));
+```
+
+## Platform Behavior & Caveats
+
+### macOS
+
+- **Standard paths**: Resolved via `NSFileManager` (`~/Library/Application Support`, `~/Library/Caches`, `~/Library/Preferences`, `~/Documents`, `~/Downloads`) and `NSTemporaryDirectory()`.
+- **Pickers**: `NSOpenPanel` and `NSSavePanel`. When the host supplies a visible `NSWindow` parent handle, panels present as window sheets (`beginSheetModalForWindow:`); otherwise they open as standalone non-blocking panels.
+- **Filters**: Extensions and MIME types map to `UTType`.
+
+### iOS
+
+- **Standard paths**: Resolved inside the app's sandbox container via `NSFileManager`. `StandardPathKind::Downloads` is not exposed by iOS and returns `NvModStatus::Unsupported`.
+- **File picking vs. folder picking**: `AppleFilesystemHost` presents `UIDocumentPickerViewController`.
+  - When `pick_directories` is `false`, files are opened with `asCopy: YES`, so the returned paths point to readable local copies inside your app's container.
+  - When `pick_directories` is `true`, the picker opens `UTTypeFolder` with `asCopy: NO` and multi-selection disabled. The returned folder URL is security-scoped by iOS; call `startAccessingSecurityScopedResource()` / `stopAccessingSecurityScopedResource()` in Swift/Objective-C when accessing files outside the sandbox.
+- **Save dialog**: Implemented by creating an empty temporary file named from `default_name` (sanitized to its last path component, defaulting to `"untitled"`) and presenting `UIDocumentPickerViewController` in export-copy mode (`initForExportingURLs:asCopy:YES`). `title` and `filters` are not shown by UIKit's export picker.
+- **Sync Rust backend**: On iOS, `NativeFilesystem::standard_path` works, while `NativeFilesystem::pick_files` and `NativeFilesystem::save_file` return `Unsupported` because UIKit pickers require the async `AppleFilesystemHost`.
+
+### Android
+
+- **Standard paths**: Resolved from `Context` (`filesDir`, `cacheDir`, `<filesDir>/config`, `<cacheDir>/tmp`, `getExternalFilesDir(DIRECTORY_DOCUMENTS)`, `getExternalFilesDir(DIRECTORY_DOWNLOADS)` with internal fallbacks if external storage is unavailable). Directories are created on first lookup.
+- **SAF picker setup**: `AndroidFilesystemHost` requires an `ActivityDocumentPickerDelegate` created in `ComponentActivity.onCreate` (before the `STARTED` lifecycle state) and attached via `attachPicker(...)`. If no delegate is attached, `pick_files` and `save_file` return `NvModStatus::Unsupported`.
+- **`content://` URIs, not file paths**: Android Storage Access Framework (`OpenDocument`, `OpenMultipleDocuments`, `OpenDocumentTree`, `ACTION_CREATE_DOCUMENT`) returns `content://` URI strings. Do **not** pass them to `std::fs::File::open`; open them through `ContentResolver.openInputStream` / `openOutputStream` (or take persistable URI permissions if you need access across restarts).
+- **Single active picker**: Only one SAF dialog can be active at a time. Starting a second picker while one is open cancels the superseded request with `NvModStatus::Cancelled`.
+
+### Windows
+
+- **Standard paths**: Resolved via `SHGetKnownFolderPath` (`FOLDERID_RoamingAppData` for `Data` and `Config`, `FOLDERID_LocalAppData` for `Cache`, `FOLDERID_Documents`, `FOLDERID_Downloads`, with `%APPDATA%` / `%LOCALAPPDATA%` / `%USERPROFILE%` fallbacks) and `GetTempPathW` for `Temp`.
+- **Pickers**: COM `IFileOpenDialog` and `IFileSaveDialog` with `FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR` (and `FOS_OVERWRITEPROMPT` on save). If invoked from an MTA thread, the core automatically spawns an STA worker thread so COM dialogs still work.
+
+### Linux (Portal, GTK4, and Qt)
+
+- **Standard paths**: Follows the XDG Base Directory Specification (`XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `TMPDIR` or `/tmp`), and reads `user-dirs.dirs` for `XDG_DOCUMENTS_DIR` and `XDG_DOWNLOAD_DIR` (falling back to `~/Documents` and `~/Downloads`).
+- **XDG Desktop Portal (`LinuxFilesystemHost` & `NativeFilesystem`)**: Calls `org.freedesktop.portal.FileChooser` (`OpenFile` / `SaveFile`) over GIO GDBus, which works both natively and inside Flatpak/Snap sandboxes. Cancellation sends `org.freedesktop.portal.Request.Close`.
+- **Missing `gio-2.0`**: If `gio-2.0` is not installed when building with `feature = "native"`, `NativeFilesystem` still resolves XDG `standard_path` in pure Rust, but `pick_files` and `save_file` return `Unsupported`.
+- **Toolkit hosts**: `GtkFilesystemHost` (GTK 4.10+) uses `GtkFileDialog` with `GCancellable`; `QtFilesystemHost` uses `QStandardPaths` and `QFileDialog`.
+
+### Web (`wasm32`)
+
+- There is currently no browser File System Access API or OPFS host implementation for `nativeview-filesystem`.
+- On `wasm32`, `NativeFilesystem` (`standard_path`, `pick_files`, `save_file`) returns `Unsupported`, and `StandardPathAssetSource::load` validates URI syntax/encoding and returns `AssetError::Unsupported`.
+- In Dart Web (`package:nativeview_filesystem_dart/web.dart`), only the pure-Dart types, `FilePickerDelegate` interface, and path/extension helpers are available.
+
+### Dart / Flutter
+
+- `DartFilesystemHost` resolves `standardPath` using `dart:io` OS conventions on macOS, Windows, Linux, and iOS (`Downloads` returns `Unsupported` on iOS). On **Android**, pass a `StandardPathResolver` backed by Android `Context` paths; without one, `standardPath` throws `ModStatus.unsupported`.
+- Interactive pickers require attaching a `FilePickerDelegate` via `attachPicker(...)`; otherwise `pickFiles` and `saveFile` fail with `ModStatus.unsupported`.
+
+## Gotchas & Troubleshooting
+
+- **Dylib crashes or duplicate symbols on desktop**: Check that your app crate depends on `nativeview-filesystem` with default features (`spec` only), not `features = ["native"]`. Only the host binary should enable `native`.
+- **`NvModStatus::Unsupported` on Android pickers**: Verify that `ActivityDocumentPickerDelegate(this)` is constructed in `ComponentActivity.onCreate` and passed to `AndroidFilesystemHost.attachPicker(...)`.
+- **`File::open` fails on a path returned on Android**: SAF returns `content://...` URIs rather than filesystem paths. Check for the `content://` prefix and route reads/writes through Android's `ContentResolver`.
+- **`AssetError::Unsupported` on `nv-path://documents/...` or `nv-path://config/...`**: `StandardPathAssetSource::new` and `register_standard_path_assets` only allow `Data`, `Cache`, and `Temp` by default. Use `StandardPathAssetSource::with_kinds` to opt in to additional categories.
+- **`AssetError::NotFound` for a file you wrote to `<OS data dir>/file.txt`**: `StandardPathAssetSource` resolves `nv-path://data/file.txt` to `<OS data dir>/<app_dir>/file.txt`, never to the shared OS directory root. Write your files inside `<OS data dir>/<app_dir>/`.
+- **Linux picker returns `Unsupported` in a `native` build**: Install `libglib2.0-dev` / `gio-2.0` (`pkg-config --exists gio-2.0`) and ensure a desktop portal backend (`xdg-desktop-portal` + GTK/KDE/wlroots portal) is running in the session.

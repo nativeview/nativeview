@@ -1,0 +1,143 @@
+---
+title: "TypedStyle & View Modifiers"
+description: "Attach adaptive system colors and Light/Dark pairs to TypedStyle, view nodes, reactive signals, and conditional modifiers."
+order: 1
+---
+
+# TypedStyle & View Modifiers
+
+When you enable the `style` or `view` Cargo features on `nativeview-adaptive-paint`, you can apply `SystemColor` roles and Light/Dark pairs directly through `TypedStyle` builders, `view` node methods, and standalone reactive modifiers.
+
+```toml
+[dependencies]
+nativeview-adaptive-paint = { version = "0.1", features = ["view"] }
+```
+
+| Feature | Enables | Key Items |
+| :--- | :--- | :--- |
+| `style` | `TypedStyle` extension methods and copy-on-write `StyleExtension` integration | `TypedStyleAdaptiveExt`, `AdaptivePaintSpec` |
+| `view` | Node builders and standalone modifiers (implies `style`) | `AdaptiveNodeExt`, `AdaptivePaintModifier`, `AdaptiveChannel`, `IntoAdaptiveColorProp`, `adaptive_bg`, `adaptive_color`, `adaptive_border_color` |
+
+## Styling with `TypedStyleAdaptiveExt`
+
+`TypedStyleAdaptiveExt` adds `.bg_adaptive(...)`, `.color_adaptive(...)`, `.border_adaptive(width, color)`, `.border_color_adaptive(...)`, and `.adaptive_paint()` to `nativeview_style::TypedStyle`.
+
+Each method accepts anything implementing `Into<AdaptiveColor>` (`ColorRgba`, `SystemColor`, or `AdaptiveColor`). Passing a fixed `ColorRgba` writes only the core `Visual` / `Typography` color and allocates no `StyleExtension`. Overwriting an adaptive channel with a fixed `.bg(...)`, `.color(...)`, or `.border_color(...)` clears only that channel and prunes the extension once all channels are fixed.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_adaptive_paint::{
+    AdaptiveColor, SemanticTone, SystemColor, TypedStyleAdaptiveExt,
+};
+use nativeview_style::TypedStyle;
+
+fn main() {
+    // Fixed colors attach no AdaptivePaintSpec extension.
+    let fixed = TypedStyle::new()
+        .bg_adaptive(ColorRgba::WHITE)
+        .color_adaptive(ColorRgba::BLACK);
+    assert!(fixed.adaptive_paint().is_none());
+
+    // Combine OS system roles and custom Light/Dark pairs in one style.
+    let card = TypedStyle::new()
+        .bg_adaptive(AdaptiveColor::pair_with_tone(
+            ColorRgba::rgb(255, 255, 255),
+            ColorRgba::rgb(24, 24, 27),
+            SemanticTone::Emphasis,
+        ))
+        .color_adaptive(SystemColor::LabelPrimary)
+        .border_adaptive(1.0, SystemColor::BorderSubtle);
+
+    let spec = card.adaptive_paint().expect("adaptive spec attached");
+    assert!(spec.has_bg());
+    assert_eq!(spec.fg_system, SystemColor::LabelPrimary);
+    assert_eq!(spec.border_system, SystemColor::BorderSubtle);
+
+    // Overwriting bg with a fixed color clears only bg; fg and border stay adaptive.
+    let merged = card.merge_opt(Some(&TypedStyle::new().bg(ColorRgba::rgb(250, 204, 21))));
+    let merged_spec = merged.adaptive_paint().expect("fg/border remain adaptive");
+    assert!(!merged_spec.has_bg());
+    assert_eq!(merged_spec.fg_system, SystemColor::LabelPrimary);
+}
+```
+
+## Node Builders & Reactive Modifiers (`feature = "view"`)
+
+`AdaptiveNodeExt` is implemented for `Node`, `LeafNode`, and `TextView`, exposing `.bg_adaptive(...)`, `.color_adaptive(...)`, and `.border_color_adaptive(...)`. For conditional or composable modifiers, use `adaptive_bg(...)`, `adaptive_color(...)`, `adaptive_border_color(...)`, or `AdaptivePaintModifier::new(AdaptiveChannel::..., ...)`.
+
+Every modifier accepts `IntoAdaptiveColorProp`:
+
+- Static values: `AdaptiveColor`, `SystemColor`, or `ColorRgba`
+- Reactive values: `LocalSignal<AdaptiveColor>`, `Memo<AdaptiveColor>`, or closures returning `AdaptiveColor`
+
+### Override Protection with Reactive `.style(...)`
+
+Standalone adaptive modifiers mark the matching `STYLE_COLOR_BG`, `STYLE_COLOR_TEXT`, or `STYLE_COLOR_BORDER` override bit on the node. When a reactive `.style(signal)` updates or switches to a plain fixed style, it updates only non-overridden channels and preserves your standalone adaptive modifier.
+
+### Conditional Modifiers & Automatic Cleanup
+
+When an adaptive modifier runs inside `.when(condition, || adaptive_bg(...))`, flipping the condition to `false` clears only that modifier's channel and automatically detaches the sparse `AdaptivePaint` row if no other adaptive channels remain on the node.
+
+## Headless Testing with `ReactiveSurface`
+
+Mount views into `ReactiveSurface`, drive `LocalSignal` updates, and inspect both `Visual` / `Typography` and `AdaptivePaint` rows in memory:
+
+```rust
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_adaptive_paint::{
+    adaptive_bg, AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, SystemColor,
+    TypedStyleAdaptiveExt,
+};
+use nativeview_reactive::LocalSignal;
+use nativeview_store::Rgba;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::Visual;
+use nativeview_tables::TestIdExt;
+use nativeview_view::{Node, ReactiveSurface, Text};
+
+fn main() {
+    let color_slot = std::rc::Rc::new(std::cell::RefCell::new(None::<LocalSignal<AdaptiveColor>>));
+    let slot_for_mount = std::rc::Rc::clone(&color_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let chip_bg = LocalSignal::new(AdaptiveColor::system(SystemColor::Accent));
+        *slot_for_mount.borrow_mut() = Some(chip_bg);
+
+        Node::new()
+            .test_id("card")
+            .style(
+                TypedStyle::new()
+                    .bg_adaptive(SystemColor::SurfaceBase)
+                    .color_adaptive(SystemColor::LabelPrimary),
+            )
+            // Standalone modifier overrides only bg; fg remains controlled by `.style(...)`.
+            .with(adaptive_bg(chip_bg))
+            .child(Text("Status").test_id("label").color_adaptive(SystemColor::Info))
+    });
+
+    surface.reconcile(FrameId(1));
+    let card = surface.store().get_by_test_id("card").expect("card node");
+    let label = surface.store().get_by_test_id("label").expect("label node");
+
+    let card_ap = surface.store().try_row::<AdaptivePaint>(card).expect("card row");
+    assert_eq!(card_ap.bg_system(), SystemColor::Accent);
+    assert_eq!(card_ap.fg_system(), SystemColor::LabelPrimary);
+
+    let label_ap = surface.store().try_row::<AdaptivePaint>(label).expect("label row");
+    assert_eq!(label_ap.fg_system(), SystemColor::Info);
+
+    // Switching the reactive bg signal to a fixed color updates Visual::background
+    // while keeping the style-owned fg_system intact.
+    let chip_bg = color_slot.borrow().expect("signal initialized");
+    surface.run_in_runtime(|| {
+        chip_bg.set(AdaptiveColor::fixed(ColorRgba::rgb(15, 23, 42)));
+    });
+    surface.reconcile(FrameId(2));
+
+    let vis = surface.store().try_row::<Visual>(card).expect("visual row");
+    assert_eq!(vis.background(), Rgba::rgb(15, 23, 42));
+    let card_ap = surface.store().try_row::<AdaptivePaint>(card).expect("fg stays adaptive");
+    assert_eq!(card_ap.bg_system(), SystemColor::None);
+    assert_eq!(card_ap.fg_system(), SystemColor::LabelPrimary);
+}
+```

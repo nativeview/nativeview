@@ -135,7 +135,17 @@ public final class ActivityKitLiveActivityBridge: NvLiveActivityBridge, @uncheck
                 pushType: .token
             )
         } catch {
-            throw DirectError.status(ModStatus.internalError.rawValue)
+            // Fall back to a local-only Live Activity when APNs push entitlement
+            // (`aps-environment`) is absent (e.g. iOS Simulator or ad-hoc signed builds).
+            do {
+                activity = try Activity<NvLiveActivityAttributes>.request(
+                    attributes: attributes,
+                    content: content,
+                    pushType: nil
+                )
+            } catch {
+                throw DirectError.status(ModStatus.internalError.rawValue)
+            }
         }
 
         let activityId = activity.id

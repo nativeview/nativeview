@@ -286,8 +286,8 @@ impl ScrollAnimationSpec {
     }
 }
 
-/// Attaches `specs` as `node`'s declarative [`Motion::scroll_animations`] (empty = none),
-/// keeping every other [`Motion`] field and detaching the row once all fields are empty.
+/// Attaches `specs` as `node`'s declarative [`crate::Motion::scroll_animations`] (empty = none),
+/// keeping every other [`crate::Motion`] field and detaching the row once all fields are empty.
 pub fn write_scroll_animations(tx: &mut TxCore<'_>, node: NodeId, specs: &[ScrollAnimationSpec]) {
     let res = (!specs.is_empty()).then(|| ScrollAnimations::new(specs));
     write_motion_field(tx, node, MotionField::ScrollAnimations, res.is_some(), |m| {

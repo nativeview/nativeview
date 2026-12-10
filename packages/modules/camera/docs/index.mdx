@@ -6,30 +6,74 @@ order: 0
 
 # Camera (`nativeview-camera`)
 
-`nativeview-camera` provides camera preview, still photo capture, video recording, live optical/exposure controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
+`nativeview-camera` provides camera preview, still photo capture, video recording, live optical and 3A controls, OS video effects, and frame processing across iOS, macOS, Android, Windows, Linux, and Web.
+
+Use `nativeview-camera` when your app needs live camera capture, custom camera UI, or real-time frame analysis. If you only need to pick existing photos or videos from the user's library, use `nativeview-media-picker` instead; for opening OS Settings after a denied permission, pair with `nativeview-linking`.
 
 <ModuleBento id="camera" />
 
+## Quickstart
+
+List virtual devices, open a capture session, and take a photo right from `fn main()` using `MemoryCameraBackend` (swap in `DirectCameraClient::from_global(SurfaceToken::default())` when talking to a live OS host):
+
+```rust
+use nativeview_camera::{
+    CameraFlashMode, CameraSessionConfig, MemoryCameraBackend, PhotoCaptureFormat,
+    PhotoCaptureOptions,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let camera = MemoryCameraBackend::new();
+    let devices = camera.list_devices()?;
+    let back = &devices[0];
+
+    let session_id = camera.open_session(CameraSessionConfig {
+        device_id: back.id.clone(),
+        enable_photo: true,
+        active: true,
+        ..CameraSessionConfig::default()
+    })?;
+
+    let photo = camera.take_photo(
+        session_id,
+        PhotoCaptureOptions {
+            flash: CameraFlashMode::Auto,
+            quality: 90,
+            enable_hdr: false,
+            enable_shutter_sound: true,
+            output_path: None,
+            format: PhotoCaptureFormat::Jpeg,
+            preserve_exif: true,
+        },
+    )?;
+    assert!(photo.width > 0 && photo.height > 0);
+
+    camera.close_session(session_id)?;
+    Ok(())
+}
+```
+
 ## What You Can Build
 
-- **Live camera preview** inside any `view!` layout with aspect fit (`Cover`, `Contain`, `Fill`), mirroring, and orientation lock.
+- **Live camera preview** inside any `view!` layout with aspect fit (`Cover`, `Contain`, `Fill`), mirroring, orientation lock, and view/sensor coordinate transforms.
 - **Device & format selection** across front, back, ultra-wide, telephoto, virtual multi-camera, and external USB/Continuity cameras.
-- **Photo, snapshot, and video capture** — JPEG, HEIF, RAW DNG, Apple ProRAW, RAW+JPEG, preview snapshots, and video recording with pause/resume.
+- **Photo, snapshot, and video capture** — JPEG, HEIF, RAW DNG, Apple ProRAW, RAW+JPEG, preview snapshots, and video recording with pause/resume and disk-space guards.
 - **Live controls** — optical/digital zoom and smooth zoom ramps, torch, tap-to-focus, exposure bias, manual ISO/shutter, manual Kelvin white balance, and independent AF/AE/AWB locks.
-- **OS video effects** — Center Stage, Portrait blur aperture, Studio Light, Background Replacement, and live reactions on supported platforms.
-- **Frame processing** — receive live frames as `FrameLease` handles for barcode scanning, OCR, or ML inference without copying pixel buffers.
+- **OS video effects** — Center Stage, Portrait blur aperture, Studio Light, Background Replacement, and live reactions on supported Apple platforms.
+- **Frame processing** — receive live frames as `FrameLease` handles for barcode scanning, OCR, or ML inference with on-demand CPU plane mapping.
 - **Headless testing** — test camera flows in CI without hardware using `MemoryCameraBackend`.
 
 ## Supported Platforms
 
-| Platform | Underlying API | Preview | Notes |
+| Platform | Underlying API | Preview | Capabilities & Notes |
 | :--- | :--- | :--- | :--- |
-| **iOS & macOS** | AVFoundation | Native preview layer / Skia | Photo (JPEG/HEIF/RAW/ProRAW), video, multi-cam, Center Stage, Portrait, Studio Light, Reactions |
-| **Android** | CameraX / Camera2 | `PreviewView` / Skia | Photo (JPEG/RAW), video with pause/resume, HDR, multi-cam |
-| **Windows** | Media Foundation | Direct2D / Skia | Photo, video recording, zoom & 3A controls |
-| **Linux** | PipeWire + V4L2 | GTK4 / Qt 6 / Skia | XDG Camera Portal support in sandboxed environments, V4L2 fallback |
-| **Web (WASM)** | `MediaDevices.getUserMedia` | HTML `<video>` | Live preview, snapshots, recording in secure contexts (`https://` / `localhost`) |
-| **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices and formats for unit and UI tests |
+| **iOS & macOS** | AVFoundation | Native preview layer / Skia | Photo (JPEG/HEIF/RAW/ProRAW), video with pause/resume, multi-cam, manual 3A/WB (iOS), OS Video Effects (Center Stage; Reactions on macOS 14+/iOS 17+; Background Replacement on macOS 15+/iOS 18+) |
+| **Android** | CameraX / Camera2 | `PreviewView` / Skia | JPEG stills, video with pause/resume, manual 3A/WB via Camera2 interop, `ImageAnalysis` frame processor; no RAW or OS Video Effects |
+| **Windows** | Media Foundation + D3D11/DXGI | DXGI HWND / Skia | JPEG stills, H.264/HEVC MP4 recording with pause/resume, driver-supported zoom & 3A controls; no RAW/HEIF or OS Video Effects |
+| **Linux** | PipeWire + V4L2 | GTK4 / Qt 6 / Skia | XDG Camera Portal for sandboxed apps (Flatpak/Snap), V4L2 fallback; JPEG stills, MJPEG-AVI recording with pause/resume (4 GiB ceiling); no RAW/HEIF, no OS Video Effects, no V4L2 manual 3A locks |
+| **Web (WASM)** | `MediaDevices.getUserMedia` / `ImageCapture` / `MediaRecorder` | HTML `<video>` | Live preview, JPEG/canvas snapshots, recording with pause/resume, constraint-based controls in secure contexts (`https://` / `localhost`); no RAW or OS Video Effects |
+| **Flutter / Dart & JS** | `nativeview_camera_flutter`, `nativeview_camera_dart`, `js/` | `SurfaceProducer` (Android) / `FlutterTexture` (Apple) | Flutter plugin covers Android & Darwin (no Windows/Linux Flutter host); Dart package provides FFI + Web bindings |
+| **Headless / Tests** | `MemoryCameraBackend` | In-memory | Virtual back/front devices, formats, photo/snapshot/recording simulation, and video-effects state for unit and CI tests |
 
 ## Guides
 
@@ -37,7 +81,7 @@ order: 0
   <Card
     title="Installation & Permissions"
     href="/modules/camera/getting-started"
-    description="Add the crate, declare permissions in nativeview.toml, check hardware capabilities, and prompt for camera and microphone access."
+    description="Add the crate, declare permissions in nativeview.toml, connect to the camera host, and request camera and microphone access."
   />
   <Card
     title="Devices & Formats"
@@ -52,7 +96,7 @@ order: 0
   <Card
     title="Photo, Video & Snapshots"
     href="/modules/camera/capture-photo-and-video"
-    description="Take still photos, capture fast preview snapshots, record pausable video, and enforce disk-space limits."
+    description="Take still photos, capture preview snapshots, record pausable video, and enforce disk-space limits."
   />
   <Card
     title="Controls, 3A & Video Effects"

@@ -1,0 +1,142 @@
+---
+title: "Testing & Platforms"
+description: "Test share flows headlessly with MemoryShare and handle platform caveats across Web, Android, iOS, macOS, Windows, Linux, and Flutter."
+order: 2
+---
+
+# Testing & Platforms
+
+## Headless Testing with `MemoryShare`
+
+`MemoryShare` is compiled unconditionally (no feature flags required) and records every validated `SharePayload` in chronological order. Pair it with `box_share_host_ops` and `DirectShareClient::from_owned_ops` to test the full Direct-FFI path, including `ShareRules` validation, dismissal handling, error mapping, and cancellation:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_share::{
+    box_share_host_ops, DirectShareClient, MemoryShare, ShareAsyncBackend, ShareBackend,
+    ShareOutcome, SharePayload, ShareResult,
+};
+
+let mem = Arc::new(MemoryShare::new());
+let ops = box_share_host_ops(Arc::clone(&mem));
+let client = DirectShareClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("valid direct ops");
+
+// 1. Validation runs before the backend; invalid payloads are never recorded.
+let invalid = Arc::new(Mutex::new(None));
+let invalid_cb = Arc::clone(&invalid);
+let _ = client.share(
+    SharePayload::empty(),
+    Box::new(move |res| *invalid_cb.lock().unwrap() = Some(res)),
+);
+assert_eq!(*invalid.lock().unwrap(), Some(Err(NvModStatus::InvalidArg)));
+assert!(mem.shared_payloads().is_empty());
+
+// 2. Successful share records the payload and returns Completed.
+let payload = SharePayload::url("https://nativeview.org").with_title("NativeView");
+let done = Arc::new(Mutex::new(None));
+let done_cb = Arc::clone(&done);
+let _ = client.share(
+    payload.clone(),
+    Box::new(move |res| *done_cb.lock().unwrap() = Some(res)),
+);
+assert_eq!(
+    *done.lock().unwrap(),
+    Some(Ok(ShareResult {
+        outcome: ShareOutcome::Completed,
+        activity_type: Some("memory.share".to_owned()),
+    }))
+);
+assert_eq!(mem.shared_payloads(), vec![payload]);
+
+// 3. Simulate user dismissal or host errors with `set_next_result`.
+mem.set_next_result(Ok(ShareResult {
+    outcome: ShareOutcome::Dismissed,
+    activity_type: None,
+}));
+let dismissed = Arc::new(Mutex::new(None));
+let dismissed_cb = Arc::clone(&dismissed);
+let _ = client.share(
+    SharePayload::text("Draft"),
+    Box::new(move |res| *dismissed_cb.lock().unwrap() = Some(res)),
+);
+assert_eq!(
+    *dismissed.lock().unwrap(),
+    Some(Ok(ShareResult {
+        outcome: ShareOutcome::Dismissed,
+        activity_type: None,
+    }))
+);
+
+// 4. Simulate an unsupported runtime with `set_can_share(false)`.
+mem.set_can_share(false);
+assert_eq!(client.can_share(), Ok(false));
+let unsupported = Arc::new(Mutex::new(None));
+let unsupported_cb = Arc::clone(&unsupported);
+let _ = client.share(
+    SharePayload::text("Fallback check"),
+    Box::new(move |res| *unsupported_cb.lock().unwrap() = Some(res)),
+);
+assert_eq!(
+    *unsupported.lock().unwrap(),
+    Some(Err(NvModStatus::Unsupported))
+);
+
+// 5. Clear history between test phases or benchmark iterations.
+mem.clear_history();
+assert!(mem.shared_payloads().is_empty());
+```
+
+<Callout kind="info">
+  If you register `ShareService` in `ServiceSlots`, construct it with `Arc::new(ShareService::new(Arc::clone(&mem)))` and look it up via `slots.get::<ShareService>()`.
+</Callout>
+
+## Platform Caveats
+
+<Tabs>
+  <Tab label="Web (WASM)">
+    - **Crate**: `nativeview-share-web` exports `WebShare`, `web_share()`, `web_share_service()`, and `web_share_host_ops()`. On non-`wasm32` targets, `WebShare` aliases `MemoryShare`.
+    - **User gesture required**: Browsers require transient user activation for `navigator.share(...)`. Calling `share` outside a click or tap handler rejects with `NotAllowedError`, mapped to `ShareError::PermissionDenied`.
+    - **Capability check**: `can_share()` checks `navigator.share` availability; before sharing, the JS host also consults `navigator.canShare(data)` when present.
+    - **No local file paths**: Passing non-empty `file_paths` returns `ShareError::Unsupported` because the browser Web Share API cannot read arbitrary local filesystem paths.
+    - **Dismissal**: Browser `AbortError` maps to `Ok(ShareResult { outcome: ShareOutcome::Dismissed, activity_type: None })`. Successful shares report `activity_type: Some("web.share")`.
+  </Tab>
+  <Tab label="Android">
+    - **Pure Android SDK**: Uses `Intent.ACTION_SEND` / `Intent.ACTION_SEND_MULTIPLE` wrapped in `Intent.createChooser` with zero AndroidX dependencies.
+    - **Use `content://` URIs for files**: On Android API 24+, passing `file://` URIs or bare filesystem paths in `file_paths` is rejected with `InvalidArg` to avoid `FileUriExposedException`. Export files through a `FileProvider` and pass the resulting `content://` URIs; the host attaches `ClipData` and `FLAG_GRANT_READ_URI_PERMISSION`.
+    - **Activity lifecycle**: Presentation runs on the main `Looper`. When an `Activity` is attached, `startActivityForResult` and the chooser `IntentSender` report `Completed` (with the chosen component name as `activity_type` when available) or `Dismissed`. Without an attached `Activity`, the host launches with `FLAG_ACTIVITY_NEW_TASK` and reports `Completed` immediately.
+  </Tab>
+  <Tab label="iOS & macOS">
+    - **Main-thread dispatch**: `NativeShare` synchronizes AppKit/UIKit presentation onto the main queue internally, so `share(...)` is safe to call from any thread.
+    - **Background `can_share()` timeout**: Probing `can_share()` from a background thread waits at most 50 ms on the main queue before reporting `false`.
+    - **Active presenter required**: If no key/main window (macOS) or top-most view controller (iOS) exists when `share(...)` runs, the request settles with `ShareError::Unsupported`.
+    - **Outcomes**: macOS maps `NSUserCancelledError` and `nil` service selection to `ShareOutcome::Dismissed`; iOS maps `completionWithItemsHandler` cancellation to `Dismissed` and reports `UIActivityType` in `activity_type` on completion.
+  </Tab>
+  <Tab label="Windows">
+    - **STA UI thread required**: `IDataTransferManagerInterop::ShowShareUIForWindow` (loaded dynamically from `combase.dll`) requires an interactive window station, an STA thread (`COINIT_APARTMENTTHREADED`), and a visible HWND owned by the calling thread. Calling from an MTA or headless thread returns `ShareError::Unsupported`.
+    - **Synchronous dispatch**: On Windows, `NativeShare::share` invokes the completion callback inline and returns `None` (requests cannot be cancelled after launch).
+    - **No file sharing**: Payloads with `file_paths` return `ShareError::Unsupported`.
+    - **Completion semantics**: Because the WinRT interop trigger has no dismissal callback wired, `ShareOutcome::Completed` (`"windows.share_ui"` or `"windows.mailto"` for the `ShellExecuteW` fallback) is reported as soon as the share UI or mail client opens.
+  </Tab>
+  <Tab label="Linux">
+    - **Portal first, CLI fallback**: Uses `org.freedesktop.portal.OpenURI` over GIO/GDBus on a detached worker thread (60-second timeout), falling back to `xdg-email` (for `mailto:` and attachments) or `xdg-open` (for files) when a Wayland/X11 display is available.
+    - **Thread safety**: Safe to call from any thread with no user-gesture requirement.
+    - **Completion semantics**: Portal responses distinguish `Completed` (`"org.freedesktop.portal.OpenURI"`) from `Dismissed`. CLI fallbacks report `Completed` (`"xdg-email"` / `"xdg-open"`) when the helper exits with status `0`, not when the user finishes sending.
+  </Tab>
+  <Tab label="Dart & Flutter">
+    - **`nativeview_share_dart`**: Exports pure-Dart web-safe types, validation, `InMemoryShareAdapter`, and `UnsupportedShareAdapter` (`package:nativeview_share_dart/web.dart`), plus FFI `DartShareHost` and `ShareClient` (`package:nativeview_share_dart/ffi.dart`).
+    - **`nativeview_share_flutter`**: Bridges iOS/macOS and Android over `MethodChannel` (`io.github.nativeview.share/host`). On unsupported Flutter targets (including Flutter Web and desktop builds without the plugin), `createFlutterShareHost()` falls back to `UnsupportedShareAdapter`.
+  </Tab>
+</Tabs>
+
+## Gotchas & Troubleshooting
+
+| Symptom | Cause | Fix |
+| :--- | :--- | :--- |
+| `ShareError::Validation` on non-empty text | Text is only spaces/newlines, exceeds `32,768` bytes, or contains a NUL/control/Bidi character. | Trim or sanitize user input and check `payload.validate()` before calling `share`. |
+| `ShareError::Validation` on a URL | Scheme is not `http://`, `https://`, or `mailto:` (for example `file://`, `data:`, or `javascript:`), or the URL has whitespace or an empty host (`https:///`). | Pass local files in `file_paths` instead of `url`, and percent-encode spaces in URLs. |
+| `ShareError::PermissionDenied` on Web | `share(...)` was called asynchronously after the browser's transient user activation expired. | Call `client.share(...)` directly inside the button click/tap handler without awaiting unrelated work first. |
+| `ShareError::Validation` (`InvalidArg`) on Android files | A `file://` URI or raw filesystem path was passed in `file_paths` on Android API 24+. | Convert the file to a `content://` URI using Android `FileProvider` before building `SharePayload`. |
+| `ShareError::Unsupported` in headless tests using `NativeShare` | Headless CI runners have no active window, display server, or GUI session. | Use `MemoryShare` in unit and headless UI tests; reserve `NativeShare` for live GUI hosts. |
+| `ShareOutcome::Completed` even when the user closes the sheet on Windows or Linux CLI | Win32 `ShowShareUIForWindow` and `xdg-email`/`xdg-open` only report launch success, not final send confirmation. | Treat `Completed` as "handed off to the OS share target" rather than guaranteed delivery. |

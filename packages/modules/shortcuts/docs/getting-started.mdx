@@ -1,0 +1,225 @@
+---
+title: "Getting Started"
+description: "Install nativeview-shortcuts, define physical, logical, and named bindings, manage priority scopes and conflict resolution, and publish active rules to hosts."
+order: 1
+---
+
+# Getting Started
+
+This guide covers installing `nativeview-shortcuts`, defining portable key bindings, organizing them into priority scopes, and syncing active rules to host `preventDefault()` interceptors.
+
+## Installation
+
+Add `nativeview-shortcuts` to your `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-shortcuts = "0.1"
+```
+
+Enable the optional `runtime` feature when wiring shortcuts into `nv_runtime::SurfaceRuntime` via `install_shortcuts_runtime` and `ShortcutsRuntimeInterceptor`:
+
+```toml
+[dependencies]
+nativeview-shortcuts = { version = "0.1", features = ["runtime"] }
+```
+
+- **Web apps (`wasm32`)**: install `nativeview_shortcuts_web::install_shortcuts_web(&mut backend)` on your `WebBackend` so matching rules trigger synchronous `preventDefault()` on browser `keydown` events.
+- **Declarative `view!` UIs**: `nativeview-ui` builds `ShortcutProvider`, `ShortcutScope`, `use_shortcut`, and `ShortcutHint` directly on top of `nativeview-shortcuts`.
+
+## Defining Shortcuts (`ShortcutSpec`)
+
+Every shortcut is described by a `ShortcutSpec`, which combines a `ModFlags` mask, a `KeyTrigger`, and three behavior flags:
+
+- `input_policy`: defaults to `ShortcutInputPolicy::BlockInTextInput`. Call `.allow_in_text_input()` for global commands like <Kbd>⌘K</Kbd> or <Kbd>Esc</Kbd> that should still work while typing in a text field.
+- `prevent_default`: defaults to `true`. Call `.prevent_default(false)` if the host or browser should keep its default action alongside your handler.
+- `allow_repeat`: defaults to `false`. Call `.allow_repeat(true)` for navigation shortcuts that should fire repeatedly while a key is held down.
+
+### Choosing a `KeyTrigger`
+
+| Constructor | Matches against | Best for | Shift behavior |
+| :--- | :--- | :--- | :--- |
+| `ShortcutSpec::physical(mods, code)` | W3C `KeyboardEvent.code` (`PhysicalKeyCode`) | Command chords (`PRIMARY+KeyK`, `PRIMARY+KeyS`), `Alt`+letter chords, position-based keys on non-Latin layouts (Cyrillic, Greek) | Exact `Shift` match required |
+| `ShortcutSpec::logical_char(mods, ch)` | W3C `KeyboardEvent.key` (`char`) | Layout-aware letters (`PRIMARY+'z'` on AZERTY/QWERTZ) and punctuation (`?`, `/`, `[`, `]`) | Exact `Shift` match for ASCII letters; shifted punctuation (`?`) matches without `ModFlags::SHIFT` |
+| `ShortcutSpec::named(mods, key)` | W3C `KeyboardEvent.key` (`NamedShortcutKey`) | `Escape`, `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, arrows, `Home`/`End`/`PageUp`/`PageDown`, `F1`–`F12` | Exact `Shift` match required |
+
+```rust
+use nativeview_shortcuts::{
+    ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutSpec,
+};
+
+let cmd_k = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
+    .allow_in_text_input();
+let undo = ShortcutSpec::logical_char(ModFlags::PRIMARY, 'z');
+let help = ShortcutSpec::logical_char(ModFlags::EMPTY, '?');
+let step_down = ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowDown)
+    .allow_repeat(true);
+
+let mut label = String::new();
+cmd_k.format_into(PlatformKeyStyle::Apple, &mut label);
+assert_eq!(label, "⌘K");
+
+label.clear();
+cmd_k.format_into(PlatformKeyStyle::Standard, &mut label);
+assert_eq!(label, "Ctrl+K");
+
+assert!(undo.validate_portable().is_ok());
+assert!(help.validate_portable().is_ok());
+assert!(step_down.allow_repeat);
+```
+
+### Cross-Platform `ModFlags::PRIMARY`
+
+Use `ModFlags::PRIMARY` instead of hardcoding `ModFlags::META` or `ModFlags::CTRL` for standard application shortcuts:
+
+- On `PlatformKeyStyle::Apple` (macOS, iOS, and Apple browsers), `PRIMARY` resolves to `Meta` (<Kbd>⌘</Kbd>).
+- On `PlatformKeyStyle::Standard` (Windows, Linux, Android, and non-Apple browsers), `PRIMARY` resolves to `Ctrl` (<Kbd>Ctrl</Kbd>).
+
+On native targets, `PlatformKeyStyle::current_compile_target()` (or `detect_current()`) picks the target convention at compile time. On Web, pass `navigator.platform` and `navigator.userAgent` to `PlatformKeyStyle::from_browser_strings(platform, user_agent)`:
+
+```rust
+use nativeview_shortcuts::{ModFlags, PlatformKeyStyle};
+
+let mac_style = PlatformKeyStyle::from_browser_strings("MacIntel", "Mozilla/5.0 (Macintosh)");
+let win_style = PlatformKeyStyle::from_browser_strings("Win32", "Mozilla/5.0 (Windows NT 10.0)");
+
+assert_eq!(mac_style, PlatformKeyStyle::Apple);
+assert_eq!(win_style, PlatformKeyStyle::Standard);
+
+let apple_mods = (ModFlags::PRIMARY | ModFlags::SHIFT).resolve_for_platform(mac_style);
+assert!(apple_mods.meta && !apple_mods.ctrl && apple_mods.shift);
+
+let std_mods = (ModFlags::PRIMARY | ModFlags::SHIFT).resolve_for_platform(win_style);
+assert!(std_mods.ctrl && !std_mods.meta && std_mods.shift);
+```
+
+### Validating Portable Bindings
+
+Call `ShortcutSpec::validate_portable()` when defining or loading bindings to catch non-portable specs early:
+
+- Rejects `PhysicalKeyCode::None`.
+- Rejects null or control characters in `KeyTrigger::LogicalChar`.
+- Rejects `ModFlags::ALT` combined with an ASCII letter in `KeyTrigger::LogicalChar`, because macOS Option+letter produces composed characters (such as `ø` or `∑`). Use `KeyTrigger::Physical` for `Alt`+letter shortcuts instead.
+
+```rust
+use nativeview_shortcuts::{ModFlags, PhysicalKeyCode, ShortcutSpec};
+
+// Rejected: Alt + ASCII letter as LogicalChar breaks on macOS Option-key composition.
+let bad = ShortcutSpec::logical_char(ModFlags::ALT, 'a');
+assert!(bad.validate_portable().is_err());
+
+// Portable: use a physical key code for Alt + letter chords.
+let good = ShortcutSpec::physical(ModFlags::ALT, PhysicalKeyCode::KeyA);
+assert!(good.validate_portable().is_ok());
+
+// Rejected: PhysicalKeyCode::None and control characters.
+assert!(ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::None)
+    .validate_portable()
+    .is_err());
+assert!(ShortcutSpec::logical_char(ModFlags::EMPTY, '\n')
+    .validate_portable()
+    .is_err());
+```
+
+## Scopes, Priority & Conflict Resolution
+
+`ShortcutRegistry` evaluates scopes in deterministic `(priority DESC, order DESC)` order:
+
+1. **Higher `priority` wins.** If two scopes share the same `priority`, the more recently pushed scope wins.
+2. **Last registration wins within a scope.** If two bindings in the same scope match the same input, the more recently registered binding wins.
+3. **Modal barriers (`blocks_lower_scopes: true`).** When an active scope has `blocks_lower_scopes: true` and none of its bindings match, resolution stops and returns `None` instead of falling through to lower-priority scopes.
+4. **Inactive scopes are skipped completely.** When `active` is `false` (for example, a closed modal kept mounted in the tree), neither its bindings nor its `blocks_lower_scopes` barrier take effect.
+
+```rust
+use nativeview_shortcuts::{
+    ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry,
+    ShortcutSpec,
+};
+
+let mut reg = ShortcutRegistry::new();
+
+// Base scope (priority 0): global navigation and save.
+let global = reg.push_scope(0, true, false);
+let save_v1 = reg.register(global, ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyS));
+let save_v2 = reg.register(global, ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyS));
+let next_item = reg.register(global, ShortcutSpec::physical(ModFlags::EMPTY, PhysicalKeyCode::KeyJ));
+
+// Modal scope (priority 100): starts closed (`active: false`), blocks lower scopes when open.
+let modal = reg.push_scope(100, false, true);
+let close_modal = reg.register(modal, ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape));
+
+let save_ev = ShortcutInput { key: "s", code: "KeyS", meta: true, ..Default::default() };
+let j_ev = ShortcutInput { key: "j", code: "KeyJ", ..Default::default() };
+let esc_ev = ShortcutInput { key: "Escape", code: "Escape", ..Default::default() };
+
+// Within the same scope, the most recently registered binding wins.
+assert_eq!(reg.resolve(&save_ev, PlatformKeyStyle::Apple), Some(save_v2));
+assert_ne!(save_v1, save_v2);
+
+// Inactive modal scope does not block global `J`.
+assert_eq!(reg.resolve(&j_ev, PlatformKeyStyle::Apple), Some(next_item));
+
+// Opening the modal activates its barrier: `J` is blocked and `Escape` matches.
+assert!(reg.set_scope_active(modal, true));
+assert_eq!(reg.resolve(&j_ev, PlatformKeyStyle::Apple), None);
+assert_eq!(reg.resolve(&esc_ev, PlatformKeyStyle::Apple), Some(close_modal));
+
+// Closing or removing the modal restores lower-priority scopes.
+assert!(reg.pop_scope(modal));
+assert_eq!(reg.resolve(&j_ev, PlatformKeyStyle::Apple), Some(next_item));
+```
+
+Use `update_binding(id, spec)` to change a binding in place, `unregister(id)` to remove one binding, `update_scope(id, priority, active, blocks_lower_scopes)` to change scope parameters, and `set_scope_active(id, active)` to toggle a scope without re-sorting.
+
+## Publishing Active Rules to Hosts
+
+Hosts need to decide whether to call `preventDefault()` synchronously when a key event arrives. `ShortcutRegistry::collect_active_packed` exports all currently reachable rules in dispatch order (stopping at the first active blocking scope, capped at `MAX_SHORTCUT_BINDINGS`, which is 256) as compact 8-byte `PackedShortcutRule` values.
+
+Attach those rules to a connected root node using the `Shortcuts` table (`nv.shortcuts`) and `ShortcutBindings` resource. `ActiveShortcuts` syncs incrementally from `NodeStore` commits and mirrors `ShortcutRegistry::resolve` priority shadowing:
+
+```rust
+use nativeview_shortcuts::{
+    ActiveShortcuts, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings, ShortcutInput,
+    ShortcutRegistry, ShortcutSpec, Shortcuts,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut reg = ShortcutRegistry::new();
+let base = reg.push_scope(0, true, false);
+reg.register(base, ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK));
+
+// Higher-priority override with `prevent_default(false)` shadows the lower `prevent_default(true)`.
+let override_scope = reg.push_scope(10, true, false);
+reg.register(
+    override_scope,
+    ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).prevent_default(false),
+);
+
+let mut packed = Vec::new();
+reg.collect_active_packed(&mut packed);
+
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+{
+    let mut tx = store.tx();
+    let provider = tx.create();
+    tx.set_children(NodeId::ROOT, &[provider]);
+    tx.edit::<Shortcuts>(provider)
+        .bindings(Some(&ShortcutBindings::new(packed)));
+    tx.commit_into(&mut changes);
+}
+
+let mut active = ActiveShortcuts::new();
+active.sync(&store, &changes);
+
+let cmd_k = ShortcutInput { key: "k", code: "KeyK", meta: true, ..Default::default() };
+assert!(!active.matches_prevent_default(&cmd_k, PlatformKeyStyle::Apple));
+```
+
+<Callout kind="tip">
+When a host or replica decodes `nv.shortcuts` frames over the wire without calling `install_shortcuts_web`, call `nativeview_shortcuts::register_shortcuts_tables()` once during startup so the table slot is registered before decoding.
+</Callout>
+
+## Next Steps
+
+See [Testing & Platforms](/modules/shortcuts/testing-and-platforms) for a complete headless test recipe, browser-reserved shortcut caveats, IME and text-input rules, and troubleshooting.

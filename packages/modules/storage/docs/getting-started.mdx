@@ -1,0 +1,182 @@
+---
+title: "Getting Started"
+description: "Install nativeview-storage, open persistent or namespaced stores, perform CRUD operations, enforce limits, and match StorageError variants."
+order: 1
+---
+
+# Getting Started
+
+This guide covers adding `nativeview-storage`, choosing between `KvStore`, `KvStoreManager`, and `NativeStorage`, performing CRUD operations, and handling errors.
+
+## Adding the Dependency
+
+Add `nativeview-storage` to your `Cargo.toml`. If your app also targets `wasm32` browsers, add `nativeview-storage-web` for `window.localStorage` persistence:
+
+```toml
+[dependencies]
+nativeview-storage = "0.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-storage-web = "0.1"
+```
+
+## Choosing an API Entry Point
+
+`nativeview-storage` provides three entry points built on the same WAL engine:
+
+| Type | Thread Safety | Namespaces | Best For |
+| :--- | :--- | :--- | :--- |
+| `KvStore` | `&mut self` (single owner) | Single file | Embedded single-file store, zero-copy `get_ref`, direct `open_info()` access |
+| `KvStoreManager` | `&mut self` (single owner) | Multiple (`<root>/<ns>.nv-wal`) | Single-threaded code managing several namespaces under one directory |
+| `NativeStorage` | `Send + Sync` (`StorageBackend`) | Multiple (`<root>/<ns>.nv-wal`) | Shared application state across threads and platform-agnostic code |
+
+## Opening a Persistent Store
+
+Use `KvStore::open` for a single file or `NativeStorage::with_root_dir` for a directory of named namespaces. Missing parent directories and files are created automatically.
+
+Disk-backed constructors (`KvStore::open`, `KvStoreManager::with_root_dir`, and `NativeStorage::with_root_dir`) are gated behind `#[cfg(not(target_arch = "wasm32"))]`. On `wasm32`, construct `BrowserStorage::new()` from `nativeview-storage-web` (or `MemoryStorage::new()` for ephemeral state).
+
+```rust,no_run
+use nativeview_storage::{KvStore, KvStoreManager, NativeStorage, StorageBackend};
+
+// 1. Single-file store (non-wasm32)
+let mut kv = KvStore::open("data/prefs.nv-wal")?;
+let info = kv.open_info();
+println!(
+    "opened {} keys ({} bytes, recovered_torn_tail={})",
+    info.key_count, info.log_bytes, info.recovered_torn_tail
+);
+
+// 2. Single-threaded multi-namespace manager (non-wasm32)
+let mut manager = KvStoreManager::with_root_dir("data/namespaces");
+let _ = manager.open("settings")?;
+manager.get_or_open("settings")?.put(b"locale", b"en-US")?;
+
+// 3. Thread-safe StorageBackend shared across threads (non-wasm32)
+let storage = NativeStorage::with_root_dir("data/namespaces");
+storage.open("cache")?;
+storage.put("cache", b"etag:home", b"\"v42\"")?;
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+For apps targeting both native platforms and Web, construct an `Arc<dyn StorageBackend>` behind a `#[cfg]` factory:
+
+```rust,no_run
+use std::sync::Arc;
+use nativeview_storage::StorageBackend;
+
+pub fn open_app_storage(data_dir: &str) -> Arc<dyn StorageBackend> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Arc::new(nativeview_storage::NativeStorage::with_root_dir(data_dir))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = data_dir;
+        Arc::new(nativeview_storage_web::BrowserStorage::new())
+    }
+}
+```
+
+<Callout kind="warning" title="Blocking I/O and mutex contention">
+`NativeStorage` wraps `KvStoreManager` in a single `std::sync::Mutex` across all namespaces and performs synchronous `sync_data()` and `compact()` filesystem I/O while holding that lock. Offload large batches, heavy prefix scans, and `compact()` calls to a background worker thread or `spawn_blocking` so they do not stall UI or async executor threads.
+</Callout>
+
+<Callout kind="tip" title="Lazy namespace opening">
+On `NativeStorage` and `MemoryStorage`, methods like `get`, `put`, `delete`, `scan_prefix`, `commit_batch`, and `compact` call `get_or_open` internally. Calling `open(namespace)` explicitly is optional, and is useful at startup when you want to inspect `StorageOpenInfo` (`key_count`, `log_bytes`, `recovered_torn_tail`) or surface I/O errors early.
+</Callout>
+
+## Namespaces and Documented Limits
+
+Every namespace, key, value, and batch is validated before any disk or memory mutation occurs. The limits are exported as public constants:
+
+| Constant | Value | Validation Rule |
+| :--- | :--- | :--- |
+| `MAX_NAMESPACE_LEN` | `128` bytes | Non-empty ASCII `[A-Za-z0-9._-]`; no `.` or `..` segments; no trailing `.`; no Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) |
+| `MAX_KEY_LEN` | `65_536` bytes (64 KiB) | Non-empty arbitrary byte slice (`b""` is rejected) |
+| `MAX_VALUE_LEN` | `16_777_216` bytes (16 MiB) | Arbitrary byte slice; empty values (`b""`) are allowed |
+| `MAX_BATCH_OPS` | `65_536` operations | Maximum operations per `commit_batch` call and maximum entries returned by `scan_prefix` |
+
+You can also validate user-supplied inputs ahead of time with `validate_namespace`, `validate_key`, `validate_value`, and `validate_batch`.
+
+## Basic CRUD Operations
+
+Keys and values are raw byte slices (`&[u8]`), so you can store UTF-8 text, binary structs, or empty sentinel values (`b""`) without text-encoding constraints:
+
+```rust
+use nativeview_storage::{MemoryStorage, StorageBackend};
+
+let storage = MemoryStorage::new();
+
+// Create / overwrite
+storage.put("prefs", b"theme", b"light")?;
+storage.put("prefs", b"theme", b"dark")?;
+storage.put("prefs", b"seen_onboarding", b"")?; // empty values are valid
+
+// Read
+assert_eq!(
+    storage.get("prefs", b"theme")?.as_deref(),
+    Some(b"dark".as_slice())
+);
+assert_eq!(
+    storage.get("prefs", b"seen_onboarding")?.as_deref(),
+    Some(b"".as_slice())
+);
+assert_eq!(storage.get("prefs", b"missing")?, None);
+
+// Delete returns true only if the key existed
+assert!(storage.delete("prefs", b"theme")?);
+assert!(!storage.delete("prefs", b"theme")?);
+assert_eq!(storage.get("prefs", b"theme")?, None);
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+When using `KvStore` directly, `get_ref(key)` returns `Result<Option<&[u8]>, StorageError>` so read-heavy paths can inspect values without cloning.
+
+### Storing Typed Values
+
+Because values are raw byte slices, encode UTF-8 strings, fixed-width integers, or binary records explicitly:
+
+```rust
+use nativeview_storage::{MemoryStorage, StorageBackend, StorageError};
+
+let storage = MemoryStorage::new();
+
+// UTF-8 string round-trip
+storage.put("profile", b"display_name", "Ada Lovelace".as_bytes())?;
+let name = storage
+    .get("profile", b"display_name")?
+    .map(|bytes| String::from_utf8(bytes).expect("valid UTF-8"));
+assert_eq!(name.as_deref(), Some("Ada Lovelace"));
+
+// Fixed-width integer round-trip (little-endian bytes)
+let last_sync_ms: u64 = 1_735_689_600_000;
+storage.put("profile", b"last_sync_ms", &last_sync_ms.to_le_bytes())?;
+let decoded = storage
+    .get("profile", b"last_sync_ms")?
+    .and_then(|bytes| bytes.try_into().ok().map(u64::from_le_bytes));
+assert_eq!(decoded, Some(last_sync_ms));
+# Ok::<(), StorageError>(())
+```
+
+## Handling `StorageError`
+
+All fallible operations return `Result<T, StorageError>`. Match the variants explicitly so validation bugs, quota limits, unavailable browser contexts, and disk corruption are handled distinctly:
+
+```rust
+use nativeview_storage::{MemoryStorage, StorageBackend, StorageError};
+
+let storage = MemoryStorage::new();
+
+let err = storage.open("../escape").unwrap_err();
+let action = match err {
+    StorageError::InvalidArg(msg) => format!("fix caller input: {msg}"),
+    StorageError::Io(msg) => format!("retry or report filesystem error: {msg}"),
+    StorageError::QuotaExceeded(msg) => format!("evict cache entries: {msg}"),
+    StorageError::Unavailable(msg) => format!("fall back to in-memory state: {msg}"),
+    StorageError::Corrupt(msg) => format!("quarantine and rebuild store: {msg}"),
+    StorageError::Internal(msg) => format!("log unexpected internal error: {msg}"),
+};
+
+assert!(action.starts_with("fix caller input:"));
+```

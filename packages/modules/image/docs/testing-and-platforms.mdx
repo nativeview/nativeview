@@ -1,0 +1,99 @@
+---
+title: "Testing & Platform Behavior"
+description: "Deterministic headless image tests, fake clocks and async worker control, wasm32 and C++ host caveats, C ABI boundaries, and threading guarantees."
+order: 3
+---
+
+# Testing & Platform Behavior
+
+`nativeview-image` can be tested deterministically in pure Rust without a GPU, window system, or network access.
+
+## Deterministic Headless Testing
+
+For unit and integration tests, prefer constructing a dedicated `ImageCache::new(...)` or `ImageCache::isolated(...)` per test instead of mutating `ImageCache::shared()`. If a test must inspect or reset `ImageCache::shared()`, guard it with `lock_shared_image_cache()` so parallel test threads do not interfere.
+
+Key testing controls on `ImageCache`:
+
+- **`DecodeMode::Sync`**: Decodes synchronously on miss — ideal for deterministic pixel assertions and headless screenshots.
+- **`encode_rgba_png` / `encode_rgb_png`**: Generates valid PNG fixtures in memory without committing binary files.
+- **`hold_workers(true)` / `drain_workers()`**: Pauses the native worker pool to assert `ImageLookup::Pending` (and placeholder retention) deterministically, then drains completions before asserting `ImageLookup::Hit`.
+- **`set_clock` + `notify_clock_advanced()`**: Drives failure-backoff expiry (`FAILED_DECODE_RETRY_MS` = 2000 ms) without sleeping.
+- **Mock `HttpImageTransport`**: Tests `HttpImageAssetSource` and `CachingAssetSource` completely offline.
+
+```rust
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use nativeview_image::{
+    encode_rgba_png, DecodeMode, ImageCache, ImageFit, ImageLookup,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Use an isolated per-test cache; no shared global state.
+    let cache = ImageCache::new(16, 2 * 1024 * 1024);
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    cache.set_wake_sink(Some(Arc::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    })));
+    cache.set_decode_mode(DecodeMode::Async);
+
+    // 300x300 PNG exceeds SMALL_ICON_NATURAL_THRESHOLD_PX (256), so it decodes off-thread.
+    let png = encode_rgba_png(300, 300, &[40, 120, 220, 255].repeat(300 * 300))?;
+
+    cache.hold_workers(true);
+    let first = cache.lookup_or_enqueue_for_draw(
+        "test://large-photo",
+        128.0,
+        128.0,
+        ImageFit::Contain,
+        || Some(png.as_slice()),
+    );
+    assert!(matches!(first, ImageLookup::Pending { .. }));
+
+    cache.hold_workers(false);
+    cache.drain_workers();
+    assert!(wakes.load(Ordering::Relaxed) >= 1);
+
+    let second = cache.lookup_or_enqueue_for_draw(
+        "test://large-photo",
+        128.0,
+        128.0,
+        ImageFit::Contain,
+        || None,
+    );
+    match second {
+        ImageLookup::Hit { image, .. } => {
+            assert_eq!((image.natural_width(), image.natural_height()), (300, 300));
+            assert!(image.width() <= 128 && image.height() <= 128);
+        }
+        other => panic!("expected Hit after drain_workers, got {other:?}"),
+    }
+    Ok(())
+}
+```
+
+<Callout kind="tip" title="Zero-allocation warm-frame checks">
+`ImageCache::is_handle_live(handle)` performs a single lock-free atomic `Acquire` load and sets the CLOCK referenced bit. `c_api::NvImageCache::lookup_retained` likewise allocates zero bytes on cache hits.
+</Callout>
+
+## Platform & Target Caveats
+
+- **`wasm32` targets**:
+  - `disk_cache`, `http_source`, and `FileAssetSource` are compiled out (`#[cfg(not(target_arch = "wasm32"))]`).
+  - There is no background decode thread pool on `wasm32`: `ImageCache` misses decode synchronously, and `hold_workers` / `drain_workers` are no-ops.
+  - `ImageWebSystem` renders `ImageSrc::Url` into `<img src="...">` (mapping `asset://<rel>` to `assets/<rel>` and rejecting unsafe URL schemes). `ImageSrc::EncodedBytes` is not emitted into `<img>` `src`; use `data:image/...;base64,...` URLs if you need inline images on Web.
+- **Windows (Direct2D/WIC), Linux (GTK4), Qt, and Flutter leaves**:
+  - These leaves decode `asset://`, `data:`, local `file://` (non-web on Flutter), and inline `EncodedBytes`, and do **not** perform `http(s)://` network fetches inside the host leaf. For remote images on those targets, fetch through Rust (`HttpImageAssetSource` + `DiskImageCache`) or a host network layer and pass cached `file://` or `EncodedBytes`.
+- **Apple (AppKit/UIKit/SwiftUI) and Android (Views/Compose) leaves**:
+  - Both leaves fetch `http(s)://` directly off the UI thread with bounded disk caching (`NSURLCache` on Apple; `NvDiskImageCache` in `getCacheDir()/nv-img-disk` on Android), reject `text/html` error pages, and cap redirect hops at `MAX_HTTP_REDIRECTS` (5).
+- **C ABI (`c-api` feature)**:
+  - `c_api::NvImageCache` (`nv_image_cache_create`, `_lookup`, `_deliver`, `_fail`, `_cancel`, `_lookup_retained`, `_peek_retained`, `_stats`, `_trim`, `_destroy`) is a policy and LRU bookkeeping engine — native hosts perform actual pixel decoding and own their platform handles via `evict_cb` / `retain_cb`.
+  - Leave `c-api` disabled in Rust application dylibs; enable it only when building the host FFI shim library.
+
+## Threading & Concurrency
+
+- **`ImageCache` is `Send + Sync`**: Safe to share across render and worker threads via `Arc<ImageCache>`.
+- **Decodes run outside the cache mutex**: Neither sync nor async decodes hold the cache state lock while decompressing pixels.
+- **Generation fencing**: `trim_memory(MemoryPressureLevel::Critical)` and `clear()` bump the cache generation so in-flight worker jobs from before the purge are discarded rather than repopulating evicted state.
+- **Wake coalescing**: Worker completions invoke the registered `set_wake_sink` callback outside locks and coalesce bursts to avoid flooding the UI loop.
+- **Blocking HTTP transport**: `StdHttpTransport` uses blocking `std::net::TcpStream` I/O and must run off the UI thread (automatically handled when `ImageCache` runs in `DecodeMode::Async` or `DecodeMode::Auto` with a wake sink installed).

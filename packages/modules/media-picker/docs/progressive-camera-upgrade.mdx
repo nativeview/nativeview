@@ -8,15 +8,51 @@ order: 3
 
 OS privacy models allow zero-permission photo selection (both modal and embedded inline grids), while a live inline camera viewfinder (`AVCaptureSession`, CameraX, or `getUserMedia`) always requires runtime camera permission.
 
-`nativeview-media-picker` is designed to compose with `nativeview-camera` and `nativeview-motion` so your UI starts in zero-permission mode and upgrades progressively only if the user grants camera access:
+`nativeview-media-picker` composes with `nativeview-camera` and `nativeview-motion` so your UI starts in zero-permission mode and upgrades progressively only if the user grants camera access:
 
 1. **Before camera permission is granted**:
-   - The Photos option morphs into an embedded `MediaPicker` (`nv.media_picker`) inline grid (zero permissions).
-   - The Camera option launches `capture_media(SystemCaptureOptions)` (zero runtime permission on Android and Web; `NSCameraUsageDescription` on iOS).
+   - The **Photos** option morphs into an embedded `MediaPicker` (`nv.media_picker`) inline grid (zero permissions) or falls back to `pick_media`.
+   - The **Camera** option launches `capture_media(SystemCaptureOptions)` (zero runtime permission on Android and Web; `NSCameraUsageDescription` on iOS).
 2. **After camera permission is granted**:
-   - The Camera card mounts `nativeview_camera::CameraPreviewTable` with `SharedContentMode::LiveTransfer`, transferring the live camera layer across the shared-element morph without tearing down the capture session.
+   - The **Camera** card mounts `nativeview_camera::CameraPreviewTable` with `SharedContentMode::LiveTransfer`, transferring the live camera layer across the shared-element morph without tearing down the capture session.
+
+## Choosing the Mode at Runtime
 
 ```rust
+use nativeview_abi::SurfaceToken;
+use nativeview_media_picker::{MediaPickerBackend, MediaPickerCapabilities, MemoryMediaPicker};
+
+#[derive(Debug, PartialEq, Eq)]
+enum AttachmentMode {
+    LiveCameraViewfinder,
+    SystemCameraSheet,
+    EmbeddedPhotoGrid,
+    ModalPhotoPicker,
+}
+
+fn choose_camera_mode(caps: MediaPickerCapabilities, camera_perm_granted: bool) -> AttachmentMode {
+    if camera_perm_granted {
+        AttachmentMode::LiveCameraViewfinder
+    } else if caps.supports_system_camera {
+        AttachmentMode::SystemCameraSheet
+    } else if caps.supports_embedded_picker {
+        AttachmentMode::EmbeddedPhotoGrid
+    } else {
+        AttachmentMode::ModalPhotoPicker
+    }
+}
+
+let picker = MemoryMediaPicker::new();
+let caps = picker.capabilities(SurfaceToken::NULL).expect("capabilities");
+assert_eq!(choose_camera_mode(caps, false), AttachmentMode::SystemCameraSheet);
+assert_eq!(choose_camera_mode(caps, true), AttachmentMode::LiveCameraViewfinder);
+```
+
+## Wiring `CameraPreviewTable` with `SharedContentMode::LiveTransfer`
+
+In a `view!` component that depends on `nativeview-camera`, `nativeview-motion`, and `nativeview-view`, bind `CameraPreviewTable` alongside `layout_id_modifier`:
+
+```rust,ignore
 use nativeview_camera::CameraPreviewTable;
 use nativeview_motion::projection::{
     layout_id_modifier, SharedContentMode, SharedElementConfig,

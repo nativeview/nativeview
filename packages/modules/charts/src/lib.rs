@@ -1,21 +1,15 @@
-//! Declarative, data-oriented chart primitives and dual-mode SVG emitters for **Native View Engine**.
+//! Declarative, data-oriented chart primitives and SVG emitters for **Native View Engine**.
 //!
-//! `nativeview-charts` provides the platform-agnostic [`Chart`] (`nv.chart`) sparse `NodeStore`
-//! table, [`ChartSpec`] flat binary resource (`nv.res.chart_spec`), 14-slot [`ChartPalette`]
-//! (`nv.res.chart_palette`), Wilkinson/Heckbert nice-tick linear & `log10` axes, Bruls–Huizing–van
-//! Wijk 2-level squarified treemaps, deterministic hit-testing, and pure-Rust standalone + Web SVG
-//! emitters with zero backend or `serde_json` dependencies.
-//!
-//! Most applications access charts via the [`nativeview`](https://crates.io/crates/nativeview)
-//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-charts` directly for server-side
-//! SVG rendering, custom native renderers, or headless analytics.
+//! `nativeview-charts` provides [`ChartSpec`] (bar, stacked bar, line, area, sparkline, 2-level
+//! squarified treemap, and 2D heatmap), 14-slot semantic [`ChartPalette`] themes, linear and
+//! `log10` nice-tick axes, deterministic [`hit_test_chart`] selection, the [`Chart`] (`nv.chart`)
+//! sparse `NodeStore` table, and pure-Rust standalone and Web SVG emitters. Most apps consume
+//! charts through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate or depend
+//! on `nativeview-charts` directly for server-side SVG export and headless testing.
 //!
 //! ![Declarative Charts Visualization](https://nativeview.org/assets/docs/module-charts.svg)
 //!
 //! ## Quick Start
-//!
-//! Build a declarative [`ChartSpec`] and render a pure, GitHub-safe standalone SVG document with
-//! [`render_standalone_svg`]:
 //!
 //! ```rust
 //! use nativeview_charts::{
@@ -23,32 +17,35 @@
 //!     ChartSeries, ChartSpec,
 //! };
 //!
-//! let spec = ChartSpec::bar()
-//!     .show_grid(true)
-//!     .show_axes(true)
-//!     .show_legend(true)
-//!     .y_format(AxisFormat::Number)
-//!     .x_labels(["Q1", "Q2", "Q3", "Q4"])
-//!     .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]))
-//!     .series(ChartSeries::from_ys("Target", ChartColorSlot::Series1, [40.0, 55.0, 65.0, 80.0]))
-//!     .reference_line(ChartReferenceLine::y_threshold(75.0, "Goal"));
+//! fn main() {
+//!     let spec = ChartSpec::bar()
+//!         .show_grid(true)
+//!         .show_axes(true)
+//!         .show_legend(true)
+//!         .y_format(AxisFormat::Number)
+//!         .x_labels(["Q1", "Q2", "Q3", "Q4"])
+//!         .series(ChartSeries::from_ys("Revenue", ChartColorSlot::Series0, [42.0, 58.0, 71.0, 84.0]))
+//!         .series(ChartSeries::from_ys("Target", ChartColorSlot::Series1, [40.0, 55.0, 65.0, 80.0]))
+//!         .reference_line(ChartReferenceLine::y_threshold(75.0, "Goal"));
 //!
-//! let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
-//! assert!(svg.starts_with("<svg "));
-//! assert!(svg.ends_with("</svg>"));
-//! assert!(svg.contains("Revenue"));
+//!     let svg = render_standalone_svg(&spec, &ChartPalette::DEFAULT_DARK, 640.0, 320.0);
+//!     assert!(svg.starts_with("<svg "));
+//!     assert!(svg.ends_with("</svg>"));
+//!     assert!(svg.contains("Revenue"));
+//! }
 //! ```
 //!
-//! ## Modules & Key Types
+//! ## Platforms & Guides
 //!
-//! - [`Chart`] / [`ChartValue`] / [`ChartEvent`] / [`ChartSelection`] — Sparse `nv.chart` node table and interactive selection events.
-//! - [`model`] — Declarative [`ChartSpec`], [`ChartSeries`], [`ChartPoint`], [`ChartReferenceLine`], [`ChartTreemapGroup`], [`ChartHeatmapCell`].
-//! - [`palette`] — 14-slot [`ChartPalette`] (`DEFAULT_DARK`, `DEFAULT_LIGHT`) and [`ChartColorSlot`].
-//! - [`axes`] — Nice-tick linear/`log10` [`compute_nice_axis`], [`AxisFormat`], and [`PlotRect`].
-//! - [`treemap`] — 2-level nested squarified [`layout_treemap`] and [`TreemapWeighting`].
-//! - [`geometry`] — Shared deterministic bar/line/heatmap/treemap layout and [`hit_test_chart`].
-//! - [`svg`] — Standalone [`render_standalone_svg`] and CSP-safe interactive [`write_web_svg_inner`].
-//! - [`parity`] — Canonical `160x96` cross-host visual parity fixtures and pixel verifiers.
+//! All seven [`ChartKind`] variants render across Web (inline `<svg>` + CSS custom properties),
+//! Desktop Skia, Apple (SwiftUI `NvChartView` + CoreGraphics), Android (`ChartCanvasView` +
+//! Jetpack Compose), Windows (Direct2D), Linux (GTK4 Cairo / Qt 6 `QPainter`), Flutter (`Canvas`),
+//! and headless pure-Rust SVG. Interactive tile/cell selection is wired on Web, SwiftUI
+//! `NvChartView`, and Android `ChartCanvasView`; other leaves are paint-only and can call
+//! [`hit_test_chart`] on pointer events.
+//!
+//! See the [Charts guides](https://nativeview.org/docs/modules/charts) for `view!` app wiring,
+//! axis formatting, custom palettes, and cross-host visual parity testing.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -228,3 +225,15 @@ impl ChartValue {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/chart-types-and-styling.mdx")]
+    mod chart_types_and_styling {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}

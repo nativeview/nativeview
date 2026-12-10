@@ -1,0 +1,128 @@
+---
+title: "Testing & Platform Support"
+description: "Test chart geometry, hit-testing, flat binary resources, and canonical 160x96 parity fixtures headlessly, and understand per-platform host behavior."
+order: 3
+---
+
+# Testing & Platform Support
+
+Because `ChartSpec`, `ChartPalette`, `axes`, `geometry`, `treemap`, and `svg` are pure Rust with zero GPU or OS dependencies, you can verify layout, hit-testing, serialization, and visual output in ordinary `cargo test` runs.
+
+## Headless Geometry & Hit-Test Verification
+
+Use `compute_chart_frame`, `compute_value_axis`, `compute_bar_rects`, `compute_line_series`, `compute_heatmap_layout`, `compute_treemap_for_spec`, and `hit_test_chart` to assert layout invariants directly:
+
+```rust
+use nativeview_charts::geometry::{
+    compute_bar_rects, compute_chart_frame, compute_value_axis,
+};
+use nativeview_charts::{
+    hit_test_chart, ChartColorSlot, ChartSeries, ChartSpec,
+};
+
+fn main() {
+    let spec = ChartSpec::bar()
+        .x_labels(["A", "B", "C"])
+        .series(ChartSeries::from_ys("Count", ChartColorSlot::Series0, [10.0, 25.0, 15.0]));
+
+    let frame = compute_chart_frame(&spec, 480.0, 240.0);
+    let axis = compute_value_axis(&spec, 5);
+    let bars = compute_bar_rects(&spec, frame.plot, &axis);
+
+    assert_eq!(bars.len(), 3);
+    // Higher data value produces a taller vertical bar.
+    assert!(bars[1].h > bars[0].h);
+    assert!(bars[1].h > bars[2].h);
+
+    // Cartesian charts do not expose tile/cell hit-testing.
+    assert_eq!(hit_test_chart(&spec, 480.0, 240.0, 200.0, 120.0), None);
+}
+```
+
+## Validating Flat Binary Resources
+
+Both `ChartSpec` and `ChartPalette` implement `nativeview_store::FlatResource`. You can round-trip them in tests and inspect `ChartSpecView` without allocating a decoded `ChartSpec`:
+
+```rust
+use nativeview_charts::{
+    ChartColorSlot, ChartKind, ChartPalette, ChartSeries, ChartSpec, CHART_PALETTE_WORDS,
+};
+use nativeview_store::{FlatResource, ValidatedWords};
+
+fn main() {
+    let spec = ChartSpec::area()
+        .show_legend(true)
+        .series(ChartSeries::from_ys("CPU", ChartColorSlot::Series0, [20.0, 45.0, 35.0]));
+
+    let mut words = Vec::new();
+    assert!(spec.write_words(&mut words));
+    assert!(ChartSpec::validate(&words));
+
+    let validated = ValidatedWords::<ChartSpec>::try_new(&words).expect("valid spec words");
+    let view = ChartSpec::view(validated);
+    assert_eq!(view.kind(), ChartKind::Area);
+    assert_ne!(view.content_hash(), 0);
+    assert_eq!(view.to_owned().series.len(), 1);
+
+    let mut pal_words = Vec::new();
+    assert!(ChartPalette::DEFAULT_DARK.write_words(&mut pal_words));
+    assert_eq!(pal_words.len(), CHART_PALETTE_WORDS);
+    assert!(ChartPalette::validate(&pal_words));
+}
+```
+
+## Cross-Host Visual Parity Fixtures
+
+`nativeview_charts::parity` provides three deterministic `160x96` reference specs (`canonical_stacked_bar_spec`, `canonical_area_spec`, `canonical_heatmap_spec`), `canonical_parity_palette`, and RGBA8 pixel verifiers (`verify_canonical_stacked_bar`, `verify_canonical_area`, `verify_canonical_heatmap`).
+
+If you build a custom renderer or host leaf, render the three canonical specs into a `160x96` RGBA8 buffer and check each buffer with the matching verifier:
+
+```rust
+use nativeview_charts::parity::{
+    canonical_area_spec, canonical_heatmap_spec, canonical_parity_palette,
+    canonical_stacked_bar_spec, PARITY_HEIGHT, PARITY_WIDTH,
+};
+use nativeview_charts::render_standalone_svg;
+
+fn main() {
+    let palette = canonical_parity_palette();
+    let specs = [
+        canonical_stacked_bar_spec(),
+        canonical_area_spec(),
+        canonical_heatmap_spec(),
+    ];
+
+    for spec in &specs {
+        let svg = render_standalone_svg(
+            spec,
+            &palette,
+            PARITY_WIDTH as f32,
+            PARITY_HEIGHT as f32,
+        );
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.ends_with("</svg>"));
+    }
+}
+```
+
+## Concurrency & Threading
+
+- **Pure-Rust types** (`ChartSpec`, `ChartPalette`, `AxisLayout`, `TreemapLayout`, `ChartSelection`) are plain value types and can be constructed, laid out, or rendered to SVG on any thread.
+- **`NodeStore` edits and host painting** follow the host's UI thread rules: mutate `Chart` rows inside `table_effect` or UI transactions on the UI thread, and register host paint components (`ChartSkiaSystem`, `ChartWebSystem`, native C++/Swift/Kotlin components) during surface setup.
+
+## Platform-Specific Behavior & Caveats
+
+<Callout kind="warning">
+All native leaves render all seven `ChartKind` variants, but interactive selection and accessibility are not yet wired on every host. Check the list below before relying on pointer selection or screen-reader navigation on a specific target.
+</Callout>
+
+- **Web (`nativeview-charts-web`)**: Renders inline `<svg>` with `--nv-chart-*` CSS variables. Default `viewBox` dimensions when unspecified are `120x28` (Sparkline), `640x360` (Treemap), `640x240` (Heatmap), and `640x280` (Cartesian). Interactive selection emits `ChartEvent::Select` and updates `data-selected` and `aria-pressed` in place without re-rendering the `<svg>`.
+- **Desktop Skia (`nativeview-charts-skia`)**: Composites `src-over` via `ChartSkiaSystem` using `PluginCanvas`. Paint-only; wire `hit_test_chart` on pointer events if you need click selection.
+- **iOS & macOS (`NativeViewChartsApple` / `NativeViewChartsSwiftUI` / C++ `apple/`)**:
+  - `NvChartView` (SwiftUI) renders all seven kinds, provides `Button` selection overlays on treemap tiles and heatmap cells, and exposes an `AXChartDescriptor` for VoiceOver. Note that `NvChartView.==` compares `model` and treats views with non-nil `onSelect` closures as unequal so callback updates are not skipped.
+  - `NvChartPaintComponent` (SwiftUI `Canvas`) and `nv::charts::apple::make_charts_paint_component()` (CoreGraphics + CoreText) are paint-only.
+- **Android (`android/` & `compose/`)**:
+  - `ChartCanvasView` renders all seven kinds on Android `Canvas`, handles single-tap selection via `GestureDetector` + `ChartLayout.hitTestChart`, and sets `contentDescription` on the view. Per-tile `AccessibilityNodeProvider` nodes are not yet implemented.
+  - `NvChartsComposeComponent` delegates to the shared `ChartPainter` and is paint-only.
+- **Windows (`windows/`), Linux GTK4 (`gtk/`), and Linux Qt 6 (`qt/`)**: All three share the header-only C++20 layout and drawing engine (`cxx/`) and render via Direct2D/DirectWrite, Cairo/Pango, and `QPainter` respectively. All three are paint-only with selection highlight support. GTK4 currently uses `"sans-serif"` as its Pango font family.
+- **Flutter / Dart (`dart/` & `flutter/`)**: `NvChartPainter` and `NvChartTablePainter` render all seven kinds on Flutter `Canvas`. `hitTestChart` is implemented in `nativeview_charts_dart`, but `nativeview_charts_flutter` does not yet wire `GestureDetector` or `Semantics` nodes.

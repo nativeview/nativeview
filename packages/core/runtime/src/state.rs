@@ -404,6 +404,9 @@ impl RuntimeInner {
                 self.state.needs_render = true;
             }
         }
+        if pumps > 0 {
+            let _ = self.refresh_app_demand();
+        }
         Ok(())
     }
 

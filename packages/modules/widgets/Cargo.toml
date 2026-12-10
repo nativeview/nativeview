@@ -3,7 +3,7 @@ name = "nativeview-widgets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Pure-spec NV cross-platform widgets core: WidgetsHost Direct-FFI (0x001D), stateless NvWidgetBatch scene ABI, WidgetStyle/WidgetAction tables, zero-Taffy WidgetScenePublisher, sorted-slice WidgetActionRouter, and crash-safe HLC outbox"
+description = "Cross-platform home-screen, lock-screen, and Live Activity widgets core: timelines, interactive actions, crash-safe outbox state, and scene publishing"
 publish = false
 
 [dependencies]

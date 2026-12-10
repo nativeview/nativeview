@@ -1,0 +1,146 @@
+---
+title: "Styling, Layout & Semantics"
+description: "Button policy tokens, tint colors, TypedStyle overrides, disabled vs loading behavior, keyboard activation, and intrinsic layout measurement."
+order: 2
+---
+
+# Styling, Layout & Semantics
+
+`nativeview-button` keeps default styling, layout measurement, and accessibility rules consistent across every host while letting explicit styles and children override defaults cleanly.
+
+## Variants, Sizes, and Policy Tokens
+
+Default geometry and variant colors are defined once in `nativeview_button::policy` (`BUTTON_POLICY`) and code-generated into the C++, Swift, Java/Kotlin, and Dart hosts.
+
+<ApiTable title="Button Policy Tokens">
+
+| Token | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `ButtonVariant` | `Primary`, `Secondary`, `Ghost`, `Destructive`, `Outline` | `Primary` | Selects default fill, label foreground, and border colors |
+| `ButtonSize` | `Sm`, `Md`, `Lg` | `Md` | Selects default min-height (30 / 38 / 46 px), padding, and font size (13 / 14 / 16 px) |
+| `ButtonRole` | `Button`, `Submit`, `Reset` | `Button` | Maps to HTML `<button type="...">` and Win32 `BS_DEFPUSHBUTTON` for `Submit` |
+
+</ApiTable>
+
+You can read the policy values directly in Rust with zero allocations:
+
+```rust
+use nativeview_button::policy::{
+    button_border_width, button_corner_radius, button_font_size, button_height,
+    button_padding_x, button_padding_y, button_variant_border, button_variant_fg,
+    button_variant_fill,
+};
+use nativeview_button::{ButtonSize, ButtonVariant};
+
+fn main() {
+    assert_eq!(button_height(ButtonSize::Sm), 30.0);
+    assert_eq!(button_height(ButtonSize::Md), 38.0);
+    assert_eq!(button_height(ButtonSize::Lg), 46.0);
+    assert_eq!(button_padding_x(ButtonSize::Md), 16.0);
+    assert_eq!(button_padding_y(ButtonSize::Md), 8.0);
+    assert_eq!(button_font_size(ButtonSize::Md), 14.0);
+    assert_eq!(button_corner_radius(), 8.0);
+    assert_eq!(button_border_width(), 1.0);
+
+    // Primary and Destructive have opaque fills and transparent borders.
+    assert_eq!(button_variant_fill(ButtonVariant::Primary).a(), 255);
+    assert_eq!(button_variant_border(ButtonVariant::Primary).a(), 0);
+
+    // Ghost is transparent fill + borderless; Outline has a 1 px border.
+    assert_eq!(button_variant_fill(ButtonVariant::Ghost).a(), 0);
+    assert_eq!(button_variant_border(ButtonVariant::Outline).a(), 255);
+    assert_eq!(button_variant_fg(ButtonVariant::Destructive).a(), 255);
+}
+```
+
+### Custom Accent `tint`
+
+Setting `tint: Some(Rgba)` recolors the variant's accent channel without replacing the whole style:
+
+- **`Primary`** — replaces the background fill.
+- **`Ghost`** — replaces the label foreground color.
+- **`Outline`** — replaces both the label foreground and border colors.
+- **`Secondary`** — replaces the border color.
+
+On Web, `ButtonWebSystem` emits `--nv-button-tint:<rgba>` as an inline CSS custom property so custom CSS rules can also reference it.
+
+### `TypedStyle`, `Visual`, and `Typography` Overrides
+
+Explicit styles always take precedence over `BUTTON_POLICY` defaults:
+
+- **Web**: `ButtonWebSystem` and `PressableWebSystem` emit their default styles and chrome reset inside `@layer nv-base`, which sits below `@layer nv-s`, `@layer nv-m`, `@layer nv-cq`, `@layer nv-st0..4`, and inline `style`. Any `TypedStyle` property (`background`, `border`, `padding`, `color`, `font-size`, `:hover` / `:active` / `:focus-visible` state rules) overrides the base rule regardless of registration order.
+- **Skia & native hosts**: When a node sets explicit `Visual` (background, border, radius, opacity) or `Typography` (color, font size, font weight) fields, adapters honor those overrides instead of painting duplicate policy chrome or double-applying opacity.
+
+### Standalone Leaf vs. Visual Children
+
+A `Button` node with **no visual children** (children with `Display::None` are ignored) renders its `label` string with native button chrome. If you mount visual children inside a `Button`, every backend defers to the child tree instead of drawing the `label` or native chrome over them. For custom child layouts, prefer `Pressable` directly so intent is explicit.
+
+## Accessibility, `disabled` vs. `loading`, and Keyboard Activation
+
+<Callout kind="info" title="Why loading does not set HTML disabled">
+  When `loading` is `true` and `disabled` is `false`, `Button` and `Pressable` block press activation, dim to `0.5` opacity (unless explicit `Visual::opacity` is set), and emit `aria-busy="true"` and `aria-disabled="true"` on Web—without setting the native HTML `disabled` attribute. This keeps keyboard and screen-reader focus on the button while an async action runs.
+</Callout>
+
+- **Effective disabled state**: Every host treats a node as non-interactive whenever `Button::disabled || Button::loading || Interaction::disabled` (and equivalently for `Pressable`).
+- **Keyboard activation**: Standard buttons and pressables activate on <Kbd>Enter</Kbd> and <Kbd>Space</Kbd> (ignoring key repeats, IME composition, and modified shortcuts with Ctrl/Alt/Meta). In `nativeview-ui`, `Pressable` supports `PressActivationKeys::EnterAndSpace` (default), `PressActivationKeys::SpaceOnly` (for checkboxes/radios), and `PressActivationKeys::None` (when a composite widget owns `KeyDown`).
+- **Custom ARIA roles on `Pressable`**: On Web, `PressableWebSystem` renders `<button>` only when the node's `Accessibility::role` is unset or button-compatible (`Button`, `Checkbox`, `Switch`, `Radio`, `Tab`, `MenuItem`). If another incompatible `AriaRole` or a higher-priority tag plugin (such as a link) owns the tag, `PressableWebSystem` defers the element tag and omits `type="..."`.
+
+## Intrinsic Layout Measurement (`ButtonMeasureHook`)
+
+With the `layout` feature enabled, `ButtonMeasureHook` implements `nativeview_layout::LeafMeasureHook` for standalone `Button` nodes. It measures `label` using the scene's `TextMeasurer`, tops up policy padding without double-padding explicit `Layout` padding, preserves at least the label's width while `loading` is `true` (zero layout shift), wraps under `AvailableSpace::Definite`, and returns `None` when visual children exist.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_button::{Button, ButtonMeasureHook, ButtonSize};
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{register_core_tables, AlignItems, Layout};
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (sm, lg) = {
+        let mut tx = store.tx();
+        let sm = tx.create();
+        let lg = tx.create();
+        tx.set_children(NodeId::ROOT, &[sm, lg]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<Button>(sm).label("Save").size(ButtonSize::Sm);
+        tx.edit::<Button>(lg).label("Save").size(ButtonSize::Lg);
+        tx.commit_into(&mut changes);
+        (sm, lg)
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport {
+        width: 320.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(Button::slot(), Arc::new(ButtonMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let r_sm = scene.layout_of(sm).expect("sm rect");
+    let r_lg = scene.layout_of(lg).expect("lg rect");
+    assert!(r_sm.width < r_lg.width);
+    assert!(r_sm.height < r_lg.height);
+
+    // Toggling `loading` marks layout dirty while keeping width stable.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Button>(lg).loading(true);
+        tx.commit_into(&mut changes);
+    }
+    let outcome = scene.commit_frame(&store, &changes);
+    assert!(outcome.layout_ran);
+    let r_lg_loading = scene.layout_of(lg).expect("loading rect");
+    assert!(r_lg_loading.width >= r_lg.width - 0.01);
+}
+```

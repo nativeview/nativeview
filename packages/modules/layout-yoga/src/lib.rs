@@ -1,15 +1,57 @@
-//! Real React Native Yoga C++20 [`StoreLayoutEngine`] implementation for `native-view-engine`.
+//! Opt-in React Native Yoga C++20 [`nativeview_layout::StoreLayoutEngine`] for `native-view-engine`.
 //!
-//! When built with `RN_REACT_COMMON_DIR=/path/to/react-native/packages/react-native/ReactCommon`,
-//! `build.rs` compiles React Native's `yogacore` C++20 sources and links [`YogaLayoutEngine`]
-//! directly to Yoga with full `YGNodeSetMeasureFunc` -> Rust [`TextMeasurer`] callbacks,
-//! reading directly from `NodeStore` word tables (`Layout`, `TextContent`, `Typography`).
+//! When built with Yoga C++20 sources (from `RN_REACT_COMMON_DIR`, `RN_COMMON_DIR`, or the cache
+//! populated by `scripts/fetch-yoga.sh`), `build.rs` compiles `facebook/yoga` and links
+//! [`YogaLayoutEngine`] directly to `NodeStore` word tables with `TextMeasurer` and
+//! `LeafMeasureHook` callbacks. Without Yoga sources, or on `wasm32` / `NV_DISABLE_YOGA=1`, the
+//! crate still compiles cleanly with [`YogaLayoutEngine::is_available()`] returning `false` and
+//! [`YogaLayoutEngine::new()`] returning [`YogaUnavailableError`].
 //!
-//! When built without `RN_REACT_COMMON_DIR`, the crate still compiles cleanly on every machine
-//! with [`YogaLayoutEngine::is_available()`] returning `false` and [`YogaLayoutEngine::new()`]
-//! returning [`YogaUnavailableError`].
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_engine::Viewport;
+//! use nativeview_layout::StoreLayoutEngine;
+//! use nativeview_layout_yoga::YogaLayoutEngine;
+//! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+//! use nativeview_tables::tables::Layout;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! let child = {
+//!     let mut tx = store.tx();
+//!     let child = tx.create();
+//!     tx.edit::<Layout>(child)
+//!         .width(Length::points(120.0))
+//!         .height(Length::points(40.0));
+//!     tx.set_children(NodeId::ROOT, &[child]);
+//!     tx.commit_into(&mut changes);
+//!     child
+//! };
+//!
+//! if YogaLayoutEngine::is_available() {
+//!     let mut engine = YogaLayoutEngine::new()?;
+//!     engine.sync_changes(&store, &changes);
+//!     engine.compute_layout(
+//!         &store,
+//!         NodeId::ROOT,
+//!         Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 },
+//!     );
+//!     let rect = engine.layout_of(child).expect("child rect");
+//!     assert_eq!((rect.width, rect.height), (120.0, 40.0));
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Platforms & Guides
+//!
+//! Supported on macOS, Linux, Windows, iOS, and Android via `cc` C++20 builds, and in headless
+//! tests. On Web (`wasm32`), `YogaLayoutEngine` compiles in stub mode; use `TaffyStoreLayout`.
+//!
+//! See the guides in `packages/modules/layout-yoga/docs/` (`index.mdx`, `getting-started.mdx`,
+//! `measurement-and-caching.mdx`, and `testing-and-platforms.mdx`).
 
 #[cfg(nv_has_rn_yoga)]
 mod anchor;
@@ -102,6 +144,14 @@ mod unavailable_impl {
             match self._uninhabited {}
         }
 
+        pub fn yoga_node_count(&self) -> usize {
+            match self._uninhabited {}
+        }
+
+        pub fn has_yoga_node(&self, _id: NodeId) -> bool {
+            match self._uninhabited {}
+        }
+
         pub fn has_measure_hook_allocated(&self, _id: NodeId) -> bool {
             match self._uninhabited {}
         }
@@ -169,6 +219,21 @@ mod unavailable_impl {
 pub use real::YogaLayoutEngine;
 #[cfg(not(nv_has_rn_yoga))]
 pub use unavailable_impl::YogaLayoutEngine;
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/measurement-and-caching.mdx")]
+    mod measurement_and_caching {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,112 @@
+---
+title: "Testing & Platforms"
+description: "Test text inputs headlessly with NodeStore, EventBatchBuf, and CountingAlloc; register Web and Skia host systems; and review platform-specific behavior."
+order: 3
+---
+
+# Testing & Platforms
+
+## Headless Testing in `cargo test`
+
+Because `TextInput` is a standard `NodeStore` table and `TextInputEvent` travels through `EventBatchBuf`, you can test field configuration, password/multiline invariants, selection clamping, span encoding, and event decoding in plain `cargo test` without launching a browser or window server.
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{
+    decode_selection_payload, encode_selection_payload, text_input_event, text_input_selection,
+    InputKind, TextInput, TextInputEvent, TextInputEventBufExt, TextSelection,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n)
+            .value("draft")
+            .input_kind(InputKind::Search)
+            .listen(TextInputEvent::Change)
+            .listen(TextInputEvent::SelectionChange);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let row = store.try_row::<TextInput>(node).expect("row");
+    assert!(row.listeners().contains(TextInputEvent::Change));
+    assert!(row.listeners().contains(TextInputEvent::SelectionChange));
+
+    // Round-trip selection payload directly or via EventBatchBuf.
+    let sel = TextSelection::new(0, 5);
+    assert_eq!(decode_selection_payload(&encode_selection_payload(sel)), Some(sel));
+
+    let mut events = EventBatchBuf::new();
+    events.push_selection_change(SurfaceId::ROOT, node, TimestampUs(50), sel);
+    let wire = events.to_wire_bytes();
+    let decoded = EventBatchBuf::decode_wire(&wire).expect("decode");
+    // SAFETY: `decoded` outlives `view`.
+    let view = unsafe { ValidatedEvents::try_from_raw(decoded.as_raw_batch()) }.expect("validate");
+    let ev = view.get(0).expect("event");
+    assert_eq!(text_input_event(&ev), Some(TextInputEvent::SelectionChange));
+    assert_eq!(text_input_selection(&ev), Some(sel));
+}
+```
+
+For pixel-level verification of password masking, multiline sizing, and styled spans without a live OS window, register `TextInputSkiaSystem` on a headless `SkiaBackend` (see `packages/modules/text-input/example/src/desktop.rs`).
+
+## Registering Host Leaves (Web & Skia)
+
+When embedding a custom Web or Skia host shell instead of using the default app runner, register the corresponding table system once during host initialization:
+
+<Tabs default="Web (WASM)">
+  <Tab label="Web (WASM)">
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn register_web_systems(registry: &mut nativeview_web::WebTableRegistry) {
+    registry.register(nativeview_text_input_web::TextInputWebSystem::new());
+}
+```
+  </Tab>
+  <Tab label="Desktop (Skia)">
+```rust,ignore
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia_systems(backend: &mut nativeview_skia::SkiaBackend) {
+    backend.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+}
+```
+  </Tab>
+</Tabs>
+
+## Platform Behavior & Boundaries
+
+### Web (`nativeview-text-input-web`)
+- Renders `<textarea>` when `effective_multiline` is `true`, and `<input>` otherwise.
+- Emits SSR and live DOM attributes for `type`, `placeholder`, `pattern` (single-line), `autocomplete`, `inputmode`, `required`, `readonly`, `minlength`, and `maxlength`.
+- Uses `ImeCompositionGuard` and `InputSyncTracker` to suppress premature `Change` writes during CJK/dead-key composition and cancel composition cleanly on blur.
+
+### Skia (`nativeview-text-input-skia`)
+- Custom-painted using `skia-safe` and `cosmic-text` with no native widget dependency.
+- Renders password bullets (`•`) when `is_password_input` is `true` and skips the picture cache for secure nodes so masked text is never cached.
+- Implements caret/selection geometry, scroll offsets, IME preedit underline, `max_length` clamping, and `A11yEditOp` accessibility hooks.
+
+### Apple (`nv::text_input_apple` & `NativeViewTextInputSwiftUI`)
+- Uses `NSTextField` / `NSSecureTextField` / `NSTextView` on macOS and `UITextField` / `UITextView` on iOS.
+- Maps `AutofillHint` to `UITextContentType` / `NSTextContentType` and `InputMode` to `UIKeyboardType`; renders `TextInputSpans` via `NSAttributedString`.
+- Because `NSRange` does not encode reverse drag direction, Apple hosts report ordered selection ranges (`anchor <= focus`).
+
+### Android (`NvEditText` & Jetpack Compose)
+- **Android Views**: `NvEditText` subclasses `android.widget.EditText`, tracks IME composition via `InputConnection`, enforces `max_length` with `GraphemeLengthFilter`, and applies `TextInputSpans` via `Spannable` spans.
+- **Jetpack Compose**: `NvTextInputComposeComponent` mounts `BasicTextField` with `PasswordVisualTransformation`, Compose 1.8 autofill hints, composition-aware `TextFieldValue` reconciliation, and `SpansVisualTransformation`.
+
+### Windows (`nv::text_input_windows`)
+- Creates a Win32 `EDIT` control with `ES_PASSWORD` (secure single-line) or `ES_MULTILINE`, and automatically upgrades to `RICHEDIT50W` (`CHARFORMAT2W`) when `TextInputSpans` are attached.
+- Handles `WM_IME_*` composition messages and reads selection via `EM_GETSEL` / `EM_EXGETSEL`.
+
+### Linux GTK4 (`nv::text_input_gtk`) & Qt (`nv::text_input_qt`)
+- **GTK4**: mounts `GtkEntry` (single-line) or `GtkTextView` (multiline), connects `GtkIMContext` preedit/commit signals, sets `GtkInputPurpose` and accessible roles (`TEXT_BOX` / `SEARCH_BOX`), and applies spans via Pango attributes / `GtkTextTag`.
+- **Qt**: Widgets leaf uses `QLineEdit` with `QInputMethodEvent` and `QTextLayout` spans; Qt Quick leaf uses a custom `QQuickItem` editor with `inputMethodEvent` and manual `max_length` enforcement.
+
+### Flutter (`nativeview_text_input_flutter` & `nativeview_text_input_dart`)
+- Mounts a live `EditableText` overlay (`NvTextInputFlutterOverlay`) with `obscureText`, `autofillHints`, `keyboardType`, and `NvRichTextEditingController` for spans, plus `NvTextInputTablePainter` for non-interactive painting.

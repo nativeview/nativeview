@@ -1,0 +1,6 @@
+index = "Overview"
+getting-started = "Installation & First Player"
+playback-and-controls = "Playback, Seeking & Controls"
+presentation-and-uri-policy = "Presentation, Fit & URI Policy"
+events-and-capabilities = "Events, Capabilities & Errors"
+testing = "Headless Testing"

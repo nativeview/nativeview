@@ -1,12 +1,54 @@
-//! Semantic native date picker schema (`nv.date_picker`), packed `YYYYMMDD` civil date helpers,
-//! and [`DatePickerEvent`] ABI for [Native View Engine](https://docs.rs/nativeview).
+//! Native date picker primitive (`nv.date_picker`), packed `YYYYMMDD` Gregorian civil date math,
+//! ISO-8601 formatting/parsing, [`DatePickerEvent`] ABI, visual policy defaults, and opt-in
+//! intrinsic layout measurement (`feature = "layout"`) for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-date-picker` is a pure-spec capability module with zero backend or UI-kit
-//! dependencies. It defines the [`DatePicker`] word table (`#[derive(NvTable)]`),
-//! [`DatePickerEvent`] (`Change`), [`DatePickerEventBufExt`], [`policy::DATE_PICKER_POLICY`], and
-//! opt-in `DatePickerMeasureHook` (`feature = "layout"`).
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_date_picker::{
+//!     DatePicker, DatePickerEvent, DatePickerEventBufExt, DatePickerValue,
+//!     date_picker_event_value, format_iso_date, pack_date,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//!
+//! let date = pack_date(2026, 12, 7).expect("valid date");
+//! DatePickerValue {
+//!     value: date,
+//!     min: pack_date(2026, 1, 1).expect("valid min"),
+//!     max: pack_date(2026, 12, 31).expect("valid max"),
+//!     disabled: false,
+//!     placeholder: "YYYY-MM-DD".to_owned(),
+//!     label: "Start date".to_owned(),
+//!     tint: None,
+//! }
+//! .write(&mut tx, node);
+//! tx.edit::<DatePicker>(node).listen(DatePickerEvent::Change);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<DatePicker>(node).expect("date picker row");
+//! let mut buf = [0u8; 10];
+//! assert_eq!(format_iso_date(row.value(), &mut buf), Some("2026-12-07"));
+//!
+//! let mut events = EventBatchBuf::new();
+//! events.push_date_picker_change(SurfaceId::ROOT, node, TimestampUs(100), date);
+//! let validated = events.as_validated();
+//! assert_eq!(date_picker_event_value(&validated.get(0).unwrap()), Some(Some(date)));
+//! ```
+//!
+//! Supported across Web (`<input type="date">`), macOS AppKit (`NSDatePicker`), iOS UIKit
+//! (`UIDatePicker`), SwiftUI (`DatePicker`), Android Views (`DatePickerDialog`), Jetpack Compose
+//! (Material 3 `DatePickerDialog`), Windows (`SysDateTimePick32` / Direct2D), Linux GTK4
+//! (`GtkCalendar`), Qt Widgets (`QDateEdit`) / Qt Quick, Flutter (`showDatePicker`), and Skia.
+//! See the [Date Picker guide](https://nativeview.org/docs/modules/date-picker) for platform details,
+//! bounds clamping, and layout recipes.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
@@ -220,4 +262,10 @@ mod tests {
         assert_eq!(decode_date_payload(20260230), None);
         assert_eq!(decode_date_payload(u32::MAX), None);
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
 }

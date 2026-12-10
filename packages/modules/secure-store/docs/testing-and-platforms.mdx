@@ -1,0 +1,138 @@
+---
+title: "Testing & Platform Caveats"
+description: "Test credential flows headlessly with MemorySecureStore and fault-injecting backends, and understand platform-specific lifecycle, backup, and troubleshooting details."
+order: 3
+---
+
+# Testing & Platform Caveats
+
+## Headless Testing with `MemorySecureStore`
+
+`MemorySecureStore` implements `SecureStoreBackend` with an in-memory `BTreeMap` protected by a `Mutex`. It enforces the same key validation and missing-key rules as the OS hosts without requiring an unlocked keychain or D-Bus session.
+
+```rust
+use std::sync::Arc;
+
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_host_services::ServiceSlotsBuilder;
+use nativeview_secure_store::{
+    box_secure_store_host_ops, DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend,
+    SecureStoreService,
+};
+
+struct SessionManager {
+    store: Arc<dyn SecureStoreBackend>,
+}
+
+impl SessionManager {
+    fn save_refresh_token(&self, user: &str, token: &[u8]) -> Result<(), NvModStatus> {
+        self.store.set("com.example.myapp", user, token)
+    }
+
+    fn sign_out(&self, user: &str) -> Result<bool, NvModStatus> {
+        self.store.delete("com.example.myapp", user)
+    }
+}
+
+// 1. Direct unit test with MemorySecureStore.
+let mem = Arc::new(MemorySecureStore::new());
+let mgr = SessionManager { store: mem.clone() };
+mgr.save_refresh_token("alice", b"rt_abc").unwrap();
+assert_eq!(
+    mem.get("com.example.myapp", "alice").unwrap().as_deref(),
+    Some(&b"rt_abc"[..])
+);
+assert!(mgr.sign_out("alice").unwrap());
+assert_eq!(mem.get("com.example.myapp", "alice").unwrap(), None);
+
+// 2. Integration test through ServiceSlots and DirectSecureStoreClient.
+let slots = ServiceSlotsBuilder::new()
+    .set::<SecureStoreService>(Arc::new(SecureStoreService::new(mem.clone())))
+    .build();
+let svc = slots.get::<SecureStoreService>().unwrap();
+svc.set("com.example.myapp", "bob", b"rt_xyz").unwrap();
+
+let owned_ops = box_secure_store_host_ops(mem);
+let direct = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).unwrap();
+assert_eq!(
+    direct.get("com.example.myapp", "bob").unwrap().as_deref(),
+    Some(&b"rt_xyz"[..])
+);
+```
+
+### Simulating Locked Keychains and Unsupported Hosts
+
+Because `SecureStoreBackend` is a plain Rust trait, you can inject deterministic failures to verify your app's recovery UX (for example, prompting re-authentication on `PermissionDenied`, or confirming `NotFound` normalization through `DirectSecureStoreClient`):
+
+```rust
+use std::sync::Arc;
+
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_secure_store::{
+    box_secure_store_host_ops, DirectSecureStoreClient, SecureStoreBackend,
+};
+
+struct LockedVault;
+
+impl SecureStoreBackend for LockedVault {
+    fn get(&self, _service: &str, _account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+    fn set(&self, _service: &str, _account: &str, _secret: &[u8]) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+    fn delete(&self, _service: &str, _account: &str) -> Result<bool, NvModStatus> {
+        Err(NvModStatus::NotFound)
+    }
+}
+
+let ops = box_secure_store_host_ops(Arc::new(LockedVault));
+let client = DirectSecureStoreClient::from_owned_ops(&ops, SurfaceToken::NULL).unwrap();
+
+assert_eq!(
+    client.get("com.example.myapp", "token"),
+    Err(NvModStatus::PermissionDenied)
+);
+// Contract normalizes NotFound on delete to Ok(false).
+assert_eq!(client.delete("com.example.myapp", "token"), Ok(false));
+```
+
+## Platform-Specific Caveats
+
+<Tabs default="Apple">
+  <Tab label="Apple">
+    - **Cold-boot lock screen (iOS & signed macOS)**: Items use `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Background launches before the user unlocks the device once after a reboot receive `NvModStatus::PermissionDenied` (`errSecInteractionNotAllowed`).
+    - **App uninstall persistence on iOS**: Unlike app sandbox files, iOS Keychain items can survive app uninstallation and reappear if the user reinstalls the app. If you need fresh state on reinstall, store a first-launch sentinel in `nativeview-storage` and clear old Keychain entries when the sentinel is missing.
+    - **Signed vs unsigned macOS binaries**: Signed builds with entitlements read/write the Data Protection Keychain; `get` falls back to `login.keychain-db` on `errSecItemNotFound` or `errSecMissingEntitlement` to support migration, and `delete` purges both stores so migrated secrets cannot resurrect. Unsigned binaries hitting an ACL mismatch on a legacy item fail immediately with `NvModStatus::PermissionDenied` instead of hanging on a SecurityAgent modal.
+  </Tab>
+  <Tab label="Android">
+    - **Uninstall and backup**: Ciphertext files live in `context.noBackupFilesDir/nativeview_secure_store` and the AES-256 key lives in `AndroidKeyStore`. Both are excluded from Android Auto Backup and are removed when the app is uninstalled.
+    - **Keystore unavailability**: On stripped emulators or devices where `AndroidKeyStore` cannot initialize or generate an AES-256-GCM key, operations fail with `NvModStatus::Unsupported`.
+    - **Tampered or corrupted files**: If a file on disk is truncated, modified, or moved to another `(service, account)` hash filename, GCM authentication fails (the filename and AAD bind the key) and `get` returns `NvModStatus::IoError`.
+    - **Unit testing on JVM**: `AndroidSecureStoreHost` accepts an injectable `SecureStoreKeyProvider` and `storeDir` constructor argument so JVM tests can supply an in-memory AES key without an Android emulator.
+  </Tab>
+  <Tab label="Windows">
+    - **2,560-byte cap**: `CredWriteW` enforces `CRED_MAX_CREDENTIAL_BLOB_SIZE` (`2560` bytes). Larger secrets return `NvModStatus::InvalidArg`.
+    - **Persistence**: `CRED_PERSIST_LOCAL_MACHINE` persists across reboots for the current Windows user on that machine and does not roam across domain profiles.
+    - **Key format**: Targets are stored in Credential Manager as `nv:<service>/<account>` with `UserName` set to `<account>`.
+  </Tab>
+  <Tab label="Linux">
+    - **Headless servers and CI**: When neither `DBUS_SESSION_BUS_ADDRESS` nor `$XDG_RUNTIME_DIR/bus` exists, or no `org.freedesktop.secrets` service owns the bus name, every call returns `NvModStatus::Unsupported`.
+    - **Locked keyrings**: If the default collection or item is locked, the core calls `Unlock`. If unlocking requires an interactive prompt that cannot complete automatically, `get`, `set`, and `delete` return `NvModStatus::PermissionDenied`.
+    - **Missing `gio-2.0` at build time**: If `pkg-config` cannot find `gio-2.0` during `cargo build`, the Linux C core is omitted and `NativeSecureStore` returns `NvModStatus::Unsupported` at runtime.
+  </Tab>
+  <Tab label="Web & Dart">
+    - **Web (WASM)**: Always returns `NvModStatus::Unsupported`. Keep secrets on a backend server (for example via `HttpOnly` cookies) rather than storing them in browser storage.
+    - **Dart / Flutter**: `DartSecureStoreHost` defaults to `UnsupportedSecureStoreBackend` (status `-2`) so apps never silently write plaintext secrets. Inject a platform-backed `SecureStoreBackend` in production or `InMemorySecureStoreBackend` in Dart unit tests.
+  </Tab>
+</Tabs>
+
+## Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| `Err(NvModStatus::InvalidArg)` on `set` | Empty `service`/`account`, embedded `\0` byte, or payload `> 2,560` bytes on Windows | Validate keys with `validate_key`, avoid `\0`, and keep payloads `<= 2,560` bytes (or store a 32-byte key + encrypted blob in `nativeview-storage`). |
+| `Err(NvModStatus::PermissionDenied)` on macOS CI | Locked login keychain or ACL mismatch on an unsigned binary | Use `MemorySecureStore` in headless CI tests, or unlock the test keychain before running native integration tests. |
+| `Err(NvModStatus::Unsupported)` on Linux | Built without `gio-2.0` dev headers, or no session D-Bus / Secret Service daemon running | Install `libglib2.0-dev` / `glib2-devel` and rebuild, and ensure `gnome-keyring-daemon` or KWallet is active on the session bus. |
+| `Err(NvModStatus::Unsupported)` on Dart/Flutter | `DartSecureStoreHost` created with default backend | Pass a platform `SecureStoreBackend` implementation to `DartSecureStoreHost(backend: ...)` (or `InMemorySecureStoreBackend` in tests). |
+| `Err(NvModStatus::IoError)` on Android `get` | Keystore key invalidated or ciphertext file corrupted | Delete the corrupted entry with `delete(service, account)` and prompt the user to re-authenticate. |

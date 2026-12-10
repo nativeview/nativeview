@@ -1,0 +1,72 @@
+---
+title: "Document Extract (nativeview-document-extract)"
+description: "Extract UTF-8 text from PDF, DOCX, HTML, RTF, plain text, and raster images with bounded decompression limits and pluggable OCR."
+order: 0
+---
+
+# Document Extract (`nativeview-document-extract`)
+
+`nativeview-document-extract` turns user-supplied documents (PDF, DOCX, HTML, RTF, Markdown, plain text, and raster images) into normalized UTF-8 text with metadata, warnings, and bounded memory limits.
+
+Use it whenever an app needs to index, preview, search, or send document text to a model or form. Pair it with `nativeview-filesystem` to pick files from disk, or with `nativeview-media-picker` and `nativeview-camera` to capture document photos for OCR.
+
+## Quickstart
+
+Add `nativeview-document-extract` to `Cargo.toml` and pass bytes or a file path to `extract_bytes` or `extract_file`:
+
+```rust
+use nativeview_document_extract::{
+    extract_bytes, DocumentKind, ExtractError, ExtractOptions,
+};
+
+fn main() -> Result<(), ExtractError> {
+    let html = b"<h1>Lease Notice</h1><p>Rent: 1,500 &euro; &amp; utilities.</p>";
+    let doc = extract_bytes("notice.html", html, &ExtractOptions::default())?;
+
+    assert_eq!(doc.kind, DocumentKind::Html);
+    assert_eq!(doc.mime, "text/html");
+    assert!(doc.text.contains("Rent: 1,500 € & utilities."));
+    assert!(!doc.truncated);
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Magic-byte format detection**: identifies PDF, DOCX, HTML, RTF, Markdown, plain text (UTF-8, UTF-16 BOM, Windows-1252 fallback), and raster images before falling back to filename extensions.
+- **Pure-Rust extraction across all targets**: plain text, Markdown, HTML, RTF, DOCX (headers, body, footers, and tables), and embedded-text PDFs work without OS bindings or C toolchains.
+- **OS-native PDF and image OCR on Apple**: enabling feature `native` on macOS or iOS delegates PDF extraction to `PDFKit` and automatically runs `Vision` (`VNRecognizeTextRequest`) on scanned PDF pages and images.
+- **Pluggable OCR backend**: implement `DocumentOcrBackend` to plug in custom or cloud OCR on non-Apple targets, or use `MemoryOcrBackend` in tests.
+- **Bounded safety limits**: enforces input byte caps (`max_file_bytes`), UTF-8 output truncation (`max_output_chars`), and ZIP / `FlateDecode` size and compression-ratio limits (`ExtractError::ZipBomb`).
+
+## Supported Platforms
+
+| Platform | Plain Text / HTML / RTF / DOCX | PDF Extraction | Image OCR | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS (10.15+)** | Pure Rust | `PDFKit` + `Vision` OCR (`native`) or pure-Rust embedded text | `Vision` (`native`) or custom `DocumentOcrBackend` | Defaults to `Fast` recognition with language correction; set `NV_DOCUMENT_EXTRACT_APPLE_ACCURATE=1` for `Accurate` |
+| **iOS (13.0+)** | Pure Rust | `PDFKit` + `Vision` OCR (`native`) or pure-Rust embedded text | `Vision` (`native`) or custom `DocumentOcrBackend` | Uses `VNRequestTextRecognitionLevelAccurate` |
+| **Windows** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
+| **Linux** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
+| **Android** | Pure Rust | Pure-Rust embedded text | Custom `DocumentOcrBackend` | No built-in OS OCR leaf yet; `NativeDocumentOcr::is_available()` returns `false` |
+| **Web (WASM)** | Pure Rust (`extract_bytes`) | Pure-Rust embedded text (`extract_bytes`) | Custom `DocumentOcrBackend` | Use `extract_bytes` or `extract_bytes_with_ocr`; leave feature `native` disabled |
+| **Headless / Tests** | Pure Rust | Pure-Rust or `MemoryOcrBackend` | `MemoryOcrBackend` / `NoopOcrBackend` | Deterministic, zero OS framework dependency |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & Extraction"
+    href="/modules/document-extract/getting-started"
+    description="Configure Cargo features, read files or byte buffers, tune ExtractOptions, match ExtractError variants, and wire extracted documents into UI views."
+  />
+  <Card
+    title="Format Pipelines, OCR & Limits"
+    href="/modules/document-extract/pipelines-and-limits"
+    description="Understand magic-byte detection, per-format parsing rules, zip-bomb and decompression bounds, and custom DocumentOcrBackend implementations."
+  />
+  <Card
+    title="Platform Setup & Testing"
+    href="/modules/document-extract/testing-and-platforms"
+    description="Set up Apple native OCR, wasm32 builds, background-thread execution, and deterministic unit tests with MemoryOcrBackend."
+  />
+</Cards>

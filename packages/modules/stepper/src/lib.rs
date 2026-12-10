@@ -1,12 +1,56 @@
-//! Semantic native stepper schema (`nv.stepper`), [`StepperEvent`] ABI, and pure-Rust bounded
-//! stepping math for [Native View Engine](https://docs.rs/nativeview).
+//! Semantic native stepper primitive (`nv.stepper`), [`StepperEvent`] ABI, bounded/wrapping step
+//! math, single-source default theme policy ([`policy::STEPPER_POLICY`]), and opt-in intrinsic
+//! layout measurement (`StepperMeasureHook` behind `feature = "layout"`).
 //!
-//! `nativeview-stepper` is a pure-spec capability module with zero backend or UI-kit dependencies.
-//! It defines the [`Stepper`] word table (`#[derive(NvTable)]`), [`StepperEvent`] (`Change`,
-//! `Commit`), [`StepperEventBufExt`], [`policy::STEPPER_POLICY`], and opt-in `StepperMeasureHook`
-//! (`feature = "layout"`).
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+//! use nativeview_stepper::{
+//!     Stepper, StepperEvent, StepperEventBufExt, StepperValue, step_stepper_value,
+//!     stepper_event_value,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//!
+//! StepperValue {
+//!     value: 2.0,
+//!     min: 0.0,
+//!     max: 10.0,
+//!     step: 1.0,
+//!     wraps: false,
+//!     disabled: false,
+//!     label: "Quantity".to_owned(),
+//!     tint: None,
+//! }
+//! .write(&mut tx, node);
+//! tx.edit::<Stepper>(node).listen(StepperEvent::Change);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<Stepper>(node).expect("stepper row");
+//! let next = step_stepper_value(row.value(), row.min(), row.max(), row.step(), row.wraps(), 1)
+//!     .expect("stepped value");
+//! assert_eq!(next, 3.0);
+//!
+//! let mut events = EventBatchBuf::new();
+//! events.push_stepper_change(SurfaceId::ROOT, node, TimestampUs(100), next);
+//! let validated = events.as_validated();
+//! assert_eq!(
+//!     stepper_event_value(&validated.get(0).unwrap()),
+//!     Some((StepperEvent::Change, 3.0))
+//! );
+//! ```
+//!
+//! # Platform Support & Guides
+//!
+//! Host adapters cover macOS (`NSStepper`), iOS/visionOS (`UIStepper`), SwiftUI, Web/SSR, Skia,
+//! Windows (Win32 + Direct2D), GTK4, Qt Widgets/Quick, Android Views, Jetpack Compose, Flutter,
+//! and headless Rust tests. See `docs/index.mdx` for full guides, recipes, and platform details.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
@@ -127,6 +171,12 @@ impl StepperEventBufExt for EventBatchBuf {
 const _: () = assert!(Stepper::DESC.key.0 == Key64::of("nv.stepper").0);
 const _: () = assert!(Stepper::DESC.fields.len() == 8);
 const _: () = assert!(core::mem::size_of::<StepperEvent>() == 1);
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
+}
 
 #[cfg(test)]
 mod tests {

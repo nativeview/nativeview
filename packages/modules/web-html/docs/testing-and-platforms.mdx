@@ -1,0 +1,114 @@
+---
+title: "Testing & Platform Scope"
+description: "Test nativeview-web-html headless with NodeStore and wire codecs, verify SSR and pre-hydration replay with WebBackend, and understand non-web host behavior."
+order: 3
+---
+
+# Testing & Platform Scope
+
+## Headless `NodeStore` & Wire Round-Trip Tests
+
+Every `nativeview-web-html` table is a standard `NodeStore` schema with `flags = "publish"`, so you can test state transitions, `DataAttrList` validation, `HtmlFormEvent` encoding, and wire replication on any host without a browser or DOM.
+
+```rust
+use nativeview_store::wire::{WireDecoder, WireEncoder};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{register_web_html_tables, StreamBoundary, StreamSlotRole};
+
+fn main() {
+    register_web_html_tables();
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let slot = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<StreamBoundary>(n)
+            .stream_slot("feed")
+            .suspense("susp-feed")
+            .slot_role(Some(StreamSlotRole::Output));
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut enc = WireEncoder::default();
+    let mut frame = Vec::new();
+    enc.encode(&src, &changes, &mut frame);
+
+    let mut replica = NodeStore::replica();
+    let mut dec = WireDecoder::default();
+    let mut rtx = replica.tx();
+    dec.apply(&mut rtx, &frame).expect("decode StreamBoundary frame");
+    rtx.commit_into(&mut ChangeSet::default());
+
+    let row = replica
+        .try_row::<StreamBoundary>(slot)
+        .expect("replicated StreamBoundary row");
+    assert_eq!(row.stream_slot(), "feed");
+    assert_eq!(row.suspense(), "susp-feed");
+    assert_eq!(row.slot_role(), Some(StreamSlotRole::Output));
+}
+```
+
+## SSR & Pre-Hydration Replay Tests (`nativeview-web-html-web`)
+
+Add `nativeview-backend-web` (with `features = ["ssr"]`), `nativeview-engine`, and `nativeview-web-html-web` as `dev-dependencies` in your web or SSR crate to assert exact SSR HTML, live realized attributes, unsafe URL stripping, and pre-hydration `<form>` submission replay in ordinary `cargo test` runs:
+
+```rust,ignore
+use nativeview_backend_web::{CapturedPreHydrationEvent, WebBackend};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_html::{html_form_event, FormMethod, HtmlForm, HtmlFormEvent};
+use nativeview_web_html_web::register_web_html_systems;
+
+fn assert_ssr_and_submit_replay() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let form = {
+        let mut tx = store.tx();
+        let f = tx.create();
+        tx.set_children(NodeId::ROOT, &[f]);
+        tx.edit::<HtmlForm>(f)
+            .action("/api/save")
+            .method(Some(FormMethod::Post))
+            .listen(HtmlFormEvent::Submit);
+        tx.commit_into(&mut changes);
+        f
+    };
+
+    let mut server = WebBackend::new();
+    register_web_html_systems(server.table_registry_mut());
+    server.commit(&store, &changes).expect("server commit");
+    let ssr = server.render_ssr(&store);
+    assert!(ssr.html.contains("<form "));
+    assert!(ssr.html.contains(r#"action="/api/save""#));
+
+    let mut client = WebBackend::hydrate_from_ssr(&ssr);
+    register_web_html_systems(client.table_registry_mut());
+    client.queue_pre_hydration_events(vec![CapturedPreHydrationEvent::Submit {
+        node_id: form,
+        value: "payload".into(),
+        age_ms: 10,
+    }]);
+    client.commit(&store, &changes).expect("client hydrate");
+
+    let mut events = nativeview_abi::EventBatchBuf::new();
+    client.drain_events(&mut events);
+    let ev = events.as_validated().get(0).expect("replayed submit");
+    assert_eq!(html_form_event(&ev), Some(HtmlFormEvent::Submit));
+    assert_eq!(ev.text(), "payload");
+}
+```
+
+## Live Browser WASM Tests
+
+For browser-only behaviors — native `<dialog>` `showModal()`, `:modal` / `::backdrop`, `[popover]` top-layer transitions, `emulated_light_dismiss_count()`, and real DOM `submit` delegation — run `wasm-bindgen-test` in headless Chrome. See `packages/modules/web-html/example/tests/wasm_browser.rs` for a full live-DOM test mounting a reactive showcase via `start_surface_app_with_mode` and `register_web_html_systems`.
+
+## Platform Scope & Non-Web Hosts
+
+`nativeview-web-html` intentionally ships a Web leaf (`nativeview-web-html-web`) and no Apple, Android, Windows, Linux, Skia, or Flutter host bindings:
+
+- **Cross-platform UI crates**: You can depend on `nativeview-web-html` unconditionally in shared view crates without `#[cfg(target_arch = "wasm32")]` guards around table writes. Non-web renderers do not register `WebTableSystem` plugins and simply ignore the sparse HTML5 rows.
+- **Native overlays & forms**: When building an app that targets both Web and native hosts, drive shared open/modal/scrim state through `nativeview-tables`'s `Overlay` and `Accessibility` tables; `HtmlSemanticsWebSystem` reads those tables automatically on Web while native hosts render them with native sheets, dialogs, and popovers.
+- **WASM-only runtime APIs**: `nativeview_web_html_web::emulated_light_dismiss_count()` is gated on `#[cfg(target_arch = "wasm32")]`; `register_web_html_systems`, all 8 `*WebSystem` plugins, and `ClientRect` compile on all targets for SSR and headless tests.

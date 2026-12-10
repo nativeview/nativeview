@@ -1,63 +1,56 @@
-//! Cross-platform tactile haptic feedback capability for **Native View Engine**.
+//! Cross-platform tactile haptic feedback for **Native View Engine**.
 //!
-//! `nativeview-haptics` provides both **imperative** haptic playback (lock-free
-//! [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch, wire-free Direct-FFI C-ABI
-//! [`DirectHapticsClient`] / [`NvModHapticsHostOps`], deterministic [`MemoryHaptics`], and opt-in
-//! OS `NativeHaptics`) and **declarative** node haptics via a compact 1-word sparse [`Haptic`]
-//! (`nv.haptic`) table dispatched pre-event with zero heap allocations.
-//!
-//! Most applications access haptics through the [`nativeview`](https://crates.io/crates/nativeview)
-//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-haptics` directly when building
-//! custom hosts or platform adapters.
-//!
-//! ![Platform Host Capability Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+//! `nativeview-haptics` provides declarative node haptics (`NodeHapticExt` / [`Haptic`]) that fire
+//! pre-dispatch with zero steady-state allocations, imperative playback and batching
+//! ([`HapticsBackend`] / [`DirectHapticsClient`] / [`HapticsBatch`]), and deterministic in-memory
+//! recording ([`MemoryHaptics`]) for headless tests.
 //!
 //! ## Quick Start
 //!
-//! Record and assert haptic triggers deterministically with [`MemoryHaptics`], or pack multi-trigger
-//! declarative haptics into a single 4-byte [`HapticValue`]:
-//!
 //! ```rust
 //! use nativeview_haptics::{
-//!     HapticTrigger, HapticValue, HapticsBackend, ImpactStyle, MemoryHaptics, PressHaptic,
-//!     RecordedHaptic,
+//!     HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic, RecordedHaptic,
 //! };
 //!
 //! let haptics = MemoryHaptics::new();
-//! PressHaptic::Impact(ImpactStyle::Medium).play_on(&haptics).expect("impact");
+//! haptics.impact(ImpactStyle::Medium).expect("impact");
+//! haptics.notification(NotificationHaptic::Success).expect("notification");
 //! haptics.selection().expect("selection");
 //!
 //! assert_eq!(
 //!     haptics.log(),
 //!     vec![
 //!         RecordedHaptic::Impact(ImpactStyle::Medium),
+//!         RecordedHaptic::Notification(NotificationHaptic::Success),
 //!         RecordedHaptic::Selection,
 //!     ],
 //! );
-//!
-//! // Pack up to four interaction triggers into one 4-byte `nv.haptic` word:
-//! let row = HapticValue::single(HapticTrigger::PressActivate, PressHaptic::Selection)
-//!     .with_trigger(HapticTrigger::LongPress, Some(PressHaptic::LongPress));
-//! assert_eq!(row.trigger(HapticTrigger::PressActivate), Some(PressHaptic::Selection));
-//! assert_eq!(row.trigger(HapticTrigger::LongPress), Some(PressHaptic::LongPress));
 //! ```
+//!
+//! ## Platforms
+//!
+//! - **iOS / macOS / watchOS:** `UIFeedbackGenerator` (iOS), `NSHapticFeedbackManager` (macOS Force Touch), and `WKInterfaceDevice` (watchOS).
+//! - **Android & Jetpack Compose:** `LocalHapticFeedback`, `View.performHapticFeedback` (no `VIBRATE` permission required), and `VibratorManager` / `Vibrator` fallback.
+//! - **Windows:** `Windows.Devices.Haptics.SimpleHapticsController` (haptic touchpads and Windows Ink pens).
+//! - **Web:** `navigator.vibrate` PWM patterns on Android/Chromium, plus a lazy `<input type="checkbox" switch>` trusted-tap overlay on iOS 17.4+ Safari (`nativeview-haptics-web`).
+//! - **Linux:** Returns [`NvModStatus::Unsupported`] honestly; declarative triggers swallow it silently.
+//! - **Headless / Tests:** [`MemoryHaptics`] records all triggers on every target.
 //!
 //! ## Feature Flags
 //!
 //! | Feature | Default | Enables |
 //! | :--- | :---: | :--- |
-//! | `spec` | Yes | C-ABI spec types, [`HapticsBackend`], [`DirectHapticsClient`], [`Haptic`] table, [`MemoryHaptics`] |
-//! | `native` | No | OS-native `native::NativeHaptics` (macOS/iOS Core Haptics / AppKit, Windows `SimpleHapticsController`) |
-//! | `runtime` | No | `press::HapticPressInterceptor` and `press::install_haptics_runtime` for `SurfaceRuntime` |
-//! | `view` | No | Declarative `view_ext::NodeHapticExt` (`.haptic(...)`, `.haptic_on(...)`) for `nativeview-view` |
+//! | `spec` | Yes | [`HapticsBackend`], [`DirectHapticsClient`], [`HapticsBatch`], [`Haptic`] table, [`MemoryHaptics`] |
+//! | `view` | No | `NodeHapticExt` (`.haptic`, `.haptic_on`, `.haptic_down`, `.haptic_long_press`, `.haptic_snap`) and automatic `ReactiveSurface` pre-dispatch |
+//! | `runtime` | No | `HapticPressInterceptor` and `install_haptics_runtime` for `SurfaceRuntime` |
+//! | `native` | No | `NativeHaptics` OS backend (keep disabled in dynamically loaded app crates) |
 //!
-//! ## Key Types
+//! ## Guides
 //!
-//! - [`HapticsBackend`] / [`DirectHapticsClient`] — Core playback trait and Direct-FFI client (`NV_MOD_HAPTICS_SERVICE_ID`).
-//! - [`MemoryHaptics`] / [`RecordedHaptic`] — Deterministic in-memory backend for headless tests.
-//! - [`Haptic`] / [`HapticValue`] / [`PressHaptic`] / [`HapticTrigger`] — 1-word sparse declarative haptics table.
-//! - [`dispatch_haptic_event`] — Zero-allocation pre-dispatch rule shared across all platform hosts.
-//! - [`policy`] — Single-source web PWM vibration timing patterns (`HAPTICS_WEB_POLICY`).
+//! See the colocated guides in `packages/modules/haptics/docs/`:
+//! - [Overview](https://nativeview.org/docs/modules/haptics)
+//! - [Getting Started](https://nativeview.org/docs/modules/haptics/getting-started)
+//! - [Testing & Platform Behavior](https://nativeview.org/docs/modules/haptics/testing-and-platforms)
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -230,5 +223,17 @@ impl HapticsBackend for MemoryHaptics {
             Ok(())
         })
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }
 

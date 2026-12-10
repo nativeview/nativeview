@@ -1,0 +1,92 @@
+---
+title: "Testing & Platforms"
+description: "Write headless unit tests with MemoryStorage, understand desktop, mobile, and Web localStorage behavior, and troubleshoot common storage errors."
+order: 3
+---
+
+# Testing & Platforms
+
+This guide covers testing storage-backed code without touching disk, platform-specific persistence behavior across native and browser targets, and common troubleshooting scenarios.
+
+## Headless Unit and Integration Testing
+
+Program your repositories and services against `StorageBackend` (via generics or `&dyn StorageBackend`). In production, pass `NativeStorage::with_root_dir(...)` on native targets or `BrowserStorage::new()` on Web; in tests, pass `MemoryStorage::new()` so tests run in parallel with zero filesystem cleanup:
+
+```rust
+use nativeview_storage::{MemoryStorage, StorageBackend, StorageError};
+
+struct SessionRepo<B: StorageBackend> {
+    backend: B,
+}
+
+impl<B: StorageBackend> SessionRepo<B> {
+    fn new(backend: B) -> Self {
+        Self { backend }
+    }
+
+    fn save_draft(&self, id: &str, body: &[u8]) -> Result<(), StorageError> {
+        let key = format!("draft:{id}");
+        self.backend.put("editor", key.as_bytes(), body)
+    }
+
+    fn load_draft(&self, id: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        let key = format!("draft:{id}");
+        self.backend.get("editor", key.as_bytes())
+    }
+
+    fn list_draft_count(&self) -> Result<usize, StorageError> {
+        Ok(self.backend.scan_prefix("editor", b"draft:", 100)?.len())
+    }
+}
+
+let repo = SessionRepo::new(MemoryStorage::new());
+repo.save_draft("001", b"Hello world")?;
+repo.save_draft("002", b"Second draft")?;
+
+assert_eq!(
+    repo.load_draft("001")?.as_deref(),
+    Some(b"Hello world".as_slice())
+);
+assert_eq!(repo.list_draft_count()?, 2);
+# Ok::<(), StorageError>(())
+```
+
+For single-file WAL tests that need to inspect log growth or simulate torn tails without touching the filesystem, use `KvStore::in_memory()` together with `memory_log_bytes()` and `KvStore::open_from_memory_log`.
+
+## Platform Behavior and Caveats
+
+### Desktop and Mobile (iOS, macOS, Android, Windows, Linux)
+
+- **File layout:** `NativeStorage::with_root_dir(dir)` and `KvStoreManager::with_root_dir(dir)` store each namespace at `<dir>/<namespace>.nv-wal` and create missing parent directories automatically.
+- **Directory choice:** Point `with_root_dir` at an OS-appropriate writable app-data directory (for example, `Application Support` on macOS/iOS, `Context.filesDir` on Android, `%LOCALAPPDATA%` on Windows, or `$XDG_DATA_HOME` on Linux). Avoid writing into read-only app bundles or temporary cache directories that the OS may purge unexpectedly.
+- **Durability and compaction:** Each mutating commit calls `sync_data()`; initial file creation and compaction sync the parent directory on Unix. See [Compaction](/modules/storage/batches-scans-and-compaction) for how on-disk log replacement handles file handles on Windows and POSIX.
+- **Single-process ownership:** `NativeStorage` synchronizes threads within one process via a single internal mutex (see [Getting Started](/modules/storage/getting-started)), but `.nv-wal` files do not coordinate concurrent writes from multiple OS processes. Open a given store directory from only one process at a time.
+
+### Web (`nativeview-storage-web`)
+
+`BrowserStorage` in `nativeview-storage-web` implements `StorageBackend` over `window.localStorage` on `wasm32`, and over `MemoryKeyValueDriver` on native targets so host tests exercise the exact key/value codec:
+
+- **Origin isolation and key prefix:** Entries are scoped to the page's origin under the default prefix `"nv:kv:v1:"` (customizable via `BrowserStorage::with_prefix`). Keys are lowercase-hex-encoded so `scan_prefix` preserves exact raw-byte lexicographical order.
+- **Quota and size overhead:** Browsers typically enforce a ~5 MiB per-origin `localStorage` quota. Values are stored as `v1:<base64>`, which adds ~33% size overhead, and hex-encoded keys double the key byte length. Writes that exceed the browser limit return `StorageError::QuotaExceeded`.
+- **Availability:** Private browsing modes, sandboxed iframes, or headless/SSR workers where `window.localStorage` is absent or throws `SecurityError` return `StorageError::Unavailable`.
+- **Batch rollback:** `commit_batch` validates and coalesces operations last-write-wins, applies deletes before puts to free quota first, and rolls back applied keys if a subsequent `setItem` fails.
+- **Compaction:** Because `localStorage` stores only current key/value pairs, `compact()` is a no-op that returns the current live key count and byte total (`bytes_before == bytes_after`).
+- **Fault injection in host tests:** Use `nativeview_storage_web`'s `LocalStorageBackend::with_driver`, `MemoryKeyValueDriver::with_quota_bytes`, and `MemoryKeyValueDriver::set_unavailable(Some(...))` to test `QuotaExceeded` and `Unavailable` handling deterministically on native targets.
+
+### Native Host Bindings
+
+Apps hosting NativeView UI from non-Rust languages can use the matching host bindings in `packages/modules/storage/`. Note that the Direct-FFI surface (`StorageDirectClient` / `StorageBatch`) exposes `get`, `put`, and `delete` only — it does not expose `scan_prefix` or `compact`.
+
+| Host Language | Package / Entry Point | Notes |
+| :--- | :--- | :--- |
+| **Swift (iOS / macOS)** | `NativeViewStorageApple` (`AppleStorageHost`, `AppleFileStorageHost`) and `NativeViewStorageDirect` | `AppleStorageHost` backs `StorageStore` with `UserDefaults(suiteName:)` scoped strictly to its persistent domain; `AppleFileStorageHost` stores atomic SHA-256 hash-keyed `.rec` files under a root directory. `NativeViewStorageDirect` provides the generated Direct-FFI Swift bindings (`HybridStorageSpec`) and conforms both Apple hosts to `HybridStorageSpec`. |
+| **Kotlin (Android)** | `io.github.nativeview.storage` (`AndroidStorageHost`) | Backs `StorageStore` with `SharedPreferences` (`MODE_PRIVATE`), synchronous `commit()`, and `v1:<base64>` binary payloads. |
+| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `nv::hybrid::StorageBatch` (`get`/`put`/`delete`) over the Rust WAL. |
+| **Dart / Flutter** | `package:nativeview_storage_dart/nativeview_storage_dart.dart` and `web.dart` | Direct-FFI client (`StorageDirectClient`, `StorageBatch`, `StorageStore`) on native targets, plus pure-Dart `InMemoryStorageStore` for Web. |
+
+## Gotchas and Troubleshooting
+
+- **`StorageError::InvalidArg` on open or write:** Review the namespace, key, value, and batch validation limits in [Getting Started](/modules/storage/getting-started) (non-empty keys up to `MAX_KEY_LEN`, ASCII namespaces without path traversal or Windows reserved names).
+- **`StorageError::QuotaExceeded` on Web:** Evict stale cache keys (for example via `scan_prefix` + `commit_batch` deletes) or move large payloads out of `localStorage`. Remember that base64 encoding expands values by ~33%.
+- **`StorageError::Unavailable` on Web:** Catch `Unavailable` during startup and fall back to `MemoryStorage::new()` so your app still works in restricted iframes or private browsing sessions.
+- **`StorageError::Corrupt` on reopen:** A torn write at EOF is repaired automatically (`recovered_torn_tail == true`). `Corrupt` means the file header or a mid-log frame failed validation; back up or quarantine the file before recreating the store from fresh state or server sync.

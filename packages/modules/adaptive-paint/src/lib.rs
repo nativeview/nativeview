@@ -1,25 +1,16 @@
-//! OS-native adaptive system colors and custom Light/Dark color pairs for **Native View Engine**.
+//! OS-native adaptive system colors, semantic tone hints, and custom Light/Dark color pairs for
+//! **Native View Engine**.
 //!
-//! `nativeview-adaptive-paint` defines the sparse 4-word [`AdaptivePaint`] (`nv.adaptive_paint`)
-//! table, semantic [`SystemColor`] OS roles, coarse [`SemanticTone`] hints, and the ergonomic
-//! [`AdaptiveColor`] / [`AdaptivePaintSpec`] types. Nodes using plain fixed RGBA colors pay
-//! **zero** `AdaptivePaint` row overhead.
-//!
-//! Most applications access adaptive styling via the [`nativeview`](https://crates.io/crates/nativeview)
-//! umbrella crate (`features = ["ui"]`), or enable this crate's `style` / `view` features directly.
+//! `nativeview-adaptive-paint` provides semantic [`SystemColor`] roles, coarse [`SemanticTone`]
+//! hints, and [`AdaptiveColor`] / [`AdaptivePaintSpec`] values backed by the sparse
+//! [`AdaptivePaint`] table. Nodes using plain fixed RGBA colors attach no `AdaptivePaint` row.
+//! Most applications access these APIs via the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["ui"]`), or depend on this crate directly with optional `style`
+//! and `view` features.
 //!
 //! ![nativeview-adaptive-paint System Colors and Light/Dark Pairs](https://nativeview.org/assets/docs/module-adaptive-paint.svg)
 //!
-//! ## Platform Color Precedence
-//!
-//! 1. `*_system != SystemColor::None` — resolved natively by the OS host (SwiftUI `Color.*`,
-//!    Android Material You `@android:color/system_*`, Windows Adaptive Cards / WinUI).
-//! 2. `dark_*` is `Some` — custom Light/Dark pair (Light in `Visual` / `Typography`, Dark in `AdaptivePaint`).
-//! 3. Otherwise — fixed `Visual` / `Typography` RGBA.
-//!
 //! ## Quick Start
-//!
-//! Construct system roles, custom Light/Dark pairs, or fixed colors and attach them to `NodeStore`:
 //!
 //! ```rust
 //! use nativeview_abi::ColorRgba;
@@ -28,42 +19,50 @@
 //! };
 //! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 //!
-//! // System role with automatic Light/Dark fallbacks for downlevel renderers:
-//! let surface = AdaptiveColor::system(SystemColor::SurfaceElevated);
-//! let (light, adaptive) = surface.split();
-//! assert_eq!(light, ColorRgba::rgb(255, 255, 255));
-//! assert!(adaptive.is_some());
+//! fn main() {
+//!     let surface = AdaptiveColor::system(SystemColor::SurfaceElevated);
+//!     let (light, adaptive) = surface.split();
+//!     assert_eq!(light, ColorRgba::rgb(255, 255, 255));
+//!     assert!(adaptive.is_some());
 //!
-//! // Custom Light/Dark pair stored in a 16-byte sparse `AdaptivePaint` row:
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let node = tx.create();
-//! tx.set_children(NodeId::ROOT, &[node]);
-//! tx.edit::<AdaptivePaint>(node)
-//!     .bg_system(SystemColor::SurfaceBase)
-//!     .bg_tone(SemanticTone::Emphasis)
-//!     .dark_bg(Some(Rgba::rgb(24, 24, 27)));
-//! tx.commit_into(&mut ChangeSet::default());
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!     tx.edit::<AdaptivePaint>(node)
+//!         .bg_system(SystemColor::SurfaceBase)
+//!         .bg_tone(SemanticTone::Emphasis)
+//!         .dark_bg(Some(Rgba::rgb(24, 24, 27)));
+//!     tx.commit_into(&mut ChangeSet::default());
 //!
-//! let row = store.try_row::<AdaptivePaint>(node).expect("adaptive row");
-//! assert_eq!(row.bg_system(), SystemColor::SurfaceBase);
+//!     let row = store.try_row::<AdaptivePaint>(node).expect("adaptive row");
+//!     assert_eq!(row.bg_system(), SystemColor::SurfaceBase);
+//! }
 //! ```
+//!
+//! ## Platform Summary
+//!
+//! - **Rust (Desktop, Mobile, `wasm32`)**: Core `AdaptivePaint` table, `SystemColor`,
+//!   `SemanticTone`, `AdaptiveColor`, and optional `TypedStyle` (`style`) / `view` (`view`)
+//!   integrations.
+//! - **Apple (Swift 6)**, **Android (Java/Kotlin)**, **Windows (C/C++20 & Adaptive Cards)**, and
+//!   **Dart / Flutter**: Generated table bindings and 3-tier precedence helpers (`SystemColor` >
+//!   `dark_*` pair > fixed RGBA).
 //!
 //! ## Feature Flags
 //!
 //! | Feature | Enables | Key Items |
 //! | :--- | :--- | :--- |
-//! | *(default)* | Pure `nv.adaptive_paint` table, [`SystemColor`], [`SemanticTone`], [`AdaptiveColor`], [`AdaptivePaintSpec`] | Crate root |
-//! | `style` | `TypedStyle` extension trait for `.bg_adaptive(...)`, `.color_adaptive(...)`, `.border_adaptive(...)` | `typed_style_ext::TypedStyleAdaptiveExt` |
+//! | *(default)* | [`AdaptivePaint`], [`SystemColor`], [`SemanticTone`], [`AdaptiveColor`], [`AdaptivePaintSpec`] | Crate root |
+//! | `style` | `TypedStyle` extension trait (`.bg_adaptive`, `.color_adaptive`, `.border_adaptive`) | `typed_style_ext::TypedStyleAdaptiveExt` |
 //! | `view` | Standalone `Modifier`s and `Node`/`LeafNode`/`TextView` builders (implies `style`) | `view_ext::{AdaptiveNodeExt, adaptive_bg, adaptive_color, adaptive_border_color}` |
 //!
-//! ## Key Types
+//! ## Guides
 //!
-//! - [`AdaptivePaint`] / [`AdaptivePaintValue`] — Sparse 4-word (16 B) `nv.adaptive_paint` table.
-//! - [`SystemColor`] — Cross-platform semantic OS color roles (`Surface*`, `Label*`, `Border*`, `Accent`, status tones).
-//! - [`SemanticTone`] — Coarse tone hints for platforms like Windows Adaptive Cards.
-//! - [`AdaptiveColor`] — Unified fixed RGBA, custom Light/Dark pair, or OS system color value.
-//! - [`AdaptivePaintSpec`] — In-memory style specification attached to `TypedStyle` (with `feature = "style"`).
+//! Full guides, platform tables, and recipes live in `packages/modules/adaptive-paint/docs/`:
+//!
+//! - [Overview & Platform Guide](https://github.com/nativeview/nativeview/blob/main/packages/modules/adaptive-paint/docs/index.mdx)
+//! - [TypedStyle & View Modifiers](https://github.com/nativeview/nativeview/blob/main/packages/modules/adaptive-paint/docs/style-and-view.mdx)
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -468,6 +467,16 @@ impl AdaptivePaintValue {
     pub const fn has_border(&self) -> bool {
         !matches!(self.border_system, SystemColor::None) || self.dark_border.is_some()
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[cfg(feature = "view")]
+    #[doc = include_str!("../docs/style-and-view.mdx")]
+    mod style_and_view {}
 }
 
 #[cfg(test)]

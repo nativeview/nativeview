@@ -1,0 +1,99 @@
+---
+title: "Filesystem (nativeview-filesystem)"
+description: "OS standard directories, asynchronous native open/save/folder pickers, and sandboxed nv-path:// asset loading for Native View Engine."
+order: 0
+---
+
+# Filesystem (`nativeview-filesystem`)
+
+`nativeview-filesystem` gives your app three things across operating systems: well-known OS directory paths (`Data`, `Cache`, `Config`, `Temp`, `Documents`, `Downloads`), non-blocking native open/save/folder picker dialogs, and sandboxed `nv-path://` asset loading under your app's own standard directories.
+
+## When to Use `nativeview-filesystem`
+
+- **Use `nativeview-filesystem`** when you need OS standard directory locations, native file or folder open/save dialogs, or `nv-path://` asset loading from app-owned directories. Once you have a path, read and write files with `std::fs` (or Android's `ContentResolver` for SAF `content://` URIs).
+- **Use `nativeview-storage`** for key-value preferences, structured settings, or local persistent records instead of managing files by hand.
+- **Use `nativeview-resources`** (`AssetSourceChain`) for bundled static assets (`asset://`, `data://`). Combine it with `StandardPathAssetSource` from this crate when you also want `nv-path://` to read files stored in your app's data, cache, or temp folders.
+- **Use `nativeview-media-picker`** when selecting photos or videos from the OS photo library or capturing camera media without broad library permissions.
+
+## Quickstart
+
+Resolve a standard directory and invoke a file picker using `MemoryFilesystem` (swap in `DirectFilesystemClient` or `NativeFilesystem` in a live app):
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_filesystem::{
+    FileFilter, FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend,
+    MemoryFilesystem, StandardPathKind,
+};
+
+fn main() {
+    let fs = MemoryFilesystem::new();
+
+    // 1. Resolve a standard directory category.
+    let docs_dir = fs.standard_path(StandardPathKind::Documents).unwrap();
+    assert_eq!(docs_dir, "/mem/documents");
+
+    // 2. Open a file picker without blocking the UI thread.
+    let picked = Arc::new(Mutex::new(Vec::new()));
+    let picked_out = Arc::clone(&picked);
+    fs.pick_files(
+        FilePickerOptions {
+            title: Some("Open Project".into()),
+            initial_dir: Some(docs_dir),
+            filters: vec![FileFilter::new("Documents", ["txt", "md"])],
+            allow_multiple: true,
+            pick_directories: false,
+        },
+        Box::new(move |result| {
+            if let Ok(paths) = result {
+                *picked_out.lock().unwrap() = paths;
+            }
+        }),
+    );
+
+    assert_eq!(*picked.lock().unwrap(), vec!["/mem/documents/sample.txt"]);
+}
+```
+
+## Capabilities
+
+- **Six standard directory categories** (`StandardPathKind`): `Data`, `Cache`, `Config`, `Temp`, `Documents`, and `Downloads`.
+- **Non-blocking native file dialogs**: `pick_files` (single file, multi-file, or folder selection with extension filters) and `save_file` (with default filename, initial directory, and filters), plus programmatic cancellation on async hosts.
+- **Sandboxed `nv-path://` asset source**: `StandardPathAssetSource` and `register_standard_path_assets` serve files under `<OS dir>/<app_dir>/<rel>` with percent-decoding, path-traversal and symlink-escape rejection, regular-file checks, and a byte-size limit.
+- **Headless testing backend**: `MemoryFilesystem` provides deterministic paths and configurable picker results with no OS dialogs or disk side effects.
+
+## Supported Platforms & Host Bindings
+
+Calls that a platform or host configuration cannot satisfy return `NvModStatus::Unsupported` (or `ServiceError::Unsupported` from `native_standard_path`).
+
+| Platform / Host | Standard Paths | Open / Folder Picker | Save Dialog | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **macOS** (`AppleFilesystemHost`, `NativeFilesystem`) | `NSFileManager` & `NSTemporaryDirectory` (all 6) | `NSOpenPanel` (files, multi-select, folders, `UTType` filters) | `NSSavePanel` | Sheet-modal when given a visible `NSWindow`, panel otherwise. |
+| **iOS** (`AppleFilesystemHost`) | `NSFileManager` (`Data`, `Cache`, `Config`, `Temp`, `Documents`); `Downloads` is `Unsupported` | `UIDocumentPickerViewController` (`asCopy: YES` for files; `UTTypeFolder` for folders) | `UIDocumentPickerViewController` (export copy) | `NativeFilesystem` (sync Rust core) returns `Unsupported` for pickers on iOS; use `AppleFilesystemHost`. |
+| **Android** (`AndroidFilesystemHost`) | `Context` (`filesDir`, `cacheDir`, `getExternalFilesDir`) | SAF `OpenDocument` / `OpenMultipleDocuments` / `OpenDocumentTree` | SAF `ACTION_CREATE_DOCUMENT` | Requires `ActivityDocumentPickerDelegate` registered in `onCreate`. Pickers return `content://` URIs. |
+| **Windows** (`WinFilesystemHost`, `NativeFilesystem`) | `SHGetKnownFolderPath` & `GetTempPathW` (all 6) | COM STA `IFileOpenDialog` | COM STA `IFileSaveDialog` | Automatically runs on an STA worker thread if called from MTA. |
+| **Linux** (`LinuxFilesystemHost`, `NativeFilesystem`) | XDG Base Dirs + `user-dirs.dirs` (all 6) | `org.freedesktop.portal.FileChooser` (`OpenFile`) via GIO | `org.freedesktop.portal.FileChooser` (`SaveFile`) via GIO | Without `gio-2.0` at build time, `NativeFilesystem` falls back to pure-Rust XDG paths and returns `Unsupported` for pickers. |
+| **Linux GTK4 / Qt** (`GtkFilesystemHost`, `QtFilesystemHost`) | XDG / `QStandardPaths` (all 6) | `GtkFileDialog` (GTK 4.10+) / `QFileDialog` | `GtkFileDialog` / `QFileDialog` | C++ host leaves bound to a `GtkWindow` or `QWidget` parent. |
+| **Dart / Flutter** (`DartFilesystemHost`) | `dart:io` OS conventions on desktop/iOS; `StandardPathResolver` required on Android | Pluggable `FilePickerDelegate` (`Unsupported` until attached) | Pluggable `FilePickerDelegate` | Also exposes sync `dart:io` file helpers on `DartFilesystemHost`. |
+| **Web (`wasm32`)** | `Unsupported` | `Unsupported` | `Unsupported` | No browser host yet. `StandardPathAssetSource` also returns `AssetError::Unsupported`. Dart Web exports types and helpers only. |
+| **Headless / Tests** (`MemoryFilesystem`) | Pre-populated `/mem/*` paths (all 6, overridable) | Configurable in-memory result | Configurable in-memory result | Works on every target with zero OS dependencies. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/filesystem/getting-started"
+    description="Add the crate, choose feature flags, resolve OS directories, read/write app files, wire view! components, and handle errors."
+  />
+  <Card
+    title="File Pickers & Sandboxed Assets"
+    href="/modules/filesystem/pickers-and-sandboxing"
+    description="Configure open/folder/save dialogs, distinguish dismissal from cancellation, and serve nv-path:// assets safely."
+  />
+  <Card
+    title="Testing & Platform Behavior"
+    href="/modules/filesystem/testing-and-platforms"
+    description="Write deterministic headless tests with MemoryFilesystem and handle iOS, Android SAF, Windows, Linux portal, and Web caveats."
+  />
+</Cards>

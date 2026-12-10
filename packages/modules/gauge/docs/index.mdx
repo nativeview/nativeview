@@ -1,0 +1,313 @@
+---
+title: "Gauge (nativeview-gauge)"
+description: "Circular ring and linear bar gauge primitives with branch-safe range normalization, threshold tinting, and cross-platform renderers for Web, Skia, Apple, Android, Windows, Linux, Qt, and Flutter."
+order: 0
+---
+
+# Gauge (`nativeview-gauge`)
+
+`nativeview-gauge` renders bounded numeric measurements—such as battery level, CPU load, storage capacity, or sensor temperatures—as circular arc rings or horizontal linear bars across every Native View Engine host.
+
+Use `nativeview-gauge` for single-value indicators within a `[min, max]` range. For multi-series time-series or categorical plots, use `nativeview-charts`; for user-editable numeric range input, use `nativeview-slider`.
+
+## Interactive Demo
+
+<LiveDemo id="module-gauge" hydrate="visible" />
+
+## Quickstart
+
+Add `nativeview-gauge` and `nativeview-store` to `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-gauge = "0.1"
+nativeview-store = "0.1"
+```
+
+Paste this into `src/main.rs` to normalize a reading, write a `Gauge` row into a `NodeStore`, and inspect its fraction and style:
+
+```rust
+use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    GaugeValue {
+        value: 72.0,
+        min: 0.0,
+        max: 100.0,
+        style: GaugeStyle::CircularCapacity,
+        label: "Battery".into(),
+        value_text: "72%".into(),
+        tint: Some(Rgba::rgb(52, 199, 89)),
+    }
+    .write(&mut tx, node);
+
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Gauge>(node).expect("gauge row attached");
+    assert!((row.normalized_fraction() - 0.72).abs() < 1e-6);
+    assert!(row.style().is_circular());
+    assert_eq!(row.label(), "Battery");
+    assert_eq!(row.value_text(), "72%");
+}
+```
+
+## Capabilities
+
+- **Four presentation styles (`GaugeStyle`)**: `Circular` (default), `CircularCapacity`, `Linear`, and `LinearCapacity`, with `is_circular()`, `is_linear()`, `is_capacity()`, and `as_str()` helpers.
+- **Arbitrary numeric domains**: Any finite `[min, max]` interval, including signed ranges such as `-20.0..=120.0` (°C).
+- **Safe fraction normalization**: `Gauge::normalize(value, min, max)` (also exposed as `GaugeRef::normalized_fraction()` and `GaugeValue::normalized_fraction()`) uses `f64` span arithmetic so extreme finite bounds (`-f32::MAX..=f32::MAX`) do not overflow, clamps into `[0.0, 1.0]`, and returns `+0.0` (never `-0.0`) on `NaN`, `±inf`, or degenerate bounds (`max <= min`).
+- **Explicit or inherited tint**: Set `tint: Some(Rgba)` for a custom fill color, or `tint: None` to inherit the ancestor `Typography::color` (or `currentColor` on Web). Every renderer derives the unfilled track color automatically from the active foreground color.
+- **Accessible by default**: Web linear gauges emit native `<meter>` elements (`min`, `max`, `value`, `aria-label`, `aria-valuetext`); Web circular gauges emit `<div role="meter">` with `aria-valuemin`/`aria-valuemax`/`aria-valuenow` and an `aria-hidden="true"` inline SVG ring. Co-attached core `Accessibility` table fields take precedence over gauge fallbacks.
+- **Reactive diffing**: `GaugeValue` compares `f32` fields bitwise (including `NaN`), so reactive modifiers (`table_value::<GaugeValue, _>`) do not trigger spurious repaints when readings stay unchanged.
+
+## Authoring & Updating Gauges
+
+### Fluent edits vs. snapshot writes
+
+Use `GaugeValue::write(&mut tx, node)` when authoring a complete gauge snapshot, or `tx.edit::<Gauge>(node)` when updating individual fields in place. Default values are `value = 0.0`, `min = 0.0`, `max = 1.0`, `style = GaugeStyle::Circular`, empty strings for `label` and `value_text`, and `tint = None`.
+
+```rust
+use nativeview_gauge::{Gauge, GaugeStyle};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let node = tx.create();
+tx.set_children(NodeId::ROOT, &[node]);
+
+// Only set the fields that differ from defaults (min = 0.0, max = 1.0).
+tx.edit::<Gauge>(node)
+    .value(0.65)
+    .style(GaugeStyle::Linear)
+    .label("CPU Load")
+    .value_text("65%")
+    .tint(Some(Rgba::rgb(56, 189, 248)));
+tx.commit_into(&mut ChangeSet::default());
+
+// Later, update just the reading and formatted text.
+let mut tx2 = store.tx();
+tx2.edit::<Gauge>(node).value(0.92).value_text("92%");
+tx2.commit_into(&mut ChangeSet::default());
+
+let row = store.try_row::<Gauge>(node).expect("gauge row");
+assert!((row.normalized_fraction() - 0.92).abs() < 1e-6);
+assert_eq!(row.style().as_str(), "linear");
+```
+
+### Custom ranges & threshold tinting
+
+Because `Gauge::tint` is a plain `Option<Rgba>`, threshold coloring is a small pure function over your domain value. Combining signed bounds with `Gauge::normalize` keeps the visual fraction clamped even when a sensor spikes outside its nominal range:
+
+```rust
+use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
+use nativeview_store::Rgba;
+
+fn thermal_gauge(celsius: f32) -> GaugeValue {
+    let tint = match celsius {
+        t if !t.is_finite() => None,
+        t if t >= 85.0 => Some(Rgba::rgb(239, 68, 68)),  // hot
+        t if t >= 65.0 => Some(Rgba::rgb(249, 115, 22)), // warm
+        _ => Some(Rgba::rgb(16, 185, 129)),              // nominal
+    };
+    GaugeValue {
+        value: celsius,
+        min: -20.0,
+        max: 120.0,
+        style: GaugeStyle::Circular,
+        label: "Core Temperature".into(),
+        value_text: if celsius.is_finite() {
+            format!("{celsius:.0}°C")
+        } else {
+            "--".into()
+        },
+        tint,
+    }
+}
+
+let nominal = thermal_gauge(50.0);
+assert!((nominal.normalized_fraction() - 0.5).abs() < 1e-6);
+assert_eq!(nominal.tint, Some(Rgba::rgb(16, 185, 129)));
+
+let spike = thermal_gauge(150.0);
+assert_eq!(spike.normalized_fraction(), 1.0);
+assert_eq!(spike.tint, Some(Rgba::rgb(239, 68, 68)));
+
+let offline = thermal_gauge(f32::NAN);
+assert_eq!(offline.normalized_fraction(), 0.0);
+assert_eq!(offline.tint, None);
+assert_eq!(Gauge::normalize(f32::NAN, -20.0, 120.0), 0.0);
+```
+
+### Reactive `view!` integration
+
+In a `nativeview-view` component, attach a reactive `GaugeValue` to any sized `Node` using `table_value`. Always give the node explicit dimensions via `TypedStyle`—circular gauges scale their ring diameter and centered `value_text` to `min(width, height)`, while linear gauges span `width`:
+
+```rust,ignore
+use nativeview_gauge::{GaugeStyle, GaugeValue};
+use nativeview_reactive::LocalSignal;
+use nativeview_store::Rgba;
+use nativeview_style::TypedStyle;
+use nativeview_view::{View, component, table_value, view};
+
+#[component]
+pub fn BatteryCard() -> impl View {
+    let percent = LocalSignal::new(72.0_f32);
+
+    let ring = table_value::<GaugeValue, _>(move || {
+        let p = percent.get();
+        GaugeValue {
+            value: p,
+            min: 0.0,
+            max: 100.0,
+            style: GaugeStyle::CircularCapacity,
+            label: "Battery".into(),
+            value_text: format!("{p:.0}%"),
+            tint: Some(Rgba::rgb(52, 199, 89)),
+        }
+    });
+
+    let bar = table_value::<GaugeValue, _>(move || {
+        let p = percent.get();
+        GaugeValue {
+            value: p,
+            min: 0.0,
+            max: 100.0,
+            style: GaugeStyle::LinearCapacity,
+            label: "Battery".into(),
+            value_text: format!("{p:.0}%"),
+            tint: None, // inherits ancestor Typography::color
+        }
+    });
+
+    view! {
+        Node(style: TypedStyle::col().gap(12.0).padding(16.0)) {
+            Node(
+                test_id: "battery-ring",
+                with: ring,
+                style: TypedStyle::new().width_px(120.0).height_px(120.0),
+            )
+            Node(
+                test_id: "battery-bar",
+                with: bar,
+                style: TypedStyle::new().width_px(240.0).height_px(16.0),
+            )
+        }
+    }
+}
+```
+
+### Registering platform table systems
+
+`nativeview-gauge` is an opt-in module table. Register its renderer plugin once when constructing your backend so `nv.gauge` nodes paint instead of rendering blank:
+
+<Tabs>
+  <Tab label="Skia (Desktop & Headless)">
+
+```rust,ignore
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_gauge_skia::GaugeSkiaSystem;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn configure_skia(backend: &mut SkiaBackend) {
+    backend.register_table_system(GaugeSkiaSystem);
+}
+```
+
+  </Tab>
+  <Tab label="Web (WASM & SSR)">
+
+```rust,ignore
+use nativeview_backend_web::WebTableRegistry;
+use nativeview_gauge_web::GaugeWebSystem;
+
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut WebTableRegistry) {
+    registry.register(GaugeWebSystem);
+}
+```
+
+  </Tab>
+</Tabs>
+
+For full desktop (`DesktopHostBridge`) and browser (`mount_reactive_app_with`) setup, see the runnable showcase in `packages/modules/gauge/example/`.
+
+## Supported Platforms
+
+| Platform | Package / Entry Point | Underlying Renderer | Notes |
+| :--- | :--- | :--- | :--- |
+| **Web (WASM & SSR)** | `nativeview-gauge-web` (`GaugeWebSystem`) | `<meter>` (linear), `<div role="meter">` + inline SVG ring (circular) | Strict-CSP CSS via `--nv-gauge-tint` (no inline `style`); `@media (forced-colors: active)` support; defers ARIA attributes to co-attached core `Accessibility`. |
+| **Skia (Desktop & Headless)** | `nativeview-gauge-skia` (`GaugeSkiaSystem`) | `skia_safe::Canvas` (`draw_circle`, `draw_arc`, `draw_rrect`) | Direct Skia paint path with zero heap allocations per frame. |
+| **Apple (AppKit / UIKit)** | `packages/modules/gauge/apple` (`nv::gauge::apple::make_gauge_paint_component`, `NvGaugeView`) | CoreGraphics (`CGContext`) + CoreText; SwiftUI `Gauge` (`NvGaugeView`) | `NvGaugeView` maps styles to `.accessoryCircular`, `.accessoryCircularCapacity`, `.accessoryLinear`, and `.accessoryLinearCapacity`/`.linearCapacity` (falls back to `ProgressView` on tvOS). |
+| **Apple (SwiftUI Canvas)** | `packages/modules/gauge/swiftui` (`NvGaugePaintComponent`) | SwiftUI `GraphicsContext` (`Path.addArc`, `Path(roundedRect:)`) | Decodes `NvGaugeModel` directly from `TableReader` inside the scene canvas. |
+| **Android Views & Widgets** | `packages/modules/gauge/android` (`NvGaugeAndroidComponent`, `GaugeRemoteViews`) | `android.graphics.Canvas` (`GaugeCanvasPainter`); `RemoteViews` (`ProgressBar` + LRU-cached `Bitmap` ring) | `GaugeRemoteViews` requires zero AndroidX dependencies for home-screen app widgets. |
+| **Android Jetpack Compose** | `packages/modules/gauge/compose` (`NvGaugeComposeComponent`) | Compose `DrawScope` delegating to `GaugeCanvasPainter` | Captures an `@Immutable` `NvGaugeSnapshot` per commit. |
+| **Windows** | `packages/modules/gauge/windows` (`nv::gauge_windows::make_gauge_paint_component`) | Direct2D (`ID2D1RenderTarget`) + DirectWrite (`Segoe UI`) | Shares geometry and snapshot state with GTK/Qt via `cxx/include/nv/gauge/paint_state.hpp`. |
+| **Linux (GTK4)** | `packages/modules/gauge/gtk` (`nv::gauge_gtk::make_gauge_paint_component`) | Cairo + Pango (`GtkPaintComponent`) | Caches Pango font descriptions across frames. |
+| **Qt 6 (Widgets & Quick)** | `packages/modules/gauge/qt` (`nv::gauge_qt::make_gauge_paint_component`) | `QPainter` (`QtPaintComponent`) | Shared by both Qt Widgets and Qt Quick hosts. |
+| **Flutter & Dart** | `packages/modules/gauge/flutter` (`NvGaugeTablePainter`), `packages/modules/gauge/dart` | Flutter `Canvas` (`drawCircle`, `drawArc`, `drawRRect`, `TextPainter`) | Pure-Dart `normalizeGaugeFraction` matches Rust `Gauge::normalize`. |
+| **Headless / Tests** | `nativeview-gauge`, `nativeview-gauge-skia`, `nativeview-gauge-web` | In-memory `NodeStore`, CPU Skia surface, SSR HTML/CSS | Deterministic unit, pixel, and HTML tests without a window server. |
+
+<Callout kind="info" title="Rendering differences across hosts">
+Canvas-based renderers (Skia, CoreGraphics, SwiftUI Canvas, Android Canvas, Compose, Direct2D, Cairo, QPainter, and Flutter) draw identical geometry for `Circular`/`CircularCapacity` and for `Linear`/`LinearCapacity`. Native `SwiftUI.Gauge` (`NvGaugeView`) distinguishes all four styles using system gauge chrome, and Web exposes the exact token in `data-nv-gauge-style`. On canvas renderers, `value_text` is centered inside circular gauges only; `label` is exposed for accessibility and native `SwiftUI.Gauge` / Android `RemoteViews` labels rather than painted inside canvas bounds.
+</Callout>
+
+## API Summary
+
+| Symbol | Role |
+| :--- | :--- |
+| `Gauge` | Sparse `nv.gauge` `NodeStore` table with fields `value: f32`, `min: f32` (`0.0`), `max: f32` (`1.0`), `style: GaugeStyle` (`Circular`), `label: Str`, `value_text: Str`, `tint: Option<Rgba>`. |
+| `Gauge::normalize(value, min, max) -> f32` | Branch-safe `f64`-span normalizer returning `[0.0, 1.0]`, or `+0.0` on non-finite inputs or `max <= min`. |
+| `GaugeValue` | Owned snapshot of a `Gauge` row with `.write(&mut tx, node)` and `.normalized_fraction()`. |
+| `GaugeRef<'a>` | Zero-copy reader returned by `store.try_row::<Gauge>(node)` with field getters and `.normalized_fraction()`. |
+| `GaugeMut<'a>` | Fluent writer returned by `tx.edit::<Gauge>(node)`. |
+| `GaugeStyle` | `Circular`, `CircularCapacity`, `Linear`, `LinearCapacity` with `.is_circular()`, `.is_linear()`, `.is_capacity()`, and `.as_str()`. |
+
+## Testing
+
+Pure-Rust data and normalization behavior can be verified directly against `NodeStore` with no backend or display server:
+
+```rust
+use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+// Clamping and degenerate-input guarantees
+assert_eq!(Gauge::normalize(-5.0, 0.0, 100.0), 0.0);
+assert_eq!(Gauge::normalize(250.0, 0.0, 100.0), 1.0);
+assert_eq!(Gauge::normalize(5.0, 10.0, 10.0), 0.0);
+assert_eq!(Gauge::normalize(f32::INFINITY, 0.0, 1.0), 0.0);
+assert!(!Gauge::normalize(-0.0, 0.0, 1.0).is_sign_negative());
+
+// Store round-trip with defaults
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let node = tx.create();
+tx.set_children(NodeId::ROOT, &[node]);
+let _ = tx.edit::<Gauge>(node);
+tx.commit_into(&mut ChangeSet::default());
+
+let row = store.try_row::<Gauge>(node).expect("default row");
+assert_eq!(row.min(), 0.0);
+assert_eq!(row.max(), 1.0);
+assert_eq!(row.style(), GaugeStyle::Circular);
+assert_eq!(row.tint(), None);
+
+// Bitwise NaN equality keeps reactive prop caches stable
+let a = GaugeValue { value: f32::NAN, ..GaugeValue::default() };
+let b = a.clone();
+assert_eq!(a, b);
+```
+
+For pixel-level headless Skia verification and browser DOM tests, see `packages/modules/gauge/example/tests/skia_render.rs` and `packages/modules/gauge/example/tests/wasm_browser.rs`.
+
+## Troubleshooting
+
+- **Gauge renders blank**: Confirm the host registered the gauge plugin (`GaugeSkiaSystem` on Skia, `GaugeWebSystem` on Web, or the platform `PaintComponent` / `NvGaugeTablePainter`) and that the node has non-zero `width` and `height`.
+- **Gauge stays stuck at `0%`**: Check that `max > min` and that `value`, `min`, and `max` are all finite (`NaN` and `±inf` normalize to `0.0`).
+- **Tint color does not appear**: When `tint` is `None`, the gauge inherits its ancestor's `Typography::color` (or `currentColor` on Web). Set an explicit `tint: Some(Rgba::rgb(...))` or style `color(...)` on an ancestor container.
+- **Linear bar is thinner than the node height**: Canvas renderers vertically center an `8px` pill bar when node height exceeds `12px`, and fill the full node height when `height <= 12px`. On Web, the base linear `<meter>` rule sets `height: 8px`; override it via `TypedStyle::height_px(...)`.

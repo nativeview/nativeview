@@ -1,25 +1,13 @@
 //! Platform-agnostic AccessKit accessibility tree projection, incremental `ChangeSet` diffing,
 //! and epoch-guarded action translation over [`nativeview_store::NodeStore`] for **Native View Engine**.
 //!
-//! `nativeview-accessibility` bridges `NodeStore` scenes to desktop and native assistive
-//! technologies via [`accesskit`] without coupling to any renderer:
-//! - **Zero cost when inactive**: before assistive technology activates [`AccessKitTreeBridge`],
-//!   frame syncs perform zero tree walks and zero heap allocations.
-//! - **O(dirty) incremental updates**: targeted edits emit only modified nodes; structural changes
-//!   diff against per-node `XXH64` content hashes ([`A11yNodeHash`]).
-//! - **Epoch-safe actions**: [`StoreEpoch`]-tagged IDs reject stale in-flight AT actions after
-//!   Tier-2 hot reloads or keyframe resets.
-//!
-//! Most applications inherit accessibility automatically through the
-//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`features = ["desktop"]`),
-//! while custom host shells integrate [`AccessKitTreeBridge`] and [`A11yGeometryProvider`] directly.
-//!
-//! ![Platform Host Accessibility Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+//! `nativeview-accessibility` projects `NodeStore` scenes into [`accesskit::TreeUpdate`] batches
+//! without coupling to any renderer: inactive bridges and opacity-only `COMPOSITE` frames perform
+//! zero tree walks and zero heap allocations, targeted edits rebuild only dirty nodes in `O(dirty)`
+//! time, and [`StoreEpoch`]-tagged IDs reject stale in-flight assistive-technology actions after
+//! store resets or hot reloads.
 //!
 //! ## Quick Start
-//!
-//! Encode epoch-tagged IDs, project a [`NodeStore`](nativeview_store::NodeStore) into an AccessKit
-//! `TreeUpdate`, and translate an incoming `ActionRequest`:
 //!
 //! ```rust
 //! use accesskit::{Action, ActionRequest, TreeId};
@@ -37,38 +25,51 @@
 //!     }
 //! }
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let button = tx.create();
-//! tx.set_children(NodeId::ROOT, &[button]);
-//! tx.edit::<Accessibility>(button).role(Some(AriaRole::Button)).label("Save");
-//! tx.commit_into(&mut ChangeSet::default());
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let button = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[button]);
+//!     tx.edit::<Accessibility>(button).role(Some(AriaRole::Button)).label("Save");
+//!     tx.commit_into(&mut ChangeSet::default());
 //!
-//! let mut bridge = AccessKitTreeBridge::new();
-//! bridge.activate();
-//! let update = bridge.build_full_tree_update(&store, &StaticGeo, "App");
-//! assert!(update.nodes.len() >= 2);
+//!     let mut bridge = AccessKitTreeBridge::new();
+//!     bridge.activate();
+//!     let update = bridge.build_full_tree_update(&store, &StaticGeo, "App");
+//!     assert!(update.nodes.len() >= 2);
 //!
-//! let req = ActionRequest {
-//!     action: Action::Click,
-//!     target_tree: TreeId::ROOT,
-//!     target_node: bridge.encode_store_node_id(button),
-//!     data: None,
-//! };
-//! let resolved = bridge.translate_action(&req).expect("valid action");
-//! assert_eq!(resolved.target, button);
-//! assert_eq!(resolved.action, A11yAction::Click);
+//!     let req = ActionRequest {
+//!         action: Action::Click,
+//!         target_tree: TreeId::ROOT,
+//!         target_node: bridge.encode_store_node_id(button),
+//!         data: None,
+//!     };
+//!     let resolved = bridge.translate_action(&req).expect("valid action");
+//!     assert_eq!(resolved.target, button);
+//!     assert_eq!(resolved.action, A11yAction::Click);
+//! }
 //! ```
 //!
-//! ## Key Types & Modules
+//! ## Platform Support
 //!
-//! - [`AccessKitTreeBridge`] ([`tree`]) — Stateful incremental `NodeStore` → `accesskit::TreeUpdate` bridge.
-//! - [`A11yGeometryProvider`] ([`geometry`]) — Renderer-agnostic layout, scroll, focus, and overlay query trait.
-//! - [`StoreEpoch`] / [`encode_store_node_id`] / [`decode_a11y_id`] ([`id`]) — Epoch-tagged AccessKit node IDs.
-//! - [`translate_action_request`] / [`A11yAction`] ([`action`]) — Epoch-validated `ActionRequest` translation.
-//! - [`resolve_node_role`] / [`aria_role_to_accesskit`] ([`role`]) — Single-source ARIA/native role mapping.
-//! - [`TableSemantics`] / [`AriaSortDirection`] ([`table_semantics`]) — Sparse `nv.table_semantics` table.
-//! - [`A11yOverlayInfo`] ([`overlay`]) — Top-layer overlay and modal inerting projection.
+//! - **Desktop (Skia / winit)**: `hosts/skia-shell` wires [`AccessKitTreeBridge`] to `accesskit_winit`
+//!   (VoiceOver on macOS, UI Automation on Windows, AT-SPI on Linux).
+//! - **Windows (native shell)**: `nativeview-accessibility-windows` bridges `NvSceneView` snapshots
+//!   to Windows UI Automation (`accesskit_windows`).
+//! - **Web (WASM & SSR)**: `nativeview-accessibility-web` projects [`TableSemantics`] and
+//!   [`SetSemantics`] onto DOM/SSR `aria-*` attributes alongside `nativeview-backend-web`.
+//! - **macOS, iOS, GTK4, Qt 6, Android**: native backends read the same `NodeStore` semantic tables
+//!   directly into `NSAccessibility`, `UIAccessibility`, `GtkAccessibleRole`, `QAccessible`, and
+//!   `View.AccessibilityDelegate`.
+//! - **Headless / CI**: run [`AccessKitTreeBridge`] with a custom [`A11yGeometryProvider`] without a
+//!   window or screen reader.
+//!
+//! ## Guides
+//!
+//! See the [Accessibility module guides](https://nativeview.org/docs/modules/accessibility)
+//! (`packages/modules/accessibility/docs/`) for full walkthroughs covering tree geometry and
+//! overlays, roles and live regions, action translation and epochs, incremental diffing, and
+//! platform wiring.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -120,3 +121,20 @@ pub use tree::AccessKitTreeBridge;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(doctest)]
+#[allow(missing_docs)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/tree-and-geometry.mdx")]
+    mod tree_and_geometry {}
+    #[doc = include_str!("../docs/semantics-and-live-regions.mdx")]
+    mod semantics_and_live_regions {}
+    #[doc = include_str!("../docs/actions-and-epochs.mdx")]
+    mod actions_and_epochs {}
+    #[doc = include_str!("../docs/incremental-diffing.mdx")]
+    mod incremental_diffing {}
+    #[doc = include_str!("../docs/platforms-and-testing.mdx")]
+    mod platforms_and_testing {}
+}

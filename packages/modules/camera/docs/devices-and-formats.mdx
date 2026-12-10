@@ -12,16 +12,21 @@ order: 2
 
 Call `client.list_devices()` to get the currently available cameras. Each `CameraDeviceInfo` describes lens position, lens kind, zoom range, multi-camera lens switch-over ratios, exposure range, and whether manual 3A or RAW capture is supported.
 
+`select_device` returns the index of the best matching device by explicit `device_id`, then `(position, lens_kind)`, then `position`, and finally falls back to the first available camera:
+
 ```rust
 use nativeview_camera::{
-    select_device, CameraDeviceInfo, CameraLensKind, CameraPosition,
+    select_device, CameraLensKind, CameraPosition, MemoryCameraBackend,
 };
 
-fn pick_back_camera(devices: &[CameraDeviceInfo]) -> Option<&CameraDeviceInfo> {
-    // Prefer a virtual triple-camera if present, otherwise fall back to wide.
-    select_device(devices, CameraPosition::Back, CameraLensKind::Triple)
-        .or_else(|| select_device(devices, CameraPosition::Back, CameraLensKind::Wide))
-}
+let camera = MemoryCameraBackend::new();
+let devices = camera.list_devices().expect("list devices");
+
+// Prefer a virtual triple-camera on the back, falling back to any back camera.
+let idx = select_device(&devices, "", CameraPosition::Back, CameraLensKind::Triple)
+    .expect("at least one camera");
+let chosen = &devices[idx];
+assert_eq!(chosen.position, CameraPosition::Back);
 ```
 
 ### Useful `CameraDeviceInfo` Fields
@@ -32,7 +37,7 @@ fn pick_back_camera(devices: &[CameraDeviceInfo]) -> Option<&CameraDeviceInfo> {
 | `position` | `CameraPosition` | `Back`, `Front`, `External`, or `Unknown` |
 | `lens_kind` | `CameraLensKind` | `Wide`, `UltraWide`, `Telephoto`, `Dual`, `DualWide`, `Triple`, `TrueDepth`, `External` |
 | `min_zoom` / `max_zoom` / `neutral_zoom` | `f32` | Supported zoom range (`neutral_zoom` is 1.0× wide on multi-cam devices where `min_zoom` is 0.5×) |
-| `virtual_switch_over_zoom_factors` | `Vec<f32>` | Zoom thresholds where a virtual multi-cam switches physical lenses (e.g. `[2.0, 6.0]`) |
+| `virtual_switch_over_zoom_factors` | `Vec<f32>` | Zoom thresholds where a virtual multi-cam switches physical lenses (e.g. `[2.0, 5.0]`) |
 | `sensor_orientation_deg` | `u16` | Physical sensor rotation (`0`, `90`, `180`, `270`) |
 | `supports_manual_3a` / `supports_wb_gains` / `supports_raw` | `bool` | Hardware support flags for manual ISO/shutter, Kelvin white balance, and RAW capture |
 
@@ -40,60 +45,62 @@ Subscribe to `EVENT_DEVICE_LIST_CHANGED` to refresh the device list when USB web
 
 ## Negotiating a Capture Format
 
-Query `client.list_formats(device.id.clone())`, then pick a format with `negotiate_format`. Constraints are evaluated in priority order: earlier entries take precedence when no single format satisfies everything, and unmet constraints are returned in `result.warnings` instead of failing.
+Query `client.list_formats(device.id.clone())`, then pick a format with `negotiate_format`. Constraints are evaluated in priority order: earlier entries take precedence when no single format satisfies everything, and unmet constraints are returned in `result.warnings` instead of failing. Call `clamp_controls_for_device` to clamp your requested zoom and exposure bias against the chosen device's limits.
 
 ```rust
 use nativeview_camera::{
-    negotiate_format, CameraConstraint, CameraConstraintKind,
-    CameraDeviceInfo, CameraFormatInfo, CameraStabilizationMode,
+    clamp_controls_for_device, negotiate_format, CameraConstraint, CameraConstraintKind,
+    CameraStabilizationMode, MemoryCameraBackend,
 };
 
-fn pick_video_format(
-    device: &CameraDeviceInfo,
-    formats: &[CameraFormatInfo],
-) -> Option<u32> {
-    let constraints = [
-        CameraConstraint {
-            kind: CameraConstraintKind::VideoResolution,
-            target_width: 3840,
-            target_height: 2160,
-            target_fps: 0.0,
-            target_bool: false,
-            stabilization: CameraStabilizationMode::Off,
-        },
-        CameraConstraint {
-            kind: CameraConstraintKind::Fps,
-            target_width: 0,
-            target_height: 0,
-            target_fps: 60.0,
-            target_bool: false,
-            stabilization: CameraStabilizationMode::Off,
-        },
-        CameraConstraint {
-            kind: CameraConstraintKind::VideoHdr,
-            target_width: 0,
-            target_height: 0,
-            target_fps: 0.0,
-            target_bool: true,
-            stabilization: CameraStabilizationMode::Off,
-        },
-        CameraConstraint {
-            kind: CameraConstraintKind::Stabilization,
-            target_width: 0,
-            target_height: 0,
-            target_fps: 0.0,
-            target_bool: false,
-            stabilization: CameraStabilizationMode::Cinematic,
-        },
-    ];
+let camera = MemoryCameraBackend::new();
+let devices = camera.list_devices().expect("list devices");
+let device = &devices[0];
+let formats = camera.list_formats(&device.id).expect("list formats");
 
-    let negotiated = negotiate_format(formats, &constraints, Some(device), 60.0, 1.0, 0.0);
-    for warning in &negotiated.warnings {
-        // Inspect any constraint that hardware could not satisfy.
-        let _ = (warning.kind, warning.reason);
-    }
-    negotiated.format_id.map(|id| id.0)
+let constraints = [
+    CameraConstraint {
+        kind: CameraConstraintKind::VideoResolution,
+        target_width: 3840,
+        target_height: 2160,
+        target_fps: 0.0,
+        target_bool: false,
+        stabilization: CameraStabilizationMode::Off,
+    },
+    CameraConstraint {
+        kind: CameraConstraintKind::Fps,
+        target_width: 0,
+        target_height: 0,
+        target_fps: 60.0,
+        target_bool: false,
+        stabilization: CameraStabilizationMode::Off,
+    },
+    CameraConstraint {
+        kind: CameraConstraintKind::VideoHdr,
+        target_width: 0,
+        target_height: 0,
+        target_fps: 0.0,
+        target_bool: true,
+        stabilization: CameraStabilizationMode::Off,
+    },
+    CameraConstraint {
+        kind: CameraConstraintKind::Stabilization,
+        target_width: 0,
+        target_height: 0,
+        target_fps: 0.0,
+        target_bool: false,
+        stabilization: CameraStabilizationMode::Standard,
+    },
+];
+
+let mut negotiated = negotiate_format(&formats, &constraints);
+clamp_controls_for_device(&mut negotiated, device, 2.0, -0.5);
+
+for warning in &negotiated.warnings {
+    // Inspect any constraint that hardware could not satisfy.
+    let _ = (warning.index, warning.kind, warning.reason);
 }
+assert!(negotiated.format_id.is_some());
 ```
 
 ### Constraint Kinds
@@ -108,7 +115,7 @@ fn pick_video_format(
 | `Stabilization` | `stabilization` | Formats supporting `Standard`, `Cinematic`, or `Auto` stabilization |
 | `LowLightBoost` | `target_bool` | Formats with hardware low-light boost |
 
-If you need negotiation without allocating a `Vec` for warnings, use `negotiate_format_with_sink(formats, &constraints, target_fps, &mut |warning| { ... })`.
+If you need negotiation without allocating a `Vec` for warnings, use `negotiate_format_with_sink(&formats, &constraints, |warning| { ... })`.
 
 ## Clamping Helpers
 
@@ -117,4 +124,4 @@ Use the built-in helpers to keep slider or gesture inputs within hardware limits
 - `clamp_fps(requested_fps, format)` — clamps to `[format.min_fps, format.max_fps]`.
 - `clamp_zoom(requested_zoom, device)` — clamps to `[device.min_zoom, device.max_zoom]`, falling back to `device.neutral_zoom`.
 - `clamp_exposure_bias(requested_ev, device)` — clamps to `[device.min_exposure_bias, device.max_exposure_bias]`.
-- `resolve_max_photo_dimensions(format, requested)` — picks the closest supported high-resolution still output from `format.supported_photo_dimensions`.
+- `resolve_max_photo_dimensions(format, requested, constraints)` — picks the closest supported high-resolution still output from `format.supported_photo_dimensions`.

@@ -1,0 +1,131 @@
+---
+title: "Testing & Platform Parity"
+description: "Test vector scenes headlessly with CanvasSink, validate DrawList wire streams, run the 96x96 parity probe, and handle Web DPR and native host nuances."
+order: 3
+---
+
+# Testing & Platform Parity
+
+## Headless Unit Testing with `CanvasSink`
+
+Because `DrawListRecorder` and every backend share `CanvasPainter` and `GuardedPainter<S>`, you can test custom scene painters headlessly with a lightweight `CanvasSink` implementation — no GPU, window, or browser required:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{
+    CanvasPainter, CanvasSink, GuardedPainter, PolylinePoints,
+};
+
+#[derive(Default)]
+struct SpySink {
+    rects: usize,
+    polyline_vertices: usize,
+    clips_pushed: usize,
+    clips_popped: usize,
+}
+
+impl CanvasSink for SpySink {
+    fn clear(&mut self, _color: ColorRgba) {}
+    fn fill_rect(&mut self, _x: f32, _y: f32, _w: f32, _h: f32, _color: ColorRgba) {
+        self.rects += 1;
+    }
+    fn fill_rounded_rect(&mut self, _x: f32, _y: f32, _w: f32, _h: f32, _r: f32, _c: ColorRgba) {}
+    fn fill_circle(&mut self, _cx: f32, _cy: f32, _r: f32, _c: ColorRgba) {}
+    fn stroke_line(&mut self, _x0: f32, _y0: f32, _x1: f32, _y1: f32, _w: f32, _c: ColorRgba) {}
+    fn stroke_polyline(&mut self, points: PolylinePoints<'_>, _w: f32, _c: ColorRgba) {
+        self.polyline_vertices += points.len();
+    }
+    fn push_clip_rect(&mut self, _x: f32, _y: f32, _w: f32, _h: f32) {
+        self.clips_pushed += 1;
+    }
+    fn pop_clip(&mut self) {
+        self.clips_popped += 1;
+    }
+}
+
+fn main() {
+    let mut sink = SpySink::default();
+    {
+        let mut p = GuardedPainter::new(&mut sink);
+        p.clip_rect(0.0, 0.0, 100.0, 50.0);
+        p.fill_rect(4.0, 4.0, 20.0, 10.0, ColorRgba::WHITE);
+        p.stroke_polyline(&[(0.0, 0.0), (10.0, 20.0), (20.0, 5.0)], 2.0, ColorRgba::BLACK);
+        // Intentionally omit restore_clip() — GuardedPainter unwinds it on Drop.
+    }
+    assert_eq!(sink.rects, 1);
+    assert_eq!(sink.polyline_vertices, 3);
+    assert_eq!(sink.clips_pushed, 1);
+    assert_eq!(sink.clips_popped, 1);
+}
+```
+
+## Wire Validation and Zero-Copy Replay
+
+Validate raw `u32` word streams with `DrawList::validate`, `DrawList::try_from_words`, or `ValidatedWords<DrawList>`, then iterate borrowed `CanvasOpRef` values or replay directly into any `CanvasPainter` with zero allocations:
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_canvas::{CanvasOpRef, DrawList, DrawListRecorder};
+use nativeview_store::{FlatResource, ValidatedWords};
+
+fn main() {
+    let dl = DrawList::record(|p| {
+        p.clear(ColorRgba::BLACK);
+        p.fill_rect(2.0, 4.0, 32.0, 16.0, ColorRgba::WHITE);
+    });
+
+    let mut wire = Vec::new();
+    assert!(dl.write_words(&mut wire));
+
+    // Reject truncated or corrupt payloads:
+    assert!(!DrawList::validate(&wire[..wire.len() - 1]));
+    assert!(DrawList::try_from_words(&[1, 99]).is_none());
+
+    // Zero-copy view + replay:
+    let vw = ValidatedWords::<DrawList>::try_new(&wire).expect("valid stream");
+    let view = DrawList::view(vw);
+    assert_eq!(view.len(), 2);
+    assert!(matches!(view.ops().next(), Some(CanvasOpRef::Clear { .. })));
+
+    let mut rebuilt = DrawListRecorder::new();
+    view.replay(&mut rebuilt);
+    assert_eq!(rebuilt.finish(), dl);
+}
+```
+
+## Cross-Host 96×96 Visual Parity Fixture
+
+`nativeview_canvas::parity` provides a deterministic 12-op, 68-word (`272`-byte) 96×96 scene covering every opcode, translucent alpha blending, 1-point round polyline dots, and clip restore. Use `verify_canonical_parity_96x96` when testing custom renderers or host integrations:
+
+```rust
+use nativeview_canvas::parity::{
+    canonical_parity_96x96_draw_list, PARITY_96X96_HEIGHT, PARITY_96X96_OP_COUNT,
+    PARITY_96X96_WIDTH, PARITY_96X96_WORD_LEN,
+};
+
+fn main() {
+    let dl = canonical_parity_96x96_draw_list();
+    assert_eq!((PARITY_96X96_WIDTH, PARITY_96X96_HEIGHT), (96, 96));
+    assert_eq!(dl.len(), PARITY_96X96_OP_COUNT);
+    assert_eq!(dl.words().len(), PARITY_96X96_WORD_LEN);
+    assert_eq!(dl.byte_len(), PARITY_96X96_WORD_LEN * 4);
+}
+```
+
+When you have a rasterized 96×96 straight RGBA8 buffer (for example from CPU Skia or a headless browser `getImageData` readback), pass a pixel sampler to `verify_canonical_parity_96x96(|x, y| rgba_at(x, y), opaque_tol)` with `opaque_tol = 0` for bit-exact Skia or `opaque_tol = 2` for cross-rasterizer sRGB rounding.
+
+## Platform Nuances & Host Boundaries
+
+- **Web (`nativeview-canvas-web`)**:
+  - `CanvasWebSystem` watches the `Layout` table so CSS/layout resizes automatically trigger a connected repaint in Step 6 (`sync_connected`) with the element's true layout dimensions.
+  - A lazy `(resolution: <dpr>dppx)` media-query watcher tracks device pixel ratio changes while at least one canvas is mounted and disarms when the last canvas unmounts. Call `CanvasWebSystem::dispose()` during explicit teardown if you drop a renderer manually.
+  - During SSR, `CanvasWebSystem` emits `data-nv-canvas="direct"` for direct nodes and `data-nv-draw-ops="<n>"` for non-empty recorded nodes.
+- **Skia (`nativeview-canvas-skia`)**:
+  - `CanvasSkiaSystem` paints into a cached Skia picture under the surface's backing-scale transform, so painters always draw in logical units.
+  - `remove_node` and `reset` automatically clean up entries in an attached `DirectCanvasRegistry`.
+- **Native host leaves (Apple, SwiftUI, Android, Compose, Windows, GTK4, Qt, Flutter)**:
+  - All native host leaves decode the generated `nv.res.draw_list` wire format from `DRAW_LIST_CODEC_DESC` and do not execute Rust `DirectCanvasRegistry` closures. Always supply a recorded `DrawList` (directly or via `write_canvas(..., None, ...)`) for apps targeting native hosts.
+- **Zero-allocation hot-path guards**:
+  - `packages/modules/canvas/tests/zero_alloc.rs` guards zero heap allocations for `DrawList::validate`, `DrawListView::ops`, `DrawListView::replay` into `GuardedPainter`, warm `DrawList::record_into_words`, 120 Hz `DirectCanvasRegistry::invalidate` + `paint`, `NaN`/`Inf` polyline splitting, and `paint_sparkline` (up to 256 samples).
+- **Image resize mode helper**:
+  - `nativeview_canvas::ImageResizeMode` (`Cover`, `Contain`, `Stretch`, `Center`) is also exported here as the shared cross-platform enum for `Image` `resizeMode` props (`parse`, `as_str`, `to_u8`).

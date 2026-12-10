@@ -1,0 +1,109 @@
+---
+title: "Presentation, Fit & URI Policy"
+description: "Bind VideoPlayer table fields (session_id, fit, controls, sampling, poster_uri, initial_src), handle SSR bootstrap and custom overlays, and validate media URIs."
+order: 3
+---
+
+# Presentation, Fit & URI Policy
+
+The `VideoPlayer` table (`nv.video_player`) connects a layout node in `NodeStore` to an active playback session and defines how frames scale and bootstrap before hydration.
+
+## `VideoPlayer` Table Fields
+
+| Field | Type | Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `session_id` | `u32` | `0` | Live session handle from `create_session`. `0` means unbound (SSR or idle placeholder). |
+| `fit` | `VideoResizeMode` | `VideoResizeMode::Contain` | Aspect scaling inside the node bounds: `Contain` (letterbox), `Cover` (crop to fill), or `Fill` (stretch). |
+| `controls` | `bool` | `true` | Requests native transport chrome where supported (for example Web `<video controls>`). |
+| `sampling` | `ImageSampling` | `ImageSampling::Auto` | Texture sampling filter (`Auto`, `Nearest`, `Linear`, `High`) used by Skia and Apple layer compositors. |
+| `poster_uri` | `Str` | `""` | Preview image URI shown before the first video frame paints (validated against URI policy on Web). |
+| `initial_src` | `Str` | `""` | SSR bootstrap source URI emitted when `session_id == 0` so `<video>` can preload before client hydration binds a live session. |
+
+You can edit `VideoPlayer` directly in a `NodeStore` transaction or reactively via `table_effect` in `view!`:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_video::{ImageSampling, VideoPlayer, VideoResizeMode};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<VideoPlayer>(node)
+        .session_id(7)
+        .fit(VideoResizeMode::Cover)
+        .controls(false)
+        .sampling(ImageSampling::Linear)
+        .poster_uri("https://cdn.example.com/poster.jpg")
+        .initial_src("https://cdn.example.com/hero.mp4");
+
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let row = store.try_row::<VideoPlayer>(node).expect("VideoPlayer row");
+    assert_eq!(row.session_id(), 7);
+    assert_eq!(row.fit(), VideoResizeMode::Cover);
+    assert!(!row.controls());
+    assert_eq!(row.sampling(), ImageSampling::Linear);
+    assert_eq!(row.fit().as_str(), "cover");
+}
+```
+
+## Native Controls vs. Custom Overlays
+
+Native transport chrome varies by platform:
+
+- **Web (`VideoWebSystem`)**: emits `<video playsinline>` and toggles the HTML `controls` attribute when `VideoPlayer.controls` changes.
+- **Apple (`AVPlayerLayer` / SwiftUI / AppKit / UIKit)**: renders the bare hardware video layer without built-in OS transport chrome. Layer your own `view!` buttons, scrubbers, and status badges above the video node so controls look and behave consistently across platforms.
+- **Android (`SurfaceView`)**: clips `Cover` scaling natively via `MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING` so the hardware surface never bleeds outside its parent bounds.
+
+## SSR Bootstrap Pattern
+
+On server-rendered Web pages, set `session_id(0)` together with `initial_src` and `poster_uri`. `VideoWebSystem` renders `<video playsinline poster="..." src="...">` during SSR. Once the client boots and creates a live session via `DirectVideoClient::create_session`, update `session_id(sid)` and the browser host binds the existing DOM `<video>` element to the session without remounting it.
+
+## Media URI Security Policy
+
+Every host (Rust, C/Apple, Kotlin/Android, JavaScript/Web, Dart/Flutter) enforces the same single-source URI validation rules from `nativeview_video::policy`:
+
+- **Length cap**: raw input must be non-empty and at most `MAX_MEDIA_URI_BYTES` (`8192` bytes) before trimming leading ASCII spaces.
+- **Allowed schemes (case-insensitive)**:
+  - `MediaUriSchemePolicy::Native`: `https://<authority>`, `http://<authority>` (non-empty host/authority), and `file://<path>` (non-empty path).
+  - `MediaUriSchemePolicy::Web`: all native schemes plus `blob:<rest>`.
+- **Rejected inputs**: empty/blank strings, `javascript:`, `data:`, `about:`, protocol-relative `//`, any ASCII control byte (`< 0x20` or `0x7F`), and any unencoded ASCII space inside the trimmed URI.
+
+Validate user-supplied URLs in your UI before calling `create_session` or `set_source` to give immediate form feedback:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_video::{
+    is_safe_media_uri, validate_media_uri, MediaUriSchemePolicy, MAX_MEDIA_URI_BYTES,
+};
+
+fn main() {
+    assert_eq!(MAX_MEDIA_URI_BYTES, 8 * 1024);
+
+    assert_eq!(
+        validate_media_uri("  https://cdn.example.com/a.mp4", MediaUriSchemePolicy::Native),
+        Ok("https://cdn.example.com/a.mp4")
+    );
+    assert!(is_safe_media_uri("file:///tmp/demo.mp4", MediaUriSchemePolicy::Native));
+
+    // `blob:` is accepted on Web and rejected on Native hosts.
+    assert!(is_safe_media_uri("blob:https://example.com/uuid", MediaUriSchemePolicy::Web));
+    assert_eq!(
+        validate_media_uri("blob:https://example.com/uuid", MediaUriSchemePolicy::Native),
+        Err(NvModStatus::InvalidArg)
+    );
+
+    // Unsafe schemes and unencoded spaces are rejected everywhere.
+    assert_eq!(
+        validate_media_uri("javascript:alert(1)", MediaUriSchemePolicy::Web),
+        Err(NvModStatus::InvalidArg)
+    );
+    assert_eq!(
+        validate_media_uri("https://cdn.example.com/my video.mp4", MediaUriSchemePolicy::Native),
+        Err(NvModStatus::InvalidArg)
+    );
+}
+```

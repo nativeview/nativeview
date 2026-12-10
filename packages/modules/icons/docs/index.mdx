@@ -1,0 +1,94 @@
+---
+title: "Icons (nativeview-icons)"
+description: "Iconify-compatible vector icon definitions, deterministic NVIP v1 binary packs, and a memory-pressure-aware IconRegistry built on nv.svg."
+order: 0
+---
+
+# Icons (`nativeview-icons`)
+
+`nativeview-icons` provides typed vector icon definitions (`IconDef`), deterministic binary icon packs (`NVIP` v1), and a thread-safe runtime resolver (`IconRegistry`) built on `nativeview-svg` (`nv.svg`). Icons are pre-validated into flat `SvgPicture` word blobs ahead of time, so applications resolve and render them with no runtime XML or JSON parsing.
+
+## When to Use `nativeview-icons`
+
+- **UI icon sets (Lucide, Tabler, Material, Phosphor, custom SVGs)**: use `nativeview-icons` with `nativeview-icons-macros` (`icon!()` / `icon_pack!()`) or `nv icons` CLI packs.
+- **Themed icons inside `view!`**: pair with `nativeview-ui`'s `Icon` component (`IconSource`, `IconSize`, `provide_icon_registry`).
+- **Arbitrary illustrations or dynamic SVG markup**: use `nativeview-svg` directly instead of packaging one-off artwork into an icon pack.
+
+## 10-Second Quickstart
+
+Build an `NVIP` v1 pack from validated `SvgPicture` geometry, verify and query it with `IconPack`, and mount it into an `IconRegistry`:
+
+```rust
+use nativeview_icons::{IconFlags, IconPack, IconPackBuilder, IconRegistry, OwnedIconPack};
+use nativeview_svg::SvgPicture;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let search = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>"#,
+    )?;
+    let arrow = SvgPicture::from_markup(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>"#,
+    )?;
+
+    let mut builder = IconPackBuilder::new("lucide").license_spdx("ISC");
+    builder.add_icon("search", &search, IconFlags::NONE)?;
+    builder.add_icon("arrow-right", &arrow, IconFlags::MIRROR_RTL)?;
+    let bytes = builder.build()?;
+
+    // Borrowed O(log N) lookup and fuzzy typo suggestions:
+    let pack = IconPack::parse(&bytes)?;
+    let resolved_arrow = pack.get("lucide:arrow-right").expect("arrow icon");
+    assert!(resolved_arrow.mirror_rtl());
+    assert_eq!(pack.suggest("serch", 1), vec!["search"]);
+
+    // Mount into a runtime IconRegistry for dynamic `"prefix:name"` lookup:
+    let registry = IconRegistry::new();
+    registry.mount_pack(OwnedIconPack::from_bytes(bytes)?);
+    assert!(registry.resolve("lucide:search").is_some());
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Compile-time static icons (`IconDef` & `StaticIconPack`)**: bake individual icons (`icon!("lucide:search")`) or whole word-aligned packs (`icon_pack!(...)`) as `const` items that resolve with zero heap allocations.
+- **Deterministic `NVIP` v1 packs**: sorted `Key64` index for O(log N) lookup, content-hash blob deduplication across aliases, optional UTF-8 name table, and XXH64 integrity verification.
+- **Tinting & RTL mirroring**: icons authored with `currentColor` inherit text color or explicit tint overrides; directional icons carry `IconFlags::MIRROR_RTL` for automatic horizontal flipping in RTL layouts.
+- **Runtime `IconRegistry`**: resolves across static definitions, static packs, owned runtime packs, and optional lazy `asset://icons/<prefix>.nvpack` loading, with automatic memory-pressure trimming of dynamically loaded packs.
+- **Typo suggestions & CLI tooling**: bounded Levenshtein suggestions (`IconPack::suggest`) power compile-time macro diagnostics and `nv icons search`.
+
+## Supported Platforms
+
+`nativeview-icons` is a pure-Rust crate with no platform-specific FFI shims. Every resolved icon produces an `SvgPicture` + `IconFlags` pair that renders through `nv.svg` on every host backend:
+
+| Platform / Host | Vector Rendering Path | Pack Loading & Notes |
+| :--- | :--- | :--- |
+| **Web (WASM)** | `nv.svg` DOM `<svg>` / Skia Canvas | Static `icon!()` / `icon_pack!()`, `include_bytes!` + `OwnedIconPack`, or fetched bytes |
+| **Skia Desktop (macOS, Windows, Linux)** | `nv.svg` Skia vector renderer | Static packs, filesystem, or `AssetSourceChain` lazy loading |
+| **iOS & macOS (SwiftUI / AppKit)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
+| **Android (Compose)** | `nv.svg` host renderer | Full `currentColor` tinting, sizing, and RTL mirroring via `Svg` table |
+| **Linux (GTK4 / Qt 6) & Windows (C++)** | `nv.svg` host renderer | Same `SvgPicture` word payload; no per-OS icon binding required |
+| **Flutter / Dart** | `nv.svg` host renderer | Same `SvgPicture` word payload across all targets |
+| **Headless / Unit Tests** | Pure Rust (`NodeStore` / `IconRegistry`) | Build packs in memory with `IconPackBuilder`; no window or filesystem needed |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & UI Integration"
+    href="/modules/icons/getting-started"
+    description="Install the crates, fetch Iconify sets with `nv icons`, bake compile-time icons, and render tinted, RTL-aware icons in `view!`."
+  />
+  <Card
+    title="NVIP Packs & IconRegistry"
+    href="/modules/icons/packs-and-registry"
+    description="Build deduplicated binary packs, choose between borrowed, owned, and static readers, and wire layered `IconRegistry` resolution."
+  />
+  <Card
+    title="Testing, Memory & Platforms"
+    href="/modules/icons/testing-and-platforms"
+    description="Write headless icon tests, handle OS memory-pressure trims, verify zero-allocation lookups, and bundle packs for WASM."
+  />
+</Cards>
+
+A runnable desktop and Web/WASM showcase demonstrating search, fuzzy suggestions, tint swatches, sizing, and live LTR/RTL toggling lives in `packages/modules/icons/example/`.

@@ -1,18 +1,12 @@
-//! Pure, zero-platform-dependency media placement and sampling math for
+//! Pure, zero-platform-dependency media placement, texture downscaling, and resampling math for
 //! [Native View Engine](https://docs.rs/nativeview).
 //!
 //! `nativeview-media-fit` defines the canonical [`ImageFit`] and [`ImageSampling`] enums alongside
-//! exact source-crop, destination-rectangle, downscaling, and resampling resolution routines shared
-//! by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native rendering host.
-//! Keeping this math in a dependency-free leaf guarantees identical visual framing across Skia,
-//! Web, Apple, Android, GTK, Qt, Windows, and Flutter without pulling layout or GPU crates.
-//!
-//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//! source-crop, destination-rect, downscale-dimension, and transform-based resampling resolution
+//! helpers shared by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native
+//! rendering host.
 //!
 //! ## Quick Start
-//!
-//! Compute exact source and destination rectangles for fitting a media frame into a viewport, or
-//! resolve a semantic [`ImageSampling`] policy into a concrete GPU filter mode:
 //!
 //! ```rust
 //! use nativeview_media_fit::{
@@ -20,38 +14,31 @@
 //!     ImageSampling, ResolvedSampling,
 //! };
 //!
-//! // Fit a 200x100 frame into a 100x100 square with CSS `object-fit: cover`.
 //! let placement = compute_placement(0.0, 0.0, 100.0, 100.0, 200, 100, ImageFit::Cover)
 //!     .expect("valid positive dimensions");
 //! assert_eq!((placement.src_x, placement.src_w), (50.0, 100.0));
 //! assert_eq!((placement.dst_w, placement.dst_h), (100.0, 100.0));
 //!
-//! // Cap decoded texture edges to 512px while preserving aspect ratio.
 //! assert_eq!(compute_scaled_dimensions(4000, 2000, 512), (512, 256));
-//!
-//! // Resolve `Auto` sampling when minifying (not an exact 1:1 pixel copy).
 //! assert_eq!(
 //!     resolve_sampling_mode(ImageSampling::Auto, false, true),
 //!     ResolvedSampling::Trilinear,
 //! );
 //! ```
 //!
-//! ## Feature Flags
+//! ## Platforms & Features
 //!
-//! | Feature | Enables |
-//! | :--- | :--- |
-//! | `serde` | `Serialize` and `Deserialize` implementations for [`ImageFit`] and [`ImageSampling`]. |
+//! - **Platforms**: Pure Rust with no `#[cfg]` target gates (Skia desktop, Web/WASM, headless
+//!   tests), mirrored by C++20 (`nv/media_fit/placement.hpp`), Swift 6 (`NativeViewMediaFit`),
+//!   Android Java (`MediaFitPlacement`), and pure Dart (`nativeview_media_fit_dart`).
+//! - **`serde`** *(optional)*: Enables `Serialize` and `Deserialize` on [`ImageFit`] and
+//!   [`ImageSampling`].
 //!
-//! ## Key Types & Functions
+//! ## Guides & Example
 //!
-//! - [`ImageFit`] — CSS/NV `object-fit` modes (`Cover`, `Contain`, `Fill`, `None`, `ScaleDown`).
-//! - [`ImageSampling`] & [`ResolvedSampling`] — semantic resampling intent and concrete GPU filter
-//!   resolution via [`resolve_sampling_mode`] and [`compute_matrix_sampling_flags`].
-//! - [`ImagePlacement`] — exact clipped source/destination rects from [`compute_placement`] and
-//!   [`compute_placement_scaled`].
-//! - [`unclipped_image_dest_rect`] — unclipped destination bounds for hosts that clip at the view
-//!   boundary.
-//! - [`compute_scaled_dimensions`] — aspect-preserving downscale target calculation.
+//! - Full guide (recipes, anchor alignment, matrix sampling, platform table, troubleshooting):
+//!   colocated in `packages/modules/media-fit/docs/index.mdx`.
+//! - Interactive showcase: `packages/modules/media-fit/example/`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -182,6 +169,12 @@ impl ImageSampling {
             None
         }
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct IndexMdx;
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Integration tests for `examples/nativeview-docs-site`:
-//! - Verifies all 32 embedded routes render cleanly via `WebBackend::render_ssr`
-//! - Verifies all 6 interactive playgrounds mount and respond to real press/input events
+//! - Verifies all 34 embedded routes render cleanly via `WebBackend::render_ssr`
+//! - Verifies all 7 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
 
 use nativeview_tables::TestIdExt;
@@ -189,7 +189,7 @@ impl InteractiveHarness {
 }
 
 #[test]
-fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
+fn all_34_embedded_routes_validate_and_render_semantic_ssr() {
     let site = embedded_compiled_site();
     let core_pages = site
         .pages
@@ -199,8 +199,8 @@ fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        32,
-        "expected 32 core docs/content pages, got {core_pages}"
+        34,
+        "expected 34 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -226,6 +226,7 @@ fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
         "router-sandbox",
         "canvas-draw1",
         "crdt-simulator",
+        "box-shapes",
     ] {
         assert!(
             registry.contains(id),
@@ -589,6 +590,25 @@ fn playground_4_canvas_draw1_emits_real_binary_draw_ops_and_updates() {
 
     h.press("pg-canvas-stroke");
     assert!(h.text_of("pg-canvas-stroke").contains("4.0px"));
+}
+
+#[test]
+fn playground_box_shapes_switches_shapes_and_toggles_badge() {
+    let mut h = InteractiveHarness::mount("/docs/guides/shapes");
+
+    assert!(h.text_of("pg-shape-code").contains("Cutout::circle(44.0)"));
+    assert!(h.maybe_find("pg-shape-badge").is_some(), "cutout card shows its avatar badge");
+
+    h.press("pg-shape-ticket");
+    assert!(h.text_of("pg-shape-code").contains("edge_notch(Side::Left"));
+    assert!(h.text_of("pg-shape-title").contains("Boarding pass"));
+    assert!(h.maybe_find("pg-shape-badge").is_none(), "badge belongs to the cutout card only");
+
+    h.press("pg-shape-hexagon");
+    assert!(h.text_of("pg-shape-code").contains("regular_polygon(6, 8.0)"));
+
+    h.press("pg-shape-cutout");
+    assert!(h.maybe_find("pg-shape-badge").is_some());
 }
 
 #[test]
@@ -1151,4 +1171,61 @@ fn module_camera_bento_shared_element_projection_navigates_to_guide_hero_and_bac
             "static MarketingCard tile '{tile_tid}' must not emit LayoutProjection"
         );
     }
+}
+
+#[test]
+fn module_playgrounds_register_ssr_and_respond_to_interaction() {
+    use nativeview_docs_site::playgrounds::modules::MODULE_PLAYGROUND_IDS;
+
+    let registry = playground_registry();
+    assert_eq!(MODULE_PLAYGROUND_IDS.len(), 17);
+
+    for id in MODULE_PLAYGROUND_IDS {
+        assert!(
+            registry.contains(id),
+            "PlaygroundRegistry missing module playground '{id}'"
+        );
+        let slug = id.strip_prefix("module-").expect("module- prefix");
+        let route = format!("/docs/modules/{slug}");
+        let ssr = render_nv_docs_ssr(&route, "", DocsViewport::desktop_default())
+            .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
+        assert!(
+            ssr.html.contains(&format!("data-nv-playground=\"{id}\""))
+                || ssr.html.contains(&format!("docs-live-demo-{id}"))
+                || ssr.html.contains(id),
+            "SSR HTML for {route} should include LiveDemo '{id}'"
+        );
+        assert!(
+            !ssr.html.contains("Unknown playground"),
+            "SSR HTML for {route} reported unknown playground '{id}'"
+        );
+    }
+
+    // Spot-check live state transitions on representative module playgrounds
+    let mut btn = InteractiveHarness::mount("/docs/modules/button");
+    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 0"));
+    btn.press("pg-mod-button-primary");
+    assert!(btn.text_of("pg-mod-button-count").contains("Presses: 1"));
+    assert!(btn.text_of("pg-mod-button-last").contains("Primary"));
+
+    let mut cb = InteractiveHarness::mount("/docs/modules/checkbox");
+    assert!(cb.text_of("pg-mod-checkbox-state").contains("Indeterminate"));
+    cb.press("pg-mod-checkbox-all");
+    assert!(cb.text_of("pg-mod-checkbox-state").contains("Checked"));
+    assert!(cb.text_of("pg-mod-checkbox-count").contains("3 / 3"));
+
+    let mut txt = InteractiveHarness::mount("/docs/modules/text-input");
+    assert!(txt.text_of("pg-mod-text-input-words").contains("3 words"));
+    txt.press("pg-mod-text-input-clear");
+    assert!(txt.text_of("pg-mod-text-input-chars").contains("0 chars"));
+
+    let mut charts = InteractiveHarness::mount("/docs/modules/charts");
+    assert!(charts.text_of("pg-mod-charts-mode").contains("Bar"));
+    charts.press("pg-mod-charts-line");
+    assert!(charts.text_of("pg-mod-charts-mode").contains("Line"));
+
+    let mut motion = InteractiveHarness::mount("/docs/modules/motion");
+    assert!(motion.text_of("pg-mod-motion-state").contains("Compact"));
+    motion.press("pg-mod-motion-toggle");
+    assert!(motion.text_of("pg-mod-motion-state").contains("Expanded"));
 }
