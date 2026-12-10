@@ -8,6 +8,7 @@ if(NOT TARGET nv_backend_windows)
   # Portable core (retained visual tree + runtime controller + window manager): builds on every OS.
   add_library(nv_backend_windows STATIC
     VisualTree.cpp
+    PaintFrame.cpp
     Host.cpp
     Overlay.cpp
     Focus.cpp

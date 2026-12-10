@@ -121,6 +121,7 @@ struct WinNodeVisual {
   WinNativeViewHandle native_view{};
   WinNativeSemantics native_semantics{};
   Rect local;    // relative to the parent's (unscrolled) origin
+  host::Transform2D transform;  // `nv.transform` over `local`'s box (PaintFrame.cpp)
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
                  // and paint components draw here
   host::VisualStyle visual;
@@ -187,21 +188,32 @@ struct WinNodeVisual {
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
 };
 
-/// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility, and
-/// accumulated opacity.
+/// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility,
+/// accumulated opacity, and the accumulated surface matrix of every `nv.transform` from the root
+/// down to this node (its own included): `rect` and `clip` are untransformed layout boxes, painted
+/// through `transform` (`clip` through `clip_transform`, the matrix where it was set).
 struct PaintFrame {
   Rect rect;
   Rect clip;  // valid when `clipped`
   bool clipped = false;
   bool visible = true;  // resolved `visibility`
   float opacity = 1.0f; // accumulated
+  host::Affine2D transform{};
+  host::Affine2D clip_transform{};
 
   /// The frame of `node` under a parent painted at `*this`, scrolled by `(sx, sy)`, clipping
   /// its children when `parent_clips`.
   [[nodiscard]] PaintFrame child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept;
-  [[nodiscard]] bool hit(float px, float py) const noexcept {
-    return visible && opacity > 0.0f && rect.contains(px, py) && (!clipped || clip.contains(px, py));
+  /// The frame of a top-layer overlay root `node` hoisted at `at`.
+  [[nodiscard]] static PaintFrame overlay(const Rect& at, const WinNodeVisual& node) noexcept;
+  /// `(px, py)` in surface coordinates back in this node's untransformed space; `false` when the
+  /// matrix is singular (the node paints nothing to hit).
+  [[nodiscard]] bool local_point(float px, float py, float& lx, float& ly) const noexcept {
+    return transform.inverse_map(px, py, lx, ly);
   }
+  [[nodiscard]] bool hit(float px, float py) const noexcept;
+  /// Surface area `r` (in this frame's untransformed space) paints: its transformed bounding box.
+  [[nodiscard]] Rect painted(const Rect& r) const noexcept;
 };
 
 /// How far `shadows`' outer shadows paint beyond their box (offset, spread, 3 sigma of blur).
@@ -309,11 +321,7 @@ class NvWinVisualTree {
   void walk_overlay(const NvOverlayItem& ov, Visitor&& visitor) const {
     const WinNodeVisual* k = find(ov.node_id);
     if (k == nullptr || k->display_none) return;
-    PaintFrame f;
-    f.rect = Rect::of(ov);
-    f.clipped = false;
-    f.visible = k->visual.visibility != NV_VISIBILITY_HIDDEN;
-    f.opacity = k->visual.opacity;
+    const PaintFrame f = PaintFrame::overlay(Rect::of(ov), *k);
     if (f.opacity <= 0.0f) return;
     auto state = visitor.enter(*k, f);
     if (static_cast<bool>(state)) {

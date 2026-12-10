@@ -41,6 +41,8 @@ struct Pushed {
   Layer fade_x;      // scroll horizontal fading-edge opacity brush
   bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
   bool axis_clip = false;
+  bool transformed = false;  // `enter` set the frame's `nv.transform`; `leave` restores `prev`
+  D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
   explicit operator bool() const noexcept { return true; }  // always descend
 };
 
@@ -58,6 +60,13 @@ class Painter {
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
     const Rect& r = f.rect;
+    rt_->GetTransform(&p.prev);
+    const host::Affine2D& m = f.transform;
+    const D2D1::Matrix3x2F next(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    if (!(m.is_identity() && p.prev.IsIdentity())) {  // the node and its subtree paint through it
+      rt_->SetTransform(next);
+      p.transformed = true;
+    }
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
     if (n.has_clip_path() && !r.empty()) {
       if (ID2D1Geometry* cg = build_box_shape_geometry(factory_, r, n.clip_path_bytes, 0.0f)) {
@@ -70,7 +79,7 @@ class Painter {
     const float radius = corner_radius(n, r);
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
-    if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
+    if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
       cache_.paint_shadows(rt_, dc_, n, r, radius, true);
@@ -122,11 +131,11 @@ class Painter {
     p.shape_clip.reset();
     pop_layer(p.clip);
     const Rect& r = f.rect;
-    if (f.visible && (dirty_ == nullptr || dirty_->intersects(r))) paint_scrollbar_thumbs(n, r);
+    if (f.visible && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) paint_scrollbar_thumbs(n, r);
     const float bw = n.visual.border_width;
     const bool has_shape = n.has_border_shape();
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
-    if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(r))) {
+    if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       if (has_shape) {
         const float clamped_bw = std::min(bw, 0.5f * std::min(r.width, r.height));
         if (clamped_bw > 0.0f) stroke_box_shape_inner(r, r, n.border_shape_bytes, 0.0f, clamped_bw, n.visual.border_color);
@@ -147,7 +156,7 @@ class Painter {
       }
     }
     if (f.visible && (n.visual.outline_color >> 24u) != 0u &&
-        (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
+        (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       if (has_shape && n.visual.outline_width > 0.0f) {
         const float ow = n.visual.outline_width;
         const float off = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
@@ -170,7 +179,7 @@ class Painter {
       }
     }
     if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
-        (dirty_ == nullptr || dirty_->intersects(r))) {
+        (dirty_ == nullptr || dirty_->intersects(f.painted(r)))) {
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       if (!content.empty()) {
         if (has_shape) {
@@ -191,6 +200,7 @@ class Painter {
     if (p.clip_path_empty) rt_->PopAxisAlignedClip();
     pop_layer(p.clip_path);
     pop_layer(p.group);
+    if (p.transformed) rt_->SetTransform(p.prev);
   }
 
  private:

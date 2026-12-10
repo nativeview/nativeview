@@ -61,24 +61,6 @@ TextPaint TextPaint::from(const NvTextParagraphView& para, const NvTextRun& run)
   return out;
 }
 
-PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept {
-  PaintFrame f;
-  f.rect = Rect{rect.x + node.local.x - sx, rect.y + node.local.y - sy, node.local.width, node.local.height};
-  f.clip = clip;
-  f.clipped = clipped;
-  if (parent_clips) {
-    f.clip = clipped ? clip.intersect(rect) : rect;
-    f.clipped = true;
-  }
-  const uint8_t vis = node.visual.visibility;
-  f.visible = node.display_none               ? false
-              : vis == NV_VISIBILITY_HIDDEN  ? false
-              : vis == NV_VISIBILITY_VISIBLE ? true
-                                              : visible;
-  f.opacity = opacity * node.visual.opacity;
-  return f;
-}
-
 // --- NvWinVisualTree ------------------------------------------------------------------------
 
 bool NvWinVisualTree::register_paint_component(std::unique_ptr<WinPaintComponent> component,
@@ -254,7 +236,7 @@ void NvWinVisualTree::settle_damage() {
     WinNodeVisual* v = find_mut(id);
     const auto f = v != nullptr ? frame_of(id) : std::nullopt;
     if (!f) continue;
-    const Rect now = f->rect.inflate(v->shadow_reach);
+    const Rect now = f->painted(f->rect.inflate(v->shadow_reach));
     damage_ = damage_.unite(v->bounds).unite(now);
     v->bounds = now;
   }
@@ -281,10 +263,7 @@ std::optional<PaintFrame> NvWinVisualTree::frame_of(uint32_t id) const {
   bool clips = false;
   if (const NvOverlayItem* ov = chain[depth - 1u]->is_top_layer ? top_layer().find(chain[depth - 1u]->id) : nullptr) {
     const WinNodeVisual& root_ov = *chain[--depth];
-    f.rect = Rect::of(*ov);
-    f.clipped = false;
-    f.visible = !root_ov.display_none && root_ov.visual.visibility != NV_VISIBILITY_HIDDEN;
-    f.opacity = root_ov.visual.opacity;
+    f = PaintFrame::overlay(Rect::of(*ov), root_ov);
     sx = root_ov.scroll_x;
     sy = root_ov.scroll_y;
     clips = root_ov.clips();
@@ -303,15 +282,17 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     float x, y;
     const WinNodeVisual* top = nullptr;
     bool enter(const WinNodeVisual& n, const PaintFrame& f) {
+      float lx = 0.0f, ly = 0.0f;  // through the node's `nv.transform`: it hits where it paints
+      if (!f.local_point(x, y, lx, ly)) return false;
       if (n.has_clip_path() &&
-          !host::box_shape_contains_point(n.clip_path_bytes, x - f.rect.x, y - f.rect.y, f.rect.width, f.rect.height)) {
+          !host::box_shape_contains_point(n.clip_path_bytes, lx - f.rect.x, ly - f.rect.y, f.rect.width, f.rect.height)) {
         return false;
       }
       const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(
-                                                         n.border_shape_bytes, x - f.rect.x, y - f.rect.y,
+                                                         n.border_shape_bytes, lx - f.rect.x, ly - f.rect.y,
                                                          f.rect.width, f.rect.height);
       if (f.hit(x, y) && in_shape) top = &n;
-      return !n.clips() || (f.rect.contains(x, y) && in_shape);  // nothing under a clip outside its box/shape is hit
+      return !n.clips() || (f.rect.contains(lx, ly) && in_shape);  // nothing under a clip outside its box/shape is hit
     }
     void leave(const WinNodeVisual&, const PaintFrame&, bool) {}
   };
@@ -475,8 +456,11 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   const Rect local = rect_of(node.local);
   // Descendants move with a container's origin (or its new parent); their cached damage bounds
   // must follow.
-  if (reparented || (v.synced && (local.x != v.local.x || local.y != v.local.y))) tree->touch_descendants(v);
+  if (reparented || (v.synced && (local.x != v.local.x || local.y != v.local.y || !(v.transform == node.transform)))) {
+    tree->touch_descendants(v);
+  }
   v.local = local;
+  v.transform = node.transform;
   v.content = rect_of(node.content);
   // Resources are re-read when their id changed or the frame republished them (same id, new bytes).
   if (tree->reread(v, v.shadows_res, node.visual.box_shadows)) {
@@ -580,8 +564,11 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
 void NvWinVisualTree::Adapter::move(Handle& handle, const host::NodeGeometry& node) {
   WinNodeVisual& v = *handle;
   const Rect local = rect_of(node.local);
-  if (local.x != v.local.x || local.y != v.local.y) tree->touch_descendants(v);  // they move with it
+  // Descendants move with its origin, and with its transform's pivot when the box resizes.
+  if (local.x != v.local.x || local.y != v.local.y || (!v.transform.is_identity() &&
+      (local.width != v.local.width || local.height != v.local.height))) tree->touch_descendants(v);
   v.local = local;
+  v.transform = node.transform;
   v.content = rect_of(node.content);
   tree->touch(v);
   ++tree->revision_;
