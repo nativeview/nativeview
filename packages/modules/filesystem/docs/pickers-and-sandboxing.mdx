@@ -1,0 +1,161 @@
+---
+title: "File Pickers & Sandboxed Assets"
+description: "Configure open, folder, and save dialogs with FileFilter, handle dismissal vs cancellation, and load nv-path:// assets safely with StandardPathAssetSource."
+order: 2
+---
+
+# File Pickers & Sandboxed Assets
+
+This guide covers asynchronous file/folder pickers (`pick_files` and `save_file`) and sandboxed `nv-path://` asset loading (`StandardPathAssetSource`).
+
+## Opening Files and Folders (`pick_files`)
+
+`FilesystemAsyncBackend::pick_files` takes `FilePickerOptions` and a completion callback so dialogs never block the UI thread:
+
+- `title`: Optional dialog title (ignored on iOS `UIDocumentPickerViewController` and Android SAF).
+- `initial_dir`: Optional starting directory path.
+- `filters`: `Vec<FileFilter>` restricting selectable file types (ignored when `pick_directories` is `true`).
+- `allow_multiple`: Allow selecting more than one file (on iOS, multi-select is disabled when `pick_directories` is `true`).
+- `pick_directories`: Switch the dialog from file selection to folder selection.
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_filesystem::{
+    FileFilter, FilePickerOptions, FilesystemAsyncBackend, MemoryFilesystem,
+};
+
+let fs = MemoryFilesystem::new();
+fs.set_pick_files_result(Ok(vec![
+    "/mem/documents/a.png".into(),
+    "/mem/documents/b.webp".into(),
+]));
+
+let opts = FilePickerOptions {
+    title: Some("Import Images".into()),
+    initial_dir: Some("/mem/documents".into()),
+    filters: vec![FileFilter::new("Images", ["png", "jpg", "webp"])],
+    allow_multiple: true,
+    pick_directories: false,
+};
+
+let selected = Arc::new(Mutex::new(None));
+let slot = Arc::clone(&selected);
+let _request_id = fs.pick_files(
+    opts,
+    Box::new(move |res| {
+        *slot.lock().unwrap() = Some(res);
+    }),
+);
+
+let files = selected.lock().unwrap().take().unwrap().unwrap();
+assert_eq!(files.len(), 2);
+```
+
+### Extension Filters (`FileFilter`)
+
+Create filters with `FileFilter::new(name, extensions)`. Extensions are sanitized across every platform host:
+
+- Pass bare extensions (`"png"`, `"md"`), dotted extensions (`".png"`), or glob-style (`"*.png"`). All three normalize to `"png"`.
+- Passing `"*"` or `"*.*"` acts as a wildcard (allowing all file types).
+- On Apple (`NSOpenPanel` / `UIDocumentPickerViewController`), explicit MIME types such as `"image/png"` or `"application/pdf"` are also accepted and mapped to `UTType`.
+- On Android, extensions are converted to MIME types through `MimeTypeMap`; unrecognized extensions fall back to `"*/*"`.
+
+## Saving Files (`save_file`)
+
+`FilesystemAsyncBackend::save_file` opens a native save dialog with `SaveFileOptions` (`title`, `default_name`, `initial_dir`, `filters`) and delivers `Result<Option<String>, NvModStatus>`:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_filesystem::{
+    FileFilter, FilesystemAsyncBackend, MemoryFilesystem, SaveFileOptions,
+};
+
+let fs = MemoryFilesystem::new();
+let opts = SaveFileOptions {
+    title: Some("Export Report".into()),
+    default_name: Some("report.csv".into()),
+    initial_dir: Some("/mem/documents".into()),
+    filters: vec![FileFilter::new("CSV", ["csv"])],
+};
+
+let saved = Arc::new(Mutex::new(None));
+let slot = Arc::clone(&saved);
+let _request_id = fs.save_file(
+    opts,
+    Box::new(move |res| {
+        *slot.lock().unwrap() = Some(res);
+    }),
+);
+
+assert_eq!(
+    saved.lock().unwrap().take().unwrap().unwrap().as_deref(),
+    Some("/mem/documents/output.bin")
+);
+```
+
+## User Dismissal vs. Programmatic Cancellation
+
+Every platform host follows the same contract so UI code does not confuse a normal "Cancel" click with an error:
+
+| Event | `pick_files` Result | `save_file` Result |
+| :--- | :--- | :--- |
+| User picked item(s) | `Ok(vec![...])` | `Ok(Some(path))` |
+| User dismissed the dialog | `Ok(vec![])` | `Ok(None)` |
+| Programmatic cancellation (`cancel(request_id)`, host teardown, or superseded Android SAF request) | `Err(NvModStatus::Cancelled)` | `Err(NvModStatus::Cancelled)` |
+| Platform/host cannot show picker | `Err(NvModStatus::Unsupported)` | `Err(NvModStatus::Unsupported)` |
+
+<Callout kind="info" title="In-flight request IDs">
+`pick_files` and `save_file` return `Option<u64>`. Async Direct-FFI hosts return `Some(request_id)` while the dialog is in flight; synchronous or immediate backends (such as `MemoryFilesystem` and `NativeFilesystem`) complete inline and return `None`.
+</Callout>
+
+## Sandboxed `nv-path://` Asset Loading
+
+`StandardPathAssetSource` implements `nativeview_resources::AssetSource` so your app (and `view!` image/resource loaders) can read files under standard directories via `nv-path://<category>/<relative-path>`.
+
+### Default Isolation Rules
+
+1. **App subdirectory scoping**: Every URI resolves to `<OS standard dir>/<app_dir>/<relative-path>`, never to the shared OS directory itself. `app_dir` must be a single valid path segment (for example `"com.example.app"`). Empty strings, `".."`, slashes, or backslashes are rejected with `AssetError::InvalidUri` or `AssetError::PathTraversal`.
+2. **Default allowed categories** (`DEFAULT_ASSET_PATH_KINDS`): Only `Data`, `Cache`, and `Temp` are enabled by default. `Config`, `Documents`, and `Downloads` return `AssetError::Unsupported` unless you explicitly opt in via `StandardPathAssetSource::with_kinds`.
+3. **Traversal and symlink containment**: Relative paths are strictly percent-decoded. Any `..`, `%2e%2e`, leading slash, backslash, NUL byte, Windows drive prefix, or symlink whose target escapes `<OS dir>/<app_dir>` is rejected with `AssetError::PathTraversal`.
+4. **Regular files and byte cap**: Directories, FIFOs, and device nodes return `AssetError::NotRegularFile`. Reads are capped at `DEFAULT_MAX_ASSET_BYTES` (or your custom `max_bytes`), returning `AssetError::TooLarge { size, limit }`.
+
+### Registering `nv-path://` Globally or Customizing Categories
+
+Use `register_standard_path_assets` to mount the default categories (`Data`, `Cache`, `Temp`) into `AssetSourceChain::global()`, or construct `StandardPathAssetSource::with_kinds` directly when you need custom categories or a custom byte limit:
+
+```rust
+use std::sync::Arc;
+use nativeview_filesystem::{
+    register_standard_path_assets, MemoryFilesystem, StandardPathAssetSource, StandardPathKind,
+};
+use nativeview_resources::{AssetError, AssetSource, AssetSourceChain};
+
+let root = std::env::temp_dir().join(format!("nv_fs_assets_{}", std::process::id()));
+let app_data = root.join("data").join("com.example.app");
+std::fs::create_dir_all(&app_data).unwrap();
+std::fs::write(app_data.join("avatar.txt"), b"ok").unwrap();
+
+let fs = Arc::new(MemoryFilesystem::new());
+fs.set_standard_path(
+    StandardPathKind::Data,
+    root.join("data").to_string_lossy().into_owned(),
+);
+
+// 1. Register defaults (Data, Cache, Temp) on the global asset chain.
+register_standard_path_assets(Arc::clone(&fs), "com.example.app").unwrap();
+let loaded = AssetSourceChain::global()
+    .load("nv-path://data/avatar.txt")
+    .unwrap()
+    .unwrap();
+assert_eq!(&*loaded.bytes, b"ok");
+assert!(AssetSourceChain::global().unregister("standard-path"));
+
+// 2. Traversal attempts and non-opted-in categories are blocked.
+let src = StandardPathAssetSource::new(Arc::clone(&fs), "com.example.app").unwrap();
+assert_eq!(src.load("nv-path://data/../secret.txt"), Some(Err(AssetError::PathTraversal)));
+assert_eq!(src.load("nv-path://documents/private.txt"), Some(Err(AssetError::Unsupported)));
+
+let _ = std::fs::remove_dir_all(&root);
+```
+
+To expose `Documents` or `Config` with a custom size limit, call `StandardPathAssetSource::with_kinds(backend, "com.example.app", &[StandardPathKind::Data, StandardPathKind::Documents], 4 * 1024 * 1024)`.

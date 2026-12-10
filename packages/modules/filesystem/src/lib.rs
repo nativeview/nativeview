@@ -1,12 +1,65 @@
-//! File Picker & Standard Paths capability (`NV_MOD_FILESYSTEM_SERVICE_ID`) backed by
-//! `src/spec.rs`.
+//! Cross-platform standard OS directories, asynchronous native file/folder pickers, and sandboxed
+//! `nv-path://` asset loading for **Native View Engine**.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
-//! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NvModFilesystemHostOps`] /
-//! [`DirectFilesystemClient`]), deterministic [`MemoryFilesystem`], and opt-in OS `NativeFilesystem`
-//! (behind feature `native`).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! ## Capabilities
+//!
+//! - **Standard OS directories** ([`StandardPathKind`]): Resolve `Data`, `Cache`, `Config`,
+//!   `Temp`, `Documents`, and `Downloads` across macOS, iOS, Android, Windows, and Linux.
+//! - **Asynchronous native pickers**: Open single files, multiple files, folders (`pick_files`
+//!   with [`FilePickerOptions`] and [`FileFilter`]), and save dialogs (`save_file` with
+//!   [`SaveFileOptions`]) without blocking the UI thread.
+//! - **Sandboxed `nv-path://` assets**: Serve app-scoped files under `<OS dir>/<app_dir>/<rel>`
+//!   via [`StandardPathAssetSource`] and [`register_standard_path_assets`] with traversal,
+//!   symlink-escape, regular-file, and byte-size guards.
+//! - **Headless testing**: Use [`MemoryFilesystem`] for deterministic tests with no OS dialogs or
+//!   disk side effects.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use std::sync::{Arc, Mutex};
+//! use nativeview_filesystem::{
+//!     FileFilter, FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend,
+//!     MemoryFilesystem, StandardPathKind,
+//! };
+//!
+//! let fs = MemoryFilesystem::new();
+//! let docs = fs.standard_path(StandardPathKind::Documents).unwrap();
+//! assert_eq!(docs, "/mem/documents");
+//!
+//! let picked = Arc::new(Mutex::new(Vec::new()));
+//! let picked_out = Arc::clone(&picked);
+//! fs.pick_files(
+//!     FilePickerOptions {
+//!         title: Some("Open Document".into()),
+//!         initial_dir: Some(docs),
+//!         filters: vec![FileFilter::new("Documents", ["txt", "md"])],
+//!         allow_multiple: false,
+//!         pick_directories: false,
+//!     },
+//!     Box::new(move |res| {
+//!         if let Ok(paths) = res {
+//!             *picked_out.lock().unwrap() = paths;
+//!         }
+//!     }),
+//! );
+//! assert_eq!(*picked.lock().unwrap(), vec!["/mem/documents/sample.txt"]);
+//! ```
+//!
+//! ## Features
+//!
+//! - `spec` *(default)*: Client types, traits, [`MemoryFilesystem`], and
+//!   [`StandardPathAssetSource`]. Links no OS frameworks — keep this default for app dynamic
+//!   libraries.
+//! - `native` *(opt-in)*: Compiles and links the per-OS C/Objective-C core (AppKit/UIKit,
+//!   Win32/COM, Linux GIO XDG Portal) and enables `NativeFilesystem` and `native_standard_path`.
+//!   Enable only in host binaries or OS integration tests.
+//!
+//! ## Documentation & Example
+//!
+//! - Full module guides: [Filesystem Docs](https://nativeview.org/docs/modules/filesystem)
+//!   (colocated in `packages/modules/filesystem/docs/`)
+//! - Runnable demo app: `packages/modules/filesystem/example/`
 
 pub mod asset_source;
 pub mod spec;
@@ -150,5 +203,20 @@ impl FilesystemAsyncBackend for MemoryFilesystem {
         on_done(res);
         None
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/pickers-and-sandboxing.mdx")]
+    mod pickers_and_sandboxing {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }
 
