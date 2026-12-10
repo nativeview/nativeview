@@ -84,7 +84,7 @@ impl CoreSegmentedAttrs {
             .flatten();
         let inter = store.try_row::<Interaction>(node);
         let core_disabled = inter.as_ref().is_some_and(|i| i.disabled());
-        let focusable = inter.as_ref().map_or(true, |i| i.focusable());
+        let focusable = inter.as_ref().is_none_or(|i| i.focusable());
         let tab_index = inter.as_ref().and_then(|i| i.tab_index());
         Self {
             role: a11y.as_ref().and_then(|a| a.role()).is_some(),
