@@ -9,7 +9,7 @@ use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_style::{BoxShape, Callout, Corner, Cutout, EdgeNotch, Side, TypedStyle};
 use nativeview_tables::tables::{BoxShadow, FlexWrap, Overflow};
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FontStack, Switch, use_theme, with_alpha,
+    Button, ButtonSize, ButtonVariant, FontStack, Switch, use_theme, with_alpha,
 };
 use nativeview_view::{component, AnyView, Match, Node, Text, View};
 
@@ -123,7 +123,7 @@ impl ShapeChoice {
             Self::Scoop => BoxShape::scoop(22.0),
             Self::Bevel => BoxShape::bevel(22.0),
             Self::Notch => BoxShape::notch(18.0),
-            Self::Ticket => BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(18.0)),
+            Self::Ticket => BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(28.0)),
             Self::Callout => BoxShape::rect(14.0)
                 .callout(Side::Bottom, Callout::triangle(16.0, 10.0).round(3.0)),
             Self::Hexagon => BoxShape::regular_polygon(6, 8.0),
@@ -137,7 +137,7 @@ impl ShapeChoice {
             Self::Scoop => "BoxShape::scoop(22.0)",
             Self::Bevel => "BoxShape::bevel(22.0)",
             Self::Notch => "BoxShape::notch(18.0)",
-            Self::Ticket => "BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(18.0))",
+            Self::Ticket => "BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(28.0))",
             Self::Callout => "BoxShape::rect(14.0).callout(Side::Bottom, Callout::triangle(16.0, 10.0).round(3.0))",
             Self::Hexagon => "BoxShape::regular_polygon(6, 8.0)",
         }
@@ -345,24 +345,8 @@ pub fn BoxShapesDemo() -> impl View {
         .style(TypedStyle::col().width_pct(100.0).gap(12.0))
         .child(
             Node::new()
-                .style(
-                    TypedStyle::row()
-                        .width_pct(100.0)
-                        .justify(FlexJustify::SpaceBetween)
-                        .align(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0),
-                )
-                .child(
-                    Node::new()
-                        .style(TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0))
-                        .children(buttons),
-                )
-                .child(
-                    Badge::new(move || format!("border_shape: {}", shape.get().label()))
-                        .test_id("pg-shape-name")
-                        .variant(BadgeVariant::Accent),
-                ),
+                .style(TypedStyle::row().width_pct(100.0).flex_wrap(FlexWrap::Wrap).gap(6.0))
+                .children(buttons),
         )
         .child(toggles)
         .child(stage)

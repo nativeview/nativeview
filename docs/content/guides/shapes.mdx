@@ -219,7 +219,7 @@ A `border_shape` replaces the rectangle for everything the node paints:
 - **Shadows**: outer and inset entries in `box_shadows(...)` follow the outline, including cutouts.
 - **Focus outline**: drawn concentric to the shape.
 - **Hit-testing**: taps outside the shape miss the node. A tap in a cutout or notch reaches whatever is behind it, such as the avatar in the cutout example.
-- **Child clipping**: with `overflow(Overflow::Hidden)` (or `overflow-hidden`), children clip to the shape inside the border, and taps on child content outside the shape miss as well. Without it, children paint and receive taps outside the outline.
+- **Child clipping**: with `overflow(Overflow::Hidden)` (or `overflow-hidden`), children clip to the shape inside the border, and taps on child content outside the shape miss as well. Without it, children paint and receive taps outside the outline. On Web, polygons with mixed vertex radii (cutouts, edge notches, callouts) currently clip their children in every case, because the browser fallback shapes the element with `clip-path`.
 
 ```rust title="Shaped card with border, shadows, and clipped children"
 use nativeview::prelude::*;

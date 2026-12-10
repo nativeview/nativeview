@@ -596,12 +596,10 @@ fn playground_4_canvas_draw1_emits_real_binary_draw_ops_and_updates() {
 fn playground_box_shapes_switches_shapes_and_toggles_badge() {
     let mut h = InteractiveHarness::mount("/docs/guides/shapes");
 
-    assert!(h.text_of("pg-shape-name").contains("Cutout card"));
     assert!(h.text_of("pg-shape-code").contains("Cutout::circle(44.0)"));
     assert!(h.maybe_find("pg-shape-badge").is_some(), "cutout card shows its avatar badge");
 
     h.press("pg-shape-ticket");
-    assert!(h.text_of("pg-shape-name").contains("Ticket"));
     assert!(h.text_of("pg-shape-code").contains("edge_notch(Side::Left"));
     assert!(h.text_of("pg-shape-title").contains("Boarding pass"));
     assert!(h.maybe_find("pg-shape-badge").is_none(), "badge belongs to the cutout card only");
