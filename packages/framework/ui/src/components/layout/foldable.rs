@@ -7,6 +7,7 @@
 //! `ReactiveTraitStore` and views can subscribe via [`use_display_feature`] or override lexically
 //! via [`FoldableProvider`].
 
+use nativeview_abi::num::finite_or_zero;
 use nativeview_abi::{ColorRgba, FlexDirection};
 use nativeview_interop::traits::{use_trait, ContainerSize, TraitKey};
 use nativeview_reactive::Memo;
@@ -23,11 +24,6 @@ use crate::theme::use_theme;
 /// Default minimum width/height (in logical dp) required for each pane before [`compute_safe_panes`]
 /// splits across a separating fold or hinge.
 pub const DEFAULT_MIN_FOLDABLE_PANE_DP: f32 = 120.0;
-
-#[inline]
-fn finite_or_zero(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
 
 #[inline]
 fn non_negative_or_zero(v: f32) -> f32 {

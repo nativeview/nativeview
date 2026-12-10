@@ -248,7 +248,7 @@ pub fn write_f64(out: &mut String, v: f64) {
 
 /// `v`, or `0.0` when it is NaN or infinite.
 #[inline]
-pub fn finite_or_zero(v: f32) -> f32 {
+pub const fn finite_or_zero(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 

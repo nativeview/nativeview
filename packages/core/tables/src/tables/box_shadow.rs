@@ -1,6 +1,7 @@
 //! Typed `box-shadow` value shared by the `BoxShadows` resource, web CSS emission, and Skia
 //! rasterization (formatting lives in `nativeview-backend-web`).
 
+use nativeview_abi::num::finite_or_zero;
 use nativeview_store::Rgba;
 
 /// One drop (or inset) shadow in logical points.
@@ -48,9 +49,4 @@ impl BoxShadow {
         self.inset = true;
         self
     }
-}
-
-#[inline]
-const fn finite_or_zero(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
 }
