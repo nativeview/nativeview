@@ -17,6 +17,22 @@ skia.register_frame_hook(MotionDriver::new());
 assert!(!skia.needs_next_frame());
 ```
 
+`MotionValueSkiaHook` paints a `nativeview_motion::value` arena: channels bound with
+`.motion_x(..)`, `.motion_opacity(..)`, `.motion_bg(..)`, ... override the painted transform and
+visual values straight from the arena (transform and opacity on the compositor tier, colors and
+radius on the paint tier), without committing to `NodeStore` or re-rendering components.
+
+```rust
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_motion::MotionValues;
+use nativeview_motion_skia::{MotionDriver, MotionValueSkiaHook};
+
+let mut skia = SkiaBackend::new();
+skia.register_frame_hook(MotionDriver::new());
+skia.register_frame_hook(MotionValueSkiaHook::new(MotionValues::global()));
+assert!(!skia.needs_next_frame());
+```
+
 ## Verification
 
 ```bash

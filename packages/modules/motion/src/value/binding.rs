@@ -146,6 +146,17 @@ impl MotionValueArena {
         }
     }
 
+    /// Removes `node`'s `channel` binding only while it is still bound to `id` (a binding scope
+    /// never removes a binding another owner replaced it with).
+    pub fn unbind_value(&mut self, node: NodeId, channel: MotionChannel, id: MotionValueId) {
+        if let Ok(i) = self.bindings.binary_search_by_key(&(node, channel), |b| (b.node, b.channel))
+            && self.bindings[i].value == id.0
+        {
+            self.bindings.remove(i);
+            self.release_binding(node, channel);
+        }
+    }
+
     /// Removes every binding whose node fails `live`.
     pub fn retain_bound_nodes(&mut self, mut live: impl FnMut(NodeId) -> bool) {
         let mut i = 0;

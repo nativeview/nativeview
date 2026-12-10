@@ -183,6 +183,20 @@ fn derived_values_ignore_set_and_animate() {
 }
 
 #[test]
+fn owner_checked_unbind_keeps_a_replacing_binding() {
+    let values = MotionValues::new();
+    let node = NodeId::new(3, 0);
+    let (old, new) = (values.create(1.0), values.create(2.0));
+    values.bind(node, MotionChannel::Opacity, old);
+    values.bind(node, MotionChannel::Opacity, new);
+    values.unbind_value(node, MotionChannel::Opacity, old);
+    let bound: Vec<u32> = values.with_arena_ref(|a| a.bindings_of(node).iter().map(|b| b.value).collect());
+    assert_eq!(bound, [new.id().0], "the stale owner's cleanup leaves the replacement bound");
+    values.unbind_value(node, MotionChannel::Opacity, new);
+    assert!(values.with_arena_ref(|a| a.bindings().is_empty()));
+}
+
+#[test]
 fn reduced_motion_snaps_instant_animations() {
     let values = MotionValues::new();
     values.set_preference(MotionPreference::Reduce);

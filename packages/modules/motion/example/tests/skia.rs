@@ -3,6 +3,7 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use nativeview_abi::FrameId;
+use nativeview_motion::MotionValues;
 use nativeview_motion_showcase::create_showcase_surface;
 use nativeview_motion_showcase::desktop::{
     create_headless_motion_backend, press_test_id, render_stage_interior, render_test_id_interior,
@@ -17,12 +18,14 @@ fn headless_smoke_verifies_mid_flight_interpolation_reduced_snap_and_idle_settle
     assert!(report.mid_flight_distinct);
     assert!(report.reduced_motion_snapped);
     assert!(report.settled_idle);
+    assert!(report.motion_values_settled);
 }
 
 #[test]
 fn mid_flight_retargeting_converges_cleanly_to_new_target_and_idles() {
-    let mut surface = create_showcase_surface();
-    let (mut backend, mut cpu) = create_headless_motion_backend().expect("headless backend");
+    let values = MotionValues::new();
+    let mut surface = create_showcase_surface(values);
+    let (mut backend, mut cpu) = create_headless_motion_backend(values).expect("headless backend");
     let mut frame = FrameId(1);
     let _ = render_stage_interior(&mut surface, &mut backend, &mut cpu, frame).expect("mount");
     frame = frame.next();
@@ -78,9 +81,10 @@ fn mid_flight_retargeting_converges_cleanly_to_new_target_and_idles() {
 #[test]
 fn reduced_motion_snaps_immediately_to_exact_settled_pixels() {
     // Compare full-motion settled Accent pixels against reduced-motion first-frame Accent pixels.
-    let mut full_surface = create_showcase_surface();
+    let full_values = MotionValues::new();
+    let mut full_surface = create_showcase_surface(full_values);
     let (mut full_backend, mut full_cpu) =
-        create_headless_motion_backend().expect("full backend");
+        create_headless_motion_backend(full_values).expect("full backend");
     let _ = render_stage_interior(&mut full_surface, &mut full_backend, &mut full_cpu, FrameId(1))
         .expect("full rest");
     press_test_id(&mut full_surface, StagePose::Accent.test_id()).expect("full accent");
@@ -95,9 +99,10 @@ fn reduced_motion_snaps_immediately_to_exact_settled_pixels() {
         render_stage_interior(&mut full_surface, &mut full_backend, &mut full_cpu, FrameId(3))
             .expect("full settled");
 
-    let mut reduced_surface = create_showcase_surface();
+    let reduced_values = MotionValues::new();
+    let mut reduced_surface = create_showcase_surface(reduced_values);
     let (mut reduced_backend, mut reduced_cpu) =
-        create_headless_motion_backend().expect("reduced backend");
+        create_headless_motion_backend(reduced_values).expect("reduced backend");
     reduced_backend.set_reduce_animations(reduced_surface.store(), true);
     let _ = render_stage_interior(
         &mut reduced_surface,
@@ -124,8 +129,9 @@ fn reduced_motion_snaps_immediately_to_exact_settled_pixels() {
 
 #[test]
 fn keyframe_presets_play_custom_pauses_and_mount_entry_starts_invisible() {
-    let mut surface = create_showcase_surface();
-    let (mut backend, mut cpu) = create_headless_motion_backend().expect("headless backend");
+    let values = MotionValues::new();
+    let mut surface = create_showcase_surface(values);
+    let (mut backend, mut cpu) = create_headless_motion_backend(values).expect("headless backend");
     let mut frame = FrameId(1);
     let mut render = |surface: &mut _, backend: &mut _, id: &str, frame: &mut FrameId| {
         let out = render_test_id_interior(surface, backend, &mut cpu, *frame, id).expect(id);

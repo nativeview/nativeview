@@ -1,6 +1,7 @@
 //! Reactive-scope hooks (`feature = "view"`): create motion values owned by the current
 //! component scope and disposed with it. Values come from the [`MotionValues`] arena provided
-//! through context ([`provide_motion_values`]), or [`MotionValues::global`] otherwise.
+//! through context ([`provide_motion_values`]), or [`MotionValues::global`] otherwise. Provide one
+//! arena per surface when a process hosts several (bindings are keyed by `NodeId`).
 
 use nativeview_abi::ColorRgba;
 use nativeview_reactive::{on_cleanup, provide_context, try_use_context};

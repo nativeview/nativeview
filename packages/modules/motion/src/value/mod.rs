@@ -91,8 +91,9 @@ struct Shared {
 /// `Copy` handle to a motion value arena shared by app code and the frame driver
 /// ([`MotionValueTickHook`], `MotionValueSkiaHook`, or the Web WAAPI driver).
 ///
-/// Arenas live for the rest of the process (one per surface is typical; [`Self::global`] is
-/// the default when no arena is provided through context).
+/// Arenas live for the rest of the process. Bindings are keyed by `NodeId`, so every surface
+/// needs its own arena (provided to its components through context and driven by that
+/// surface's hook); [`Self::global`] is the fallback for single-surface apps.
 #[derive(Clone, Copy)]
 pub struct MotionValues {
     shared: &'static Shared,
@@ -256,6 +257,11 @@ impl MotionValues {
     /// Removes `node`'s `channel` binding.
     pub fn unbind(&self, node: NodeId, channel: MotionChannel) {
         self.with_arena(|a| a.unbind(node, channel));
+    }
+
+    /// Removes `node`'s `channel` binding if it is still bound to `value`.
+    pub fn unbind_value<T: MotionValueType>(&self, node: NodeId, channel: MotionChannel, value: MotionValue<T>) {
+        self.with_arena(|a| a.unbind_value(node, channel, value.id));
     }
 }
 

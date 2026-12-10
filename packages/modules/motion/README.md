@@ -113,6 +113,10 @@ and `.scroll_animation(...)` to `nativeview_view::Node`.
   [`engine::RectChannels`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine%3A%3ARectChannels) (anchored layout rect), and [`engine::KeyframePlayer`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=engine%3A%3AKeyframePlayer)
   (`@keyframes` clocks), keeping spring velocity across retargets and allocating nothing per
   frame.
+- [`value`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=value) — zero-rerender [`MotionValue`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValue)s: Reanimated-style composable animations
+  (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`,
+  `with_clamp`), `interpolate` / `interpolate_color`, spring followers, velocities, and direct
+  node-channel bindings published by [`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook).
 - [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
 
 ## License

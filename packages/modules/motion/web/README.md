@@ -1,7 +1,8 @@
 # `nativeview-motion-web`
 
 Web DOM & SSR adapter for `nativeview-motion`: `MotionWebSystem` compiles each node's `nv.motion`
-row into content-addressed native CSS. No script runs per frame; the browser animates everything.
+row into content-addressed native CSS, and `waapi_value` plays motion values with Web Animations.
+No script runs per frame; the browser animates everything.
 
 - `Transitions` become a `transition` class. Springs become CSS `linear()` easings sampled from the
   closed-form spring, preceded by a `cubic-bezier` declaration for browsers without `linear()`.
@@ -42,8 +43,47 @@ let pose = nativeview_motion::MotionPose::new().opacity(0.0);
 assert_eq!(nativeview_motion_web::starting_style_decls(&pose).as_deref(), Some("opacity:0;"));
 ```
 
+## Motion values (`waapi_value`)
+
+`nativeview_motion::value` motion values play through Web Animations, with no WASM frame loop.
+
+- `compile_waapi_track(&active, &chain)` turns a started animation into `WaapiKeyframePlan` tracks.
+  Spring and decay stop times come from `sample_spring_waapi_stops` / `sample_decay_waapi_stops`,
+  and every keyframe value is the same closed-form state native hosts step. A top-level
+  `with_repeat` becomes a track with WAAPI `iterations` (and `direction: "alternate"` for
+  `reverse`); `with_delay`, `with_sequence`, and `with_clamp` fold into the keyframes. Derived
+  `interpolate` / `interpolate_color` / velocity bindings map every keyframe (`ValueChain`).
+- `interrupt_at(&active, current_time_ms / 1000.0)` returns the exact `(value, velocity)` a
+  running animation shows, so a replacement animation starts from it with its velocity.
+- On `wasm32`, `install_motion_value_driver(values, root)` plays an arena in the page. Elements are
+  matched by `data-nv-id`. Animations launch with `Element.animate(...)`, resting values are held
+  by zero-duration `fill: forwards` animations (the backend's inline styles stay untouched), and
+  transform channels animate the registered `--nv-mv-*` custom properties composed by
+  `translate` / `scale` / `rotate`. Completion callbacks run from the last track's `finish` event.
+
+```rust
+use nativeview_motion::value::{with_repeat, with_spring, with_timing, Repeat};
+use nativeview_motion::{EasingCurve, MotionPreference, SpringSpec};
+use nativeview_motion_web::waapi_value::{
+    compile_waapi_track, interrupt_at, ValueChain, WaapiDirection, WaapiValue,
+};
+
+let spring = with_spring(120.0, SpringSpec::bouncy()).start(0.0, 0.0, MotionPreference::Full);
+let plan = compile_waapi_track(&spring, &ValueChain::default());
+assert_eq!(plan.end, Some(WaapiValue::Scalar(120.0)));
+assert_eq!(interrupt_at(&spring, 0.1), spring.eval_at(0.1));
+
+let pulse = with_repeat(with_timing(1.0, 400, EasingCurve::EaseInOut), Repeat::Infinite, true);
+let plan = compile_waapi_track(&pulse.start(0.0, 0.0, MotionPreference::Full), &ValueChain::default());
+assert_eq!(plan.tracks[0].iterations, f64::INFINITY);
+assert_eq!(plan.tracks[0].direction, WaapiDirection::Alternate);
+```
+
 ## Verification
 
 ```bash
 cargo test -p nativeview-motion-web
+# Real headless Chrome (WAAPI playback, interruption, `finish`, zero `requestAnimationFrame`):
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" \
+  cargo test -p nativeview-motion-web --target wasm32-unknown-unknown --test wasm_browser
 ```

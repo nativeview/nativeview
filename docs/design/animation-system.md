@@ -295,9 +295,9 @@ Each pillar ships as small, independently landable, verified slices:
 - **Slice 2D**: Comprehensive 12-edge-case automated + live OS visual/interactive showcase (grid→detail card with clipping scroll container, rapid mid-flight reversal, 3-way tab-pill interruption, aspect-mismatched photo morph, swipe-back scrubbing) verified across Web Chrome CDP, Skia, macOS/iOS Simulator, Android Emulator, and Flutter.
 
 ### Pillar 3 — Zero-Rerender `MotionValue` Graph & Modifiers
-- **Slice 3A**: Analytical `SpringState::eval_at` & `DecayState::eval_at` + WAAPI stop sampler in `nativeview-physics`.
-- **Slice 3B**: `MotionValue<T>`, `MotionValueArena`, `use_motion_value`, `use_spring`, `use_derived`, `use_velocity`, `interpolate`/`interpolate_color`, and `with_spring`/`with_timing`/`with_decay`/`with_delay`/`with_sequence`/`with_repeat`/`with_clamp` on Native/Skia (0-alloc `CountingAlloc == 0`).
-- **Slice 3C**: Pure-WAAPI Web `MotionValue` compiler + `currentTime` analytical interruption + live Chrome CDP verification proving 0 WASM `rAF` frames during active spring/decay playback.
+- **Slice 3A** (shipped): Analytical `SpringState::eval_at` & `DecayState::eval_at` + WAAPI stop sampler in `nativeview-physics`.
+- **Slice 3B** (shipped): `nativeview_motion::value` — `MotionValue<f32>` / `MotionValue<ColorRgba>`, `MotionValues` arena, `use_motion_value`, `use_spring`, `use_derived_scalar` / `use_derived_color`, `use_velocity`, `interpolate`/`interpolate_color`, and `with_spring`/`with_timing`/`with_decay`/`with_delay`/`with_sequence`/`with_repeat`/`with_clamp` (inline `MotionAnimation`, closed-form `ActiveAnimation::eval_at`), `MotionValueTickHook` (native) and `MotionValueSkiaHook` (Skia), `CountingAlloc == 0`.
+- **Slice 3C** (shipped): `nativeview_motion_web::waapi_value` — WAAPI compiler (`compile_waapi_track`), `interrupt_at` from `currentTime`, and the `wasm32` driver (`install_motion_value_driver`), verified in headless Chrome with zero `requestAnimationFrame` calls. Resting values are held by zero-duration WAAPI animations instead of inline styles (the backend owns `style`), and transform channels animate registered `--nv-mv-*` custom properties. Follow-ups are tracked in `docs/BACKLOG.md`.
 
 ### Pillar 4 — Gesture-Driven Physics & Choreography
 - **Slice 4A**: `.drag(...)` modifier wiring `packages/modules/gestures` (`Pan`/`Pinch`/`Rotate`/`Swipe`/`EdgeSwipe`) + `RubberBandSpec` + `DecaySpec` snap-point projection into `MotionValue`s and Shared Element scrubbing.

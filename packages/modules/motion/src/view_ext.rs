@@ -140,7 +140,7 @@ impl<T: MotionValueType> Modifier for MotionBindModifier<T> {
         }
         table_cleanup(move |_, n| {
             for channel in channels.into_iter().flatten() {
-                value.values().unbind(n, channel);
+                value.values().unbind_value(n, channel, value);
             }
         })
         .apply(cx, node);

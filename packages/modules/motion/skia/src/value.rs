@@ -16,6 +16,10 @@ use nativeview_tables::transform::Transform2D;
 pub struct MotionValueSkiaHook {
     values: MotionValues,
     completions: Vec<(CompletionCallback, bool)>,
+    /// Binding changes a commit's scene sync did not repaint, routed on the next frame.
+    carry: Vec<(NodeId, MotionChannel)>,
+    /// Sorted scratch copy of a commit's created nodes.
+    created: Vec<NodeId>,
 }
 
 impl MotionValueSkiaHook {
@@ -24,6 +28,8 @@ impl MotionValueSkiaHook {
         Self {
             values,
             completions: Vec::with_capacity(16),
+            carry: Vec::new(),
+            created: Vec::new(),
         }
     }
 
@@ -46,10 +52,29 @@ fn route(channel: MotionChannel, node: NodeId, composite: &mut Vec<NodeId>, pain
 impl SkiaFrameHook for MotionValueSkiaHook {
     fn register_tables(&self) {}
 
+    /// Nodes created by this commit are painted with their bound values by the commit's own scene
+    /// sync; every other pending binding change is carried to the next frame.
     fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, _targets: TargetsOf<'_>) {
-        if !changes.removed.is_empty() {
-            self.values.with_arena(|a| a.retain_bound_nodes(|n| store.is_live(n)));
-        }
+        self.created.clear();
+        self.created.extend_from_slice(&changes.created);
+        self.created.sort_unstable();
+        let (created, carry) = (&self.created, &mut self.carry);
+        self.values.with_arena(|a| {
+            if !changes.removed.is_empty() {
+                a.retain_bound_nodes(|n| store.is_live(n));
+            }
+            if !a.has_pending_publish() {
+                return;
+            }
+            a.take_publish_dirty();
+            let mut keep = |node: NodeId, channel| {
+                if store.is_live(node) && created.binary_search(&node).is_err() {
+                    carry.push((node, channel));
+                }
+            };
+            a.drain_changed(&mut keep);
+            a.drain_released_with(keep);
+        });
     }
 
     fn sync_nodes(&mut self, _store: &NodeStore, _dirty: &[NodeId], _targets: TargetsOf<'_>) {}
@@ -62,6 +87,9 @@ impl SkiaFrameHook for MotionValueSkiaHook {
     fn advance_collecting(&mut self, dt_s: f32, composite: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) -> bool {
         let before = composite.len() + paint.len();
         self.values.tick_collecting(dt_s, &mut self.completions, |_| {});
+        for (node, channel) in self.carry.drain(..) {
+            route(channel, node, composite, paint);
+        }
         self.values.with_arena(|a| {
             a.take_publish_dirty();
             a.drain_changed(|node, channel| route(channel, node, composite, paint));
@@ -72,7 +100,7 @@ impl SkiaFrameHook for MotionValueSkiaHook {
     }
 
     fn needs_next_frame(&self) -> bool {
-        self.values.with_arena_ref(|a| a.needs_frame() || a.has_pending_publish())
+        !self.carry.is_empty() || self.values.with_arena_ref(|a| a.needs_frame() || a.has_pending_publish())
     }
 
     fn set_reduce_animations(&mut self, reduced: bool) -> bool {
@@ -96,6 +124,7 @@ impl SkiaFrameHook for MotionValueSkiaHook {
     }
 
     fn reset(&mut self) {
+        self.carry.clear();
         self.values.with_arena(|a| a.retain_bound_nodes(|_| false));
     }
 }
