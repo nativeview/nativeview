@@ -32,6 +32,11 @@ impl DeclarativeMotionTickHook {
             responsive_detached: src.responsive_detached(),
         };
         self.sync_commit_changes(&src, delta);
+        self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached());
+        self.projection_commit(&src, src.created(), src.touched(), src.removed(), src.motion_detached());
+        if self.projection.tracked_len() > 0 {
+            src.copy_parents_into(self.tree.parents_mut());
+        }
         if !self.scroll_driven_slots.is_empty() {
             src.copy_parents_into(&mut self.cached_parents);
             self.refresh_all_scroll_specs(&src);
@@ -67,13 +72,15 @@ impl DeclarativeMotionTickHook {
             // SAFETY: Caller guarantees `containers` is valid for `container_count` entries.
             unsafe { core::slice::from_raw_parts(containers, container_count as usize) }
         };
+        self.projection_scroll(offsets);
         self.sync_scroll_offsets_cached_parents(offsets, conts)
     }
 
     /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.
     pub(crate) fn tick_detached(&mut self, dt_s: f32) -> TickDemand {
         self.sync_pending_reduced_motion();
-        self.step_active_slots(dt_s, |_| true)
+        self.projection_tick(dt_s);
+        self.step_active_slots(dt_s, |_| true).merge(FrameTickHook::demand(self))
     }
 
     /// C-ABI `collect_publish_overrides` entry point emitting directly to the runtime's sinks.
@@ -117,6 +124,13 @@ impl DeclarativeMotionTickHook {
             unsafe { emit_override(sink_ctx, &raw const raw) };
         };
         self.for_each_override(emit_one);
+        self.drain_projection_settled(|id| {
+            // SAFETY: Valid C sink for the synchronous collect call.
+            unsafe {
+                emit_settled(sink_ctx, id, NV_SETTLED_VISUAL);
+                emit_settled(sink_ctx, id, NV_SETTLED_TRANSFORM);
+            }
+        });
         for id in self.settled_visual.drain(..) {
             // SAFETY: Valid C sink for the synchronous collect call.
             unsafe { emit_settled(sink_ctx, id, NV_SETTLED_VISUAL) };

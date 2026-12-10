@@ -116,6 +116,7 @@ mod interpolate;
 mod keyframes;
 mod pose;
 pub mod presence;
+pub mod projection;
 mod scroll_anim;
 mod spring;
 #[cfg(feature = "style")]
@@ -171,6 +172,11 @@ pub use presence::{
 };
 #[cfg(feature = "view")]
 pub use presence::{entering_modifier, exiting_modifier, Presence, PresenceMode};
+pub use projection::{
+    write_layout_projection, LayoutAnimMode, LayoutProjection, ProjectionEngine,
+    ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedTransitionMode,
+};
+pub use nativeview_abi::Key64;
 pub use table::{
     resolve_transition_for, resolve_transition_from_bytes, write_animations, write_starting_pose,
     write_transitions, Motion, MotionMut, MotionRef, TransitionProperty, TransitionSpec,

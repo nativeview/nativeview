@@ -13,6 +13,7 @@ mod commands;
 mod keyframes;
 mod layout;
 mod presence;
+mod projection;
 mod publish;
 mod scroll;
 mod source;
@@ -27,6 +28,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
 
 use crate::engine::{ChannelMask, SettledGroups};
+use crate::projection::ProjectionEngine;
 use crate::spring::MotionPreference;
 use crate::table::Motion;
 use layout::read_rect_specs;
@@ -63,6 +65,9 @@ pub struct DeclarativeMotionTickHook {
     settled_rect: Vec<NodeId>,
     command_scratch: Vec<MotionCommand>,
     publish_dirty: bool,
+    projection: ProjectionEngine,
+    tree: projection::TreeCache,
+    proj_emitted: Vec<NodeId>,
 }
 
 impl Default for DeclarativeMotionTickHook {
@@ -107,6 +112,9 @@ impl DeclarativeMotionTickHook {
             settled_rect: Vec::new(),
             command_scratch: Vec::new(),
             publish_dirty: false,
+            projection: ProjectionEngine::new(),
+            tree: projection::TreeCache::default(),
+            proj_emitted: Vec::new(),
         }
     }
 
@@ -437,6 +445,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     #[inline]
     fn demand(&self) -> TickDemand {
         if !self.active_slots.is_empty()
+            || self.projection.needs_tick()
             || self.shared.has_commands.load(Ordering::Acquire)
             || self.shared.preference().is_reduced() != self.last_applied_reduced
         {
@@ -451,6 +460,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.last_applied_reduced = reduced;
         self.sync_scroll_reduced_motion(reduced);
         self.sync_keyframe_preference(MotionPreference::from_reduced_motion(reduced));
+        self.projection_preference(MotionPreference::from_reduced_motion(reduced));
         self.demand()
     }
 
@@ -479,6 +489,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 responsive_detached: resp_det,
             },
         );
+        self.projection_commit(store, &changes.created, &changes.touched, &changes.removed, motion_det);
         if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
             if !self.scroll_driven_slots.is_empty() {
                 self.refresh_all_scroll_specs(store);
@@ -488,10 +499,11 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.demand()
     }
 
-    fn on_layout(&mut self, _store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
+    fn on_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
         let demand = self.sync_layout_rects(rects, box_kinds, flags);
         self.cache_scroll_layout(rects, box_kinds);
-        demand
+        self.projection_layout(store, rects, box_kinds, flags);
+        demand.merge(FrameTickHook::demand(self))
     }
 
     fn on_scroll(
@@ -500,6 +512,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         scroll_offsets: &[NvScrollOffset],
         scroll_containers: &[NvScrollContainer],
     ) -> TickDemand {
+        self.projection_scroll(scroll_offsets);
         self.sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
     }
 
@@ -507,7 +520,8 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         let store = tx.store();
         self.drain_commands(store);
         self.sync_pending_reduced_motion();
-        self.step_active_slots(dt_s, |id| store.is_live(id))
+        self.projection_tick(dt_s);
+        self.step_active_slots(dt_s, |id| store.is_live(id)).merge(FrameTickHook::demand(self))
     }
 
     #[inline]
@@ -520,6 +534,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             || !self.settled_transform.is_empty()
             || !self.settled_typography.is_empty()
             || !self.settled_rect.is_empty()
+            || self.projection.has_poses()
     }
 
     #[inline]
@@ -529,6 +544,10 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
         self.for_each_override(|ov| out.entries.push(ov));
+        self.drain_projection_settled(|id| {
+            out.settled_visual.push(id);
+            out.settled_transform.push(id);
+        });
         out.settled_visual.append(&mut self.settled_visual);
         out.settled_transform.append(&mut self.settled_transform);
         out.settled_typography.append(&mut self.settled_typography);
@@ -551,6 +570,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.settled_transform.clear();
         self.settled_typography.clear();
         self.settled_rect.clear();
+        self.projection.reset();
         self.publish_dirty = false;
     }
 }

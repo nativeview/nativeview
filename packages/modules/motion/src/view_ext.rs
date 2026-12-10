@@ -2,7 +2,10 @@
 //! `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`, and
 //! `.scroll_animation(...)` write the matching [`Motion`](crate::Motion) field directly, statically
 //! or reactively, and clear it when the modifier's scope is disposed. `.entering(...)` and
-//! `.exiting(...)` attach [`EnterExitPreset`]s for [`crate::Presence`].
+//! `.exiting(...)` attach [`EnterExitPreset`]s for [`crate::Presence`]. `.layout()`,
+//! `.layout_position()`, `.layout_preserve_aspect()`, `.layout_id(...)`, `.layout_id_with(...)`,
+//! and `.layout_spring(...)` each own one part of the node's
+//! [`LayoutProjection`](crate::LayoutProjection) (see [`crate::projection`]).
 //!
 //! Every modifier owns one `nv.motion` field and replaces it as a whole: pass a list
 //! (`[spec_a, spec_b]` or a [`Transitions`] / [`Animations`] / [`ScrollAnimations`] value) to
@@ -20,8 +23,9 @@ use nativeview_abi::ColorRgba;
 
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
 use crate::presence::{entering_modifier, exiting_modifier};
+use crate::projection::{layout_id_modifier, layout_modifier, layout_spring_modifier};
 use crate::{
-    EnterExitPreset, write_animations, write_scroll_animations, write_starting_pose, write_transitions,
+    EnterExitPreset, LayoutAnimMode, SharedElementConfig, write_animations, write_scroll_animations, write_starting_pose, write_transitions,
     AnimationSpec, Animations, MotionPose, ScrollAnimationSpec, ScrollAnimations, SpringSpec,
     TransitionProperty, TransitionSpec, Transitions,
 };
@@ -263,6 +267,44 @@ pub trait NodeMotionExt: Sized {
     /// it; the child unmounts once every such animation settles. A keyframe preset plays on the
     /// node's `animations` field.
     fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self;
+
+    /// Animates the node's position and size whenever its laid-out box changes
+    /// ([`LayoutAnimMode::Bounds`]).
+    #[inline]
+    fn layout(self) -> Self {
+        self.layout_mode(LayoutAnimMode::Bounds)
+    }
+
+    /// Animates only the node's position when its laid-out box moves
+    /// ([`LayoutAnimMode::Position`]).
+    #[inline]
+    fn layout_position(self) -> Self {
+        self.layout_mode(LayoutAnimMode::Position)
+    }
+
+    /// Counter-scales the node while an ancestor's layout animation scales it
+    /// ([`LayoutAnimMode::PreserveAspect`]).
+    #[inline]
+    fn layout_preserve_aspect(self) -> Self {
+        self.layout_mode(LayoutAnimMode::PreserveAspect)
+    }
+
+    /// Sets the node's [`LayoutAnimMode`].
+    fn layout_mode(self, mode: LayoutAnimMode) -> Self;
+
+    /// Makes the node a shared element: when another node with the same `id` (namespaced by the
+    /// enclosing [`crate::projection::LayoutGroup`]) unmounts or is covered, this one flies from
+    /// its last position.
+    #[inline]
+    fn layout_id(self, id: &str) -> Self {
+        self.layout_id_with(id, SharedElementConfig::new())
+    }
+
+    /// [`Self::layout_id`] with explicit [`SharedElementConfig`].
+    fn layout_id_with(self, id: &str, config: SharedElementConfig) -> Self;
+
+    /// Sets the spring layout and shared-element flights of this node use.
+    fn layout_spring(self, spring: SpringSpec) -> Self;
 }
 
 macro_rules! impl_node_motion_ext {
@@ -301,6 +343,21 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self {
                 self.with(exiting_modifier(preset))
+            }
+
+            #[inline]
+            fn layout_mode(self, mode: LayoutAnimMode) -> Self {
+                self.with(layout_modifier(mode))
+            }
+
+            #[inline]
+            fn layout_id_with(self, id: &str, config: SharedElementConfig) -> Self {
+                self.with(layout_id_modifier(id, config))
+            }
+
+            #[inline]
+            fn layout_spring(self, spring: SpringSpec) -> Self {
+                self.with(layout_spring_modifier(spring))
             }
         }
     )*};

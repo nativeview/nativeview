@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NodeId, NvLayoutRect};
+use nativeview_abi::{Key64, NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
     OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
@@ -20,12 +20,14 @@ use crate::engine::{
 };
 use crate::pose::MotionPose;
 use crate::presence::ExitToken;
+use crate::projection::ProjectionCommand;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum MotionCommand {
     Enter { node: NodeId, from: MotionPose },
     Exit { node: NodeId, to: MotionPose },
     CancelExit { node: NodeId },
+    Projection(ProjectionCommand),
 }
 
 #[derive(Default)]
@@ -103,30 +105,42 @@ impl DeclarativeMotionHandle {
     /// Triggers an enter transition on `node` starting from `from` toward `node`'s authored
     /// `NodeStore` target governed by `node`'s `nv.motion` `Transitions` spec.
     pub fn trigger_enter(&self, node: NodeId, from: MotionPose) {
-        {
-            let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
-            cmds.push(MotionCommand::Enter { node, from });
-            self.shared.has_commands.store(true, Ordering::Release);
-        }
-        self.shared.wake();
+        self.push(MotionCommand::Enter { node, from });
     }
 
     /// Triggers an exit transition on `node` from its current pose toward `to`, holding the final
     /// exited pose in `NvSceneView` until `node` is removed or cancelled.
     pub fn trigger_exit(&self, node: NodeId, to: MotionPose) {
-        {
-            let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
-            cmds.push(MotionCommand::Exit { node, to });
-            self.shared.has_commands.store(true, Ordering::Release);
-        }
-        self.shared.wake();
+        self.push(MotionCommand::Exit { node, to });
     }
 
     /// Cancels any active or held exit override on `node`, restoring its authored `NodeStore` state.
     pub fn cancel_exit(&self, node: NodeId) {
+        self.push(MotionCommand::CancelExit { node });
+    }
+
+    /// Poses shared element `layout_id` (as resolved by its `LayoutGroup`) at `progress` along
+    /// its current flight plus a free `drag_offset` in dp, pausing its springs (interactive
+    /// swipe-back). Ignored when the element has no flight.
+    pub fn scrub_shared(&self, layout_id: Key64, progress: f32, drag_offset: (f32, f32)) {
+        self.push(MotionCommand::Projection(ProjectionCommand::Scrub { layout_id, progress, drag_offset }));
+    }
+
+    /// Releases a scrubbed shared element with finger velocity `(vel_x, vel_y)` dp/s, springing
+    /// to its laid-out box (`commit`) or back to its source.
+    pub fn release_shared(&self, layout_id: Key64, vel_x: f32, vel_y: f32, commit: bool) {
+        self.push(MotionCommand::Projection(ProjectionCommand::Release { layout_id, velocity: (vel_x, vel_y), commit }));
+    }
+
+    /// Like [`Self::release_shared`] with a gesture velocity in progress per second.
+    pub fn release_shared_progress(&self, layout_id: Key64, progress_per_s: f32, commit: bool) {
+        self.push(MotionCommand::Projection(ProjectionCommand::ReleaseProgress { layout_id, progress_per_s, commit }));
+    }
+
+    fn push(&self, cmd: MotionCommand) {
         {
             let mut cmds = self.shared.commands.lock().unwrap_or_else(|e| e.into_inner());
-            cmds.push(MotionCommand::CancelExit { node });
+            cmds.push(cmd);
             self.shared.has_commands.store(true, Ordering::Release);
         }
         self.shared.wake();

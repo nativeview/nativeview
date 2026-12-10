@@ -12,6 +12,7 @@ use nativeview_tables::transform::Transform2D;
 use crate::keyframes::{Animations, AnimationsView};
 use crate::pose::{MotionPose, StartingPose, StartingPoseView};
 use crate::presence::{read_presence_motion, PresenceMotion};
+use crate::projection::LayoutProjection;
 use crate::scroll_anim::{ScrollAnimations, ScrollAnimationsView};
 use crate::table::{
     resolve_transition_for, resolve_transition_from_bytes, Motion, TransitionProperty,
@@ -456,5 +457,42 @@ impl MotionSource for CommitViewSource<'_> {
 
     fn read_presence(&self, id: NodeId) -> Option<PresenceMotion> {
         PresenceMotion::decode_bytes(self.motion_resource_bytes(id, Motion::PRESENCE.word(), PresenceMotion::KIND)?)
+    }
+}
+
+impl crate::projection::ProjectionSource for CommitViewSource<'_> {
+    #[inline]
+    fn is_live(&self, id: NodeId) -> bool {
+        self.live_row(id).is_some()
+    }
+
+    fn projection(&self, id: NodeId) -> Option<LayoutProjection> {
+        let bytes = self.motion_resource_bytes(id, Motion::PROJECTION.word(), LayoutProjection::KIND)?;
+        LayoutProjection::decode_bytes(bytes).filter(|p| !p.is_empty())
+    }
+
+    fn border_radius(&self, id: NodeId) -> f32 {
+        self.visual
+            .and_then(|v| self.table_row_words(v, id, Visual::DESC.words()))
+            .map_or(0.0, |w| Visual::BORDER_RADIUS.get(w))
+    }
+
+    fn opacity(&self, id: NodeId) -> f32 {
+        self.visual
+            .and_then(|v| self.table_row_words(v, id, Visual::DESC.words()))
+            .map_or(1.0, |w| Visual::OPACITY.get(w))
+    }
+
+    fn transform(&self, id: NodeId) -> Option<Transform2D> {
+        let w = self.table_row_words(self.transform?, id, Transform::DESC.words())?;
+        Some(Transform2D {
+            translate_x: Transform::TRANSLATE_X.get(w),
+            translate_y: Transform::TRANSLATE_Y.get(w),
+            scale_x: Transform::SCALE_X.get(w),
+            scale_y: Transform::SCALE_Y.get(w),
+            rotate_deg: Transform::ROTATE_DEG.get(w),
+            origin_x: Transform::ORIGIN_X.get(w),
+            origin_y: Transform::ORIGIN_Y.get(w),
+        })
     }
 }

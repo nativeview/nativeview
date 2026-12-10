@@ -236,6 +236,26 @@ impl Key64 {
         Self(const_id(name))
     }
 
+    /// Order-dependent key of the pair `(self, local)`: `xxh64_words([self.lo, self.hi,
+    /// local.lo, local.hi], 0)`, never `0` (`0 -> 1`), so callers can keep `Key64(0)` as "unset".
+    ///
+    /// Namespaces a local key under a scope key (e.g. a `LayoutGroup` around `layout_id`s).
+    ///
+    /// ```rust
+    /// use nativeview_hash::Key64;
+    ///
+    /// let (tabs_a, tabs_b) = (Key64::of("tabs-a"), Key64::of("tabs-b"));
+    /// let pill = Key64::of("pill");
+    /// assert_ne!(tabs_a.combine(pill), tabs_b.combine(pill));
+    /// assert_ne!(tabs_a.combine(pill), pill.combine(tabs_a));
+    /// assert_eq!(tabs_a.combine(pill), tabs_a.combine(pill));
+    /// ```
+    #[inline]
+    pub const fn combine(self, local: Self) -> Self {
+        let h = xxh64_words(&[self.lo(), self.hi(), local.lo(), local.hi()], 0);
+        Self(if h == 0 { 1 } else { h })
+    }
+
     /// Reconstructs a [`Key64`] from its little-endian low and high 32-bit halves.
     #[inline]
     pub const fn from_halves(lo: u32, hi: u32) -> Self {

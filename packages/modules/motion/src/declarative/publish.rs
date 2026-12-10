@@ -1,6 +1,6 @@
 //! Publish-time override composition for [`DeclarativeMotionTickHook`]: every node that animates,
-//! holds an exit pose, follows a scroll timeline, or holds a keyframe pose is emitted exactly once
-//! per publish with its full composed override.
+//! holds an exit pose, follows a scroll timeline, holds a keyframe pose, or has a layout
+//! projection pose is emitted exactly once per publish with its full composed override.
 
 use nativeview_abi::NV_BOX_KIND_BOX;
 use nativeview_engine::NodePublishOverride;
@@ -25,19 +25,26 @@ impl DeclarativeMotionTickHook {
             let idx = self.active_slots[i];
             let size = self.box_size(idx);
             if let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) {
-                if let Some(ov) = state.compose_override(size) {
+                let ov = state.compose_override(size);
+                state.clear_just_started();
+                if let Some(mut ov) = ov {
+                    self.patch_projection(&mut ov);
                     emit(ov);
                 }
-                state.clear_just_started();
             }
         }
         for lists in 0..3 {
             let list = match lists {
-                0 => &self.exit_hold_slots,
-                1 => &self.scroll_driven_slots,
-                _ => &self.keyframe_slots,
+                0 => self.exit_hold_slots.len(),
+                1 => self.scroll_driven_slots.len(),
+                _ => self.keyframe_slots.len(),
             };
-            for &idx in list {
+            for i in 0..list {
+                let idx = match lists {
+                    0 => self.exit_hold_slots[i],
+                    1 => self.scroll_driven_slots[i],
+                    _ => self.keyframe_slots[i],
+                };
                 let Some(state) = self.slots.get(idx).and_then(Option::as_ref) else {
                     continue;
                 };
@@ -45,10 +52,12 @@ impl DeclarativeMotionTickHook {
                 let earlier = state.in_active_list
                     || (lists > 0 && state.in_exit_hold_list)
                     || (lists > 1 && state.in_scroll_driven_list);
-                if !earlier && let Some(ov) = state.compose_override(self.box_size(idx)) {
+                if !earlier && let Some(mut ov) = state.compose_override(self.box_size(idx)) {
+                    self.patch_projection(&mut ov);
                     emit(ov);
                 }
             }
         }
+        self.emit_projection(emit);
     }
 }

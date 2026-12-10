@@ -1,4 +1,5 @@
-//! Off-tick command draining (`Enter`, `Exit`, `CancelExit`) for [`DeclarativeMotionTickHook`].
+//! Off-tick command draining (`Enter`, `Exit`, `CancelExit`, shared-element scrub / release)
+//! for [`DeclarativeMotionTickHook`].
 
 use std::sync::atomic::Ordering;
 
@@ -50,6 +51,9 @@ impl DeclarativeMotionTickHook {
                             state.pending_exit_hold = None;
                         }
                     }
+                }
+                MotionCommand::Projection(cmd) => {
+                    self.publish_dirty |= self.projection.apply(cmd);
                 }
             }
         }

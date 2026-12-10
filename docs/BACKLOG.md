@@ -97,7 +97,15 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Animation System Pillar 2B-core follow-ups (`OVERRIDE_TOP_LAYER_PROMOTE` / `OVERRIDE_CLIP_RECT` plumbing landed in core + compositor + Skia)**
   - `OVERRIDE_CLIP_RECT` reaches the compositor and Skia only: native hosts (Apple, Android Views/Compose, Flutter, GTK, Qt, Windows) need a published per-node clip channel (scene fact or shadowed table) and a mask on the promoted view.
   - Pointer norms (`TARGET_LOCAL_NORM`) still measure a promoted node at its in-flow visual box; hit-testing already uses its top-layer box.
-  - Producers: `nativeview-motion`'s `ProjectionEngine` / `MotionDriver` (Slice 2C) set both bits; Web uses `popover="manual"` + `clip-path: inset(...)` instead.
+  - Producers: `nativeview-motion`'s `ProjectionEngine` (hook and Skia `MotionDriver`) sets both bits.
+
+- [ ] **Animation System Pillar 2B + 2C follow-ups (layout projection and shared elements landed on the hook and Skia)**
+  - Web: WAAPI FLIP and shared-element flights in `nativeview-motion-web` (pre-commit `getBoundingClientRect()` snapshots, `popover="manual"` top-layer flight, `clip-path: inset(...)` for `ClipMorph`, `currentTime` interruption).
+  - Canonical viewport rects subtract ancestor scroll offsets and apply authored ancestor transforms as of the last layout; sticky offsets and overlay-origin deltas (`LaidOutScene::visual_rect_of`) are not applied, and scroll is applied at the top of each projection segment, so a scroller under a scaled ancestor shifts flights by the unscaled delta.
+  - Only `PreserveAspect` nodes are counter-scaled; text leaves inside a `Bounds` flight are not corrected automatically.
+  - A cross-fading or covered source stays hit-testable on native hosts (Web marks ghosts `pointer-events: none` / `aria-hidden` once its slice lands).
+  - Rebase `nativeview-router::Hero` / `HeroStore` onto `ProjectionEngine` (`layout_id` + route-stack ownership already match its semantics).
+  - Slice 2D live dogfooding (grid→detail with a clipping scroll list, 3-way tab pill, photo `ClipMorph`, swipe-back scrub) on Web Chrome CDP, Skia desktop, macOS/iOS Simulator, Android Emulator, and Flutter.
 
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The remaining 4 pure-L0 stub crates (`audio`, `fonts`, `location`, `sensors`) were deleted in Step 1 Part B because they had zero real OS implementations (`notifications`, `share`, and `web-auth` were re-introduced with real OS APIs in `packages/modules/{notifications,share,web-auth}`). Re-introduce each remaining module only when backed by real OS APIs (`audio`: low-latency SFX, mic capture, background playback with OS Now Playing / `MediaSession` lockscreen controls via CoreAudio/WASAPI/AAudio; `fonts`: CoreText/DirectWrite/Fontconfig; `location` + native Maps view: CoreLocation/FusedLocation + `MKMapView`/MapLibre/Google Maps; `sensors`: CoreMotion/SensorManager) and verified on real targets.

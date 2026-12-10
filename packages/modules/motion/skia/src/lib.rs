@@ -1,6 +1,8 @@
 //! Skia adapter for `nativeview-motion`: [`MotionDriver`], a zero-idle-CPU [`SkiaFrameHook`] animating
 //! declarative [`Motion`] transitions read zero-copy from `&NodeStore` through the shared
-//! `nativeview_motion::engine` channel state machine (velocity-preserving spring retargeting).
+//! `nativeview_motion::engine` channel state machine (velocity-preserving spring retargeting), and
+//! FLIP layout / shared-element projection through the shared
+//! [`nativeview_motion::ProjectionEngine`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -21,6 +23,7 @@ use nativeview_tables::transform::Transform2D;
 mod keyframes;
 mod layout_rect;
 mod presence;
+mod projection;
 mod scroll_anim;
 mod value;
 #[cfg(test)]
@@ -37,6 +40,7 @@ mod tests;
 use keyframes::KeyframeStore;
 use layout_rect::RectGlideStore;
 use presence::PresenceExits;
+use projection::Projection;
 use scroll_anim::ScrollAnimStore;
 
 pub use value::MotionValueSkiaHook;
@@ -75,6 +79,7 @@ pub struct MotionDriver {
     scroll_anims: ScrollAnimStore,
     keyframes: KeyframeStore,
     exits: PresenceExits,
+    projection: Projection,
     changed: HashSet<NodeId>,
     scratch: Vec<NodeId>,
 }
@@ -88,6 +93,13 @@ impl MotionDriver {
     #[inline]
     pub fn preference(&self) -> MotionPreference {
         self.preference
+    }
+
+    /// Queue for scrubbing / releasing shared-element flights from gesture code; commands apply
+    /// on the next frame.
+    #[inline]
+    pub fn projection_handle(&self) -> nativeview_motion::projection::ProjectionHandle {
+        self.projection.handle()
     }
 
     fn untrack(&mut self, id: NodeId) {
@@ -227,6 +239,7 @@ impl SkiaFrameHook for MotionDriver {
                 self.untrack(id);
             }
         }
+        self.projection.after_commit(store, changes);
         for &id in &changes.created {
             let pose = store
                 .try_row::<Motion>(id)
@@ -327,7 +340,10 @@ impl SkiaFrameHook for MotionDriver {
     }
 
     fn needs_next_frame(&self) -> bool {
-        !self.active.is_empty() || self.rect_glides.has_active() || self.keyframes.is_running()
+        !self.active.is_empty()
+            || self.rect_glides.has_active()
+            || self.keyframes.is_running()
+            || self.projection.needs_next_frame()
     }
 
     fn set_reduce_animations(&mut self, reduced: bool) -> bool {
@@ -338,6 +354,7 @@ impl SkiaFrameHook for MotionDriver {
         self.preference = pref;
         let mut changed = self.scroll_anims.set_preference(None, pref, None, None);
         changed |= self.keyframes.set_preference(pref, None, None);
+        changed |= self.projection.set_preference(pref);
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, None, None);
         }
@@ -364,6 +381,12 @@ impl SkiaFrameHook for MotionDriver {
             Some(paint_dirty),
         );
         changed |= self.keyframes.set_preference(pref, Some(composite_dirty), Some(paint_dirty));
+        if self.projection.set_preference(pref) {
+            // Promotions may have ended: request a full resync (no dirty node).
+            composite_dirty.clear();
+            paint_dirty.clear();
+            return true;
+        }
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
         }
@@ -395,6 +418,7 @@ impl SkiaFrameHook for MotionDriver {
         if !self.scroll_anims.is_empty() {
             self.scroll_anims.apply_visual(node, style);
         }
+        self.projection.apply_visual(node, style);
     }
 
     fn overrides_text_color(&self, node: NodeId) -> bool {
@@ -419,11 +443,8 @@ impl SkiaFrameHook for MotionDriver {
         } else {
             base
         };
-        if self.scroll_anims.is_empty() {
-            base
-        } else {
-            self.scroll_anims.resolve_transform(node, base)
-        }
+        let base = if self.scroll_anims.is_empty() { base } else { self.scroll_anims.resolve_transform(node, base) };
+        self.projection.resolve_transform(node, base)
     }
 
     fn after_layout(
@@ -439,6 +460,7 @@ impl SkiaFrameHook for MotionDriver {
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
         self.keyframes.sync_layout(layout_of, composite_dirty);
         self.keyframes.flush_dirty(composite_dirty, paint_dirty);
+        self.projection.after_layout(store, layout_of, scroll_of, scroll_only, composite_dirty, paint_dirty);
         if !scroll_only {
             self.scroll_anims.sync_layout(
                 store,
@@ -469,6 +491,7 @@ impl SkiaFrameHook for MotionDriver {
             composite_dirty,
             paint_dirty,
         );
+        self.projection.on_scroll(scroll_id, scroll_x, scroll_y, composite_dirty, paint_dirty);
     }
 
     fn has_rect_overrides(&self) -> bool {
@@ -483,8 +506,22 @@ impl SkiaFrameHook for MotionDriver {
         self.rect_glides.take_dirty(out);
     }
 
+    fn has_top_layer_promotions(&self) -> bool {
+        self.projection.has_promotions()
+    }
+
+    fn is_top_layer_promoted(&self, node: NodeId) -> bool {
+        self.projection.is_promoted(node)
+    }
+
+    fn resolve_clip_rect(&self, node: NodeId) -> Option<(LayoutRect, f32)> {
+        self.projection.clip(node)
+    }
+
     fn reset(&mut self) {
+        let handle = self.projection.handle();
         *self = Self::default();
+        self.projection = Projection::with_handle(handle);
     }
 }
 
@@ -500,6 +537,7 @@ impl MotionDriver {
     ) -> bool {
         let pref = self.preference;
         let mut changed = false;
+        let (c0, p0) = (composite_dirty.as_ref().map_or(0, |v| v.len()), paint_dirty.as_ref().map_or(0, |v| v.len()));
         self.active.retain(|&id, channels| {
             let step = channels.step(dt_s, pref);
             changed |= step.moved();
@@ -516,8 +554,19 @@ impl MotionDriver {
             channels.has_active()
         });
         changed |= self.rect_glides.step(dt_s, pref);
-        changed |= self.keyframes.step(dt_s, composite_dirty, paint_dirty);
+        changed |= self.keyframes.step(dt_s, composite_dirty.as_deref_mut(), paint_dirty.as_deref_mut());
         self.report_settled_exits();
-        changed
+        let (moved, promoted) = self.projection.advance(dt_s, composite_dirty.as_deref_mut(), paint_dirty.as_deref_mut());
+        if promoted {
+            // A promotion started or ended: the stacking plan must rebuild, which the backend
+            // does when a hook reports a change without dirty nodes.
+            if let Some(c) = composite_dirty {
+                c.truncate(c0);
+            }
+            if let Some(p) = paint_dirty {
+                p.truncate(p0);
+            }
+        }
+        changed || moved
     }
 }

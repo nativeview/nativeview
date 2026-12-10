@@ -1,0 +1,269 @@
+//! `layout_id` shared elements: top-layer promotion, mount/unmount ordering and the departed TTL,
+//! 3-way velocity continuity, scrubbing, cross-fade with ownership stacks, `ClipMorph`,
+//! `LiveTransfer`, and reduced-motion modes.
+
+use nativeview_abi::NodeId;
+use nativeview_physics::alpha_compensated_crossfade;
+
+use super::*;
+use crate::projection::{ReducedMotionSharedMode, SharedContentMode, SharedTransitionMode};
+use crate::spring::MotionPreference;
+
+const THUMB: LayoutRect = LayoutRect { x: 16.0, y: 40.0, width: 80.0, height: 80.0 };
+const HERO: LayoutRect = LayoutRect { x: 0.0, y: 0.0, width: 390.0, height: 260.0 };
+const OTHER: LayoutRect = LayoutRect { x: 200.0, y: 500.0, width: 120.0, height: 120.0 };
+
+fn cfg() -> SharedElementConfig {
+    SharedElementConfig::new()
+}
+
+/// Mounts the source `a` (laid out at `THUMB`) and returns it.
+fn with_source(t: &mut Harness, c: SharedElementConfig) -> NodeId {
+    let a = t.commit(|tx| node(tx, NodeId::ROOT, shared("card", c)));
+    t.rects.insert(a, THUMB);
+    t.layout();
+    a
+}
+
+fn mount_target(t: &mut Harness, c: SharedElementConfig, remove: Option<NodeId>) -> NodeId {
+    let b = t.commit(|tx| {
+        if let Some(r) = remove {
+            let kids: Vec<_> = tx.store().children(NodeId::ROOT).iter().copied().filter(|&k| k != r).collect();
+            tx.set_children(NodeId::ROOT, &kids);
+            tx.remove(r);
+        }
+        node(tx, NodeId::ROOT, shared("card", c))
+    });
+    t.rects.insert(b, HERO);
+    t.layout();
+    b
+}
+
+fn remove(t: &mut Harness, id: NodeId) {
+    t.commit(|tx| {
+        let kids: Vec<_> = tx.store().children(NodeId::ROOT).iter().copied().filter(|&k| k != id).collect();
+        tx.set_children(NodeId::ROOT, &kids);
+        tx.remove(id);
+    });
+    t.layout();
+}
+
+#[test]
+fn same_frame_swap_flies_from_the_source_in_the_top_layer_and_clears_promotion_on_settle() {
+    let mut t = Harness::new();
+    let a = with_source(&mut t, cfg());
+    let _ = t.eng.drain_changed(|_| {});
+    let b = mount_target(&mut t, cfg(), Some(a));
+    assert_hero(t.visual(b), h(THUMB), 1e-3);
+    assert!(t.eng.pose(b).is_some_and(|p| p.promote), "frame 0 is already promoted");
+    assert!(t.eng.drain_changed(|_| {}), "promotion set changed");
+    t.settle();
+    assert!(t.eng.pose(b).is_none());
+    assert!(t.eng.drain_changed(|_| {}), "un-promotion is reported");
+    assert!(!t.eng.has_promotions());
+}
+
+#[test]
+fn mount_before_unmount_and_unmount_before_mount_fly_the_same_path() {
+    // Mount first: the source is still mounted (and covered, hence hidden) when the target lands.
+    let mut t1 = Harness::new();
+    let a1 = with_source(&mut t1, cfg());
+    let b1 = mount_target(&mut t1, cfg(), None);
+    assert_eq!(t1.opacity(a1), 0.0, "the covered source is hidden");
+    remove(&mut t1, a1);
+    // Unmount first, mount 100 ms later (inside the default 150 ms TTL).
+    let mut t2 = Harness::new();
+    let a2 = with_source(&mut t2, cfg());
+    remove(&mut t2, a2);
+    for _ in 0..12 {
+        t2.eng.tick(DT);
+    }
+    let b2 = mount_target(&mut t2, cfg(), None);
+    for frame in 0..60 {
+        assert_hero(t1.visual(b1), t2.visual(b2), 1e-3);
+        if frame == 0 {
+            assert_hero(t2.visual(b2), h(THUMB), 1e-3);
+        }
+        t1.tick(1);
+        t2.tick(1);
+    }
+}
+
+#[test]
+fn expired_or_missing_sources_never_fly_from_the_origin() {
+    let mut t = Harness::new();
+    let lone = mount_target(&mut t, cfg(), None);
+    assert!(t.eng.pose(lone).is_none(), "nothing to match: no flight from (0, 0, 0, 0)");
+    let a = with_source(&mut t, cfg().departed_ttl_ms(50));
+    remove(&mut t, lone);
+    remove(&mut t, a);
+    assert!(t.eng.needs_tick(), "the TTL clock runs while a snapshot is matchable");
+    for _ in 0..12 {
+        t.eng.tick(DT);
+    }
+    assert!(!t.eng.needs_tick(), "expired snapshots stop the clock");
+    let b = mount_target(&mut t, cfg(), None);
+    assert!(t.eng.pose(b).is_none());
+}
+
+#[test]
+fn three_way_handoff_keeps_position_and_velocity() {
+    let mut t = Harness::new();
+    let a = with_source(&mut t, cfg());
+    let b = mount_target(&mut t, cfg(), Some(a));
+    t.tick(10);
+    let (vis, vel) = (t.visual(b), t.velocity(b));
+    assert!(vel.iter().any(|v| v.abs() > 1.0), "B is moving: {vel:?}");
+    let c = t.commit(|tx| {
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.remove(b);
+        node(tx, NodeId::ROOT, shared("card", cfg()))
+    });
+    t.rects.insert(c, OTHER);
+    t.layout();
+    assert_hero(t.visual(c), vis, 1e-3);
+    assert_eq!(t.velocity(c), vel, "C continues B's live 4-axis velocity");
+    t.settle();
+    assert_hero(t.visual(c), h(OTHER), 1e-3);
+}
+
+#[test]
+fn scrub_poses_the_flight_and_release_springs_with_finger_velocity() {
+    let mut t = Harness::new();
+    let a = with_source(&mut t, cfg());
+    let b = mount_target(&mut t, cfg(), Some(a));
+    let key = Key64::of("card");
+    assert!(t.eng.scrub_shared(key, 0.5, (12.0, -4.0)));
+    let want = h(THUMB).lerp(h(HERO), 0.5);
+    assert_hero(t.visual(b), HeroRect { x: want.x + 12.0, y: want.y - 4.0, ..want }, 1e-3);
+    t.tick(10);
+    assert_hero(t.visual(b), HeroRect { x: want.x + 12.0, y: want.y - 4.0, ..want }, 1e-3);
+    assert!(t.eng.release_shared(key, 0.0, 900.0, false));
+    assert!(t.velocity(b)[1] > 800.0, "seeded with the finger velocity");
+    t.settle();
+    assert_hero(t.visual(b), h(THUMB), 1e-2);
+    assert!(t.eng.pose(b).is_some() && !t.eng.needs_tick(), "a cancelled flight holds at its source");
+    assert!(!t.eng.scrub_shared(Key64::of("nope"), 0.5, (0.0, 0.0)));
+}
+
+#[test]
+fn cross_fade_flies_both_elements_with_compensated_alpha_then_hides_the_covered_source() {
+    let mut t = Harness::new();
+    let fade = cfg().transition(SharedTransitionMode::CrossFade);
+    let a = with_source(&mut t, fade);
+    let b = mount_target(&mut t, fade, None);
+    let mut saw_mid = false;
+    for _ in 0..200 {
+        if !t.eng.needs_tick() {
+            break;
+        }
+        assert_hero(t.visual(a), t.visual(b), 1e-2);
+        assert!(t.eng.pose(a).is_some_and(|p| p.promote));
+        let p = t.eng.flight_of(b).unwrap().sample().progress.clamp(0.0, 1.0);
+        let (src, dst) = alpha_compensated_crossfade(p);
+        assert!((t.opacity(a) - src).abs() < 1e-5 && (t.opacity(b) - dst).abs() < 1e-5);
+        let coverage = 1.0 - (1.0 - t.opacity(a)) * (1.0 - t.opacity(b));
+        assert!((coverage - 1.0).abs() < 1e-5, "no mid-flight dip: {coverage}");
+        saw_mid |= p > 0.3 && p < 0.7;
+        t.tick(1);
+    }
+    assert!(saw_mid);
+    assert_eq!(t.opacity(a), 0.0, "the covered owner stays hidden");
+    assert!(t.eng.pose(b).is_none());
+    // Popping the top owner reveals the source, which flies back from the departed target.
+    remove(&mut t, b);
+    assert_eq!(t.opacity(a), 1.0);
+    assert_hero(t.visual(a), h(HERO), 1e-3);
+    t.settle();
+    assert_hero(t.visual(a), h(THUMB), 1e-3);
+}
+
+#[test]
+fn layout_groups_isolate_identical_local_ids() {
+    let mut t = Harness::new();
+    let in_group = |g: &str| Some(LayoutProjection {
+        layout_id: Key64::of(g).combine(Key64::of("pill")),
+        ..LayoutProjection::new(LayoutAnimMode::None)
+    });
+    let a = t.commit(|tx| node(tx, NodeId::ROOT, in_group("tabs-a")));
+    t.rects.insert(a, THUMB);
+    t.layout();
+    let b = t.commit(|tx| node(tx, NodeId::ROOT, in_group("tabs-b")));
+    t.rects.insert(b, HERO);
+    t.layout();
+    assert!(t.eng.pose(b).is_none() && t.eng.pose(a).is_none(), "different groups never match");
+}
+
+#[test]
+fn clip_morph_scales_uniformly_and_animates_the_clip() {
+    let mut t = Harness::new();
+    let clip = cfg().content(SharedContentMode::ClipMorph);
+    let a = with_source(&mut t, clip);
+    let b = mount_target(&mut t, clip, Some(a));
+    let mut last_clip_w = 0.0;
+    for frame in 0..40 {
+        let pose = t.eng.pose(b).copied().expect("flying");
+        let tf = pose.transform(None).unwrap();
+        assert!((tf.scale_x - tf.scale_y).abs() < 1e-5, "uniform: {tf:?}");
+        let (c, _) = pose.clip.expect("clipped");
+        let shown = (c.width * tf.scale_x, c.height * tf.scale_y);
+        let flying = t.eng.flight_of(b).unwrap().sample().current_rect;
+        assert!((shown.0 - flying.width).abs() < 1e-2 && (shown.1 - flying.height).abs() < 1e-2, "frame {frame}");
+        if frame == 0 {
+            assert!((shown.0 - 80.0).abs() < 1e-3 && (shown.1 - 80.0).abs() < 1e-3);
+        }
+        assert!(c.width >= last_clip_w - 1e-3, "the clip opens up");
+        last_clip_w = c.width;
+        t.tick(1);
+    }
+}
+
+#[test]
+fn live_transfer_flies_a_reparented_node_in_the_top_layer() {
+    let mut t = Harness::new();
+    let (x, y, v) = t.commit(|tx| {
+        let x = node(tx, NodeId::ROOT, None);
+        let y = node(tx, NodeId::ROOT, None);
+        let v = node(tx, x, shared("video", cfg().content(SharedContentMode::LiveTransfer)));
+        (x, y, v)
+    });
+    t.rects.insert(x, rect(0.0, 0.0, 200.0, 200.0));
+    t.rects.insert(y, rect(0.0, 300.0, 400.0, 300.0));
+    t.rects.insert(v, rect(10.0, 10.0, 160.0, 90.0));
+    t.layout();
+    t.commit(|tx| {
+        tx.set_children(x, &[]);
+        tx.set_children(y, &[v]);
+    });
+    t.rects.insert(v, rect(0.0, 300.0, 400.0, 225.0));
+    t.layout();
+    assert!(t.eng.pose(v).is_some_and(|p| p.promote));
+    assert_hero(t.visual(v), h(rect(10.0, 10.0, 160.0, 90.0)), 1e-3);
+    t.settle();
+    assert!(t.eng.pose(v).is_none());
+}
+
+#[test]
+fn reduced_motion_shared_modes() {
+    let mut t = Harness::new();
+    t.eng.set_preference(MotionPreference::Reduce);
+    let a = with_source(&mut t, cfg());
+    let b = mount_target(&mut t, cfg(), Some(a));
+    assert!(t.eng.pose(b).is_none(), "Instant: appears in place");
+
+    let fade = cfg().reduced_motion(ReducedMotionSharedMode::CrossFade);
+    let mut t = Harness::new();
+    t.eng.set_preference(MotionPreference::Reduce);
+    let a = with_source(&mut t, fade);
+    let b = mount_target(&mut t, fade, None);
+    assert_hero(t.visual(b), h(HERO), 1e-3);
+    assert_hero(t.visual(a), h(THUMB), 1e-3);
+    assert_eq!((t.opacity(a), t.opacity(b)), (1.0, 0.0), "fade starts on the source");
+    let frames = (super::super::REDUCED_MOTION_FADE_MS as f32 / 1000.0 / DT).ceil() as usize;
+    t.tick(frames / 2);
+    assert!(t.opacity(b) > 0.9 && t.opacity(a) > 0.0, "{} {}", t.opacity(a), t.opacity(b));
+    t.tick(frames);
+    assert!(!t.eng.needs_tick());
+    assert_eq!((t.opacity(a), t.opacity(b)), (0.0, 1.0));
+    assert!(t.eng.pose(b).is_none_or(|p| !p.promote), "no movement, no promotion");
+}

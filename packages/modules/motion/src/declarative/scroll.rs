@@ -217,6 +217,7 @@ impl DeclarativeMotionTickHook {
             self.last_applied_reduced = cur_reduced;
             self.sync_scroll_reduced_motion(cur_reduced);
             self.sync_keyframe_preference(MotionPreference::from_reduced_motion(cur_reduced));
+            self.projection_preference(MotionPreference::from_reduced_motion(cur_reduced));
         }
     }
 

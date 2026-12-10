@@ -1,6 +1,7 @@
 //! Declarative transitions: [`TransitionProperty`], [`TransitionSpec`], the flat
 //! [`Transitions`] resource (7 words/spec), the [`Motion`] (`nv.motion`) word table, and its
-//! field writers ([`write_transitions`], [`write_animations`], [`write_starting_pose`]).
+//! field writers ([`write_transitions`], [`write_animations`], [`write_starting_pose`],
+//! [`crate::write_layout_projection`]).
 
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 use crate::keyframes::{AnimationSpec, Animations};
 use crate::pose::{MotionPose, StartingPose};
 use crate::presence::PresenceMotion;
+use crate::projection::LayoutProjection;
 use crate::scroll_anim::ScrollAnimations;
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
@@ -217,6 +219,7 @@ pub(crate) enum MotionField {
     Animations,
     StartingPose,
     Presence,
+    Projection,
 }
 
 /// Sets one [`Motion`] field through `set`. When the new value is empty (`!present`) and no other
@@ -240,6 +243,7 @@ pub(crate) fn write_motion_field(
         (MotionField::Animations, row.animations()),
         (MotionField::StartingPose, row.starting_pose()),
         (MotionField::Presence, row.presence()),
+        (MotionField::Projection, row.projection()),
     ]
     .into_iter()
     .any(|(f, r)| f != field && !r.is_none());
@@ -251,7 +255,7 @@ pub(crate) fn write_motion_field(
 }
 
 /// Declarative transitions, scroll-driven animations, keyframe animations, the mount entry pose,
-/// and enter/exit presence motion attached to a node (`nv.motion`).
+/// enter/exit presence motion, and the layout projection attached to a node (`nv.motion`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
@@ -271,6 +275,9 @@ pub struct Motion {
     /// ([`crate::PresenceMotion`]).
     #[effect(composite, paint)]
     pub presence: Res<PresenceMotion>,
+    /// Flat resource handle containing the FLIP layout / shared-element projection spec.
+    #[effect(composite, paint)]
+    pub projection: Res<LayoutProjection>,
 }
 
 pub(crate) const TRANSITION_STRIDE: usize = 7;

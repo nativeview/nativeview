@@ -67,3 +67,42 @@ fn reactive_animation_updates_in_place_and_keeps_other_fields() {
     assert_eq!(a.expect("animations").0[0].play_state, AnimationPlayState::Paused);
     assert_eq!(t, Some(Transitions::new([TransitionSpec::all(120)])), "transitions untouched");
 }
+
+#[nativeview_view::component]
+fn Tabs(group: &'static str) -> Node {
+    nativeview_motion::projection::LayoutGroup::provide(group);
+    Node::new().layout().layout_id("pill").layout_spring(SpringSpec::bouncy())
+}
+
+#[nativeview_view::component]
+fn Hero() -> Node {
+    let clip = nativeview_motion::SharedElementConfig::new().content(nativeview_motion::SharedContentMode::ClipMorph);
+    Node::new().layout_id_with("hero", clip)
+}
+
+#[nativeview_view::component]
+fn Avatar() -> Node {
+    Node::new().layout_preserve_aspect()
+}
+
+#[test]
+fn layout_modifiers_compose_one_projection_and_layout_groups_namespace_ids() {
+    use nativeview_motion::projection::read_layout_projection;
+    use nativeview_motion::{Key64, LayoutAnimMode, SharedContentMode};
+
+    let store = ReactiveSurface::render_to_store(|| {
+        view! { Node() { Tabs(group: "tabs-a") Tabs(group: "tabs-b") Hero() Avatar() } }
+    });
+    let outer = store.children(NodeId::ROOT)[0];
+    let kids = store.children(outer).to_vec();
+    let spec = |i: usize| read_layout_projection(&store, kids[i]).expect("projection");
+    let (a, b) = (spec(0), spec(1));
+    assert_eq!(a.mode, LayoutAnimMode::Bounds);
+    assert_eq!(a.spring, Some(SpringSpec::bouncy()), "mode, id, and spring parts combine");
+    assert_eq!(a.layout_id, Key64::of("tabs-a").combine(Key64::of("pill")));
+    assert_eq!(b.layout_id, Key64::of("tabs-b").combine(Key64::of("pill")));
+    assert_ne!(a.layout_id, b.layout_id, "groups isolate identical local ids");
+    assert_eq!(spec(2).layout_id, Key64::of("hero"), "no group: the plain id");
+    assert_eq!(spec(2).shared.content, SharedContentMode::ClipMorph);
+    assert_eq!(spec(3).mode, LayoutAnimMode::PreserveAspect);
+}

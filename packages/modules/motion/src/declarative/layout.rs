@@ -198,6 +198,7 @@ impl DeclarativeMotionTickHook {
         let k_slice = unsafe { core::slice::from_raw_parts(box_kinds, len) };
         let demand = self.sync_layout_rects(r_slice, k_slice, flags);
         self.cache_scroll_layout(r_slice, k_slice);
-        demand
+        self.projection_layout_cached(r_slice, k_slice, flags);
+        demand.merge(FrameTickHook::demand(self))
     }
 }
