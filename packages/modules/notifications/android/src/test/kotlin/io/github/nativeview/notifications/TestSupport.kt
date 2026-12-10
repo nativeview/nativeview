@@ -21,7 +21,7 @@ internal fun resetNotificationState(ctx: Context) {
     for (name in listOf("nv_notifications_prefs", "nv_notifications_push", "nv_notifications_launch")) {
         ctx.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
     }
-    NotificationScheduleStore.clear(ctx)
+    NotificationScheduleStore.save(ctx, emptyList())
 }
 
 internal fun Application.notificationManager(): NotificationManager =

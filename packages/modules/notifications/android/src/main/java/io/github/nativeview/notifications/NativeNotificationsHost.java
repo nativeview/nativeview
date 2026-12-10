@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Zero-AndroidX, zero-Firebase Android host for {@code NotificationsSpec}: posting through
@@ -34,6 +35,7 @@ public final class NativeNotificationsHost {
     public static final int STATUS_PERMISSION_DENIED = -3;
     public static final int STATUS_INVALID_ARG = -4;
     public static final int STATUS_NOT_FOUND = -5;
+    public static final int STATUS_CANCELLED = -6;
     public static final int STATUS_IO_ERROR = -7;
     public static final int STATUS_INTERNAL_ERROR = -8;
 
@@ -115,11 +117,11 @@ public final class NativeNotificationsHost {
 
     /** Detaches this host's listener and cancels pending permission callbacks to avoid leaks. */
     public void dispose() {
-        disposed = true;
-        setListener(null);
         synchronized (permLock) {
+            disposed = true;
             pendingPermCallbacks.clear();
         }
+        setListener(null);
     }
 
     // ---- Permission ------------------------------------------------------------------------
@@ -162,12 +164,12 @@ public final class NativeNotificationsHost {
             if (callback != null) callback.onPermissionResult(checkPermission(null));
             return STATUS_UNSUPPORTED;
         }
-        markPermissionRequested();
-        if (callback != null && !disposed) {
-            synchronized (permLock) {
-                pendingPermCallbacks.put(requestCode, callback);
-            }
+        synchronized (permLock) {
+            // Checked under the lock dispose() clears callbacks with: no prompt after teardown.
+            if (disposed) return STATUS_CANCELLED;
+            if (callback != null) pendingPermCallbacks.put(requestCode, callback);
         }
+        markPermissionRequested();
         try {
             activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, requestCode);
         } catch (Throwable t) {
@@ -223,17 +225,18 @@ public final class NativeNotificationsHost {
         final NotificationContent clean = NotificationValidator.sanitize(request);
         if (clean == null) return STATUS_INVALID_ARG;
         if (!NotificationPoster.hasPostPermission(appContext)) return STATUS_PERMISSION_DENIED;
-        if (!clean.isScheduled()) {
-            NotificationScheduler.cancel(appContext, clean.id);
-            return NotificationPoster.post(appContext, manager, clean, smallIconResId);
-        }
+        // Reject an unknown channel before touching any delivered or pending notification.
         NotificationChannels.ensureBuiltIns(manager);
         if (clean.channelId != null && !NotificationChannels.exists(manager, clean.channelId)) {
             return STATUS_NOT_FOUND;
         }
+        if (!clean.isScheduled()) {
+            final int cancelled = NotificationScheduler.cancel(appContext, clean.id);
+            if (cancelled != STATUS_OK) return cancelled;
+            return NotificationPoster.post(appContext, manager, clean, smallIconResId);
+        }
         manager.cancel(clean.id, stableNotificationId(clean.id));
-        NotificationScheduler.schedule(appContext, clean, System.currentTimeMillis());
-        return STATUS_OK;
+        return NotificationScheduler.schedule(appContext, clean, System.currentTimeMillis());
     }
 
     /** Cancels the delivered notification and any pending schedule identified by {@code id}. */
@@ -241,16 +244,14 @@ public final class NativeNotificationsHost {
         if (manager == null) return STATUS_UNSUPPORTED;
         if (!NotificationValidator.isValidId(id)) return STATUS_INVALID_ARG;
         manager.cancel(id, stableNotificationId(id));
-        NotificationScheduler.cancel(appContext, id);
-        return STATUS_OK;
+        return NotificationScheduler.cancel(appContext, id);
     }
 
     /** Cancels every delivered notification and every pending schedule owned by this app. */
     public int cancelAll() {
         if (manager == null) return STATUS_UNSUPPORTED;
         manager.cancelAll();
-        NotificationScheduler.cancelAll(appContext);
-        return STATUS_OK;
+        return NotificationScheduler.cancelAll(appContext);
     }
 
     /** Scheduled notifications that have not fired (repeating ones stay listed). */
@@ -376,54 +377,62 @@ public final class NativeNotificationsHost {
         return NotificationPush.received(context, id, title, body, url, silent, data, receivedUnixMs);
     }
 
-    /** Registers with the installed provider; completes with the persisted token or a status. */
-    public void registerPush(PushTokenProvider.Callback callback) {
+    /** Completion of {@link #registerPush} / {@link #unregisterPush}, invoked at most once. */
+    public interface PushCallback {
+        void onComplete(int status, int transport, String token);
+    }
+
+    /**
+     * Registers with the installed provider; completes once with the provider's transport and the
+     * persisted token, or with a status.
+     */
+    public void registerPush(PushCallback callback) {
         final PushTokenProvider provider = NotificationPush.provider();
         if (provider == null) {
-            callback.onComplete(STATUS_UNSUPPORTED, null);
+            callback.onComplete(STATUS_UNSUPPORTED, NotificationPush.TRANSPORT_NONE, null);
             return;
         }
-        final int transport = NotificationPush.providerTransport();
+        final int transport = NotificationPush.transportOf(provider);
+        final AtomicBoolean done = new AtomicBoolean();
         try {
             provider.registerToken((status, token) -> {
+                if (!done.compareAndSet(false, true)) return;
                 if (status != STATUS_OK) {
-                    callback.onComplete(status < 0 ? status : STATUS_INTERNAL_ERROR, null);
+                    callback.onComplete(status < 0 ? status : STATUS_INTERNAL_ERROR, transport, null);
                 } else if (!NotificationPush.storeToken(appContext, transport, token)) {
-                    callback.onComplete(STATUS_INVALID_ARG, null);
+                    callback.onComplete(STATUS_INVALID_ARG, transport, null);
                 } else {
-                    callback.onComplete(STATUS_OK, token);
+                    callback.onComplete(STATUS_OK, transport, token);
                 }
             });
         } catch (RuntimeException e) {
-            callback.onComplete(STATUS_INTERNAL_ERROR, null);
+            if (done.compareAndSet(false, true)) callback.onComplete(STATUS_INTERNAL_ERROR, transport, null);
         }
     }
 
     /** Unregisters with the installed provider and forgets the persisted token on success. */
-    public void unregisterPush(PushTokenProvider.Callback callback) {
+    public void unregisterPush(PushCallback callback) {
         final PushTokenProvider provider = NotificationPush.provider();
         if (provider == null) {
-            callback.onComplete(STATUS_UNSUPPORTED, null);
+            callback.onComplete(STATUS_UNSUPPORTED, NotificationPush.TRANSPORT_NONE, null);
             return;
         }
+        final int transport = NotificationPush.transportOf(provider);
+        final AtomicBoolean done = new AtomicBoolean();
         try {
             provider.unregisterToken((status, ignored) -> {
+                if (!done.compareAndSet(false, true)) return;
                 if (status == STATUS_OK) NotificationPush.clearToken(appContext);
-                callback.onComplete(status <= STATUS_OK ? status : STATUS_INTERNAL_ERROR, null);
+                callback.onComplete(status <= STATUS_OK ? status : STATUS_INTERNAL_ERROR, transport, null);
             });
         } catch (RuntimeException e) {
-            callback.onComplete(STATUS_INTERNAL_ERROR, null);
+            if (done.compareAndSet(false, true)) callback.onComplete(STATUS_INTERNAL_ERROR, transport, null);
         }
     }
 
-    /** Persisted push token, or {@code null} when not registered. */
-    public String currentPushToken() {
-        return NotificationPush.token(appContext);
-    }
-
-    /** Transport of the persisted push token ({@code 0} when not registered). */
-    public int currentPushTransport() {
-        return NotificationPush.transport(appContext);
+    /** Persisted registration as one consistent snapshot, or {@code null} when not registered. */
+    public NotificationPush.Registration currentPushRegistration() {
+        return NotificationPush.current(appContext);
     }
 
     static int stableNotificationId(String id) {

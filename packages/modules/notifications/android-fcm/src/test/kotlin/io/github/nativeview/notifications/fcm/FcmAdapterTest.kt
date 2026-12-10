@@ -114,8 +114,9 @@ class FcmAdapterTest {
         service.onNewToken("rotated-1")
         service.onNewToken("rotated-2")
         assertEquals(listOf("rotated-1", "rotated-2"), tokens)
-        assertEquals("rotated-2", host.currentPushToken())
-        assertEquals(FcmPushTokenProvider.TRANSPORT_FCM, host.currentPushTransport())
+        val current = host.currentPushRegistration()!!
+        assertEquals("rotated-2", current.token)
+        assertEquals(FcmPushTokenProvider.TRANSPORT_FCM, current.transport)
 
         // Data-only message: silent, queued, never shown.
         service.onMessageReceived(
@@ -161,5 +162,26 @@ class FcmAdapterTest {
         assertEquals("Order shipped", shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(listOf("visible-1"), host.listDelivered())
         host.dispose()
+    }
+
+    @Test
+    fun invalidUrlDataFallsBackToTheNotificationLink() {
+        val host = NativeNotificationsHost(app)
+        for ((i, bad) in listOf("", " javascript:alert(1)", "javascript:x").withIndex()) {
+            NvFirebaseMessagingService.forward(
+                app,
+                RemoteMessage(
+                    Bundle().apply {
+                        putString("google.message_id", "m$i")
+                        putString("gcm.n.e", "1")
+                        putString("gcm.n.title", "Hi")
+                        putString("gcm.n.link", "myapp://safe/$i")
+                        putString("url", bad)
+                    },
+                ),
+                1L,
+            )
+        }
+        assertEquals(listOf("myapp://safe/0", "myapp://safe/1", "myapp://safe/2"), host.pollPushMessages().map { it.url })
     }
 }

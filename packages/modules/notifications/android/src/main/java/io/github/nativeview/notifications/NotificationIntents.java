@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.text.TextUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -76,11 +77,16 @@ final class NotificationIntents {
         launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
                 | Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Never filterEquals the task's root (MAIN/LAUNCHER) intent, which would only bring the
+        // task forward without delivering this intent (API 24-28 have no Intent identifier).
+        launch.removeCategory(Intent.CATEGORY_LAUNCHER);
+        launch.setAction(NotificationActionReceiver.ACTION_LAUNCH);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             launch.setIdentifier("nvnotif:" + c.id + ":" + salt);
         }
         putPayload(launch, c, actionId, index, nonce);
         launch.putExtra(NotificationActionReceiver.EXTRA_LAUNCH, true);
+        LaunchAuth.sign(ctx, launch);
         return PendingIntent.getActivity(ctx, requestCode(c.id, salt), launch, immutableFlags());
     }
 
@@ -169,15 +175,18 @@ final class NotificationIntents {
             return null;
         }
         intent.removeExtra(NotificationActionReceiver.EXTRA_LAUNCH);
+        // Verify (and strip the MAC) before anything else: the launch Activity is exported.
+        if (!LaunchAuth.verify(ctx, intent)) return null;
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null;
         final String key = intent.getLongExtra(NotificationActionReceiver.EXTRA_NONCE, 0L) + "/"
                 + intent.getIntExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, -1);
         if (!markHandled(ctx, key)) return null;
-        final NotificationEvents.Record rec = dispatch(intent, NativeNotificationsHost.EVENT_CLICKED, null);
-        if (rec != null && rec.actionIndex != null) {
-            cancelPosted(ctx, rec.id);
+        final String id = intent.getStringExtra(NotificationActionReceiver.EXTRA_ID);
+        if (intent.getIntExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, -1) >= 0
+                && NotificationValidator.isValidId(id)) {
+            cancelPosted(ctx, id);
         }
-        return rec;
+        return dispatch(intent, NativeNotificationsHost.EVENT_CLICKED, null);
     }
 
     /** Records {@code key}; returns {@code false} when it was already handled. */
@@ -193,7 +202,7 @@ final class NotificationIntents {
             }
             keys.add(key);
             while (keys.size() > MAX_HANDLED) keys.remove(0);
-            prefs.edit().putString(KEY_HANDLED, String.join(",", keys)).apply();
+            prefs.edit().putString(KEY_HANDLED, TextUtils.join(",", keys)).apply();
             return true;
         }
     }

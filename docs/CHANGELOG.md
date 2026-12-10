@@ -4,6 +4,27 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android Notifications Slice 2 Review Fixes (`packages/modules/notifications/{android,android-fcm}`)
+
+- **Launch intent authentication**: the launch Activity is exported, so notification launch intents now carry an HMAC-SHA256 over their whole payload, keyed by a per-install 256-bit `SecureRandom` secret in private preferences. `handleLaunchIntent` verifies it in constant time, requires a non-zero nonce, and strips it. Launch intents use their own action without `CATEGORY_LAUNCHER`, so on API 24–28 they never `filterEquals` the task root. The handled-tap ring uses `TextUtils.join`; `String.join` crashed on API 24–25.
+- **Binder-safe media**: on API 31+ pictures are sent as a WebP `Icon.createWithData` payload of at most 256 KiB; below API 31 they are bitmaps of at most 256 KiB. The large icon is at most 128 px / 64 KiB, and superseded bitmaps are recycled. A `notify` rejected by Binder is retried without the attachment and otherwise reported as `IoError`. `file://` attachments must have no authority, resolve canonically inside app-owned storage, and be regular files of 1 B–16 MiB; `asset://` paths reject `.`/`..` segments.
+- **Validation parity with `validate.rs`**: the URI policy rejects leading and trailing whitespace before checking schemes, applies the `is_valid_attachment_target` rules, and checks MIME hints against the policy cap `MAX_NOTIFICATION_MIME_TYPE_BYTES` (blank hints are rejected). `register_push` validates `PushRegisterConfig`.
+- **Scheduling**:
+  - `NotificationScheduler` makes every store change and its alarm change under one lock. A due alarm is claimed (advanced or removed) before posting, so duplicate alarms deliver once.
+  - A failed store write is reported as `IoError`, and no alarm is armed for a schedule that was not saved.
+  - Calendar times set the full local date and time for each candidate, so a DST gap never shifts later days. Repeats move to the next local date, so a DST fall-back day never fires twice. A time-zone change recomputes calendar triggers before checking which entries are overdue.
+  - Delays and timestamps are capped at 100 years, so very large values cannot overflow.
+- **Store v2**: strings are length-prefixed UTF-8, and each field's cap is checked before the buffer is allocated. Duplicate ids are removed, trailing bytes are rejected, and a boot restore writes the store once.
+- **Races and lifecycle**:
+  - A permission request is claimed with `remove(requestId, reqCode)`, so an earlier request no longer drops the entry of a newer request that reuses its id.
+  - Attaching and detaching the event sink, and `dispose`, are serialized under the host lock. A permission request after `dispose` returns `Cancelled` without prompting.
+  - Push state is read and written under a lock and returned as one `(transport, token)` snapshot. Push completions use the transport of the provider captured at call time and fire at most once.
+  - A throwing listener no longer breaks delivery to the other listeners.
+- **Smaller fixes**: a hidden foreground post no longer updates the badge, and with the badge policy off a request's `badge` is ignored. An unknown channel is rejected before an existing schedule is touched. FCM falls back to the notification link when the `url` data entry is invalid.
+- **Verification**: Robolectric core (46) and `android-fcm` (4) suites. The permission supersede-race test was mutation-checked: putting back the old `remove(...) == reqCode` makes it fail.
+
+---
+
 ## Legacy `virtual_list` Removal & Workspace Cutover to `nativeview-virtual-list` (`packages/framework/ui`, `packages/nativeview`, `examples/`)
 
 - **Deleted legacy `nativeview-ui` virtualization module**: removed `packages/framework/ui/src/components/virtual_list/` (`RowHeights`, `FenwickHeightTree`, `VirtualListState`, `VirtualGridState`, `StickyHeaderState`, legacy `VirtualList`/`VirtualGrid`) along with its standalone tests/benches, shrinking the `dynamic_type.rs` exemption allowlist by 2 entries.

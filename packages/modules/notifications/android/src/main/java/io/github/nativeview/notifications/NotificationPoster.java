@@ -10,13 +10,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.net.Uri;
 import android.os.Build;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.FileInputStream;
 
 /**
  * Turns a sanitized {@link NotificationContent} into a posted {@link Notification}: channel
@@ -33,11 +27,6 @@ final class NotificationPoster {
     static final int PRESENT_BADGE = 1 << 2;
     static final int PRESENT_LIST = 1 << 3;
     static final int PRESENT_ALL = PRESENT_BANNER | PRESENT_SOUND | PRESENT_BADGE | PRESENT_LIST;
-
-    /** Longest edge of a decoded big-picture attachment (bounds memory and Binder payload). */
-    static final int MAX_PICTURE_PX = 1024;
-    /** Longest edge of the collapsed large icon derived from the attachment. */
-    static final int MAX_LARGE_ICON_PX = 256;
 
     private static final String PREFS = "nv_notifications_prefs";
     private static final String KEY_BADGE = "badge_count";
@@ -109,13 +98,33 @@ final class NotificationPoster {
         if (c.channelId != null && !NotificationChannels.exists(nm, c.channelId)) {
             return NativeNotificationsHost.STATUS_NOT_FOUND;
         }
-        if (c.badge != null) setBadge(ctx, c.badge);
-
         final int policy = isAppInForeground() ? presentation : PRESENT_ALL;
         if ((policy & (PRESENT_BANNER | PRESENT_LIST)) == 0) {
             // Foreground policy hides both banner and list entry: deliver nothing visible.
             return NativeNotificationsHost.STATUS_OK;
         }
+        if (c.badge != null && (policy & PRESENT_BADGE) != 0) setBadge(ctx, c.badge);
+        final NotificationMedia.Picture picture = NotificationMedia.load(ctx, c);
+        try {
+            nm.notify(c.id, NativeNotificationsHost.stableNotificationId(c.id), build(ctx, c, smallIcon, policy, picture));
+            return NativeNotificationsHost.STATUS_OK;
+        } catch (SecurityException ex) {
+            return NativeNotificationsHost.STATUS_PERMISSION_DENIED;
+        } catch (RuntimeException tooLarge) {
+            // e.g. TransactionTooLargeException rethrown by NotificationManager: retry without media.
+            if (picture == null) return NativeNotificationsHost.STATUS_IO_ERROR;
+            try {
+                nm.notify(c.id, NativeNotificationsHost.stableNotificationId(c.id), build(ctx, c, smallIcon, policy, null));
+                return NativeNotificationsHost.STATUS_OK;
+            } catch (RuntimeException again) {
+                return NativeNotificationsHost.STATUS_IO_ERROR;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Notification build(
+            Context ctx, NotificationContent c, int smallIcon, int policy, NotificationMedia.Picture picture) {
         final boolean quiet = c.silent || (policy & PRESENT_BANNER) == 0 || (policy & PRESENT_SOUND) == 0;
         final String channelId = c.channelId != null ? c.channelId : NotificationChannels.builtIn(c.urgency, quiet);
 
@@ -146,16 +155,11 @@ final class NotificationPoster {
             if (quiet) b.setSound(null);
         }
         applyBadge(ctx, b, c, policy);
-        applyStyle(ctx, b, c);
+        applyStyle(b, c, picture);
         for (int i = 0; i < c.actions.size(); i++) {
             b.addAction(buildAction(ctx, c, i, nonce));
         }
-        try {
-            nm.notify(c.id, NativeNotificationsHost.stableNotificationId(c.id), b.build());
-            return NativeNotificationsHost.STATUS_OK;
-        } catch (SecurityException ex) {
-            return NativeNotificationsHost.STATUS_PERMISSION_DENIED;
-        }
+        return b.build();
     }
 
     private static void applyBadge(Context ctx, Notification.Builder b, NotificationContent c, int policy) {
@@ -167,17 +171,21 @@ final class NotificationPoster {
         if (number > 0) b.setNumber(number);
     }
 
-    private static void applyStyle(Context ctx, Notification.Builder b, NotificationContent c) {
-        final Bitmap picture = firstImage(ctx, c);
-        if (picture != null) {
-            b.setLargeIcon(scaleDown(picture, MAX_LARGE_ICON_PX));
-            b.setStyle(new Notification.BigPictureStyle()
-                    .bigPicture(picture)
-                    .bigLargeIcon((Bitmap) null)
-                    .setSummaryText(c.body));
-        } else if (!c.body.isEmpty()) {
-            b.setStyle(new Notification.BigTextStyle().bigText(c.body));
+    private static void applyStyle(Notification.Builder b, NotificationContent c, NotificationMedia.Picture picture) {
+        if (picture == null) {
+            if (!c.body.isEmpty()) b.setStyle(new Notification.BigTextStyle().bigText(c.body));
+            return;
         }
+        b.setLargeIcon(picture.largeIcon);
+        final Notification.BigPictureStyle style = new Notification.BigPictureStyle()
+                .bigLargeIcon((Bitmap) null)
+                .setSummaryText(c.body);
+        if (picture.icon != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            style.bigPicture(picture.icon);
+        } else {
+            style.bigPicture(picture.bitmap);
+        }
+        b.setStyle(style);
     }
 
     private static Notification.Action buildAction(Context ctx, NotificationContent c, int index, long nonce) {
@@ -195,71 +203,5 @@ final class NotificationPoster {
             ab.setSemanticAction(Notification.Action.SEMANTIC_ACTION_DELETE);
         }
         return ab.build();
-    }
-
-    /** Decodes the first local ({@code file://} / {@code asset://}) image attachment, if any. */
-    static Bitmap firstImage(Context ctx, NotificationContent c) {
-        for (NotificationContent.Attachment att : c.attachments) {
-            if (att.kind != NotificationContent.ATTACHMENT_IMAGE) continue;
-            final Bitmap bmp = decodeBounded(ctx, att.uri, MAX_PICTURE_PX);
-            if (bmp != null) return bmp;
-        }
-        return null;
-    }
-
-    /**
-     * Decodes a local image with a power-of-two {@link BitmapFactory.Options#inSampleSize} so the
-     * longest edge is at most {@code maxPx}; never allocates the full-resolution bitmap. Remote
-     * ({@code https://}) URIs return {@code null}: posting never blocks on the network.
-     */
-    static Bitmap decodeBounded(Context ctx, String uri, int maxPx) {
-        final BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        if (!decode(ctx, uri, bounds) || bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
-        int sample = 1;
-        while (bounds.outWidth / sample > maxPx || bounds.outHeight / sample > maxPx) {
-            sample *= 2;
-        }
-        final BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inSampleSize = sample;
-        final Bitmap[] out = new Bitmap[1];
-        return decodeInto(ctx, uri, opts, out) ? scaleDown(out[0], maxPx) : null;
-    }
-
-    private static boolean decode(Context ctx, String uri, BitmapFactory.Options opts) {
-        return decodeInto(ctx, uri, opts, null);
-    }
-
-    private static boolean decodeInto(Context ctx, String uri, BitmapFactory.Options opts, Bitmap[] out) {
-        try (InputStream in = open(ctx, uri)) {
-            if (in == null) return false;
-            final Bitmap bmp = BitmapFactory.decodeStream(in, null, opts);
-            if (out == null) return true;
-            out[0] = bmp;
-            return bmp != null;
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            return false;
-        }
-    }
-
-    private static InputStream open(Context ctx, String uri) throws IOException {
-        if (uri.startsWith("file://")) {
-            final String path = Uri.parse(uri).getPath();
-            return path != null ? new FileInputStream(path) : null;
-        }
-        if (uri.startsWith("asset://")) {
-            return ctx.getAssets().open(uri.substring("asset://".length()));
-        }
-        return null;
-    }
-
-    /** Sampled decodes may round dimensions up past {@code maxPx}: scale any remainder down. */
-    private static Bitmap scaleDown(Bitmap src, int maxPx) {
-        final int w = src.getWidth();
-        final int h = src.getHeight();
-        final int longest = Math.max(w, h);
-        if (longest <= maxPx) return src;
-        final float k = maxPx / (float) longest;
-        return Bitmap.createScaledBitmap(src, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
     }
 }

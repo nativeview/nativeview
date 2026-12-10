@@ -5,14 +5,11 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.Process
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.ForegroundPresentation
-import io.github.nativeview.hybrid.NotificationAttachment
-import io.github.nativeview.hybrid.NotificationAttachmentKind
 import io.github.nativeview.hybrid.NotificationChannelSpec
 import io.github.nativeview.hybrid.NotificationDataEntry
 import io.github.nativeview.hybrid.NotificationEventKind
@@ -34,8 +31,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
 import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
@@ -126,47 +121,6 @@ class ChannelsMediaPushTest {
     }
 
     @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun localImageAttachmentBecomesBoundedBigPictureAndLargeIcon() {
-        val file = File(app.filesDir, "huge.png")
-        Bitmap.createBitmap(3000, 1500, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF3366CC.toInt()) }
-            .let { bmp -> file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-        val host = AndroidNotificationsHost(app, mainExecutor = direct)
-
-        show(host, "pic") {
-            copy(attachments = listOf(
-                NotificationAttachment(uri = "https://example.com/remote.png"),
-                NotificationAttachment(uri = "file:///missing/nowhere.png"),
-                NotificationAttachment(uri = "file://${file.absolutePath}", kind = NotificationAttachmentKind.Image),
-            ))
-        }
-        val n = app.posted("pic")!!
-        assertEquals(Notification.BigPictureStyle::class.java.name, n.extras.getString(Notification.EXTRA_TEMPLATE))
-        @Suppress("DEPRECATION")
-        val picture = n.extras.getParcelable<Bitmap>(Notification.EXTRA_PICTURE)!!
-        // Decoding samples 3000x1500 by 4 (never allocating the full image); the framework may
-        // shrink the posted picture further to its own big-picture limit.
-        val decoded = NotificationPoster.decodeBounded(app, "file://${file.absolutePath}", NotificationPoster.MAX_PICTURE_PX)!!
-        assertEquals(750, decoded.width)
-        assertEquals(375, decoded.height)
-        assertTrue(picture.width <= decoded.width)
-        assertEquals(2.0f, picture.width / picture.height.toFloat(), 0.02f)
-        val icon = NotificationPoster.decodeBounded(app, "file://${file.absolutePath}", NotificationPoster.MAX_LARGE_ICON_PX)!!
-        assertEquals("3000 / 16: the largest power-of-two sample within the bound", 187, icon.width)
-        assertNotNull(n.getLargeIcon())
-        assertEquals("B pic", n.extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT).toString())
-
-        show(host, "no-pic") { copy(attachments = listOf(NotificationAttachment(uri = "file:///missing.png"))) }
-        assertEquals(Notification.BigTextStyle::class.java.name, app.posted("no-pic")!!.extras.getString(Notification.EXTRA_TEMPLATE))
-        for (uri in listOf("data:image/png;base64,AAAA", "ftp://x/y.png", "javascript:alert(1)", "file://a\u0000b")) {
-            assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
-                show(host, "bad-att") { copy(attachments = listOf(NotificationAttachment(uri = uri))) }
-            }
-        }
-        host.dispose()
-    }
-
-    @Test
     fun badgeCountAndForegroundPresentationShapeThePost() {
         val host = AndroidNotificationsHost(app, mainExecutor = direct)
         host.setBadgeCount(0L, 5)
@@ -200,9 +154,13 @@ class ChannelsMediaPushTest {
         assertEquals(Notification.BADGE_ICON_NONE, noBadge.badgeIconType)
         assertEquals(NotificationChannels.CHANNEL_CRITICAL, noBadge.channelId)
 
-        host.setForegroundPresentation(0L, ForegroundPresentation())
-        show(host, "hidden")
+        show(host, "no-badge-request") { copy(badge = 4) }
+        assertEquals("badge policy off: a request badge leaves the tracked count alone", 9, host.nativeHost.badgeCount())
+
+        host.setForegroundPresentation(0L, ForegroundPresentation(updateBadge = true))
+        show(host, "hidden") { copy(badge = 1) }
         assertNull("no banner and no list entry: nothing shown in the foreground", app.posted("hidden"))
+        assertEquals("a hidden post does not update the badge", 9, host.nativeHost.badgeCount())
 
         setForeground(false)
         show(host, "background") { copy(urgency = NotificationUrgency.Critical) }
@@ -229,7 +187,7 @@ class ChannelsMediaPushTest {
         assertEquals(WireCodec.ModStatus.OK.code, status)
         assertEquals(PushRegistration(transport = PushTransportKind.Fcm, token = "token-1"), reg)
         assertEquals(reg, host.currentPushRegistration(0L))
-        assertEquals("persisted across hosts", "token-1", NativeNotificationsHost(app).currentPushToken())
+        assertEquals("persisted across hosts", "token-1", NativeNotificationsHost(app).currentPushRegistration()!!.token)
 
         // Rotation from the transport (e.g. FCM onNewToken); repeats and invalid tokens are ignored.
         assertTrue(NativeNotificationsHost.onPushTokenRefreshed(app, fcm, "token-2"))

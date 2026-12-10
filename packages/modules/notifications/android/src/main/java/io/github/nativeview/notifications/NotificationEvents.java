@@ -1,5 +1,7 @@
 package io.github.nativeview.notifications;
 
+import android.util.Log;
+
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy;
 
 import java.util.ArrayDeque;
@@ -89,6 +91,7 @@ public final class NotificationEvents {
         default void onPushReceived(PushMessage message) {}
     }
 
+    private static final String TAG = "NvNotifications";
     private static final Object LOCK = new Object();
     private static final ArrayDeque<Record> EVENTS = new ArrayDeque<>();
     private static final ArrayDeque<PushMessage> PUSH = new ArrayDeque<>();
@@ -147,9 +150,7 @@ public final class NotificationEvents {
         synchronized (LOCK) {
             boundedAdd(EVENTS, rec);
         }
-        for (Listener l : LISTENERS) {
-            l.onNotificationEvent(rec);
-        }
+        fanOut(l -> l.onNotificationEvent(rec));
         return rec;
     }
 
@@ -173,15 +174,26 @@ public final class NotificationEvents {
         synchronized (LOCK) {
             boundedAdd(PUSH, msg);
         }
-        for (Listener l : LISTENERS) {
-            l.onPushReceived(msg);
-        }
+        fanOut(l -> l.onPushReceived(msg));
         return msg;
     }
 
     static void notifyTokenChanged(int transport, String token) {
+        fanOut(l -> l.onPushTokenChanged(transport, token));
+    }
+
+    private interface Delivery {
+        void deliver(Listener listener);
+    }
+
+    /** Delivers to every listener; one throwing listener neither aborts fan-out nor the caller. */
+    private static void fanOut(Delivery delivery) {
         for (Listener l : LISTENERS) {
-            l.onPushTokenChanged(transport, token);
+            try {
+                delivery.deliver(l);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "notification listener threw", e);
+            }
         }
     }
 

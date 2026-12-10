@@ -12,8 +12,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * registration (so it survives process death between token rotations), and inbound message
  * delivery into {@link NotificationEvents}.
  */
-final class NotificationPush {
+public final class NotificationPush {
     private NotificationPush() {}
+
+    /** Consistent snapshot of the persisted push registration. */
+    public static final class Registration {
+        public final int transport;
+        public final String token;
+
+        Registration(int transport, String token) {
+            this.transport = transport;
+            this.token = token;
+        }
+    }
 
     static final int TRANSPORT_NONE = 0;
     static final int TRANSPORT_CUSTOM = 6;
@@ -23,6 +34,7 @@ final class NotificationPush {
     private static final String KEY_TOKEN = "token";
     private static final AtomicLong FALLBACK_SEQ = new AtomicLong();
 
+    private static final Object LOCK = new Object();
     private static volatile PushTokenProvider provider;
 
     static void setProvider(PushTokenProvider p) {
@@ -36,21 +48,31 @@ final class NotificationPush {
     /** Transport of the registered provider, or {@link #TRANSPORT_NONE}. */
     static int providerTransport() {
         final PushTokenProvider p = provider;
-        if (p == null) return TRANSPORT_NONE;
+        return p == null ? TRANSPORT_NONE : transportOf(p);
+    }
+
+    /** {@code p}'s transport, coerced into the valid {@code PushTransportKind} range. */
+    static int transportOf(PushTokenProvider p) {
         final int t = p.getTransportKind();
         return t > TRANSPORT_NONE && t <= TRANSPORT_CUSTOM ? t : TRANSPORT_CUSTOM;
     }
 
+    private static Context app(Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        return app != null ? app : ctx;
+    }
+
     private static SharedPreferences prefs(Context ctx) {
-        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return app(ctx).getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static String token(Context ctx) {
-        return prefs(ctx).getString(KEY_TOKEN, null);
-    }
-
-    static int transport(Context ctx) {
-        return prefs(ctx).getInt(KEY_TRANSPORT, TRANSPORT_NONE);
+    /** Persisted registration, or {@code null} when not registered. */
+    static Registration current(Context ctx) {
+        synchronized (LOCK) {
+            final SharedPreferences p = prefs(ctx);
+            final String token = p.getString(KEY_TOKEN, null);
+            return token != null ? new Registration(p.getInt(KEY_TRANSPORT, TRANSPORT_NONE), token) : null;
+        }
     }
 
     /** Validates and persists a new or rotated token, then notifies listeners. */
@@ -60,18 +82,21 @@ final class NotificationPush {
                 || transport > TRANSPORT_CUSTOM) {
             return false;
         }
-        final SharedPreferences p = prefs(ctx);
-        final boolean changed = transport != p.getInt(KEY_TRANSPORT, TRANSPORT_NONE)
-                || !token.equals(p.getString(KEY_TOKEN, null));
-        if (changed) {
-            p.edit().putInt(KEY_TRANSPORT, transport).putString(KEY_TOKEN, token).apply();
-            NotificationEvents.notifyTokenChanged(transport, token);
+        final boolean changed;
+        synchronized (LOCK) {
+            final SharedPreferences p = prefs(ctx);
+            changed = transport != p.getInt(KEY_TRANSPORT, TRANSPORT_NONE)
+                    || !token.equals(p.getString(KEY_TOKEN, null));
+            if (changed) p.edit().putInt(KEY_TRANSPORT, transport).putString(KEY_TOKEN, token).commit();
         }
+        if (changed) NotificationEvents.notifyTokenChanged(transport, token);
         return true;
     }
 
     static void clearToken(Context ctx) {
-        prefs(ctx).edit().clear().apply();
+        synchronized (LOCK) {
+            prefs(ctx).edit().clear().commit();
+        }
         NotificationEvents.notifyTokenChanged(TRANSPORT_NONE, null);
     }
 
@@ -102,7 +127,7 @@ final class NotificationPush {
                             .remote(true)
                             .build());
             if (clean != null) {
-                final Context app = ctx.getApplicationContext();
+                final Context app = app(ctx);
                 NotificationPoster.post(
                         app,
                         (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE),

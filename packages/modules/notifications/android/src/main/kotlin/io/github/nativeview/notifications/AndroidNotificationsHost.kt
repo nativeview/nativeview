@@ -108,15 +108,21 @@ class AndroidNotificationsHost(
 
     /** Routes `clicked` / `dismissed` / `pushTokenChanged` / `pushReceived` into a Direct-FFI event sink. */
     fun attachEventSink(fnPtr: Long, ctxPtr: Long = 0L) {
-        if (disposed || fnPtr == 0L) {
-            detachEventSink()
-            return
+        synchronized(lock) {
+            if (disposed || fnPtr == 0L) {
+                detachEventSinkLocked()
+                return
+            }
+            sink = EventSink(fnPtr, ctxPtr)
+            NotificationEvents.addListener(sinkListener)
         }
-        sink = EventSink(fnPtr, ctxPtr)
-        NotificationEvents.addListener(sinkListener)
     }
 
     fun detachEventSink() {
+        synchronized(lock) { detachEventSinkLocked() }
+    }
+
+    private fun detachEventSinkLocked() {
         NotificationEvents.removeListener(sinkListener)
         sink = null
     }
@@ -140,10 +146,10 @@ class AndroidNotificationsHost(
 
     /** Detaches listeners and the event sink, suppresses pending callbacks, and disposes [nativeHost]. */
     fun dispose() {
-        disposed = true
-        detachEventSink()
         val pendingCodes: List<Int>
         synchronized(lock) {
+            disposed = true
+            detachEventSinkLocked()
             pendingCodes = ArrayList(inFlight.values)
             inFlight.clear()
             pushInFlight.clear()
@@ -182,22 +188,21 @@ class AndroidNotificationsHost(
         requestId: Long,
         onDone: (Int, NotificationPermission?) -> Unit,
     ) {
-        if (disposed) {
-            onDone(WireCodec.ModStatus.CANCELLED.code, null)
-            return
-        }
         val reqCode = allocateRequestCode()
         var supersededCode: Int? = null
-        val alreadyCancelled = synchronized(lock) {
-            if (disposed || cancelled.remove(requestId)) {
-                true
-            } else {
-                supersededCode = inFlight.put(requestId, reqCode)
-                false
+        val start = synchronized(lock) {
+            when {
+                disposed -> AsyncStart.Disposed
+                cancelled.remove(requestId) -> AsyncStart.Cancelled
+                else -> {
+                    supersededCode = inFlight.put(requestId, reqCode)
+                    AsyncStart.Started
+                }
             }
         }
         supersededCode?.let(nativeHost::cancelPermissionRequest)
-        if (alreadyCancelled) return
+        if (start == AsyncStart.Disposed) onDone(WireCodec.ModStatus.CANCELLED.code, null)
+        if (start != AsyncStart.Started) return
 
         uiExecutor.execute {
             val stillPending = synchronized(lock) { !disposed && inFlight[requestId] == reqCode }
@@ -209,7 +214,8 @@ class AndroidNotificationsHost(
             var syncPerm: Int? = null
 
             fun finish(status: Int, perm: NotificationPermission?) {
-                val active = synchronized(lock) { !disposed && inFlight.remove(requestId) == reqCode }
+                // remove(key, value): a superseding request's entry is never taken by this one.
+                val active = synchronized(lock) { !disposed && inFlight.remove(requestId, reqCode) }
                 if (active && completed.compareAndSet(false, true)) onDone(status, perm)
             }
 
@@ -292,11 +298,15 @@ class AndroidNotificationsHost(
         config: PushRegisterConfig,
         onDone: (Int, PushRegistration?) -> Unit,
     ) {
-        if (!beginPush(requestId, onDone = { onDone(it, null) })) return
-        nativeHost.registerPush { status, token ->
+        if (!NotificationValidator.isValidPushRegisterConfig(config.vapidPublicKey, config.serviceWorkerPath)) {
+            onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
+            return
+        }
+        if (!beginPush(requestId) { onDone(it, null) }) return
+        nativeHost.registerPush { status, transport, token ->
             if (!endPush(requestId)) return@registerPush
             if (status == NativeNotificationsHost.STATUS_OK && token != null) {
-                onDone(status, registration(nativeHost.currentPushTransport(), token))
+                onDone(status, registration(transport, token))
             } else {
                 onDone(if (status < 0) status else WireCodec.ModStatus.INTERNAL_ERROR.code, null)
             }
@@ -305,15 +315,13 @@ class AndroidNotificationsHost(
 
     override fun unregisterPush(surfaceToken: Long, requestId: Long, onDone: (Int) -> Unit) {
         if (!beginPush(requestId, onDone)) return
-        nativeHost.unregisterPush { status, _ ->
+        nativeHost.unregisterPush { status, _, _ ->
             if (endPush(requestId)) onDone(status)
         }
     }
 
-    override fun currentPushRegistration(surfaceToken: Long): PushRegistration? {
-        val token = nativeHost.currentPushToken() ?: return null
-        return registration(nativeHost.currentPushTransport(), token)
-    }
+    override fun currentPushRegistration(surfaceToken: Long): PushRegistration? =
+        nativeHost.currentPushRegistration()?.let { registration(it.transport, it.token) }
 
     override fun pollEvents(surfaceToken: Long): List<NotificationEventRecord> =
         nativeHost.pollEvents().map(NotificationEvents.Record::toHybridRecord)
@@ -337,21 +345,27 @@ class AndroidNotificationsHost(
         cancelledCode?.let(nativeHost::cancelPermissionRequest)
     }
 
-    /** Starts tracking an async push request; `false` when it was cancelled before arrival. */
+    /**
+     * Starts tracking an async push request. `false` when it was cancelled before arrival (silently)
+     * or the host is disposed (completing with `CANCELLED`).
+     */
     private fun beginPush(requestId: Long, onDone: (Int) -> Unit): Boolean {
-        if (disposed) {
-            onDone(WireCodec.ModStatus.CANCELLED.code)
-            return false
-        }
-        return synchronized(lock) {
-            if (disposed || cancelled.remove(requestId)) {
-                false
-            } else {
-                pushInFlight.add(requestId)
-                true
+        val outcome = synchronized(lock) {
+            when {
+                disposed -> AsyncStart.Disposed
+                cancelled.remove(requestId) -> AsyncStart.Cancelled
+                else -> {
+                    pushInFlight.add(requestId)
+                    AsyncStart.Started
+                }
             }
         }
+        if (outcome == AsyncStart.Disposed) onDone(WireCodec.ModStatus.CANCELLED.code)
+        return outcome == AsyncStart.Started
     }
+
+    /** Outcome of registering an async request with this host. */
+    private enum class AsyncStart { Started, Cancelled, Disposed }
 
     /** `true` exactly once for a live (not cancelled / disposed) push request. */
     private fun endPush(requestId: Long): Boolean = synchronized(lock) { !disposed && pushInFlight.remove(requestId) }

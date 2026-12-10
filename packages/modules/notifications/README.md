@@ -243,8 +243,9 @@ Google Play Services. Its manifest declares `POST_NOTIFICATIONS`, `RECEIVE_BOOT_
 receivers below; nothing else is required from the app.
 
 **Taps.** Body taps and `foreground = true` actions open the app's launch Activity directly.
-Forward that Activity's intents so they produce `clicked` events (each tap is reported once, also
-across `onCreate` + `onNewIntent`, recreation, and launches from Recents):
+Forward that Activity's intents so they produce `clicked` events. Each tap is reported once, also
+across `onCreate` + `onNewIntent`, recreation, and launches from Recents, and intents that other
+apps send to the exported Activity are ignored:
 
 ```kotlin
 override fun onCreate(savedInstanceState: Bundle?) {
@@ -275,8 +276,10 @@ one: on Android 12+ the app must declare `SCHEDULE_EXACT_ALARM` (granted by the 
 `USE_EXACT_ALARM`. Otherwise the alarm is inexact and may be delayed by the OS.
 
 **Attachments and badges.** The first `file://` or `asset://` image attachment is shown with
-`BigPictureStyle`, decoded at most 1024 px on its longest edge. `https://` attachments are not
-downloaded. Android launchers derive badges from notifications, so `set_badge_count` and
+`BigPictureStyle`. `file://` paths must point into the app's own storage (`filesDir`, `cacheDir`,
+`noBackupFilesDir`, or the external files/cache directories). Images are downsampled while decoding
+and kept to about 256 KiB so the notification fits in one system call; a notification the system
+still rejects is posted without the picture. `https://` attachments are not downloaded. Android launchers derive badges from notifications, so `set_badge_count` and
 `badge` set `Notification.number` on notifications posted afterwards.
 
 **Remote push.** Install a `PushTokenProvider` (FCM, UnifiedPush, or your own transport) with

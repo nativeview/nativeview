@@ -283,9 +283,10 @@ class ScheduleTest {
         for (id in listOf("later", "daily")) NotificationScheduler.disarm(app, id)
         assertTrue(alarms().isEmpty())
         val missed = request("missed", delay(60)).toContent()
-        NotificationScheduleStore.upsert(
+        NotificationScheduleStore.save(
             app,
-            NotificationScheduleStore.Entry(NotificationValidator.sanitize(missed), System.currentTimeMillis() - 1_000),
+            NotificationScheduleStore.load(app) +
+                NotificationScheduleStore.Entry(NotificationValidator.sanitize(missed), System.currentTimeMillis() - 1_000),
         )
 
         val receiver = NotificationBootReceiver()
@@ -367,6 +368,132 @@ class ScheduleTest {
         assertDirectError(WireCodec.ModStatus.PERMISSION_DENIED) { host.scheduleOrShow(0L, request("denied", delay(60))) }
         assertTrue(host.listPending(0L).isEmpty())
         assertTrue(alarms().isEmpty())
+        host.dispose()
+    }
+
+    private fun cal(kind: Int, h: Int, m: Int, wd: Int = 0, repeats: Boolean = true) =
+        NotificationContent.Trigger(kind, 0, h, m, wd, repeats, false)
+
+    @Test
+    fun dstGapsAndFallBackNeverDriftOrDoubleFire() {
+        val daily0230 = cal(NotificationContent.TRIGGER_CALENDAR_DAILY, 2, 30)
+        // Spring forward 2026-03-29 02:00 -> 03:00: the nonexistent 02:30 resolves after the gap...
+        val gapDay = NotificationScheduler.nextCalendar(daily0230, berlinMs(2026, 3, 28, 12, 0), berlin)
+        assertEquals(berlinMs(2026, 3, 29, 3, 30), gapDay)
+        // ...and the following days are back at 02:30, not drifted to 03:30.
+        val nextDay = NotificationScheduler.nextRepeat(daily0230, gapDay, gapDay + 1, berlin)
+        assertEquals(berlinMs(2026, 3, 30, 2, 30), nextDay)
+        val weekly = cal(NotificationContent.TRIGGER_CALENDAR_WEEKLY, 2, 30, wd = 1)
+        assertEquals(berlinMs(2026, 3, 30, 2, 30), NotificationScheduler.nextCalendar(weekly, berlinMs(2026, 3, 27, 12, 0), berlin))
+
+        // Fall back 2026-10-25 03:00 -> 02:00: 02:30 happens twice; deliver once that day.
+        val first = NotificationScheduler.nextCalendar(daily0230, berlinMs(2026, 10, 24, 12, 0), berlin)
+        val next = NotificationScheduler.nextRepeat(daily0230, first, first + 60_000, berlin)
+        assertEquals(berlinMs(2026, 10, 26, 2, 30), next)
+        val weeklySun = cal(NotificationContent.TRIGGER_CALENDAR_WEEKLY, 2, 30, wd = 7)
+        val sun = NotificationScheduler.nextCalendar(weeklySun, berlinMs(2026, 10, 24, 12, 0), berlin)
+        assertEquals(berlinMs(2026, 11, 1, 2, 30), NotificationScheduler.nextRepeat(weeklySun, sun, sun + 60_000, berlin))
+    }
+
+    @Test
+    fun hugeDelaysAndTimestampsAreCappedWithoutOverflow() {
+        val now = 1_800_000_000_000L
+        val maxDelay = NotificationContent.Trigger(NotificationContent.TRIGGER_DELAY_SECONDS, Long.MAX_VALUE, 0, 0, 0, true, false)
+        val first = NotificationScheduler.firstFire(maxDelay, now, berlin)
+        assertTrue(first > now)
+        assertTrue(first <= now + NotificationScheduler.MAX_HORIZON_MS)
+        val repeat = NotificationScheduler.nextRepeat(maxDelay, now, now + 5, berlin)
+        assertTrue(repeat > now && repeat <= now + 5 + NotificationScheduler.MAX_HORIZON_MS)
+        val farTs = NotificationContent.Trigger(NotificationContent.TRIGGER_UNIX_TIMESTAMP_MS, Long.MAX_VALUE, 0, 0, 0, false, false)
+        assertEquals(now + NotificationScheduler.MAX_HORIZON_MS, NotificationScheduler.firstFire(farTs, now, berlin))
+
+        val host = AndroidNotificationsHost(app, mainExecutor = direct)
+        host.scheduleOrShow(0L, request("forever", delay(Long.MAX_VALUE, repeats = true)))
+        val at = alarmFor("forever").triggerAtMs
+        assertTrue(at > System.currentTimeMillis())
+        host.dispose()
+    }
+
+    @Test
+    fun timeZoneChangeRecomputesCalendarTriggersBeforeOverdueCheck() {
+        val saved = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            val host = AndroidNotificationsHost(app, mainExecutor = direct)
+            host.scheduleOrShow(
+                0L,
+                request("daily", NotificationTrigger(kind = NotificationTriggerKind.CalendarDaily, hour = 9, repeats = true)),
+            )
+            // The device moves to Tokyo: the stored instant (09:00 New York) is now some other local time.
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+            NotificationBootReceiver().onReceive(app, Intent(Intent.ACTION_TIMEZONE_CHANGED))
+            val local = Calendar.getInstance().apply { timeInMillis = alarmFor("daily").triggerAtMs }
+            assertEquals(9, local.get(Calendar.HOUR_OF_DAY))
+            assertEquals(0, local.get(Calendar.MINUTE))
+            assertTrue(local.timeInMillis > System.currentTimeMillis())
+            assertNull("recomputed, not treated as overdue", app.posted("daily"))
+            host.dispose()
+        } finally {
+            TimeZone.setDefault(saved)
+        }
+    }
+
+    @Test
+    fun concurrentDuplicateAlarmsDeliverARepeatOnceAndAdvanceOnePeriod() {
+        val host = AndroidNotificationsHost(app, mainExecutor = direct)
+        host.scheduleOrShow(0L, request("tick", delay(120, repeats = true)))
+        val due = alarmFor("tick").triggerAtMs
+        val barrier = java.util.concurrent.CyclicBarrier(4)
+        val threads = List(4) { Thread { barrier.await(); NotificationScheduler.fire(app, "tick", due + 1_000) } }
+        threads.forEach(Thread::start)
+        threads.forEach { it.join(5_000) }
+        assertEquals(due + 120_000, host.listPending(0L).single().nextFireUnixMs)
+        assertEquals(due + 120_000, alarmFor("tick").triggerAtMs)
+        assertNotNull(app.posted("tick"))
+        host.dispose()
+    }
+
+    @Test
+    fun storeWriteFailuresSurfaceAsIoError() {
+        val host = AndroidNotificationsHost(app, mainExecutor = direct)
+        val dir = app.filesDir
+        assertTrue(dir.setWritable(false))
+        try {
+            assertDirectError(WireCodec.ModStatus.IO_ERROR) { host.scheduleOrShow(0L, request("ro", delay(60))) }
+            assertTrue("no alarm armed for an unsaved schedule", alarms().isEmpty())
+        } finally {
+            dir.setWritable(true)
+        }
+        host.scheduleOrShow(0L, request("rw", delay(60)))
+        assertEquals(listOf("rw"), host.listPending(0L).map { it.id })
+        host.dispose()
+    }
+
+    @Test
+    fun storeRejectsOversizedFieldsTrailingBytesAndDuplicateIds() {
+        val host = AndroidNotificationsHost(app, mainExecutor = direct)
+        host.scheduleOrShow(0L, request("a", delay(60)))
+        val file = File(app.filesDir, NotificationScheduleStore.FILE_NAME)
+        val good = file.readBytes()
+        file.writeBytes(good + byteArrayOf(0))
+        assertTrue("trailing bytes", NotificationScheduleStore.load(app).isEmpty())
+
+        val oversized = java.io.ByteArrayOutputStream().also { bos ->
+            java.io.DataOutputStream(bos).apply {
+                writeInt(0x4E56534E); writeInt(2); writeInt(1); writeLong(1L); writeShort(0xFFFF)
+            }
+        }.toByteArray()
+        file.writeBytes(oversized + ByteArray(16))
+        assertTrue("id length over its cap is rejected before allocation", NotificationScheduleStore.load(app).isEmpty())
+
+        val entry = NotificationScheduleStore.Entry(NotificationValidator.sanitize(request("dup", delay(60)).toContent()), 5L)
+        val other = NotificationScheduleStore.Entry(
+            NotificationValidator.sanitize(request("dup", delay(90), title = "Second").toContent()), 6L,
+        )
+        NotificationScheduleStore.save(app, listOf(entry, other))
+        val loaded = NotificationScheduleStore.load(app).single()
+        assertEquals("Title dup", loaded.content.title)
+        assertEquals(5L, loaded.nextFireMs)
         host.dispose()
     }
 }

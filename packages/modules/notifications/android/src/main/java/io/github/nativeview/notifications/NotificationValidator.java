@@ -15,9 +15,6 @@ import java.util.List;
 public final class NotificationValidator {
     private NotificationValidator() {}
 
-    /** Longest accepted attachment MIME type hint (mirrors {@code validate_notification_attachment}). */
-    static final int MAX_MIME_BYTES = 128;
-
     private static boolean isAsciiControl(int cp) {
         return cp < 0x20 || cp == 0x7F;
     }
@@ -160,12 +157,21 @@ public final class NotificationValidator {
                 || scheme.equalsIgnoreCase("data");
     }
 
+    /** Leading or trailing ASCII / Unicode whitespace (would hide a forbidden scheme). */
+    private static boolean hasEdgeWhitespace(String value) {
+        final int first = value.codePointAt(0);
+        final int last = value.codePointBefore(value.length());
+        return isUnicodeWhitespace(first) || isUnicodeWhitespace(last);
+    }
+
+    /** Shared URI policy mirroring Rust {@code is_valid_uri}. */
     private static boolean isValidUri(String uri, int maxBytes) {
         if (uri == null || uri.isEmpty()) return false;
         final int utf8Len = utf8ByteLengthStrict(uri);
         return utf8Len > 0
                 && utf8Len <= maxBytes
                 && !hasDisallowedUriChars(uri)
+                && !hasEdgeWhitespace(uri)
                 && !isForbiddenUriScheme(uri)
                 && hasVisibleContent(uri);
     }
@@ -173,6 +179,33 @@ public final class NotificationValidator {
     /** Mirrors {@code validate_notification_url}. */
     public static boolean isValidUrl(String url) {
         return isValidUri(url, NvNotificationsPolicy.MAX_NOTIFICATION_URL_BYTES);
+    }
+
+    /**
+     * Mirrors Rust {@code is_valid_attachment_target}: {@code https://} needs a non-empty host,
+     * {@code file://} / {@code asset://} a non-empty path after leading slashes.
+     */
+    private static boolean isValidAttachmentTarget(String uri) {
+        final String[] prefixes = { "file://", "asset://", "https://" };
+        for (String prefix : prefixes) {
+            if (!uri.startsWith(prefix)) continue;
+            final String target = uri.substring(prefix.length());
+            if (prefix.equals("https://")) {
+                int hostEnd = target.length();
+                for (int i = 0; i < target.length(); i++) {
+                    final char ch = target.charAt(i);
+                    if (ch == '/' || ch == '?' || ch == '#') {
+                        hostEnd = i;
+                        break;
+                    }
+                }
+                return hasVisibleContent(target.substring(0, hostEnd));
+            }
+            int start = 0;
+            while (start < target.length() && target.charAt(start) == '/') start++;
+            return hasVisibleContent(target.substring(start));
+        }
+        return false;
     }
 
     /** Mirrors {@code validate_notification_attachment}. */
@@ -183,12 +216,28 @@ public final class NotificationValidator {
         if (att.kind < NotificationContent.ATTACHMENT_IMAGE || att.kind > NotificationContent.ATTACHMENT_VIDEO) {
             return false;
         }
-        if (!att.uri.startsWith("file://") && !att.uri.startsWith("asset://") && !att.uri.startsWith("https://")) {
-            return false;
-        }
+        if (!isValidAttachmentTarget(att.uri)) return false;
         if (att.mimeType == null) return true;
         final int mimeLen = utf8ByteLengthStrict(att.mimeType);
-        return mimeLen > 0 && mimeLen <= MAX_MIME_BYTES && !hasDisallowedUriChars(att.mimeType);
+        return mimeLen > 0
+                && mimeLen <= NvNotificationsPolicy.MAX_NOTIFICATION_MIME_TYPE_BYTES
+                && !hasDisallowedUriChars(att.mimeType)
+                && hasVisibleContent(att.mimeType);
+    }
+
+    /** Mirrors {@code validate_push_register_config}. */
+    public static boolean isValidPushRegisterConfig(String vapidPublicKey, String serviceWorkerPath) {
+        if (vapidPublicKey != null) {
+            final int len = utf8ByteLengthStrict(vapidPublicKey);
+            if (len <= 0
+                    || len > NvNotificationsPolicy.MAX_NOTIFICATION_PUSH_TOKEN_BYTES
+                    || hasDisallowedUriChars(vapidPublicKey)
+                    || !hasVisibleContent(vapidPublicKey)) {
+                return false;
+            }
+        }
+        return serviceWorkerPath == null
+                || isValidUri(serviceWorkerPath, NvNotificationsPolicy.MAX_NOTIFICATION_URL_BYTES);
     }
 
     /** Mirrors {@code validate_notification_trigger}. */

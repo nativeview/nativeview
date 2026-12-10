@@ -16,6 +16,8 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
     public static final String ACTION_CLICKED = "io.github.nativeview.notifications.ACTION_CLICKED";
     public static final String ACTION_DISMISSED = "io.github.nativeview.notifications.ACTION_DISMISSED";
     public static final String ACTION_REPLY = "io.github.nativeview.notifications.ACTION_REPLY";
+    /** Action of launch-Activity intents created for notification taps. */
+    public static final String ACTION_LAUNCH = "io.github.nativeview.notifications.ACTION_LAUNCH";
     public static final String EXTRA_ID = "nv_notification_id";
     public static final String EXTRA_ACTION_INDEX = "nv_notification_action_index";
     public static final String EXTRA_ACTION_ID = "nv_notification_action_id";
@@ -26,6 +28,8 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
     public static final String EXTRA_NONCE = "nv_notification_nonce";
     /** Marks an Activity launch intent produced by a notification tap (cleared once handled). */
     public static final String EXTRA_LAUNCH = "nv_notification_launch";
+    /** HMAC-SHA256 over the launch payload (verified and removed by {@code handleLaunchIntent}). */
+    public static final String EXTRA_AUTH = "nv_notification_auth";
     public static final int NO_ACTION_INDEX = -1;
 
     @Override

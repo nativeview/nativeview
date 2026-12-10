@@ -13,7 +13,10 @@ public final class NotificationBootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null || !handles(intent.getAction())) return;
-        NotificationScheduler.restoreAll(context, System.currentTimeMillis());
+        NotificationScheduler.restoreAll(
+                context,
+                System.currentTimeMillis(),
+                Intent.ACTION_TIMEZONE_CHANGED.equals(intent.getAction()));
     }
 
     static boolean handles(String action) {
