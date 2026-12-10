@@ -631,6 +631,79 @@ final class ShaderAppleCoreTests: XCTestCase {
         XCTAssertNil(renderer.renderRgbaBytes(preset: .custom, customMsl: unboundTexMsl, width: 8, height: 8, timeS: 0))
     }
 
+    func testMetalNagaEmittedMslWithPaddingReflectsAndRenders() throws {
+        let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
+        #if os(macOS)
+        XCTAssertTrue(renderer.isMetalAvailable, "Expected live Metal GPU device on macOS")
+        #endif
+        guard renderer.isMetalAvailable else { return }
+
+        // Exact MSL emitted by `nativeview-shader-compiler` (naga 31.0.1 MSL 2.3 backend) for a
+        // WGSL fragment shader whose std140 Uniforms struct requires both interior (`char _pad2[4]`)
+        // and tail (`char _pad4[12]`) alignment padding.
+        let nagaMsl = """
+        // language: metal2.3
+        #include <metal_stdlib>
+        #include <simd/simd.h>
+
+        using metal::uint;
+
+        struct Uniforms {
+            metal::float2 iResolution;
+            float iTime;
+            char _pad2[4];
+            metal::float4 uTint;
+            float uGain;
+            char _pad4[12];
+        };
+
+        struct fs_mainInput {
+        };
+        struct fs_mainOutput {
+            metal::float4 member [[color(0)]];
+        };
+        fragment fs_mainOutput fs_main(
+          metal::float4 pos [[position]]
+        , constant Uniforms& u [[buffer(0)]]
+        ) {
+            metal::float2 _e4 = u.iResolution;
+            metal::float2 uv = pos.xy / metal::max(_e4, metal::float2(1.0));
+            float _e12 = u.uTint.x;
+            float _e15 = u.uGain;
+            float r = metal::clamp(_e12 * _e15, 0.0, 1.0);
+            float g = metal::clamp(uv.x, 0.0, 1.0);
+            float _e26 = u.iTime;
+            float b = metal::clamp(_e26 * 0.5, 0.0, 1.0);
+            return fs_mainOutput { metal::float4(r, g, b, 1.0) };
+        }
+        """
+
+        let uniformBytes = try XCTUnwrap(NvShaderUniformsView.encode([
+            ("uTint", .color(Rgba(r: 200, g: 0, b: 0))),
+            ("uGain", .float(0.5)),
+        ]))
+
+        try uniformBytes.withUnsafeBytes { raw in
+            let view = try XCTUnwrap(NvShaderUniformsView(bytes: raw))
+            let img = try XCTUnwrap(renderer.renderRgbaBytes(
+                preset: .custom,
+                customMsl: nagaMsl,
+                uniforms: view,
+                width: 32,
+                height: 16,
+                timeS: 1.0
+            ))
+            // Pixel (16, 8): u = 16.5/32 ≈ 0.5156 -> g ≈ 131; r = 200*0.5 = 100; b = 0.5*255 ≈ 128
+            let off = (8 * 32 + 16) * 4
+            XCTAssertLessThanOrEqual(abs(Int(img[off]) - 100), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[off + 1]) - 131), 2)
+            XCTAssertLessThanOrEqual(abs(Int(img[off + 2]) - 128), 2)
+            XCTAssertEqual(img[off + 3], 255)
+        }
+        XCTAssertEqual(renderer.stats.gpuRenders, 1)
+        XCTAssertEqual(renderer.stats.cpuFallbackRenders, 0)
+    }
+
     func testMetalNegativeCachingAndTrimMemory() throws {
         let renderer = NvShaderMetalRenderer(maxCachedPipelines: 16, maxPooledTextures: 4)
         guard renderer.isMetalAvailable else { return }

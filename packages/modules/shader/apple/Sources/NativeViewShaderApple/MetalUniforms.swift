@@ -152,6 +152,9 @@ internal enum NvMetalUniformPacker {
             var slots: [Slot] = []
             if let structType = buf.bufferStructType {
                 for member in structType.members {
+                    if member.name.hasPrefix("_pad") {
+                        continue
+                    }
                     guard let slot = reflectMember(member, defaults: defaults),
                           slot.offset >= 0, slot.offset + slot.size <= size
                     else {
