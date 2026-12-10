@@ -82,14 +82,14 @@ class NvBorderShapeTest : RendererTestBase() {
             .set(vis, 2, NvTables.Visual.OUTLINE_OFFSET, 2f)
             .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFFFF00FF.toInt())
         val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
-        s.set(inter, 2, NvTables.Interaction.EVENTS_WORD, 1)
+        s.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, 1)
 
-        surface.putResource(40, BoxShapeNative.RESOURCE_KIND, sampleShapeBytes)
-        surface.putResource(
-            41,
-            BoxShadows.KIND,
+        host.resources[40] = ByteBuffer.wrap(sampleShapeBytes)
+        host.resourceKinds[40] = BoxShapeNative.RESOURCE_KIND
+        host.resources[41] = ByteBuffer.wrap(
             BoxShadows.encode(BoxShadows.Entry(0f, 4f, 6f, 0f, 0x000000AA, false)),
         )
+        host.resourceKinds[41] = BoxShadows.KIND
         apply(s)
 
         val box = view(s, 2) as NvBoxViews.BoxFrameLayout
@@ -122,7 +122,8 @@ class NvBorderShapeTest : RendererTestBase() {
 
         // Gradient fill update via dirty resource sync re-applies cleanly.
         val grad = BackgroundFill.linear(90f, floatArrayOf(0f, 1f), intArrayOf(0xFF0000FF.toInt(), 0x0000FFFF))
-        surface.putResource(42, BackgroundFill.KIND, grad.encode())
+        host.resources[42] = ByteBuffer.wrap(grad.encode())
+        host.resourceKinds[42] = BackgroundFill.KIND
         val s2 = TestScene(frameId = 2, epoch = 1)
             .node(2, 1, 10f, 10f, 100f, 80f)
         val vis2 = s2.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)

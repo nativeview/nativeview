@@ -276,7 +276,7 @@ internal fun Modifier.nvBorderShapeBox(
 
         // 6. Child content, clipped to innerPath when overflow clips.
         if (box.clipsOverflow && hasInner) {
-            clipPath(activeInner) { drawContent() }
+            clipPath(activeInner) { this@drawWithContent.drawContent() }
         } else {
             drawContent()
         }
