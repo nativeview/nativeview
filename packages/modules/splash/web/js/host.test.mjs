@@ -45,6 +45,7 @@ function makeFakeDom({
     const attrs = new Map([[WEB_SPLASH_HOLD_ATTR, hold]]);
     const overlay = {
       id: WEB_SPLASH_ELEMENT_ID,
+      style: { pointerEvents: '' },
       getAttribute: (name) => attrs.get(name) ?? null,
       remove() {
         nodes.delete(WEB_SPLASH_ELEMENT_ID);
@@ -211,8 +212,10 @@ test('Fade and ScaleFade run WAAPI animation, transition Visible->Hiding->Hidden
 
   await withFakeDom({ reducedMotion: false }, async ({ nodes, animations }) => {
     const host = createSplashHost(undefined, rt);
+    const overlay = nodes.get(WEB_SPLASH_ELEMENT_ID);
     host.hide({ kind: 3, durationMs: 240, scaleX1000: 1120 });
     assert.equal(host.state(), 2);
+    assert.equal(overlay.style.pointerEvents, 'none');
     assert.equal(animations.length, 1);
     assert.deepEqual(animations[0].keyframes, [
       { opacity: 1, transform: 'scale(1)' },
@@ -244,6 +247,17 @@ test('Fade and ScaleFade run WAAPI animation, transition Visible->Hiding->Hidden
     await Promise.resolve();
     assert.equal(host.state(), 3);
     host.dispose();
+  });
+
+  await withFakeDom({ reducedMotion: false }, async ({ nodes, animations }) => {
+    const host = createSplashHost(undefined, rt);
+    host.hide({ kind: 2, durationMs: 200, scaleX1000: 0 });
+    assert.equal(host.state(), 2);
+    host.dispose();
+    assert.equal(animations[0].cancelled, true);
+    assert.equal(host.state(), 3);
+    assert.equal(nodes.has(WEB_SPLASH_ELEMENT_ID), false);
+    assert.equal(nodes.has(WEB_SPLASH_STYLE_ID), false);
   });
 });
 

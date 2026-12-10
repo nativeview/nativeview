@@ -4,6 +4,7 @@
 
 use std::any::Any;
 use std::sync::Arc;
+use std::time::Instant;
 
 use nativeview_abi::{EventFlags, NodeId};
 use nativeview_app_scene::{
@@ -18,6 +19,8 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
 use nativeview_inspector_skia::{InspectorFlags, SkiaInspector};
+use nativeview_splash::SplashState;
+use nativeview_splash_skia::{SkiaSplashHost, SkiaSplashPaintLayer};
 use nativeview_interop::{
     AppPresence, BarEdge, DismissPolicy, FlyoutSizing, SurfaceMaterial, WindowRect, WindowState,
 };
@@ -134,10 +137,40 @@ pub(crate) fn map_app_scene_command(cmd: AppSceneCommand) -> DesktopSceneCommand
     }
 }
 
-pub(crate) struct SkiaInspectorOverlay(pub(crate) SkiaInspector);
+pub(crate) struct ShellSplashOverlay {
+    host: Arc<SkiaSplashHost>,
+    layer: SkiaSplashPaintLayer,
+    started_at: Instant,
+    was_animating: bool,
+    first_frame_notified: bool,
+}
+
+impl ShellSplashOverlay {
+    fn new(host: Arc<SkiaSplashHost>) -> Self {
+        let layer = host.paint_layer();
+        Self {
+            host,
+            layer,
+            started_at: Instant::now(),
+            was_animating: false,
+            first_frame_notified: false,
+        }
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        self.started_at.elapsed().as_millis() as u64
+    }
+}
+
+pub(crate) struct SkiaInspectorOverlay(pub(crate) SkiaInspector, Option<ShellSplashOverlay>);
 
 impl SkiaInspectorOverlay {
-    pub(crate) fn new() -> Self { Self(SkiaInspector::new()) }
+    #[cfg(test)]
+    pub(crate) fn new() -> Self { Self(SkiaInspector::new(), None) }
+
+    pub(crate) fn with_splash(splash: Arc<SkiaSplashHost>) -> Self {
+        Self(SkiaInspector::new(), Some(ShellSplashOverlay::new(splash)))
+    }
 }
 
 impl DebugOverlayHost for SkiaInspectorOverlay {
@@ -160,6 +193,14 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
     fn reset(&mut self) { self.0.reset(); }
     fn record_commit(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, changes: &ChangeSet) {
         self.0.record_commit(backend, store, changes);
+        if let Some(splash) = &mut self.1 {
+            let vp = backend.viewport();
+            splash.host.set_viewport(vp.width, vp.height);
+            if !splash.first_frame_notified {
+                splash.first_frame_notified = true;
+                let _ = splash.host.notify_first_frame();
+            }
+        }
     }
     fn hover_at(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.0.hover_at(backend, store, x, y)
@@ -195,12 +236,40 @@ impl DebugOverlayHost for SkiaInspectorOverlay {
     }
     fn clear_pin(&mut self) { self.0.clear_pin(); }
     fn set_selected_node(&mut self, id: Option<NodeId>) { self.0.set_inspected_node(id); }
-    fn needs_next_frame(&self) -> bool { self.0.needs_next_frame() }
-    fn advance_frame(&mut self) -> bool { self.0.advance_frame() }
+    fn needs_next_frame(&self) -> bool {
+        self.0.needs_next_frame() || self.1.as_ref().is_some_and(|s| s.host.is_animating())
+    }
+    fn advance_frame(&mut self) -> bool {
+        let mut changed = self.0.advance_frame();
+        if let Some(splash) = &mut self.1 {
+            let active = splash.was_animating || splash.host.is_animating();
+            if active {
+                let frame = splash.host.tick(splash.elapsed_ms());
+                splash.was_animating = frame.state == SplashState::Hiding;
+                changed = true;
+            }
+        }
+        changed
+    }
     fn prepare_overlays(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, last_record_us: u64) {
         let _ = self.0.build_overlays(backend, store, last_record_us);
+        if let Some(splash) = &mut self.1 {
+            let vp = backend.viewport();
+            splash.host.set_viewport(vp.width, vp.height);
+            if splash.host.is_animating() {
+                let frame = splash.host.tick(splash.elapsed_ms());
+                splash.was_animating = frame.state == SplashState::Hiding;
+            }
+        }
     }
-    fn overlay_layer(&self) -> Option<&dyn PaintLayer> { self.0.overlays().map(|o| o as &dyn PaintLayer) }
+    fn overlay_layer(&self) -> Option<&dyn PaintLayer> {
+        if let Some(splash) = &self.1
+            && splash.host.is_visible()
+        {
+            return Some(&splash.layer as &dyn PaintLayer);
+        }
+        self.0.overlays().map(|o| o as &dyn PaintLayer)
+    }
     fn as_any(&self) -> &dyn Any { self }
     fn as_any_mut(&mut self) -> &mut dyn Any { self }
 }

@@ -58,7 +58,7 @@ public final class NvMainActivity extends Activity {
 
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
         // fresh runtime, targeted at its own surface id.
-        splash = ActivitySplash.onCreate(this);
+        splash = ActivitySplash.onCreate(this, savedInstanceState);
         final Intent launchIntent = getIntent();
         if (launchIntent != null && launchIntent.getData() != null) {
             NativeWebAuthHost.deliverCallbackUriIfActive(launchIntent.getData());
@@ -80,13 +80,13 @@ public final class NvMainActivity extends Activity {
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";
         final int status = pair != null ? surfaceView.pair(what, pair[1]) : surfaceView.attachApp(what, false);
-        if (splash != null) {
-            splash.notifyFirstFrame();
-        }
         if (status != NvRuntimeAbi.STATUS_OK) {
+            if (splash != null) splash.forceHide();
             final String err = surfaceView.lastError();
             Log.e(TAG, "Failed to start " + what + ": " + err);
             showError("Failed to start NV:\n" + what + "\n" + err);
+        } else if (splash != null) {
+            splash.notifyFirstFrame();
         }
     }
 

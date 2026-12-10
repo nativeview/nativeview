@@ -2,41 +2,46 @@ package io.github.nativeview.splash;
 
 import io.github.nativeview.host.WireCodec;
 
+import java.util.ArrayList;
+
 /**
  * Pure-Java Direct-FFI bridge for {@code nativeview-splash} (zero Kotlin, zero AndroidX),
  * paired with {@code packages/modules/splash/android/jni/Core.cpp} in {@code libnv_android_shell.so}.
  */
 public final class SplashNative {
     private static final Object STATIC_LOCK = new Object();
+    private static final ArrayList<NativeSplashHost> HOST_STACK = new ArrayList<>();
     private static NativeSplashHost activeHost;
-    private static int refCount;
+    private static boolean nativeRegistered;
 
     private SplashNative() {}
 
     /**
-     * Registers {@code host} as the active pure-Java splash Direct-FFI handler, returning an
-     * {@link AutoCloseable} teardown handle (or {@code null} when JNI is unavailable).
+     * Registers {@code host} on the active splash stack, returning an {@link AutoCloseable}
+     * teardown handle (or {@code null} when JNI is unavailable). Supports overlapping Activity
+     * lifecycles (A create → B create → A destroy → B destroy) without leaking destroyed hosts.
      */
     public static AutoCloseable registerForActivity(NativeSplashHost host) {
+        return registerForActivity(host, true);
+    }
+
+    /** Package-private overload allowing unit tests to verify stack lifecycle without JNI. */
+    static AutoCloseable registerForActivity(NativeSplashHost host, boolean bindNative) {
         if (host == null) return null;
-        final NativeSplashHost prev;
         synchronized (STATIC_LOCK) {
-            prev = activeHost;
-            activeHost = host;
-            if (refCount == 0) {
+            if (bindNative && !nativeRegistered) {
                 final int rc;
                 try {
                     rc = nativeRegister();
                 } catch (UnsatisfiedLinkError e) {
-                    activeHost = prev;
                     return null;
                 }
-                if (rc < 0) {
-                    activeHost = prev;
-                    return null;
-                }
+                if (rc < 0) return null;
+                nativeRegistered = true;
             }
-            refCount += 1;
+            HOST_STACK.remove(host);
+            HOST_STACK.add(host);
+            activeHost = host;
         }
 
         final boolean[] closed = new boolean[] { false };
@@ -44,11 +49,10 @@ public final class SplashNative {
             synchronized (STATIC_LOCK) {
                 if (closed[0]) return;
                 closed[0] = true;
-                if (activeHost == host) {
-                    activeHost = prev;
-                }
-                refCount = Math.max(0, refCount - 1);
-                if (refCount == 0) {
+                HOST_STACK.remove(host);
+                activeHost = HOST_STACK.isEmpty() ? null : HOST_STACK.get(HOST_STACK.size() - 1);
+                if (HOST_STACK.isEmpty() && nativeRegistered) {
+                    nativeRegistered = false;
                     try {
                         nativeUnregister();
                     } catch (UnsatisfiedLinkError ignored) {
@@ -57,6 +61,13 @@ public final class SplashNative {
                 }
             }
         };
+    }
+
+    /** Package-private accessor for tests verifying overlapping Activity stack behavior. */
+    static NativeSplashHost activeHostForTest() {
+        synchronized (STATIC_LOCK) {
+            return activeHost;
+        }
     }
 
     /** Called by JNI ({@code Core.cpp}). */

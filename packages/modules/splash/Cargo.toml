@@ -22,7 +22,7 @@ spec = []
 native = []
 # Opt-in `nativeview-view` + `nativeview-reactive` integration (`SplashHandoff`, `provide_splash`,
 # `use_splash`).
-view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+view = ["dep:nativeview-app", "dep:nativeview-engine", "dep:nativeview-store", "dep:nativeview-view", "dep:nativeview-reactive"]
 
 # `nv codegen abi` and `packages/tools/abi-codegen/build.rs` discover specs and host metadata.
 [package.metadata.nativeview]
@@ -65,9 +65,13 @@ unregister = "    splash_reg_.unregister();\n"
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-app = { workspace = true, optional = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false, optional = true }
+nativeview-hash = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
+nativeview-store = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]

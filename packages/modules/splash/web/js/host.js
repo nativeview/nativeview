@@ -255,6 +255,9 @@ export function createSplashHost(_events, rt) {
       }
 
       hiding = true;
+      if (overlay instanceof Object && 'style' in overlay && overlay.style) {
+        /** @type {HTMLElement} */ (overlay).style.pointerEvents = 'none';
+      }
       let anim = null;
       try {
         anim = overlay.animate(keyframes, {
@@ -347,6 +350,7 @@ export function createSplashHost(_events, rt) {
     },
 
     dispose() {
+      const wasHiding = hiding;
       if (activeAnimation && typeof activeAnimation.cancel === 'function') {
         try {
           activeAnimation.cancel();
@@ -355,6 +359,11 @@ export function createSplashHost(_events, rt) {
         }
       }
       activeAnimation = null;
+      hiding = false;
+      if (wasHiding) {
+        removeSplashDom(getDocument());
+        hidden = true;
+      }
       if (activeController === host) {
         activeController = null;
       }

@@ -249,6 +249,9 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 }
 
 - (void)_showErrorMessage:(NSString *)message {
+#if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
+  nv::ios::force_hide_splash();
+#endif
   if (self.errorStack == nil) {
     UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
     tv.editable = NO;

@@ -119,5 +119,62 @@ final class AppleSplashHostTests: XCTestCase {
         XCTAssertFalse(after.visible)
         XCTAssertFalse(after.hasIconRect)
     }
+
+    @MainActor
+    func testMacOSSiblingZOrderAndPassThroughDuringFadeAndForceHide() throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        let appSurface = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = appSurface
+
+        let host = AppleSplashHost(
+            config: SplashAppleConfig(
+                backgroundHex: "#101828",
+                holdManual: true,
+                hasSplash: true
+            )
+        )
+        host.attachWindow(window)
+
+        // Adding app subviews to `appSurface` after attach MUST remain beneath the splash overlay.
+        let laterAppChild = NSView(frame: NSRect(x: 50, y: 50, width: 100, height: 100))
+        appSurface.addSubview(laterAppChild)
+
+        let container = try XCTUnwrap(window.contentView)
+        XCTAssertTrue(container !== appSurface)
+        XCTAssertEqual(container.subviews.count, 2)
+        XCTAssertTrue(container.subviews[0] === appSurface)
+        let overlay = container.subviews[1]
+        XCTAssertTrue(container.hitTest(NSPoint(x: 80, y: 80)) === overlay)
+
+        // Starting ScaleFade enables hit-test pass-through immediately so clicks reach app views.
+        try host.hide(surface: token, exit: SplashExit(kind: .scaleFade, durationMs: 80, scaleX1000: 1080))
+        XCTAssertEqual(try host.state(surface: token), .hiding)
+        XCTAssertTrue(container.hitTest(NSPoint(x: 80, y: 80)) === laterAppChild)
+
+        // Destroying a host mid-animation must never UAF when queued completion fires.
+        var transient: AppleSplashHost? = AppleSplashHost(
+            config: SplashAppleConfig(holdManual: true, hasSplash: true)
+        )
+        try transient?.hide(surface: token, exit: SplashExit(kind: .fade, durationMs: 30, scaleX1000: 0))
+        transient = nil
+
+        // forceHide dismisses even under manual hold + preventAutoHide.
+        let manual = AppleSplashHost(config: SplashAppleConfig(holdManual: true, hasSplash: true))
+        try manual.preventAutoHide(surface: token)
+        manual.forceHide()
+        XCTAssertEqual(try manual.state(surface: token), .hidden)
+
+        let drained = expectation(description: "queued animations drain safely after destroy")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            drained.fulfill()
+        }
+        wait(for: [drained], timeout: 2.0)
+        XCTAssertEqual(try host.state(surface: token), .hidden)
+    }
     #endif
 }

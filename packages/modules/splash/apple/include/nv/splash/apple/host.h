@@ -12,6 +12,9 @@ void attach_window(void* native_window) noexcept;
 /// Signals that the Apple host rendered its first frame; dismisses unless held/prevented.
 void notify_first_frame() noexcept;
 
+/// Unconditionally dismisses the Apple splash overlay (e.g. on fatal host load errors).
+void force_hide() noexcept;
+
 /// Shared Apple Direct-FFI `splash` host leaf delegating to `NativeViewSplashAppleCore`.
 class AppleSplashHost final : public nv::hybrid::HybridSplashHost {
  public:

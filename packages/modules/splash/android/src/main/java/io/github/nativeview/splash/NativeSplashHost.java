@@ -11,6 +11,8 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.window.SplashScreenView;
 
+import io.github.nativeview.splash.generated.NvSplashPolicy;
+
 import java.lang.ref.WeakReference;
 
 /**
@@ -27,9 +29,11 @@ public final class NativeSplashHost {
     public static final int STATE_HIDING = 2;
     public static final int STATE_HIDDEN = 3;
 
-    public static final int EXIT_INSTANT = 1;
-    public static final int EXIT_FADE = 2;
-    public static final int EXIT_SCALE_FADE = 3;
+    public static final int EXIT_INSTANT = NvSplashPolicy.EXIT_KIND_INSTANT;
+    public static final int EXIT_FADE = NvSplashPolicy.EXIT_KIND_FADE;
+    public static final int EXIT_SCALE_FADE = NvSplashPolicy.EXIT_KIND_SCALE_FADE;
+
+    private static final long SAFETY_FINISH_MARGIN_MS = 500L;
 
     /** Immutable splash geometry and visibility snapshot in logical {@code dp}. */
     public static final class Metrics {
@@ -77,6 +81,7 @@ public final class NativeSplashHost {
     private final Object lock = new Object();
     private final SplashConfig config;
     private final int sdkInt;
+    private final boolean isRecreation;
     private final Looper mainLooper;
     private final Handler mainHandler;
     private final WeakReference<Activity> activityRef;
@@ -85,10 +90,13 @@ public final class NativeSplashHost {
     private volatile boolean autoHidePrevented;
     private volatile boolean firstFrameCommitted;
     private volatile Boolean animatorsEnabledOverride;
+    private volatile Metrics cachedMetrics;
 
     private PendingExit pendingExit;
     private ViewTreeObserver.OnPreDrawListener preDrawListener;
     private WeakReference<View> preDrawHostViewRef;
+    private View.OnLayoutChangeListener layoutChangeListener;
+    private WeakReference<View> layoutHostViewRef;
     private Object activeSplashScreenView; // android.window.SplashScreenView on API 31+
     private SplashLegacyOverlay legacyOverlay;
     private Animator activeAnimator;
@@ -96,22 +104,33 @@ public final class NativeSplashHost {
     private boolean destroyed;
 
     public NativeSplashHost(Activity activity) {
-        this(activity, SplashConfig.fromActivity(activity), Build.VERSION.SDK_INT);
+        this(activity, SplashConfig.fromActivity(activity), Build.VERSION.SDK_INT, false);
+    }
+
+    public NativeSplashHost(Activity activity, boolean isRecreation) {
+        this(activity, SplashConfig.fromActivity(activity), Build.VERSION.SDK_INT, isRecreation);
     }
 
     public NativeSplashHost(Activity activity, SplashConfig config) {
-        this(activity, config, Build.VERSION.SDK_INT);
+        this(activity, config, Build.VERSION.SDK_INT, false);
     }
 
     NativeSplashHost(Activity activity, SplashConfig config, int sdkInt) {
+        this(activity, config, sdkInt, false);
+    }
+
+    NativeSplashHost(Activity activity, SplashConfig config, int sdkInt, boolean isRecreation) {
         this.activityRef = activity != null ? new WeakReference<>(activity) : null;
         this.config = config != null
                 ? config
                 : new SplashConfig(false, false, null, null, SplashValidator.defaultImageWidthDp());
         this.sdkInt = sdkInt;
+        this.isRecreation = isRecreation;
         this.mainLooper = Looper.getMainLooper();
         this.mainHandler = this.mainLooper != null ? new Handler(this.mainLooper) : null;
-        this.state = this.config.hasSplash ? STATE_VISIBLE : STATE_HIDDEN;
+        final boolean active = this.config.hasSplash && !isRecreation;
+        this.state = active ? STATE_VISIBLE : STATE_HIDDEN;
+        this.cachedMetrics = computeInitialMetrics(activity, this.config, active);
     }
 
     public SplashConfig config() {
@@ -125,13 +144,14 @@ public final class NativeSplashHost {
 
     /** Attaches the API 31+ SplashScreen hooks or API 24–30 fallback overlay to the Activity. */
     public void attach() {
-        if (!config.hasSplash) return;
+        if (!config.hasSplash || isRecreation) return;
         final Activity activity = activity();
         if (activity == null) return;
         runOnMain(() -> {
             synchronized (lock) {
                 if (destroyed || state != STATE_VISIBLE) return;
             }
+            installLayoutObserverOnMain(activity);
             if (sdkInt >= 31) {
                 attachApi31(activity);
             } else {
@@ -145,6 +165,7 @@ public final class NativeSplashHost {
                     legacyOverlay = mounted;
                 }
             }
+            refreshMetricsOnMain();
         });
     }
 
@@ -162,6 +183,17 @@ public final class NativeSplashHost {
         if (shouldDismiss) {
             hide(EXIT_INSTANT, 0, 0);
         }
+    }
+
+    /** Unconditionally dismisses the splash overlay (e.g. fatal host load error). */
+    public void forceHide() {
+        final PendingExit exit = new PendingExit(EXIT_INSTANT, 0, 0);
+        synchronized (lock) {
+            if (destroyed || state == STATE_HIDDEN) return;
+            pendingExit = exit;
+            state = STATE_HIDDEN;
+        }
+        runOnMain(() -> performHideOnMain(exit, true));
     }
 
     /** Validates and begins dismissing the splash screen; returns {@code false} on invalid args. */
@@ -185,49 +217,53 @@ public final class NativeSplashHost {
         return state;
     }
 
-    /** Computes current splash visibility, viewport size, and icon rect in logical {@code dp}. */
+    /**
+     * Returns the latest UI-thread-cached splash geometry in logical {@code dp}.
+     * Safe to invoke from arbitrary JNI worker threads without touching Android {@link View}s.
+     */
     public Metrics metrics() {
+        if (mainLooper != null && Looper.myLooper() == mainLooper) {
+            refreshMetricsOnMain();
+        }
+        final Metrics snap = cachedMetrics;
         final boolean visible = state != STATE_HIDDEN;
-        final Activity activity = activity();
-        if (activity == null) {
-            return new Metrics(visible, false, 0f, 0f, 0f, 0f, 0f, 0f);
-        }
+        if (snap.visible == visible) return snap;
+        return new Metrics(
+                visible,
+                snap.hasIconRect,
+                snap.iconX,
+                snap.iconY,
+                snap.iconWidth,
+                snap.iconHeight,
+                snap.viewportWidth,
+                snap.viewportHeight);
+    }
 
-        final DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        final float density = (dm != null && Float.isFinite(dm.density) && dm.density > 0f)
-                ? dm.density
-                : 1f;
-
-        float vpW = 0f;
-        float vpH = 0f;
-        final View root = resolveRootView(activity);
-        if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
-            vpW = root.getWidth() / density;
-            vpH = root.getHeight() / density;
-        } else if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
-            vpW = dm.widthPixels / density;
-            vpH = dm.heightPixels / density;
-        }
-
-        View iconView = null;
-        synchronized (lock) {
-            if (sdkInt >= 31 && activeSplashScreenView != null) {
-                iconView = extractApi31IconView(activeSplashScreenView);
-            } else if (legacyOverlay != null) {
-                iconView = legacyOverlay.iconView;
-            }
-        }
-
+    /** Computes the centered visual logo box in dp from an icon View (handling 288dp padded canvases). */
+    static Metrics computeMetricsForViews(
+            boolean visible,
+            SplashConfig config,
+            float density,
+            float vpW,
+            float vpH,
+            View iconView) {
         if (iconView != null && iconView.getWidth() > 0 && iconView.getHeight() > 0) {
             final int[] loc = new int[2];
             iconView.getLocationInWindow(loc);
+            final float viewW = iconView.getWidth() / density;
+            final float viewH = iconView.getHeight() / density;
+            final float centerX = (loc[0] / density) + viewW * 0.5f;
+            final float centerY = (loc[1] / density) + viewH * 0.5f;
+            final float visualSize = config.imageWidthDp > 0
+                    ? Math.min(config.imageWidthDp, Math.min(viewW, viewH))
+                    : Math.min(viewW, viewH);
             return new Metrics(
                     visible,
                     true,
-                    loc[0] / density,
-                    loc[1] / density,
-                    iconView.getWidth() / density,
-                    iconView.getHeight() / density,
+                    centerX - visualSize * 0.5f,
+                    centerY - visualSize * 0.5f,
+                    visualSize,
+                    visualSize,
                     vpW,
                     vpH);
         }
@@ -238,7 +274,7 @@ public final class NativeSplashHost {
         return new Metrics(visible, false, 0f, 0f, 0f, 0f, vpW, vpH);
     }
 
-    /** Cleans up pre-draw hooks, running animators, and any mounted splash view. */
+    /** Cleans up pre-draw/layout hooks, running animators, and any mounted splash view. */
     public void destroy() {
         runOnMain(() -> {
             final Animator anim;
@@ -259,9 +295,11 @@ public final class NativeSplashHost {
             }
             if (safety != null && mainHandler != null) mainHandler.removeCallbacks(safety);
             detachPreDrawListenerOnMain();
+            detachLayoutObserverOnMain();
             if (anim != null) anim.cancel();
             if (legacy != null) SplashLegacyOverlay.removeFromParent(legacy.root);
             if (splashView != null && sdkInt >= 31) removeApi31SplashView(splashView);
+            refreshMetricsOnMain();
         });
     }
 
@@ -269,10 +307,75 @@ public final class NativeSplashHost {
         return activityRef != null ? activityRef.get() : null;
     }
 
-    private View resolveRootView(Activity activity) {
+    private static View resolveRootView(Activity activity) {
         final View content = activity.findViewById(android.R.id.content);
         if (content != null) return content;
         return activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+    }
+
+    private static Metrics computeInitialMetrics(Activity activity, SplashConfig config, boolean visible) {
+        if (activity == null) return new Metrics(visible, false, 0f, 0f, 0f, 0f, 0f, 0f);
+        final DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        final float density = (dm != null && Float.isFinite(dm.density) && dm.density > 0f) ? dm.density : 1f;
+        final float vpW = dm != null && dm.widthPixels > 0 ? dm.widthPixels / density : 0f;
+        final float vpH = dm != null && dm.heightPixels > 0 ? dm.heightPixels / density : 0f;
+        return computeMetricsForViews(visible, config, density, vpW, vpH, null);
+    }
+
+    private void refreshMetricsOnMain() {
+        final boolean visible = state != STATE_HIDDEN;
+        final Activity activity = activity();
+        if (activity == null) {
+            cachedMetrics = new Metrics(visible, false, 0f, 0f, 0f, 0f, 0f, 0f);
+            return;
+        }
+        final DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        final float density = (dm != null && Float.isFinite(dm.density) && dm.density > 0f) ? dm.density : 1f;
+        float vpW = 0f;
+        float vpH = 0f;
+        final View root = resolveRootView(activity);
+        if (root != null && root.getWidth() > 0 && root.getHeight() > 0) {
+            vpW = root.getWidth() / density;
+            vpH = root.getHeight() / density;
+        } else if (dm != null && dm.widthPixels > 0 && dm.heightPixels > 0) {
+            vpW = dm.widthPixels / density;
+            vpH = dm.heightPixels / density;
+        }
+        View iconView = null;
+        synchronized (lock) {
+            if (sdkInt >= 31 && activeSplashScreenView != null) {
+                iconView = extractApi31IconView(activeSplashScreenView);
+            } else if (legacyOverlay != null) {
+                iconView = legacyOverlay.iconView;
+            }
+        }
+        cachedMetrics = computeMetricsForViews(visible, config, density, vpW, vpH, iconView);
+    }
+
+    private void installLayoutObserverOnMain(Activity activity) {
+        final View root = resolveRootView(activity);
+        if (root == null) return;
+        final View.OnLayoutChangeListener listener =
+                (v, l, t, r, b, ol, ot, or_, ob) -> refreshMetricsOnMain();
+        synchronized (lock) {
+            layoutChangeListener = listener;
+            layoutHostViewRef = new WeakReference<>(root);
+        }
+        root.addOnLayoutChangeListener(listener);
+    }
+
+    private void detachLayoutObserverOnMain() {
+        final View.OnLayoutChangeListener listener;
+        final View hostView;
+        synchronized (lock) {
+            listener = layoutChangeListener;
+            hostView = layoutHostViewRef != null ? layoutHostViewRef.get() : null;
+            layoutChangeListener = null;
+            layoutHostViewRef = null;
+        }
+        if (listener != null && hostView != null) {
+            hostView.removeOnLayoutChangeListener(listener);
+        }
     }
 
     private boolean areAnimatorsEnabled() {
@@ -295,6 +398,7 @@ public final class NativeSplashHost {
         final View content = resolveRootView(activity);
         if (content != null && content.getViewTreeObserver() != null) {
             final ViewTreeObserver.OnPreDrawListener listener = () -> {
+                refreshMetricsOnMain();
                 final boolean keepHolding;
                 synchronized (lock) {
                     keepHolding = !destroyed
@@ -336,6 +440,7 @@ public final class NativeSplashHost {
                 exit = pendingExit;
                 shouldRunNow = exit != null || state != STATE_VISIBLE;
             }
+            refreshMetricsOnMain();
             if (shouldRunNow) {
                 final PendingExit eff = exit != null ? exit : new PendingExit(EXIT_INSTANT, 0, 0);
                 final boolean immediate =
@@ -359,6 +464,8 @@ public final class NativeSplashHost {
                 runApi31ExitOnMain(splashView, exit, immediate);
             } else if (!immediate) {
                 scheduleSafetyFinish(exit.durationMs);
+            } else {
+                refreshMetricsOnMain();
             }
             return;
         }
@@ -441,7 +548,7 @@ public final class NativeSplashHost {
             if (safetyFinishRunnable != null) mainHandler.removeCallbacks(safetyFinishRunnable);
             safetyFinishRunnable = task;
         }
-        mainHandler.postDelayed(task, Math.max(0L, durationMs) + 50L);
+        mainHandler.postDelayed(task, Math.max(0L, durationMs) + SAFETY_FINISH_MARGIN_MS);
     }
 
     private void cancelSafetyFinish() {
@@ -457,6 +564,7 @@ public final class NativeSplashHost {
         synchronized (lock) {
             state = STATE_HIDDEN;
         }
+        refreshMetricsOnMain();
     }
 
     private void detachPreDrawListenerOnMain() {

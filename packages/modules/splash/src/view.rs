@@ -6,22 +6,32 @@
 //!
 //! 1. **In-app custom splash handoff** ([`SplashHandoff::new`]): holds the OS launch screen via
 //!    `prevent_auto_hide()`, renders `splash_view(metrics)` on frame 1 using the live OS icon
-//!    geometry, drops the OS splash via `hide(SplashExit::instant())` once frame 1 mounts, and
-//!    swaps to `content_view()` when `ready` becomes `true` so `nativeview-motion` `.layout_id`
-//!    shared elements transition cleanly.
+//!    geometry, schedules `hide(SplashExit::instant())` on the surface's [`ViewFrameTick`] so it
+//!    fires **after** frame 1 has been laid out and painted, and swaps to `content_view()` when
+//!    `ready` becomes `true` so `nativeview-motion` `.layout_id` shared elements transition cleanly.
 //! 2. **Native fade / scale-fade dismissal** ([`SplashHandoff::fade`],
 //!    [`SplashHandoff::scale_fade`]): keeps the OS launch screen visible while `!ready`, then
-//!    mounts `content_view()` and dismisses the OS launch screen with the chosen exit transition.
+//!    mounts `content_view()` and dismisses the OS launch screen post-paint with the chosen exit
+//!    transition.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nativeview_reactive::{provide_context, try_use_context};
-use nativeview_view::{AnyView, ChildTarget, IntoProp, MountCx, Prop, Show, View};
+use nativeview_abi::SurfaceId;
+use nativeview_app::try_use_direct_host;
+use nativeview_engine::ext::frame::TickDemand;
+use nativeview_store::NodeStore;
+use nativeview_hash::xxh64;
+use nativeview_reactive::{on_cleanup, provide_context, try_use_context};
+use nativeview_view::{AnyView, ChildTarget, IntoProp, MountCx, Prop, Show, View, ViewFrameTick};
 
-use crate::spec::{SplashBackend, SplashExit, SplashMetrics};
+use crate::spec::{DirectSplashClient, SplashBackend, SplashExit, SplashMetrics};
 use crate::SplashHandle;
+
+const SPLASH_HIDE_TICK_BASE_KEY: u64 = xxh64(b"nativeview.splash.post_paint_hide_tick", 0);
+static NEXT_SPLASH_TICK_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Publishes `handle` into the current reactive scope so descendant views can resolve it via
 /// [`use_splash`] or [`try_use_splash`].
@@ -39,15 +49,28 @@ pub fn provide_splash_backend<B: SplashBackend + 'static>(backend: Arc<B>) -> Sp
     handle
 }
 
-/// Resolves the nearest [`SplashHandle`] provided in the reactive scope chain, if any.
+/// Resolves the active [`SplashHandle`]:
+/// 1. Checks the nearest explicitly provided [`SplashHandle`] in reactive context
+///    ([`provide_splash`] / [`provide_splash_backend`]).
+/// 2. Falls back to the bound Direct-FFI host (`NV_MOD_SPLASH_SERVICE_ID`) resolved through
+///    [`nativeview_app::try_use_direct_host`].
 #[must_use]
 #[inline]
 pub fn try_use_splash() -> Option<SplashHandle> {
-    try_use_context::<SplashHandle>()
+    if let Some(handle) = try_use_context::<SplashHandle>() {
+        return Some(handle);
+    }
+    let host = try_use_direct_host()?;
+    let env = host.peek_env()?;
+    // SAFETY: `DirectHostHandle` guarantees `env` stays live until `bind_direct_host(None)` or
+    // surface teardown, which runs strictly before any further view callback on this surface.
+    let client = unsafe { DirectSplashClient::from_env(env, Arc::clone(host.local_async())) }?;
+    Some(SplashHandle::new(Arc::new(client)))
 }
 
-/// Resolves the nearest [`SplashHandle`] in reactive context, falling back to a no-op
-/// already-hidden handle ([`SplashHandle::noop`]) when no host splash provider is installed.
+/// Resolves the active [`SplashHandle`] (reactive context override or live Direct-FFI host),
+/// falling back to a no-op already-hidden handle ([`SplashHandle::noop`]) when no splash host is
+/// installed.
 #[must_use]
 #[inline]
 pub fn use_splash() -> SplashHandle {
@@ -75,13 +98,13 @@ impl SplashHandoff {
     /// - Calls `prevent_auto_hide()` on mount (configurable via [`Self::prevent_auto_hide`]).
     /// - Queries [`SplashMetrics`] before dismissing the OS splash and passes them to
     ///   `splash_view(metrics)` while `!ready`.
-    /// - Dismisses the OS splash with [`SplashExit::instant()`] once the first frame mounts
-    ///   (idempotent, fires at most once).
+    /// - Dismisses the OS splash with [`SplashExit::instant()`] on the post-paint frame tick after
+    ///   frame 1 commits (idempotent, fires at most once).
     /// - Swaps to `content_view()` when `ready` becomes `true`, enabling shared-element
     ///   transitions (e.g. `nativeview-motion` `.layout_id(...)`) between `splash_view` and
     ///   `content_view`.
     /// - When `ready` is already `true` on initial mount, mounts `content_view()` directly and
-    ///   dismisses the OS splash once post-mount.
+    ///   dismisses the OS splash once post-paint.
     pub fn new<M, SV, SF, CV, CF>(
         ready: impl IntoProp<bool, M>,
         splash_view: SF,
@@ -106,7 +129,7 @@ impl SplashHandoff {
     /// Creates a native-splash fade handoff view for apps without a custom in-app splash screen.
     ///
     /// Keeps the native OS launch screen visible while `!ready`; once `ready` becomes `true`,
-    /// mounts `content_view()` and calls `hide(SplashExit::fade(duration_ms))` post-mount
+    /// mounts `content_view()` and calls `hide(SplashExit::fade(duration_ms))` post-paint
     /// (idempotent, fires at most once).
     pub fn fade<M, CV, CF>(
         ready: impl IntoProp<bool, M>,
@@ -132,7 +155,7 @@ impl SplashHandoff {
     ///
     /// Keeps the native OS launch screen visible while `!ready`; once `ready` becomes `true`,
     /// mounts `content_view()` and calls `hide(SplashExit::scale_fade(duration_ms, scale))`
-    /// post-mount (idempotent, fires at most once).
+    /// post-paint (idempotent, fires at most once).
     pub fn scale_fade<M, CV, CF>(
         ready: impl IntoProp<bool, M>,
         duration_ms: u32,
@@ -161,7 +184,7 @@ impl SplashHandoff {
         self
     }
 
-    /// Overrides the [`SplashHandle`] instead of resolving it from reactive context
+    /// Overrides the [`SplashHandle`] instead of resolving it from reactive context / Direct-FFI
     /// ([`use_splash`]).
     #[must_use]
     #[inline]
@@ -179,27 +202,57 @@ impl SplashHandoff {
     }
 }
 
-/// Mounts `inner` and registers a once-only `on_post_mount` hook dismissing the OS splash.
-struct HideAfterMount {
+struct PendingSplashHide {
+    splash: SplashHandle,
+    exit: SplashExit,
+    fired: Rc<Cell<bool>>,
+}
+
+struct SplashHideTick {
+    pending: Rc<RefCell<Option<PendingSplashHide>>>,
+}
+
+impl ViewFrameTick for SplashHideTick {
+    fn tick(&mut self, _store: &NodeStore, _surface: SurfaceId, _now_ms: u64) -> bool {
+        let Some(job) = self.pending.borrow_mut().take() else {
+            return false;
+        };
+        if !job.fired.replace(true) {
+            let _ = job.splash.hide(job.exit);
+            return true;
+        }
+        false
+    }
+
+    fn demand(&self, _now_ms: u64) -> TickDemand {
+        if self.pending.borrow().is_some() {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
+    }
+}
+
+/// Mounts `inner` and arms the surface's [`SplashHideTick`] so `hide(exit)` fires on the next
+/// frame tick (after layout and paint of the mounted frame), at most once.
+struct HideAfterPaint {
     inner: AnyView,
     hide_fired: Rc<Cell<bool>>,
+    pending_slot: Rc<RefCell<Option<PendingSplashHide>>>,
     splash: SplashHandle,
     exit: SplashExit,
 }
 
-impl View for HideAfterMount {
+impl View for HideAfterPaint {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         self.inner.mount(cx, target);
         if self.hide_fired.get() {
             return;
         }
-        let fired = Rc::clone(&self.hide_fired);
-        let handle = self.splash;
-        let exit = self.exit;
-        cx.on_post_mount(move |_tx| {
-            if !fired.replace(true) {
-                let _ = handle.hide(exit);
-            }
+        *self.pending_slot.borrow_mut() = Some(PendingSplashHide {
+            splash: self.splash,
+            exit: self.exit,
+            fired: Rc::clone(&self.hide_fired),
         });
     }
 }
@@ -212,24 +265,40 @@ impl View for SplashHandoff {
         }
         let initial_metrics = splash.metrics().unwrap_or_else(|_| SplashMetrics::empty());
         let hide_fired = Rc::new(Cell::new(false));
-        let exit = self.exit;
+        let pending_slot: Rc<RefCell<Option<PendingSplashHide>>> = Rc::new(RefCell::new(None));
+        let tick_key =
+            SPLASH_HIDE_TICK_BASE_KEY ^ NEXT_SPLASH_TICK_ID.fetch_add(1, Ordering::Relaxed);
+        let tick_pending = Rc::clone(&pending_slot);
+        cx.ensure_frame_tick(tick_key, move || {
+            Box::new(SplashHideTick {
+                pending: tick_pending,
+            })
+        });
+        let cleanup_slot = Rc::clone(&pending_slot);
+        on_cleanup(move || {
+            *cleanup_slot.borrow_mut() = None;
+        });
 
+        let exit = self.exit;
         let content_view = self.content_view;
         let content_fired = Rc::clone(&hide_fired);
+        let content_pending = Rc::clone(&pending_slot);
         let content_splash = splash.clone();
 
-        let show_content = Show::new(self.ready, move || HideAfterMount {
+        let show_content = Show::new(self.ready, move || HideAfterPaint {
             inner: (content_view)(),
             hide_fired: Rc::clone(&content_fired),
+            pending_slot: Rc::clone(&content_pending),
             splash: content_splash.clone(),
             exit,
         });
 
         match self.splash_view {
             Some(splash_view) => show_content
-                .fallback(move || HideAfterMount {
+                .fallback(move || HideAfterPaint {
                     inner: (splash_view)(initial_metrics),
                     hide_fired: Rc::clone(&hide_fired),
+                    pending_slot: Rc::clone(&pending_slot),
                     splash: splash.clone(),
                     exit,
                 })

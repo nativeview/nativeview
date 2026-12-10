@@ -1,19 +1,24 @@
 //! Skia desktop leaf of `nativeview-splash`: thread-safe [`SkiaSplashHost`] implementing
 //! [`SplashBackend`] with viewport-centered icon geometry, animated `Fade`/`ScaleFade` progress
-//! tracking via [`SkiaSplashHost::tick`], dark-mode background selection, and reduced-motion
-//! fallback.
+//! tracking via [`SkiaSplashHost::tick`], dark-mode background selection, reduced-motion
+//! fallback, and a post-scene [`SkiaSplashPaintLayer`] (`PaintLayer`) for Skia compositors.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
+
+mod paint;
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvModStatus, OwnedHostOps};
 use nativeview_splash::{
-    validate_splash_exit_if_unchecked, validate_splash_metrics, NvModSplashHostOps, SplashBackend,
-    SplashExit, SplashExitKind, SplashMetrics, SplashService, SplashState, DEFAULT_IMAGE_WIDTH_DP,
+    validate_image_width_dp, validate_splash_exit_if_unchecked, validate_splash_metrics,
+    NvModSplashHostOps, SplashBackend, SplashExit, SplashExitKind, SplashMetrics, SplashService,
+    SplashState, DEFAULT_IMAGE_WIDTH_DP,
 };
+
+pub use paint::SkiaSplashPaintLayer;
 
 const STATE_VISIBLE: u8 = SplashState::Visible as u8;
 const STATE_HIDING: u8 = SplashState::Hiding as u8;
@@ -26,6 +31,17 @@ const fn decode_state(raw: u8) -> SplashState {
         STATE_HIDING => SplashState::Hiding,
         _ => SplashState::Hidden,
     }
+}
+
+/// Parses a `#RRGGBB` or `RRGGBB` hex string into an opaque `0xRRGGBBFF` packed color.
+#[must_use]
+pub fn parse_hex_rgba(raw: &str) -> Option<u32> {
+    let trimmed = raw.trim().strip_prefix('#').unwrap_or_else(|| raw.trim());
+    if trimmed.len() != 6 {
+        return None;
+    }
+    let rgb = u32::from_str_radix(trimmed, 16).ok()?;
+    Some((rgb << 8) | 0xFF)
 }
 
 /// Static and initial runtime configuration for [`SkiaSplashHost`].
@@ -49,7 +65,7 @@ pub struct SkiaSplashConfig {
     pub hold_manual: bool,
     /// When `true`, `ScaleFade` downgrades to opacity-only fade without scaling.
     pub reduced_motion: bool,
-    /// Whether the splash starts visible (`true`) or already dismissed (`false`).
+    /// Whether the splash starts visible (`false` by default for unconfigured desktop launches).
     pub starts_visible: bool,
 }
 
@@ -66,8 +82,55 @@ impl Default for SkiaSplashConfig {
             viewport_height: 0.0,
             hold_manual: false,
             reduced_motion: false,
-            starts_visible: true,
+            starts_visible: false,
         }
+    }
+}
+
+impl SkiaSplashConfig {
+    /// Reads declarative splash settings from environment variables (`NV_SPLASH_BACKGROUND`,
+    /// `NV_SPLASH_DARK_BACKGROUND`, `NV_SPLASH_IMAGE_WIDTH`, `NV_SPLASH_HOLD`).
+    ///
+    /// Returns `starts_visible: false` when none of those variables are set so unconfigured
+    /// desktop runs start [`SplashState::Hidden`].
+    #[must_use]
+    pub fn from_env() -> Self {
+        let mut cfg = Self::default();
+        let mut configured = false;
+
+        if let Ok(raw) = std::env::var("NV_SPLASH_BACKGROUND")
+            && let Some(rgba) = parse_hex_rgba(&raw)
+        {
+            cfg.background_rgba = rgba;
+            configured = true;
+        }
+        if let Ok(raw) = std::env::var("NV_SPLASH_DARK_BACKGROUND")
+            && let Some(rgba) = parse_hex_rgba(&raw)
+        {
+            cfg.dark_background_rgba = Some(rgba);
+            configured = true;
+        }
+        if let Ok(raw) = std::env::var("NV_SPLASH_IMAGE_WIDTH")
+            && let Ok(parsed) = raw.trim().parse::<u32>()
+            && let Ok(valid) = validate_image_width_dp(parsed)
+        {
+            cfg.icon_width = valid as f32;
+            cfg.icon_height = valid as f32;
+            cfg.has_icon = true;
+            configured = true;
+        }
+        if let Ok(raw) = std::env::var("NV_SPLASH_HOLD") {
+            let trimmed = raw.trim();
+            if trimmed.eq_ignore_ascii_case("manual") {
+                cfg.hold_manual = true;
+                configured = true;
+            } else if trimmed.eq_ignore_ascii_case("first-frame") {
+                cfg.hold_manual = false;
+                configured = true;
+            }
+        }
+        cfg.starts_visible = configured;
+        cfg
     }
 }
 
@@ -198,9 +261,11 @@ impl SkiaSplashInner {
 
 /// Thread-safe Skia desktop splash host implementing [`SplashBackend`].
 ///
-/// Tracks hold policy, viewport-centered icon geometry, and animated `Fade` / `ScaleFade` exit
-/// progress so the Skia desktop shell can paint and dismiss the splash overlay cleanly and apps
-/// using `SplashHandoff` receive pixel-accurate [`SplashMetrics`].
+/// Unconfigured desktop hosts ([`SkiaSplashHost::new`]) start [`SplashState::Hidden`];
+/// configured hosts ([`SkiaSplashHost::with_config`] with `starts_visible: true`, or
+/// [`SkiaSplashHost::from_env`]) start [`SplashState::Visible`], track live viewport geometry and
+/// dark/reduced-motion state, animate `Fade`/`ScaleFade` exits via [`Self::tick`], and render via
+/// [`SkiaSplashPaintLayer`].
 #[derive(Debug)]
 pub struct SkiaSplashHost {
     state: AtomicU8,
@@ -214,10 +279,16 @@ impl Default for SkiaSplashHost {
 }
 
 impl SkiaSplashHost {
-    /// Creates a [`SkiaSplashHost`] with [`SkiaSplashConfig::default`].
+    /// Creates an unconfigured [`SkiaSplashHost`] starting in [`SplashState::Hidden`].
     #[must_use]
     pub fn new() -> Self {
         Self::with_config(SkiaSplashConfig::default())
+    }
+
+    /// Creates a [`SkiaSplashHost`] populated from [`SkiaSplashConfig::from_env`].
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::with_config(SkiaSplashConfig::from_env())
     }
 
     /// Creates a [`SkiaSplashHost`] with explicit `config`.
@@ -325,6 +396,20 @@ impl SkiaSplashHost {
         self.lock().active_background_rgba()
     }
 
+    /// Returns `true` while an animated exit transition (`Fade`/`ScaleFade`) needs frame ticks.
+    #[must_use]
+    #[inline]
+    pub fn is_animating(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STATE_HIDING
+    }
+
+    /// Returns `true` when the overlay is currently visible (`Visible` or `Hiding`).
+    #[must_use]
+    #[inline]
+    pub fn is_visible(&self) -> bool {
+        self.state.load(Ordering::Acquire) != STATE_HIDDEN
+    }
+
     /// Called by the Skia shell after rendering the application's first frame.
     ///
     /// Dismisses the splash immediately (`Instant`) when currently [`SplashState::Visible`] and
@@ -374,6 +459,12 @@ impl SkiaSplashHost {
         let inner = self.lock();
         let state = decode_state(self.state.load(Ordering::Acquire));
         inner.frame_snapshot(state)
+    }
+
+    /// Creates a [`SkiaSplashPaintLayer`] rendering this host's overlay onto a Skia canvas.
+    #[must_use]
+    pub fn paint_layer(self: &Arc<Self>) -> SkiaSplashPaintLayer {
+        SkiaSplashPaintLayer::new(Arc::clone(self))
     }
 }
 
@@ -425,7 +516,7 @@ impl SplashBackend for SkiaSplashHost {
 /// Alias for [`SkiaSplashHost`].
 pub type SkiaSplash = SkiaSplashHost;
 
-/// Creates a default [`SkiaSplashHost`] backend instance.
+/// Creates a default [`SkiaSplashHost`] backend instance (starts [`SplashState::Hidden`]).
 #[must_use]
 pub fn skia_splash() -> Arc<SkiaSplashHost> {
     Arc::new(SkiaSplashHost::new())
@@ -444,126 +535,4 @@ pub fn skia_splash_host_ops(splash: Arc<SkiaSplashHost>) -> OwnedHostOps<NvModSp
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_splash::SplashExit;
-
-    #[test]
-    fn centered_metrics_match_viewport_and_icon_size() {
-        let host = SkiaSplashHost::with_config(SkiaSplashConfig {
-            viewport_width: 1280.0,
-            viewport_height: 720.0,
-            icon_width: 160.0,
-            icon_height: 120.0,
-            ..Default::default()
-        });
-        let m = host.metrics().expect("valid metrics");
-        assert!(m.visible);
-        assert!(m.has_icon_rect);
-        assert_eq!(m.viewport_width, 1280.0);
-        assert_eq!(m.viewport_height, 720.0);
-        assert_eq!(m.icon_x, 560.0);
-        assert_eq!(m.icon_y, 300.0);
-        assert_eq!(m.icon_width, 160.0);
-        assert_eq!(m.icon_height, 120.0);
-
-        host.set_viewport(800.0, 600.0);
-        let m2 = host.metrics().expect("updated metrics");
-        assert_eq!(m2.icon_x, 320.0);
-        assert_eq!(m2.icon_y, 240.0);
-    }
-
-    #[test]
-    fn first_frame_auto_hides_unless_held() {
-        let auto_host = SkiaSplashHost::new();
-        assert!(auto_host.notify_first_frame());
-        assert_eq!(auto_host.state(), Ok(SplashState::Hidden));
-        assert!(!auto_host.notify_first_frame());
-
-        let prevented_host = SkiaSplashHost::new();
-        prevented_host.prevent_auto_hide().unwrap();
-        assert!(!prevented_host.notify_first_frame());
-        assert_eq!(prevented_host.state(), Ok(SplashState::Visible));
-
-        let manual_host = SkiaSplashHost::with_config(SkiaSplashConfig {
-            hold_manual: true,
-            ..Default::default()
-        });
-        assert!(!manual_host.notify_first_frame());
-        assert_eq!(manual_host.state(), Ok(SplashState::Visible));
-    }
-
-    #[test]
-    fn fade_and_scale_fade_animate_via_tick_and_respect_reduced_motion() {
-        let host = SkiaSplashHost::with_config(SkiaSplashConfig {
-            background_rgba: 0xFFFF_FFFF,
-            dark_background_rgba: Some(0x0F17_2AFF),
-            ..Default::default()
-        });
-        host.set_dark_mode(true);
-        assert_eq!(host.active_background_rgba(), 0x0F17_2AFF);
-
-        host.hide(SplashExit::scale_fade(200, 1.2)).unwrap();
-        assert_eq!(host.state(), Ok(SplashState::Hiding));
-        // Idempotent while Hiding.
-        host.hide(SplashExit::instant()).unwrap();
-        assert_eq!(host.state(), Ok(SplashState::Hiding));
-
-        let f0 = host.tick(1_000);
-        assert!(f0.visible);
-        assert_eq!(f0.state, SplashState::Hiding);
-        assert!((f0.opacity - 1.0).abs() < 1e-4);
-        assert!((f0.scale - 1.0).abs() < 1e-4);
-
-        let f_mid = host.tick(1_100);
-        assert!(f_mid.visible);
-        assert!((f_mid.opacity - 0.5).abs() < 1e-4);
-        assert!((f_mid.scale - 1.1).abs() < 1e-4);
-
-        let f_end = host.tick(1_200);
-        assert!(!f_end.visible);
-        assert_eq!(f_end.state, SplashState::Hidden);
-        assert_eq!(f_end.opacity, 0.0);
-        assert_eq!(host.state(), Ok(SplashState::Hidden));
-        assert!(!host.metrics().unwrap().visible);
-
-        // Reduced motion suppresses scale transform during ScaleFade.
-        let rm_host = SkiaSplashHost::with_config(SkiaSplashConfig {
-            reduced_motion: true,
-            ..Default::default()
-        });
-        rm_host.hide(SplashExit::scale_fade(200, 1.5)).unwrap();
-        let _ = rm_host.tick(0);
-        let rm_mid = rm_host.tick(100);
-        assert!((rm_mid.opacity - 0.5).abs() < 1e-4);
-        assert!((rm_mid.scale - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn instant_and_zero_duration_hide_settle_synchronously_and_invalid_args_reject() {
-        let host = SkiaSplashHost::new();
-        assert_eq!(
-            host.hide(SplashExit {
-                kind: SplashExitKind::Instant,
-                duration_ms: 100,
-                scale_x1000: 0,
-            }),
-            Err(NvModStatus::InvalidArg)
-        );
-        assert_eq!(host.state(), Ok(SplashState::Visible));
-
-        assert_eq!(
-            host.hide(SplashExit {
-                kind: SplashExitKind::ScaleFade,
-                duration_ms: 200,
-                scale_x1000: 100,
-            }),
-            Err(NvModStatus::InvalidArg)
-        );
-        assert_eq!(host.state(), Ok(SplashState::Visible));
-
-        host.hide(SplashExit::instant()).unwrap();
-        assert_eq!(host.state(), Ok(SplashState::Hidden));
-        assert!(!host.overlay_frame().visible);
-    }
-}
+mod tests;

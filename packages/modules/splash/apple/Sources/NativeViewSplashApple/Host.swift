@@ -21,7 +21,7 @@ public struct SplashAppleConfig: Sendable, Equatable {
         darkBackgroundHex: String? = nil,
         imageName: String? = nil,
         darkImageName: String? = nil,
-        imageWidthPt: UInt32 = 120,
+        imageWidthPt: UInt32 = nv_splash_apple_default_image_width_pt(),
         holdManual: Bool = false,
         hasSplash: Bool = true
     ) {
@@ -97,6 +97,11 @@ public final class AppleSplashHost: HybridSplashHost, @unchecked Sendable {
     /// Signals that the app rendered its first frame; auto-hides unless held or prevented.
     public func notifyFirstFrame() {
         nv_splash_apple_notify_first_frame_handle(handle)
+    }
+
+    /// Unconditionally dismisses the splash overlay even under manual hold.
+    public func forceHide() {
+        nv_splash_apple_force_hide_handle(handle)
     }
 
     /// Overrides OS reduce-motion detection (`nil` restores OS setting).

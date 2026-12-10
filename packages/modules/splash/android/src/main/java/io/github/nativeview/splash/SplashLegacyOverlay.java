@@ -42,9 +42,14 @@ final class SplashLegacyOverlay {
 
         final ImageView iconView = buildFallbackIconView(activity);
         if (iconView != null) {
-            final float density = Math.max(activity.getResources().getDisplayMetrics().density, 1f);
-            final int sizePx = Math.max(1, Math.round(config.imageWidthDp * density));
-            overlay.addView(iconView, new FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER));
+            // `nv_splash_icon` is pre-rasterized at density-matched size with Android 12+ safe-zone
+            // padding matching `nv_splash_layer.xml`; use WRAP_CONTENT to prevent 2.4x double-shrinking.
+            overlay.addView(
+                    iconView,
+                    new FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER));
         }
 
         container.addView(

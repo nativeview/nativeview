@@ -29,6 +29,7 @@ extern "C" {
 /* Cargo builds rename symbols so static Rust + Swift/ObjC host linkage can never collide. */
 #ifdef NV_SPLASH_APPLE_RUST_BUILD
 #define nv_splash_apple_is_supported nv_splash_apple_rs_is_supported
+#define nv_splash_apple_default_image_width_pt nv_splash_apple_rs_default_image_width_pt
 #define nv_splash_apple_shared nv_splash_apple_rs_shared
 #define nv_splash_apple_create nv_splash_apple_rs_create
 #define nv_splash_apple_create_with_config nv_splash_apple_rs_create_with_config
@@ -37,6 +38,8 @@ extern "C" {
 #define nv_splash_apple_attach_window nv_splash_apple_rs_attach_window
 #define nv_splash_apple_notify_first_frame_handle nv_splash_apple_rs_notify_first_frame_handle
 #define nv_splash_apple_notify_first_frame nv_splash_apple_rs_notify_first_frame
+#define nv_splash_apple_force_hide_handle nv_splash_apple_rs_force_hide_handle
+#define nv_splash_apple_force_hide nv_splash_apple_rs_force_hide
 #define nv_splash_apple_prevent_auto_hide nv_splash_apple_rs_prevent_auto_hide
 #define nv_splash_apple_hide nv_splash_apple_rs_hide
 #define nv_splash_apple_state nv_splash_apple_rs_state
@@ -70,6 +73,9 @@ typedef struct NvSplashAppleMetrics {
 /* Returns 1 on supported Apple UI platforms (iOS/macOS/tvOS/visionOS), else 0. */
 uint8_t nv_splash_apple_is_supported(void);
 
+/* Returns the single-sourced default icon width in logical pt (`NV_DEFAULT_IMAGE_WIDTH_DP`). */
+uint32_t nv_splash_apple_default_image_width_pt(void);
+
 /* Returns the process-wide shared Apple splash handle initialized from `Bundle.main.infoDictionary`. */
 NvSplashAppleHandle *nv_splash_apple_shared(void);
 
@@ -79,7 +85,7 @@ NvSplashAppleHandle *nv_splash_apple_create(void);
 /* Creates an isolated handle initialized from explicit `config` (must be non-null). */
 NvSplashAppleHandle *nv_splash_apple_create_with_config(const NvSplashAppleConfig *config);
 
-/* Destroys an isolated handle (no-op if null or the process shared handle). */
+/* Releases caller ownership of an isolated handle (safe with in-flight blocks via ARC). */
 void nv_splash_apple_destroy(NvSplashAppleHandle *handle);
 
 /* Attaches the native splash overlay to `UIWindow *` (iOS) or `NSWindow *` (macOS). */
@@ -88,11 +94,17 @@ void nv_splash_apple_attach_window_handle(NvSplashAppleHandle *handle, void *nat
 /* Attaches the process shared splash overlay to `UIWindow *` (iOS) or `NSWindow *` (macOS). */
 void nv_splash_apple_attach_window(void *native_window);
 
-/* Signals that the host painted its first frame; auto-hides unless held/prevented. */
+/* Signals that the host painted its first frame; auto-hides atomically unless held/prevented. */
 void nv_splash_apple_notify_first_frame_handle(NvSplashAppleHandle *handle);
 
 /* Signals first frame on the process shared splash handle. */
 void nv_splash_apple_notify_first_frame(void);
+
+/* Unconditionally dismisses the splash overlay (used for fatal host error screens). */
+void nv_splash_apple_force_hide_handle(NvSplashAppleHandle *handle);
+
+/* Unconditionally dismisses the process shared splash overlay. */
+void nv_splash_apple_force_hide(void);
 
 /* Prevents automatic dismissal on first frame. */
 int32_t nv_splash_apple_prevent_auto_hide(NvSplashAppleHandle *handle);

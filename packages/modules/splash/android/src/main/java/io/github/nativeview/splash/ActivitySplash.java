@@ -1,6 +1,7 @@
 package io.github.nativeview.splash;
 
 import android.app.Activity;
+import android.os.Bundle;
 
 import java.lang.reflect.Method;
 
@@ -21,9 +22,18 @@ public final class ActivitySplash {
         this.registration = registration;
     }
 
-    /** Creates, attaches, and registers the Activity's splash screen controller. */
+    /** Creates, attaches, and registers the Activity's splash controller for a fresh launch. */
     public static ActivitySplash onCreate(Activity activity) {
-        final NativeSplashHost host = new NativeSplashHost(activity);
+        return onCreate(activity, null);
+    }
+
+    /**
+     * Creates, attaches, and registers the Activity's splash controller. When
+     * {@code savedInstanceState != null} (Activity recreation), starts directly in
+     * {@link NativeSplashHost#STATE_HIDDEN} without blocking {@code OnPreDrawListener}.
+     */
+    public static ActivitySplash onCreate(Activity activity, Bundle savedInstanceState) {
+        final NativeSplashHost host = new NativeSplashHost(activity, savedInstanceState != null);
         host.attach();
         final AutoCloseable reg = tryRegisterDirectHost(host);
         return new ActivitySplash(host, reg);
@@ -50,6 +60,11 @@ public final class ActivitySplash {
     /** Signals that the host surface painted its first frame. */
     public void notifyFirstFrame() {
         nativeHost.notifyFirstFrame();
+    }
+
+    /** Unconditionally dismisses the splash overlay (e.g. when displaying a fatal load error). */
+    public void forceHide() {
+        nativeHost.forceHide();
     }
 
     /** Returns the underlying {@link NativeSplashHost}. */

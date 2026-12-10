@@ -48,7 +48,19 @@ nativeview_abi::nv_policy! {
     pub const MIN_EXIT_SCALE_X1000: u32 = 500;
     /// Maximum allowed `ScaleFade` exit target scale factor multiplied by 1000 (`3.00x`).
     pub const MAX_EXIT_SCALE_X1000: u32 = 3_000;
+    /// Wire discriminant for [`SplashExitKind::Instant`].
+    pub const EXIT_KIND_INSTANT: u32 = 1;
+    /// Wire discriminant for [`SplashExitKind::Fade`].
+    pub const EXIT_KIND_FADE: u32 = 2;
+    /// Wire discriminant for [`SplashExitKind::ScaleFade`].
+    pub const EXIT_KIND_SCALE_FADE: u32 = 3;
 }
+
+const _: () = {
+    assert!(EXIT_KIND_INSTANT == SplashExitKind::Instant as u32);
+    assert!(EXIT_KIND_FADE == SplashExitKind::Fade as u32);
+    assert!(EXIT_KIND_SCALE_FADE == SplashExitKind::ScaleFade as u32);
+};
 
 /// Canonical DOM element ID for the web splash overlay node (`#nv-splash`).
 pub const WEB_OVERLAY_ELEMENT_ID: &str = "nv-splash";

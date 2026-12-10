@@ -30,13 +30,13 @@ public final class SplashValidator {
         if (durationMs < 0 || durationMs > NvSplashPolicy.MAX_EXIT_DURATION_MS) {
             return false;
         }
-        if (kindRaw == 1) {
+        if (kindRaw == NvSplashPolicy.EXIT_KIND_INSTANT) {
             return durationMs == 0;
         }
-        if (kindRaw == 2) {
+        if (kindRaw == NvSplashPolicy.EXIT_KIND_FADE) {
             return true;
         }
-        if (kindRaw == 3) {
+        if (kindRaw == NvSplashPolicy.EXIT_KIND_SCALE_FADE) {
             return scaleX1000 >= NvSplashPolicy.MIN_EXIT_SCALE_X1000
                     && scaleX1000 <= NvSplashPolicy.MAX_EXIT_SCALE_X1000;
         }

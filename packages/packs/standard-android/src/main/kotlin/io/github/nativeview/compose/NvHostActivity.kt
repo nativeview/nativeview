@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import android.content.Intent
 import io.github.nativeview.linking.ActivityLinking
+import io.github.nativeview.splash.ActivitySplash
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +31,7 @@ open class NvHostActivity : ComponentActivity() {
     protected var controller: NvSurfaceController? = null
     private var directHosts: NvAndroidDirectHosts.ActivityLease? = null
     private var linking: ActivityLinking? = null
+    private var splash: ActivitySplash? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +44,7 @@ open class NvHostActivity : ComponentActivity() {
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
         directHosts = NvAndroidDirectHosts.acquireForActivity(this)
+        splash = ActivitySplash.onCreate(this, savedInstanceState)
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into its
         // fresh runtime, targeted at the Activity's own (recreation-stable) surface id.
         val initialPair = pairTargetOf(intent)
@@ -63,6 +66,13 @@ open class NvHostActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 NvSurface(c, Modifier.fillMaxSize())
                 c.error?.let { BasicText(it, Modifier.padding(20.dp), style = TextStyle(color = Color.White)) }
+            }
+        }
+        window.decorView.post {
+            if (c.error != null) {
+                splash?.forceHide()
+            } else {
+                splash?.notifyFirstFrame()
             }
         }
     }
@@ -93,6 +103,8 @@ open class NvHostActivity : ComponentActivity() {
         // `directHosts?.close()` unregisters host ops (preventing `unregister_and_wait` deadlock).
         controller?.close()
         controller = null
+        splash?.onDestroy()
+        splash = null
         linking?.onDestroy(isChangingConfigurations)
         linking = null
         directHosts?.close()

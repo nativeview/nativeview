@@ -6065,11 +6065,15 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-app",
+ "nativeview-engine",
+ "nativeview-hash",
  "nativeview-host-services",
  "nativeview-hybrid-macros",
  "nativeview-module-build",
  "nativeview-reactive",
  "nativeview-splash",
+ "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -6082,10 +6086,12 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-backend-skia",
  "nativeview-host-services",
  "nativeview-splash",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "skia-safe",
 ]
 
 [[package]]

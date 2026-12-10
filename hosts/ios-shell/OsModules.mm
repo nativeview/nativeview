@@ -137,5 +137,11 @@ void notify_splash_first_frame() noexcept {
 #endif
 }
 
+void force_hide_splash() noexcept {
+#if defined(NV_MOD_SPLASH) && NV_MOD_SPLASH
+  nv::splash::apple::force_hide();
+#endif
+}
+
 }  // namespace nv::ios
 #endif

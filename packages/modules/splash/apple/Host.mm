@@ -25,6 +25,10 @@ void notify_first_frame() noexcept {
   nv_splash_apple_notify_first_frame();
 }
 
+void force_hide() noexcept {
+  nv_splash_apple_force_hide();
+}
+
 AppleSplashHost::AppleSplashHost() noexcept
     : handle_(nv_splash_apple_shared()), owns_handle_(false) {}
 

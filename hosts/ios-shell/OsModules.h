@@ -19,6 +19,7 @@ void discard_surface_urls(uint32_t surface_id) noexcept;
 void notify_theme_changed() noexcept;
 void attach_splash_window(void* window) noexcept;
 void notify_splash_first_frame() noexcept;
+void force_hide_splash() noexcept;
 
 }  // namespace nv::ios
 

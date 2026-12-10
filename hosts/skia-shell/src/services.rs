@@ -172,6 +172,7 @@ pub struct SkiaHostServices {
     native_notifications: Option<Arc<NativeNotifications>>,
     native_camera: Option<NativeCamera>,
     camera_frame_hub: Arc<CameraFrameHub>,
+    splash: Arc<SkiaSplashHost>,
     pending_external_frame_wake: Arc<AtomicBool>,
 }
 
@@ -244,6 +245,7 @@ impl SkiaHostServices {
         }
         let _ = nativeview_assets::register_bundle_assets();
         let native_notifications = Arc::new(NativeNotifications::with_event_sink(sink));
+        let splash = Arc::new(SkiaSplashHost::from_env());
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<FilesystemService>(Arc::new(FilesystemService::new(native_fs)))
@@ -254,19 +256,20 @@ impl SkiaHostServices {
             .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&native_notifications))))
             .set::<WebAuthService>(Arc::new(WebAuthService::new(Arc::new(NativeWebAuth::new()))))
             .set::<ShareService>(Arc::new(ShareService::new(Arc::new(NativeShare::new()))))
-            .set::<SplashService>(Arc::new(SplashService::new(Arc::new(SkiaSplashHost::new()))))
+            .set::<SplashService>(Arc::new(SplashService::new(Arc::clone(&splash))))
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
-        let svc = Self::assemble(
+        let svc = Self::assemble_with_splash(
             CoreHostServices::new(), slots, app_scene, cached_env,
             Some(native_clipboard), Some(native_linking), Some(native_notifications),
-            Some(native_camera), camera_frame_hub, true,
+            Some(native_camera), camera_frame_hub, splash, true,
         );
         if let Some(ch) = linking_channel { *svc.linking_channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(ch); }
         svc
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn assemble(
         core: Arc<CoreHostServices>, slots: ServiceSlots, app_scene: Arc<HostAppScene>,
@@ -275,7 +278,24 @@ impl SkiaHostServices {
         native_notifications: Option<Arc<NativeNotifications>>, native_camera: Option<NativeCamera>,
         camera_frame_hub: Arc<CameraFrameHub>, register_ops: bool,
     ) -> Arc<Self> {
+        Self::assemble_with_splash(
+            core, slots, app_scene, cached_env, native_clipboard, native_linking,
+            native_notifications, native_camera, camera_frame_hub,
+            Arc::new(SkiaSplashHost::new()), register_ops,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble_with_splash(
+        core: Arc<CoreHostServices>, slots: ServiceSlots, app_scene: Arc<HostAppScene>,
+        cached_env: Arc<SkiaSystemEnvBackend>, native_clipboard: Option<Arc<NativeClipboard>>,
+        native_linking: Option<Arc<NativeLinking>>,
+        native_notifications: Option<Arc<NativeNotifications>>, native_camera: Option<NativeCamera>,
+        camera_frame_hub: Arc<CameraFrameHub>, splash: Arc<SkiaSplashHost>, register_ops: bool,
+    ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+        splash.set_dark_mode(initial_theme.color_scheme == Some(ColorScheme::Dark));
+        splash.set_reduced_motion(initial_theme.reduced_motion);
         let initial_locale = cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()).clone();
         SystemEnvBridge::publish_theme_snapshot(core.typed_events(), initial_theme);
         SystemEnvBridge::publish_locale_snapshot(core.typed_events(), initial_locale.clone());
@@ -288,7 +308,7 @@ impl SkiaHostServices {
         Arc::new(Self {
             core, #[cfg(test)] slots, _direct_ops: direct_ops, app_scene, cached_env,
             native_clipboard, native_linking, linking_channel: Mutex::new(None),
-            native_notifications, native_camera, camera_frame_hub,
+            native_notifications, native_camera, camera_frame_hub, splash,
             pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -319,6 +339,8 @@ impl SkiaHostServices {
             g.color_scheme = Some(winit_theme_to_color_scheme(theme));
             (*g, *g != prev)
         };
+        self.splash.set_dark_mode(updated.color_scheme == Some(ColorScheme::Dark));
+        self.splash.set_reduced_motion(updated.reduced_motion);
         SystemEnvBridge::publish_theme_snapshot(self.core.typed_events(), updated);
         (updated, changed)
     }
@@ -367,7 +389,9 @@ impl DesktopHostBridge for SkiaHostServices {
         let _ = register_camera_skia(backend.table_registry_mut(), Arc::clone(&self.camera_frame_hub));
     }
 
-    fn create_debug_overlay(&self) -> Box<dyn DebugOverlayHost> { Box::new(SkiaInspectorOverlay::new()) }
+    fn create_debug_overlay(&self) -> Box<dyn DebugOverlayHost> {
+        Box::new(SkiaInspectorOverlay::with_splash(Arc::clone(&self.splash)))
+    }
 
     fn create_text_exchange(&self) -> Box<dyn TextExchange> {
         match &self.native_clipboard {
@@ -496,6 +520,8 @@ impl DesktopHostBridge for SkiaHostServices {
             if !merge_os_theme(&mut g, os) { return false; }
             *g
         };
+        self.splash.set_dark_mode(updated.color_scheme == Some(ColorScheme::Dark));
+        self.splash.set_reduced_motion(updated.reduced_motion);
         SystemEnvBridge::publish_theme_snapshot(self.core.typed_events(), updated);
         true
     }
