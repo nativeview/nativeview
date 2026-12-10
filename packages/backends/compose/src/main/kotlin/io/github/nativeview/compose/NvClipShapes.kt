@@ -6,10 +6,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
@@ -17,7 +14,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.Shape
@@ -50,53 +46,19 @@ internal fun nvCornerShapePx(radiusDp: Float, continuous: Boolean, density: Floa
     }
 }
 
-internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Shape = GenericShape { size, _ ->
-    val w = size.width
-    val h = size.height
-    if (w <= 0f || h <= 0f) return@GenericShape
-    when (shape.kind) {
-        ClipGeometry.ClipShape.KIND_INSET -> {
-            val ir = shape.resolveInsetRect(w, h, density)
-            if (ir != null) {
-                if (ir.radius > 0f) addRoundRect(RoundRect(ir.x, ir.y, ir.x + ir.w, ir.y + ir.h, CornerRadius(ir.radius, ir.radius)))
-                else addRect(Rect(ir.x, ir.y, ir.x + ir.w, ir.y + ir.h))
-            }
-        }
-        ClipGeometry.ClipShape.KIND_CIRCLE -> {
-            val rad = ClipGeometry.ClipShape.resolveCircleRadiusPx(shape.c, w, h)
-            if (rad > 0f) {
-                val cx = shape.a * w; val cy = shape.b * h
-                addOval(Rect(cx - rad, cy - rad, cx + rad, cy + rad))
-            }
-        }
-        ClipGeometry.ClipShape.KIND_ELLIPSE -> {
-            val rx = maxOf(0f, shape.c * w); val ry = maxOf(0f, shape.d * h)
-            if (rx > 0f && ry > 0f) {
-                val cx = shape.a * w; val cy = shape.b * h
-                addOval(Rect(cx - rx, cy - ry, cx + rx, cy + ry))
-            }
-        }
-        ClipGeometry.ClipShape.KIND_POLYGON -> {
-            fillType = PathFillType.EvenOdd
-            val pts = shape.points
-            if (pts != null && pts.size >= 6) {
-                moveTo(pts[0] * w, pts[1] * h)
-                var k = 2
-                while (k + 1 < pts.size) { lineTo(pts[k] * w, pts[k + 1] * h); k += 2 }
-                close()
-            }
-        }
-    }
+/** `Visual::clip_path` (`nv.res.box_shape`) as an even-odd Compose [Shape] at `density`. */
+internal fun nvClipPathShape(shape: NvBoxShape, density: Float): Shape = GenericShape { size, _ ->
+    nvBuildBoxShapePath(this, shape.bytes, 0f, 0f, size.width, size.height, 0f, density)
 }
 
 /** Click handler that gates native taps against active `clip-path` and `border_shape` without consuming outside hits. */
 internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float, onClick: () -> Unit): Modifier {
     if (!visible || node.pointerEventsNone || !node.pressable) return this
-    val clip = node.box.clipPath?.takeIf { it.isActive() }
+    val clip = node.box.clipPath
     val borderShape = node.box.borderShape
     if (clip == null && borderShape == null) return clickable(onClick = onClick)
     fun hits(x: Float, y: Float, w: Float, h: Float): Boolean {
-        if (clip != null && !clip.containsPoint(x, y, w, h, density)) return false
+        if (clip != null && !BoxShapeNative.containsPointScaled(clip.bytes, x, y, w, h, density)) return false
         if (borderShape != null && !BoxShapeNative.containsPointScaled(borderShape.bytes, x, y, w, h, density)) return false
         return true
     }

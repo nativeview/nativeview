@@ -1,14 +1,11 @@
 //! Thin Skia GPU/CPU shape helpers delegating pure geometry to `nativeview_tables`:
-//! continuous G2 squircle `Path`s, unified `BoxShape` fill/border/outline/shadow/clip,
-//! CSS `clip-path` shapes, and `DstIn` scroll fading-edge masks.
+//! continuous G2 squircle `Path`s, unified `BoxShape` fill/border/outline/shadow and
+//! `clip-path` / `border-shape` clips, and `DstIn` scroll fading-edge masks.
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_tables::clip::{
-    ClipShape, PathVerb, emit_continuous_rrect, resolve_circle_radius_px,
-};
 use nativeview_tables::paint::BackgroundFill;
-use nativeview_tables::shape::{BoxShape, emit_box_shape};
+use nativeview_tables::shape::{BoxShape, PathVerb, emit_box_shape, emit_continuous_rrect};
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, fading_edge_mask_stops};
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,
@@ -16,7 +13,7 @@ use skia_safe::gradient::{
 use skia_safe::paint::Join;
 use skia_safe::{
     path_utils, BlendMode, Canvas, ClipOp, Color4f, Paint, PaintStyle, Path, PathBuilder,
-    PathFillType, PathOp, Point, RRect, Rect, TileMode,
+    PathFillType, PathOp, Point, Rect, TileMode,
 };
 
 use crate::gpu::renderer_cache::SkiaRendererCaches;
@@ -63,7 +60,8 @@ pub(crate) fn build_box_shape_path(rect: LayoutRect, shape: &BoxShape, inset_px:
     }
     let is_path = matches!(shape, BoxShape::Path(_));
     let emit_inset = if is_path { 0.0 } else { inset_px };
-    let mut pb = PathBuilder::new();
+    // EvenOdd matches the geometry kernel's hit-testing and the web `evenodd` output.
+    let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
     emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, emit_inset, |verb| {
         feed_path_verb(&mut pb, verb);
     });
@@ -300,13 +298,9 @@ pub(crate) fn draw_shadow_shape(
     paint.set_mask_filter(None);
 }
 
-/// Clips `canvas` to a `Visual::border_shape` overflow region inset by `border_width`.
-pub(crate) fn apply_border_shape_clip(
-    canvas: &Canvas,
-    rect: LayoutRect,
-    shape: &BoxShape,
-    border_width: f32,
-) {
+/// Clips `canvas` to `shape` anchored at `rect` and inset along its normals by `inset_px`:
+/// `0` for `Visual::clip_path`, `border_width` for a `Visual::border_shape` overflow clip.
+pub(crate) fn apply_box_shape_clip(canvas: &Canvas, rect: LayoutRect, shape: &BoxShape, inset_px: f32) {
     if shape.is_none() {
         return;
     }
@@ -314,11 +308,7 @@ pub(crate) fn apply_border_shape_clip(
         canvas.clip_rect(Rect::from_xywh(0.0, 0.0, 0.0, 0.0), ClipOp::Intersect, false);
         return;
     }
-    let inset = if border_width.is_finite() {
-        border_width.max(0.0)
-    } else {
-        0.0
-    };
+    let inset = if inset_px.is_finite() { inset_px.max(0.0) } else { 0.0 };
     let path = build_box_shape_path(rect, shape, inset);
     if path.is_empty() {
         canvas.clip_rect(Rect::from_xywh(0.0, 0.0, 0.0, 0.0), ClipOp::Intersect, false);
@@ -395,63 +385,6 @@ pub(crate) fn draw_border_rrect_curved(
         append_continuous_rrect(&mut pb, inner, inner_r);
     }
     canvas.draw_path(&pb.detach(), paint);
-}
-
-/// Clips `canvas` to a CSS `clip-path` basic shape anchored at `rect`.
-pub(crate) fn apply_clip_path(canvas: &Canvas, rect: LayoutRect, shape: &ClipShape) {
-    if shape.is_none() {
-        return;
-    }
-    if !rect_is_valid(rect) {
-        canvas.clip_rect(Rect::from_xywh(0.0, 0.0, 0.0, 0.0), ClipOp::Intersect, false);
-        return;
-    }
-    match shape {
-        ClipShape::None => {}
-        ClipShape::Inset { top, right, bottom, left, radius } => {
-            let x0 = rect.x + left;
-            let y0 = rect.y + top;
-            let w = (rect.width - left - right).max(0.0);
-            let h = (rect.height - top - bottom).max(0.0);
-            let sk = Rect::from_xywh(x0, y0, w, h);
-            let r = safe_radius(*radius).min(w * 0.5).min(h * 0.5);
-            if r > 0.01 {
-                canvas.clip_rrect(RRect::new_rect_xy(sk, r, r), ClipOp::Intersect, true);
-            } else {
-                canvas.clip_rect(sk, ClipOp::Intersect, true);
-            }
-        }
-        ClipShape::Circle { cx, cy, radius } => {
-            let r = resolve_circle_radius_px(rect.width, rect.height, *radius);
-            let mut pb = PathBuilder::new();
-            if r > 0.0 {
-                pb.add_circle((rect.x + cx * rect.width, rect.y + cy * rect.height), r, None);
-            }
-            canvas.clip_path(&pb.detach(), ClipOp::Intersect, true);
-        }
-        ClipShape::Ellipse { cx, cy, rx, ry } => {
-            let rx_px = (rx * rect.width).max(0.0);
-            let ry_px = (ry * rect.height).max(0.0);
-            let mut pb = PathBuilder::new();
-            if rx_px > 0.0 && ry_px > 0.0 {
-                let c_x = rect.x + cx * rect.width;
-                let c_y = rect.y + cy * rect.height;
-                pb.add_oval(Rect::from_xywh(c_x - rx_px, c_y - ry_px, rx_px * 2.0, ry_px * 2.0), None, None);
-            }
-            canvas.clip_path(&pb.detach(), ClipOp::Intersect, true);
-        }
-        ClipShape::Polygon(pts) => {
-            let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
-            if let Some(&(x0, y0)) = pts.first() {
-                pb.move_to((rect.x + x0 * rect.width, rect.y + y0 * rect.height));
-                for &(px, py) in &pts[1..] {
-                    pb.line_to((rect.x + px * rect.width, rect.y + py * rect.height));
-                }
-                pb.close();
-            }
-            canvas.clip_path(&pb.detach(), ClipOp::Intersect, true);
-        }
-    }
 }
 
 /// Draws a zero-Rust-alloc `BlendMode::DstIn` alpha fade mask for active scroll fading edges.

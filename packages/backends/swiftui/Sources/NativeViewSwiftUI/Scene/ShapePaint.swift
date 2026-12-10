@@ -8,7 +8,11 @@ import SwiftUI
 /// fills, concave-safe inner borders, and offset focus outlines via `NvBoxShape`.
 internal enum NvShapePaint {
     static func resolveBorderShapeBytes(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> [UInt8]? {
-        let resId = t.borderShapeResourceId(i)
+        resolveBoxShapeBytes(t.borderShapeResourceId(i), t, store: store)
+    }
+
+    /// Active `nv.res.box_shape` bytes of resource `resId` (`Visual::clip_path` or `border_shape`).
+    static func resolveBoxShapeBytes(_ resId: UInt32, _ t: NvRuntimeTables, store: NvSceneStore) -> [UInt8]? {
         guard resId != 0,
               let bytes = store.flatResource(resId, kind: NvBoxShape.resourceKind, in: t.scene),
               NvBoxShape.isActive(bytes)

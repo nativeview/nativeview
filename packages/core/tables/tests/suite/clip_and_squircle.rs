@@ -1,8 +1,8 @@
-use nativeview_store::{FlatResource, NodeStore, ValidatedWords};
+use nativeview_store::NodeStore;
 use nativeview_tables::{
-    CONTINUOUS_CORNER_EXTENSION, ClipShape, ClipShapeRes, ContinuousCornerParams, CornerCurve,
+    BoxShape, BoxShapeRes, CONTINUOUS_CORNER_EXTENSION, ContinuousCornerParams, CornerCurve,
     Overflow, PathVerb, compute_fading_edge_extents, emit_continuous_rrect,
-    fading_edge_mask_stops,
+    fading_edge_mask_stops, pct, px,
 };
 use nativeview_tables::tables::{Scroll, Visual, register_core_tables};
 use nativeview_test_support::count_allocs;
@@ -75,44 +75,39 @@ fn continuous_corner_geometry_is_g2_symmetric_bounded_and_zero_alloc() {
 }
 
 #[test]
-fn clip_shape_contains_point_wire_validation_and_css() {
+fn clip_path_box_shape_contains_point_and_visual_roundtrip() {
     register_core_tables();
-    let inset = ClipShape::inset(10.0, 20.0, 10.0, 20.0, 12.0);
+    let inset = BoxShape::inset(10.0, 20.0, 10.0, 20.0, 12.0);
     assert!(inset.contains_point(50.0, 50.0, 100.0, 100.0));
     assert!(!inset.contains_point(10.0, 50.0, 100.0, 100.0));
     assert!(!inset.contains_point(21.0, 11.0, 100.0, 100.0), "outside rounded corner");
-    assert_eq!(inset.to_css(), "inset(10px 20px 10px 20px round 12px)");
 
-    let circle = ClipShape::circle(0.5, 0.5, 0.5);
+    let circle = BoxShape::circle(pct(50.0), pct(50.0), pct(50.0));
     assert!(circle.contains_point(50.0, 50.0, 100.0, 100.0));
     assert!(circle.contains_point(99.0, 50.0, 100.0, 100.0));
     assert!(!circle.contains_point(5.0, 5.0, 100.0, 100.0), "corner outside inscribed circle");
-    assert_eq!(circle.to_css(), "circle(50% at 50% 50%)");
 
-    let ellipse = ClipShape::ellipse(0.5, 0.5, 0.5, 0.25);
+    let ellipse = BoxShape::ellipse(pct(50.0), pct(50.0), pct(50.0), pct(25.0));
     assert!(ellipse.contains_point(50.0, 50.0, 200.0, 100.0));
     assert!(ellipse.contains_point(190.0, 50.0, 200.0, 100.0));
     assert!(!ellipse.contains_point(100.0, 10.0, 200.0, 100.0));
-    assert_eq!(ellipse.to_css(), "ellipse(50% 25% at 50% 50%)");
 
-    let tri = ClipShape::polygon([(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+    let tri = BoxShape::polygon([(pct(50.0), px(0.0)), (pct(100.0), pct(100.0)), (px(0.0), pct(100.0))]);
     assert!(tri.contains_point(50.0, 60.0, 100.0, 100.0));
     assert!(!tri.contains_point(10.0, 10.0, 100.0, 100.0));
-    assert_eq!(tri.to_css(), "polygon(evenodd, 50% 0%, 100% 100%, 0% 100%)");
 
     // Self-intersecting 5-point star uses EvenOdd fill rule (center hole excluded).
-    let star = ClipShape::polygon([
-        (0.5, 0.0),
-        (0.8, 1.0),
-        (0.0, 0.38),
-        (1.0, 0.38),
-        (0.2, 1.0),
+    let star = BoxShape::polygon([
+        (pct(50.0), pct(0.0)),
+        (pct(80.0), pct(100.0)),
+        (pct(0.0), pct(38.0)),
+        (pct(100.0), pct(38.0)),
+        (pct(20.0), pct(100.0)),
     ]);
     assert!(!star.contains_point(50.0, 52.0, 100.0, 100.0), "star center must be excluded under evenodd");
     assert!(star.contains_point(50.0, 20.0, 100.0, 100.0), "star top point must be included");
-    assert!(star.to_css().starts_with("polygon(evenodd, "));
 
-    // FlatResource roundtrip + zero-alloc view hit-testing.
+    // `Visual::clip_path` stores `nv.res.box_shape` + zero-alloc view hit-testing.
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let node = tx.create();
@@ -120,7 +115,7 @@ fn clip_shape_contains_point_wire_validation_and_css() {
         .corner_curve(CornerCurve::Continuous)
         .overflow_x(Overflow::Clip)
         .overflow_y(Overflow::Clip)
-        .clip_path(Some(&ClipShapeRes(circle.clone())));
+        .clip_path(Some(&BoxShapeRes(circle.clone())));
     tx.edit::<Scroll>(node).fading_edge_length(24.0);
     let mut changes = nativeview_store::ChangeSet::default();
     tx.commit_into(&mut changes);
@@ -130,27 +125,16 @@ fn clip_shape_contains_point_wire_validation_and_css() {
     assert_eq!(v.overflow_x(), Overflow::Clip);
     let rid = v.clip_path();
     let (hit, allocs) = count_allocs(|| {
-        let view = store.resource::<ClipShapeRes>(rid).unwrap();
+        let view = store.resource::<BoxShapeRes>(rid).unwrap();
         (
             view.contains_point(50.0, 50.0, 100.0, 100.0),
             view.contains_point(2.0, 2.0, 100.0, 100.0),
         )
     });
-    assert_eq!(allocs, 0, "clip_shape_view_contains_point must be zero-alloc");
+    assert_eq!(allocs, 0, "clip_path BoxShapeView::contains_point must be zero-alloc");
     assert_eq!(hit, (true, false));
+    assert_eq!(store.resource::<BoxShapeRes>(rid).map(|v| v.to_owned()), Some(circle));
     assert_eq!(store.row::<Scroll>(node).fading_edge_length(), 24.0);
-
-    // Reject malformed payloads.
-    assert!(!ClipShapeRes::validate(&[]));
-    assert!(!ClipShapeRes::validate(&[99]));
-    assert!(!ClipShapeRes::validate(&[1, 0, 0, 0, 0, (-1.0f32).to_bits()]));
-    assert!(!ClipShapeRes::validate(&[2, f32::NAN.to_bits(), 0, 0]));
-    assert!(!ClipShapeRes::validate(&[3, 0, 0, (-0.1f32).to_bits(), 0]));
-    assert!(!ClipShapeRes::validate(&[4, 1, f32::INFINITY.to_bits(), 0]));
-    let mut words = Vec::new();
-    assert!(ClipShapeRes(tri.clone()).write_words(&mut words));
-    let vw = ValidatedWords::<ClipShapeRes>::try_new(&words).unwrap();
-    assert_eq!(ClipShapeRes::view(vw).to_owned(), tri);
 }
 
 #[test]

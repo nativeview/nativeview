@@ -128,7 +128,7 @@ struct WinNodeVisual {
   std::optional<uint32_t> background_solid_override;
   std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial `background_fill`
   std::vector<host::BoxShadow> shadows;
-  std::optional<host::ClipShape> clip_path;
+  std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
   TextPaint text_style;
@@ -183,6 +183,7 @@ struct WinNodeVisual {
   [[nodiscard]] bool clips() const noexcept {
     return scrollable() || visual.overflow_x != NV_OVERFLOW_VISIBLE || visual.overflow_y != NV_OVERFLOW_VISIBLE;
   }
+  [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
 };
 

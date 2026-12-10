@@ -238,29 +238,15 @@ final class NvSceneTree {
     return Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k));
   }
 
-  bool _clipPathContains(int index, Rect rect, Offset localPoint) {
-    final res = resources;
-    if (res == null) return true;
-    final vr = s.rowOf(visual, index);
-    if (vr < 0) return true;
-    final id = visual!.resource(vr, VisualTable.clipPath);
-    if (id == 0) return true;
-    final bytes = res.payload(id, expectedKind: VisualTable.clipPathResourceKind);
-    final shape = bytes == null ? null : NvClipShapeView.tryDecode(bytes);
-    if (shape == null || !shape.isActive) return true;
-    return shape.containsPoint(localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
-  }
-
-  bool _borderShapeContains(int index, Rect rect, Offset localPoint) {
+  /// `true` when no active `nv.res.box_shape` in `Visual` column [col] (`clipPath` /
+  /// `borderShape`) is attached to [index] or [localPoint] lies inside it.
+  bool _boxShapeContains(int index, FieldSpec col, Rect rect, Offset localPoint) {
     final res = resources;
     final resolver = boxShapes;
     if (res == null || resolver == null) return true;
     final vr = s.rowOf(visual, index);
-    if (vr < 0) return true;
-    final id = visual!.resource(vr, VisualTable.borderShape);
-    if (id == 0) return true;
-    final bytes = res.payload(id, expectedKind: VisualTable.borderShapeResourceKind);
-    if (bytes == null || !nvBoxShapeBytesActive(bytes)) return true;
+    final bytes = vr < 0 ? null : nvVisualBoxShapeBytes(res, visual!, vr, col);
+    if (bytes == null) return true;
     return resolver.containsPoint(bytes, localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
   }
 
@@ -271,10 +257,10 @@ final class NvSceneTree {
     final rect = rectOf(index).shift(-shift);
     final tr = s.rowOf(transform, index);
     final localPoint = tr >= 0 ? nvInverseTransformPoint(transform!, tr, rect, point) : point;
-    if (localPoint == null || !_clipPathContains(index, rect, localPoint)) {
+    if (localPoint == null || !_boxShapeContains(index, VisualTable.clipPath, rect, localPoint)) {
       return null;
     }
-    final inside = rect.contains(localPoint) && _borderShapeContains(index, rect, localPoint);
+    final inside = rect.contains(localPoint) && _boxShapeContains(index, VisualTable.borderShape, rect, localPoint);
     if (!inside && clipsChildren(index)) {
       return null;
     }

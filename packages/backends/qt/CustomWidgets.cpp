@@ -91,7 +91,7 @@ void NvQtNodeWidget::set_visual(const BoxVisual& visual, const QRectF& content_b
   NodePaint& n = paint_;
   if (visual == n.visual && content_box == n.content_box && clip_rounded == n.clip_rounded) return;
   const bool mask_changed = clip_rounded != n.clip_rounded || visual.radius != n.visual.radius ||
-                            visual.corner_curve != n.visual.corner_curve || visual.clip_path != n.visual.clip_path ||
+                            visual.corner_curve != n.visual.corner_curve || visual.clip_path_bytes != n.visual.clip_path_bytes ||
                             visual.border_shape_bytes != n.visual.border_shape_bytes;
   n.visual = visual;
   n.content_box = content_box;
@@ -120,15 +120,15 @@ QAccessibleInterface* NvQtNodeWidget::active_descendant_interface() const {
 }
 
 void NvQtNodeWidget::update_mask() {
-  const bool has_clip = paint_.visual.clip_path && paint_.visual.clip_path->active();
+  const bool has_clip = paint_.visual.has_clip_path();
   const bool has_shape = paint_.clip_rounded && paint_.visual.has_border_shape();
   const bool has_round = !has_shape && paint_.clip_rounded && paint_.visual.radius > 0.0;
   if ((has_clip || has_shape || has_round) && width() > 0 && height() > 0) {
     const QRectF r(rect());
     QPainterPath p = has_shape   ? box_shape_path(r, paint_.visual.border_shape_bytes, 0.0f)
                      : has_round ? rounded_path(r, paint_.visual.radius, paint_.visual.corner_curve)
-                                 : clip_shape_path(r, *paint_.visual.clip_path);
-    if ((has_shape || has_round) && has_clip) p = p.intersected(clip_shape_path(r, *paint_.visual.clip_path));
+                                 : box_shape_path(r, paint_.visual.clip_path_bytes);
+    if ((has_shape || has_round) && has_clip) p = p.intersected(box_shape_path(r, paint_.visual.clip_path_bytes));
     QRegion region;
     for (const QPolygonF& poly : p.toFillPolygons()) region += QRegion(poly.toPolygon(), p.fillRule());
     setMask(region);
@@ -139,7 +139,7 @@ void NvQtNodeWidget::update_mask() {
 
 void NvQtNodeWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
-  if (paint_.clip_rounded || (paint_.visual.clip_path && paint_.visual.clip_path->active()) ||
+  if (paint_.clip_rounded || (paint_.visual.has_clip_path()) ||
       paint_.visual.has_border_shape()) {
     update_mask();
   }
@@ -159,8 +159,8 @@ void NvQtNodeWidget::mousePressEvent(QMouseEvent* event) {
   const float py = static_cast<float>(event->position().y());
   const float w = static_cast<float>(width());
   const float h = static_cast<float>(height());
-  if ((paint_.visual.clip_path && paint_.visual.clip_path->active() &&
-       !host::clip_shape_contains_point(*paint_.visual.clip_path, px, py, w, h)) ||
+  if ((paint_.visual.has_clip_path() &&
+       !host::box_shape_contains_point(paint_.visual.clip_path_bytes, px, py, w, h)) ||
       (paint_.visual.has_border_shape() &&
        !host::box_shape_contains_point(paint_.visual.border_shape_bytes, px, py, w, h))) {
     event->ignore();

@@ -5,7 +5,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nativeview_tables::tables::{
     CornerCurve, Layout, Overflow, Scroll, ScrollAxes, Visual, register_core_tables,
 };
-use nativeview_tables::{ClipShape, ClipShapeRes};
+use nativeview_tables::{BoxShape, BoxShapeRes, pct};
 
 #[test]
 fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
@@ -24,7 +24,7 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         .corner_curve(CornerCurve::Continuous)
         .overflow_x(Overflow::Clip)
         .overflow_y(Overflow::Clip)
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
     // `CornerCurve::Continuous` without base `border_radius` still emits `corner-shape:squircle;`
     // so `:hover` / `@media` rules adding `border_radius` inherit squircle corners.
@@ -34,10 +34,10 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         .height(Length::points(60.0));
     tx.edit::<Visual>(squircle_only)
         .corner_curve(CornerCurve::Continuous)
-        .clip_path(Some(&ClipShapeRes(ClipShape::polygon([
-            (0.5, 0.0),
-            (1.0, 1.0),
-            (0.0, 1.0),
+        .clip_path(Some(&BoxShapeRes(BoxShape::polygon([
+            (pct(50.0), pct(0.0)),
+            (pct(100.0), pct(100.0)),
+            (pct(0.0), pct(100.0)),
         ]))));
 
     let scroller = tx.create();
@@ -67,7 +67,7 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("clip-path:polygon(evenodd, 50% 0%, 100% 100%, 0% 100%);"),
+        ssr.style_css.contains("clip-path:polygon(evenodd, 50% 0px, 100% 100%, 0px 100%);"),
         "expected evenodd polygon clip-path in CSS:\n{}",
         ssr.style_css
     );
@@ -130,4 +130,53 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         css_off.contains("--nv-fe:0px;mask-image:none;-webkit-mask-image:none;"),
         "expected clearing Scroll::FADING_EDGE_LENGTH in patch CSS, got: {css_off}"
     );
+}
+
+/// `Visual::clip_path` shapes CSS `clip-path` cannot paint exactly get the pixel-fitted overlay:
+/// rounded polygon vertices always, `shape()` geometry only without `clip-path: shape()` support.
+#[test]
+fn clip_path_overlay_only_for_shapes_css_cannot_paint_exactly() {
+    use nativeview_backend_web::css::{SUPPORTS_CLIP_PATH_SHAPE, needs_wasm_clip_path_overlay};
+    use nativeview_store::{FlatResource, ValidatedWords};
+    use nativeview_tables::{CornerSpec, ShapeCmd, px};
+
+    let needs = |shape: BoxShape, shape_fn_supported: bool| {
+        let mut words = Vec::new();
+        assert!(BoxShapeRes(shape).write_words(&mut words));
+        let view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&words).unwrap());
+        let mut asked = None;
+        let out = needs_wasm_clip_path_overlay(view, |cond| {
+            asked = Some(cond);
+            shape_fn_supported
+        });
+        if let Some(cond) = asked {
+            assert_eq!(cond, SUPPORTS_CLIP_PATH_SHAPE);
+        }
+        out
+    };
+    let tri = || BoxShape::polygon([(pct(50.0), pct(0.0)), (pct(100.0), pct(100.0)), (pct(0.0), pct(100.0))]);
+    // Exact basic shapes never need the overlay.
+    for exact in [
+        BoxShape::None,
+        BoxShape::Capsule,
+        BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)),
+        BoxShape::ellipse(pct(50.0), pct(50.0), pct(50.0), pct(25.0)),
+        BoxShape::inset(4.0, 8.0, 4.0, 8.0, 10.0),
+        BoxShape::rect(12.0),
+        tri(),
+    ] {
+        assert!(!needs(exact.clone(), false), "{exact:?}");
+    }
+    // Rounded polygon vertices: CSS `polygon()` has no rounding.
+    assert!(needs(tri().round(8.0), true));
+    // Custom corners and paths paint through `shape()` where supported.
+    let squircle = BoxShape::squircle(16.0);
+    let scoop_inset = BoxShape::inset(4.0, 4.0, 4.0, 4.0, 0.0).corner(nativeview_tables::Corner::TopLeft, CornerSpec::scoop(10.0));
+    let path = BoxShape::path([ShapeCmd::MoveTo(px(0.0), px(0.0)), ShapeCmd::LineTo(pct(100.0), pct(50.0)), ShapeCmd::Close]);
+    for shaped in [squircle, scoop_inset, path] {
+        assert!(!needs(shaped.clone(), true), "{shaped:?}");
+        assert!(needs(shaped.clone(), false), "{shaped:?}");
+    }
+    // Degenerate shapes never need it.
+    assert!(!needs(BoxShape::path([]), false));
 }

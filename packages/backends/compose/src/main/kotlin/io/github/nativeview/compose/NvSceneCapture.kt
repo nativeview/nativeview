@@ -4,7 +4,6 @@ import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.BoxShapeNative
-import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SceneSemantics
@@ -424,10 +423,7 @@ object NvSceneCapture {
         val clipPath = when {
             clipResId == 0 -> null
             prevBox != null && prevBox.clipPathResId == clipResId && reusable(clipResId) -> prevBox.clipPath
-            else -> resources.resource(clipResId)
-                ?.takeIf { it.kind == ClipGeometry.CLIP_PATH_KIND }
-                ?.let { ClipGeometry.ClipShape.decode(it.bytes) }
-                ?.takeIf { it.isActive() }
+            else -> boxShape(resources, clipResId)
         }
         val bgFillResId = v.u32(r, NvTables.Visual.BACKGROUND_FILL)
         val bgFill = when {
@@ -441,10 +437,7 @@ object NvSceneCapture {
         val borderShape = when {
             borderShapeResId == 0 -> null
             prevBox != null && prevBox.borderShapeResId == borderShapeResId && reusable(borderShapeResId) -> prevBox.borderShape
-            else -> resources.resource(borderShapeResId)
-                ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
-                ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
-                ?.let(::NvBoxShape)
+            else -> boxShape(resources, borderShapeResId)
         }
         val boxShadowsResId = v.u32(r, NvTables.Visual.BOX_SHADOWS)
         val boxShadows = when {
@@ -538,3 +531,10 @@ object NvSceneCapture {
         )
     }
 }
+
+/** Active `nv.res.box_shape` resource [resId] (`Visual::clip_path` or `border_shape`), or `null`. */
+private fun boxShape(resources: NvResourceLookup, resId: Int): NvBoxShape? =
+    resources.resource(resId)
+        ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
+        ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
+        ?.let(::NvBoxShape)

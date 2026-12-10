@@ -6,7 +6,6 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, TextAlign};
@@ -41,7 +40,7 @@ pub enum PaintOp {
         /// World-space reference border box.
         rect: LayoutRect,
         /// Resolved clip-path basic shape.
-        shape: ClipShape,
+        shape: BoxShape,
     },
     /// Pops the most recently pushed `clip-path` clip.
     PopClipPath,

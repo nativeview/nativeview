@@ -11,7 +11,6 @@ import android.widget.FrameLayout;
 import io.github.nativeview.android.internal.NvBoxShapeDrawable;
 import io.github.nativeview.android.internal.NvBoxViews;
 import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.ClipGeometry;
 
 import java.util.Arrays;
 
@@ -63,7 +62,7 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
 
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-    @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+    @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
     /**
      * Children never clip to this view (overflow stays visible), so like {@code BoxFrameLayout} with
      * visible overflow a down goes to children first, also to one tucked into a concave

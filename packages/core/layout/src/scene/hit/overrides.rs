@@ -4,7 +4,7 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
-use nativeview_tables::clip::ClipShape;
+use nativeview_tables::BoxShape;
 use nativeview_tables::transform::Transform2D;
 
 use super::super::stacking::StackingOverrides;
@@ -99,9 +99,9 @@ pub(crate) fn clip_override_shape<O: HitOverrides + ?Sized>(
     id: NodeId,
     width: f32,
     height: f32,
-) -> Option<ClipShape> {
+) -> Option<BoxShape> {
     let (r, radius) = ov.resolve_clip_rect(id).and_then(|(r, radius)| r.sanitized_clip(radius))?;
-    Some(ClipShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height))
+    Some(BoxShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height))
 }
 
 /// [`StackingOverrides`] view of [`HitOverrides`] for plans the scene builds itself.

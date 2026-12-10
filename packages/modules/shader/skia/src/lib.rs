@@ -33,7 +33,7 @@ use nativeview_shader::{
     sanitize_f32,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::clip::{PathVerb, emit_continuous_rrect};
+use nativeview_tables::{PathVerb, emit_continuous_rrect};
 use nativeview_tables::tables::{CornerCurve, Visual};
 use skia_safe::{Data, Paint, PaintStyle, PathBuilder, RRect, Rect};
 

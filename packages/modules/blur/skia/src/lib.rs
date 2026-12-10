@@ -16,7 +16,7 @@ use nativeview_backend_skia::{
 };
 use nativeview_blur::BlurSurface;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
-use nativeview_tables::clip::{PathVerb, emit_continuous_rrect};
+use nativeview_tables::{PathVerb, emit_continuous_rrect};
 use nativeview_tables::tables::{CornerCurve, Visual};
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{

@@ -3,7 +3,6 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transaction};
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::shape::{
@@ -130,9 +129,9 @@ impl TypedStyle {
         self.corner_curve(CornerCurve::Continuous)
     }
 
-    /// Sets a typed CSS `clip-path` basic shape ([`ClipShape`]) with zero string serialization.
+    /// Sets a typed CSS `clip-path` basic shape ([`BoxShape`]) with zero string serialization.
     #[inline]
-    pub fn clip_path(mut self, shape: ClipShape) -> Self {
+    pub fn clip_path(mut self, shape: BoxShape) -> Self {
         self.clip_path = Some(shape);
         self
     }

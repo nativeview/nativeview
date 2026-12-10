@@ -1,30 +1,8 @@
-import 'dart:typed_data';
-
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'check.dart';
 
 void runClipGeometry(Check c) {
-  // NvClipShapeView round-trips every variant and rejects malformed bytes.
-  final inset = NvClipShapeView.tryDecode(encodeClipShapeInset(0.1, 0.2, 0.15, 0.05, 8.0));
-  c.eq(inset?.kind, NvClipShapeKind.inset, 'inset kind');
-  c.closeTo(inset?.radius, 8.0, 1e-4, 'inset radius');
-
-  final circle = NvClipShapeView.tryDecode(encodeClipShapeCircle(0.5, 0.5, 0.4));
-  c.eq(circle?.kind, NvClipShapeKind.circle, 'circle kind');
-  c.closeTo(NvClipShapeView.resolveCircleRadiusPx(0.5, 100, 100), 50.0, 0.01, 'circle radius px');
-
-  final ellipse = NvClipShapeView.tryDecode(encodeClipShapeEllipse(0.5, 0.5, 0.45, 0.25));
-  c.eq(ellipse?.kind, NvClipShapeKind.ellipse, 'ellipse kind');
-
-  final poly = NvClipShapeView.tryDecode(encodeClipShapePolygon([(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]));
-  c.eq(poly?.kind, NvClipShapeKind.polygon, 'polygon kind');
-  c.eq(poly?.pointCount, 3, 'polygon pointCount');
-  c.closeTo(poly?.pointX(0), 0.5, 1e-5, 'polygon pointX(0)');
-
-  c.eq(NvClipShapeView.tryDecode(Uint8List.fromList([1, 2, 3])), null, 'malformed clip shape rejected');
-  c.eq(NvClipShapeView.tryDecode(encodeClipShapeCircle(0.5, 0.5, -1.0)), null, 'negative radius circle rejected');
-
   // nvComputeFadingEdgeExtents & nvFadingEdgeMaskStops match Rust.
   final (s0, e0) = nvComputeFadingEdgeExtents(0, 500, 200, 40);
   c.eq(s0, 0.0, 'fading edge start at top');
@@ -78,20 +56,7 @@ void runClipGeometry(Check c) {
   c.closeTo(cubicPts[2].$4, 39.00717, 1e-4, 'squircle cubic[2].c2y');
   c.closeTo(cubicPts[2].$6, 50.57330, 1e-4, 'squircle cubic[2].y');
 
-  // resolveInsetRect, containsPoint (EvenOdd star + inset), and nvResolveScrollFadingStops.
-  final insetPx = NvClipShapeView.tryDecode(encodeClipShapeInset(10, 20, 10, 20, 12))!;
-  final ir = insetPx.resolveInsetRect(100, 100);
-  c.eq(ir, (x: 20.0, y: 10.0, w: 60.0, h: 80.0, radius: 12.0), 'resolveInsetRect');
-  c.eq(insetPx.resolveInsetRect(30, 100), null, 'collapsed resolveInsetRect is null');
-  c.that(nvClipShapeContainsPoint(insetPx, 50, 50, 100, 100), 'inset contains center');
-  c.that(!nvClipShapeContainsPoint(insetPx, 21, 11, 100, 100), 'inset excludes rounded corner');
-
-  final star = NvClipShapeView.tryDecode(
-    encodeClipShapePolygon([(0.5, 0.0), (0.8, 1.0), (0.0, 0.38), (1.0, 0.38), (0.2, 1.0)]),
-  )!;
-  c.that(!star.containsPoint(50, 52, 100, 100), 'even-odd star excludes center hole');
-  c.that(star.containsPoint(50, 20, 100, 100), 'even-odd star includes top tip');
-
+  // nvResolveScrollFadingStops.
   final both = nvResolveScrollFadingStops(
     scrollX: 100,
     scrollY: 0,

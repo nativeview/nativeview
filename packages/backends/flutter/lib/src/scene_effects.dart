@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
+import 'scene_tree.dart' show NvSceneResources;
 
 /// 2D affine surface matrix `[a, b, c, d, tx, ty]` (`x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`).
 typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double ty});
@@ -97,6 +98,15 @@ Path nvBoxPath(Rect rect, double radius, bool continuous) {
   return p;
 }
 
+/// Active `nv.res.box_shape` bytes of `Visual` resource column [col] (`VisualTable.clipPath` or
+/// `VisualTable.borderShape`; both share the kind) at table row [row], or `null`.
+Uint8List? nvVisualBoxShapeBytes(NvSceneResources res, TableReader visual, int row, FieldSpec col) {
+  final id = visual.resource(row, col);
+  if (id == 0) return null;
+  final bytes = res.payload(id, expectedKind: VisualTable.borderShapeResourceKind);
+  return bytes != null && nvBoxShapeBytesActive(bytes) ? bytes : null;
+}
+
 /// Builds a [Path] from flat `nv.res.box_shape` bytes via the single-source [NvBoxShapeResolver],
 /// or returns `null` when inactive/invalid or empty.
 Path? nvBoxShapePath(NvBoxShapeResolver? resolver, Uint8List bytes, Rect rect, {double insetPx = 0.0}) {
@@ -172,45 +182,6 @@ final class _ShapeKey {
     }
     return true;
   }
-}
-
-/// Builds a [Path] for decoded [NvClipShapeView] inside [rect].
-Path nvClipShapePath(Rect rect, NvClipShapeView s) {
-  final p = Path();
-  final w = rect.width, h = rect.height;
-  if (!(w > 0.0) || !(h > 0.0)) return p;
-  switch (s.kind) {
-    case NvClipShapeKind.none:
-      p.addRect(rect);
-    case NvClipShapeKind.inset:
-      final ir = s.resolveInsetRect(w, h);
-      if (ir != null) {
-        final box = Rect.fromLTWH(rect.left + ir.x, rect.top + ir.y, ir.w, ir.h);
-        if (ir.radius > 0.0) {
-          p.addRRect(RRect.fromRectAndRadius(box, Radius.circular(ir.radius)));
-        } else {
-          p.addRect(box);
-        }
-      }
-    case NvClipShapeKind.circle:
-      final rad = NvClipShapeView.resolveCircleRadiusPx(s.c, w, h);
-      if (rad > 0.0) p.addOval(Rect.fromCircle(center: Offset(rect.left + s.a * w, rect.top + s.b * h), radius: rad));
-    case NvClipShapeKind.ellipse:
-      final rx = math.max(0.0, s.c * w), ry = math.max(0.0, s.d * h);
-      if (rx > 0.0 && ry > 0.0) {
-        p.addOval(Rect.fromCenter(center: Offset(rect.left + s.a * w, rect.top + s.b * h), width: rx * 2.0, height: ry * 2.0));
-      }
-    case NvClipShapeKind.polygon:
-      p.fillType = PathFillType.evenOdd;
-      if (s.pointCount >= 3) {
-        p.moveTo(rect.left + s.pointX(0) * w, rect.top + s.pointY(0) * h);
-        for (var i = 1; i < s.pointCount; i++) {
-          p.lineTo(rect.left + s.pointX(i) * w, rect.top + s.pointY(i) * h);
-        }
-        p.close();
-      }
-  }
-  return p;
 }
 
 /// Builds a linear alpha-mask [ui.Shader] from [stops] spanning [p0] to [p1].

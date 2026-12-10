@@ -78,7 +78,6 @@
 
 pub mod a11y_action;
 pub mod client_hints;
-pub mod clip;
 pub mod container;
 pub mod font_variation;
 pub mod interaction;
@@ -98,15 +97,12 @@ pub mod tables;
 pub mod transform;
 pub mod wide_color;
 
-pub use clip::{
-    CONTINUOUS_CORNER_EXTENSION, ClipShape, ClipShapeRes, ClipShapeView, ContinuousCornerParams,
-    PathVerb, PolygonPointsView, emit_continuous_rrect, resolve_circle_radius_px,
-    rrect_contains_point,
-};
 pub use shape::{
-    BoxShape, BoxShapeRes, BoxShapeView, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
-    EdgeNotch, PolyVertex, PolyVerticesView, ShapeCmd, ShapeCmdsView, box_shape_contains_point,
-    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, pct, px,
+    BoxShape, BoxShapeRes, BoxShapeView, CONTINUOUS_CORNER_EXTENSION, Callout,
+    ContinuousCornerParams, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch, PathVerb,
+    PolyVertex, PolyVerticesView, ShapeCmd, ShapeCmdsView, box_shape_contains_point,
+    box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, emit_continuous_rrect, pct,
+    px, rrect_contains_point,
 };
 pub use client_hints::{
     ClientHintsSnapshot, SSR_ACCEPT_CH_HEADER, SSR_CRITICAL_CH_HEADER, SSR_VARY_HEADER,

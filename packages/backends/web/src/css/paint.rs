@@ -3,9 +3,8 @@
 use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
-use nativeview_tables::clip::ClipShapeRes;
+use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_variation::FontVariations;
-use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, ColorSchemeHint, CornerCurve, FontStyle, Interaction,
     InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
@@ -16,7 +15,8 @@ use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use crate::css::box_shape::{
     BoxShapeWebTier, ShapePatchCtx, classify_box_shape_web, write_border_color,
-    write_border_shape_node_decls, write_border_shape_patch_decls, write_custom_border_decls,
+    write_border_shape_node_decls, write_border_shape_patch_decls, write_clip_path_decl,
+    write_custom_border_decls,
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
@@ -172,10 +172,8 @@ pub(super) fn write_patch_corner_and_clip_css(
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {
             out.push_str("clip-path:none;");
-        } else if let Some(shape) = store.resource::<ClipShapeRes>(rid) {
-            out.push_str("clip-path:");
-            shape.write_css(out);
-            out.push(';');
+        } else if let Some(shape) = store.resource::<BoxShapeRes>(rid) {
+            write_clip_path_decl(shape, out);
         }
     }
 }
@@ -209,7 +207,7 @@ pub(super) fn write_visual_and_typography_css(
         }
         let bs = (!v.border_shape().is_none()).then(|| store.resource::<BoxShapeRes>(v.border_shape())).flatten().filter(|s| !s.is_none());
         let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
-        let has_clip = !v.clip_path().is_none() && store.resource::<ClipShapeRes>(v.clip_path()).is_some_and(|s| !s.is_none());
+        let has_clip = !v.clip_path().is_none() && store.resource::<BoxShapeRes>(v.clip_path()).is_some_and(|s| !s.is_none());
         if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
@@ -300,12 +298,10 @@ pub(super) fn write_visual_and_typography_css(
             }
         }
         if !v.clip_path().is_none()
-            && let Some(shape) = store.resource::<ClipShapeRes>(v.clip_path())
+            && let Some(shape) = store.resource::<BoxShapeRes>(v.clip_path())
             && !shape.is_none()
         {
-            out.push_str("clip-path:");
-            shape.write_css(out);
-            out.push(';');
+            write_clip_path_decl(shape, out);
         }
         if !v.box_shadows().is_none()
             && let Some(shadows) = store.resource::<BoxShadows>(v.box_shadows())

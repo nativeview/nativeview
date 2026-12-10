@@ -8,7 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use nativeview_store::{FlatResource, ValidatedWords};
-use nativeview_tables::clip::squircle::PathVerb;
+use nativeview_tables::shape::squircle::PathVerb;
 use nativeview_tables::shape::{
     BoxShapeRes, BoxShapeView, box_shape_view_contains_point, emit_box_shape_view,
 };

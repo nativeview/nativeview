@@ -12,7 +12,7 @@ use nativeview_layout::{
     StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
-use nativeview_tables::clip::ClipShape;
+use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{is_translucent_opacity, TextContent};
 
 use nativeview_compositor::{
@@ -179,7 +179,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
     }
 
-    fn push_clip_path_op(&mut self, rect: LayoutRect, shape: ClipShape) {
+    fn push_clip_path_op(&mut self, rect: LayoutRect, shape: BoxShape) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::PushClipPath { rect, shape });
     }

@@ -104,52 +104,6 @@ void nv_gtk_mask_fixed_class_init(NvGtkMaskFixedClass* klass) {
 void nv_gtk_mask_fixed_init(NvGtkMaskFixed*) {}
 
 #if GTK_CHECK_VERSION(4, 14, 0)
-GskPath* build_clip_gsk_path(const host::ClipShape& cs, float ox, float oy, float fw, float fh) {
-  GskPathBuilder* pb = gsk_path_builder_new();
-  switch (cs.kind) {
-    case host::ClipShape::Kind::Inset:
-      if (const auto ir = host::resolve_inset_rect(cs, fw, fh)) {
-        const graphene_rect_t rect = GRAPHENE_RECT_INIT(ox + ir->x, oy + ir->y, ir->w, ir->h);
-        if (ir->radius > 0.0f) {
-          GskRoundedRect rr;
-          gsk_rounded_rect_init_from_rect(&rr, &rect, ir->radius);
-          gsk_path_builder_add_rounded_rect(pb, &rr);
-        } else {
-          gsk_path_builder_add_rect(pb, &rect);
-        }
-      }
-      break;
-    case host::ClipShape::Kind::Circle: {
-      const float rad = host::resolve_circle_radius_px(cs.c, fw, fh);
-      const graphene_point_t center = GRAPHENE_POINT_INIT(ox + cs.a * fw, oy + cs.b * fh);
-      if (rad > 0.0f) gsk_path_builder_add_circle(pb, &center, rad);
-      break;
-    }
-    case host::ClipShape::Kind::Ellipse: {
-      const float rx = std::max(0.0f, cs.c * fw), ry = std::max(0.0f, cs.d * fh);
-      if (rx > 0.0f && ry > 0.0f) {
-        const graphene_rect_t er = GRAPHENE_RECT_INIT(ox + cs.a * fw - rx, oy + cs.b * fh - ry, rx * 2.0f, ry * 2.0f);
-        const graphene_size_t cr = GRAPHENE_SIZE_INIT(rx, ry);
-        GskRoundedRect rr;
-        gsk_rounded_rect_init(&rr, &er, &cr, &cr, &cr, &cr);
-        gsk_path_builder_add_rounded_rect(pb, &rr);
-      }
-      break;
-    }
-    case host::ClipShape::Kind::Polygon:
-      if (cs.points.size() >= 3u) {
-        gsk_path_builder_move_to(pb, ox + cs.points[0].first * fw, oy + cs.points[0].second * fh);
-        for (size_t i = 1u; i < cs.points.size(); ++i) {
-          gsk_path_builder_line_to(pb, ox + cs.points[i].first * fw, oy + cs.points[i].second * fh);
-        }
-        gsk_path_builder_close(pb);
-      }
-      break;
-    default: break;
-  }
-  return gsk_path_builder_free_to_path(pb);
-}
-
 GskPath* build_squircle_gsk_path(float ox, float oy, float fw, float fh, float radius) {
   GskPathBuilder* pb = gsk_path_builder_new();
   host::emit_continuous_rrect(
@@ -406,7 +360,7 @@ GtkWidget* new_mask_fixed() {
 
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
   const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
-  const bool has_clip_path = v != nullptr && v->clip_path.has_value() && v->clip_path->active();
+  const bool has_clip_path = v != nullptr && host::box_shape_active(v->clip_path_bytes);
   const bool has_box_shape = v != nullptr && host::box_shape_active(v->border_shape_bytes);
   const bool has_squircle =
       !has_box_shape && v != nullptr && v->corner_curve == NV_CORNER_CURVE_CONTINUOUS && v->border_radius > 0.0f;
@@ -424,9 +378,8 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
   int pushed = 0;
 #if GTK_CHECK_VERSION(4, 14, 0)
   if (has_clip_path) {
-    const GskFillRule rule =
-        v->clip_path->kind == host::ClipShape::Kind::Polygon ? GSK_FILL_RULE_EVEN_ODD : GSK_FILL_RULE_WINDING;
-    push_gsk_path_mask(snapshot, build_clip_gsk_path(*v->clip_path, ox, oy, fw, fh), rule, pushed);
+    push_gsk_path_mask(snapshot, build_box_shape_gsk_path(v->clip_path_bytes, ox, oy, fw, fh, 0.0f),
+                       GSK_FILL_RULE_EVEN_ODD, pushed);
   }
 #endif
   if (has_box_shape) {
@@ -489,14 +442,14 @@ bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, doub
   for (GtkWidget* cur = widget; cur != nullptr; cur = gtk_widget_get_parent(cur)) {
     const auto* cv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(cur), kViewKey));
     if (cv == nullptr) continue;
-    const bool has_clip = cv->clip_path.has_value() && cv->clip_path->active();
+    const bool has_clip = host::box_shape_active(cv->clip_path_bytes);
     const bool has_shape = host::box_shape_active(cv->border_shape_bytes);
     if (!has_clip && !has_shape) continue;
     graphene_point_t local = pt;
     if (cur != widget && !gtk_widget_compute_point(widget, cur, &pt, &local)) return false;
     const float w = static_cast<float>(gtk_widget_get_width(cur));
     const float h = static_cast<float>(gtk_widget_get_height(cur));
-    if (has_clip && !host::clip_shape_contains_point(*cv->clip_path, local.x, local.y, w, h)) return false;
+    if (has_clip && !host::box_shape_contains_point(cv->clip_path_bytes, local.x, local.y, w, h)) return false;
     if (has_shape && (cur == widget || cv->clips_overflow) &&
         !host::box_shape_contains_point(cv->border_shape_bytes, local.x, local.y, w, h)) {
       return false;

@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
+import 'src/live_runtime.dart';
 import 'src/support.dart';
 
 const _white = (255, 255, 255, 255);
@@ -52,14 +53,20 @@ List<Layer> _collectLayers(ContainerLayer root) {
 
 void _fill(SceneBuilder b, int node, int color) => b.bits(visualShape, node, VisualTable.background, color);
 
+/// `clip_path` shapes resolve through `libnv_runtime`'s `nv_box_shape_*` kernel.
+late BoxShapeFfiResolver _boxShapes;
+
 Future<Uint8List> _paint(SceneBuilder b, {Map<int, (Key64, Uint8List)> payloads = const <int, (Key64, Uint8List)>{}}) {
   final painter = NvScenePainter();
   final res = InMemorySceneResources(payloads);
-  return rasterize(100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: res));
+  return rasterize(
+    100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero, resources: res, boxShapes: _boxShapes));
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() => _boxShapes = BoxShapeFfiResolver(RuntimeApi.open(runtimeLib('NV_RUNTIME_LIB', 'nv_runtime'))));
+  tearDownAll(() => _boxShapes.dispose());
 
   group('Clip, continuous corners, and fading edges', () {
     test('NvOverflow.clip clips children without marking node scrollable', () async {
@@ -114,7 +121,7 @@ void main() {
       b.bits(visualShape, box, VisualTable.clipPath, 7);
 
       final payloads = <int, (Key64, Uint8List)>{
-        7: (VisualTable.clipPathResourceKind, encodeClipShapeCircle(0.5, 0.5, 0.5)),
+        7: (VisualTable.clipPathResourceKind, encodeBoxShapeCircle(0.5, 0.5, 0.5)),
       };
       final px = await _paint(b, payloads: payloads);
       expect(pixelAt(px, 100, 50, 50), _blue, reason: 'center inside circle clip-path paints');
@@ -130,7 +137,7 @@ void main() {
       b.bits(visualShape, box, VisualTable.clipPath, 8);
 
       final payloads = <int, (Key64, Uint8List)>{
-        8: (VisualTable.clipPathResourceKind, encodeClipShapeInset(10, 20, 15, 5, 0)),
+        8: (VisualTable.clipPathResourceKind, encodeBoxShapeInset(10, 20, 15, 5, 0)),
       };
       final px = await _paint(b, payloads: payloads);
       expect(pixelAt(px, 100, 50, 50), _blue, reason: 'inside logical-pixel inset [5..80, 10..85]');
@@ -178,14 +185,14 @@ void main() {
       b.bits(visualShape, box, VisualTable.clipPath, 9);
 
       final payloads = <int, (Key64, Uint8List)>{
-        9: (VisualTable.clipPathResourceKind, encodeClipShapePolygon(star)),
+        9: (VisualTable.clipPathResourceKind, encodeBoxShapePolygon(star)),
       };
       final px = await _paint(b, payloads: payloads);
       expect(pixelAt(px, 100, 50, 50), _white, reason: 'EvenOdd star center hole is clipped out');
       expect(pixelAt(px, 100, 50, 18), _blue, reason: 'EvenOdd star top arm stays filled');
 
       final res = InMemorySceneResources(payloads);
-      final tree = NvSceneTree(b.build(), resources: res);
+      final tree = NvSceneTree(b.build(), resources: res, boxShapes: _boxShapes);
       final boxIdx = tree.s.indexOf(box);
       final rootIdx = tree.s.indexOf(root);
       expect(tree.deepestAt(const Offset(50, 50), (_) => true), rootIdx,
@@ -227,14 +234,14 @@ void main() {
         ..attach(_dummyLayerShape, child);
 
       final payloads = <int, (Key64, Uint8List)>{
-        11: (VisualTable.clipPathResourceKind, encodeClipShapeCircle(0.5, 0.5, 0.5)),
+        11: (VisualTable.clipPathResourceKind, encodeBoxShapeCircle(0.5, 0.5, 0.5)),
       };
       final probe = _ProbeLayerPainter();
       final painter = NvScenePainter(layerPainters: [probe]);
       final res = InMemorySceneResources(payloads);
       final rootLayer = OffsetLayer();
       final pc = _TestPaintingContext(rootLayer, const Rect.fromLTWH(0, 0, 100, 100));
-      painter.paintWithContext(pc, NvSceneTree(b.build(), resources: res), Offset.zero, resources: res);
+      painter.paintWithContext(pc, NvSceneTree(b.build(), resources: res, boxShapes: _boxShapes), Offset.zero, resources: res);
       pc.finish();
 
       expect(probe.painted, 1, reason: 'layer painter executed under composited PaintingContext');

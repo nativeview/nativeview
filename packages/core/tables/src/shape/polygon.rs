@@ -5,7 +5,7 @@
 
 use core::f32::consts::{FRAC_PI_2, PI};
 
-use crate::clip::squircle::{CONTINUOUS_CORNER_EXTENSION, PathVerb};
+use crate::shape::squircle::{CONTINUOUS_CORNER_EXTENSION, PathVerb};
 use crate::shape::resource::PolyVerticesView;
 use crate::shape::types::PolyVertex;
 

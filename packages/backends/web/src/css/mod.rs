@@ -26,9 +26,9 @@ mod values;
 #[cfg(test)] mod values_tests;
 
 pub use box_shape::{
-    BoxShapeWebTier, SHAPE_CHROME_ATTR, classify_box_shape_web, native_border_supports_condition,
-    needs_wasm_box_shape_overlay, write_css_border_shape, write_css_clip_shape, write_path_data,
-    write_path_data_view,
+    BoxShapeWebTier, SHAPE_CHROME_ATTR, SUPPORTS_CLIP_PATH_SHAPE, classify_box_shape_web,
+    native_border_supports_condition, needs_wasm_box_shape_overlay, needs_wasm_clip_path_overlay,
+    write_css_border_shape, write_css_clip_shape, write_path_data, write_path_data_view,
 };
 pub use paint::{
     write_compositor_css, write_font_style_css, write_interaction_css, write_text_decoration_css,

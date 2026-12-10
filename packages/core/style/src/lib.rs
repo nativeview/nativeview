@@ -150,7 +150,6 @@ use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, Dimension};
 use nativeview_store::Length;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutExt;
@@ -260,7 +259,7 @@ pub struct TypedStyle {
     /// Gradient or multi-layer background fill overriding flat color.
     pub background_fill: Option<BackgroundFill>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
-    pub clip_path: Option<ClipShape>,
+    pub clip_path: Option<BoxShape>,
     /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
     pub border_shape: Option<BoxShape>,
     /// Responsive visibility media query (`show_on`).

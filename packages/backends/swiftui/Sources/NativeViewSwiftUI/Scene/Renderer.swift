@@ -124,31 +124,6 @@ public enum NvSceneRenderer {
         ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: style) : Path(sr), with: .color(border), lineWidth: bw)
     }
 
-    private static func clipPath(_ shape: NvClipShape, in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height
-        switch shape {
-        case .none: return Path(rect)
-        case .inset:
-            guard let ir = shape.resolveInsetRect(width: Float(w), height: Float(h)) else { return Path() }
-            let box = CGRect(x: rect.minX + CGFloat(ir.x), y: rect.minY + CGFloat(ir.y), width: CGFloat(ir.width), height: CGFloat(ir.height))
-            return ir.radius > 0 ? Path(roundedRect: box, cornerRadius: CGFloat(ir.radius)) : Path(box)
-        case let .circle(cx, cy, rad):
-            let px = CGFloat(NvClipShape.resolveCircleRadiusPx(rad, width: Float(w), height: Float(h)))
-            return Path(ellipseIn: CGRect(x: rect.minX + CGFloat(cx) * w - px, y: rect.minY + CGFloat(cy) * h - px, width: px * 2, height: px * 2))
-        case let .ellipse(cx, cy, rx, ry):
-            let rxp = max(0, CGFloat(rx) * w), ryp = max(0, CGFloat(ry) * h)
-            return Path(ellipseIn: CGRect(x: rect.minX + CGFloat(cx) * w - rxp, y: rect.minY + CGFloat(cy) * h - ryp, width: rxp * 2, height: ryp * 2))
-        case let .polygon(pts):
-            var p = Path()
-            if pts.count >= 3 {
-                p.move(to: CGPoint(x: rect.minX + CGFloat(pts[0].x) * w, y: rect.minY + CGFloat(pts[0].y) * h))
-                for pt in pts.dropFirst() { p.addLine(to: CGPoint(x: rect.minX + CGFloat(pt.x) * w, y: rect.minY + CGFloat(pt.y) * h)) }
-                p.closeSubpath()
-            }
-            return p
-        }
-    }
-
     private static func fillFadingGradient(_ s: NvFadingEdgeStops, horizontal: Bool, rect: CGRect, into ctx: inout GraphicsContext) {
         let stops: [Gradient.Stop] = [
             .init(color: Color.black.opacity(Double(s.a0)), location: CGFloat(s.p0)),
@@ -200,13 +175,8 @@ public enum NvSceneRenderer {
         } else {
             nil
         }
-        if hasArea {
-            let clipRes = t.clipPathResourceId(i)
-            if clipRes != 0, let bytes = store.flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
-               let cs = NvClipShape.decode(bytes), cs.isActive {
-                let eoFill: Bool = if case .polygon = cs { true } else { false }
-                ctx.clip(to: clipPath(cs, in: rect), style: FillStyle(eoFill: eoFill))
-            }
+        if hasArea, let clipBytes = NvShapePaint.resolveBoxShapeBytes(t.clipPathResourceId(i), t, store: store) {
+            ctx.clip(to: NvShapePaint.boxShapePath(clipBytes, in: rect) ?? Path(), style: FillStyle(eoFill: true))
         }
         let component = t.registeredPaintComponent(at: i)
         let overlay = component == nil ? t.registeredOverlayComponent(at: i) : nil

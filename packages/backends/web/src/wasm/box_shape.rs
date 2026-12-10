@@ -1,5 +1,7 @@
 //! Sparse zero-idle-cost `wasm32` `ResizeObserver` + `<svg data-nv-shape-chrome="1">` inner
-//! border overlay manager for custom [`BoxShape`] nodes.
+//! border overlay manager for custom [`BoxShape`] nodes: pixel-fitted `clip-path: path(...)` for
+//! a `Visual::border_shape` or `Visual::clip_path` CSS cannot paint exactly, and the vector inner
+//! border of a `Visual::border_shape`.
 //!
 //! Strictly obeys `[INV:web-no-dom-readback]`: tracks every overlay chrome element in Rust and
 //! maps `ResizeObserverEntry.target` back to [`NodeId`] via a lazy `js_sys::WeakMap`.
@@ -17,8 +19,8 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::css::box_shape::{
-    BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, needs_wasm_box_shape_overlay, write_path_data,
-    write_path_data_view,
+    BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, needs_wasm_box_shape_overlay, needs_wasm_clip_path_overlay,
+    write_path_data,
 };
 use crate::table_system::shadow::DomShadow;
 use crate::wasm::layout_observer::extract_entry_size;
@@ -50,12 +52,52 @@ const _: () = {
     }
 };
 
+/// One overlay-rendered shape and the `nv.res.box_shape` resource it was materialized from.
+struct TrackedShape {
+    res: ResourceId,
+    shape: BoxShape,
+}
+
+/// The `nv.res.box_shape` resource `res` when the overlay must render it: as the `clip_path`
+/// (`clip`) or as the `border_shape`, given the cached `CSS.supports` answers.
+fn overlay_shape<'s>(
+    store: &'s NodeStore,
+    res: ResourceId,
+    clip: bool,
+    supports: &mut Vec<(&'static str, bool)>,
+) -> Option<BoxShapeView<'s>> {
+    let view = (!res.is_none()).then(|| store.resource::<BoxShapeRes>(res)).flatten()?;
+    let sup = |cond| css_supports_cached(supports, cond);
+    let needed = if clip { needs_wasm_clip_path_overlay(view, sup) } else { needs_wasm_box_shape_overlay(view, sup) };
+    needed.then_some(view)
+}
+
+/// `view` of `res` as a [`TrackedShape`], reusing `prev` while the resource is unchanged.
+/// `changed` is set when the result differs from `prev`.
+fn track_shape(
+    res: ResourceId,
+    view: Option<BoxShapeView<'_>>,
+    prev: Option<TrackedShape>,
+    changed: &mut bool,
+) -> Option<TrackedShape> {
+    let next = match (view, prev) {
+        (Some(_), Some(p)) if p.res == res => return Some(p),
+        (Some(v), _) => Some(TrackedShape { res, shape: v.to_owned() }),
+        (None, None) => return None,
+        (None, Some(_)) => None,
+    };
+    *changed = true;
+    next
+}
+
 struct ShapeEntry {
     el: web_sys::Element,
-    shape: BoxShape,
-    shape_res_id: ResourceId,
+    /// `Visual::border_shape` needing the overlay (clip when no `clip_path`, vector border).
+    border: Option<TrackedShape>,
+    /// `Visual::clip_path` needing a pixel-fitted `clip-path: path(...)`.
+    clip: Option<TrackedShape>,
     border_width: f32,
-    /// An explicit `Visual::clip_path` owns `clip-path`; the overlay never sets it.
+    /// A `Visual::clip_path` exists: it owns `clip-path`, so the border shape never sets it.
     explicit_clip: bool,
     chrome_el: Option<web_sys::Element>,
     path_el: Option<web_sys::Element>,
@@ -161,16 +203,16 @@ impl BoxShapeOverlayManager {
         if !has_entries && vis_tc.is_none() && changes.created.is_empty() && retagged.is_empty() { return; }
 
         let mut candidates: Vec<NodeId> = Vec::new();
-        for &id in &changes.created { if has_border_shape_row(store, id) { candidates.push(id); } }
+        for &id in &changes.created { if has_shape_row(store, id) { candidates.push(id); } }
         if let Some(tc) = vis_tc {
-            for &id in &tc.nodes { if has_border_shape_row(store, id) || self.is_tracked(id) { candidates.push(id); } }
+            for &id in &tc.nodes { if has_shape_row(store, id) || self.is_tracked(id) { candidates.push(id); } }
             for &id in &tc.detached { if self.is_tracked(id) { candidates.push(id); } }
         }
         if has_entries {
             if let Some(tc) = changes.table(Layout::slot()) {
                 for &id in tc.nodes.iter().chain(&tc.detached) { if self.is_tracked(id) { candidates.push(id); } }
             }
-            for &id in retagged { if self.is_tracked(id) || has_border_shape_row(store, id) { candidates.push(id); } }
+            for &id in retagged { if self.is_tracked(id) || has_shape_row(store, id) { candidates.push(id); } }
         }
         if candidates.is_empty() { return; }
         candidates.sort_unstable();
@@ -196,19 +238,16 @@ impl BoxShapeOverlayManager {
             if self.remove(id) { dom_shadow.invalidate_attr(id, "style"); }
             return;
         };
-        let shape_res_id = vis.border_shape();
-        let supports = &mut self.supports;
-        let shape_view = (!shape_res_id.is_none())
-            .then(|| store.resource::<BoxShapeRes>(shape_res_id))
-            .flatten()
-            .filter(|&s| needs_wasm_box_shape_overlay(s, |cond| css_supports_cached(supports, cond)));
-        let Some(shape_view) = shape_view else {
+        let (border_res, clip_res) = (vis.border_shape(), vis.clip_path());
+        let border_view = overlay_shape(store, border_res, false, &mut self.supports);
+        let clip_view = overlay_shape(store, clip_res, true, &mut self.supports);
+        if border_view.is_none() && clip_view.is_none() {
             if self.remove(id) { dom_shadow.invalidate_attr(id, "style"); }
             return;
-        };
+        }
 
         let bw = if vis.border_width().is_finite() && vis.border_width() > 0.0 { vis.border_width() } else { 0.0 };
-        let explicit_clip = !vis.clip_path().is_none();
+        let explicit_clip = !clip_res.is_none();
 
         if !self.ensure_observer() { return; }
         let Ok(mut shared) = self.shared.try_borrow_mut() else { return };
@@ -225,22 +264,25 @@ impl BoxShapeOverlayManager {
                 entry.last_clip_path.clear();
                 observe_element(&self.observer, element_to_id, id, el);
             }
-            let shape_changed = entry.shape_res_id != shape_res_id;
-            if shape_changed { entry.shape = shape_view.to_owned(); entry.shape_res_id = shape_res_id; }
-            let paint_changed = (entry.border_width - bw).abs() > 1e-4 || entry.explicit_clip != explicit_clip;
+            let mut changed = (entry.border_width - bw).abs() > 1e-4 || entry.explicit_clip != explicit_clip;
+            entry.border = track_shape(border_res, border_view, entry.border.take(), &mut changed);
+            entry.clip = track_shape(clip_res, clip_view, entry.clip.take(), &mut changed);
             entry.border_width = bw;
-            if explicit_clip && !entry.explicit_clip && !entry.last_clip_path.is_empty() {
+            entry.explicit_clip = explicit_clip;
+            if entry.clip_source().is_none() && !entry.last_clip_path.is_empty() {
                 entry.last_clip_path.clear();
                 dom_shadow.invalidate_attr(id, "style");
             }
-            entry.explicit_clip = explicit_clip;
-            if (shape_changed || paint_changed) && entry.last_w > 0.0 && entry.last_h > 0.0 {
-                render_entry_at_size(doc, entry, Some(shape_view), entry.last_w, entry.last_h, path_scratch, clip_scratch, style_scratch);
+            if changed && entry.last_w > 0.0 && entry.last_h > 0.0 {
+                render_entry_at_size(doc, entry, entry.last_w, entry.last_h, path_scratch, clip_scratch, style_scratch);
             }
         } else {
+            let mut changed = false;
+            let border = track_shape(border_res, border_view, None, &mut changed);
+            let clip = track_shape(clip_res, clip_view, None, &mut changed);
             observe_element(&self.observer, element_to_id, id, el);
             entries.insert(id, ShapeEntry {
-                el: el.clone(), shape: shape_view.to_owned(), shape_res_id, border_width: bw,
+                el: el.clone(), border, clip, border_width: bw,
                 explicit_clip, chrome_el: None, path_el: None,
                 last_w: 0.0, last_h: 0.0, last_clip_path: String::new(),
             });
@@ -278,8 +320,21 @@ fn css_supports_cached(cache: &mut Vec<(&'static str, bool)>, cond: &'static str
 }
 
 #[inline]
-fn has_border_shape_row(store: &NodeStore, id: NodeId) -> bool {
-    store.is_live(id) && store.try_row::<Visual>(id).is_some_and(|v| !v.border_shape().is_none())
+fn has_shape_row(store: &NodeStore, id: NodeId) -> bool {
+    store.is_live(id)
+        && store.try_row::<Visual>(id).is_some_and(|v| !v.border_shape().is_none() || !v.clip_path().is_none())
+}
+
+impl ShapeEntry {
+    /// The shape the overlay clips to: the pixel-fitted `clip_path`, else the border shape when
+    /// no `clip_path` owns `clip-path`.
+    fn clip_source(&self) -> Option<&BoxShape> {
+        match (&self.clip, &self.border) {
+            (Some(c), _) => Some(&c.shape),
+            (None, Some(b)) if !self.explicit_clip => Some(&b.shape),
+            _ => None,
+        }
+    }
 }
 
 fn observe_element(observer: &Option<ActiveShapeObserver>, element_to_id: &Option<js_sys::WeakMap>, id: NodeId, el: &web_sys::Element) {
@@ -322,42 +377,41 @@ fn handle_shape_resize_entries(shared: &Rc<RefCell<SharedBoxShapeState>>, entrie
         entry.last_w = w;
         entry.last_h = h;
         if let Some(doc) = target.owner_document() {
-            render_entry_at_size(&doc, entry, None, w, h, path_scratch, clip_scratch, style_scratch);
+            render_entry_at_size(&doc, entry, w, h, path_scratch, clip_scratch, style_scratch);
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_entry_at_size(
     doc: &web_sys::Document,
     entry: &mut ShapeEntry,
-    shape_view: Option<BoxShapeView<'_>>,
     w: f32,
     h: f32,
     path_scratch: &mut String,
     clip_scratch: &mut String,
     style_scratch: &mut String,
 ) {
-    path_scratch.clear();
-    if let Some(view) = shape_view {
-        write_path_data_view(view, 0.0, 0.0, w, h, 0.0, path_scratch);
-    } else {
-        write_path_data(&entry.shape, 0.0, 0.0, w, h, 0.0, path_scratch);
-    }
-    if path_scratch.is_empty() { return; }
-    if !entry.explicit_clip {
+    if let Some(clip) = entry.clip_source() {
+        path_scratch.clear();
+        write_path_data(clip, 0.0, 0.0, w, h, 0.0, path_scratch);
         clip_scratch.clear();
         clip_scratch.push_str("path('");
         clip_scratch.push_str(path_scratch);
         clip_scratch.push_str("')");
-        entry.last_clip_path.clear();
-        entry.last_clip_path.push_str(clip_scratch);
-        if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
-            let _ = html_el.style().set_property("clip-path", clip_scratch);
+        if !path_scratch.is_empty() && *clip_scratch != entry.last_clip_path {
+            entry.last_clip_path.clear();
+            entry.last_clip_path.push_str(clip_scratch);
+            if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = html_el.style().set_property("clip-path", clip_scratch);
+            }
         }
     }
 
-    if entry.border_width > 0.0 {
+    path_scratch.clear();
+    if let Some(border) = &entry.border {
+        write_path_data(&border.shape, 0.0, 0.0, w, h, 0.0, path_scratch);
+    }
+    if entry.border_width > 0.0 && !path_scratch.is_empty() {
         let (chrome, path) = match (&entry.chrome_el, &entry.path_el) {
             (Some(c), Some(p)) => (c.clone(), p.clone()),
             _ => {

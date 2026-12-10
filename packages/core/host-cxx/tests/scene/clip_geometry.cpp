@@ -19,25 +19,6 @@ int main() {
   clip_node.visual.overflow_y = NV_OVERFLOW_CLIP;
   CHECK(!clip_node.scrollable());
 
-  // ClipShape wire round-trip + hostile input rejection.
-  const ClipShape shapes[] = {
-      ClipShape{ClipShape::Kind::None, 0, 0, 0, 0, 0, {}},
-      ClipShape{ClipShape::Kind::Inset, 0.1f, 0.2f, 0.15f, 0.05f, 10.0f, {}},
-      ClipShape{ClipShape::Kind::Circle, 0.5f, 0.5f, 0.4f, 0.0f, 0.0f, {}},
-      ClipShape{ClipShape::Kind::Ellipse, 0.5f, 0.5f, 0.45f, 0.25f, 0.0f, {}},
-      ClipShape{ClipShape::Kind::Polygon, 0, 0, 0, 0, 0, {{0.5f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f}}},
-  };
-  for (const ClipShape& s : shapes) {
-    const auto enc = encode_clip_path(s);
-    const auto dec = decode_clip_path(enc);
-    CHECK(dec.has_value() && *dec == s);
-  }
-  const uint8_t bad_unaligned[] = {1, 0, 0};
-  CHECK(!decode_clip_path(bad_unaligned).has_value());
-  const auto neg_circle = encode_clip_path(ClipShape{ClipShape::Kind::Circle, 0.5f, 0.5f, -1.0f, 0, 0, {}});
-  CHECK(!decode_clip_path(neg_circle).has_value());
-  CHECK(std::abs(resolve_circle_radius_px(0.5f, 100.0f, 100.0f) - 50.0f) < 0.01f);
-
   // Fading edges.
   const auto [s0, e0] = compute_fading_edge_extents(0.0f, 500.0f, 200.0f, 40.0f);
   CHECK(s0 == 0.0f && std::abs(e0 - 40.0f) < 1e-4f);
@@ -72,20 +53,7 @@ int main() {
   CHECK(std::abs(cubic_pts[2][0] - 210.0f) < 1e-4f && std::abs(cubic_pts[2][1] - 35.19842f) < 1e-4f);
   CHECK(std::abs(cubic_pts[2][3] - 39.00717f) < 1e-4f && std::abs(cubic_pts[2][5] - 50.57330f) < 1e-4f);
 
-  // `resolve_inset_rect`, `clip_shape_contains_point` (EvenOdd star + inset + circle + ellipse), and `resolve_scroll_fading_stops`.
-  const ClipShape inset_px{ClipShape::Kind::Inset, 10.0f, 20.0f, 10.0f, 20.0f, 12.0f, {}};
-  const auto ir = resolve_inset_rect(inset_px, 100.0f, 100.0f);
-  CHECK(ir.has_value() && ir->x == 20.0f && ir->y == 10.0f && ir->w == 60.0f && ir->h == 80.0f && ir->radius == 12.0f);
-  CHECK(!resolve_inset_rect(inset_px, 30.0f, 100.0f).has_value());
-  CHECK(clip_shape_contains_point(inset_px, 50.0f, 50.0f, 100.0f, 100.0f));
-  CHECK(!clip_shape_contains_point(inset_px, 10.0f, 50.0f, 100.0f, 100.0f));
-  CHECK(!clip_shape_contains_point(inset_px, 21.0f, 11.0f, 100.0f, 100.0f));
-
-  const ClipShape star{ClipShape::Kind::Polygon, 0, 0, 0, 0, 0,
-                       {{0.5f, 0.0f}, {0.8f, 1.0f}, {0.0f, 0.38f}, {1.0f, 0.38f}, {0.2f, 1.0f}}};
-  CHECK(!clip_shape_contains_point(star, 50.0f, 52.0f, 100.0f, 100.0f));
-  CHECK(clip_shape_contains_point(star, 50.0f, 20.0f, 100.0f, 100.0f));
-
+  // `resolve_scroll_fading_stops`.
   const auto both = resolve_scroll_fading_stops(100.0f, 0.0f, 500.0f, 500.0f, 200.0f, 200.0f, 40.0f, true, true);
   CHECK(both.active() && both.x.has_value() && both.y.has_value());
   CHECK(both.x->alphas[0] == 0.0f && both.x->alphas[3] == 0.0f);

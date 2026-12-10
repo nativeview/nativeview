@@ -239,13 +239,11 @@ impl SkiaCanvasRenderer {
                     continue;
                 }
                 PaintOp::PushClipPath { rect, shape } => {
-                    let shape_idx = scopes.push_clip_path_shape(shape);
-                    scopes.push(DeferredScope::ClipPath(*rect, shape_idx));
+                    scopes.push_shape_clip(*rect, shape, 0.0);
                     continue;
                 }
                 PaintOp::PushBorderShapeClip { rect, shape, border_width } => {
-                    let shape_idx = scopes.push_border_shape(shape);
-                    scopes.push(DeferredScope::BorderShapeClip(*rect, shape_idx, *border_width));
+                    scopes.push_shape_clip(*rect, shape, *border_width);
                     continue;
                 }
                 PaintOp::PushFadingEdge { rect, edges } => {

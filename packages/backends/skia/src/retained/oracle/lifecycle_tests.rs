@@ -423,7 +423,6 @@ fn border_shape_oracle_matches_retained_scene_pixels() {
 fn border_shape_clip_path_and_display_contents_oracle_matches_retained_scene_pixels() {
     use nativeview_tables::shape::{pct, px, BoxShape, BoxShapeRes, ShapeCmd};
     use nativeview_tables::tables::{BoxShadow, BoxShadows};
-    use nativeview_tables::{ClipShape, ClipShapeRes};
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -462,7 +461,7 @@ fn border_shape_clip_path_and_display_contents_oracle_matches_retained_scene_pix
             .border_color(Rgba::WHITE)
             .overflow_x(Overflow::Clip)
             .overflow_y(Overflow::Clip)
-            .clip_path(Some(&ClipShapeRes(ClipShape::inset(0.0, 30.0, 0.0, 0.0, 0.0))))
+            .clip_path(Some(&BoxShapeRes(BoxShape::inset(0.0, 30.0, 0.0, 0.0, 0.0))))
             .border_shape(Some(&BoxShapeRes(circle.clone())));
         let child = tx.create();
         tx.edit::<Layout>(child).width(Length::points(80.0)).height(Length::points(80.0));
@@ -478,7 +477,7 @@ fn border_shape_clip_path_and_display_contents_oracle_matches_retained_scene_pix
         tx.edit::<Transform>(clipped).translate_x(6.0).translate_y(4.0);
         tx.edit::<Visual>(clipped)
             .background(Rgba::rgb(60, 200, 120))
-            .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))))
+            .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))))
             .border_shape(Some(&BoxShapeRes(BoxShape::rect(12.0))));
         let escaping = tx.create();
         tx.edit::<Layout>(escaping)

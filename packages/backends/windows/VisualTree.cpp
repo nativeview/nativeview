@@ -303,8 +303,8 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
     float x, y;
     const WinNodeVisual* top = nullptr;
     bool enter(const WinNodeVisual& n, const PaintFrame& f) {
-      if (n.clip_path && n.clip_path->active() &&
-          !host::clip_shape_contains_point(*n.clip_path, x - f.rect.x, y - f.rect.y, f.rect.width, f.rect.height)) {
+      if (n.has_clip_path() &&
+          !host::box_shape_contains_point(n.clip_path_bytes, x - f.rect.x, y - f.rect.y, f.rect.width, f.rect.height)) {
         return false;
       }
       const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(
@@ -484,20 +484,18 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     auto decoded = host::decode_box_shadows(tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
     v.shadows = decoded ? std::move(*decoded) : std::vector<host::BoxShadow>{};
   }
-  if (tree->reread(v, v.clip_path_res, node.visual.clip_path)) {
-    v.clip_path_res = node.visual.clip_path;
-    v.clip_path = node.visual.clip_path != 0u
-                      ? host::decode_clip_path(tree->resource(node.visual.clip_path, host::kClipPathKind))
-                      : std::nullopt;
-  }
-  if (tree->reread(v, v.border_shape_res, node.visual.border_shape)) {
-    v.border_shape_res = node.visual.border_shape;
-    v.border_shape_bytes.clear();
-    if (node.visual.border_shape != 0u) {
-      const auto raw = tree->resource(node.visual.border_shape, host::kBoxShapeKind);
-      v.border_shape_bytes.assign(raw.begin(), raw.end());
+  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
+  const auto reread_box_shape = [&](uint32_t& applied, uint32_t res_id, std::vector<uint8_t>& bytes) {
+    if (!tree->reread(v, applied, res_id)) return;
+    applied = res_id;
+    bytes.clear();
+    if (res_id != 0u) {
+      const auto raw = tree->resource(res_id, host::kBoxShapeKind);
+      bytes.assign(raw.begin(), raw.end());
     }
-  }
+  };
+  reread_box_shape(v.clip_path_res, node.visual.clip_path, v.clip_path_bytes);
+  reread_box_shape(v.border_shape_res, node.visual.border_shape, v.border_shape_bytes);
   if (tree->reread(v, v.background_fill_res, node.visual.background_fill)) {
     v.background_fill_res = node.visual.background_fill;
     v.background_wide_color.reset();

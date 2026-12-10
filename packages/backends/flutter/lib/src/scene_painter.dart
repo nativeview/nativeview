@@ -255,15 +255,16 @@ final class NvScenePainter {
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);
     final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
-    final borderShapeBytes = vr >= 0 ? _borderShapeBytes(v!, vr) : null;
+    final borderShapeBytes = vr >= 0 ? _boxShapeBytes(v!, vr, VisualTable.borderShape) : null;
     final borderShapePath = (borderShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
         ? _effects.shapes.resolve(_boxShapes, borderShapeBytes, rect) : null;
     final continuous = borderShapePath == null && vr >= 0 && v!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous && radius > 0.0;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     final shapePath = borderShapePath ?? (continuous ? nvBoxPath(rect, radius, true) : null);
-    final clipShape = vr >= 0 ? _clipPath(v!, vr) : null;
-    final clipShapePath = (clipShape != null && clipShape.isActive && rect.width > 0 && rect.height > 0)
-        ? nvClipShapePath(rect, clipShape) : null;
+    // `clip_path` resolves through the same kernel; a collapsed shape clips everything.
+    final clipShapeBytes = vr >= 0 ? _boxShapeBytes(v!, vr, VisualTable.clipPath) : null;
+    final clipShapePath = (clipShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
+        ? (_effects.shapes.resolve(_boxShapes, clipShapeBytes, rect) ?? Path()) : null;
     final style = inherited.resolve(s, _typo, index);
 
     // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
@@ -433,22 +434,10 @@ final class NvScenePainter {
     return bytes == null ? null : NvBoxShadowsView.tryDecode(bytes);
   }
 
-  NvClipShapeView? _clipPath(TableReader v, int row) {
+  /// Active `nv.res.box_shape` bytes of `Visual` resource column [col] (`clipPath` / `borderShape`).
+  Uint8List? _boxShapeBytes(TableReader v, int row, FieldSpec col) {
     final res = _resources;
-    if (res == null) return null;
-    final id = v.resource(row, VisualTable.clipPath);
-    if (id == 0) return null;
-    final bytes = res.payload(id, expectedKind: VisualTable.clipPathResourceKind);
-    return bytes == null ? null : NvClipShapeView.tryDecode(bytes);
-  }
-
-  Uint8List? _borderShapeBytes(TableReader v, int row) {
-    final res = _resources;
-    if (res == null) return null;
-    final id = v.resource(row, VisualTable.borderShape);
-    if (id == 0) return null;
-    final bytes = res.payload(id, expectedKind: VisualTable.borderShapeResourceKind);
-    return bytes != null && nvBoxShapeBytesActive(bytes) ? bytes : null;
+    return res == null ? null : nvVisualBoxShapeBytes(res, v, row, col);
   }
 
   void _paintBackground(TableReader v, int row, Rect rect, RRect rrect, Path? continuousPath) {

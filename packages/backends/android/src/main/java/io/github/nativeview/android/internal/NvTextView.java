@@ -20,7 +20,6 @@ import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.widget.TextView;
 
-import io.github.nativeview.host.ClipGeometry;
 import io.github.nativeview.host.FontVariations;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphSlabs;
@@ -81,7 +80,7 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
 
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-    @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+    @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         return !pointerEventsNone && clipHelper.containsTouch(this, ev) && super.dispatchTouchEvent(ev);
     }

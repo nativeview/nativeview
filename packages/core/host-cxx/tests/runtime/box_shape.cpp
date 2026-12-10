@@ -212,11 +212,47 @@ void test_visual_border_shape_retained_tree_resource_tracking() {
   CHECK(h.rec.views[2u].updates == before + 1);
 }
 
+// `Visual::clip_path` is an `nv.res.box_shape` resource: hosts read it with `kBoxShapeKind` and
+// hit-test it with the same `nv_box_shape_contains_point` kernel as `border_shape`.
+void test_visual_clip_path_reads_box_shape_resource() {
+  testing::TreeHarness<testing::MovingRecorder> h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+
+  constexpr uint32_t kClipRes = 56u;
+  const auto circle = encode_circle(0.5f, 0.5f, 0.5f, 0.0f);  // `circle(50% at 50% 50%)`
+
+  h.w.create(1u);
+  h.w.create(2u);
+  h.w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, length_points(100.0f));
+  h.w.set(2u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, length_points(100.0f));
+  h.w.define_resource(kClipRes, kBoxShapeKind, circle);
+  h.w.set(2u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_CLIP_PATH, kClipRes);
+  h.w.set_children(1u, std::vector<uint32_t>{2u});
+  CHECK(h.submit());
+  CHECK(h.sync() == 2u);
+
+  auto guard = h.host->runtime().acquire_scene();
+  CHECK(guard.has_value());
+  if (!guard) return;
+  SceneTables t;
+  t.bind(guard->reader());
+  const NodeData n = read_node(guard->reader(), t, 2u, TextStyle{});
+  CHECK(n.visual.clip_path == kClipRes && n.visual.border_shape == 0u);
+  const auto bytes = scene_resource_bytes(&*guard, n.visual.clip_path, kBoxShapeKind);
+  CHECK(bytes.size() == circle.size());
+  CHECK(box_shape_active(bytes));
+  CHECK(box_shape_contains_point(bytes, 50.0f, 50.0f, 100.0f, 100.0f));
+  CHECK(box_shape_contains_point(bytes, 99.0f, 50.0f, 100.0f, 100.0f));
+  CHECK(!box_shape_contains_point(bytes, 5.0f, 5.0f, 100.0f, 100.0f));
+}
+
 }  // namespace
 
 int main() {
   test_box_shape_c_api_and_helpers();
   test_visual_border_shape_retained_tree_resource_tracking();
+  test_visual_clip_path_reads_box_shape_resource();
   if (g_failures != 0) {
     std::fprintf(stderr, "nv_host_box_shape_test: %d failure(s)\n", g_failures);
     return 1;

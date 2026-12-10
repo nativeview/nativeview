@@ -13,7 +13,6 @@ use nativeview_tables::shape::{BoxShape, BoxShapeRes, ShapeCmd, pct, px};
 use nativeview_tables::tables::{
     BoxShadow, BoxShadows, Layout, Overflow, Position, Visual, register_core_tables,
 };
-use nativeview_tables::{ClipShape, ClipShapeRes};
 use nativeview_engine::StoreBackend;
 
 use super::border_shape::{close_rgb, make_backend, rgb};
@@ -245,7 +244,7 @@ fn overflow_clip_border_shape_and_clip_path_combine_on_one_node() {
             .border_color(c(WHITE))
             .overflow_x(Overflow::Clip)
             .overflow_y(Overflow::Clip)
-            .clip_path(Some(&ClipShapeRes(ClipShape::inset(0.0, 50.0, 0.0, 0.0, 0.0))))
+            .clip_path(Some(&BoxShapeRes(BoxShape::inset(0.0, 50.0, 0.0, 0.0, 0.0))))
             .border_shape(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), px(50.0)))));
         fill_child(tx, b, 100.0, 100.0);
         vec![b]

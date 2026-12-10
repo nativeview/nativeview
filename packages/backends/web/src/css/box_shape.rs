@@ -26,6 +26,8 @@ pub const SUPPORTS_BORDER_SHAPE_ROUND: &str =
     "(border-shape:polygon(round 1px, 0 0, 100% 0, 0 100%))";
 /// CSS `@supports` condition for native `border-shape: shape(...)`.
 pub const SUPPORTS_BORDER_SHAPE_PATH: &str = "(border-shape:shape(from 0px 0px, line to 1px 1px, close))";
+/// CSS `@supports` condition for `clip-path: shape(...)`.
+pub const SUPPORTS_CLIP_PATH_SHAPE: &str = "(clip-path:shape(from 0px 0px, line to 1px 1px, close))";
 /// Custom property carrying a [`BoxShapeWebTier::CustomHybrid`] node's border color: the
 /// rectangular CSS border stays transparent, and the native `border-shape` upgrade and the vector
 /// overlay stroke read the color from here, so state and conditional rules recolor it.
@@ -104,6 +106,32 @@ fn all_round(corners: [CornerSpec; 4]) -> bool {
 pub fn needs_wasm_box_shape_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(&'static str) -> bool) -> bool {
     classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid
         && native_border_supports_condition(shape).is_none_or(|cond| !supports(cond))
+}
+
+/// Returns `true` when CSS `clip-path` cannot paint `Visual::clip_path` `shape` exactly, so the live
+/// `wasm32` overlay sets a pixel-fitted `clip-path: path(...)`: rounded polygon vertices (CSS
+/// `polygon()` has no vertex rounding), or `shape()` (custom corners, paths) where the browser
+/// lacks it per `supports`.
+#[inline]
+pub fn needs_wasm_clip_path_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(&'static str) -> bool) -> bool {
+    match shape {
+        BoxShapeView::RoundedPolygon(verts) => {
+            verts.len() >= 3 && (0..verts.len()).any(|i| verts.get(i).is_some_and(|v| v.radius > 1e-3))
+        }
+        BoxShapeView::Rect { corners } | BoxShapeView::Inset { corners, .. } if !all_round(corners) => {
+            !supports(SUPPORTS_CLIP_PATH_SHAPE)
+        }
+        BoxShapeView::Path(cmds) => !cmds.is_empty() && !supports(SUPPORTS_CLIP_PATH_SHAPE),
+        _ => false,
+    }
+}
+
+/// Writes the `clip-path:<value>;` declaration of a `Visual::clip_path` shape (`none` when it is
+/// degenerate).
+pub(crate) fn write_clip_path_decl(shape: BoxShapeView<'_>, out: &mut String) {
+    out.push_str("clip-path:");
+    write_css_clip_shape(shape, out);
+    out.push(';');
 }
 
 /// Writes the resolved CSS border color (`var(--nv-...)` when semantically bound, else `#rrggbb` /

@@ -1,28 +1,25 @@
-//! Deferred Skia `Canvas` scope stack (`Opacity`, `Transform`, `Clip`, `ClipPath`,
-//! `BorderShapeClip`, `FadingEdge`) shared by retained `CompositorScene` replay and
+//! Deferred Skia `Canvas` scope stack (`Opacity`, `Transform`, `Clip`, `ShapeClip`,
+//! `FadingEdge`) shared by retained `CompositorScene` replay and
 //! flat `DisplayList` rendering, avoiding offscreen layer allocation for empty/culled subtrees.
 
 use nativeview_engine::LayoutRect;
-use nativeview_tables::clip::ClipShape;
-use nativeview_tables::shape::BoxShape;
+use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 use skia_safe::canvas::SaveLayerRec;
 use skia_safe::{Canvas, Matrix, Paint, Rect};
 
-use crate::gpu::skia::shapes::{
-    apply_border_shape_clip, apply_clip_curved, apply_clip_path, draw_fading_edge_mask,
-};
+use crate::gpu::skia::shapes::{apply_box_shape_clip, apply_clip_curved, draw_fading_edge_mask};
 
 const INLINE_SCOPE_DEPTH: usize = 64;
-const INLINE_CLIP_PATH_DEPTH: usize = 16;
+const INLINE_SHAPE_DEPTH: usize = 16;
 
 #[derive(Clone, Copy)]
 pub(crate) enum DeferredScope {
     Opacity(f32),
     Transform([f32; 6]),
     Clip(LayoutRect, f32, CornerCurve),
-    ClipPath(LayoutRect, u32),
-    BorderShapeClip(LayoutRect, u32, f32),
+    /// `clip-path` / `border-shape` clip: `(rect, shape stack index, inset_px)`.
+    ShapeClip(LayoutRect, u32, f32),
     FadingEdge(LayoutRect, FadingEdgeExtents),
 }
 
@@ -31,12 +28,9 @@ pub(crate) struct ScopeStack {
     len: usize,
     flushed: usize,
     overflow: Vec<DeferredScope>,
-    clip_paths_inline: [ClipShape; INLINE_CLIP_PATH_DEPTH],
-    clip_paths_len: usize,
-    clip_paths_overflow: Vec<ClipShape>,
-    border_shapes_inline: [BoxShape; INLINE_CLIP_PATH_DEPTH],
-    border_shapes_len: usize,
-    border_shapes_overflow: Vec<BoxShape>,
+    shapes_inline: [BoxShape; INLINE_SHAPE_DEPTH],
+    shapes_len: usize,
+    shapes_overflow: Vec<BoxShape>,
 }
 
 impl ScopeStack {
@@ -47,12 +41,9 @@ impl ScopeStack {
             len: 0,
             flushed: 0,
             overflow: Vec::new(),
-            clip_paths_inline: [const { ClipShape::None }; INLINE_CLIP_PATH_DEPTH],
-            clip_paths_len: 0,
-            clip_paths_overflow: Vec::new(),
-            border_shapes_inline: [const { BoxShape::None }; INLINE_CLIP_PATH_DEPTH],
-            border_shapes_len: 0,
-            border_shapes_overflow: Vec::new(),
+            shapes_inline: [const { BoxShape::None }; INLINE_SHAPE_DEPTH],
+            shapes_len: 0,
+            shapes_overflow: Vec::new(),
         }
     }
 
@@ -66,73 +57,40 @@ impl ScopeStack {
         self.len += 1;
     }
 
+    /// Pushes a [`DeferredScope::ShapeClip`] clipping to `shape` anchored at `rect`, inset along its
+    /// normals by `inset_px` (`0` for `clip-path`, `border_width` for a `border-shape` overflow clip).
     #[inline]
-    pub(crate) fn push_clip_path_shape(&mut self, shape: &ClipShape) -> u32 {
-        let idx = self.clip_paths_len;
-        if idx < INLINE_CLIP_PATH_DEPTH {
-            self.clip_paths_inline[idx] = shape.clone();
+    pub(crate) fn push_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, inset_px: f32) {
+        let idx = self.shapes_len;
+        if idx < INLINE_SHAPE_DEPTH {
+            self.shapes_inline[idx] = shape.clone();
         } else {
-            self.clip_paths_overflow.push(shape.clone());
+            self.shapes_overflow.push(shape.clone());
         }
-        self.clip_paths_len += 1;
-        idx as u32
+        self.shapes_len += 1;
+        self.push(DeferredScope::ShapeClip(rect, idx as u32, inset_px));
     }
 
     #[inline]
-    fn get_clip_path_shape(&self, idx: u32) -> &ClipShape {
+    fn shape(&self, idx: u32) -> &BoxShape {
         let i = idx as usize;
-        if i < INLINE_CLIP_PATH_DEPTH {
-            &self.clip_paths_inline[i]
+        if i < INLINE_SHAPE_DEPTH {
+            &self.shapes_inline[i]
         } else {
-            &self.clip_paths_overflow[i - INLINE_CLIP_PATH_DEPTH]
+            &self.shapes_overflow[i - INLINE_SHAPE_DEPTH]
         }
     }
 
     #[inline]
-    fn pop_clip_path_shape(&mut self) {
-        if self.clip_paths_len == 0 {
+    fn pop_shape(&mut self) {
+        if self.shapes_len == 0 {
             return;
         }
-        self.clip_paths_len -= 1;
-        if self.clip_paths_len < INLINE_CLIP_PATH_DEPTH {
-            self.clip_paths_inline[self.clip_paths_len] = ClipShape::None;
+        self.shapes_len -= 1;
+        if self.shapes_len < INLINE_SHAPE_DEPTH {
+            self.shapes_inline[self.shapes_len] = BoxShape::None;
         } else {
-            self.clip_paths_overflow.pop();
-        }
-    }
-
-    #[inline]
-    pub(crate) fn push_border_shape(&mut self, shape: &BoxShape) -> u32 {
-        let idx = self.border_shapes_len;
-        if idx < INLINE_CLIP_PATH_DEPTH {
-            self.border_shapes_inline[idx] = shape.clone();
-        } else {
-            self.border_shapes_overflow.push(shape.clone());
-        }
-        self.border_shapes_len += 1;
-        idx as u32
-    }
-
-    #[inline]
-    fn get_border_shape(&self, idx: u32) -> &BoxShape {
-        let i = idx as usize;
-        if i < INLINE_CLIP_PATH_DEPTH {
-            &self.border_shapes_inline[i]
-        } else {
-            &self.border_shapes_overflow[i - INLINE_CLIP_PATH_DEPTH]
-        }
-    }
-
-    #[inline]
-    fn pop_border_shape(&mut self) {
-        if self.border_shapes_len == 0 {
-            return;
-        }
-        self.border_shapes_len -= 1;
-        if self.border_shapes_len < INLINE_CLIP_PATH_DEPTH {
-            self.border_shapes_inline[self.border_shapes_len] = BoxShape::None;
-        } else {
-            self.border_shapes_overflow.pop();
+            self.shapes_overflow.pop();
         }
     }
 
@@ -170,18 +128,9 @@ impl ScopeStack {
                     canvas.save();
                     apply_clip_curved(canvas, rect, radius, curve);
                 }
-                DeferredScope::ClipPath(rect, shape_idx) => {
+                DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
                     canvas.save();
-                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
-                }
-                DeferredScope::BorderShapeClip(rect, shape_idx, border_width) => {
-                    canvas.save();
-                    apply_border_shape_clip(
-                        canvas,
-                        rect,
-                        self.get_border_shape(shape_idx),
-                        border_width,
-                    );
+                    apply_box_shape_clip(canvas, rect, self.shape(shape_idx), inset_px);
                 }
                 DeferredScope::FadingEdge(rect, _) => {
                     let b = Rect::from_xywh(
@@ -246,16 +195,8 @@ impl ScopeStack {
                 DeferredScope::Clip(rect, radius, curve) => {
                     apply_clip_curved(canvas, rect, radius, curve);
                 }
-                DeferredScope::ClipPath(rect, shape_idx) => {
-                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
-                }
-                DeferredScope::BorderShapeClip(rect, shape_idx, border_width) => {
-                    apply_border_shape_clip(
-                        canvas,
-                        rect,
-                        self.get_border_shape(shape_idx),
-                        border_width,
-                    );
+                DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
+                    apply_box_shape_clip(canvas, rect, self.shape(shape_idx), inset_px);
                 }
                 DeferredScope::FadingEdge(_, _) => {}
             }
@@ -273,10 +214,8 @@ impl ScopeStack {
         if self.len >= INLINE_SCOPE_DEPTH {
             self.overflow.pop();
         }
-        if matches!(popped, DeferredScope::ClipPath(_, _)) {
-            self.pop_clip_path_shape();
-        } else if matches!(popped, DeferredScope::BorderShapeClip(_, _, _)) {
-            self.pop_border_shape();
+        if matches!(popped, DeferredScope::ShapeClip(..)) {
+            self.pop_shape();
         }
         if self.flushed > self.len {
             if let DeferredScope::FadingEdge(rect, edges) = popped {

@@ -59,8 +59,8 @@ class Painter {
     Pushed p;
     const Rect& r = f.rect;
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
-    if (n.clip_path && n.clip_path->active() && !r.empty()) {
-      if (ID2D1Geometry* cg = clip_shape_geometry(r, *n.clip_path)) {
+    if (n.has_clip_path() && !r.empty()) {
+      if (ID2D1Geometry* cg = build_box_shape_geometry(factory_, r, n.clip_path_bytes, 0.0f)) {
         p.clip_path = push_layer(cg, 1.0f, &r);
       } else {
         rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -222,50 +222,6 @@ class Painter {
     sink->Release();
     if (FAILED(hr)) { pg->Release(); return rounded(r, radius); }
     return pg;
-  }
-
-  ID2D1Geometry* clip_shape_geometry(const Rect& r, const host::ClipShape& s) const {
-    if (factory_ == nullptr || r.empty()) return nullptr;
-    switch (s.kind) {
-      case host::ClipShape::Kind::Inset: {
-        const auto ir = host::resolve_inset_rect(s, r.width, r.height);
-        if (!ir) return nullptr;
-        const Rect box{r.x + ir->x, r.y + ir->y, ir->w, ir->h};
-        if (ir->radius > 0.0f) return rounded(box, ir->radius);
-        ID2D1RectangleGeometry* g = nullptr;
-        return SUCCEEDED(factory_->CreateRectangleGeometry(to_d2d(box), &g)) ? g : nullptr;
-      }
-      case host::ClipShape::Kind::Circle: {
-        const float rad = host::resolve_circle_radius_px(s.c, r.width, r.height);
-        ID2D1EllipseGeometry* g = nullptr;
-        return rad > 0.0f && SUCCEEDED(factory_->CreateEllipseGeometry(
-                                 D2D1::Ellipse(D2D1::Point2F(r.x + s.a * r.width, r.y + s.b * r.height), rad, rad), &g))
-                   ? g : nullptr;
-      }
-      case host::ClipShape::Kind::Ellipse: {
-        const float rx = std::max(0.0f, s.c * r.width), ry = std::max(0.0f, s.d * r.height);
-        ID2D1EllipseGeometry* g = nullptr;
-        return rx > 0.0f && ry > 0.0f &&
-                       SUCCEEDED(factory_->CreateEllipseGeometry(
-                           D2D1::Ellipse(D2D1::Point2F(r.x + s.a * r.width, r.y + s.b * r.height), rx, ry), &g))
-                   ? g : nullptr;
-      }
-      case host::ClipShape::Kind::Polygon: {
-        if (s.points.size() < 3u) return nullptr;
-        ID2D1PathGeometry* pg = nullptr;
-        ID2D1GeometrySink* sink = nullptr;
-        if (FAILED(factory_->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) { if (pg) pg->Release(); return nullptr; }
-        sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
-        sink->BeginFigure(D2D1::Point2F(r.x + s.points[0].first * r.width, r.y + s.points[0].second * r.height), D2D1_FIGURE_BEGIN_FILLED);
-        for (size_t i = 1u; i < s.points.size(); ++i)
-          sink->AddLine(D2D1::Point2F(r.x + s.points[i].first * r.width, r.y + s.points[i].second * r.height));
-        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-        const HRESULT hr = sink->Close(); sink->Release();
-        if (FAILED(hr)) { pg->Release(); return nullptr; }
-        return pg;
-      }
-      default: return nullptr;
-    }
   }
 
   Layer push_fade_layer(const Rect& r, const host::FadingEdgeStops& st, bool horiz) {

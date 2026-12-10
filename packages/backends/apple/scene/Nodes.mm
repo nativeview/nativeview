@@ -1,4 +1,5 @@
 #import <nv/apple/scene_nodes.h>
+#include <nv/host/box_shape.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -206,22 +207,16 @@ void resolve_node_style_resources(NodeView &v,
                                   NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
                                   const NvTextParagraphView *_Nullable para) {
   if (resources == nil) return;
-  if (v.style.clip_path_res != 0u) {
-    NSData *data = resources(v.style.clip_path_res, nv::host::kClipPathKind.value);
-    if (data != nil && data.length > 0u) {
-      v.style.clip_path = nv::host::decode_clip_path(
-          std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length));
-    }
-  }
-  if (v.style.border_shape_res != 0u) {
-    NSData *data = resources(v.style.border_shape_res, NV_TABLE_VISUAL_BORDER_SHAPE_RESOURCE_KIND);
-    if (data != nil && data.length >= 4u && (data.length & 3u) == 0u) {
-      const auto *ptr = static_cast<const uint8_t *>(data.bytes);
-      if (nv_load_u32_le(ptr) != 0u) {  // Ignore `BoxShape::None` (tag 0).
-        v.style.border_shape_bytes.assign(ptr, ptr + data.length);
-      }
-    }
-  }
+  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
+  const auto read_box_shape = [&](uint32_t res_id, std::vector<uint8_t> &out) {
+    if (res_id == 0u) return;
+    NSData *data = resources(res_id, nv::host::kBoxShapeKind.value);
+    if (data == nil) return;
+    const auto *ptr = static_cast<const uint8_t *>(data.bytes);
+    if (nv::host::box_shape_active(ptr, data.length)) out.assign(ptr, ptr + data.length);  // skip `BoxShape::None`
+  };
+  read_box_shape(v.style.clip_path_res, v.style.clip_path_bytes);
+  read_box_shape(v.style.border_shape_res, v.style.border_shape_bytes);
   if (v.style.box_shadows_res != 0u) {
     NSData *data = resources(v.style.box_shadows_res, nv::host::kBoxShadowsKind.value);
     if (data != nil && data.length > 0u) {

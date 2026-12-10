@@ -73,7 +73,7 @@ struct VisualStyle {
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
-  uint32_t clip_path = 0u;        // `ResourceId` (`nv.res.clip_path`), 0 = none
+  uint32_t clip_path = 0u;        // `ResourceId` (`nv.res.box_shape`), 0 = none
   uint32_t border_shape = 0u;     // `ResourceId` (`nv.res.box_shape`), 0 = none
   uint32_t outline_color = 0u;
   float outline_width = 0.0f;

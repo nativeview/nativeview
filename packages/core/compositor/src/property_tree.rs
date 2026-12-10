@@ -9,7 +9,6 @@
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 use nativeview_tables::transform::Transform2D;
@@ -196,7 +195,7 @@ pub const CLIP_PATH_NONE: u16 = u16::MAX;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipSlot {
     /// Optional CSS `clip-path` basic shape.
-    pub clip_path: ClipShape,
+    pub clip_path: BoxShape,
     /// Optional unified `Visual::border_shape` box shape.
     pub border_shape: BoxShape,
     /// Effective border width in logical pixels (insets overflow clip to inner border edge).
@@ -324,9 +323,9 @@ impl PropertyTrees {
         self.top_layer_chunks.clear();
     }
 
-    /// Looks up the sparse [`ClipShape`] for `idx`, returning `None` when unset or out of range.
+    /// Looks up the sparse [`BoxShape`] for `idx`, returning `None` when unset or out of range.
     #[inline]
-    pub fn clip_path(&self, idx: u16) -> Option<&ClipShape> {
+    pub fn clip_path(&self, idx: u16) -> Option<&BoxShape> {
         if idx == CLIP_PATH_NONE {
             None
         } else {
@@ -369,11 +368,11 @@ impl PropertyTrees {
         clip_slots: &mut Vec<ClipSlot>,
         free_clip_slots: &mut Vec<u16>,
         clip_node: &mut ClipNode,
-        clip_path: Option<ClipShape>,
+        clip_path: Option<BoxShape>,
         border_shape: Option<BoxShape>,
         border_width: f32,
     ) {
-        let cp = clip_path.filter(|s| !s.is_none()).unwrap_or(ClipShape::None);
+        let cp = clip_path.filter(|s| !s.is_none()).unwrap_or(BoxShape::None);
         let bs = border_shape.filter(|s| !s.is_none()).unwrap_or(BoxShape::None);
         let bw = if border_width.is_finite() && border_width > 0.0 {
             border_width
@@ -418,7 +417,7 @@ impl PropertyTrees {
         clip_slots: &mut Vec<ClipSlot>,
         free_clip_slots: &mut Vec<u16>,
         clip_node: &mut ClipNode,
-        clip_path: Option<ClipShape>,
+        clip_path: Option<BoxShape>,
     ) {
         let (border_shape, border_width) = if clip_node.clip_path_idx != CLIP_PATH_NONE
             && let Some(slot) = clip_slots.get(clip_node.clip_path_idx as usize)

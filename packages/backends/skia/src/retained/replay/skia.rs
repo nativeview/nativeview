@@ -8,8 +8,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_tables::clip::ClipShape;
-use nativeview_tables::shape::BoxShape;
+use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
@@ -91,9 +90,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
     }
 
     #[inline]
-    fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
-        let shape_idx = self.scopes.push_clip_path_shape(shape);
-        self.scopes.push(DeferredScope::ClipPath(rect, shape_idx));
+    fn push_clip_path(&mut self, rect: LayoutRect, shape: &BoxShape) {
+        self.scopes.push_shape_clip(rect, shape, 0.0);
     }
 
     #[inline]
@@ -103,8 +101,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
 
     #[inline]
     fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) {
-        let shape_idx = self.scopes.push_border_shape(shape);
-        self.scopes.push(DeferredScope::BorderShapeClip(rect, shape_idx, border_width));
+        self.scopes.push_shape_clip(rect, shape, border_width);
     }
 
     #[inline]

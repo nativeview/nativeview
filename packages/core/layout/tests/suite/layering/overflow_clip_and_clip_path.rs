@@ -4,7 +4,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
     FlexDirection, Interaction, InteractionEvent, Layout, Overflow, Visual, register_core_tables,
 };
-use nativeview_tables::{ClipShape, ClipShapeRes};
+use nativeview_tables::{BoxShape, BoxShapeRes, pct};
 use nativeview_test_support::count_allocs;
 
 #[test]
@@ -117,7 +117,7 @@ fn clip_path_clips_self_and_descendant_hit_testing_with_zero_allocs() {
         .width(Length::points(100.0))
         .height(Length::points(100.0));
     tx.edit::<Visual>(host)
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
     tx.edit::<Interaction>(host).listen(InteractionEvent::Press);
 
     let child = tx.create();
@@ -178,7 +178,7 @@ fn clip_path_clips_escaping_fixed_descendant_and_root_clip_path_clips_hits() {
         .width(Length::points(100.0))
         .height(Length::points(100.0));
     tx.edit::<Visual>(mid)
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
     let fixed_child = tx.create();
     tx.edit::<Layout>(fixed_child)
@@ -218,7 +218,7 @@ fn clip_path_clips_escaping_fixed_descendant_and_root_clip_path_clips_hits() {
         .width(Length::points(100.0))
         .height(Length::points(100.0));
     rtx.edit::<Visual>(NodeId::ROOT)
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
     let rchild = rtx.create();
     rtx.edit::<Layout>(rchild)
         .width(Length::points(100.0))

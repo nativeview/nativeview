@@ -2,7 +2,6 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
@@ -72,7 +71,7 @@ impl ReplaySink for DisplayListSink<'_> {
         }
     }
 
-    fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
+    fn push_clip_path(&mut self, rect: LayoutRect, shape: &BoxShape) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::PushClipPath { rect, shape: shape.clone() });
     }

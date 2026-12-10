@@ -58,6 +58,19 @@ void runBoxShapeFfi(Check c, RuntimeApi api, RuntimeSession session) {
   // Hit-testing parity with Rust 180° cutout.
   c.that(!resolver.containsPoint(card, cut, cut, 200, 120), 'cutout center misses');
   c.that(!resolver.containsPoint(card, 2, 2, 200, 120), 'top-left corner misses');
+
+  // `Visual::clip_path` shapes are `nv.res.box_shape` payloads hit-tested by the same kernel.
+  final circle = encodeBoxShapeCircle(0.5, 0.5, 0.5);
+  c.that(resolver.containsPoint(circle, 50, 50, 100, 100), 'clip circle contains center');
+  c.that(resolver.containsPoint(circle, 99, 50, 100, 100), 'clip circle reaches the edge midpoint');
+  c.that(!resolver.containsPoint(circle, 5, 5, 100, 100), 'clip circle excludes the corner');
+  final inset = encodeBoxShapeInset(10, 20, 10, 20, 12);
+  c.that(resolver.containsPoint(inset, 50, 50, 100, 100), 'clip inset contains center');
+  c.that(!resolver.containsPoint(inset, 10, 50, 100, 100), 'clip inset excludes the left inset');
+  c.that(!resolver.containsPoint(inset, 21, 11, 100, 100), 'clip inset excludes the rounded corner');
+  final clipStar = encodeBoxShapePolygon([(0.5, 0.0), (0.8, 1.0), (0.0, 0.38), (1.0, 0.38), (0.2, 1.0)]);
+  c.that(!resolver.containsPoint(clipStar, 50, 52, 100, 100), 'even-odd star excludes center hole');
+  c.that(resolver.containsPoint(clipStar, 50, 20, 100, 100), 'even-odd star includes top tip');
   c.that(resolver.containsPoint(card, 120, 60, 200, 120), 'card body hits');
   c.that(!resolver.containsPoint(card, 199, 119, 200, 120), 'rounded bottom-right corner misses');
 

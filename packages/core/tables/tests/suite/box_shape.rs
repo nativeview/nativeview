@@ -2,7 +2,7 @@ use core::f32::consts::SQRT_2;
 
 use nativeview_store::{FlatResource, ValidatedWords};
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, Callout, ClipShape, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
+    BoxShape, BoxShapeRes, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord,
     EdgeNotch, PathVerb, PolyVertex, ShapeCmd, Side, box_shape_contains_point,
     box_shape_view_contains_point, emit_box_shape, emit_box_shape_view, pct, px,
 };
@@ -239,7 +239,7 @@ fn flat_resource_roundtrip_validation_and_zero_alloc_hot_paths() {
         CornerSpec::notch(12.0),
         CornerSpec::superellipse(18.0, 2.0),
     );
-    let inset = BoxShape::from(ClipShape::inset(4.0, 8.0, 4.0, 8.0, 10.0));
+    let inset = BoxShape::inset(4.0, 8.0, 4.0, 8.0, 10.0);
     let circle = BoxShape::circle(pct(50.0), pct(50.0), px(40.0));
     let ellipse = BoxShape::ellipse(pct(50.0), pct(50.0), pct(40.0), px(30.0));
     let custom = BoxShape::path([

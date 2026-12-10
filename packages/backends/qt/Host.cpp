@@ -538,19 +538,21 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   if (resource_unchanged(id, applied.box_shadows)) shadows = previous.shadows;
   else if (auto decoded = host::decode_box_shadows(scene_resource(id, host::kBoxShadowsKind))) shadows = std::move(*decoded);
   applied.box_shadows = id;
-  const uint32_t cp_id = node.visual.clip_path;
-  std::optional<host::ClipShape> clip_path;
-  if (resource_unchanged(cp_id, applied.clip_path)) clip_path = previous.clip_path;
-  else if (cp_id != 0u) clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
-  applied.clip_path = cp_id;
-  const uint32_t bs_id = node.visual.border_shape;
-  std::vector<uint8_t> border_shape_bytes;
-  if (resource_unchanged(bs_id, applied.border_shape)) border_shape_bytes = previous.border_shape_bytes;
-  else if (bs_id != 0u) {
-    const auto raw = scene_resource(bs_id, host::kBoxShapeKind);
-    border_shape_bytes.assign(raw.begin(), raw.end());
-  }
-  applied.border_shape = bs_id;
+  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
+  auto box_shape_bytes = [&](uint32_t res_id, uint32_t& applied_id, const std::vector<uint8_t>& prev) {
+    std::vector<uint8_t> bytes;
+    if (resource_unchanged(res_id, applied_id)) bytes = prev;
+    else if (res_id != 0u) {
+      const auto raw = scene_resource(res_id, host::kBoxShapeKind);
+      bytes.assign(raw.begin(), raw.end());
+    }
+    applied_id = res_id;
+    return bytes;
+  };
+  std::vector<uint8_t> clip_path_bytes =
+      box_shape_bytes(node.visual.clip_path, applied.clip_path, previous.clip_path_bytes);
+  std::vector<uint8_t> border_shape_bytes =
+      box_shape_bytes(node.visual.border_shape, applied.border_shape, previous.border_shape_bytes);
   const uint32_t bf_id = node.visual.background_fill;
   if (bf_id == 0u) { applied.background_fill_override.reset(); applied.background_fill_decoded.reset(); }
   else if (!resource_unchanged(bf_id, applied.background_fill)) {
@@ -559,7 +561,7 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
     applied.background_fill_decoded = host::decode_background_fill(raw);
   }
   applied.background_fill = bf_id;
-  return box_visual(node, std::move(shadows), std::move(clip_path), applied.background_fill_override,
+  return box_visual(node, std::move(shadows), std::move(clip_path_bytes), applied.background_fill_override,
                     std::move(border_shape_bytes), applied.background_fill_decoded);
 }
 

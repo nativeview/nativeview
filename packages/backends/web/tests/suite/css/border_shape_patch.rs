@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
     register_core_tables,
 };
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, ClipShape, ClipShapeRes, Corner, CornerSpec, Cutout,
+    BoxShape, BoxShapeRes, Corner, CornerSpec, Cutout,
     InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
 };
 
@@ -105,7 +105,7 @@ fn borderless_custom_shape_drops_fallback_clip_under_supports() {
     // An explicit clip_path is never cleared by the upgrade.
     let css = ssr_css(|tx| {
         let n = shaped(tx, BoxShape::scoop(16.0), None);
-        let _ = tx.edit::<Visual>(n).clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        let _ = tx.edit::<Visual>(n).clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
         vec![n]
     });
     assert_eq!(rule_after(&css, "@supports (corner-shape:scoop)"), "border-color:var(--nv-bs-bc);", "{css}");
@@ -211,7 +211,7 @@ fn state_and_responsive_patches_recolor_custom_borders_via_the_variable() {
 fn clearing_a_custom_shape_restores_the_border_and_keeps_explicit_clip_and_radius() {
     let css = ssr_css(|tx| {
         let n = shaped(tx, BoxShape::scoop(12.0), Some(Rgba::rgb(220, 38, 38)));
-        let _ = tx.edit::<Visual>(n).clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        let _ = tx.edit::<Visual>(n).clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
         hover(tx, n, |_, p| { p.set_res_id(Visual::BORDER_SHAPE, ResourceId::NONE); });
         let radius = tx.create();
         let _ = tx.edit::<Visual>(radius).border_shape(Some(&BoxShapeRes(BoxShape::bevel(8.0))));

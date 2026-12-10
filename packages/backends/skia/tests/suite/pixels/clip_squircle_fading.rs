@@ -1,5 +1,5 @@
 //! Pixel-verified Skia tests for Wave 3.42: `Overflow::Clip`, `CornerCurve::Continuous`
-//! squircles (fill, border, clip), `ClipShape` (`clip-path`), and `Scroll::fading_edge_length`
+//! squircles (fill, border, clip), `BoxShape` (`clip-path`), and `Scroll::fading_edge_length`
 //! with warm zero-alloc verification (`CountingAlloc == 0`).
 
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{
     CornerCurve, Layout, Overflow, Scroll, ScrollAxes, Scrollbars, Visual, register_core_tables,
 };
-use nativeview_tables::{ClipShape, ClipShapeRes};
+use nativeview_tables::{BoxShape, BoxShapeRes, pct};
 use nativeview_test_support::count_allocs;
 
 fn make_backend(vw: f32, vh: f32) -> SkiaBackend<nativeview_layout::TaffyStoreLayout> {
@@ -122,7 +122,7 @@ fn overflow_clip_and_clip_path_clip_pixels_accurately() {
         .height(Length::points(60.0));
     tx.edit::<Visual>(circle_box)
         .background(Rgba::rgb(255, 0, 0))
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
     tx.set_children(NodeId::ROOT, &[clip_box, circle_box]);
     tx.commit_into(&mut changes);

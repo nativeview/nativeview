@@ -5,8 +5,6 @@
 use core::ops::{Add, Mul, Neg, Sub};
 use std::sync::Arc;
 
-use crate::clip::ClipShape;
-
 /// Responsive affine coordinate evaluated against a reference box extent as `pct * extent + px`.
 ///
 /// Represents `0`, `24px`, `100%`, `calc(100% - 24px)`, and `calc(50% + 8px)` in 2 floats with
@@ -383,40 +381,22 @@ impl BoxShape {
         matches!(self, Self::None)
     }
 
+    /// Rounded rect `(x, y, width, height)` in a `box_w x box_h` border box as a pixel
+    /// [`BoxShape::Inset`] (insets go negative where the rect extends past the box).
+    #[inline]
+    pub fn inset_rect(x: f32, y: f32, width: f32, height: f32, radius: f32, box_w: f32, box_h: f32) -> Self {
+        Self::Inset {
+            top: DimCoord::px(y),
+            right: DimCoord::px(box_w - (x + width)),
+            bottom: DimCoord::px(box_h - (y + height)),
+            left: DimCoord::px(x),
+            corners: [CornerSpec::round(radius); 4],
+        }
+    }
+
     /// Evaluates whether local point `(px, py)` inside a box of size `(w, h)` lies inside this shape.
     #[inline]
     pub fn contains_point(&self, px: f32, py: f32, w: f32, h: f32) -> bool {
         crate::shape::geometry::box_shape_contains_point(self, px, py, w, h)
-    }
-}
-
-impl From<ClipShape> for BoxShape {
-    fn from(shape: ClipShape) -> Self {
-        match shape {
-            ClipShape::None => Self::None,
-            ClipShape::Inset { top, right, bottom, left, radius } => Self::Inset {
-                top: DimCoord::px(top),
-                right: DimCoord::px(right),
-                bottom: DimCoord::px(bottom),
-                left: DimCoord::px(left),
-                corners: [CornerSpec::round(radius); 4],
-            },
-            ClipShape::Circle { cx, cy, radius } => Self::Circle {
-                cx: DimCoord::frac(cx),
-                cy: DimCoord::frac(cy),
-                radius: DimCoord::frac(radius),
-            },
-            ClipShape::Ellipse { cx, cy, rx, ry } => Self::Ellipse {
-                cx: DimCoord::frac(cx),
-                cy: DimCoord::frac(cy),
-                rx: DimCoord::frac(rx),
-                ry: DimCoord::frac(ry),
-            },
-            ClipShape::Polygon(pts) => Self::RoundedPolygon(
-                pts.iter()
-                    .map(|&(x, y)| PolyVertex::new(DimCoord::frac(x), DimCoord::frac(y)))
-                    .collect(),
-            ),
-        }
     }
 }

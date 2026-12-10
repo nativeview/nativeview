@@ -277,28 +277,30 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   gtk_widget_set_visible(w, !node.display_none && !node.visibility_hidden);
   const bool clips = node.visual.overflow_x != NV_OVERFLOW_VISIBLE || node.visual.overflow_y != NV_OVERFLOW_VISIBLE;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
-  std::optional<host::ClipShape> next_clip;
-  if (node.visual.clip_path != 0u) {
-    next_clip = host::decode_clip_path(scene_resource(node.visual.clip_path, host::kClipPathKind));
-  }
-  std::vector<uint8_t> next_shape;
-  if (node.visual.border_shape != 0u) {
-    const auto raw = scene_resource(node.visual.border_shape, host::kBoxShapeKind);
-    next_shape.assign(raw.begin(), raw.end());
-  }
+  // `clip_path` and `border_shape` are both `nv.res.box_shape` resources.
+  const auto box_shape_bytes = [&](uint32_t res_id) {
+    std::vector<uint8_t> bytes;
+    if (res_id != 0u) {
+      const auto raw = scene_resource(res_id, host::kBoxShapeKind);
+      bytes.assign(raw.begin(), raw.end());
+    }
+    return bytes;
+  };
+  std::vector<uint8_t> next_clip = box_shape_bytes(node.visual.clip_path);
+  std::vector<uint8_t> next_shape = box_shape_bytes(node.visual.border_shape);
   std::optional<host::BackgroundFill> next_bg_fill;
   if (host::box_shape_active(next_shape) && node.visual.background_fill != 0u) {
     next_bg_fill = host::decode_background_fill(scene_resource(node.visual.background_fill, host::kBackgroundFillKind));
   }
   if (v.corner_curve != node.visual.corner_curve || v.border_radius != node.visual.border_radius ||
-      v.border_color != next_border_color || v.clip_path != next_clip || v.border_shape_bytes != next_shape ||
+      v.border_color != next_border_color || v.clip_path_bytes != next_clip || v.border_shape_bytes != next_shape ||
       v.background_rgba != node.visual.background || v.background_fill != next_bg_fill ||
       v.outline_color != node.visual.outline_color || v.outline_width != node.visual.outline_width ||
       v.outline_offset != node.visual.outline_offset || v.clips_overflow != clips) {
     v.corner_curve = node.visual.corner_curve;
     v.border_radius = node.visual.border_radius;
     v.border_color = next_border_color;
-    v.clip_path = std::move(next_clip);
+    v.clip_path_bytes = std::move(next_clip);
     v.border_shape_bytes = std::move(next_shape);
     v.background_rgba = node.visual.background;
     v.background_fill = std::move(next_bg_fill);

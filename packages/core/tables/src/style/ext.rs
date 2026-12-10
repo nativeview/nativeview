@@ -308,7 +308,7 @@ pub trait StylePatchExt: Sized {
     fn squircle(self) -> Self {
         self.corner_curve(crate::tables::CornerCurve::Continuous)
     }
-    /// Sets `Visual::clip_path` to a pre-interned [`crate::ClipShapeRes`] [`ResourceId`].
+    /// Sets `Visual::clip_path` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
     #[inline]
     fn clip_path_id(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id); self }
     /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].

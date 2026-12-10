@@ -20,7 +20,7 @@ use nativeview_tables::tables::{
     FlexDirection, Layout, Overflow, Scroll, Visual, register_core_tables,
 };
 use nativeview_tables::transform::Transform2D;
-use nativeview_tables::{ClipShape, ClipShapeRes};
+use nativeview_tables::{BoxShape, BoxShapeRes, pct};
 use nativeview_test_support::count_allocs;
 
 nativeview_test_support::install_counting_allocator!();
@@ -76,7 +76,7 @@ struct Fill {
     clip_path: Option<(LayoutRect, ClipShapeKey)>,
 }
 
-/// `ClipShape::Inset` fields (the only shape this test pushes).
+/// `BoxShape::Inset` fields (the only shape this test pushes).
 type ClipShapeKey = [f32; 5];
 
 #[derive(Default)]
@@ -97,9 +97,14 @@ impl ReplaySink for RecordingSink {
     fn pop_clip(&mut self) {
         self.clips.pop().expect("balanced clip");
     }
-    fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
+    fn push_clip_path(&mut self, rect: LayoutRect, shape: &BoxShape) {
         let key = match *shape {
-            ClipShape::Inset { top, right, bottom, left, radius } => [top, right, bottom, left, radius],
+            BoxShape::Inset { top, right, bottom, left, corners }
+                if [top, right, bottom, left].iter().all(|d| d.pct == 0.0)
+                    && corners.iter().all(|c| c == &corners[0] && c.radius.pct == 0.0) =>
+            {
+                [top.px, right.px, bottom.px, left.px, corners[0].radius.px]
+            }
             // Any other shape never matches an expected inset.
             _ => [f32::NAN; 5],
         };
@@ -158,7 +163,7 @@ impl Fixture {
                 tx.edit::<Visual>(id).background(color);
             }
             if flyer_clip_path {
-                tx.edit::<Visual>(flyer).clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+                tx.edit::<Visual>(flyer).clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
             }
             if scroller {
                 let tail = tx.create();
@@ -327,8 +332,8 @@ fn clip_override_replays_as_rounded_inset_and_updates_incrementally() {
         fn pop_transform(&mut self) {}
         fn push_clip(&mut self, r: LayoutRect, rad: f32) { self.0.push_clip(r, rad); }
         fn pop_clip(&mut self) { self.0.pop_clip(); }
-        fn push_clip_path(&mut self, _: LayoutRect, shape: &ClipShape) {
-            self.1.set(matches!(shape, ClipShape::Circle { .. }));
+        fn push_clip_path(&mut self, _: LayoutRect, shape: &BoxShape) {
+            self.1.set(matches!(shape, BoxShape::Circle { .. }));
         }
         fn pop_clip_path(&mut self) {}
         fn paint_local_op(&mut self, _: &CompositorScene, _: LocalPaintOp, _: f32, _: f32, _: f32, _: f32) {}
@@ -356,7 +361,7 @@ fn steady_promoted_replay_and_rect_updates_are_zero_alloc() {
         fn pop_transform(&mut self) {}
         fn push_clip(&mut self, _: LayoutRect, _: f32) {}
         fn pop_clip(&mut self) {}
-        fn push_clip_path(&mut self, _: LayoutRect, _: &ClipShape) {}
+        fn push_clip_path(&mut self, _: LayoutRect, _: &BoxShape) {}
         fn pop_clip_path(&mut self) {}
         fn paint_local_op(&mut self, _: &CompositorScene, _: LocalPaintOp, _: f32, _: f32, _: f32, _: f32) {}
         fn paint_scrollbar_thumb(&mut self, _: LayoutRect, _: f32, _: ColorRgba) {}

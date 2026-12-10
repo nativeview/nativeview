@@ -5,7 +5,6 @@ use nativeview_store::{word_flags, Length, NvTable, Res, Rgba, Str, WordEnum};
 pub use super::text_transform::TextTransform;
 use super::resources::{BackgroundFillRes, BoxShadows};
 use super::ColorSchemeHint;
-use crate::clip::ClipShapeRes;
 use crate::font_variation::FontVariations;
 use crate::shape::BoxShapeRes;
 
@@ -153,9 +152,10 @@ pub struct Visual {
     /// Gradient fills (solid fills use `background`).
     #[effect(paint)]
     pub background_fill: Res<BackgroundFillRes>,
-    /// Optional CSS `clip-path` basic shape (`nv.res.clip_path`).
+    /// Optional CSS `clip-path` shape (`nv.res.box_shape`): clips paint and hit-testing of the
+    /// node and its subtree to a [`crate::BoxShape`].
     #[effect(paint)]
-    pub clip_path: Res<ClipShapeRes>,
+    pub clip_path: Res<BoxShapeRes>,
     /// Optional unified box shape (`nv.res.box_shape`) redefining fill, border, shadow, outline,
     /// overflow clip, and hit-testing geometry.
     #[effect(paint)]

@@ -45,13 +45,14 @@ struct BoxVisual {
   qreal border_width = 0.0;
   qreal radius = 0.0;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
-  std::optional<host::ClipShape> clip_path;
+  std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   std::vector<uint8_t> border_shape_bytes;
   QColor outline_color{Qt::transparent};
   qreal outline_width = 0.0;
   qreal outline_offset = 0.0;
   std::vector<host::BoxShadow> shadows;
 
+  [[nodiscard]] bool has_clip_path() const noexcept { return host::box_shape_active(clip_path_bytes); }
   [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
   [[nodiscard]] bool has_gradient_background() const noexcept {
     return background_fill.has_value() &&
@@ -70,9 +71,9 @@ struct BoxVisual {
   friend bool operator==(const BoxVisual&, const BoxVisual&) noexcept = default;
 };
 
-/// `node`'s visuals; `shadows`, `clip_path`, `border_shape_bytes`, and `background_fill` are its decoded core resources.
+/// `node`'s visuals; `shadows`, `clip_path_bytes`, `border_shape_bytes`, and `background_fill` are its decoded core resources.
 [[nodiscard]] BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
-                                   std::optional<host::ClipShape> clip_path = std::nullopt,
+                                   std::vector<uint8_t> clip_path_bytes = {},
                                    std::optional<QColor> background_override = std::nullopt,
                                    std::vector<uint8_t> border_shape_bytes = {},
                                    std::optional<host::BackgroundFill> background_fill = std::nullopt);
@@ -89,9 +90,8 @@ void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box,
 
 /// Rounded-rect or G2 continuous squircle path with radius clamped to half the shorter side.
 [[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius, uint8_t curve = NV_CORNER_CURVE_CIRCULAR);
-/// Path for a decoded `nv.res.clip_path` shape inside box `r`.
-[[nodiscard]] QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s);
-/// Path for a flat `nv.res.box_shape` resource inside `box` with concentric `inset_px`.
+/// Even-odd path for a flat `nv.res.box_shape` resource (`clip_path` or `border_shape`) inside
+/// `box` with concentric `inset_px`.
 [[nodiscard]] QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px = 0.0f);
 /// Composites `CompositionMode_DestinationIn` fading-edge gradients onto `p` over `viewport`.
 void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
@@ -118,7 +118,7 @@ struct NodePaint {
   [[nodiscard]] bool paints_only_background() const noexcept {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_shadow() &&
-           visual.radius <= 0.0 && (!visual.clip_path || !visual.clip_path->active()) &&
+           visual.radius <= 0.0 && !visual.has_clip_path() &&
            !visual.has_border_shape() && !visual.has_gradient_background();
   }
 };

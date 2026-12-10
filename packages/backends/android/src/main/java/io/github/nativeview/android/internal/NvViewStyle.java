@@ -21,7 +21,6 @@ import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.BoxShadows;
 import io.github.nativeview.host.BoxShapeNative;
-import io.github.nativeview.host.ClipGeometry;
 import io.github.nativeview.host.FontVariations;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphSlabs;
@@ -53,7 +52,7 @@ public final class NvViewStyle {
         public NvOutlineDrawable outline;
         public RippleDrawable ripple;
         public GradientDrawable rippleMask;
-        public ClipGeometry.ClipShape clipShape;
+        public byte[] clipPathBytes;
         public BackgroundFill bgFill;
         public byte[] borderShapeBytes;
         public BoxShadows boxShadows;
@@ -96,9 +95,9 @@ public final class NvViewStyle {
         NvBoxViews.applyPointerEvents(view, SceneSemantics.pointerEventsNone(s, t, index));
         if (row < 0) {
             if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f, false);
-            if (view instanceof NvBoxViews.ClipShapeTarget) ((NvBoxViews.ClipShapeTarget) view).setClipShape(null);
+            if (view instanceof NvBoxViews.ClipShapeTarget) ((NvBoxViews.ClipShapeTarget) view).setClipShape(null, density);
             if (view instanceof NvBoxViews.BorderShapeTarget) ((NvBoxViews.BorderShapeTarget) view).setBorderShape(null, density, 0f);
-            st.clipShape = null; st.lastClipPathRes = 0; st.bgFill = null; st.lastBgFillRes = 0;
+            st.clipPathBytes = null; st.lastClipPathRes = 0; st.bgFill = null; st.lastBgFillRes = 0;
             st.borderShapeBytes = null; st.lastBorderShapeRes = 0; st.boxShadows = null; st.lastBoxShadowsRes = 0;
             st.lastContinuous = false; st.lastBorderShape = false;
             if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, paintView, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
@@ -119,11 +118,9 @@ public final class NvViewStyle {
         final boolean continuous = v.u32(row, NvTables.Visual.CORNER_CURVE) == NvTables.Values.CornerCurve.CONTINUOUS;
         final int clipRes = v.u32(row, NvTables.Visual.CLIP_PATH);
         if (clipRes == 0) {
-            st.clipShape = null; st.lastClipPathRes = 0;
+            st.clipPathBytes = null; st.lastClipPathRes = 0;
         } else if (surface != null && (clipRes != st.lastClipPathRes || s.isResourceDirty(clipRes))) {
-            final ByteBuffer bytes = surface.resource(clipRes);
-            st.clipShape = bytes != null && ClipGeometry.CLIP_PATH_KIND.equals(surface.resourceKind())
-                    ? ClipGeometry.ClipShape.decode(bytes) : null;
+            st.clipPathBytes = boxShapeBytes(surface, clipRes);
             st.lastClipPathRes = clipRes;
         }
         final int bgFillRes = v.u32(row, NvTables.Visual.BACKGROUND_FILL);
@@ -139,9 +136,7 @@ public final class NvViewStyle {
         if (borderShapeRes == 0) {
             st.borderShapeBytes = null; st.lastBorderShapeRes = 0;
         } else if (surface != null && (borderShapeRes != st.lastBorderShapeRes || s.isResourceDirty(borderShapeRes))) {
-            final ByteBuffer bytes = surface.resource(borderShapeRes);
-            st.borderShapeBytes = bytes != null && BoxShapeNative.RESOURCE_KIND.equals(surface.resourceKind())
-                    ? BoxShapeNative.copyActiveBytes(bytes) : null;
+            st.borderShapeBytes = boxShapeBytes(surface, borderShapeRes);
             st.lastBorderShapeRes = borderShapeRes;
         }
         final int boxShadowsRes = v.u32(row, NvTables.Visual.BOX_SHADOWS);
@@ -267,7 +262,7 @@ public final class NvViewStyle {
             ((NvBoxViews.BorderShapeTarget) view).setBorderShape(st.borderShapeBytes, density, clipBorderPx);
         }
         if (view instanceof NvBoxViews.ClipShapeTarget) {
-            ((NvBoxViews.ClipShapeTarget) view).setClipShape(st.clipShape);
+            ((NvBoxViews.ClipShapeTarget) view).setClipShape(st.clipPathBytes, density);
         }
         if (!skipBackgroundAndAlpha) {
             final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
@@ -364,13 +359,20 @@ public final class NvViewStyle {
                 || (st.lastBoxShadowsRes != 0 && s.isResourceDirty(st.lastBoxShadowsRes));
     }
 
+    /** Active {@code nv.res.box_shape} bytes of resource {@code res} ({@code clip_path} or {@code border_shape}). */
+    private static byte[] boxShapeBytes(FrameHost surface, int res) {
+        final ByteBuffer bytes = surface.resource(res);
+        return bytes != null && BoxShapeNative.RESOURCE_KIND.equals(surface.resourceKind())
+                ? BoxShapeNative.copyActiveBytes(bytes) : null;
+    }
+
     public static void clearBoxOutline(View view, ViewState st) {
         if (st.outline != null) {
             st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
             if (view instanceof NvBoxViews.BoxFrameLayout
-                    && (st.clipShape == null || !st.clipShape.isActive())
+                    && st.clipPathBytes == null
                     && view.getBackground() == null && view.getForeground() == null) {
                 view.setWillNotDraw(true);
             }

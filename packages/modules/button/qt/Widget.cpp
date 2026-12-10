@@ -308,7 +308,7 @@ class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, 
   void sync_visual(const BoxVisual& next, bool clips_rounded) {
     if (visual_ == next && clips_rounded_ == clips_rounded) return;
     const bool mask_changed = clips_rounded != clips_rounded_ || next.radius != visual_.radius ||
-                              next.corner_curve != visual_.corner_curve || next.clip_path != visual_.clip_path;
+                              next.corner_curve != visual_.corner_curve || next.clip_path_bytes != visual_.clip_path_bytes;
     visual_ = next;
     clips_rounded_ = clips_rounded;
     if (mask_changed) update_mask();
@@ -318,7 +318,7 @@ class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, 
  protected:
   void resizeEvent(QResizeEvent* event) override {
     QWidget::resizeEvent(event);
-    if (clips_rounded_ || (visual_.clip_path && visual_.clip_path->active())) update_mask();
+    if (clips_rounded_ || (visual_.has_clip_path())) update_mask();
   }
 
   void paintEvent(QPaintEvent*) override {
@@ -336,8 +336,8 @@ class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, 
   }
 
   void mousePressEvent(QMouseEvent* event) override {
-    if (visual_.clip_path && visual_.clip_path->active() &&
-        !host::clip_shape_contains_point(*visual_.clip_path, static_cast<float>(event->position().x()),
+    if (visual_.has_clip_path() &&
+        !host::box_shape_contains_point(visual_.clip_path_bytes, static_cast<float>(event->position().x()),
                                          static_cast<float>(event->position().y()), static_cast<float>(width()),
                                          static_cast<float>(height()))) {
       event->ignore();
@@ -397,13 +397,13 @@ class NvPressableWidget final : public nv::qt_util::NvForwardingWidget<QWidget, 
 
  private:
   void update_mask() {
-    const bool has_clip = visual_.clip_path && visual_.clip_path->active();
+    const bool has_clip = visual_.has_clip_path();
     const bool has_round = clips_rounded_ && visual_.radius > 0.0;
     if ((has_clip || has_round) && width() > 0 && height() > 0) {
       const QRectF r(rect());
       QPainterPath p = has_round ? nv::qt::rounded_path(r, visual_.radius, visual_.corner_curve)
-                                 : nv::qt::clip_shape_path(r, *visual_.clip_path);
-      if (has_round && has_clip) p = p.intersected(nv::qt::clip_shape_path(r, *visual_.clip_path));
+                                 : box_shape_path(r, visual_.clip_path_bytes);
+      if (has_round && has_clip) p = p.intersected(box_shape_path(r, visual_.clip_path_bytes));
       setMask(QRegion(p.toFillPolygon().toPolygon()));
     } else {
       clearMask();
@@ -469,9 +469,10 @@ class QtWidgetPressableComponent final : public QtWidgetNativeViewComponent {
           shadows = std::move(*dec);
         }
       }
-      std::optional<host::ClipShape> clip_path;
+      std::vector<uint8_t> clip_path;
       if (node.visual.clip_path != 0u) {
-        clip_path = host::decode_clip_path(res.get(node.visual.clip_path, host::kClipPathKind));
+        const auto raw = res.get(node.visual.clip_path, host::kBoxShapeKind);
+        clip_path.assign(raw.begin(), raw.end());
       }
       std::optional<QColor> bg_override;
       if (node.visual.background_fill != 0u) {

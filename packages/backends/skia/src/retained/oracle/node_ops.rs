@@ -9,8 +9,7 @@ use nativeview_compositor::{
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{intersects_clip, ItemPaintPhase, StackingItem, StoreLayoutEngine};
 use nativeview_store::{NodeStore, Rgba};
-use nativeview_tables::clip::ClipShape;
-use nativeview_tables::shape::BoxShape;
+use nativeview_tables::BoxShape;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, TextContent,
 };
@@ -102,7 +101,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
     }
 
     /// Effective `clip-path` of `id` at `(width, height)`, `None` for `display: contents`.
-    pub(super) fn resolve_clip_shape(&self, id: NodeId, width: f32, height: f32) -> Option<ClipShape> {
+    pub(super) fn resolve_clip_shape(&self, id: NodeId, width: f32, height: f32) -> Option<BoxShape> {
         let scene = self.layout_tree.scene();
         let is_contents = is_node_display_contents_effective(self.store, scene, id);
         resolve_clip_shape(self.store, scene, self.frame_hooks, id, is_contents, width, height)

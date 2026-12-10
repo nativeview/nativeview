@@ -16,7 +16,7 @@ use nativeview_tables::tables::{
     Interaction, Layout, StateRules, TextContent, Visual, register_core_tables,
 };
 use nativeview_tables::{
-    BoxShape, BoxShapeRes, ClipShape, ClipShapeRes, Corner, CornerSpec, Cutout, DimCoord,
+    BoxShape, BoxShapeRes, Corner, CornerSpec, Cutout, DimCoord,
     InteractionState, PolyVertex, ShapeCmd, StateStyleRule, pct, px,
 };
 
@@ -194,7 +194,7 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
         .border_width(2.0)
         .border_color(Rgba::rgb(220, 38, 38))
         .border_shape(Some(&BoxShapeRes(BoxShape::scoop(20.0))))
-        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+        .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
     tx.set_children(NodeId::ROOT, &[cutout_card, pill, squircle, scoop_with_clip]);
     tx.commit_into(&mut changes);

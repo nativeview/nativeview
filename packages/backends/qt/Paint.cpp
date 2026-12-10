@@ -39,7 +39,7 @@ bool BoxVisual::has_inset_shadow() const noexcept {
 }
 
 BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
-                     std::optional<host::ClipShape> clip_path, std::optional<QColor> background_override,
+                     std::vector<uint8_t> clip_path_bytes, std::optional<QColor> background_override,
                      std::vector<uint8_t> border_shape_bytes, std::optional<host::BackgroundFill> background_fill) {
   const host::VisualStyle& v = node.visual;
   BoxVisual out;
@@ -49,7 +49,7 @@ BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> sh
   out.border_width = v.border_width;  // sealed by `read_node`
   out.radius = v.border_radius;
   out.corner_curve = v.corner_curve;
-  out.clip_path = std::move(clip_path);
+  out.clip_path_bytes = std::move(clip_path_bytes);
   out.border_shape_bytes = std::move(border_shape_bytes);
   out.outline_color = qcolor(v.outline_color);
   out.outline_width = v.outline_width;
@@ -73,40 +73,6 @@ QPainterPath rounded_path(const QRectF& r, qreal radius, uint8_t curve) {
     path.addRoundedRect(r, clamped, clamped);
   } else {
     path.addRect(r);
-  }
-  return path;
-}
-
-QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s) {
-  QPainterPath path;
-  const qreal w = r.width(), h = r.height();
-  if (!(w > 0.0) || !(h > 0.0)) return path;
-  switch (s.kind) {
-    case host::ClipShape::Kind::Inset:
-      if (const auto ir = host::resolve_inset_rect(s, static_cast<float>(w), static_cast<float>(h))) {
-        const QRectF box(r.x() + ir->x, r.y() + ir->y, ir->w, ir->h);
-        if (ir->radius > 0.0f) path.addRoundedRect(box, ir->radius, ir->radius); else path.addRect(box);
-      }
-      break;
-    case host::ClipShape::Kind::Circle: {
-      const qreal rad = host::resolve_circle_radius_px(s.c, static_cast<float>(w), static_cast<float>(h));
-      if (rad > 0.0) path.addEllipse(QPointF(r.x() + s.a * w, r.y() + s.b * h), rad, rad);
-      break;
-    }
-    case host::ClipShape::Kind::Ellipse: {
-      const qreal rx = std::max<qreal>(0.0, s.c * w), ry = std::max<qreal>(0.0, s.d * h);
-      if (rx > 0.0 && ry > 0.0) path.addEllipse(QPointF(r.x() + s.a * w, r.y() + s.b * h), rx, ry);
-      break;
-    }
-    case host::ClipShape::Kind::Polygon:
-      path.setFillRule(Qt::OddEvenFill);
-      if (s.points.size() >= 3u) {
-        path.moveTo(r.x() + s.points[0].first * w, r.y() + s.points[0].second * h);
-        for (size_t i = 1u; i < s.points.size(); ++i) path.lineTo(r.x() + s.points[i].first * w, r.y() + s.points[i].second * h);
-        path.closeSubpath();
-      }
-      break;
-    default: path.addRect(r); break;
   }
   return path;
 }
@@ -319,8 +285,8 @@ void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const 
 
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {
   p.setRenderHint(QPainter::Antialiasing, true);
-  const bool has_clip = n.visual.clip_path && n.visual.clip_path->active();
-  if (has_clip) { p.save(); p.setClipPath(clip_shape_path(box, *n.visual.clip_path), Qt::IntersectClip); }
+  const bool has_clip = n.visual.has_clip_path();
+  if (has_clip) { p.save(); p.setClipPath(box_shape_path(box, n.visual.clip_path_bytes), Qt::IntersectClip); }
   paint_box_background(p, box, n.visual);
   const QRectF content = n.content_box.translated(box.topLeft());
   const bool has_realizing = components != nullptr && components->has_realizing_paint(n.primary_slot);

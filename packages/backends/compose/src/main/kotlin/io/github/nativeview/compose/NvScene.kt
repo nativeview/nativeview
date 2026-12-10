@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
 import io.github.nativeview.host.BoxShadows
-import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.OverlaySlab
@@ -40,7 +39,7 @@ data class NvBox(
     val radius: Float = 0f,
     val continuousCorners: Boolean = false,
     val clipsOverflow: Boolean = false,
-    val clipPath: ClipGeometry.ClipShape? = null,
+    val clipPath: NvBoxShape? = null,
     val clipPathResId: Int = 0,
     val borderShape: NvBoxShape? = null,
     val borderShapeResId: Int = 0,

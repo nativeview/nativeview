@@ -36,7 +36,7 @@
   bool hasBorderShape;
   bool hasActiveMask;
   bool initialized;
-  std::optional<nv::host::ClipShape> clipPath;
+  std::vector<uint8_t> clipPathBytes;
   std::vector<uint8_t> borderShapeBytes;
   std::vector<nv::host::BoxShadow> boxShadows;
 }
@@ -284,10 +284,10 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
-  const bool clipPathChanged = !init || cached->clipPath != style.clip_path;
-  if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path, box);
+  const bool clipPathChanged = !init || cached->clipPathBytes != style.clip_path_bytes;
+  if (boxChanged || clipPathChanged) apply_clip_path_mask(layer, style.clip_path_bytes, box);
   // A `clip-path` keeps the shaped paint inside the mask; without one it moves below the node.
-  const bool hasClipPath = style.clip_path.has_value() && style.clip_path->active();
+  const bool hasClipPath = !style.clip_path_bytes.empty();  // `Nodes.mm` keeps only active shapes
   if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
     apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
   }
@@ -319,7 +319,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     if (clipsChanged || shapeChanged) layer.masksToBounds = style.clips_children;
   }
-  cached->clipPath = style.clip_path;
+  if (clipPathChanged) cached->clipPathBytes = style.clip_path_bytes;
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
   cached->backgroundGradient = style.background_gradient;

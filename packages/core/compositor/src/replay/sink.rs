@@ -3,7 +3,6 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
@@ -145,7 +144,7 @@ pub trait ReplaySink {
     fn pop_clip(&mut self);
     /// Pushes a CSS `clip-path` shape clip anchored to `rect`.
     #[inline]
-    fn push_clip_path(&mut self, _rect: LayoutRect, _shape: &ClipShape) {}
+    fn push_clip_path(&mut self, _rect: LayoutRect, _shape: &BoxShape) {}
     /// Pops the most recently pushed `clip-path` clip.
     #[inline]
     fn pop_clip_path(&mut self) {}

@@ -18,7 +18,7 @@ use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadow, BoxShadows, CornerCurve, Layout, Overflow, Position, Visual,
     register_core_tables,
 };
-use nativeview_tables::{ClipShape, ClipShapeRes};
+use nativeview_tables::{BoxShape, BoxShapeRes, PolyVertex, pct};
 
 #[test]
 fn property_trees_clip_paths_recycles_over_70k_toggles_and_drops_arcs() {
@@ -29,13 +29,17 @@ fn property_trees_clip_paths_recycles_over_70k_toggles_and_drops_arcs() {
         EffectNode::default(),
     );
 
-    let pts: Arc<[(f32, f32)]> = Arc::from([(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]);
+    let pts: Arc<[PolyVertex]> = Arc::from([
+        PolyVertex::new(pct(50.0), pct(0.0)),
+        PolyVertex::new(pct(100.0), pct(100.0)),
+        PolyVertex::new(pct(0.0), pct(100.0)),
+    ]);
     for _ in 0..70_000u32 {
         PropertyTrees::set_clip_slot(
             &mut props.clip_slots,
             &mut props.free_clip_slots,
             &mut props.clips[0],
-            Some(ClipShape::Polygon(Arc::clone(&pts))),
+            Some(BoxShape::RoundedPolygon(Arc::clone(&pts))),
             None,
             0.0,
         );
@@ -62,7 +66,7 @@ fn property_trees_clip_paths_recycles_over_70k_toggles_and_drops_arcs() {
         &mut props.clip_slots,
         &mut props.free_clip_slots,
         &mut props.clips[0],
-        Some(ClipShape::Polygon(Arc::clone(&pts))),
+        Some(BoxShape::RoundedPolygon(Arc::clone(&pts))),
         None,
         0.0,
     );
@@ -97,7 +101,7 @@ impl ReplaySink for LifoCheckingSink {
     fn pop_transform(&mut self) { assert_eq!(self.stack.pop(), Some(ScopeTag::Transform), "non-LIFO pop_transform"); }
     fn push_clip(&mut self, _: LayoutRect, _: f32) { self.stack.push(ScopeTag::Clip); }
     fn pop_clip(&mut self) { assert_eq!(self.stack.pop(), Some(ScopeTag::Clip), "non-LIFO pop_clip"); }
-    fn push_clip_path(&mut self, _: LayoutRect, _: &ClipShape) { self.stack.push(ScopeTag::ClipPath); }
+    fn push_clip_path(&mut self, _: LayoutRect, _: &BoxShape) { self.stack.push(ScopeTag::ClipPath); }
     fn pop_clip_path(&mut self) { assert_eq!(self.stack.pop(), Some(ScopeTag::ClipPath), "non-LIFO pop_clip_path"); }
     fn push_fading_edge(&mut self, _: LayoutRect, _: nativeview_tables::tables::FadingEdgeExtents) {
         self.stack.push(ScopeTag::FadingEdge);
@@ -140,7 +144,7 @@ fn clip_path_with_escaping_fixed_descendant_preserves_strict_lifo_stack() {
             .height(Length::points(100.0));
         tx.edit::<Visual>(mid)
             .background(Rgba::rgb(30, 41, 59))
-            .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+            .clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
 
         let fixed_child = tx.create();
         tx.edit::<Layout>(fixed_child)

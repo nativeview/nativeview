@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `clip-path` on `nv.res.box_shape`: One Shape Kernel for Clip and Border Shape (`packages/core/{tables,style,layout,compositor,runtime,host-cxx,host-swift,host-java,host-dart}`, every backend)
+
+- **Tables**: `Visual::clip_path` is `Res<BoxShapeRes>` (`nv.res.box_shape`). `ClipShape`, `ClipShapeRes`, `ClipShapeView`, `PolygonPointsView`, and the `nv.res.clip_path` kind are deleted; the continuous squircle emitter lives in `nativeview_tables::shape`. `clip_path` gains every `BoxShape` variant (rounded polygons, per-corner insets, capsules, paths), and `BoxShape::inset_rect` serves the layout hit override and the compositor promote clip.
+- **Layout**: clip-path and border-shape hit-testing share `point_in_box_shape` (EvenOdd) and the generic `StyleCascade::visual_res`.
+- **Skia**: one `DeferredScope::ShapeClip` / `apply_box_shape_clip` path replaces the separate clip-path and border-shape clip scopes; every box-shape clip fills EvenOdd.
+- **Web**: `clip-path` reuses the `shape()` / `path()` writer; shapes CSS cannot paint exactly (rounded polygons, non-round corners without `shape()`) get the pixel-fitted wasm overlay that border shapes use.
+- **Hosts** (C++/Qt/GTK/Windows, Apple/SwiftUI, Android/Compose, Flutter): clip paths are kept as raw `nv.res.box_shape` bytes and painted and hit-tested through `nv_box_shape_resolve` / `nv_box_shape_contains_point`; every per-host `ClipShape` decoder and encoder is gone.
+
+---
+
 ## App Tick Hook Review Fixes: Unwind-Safe Install, Storeless Motion Commands, Generated `NvTickHooksApi`, Per-Surface Motion Wakers (`packages/core/{abi,codegen,engine,app,runtime}`, `packages/modules/motion`)
 
 - **Runtime**: attaching an app commits the new bindings, module attachment, and owner tag before the app's `install_tick_hooks` runs, and puts the app back even when that call panics, so hooks registered before the panic are destroyed before the app (also on `build`); the outgoing app is torn down in order while the panic unwinds. `RuntimeInner` removes app hooks on drop as well, so they never outlive the app.

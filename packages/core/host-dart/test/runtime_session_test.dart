@@ -139,7 +139,7 @@ bool _sameBytes(Uint8List a, Uint8List b) {
 /// Resource kind of each core table's resource field(s), by table name.
 const _resourceKinds = {
   'nv.grid': 'nv.res.grid_tracks',
-  'nv.visual': 'nv.res.box_shadows|nv.res.background_fill|nv.res.clip_path',
+  'nv.visual': 'nv.res.box_shadows|nv.res.background_fill|nv.res.box_shape',
   'nv.typography': 'nv.res.font_variations',
   'nv.motion': 'nv.res.transitions|nv.res.scroll_animations',
   'nv.responsive': 'nv.res.responsive_rules',

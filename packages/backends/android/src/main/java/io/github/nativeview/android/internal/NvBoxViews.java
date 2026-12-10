@@ -28,6 +28,7 @@ import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.ClipGeometry;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -46,7 +47,8 @@ public final class NvBoxViews {
     private static final Set<View> POINTER_NONE_FALLBACK = Collections.newSetFromMap(new WeakHashMap<>());
 
     public interface PointerEventsTarget { void setPointerEventsNone(boolean none); boolean isPointerEventsNone(); }
-    public interface ClipShapeTarget { void setClipShape(ClipGeometry.ClipShape shape); }
+    /** {@code shapeBytes}: active {@code Visual::clip_path} {@code nv.res.box_shape} bytes, or {@code null}. */
+    public interface ClipShapeTarget { void setClipShape(byte[] shapeBytes, float density); }
     /** {@code insetPx}: border width that insets the inner (padding-box) child clip. */
     public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density, float insetPx); }
     public interface BorderStrokeTarget {
@@ -68,39 +70,40 @@ public final class NvBoxViews {
         }
     }
 
+    /** {@code Visual::clip_path} ({@code nv.res.box_shape}) paint clip and hit-test of one view. */
     public static final class ClipShapeHelper {
-        private ClipGeometry.ClipShape shape;
+        private byte[] bytes;
+        private float density = 1f;
         private Path path;
-        private RectF scratch;
-        private boolean valid;
+        private boolean valid, ok;
         private float lastOx, lastOy, lastW, lastH;
 
-        public boolean isActive() { return shape != null; }
+        public boolean isActive() { return bytes != null; }
 
-        public void set(View view, ClipGeometry.ClipShape next) {
-            final ClipGeometry.ClipShape clean = next != null && next.isActive() ? next : null;
-            if ((shape == null && clean == null) || (shape != null && shape.equals(clean))) return;
-            shape = clean;
+        public void set(View view, byte[] next, float nextDensity) {
+            final float d = Float.isFinite(nextDensity) && nextDensity > 0f ? nextDensity : 1f;
+            if (Arrays.equals(bytes, next) && Float.floatToRawIntBits(density) == Float.floatToRawIntBits(d)) return;
+            bytes = next;
+            density = d;
             valid = false;
-            if (clean != null) view.setWillNotDraw(false);
+            if (next != null) view.setWillNotDraw(false);
             view.invalidate();
         }
 
         public boolean containsTouch(View view, MotionEvent ev) {
-            if (shape == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
-            return shape.containsPoint(ev.getX(), ev.getY(), view.getWidth(), view.getHeight(),
-                    view.getResources().getDisplayMetrics().density);
+            if (bytes == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+            return BoxShapeNative.containsPointScaled(bytes, ev.getX(), ev.getY(), view.getWidth(), view.getHeight(), density);
         }
 
         public void draw(View view, Canvas c, float ox, float oy, Consumer<Canvas> drawSuper) {
-            if (shape == null) { drawSuper.accept(c); return; }
+            if (bytes == null) { drawSuper.accept(c); return; }
             final float w = view.getWidth(), h = view.getHeight();
             if (!valid || path == null || lastOx != ox || lastOy != oy || lastW != w || lastH != h) {
                 if (path == null) path = new Path();
-                if (scratch == null) scratch = new RectF();
-                buildClipShapePath(path, scratch, shape, ox, oy, w, h, view.getResources().getDisplayMetrics().density);
+                ok = NvBoxShapeDrawable.buildPath(path, bytes, ox, oy, w, h, 0f, density);
                 lastOx = ox; lastOy = oy; lastW = w; lastH = h; valid = true;
             }
+            if (!ok) return;  // a collapsed clip-path clips everything
             final int s = c.save();
             c.clipPath(path);
             try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
@@ -185,7 +188,7 @@ public final class NvBoxViews {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
         if (view instanceof BoxFrameLayout && st.outline == null
-                && (st.clipShape == null || !st.clipShape.isActive())
+                && st.clipPathBytes == null
                 && view.getBackground() == null && view.getForeground() == null) {
             view.setWillNotDraw(true);
         }
@@ -212,46 +215,6 @@ public final class NvBoxViews {
         } else {
             scratch.set(x, y, x + w, y + h);
             out.addRect(scratch, Path.Direction.CW);
-        }
-    }
-
-    static void buildClipShapePath(Path out, RectF scratch, ClipGeometry.ClipShape s, float ox, float oy, float w, float h, float density) {
-        out.rewind();
-        if (s == null || !s.isActive() || !(w > 0f) || !(h > 0f)) return;
-        out.setFillType(s.kind == ClipGeometry.ClipShape.KIND_POLYGON ? Path.FillType.EVEN_ODD : Path.FillType.WINDING);
-        switch (s.kind) {
-            case ClipGeometry.ClipShape.KIND_INSET: {
-                final ClipGeometry.ClipShape.InsetRect ir = s.resolveInsetRect(w, h, density);
-                if (ir == null) return;
-                scratch.set(ox + ir.x, oy + ir.y, ox + ir.x + ir.w, oy + ir.y + ir.h);
-                if (ir.radius > 0f) out.addRoundRect(scratch, ir.radius, ir.radius, Path.Direction.CW);
-                else out.addRect(scratch, Path.Direction.CW);
-                break;
-            }
-            case ClipGeometry.ClipShape.KIND_CIRCLE: {
-                final float rad = ClipGeometry.ClipShape.resolveCircleRadiusPx(s.c, w, h);
-                if (rad > 0f) out.addCircle(ox + s.a * w, oy + s.b * h, rad, Path.Direction.CW);
-                break;
-            }
-            case ClipGeometry.ClipShape.KIND_ELLIPSE: {
-                final float rx = Math.max(0f, s.c * w), ry = Math.max(0f, s.d * h);
-                if (rx > 0f && ry > 0f) {
-                    final float cx = ox + s.a * w, cy = oy + s.b * h;
-                    scratch.set(cx - rx, cy - ry, cx + rx, cy + ry);
-                    out.addOval(scratch, Path.Direction.CW);
-                }
-                break;
-            }
-            case ClipGeometry.ClipShape.KIND_POLYGON: {
-                final float[] pts = s.points;
-                if (pts != null && pts.length >= 6) {
-                    out.moveTo(ox + pts[0] * w, oy + pts[1] * h);
-                    for (int i = 2; i < pts.length; i += 2) out.lineTo(ox + pts[i] * w, oy + pts[i + 1] * h);
-                    out.close();
-                }
-                break;
-            }
-            default: break;
         }
     }
 
@@ -297,7 +260,7 @@ public final class NvBoxViews {
         }
 
         @Override
-        public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
 
         /** The child clip insets by {@link #setClipOverflow}'s border, so {@code insetPx} is unused here. */
         @Override
@@ -499,7 +462,7 @@ public final class NvBoxViews {
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-        @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
         @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
             if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
             shapeInsetPx = insetPx;
@@ -528,7 +491,7 @@ public final class NvBoxViews {
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-        @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setClipShape(byte[] shapeBytes, float density) { clipHelper.set(this, shapeBytes, density); }
         @Override public void setBorderShape(byte[] shapeBytes, float density, float insetPx) {
             if (shapeClip.set(shapeBytes, density) | shapeInsetPx != insetPx) invalidate();
             shapeInsetPx = insetPx;

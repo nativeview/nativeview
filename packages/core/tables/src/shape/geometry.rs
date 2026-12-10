@@ -4,11 +4,20 @@
 //! - Positive/negative normal offsetting (`inset_px`) for inner borders & concentric focus outlines
 //! - Exact zero-allocation curved-path point-in-shape hit-testing (EvenOdd winding over cubics)
 
-use crate::clip::squircle::{ContinuousCornerParams, PathVerb};
-use crate::clip::resolve_circle_radius_px;
 use crate::shape::polygon::{emit_rounded_polygon_iter, emit_rounded_polygon_view};
+use crate::shape::squircle::{ContinuousCornerParams, PathVerb};
 use crate::shape::resource::{BoxShapeView, ShapeCmdsView};
 use crate::shape::types::{BoxShape, CornerKind, CornerSpec, DimCoord, ShapeCmd};
+
+/// Resolves the CSS Shapes Level 1 pixel radius for a circle `radius` percentage on box `(w, h)`
+/// (reference length `hypot(w, h) / sqrt(2)`).
+#[inline]
+fn resolve_circle_radius_px(w: f32, h: f32, norm_radius: f32) -> f32 {
+    if !w.is_finite() || !h.is_finite() || !norm_radius.is_finite() || norm_radius <= 0.0 {
+        return 0.0;
+    }
+    norm_radius * (w * w + h * h).sqrt() * core::f32::consts::FRAC_1_SQRT_2
+}
 
 /// Circular quarter-arc cubic Bézier handle factor `4/3 * tan(pi/8)`.
 const KAPPA_90: f32 = 0.552_284_8;

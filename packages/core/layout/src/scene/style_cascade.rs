@@ -7,7 +7,8 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{
-    Length, NodeId, NodeStore, NvTable, Prop, ResourceId, RowPatchView, ScalarField, Word,
+    FlatResource, Length, NodeId, NodeStore, NvTable, Prop, ResProp, ResourceId, RowPatchView,
+    ScalarField, Word,
 };
 use nativeview_tables::interaction::{InteractionState, visit_state_rules_in_cascade};
 use nativeview_tables::media::{ConditionalTier, cascade_display};
@@ -281,12 +282,25 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
     /// Returns the cascaded `Visual::box_shadows` [`ResourceId`] for `id`, if non-empty.
     #[inline]
     pub fn box_shadows_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.visual_res(store, id, Visual::BOX_SHADOWS, |v| v.box_shadows())
+    }
+
+    /// Returns the cascaded [`ResourceId`] of `Visual` resource column `prop` for `id` (the last
+    /// responsive / state-rule patch wins over the authored row value `base`), if non-empty.
+    #[inline]
+    pub fn visual_res<Res: FlatResource>(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        prop: ResProp<Visual, Res>,
+        base: impl FnOnce(&<Visual as NvTable>::Ref<'_>) -> ResourceId,
+    ) -> Option<ResourceId> {
         let mut patched: Option<ResourceId> = None;
         self.visit(store, id, |_, pv| {
-            if let Some(rid) = pv.get_res_id(Visual::BOX_SHADOWS) { patched = Some(rid); }
+            if let Some(rid) = pv.get_res_id(prop) { patched = Some(rid); }
         });
         let rid = patched.unwrap_or_else(|| {
-            if store.is_live(id) { store.row::<Visual>(id).box_shadows() } else { ResourceId::NONE }
+            if store.is_live(id) { base(&store.row::<Visual>(id)) } else { ResourceId::NONE }
         });
         (!rid.is_none()).then_some(rid)
     }

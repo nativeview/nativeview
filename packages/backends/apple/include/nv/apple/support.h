@@ -102,7 +102,7 @@ struct NodeStyle {
   float border_radius{0.0f};
   uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
   uint32_t clip_path_res{0u};
-  std::optional<nv::host::ClipShape> clip_path;
+  std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   uint32_t box_shadows_res{0u};
   std::vector<nv::host::BoxShadow> box_shadows;
   uint32_t border_shape_res{0u};
@@ -317,7 +317,7 @@ void apply_rectangular_layer_background(CALayer *_Nullable layer, uint32_t rgba,
                                         const std::optional<nv::host::WideColor> &wide);
 
 /// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
-void apply_clip_path_mask(CALayer *_Nullable layer, const std::optional<nv::host::ClipShape> &clip, CGSize box);
+void apply_clip_path_mask(CALayer *_Nullable layer, std::span<const uint8_t> clip, CGSize box);
 
 /// Applies or clears `border_shape` overflow clipping mask and hit-test bytes on `layer`, composing
 /// cleanly with any active `clip-path` and scroll fading-edge masks. Children clip to the padding

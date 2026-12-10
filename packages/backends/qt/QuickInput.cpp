@@ -41,8 +41,8 @@ std::span<QuickNodeView* const> topmost_first(QuickNodeView& v) {
 
 /// `p` in `parent`'s content coordinates (its box origin, plus its scroll offset).
 bool passes_clip_path(const QuickNodeView& v, QPointF local) noexcept {
-  if (!v.paint.visual.clip_path || !v.paint.visual.clip_path->active()) return true;
-  return host::clip_shape_contains_point(*v.paint.visual.clip_path, static_cast<float>(local.x()),
+  if (!v.paint.visual.has_clip_path()) return true;
+  return host::box_shape_contains_point(v.paint.visual.clip_path_bytes, static_cast<float>(local.x()),
                                          static_cast<float>(local.y()), static_cast<float>(v.local.width()),
                                          static_cast<float>(v.local.height()));
 }

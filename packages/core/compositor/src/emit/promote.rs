@@ -5,7 +5,6 @@ use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
 use nativeview_store::NodeStore;
-use nativeview_tables::clip::{ClipShape, ClipShapeRes};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 
 use super::SceneSyncEnv;
@@ -53,7 +52,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         is_contents: bool,
         width: f32,
         height: f32,
-    ) -> Option<ClipShape> {
+    ) -> Option<BoxShape> {
         resolve_clip_shape(self.store, self.layout_scene, self.frame_hooks, id, is_contents, width, height)
     }
 
@@ -76,18 +75,18 @@ pub fn resolve_clip_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     is_contents: bool,
     width: f32,
     height: f32,
-) -> Option<ClipShape> {
+) -> Option<BoxShape> {
     if is_contents {
         return None;
     }
     if let Some((r, radius)) =
         frame_hooks.resolve_clip_rect(id).and_then(|(r, radius)| r.sanitized_clip(radius))
     {
-        return Some(ClipShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height));
+        return Some(BoxShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height));
     }
     layout_scene
         .effective_clip_path_res(store, id)
-        .and_then(|rid| store.resource::<ClipShapeRes>(rid))
+        .and_then(|rid| store.resource::<BoxShapeRes>(rid))
         .filter(|v| !v.is_none())
         .map(|v| v.to_owned())
 }

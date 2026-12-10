@@ -4,7 +4,6 @@
 use std::sync::Arc;
 
 use nativeview_store::{Length, NodeId, Rgba, Transaction};
-use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::container::{ContainerRule, ContainerRules};
 use nativeview_tables::dim_to_length;
 use nativeview_tables::interaction::StateStyleRule;
@@ -264,7 +263,7 @@ impl TypedStyle {
             && ((prev_ov_extra & OVERRIDE_CLIP_PATH != 0)
                 || !prev.is_some_and(|p| p.clip_path.as_ref() == Some(shape)))
         {
-            let res = (!shape.is_none()).then(|| ClipShapeRes(shape.clone()));
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
             tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
         if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)

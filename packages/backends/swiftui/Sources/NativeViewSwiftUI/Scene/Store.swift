@@ -138,21 +138,9 @@ public final class NvSceneStore: ObservableObject {
         } ?? nil
     }
 
-    private func clipPathContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
-        let clipRes = t.clipPathResourceId(index)
-        guard clipRes != 0,
-              let bytes = flatResource(clipRes, kind: NvClipShape.resourceKind, in: t.scene),
-              let cs = NvClipShape.decode(bytes), cs.isActive
-        else { return true }
-        let rect = t.rect(index)
-        return cs.containsPoint(
-            x: Float(point.x - rect.minX), y: Float(point.y - rect.minY),
-            width: Float(rect.width), height: Float(rect.height)
-        )
-    }
-
-    private func borderShapeContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
-        let shapeRes = t.borderShapeResourceId(index)
+    /// `true` when no active `nv.res.box_shape` resource `shapeRes` is attached to `index` or
+    /// `point` lies inside it.
+    private func boxShapeContains(_ shapeRes: UInt32, _ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
         guard shapeRes != 0,
               let bytes = flatResource(shapeRes, kind: NvBoxShape.resourceKind, in: t.scene),
               NvBoxShape.isActive(bytes),
@@ -168,7 +156,8 @@ public final class NvSceneStore: ObservableObject {
 
     /// Returns `true` when `point` passes both `clip_path` and `border_shape` hit-testing for `index`.
     public func nodeShapeContains(_ t: NvRuntimeTables, _ index: Int, at point: CGPoint) -> Bool {
-        clipPathContains(t, index, at: point) && borderShapeContains(t, index, at: point)
+        boxShapeContains(t.clipPathResourceId(index), t, index, at: point)
+            && boxShapeContains(t.borderShapeResourceId(index), t, index, at: point)
     }
 
     internal func walkScrollTarget(in t: NvRuntimeTables, start: Int, point: CGPoint) -> NodeId? {

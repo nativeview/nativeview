@@ -75,7 +75,7 @@ class NodeSG final : public QSGTransformNode {
     clip_radius = -1.0;
     clip_curve = NV_CORNER_CURVE_CIRCULAR;
     clip_overflow = false;
-    clip_shape.reset();
+    clip_shape.clear();
     clip_border_shape.clear();
     clip_border_width = 0.0;
   }
@@ -142,7 +142,7 @@ class NodeSG final : public QSGTransformNode {
   qreal clip_radius = -1.0;
   uint8_t clip_curve = NV_CORNER_CURVE_CIRCULAR;
   bool clip_overflow = false;
-  std::optional<host::ClipShape> clip_shape;
+  std::vector<uint8_t> clip_shape;
   std::vector<uint8_t> clip_border_shape;
   qreal clip_border_width = 0.0;
 };
@@ -237,7 +237,7 @@ QSGGeometry* path_clip_geometry(const QPainterPath& path) {
 }
 
 void update_clip(NodeSG& sg, const QuickNodeView& v) {
-  const bool has_clip_path = v.paint.visual.clip_path && v.paint.visual.clip_path->active();
+  const bool has_clip_path = v.paint.visual.has_clip_path();
   const bool has_border_shape = v.clips && v.paint.visual.has_border_shape();
   const bool need_clip = v.clips || has_clip_path;
   sg.set_clipping(need_clip);
@@ -248,7 +248,7 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
                        ? std::min(v.paint.visual.border_width, std::min(v.local.width(), v.local.height()) * 0.5)
                        : 0.0;
   if (sg.clip_size == v.local.size() && sg.clip_radius == radius && sg.clip_curve == curve &&
-      sg.clip_overflow == v.clips && sg.clip_shape == v.paint.visual.clip_path &&
+      sg.clip_overflow == v.clips && sg.clip_shape == v.paint.visual.clip_path_bytes &&
       sg.clip_border_shape == v.paint.visual.border_shape_bytes && sg.clip_border_width == bw) {
     return;
   }
@@ -256,7 +256,7 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
   sg.clip_radius = radius;
   sg.clip_curve = curve;
   sg.clip_overflow = v.clips;
-  sg.clip_shape = v.paint.visual.clip_path;
+  sg.clip_shape = v.paint.visual.clip_path_bytes;
   sg.clip_border_shape = v.paint.visual.border_shape_bytes;
   sg.clip_border_width = bw;
   auto* clip = static_cast<QSGClipNode*>(sg.clip_parent);
@@ -272,8 +272,8 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
   } else {
     QPainterPath p = has_border_shape ? box_shape_path(r, v.paint.visual.border_shape_bytes, static_cast<float>(bw))
                      : v.clips        ? rounded_path(r, radius, curve)
-                                      : clip_shape_path(r, *v.paint.visual.clip_path);
-    if (v.clips && has_clip_path) p = p.intersected(clip_shape_path(r, *v.paint.visual.clip_path));
+                                      : box_shape_path(r, v.paint.visual.clip_path_bytes);
+    if (v.clips && has_clip_path) p = p.intersected(box_shape_path(r, v.paint.visual.clip_path_bytes));
     g = path_clip_geometry(p);
   }
   clip->setGeometry(g);  // deletes the previous one (owned)

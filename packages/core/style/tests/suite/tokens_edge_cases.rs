@@ -14,7 +14,7 @@ use nativeview_style::tokens::{
 use nativeview_style::{
     PackedStyle, StyleExtension, StyleOverrideMask, ThemeStyleCache, TypedStyle, S_BG,
 };
-use nativeview_tables::clip::ClipShape;
+use nativeview_tables::{BoxShape, pct};
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::font_variation::{FontVariationAxis, FontVariations};
 use nativeview_tables::media::MediaQuery;
@@ -236,7 +236,7 @@ fn packed_style_diff_clears_all_non_scalar_fields_and_honors_override_mask() {
                 GradientStop::new(1.0, ColorRgba::BLACK),
             ],
         )))
-        .clip_path(ClipShape::circle(0.5, 0.5, 0.5))
+        .clip_path(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))
         .on_hover_with(|p| p.opacity(0.5))
         .at_with(MediaQuery::expanded(), |p| p.opacity(0.8))
         .at_container_with(ContainerQuery::min_width(300), |p| p.opacity(0.7));

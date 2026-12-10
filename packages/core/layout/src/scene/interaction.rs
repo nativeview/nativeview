@@ -350,7 +350,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().box_shadows_res(store, id)
     }
 
-    /// Resolves the effective `ClipShapeRes` resource id for `id`, respecting responsive and
+    /// Resolves the effective `BoxShapeRes` resource id for `id`, respecting responsive and
     /// state-rule patches.
     #[inline]
     pub fn effective_clip_path_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
@@ -392,16 +392,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// clip-path is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
     #[inline]
     pub fn point_in_clip_path(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
-        let Some(rid) = self.effective_clip_path_res(store, id) else { return true };
-        store.resource::<nativeview_tables::ClipShapeRes>(rid).is_none_or(|s| s.contains_point(lx, ly, w, h))
+        point_in_box_shape(store, self.effective_clip_path_res(store, id), lx, ly, w, h)
     }
 
     /// Zero-allocation hit-test check against `id`'s cascaded `Visual::border_shape` (`true` if no
     /// border-shape is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
     #[inline]
     pub fn point_in_border_shape(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
-        let Some(rid) = self.effective_border_shape_res(store, id) else { return true };
-        store.resource::<nativeview_tables::BoxShapeRes>(rid).is_none_or(|s| s.contains_point(lx, ly, w, h))
+        point_in_box_shape(store, self.effective_border_shape_res(store, id), lx, ly, w, h)
     }
 
     /// Resolves the effective `(left, top, right, bottom)` paragraph content insets
@@ -638,4 +636,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.interaction_change(store)
     }
+}
+
+/// `true` when no `nv.res.box_shape` resource `rid` is attached or local `(lx, ly)` lies inside it
+/// for a `(w, h)` box (zero-allocation).
+#[inline]
+fn point_in_box_shape(store: &NodeStore, rid: Option<ResourceId>, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+    rid.and_then(|rid| store.resource::<nativeview_tables::BoxShapeRes>(rid))
+        .is_none_or(|s| s.contains_point(lx, ly, w, h))
 }

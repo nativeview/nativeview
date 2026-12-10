@@ -11,7 +11,6 @@ pub(crate) use shape::ShapeBase;
 use shape::ShapeEdit;
 
 use nativeview_store::RowPatch;
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::container::ContainerQuery;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariations};
 use nativeview_tables::interaction::InteractionState;
@@ -37,7 +36,7 @@ pub struct PendingStylePatch {
     /// Optional uninterned background fill (linear/radial gradient) interned on apply.
     pub background_fill: Option<BackgroundFill>,
     /// Optional uninterned CSS `clip-path` shape interned on apply.
-    pub clip_path: Option<ClipShape>,
+    pub clip_path: Option<BoxShape>,
     /// Optional uninterned unified `border-shape` interned on apply.
     pub border_shape: Option<BoxShape>,
     /// Corner/cutout edits staged without an explicit `border_shape`, applied at apply time onto
@@ -133,9 +132,9 @@ impl PendingStylePatch {
         self
     }
 
-    /// Stages a [`ClipShape`] `clip-path` override on this patch.
+    /// Stages a [`BoxShape`] `clip-path` override on this patch.
     #[inline]
-    pub fn clip_path(mut self, shape: ClipShape) -> Self {
+    pub fn clip_path(mut self, shape: BoxShape) -> Self {
         self.clip_path = Some(shape);
         self
     }
@@ -482,7 +481,6 @@ impl PendingStylePatch {
         base: ShapeBase<'_>,
         scope: &mut nativeview_store::TempResources<'_>,
     ) -> RowPatch {
-        use nativeview_tables::clip::ClipShapeRes;
         use nativeview_tables::tables::{
             BackgroundFillRes, GridLayout, GridTracks, Typography, Visual,
         };
@@ -494,7 +492,7 @@ impl PendingStylePatch {
             let id = if shape.is_none() {
                 nativeview_store::ResourceId::NONE
             } else {
-                scope.intern(&ClipShapeRes(shape.clone()))
+                scope.intern(&nativeview_tables::BoxShapeRes(shape.clone()))
             };
             patch.set_res_id(Visual::CLIP_PATH, id);
         }

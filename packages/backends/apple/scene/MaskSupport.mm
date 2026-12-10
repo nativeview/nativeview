@@ -1,4 +1,4 @@
-// Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd polygons), scroll fading-edge
+// Core Animation layer path, clip-path (`CAShapeLayer`, EvenOdd `nv.res.box_shape`), scroll fading-edge
 // (`CAGradientLayer`) mask composition, and hit-test containment, split out of `Support.mm`.
 #import <nv/apple/support.h>
 
@@ -13,7 +13,7 @@
 
 @interface NvLayerMaskState : NSObject {
  @public
-  std::optional<nv::host::ClipShape> clipPath;
+  std::vector<uint8_t> clipPathBytes;
   CGSize clipBox;
   std::vector<uint8_t> borderShapeBytes;
   bool borderShapeClips;
@@ -55,43 +55,6 @@ NSDictionary<NSString *, id<CAAction>> *nv_mask_no_actions() {
   return actions;
 }
 
-CGPathRef nv_create_clip_path(const nv::host::ClipShape &s, CGSize box) {
-  const CGFloat w = box.width, h = box.height;
-  if (!(w > 0.0) || !(h > 0.0)) return CGPathCreateMutable();
-  switch (s.kind) {
-    case nv::host::ClipShape::Kind::Inset: {
-      const auto ir = nv::host::resolve_inset_rect(s, static_cast<float>(w), static_cast<float>(h));
-      if (!ir) return CGPathCreateMutable();
-      const CGRect rect = CGRectMake(ir->x, ir->y, ir->w, ir->h);
-      return ir->radius > 0.0f ? CGPathCreateWithRoundedRect(rect, ir->radius, ir->radius, nullptr)
-                               : CGPathCreateWithRect(rect, nullptr);
-    }
-    case nv::host::ClipShape::Kind::Circle: {
-      const CGFloat rad = nv::host::resolve_circle_radius_px(s.c, static_cast<float>(w), static_cast<float>(h));
-      if (!(rad > 0.0)) return CGPathCreateMutable();
-      return CGPathCreateWithEllipseInRect(CGRectMake(s.a * w - rad, s.b * h - rad, rad * 2.0, rad * 2.0), nullptr);
-    }
-    case nv::host::ClipShape::Kind::Ellipse: {
-      const CGFloat rx = std::max(0.0, static_cast<CGFloat>(s.c) * w);
-      const CGFloat ry = std::max(0.0, static_cast<CGFloat>(s.d) * h);
-      if (!(rx > 0.0) || !(ry > 0.0)) return CGPathCreateMutable();
-      return CGPathCreateWithEllipseInRect(CGRectMake(s.a * w - rx, s.b * h - ry, rx * 2.0, ry * 2.0), nullptr);
-    }
-    case nv::host::ClipShape::Kind::Polygon: {
-      CGMutablePathRef path = CGPathCreateMutable();
-      if (s.points.size() >= 3u) {
-        CGPathMoveToPoint(path, nullptr, s.points[0].first * w, s.points[0].second * h);
-        for (size_t i = 1u; i < s.points.size(); ++i) {
-          CGPathAddLineToPoint(path, nullptr, s.points[i].first * w, s.points[i].second * h);
-        }
-        CGPathCloseSubpath(path);
-      }
-      return path;
-    }
-    default: return CGPathCreateMutable();
-  }
-}
-
 NvLayerMaskState *nv_mask_state(CALayer *layer, bool create) {
   NvLayerMaskState *state = static_cast<NvLayerMaskState *>(objc_getAssociatedObject(layer, &kNvLayerMaskStateKey));
   if (state == nil && create) {
@@ -103,7 +66,7 @@ NvLayerMaskState *nv_mask_state(CALayer *layer, bool create) {
 
 void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
   if (layer == nil || state == nil) return;
-  const bool hasClip = state->clipPath.has_value() && state->clipPath->active();
+  const bool hasClip = nv::host::box_shape_active(state->clipPathBytes);
   const bool hasBorderMask = state->borderShapeClips && !state->borderShapeBytes.empty();
   const bool hasFade = state->hasFade && state->fadePrimary != nil;
   if (!hasClip && !hasBorderMask && !hasFade) {
@@ -133,14 +96,14 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
       state->clipLayer.name = kNvClipPathMaskName;
       state->clipLayer.actions = nv_mask_no_actions();
     }
-    state->clipLayer.fillRule =
-        state->clipPath->kind == nv::host::ClipShape::Kind::Polygon ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
+    state->clipLayer.fillRule = kCAFillRuleEvenOdd;
     state->clipLayer.frame =
         hasBorderMask ? CGRectMake(0.0, 0.0, state->clipBox.width, state->clipBox.height)
                       : CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->clipBox.width, state->clipBox.height);
-    CGPathRef p = nv_create_clip_path(*state->clipPath, state->clipBox);
+    CGPathRef p = create_box_shape_path(state->clipPathBytes,
+                                        CGRectMake(0.0, 0.0, state->clipBox.width, state->clipBox.height), 0.0f);
     state->clipLayer.path = p;
-    CGPathRelease(p);
+    if (p != nullptr) CGPathRelease(p);
     push_mask(state->clipLayer);
   }
   if (hasBorderMask) {
@@ -179,12 +142,12 @@ CGPathRef create_rrect_path(CGRect r, CGFloat radius, uint8_t curve) {
   return path;
 }
 
-void apply_clip_path_mask(CALayer *layer, const std::optional<nv::host::ClipShape> &clip, CGSize box) {
+void apply_clip_path_mask(CALayer *layer, std::span<const uint8_t> clip, CGSize box) {
   if (layer == nil) return;
-  const bool active = clip.has_value() && clip->active();
+  const bool active = nv::host::box_shape_active(clip);
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
-  state->clipPath = clip;
+  state->clipPathBytes.assign(clip.begin(), clip.end());
   state->clipBox = box;
   nv_reconcile_layer_mask(layer, state);
 }
@@ -207,7 +170,7 @@ void sync_clip_path_mask(CALayer *layer, CGSize box) {
   NvLayerMaskState *state = nv_mask_state(layer, false);
   if (state == nil) return;
   bool dirty = false;
-  if (state->clipPath.has_value() && state->clipPath->active()) {
+  if (nv::host::box_shape_active(state->clipPathBytes)) {
     state->clipBox = box;
     dirty = true;
   }
@@ -272,10 +235,10 @@ void apply_scroll_fading_edge_mask(CALayer *layer, uint8_t axes, float length, C
 bool clip_path_contains_point(CALayer *layer, CGPoint localPoint, CGSize box) noexcept {
   if (layer == nil) return true;
   NvLayerMaskState *state = nv_mask_state(layer, false);
-  if (state == nil || !state->clipPath.has_value() || !state->clipPath->active()) return true;
-  return nv::host::clip_shape_contains_point(*state->clipPath, static_cast<float>(localPoint.x),
-                                             static_cast<float>(localPoint.y), static_cast<float>(box.width),
-                                             static_cast<float>(box.height));
+  if (state == nil || !nv::host::box_shape_active(state->clipPathBytes)) return true;
+  return nv::host::box_shape_contains_point(state->clipPathBytes, static_cast<float>(localPoint.x),
+                                            static_cast<float>(localPoint.y), static_cast<float>(box.width),
+                                            static_cast<float>(box.height));
 }
 
 bool box_shape_contains_point(CALayer *layer, CGPoint localPoint, CGSize box) noexcept {
