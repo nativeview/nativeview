@@ -308,6 +308,58 @@ void paint_box_shape_inner_stroke(GtkSnapshot* snapshot, std::span<const uint8_t
   cairo_destroy(cr);
 }
 
+/// Paints `v`'s outer (`inset == false`) or inset shadows along its `border_shape`. Each shadow is
+/// a GSK shadow node of a solid shape drawn `shift` px off to the left (its own pixels fall outside
+/// the mask), masked to everything around the border box (outer) or to the padding shape (inset).
+void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& box, float bw,
+                             bool inset) {
+#if GTK_CHECK_VERSION(4, 10, 0)
+  const float ox = box.origin.x, oy = box.origin.y, fw = box.size.width, fh = box.size.height;
+  for (auto it = v.shape_shadows.rbegin(); it != v.shape_shadows.rend(); ++it) {  // first paints on top
+    const host::BoxShadow& s = *it;
+    if (s.inset != inset || (s.color >> 24u) == 0u) continue;
+    const float reach = std::max(0.0f, s.blur_radius) * host::kBoxShadowExtentPerBlur + std::fabs(s.spread_radius) +
+                        std::fabs(s.offset_x) + std::fabs(s.offset_y) + 2.0f;
+    const graphene_rect_t area = GRAPHENE_RECT_INIT(ox - reach, oy - reach, fw + 2.0f * reach, fh + 2.0f * reach);
+    const float shift = area.size.width + 16.0f;
+    gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+    cairo_t* mask = gtk_snapshot_append_cairo(snapshot, &area);
+    cairo_set_fill_rule(mask, CAIRO_FILL_RULE_EVEN_ODD);
+    if (!inset) cairo_rectangle(mask, area.origin.x, area.origin.y, area.size.width, area.size.height);
+    (void)append_box_shape_cairo_path(mask, v.border_shape_bytes, ox, oy, fw, fh, inset ? bw : 0.0f);
+    cairo_set_source_rgba(mask, 0.0, 0.0, 0.0, 1.0);
+    cairo_fill(mask);
+    cairo_destroy(mask);
+    gtk_snapshot_pop(snapshot);
+    const GskShadow shadow{
+        GdkRGBA{static_cast<float>((s.color >> 0u) & 0xFFu) / 255.0f, static_cast<float>((s.color >> 8u) & 0xFFu) / 255.0f,
+                static_cast<float>((s.color >> 16u) & 0xFFu) / 255.0f,
+                static_cast<float>((s.color >> 24u) & 0xFFu) / 255.0f},
+        s.offset_x + shift, s.offset_y, std::max(0.0f, s.blur_radius)};
+    gtk_snapshot_push_shadow(snapshot, &shadow, 1u);
+    const graphene_rect_t cast_area =
+        GRAPHENE_RECT_INIT(area.origin.x - shift, area.origin.y, area.size.width, area.size.height);
+    cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &cast_area);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+    // Outer: the spread-grown shape. Inset: a frame around the spread-shrunk padding shape.
+    if (inset) cairo_rectangle(cr, cast_area.origin.x, cast_area.origin.y, cast_area.size.width, cast_area.size.height);
+    (void)append_box_shape_cairo_path(cr, v.border_shape_bytes, ox - shift, oy, fw, fh,
+                                      inset ? bw + s.spread_radius : -s.spread_radius);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
+    cairo_fill(cr);
+    cairo_destroy(cr);
+    gtk_snapshot_pop(snapshot);  // shadow
+    gtk_snapshot_pop(snapshot);  // mask
+  }
+#else
+  (void)snapshot;
+  (void)v;
+  (void)box;
+  (void)bw;
+  (void)inset;
+#endif
+}
+
 void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                               float inset_px, int& pushed) {
 #if GTK_CHECK_VERSION(4, 14, 0)
@@ -378,10 +430,12 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
   }
 #endif
   if (has_box_shape) {
-    paint_box_shape_background(snapshot, *v, bounds);
     const float bw = (v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u)
                          ? std::min(v->css_border_width, std::min(fw, fh) * 0.5f)
                          : 0.0f;
+    paint_box_shape_shadows(snapshot, *v, bounds, bw, false);
+    paint_box_shape_background(snapshot, *v, bounds);
+    paint_box_shape_shadows(snapshot, *v, bounds, bw, true);
     int child_clip = 0;
     if (v->clips_overflow) push_box_shape_clip_mask(snapshot, v->border_shape_bytes, bounds, bw, child_clip);
     gtk_widget_snapshot_child(parent, child, snapshot);

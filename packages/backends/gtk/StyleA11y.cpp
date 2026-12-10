@@ -607,8 +607,20 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
       variations = std::move(*decoded);
     }
   }
-  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind, shadows, bg_fill,
-                                                     variations, host::box_shape_active(view.border_shape_bytes)));
+  // CSS `box-shadow` follows the rect: shaped boxes paint their shadows along the shape instead
+  // (`snapshot_masked_child`).
+  const bool shaped = host::box_shape_active(view.border_shape_bytes);
+  std::vector<host::BoxShadow> next_shape_shadows = shaped ? shadows : std::vector<host::BoxShadow>{};
+  if (view.shape_shadows != next_shape_shadows) {
+    view.shape_shadows = std::move(next_shape_shadows);
+    // The parent's snapshot paints them (`snapshot_masked_child`).
+    if (view.widget != nullptr) {
+      if (GtkWidget* parent = gtk_widget_get_parent(view.widget)) gtk_widget_queue_draw(parent);
+    }
+  }
+  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind,
+                                                     shaped ? std::span<const host::BoxShadow>{} : shadows, bg_fill,
+                                                     variations, shaped));
 }
 
 std::string NvGtkHost::scoped_class(uint32_t node_id) const {

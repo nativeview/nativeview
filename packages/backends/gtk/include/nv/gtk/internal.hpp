@@ -43,6 +43,7 @@ struct GtkNodeView {
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::optional<host::ClipShape> clip_path;
   std::vector<uint8_t> border_shape_bytes;
+  std::vector<host::BoxShadow> shape_shadows;  // painted along `border_shape` (CSS box-shadow is rect-only)
   uint32_t background_rgba = 0u;
   std::optional<host::BackgroundFill> background_fill;
   uint32_t outline_color = 0u;
