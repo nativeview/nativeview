@@ -1,6 +1,6 @@
 //! Integration tests for `examples/nativeview-docs-site`:
-//! - Verifies all 32 embedded routes render cleanly via `WebBackend::render_ssr`
-//! - Verifies all 6 interactive playgrounds mount and respond to real press/input events
+//! - Verifies all 34 embedded routes render cleanly via `WebBackend::render_ssr`
+//! - Verifies all 7 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
 
 use nativeview_tables::TestIdExt;
@@ -189,7 +189,7 @@ impl InteractiveHarness {
 }
 
 #[test]
-fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
+fn all_34_embedded_routes_validate_and_render_semantic_ssr() {
     let site = embedded_compiled_site();
     let core_pages = site
         .pages
@@ -199,8 +199,8 @@ fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
     let module_pages = site.pages.len() - core_pages;
     assert_eq!(
         core_pages,
-        32,
-        "expected 32 core docs/content pages, got {core_pages}"
+        34,
+        "expected 34 core docs/content pages, got {core_pages}"
     );
     assert!(
         module_pages >= 9,
@@ -226,6 +226,7 @@ fn all_32_embedded_routes_validate_and_render_semantic_ssr() {
         "router-sandbox",
         "canvas-draw1",
         "crdt-simulator",
+        "box-shapes",
     ] {
         assert!(
             registry.contains(id),
@@ -589,6 +590,27 @@ fn playground_4_canvas_draw1_emits_real_binary_draw_ops_and_updates() {
 
     h.press("pg-canvas-stroke");
     assert!(h.text_of("pg-canvas-stroke").contains("4.0px"));
+}
+
+#[test]
+fn playground_box_shapes_switches_shapes_and_toggles_badge() {
+    let mut h = InteractiveHarness::mount("/docs/guides/shapes");
+
+    assert!(h.text_of("pg-shape-name").contains("Cutout card"));
+    assert!(h.text_of("pg-shape-code").contains("Cutout::circle(44.0)"));
+    assert!(h.maybe_find("pg-shape-badge").is_some(), "cutout card shows its avatar badge");
+
+    h.press("pg-shape-ticket");
+    assert!(h.text_of("pg-shape-name").contains("Ticket"));
+    assert!(h.text_of("pg-shape-code").contains("edge_notch(Side::Left"));
+    assert!(h.text_of("pg-shape-title").contains("Boarding pass"));
+    assert!(h.maybe_find("pg-shape-badge").is_none(), "badge belongs to the cutout card only");
+
+    h.press("pg-shape-hexagon");
+    assert!(h.text_of("pg-shape-code").contains("regular_polygon(6, 8.0)"));
+
+    h.press("pg-shape-cutout");
+    assert!(h.maybe_find("pg-shape-badge").is_some());
 }
 
 #[test]

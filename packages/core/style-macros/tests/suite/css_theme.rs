@@ -169,3 +169,29 @@ fn css_theme_resolves_chained_var_color_mix_light_dark_and_radius_calc_for_both_
     assert!((dark.radius(SemanticRadius::Sm) - 6.0).abs() < 1e-4);
     assert!((dark.radius(SemanticRadius::Xl) - 14.0).abs() < 1e-4);
 }
+
+#[test]
+fn css_theme_radius_steps_evaluate_min_max_clamp_and_sqrt_over_var() {
+    // Mirrors the "Radius tokens" example in docs/content/guides/shapes.mdx.
+    let pack = css_theme!(
+        r#"
+        :root {
+            --radius: 0.75rem;
+            --radius-sm: calc(var(--radius) - 4px);
+            --radius-md: max(calc(var(--radius) - 2px), 6px);
+            --radius-xl: clamp(12px, calc(var(--radius) * 1.5), 24px);
+            --radius-2xl: calc(sqrt(2) * var(--radius));
+        }
+        "#
+    );
+    let theme = pack.light_theme();
+    for (step, px) in [
+        (SemanticRadius::Lg, 12.0),
+        (SemanticRadius::Sm, 8.0),
+        (SemanticRadius::Md, 10.0),
+        (SemanticRadius::Xl, 18.0),
+        (SemanticRadius::Xl2, 12.0 * core::f32::consts::SQRT_2),
+    ] {
+        assert!((theme.radius(step) - px).abs() < 1e-3, "{step:?}: {} != {px}", theme.radius(step));
+    }
+}

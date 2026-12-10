@@ -501,6 +501,11 @@ pub mod prelude {
         StyleSpec, ThemeOverride, ThemeValues, TokenId, TypedStyle,
     };
     #[cfg(feature = "core")]
+    pub use nativeview_style::{
+        pct, px, BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
+        PolyVertex, ShapeCmd, Side,
+    };
+    #[cfg(feature = "core")]
     pub use nativeview_view::{
         use_length_token, use_style_env, use_theme_scope, use_theme_values, use_token,
         ScopedTheme, ThemeScope,

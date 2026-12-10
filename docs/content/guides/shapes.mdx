@@ -1,0 +1,280 @@
+---
+title: "Shapes, Cutouts & Clipping"
+description: "Give any node a custom outline with BoxShape: per-corner radii and corner styles, corner cutouts, edge notches, callouts, rounded polygons, and content clipping with clip_path."
+order: 10
+---
+
+# Shapes, Cutouts & Clipping
+
+A node's outline is more than a corner radius. `TypedStyle::border_shape` takes a `BoxShape` that defines the node's fill, inner border, outer and inset shadows, focus outline, child clip, and hit-test area in one value. `TypedStyle::clip_path` clips the node's content to a second, independent shape.
+
+Every shape is described in layout-relative coordinates, so it follows the node's size on every frame without extra code.
+
+<LiveDemo id="box-shapes" hydrate="visible" height={380} />
+
+All shape types are in the prelude:
+
+```rust title="Imports"
+use nativeview::prelude::*;
+// BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, EdgeNotch,
+// PolyVertex, ShapeCmd, Side, pct, px
+```
+
+## Corners with Utility Classes
+
+For rectangles, utility classes in `class:` and `tw!(...)` cover the common cases:
+
+| Utility | Effect |
+| :--- | :--- |
+| `rounded-{none,xs,sm,md,lg,xl,2xl,3xl,full}` | Radius of all four corners from the theme scale |
+| `rounded-{tl,tr,br,bl}-{size}` | Radius of one corner (`rounded-tl-2xl`, `rounded-br-none`) |
+| `rounded-[18px]`, `rounded-tr-[0.75rem]` | Arbitrary radius |
+| `corner-{round,squircle,bevel,scoop,notch}` | Corner style for all four corners |
+| `corner-{tl,tr,br,bl}-{round,squircle,bevel,scoop,notch}` | Corner style for one corner |
+
+`corner-*` sets the curve; the size still comes from `rounded-*`:
+
+```rust title="Per-corner radii and corner styles"
+use nativeview::prelude::*;
+
+let folder_tab = tw!("rounded-2xl rounded-bl-none corner-squircle bg-card border border-border");
+let coupon = tw!("rounded-xl corner-tl-scoop corner-br-scoop bg-primary text-primary-foreground");
+let chip = tw!("rounded-[10px] corner-bevel px-3 py-1 bg-muted");
+```
+
+| Corner style | Shape |
+| :--- | :--- |
+| `round` | Circular arc (default) |
+| `squircle` | Continuous-curvature corner, as on Apple app icons |
+| `bevel` | Straight chamfer |
+| `scoop` | Concave quarter circle |
+| `notch` | Square step cut into the corner |
+
+### Radius tokens with `calc()`, `min()`, `max()`, `clamp()`, and `sqrt()`
+
+Theme stylesheets loaded with `css_theme!` or `include_css_theme!` evaluate math functions in variable values at compile time. Derive the radius scale from one base value and every `rounded-*` utility follows it:
+
+```rust title="Derived radius tokens"
+use nativeview::prelude::*;
+
+fn theme_pack() -> nativeview::style::CssThemePack {
+    css_theme! {
+        r#"
+        :root {
+            --radius: 0.75rem;
+            --radius-sm: calc(var(--radius) - 4px);
+            --radius-md: max(calc(var(--radius) - 2px), 6px);
+            --radius-xl: clamp(12px, calc(var(--radius) * 1.5), 24px);
+            --radius-2xl: calc(sqrt(2) * var(--radius));
+        }
+        "#
+    }
+}
+```
+
+`clamp(MIN, VAL, MAX)` follows CSS Values 4: when `MIN` is larger than `MAX`, `MIN` wins. Expressions nest (`calc(clamp(4px, max(6px, sqrt(25) * 2px), min(20px, 1rem)))`), and a malformed expression such as `clamp(1px, 2px)` is a compile error.
+
+Arbitrary class values (`rounded-[...]`) accept plain lengths only; put computed radii in theme variables.
+
+## Shapes in Rust with `BoxShape`
+
+Use `TypedStyle::border_shape` when a shape needs more than four corners. Lengths are logical pixels.
+
+### Rectangles and per-corner control
+
+```rust title="Rectangle constructors"
+use nativeview::prelude::*;
+
+let card = TypedStyle::new().border_shape(BoxShape::rect(16.0));
+let icon = TypedStyle::new().border_shape(BoxShape::squircle(22.0));
+let label = TypedStyle::new().border_shape(BoxShape::bevel(8.0));
+let pill = TypedStyle::new().border_shape(BoxShape::capsule());
+
+// Explicit corners in CSS order: top-left, top-right, bottom-right, bottom-left.
+let sheet = TypedStyle::new().border_shape(BoxShape::corners(
+    CornerSpec::squircle(28.0),
+    CornerSpec::squircle(28.0),
+    CornerSpec::SQUARE,
+    CornerSpec::SQUARE,
+));
+
+// Or edit corners of the current shape one at a time.
+let tab = TypedStyle::new()
+    .radius(12.0)
+    .corner_radius(Corner::BottomLeft, 0.0)
+    .corner_kind(Corner::TopRight, CornerKind::Scoop);
+```
+
+`BoxShape::scoop(r)` and `BoxShape::notch(r)` set the other corner styles on all four corners; `.corner_shape(kind)` restyles every corner of an existing rectangle.
+
+### Corner cutouts
+
+`cutout` carves a concave pocket out of one corner, for example to tuck an avatar or action button into a card. `Cutout::circle(diameter)` sizes the pocket for a circle of that diameter, `.gap(px)` adds clearance around it, and `.hug_deg(deg)` sets how far the arc wraps around the circle (90° to 180°). The other three corners keep their radius.
+
+```rust title="Avatar tucked into a card corner"
+use nativeview::prelude::*;
+use nativeview::ui::use_theme;
+
+const AVATAR: f32 = 44.0;
+const GAP: f32 = 6.0;
+
+let theme = use_theme();
+let card_style = TypedStyle::new()
+    .border_shape(
+        BoxShape::rect(20.0)
+            .cutout(Corner::TopLeft, Cutout::circle(AVATAR).gap(GAP).hug_deg(180.0)),
+    )
+    .border(1.0, theme.border.default);
+
+// With hug_deg(180.0) the arc is centered at r·√2 from the corner, where r = AVATAR / 2 + GAP.
+let r = AVATAR * 0.5 + GAP;
+let offset = r * std::f32::consts::SQRT_2 - AVATAR * 0.5;
+let avatar_style = TypedStyle::new()
+    .position_absolute()
+    .inset_left_px(offset)
+    .inset_top_px(offset)
+    .width_px(AVATAR)
+    .height_px(AVATAR)
+    .radius(AVATAR * 0.5);
+```
+
+Place the avatar as a sibling of the card inside a `position_relative()` wrapper, as the demo above does. `Cutout::rect(width, height).radius(r).gap(g)` cuts a rounded rectangular pocket instead.
+
+### Edge notches
+
+`edge_notch` cuts a notch into one side: ticket punches, receipt tear lines, or a cradle for a floating action button. `EdgeNotch::circle(diameter)` is a round punch and `EdgeNotch::pill(width, depth)` a rounded slot. `.at(position)` moves it along the edge (default: centered).
+
+```rust title="Ticket and bottom-bar cradle"
+use nativeview::prelude::*;
+
+let ticket = BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(18.0));
+
+let tab_bar = BoxShape::rect(0.0)
+    .edge_notch(Side::Top, EdgeNotch::pill(72.0, 28.0).radius(12.0).at(pct(50.0)));
+```
+
+`cutout`, `edge_notch`, and `callout` start from a rectangle (`BoxShape::rect`, `squircle`, `corners`, ...) and turn it into a polygon; calling one of them on a shape that is already a polygon leaves it unchanged. For shapes with several features, list the vertices with `BoxShape::polygon`.
+
+### Callouts
+
+`callout` adds a triangular arrow to one side for speech bubbles and tooltips. The arrow is drawn inside the node's bounds, so size the node to include it. `.round(r)` rounds the tip and `.at(position)` moves it.
+
+```rust title="Speech bubble"
+use nativeview::prelude::*;
+
+let incoming = BoxShape::rect(14.0)
+    .callout(Side::Bottom, Callout::triangle(16.0, 10.0).round(3.0).at(px(28.0)));
+let outgoing = BoxShape::rect(14.0)
+    .callout(Side::Bottom, Callout::triangle(16.0, 10.0).round(3.0).at(pct(100.0) - px(28.0)));
+```
+
+### Polygons
+
+`BoxShape::regular_polygon(sides, radius)` inscribes a regular polygon (3 to 64 sides) in the node's box with every vertex rounded by `radius`. `BoxShape::polygon(vertices)` takes any vertex list; `.round(r)` rounds all vertices and `.vertex_round(index, r)` one of them.
+
+```rust title="Hexagon, arrow tag, and a custom path"
+use nativeview::prelude::*;
+
+let hexagon = BoxShape::regular_polygon(6, 8.0);
+
+let tag = BoxShape::polygon([
+    (px(0.0), px(0.0)),
+    (pct(100.0) - px(16.0), px(0.0)),
+    (pct(100.0), pct(50.0)),
+    (pct(100.0) - px(16.0), pct(100.0)),
+    (px(0.0), pct(100.0)),
+])
+.round(6.0);
+
+let wave = BoxShape::path([
+    ShapeCmd::MoveTo(px(0.0), px(0.0)),
+    ShapeCmd::LineTo(pct(100.0), px(0.0)),
+    ShapeCmd::LineTo(pct(100.0), pct(80.0)),
+    ShapeCmd::QuadTo { cx: pct(50.0), cy: pct(110.0), x: px(0.0), y: pct(80.0) },
+    ShapeCmd::Close,
+]);
+```
+
+`BoxShape::circle(cx, cy, radius)`, `BoxShape::ellipse(cx, cy, rx, ry)`, and `BoxShape::inset(top, right, bottom, left, radius)` cover the remaining CSS basic shapes.
+
+### Responsive coordinates with `DimCoord`
+
+Every position in a shape is a `DimCoord`: a percentage of the node's size plus a pixel offset. Build them with `pct(..)` and `px(..)` and combine them with `+` and `-`:
+
+| Expression | Meaning |
+| :--- | :--- |
+| `px(12.0)` | 12 px from the left or top edge |
+| `pct(50.0)` | Center |
+| `pct(100.0) - px(16.0)` | 16 px in from the right or bottom edge |
+| `pct(50.0) - px(16.0)` | 16 px before the center |
+
+Plain `f32` values convert to `px`, so `BoxShape::rect(16.0)` and `BoxShape::rect(px(16.0))` are the same. A shape built from `pct` values keeps its proportions when the node resizes; a shape built from `px` values keeps its feature sizes.
+
+## Borders, Shadows, Hit-Testing, and Clipping
+
+A `border_shape` replaces the rectangle for everything the node paints:
+
+- **Fill**: `bg(...)` and gradient backgrounds fill the shape.
+- **Border**: `border(width, color)` draws inside the outline, following concave corners and notches.
+- **Shadows**: outer and inset entries in `box_shadows(...)` follow the outline, including cutouts.
+- **Focus outline**: drawn concentric to the shape.
+- **Hit-testing**: taps outside the shape miss the node. A tap in a cutout or notch reaches whatever is behind it, such as the avatar in the cutout example.
+- **Child clipping**: with `overflow(Overflow::Hidden)` (or `overflow-hidden`), children clip to the shape inside the border, and taps on child content outside the shape miss as well. Without it, children paint and receive taps outside the outline.
+
+```rust title="Shaped card with border, shadows, and clipped children"
+use nativeview::prelude::*;
+use nativeview::tables::tables::BoxShadow;
+use nativeview::ui::{use_theme, with_alpha};
+
+let theme = use_theme();
+let shadow_color = with_alpha(theme.text.primary, 40);
+let glow_color = with_alpha(theme.status.accent.solid, 50);
+let card = TypedStyle::col()
+    .border_shape(BoxShape::rect(16.0).edge_notch(Side::Left, EdgeNotch::circle(18.0)))
+    .bg(theme.surface.raised)
+    .border(2.0, theme.border.default)
+    .box_shadows([
+        BoxShadow::new(0.0, 10.0, 24.0, shadow_color.into()),
+        BoxShadow::new(0.0, -4.0, 12.0, glow_color.into()).inset(),
+    ])
+    .overflow(Overflow::Hidden);
+```
+
+### `clip_path`
+
+`clip_path` clips the node and its content to a shape without changing how the node's own box is defined. Use it to crop images or media, or to reveal content with an animated shape. Taps outside the clip miss the node and its children.
+
+```rust title="Circular image crop"
+use nativeview::prelude::*;
+
+let avatar = TypedStyle::new()
+    .width_px(64.0)
+    .height_px(64.0)
+    .clip_path(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)));
+```
+
+`clip_path` and `border_shape` compose. When a node has both and clips its children, content is visible only where the two shapes overlap. Each is a separate style property, so removing one keeps the other.
+
+## How Shapes Render on Each Platform
+
+Shapes resolve to path geometry in one shared Rust implementation, so each platform draws the same outline from the same numbers:
+
+| Platform | Rendering |
+| :--- | :--- |
+| Skia (desktop, embedded) | Skia paths for fill, border, shadows, and clips |
+| Web | Rectangles with round or uniform squircle corners use CSS `border-radius` and `corner-shape`. Other shapes use CSS `clip-path` with `shape()`/`path()`, plus `border-shape` where the browser supports it (`@supports`). In browsers without it, the WASM runtime fits a `clip-path: path(...)` to the element size and draws the border in an inline `<svg>` overlay. |
+| Apple (UIKit/AppKit) | Core Animation `CAShapeLayer` paths and layer masks |
+| SwiftUI | SwiftUI `Path` |
+| Android Views | `Canvas` paths; shadows are blurred shape paths, not elevation |
+| Jetpack Compose | Compose `Path`, `clipPath`, and blurred shape shadows |
+| Flutter | Flutter `Path` in the scene painter and hit-test |
+| GTK4 | Cairo and GSK paths |
+| Qt 6 | `QPainterPath` |
+| Windows | Direct2D geometry |
+
+Hit-testing runs on the same geometry in the shared layout engine, so a tap inside a cutout lands on the same node on every platform.
+
+## Related Guides
+
+- [Styling & Theming](/guides/styling): utility classes, tokens, and theme import
+- [UI Components](/guides/ui-components): components that accept `class:` and `nv_style:` overrides
