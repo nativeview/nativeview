@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <map>
 #include <new>
 #include <optional>
@@ -836,6 +838,42 @@ void test_retained_view_mount_unmount_churn_zero_alloc() {
 
 }  // namespace
 
+// Regression: batch `bind_chrome_resources` must bind both `font_variations` and `border_shape`
+// into `kCoreSlot`; binding only `border_shape` dropped the font-variations user.
+void test_batch_chrome_keeps_font_variations_with_border_shape() {
+  testing::TreeHarness<ChromeBatchAdapter> h;
+  const auto words = [](std::initializer_list<uint32_t> ws) {
+    std::vector<uint8_t> b;
+    for (uint32_t w : ws)
+      for (uint32_t s = 0u; s < 32u; s += 8u) b.push_back(static_cast<uint8_t>((w >> s) & 0xFFu));
+    return b;
+  };
+  const auto fv1 = words({1u, 0x77676874u, std::bit_cast<uint32_t>(400.0f)});
+  const auto fv2 = words({1u, 0x77676874u, std::bit_cast<uint32_t>(700.0f)});
+  const auto capsule = words({3u});
+  h.w.define_resource(910u, kFontVariationsKind, fv1);
+  h.w.define_resource(911u, kBoxShapeKind, capsule);
+  for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(3u, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS, 910u);
+  h.w.set(3u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BORDER_SHAPE, 911u);
+  CHECK(h.submit());
+  h.sync();
+
+  h.rec.chrome_synced.clear();
+  h.w.define_resource(910u, kFontVariationsKind, fv2);
+  CHECK(h.submit());
+  h.sync();
+  CHECK((h.rec.chrome_synced == std::vector<uint32_t>{3u}));
+
+  h.rec.chrome_synced.clear();
+  h.w.define_resource(911u, kBoxShapeKind, words({4u, 0u, 0u, 0u, 0u, 0u, 0u}));
+  CHECK(h.submit());
+  h.sync();
+  CHECK((h.rec.chrome_synced == std::vector<uint32_t>{3u}));
+}
+
 int main() {
   test_lazy_tag_bucketing_dirty_detached_and_overflow_resources();
   test_snapshot_tree_mode_and_zero_alloc_steady_state();
@@ -844,6 +882,7 @@ int main() {
   test_typography_cascade_through_batch_container_plugin();
   test_moved_indices_on_non_moving_batch_host();
   test_clear_uses_unmount_batch_and_batch_chrome_resources();
+  test_batch_chrome_keeps_font_variations_with_border_shape();
   test_snapshot_tree_crosses_batch_boundary_without_tag_recreation_adapter();
   test_retained_view_mount_unmount_churn_zero_alloc();
   if (g_failures != 0) {

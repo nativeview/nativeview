@@ -229,15 +229,22 @@ class TableSlotIds {
   bool dirty_ = false, finalized_ = false;
 };
 
+/// Binds the core extra resources (`font_variations`, `border_shape`) sharing `kCoreSlot`; both the
+/// per-node and batch paths go through here so neither clobbers the other's id.
+inline void bind_core_extras(ResourceUsers& users, uint32_t index, uint32_t font_variations, uint32_t border_shape) {
+  const uint32_t extras[2] = {font_variations, border_shape};
+  if (extras[0] != 0u || extras[1] != 0u) users.set_extra(index, extras, ResourceUsers::kCoreSlot);
+  else users.clear_slot(index, ResourceUsers::kCoreSlot);
+}
+
 inline void bind_chrome_resources(const SceneTables& tables, uint32_t index, const NvNodeRow& row,
                                   ResourceUsers& users) {
   const RowRef v = tables.visual.at(index, row);
   const RowRef a = tables.accessibility.at(index, row);
   users.set(index, ResourceUsers::Ids{v.bits(NV_TABLE_VISUAL_BOX_SHADOWS), v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
                                       a.bits(NV_TABLE_ACCESSIBILITY_RELATIONS), v.bits(NV_TABLE_VISUAL_CLIP_PATH)});
-  const uint32_t bs = v.bits(NV_TABLE_VISUAL_BORDER_SHAPE);
-  if (bs != 0u) users.set_extra(index, std::span<const uint32_t>(&bs, 1u), ResourceUsers::kCoreSlot);
-  else users.clear_slot(index, ResourceUsers::kCoreSlot);
+  bind_core_extras(users, index, tables.typography.at(index, row).bits(NV_TABLE_TYPOGRAPHY_FONT_VARIATIONS),
+                   v.bits(NV_TABLE_VISUAL_BORDER_SHAPE));
 }
 
 template <class Adapter, class Entry>
