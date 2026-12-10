@@ -1,0 +1,207 @@
+---
+title: "Getting Started"
+description: "Install nativeview-tv, wire SpatialFocusPolicy and TvRuntimeInput into SurfaceRuntime, mount WebTvController on wasm32, and apply title-safe overscan insets."
+order: 2
+---
+
+# Getting Started
+
+This guide walks through adding `nativeview-tv` to your workspace and connecting it to `SurfaceRuntime`, `WebBackend`, or an Android TV Kotlin host.
+
+## 1. Add the Dependency
+
+`nativeview-tv` enables the `runtime` feature by default, which compiles `TvRuntimeInput` and `TvBackCallback` for `nv_runtime::SurfaceRuntime`. Disable default features if you only need the standalone spatial focus engine, key normalizer, gamepad repeater, or overscan math.
+
+```toml
+[dependencies]
+# Full crate including TvRuntimeInput for SurfaceRuntime
+nativeview-tv = "0.1"
+
+# Or core spatial/input/overscan engine only (no runtime dependencies)
+# nativeview-tv = { version = "0.1", default-features = false }
+```
+
+For browser and Smart TV (`wasm32`) hosts, also depend on `nativeview-tv-web` behind a `wasm32` target gate.
+
+## 2. Wire `SpatialFocusPolicy` and `TvRuntimeInput`
+
+`SpatialFocusPolicy` decorates any `FocusTraversalPolicy` (defaulting to `TabOrderPolicy`): directional moves (`Up`, `Down`, `Left`, `Right`) use `SpatialFocusEngine`, while sequential moves (`Next`, `Prev`, `First`, `Last`) delegate to the inner policy. `TvRuntimeInput` installs both a `KeyDown` interceptor (D-Pad traversal + `Select` press) and a post-overlay `KeyDown` default action (`Back` fallback).
+
+```rust
+use nativeview_engine::Viewport;
+use nativeview_layout::{FocusMove, FocusTraverseFlags, LaidOutScene, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
+    core_realization_order, register_core_tables, FlexDirection, Interaction, Layout,
+};
+use nativeview_tv::{SpatialFocusGroupId, SpatialFocusPolicy};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+
+    let mut changes = ChangeSet::default();
+    let (a, b) = {
+        let mut tx = store.tx();
+        let row = tx.create();
+        tx.edit::<Layout>(row)
+            .width(Length::points(320.0))
+            .height(Length::points(80.0))
+            .flex_direction(FlexDirection::Row);
+
+        let a = tx.create();
+        tx.edit::<Layout>(a)
+            .width(Length::points(160.0))
+            .height(Length::points(80.0));
+        tx.edit::<Interaction>(a).focusable(true);
+
+        let b = tx.create();
+        tx.edit::<Layout>(b)
+            .width(Length::points(160.0))
+            .height(Length::points(80.0));
+        tx.edit::<Interaction>(b).focusable(true);
+
+        tx.set_children(row, &[a, b]);
+        tx.set_children(NodeId::ROOT, &[row]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 960.0,
+        height: 540.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+
+    let mut policy = SpatialFocusPolicy::new().with_wrap_axis(true);
+    policy.set_group(a, Some(SpatialFocusGroupId(1)));
+    policy.set_group(b, Some(SpatialFocusGroupId(1)));
+    scene.set_focus_traversal_policy(Box::new(policy));
+
+    let next = scene.traverse_focus(&store, Some(a), FocusMove::Right, FocusTraverseFlags::NONE);
+    assert_eq!(next.target, Some(b));
+
+    // Sequential Tab traversal still delegates to the inner TabOrderPolicy.
+    let tab = scene.traverse_focus(&store, Some(b), FocusMove::Prev, FocusTraverseFlags::NONE);
+    assert_eq!(tab.target, Some(a));
+}
+```
+
+When using `nv_runtime::SurfaceRuntime`, attach `SpatialFocusPolicy` to the runtime's scene and install `TvRuntimeInput`:
+
+```rust,no_run
+use nativeview_layout::FocusTraverseFlags;
+use nativeview_tv::{TvRuntimeInput, DEFAULT_REPEAT_INTERVAL_US};
+use nv_runtime::SurfaceRuntime;
+
+fn attach_tv_input(runtime: &mut SurfaceRuntime) -> Result<(), nv_runtime::RuntimeError> {
+    let (_interceptor_id, _default_action_id) = TvRuntimeInput::new()
+        .with_traverse_flags(FocusTraverseFlags::SCROLL_INTO_VIEW)
+        .with_repeat_interval_us(DEFAULT_REPEAT_INTERVAL_US)
+        .with_on_back(|focused_node| {
+            // Runs only after open modals/popovers have had a chance to close.
+            let _ = focused_node;
+            true
+        })
+        .install_with(runtime)?;
+    Ok(())
+}
+```
+
+<Callout kind="info" title="Back Key Precedence">
+`TvRuntimeInput` registers its `Back` handler as a `KeyDown` default action after static `CloseRequestAction`. Open modals and popovers close first; if focus is inside a text input, `Back` blurs the input; only an unconsumed `Back` reaches your `on_back` callback.
+</Callout>
+
+## 3. Platform Host Wiring
+
+<Tabs>
+  <Tab label="Web / Smart TV (wasm32)">
+On `wasm32`, install `WebTvController` from `nativeview-tv-web` on a mounted `WebBackend` and uninstall it during teardown so listeners and the Gamepad `requestAnimationFrame` loop do not leak. Capture a `WeakWebTvController` inside action handlers to avoid an `Rc` reference cycle.
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn install_web_tv(backend: &mut nativeview_backend_web::WebBackend) -> nativeview_tv_web::WebTvController {
+    use nativeview_tv::RemoteAction;
+    use nativeview_tv_web::{WebTvConfig, WebTvController};
+
+    let mut config = WebTvConfig::detect();
+    config.gamepad = true;
+
+    let tv = WebTvController::install(backend, config);
+    let weak = tv.downgrade();
+    tv.set_action_handler(move |action, _focused| match action {
+        RemoteAction::Back => {
+            if let Some(ctrl) = weak.upgrade() {
+                let _ = ctrl.platform();
+            }
+            true
+        }
+        _ => false,
+    });
+    tv
+}
+```
+  </Tab>
+  <Tab label="Android TV / Fire TV (Kotlin)">
+Add `io.github.nativeview:nativeview-tv-android` to your Android module and route `Activity.dispatchKeyEvent` through `NvTvInputBridge` (or `NvTvKeyMapper`). Use `NvTvEnvironmentDetector.isTvDevice(context)` to detect Leanback / Fire TV devices and `NvTvOverscanInsets` for title-safe padding.
+
+```kotlin
+import io.github.nativeview.tv.NvTvEnvironmentDetector
+import io.github.nativeview.tv.NvTvInputBridge
+import io.github.nativeview.tv.NvTvOverscanInsets
+
+val bridge = NvTvInputBridge() // 100_000 us default repeat throttle
+val isTv = NvTvEnvironmentDetector.isTvDevice(context)
+val insets = NvTvOverscanInsets.forViewportDp(widthDp = 960f, heightDp = 540f)
+
+// Inside Activity.dispatchKeyEvent(event):
+val wireBytes: ByteArray? = bridge.encodeKeyDownToRing(
+    surfaceId = 1,
+    nodeId = focusedNodeId,
+    keyCode = event.keyCode,
+    repeatCount = event.repeatCount,
+    timestampUs = event.eventTime * 1000L,
+)
+```
+  </Tab>
+</Tabs>
+
+## 4. Apply Title-Safe Overscan and Scroll-Into-View
+
+Televisions can crop up to 5% on each edge. Compute logical padding with `TvOverscanInsets` and keep focused shelf cards visible inside scroll containers with `ScrollRegion::scroll_into_view`.
+
+```rust
+use nativeview_tv::{ScrollRegion, SpatialRect, TvOverscanInsets};
+
+fn main() {
+    // 1920x1080 physical pixels at 2.0x density -> 960x540dp logical viewport.
+    let insets = TvOverscanInsets::for_viewport_px(
+        1920,
+        1080,
+        2.0,
+        TvOverscanInsets::DEFAULT_OVERSCAN_RATIO,
+    );
+    assert_eq!(insets, TvOverscanInsets::STANDARD_1080P_DP);
+
+    let safe = insets.safe_rect(960.0, 540.0);
+    assert_eq!(safe, SpatialRect::new(48.0, 27.0, 864.0, 486.0));
+
+    // Keep 48px of breathing room around a newly focused shelf card.
+    let region = ScrollRegion {
+        viewport_origin_x: 0.0,
+        viewport_origin_y: 0.0,
+        viewport_width: 864.0,
+        viewport_height: 486.0,
+        content_width: 2400.0,
+        content_height: 486.0,
+        margin_px: 48.0,
+    };
+    let focused_card = SpatialRect::new(920.0, 40.0, 220.0, 140.0);
+    let adj = region.scroll_into_view(&focused_card).expect("valid region");
+    assert!(adj.changed);
+    assert_eq!(adj.target_offset_x, 324.0);
+}
+```

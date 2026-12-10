@@ -1,0 +1,90 @@
+---
+title: "TV & D-Pad Navigation"
+description: "2D spatial focus navigation, focus groups, modal traps, TV remote/gamepad key normalization, and title-safe overscan geometry for Native View Engine."
+order: 1
+---
+
+# TV & D-Pad Navigation
+
+`nativeview-tv` provides 10-foot living-room navigation for Native View Engine applications: a deterministic 2D spatial focus engine, focus-group memory, modal focus traps, per-action auto-repeat throttling, TV browser and gamepad input normalizers, and title-safe overscan geometry.
+
+Use `nativeview-tv` when your UI is driven by a D-Pad, TV remote, or game controller rather than a pointer or sequential `Tab` order alone. For standard desktop keyboard `Tab`/`Shift+Tab` traversal without 2D directional navigation, `nativeview-layout`'s built-in `TabOrderPolicy` is sufficient. For browser-hosted Smart TV apps, pair `nativeview-tv` with the sibling `nativeview-tv-web` crate; for Android TV / Fire TV Kotlin hosts, pair it with `io.github.nativeview:nativeview-tv-android`.
+
+## Quickstart
+
+Add `nativeview-tv` to `Cargo.toml`, register focusable rects, move focus with D-Pad directions, compute title-safe overscan bounds, and normalize a TV browser key event:
+
+```rust
+use nativeview_store::NodeId;
+use nativeview_tv::{
+    map_web_tv_key, FocusDirection, RemoteAction, SpatialFocusEngine, SpatialFocusNode,
+    SpatialRect, TvOverscanInsets, WebKeyInput, WebTvPlatform,
+};
+
+fn main() {
+    let mut engine = SpatialFocusEngine::new();
+    let hero = NodeId::from_raw(1).expect("non-null node id");
+    let play = NodeId::from_raw(2).expect("non-null node id");
+    let details = NodeId::from_raw(3).expect("non-null node id");
+
+    engine.register_all([
+        SpatialFocusNode::new(hero, SpatialRect::new(96.0, 54.0, 464.0, 220.0)),
+        SpatialFocusNode::new(play, SpatialRect::new(96.0, 310.0, 240.0, 64.0)),
+        SpatialFocusNode::new(details, SpatialRect::new(360.0, 310.0, 200.0, 64.0)),
+    ]);
+
+    assert!(engine.set_focus(hero));
+    assert_eq!(engine.move_focus(FocusDirection::Down), Some(play));
+    assert_eq!(engine.move_focus(FocusDirection::Right), Some(details));
+
+    let safe = TvOverscanInsets::STANDARD_TVOS_1080P.safe_rect(1920.0, 1080.0);
+    assert_eq!((safe.x, safe.y, safe.width, safe.height), (96.0, 54.0, 1728.0, 972.0));
+
+    let tizen_back = WebKeyInput {
+        key: "Unidentified",
+        key_code: 10009,
+        ..WebKeyInput::default()
+    };
+    assert_eq!(
+        map_web_tv_key(WebTvPlatform::Tizen, &tizen_back),
+        Some(RemoteAction::Back),
+    );
+}
+```
+
+## Capabilities
+
+- **2D spatial focus (`SpatialFocusEngine`)**: Directional candidate scoring with half-plane filtering, orthogonal-overlap preference, explicit per-direction neighbor overrides (`with_next`), optional edge wrap-around, and viewport-aware initial focus.
+- **Focus groups & modal traps**: Bounded per-group LRU memory (`SpatialFocusGroupId`, up to `GROUP_MEMORY_CAPACITY = 64` groups) restores the last focused card when returning to a shelf; `with_traps_focus(true)` confines movement inside active modals.
+- **Layout & runtime integration**: `SpatialFocusPolicy<Inner>` plugs 2D directional navigation into `nativeview-layout` while delegating `Next`/`Prev`/`First`/`Last` to the wrapped policy; `TvRuntimeInput` (feature `runtime`, enabled by default) wires D-Pad, `Select`, and post-overlay `Back` into `SurfaceRuntime`.
+- **Remote, web & gamepad input**: Dense `u8` `RemoteAction` vocabulary (`Move`, `Select`, `Back`, media transport, channel, color keys, digits), per-action `RepeatThrottle`, `map_web_tv_key` for TV browsers, and `GamepadRepeater` for W3C standard gamepads with left-stick hysteresis.
+- **Title-safe overscan & scroll-into-view**: `TvOverscanInsets` computes 5% title-safe margins for 1080p/4K viewports, and `ScrollRegion::scroll_into_view` computes clamped scroll targets with safe margins around the focused item.
+
+## Supported Platforms
+
+| Platform / Host | Integration Crate / Package | What It Provides | Boundary / Notes |
+| :--- | :--- | :--- | :--- |
+| Rust Core & Desktop (`Skia`, headless) | `nativeview-tv` | Full `SpatialFocusEngine`, `SpatialFocusPolicy`, `TvRuntimeInput`, `RepeatThrottle`, `GamepadRepeater`, `TvOverscanInsets`, `map_web_tv_key` | Pure Rust; runs identically in desktop apps and headless tests without OS bindings. |
+| Web / Smart TV (`Tizen`, `webOS`, `HbbTV`, `Xbox Edge`, `PlayStation`, `Android TV WebView`, desktop browsers) | `nativeview-tv-web` (`wasm32`) | `WebTvController` over `WebBackend` DOM `[data-nv-id]` focusables, vendor key registration (`tizen.tvinputdevice`), `webOS.platformBack()`, Xbox `gamepadInputEmulation` toggle, W3C Gamepad `rAF` poller | Off `wasm32`, `nativeview-tv-web` compiles pure rules/controller logic with no DOM or poller. |
+| Android TV / Fire TV | `io.github.nativeview:nativeview-tv-android` (Kotlin, `minSdk 24`) | `NvTvKeyMapper`, `NvTvInputBridge`, `NvTvEventRingWire`, `NvTvOverscanInsets`, `NvTvEnvironmentDetector` | Pure Kotlin + event-ring wire encoder; no JNI link into the Rust `nativeview-tv` crate. |
+| Apple tvOS / SwiftUI, Windows native, Linux native, Flutter | `nativeview-tv` (Rust core only) | Use `SpatialFocusEngine`, `SpatialFocusPolicy`, `TvRuntimeInput`, and `TvOverscanInsets` from Rust | No dedicated native SwiftUI/Windows/Linux/Flutter TV host wrapper crate yet. |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/tv/getting-started"
+    description="Add nativeview-tv, wire SpatialFocusPolicy and TvRuntimeInput into SurfaceRuntime, set up WebTvController on wasm32, and apply title-safe overscan insets."
+  />
+  <Card
+    title="Spatial Focus & Remote Input"
+    href="/modules/tv/navigation-and-input"
+    description="Configure focus groups, neighbor overrides, modal focus traps, auto-repeat throttling, TV browser key normalization, and W3C Gamepad polling."
+  />
+  <Card
+    title="Platforms & Testing"
+    href="/modules/tv/testing-and-platforms"
+    description="Review platform host boundaries, threading rules, headless unit testing, and zero-allocation verification."
+  />
+</Cards>
