@@ -130,10 +130,13 @@ impl NativeNotifications {
         self.os_host.configure_toasts(config)
     }
 
-    /// Removes the unpackaged toast registration written by
-    /// [`Self::configure_windows_toasts`] and returns to balloon delivery.
-    pub fn unregister_windows_toasts(&self) -> Result<(), NvModStatus> {
-        self.os_host.unregister_toasts()
+    /// Deletes an unpackaged toast registration and returns to balloon delivery. Pass the config
+    /// to remove it even when toasts were never configured in this process (uninstallers).
+    pub fn unregister_windows_toasts(
+        &self,
+        config: Option<&WindowsToastConfig>,
+    ) -> Result<(), NvModStatus> {
+        self.os_host.unregister_toasts(config)
     }
 }
 

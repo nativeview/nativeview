@@ -39,6 +39,7 @@ extern "C" {
 #define nv_notifications_win_set_badge nv_notifications_win_rs_set_badge
 #define nv_notifications_win_register_push nv_notifications_win_rs_register_push
 #define nv_notifications_win_unregister_push nv_notifications_win_rs_unregister_push
+#define nv_notifications_win_cancel_push nv_notifications_win_rs_cancel_push
 #endif
 
 typedef struct NvNotificationsWinHost NvNotificationsWinHost;
@@ -135,8 +136,11 @@ void nv_notifications_win_destroy(NvNotificationsWinHost* host);
 int32_t nv_notifications_win_configure_toasts(NvNotificationsWinHost* host,
                                               const NvNotificationsWinToastConfig* config);
 
-/* Removes this process's unpackaged registry registration and returns to balloon mode. */
-int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host);
+/* Removes an unpackaged registry registration and returns to balloon mode. With `config`, deletes
+ * that registration even when toasts were never configured in this process (uninstallers); with
+ * NULL, deletes the active engine's registration. */
+int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host,
+                                               const NvNotificationsWinToastConfig* config);
 
 int32_t nv_notifications_win_capabilities(NvNotificationsWinHost* host,
                                           NvHybridNotificationsCapabilities* out_caps);
@@ -163,10 +167,16 @@ int32_t nv_notifications_win_set_badge(NvNotificationsWinHost* host,
                                        uint8_t has_count,
                                        uint32_t count);
 
-/* Blocks (up to 30 s) while WNS creates a channel; `cb` receives the channel URI. */
+/* Blocks (up to 30 s, holding no host lock) while WNS creates a channel; `cb` receives the
+ * channel URI. Returns `NV_MOD_CANCELLED` after `nv_notifications_win_cancel_push(request_id)`,
+ * reconfiguration, or destroy. `request_id` must be non-zero. */
 int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host,
+                                           uint64_t request_id,
                                            nv_notifications_win_id_cb cb,
                                            void* ctx);
+
+/* Aborts the in-flight `register_push(request_id)` (`0`: whichever is in flight). */
+void nv_notifications_win_cancel_push(NvNotificationsWinHost* host, uint64_t request_id);
 
 int32_t nv_notifications_win_unregister_push(NvNotificationsWinHost* host);
 

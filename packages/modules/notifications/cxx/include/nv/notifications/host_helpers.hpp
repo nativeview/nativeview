@@ -334,6 +334,13 @@ class PendingEventRing final {
                  *rec.actionIndex >= static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
         rec.actionIndex.reset();
       }
+      // Mirrors `queues.rs`: replies only on `Replied`, validated, then control/Bidi-stripped.
+      if (rec.kind != nv::hybrid::NotificationEventKind::Replied ||
+          (rec.replyText.has_value() &&
+           !nv_notif_validate_reply(bytes_or_null(*rec.replyText), rec.replyText->size()))) {
+        rec.replyText.reset();
+      }
+      if (rec.replyText.has_value()) rec.replyText = sanitize_body_str(*rec.replyText);
       {
         std::lock_guard<std::mutex> lock(mu_);
         bounded_push(queue_, rec);

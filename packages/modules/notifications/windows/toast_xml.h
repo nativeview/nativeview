@@ -14,6 +14,14 @@ extern "C" {
 /* Input id of the shared inline-reply box; its text arrives as COM activator user input. */
 #define NV_TOAST_REPLY_INPUT_ID "nv_reply"
 
+/* Conservative toast payload budget (UTF-8 bytes of the `<toast>` document). */
+#define NV_TOAST_MAX_XML_BYTES 5120u
+
+/* 100 ns `FILETIME` ticks between 1601-01-01 and the Unix epoch, and the latest Unix ms that
+ * still converts to a `FILETIME` / WinRT `DateTime` without signed overflow. */
+#define NV_TOAST_FILETIME_UNIX_EPOCH INT64_C(116444736000000000)
+#define NV_TOAST_MAX_FIRE_UNIX_MS ((INT64_MAX - NV_TOAST_FILETIME_UNIX_EPOCH) / 10000)
+
 /* Growable heap byte buffer; `failed` latches on allocation failure or invalid input. */
 typedef struct NvToastBuf {
   char* data;
@@ -26,14 +34,27 @@ void nv_toast_buf_free(NvToastBuf* buf);
 void nv_toast_buf_append(NvToastBuf* buf, const void* bytes, size_t len);
 
 /* Builds the `<toast>` XML document for `req` into `out` (NUL-terminated UTF-8). `urgent_scenario`
- * adds `scenario="urgent"` for `URGENCY_CRITICAL` (Windows 11 22H2+). Returns 1 on success. */
+ * adds `scenario="urgent"` for `URGENCY_CRITICAL` (Windows 11 22H2+). Returns 1 on success, 0 on
+ * invalid input or when even the minimal activation strings exceed `NV_TOAST_MAX_XML_BYTES`. */
 int nv_toast_xml_build(const NvNotificationsWinShowRequest* req, int urgent_scenario,
                        NvToastBuf* out);
 
 /* Appends the percent-encoded activation arguments for `req` (body click when
- * `action_index == NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX`). */
+ * `action_index == NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX`); `with_payload` adds url and data. */
 int nv_toast_args_encode(const NvNotificationsWinShowRequest* req, uint32_t action_index,
-                         NvToastBuf* out);
+                         int with_payload, NvToastBuf* out);
+
+/* 1 for a local-drive `file:///X:/...` URI without `..` segments, backslashes, or
+ * percent-encoded separators (never `file://host/...`, which would trigger SMB auth). */
+int nv_toast_is_local_file_uri(NvNotificationsWinStr uri);
+
+/* Validates every show-request field against the generated policy caps (Rust `validate.rs`
+ * parity). Returns 1 when valid. */
+int nv_toast_request_validate(const NvNotificationsWinShowRequest* req);
+
+/* Validates a toast registration (exact braced GUID, AUMID, control-free display name, local
+ * absolute icon path); packaged processes only need the optional CLSID. Returns `NV_MOD_*`. */
+int32_t nv_toast_config_validate(const NvNotificationsWinToastConfig* config, int packaged);
 
 /* Decoded activation arguments; slices point into `scratch`. */
 typedef struct NvToastArgs {

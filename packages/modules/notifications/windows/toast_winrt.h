@@ -24,6 +24,9 @@ int nv_win_wide_to_utf8(const wchar_t* s, int len, NvToastBuf* out);
 int nv_win_is_packaged(void);
 /* Windows 11 22H2+ (build 22546+) renders `scenario="urgent"` toasts. */
 int nv_win_supports_urgent_scenario(void);
+/* History and schedule APIs report "nothing there" as `ERROR_NOT_FOUND`: a successful no-op. */
+HRESULT nv_hr_ignore_not_found(HRESULT hr);
+/* `ERROR_NOT_FOUND` maps to `UNSUPPORTED` (package-identity-gated APIs such as WNS / badges). */
 int32_t nv_win_status_from_hr(HRESULT hr);
 
 /* ---- activation.c: event sink, COM activator, dismiss delegate, registry ---- */
@@ -32,7 +35,8 @@ typedef struct NvToastSink NvToastSink;
 
 NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, void* ctx);
 void nv_toast_sink_release(NvToastSink* sink);
-/* Stops delivery; blocks until in-flight callbacks return. */
+/* Stops delivery; blocks until callbacks in flight on *other* threads return, so it may be called
+ * from inside an event callback. */
 void nv_toast_sink_close(NvToastSink* sink);
 
 /* Registers the `INotificationActivationCallback` class object. Must run on an MTA thread. */
@@ -41,23 +45,36 @@ void nv_toast_activator_revoke(DWORD cookie);
 
 NvDismissHandler* nv_toast_dismiss_handler_create(NvToastSink* sink);
 
-int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_name,
-                                   const wchar_t* icon_path, const wchar_t* clsid);
-int32_t nv_toast_registry_unregister(const wchar_t* aumid, const wchar_t* clsid);
+/* Bits returned by `nv_toast_registry_register`: keys this call created (for rollback). */
+#define NV_TOAST_REG_CREATED_AUMID 1u
+#define NV_TOAST_REG_CREATED_CLSID 2u
 
-/* ---- toast_winrt.c: the engine ---- */
+int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_name,
+                                   const wchar_t* icon_path, const wchar_t* clsid,
+                                   unsigned* out_created);
+/* Deletes the AppUserModelId and/or CLSID keys (`aumid` / `clsid` may be NULL). */
+int32_t nv_toast_registry_unregister(const wchar_t* aumid, const wchar_t* clsid);
+/* Deletes the registration of a validated (unpackaged) config without a running engine. */
+int32_t nv_toast_registry_unregister_config(const NvNotificationsWinToastConfig* config);
+
+/* ---- toast_winrt.c / toast_ops.c / toast_push.c: the refcounted engine ---- */
 
 typedef struct NvToastEngine NvToastEngine;
 
+/* `config` must already have passed `nv_toast_config_validate`. */
 int32_t nv_toast_engine_create(const NvNotificationsWinToastConfig* config,
                                nv_notifications_win_event_cb cb, void* ctx,
                                NvToastEngine** out);
-/* COM class registration half of create/destroy; both must run on an MTA thread. */
+void nv_toast_engine_retain(NvToastEngine* engine);
+/* Drops a reference; the last one frees every WinRT object. */
+void nv_toast_engine_release(NvToastEngine* engine);
+/* COM class registration; both must run on an MTA thread. */
 HRESULT nv_toast_engine_attach_activator(NvToastEngine* engine);
 void nv_toast_engine_detach_activator(NvToastEngine* engine);
-/* Stops event delivery; blocks until in-flight event callbacks return. */
-void nv_toast_engine_close_events(NvToastEngine* engine);
-void nv_toast_engine_destroy(NvToastEngine* engine);
+/* Stops event delivery and aborts in-flight WNS waits. Safe from inside an event callback. */
+void nv_toast_engine_shutdown(NvToastEngine* engine);
+/* Deletes registry keys this engine's `create` wrote (failed configure rollback). */
+void nv_toast_engine_rollback_registration(NvToastEngine* engine);
 int32_t nv_toast_engine_unregister(NvToastEngine* engine);
 void nv_toast_engine_capabilities(const NvToastEngine* engine,
                                   NvHybridNotificationsCapabilities* out);
@@ -70,8 +87,10 @@ int32_t nv_toast_engine_list_pending(NvToastEngine* engine, nv_notifications_win
 int32_t nv_toast_engine_list_delivered(NvToastEngine* engine, nv_notifications_win_id_cb cb,
                                        void* ctx);
 int32_t nv_toast_engine_set_badge(NvToastEngine* engine, uint8_t has_count, uint32_t count);
-int32_t nv_toast_engine_register_push(NvToastEngine* engine, nv_notifications_win_id_cb cb,
-                                      void* ctx);
+/* Blocks (no locks held) until WNS answers, 30 s pass, or the request / engine is cancelled. */
+int32_t nv_toast_engine_register_push(NvToastEngine* engine, uint64_t request_id,
+                                      nv_notifications_win_id_cb cb, void* ctx);
+void nv_toast_engine_cancel_push(NvToastEngine* engine, uint64_t request_id);
 int32_t nv_toast_engine_unregister_push(NvToastEngine* engine);
 
 #endif /* NV_NOTIFICATIONS_WIN_TOAST_WINRT_H */

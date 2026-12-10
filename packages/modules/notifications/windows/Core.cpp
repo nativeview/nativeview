@@ -56,27 +56,50 @@ WindowsNotificationsHost::WindowsNotificationsHost() {
 WindowsNotificationsHost::~WindowsNotificationsHost() {
   events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   cancel_tracker_.mark_destroyed();
+  // Abort an in-flight WNS wait so the join below returns promptly.
+  nv_notifications_win_cancel_push(raw_, 0u);
+  std::thread worker;
   {
     std::lock_guard<std::mutex> lock(push_thread_mu_);
-    if (push_thread_.joinable()) push_thread_.join();
+    worker = std::move(push_thread_);
   }
+  if (worker.joinable()) worker.join();
   if (raw_ != nullptr) {
     nv_notifications_win_destroy(raw_);
     raw_ = nullptr;
   }
 }
 
-void WindowsNotificationsHost::configureToasts(const ToastConfig& config) {
-  const NvNotificationsWinToastConfig c_config{to_str(config.aumid), to_str(config.displayName),
-                                               to_str(config.iconPath),
-                                               to_str(config.activatorClsid)};
-  throw_if_status_error(nv_notifications_win_configure_toasts(raw_, &c_config),
-                        "Windows notifications configure_toasts failed");
+namespace {
+
+NvNotificationsWinToastConfig to_c_config(const ToastConfig& config) noexcept {
+  return NvNotificationsWinToastConfig{to_str(config.aumid), to_str(config.displayName),
+                                       to_str(config.iconPath), to_str(config.activatorClsid)};
 }
 
-void WindowsNotificationsHost::unregisterToasts() {
-  throw_if_status_error(nv_notifications_win_unregister_toasts(raw_),
-                        "Windows notifications unregister_toasts failed");
+}  // namespace
+
+void WindowsNotificationsHost::invalidatePushRegistration() {
+  std::lock_guard<std::mutex> lock(push_state_mu_);
+  push_registration_.reset();
+  push_generation_ += 1u;
+}
+
+void WindowsNotificationsHost::configureToasts(const ToastConfig& config) {
+  const NvNotificationsWinToastConfig c_config = to_c_config(config);
+  const int32_t rc = nv_notifications_win_configure_toasts(raw_, &c_config);
+  // A successful reconfigure retired the previous engine and its WNS channel.
+  if (rc == NV_MOD_OK) invalidatePushRegistration();
+  throw_if_status_error(rc, "Windows notifications configure_toasts failed");
+}
+
+void WindowsNotificationsHost::unregisterToasts(const ToastConfig* config) {
+  const NvNotificationsWinToastConfig c_config =
+      config != nullptr ? to_c_config(*config) : NvNotificationsWinToastConfig{};
+  const int32_t rc =
+      nv_notifications_win_unregister_toasts(raw_, config != nullptr ? &c_config : nullptr);
+  if (rc == NV_MOD_OK) invalidatePushRegistration();
+  throw_if_status_error(rc, "Windows notifications unregister_toasts failed");
 }
 
 nv::hybrid::NotificationsCapabilities WindowsNotificationsHost::capabilities(
@@ -115,8 +138,8 @@ void WindowsNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
     c_action.placeholder = to_opt_str(a.inputPlaceholder);
     c_action.submit_label = to_opt_str(a.submitLabel);
     c_action.kind = static_cast<uint8_t>(a.kind);
-    c_action.foreground = a.foreground ? 1u : 0u;
-    c_action.destructive = a.destructive ? 1u : 0u;
+    c_action.foreground = static_cast<uint8_t>(a.foreground ? 1u : 0u);
+    c_action.destructive = static_cast<uint8_t>(a.destructive ? 1u : 0u);
     actions.push_back(c_action);
   }
   std::vector<NvNotificationsWinAttachment> attachments;
@@ -143,10 +166,10 @@ void WindowsNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
   c_req.data = data.data();
   c_req.data_count = data.size();
   if (clean.trigger.has_value()) c_req.trigger = clean.trigger->to_abi();
-  c_req.has_badge = request.badge.has_value() ? 1u : 0u;
+  c_req.has_badge = static_cast<uint8_t>(request.badge.has_value() ? 1u : 0u);
   c_req.badge = request.badge.value_or(0u);
   c_req.urgency = static_cast<uint8_t>(request.urgency);
-  c_req.silent = request.silent ? 1u : 0u;
+  c_req.silent = static_cast<uint8_t>(request.silent ? 1u : 0u);
   throw_if_status_error(nv_notifications_win_show(raw_, &c_req),
                         "Windows notifications schedule_or_show failed");
 }
@@ -206,7 +229,8 @@ void WindowsNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
 void WindowsNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
                                              const std::optional<uint32_t>& count) {
   throw_if_status_error(
-      nv_notifications_win_set_badge(raw_, count.has_value() ? 1u : 0u, count.value_or(0u)),
+      nv_notifications_win_set_badge(raw_, static_cast<uint8_t>(count.has_value() ? 1u : 0u),
+                                     count.value_or(0u)),
       "Windows notifications set_badge_count failed");
 }
 
@@ -224,36 +248,63 @@ void WindowsNotificationsHost::registerPush(
     std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
   auto flag = cancel_tracker_.register_or_suppress(request_id);
   if (!flag) return;
-  std::lock_guard<std::mutex> lock(push_thread_mu_);
-  if (push_thread_.joinable()) push_thread_.join();
-  // WNS channel creation blocks for up to 30 s; never run it on the caller's (UI) thread.
-  push_thread_ = std::thread([this, request_id, flag, on_done = std::move(on_done)]() {
-    std::string uri;
-    const auto collect = [](void* ctx, const uint8_t* bytes, size_t len) {
-      static_cast<std::string*>(ctx)->assign(reinterpret_cast<const char*>(bytes), len);
-    };
-    const int32_t rc = nv_notifications_win_register_push(raw_, collect, &uri);
-    nv::hybrid::PushRegistration reg{};
-    if (rc == NV_MOD_OK) {
-      reg.transport = nv::hybrid::PushTransportKind::Wns;
-      reg.token = std::move(uri);
-      std::lock_guard<std::mutex> state(push_state_mu_);
-      push_registration_ = reg;
+  // One WNS request at a time: a newer request supersedes (cancels) the in-flight one, whose
+  // `on_done` is then suppressed. The superseded worker is joined outside every lock (it returns
+  // within one 20 ms poll); a request made from inside its own `on_done` detaches it instead.
+  const uint64_t previous_request = push_request_id_.exchange(request_id);
+  if (previous_request != 0u) cancel_tracker_.cancel(previous_request);
+  nv_notifications_win_cancel_push(raw_, push_c_id_.load());
+  std::thread previous;
+  const uint64_t c_id = push_c_seq_.fetch_add(1u) + 1u;
+  uint64_t generation = 0u;
+  {
+    std::lock_guard<std::mutex> state(push_state_mu_);
+    generation = push_generation_;
+  }
+  {
+    std::lock_guard<std::mutex> lock(push_thread_mu_);
+    previous = std::move(push_thread_);
+    push_c_id_.store(c_id);
+    // WNS channel creation blocks for up to 30 s; never run it on the caller's (UI) thread.
+    push_thread_ = std::thread([this, request_id, c_id, generation, flag,
+                                on_done = std::move(on_done)]() {
+      std::string uri;
+      const auto collect = [](void* ctx, const uint8_t* bytes, size_t len) {
+        static_cast<std::string*>(ctx)->assign(reinterpret_cast<const char*>(bytes), len);
+      };
+      const int32_t rc = nv_notifications_win_register_push(raw_, c_id, collect, &uri);
+      nv::hybrid::PushRegistration reg{};
+      if (rc == NV_MOD_OK) {
+        reg.transport = nv::hybrid::PushTransportKind::Wns;
+        reg.token = std::move(uri);
+        std::lock_guard<std::mutex> state(push_state_mu_);
+        // A later unregister/reconfigure wins over this (stale) completion.
+        if (push_generation_ == generation) push_registration_ = reg;
+      }
+      uint64_t expected = request_id;
+      (void)push_request_id_.compare_exchange_strong(expected, 0u);
+      if (cancel_tracker_.finish_and_check_suppressed(request_id, flag) || !on_done) return;
+      on_done(rc, std::move(reg));
+    });
+  }
+  if (previous.joinable()) {
+    if (previous.get_id() == std::this_thread::get_id()) {
+      previous.detach();
+    } else {
+      previous.join();
     }
-    if (cancel_tracker_.finish_and_check_suppressed(request_id, flag) || !on_done) return;
-    on_done(rc, std::move(reg));
-  });
+  }
 }
 
 void WindowsNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
-                                              uint64_t /*request_id*/,
+                                              uint64_t request_id,
                                               std::function<void(int32_t)> on_done) {
+  auto flag = cancel_tracker_.register_or_suppress(request_id);
+  if (!flag) return;
   const int32_t rc = nv_notifications_win_unregister_push(raw_);
-  if (rc == NV_MOD_OK) {
-    std::lock_guard<std::mutex> lock(push_state_mu_);
-    push_registration_.reset();
-  }
-  if (on_done) on_done(rc);
+  if (rc == NV_MOD_OK) invalidatePushRegistration();
+  if (cancel_tracker_.finish_and_check_suppressed(request_id, flag) || !on_done) return;
+  on_done(rc);
 }
 
 std::optional<nv::hybrid::PushRegistration> WindowsNotificationsHost::currentPushRegistration(
@@ -274,6 +325,9 @@ std::vector<nv::hybrid::PushMessageRecord> WindowsNotificationsHost::pollPushMes
 
 void WindowsNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   cancel_tracker_.cancel(request_id);
+  if (request_id != 0u && push_request_id_.load() == request_id) {
+    nv_notifications_win_cancel_push(raw_, push_c_id_.load());
+  }
 }
 
 }  // namespace nv::notifications::windows

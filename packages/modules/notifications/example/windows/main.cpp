@@ -277,9 +277,14 @@ constexpr Button kButtons[] = {
 };
 
 struct App {
+  // Declared before `host`: the host joins its WNS worker on destruction, and that worker's
+  // callback writes into `worker_lines`.
+  std::mutex worker_mu;
+  std::vector<std::string> worker_lines;
   WindowsNotificationsHost host;
   HWND log = nullptr;
   uint32_t badge = 0u;
+  uint64_t push_requests = 0u;
   int shown = 0;
 };
 
@@ -379,12 +384,14 @@ void run_command(App& app, Command cmd) {
       report("clear badge", error_code([&] { host.setBadgeCount(kSurface, std::nullopt); }));
       break;
     case kPush:
-      host.registerPush(kSurface, 1u, hy::PushRegisterConfig{},
-                        [hwnd = GetParent(app.log)](int32_t rc, hy::PushRegistration reg) {
-                          auto* text = new std::string(
-                              rc == NV_MOD_OK ? "WNS channel: " + reg.token
-                                              : "WNS: error " + std::to_string(rc));
-                          PostMessageW(hwnd, WM_APP + 1, 0, reinterpret_cast<LPARAM>(text));
+      // Completes on a worker thread; the UI timer drains `worker_lines` (nothing is lost or
+      // leaked if the window closes first).
+      host.registerPush(kSurface, ++app.push_requests, hy::PushRegisterConfig{},
+                        [&app](int32_t rc, hy::PushRegistration reg) {
+                          std::lock_guard<std::mutex> lock(app.worker_mu);
+                          app.worker_lines.push_back(rc == NV_MOD_OK
+                                                         ? "WNS channel: " + reg.token
+                                                         : "WNS: error " + std::to_string(rc));
                         });
       break;
   }
@@ -416,13 +423,14 @@ LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_COMMAND:
       if (HIWORD(wparam) == BN_CLICKED) run_command(*g_app, static_cast<Command>(LOWORD(wparam)));
       return 0;
-    case WM_TIMER:
+    case WM_TIMER: {
       for (const auto& ev : g_app->host.pollEvents(kSurface)) log_line("event: " + describe(ev));
-      return 0;
-    case WM_APP + 1: {
-      auto* text = reinterpret_cast<std::string*>(lparam);
-      log_line(*text);
-      delete text;
+      std::vector<std::string> lines;
+      {
+        std::lock_guard<std::mutex> lock(g_app->worker_mu);
+        lines.swap(g_app->worker_lines);
+      }
+      for (const auto& line : lines) log_line(line);
       return 0;
     }
     case WM_DESTROY:
@@ -467,10 +475,11 @@ int main(int argc, char** argv) {
     const std::string_view arg(argv[i]);
     if (arg == "--self-test") return run_self_test();
     if (arg == "--unregister") {
+      // Deletes the HKCU keys directly; works even where WinRT toasts are unavailable.
       WindowsNotificationsHost host;
+      const ToastConfig config = showcase_toast_config();
       try {
-        host.configureToasts(showcase_toast_config());
-        host.unregisterToasts();
+        host.unregisterToasts(&config);
       } catch (const std::exception& err) {
         std::fprintf(stderr, "unregister failed: %s\n", err.what());
         return 1;

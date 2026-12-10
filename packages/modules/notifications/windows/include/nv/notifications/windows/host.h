@@ -3,6 +3,7 @@
 #include <nv/notifications/NotificationsHybridSpec.generated.hpp>
 #include <nv/notifications/host_helpers.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -45,8 +46,10 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
   /// Switches to WinRT toasts; throws `DirectError(NV_MOD_UNSUPPORTED)` when unavailable (the
   /// host then keeps using balloons).
   void configureToasts(const ToastConfig& config);
-  /// Deletes the unpackaged registry registration and returns to balloons.
-  void unregisterToasts();
+  /// Deletes an unpackaged registry registration and returns to balloons. With `config`, works
+  /// even when toasts were never configured in this process (uninstallers); without it, deletes
+  /// the active registration.
+  void unregisterToasts(const ToastConfig* config = nullptr);
 
   nv::hybrid::NotificationsCapabilities capabilities(NvSurfaceToken surface) override;
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
@@ -84,9 +87,15 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
   NvNotificationsWinHost* raw_ = nullptr;
   nv::notifications_detail::PendingEventRing events_;
   nv::notifications_detail::PermCancelTracker cancel_tracker_;
+  void invalidatePushRegistration();
+
   std::mutex push_thread_mu_;
   std::thread push_thread_;
+  std::atomic<uint64_t> push_request_id_{0u};
+  std::atomic<uint64_t> push_c_id_{0u};
+  std::atomic<uint64_t> push_c_seq_{0u};
   std::mutex push_state_mu_;
+  uint64_t push_generation_ = 0u;
   std::optional<nv::hybrid::PushRegistration> push_registration_;
 };
 

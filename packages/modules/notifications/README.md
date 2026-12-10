@@ -77,7 +77,8 @@ assert!(notifications.capabilities()?.supports_action_buttons);
 For unpackaged apps this writes `HKCU\Software\Classes\AppUserModelId\<aumid>` (`DisplayName`,
 `IconUri`, `CustomActivator`) and `HKCU\Software\Classes\CLSID\<clsid>\LocalServer32`, so a toast
 clicked in Action Center after the app exited relaunches it with `-Embedding`. No Start Menu
-shortcut is created. `unregister_windows_toasts` deletes both keys. Packaged apps use their package
+shortcut is created. `unregister_windows_toasts(Some(&config))` deletes both keys, also from an
+uninstaller that never configured toasts (`None` removes the active registration). Packaged apps use their package
 identity; set `activator_clsid` to the manifest's `ToastNotificationActivation` CLSID.
 
 Windows-specific behavior:
@@ -86,10 +87,14 @@ Windows-specific behavior:
   `NotificationEventKind::Replied` with `reply_text`.
 - Schedules are one-shot. `DelaySeconds`, `UnixTimestampMs`, and the next local occurrence of
   `CalendarDaily` / `CalendarWeekly` are supported; `repeats: true` returns `Unsupported`.
-- Attachments: the first `Image` attachment with a `file://` URI is shown as the hero image.
+- Attachments: the first `Image` attachment with a local-drive `file:///C:/...` URI is shown as the
+  hero image. Network (`file://host/...`) URIs are ignored, so showing a toast never triggers SMB
+  authentication.
 - `Critical` urgency uses the `urgent` toast scenario on Windows 11 22H2 and later.
 - `url` and `data` are carried in the activation arguments, so they come back with every click,
-  including after a relaunch.
+  including after a relaunch. Payloads are kept within 5 KiB: when they would exceed it, buttons
+  carry only the notification and action ids (body clicks keep `url` and `data`), and a request
+  that does not fit even then is rejected with `InvalidArg`.
 - Channels and foreground presentation policies do not exist on Windows (`Unsupported`).
 
 ## Linux

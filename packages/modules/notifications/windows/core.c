@@ -1,62 +1,10 @@
 /* Windows notifications host: validates requests, owns the message/MTA thread, and dispatches to
  * the WinRT toast engine once configured or to the `Shell_NotifyIconW` balloon fallback. */
 #include "core.h"
-#include <nv/notifications/validation.h>
+#include "toast_xml.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-static int str_ok(NvNotificationsWinStr s) { return s.len == 0u || s.ptr != NULL; }
-
-/* Defense-in-depth validation of every C ABI field against the generated policy caps (the Rust
- * and C++ layers validate first; this guards direct C callers). */
-static int validate_request(const NvNotificationsWinShowRequest* r) {
-  if (r == NULL || !str_ok(r->subtitle) || !str_ok(r->url) ||
-      !nv_notif_validate_show_fields(r->id.ptr, r->id.len, r->title.ptr, r->title.len, r->body.ptr,
-                                     r->body.len, r->subtitle.ptr, r->subtitle.len, NULL, 0u, NULL,
-                                     NULL, r->action_count) ||
-      (r->url.len > 0u && !nv_notif_validate_url(r->url.ptr, r->url.len)) ||
-      !nv_notif_validate_trigger(r->trigger.kind, r->trigger.value_i64, r->trigger.hour,
-                                 r->trigger.minute, r->trigger.weekday, r->trigger.repeats) ||
-      r->attachment_count > NV_MAX_NOTIFICATION_ATTACHMENTS ||
-      r->data_count > NV_MAX_NOTIFICATION_DATA_ENTRIES ||
-      (r->action_count > 0u && r->actions == NULL) ||
-      (r->attachment_count > 0u && r->attachments == NULL) ||
-      (r->data_count > 0u && r->data == NULL)) {
-    return 0;
-  }
-  for (size_t i = 0u; i < r->action_count; ++i) {
-    const NvNotificationsWinAction* a = &r->actions[i];
-    if (!nv_notif_validate_action_id(a->id.ptr, a->id.len) ||
-        !nv_notif_validate_text(a->label.ptr, a->label.len, NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES,
-                                1) ||
-        !str_ok(a->placeholder) || !str_ok(a->submit_label) ||
-        !nv_notif_validate_text(a->placeholder.ptr, a->placeholder.len,
-                                NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 0) ||
-        !nv_notif_validate_text(a->submit_label.ptr, a->submit_label.len,
-                                NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 0) ||
-        a->kind > NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT) {
-      return 0;
-    }
-    for (size_t j = 0u; j < i; ++j) {
-      if (r->actions[j].id.len == a->id.len && memcmp(r->actions[j].id.ptr, a->id.ptr, a->id.len) == 0) {
-        return 0;
-      }
-    }
-  }
-  for (size_t i = 0u; i < r->attachment_count; ++i) {
-    const NvNotificationsWinStr uri = r->attachments[i].uri;
-    if (!nv_notif_validate_attachment_uri(uri.ptr, uri.len)) return 0;
-  }
-  for (size_t i = 0u; i < r->data_count; ++i) {
-    const NvNotificationsWinData* d = &r->data[i];
-    if (!str_ok(d->value) ||
-        !nv_notif_validate_data_entry(d->key.ptr, d->key.len, d->value.ptr, d->value.len)) {
-      return 0;
-    }
-  }
-  return 1;
-}
 
 #if defined(_WIN32)
 
@@ -85,6 +33,21 @@ struct NvNotificationsWinHost {
   int started_ok;
 };
 
+typedef struct NvComRequest {
+  NvToastEngine* engine;
+  HRESULT hr;
+} NvComRequest;
+
+/* Runs an activator attach/detach on the MTA message thread. */
+static HRESULT com_request(NvNotificationsWinHost* host, WPARAM op, NvToastEngine* engine) {
+  NvComRequest req;
+  req.engine = engine;
+  req.hr = E_FAIL;
+  HWND hwnd = host->balloon.hwnd;
+  if (hwnd == NULL || SendMessageW(hwnd, NV_WIN_COM_MSG, op, (LPARAM)&req) != 1) return E_FAIL;
+  return req.hr;
+}
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
   if (msg == WM_NCCREATE) {
     const CREATESTRUCTW* cs = (const CREATESTRUCTW*)lparam;
@@ -96,12 +59,17 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
     nv_balloon_on_notify(&host->balloon, lparam);
     return 0;
   }
-  /* COM class objects are registered/revoked here so they live in this thread's MTA. */
+  /* COM class objects are registered/revoked here so they live in this thread's MTA. The
+   * `HRESULT` travels in the request; the `LRESULT` (1) only acknowledges delivery. */
   if (msg == NV_WIN_COM_MSG) {
-    NvToastEngine* engine = (NvToastEngine*)lparam;
-    if (wparam == NV_WIN_COM_ATTACH) return (LRESULT)nv_toast_engine_attach_activator(engine);
-    nv_toast_engine_detach_activator(engine);
-    return 0;
+    NvComRequest* req = (NvComRequest*)lparam;
+    if (wparam == NV_WIN_COM_ATTACH) {
+      req->hr = nv_toast_engine_attach_activator(req->engine);
+    } else {
+      nv_toast_engine_detach_activator(req->engine);
+      req->hr = S_OK;
+    }
+    return 1;
   }
   if (msg == WM_CLOSE) {
     DestroyWindow(hwnd);
@@ -153,7 +121,10 @@ static DWORD WINAPI msg_thread(LPVOID param) {
   HINSTANCE hinst = module_instance();
   /* Keeps a process MTA alive for WinRT calls from uninitialized threads and hosts the COM
    * activator class object. */
-  HRESULT com = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+  const NvWinRtApi* api = nv_winrt_api();
+  const int ro = api != NULL && api->RoInitialize != NULL && api->RoUninitialize != NULL;
+  HRESULT com = ro ? api->RoInitialize(1 /* RO_INIT_MULTITHREADED */)
+                   : CoInitializeEx(NULL, COINIT_MULTITHREADED);
   const int registered = register_class(hinst);
   HWND hwnd = registered
                   ? CreateWindowExW(0u, kWndClass, L"NativeView Notifications", 0u, 0, 0, 0, 0,
@@ -177,7 +148,13 @@ static DWORD WINAPI msg_thread(LPVOID param) {
   host->balloon.hwnd = NULL;
   LeaveCriticalSection(&host->balloon.cs);
   if (registered) unregister_class(hinst);
-  if (SUCCEEDED(com)) CoUninitialize();
+  if (SUCCEEDED(com)) {
+    if (ro) {
+      api->RoUninitialize();
+    } else {
+      CoUninitialize();
+    }
+  }
   return 0u;
 }
 
@@ -200,21 +177,31 @@ NvNotificationsWinHost* nv_notifications_win_create(nv_notifications_win_event_c
   return host;
 }
 
-/* Retires the active engine without holding `mode_lock` across callbacks or `SendMessageW`:
- * (1) stop event delivery (an in-flight callback may still call back into this host under the
- * shared lock), (2) unpublish the engine once every operation using it has finished, (3) revoke
- * the activator on the MTA thread and destroy it. */
+/* Retires the active engine without holding `mode_lock` across callbacks, WNS waits, or
+ * `SendMessageW`: (1) stop event delivery and abort WNS waits (an in-flight callback may still
+ * call back into this host under the shared lock), (2) unpublish the engine once every operation
+ * holding the lock has finished, (3) revoke the activator on the MTA thread, (4) drop the host's
+ * reference (a WNS worker may still hold one). */
 static void retire_engine(NvNotificationsWinHost* host) {
   AcquireSRWLockShared(&host->mode_lock);
-  if (host->engine != NULL) nv_toast_engine_close_events(host->engine);
+  if (host->engine != NULL) nv_toast_engine_shutdown(host->engine);
   ReleaseSRWLockShared(&host->mode_lock);
   AcquireSRWLockExclusive(&host->mode_lock);
   NvToastEngine* engine = host->engine;
   host->engine = NULL;
   ReleaseSRWLockExclusive(&host->mode_lock);
   if (engine == NULL) return;
-  (void)SendMessageW(host->balloon.hwnd, NV_WIN_COM_MSG, NV_WIN_COM_DETACH, (LPARAM)engine);
-  nv_toast_engine_destroy(engine);
+  (void)com_request(host, NV_WIN_COM_DETACH, engine);
+  nv_toast_engine_release(engine);
+}
+
+/* Returns the active engine with a reference held (NULL in balloon mode). */
+static NvToastEngine* acquire_engine(NvNotificationsWinHost* host) {
+  AcquireSRWLockShared(&host->mode_lock);
+  NvToastEngine* engine = host->engine;
+  if (engine != NULL) nv_toast_engine_retain(engine);
+  ReleaseSRWLockShared(&host->mode_lock);
+  return engine;
 }
 
 void nv_notifications_win_destroy(NvNotificationsWinHost* host) {
@@ -237,41 +224,53 @@ void nv_notifications_win_destroy(NvNotificationsWinHost* host) {
 int32_t nv_notifications_win_configure_toasts(NvNotificationsWinHost* host,
                                               const NvNotificationsWinToastConfig* config) {
   if (host == NULL || config == NULL) return NV_MOD_INVALID_ARG;
+  /* Invalid configurations never disturb a working engine or touch the registry. */
+  int32_t status = nv_toast_config_validate(config, nv_win_is_packaged());
+  if (status != NV_MOD_OK) return status;
   /* Revoke the previous activator first: a CLSID registers once per process. On failure the
    * host stays in balloon mode. */
   retire_engine(host);
   NvToastEngine* engine = NULL;
-  int32_t status = nv_toast_engine_create(config, host->on_event, host->ctx, &engine);
+  status = nv_toast_engine_create(config, host->on_event, host->ctx, &engine);
   if (status != NV_MOD_OK) return status;
-  HRESULT hr = (HRESULT)SendMessageW(host->balloon.hwnd, NV_WIN_COM_MSG, NV_WIN_COM_ATTACH,
-                                     (LPARAM)engine);
-  if (SUCCEEDED(hr)) {
+  if (FAILED(com_request(host, NV_WIN_COM_ATTACH, engine))) {
+    status = NV_MOD_IO_ERROR;
+  } else {
     AcquireSRWLockExclusive(&host->mode_lock);
     const int published = host->engine == NULL;
     if (published) host->engine = engine;
     ReleaseSRWLockExclusive(&host->mode_lock);
-    /* A concurrent configure won the race: keep its engine. */
     if (published) {
       /* A balloon from fallback mode would otherwise linger beside toasts. */
       (void)nv_balloon_clear(&host->balloon, NULL, 0u);
       return NV_MOD_OK;
     }
-    (void)SendMessageW(host->balloon.hwnd, NV_WIN_COM_MSG, NV_WIN_COM_DETACH, (LPARAM)engine);
+    /* A concurrent configure won the race: keep its engine. */
+    (void)com_request(host, NV_WIN_COM_DETACH, engine);
     status = NV_MOD_INTERNAL_ERROR;
-  } else {
-    status = NV_MOD_IO_ERROR;
   }
-  nv_toast_engine_close_events(engine);
-  nv_toast_engine_destroy(engine);
+  nv_toast_engine_rollback_registration(engine);
+  nv_toast_engine_shutdown(engine);
+  nv_toast_engine_release(engine);
   return status;
 }
 
-int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host) {
+int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host,
+                                               const NvNotificationsWinToastConfig* config) {
   if (host == NULL) return NV_MOD_INVALID_ARG;
-  AcquireSRWLockShared(&host->mode_lock);
-  int32_t status = host->engine != NULL ? nv_toast_engine_unregister(host->engine) : NV_MOD_OK;
-  ReleaseSRWLockShared(&host->mode_lock);
-  retire_engine(host);
+  int32_t status = NV_MOD_OK;
+  if (config != NULL) {
+    /* Works without a running engine (uninstallers, `--unregister`); packaged apps own no keys. */
+    status = nv_toast_config_validate(config, 0);
+    if (status == NV_MOD_OK) status = nv_toast_registry_unregister_config(config);
+  } else {
+    NvToastEngine* engine = acquire_engine(host);
+    if (engine != NULL) {
+      status = nv_toast_engine_unregister(engine);
+      nv_toast_engine_release(engine);
+    }
+  }
+  if (status == NV_MOD_OK) retire_engine(host);
   return status;
 }
 
@@ -319,7 +318,7 @@ int32_t nv_notifications_win_check_permission(NvNotificationsWinHost* host, uint
 
 int32_t nv_notifications_win_show(NvNotificationsWinHost* host,
                                   const NvNotificationsWinShowRequest* req) {
-  if (host == NULL || !validate_request(req)) return NV_MOD_INVALID_ARG;
+  if (host == NULL || !nv_toast_request_validate(req)) return NV_MOD_INVALID_ARG;
   NV_DISPATCH(host, nv_toast_engine_show(engine, req), nv_balloon_show(&host->balloon, req));
 }
 
@@ -355,10 +354,24 @@ int32_t nv_notifications_win_set_badge(NvNotificationsWinHost* host, uint8_t has
   NV_DISPATCH(host, nv_toast_engine_set_badge(engine, has_count, count), NV_MOD_UNSUPPORTED);
 }
 
-int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host,
+int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host, uint64_t request_id,
                                            nv_notifications_win_id_cb cb, void* ctx) {
-  if (host == NULL || cb == NULL) return NV_MOD_INVALID_ARG;
-  NV_DISPATCH(host, nv_toast_engine_register_push(engine, cb, ctx), NV_MOD_UNSUPPORTED);
+  if (host == NULL || cb == NULL || request_id == 0u) return NV_MOD_INVALID_ARG;
+  /* Up to 30 s: hold an engine reference, never `mode_lock`, so configure/destroy proceed (and
+   * abort the wait through the engine's stop event). */
+  NvToastEngine* engine = acquire_engine(host);
+  if (engine == NULL) return NV_MOD_UNSUPPORTED;
+  const int32_t status = nv_toast_engine_register_push(engine, request_id, cb, ctx);
+  nv_toast_engine_release(engine);
+  return status;
+}
+
+void nv_notifications_win_cancel_push(NvNotificationsWinHost* host, uint64_t request_id) {
+  if (host == NULL) return;
+  NvToastEngine* engine = acquire_engine(host);
+  if (engine == NULL) return;
+  nv_toast_engine_cancel_push(engine, request_id);
+  nv_toast_engine_release(engine);
 }
 
 int32_t nv_notifications_win_unregister_push(NvNotificationsWinHost* host) {
@@ -386,8 +399,10 @@ int32_t nv_notifications_win_configure_toasts(NvNotificationsWinHost* host,
   return host == NULL || config == NULL ? NV_MOD_INVALID_ARG : NV_MOD_UNSUPPORTED;
 }
 
-int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host) {
-  return host == NULL ? NV_MOD_INVALID_ARG : NV_MOD_OK;
+int32_t nv_notifications_win_unregister_toasts(NvNotificationsWinHost* host,
+                                               const NvNotificationsWinToastConfig* config) {
+  if (host == NULL) return NV_MOD_INVALID_ARG;
+  return config == NULL ? NV_MOD_OK : nv_toast_config_validate(config, 0);
 }
 
 int32_t nv_notifications_win_capabilities(NvNotificationsWinHost* host,
@@ -405,7 +420,7 @@ int32_t nv_notifications_win_check_permission(NvNotificationsWinHost* host, uint
 
 int32_t nv_notifications_win_show(NvNotificationsWinHost* host,
                                   const NvNotificationsWinShowRequest* req) {
-  return host == NULL || !validate_request(req) ? NV_MOD_INVALID_ARG : NV_MOD_UNSUPPORTED;
+  return host == NULL || !nv_toast_request_validate(req) ? NV_MOD_INVALID_ARG : NV_MOD_UNSUPPORTED;
 }
 
 int32_t nv_notifications_win_cancel(NvNotificationsWinHost* host, const uint8_t* id,
@@ -437,10 +452,16 @@ int32_t nv_notifications_win_set_badge(NvNotificationsWinHost* host, uint8_t has
   return host == NULL ? NV_MOD_INVALID_ARG : NV_MOD_UNSUPPORTED;
 }
 
-int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host,
+int32_t nv_notifications_win_register_push(NvNotificationsWinHost* host, uint64_t request_id,
                                            nv_notifications_win_id_cb cb, void* ctx) {
   (void)ctx;
-  return host == NULL || cb == NULL ? NV_MOD_INVALID_ARG : NV_MOD_UNSUPPORTED;
+  return host == NULL || cb == NULL || request_id == 0u ? NV_MOD_INVALID_ARG
+                                                        : NV_MOD_UNSUPPORTED;
+}
+
+void nv_notifications_win_cancel_push(NvNotificationsWinHost* host, uint64_t request_id) {
+  (void)host;
+  (void)request_id;
 }
 
 int32_t nv_notifications_win_unregister_push(NvNotificationsWinHost* host) {

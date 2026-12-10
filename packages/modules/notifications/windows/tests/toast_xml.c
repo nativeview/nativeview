@@ -79,7 +79,7 @@ static void test_escaping_and_injection(void) {
   CHECK(nv_toast_xml_build(&req, 0, &xml));
   CHECK(contains(&xml, "<text>A &amp; B &lt;script&gt;&quot;x&quot; &apos;y&apos;</text>"));
   CHECK(contains(&xml, "<text>&lt;/text&gt;&lt;/binding&gt;&lt;actions&gt;</text>"));
-  CHECK(contains(&xml, "<text>line1\nline2\ttab\r</text>"));
+  CHECK(contains(&xml, "<text>line1\nline2\ttab</text>")); /* body keeps tab/LF, drops CR */
   CHECK(!contains(&xml, "<actions>"));
   nv_toast_buf_free(&xml);
 
@@ -190,7 +190,7 @@ static void test_args_roundtrip(void) {
   req.data_count = 2u;
 
   NvToastBuf args = {0};
-  CHECK(nv_toast_args_encode(&req, 1u, &args));
+  CHECK(nv_toast_args_encode(&req, 1u, 1, &args));
   CHECK(strcmp(args.data,
                "id=id%2Bplus%26%3D%3A%25%2F%C3%A9&a=re%3Aply&i=1&r=1"
                "&u=myapp%3A%2F%2Forders%2F42%3Fx%3D1%26y%3D2&d=order:42&d=note%3A%26%3D:") == 0);
@@ -210,12 +210,12 @@ static void test_args_roundtrip(void) {
   nv_toast_buf_free(&args);
 
   /* Body activation carries no action fields. */
-  CHECK(nv_toast_args_encode(&req, NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX, &args));
+  CHECK(nv_toast_args_encode(&req, NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX, 1, &args));
   CHECK(nv_toast_args_decode((const uint8_t*)args.data, args.len, dec));
   CHECK(dec->action_index == NV_NOTIFICATIONS_WIN_NO_ACTION_INDEX);
   CHECK(dec->action_id.len == 0u && dec->text_input == 0u);
   nv_toast_buf_free(&args);
-  CHECK(!nv_toast_args_encode(&req, 2u, &args)); /* out-of-range action */
+  CHECK(!nv_toast_args_encode(&req, 2u, 1, &args)); /* out-of-range action */
   nv_toast_buf_free(&args);
 
   /* Hostile / malformed activation strings are rejected. */
@@ -297,6 +297,13 @@ static void test_extract(void) {
                              sizeof(launch), &launch_len, title, sizeof(title), &title_len));
   CHECK(str_eq(SN((const char*)launch, launch_len), "id=x%20y&u=a"));
   CHECK(str_eq(SN((const char*)title, title_len), "Caf\xC3\xA9 \xF0\x9F\x98\x80"));
+
+  /* `<textual>` is not a `<text>` element. */
+  static const char kTextual[] =
+      "<toast launch='id=x'><visual><binding><textual>no</textual></binding></visual></toast>";
+  CHECK(nv_toast_xml_extract((const uint8_t*)kTextual, sizeof(kTextual) - 1u, launch,
+                             sizeof(launch), &launch_len, title, sizeof(title), &title_len) &&
+        title_len == 0u);
 
   static const char* const kBad[] = {
       "<toasty launch='id=x'/>",
@@ -422,10 +429,110 @@ static void test_trigger(void) {
   CHECK(nv_toast_trigger_resolve(&t, before_dst, &out) == NV_TOAST_TRIGGER_SCHEDULED &&
         out == local_ms(2026, 3, 29, 9, 0));
 
+  /* FILETIME overflow guards (no signed-overflow UB in the WinRT DateTime conversion). */
+  memset(&t, 0, sizeof(t));
+  t.kind = NV_HYBRID_NOTIFICATION_TRIGGER_KIND_UNIX_TIMESTAMP_MS;
+  t.value_i64 = INT64_MAX;
+  CHECK(nv_toast_trigger_resolve(&t, now, &out) == NV_TOAST_TRIGGER_INVALID);
+  t.value_i64 = NV_TOAST_MAX_FIRE_UNIX_MS;
+  CHECK(nv_toast_trigger_resolve(&t, now, &out) == NV_TOAST_TRIGGER_SCHEDULED &&
+        out == NV_TOAST_MAX_FIRE_UNIX_MS);
+  t.kind = NV_HYBRID_NOTIFICATION_TRIGGER_KIND_DELAY_SECONDS;
+  t.value_i64 = INT64_MAX / 1000;
+  CHECK(nv_toast_trigger_resolve(&t, now, &out) == NV_TOAST_TRIGGER_INVALID);
+  t.value_i64 = (NV_TOAST_MAX_FIRE_UNIX_MS - now) / 1000;
+  CHECK(nv_toast_trigger_resolve(&t, now, &out) == NV_TOAST_TRIGGER_SCHEDULED &&
+        out <= NV_TOAST_MAX_FIRE_UNIX_MS);
+  t.value_i64 = 60;
+  CHECK(nv_toast_trigger_resolve(&t, -1, &out) == NV_TOAST_TRIGGER_INVALID);
+
   t.kind = 9;
   CHECK(nv_toast_trigger_resolve(&t, now, &out) == NV_TOAST_TRIGGER_INVALID);
   CHECK(nv_toast_trigger_resolve(NULL, now, &out) == NV_TOAST_TRIGGER_INVALID);
 }
+
+static void test_single_line_and_blank_optionals(void) {
+  NvNotificationsWinShowRequest req = base_request();
+  req.title = S("Multi\nline\ttitle\r");
+  req.subtitle = S(" \t ");
+  NvNotificationsWinAction actions[1];
+  memset(actions, 0, sizeof(actions));
+  actions[0].id = S("reply");
+  actions[0].label = S("Re\nply");
+  actions[0].kind = NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT;
+  actions[0].placeholder = S("   ");
+  actions[0].submit_label = S("\t");
+  req.actions = actions;
+  req.action_count = 1u;
+  NvToastBuf xml = {0};
+  CHECK(nv_toast_xml_build(&req, 0, &xml));
+  CHECK(contains(&xml, "<text>Multilinetitle</text>"));
+  CHECK(!contains(&xml, "<text> "));             /* blank subtitle omitted */
+  CHECK(!contains(&xml, "placeHolderContent"));  /* blank placeholder omitted */
+  CHECK(contains(&xml, "<action content=\"Reply\"")); /* blank submit label -> label */
+  CHECK(!contains(&xml, "&#10;") && !contains(&xml, "&#9;"));
+  nv_toast_buf_free(&xml);
+
+  req.title = S(" \t\n");
+  CHECK(!nv_toast_xml_build(&req, 0, &xml));
+  nv_toast_buf_free(&xml);
+}
+
+
+static void test_payload_budget(void) {
+  NvNotificationsWinShowRequest req = base_request();
+  static char id[NV_MAX_NOTIFICATION_ID_BYTES + 1u];
+  memset(id, '%', NV_MAX_NOTIFICATION_ID_BYTES); /* worst case: 3 bytes per id byte */
+  id[NV_MAX_NOTIFICATION_ID_BYTES] = '\0';
+  req.id = S(id);
+  static char body[1501];
+  memset(body, 'b', 1500u);
+  body[1500] = '\0';
+  req.body = S(body);
+  static char url[1025];
+  memset(url, 'u', 1024u);
+  memcpy(url, "app://", 6u);
+  url[1024] = '\0';
+  req.url = S(url);
+  NvNotificationsWinAction actions[NV_MAX_NOTIFICATION_ACTIONS];
+  memset(actions, 0, sizeof(actions));
+  static const char* const kIds[] = {"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"};
+  for (size_t i = 0u; i < NV_MAX_NOTIFICATION_ACTIONS; ++i) {
+    actions[i].id = S(kIds[i % 8u]);
+    actions[i].label = S("Act");
+  }
+  req.actions = actions;
+  req.action_count = NV_MAX_NOTIFICATION_ACTIONS;
+  NvToastBuf xml = {0};
+  CHECK(nv_toast_xml_build(&req, 0, &xml));
+  CHECK(xml.len <= NV_TOAST_MAX_XML_BYTES);
+  /* Buttons dropped url/data; the body click still carries the url. */
+  CHECK(!contains(&xml, "i=0&amp;u="));
+  CHECK(contains(&xml, "&amp;u=app%3A"));
+  /* Every button still decodes to id + action id + index. */
+  const char* arg = strstr(xml.data, "arguments=\"");
+  CHECK(arg != NULL);
+  nv_toast_buf_free(&xml);
+
+  /* Larger body: even `<toast launch>` drops url/data, ids still fit. */
+  static char big_body[NV_MAX_NOTIFICATION_BODY_BYTES + 1u];
+  memset(big_body, 'b', NV_MAX_NOTIFICATION_BODY_BYTES);
+  big_body[NV_MAX_NOTIFICATION_BODY_BYTES] = '\0';
+  req.body = S(big_body);
+  CHECK(nv_toast_xml_build(&req, 0, &xml));
+  CHECK(xml.len <= NV_TOAST_MAX_XML_BYTES && !contains(&xml, "u=app") &&
+        contains(&xml, "&amp;a=a3&amp;i=3"));
+  nv_toast_buf_free(&xml);
+
+  /* Too large even with minimal activation strings: rejected, never silently truncated. */
+  static char huge_body[NV_MAX_NOTIFICATION_BODY_BYTES + 1u];
+  memset(huge_body, '&', NV_MAX_NOTIFICATION_BODY_BYTES); /* 5x escape growth */
+  huge_body[NV_MAX_NOTIFICATION_BODY_BYTES] = '\0';
+  req.body = S(huge_body);
+  CHECK(!nv_toast_xml_build(&req, 0, &xml));
+  nv_toast_buf_free(&xml);
+}
+
 
 int main(void) {
   test_minimal_payload();
@@ -435,6 +542,8 @@ int main(void) {
   test_extract();
   test_tag();
   test_trigger();
+  test_single_line_and_blank_optionals();
+  test_payload_budget();
   if (g_failures != 0) {
     fprintf(stderr, "notifications toast_xml tests: %d failure(s)\n", g_failures);
     return 1;

@@ -43,7 +43,7 @@ static void append_pct(NvToastBuf* out, NvNotificationsWinStr s) {
 }
 
 int nv_toast_args_encode(const NvNotificationsWinShowRequest* req, uint32_t action_index,
-                         NvToastBuf* out) {
+                         int with_payload, NvToastBuf* out) {
   if (req == NULL || out == NULL || req->id.len == 0u || req->id.ptr == NULL ||
       (req->data_count > 0u && req->data == NULL)) {
     return 0;
@@ -68,11 +68,11 @@ int nv_toast_args_encode(const NvNotificationsWinShowRequest* req, uint32_t acti
     nv_toast_buf_append(out, idx, n);
     if (action->kind == NV_HYBRID_NOTIFICATION_ACTION_KIND_TEXT_INPUT) append_lit(out, "&r=1");
   }
-  if (req->url.len > 0u) {
+  if (with_payload && req->url.len > 0u) {
     append_lit(out, "&u=");
     append_pct(out, req->url);
   }
-  for (size_t i = 0u; i < req->data_count; ++i) {
+  for (size_t i = 0u; with_payload && i < req->data_count; ++i) {
     append_lit(out, "&d=");
     append_pct(out, req->data[i].key);
     append_lit(out, ":");
@@ -144,7 +144,7 @@ static int decode_pair(NvToastArgs* out, const uint8_t* key, size_t key_len, con
       return 1;
     }
     case 'r':
-      out->text_input = (val_len == 1u && val[0] == '1') ? 1u : 0u;
+      out->text_input = (uint8_t)((val_len == 1u && val[0] == '1') ? 1u : 0u);
       return 1;
     case 'u':
       if (out->url.len != 0u ||
@@ -204,17 +204,24 @@ int nv_toast_trigger_resolve(const NvHybridNotificationTrigger* trigger, int64_t
                              int64_t* out_fire_ms) {
   if (trigger == NULL || out_fire_ms == NULL) return NV_TOAST_TRIGGER_INVALID;
   *out_fire_ms = now_ms;
+  /* Every result must convert to a `FILETIME` / WinRT `DateTime` without signed overflow. */
+  if (now_ms < 0 || now_ms > NV_TOAST_MAX_FIRE_UNIX_MS) return NV_TOAST_TRIGGER_INVALID;
   switch (trigger->kind) {
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_IMMEDIATE:
       return NV_TOAST_TRIGGER_NOW;
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_DELAY_SECONDS:
       if (trigger->value_i64 <= 0) return NV_TOAST_TRIGGER_INVALID;
       if (trigger->repeats) return NV_TOAST_TRIGGER_UNSUPPORTED;
-      if (trigger->value_i64 > (INT64_MAX - now_ms) / 1000) return NV_TOAST_TRIGGER_INVALID;
+      if (trigger->value_i64 > (NV_TOAST_MAX_FIRE_UNIX_MS - now_ms) / 1000) {
+        return NV_TOAST_TRIGGER_INVALID;
+      }
       *out_fire_ms = now_ms + trigger->value_i64 * 1000;
       return NV_TOAST_TRIGGER_SCHEDULED;
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_UNIX_TIMESTAMP_MS:
-      if (trigger->value_i64 <= 0 || trigger->repeats) return NV_TOAST_TRIGGER_INVALID;
+      if (trigger->value_i64 <= 0 || trigger->repeats ||
+          trigger->value_i64 > NV_TOAST_MAX_FIRE_UNIX_MS) {
+        return NV_TOAST_TRIGGER_INVALID;
+      }
       if (trigger->value_i64 <= now_ms) return NV_TOAST_TRIGGER_NOW;
       *out_fire_ms = trigger->value_i64;
       return NV_TOAST_TRIGGER_SCHEDULED;
@@ -228,7 +235,7 @@ int nv_toast_trigger_resolve(const NvHybridNotificationTrigger* trigger, int64_t
       if (trigger->repeats) return NV_TOAST_TRIGGER_UNSUPPORTED;
       const uint8_t weekday = weekly ? trigger->weekday : (uint8_t)0u;
       const int64_t fire = nv_notif_calendar_after(trigger->hour, trigger->minute, weekday, now_ms);
-      if (fire < 0) return NV_TOAST_TRIGGER_INVALID;
+      if (fire < 0 || fire > NV_TOAST_MAX_FIRE_UNIX_MS) return NV_TOAST_TRIGGER_INVALID;
       *out_fire_ms = fire;
       return NV_TOAST_TRIGGER_SCHEDULED;
     }

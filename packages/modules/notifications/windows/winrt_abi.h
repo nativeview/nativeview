@@ -277,6 +277,7 @@ NV_DEFINE_IID(kIidPushChannelManagerStatics, 0x8baf9b65, 0x77a1, 0x4588, 0xbd, 0
 /* Dynamically resolved `combase.dll` entry points (Windows 8+); NULL members mean "unavailable". */
 typedef struct NvWinRtApi {
   HRESULT(WINAPI* RoInitialize)(int init_type);
+  void(WINAPI* RoUninitialize)(void);
   HRESULT(WINAPI* RoGetActivationFactory)(NvHstring class_id, REFIID iid, void** out);
   HRESULT(WINAPI* RoActivateInstance)(NvHstring class_id, NvInspectable** out);
   HRESULT(WINAPI* WindowsCreateString)(LPCWSTR src, UINT32 len, NvHstring* out);

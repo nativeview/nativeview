@@ -25,8 +25,11 @@ add_executable(notifications_windows_showcase
   "${_nv_win}/balloon.c"
   "${_nv_win}/activation.c"
   "${_nv_win}/toast_args.c"
+  "${_nv_win}/toast_ops.c"
+  "${_nv_win}/toast_push.c"
   "${_nv_win}/toast_winrt.c"
   "${_nv_win}/toast_xml.c"
+  "${_nv_win}/validate.c"
   "${_nv_win}/winrt.c"
   "${_nv_win}/Core.cpp"
 )

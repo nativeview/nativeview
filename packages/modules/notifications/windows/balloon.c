@@ -83,7 +83,7 @@ void nv_balloon_shutdown(NvBalloon* b) {
 void nv_balloon_on_notify(NvBalloon* b, LPARAM lparam) {
   UINT ev = LOWORD((DWORD)lparam);
   uint16_t ev_uid = (uint16_t)HIWORD((DWORD)lparam);
-  uint8_t kind;
+  uint8_t kind = 0u;
   if (ev == NIN_BALLOONUSERCLICK) {
     kind = NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED;
   } else if (ev == NIN_BALLOONTIMEOUT) {
@@ -96,7 +96,7 @@ void nv_balloon_on_notify(NvBalloon* b, LPARAM lparam) {
   EnterCriticalSection(&b->cs);
   nv_notifications_win_event_cb cb = b->on_event;
   void* ctx = b->ctx;
-  uint16_t match_uid = ev_uid != 0u ? ev_uid : b->active_uid;
+  uint16_t match_uid = (uint16_t)(ev_uid != 0u ? ev_uid : b->active_uid);
   if (match_uid != 0u && match_uid == b->active_uid) {
     for (size_t i = 0u; i < (size_t)NV_MAX_NOTIFICATION_PENDING_EVENTS; ++i) {
       if (b->slots[i].active && b->slots[i].uid == match_uid) {

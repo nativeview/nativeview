@@ -4,6 +4,31 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Windows Notifications v2 Review Fixes (`packages/modules/notifications/{windows,src/native/windows,cxx}`)
+
+- **No locks across callbacks or waits**: the toast event sink calls out unlocked and tracks in-flight emits with a condition variable plus a thread-local emit stack, so a callback that tears the host down no longer self-deadlocks. The engine is refcounted: WNS registration holds a reference instead of `mode_lock`, and waits on stop/cancel events, calling `IAsyncInfo::Cancel` as soon as either is signalled. Live-toast `remove_Dismissed` / `Release` run after the engine lock is dropped.
+- **Cancellable WNS**: `nv_notifications_win_cancel_push(request_id)`. Rust `register_push` returns a real request id, keeps one worker at a time (a newer request supersedes the older one), and cancels the in-flight request on `cancel` and on drop. C++ wires `cancel()` and the destructor the same way and never joins a worker under a lock. A push generation counter drops stale completions after unregister or reconfigure, and the cached registration is cleared on `configureToasts` / `unregisterToasts`.
+- **`ERROR_NOT_FOUND`**: history and schedule APIs treat it as an empty or no-op result. It still maps to `Unsupported` for WNS and badges.
+- **Security**:
+  - The activator CLSID must be an exact braced GUID and is parsed with `IIDFromString`, so it is never resolved as an HKCU ProgID.
+  - Hero images must be local-drive `file:///X:/` URIs; UNC hosts, `..` segments and encoded separators are rejected, preventing Net-NTLMv2 leaks over SMB.
+  - The display name rejects control and Bidi characters, and the icon path must be an absolute local path.
+- **Robustness**:
+  - Triggers are capped so the `FILETIME` conversion cannot overflow.
+  - Toast XML is budgeted to 5 KiB: buttons fall back to bare ids, and payloads that still don't fit are rejected.
+  - `launch` extraction uses a heap buffer.
+  - Same-id future schedules remove the delivered toast. A near-now timestamp that has already passed is shown immediately.
+  - Activator attach/detach `HRESULT`s travel in a request struct. The message thread uses `RoInitialize`.
+- **Configuration safety**: configs are validated before the running engine is retired. WinRT objects are created before any registry write, and on failure only the keys that call created are rolled back. `unregister_windows_toasts(Some(&config))` / `unregisterToasts(&config)` delete a registration without a toast engine (the showcase's `--unregister`).
+- **Validation parity**: the C core rejects buttons with input fields, unknown attachment kinds and unknown urgencies, and strips tab/LF/CR from single-line fields, CR from bodies, and blank optional fields. `PendingEventRing::push_record` keeps reply text only on `Replied`, validated and control-stripped as in `queues.rs`.
+- **MSVC `/W4`**: explicit narrowing casts on every ternary assigned to `uint8_t` / `uint16_t`.
+- **Code layout**: the engine is split into `toast_winrt.c` (lifecycle), `toast_ops.c`, `toast_push.c` and `validate.c`; the Rust leaf is split into `src/native/windows/{mod,ffi,push}.rs`.
+- **Tests**: new `notifications_win_validate_test` (request and config validation, local file URIs), `notifications_event_ring_test` (C++ record normalization), and payload-budget, overflow, single-line and `<text>` name-end cases in `notifications_toast_xml_test`. All run under ASan/UBSan.
+
+---
+
+---
+
 ## Markdown Slice 5 — `MarkdownInput` Selection Sync, Active Formats & Smart Editing (`packages/framework/markdown`, `packages/framework/ui`, `examples/{studio-workspace,kitchen-sink}`)
 
 - **Real selection**: `MarkdownInput` tracks the host `TextSelection` (`on_selection_change`) and pushes `selection` + `selection_gen` back after every command, so formatting, smart edits, mention completion, and Undo/Redo act at the actual caret / selection and restore the resulting one on the host (the `next.len()` caret approximation is gone). `MarkdownSelection` is replaced by `nativeview_text_input::TextSelection`; every operation returns a `MarkdownEdit { text, selection }`, which is also the history snapshot.

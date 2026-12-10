@@ -54,6 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         rerun_if_changed(&[
             "windows/balloon.h",
+            "windows/toast_engine.h",
             "windows/toast_winrt.h",
             "windows/toast_xml.h",
             "windows/winrt_abi.h",
@@ -67,8 +68,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             "windows/balloon.c",
             "windows/activation.c",
             "windows/toast_args.c",
+            "windows/toast_ops.c",
+            "windows/toast_push.c",
             "windows/toast_winrt.c",
             "windows/toast_xml.c",
+            "windows/validate.c",
             "windows/winrt.c",
         ],
         extra_includes: &extra_inc,

@@ -31,6 +31,7 @@ static BOOL CALLBACK nv_winrt_load(PINIT_ONCE once, PVOID param, PVOID* ctx) {
   HMODULE combase = LoadLibraryExW(L"combase.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (combase == NULL) return TRUE;
   nv_load(combase, "RoInitialize", &g_winrt.RoInitialize);
+  nv_load(combase, "RoUninitialize", &g_winrt.RoUninitialize);
   nv_load(combase, "RoGetActivationFactory", &g_winrt.RoGetActivationFactory);
   nv_load(combase, "RoActivateInstance", &g_winrt.RoActivateInstance);
   nv_load(combase, "WindowsCreateString", &g_winrt.WindowsCreateString);
@@ -142,17 +143,20 @@ int nv_winrt_content_ids(NvXmlDocument* doc, NvToastArgs* args, uint8_t* title, 
     UINT32 n = 0u;
     PCWSTR raw = api->WindowsGetStringRawBuffer(xml, &n);
     if (raw != NULL && n > 0u && n <= 0x7FFFFFFFu && nv_win_wide_to_utf8(raw, (int)n, &utf8)) {
-      uint8_t launch[sizeof(args->scratch)];
+      /* The unescaped `launch` value is never longer than the serialized document. */
+      uint8_t* launch = (uint8_t*)malloc(utf8.len + 1u);
       size_t launch_len = 0u;
       uint8_t title_tmp[NV_MAX_NOTIFICATION_TITLE_BYTES];
       size_t title_tmp_len = 0u;
-      ok = nv_toast_xml_extract((const uint8_t*)utf8.data, utf8.len, launch, sizeof(launch),
+      ok = launch != NULL &&
+           nv_toast_xml_extract((const uint8_t*)utf8.data, utf8.len, launch, utf8.len + 1u,
                                 &launch_len, title_tmp, sizeof(title_tmp), &title_tmp_len) &&
            nv_toast_args_decode(launch, launch_len, args);
       if (ok && title != NULL && title_len != NULL) {
         *title_len = title_tmp_len <= title_cap ? title_tmp_len : 0u;
         memcpy(title, title_tmp, *title_len);
       }
+      free(launch);
     }
   }
   nv_winrt_hstring_free(xml);
@@ -187,6 +191,10 @@ int nv_win_supports_urgent_scenario(void) {
   memset(&info, 0, sizeof(info));
   info.dwOSVersionInfoSize = sizeof(info);
   return fn(&info) == 0 && info.dwMajorVersion >= 10u && info.dwBuildNumber >= 22546u;
+}
+
+HRESULT nv_hr_ignore_not_found(HRESULT hr) {
+  return hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ? S_OK : hr;
 }
 
 int32_t nv_win_status_from_hr(HRESULT hr) {

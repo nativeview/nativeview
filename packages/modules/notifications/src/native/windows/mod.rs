@@ -1,9 +1,14 @@
+mod ffi;
+mod push;
+
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use nativeview_abi::NvModStatus;
 
-use super::{NativeNotificationsInner, PlatformHost, map_permission, map_status};
+use self::ffi::*;
+use self::push::PushRegistrar;
+use super::{NativeNotificationsInner, PlatformHost, map_permission};
 use crate::contract::MAX_NOTIFICATION_PENDING_LIST;
 use crate::spec::{
     NotificationDataEntry, NotificationEventKind, NotificationEventRecord, NotificationPermission,
@@ -34,228 +39,21 @@ pub struct WindowsToastConfig {
     pub activator_clsid: String,
 }
 
-#[repr(C)]
-struct NvNotificationsWinHost {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawStr {
-    ptr: *const u8,
-    len: usize,
-}
-
-impl RawStr {
-    const EMPTY: Self = Self {
-        ptr: std::ptr::null(),
-        len: 0,
-    };
-
-    fn of(s: &str) -> Self {
-        Self {
-            ptr: s.as_ptr(),
-            len: s.len(),
-        }
-    }
-
-    fn opt(s: Option<&str>) -> Self {
-        s.map_or(Self::EMPTY, Self::of)
-    }
-
-    /// # Safety
-    /// `ptr..ptr+len` must be readable for the returned lifetime.
-    unsafe fn as_str<'a>(self) -> Option<&'a str> {
-        if self.len == 0 || self.ptr.is_null() {
-            return Some("");
-        }
-        // SAFETY: guaranteed by the caller.
-        std::str::from_utf8(unsafe { std::slice::from_raw_parts(self.ptr, self.len) }).ok()
-    }
-}
-
-#[repr(C)]
-struct RawAction {
-    id: RawStr,
-    label: RawStr,
-    placeholder: RawStr,
-    submit_label: RawStr,
-    kind: u8,
-    foreground: u8,
-    destructive: u8,
-}
-
-#[repr(C)]
-struct RawAttachment {
-    uri: RawStr,
-    kind: u8,
-}
-
-#[repr(C)]
-struct RawData {
-    key: RawStr,
-    value: RawStr,
-}
-
-/// Mirror of the generated `NvHybridNotificationTrigger`.
-#[repr(C)]
-#[derive(Default)]
-struct RawTrigger {
-    kind: u8,
-    value_i64: i64,
-    hour: u8,
-    minute: u8,
-    weekday: u8,
-    repeats: bool,
-    exact: bool,
-}
-
-const _: () = assert!(std::mem::size_of::<RawTrigger>() == 24);
-
-#[repr(C)]
-struct RawShowRequest {
-    id: RawStr,
-    title: RawStr,
-    body: RawStr,
-    subtitle: RawStr,
-    url: RawStr,
-    actions: *const RawAction,
-    action_count: usize,
-    attachments: *const RawAttachment,
-    attachment_count: usize,
-    data: *const RawData,
-    data_count: usize,
-    trigger: RawTrigger,
-    badge: u32,
-    has_badge: u8,
-    urgency: u8,
-    silent: u8,
-}
-
-#[repr(C)]
-struct RawToastConfig {
-    aumid: RawStr,
-    display_name: RawStr,
-    icon_path: RawStr,
-    activator_clsid: RawStr,
-}
-
-#[repr(C)]
-struct RawEvent {
-    id: RawStr,
-    action_id: RawStr,
-    reply: RawStr,
-    url: RawStr,
-    data: *const RawData,
-    data_count: usize,
-    action_index: u32,
-    kind: u8,
-    has_reply: u8,
-}
-
-#[repr(C)]
-struct RawPending {
-    id: RawStr,
-    title: RawStr,
-    next_fire_unix_ms: i64,
-}
-
-type RawEventCb = unsafe extern "C" fn(ctx: *mut c_void, event: *const RawEvent);
-type RawPendingCb = unsafe extern "C" fn(ctx: *mut c_void, item: *const RawPending);
-type RawIdCb = unsafe extern "C" fn(ctx: *mut c_void, id: *const u8, id_len: usize);
-
-unsafe extern "C" {
-    fn nv_notifications_win_rs_create(
-        on_event: RawEventCb,
-        ctx: *mut c_void,
-    ) -> *mut NvNotificationsWinHost;
-    fn nv_notifications_win_rs_destroy(host: *mut NvNotificationsWinHost);
-    fn nv_notifications_win_rs_configure_toasts(
-        host: *mut NvNotificationsWinHost,
-        config: *const RawToastConfig,
-    ) -> i32;
-    fn nv_notifications_win_rs_unregister_toasts(host: *mut NvNotificationsWinHost) -> i32;
-    fn nv_notifications_win_rs_capabilities(host: *mut NvNotificationsWinHost, out: *mut u8)
-    -> i32;
-    fn nv_notifications_win_rs_check_permission(
-        host: *mut NvNotificationsWinHost,
-        out_perm: *mut u8,
-    ) -> i32;
-    fn nv_notifications_win_rs_show(
-        host: *mut NvNotificationsWinHost,
-        req: *const RawShowRequest,
-    ) -> i32;
-    fn nv_notifications_win_rs_cancel(
-        host: *mut NvNotificationsWinHost,
-        id: *const u8,
-        id_len: usize,
-    ) -> i32;
-    fn nv_notifications_win_rs_cancel_all(host: *mut NvNotificationsWinHost) -> i32;
-    fn nv_notifications_win_rs_list_pending(
-        host: *mut NvNotificationsWinHost,
-        cb: RawPendingCb,
-        ctx: *mut c_void,
-    ) -> i32;
-    fn nv_notifications_win_rs_list_delivered(
-        host: *mut NvNotificationsWinHost,
-        cb: RawIdCb,
-        ctx: *mut c_void,
-    ) -> i32;
-    fn nv_notifications_win_rs_set_badge(
-        host: *mut NvNotificationsWinHost,
-        has_count: u8,
-        count: u32,
-    ) -> i32;
-    fn nv_notifications_win_rs_register_push(
-        host: *mut NvNotificationsWinHost,
-        cb: RawIdCb,
-        ctx: *mut c_void,
-    ) -> i32;
-    fn nv_notifications_win_rs_unregister_push(host: *mut NvNotificationsWinHost) -> i32;
-}
-
-fn status(rc: i32) -> Result<(), NvModStatus> {
-    if rc == 0 { Ok(()) } else { Err(map_status(rc)) }
-}
-
-/// Owns the C host; shared with WNS worker threads so a slow channel request never outlives it.
-struct Handle {
-    raw: *mut NvNotificationsWinHost,
-    ctx: *mut Weak<NativeNotificationsInner>,
-}
-
-// SAFETY: every `nv_notifications_win_*` entry point is thread-safe (SRW lock + critical sections).
-unsafe impl Send for Handle {}
-// SAFETY: `raw`/`ctx` are only mutated in `Drop`.
-unsafe impl Sync for Handle {}
-
-impl Drop for Handle {
-    fn drop(&mut self) {
-        // SAFETY: destroy revokes the COM activator and joins the message thread before `ctx` is freed.
-        unsafe {
-            if !self.raw.is_null() {
-                nv_notifications_win_rs_destroy(self.raw);
-            }
-            if !self.ctx.is_null() {
-                drop(Box::from_raw(self.ctx));
-            }
-        }
-    }
-}
-
-impl Handle {
-    fn raw(&self) -> Result<*mut NvNotificationsWinHost, NvModStatus> {
-        if self.raw.is_null() {
-            Err(NvModStatus::Unsupported)
-        } else {
-            Ok(self.raw)
-        }
-    }
-}
-
 pub struct OsHost {
     handle: Arc<Handle>,
-    push: Arc<Mutex<Option<PushRegistration>>>,
+    push: PushRegistrar,
+}
+
+impl Drop for OsHost {
+    fn drop(&mut self) {
+        // Abort an in-flight WNS wait; its worker owns an `Arc<Handle>` and frees the C host when
+        // it returns (within one 20 ms poll).
+        self.push.cancel_all(&self.handle);
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 unsafe extern "C" fn on_raw_win_event(ctx: *mut c_void, event: *const RawEvent) {
@@ -344,7 +142,7 @@ unsafe extern "C" fn collect_pending(ctx: *mut c_void, item: *const RawPending) 
     }
 }
 
-unsafe extern "C" fn collect_string(ctx: *mut c_void, bytes: *const u8, len: usize) {
+pub(super) unsafe extern "C" fn collect_string(ctx: *mut c_void, bytes: *const u8, len: usize) {
     // SAFETY: `ctx` is the `Vec<String>` passed by the caller; `bytes` is valid for the call.
     let (list, raw) = unsafe { (&mut *(ctx as *mut Vec<String>), RawStr { ptr: bytes, len }) };
     // SAFETY: valid for the call.
@@ -363,24 +161,35 @@ impl OsHost {
         let raw = unsafe { nv_notifications_win_rs_create(on_raw_win_event, ctx.cast()) };
         Self {
             handle: Arc::new(Handle { raw, ctx }),
-            push: Arc::new(Mutex::new(None)),
+            push: PushRegistrar::default(),
         }
     }
 
     pub fn configure_toasts(&self, config: &WindowsToastConfig) -> Result<(), NvModStatus> {
-        let raw_config = RawToastConfig {
-            aumid: RawStr::of(&config.aumid),
-            display_name: RawStr::of(&config.display_name),
-            icon_path: RawStr::of(&config.icon_path),
-            activator_clsid: RawStr::of(&config.activator_clsid),
-        };
+        let raw_config = raw_toast_config(config);
         // SAFETY: `raw_config` borrows `config` for this synchronous call.
-        status(unsafe { nv_notifications_win_rs_configure_toasts(self.handle.raw()?, &raw_config) })
+        status(unsafe {
+            nv_notifications_win_rs_configure_toasts(self.handle.raw()?, &raw_config)
+        })?;
+        // The previous engine (and its WNS channel) is gone.
+        self.push.invalidate();
+        Ok(())
     }
 
-    pub fn unregister_toasts(&self) -> Result<(), NvModStatus> {
-        // SAFETY: valid host handle.
-        status(unsafe { nv_notifications_win_rs_unregister_toasts(self.handle.raw()?) })
+    pub fn unregister_toasts(
+        &self,
+        config: Option<&WindowsToastConfig>,
+    ) -> Result<(), NvModStatus> {
+        let raw_config = config.map(raw_toast_config);
+        let config_ptr = raw_config
+            .as_ref()
+            .map_or(std::ptr::null(), std::ptr::from_ref);
+        // SAFETY: `config_ptr` is null or borrows `config` for this synchronous call.
+        status(unsafe {
+            nv_notifications_win_rs_unregister_toasts(self.handle.raw()?, config_ptr)
+        })?;
+        self.push.invalidate();
+        Ok(())
     }
 
     pub fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
@@ -398,7 +207,9 @@ impl OsHost {
         None
     }
 
-    pub fn cancel_request(&self, _request_id: u64) {}
+    pub fn cancel_request(&self, request_id: u64) {
+        self.push.cancel(&self.handle, request_id);
+    }
 
     pub fn show(&self, req: &NotificationRequest) -> Result<(), NvModStatus> {
         let actions: Vec<RawAction> = req
@@ -475,23 +286,13 @@ impl OsHost {
     }
 }
 
-fn register_push_blocking(handle: &Handle) -> Result<PushRegistration, NvModStatus> {
-    let mut uris: Vec<String> = Vec::new();
-    // SAFETY: `handle` keeps the host alive; `collect_string` fills `uris` synchronously.
-    status(unsafe {
-        nv_notifications_win_rs_register_push(
-            handle.raw()?,
-            collect_string,
-            std::ptr::from_mut(&mut uris).cast(),
-        )
-    })?;
-    Ok(PushRegistration {
-        transport: PushTransportKind::Wns,
-        token: uris.pop().ok_or(NvModStatus::IoError)?,
-        web_push_p256dh: None,
-        web_push_auth: None,
-        sandbox: false,
-    })
+fn raw_toast_config(config: &WindowsToastConfig) -> RawToastConfig {
+    RawToastConfig {
+        aumid: RawStr::of(&config.aumid),
+        display_name: RawStr::of(&config.display_name),
+        icon_path: RawStr::of(&config.icon_path),
+        activator_clsid: RawStr::of(&config.activator_clsid),
+    }
 }
 
 impl PlatformHost for OsHost {
@@ -564,44 +365,15 @@ impl PlatformHost for OsHost {
         _config: &PushRegisterConfig,
         on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
     ) -> Option<u64> {
-        let handle = Arc::clone(&self.handle);
-        let push = Arc::clone(&self.push);
-        let done = Arc::new(Mutex::new(Some(on_done)));
-        let worker_done = Arc::clone(&done);
-        // WNS channel creation blocks for up to 30 s; never run it on the caller's thread.
-        let spawned = std::thread::Builder::new()
-            .name("nv-notifications-wns".into())
-            .spawn(move || {
-                let result = register_push_blocking(&handle);
-                if let Ok(reg) = &result {
-                    *push.lock().unwrap_or_else(|e| e.into_inner()) = Some(reg.clone());
-                }
-                let callback = worker_done.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(callback) = callback {
-                    callback(result);
-                }
-            });
-        if spawned.is_err() {
-            let callback = done.lock().unwrap_or_else(|e| e.into_inner()).take();
-            if let Some(callback) = callback {
-                callback(Err(NvModStatus::InternalError));
-            }
-        }
-        None
+        // WNS channel creation blocks for up to 30 s: it runs on a cancellable worker.
+        Some(self.push.register(&self.handle, on_done))
     }
 
     fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
-        let result = self.handle.raw().and_then(|raw| {
-            // SAFETY: valid host handle.
-            status(unsafe { nv_notifications_win_rs_unregister_push(raw) })
-        });
-        if result.is_ok() {
-            *self.push.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        }
-        on_done(result);
+        on_done(self.push.unregister(&self.handle));
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {
-        self.push.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.push.current()
     }
 }

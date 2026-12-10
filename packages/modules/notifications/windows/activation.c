@@ -9,20 +9,45 @@
 #include <string.h>
 #include <wchar.h>
 
-/* ---- Event sink: shared by every COM object; outlives the engine until the last release ---- */
+/* ---- Event sink: shared by every COM object; outlives the engine until the last release ----
+ *
+ * `cb` is never invoked under `lock`: an emit snapshots `(cb, ctx)` and bumps `in_flight` under
+ * the lock, calls out unlocked, then drops `in_flight`. `close` clears the callback and waits for
+ * in-flight emits on *other* threads; emits on the closing thread (a callback that tears the host
+ * down) are counted through a thread-local stack so they never self-deadlock. */
+
+#if defined(_MSC_VER)
+#define NV_THREAD_LOCAL __declspec(thread)
+#else
+#define NV_THREAD_LOCAL _Thread_local
+#endif
+
+#define NV_SINK_MAX_NESTED_EMITS 16u
 
 struct NvToastSink {
   volatile LONG refs;
   SRWLOCK lock;
+  CONDITION_VARIABLE idle;
+  size_t in_flight;
   nv_notifications_win_event_cb cb;
   void* ctx;
 };
+
+static NV_THREAD_LOCAL NvToastSink* t_emitting[NV_SINK_MAX_NESTED_EMITS];
+static NV_THREAD_LOCAL size_t t_emitting_depth;
+
+static size_t emits_on_this_thread(const NvToastSink* sink) {
+  size_t n = 0u;
+  for (size_t i = 0u; i < t_emitting_depth; ++i) n += t_emitting[i] == sink ? 1u : 0u;
+  return n;
+}
 
 NvToastSink* nv_toast_sink_create(nv_notifications_win_event_cb cb, void* ctx) {
   NvToastSink* sink = (NvToastSink*)calloc(1u, sizeof(NvToastSink));
   if (sink == NULL) return NULL;
   sink->refs = 1;
   InitializeSRWLock(&sink->lock);
+  InitializeConditionVariable(&sink->idle);
   sink->cb = cb;
   sink->ctx = ctx;
   return sink;
@@ -36,16 +61,31 @@ void nv_toast_sink_release(NvToastSink* sink) {
 
 void nv_toast_sink_close(NvToastSink* sink) {
   if (sink == NULL) return;
+  const size_t own = emits_on_this_thread(sink);
   AcquireSRWLockExclusive(&sink->lock);
   sink->cb = NULL;
   sink->ctx = NULL;
+  while (sink->in_flight > own) {
+    (void)SleepConditionVariableSRW(&sink->idle, &sink->lock, INFINITE, 0u);
+  }
   ReleaseSRWLockExclusive(&sink->lock);
 }
 
 static void nv_toast_sink_emit(NvToastSink* sink, const NvNotificationsWinEvent* ev) {
-  AcquireSRWLockShared(&sink->lock);
-  if (sink->cb != NULL) sink->cb(sink->ctx, ev);
-  ReleaseSRWLockShared(&sink->lock);
+  if (t_emitting_depth >= NV_SINK_MAX_NESTED_EMITS) return;
+  AcquireSRWLockExclusive(&sink->lock);
+  nv_notifications_win_event_cb cb = sink->cb;
+  void* ctx = sink->ctx;
+  if (cb != NULL) sink->in_flight += 1u;
+  ReleaseSRWLockExclusive(&sink->lock);
+  if (cb == NULL) return;
+  t_emitting[t_emitting_depth++] = sink;
+  cb(ctx, ev);
+  t_emitting_depth -= 1u;
+  AcquireSRWLockExclusive(&sink->lock);
+  sink->in_flight -= 1u;
+  ReleaseSRWLockExclusive(&sink->lock);
+  WakeAllConditionVariable(&sink->idle);
 }
 
 /* Fills `ev` from decoded activation arguments. */
@@ -132,8 +172,8 @@ static HRESULT STDMETHODCALLTYPE act_activate(NvActivationCallback* self, LPCWST
                           reply.len > 0u;
     NvNotificationsWinEvent ev;
     nv_event_from_args(args,
-                       has_reply ? NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED
-                                 : NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED,
+                       (uint8_t)(has_reply ? NV_HYBRID_NOTIFICATION_EVENT_KIND_REPLIED
+                                           : NV_HYBRID_NOTIFICATION_EVENT_KIND_CLICKED),
                        &ev);
     if (has_reply) {
       ev.has_reply = 1u;
@@ -315,13 +355,16 @@ static LSTATUS nv_reg_set(HKEY key, const wchar_t* name, const wchar_t* value) {
   return RegSetValueExW(key, name, 0u, REG_SZ, (const BYTE*)value, (DWORD)bytes);
 }
 
-int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_name,
-                                   const wchar_t* icon_path, const wchar_t* clsid) {
-  wchar_t path[512];
+static int nv_reg_key_exists(const wchar_t* path) {
   HKEY key = NULL;
-  if (!nv_reg_path(path, 512u, L"Software\\Classes\\AppUserModelId\\", aumid, L"")) {
-    return NV_MOD_INVALID_ARG;
-  }
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, path, 0u, KEY_READ, &key) != ERROR_SUCCESS) return 0;
+  RegCloseKey(key);
+  return 1;
+}
+
+static int32_t nv_reg_write_aumid(const wchar_t* path, const wchar_t* display_name,
+                                  const wchar_t* icon_path, const wchar_t* clsid) {
+  HKEY key = NULL;
   LSTATUS rc = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0u, NULL, REG_OPTION_NON_VOLATILE,
                                KEY_SET_VALUE, NULL, &key, NULL);
   if (rc != ERROR_SUCCESS) return NV_MOD_IO_ERROR;
@@ -333,11 +376,15 @@ int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_
   }
   if (rc == ERROR_SUCCESS) rc = nv_reg_set(key, L"CustomActivator", clsid);
   RegCloseKey(key);
-  if (rc != ERROR_SUCCESS) return NV_MOD_IO_ERROR;
+  return rc == ERROR_SUCCESS ? NV_MOD_OK : NV_MOD_IO_ERROR;
+}
 
-  /* `LocalServer32` lets Windows relaunch the app (with `-Embedding`) when a toast is activated
-   * from Action Center after the process exited. */
+/* `LocalServer32` lets Windows relaunch the app (with `-Embedding`) when a toast is activated from
+ * Action Center after the process exited. */
+static int32_t nv_reg_write_server(const wchar_t* clsid) {
   wchar_t exe[MAX_PATH + 3];
+  wchar_t path[512];
+  HKEY key = NULL;
   DWORD n = GetModuleFileNameW(NULL, exe + 1, MAX_PATH);
   if (n == 0u || n >= MAX_PATH) return NV_MOD_IO_ERROR;
   exe[0] = L'"';
@@ -346,12 +393,47 @@ int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_
   if (!nv_reg_path(path, 512u, L"Software\\Classes\\CLSID\\", clsid, L"\\LocalServer32")) {
     return NV_MOD_INVALID_ARG;
   }
-  rc = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0u, NULL, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE,
-                       NULL, &key, NULL);
+  LSTATUS rc = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0u, NULL, REG_OPTION_NON_VOLATILE,
+                               KEY_SET_VALUE, NULL, &key, NULL);
   if (rc != ERROR_SUCCESS) return NV_MOD_IO_ERROR;
   rc = nv_reg_set(key, NULL, exe);
   RegCloseKey(key);
   return rc == ERROR_SUCCESS ? NV_MOD_OK : NV_MOD_IO_ERROR;
+}
+
+int32_t nv_toast_registry_register(const wchar_t* aumid, const wchar_t* display_name,
+                                   const wchar_t* icon_path, const wchar_t* clsid,
+                                   unsigned* out_created) {
+  wchar_t aumid_path[512];
+  wchar_t clsid_path[512];
+  *out_created = 0u;
+  if (!nv_reg_path(aumid_path, 512u, L"Software\\Classes\\AppUserModelId\\", aumid, L"") ||
+      !nv_reg_path(clsid_path, 512u, L"Software\\Classes\\CLSID\\", clsid, L"")) {
+    return NV_MOD_INVALID_ARG;
+  }
+  const unsigned created = (nv_reg_key_exists(aumid_path) ? 0u : NV_TOAST_REG_CREATED_AUMID) |
+                           (nv_reg_key_exists(clsid_path) ? 0u : NV_TOAST_REG_CREATED_CLSID);
+  int32_t status = nv_reg_write_aumid(aumid_path, display_name, icon_path, clsid);
+  if (status == NV_MOD_OK) status = nv_reg_write_server(clsid);
+  if (status != NV_MOD_OK) {
+    /* Roll back keys this call created; pre-existing registrations stay untouched. */
+    (void)nv_toast_registry_unregister((created & NV_TOAST_REG_CREATED_AUMID) ? aumid : NULL,
+                                       (created & NV_TOAST_REG_CREATED_CLSID) ? clsid : NULL);
+    return status;
+  }
+  *out_created = created;
+  return NV_MOD_OK;
+}
+
+int32_t nv_toast_registry_unregister_config(const NvNotificationsWinToastConfig* config) {
+  wchar_t* aumid = nv_win_utf8_to_wide(config->aumid.ptr, config->aumid.len);
+  wchar_t* clsid = nv_win_utf8_to_wide(config->activator_clsid.ptr, config->activator_clsid.len);
+  const int32_t status = (aumid == NULL || clsid == NULL)
+                             ? NV_MOD_INVALID_ARG
+                             : nv_toast_registry_unregister(aumid, clsid);
+  free(aumid);
+  free(clsid);
+  return status;
 }
 
 int32_t nv_toast_registry_unregister(const wchar_t* aumid, const wchar_t* clsid) {
