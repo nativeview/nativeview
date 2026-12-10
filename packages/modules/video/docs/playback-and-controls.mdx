@@ -1,0 +1,150 @@
+---
+title: "Playback, Seeking & Controls"
+description: "Configure VideoPlayerConfig, manage session lifecycle, scrub with zero-allocation seek_ms, clamp volume and playback rate, and control background audio."
+order: 2
+---
+
+# Playback, Seeking & Controls
+
+All playback commands run synchronously on `DirectVideoClient` (or `VideoBackend` in tests) and return `Result<T, NvModStatus>`.
+
+## Creating & Closing Sessions
+
+Allocate a session with `create_session(VideoPlayerConfig)` and release it with `close_session(session_id)`. Every live session has a non-zero `u32` ID scoped to the calling surface.
+
+```rust
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_video::{
+    MemoryVideo, VideoBackend, VideoPlaybackState, VideoPlayerConfig,
+};
+
+fn main() -> Result<(), NvModStatus> {
+    let backend = MemoryVideo::new();
+    let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+
+    // Passing an empty source_uri creates an Idle session you can populate later via set_source.
+    let sid = backend.create_session(
+        surface,
+        VideoPlayerConfig {
+            source_uri: String::new(),
+            autoplay: false,
+            muted: false,
+            looping: false,
+            allow_background_audio: false,
+            volume: 1.0,
+            playback_rate: 0.0, // 0.0 in VideoPlayerConfig defaults to 1.0x
+            progress_interval_ms: 0,
+        },
+    )?;
+
+    let snap = backend.playback_state(surface, sid)?;
+    assert_eq!(snap.state, VideoPlaybackState::Idle);
+    assert!((snap.playback_rate - 1.0).abs() < 1e-6);
+
+    backend.set_source(surface, sid, "https://cdn.example.com/intro.mp4")?;
+    assert_eq!(
+        backend.playback_state(surface, sid)?.state,
+        VideoPlaybackState::Loading
+    );
+
+    backend.close_session(surface, sid)?;
+    Ok(())
+}
+```
+
+<Callout type="info">
+When replacing an existing session with a new one, call `create_session` **before** `close_session(old_sid)`. If the new URI fails validation with `InvalidArg`, the previous session stays intact.
+</Callout>
+
+### `VideoPlayerConfig` Fields
+
+| Field | Type | Behavior |
+| :--- | :--- | :--- |
+| `source_uri` | `String` | Media URI validated against the host's URI policy. May be empty (`""`) to start in `VideoPlaybackState::Idle`. |
+| `autoplay` | `bool` | When `true` and `source_uri` is non-empty, starts playback automatically once ready. Browser autoplay policies may still require `muted: true`. |
+| `muted` | `bool` | Initial mute state. |
+| `looping` | `bool` | When `true`, restarts from `0 ms` upon reaching end-of-item instead of transitioning to `Ended`. |
+| `allow_background_audio` | `bool` | When `false`, detaching the presentation view pauses playback; when `true`, audio continues playing while detached. |
+| `volume` | `f32` | Linear gain clamped to `0.0..=1.0`. `NaN` or infinity returns `InvalidArg`. |
+| `playback_rate` | `f32` | Speed multiplier. `0.0` in `VideoPlayerConfig` defaults to `1.0`; any other non-positive or non-finite value returns `InvalidArg`. Clamped to `0.0625..=16.0`. |
+| `progress_interval_ms` | `u32` | Periodic `Progress` event cadence in milliseconds. `0` disables progress timers completely. |
+
+## Transport Controls & Zero-Allocation Scrubbing
+
+The control-plane methods below pass fixed-size POD values across the FFI boundary with zero heap allocations:
+
+- `play(session_id)` / `pause(session_id)` — transitions playback state and emits `VideoEvent::StateChanged`.
+- `seek_ms(session_id, position_ms)` — seeks to a millisecond timestamp. When duration is known, out-of-range positions clamp to `duration_ms`. Safe to call on every pointer move during scrubber drags.
+- `playback_state(session_id)` — returns a 48-byte `VideoPlaybackSnapshot` POD struct.
+
+```rust
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_video::{MemoryVideo, VideoBackend, VideoPlayerConfig};
+
+fn main() -> Result<(), NvModStatus> {
+    let backend = MemoryVideo::new();
+    let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+
+    let sid = backend.create_session(
+        surface,
+        VideoPlayerConfig {
+            source_uri: "https://cdn.example.com/talk.mp4".to_owned(),
+            autoplay: false,
+            muted: false,
+            looping: false,
+            allow_background_audio: false,
+            volume: 1.0,
+            playback_rate: 1.0,
+            progress_interval_ms: 0,
+        },
+    )?;
+    backend.simulate_ready(sid, 60_000, 1920, 1080)?;
+
+    // Seeking past duration clamps to duration_ms once metadata is ready.
+    backend.seek_ms(surface, sid, 90_000)?;
+    let snap = backend.playback_state(surface, sid)?;
+    assert_eq!(snap.position_ms, 60_000);
+    assert_eq!(snap.duration_ms, 60_000);
+    assert_eq!((snap.video_width, snap.video_height), (1920, 1080));
+
+    backend.close_session(surface, sid)?;
+    Ok(())
+}
+```
+
+## Volume, Mute, Looping & Playback Rate
+
+`set_volume` and `set_playback_rate` share the same validation helpers exposed in `nativeview_video::policy`:
+
+- `validate_volume(volume)` clamps finite values to `0.0..=1.0` and rejects `NaN` / `±inf` with `NvModStatus::InvalidArg`.
+- `validate_playback_rate(rate)` clamps positive finite values to `MIN_PLAYBACK_RATE` (`0.0625`) ..= `MAX_PLAYBACK_RATE` (`16.0`) and rejects `<= 0.0`, `NaN`, or `±inf` with `NvModStatus::InvalidArg`.
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_video::{
+    validate_playback_rate, validate_volume, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE,
+};
+
+fn main() {
+    assert_eq!(validate_volume(0.5), Ok(0.5));
+    assert_eq!(validate_volume(2.5), Ok(1.0));
+    assert_eq!(validate_volume(-0.2), Ok(0.0));
+    assert_eq!(validate_volume(f32::NAN), Err(NvModStatus::InvalidArg));
+
+    assert_eq!(validate_playback_rate(1.25), Ok(1.25));
+    assert_eq!(validate_playback_rate(0.01), Ok(MIN_PLAYBACK_RATE));
+    assert_eq!(validate_playback_rate(32.0), Ok(MAX_PLAYBACK_RATE));
+    assert_eq!(validate_playback_rate(0.0), Err(NvModStatus::InvalidArg));
+    assert_eq!(validate_playback_rate(-1.0), Err(NvModStatus::InvalidArg));
+}
+```
+
+<Callout type="warning">
+Unlike `VideoPlayerConfig.playback_rate` (where `0.0` defaults to `1.0`), calling `set_playback_rate(session_id, 0.0)` returns `Err(NvModStatus::InvalidArg)`. Use `pause(session_id)` to halt playback.
+</Callout>
+
+## Swapping Sources & Background Audio
+
+- **`set_source(session_id, uri)`** validates `uri` against the host's URI policy, resets `position_ms`, `duration_ms`, `buffered_ms`, and video dimensions to `0`, and transitions the session to `Loading` (or `Playing` if `autoplay` is enabled).
+- **`set_allow_background_audio(session_id, allow)`** controls what happens when the `VideoPlayer` view detaches from the visual tree (for example, navigating to another screen). With `false`, the host pauses the session on detach; with `true`, playback continues in the background until you pause or close the session.
+- **`set_progress_interval_ms(session_id, interval_ms)`** updates the periodic progress callback cadence at runtime. Set to `0` when your scrubber UI is hidden to avoid background timer wakeups.

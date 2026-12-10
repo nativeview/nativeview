@@ -1,0 +1,163 @@
+---
+title: "Headless Testing"
+description: "Drive video playback flows, push events, error recovery, cross-surface isolation, and surface teardown deterministically in CI with MemoryVideo."
+order: 5
+---
+
+# Headless Testing
+
+`MemoryVideo` implements `VideoBackend` completely in memory with no OS window, GPU context, or media codecs. Use it in unit tests, reactive UI tests, and CI pipelines to verify playback state machines, event handling, and policy enforcement deterministically.
+
+## Simulating Playback Lifecycle & Events
+
+`MemoryVideo` provides simulation helpers that update the session's `VideoPlaybackSnapshot`, record `(SurfaceToken, VideoEvent)` tuples for `take_events()`, and forward events to any attached `NvDirectEventSink`:
+
+- `simulate_ready(session_id, duration_ms, width, height)` — sets metadata, transitions to `Playing` (if `autoplay`) or `Ready`, and emits `Ready` + `StateChanged`.
+- `simulate_progress(session_id, position_ms, buffered_ms)` — updates position and buffer watermark; returns `Ok(false)` without emitting an event if `progress_interval_ms == 0`, or `Ok(true)` and emits `Progress` when `> 0`.
+- `simulate_ended(session_id)` — emits `Ended`; if `looping == true`, rewinds `position_ms` to `0` and stays `Playing`, otherwise transitions to `Ended` and emits `StateChanged`.
+- `simulate_error(session_id, code, message)` — transitions to `Failed` and emits `Error` + `StateChanged`.
+
+```rust
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_video::{
+    MemoryVideo, VideoBackend, VideoEvent, VideoPlaybackState, VideoPlayerConfig,
+};
+
+fn main() -> Result<(), NvModStatus> {
+    let backend = MemoryVideo::new();
+    let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+
+    let sid = backend.create_session(
+        surface,
+        VideoPlayerConfig {
+            source_uri: "https://cdn.example.com/clip.mp4".to_owned(),
+            autoplay: false,
+            muted: false,
+            looping: true,
+            allow_background_audio: false,
+            volume: 1.0,
+            playback_rate: 1.0,
+            progress_interval_ms: 250,
+        },
+    )?;
+
+    backend.simulate_ready(sid, 30_000, 1280, 720)?;
+    assert!(backend.simulate_progress(sid, 12_000, 20_000)?);
+    backend.simulate_ended(sid)?;
+
+    // Because `looping == true`, end-of-item rewinds to 0 and keeps playing.
+    let info = backend.session_info(sid).expect("session info");
+    assert_eq!(info.snapshot.position_ms, 0);
+    assert_eq!(info.snapshot.state, VideoPlaybackState::Playing);
+
+    backend.simulate_error(sid, -42, "decode failed")?;
+    assert_eq!(
+        backend.playback_state(surface, sid)?.state,
+        VideoPlaybackState::Failed
+    );
+
+    let events = backend.take_events();
+    assert!(events.iter().any(|(tok, ev)| {
+        *tok == surface
+            && *ev == VideoEvent::Ready {
+                session_id: sid,
+                duration_ms: 30_000,
+                width: 1280,
+                height: 720,
+            }
+    }));
+    assert!(events.iter().any(|(tok, ev)| {
+        *tok == surface
+            && *ev == VideoEvent::Error {
+                session_id: sid,
+                code: -42,
+                message: "decode failed".to_owned(),
+            }
+    }));
+    Ok(())
+}
+```
+
+## Testing Through `DirectVideoClient` & `DirectHostRegistry`
+
+To test the exact Direct-FFI client path used by `view!` components (including cross-surface isolation and automatic teardown reaping), box `MemoryVideo` with `box_video_host_ops` and register it into a `DirectHostRegistry`:
+
+```rust
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::sync::Arc;
+
+use nativeview_abi::{
+    DirectHostRegistry, InterfaceId, LocalAsyncTable, NvDirectHostEnv, NvModStatus, SurfaceId,
+    SurfaceToken, NV_DIRECT_ABI_VERSION,
+};
+use nativeview_video::{
+    box_video_host_ops, DirectVideoClient, MemoryVideo, VideoPlayerConfig,
+};
+
+unsafe extern "C" fn test_get_ops(
+    env_ctx: *mut c_void,
+    interface_id: InterfaceId,
+    schema_hash: u64,
+    expected_size: usize,
+) -> *const c_void {
+    let reg = unsafe { &*(env_ctx as *const DirectHostRegistry) };
+    reg.get_raw(interface_id, schema_hash, expected_size)
+}
+
+fn make_env(reg: &DirectHostRegistry, surface: SurfaceToken) -> NvDirectHostEnv {
+    NvDirectHostEnv {
+        abi_version: NV_DIRECT_ABI_VERSION,
+        struct_size: size_of::<NvDirectHostEnv>() as u32,
+        surface,
+        env_ctx: (reg as *const DirectHostRegistry).cast_mut().cast::<c_void>(),
+        get_host_ops: Some(test_get_ops),
+        alloc_async_slot: None,
+        cancel_async_slot: None,
+        async_done: None,
+        wake: None,
+    }
+}
+
+fn main() -> Result<(), NvModStatus> {
+    let backend = Arc::new(MemoryVideo::new());
+    let owned = box_video_host_ops(Arc::clone(&backend));
+    let registry = DirectHostRegistry::new();
+    assert_eq!(registry.register_owned(&owned), NvModStatus::Ok);
+
+    let local_async = Arc::new(LocalAsyncTable::new());
+    let s1 = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+    let s2 = SurfaceToken::new(SurfaceId::new(2, 0), 1);
+
+    let c1 = unsafe { DirectVideoClient::from_env(make_env(&registry, s1), Arc::clone(&local_async)) }
+        .expect("client 1");
+    let c2 = unsafe { DirectVideoClient::from_env(make_env(&registry, s2), Arc::clone(&local_async)) }
+        .expect("client 2");
+
+    let sid = c1.create_session(VideoPlayerConfig {
+        source_uri: "https://cdn.example.com/a.mp4".to_owned(),
+        autoplay: false,
+        muted: true,
+        looping: false,
+        allow_background_audio: false,
+        volume: 1.0,
+        playback_rate: 1.0,
+        progress_interval_ms: 0,
+    })?;
+
+    // Surface 2 cannot control or probe Surface 1's session.
+    assert_eq!(c2.play(sid), Err(NvModStatus::NotFound));
+    assert_eq!(c2.set_source(sid, "javascript:alert(1)"), Err(NvModStatus::NotFound));
+
+    // Tearing down Surface 1 automatically reaps its sessions.
+    registry.notify_surface_teardown(s1);
+    assert_eq!(backend.session_count(), 0);
+    assert_eq!(c1.playback_state(sid), Err(NvModStatus::NotFound));
+    Ok(())
+}
+```
+
+## Testing Unsupported Hosts & Web URI Policy
+
+- Use `MemoryVideo::with_policy(MediaUriSchemePolicy::Web)` to test `blob:` URI acceptance without a browser.
+- Call `backend.set_capabilities(...)` before boxing `MemoryVideo` to verify how your UI behaves when `supported`, `supports_rate_control`, or `supports_pip` is `false`.

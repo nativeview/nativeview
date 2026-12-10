@@ -3,7 +3,7 @@ name = "nativeview-video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV cross-platform video player module: Direct-FFI control plane (0x001C), slim SSR-bootstrap VideoPlayer table, URI validation policy, and MemoryVideo backend"
+description = "Cross-platform video playback module for Native View Engine: session control plane, VideoPlayer presentation table, media URI validation policy, and in-memory test backend"
 publish = false
 
 [dependencies]
