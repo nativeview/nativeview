@@ -1,6 +1,5 @@
 package io.github.nativeview.android.internal;
 
-import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -11,7 +10,6 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -28,6 +26,10 @@ import java.util.Objects;
  * Drawable rendering unified {@code Visual::border_shape} boxes: Canvas-blurred outer drop shadows
  * (concave-safe, never hardware {@code Outline.setPath}), solid / wide-gamut / gradient fills,
  * inset shadows, and concave-safe {@code clipPath + 2w} inner borders.
+ *
+ * <p>{@code borderPx} is the border width that insets the padding box (inset shadows); the stroke
+ * paints only when {@code borderArgb} is visible, so a host that strokes the border elsewhere
+ * ({@code NvAndroidPaintView}) passes a transparent color with the real width.
  */
 public final class NvBoxShapeDrawable extends Drawable {
     private static final class PathBuilderSink implements BoxShapeNative.PathSink {
@@ -82,12 +84,9 @@ public final class NvBoxShapeDrawable extends Drawable {
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final NvShapeShadowPainter shadowPainter = new NvShapeShadowPainter();
     private final Path outerPath = new Path();
     private final Path innerPath = new Path();
-    private final Path shadowPath = new Path();
-    private final Path clipPath = new Path();
-    private final RectF scratchBounds = new RectF();
     private final float[] gradGeom = new float[4];
     private final Matrix gradMatrix = new Matrix();
 
@@ -107,15 +106,12 @@ public final class NvBoxShapeDrawable extends Drawable {
     private Shader cachedShader;
     private float cachedShaderW = -1f, cachedShaderH = -1f;
     private int cachedShaderLeft = Integer.MIN_VALUE, cachedShaderTop = Integer.MIN_VALUE;
-    private BlurMaskFilter cachedBlur;
-    private float cachedBlurSigma = -1f;
 
     public NvBoxShapeDrawable() {
         fillPaint.setStyle(Paint.Style.FILL);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        shadowPaint.setStyle(Paint.Style.FILL);
     }
 
     public byte[] getShapeBytes() { return shapeBytes; }
@@ -165,15 +161,6 @@ public final class NvBoxShapeDrawable extends Drawable {
         outline.setEmpty();
     }
 
-    private BlurMaskFilter blurFor(float sigma) {
-        if (!(sigma > 0f)) return null;
-        if (cachedBlur == null || Float.floatToRawIntBits(cachedBlurSigma) != Float.floatToRawIntBits(sigma)) {
-            cachedBlur = new BlurMaskFilter(sigma, BlurMaskFilter.Blur.NORMAL);
-            cachedBlurSigma = sigma;
-        }
-        return cachedBlur;
-    }
-
     private void ensureOuterPath(Rect b, float w, float h) {
         if (builtW == w && builtH == h && builtLeft == b.left && builtTop == b.top) return;
         hasOuterPath = buildPath(outerPath, shapeBytes, b.left, b.top, w, h, 0f, density);
@@ -196,38 +183,6 @@ public final class NvBoxShapeDrawable extends Drawable {
     }
 
     private Path activeInnerPath() { return borderPx > 0f ? innerPath : outerPath; }
-
-    private void paintOuterShadows(Canvas canvas, Rect b, float w, float h) {
-        if (shadows == null || !shadows.hasOuter) return;
-        for (int i = shadows.count() - 1; i >= 0; i--) {
-            final BoxShadows.Entry e = shadows.get(i);
-            if (e.inset || Rgba.a(e.rgba) == 0) continue;
-            final float oxPx = e.offsetX * density;
-            final float oyPx = e.offsetY * density;
-            final float spreadPx = e.spreadRadius * density;
-            final float blurPx = e.blurRadius * density;
-            final float sigma = blurPx > 0.5f ? blurPx * BoxShadows.SIGMA_PER_BLUR : 0f;
-            if (!buildPath(shadowPath, shapeBytes, b.left + oxPx, b.top + oyPx, w, h, -spreadPx, density)) continue;
-            shadowPath.computeBounds(scratchBounds, true);
-            final float reach = sigma * 3f + 2f;
-            scratchBounds.inset(-reach, -reach);
-            scratchBounds.union(b.left, b.top, b.right, b.bottom);
-            clipPath.rewind();
-            clipPath.setFillType(Path.FillType.EVEN_ODD);
-            clipPath.addRect(scratchBounds, Path.Direction.CW);
-            clipPath.addPath(outerPath);
-            shadowPaint.setColor(Rgba.toArgb(e.rgba));
-            shadowPaint.setMaskFilter(blurFor(sigma));
-            final int saved = canvas.save();
-            try {
-                canvas.clipPath(clipPath);
-                canvas.drawPath(shadowPath, shadowPaint);
-            } finally {
-                shadowPaint.setMaskFilter(null);
-                canvas.restoreToCount(saved);
-            }
-        }
-    }
 
     private void paintFill(Canvas canvas, Rect b, float w, float h) {
         if (bgFill != null && bgFill.isGradient()) {
@@ -296,45 +251,6 @@ public final class NvBoxShapeDrawable extends Drawable {
         return grad;
     }
 
-    private void paintInsetShadows(Canvas canvas, Rect b, float w, float h) {
-        if (shadows == null || !shadows.hasInset || !ensureInnerPath(b, w, h)) return;
-        final Path padPath = activeInnerPath();
-        for (int i = shadows.count() - 1; i >= 0; i--) {
-            final BoxShadows.Entry e = shadows.get(i);
-            if (!e.inset || Rgba.a(e.rgba) == 0) continue;
-            final float oxPx = e.offsetX * density;
-            final float oyPx = e.offsetY * density;
-            final float spreadPx = e.spreadRadius * density;
-            final float blurPx = e.blurRadius * density;
-            final float sigma = blurPx > 0.5f ? blurPx * BoxShadows.SIGMA_PER_BLUR : 0f;
-            final boolean hasHole = buildPath(
-                    shadowPath, shapeBytes, b.left + oxPx, b.top + oyPx, w, h, borderPx + spreadPx, density);
-            final int saved = canvas.save();
-            try {
-                canvas.clipPath(padPath);
-                shadowPaint.setColor(Rgba.toArgb(e.rgba));
-                if (!hasHole) {
-                    shadowPaint.setMaskFilter(null);
-                    canvas.drawPath(padPath, shadowPaint);
-                } else {
-                    shadowPath.computeBounds(scratchBounds, true);
-                    scratchBounds.union(b.left, b.top, b.right, b.bottom);
-                    final float outset = sigma * 4f + 4f;
-                    scratchBounds.inset(-outset, -outset);
-                    clipPath.rewind();
-                    clipPath.setFillType(Path.FillType.EVEN_ODD);
-                    clipPath.addRect(scratchBounds, Path.Direction.CW);
-                    clipPath.addPath(shadowPath);
-                    shadowPaint.setMaskFilter(blurFor(sigma));
-                    canvas.drawPath(clipPath, shadowPaint);
-                }
-            } finally {
-                shadowPaint.setMaskFilter(null);
-                canvas.restoreToCount(saved);
-            }
-        }
-    }
-
     @Override
     public void draw(Canvas canvas) {
         final Rect b = getBounds();
@@ -342,22 +258,24 @@ public final class NvBoxShapeDrawable extends Drawable {
         if (!(w > 0f) || !(h > 0f) || shapeBytes == null) return;
         ensureOuterPath(b, w, h);
         if (!hasOuterPath) return;
-        paintOuterShadows(canvas, b, w, h);
+        shadowPainter.paintOuter(canvas, shadows, shapeBytes, outerPath, b.left, b.top, w, h, borderPx, density);
         paintFill(canvas, b, w, h);
-        paintInsetShadows(canvas, b, w, h);
+        if (shadows != null && shadows.hasInset && ensureInnerPath(b, w, h)) {
+            shadowPainter.paintInset(canvas, shadows, shapeBytes, activeInnerPath(), b.left, b.top, w, h, borderPx, density);
+        }
         drawInnerBorder(canvas, outerPath, strokePaint, borderArgb, borderPx);
     }
 
     @Override public void setAlpha(int alpha) {
         fillPaint.setAlpha(alpha);
         strokePaint.setAlpha(alpha);
-        shadowPaint.setAlpha(alpha);
+        shadowPainter.setAlpha(alpha);
     }
 
     @Override public void setColorFilter(ColorFilter cf) {
         fillPaint.setColorFilter(cf);
         strokePaint.setColorFilter(cf);
-        shadowPaint.setColorFilter(cf);
+        shadowPainter.setColorFilter(cf);
     }
 
     @SuppressWarnings("deprecation")

@@ -32,6 +32,8 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     private final RectF borderRect = new RectF();
     private final Path borderPath = new Path();
     private boolean pointerEventsNone;
+    /** The current gesture's down landed outside {@code border_shape}: this view itself ignores it. */
+    private boolean downOutsideShape;
 
     private int nodeId;
     private NvAndroidPaintComponent component;
@@ -62,14 +64,20 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
     @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+    /**
+     * Children never clip to this view (overflow stays visible), so like {@code BoxFrameLayout} with
+     * visible overflow a down goes to children first, also to one tucked into a concave
+     * {@code border_shape} cutout; only this view's own handling is gated by the shape.
+     */
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         if (!clipHelper.containsTouch(this, ev)) return false;
-        if (borderShapeBytes != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
-                && !BoxShapeNative.containsPointScaled(borderShapeBytes, ev.getX(), ev.getY(), getWidth(), getHeight(), borderShapeDensity)) {
-            return false;
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            downOutsideShape = borderShapeBytes != null && !BoxShapeNative.containsPointScaled(
+                    borderShapeBytes, ev.getX(), ev.getY(), getWidth(), getHeight(), borderShapeDensity);
         }
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
+    @Override public boolean onTouchEvent(MotionEvent ev) { return !downOutsideShape && super.onTouchEvent(ev); }
     @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
 
     public NvAndroidPaintComponent component() { return component; }

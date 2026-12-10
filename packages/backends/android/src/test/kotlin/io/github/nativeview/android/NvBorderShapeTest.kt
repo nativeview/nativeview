@@ -134,4 +134,67 @@ class NvBorderShapeTest : RendererTestBase() {
         root.draw(Canvas(bmp2))
         assertTrue("gradient border_shape keeps NvBoxShapeDrawable", view(s2, 2).background is NvBoxShapeDrawable)
     }
+
+    @Test
+    fun paintViewRoutesCutoutTouchesToChildrenButNotToItself() {
+        BoxShapeNative.setTestBackend(concaveCutoutBackend)
+        val pv = NvAndroidPaintView(context)
+        pv.setBoxBorderShape(sampleShapeBytes, 1f)
+        pv.setOnClickListener {} // clickable: its own onTouchEvent consumes every down it gets
+        val childDowns = ArrayList<Pair<Float, Float>>()
+        val child = android.view.View(context)
+        child.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) childDowns.add(ev.x to ev.y)
+            true
+        }
+        // Child tucked into the concave top-left cutout `[0..30, 0..30]`.
+        pv.addView(child, android.widget.FrameLayout.LayoutParams(20, 20))
+        layout(pv, 100, 80)
+
+        fun tap(x: Float, y: Float): Boolean {
+            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(0L, 10L, MotionEvent.ACTION_UP, x, y, 0)
+            try {
+                val handled = pv.dispatchTouchEvent(down)
+                if (handled) pv.dispatchTouchEvent(up)
+                return handled
+            } finally {
+                down.recycle()
+                up.recycle()
+            }
+        }
+        assertTrue("child inside the cutout receives the down", tap(10f, 10f))
+        assertEquals(listOf(10f to 10f), childDowns)
+
+        pv.removeView(child)
+        assertFalse("bare cutout touch misses the (clickable) paint view itself", tap(10f, 10f))
+        assertTrue("body touch hits the paint view", tap(60f, 50f))
+        assertTrue("a later body down is not gated by the earlier cutout down", tap(60f, 50f))
+    }
+
+    @Test
+    fun collapsedBorderShapeHidesClippedChildren() {
+        BoxShapeNative.setTestBackend(concaveCutoutBackend)
+        val s = TestScene(frameId = 1, epoch = 1)
+            .node(2, 1, 0f, 0f, 100f, 60f)
+            .node(3, 2, 0f, 0f, 100f, 60f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s.set(vis, 1, NvTables.Visual.BACKGROUND, 0xFFFFFFFF.toInt())
+            .set(vis, 2, NvTables.Visual.BORDER_SHAPE, 40)
+            .set(vis, 2, NvTables.Visual.BORDER_COLOR, 0x4000FF00) // packed ABGR: translucent green
+            .set(vis, 2, NvTables.Visual.BORDER_WIDTH, 30f) // >= min(w, h) / 2
+            .set(vis, 2, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.CLIP)
+            .set(vis, 2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.CLIP)
+            .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFF00FFFF.toInt()) // packed ABGR: yellow
+        host.resources[40] = ByteBuffer.wrap(sampleShapeBytes)
+        host.resourceKinds[40] = BoxShapeNative.RESOURCE_KIND
+        apply(s)
+        layout(root, 120, 80)
+        val bmp = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bmp))
+        // White under the translucent border keeps blue; the yellow child (blue 0) must not show.
+        for (x in 0 until 100) for (y in 0 until 60) {
+            assertTrue("no yellow child pixel at ($x, $y)", Color.blue(bmp.getPixel(x, y)) > 100)
+        }
+    }
 }

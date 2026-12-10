@@ -97,7 +97,7 @@ public final class NvViewStyle {
         if (row < 0) {
             if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f, false);
             if (view instanceof NvBoxViews.ClipShapeTarget) ((NvBoxViews.ClipShapeTarget) view).setClipShape(null);
-            if (view instanceof NvBoxViews.BorderShapeTarget) ((NvBoxViews.BorderShapeTarget) view).setBorderShape(null, density);
+            if (view instanceof NvBoxViews.BorderShapeTarget) ((NvBoxViews.BorderShapeTarget) view).setBorderShape(null, density, 0f);
             st.clipShape = null; st.lastClipPathRes = 0; st.bgFill = null; st.lastBgFillRes = 0;
             st.borderShapeBytes = null; st.lastBorderShapeRes = 0; st.boxShadows = null; st.lastBoxShadowsRes = 0;
             st.lastContinuous = false; st.lastBorderShape = false;
@@ -182,9 +182,11 @@ public final class NvViewStyle {
             final boolean useContinuous = !hasBorderShape && continuous && radius > 0f;
             if (hasBorderShape) {
                 if (st.boxShapeBg == null) st.boxShapeBg = new NvBoxShapeDrawable();
+                // A paint view strokes its border itself (above BEFORE_BORDERS paint), so the
+                // drawable gets a transparent stroke but the real width: inset shadows still
+                // inset by it.
                 final int drawBorderArgb = (!paintView && stroke) ? borderArgb : 0;
-                final float drawBorderPx = (!paintView && stroke) ? Math.max(1f, borderWidth * density) : 0f;
-                st.boxShapeBg.update(st.borderShapeBytes, fill, bgArgb, bgWide, hasWideBg, drawBorderArgb, drawBorderPx, st.boxShadows, density);
+                st.boxShapeBg.update(st.borderShapeBytes, fill, bgArgb, bgWide, hasWideBg, drawBorderArgb, paintStrokePx, st.boxShadows, density);
                 if (view.getBackground() != st.boxShapeBg) view.setBackground(st.boxShapeBg);
                 if (paintView) {
                     final int paintColor = stroke ? borderArgb : 0;
@@ -257,12 +259,12 @@ public final class NvViewStyle {
             st.lastRadiusBits = 0;
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density, continuous, st.borderShapeBytes);
+        final float clipBorderPx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f;
         if (boxView) {
-            final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
-            bf.setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f, continuous);
+            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx, clipBorderPx, continuous);
         }
         if (view instanceof NvBoxViews.BorderShapeTarget) {
-            ((NvBoxViews.BorderShapeTarget) view).setBorderShape(st.borderShapeBytes, density);
+            ((NvBoxViews.BorderShapeTarget) view).setBorderShape(st.borderShapeBytes, density, clipBorderPx);
         }
         if (view instanceof NvBoxViews.ClipShapeTarget) {
             ((NvBoxViews.ClipShapeTarget) view).setClipShape(st.clipShape);
