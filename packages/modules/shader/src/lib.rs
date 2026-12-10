@@ -1,16 +1,50 @@
-//! Standalone portable fragment shader capability (`packages/modules/shader`).
+//! Portable fragment shader surfaces (`nv.shader`) for Native View Engine apps.
 //!
-//! Pure-spec, `wasm32`-clean capability crate with zero Skia, Web, or OS dependencies:
-//! - [`Shader`] (`nv.shader`): compact sparse `NvTable` for built-in or custom fragment effects.
-//! - [`ShaderUniforms`] (`nv.res.shader_uniforms`): canonical `xxh64`-sorted, finite-sanitized
-//!   typed uniform buffer with zero-allocation [`ShaderUniformsView`] iteration.
-//! - [`ShaderSource`] (`nv.res.shader_source`): validated multi-target custom shader bundle
-//!   (`SkSL`, `GLSL ES 3.00`, `WGSL`, `MSL`, `HLSL`, and aligned binary `SPIR-V`).
-//! - [`ShaderPreset`] & [`lower_preset`]: single-source multi-target lowering plus deterministic
-//!   zero-allocation CPU reference evaluation ([`eval_preset_rgba`], [`render_preset_rgba_buffer`]).
+//! `nativeview-shader` is a `wasm32`-clean specification crate with zero Skia, Web, or OS
+//! dependencies. It provides the [`Shader`] node table, [`ShaderView`] builder, bounded typed
+//! [`ShaderUniforms`], validated multi-target [`ShaderSource`] bundles (`SkSL`, `GLSL ES 3.00`,
+//! `WGSL`, `MSL`, `HLSL`, and binary `SPIR-V`), 5 built-in WESL-lowered [`ShaderPreset`] effects,
+//! and a zero-allocation CPU reference evaluator ([`eval_preset_rgba`]).
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_abi::ColorRgba;
+//! use nativeview_shader::{
+//!     Shader, ShaderPreset, ShaderUniforms, ShaderView, eval_preset_rgba,
+//! };
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! fn main() {
+//!     let uniforms = ShaderUniforms::new()
+//!         .with_color("uColorA", ColorRgba::rgb(28, 100, 242))
+//!         .with_float("uSpeed", 1.25);
+//!
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = ShaderView::preset(ShaderPreset::MeshGradient)
+//!         .uniforms(uniforms)
+//!         .time_s(0.5)
+//!         .animate(true)
+//!         .create(&mut tx);
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!     tx.commit_into(&mut ChangeSet::default());
+//!
+//!     let row = store.try_row::<Shader>(node).expect("shader row");
+//!     let uview = store.resource::<ShaderUniforms>(row.uniforms());
+//!     let rgba = eval_preset_rgba(row.preset(), 0.5, 0.5, row.time_s(), uview);
+//!     assert_eq!(rgba[3], 255);
+//! }
+//! ```
+//!
+//! # Platforms & Guides
+//!
+//! Pair with `nativeview-shader-skia` (`SkRuntimeEffect`), `nativeview-shader-web` (shared
+//! offscreen WebGL2, Canvas2D fallback, SSR CSS fallback), or the native Apple Metal, Android
+//! AGSL, Windows Direct2D/HLSL, GTK4, Qt 6, and Flutter leaves. For compile-time WESL shaders,
+//! see `nativeview-shader-macros` and the topic guides in `packages/modules/shader/docs/`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 mod cpu;
@@ -51,10 +85,10 @@ pub use view_ext::{NodeShaderExt, ShaderModifier, shader_modifier};
 
 use nativeview_store::{NodeId, NvTable, Res, Transaction};
 
-/// Default [`Shader::flags`] value: clipped to node bounds, static (`animate = false`).
+/// Default [`Shader::shader_flags`] value: clipped to node bounds, static (`animate = false`).
 pub const SHADER_DEFAULT_FLAGS: u32 = SHADER_FLAG_CLIP_TO_BOUNDS;
 
-/// Typed bitflag wrapper over [`Shader::flags`].
+/// Typed bitflag wrapper over [`Shader::shader_flags`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShaderFlags(pub u32);
@@ -67,7 +101,7 @@ impl Default for ShaderFlags {
 }
 
 impl ShaderFlags {
-    /// Raw bitmask value stored in [`Shader::flags`].
+    /// Raw bitmask value stored in [`Shader::shader_flags`].
     #[inline]
     pub const fn bits(self) -> u32 {
         self.0
@@ -317,3 +351,19 @@ pub type ShaderNode = ShaderView;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/presets-and-uniforms.mdx")]
+    mod presets_and_uniforms {}
+    #[doc = include_str!("../docs/wesl-and-custom-shaders.mdx")]
+    mod wesl_and_custom_shaders {}
+    #[doc = include_str!("../docs/validation-and-limits.mdx")]
+    mod validation_and_limits {}
+    #[doc = include_str!("../docs/animation-clipping-and-views.mdx")]
+    mod animation_clipping_and_views {}
+    #[doc = include_str!("../docs/testing-and-lowering.mdx")]
+    mod testing_and_lowering {}
+}

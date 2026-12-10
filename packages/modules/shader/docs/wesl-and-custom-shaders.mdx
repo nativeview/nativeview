@@ -1,0 +1,182 @@
+---
+title: "WESL & Custom Shaders"
+description: "Write single-source WESL/WGSL fragment shaders, compile them to all 6 GPU targets at build time with shader! and include_shader!, or construct ShaderSource bundles directly."
+order: 2
+---
+
+# WESL & Custom Shaders
+
+When the 5 built-in presets are not enough, write a single portable WESL or WGSL fragment shader and lower it to all 6 backend targets: `SkSL` (Skia / Android AGSL), `GLSL ES 3.00` (WebGL2 / GTK / Qt), `WGSL` (WebGPU), `MSL` (Apple Metal), `HLSL` (Windows Direct3D / Direct2D), and aligned binary `SPIR-V`.
+
+## Portable Fragment Shader Contract
+
+`nativeview-shader-compiler` validates every shader against a strict portable profile so the same source lowers cleanly across all 6 backends:
+
+- **Entry point**: Exactly one `@fragment` function returning `@location(0) vec4<f32>` (directly or via a 1-field output struct). Vertex and compute stages are rejected.
+- **Inputs**: Optional `@builtin(position) pos: vec4<f32>` (directly or via an input struct). No other stage inputs.
+- **Uniform block**: At most one `@group(0) @binding(0) var<uniform>` struct containing at most `MAX_SHADER_UNIFORMS` (`32`) fields. Allowed field types: `f32`, `vec2<f32>`, `vec3<f32>`, `vec4<f32>`, `i32`, and `u32` (note: `u32` uniforms are not supported on SkSL ES2 targets).
+- **Disallowed bindings**: Textures, samplers, storage buffers, and WGSL `override` constants are not supported in this profile.
+- **Reserved names**: Uniform names cannot start with `gl_`, `sk_`, `_nv_`, or `__`, cannot contain `__`, and cannot collide with SkSL/GLSL keywords.
+
+### Built-in Uniforms, Coordinates, and Premultiplied Alpha
+
+Declare any of these optional built-in fields in your uniform struct and hosts bind them automatically:
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `iResolution` | `vec2<f32>` | Viewport extent in the same units as fragment coordinates so `pos.xy / max(iResolution, vec2<f32>(1.0))` yields normalized `[0, 1]` UV coordinates. |
+| `iTime` | `f32` | Elapsed time in seconds (`Shader::time_s` plus live elapsed time while `animate && !paused`). |
+| `iScale` | `f32` | Coordinate-to-logical scale factor (`1.0` on Skia's logical canvas; clamped physical DPR on WebGL2). |
+
+<Callout type="info" title="Premultiplied sRGB output & coordinate origins">
+  Always output **premultiplied RGBA** (`rgb <= a`) in sRGB-encoded destination space. In WESL/WGSL, `pos.xy` has origin `(0, 0)` at top-left and the compiler emits the Y-flip automatically for GLSL ES 3.00. If you hand-write raw GLSL ES 3.00 instead of WESL, remember that `gl_FragCoord.xy` is in physical pixels with origin `(0, 0)` at bottom-left: compute top-left UVs as `vec2(gl_FragCoord.x / iResolution.x, 1.0 - gl_FragCoord.y / iResolution.y)`.
+</Callout>
+
+## Compile-Time Macros (`nativeview-shader-macros`)
+
+For production apps, compile shaders at build time with `shader!` (inline) or `include_shader!` (multi-file WESL with automatic Cargo rebuild tracking). There is zero runtime shader parsing or linking cost, and the macro generates a typed `<Name>Builder` from your uniform struct.
+
+<Tabs>
+  <Tab label="Inline shader!">
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_shader_macros::shader;
+
+shader! {
+    pub struct PlasmaShader;
+    source = r#"
+        struct Uniforms {
+            iResolution: vec2<f32>,
+            iTime: f32,
+            uTint: vec4<f32>,
+            uSpeed: f32,
+        };
+        @group(0) @binding(0) var<uniform> u: Uniforms;
+
+        @fragment
+        fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+            let uv = pos.xy / max(u.iResolution, vec2<f32>(1.0));
+            let wave = 0.5 + 0.5 * sin(uv.x * 6.28318 + u.iTime * u.uSpeed);
+            return vec4<f32>(u.uTint.rgb * wave, 1.0);
+        }
+    "#;
+    targets = [sksl, glsl_es300, wgsl, msl, hlsl, spirv];
+}
+
+let view = PlasmaShader::view()
+    .u_tint_color(ColorRgba::rgb(56, 189, 248))
+    .u_speed(1.5)
+    .animate(true)
+    .into_view();
+```
+
+  </Tab>
+  <Tab label="Multi-file include_shader!">
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_shader_macros::include_shader;
+
+// Resolves `path` and optional `root` relative to CARGO_MANIFEST_DIR,
+// links `import package::palette::blend_prism;`, and emits `include_bytes!`
+// markers for every transitive `.wesl` dependency so Cargo rebuilds on edit.
+include_shader! {
+    pub struct PrismShader;
+    path = "shaders/prism.wesl";
+    root = "shaders";
+    features = [vivid = true];
+}
+
+let view = PrismShader::view()
+    .u_color_a_color(ColorRgba::rgb(37, 99, 235))
+    .u_color_b_color(ColorRgba::rgb(124, 58, 237))
+    .u_accent_color(ColorRgba::rgb(56, 189, 248))
+    .u_intensity(1.1)
+    .animate(true)
+    .into_view();
+```
+
+  </Tab>
+</Tabs>
+
+Each generated struct exposes:
+- Static target constants: `SKSL`, `GLSL_ES300`, `WGSL`, `MSL`, `HLSL` (`Option<&'static str>`), `SPIRV` (`Option<&'static [u32]>`), `ENTRY_POINT`, and `STD140_SIZE_BYTES`.
+- `source() -> ShaderSource` and `view() -> <Name>Builder` (converting camelCase uniforms like `uColorA` to `u_color_a([f32; 4])` plus `u_color_a_color(ColorRgba)` for `vec4<f32>` fields).
+- Standard builder methods: `time_s`, `animate`, `clip_to_bounds`, `paused`, `into_view`, and `From<<Name>Builder> for ShaderView`.
+
+## Runtime / Build-Time Compiler (`nativeview-shader-compiler`)
+
+If your app compiles user-edited shaders at runtime (including on `wasm32`) or in a `build.rs` script, call `nativeview-shader-compiler` directly:
+
+```rust,ignore
+use nativeview_shader_compiler::{CompileOptions, TargetMask, compile_wgsl};
+
+let wgsl = r#"
+struct Uniforms { iResolution: vec2<f32>, iTime: f32 };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv = pos.xy / max(u.iResolution, vec2<f32>(1.0));
+    return vec4<f32>(uv.x, uv.y, 0.5 + 0.5 * sin(u.iTime), 1.0);
+}
+"#;
+
+let opts = CompileOptions::new()
+    .with_targets(TargetMask::SKSL | TargetMask::GLSL_ES300 | TargetMask::MSL);
+let compiled = compile_wgsl(wgsl, &opts).expect("compile shader");
+assert!(compiled.reflection.uses_resolution);
+assert!(compiled.reflection.uses_time);
+```
+
+For multi-module WESL in memory (also `wasm32`-clean), use `compile_wesl_virtual(entry, &modules, &opts)`. For filesystem WESL with transitive dependency paths (non-`wasm32` only), use `compile_wesl_file(entry_path, root_dir, &opts)`.
+
+## Manual `ShaderSource` Bundles
+
+You can also attach hand-written or externally compiled target sources directly to `ShaderSource` and resolve them through `PortableShader`:
+
+```rust
+use nativeview_shader::{
+    PortableShader, Shader, ShaderLanguage, ShaderPreset, ShaderSource, ShaderView,
+};
+use nativeview_store::{ChangeSet, NodeStore};
+
+const SKSL: &str = r#"
+uniform float2 iResolution;
+uniform float iTime;
+half4 main(float2 fragCoord) {
+    float2 uv = fragCoord / max(iResolution, float2(1.0));
+    return half4(uv.x, uv.y, 0.5 + 0.5 * sin(iTime), 1.0);
+}
+"#;
+
+const GLSL: &str = r#"#version 300 es
+precision highp float;
+uniform vec2 iResolution;
+uniform float iTime;
+out vec4 fragColor;
+void main() {
+    vec2 uv = vec2(gl_FragCoord.x / max(iResolution.x, 1.0), 1.0 - gl_FragCoord.y / max(iResolution.y, 1.0));
+    fragColor = vec4(uv.x, uv.y, 0.5 + 0.5 * sin(iTime), 1.0);
+}
+"#;
+
+fn main() {
+    let bundle = ShaderSource::sksl(SKSL).with_glsl_es300(GLSL);
+    assert!(bundle.has_language(ShaderLanguage::Sksl));
+    assert!(bundle.has_language(ShaderLanguage::GlslEs300));
+    bundle.validate_targets().expect("valid multi-target bundle");
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::custom(bundle).time_s(1.0).create(&mut tx);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Shader>(node).expect("shader row");
+    assert_eq!(row.preset(), ShaderPreset::Custom);
+    let src_view = store.resource::<ShaderSource>(row.source());
+    assert!(PortableShader::resolve_source(row.preset(), src_view, ShaderLanguage::Sksl).is_some());
+    assert!(PortableShader::resolve_source(row.preset(), src_view, ShaderLanguage::Msl).is_none());
+}
+```

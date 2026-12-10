@@ -1,0 +1,137 @@
+---
+title: "Testing, CPU Reference & Lowering"
+description: "Write deterministic headless tests with eval_preset_rgba and render_preset_rgba_buffer, guard zero-allocation hot paths, inspect lowered shader targets, and pack WGSL std140 uniform buffers."
+order: 5
+---
+
+# Testing, CPU Reference & Lowering
+
+Because `nativeview-shader` has no GPU or OS dependencies, you can verify preset colors, uniform overrides, lowering parity, and allocation budgets in plain `cargo test` without a display server or GPU driver.
+
+## Deterministic CPU Reference Evaluation
+
+`eval_preset_rgba` evaluates any built-in `ShaderPreset` at normalized top-left coordinates `(u, v)` and `time_s`, returning premultiplied-equivalent 8-bit `[r, g, b, a]`. `render_preset_rgba_buffer` fills a caller-supplied tightly packed RGBA8 buffer (`width * height * 4` bytes) using pixel centers `((x + 0.5) / width, (y + 0.5) / height)` matching GPU rasterization.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_shader::{
+    Shader, ShaderPreset, ShaderUniforms, ShaderView, eval_preset_rgba, render_preset_rgba_buffer,
+};
+use nativeview_store::{ChangeSet, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = ShaderView::preset(ShaderPreset::MeshGradient)
+        .uniform_color("uColorA", ColorRgba::rgb(255, 0, 0))
+        .uniform_color("uColorB", ColorRgba::rgb(0, 255, 0))
+        .uniform_color("uColorC", ColorRgba::rgb(0, 0, 255))
+        .uniform_color("uColorD", ColorRgba::rgb(255, 255, 0))
+        .time_s(0.0)
+        .create(&mut tx);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<Shader>(node).expect("shader row");
+    let uview = store.resource::<ShaderUniforms>(row.uniforms());
+
+    // Single-pixel check.
+    let center = eval_preset_rgba(row.preset(), 0.5, 0.5, row.time_s(), uview);
+    assert_eq!(center[3], 255);
+
+    // Full RGBA8 buffer check (16x16 = 1024 bytes).
+    let mut pixels = vec![0u8; 16 * 16 * 4];
+    assert!(render_preset_rgba_buffer(row.preset(), 16, 16, row.time_s(), uview, &mut pixels));
+    assert!(pixels.chunks_exact(4).all(|px| px[3] == 255));
+
+    // Custom shaders return deterministic opaque dark slate on the CPU reference path.
+    assert_eq!(
+        eval_preset_rgba(ShaderPreset::Custom, 0.5, 0.5, 0.0, None),
+        [15, 23, 42, 255]
+    );
+}
+```
+
+## Inspecting Lowered Preset Targets & Packing WGSL Uniforms
+
+Built-in presets lower with zero allocations via `lower_preset(preset, lang)` (for `Sksl`, `GlslEs300`, `Wgsl`, `Msl`, and `Hlsl`) and `lower_preset_spirv(preset)` (for aligned 32-bit `SPIR-V 1.3` words).
+
+When driving a custom WebGPU / `wgpu` pipeline with a built-in preset's WGSL output, pack its 16-byte-aligned std140 uniform buffer into a stack array using `pack_preset_wgsl_uniforms` and `MAX_WGSL_PRESET_UNIFORM_BYTES` (`80`):
+
+```rust
+use nativeview_shader::{
+    MAX_WGSL_PRESET_UNIFORM_BYTES, ShaderLanguage, ShaderPreset, WEBGL2_FULLSCREEN_VERT,
+    lower_preset, lower_preset_spirv, pack_preset_wgsl_uniforms, preset_wgsl_uniform_size,
+    validate_shader_text, validate_spirv_words,
+};
+
+fn main() {
+    for preset in ShaderPreset::BUILTINS {
+        for lang in [
+            ShaderLanguage::Sksl,
+            ShaderLanguage::GlslEs300,
+            ShaderLanguage::Wgsl,
+            ShaderLanguage::Msl,
+            ShaderLanguage::Hlsl,
+        ] {
+            let src = lower_preset(preset, lang).expect("lowered text target");
+            validate_shader_text(lang, src).expect("valid lowered target");
+        }
+
+        let spirv = lower_preset_spirv(preset).expect("lowered SPIR-V");
+        validate_spirv_words(spirv).expect("valid SPIR-V header");
+
+        let expected = preset_wgsl_uniform_size(preset).expect("std140 size");
+        let mut buf = [0u8; MAX_WGSL_PRESET_UNIFORM_BYTES];
+        let written = pack_preset_wgsl_uniforms(preset, 320.0, 200.0, 1.25, None, &mut buf)
+            .expect("pack WGSL uniforms");
+        assert_eq!(written, expected);
+    }
+
+    assert!(WEBGL2_FULLSCREEN_VERT.contains("#version 300 es"));
+}
+```
+
+## Guarding Zero-Allocation Hot Paths
+
+`eval_preset_rgba`, `render_preset_rgba_buffer`, `ShaderUniformsView::iter`, `lower_preset`, `lower_preset_spirv`, `pack_preset_wgsl_uniforms`, `validate_shader_text`, and `validate_spirv_words` all perform zero heap allocations. You can verify this in unit tests using `nativeview_test_support::CountingAlloc`:
+
+```rust
+use nativeview_shader::{
+    MAX_WGSL_PRESET_UNIFORM_BYTES, ShaderPreset, eval_preset_rgba, pack_preset_wgsl_uniforms,
+};
+
+fn main() {
+    let mut uniform_buf = [0u8; MAX_WGSL_PRESET_UNIFORM_BYTES];
+    let mut pixels = [0u8; 4 * 4 * 4];
+
+    // No heap allocations occur inside evaluation or std140 packing.
+    let rgba = eval_preset_rgba(ShaderPreset::NoiseGrain, 0.25, 0.75, 0.5, None);
+    let written = pack_preset_wgsl_uniforms(
+        ShaderPreset::NoiseGrain,
+        64.0,
+        64.0,
+        0.5,
+        None,
+        &mut uniform_buf,
+    );
+    assert_eq!(rgba[3], 255);
+    assert_eq!(written, Some(64));
+    assert!(nativeview_shader::render_preset_rgba_buffer(
+        ShaderPreset::NoiseGrain,
+        4,
+        4,
+        0.5,
+        None,
+        &mut pixels,
+    ));
+}
+```
+
+## Platform Host Implementation Notes
+
+- **Skia (`nativeview-shader-skia`)**: `ShaderEffectCache` caches both compiled `SkRuntimeEffect` instances and failed compilations (negative cache) under a bounded byte/entry LRU and trims on `MemoryPressureLevel`. Uniform packing writes into a fixed stack buffer (`MAX_PACKED_UNIFORM_BYTES`).
+- **Web (`nativeview-shader-web`)**: Shares one offscreen `WebGl2RenderingContext` across all shader nodes to avoid browser WebGL context limits, tracks element resize and DPR changes, recovers from WebGL context loss, and falls back to Canvas2D CPU rendering for built-in presets.
+- **Apple (`NativeViewShaderApple` / `NativeViewShaderSwiftUI`)**: Compiles MSL pipelines in `NvShaderMetalRenderer` with a bounded pipeline LRU, texture pool, and automatic fallback to `NvShaderCpuReference`.
+- **Android & Compose (`NvShaderAndroidComponent` / `NvShaderComposeComponent`)**: Uses `android.graphics.RuntimeShader` (AGSL) on API 33+ and falls back to a bounded-LRU CPU preset `Bitmap` cache on API &lt; 33.
+- **Windows / GTK4 / Qt 6**: Uses Direct2D + HLSL on Windows, OpenGL ES / Cairo on GTK4, and Qt OpenGL + optional SPIR-V hook on Qt 6, each backed by `nv::shader_cxx` CPU preset fallback and continuous squircle clipping.
+- **Flutter (`NvShaderTablePainter`)**: Accepts an optional `fragmentProgramResolver` / `fragmentShaderBinder` for `ui.FragmentProgram` shaders and falls back to bounded-LRU `ui.Image` decoding via `renderShaderPresetRgba`.
