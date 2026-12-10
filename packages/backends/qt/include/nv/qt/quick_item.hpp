@@ -121,6 +121,8 @@ class NvQtQuickItem : public QQuickItem {
   void touchEvent(QTouchEvent* event) override;
   void touchUngrabEvent() override;
   void wheelEvent(QWheelEvent* event) override;
+  /// Trackpad native gestures (`QNativeGestureEvent`): `QQuickItem` has no dedicated handler.
+  bool event(QEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
   void keyReleaseEvent(QKeyEvent* event) override;
   void inputMethodEvent(QInputMethodEvent* event) override;

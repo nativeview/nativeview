@@ -114,6 +114,8 @@ struct MappedKey {
                                               std::optional<host::AriaRelations> relations = std::nullopt);
 void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& sem);
 void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets);
+/// `NV_EVENT_FLAG_MOD_*` bits of GDK modifier `state`.
+[[nodiscard]] uint32_t gdk_modifier_flags(GdkModifierType state) noexcept;
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
                                          WidgetKind kind, std::span<const host::BoxShadow> shadows,

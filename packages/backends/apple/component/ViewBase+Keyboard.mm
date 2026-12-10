@@ -77,14 +77,8 @@ static NSString *NvW3cKey(NSEvent *event) {
 }
 
 static uint32_t NvKeyFlags(NSEvent *event) {
-  const NSEventModifierFlags m = event.modifierFlags;
-  uint32_t flags = 0u;
-  if ((m & NSEventModifierFlagCommand) != 0u) flags |= NV_EVENT_FLAG_MOD_META;
-  if ((m & NSEventModifierFlagControl) != 0u) flags |= NV_EVENT_FLAG_MOD_CTRL;
-  if ((m & NSEventModifierFlagShift) != 0u) flags |= NV_EVENT_FLAG_MOD_SHIFT;
-  if ((m & NSEventModifierFlagOption) != 0u) flags |= NV_EVENT_FLAG_MOD_ALT;
-  if (event.type == NSEventTypeKeyDown && event.ARepeat) flags |= NV_EVENT_FLAG_MOD_REPEAT;
-  return flags;
+  const bool repeat = event.type == NSEventTypeKeyDown && event.ARepeat;
+  return nv::apple::modifier_flags(event.modifierFlags) | (repeat ? NV_EVENT_FLAG_MOD_REPEAT : 0u);
 }
 
 static BOOL NvIsFieldEditorEditingShortcut(NSEvent *event) {

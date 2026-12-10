@@ -354,14 +354,20 @@ void install_accessible_factory() {
   std::call_once(once, [] { QAccessible::installFactory(&accessible_factory); });
 }
 
+uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept {
+  uint32_t flags = 0u;
+  if ((mods & Qt::MetaModifier) != 0) flags |= NV_EVENT_FLAG_MOD_META;
+  if ((mods & Qt::ControlModifier) != 0) flags |= NV_EVENT_FLAG_MOD_CTRL;
+  if ((mods & Qt::ShiftModifier) != 0) flags |= NV_EVENT_FLAG_MOD_SHIFT;
+  if ((mods & Qt::AltModifier) != 0) flags |= NV_EVENT_FLAG_MOD_ALT;
+  return flags;
+}
+
 MappedQtKey map_qt_key(const QKeyEvent& event, bool composing) {
   MappedQtKey out;
   out.key_code = static_cast<uint32_t>(event.key());
   const Qt::KeyboardModifiers mods = event.modifiers();
-  if ((mods & Qt::MetaModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_META;
-  if ((mods & Qt::ControlModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_CTRL;
-  if ((mods & Qt::ShiftModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_SHIFT;
-  if ((mods & Qt::AltModifier) != 0) out.flags |= NV_EVENT_FLAG_MOD_ALT;
+  out.flags = qt_modifier_flags(mods);
   if (event.isAutoRepeat()) out.flags |= NV_EVENT_FLAG_MOD_REPEAT;
   if (composing) out.flags |= NV_EVENT_FLAG_COMPOSING;
 

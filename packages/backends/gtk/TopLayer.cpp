@@ -76,10 +76,33 @@ gboolean clear_gtk_raw_release_idle(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+/// `ev`'s position in the coordinates of `ctrl`'s widget (the host widget).
+graphene_point_t widget_point(GtkEventControllerLegacy* ctrl, GdkEvent* ev) {
+  double sx = 0.0, sy = 0.0;
+  (void)gdk_event_get_position(ev, &sx, &sy);
+  graphene_point_t out = GRAPHENE_POINT_INIT(static_cast<float>(sx), static_cast<float>(sy));
+  if (GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl)); w != nullptr) {
+    if (GtkNative* native = gtk_widget_get_native(w); native != nullptr) {
+      double nx = 0.0, ny = 0.0;
+      gtk_native_get_surface_transform(native, &nx, &ny);
+      graphene_point_t src = GRAPHENE_POINT_INIT(static_cast<float>(sx - nx), static_cast<float>(sy - ny));
+      graphene_point_t dst = GRAPHENE_POINT_INIT_ZERO;
+      if (gtk_widget_compute_point(GTK_WIDGET(native), w, &src, &dst)) out = dst;
+    }
+  }
+  return out;
+}
+
+constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+
 gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpointer data) {
   auto* host = static_cast<NvGtkHost*>(data);
   if (host == nullptr || ev == nullptr) return FALSE;
   const GdkEventType type = gdk_event_get_event_type(ev);
+  if (type == GDK_TOUCHPAD_PINCH) {
+    const graphene_point_t p = widget_point(ctrl, ev);
+    return (host->dispatch_touchpad_pinch(ev, p.x, p.y) & kClaim) != 0u ? TRUE : FALSE;
+  }
   NvInteractionEvent kind = NV_INTERACTION_EVENT_POINTER_MOVE;
   uint8_t pointer_type = NV_POINTER_TYPE_MOUSE;
   uint8_t button = 0u;
@@ -135,22 +158,8 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
   }
   if (pointer_id == 0u) return FALSE;
 
-  double sx = 0.0, sy = 0.0;
-  (void)gdk_event_get_position(ev, &sx, &sy);
-  float x = static_cast<float>(sx);
-  float y = static_cast<float>(sy);
-  if (GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(ctrl)); w != nullptr) {
-    if (GtkNative* native = gtk_widget_get_native(w); native != nullptr) {
-      double nx = 0.0, ny = 0.0;
-      gtk_native_get_surface_transform(native, &nx, &ny);
-      graphene_point_t src = GRAPHENE_POINT_INIT(static_cast<float>(sx - nx), static_cast<float>(sy - ny));
-      graphene_point_t dst = GRAPHENE_POINT_INIT_ZERO;
-      if (gtk_widget_compute_point(GTK_WIDGET(native), w, &src, &dst)) {
-        x = dst.x;
-        y = dst.y;
-      }
-    }
-  }
+  const graphene_point_t p = widget_point(ctrl, ev);
+  const float x = p.x, y = p.y;
   NvPointerExt ext{};
   const NvPointerExt* ext_ptr = nullptr;
   if (GdkDeviceTool* tool = gdk_event_get_device_tool(ev); tool != nullptr) {
@@ -165,7 +174,6 @@ gboolean on_host_legacy_event(GtkEventControllerLegacy* ctrl, GdkEvent* ev, gpoi
   const uint64_t ts_us = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
   if (remove_touch) host->erase_touch_id(gdk_event_get_event_sequence(ev));
   const uint32_t outcome = host->dispatch_raw_pointer(kind, x, y, pointer_id, pointer_type, button, buttons, ext_ptr, ts_us);
-  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   return (outcome & kClaim) != 0u ? TRUE : FALSE;
 }
 
@@ -294,7 +302,6 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
   const uint32_t outcome =
       session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return outcome;
-  constexpr uint32_t kClaim = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
   if (kind == NV_INTERACTION_EVENT_POINTER_UP && button == 0u &&
       (outcome & NV_POINTER_OUTCOME_TARGETED) != 0u && (outcome & kClaim) == 0u) {
     raw_pointer_handled_release_ = true;
@@ -305,6 +312,31 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
     raw_pointer_handled_release_ = false;
   }
   sync_views();
+  return outcome;
+}
+
+uint32_t NvGtkHost::dispatch_touchpad_pinch(GdkEvent* ev, float x, float y) {
+  if (syncing_ || !session_ || !session_->has_app()) return 0u;
+  // GDK reports the scale since the gesture began and a clockwise per-event angle delta in radians
+  // (Wayland `zwp_pointer_gesture_pinch_v1` / XI2.4 degrees, converted by GDK).
+  const uint32_t flags = gtk_internal::gdk_modifier_flags(gdk_event_get_modifier_state(ev));
+  const uint64_t ts = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
+  const GdkTouchpadGesturePhase phase = gdk_touchpad_event_get_gesture_phase(ev);
+  if (phase == GDK_TOUCHPAD_GESTURE_PHASE_BEGIN) {
+    touchpad_pinch_.begin();
+    return 0u;
+  }
+  const auto alive = alive_;
+  uint32_t outcome = 0u;
+  if (phase == GDK_TOUCHPAD_GESTURE_PHASE_UPDATE) {
+    outcome = touchpad_pinch_.magnify_cumulative(*session_, x, y, gdk_touchpad_event_get_pinch_scale(ev), flags, ts);
+    if (!alive->load(std::memory_order_acquire)) return outcome;
+    outcome |= touchpad_pinch_.rotate(*session_, x, y, static_cast<float>(gdk_touchpad_event_get_pinch_angle_delta(ev)),
+                                      flags, ts);
+  } else {
+    outcome = touchpad_pinch_.end(*session_, x, y, phase == GDK_TOUCHPAD_GESTURE_PHASE_CANCEL, flags, ts);
+  }
+  if (alive->load(std::memory_order_acquire)) sync_views();
   return outcome;
 }
 

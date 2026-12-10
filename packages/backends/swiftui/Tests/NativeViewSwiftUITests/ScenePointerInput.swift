@@ -207,4 +207,53 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertEqual(scopedMeasurer.measure("Hi", fontSize: 14), .zero,
                        "escaped NvLeafTextMeasurer must safely return .zero once scope ends")
     }
+
+    /// AppKit trackpad pinch / rotation reach the runtime as untargeted raw `magnify` / `rotate`
+    /// samples (`node = 0`): `1 + magnification` (clamped above zero), clockwise radians from
+    /// AppKit's counter-clockwise degrees, the gesture phase and modifiers kept; invalid samples and
+    /// non-gesture phases are never sent.
+    @MainActor
+    func testTrackpadSamplesBecomeRawMagnifyAndRotate() throws {
+        #if os(macOS)
+        XCTAssertEqual(NvAppKitTrackpad.phase(.began), nvTrackpadPhaseBegan)
+        XCTAssertEqual(NvAppKitTrackpad.phase(.changed), nvTrackpadPhaseChanged)
+        XCTAssertEqual(NvAppKitTrackpad.phase(.ended), nvTrackpadPhaseEnded)
+        XCTAssertEqual(NvAppKitTrackpad.phase(.cancelled), nvTrackpadPhaseCancelled)
+        XCTAssertNil(NvAppKitTrackpad.phase(.mayBegin))
+        XCTAssertNil(NvAppKitTrackpad.phase(.stationary))
+        XCTAssertNil(NvAppKitTrackpad.phase([]))
+        XCTAssertEqual(NvAppKitTrackpad.scale(magnification: 0), 1)
+        XCTAssertEqual(NvAppKitTrackpad.scale(magnification: 0.25), 1.25)
+        XCTAssertEqual(NvAppKitTrackpad.scale(magnification: -0.5), 0.5)
+        XCTAssertEqual(NvAppKitTrackpad.scale(magnification: -1), 1e-4)
+        XCTAssertEqual(NvAppKitTrackpad.scale(magnification: -3), 1e-4)
+        XCTAssertTrue(NvAppKitTrackpad.scale(magnification: .nan).isNaN)
+        XCTAssertEqual(NvAppKitTrackpad.radians(rotation: 90), -.pi / 2, accuracy: 1e-6, "AppKit CCW degrees -> CW radians")
+        XCTAssertEqual(NvAppKitTrackpad.radians(rotation: -45), .pi / 4, accuracy: 1e-6)
+        XCTAssertEqual(NvAppKitTrackpad.flags([.command, .option]), [.modMeta, .modAlt])
+        XCTAssertEqual(NvAppKitTrackpad.flags([.control, .shift, .capsLock]), [.modCtrl, .modShift])
+        #endif
+
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        let p = controller.scenePointers
+        MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_TARGETED)
+        XCTAssertEqual(p.trackpad(.magnify, at: CGPoint(x: 4, y: 6), delta: 1.5, phase: nvTrackpadPhaseBegan,
+                                  flags: [.modCtrl, .capture], timestampUs: 9), UInt32(NV_POINTER_OUTCOME_TARGETED))
+        p.trackpad(.rotate, at: CGPoint(x: 5, y: 7), delta: -0.25, phase: nvTrackpadPhaseChanged, flags: [], timestampUs: 10)
+        p.trackpad(.magnify, at: CGPoint(x: 5, y: 7), delta: 1, phase: nvTrackpadPhaseEnded, flags: [], timestampUs: 11)
+        MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_CONSUMED)
+        // Refused before dispatch: a non-positive scale, a non-finite delta, an out-of-range phase.
+        XCTAssertEqual(p.trackpad(.magnify, at: .zero, delta: 0, phase: nvTrackpadPhaseChanged, flags: [], timestampUs: nil), 0)
+        XCTAssertEqual(p.trackpad(.rotate, at: .zero, delta: .infinity, phase: nvTrackpadPhaseChanged, flags: [], timestampUs: nil), 0)
+        XCTAssertEqual(p.trackpad(.rotate, at: .zero, delta: 0, phase: nvTrackpadPhaseCancelled + 1, flags: [], timestampUs: nil), 0)
+        let events = MockRuntime.shared.dispatched.flatMap { $0 }
+        XCTAssertEqual(events.map(\.kind), [.magnify, .rotate, .magnify])
+        XCTAssertTrue(events.allSatisfy { $0.nodeId == 0 }, "untargeted raw samples: the core hit-tests the focal point")
+        XCTAssertEqual(events.map(\.timestampUs), [9, 10, 11])
+        XCTAssertEqual(events.map(\.payload), [
+            .trackpad(x: 4, y: 6, delta: 1.5, phase: nvTrackpadPhaseBegan, modifiers: UInt8(nvEventFlagModCtrl)),
+            .trackpad(x: 5, y: 7, delta: -0.25, phase: nvTrackpadPhaseChanged),
+            .trackpad(x: 5, y: 7, delta: 1, phase: nvTrackpadPhaseEnded),
+        ])
+    }
 }

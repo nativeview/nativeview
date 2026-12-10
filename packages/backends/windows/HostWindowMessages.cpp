@@ -93,6 +93,11 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         (void)host_->settle_pending_scroll_snap();
         return 0;
       }
+      if (wparam == kWheelPinchTimerId) {
+        ::KillTimer(hwnd, kWheelPinchTimerId);
+        (void)host_->end_wheel_pinch(static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL);
+        return 0;
+      }
       break;
     case WM_APP_SYNC_NATIVE_VIEWS:
       native_sync_posted_ = false;

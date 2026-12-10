@@ -12,6 +12,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'canvas_keys.dart';
 import 'canvas_semantics.dart';
+import 'canvas_trackpad.dart';
 import 'canvas_controller.dart';
 import 'scene_effects.dart';
 import 'scene_painter.dart';
@@ -337,6 +338,9 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   /// Trackpad pan-zoom pointers and the scroll container each one scrolls.
   final Map<int, int> _panZoom = <int, int>{};
 
+  /// Trackpad pinch / rotation streams in progress.
+  final NvPanZoomPinches _pinches = NvPanZoomPinches();
+
   NvCanvasController get controller => _controller;
   set controller(NvCanvasController value) {
     if (identical(value, _controller)) return;
@@ -449,6 +453,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     _controller.removeListener(_onFrame);
     _arena.cancelAll();
     _panZoom.clear();
+    _pinches.cancelAll(_controller.isDisposed ? null : _controller.dispatchPointer);
     NvScrollPagingCoordinator.of(_controller)?.cancelPending();
     super.detach();
   }
@@ -509,16 +514,21 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
           GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
         }
       case PointerPanZoomStartEvent(:final pointer):
-        // Trackpad two-finger scroll (desktop): pan deltas route through core `apply_scroll_chain`.
+        // Trackpad two-finger scroll (desktop): pan deltas route through core `apply_scroll_chain`;
+        // its pinch and rotation become raw `magnify` / `rotate` samples at the focal point.
+        _pinches.start(pointer);
         if (c.scrollableAt(p) case final scroller?) {
           _panZoom[pointer] = scroller;
         }
-      case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta):
+      case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta, :final scale, :final rotation):
+        final ts = event.timeStamp.inMicroseconds;
         if (_panZoom[pointer] case final scroller?) {
-          c.dispatchWheel(scroller, -localPanDelta, timestampUs: event.timeStamp.inMicroseconds);
+          c.dispatchWheel(scroller, -localPanDelta, timestampUs: ts);
         }
+        _pinches.update(pointer, p, scale, rotation, ts, c.dispatchPointer);
       case PointerPanZoomEndEvent(:final pointer):
         if (_panZoom.remove(pointer) != null) NvScrollPagingCoordinator.of(c)?.endPanZoom();
+        _pinches.end(pointer, p, event.timeStamp.inMicroseconds, c.dispatchPointer);
       case PointerDownEvent():
         focusNode?.requestFocus();
         _arena.addPointer(event);

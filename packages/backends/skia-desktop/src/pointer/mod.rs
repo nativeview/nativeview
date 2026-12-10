@@ -3,7 +3,7 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
+    EventBatchBuf, EventFlags, EventValidationError, InteractionEvent, NvPointerExt, RawPointerInput, TimestampUs,
     NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState};
@@ -14,6 +14,7 @@ use crate::input::press_focus_at;
 pub(crate) use crate::pointer_helpers::pointer_btn_code;
 
 pub(crate) mod helpers;
+pub(crate) mod trackpad;
 #[cfg(test)]
 mod focus_tests;
 #[cfg(test)]
@@ -22,6 +23,8 @@ mod norm_tests;
 mod top_layer_press_tests;
 #[cfg(test)]
 mod touch_tests;
+#[cfg(test)]
+mod trackpad_tests;
 
 use crate::pointer_helpers::{pointer_btn_mask, pointer_flags};
 use crate::session::{now_us, DesktopSession};
@@ -51,24 +54,44 @@ impl<A: DesktopApp> DesktopSession<A> {
         input: RawPointerInput,
         ext: Option<NvPointerExt>,
     ) -> PointerResolution {
+        self.resolve_raw_sample(events, |raw| raw.try_push_pointer_raw_ext(input, ext, &[]))
+    }
+
+    /// Resolves the one raw sample `push` appends (a pointer through the core pointer stage, a
+    /// `Magnify` / `Rotate` through the trackpad stage); a refused sample resolves to nothing. A
+    /// sample that moved a scroll container repaints and resyncs its semantics.
+    pub(crate) fn resolve_raw_sample(
+        &mut self,
+        events: &mut EventBatchBuf,
+        push: impl FnOnce(&mut EventBatchBuf) -> Result<(), EventValidationError>,
+    ) -> PointerResolution {
         let mut raw = std::mem::take(&mut self.raw_pointer_scratch);
         raw.clear();
-        let ts = input.timestamp;
-        let pushed = raw.try_push_pointer_raw_ext(input, ext, &[]);
+        let pushed = push(&mut raw);
         let r = match (pushed, raw.as_validated().get(0)) {
             (Ok(()), Some(ev)) => {
                 let (store, backend) = self.replica.store_and_backend_mut();
-                let r = backend.resolve_pointer(store, &ev, events).unwrap_or_default();
+                let r = if ev.is_raw_trackpad() {
+                    backend.resolve_trackpad(store, &ev, events)
+                } else {
+                    backend.resolve_pointer(store, &ev, events)
+                };
                 if !backend.last_physics_snapped_nodes().is_empty() {
                     let scene = backend.layout_tree().scene();
-                    scene.push_scroll_snap_events(store, self.surface_id, ts, scene.last_physics_snapped_nodes(), false, events);
+                    scene.push_scroll_snap_events(store, self.surface_id, ev.timestamp(), scene.last_physics_snapped_nodes(), false, events);
                     backend.clear_physics_snapped_nodes();
                 }
-                r
+                r.unwrap_or_default()
             }
             _ => PointerResolution::default(),
         };
         self.raw_pointer_scratch = raw;
+        if r.scrolled {
+            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
+                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
+                self.mark_a11y_dirty(id);
+            }
+        }
         r
     }
 
@@ -183,12 +206,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
-        if r.scrolled {
-            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
-                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
-                self.mark_a11y_dirty(id);
-            }
-        }
         let mut visual_changed = r.changed || r.scrolled;
         if button == 0 && !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
@@ -230,12 +247,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers);
-        if r.scrolled {
-            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
-                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
-                self.mark_a11y_dirty(id);
-            }
-        }
         let mut visual_changed = r.changed || r.scrolled;
         if !r.outcome.contains(nativeview_layout::PointerOutcomeFlags::CONSUMED) {
             let ts = TimestampUs(now_us());
@@ -382,13 +393,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         };
         let r = self.resolve_raw_pointer(&mut events, input, ext);
         // A core scroll drag (the gesture arena took the contact over) moved containers: their
-        // `Scroll` events are already in `events`; repaint and resync their semantics.
-        if r.scrolled {
-            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
-                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
-                self.mark_a11y_dirty(id);
-            }
-        }
+        // `Scroll` events are already in `events`; repaint.
         let mut visual_changed = r.changed || r.scrolled;
         if kind == InteractionEvent::PointerDown
             && r.painted.is_some()

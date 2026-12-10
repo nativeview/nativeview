@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QHoverEvent>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QPointingDevice>
@@ -175,6 +176,17 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         if ((agg & kPointerSwallow) != 0u) { event->accept(); return true; }
         return false;
       }
+      case QEvent::NativeGesture: {
+        // Qt propagates an unaccepted native gesture to the parent widgets with the same event.
+        auto* ge = static_cast<QNativeGestureEvent*>(event);
+        if (t == last_type_ && ge->timestamp() == last_ts_ && is_propagated_to(w) &&
+            ge->gestureType() == last_gesture_ && ge->value() == last_gesture_value_) return false;
+        record_propagation(w, t, ge->timestamp()); last_move_type_ = QEvent::None;
+        last_gesture_ = ge->gestureType(); last_gesture_value_ = ge->value();
+        const QPointF p = host_->owner_->mapFromGlobal(ge->globalPosition());
+        if ((host_->dispatch_native_gesture(*ge, p) & kPointerSwallow) == 0u) return false;
+        event->accept(); return true;
+      }
       default: return false;
     }
   }
@@ -196,6 +208,8 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
   QPointF last_global_, last_move_global_;
   Qt::MouseButton last_button_ = Qt::NoButton;
   Qt::MouseButtons last_buttons_ = Qt::NoButton;
+  Qt::NativeGestureType last_gesture_ = Qt::BeginNativeGesture;
+  qreal last_gesture_value_ = 0.0;
 };
 
 void NvQtWidget::Impl::install_top_layer() {

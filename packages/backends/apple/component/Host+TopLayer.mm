@@ -364,7 +364,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
       NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
       NSEventMaskRightMouseDown | NSEventMaskRightMouseDragged | NSEventMaskRightMouseUp |
       NSEventMaskOtherMouseDown | NSEventMaskOtherMouseDragged | NSEventMaskOtherMouseUp |
-      NSEventMaskMouseMoved | NSEventMaskMouseExited;
+      NSEventMaskMouseMoved | NSEventMaskMouseExited | NSEventMaskMagnify | NSEventMaskRotate;
   _topLayerPressMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:kPointerMask
                                                                 handler:^NSEvent *(NSEvent *event) {
                                                                   NvAppleComponentHost *host = weakSelf;
@@ -396,6 +396,7 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
   _focusModal = 0u;
   _virtualFocusedNodeId = 0u;
   _mouseButtonsMask = 0u;
+  _trackpadActive = 0u;
   _rawPointerHandledRelease = NO;
   ++_rawReleaseGen;
 }

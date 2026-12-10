@@ -75,14 +75,19 @@ String _w3cCode(PhysicalKeyboardKey physical) {
   return '';
 }
 
+/// `nvEventFlagMod*` bits of the modifier keys [HardwareKeyboard] holds down.
+int nvHardwareModifiers() {
+  final kb = HardwareKeyboard.instance;
+  return (kb.isMetaPressed ? nvEventFlagModMeta : 0) |
+      (kb.isControlPressed ? nvEventFlagModCtrl : 0) |
+      (kb.isShiftPressed ? nvEventFlagModShift : 0) |
+      (kb.isAltPressed ? nvEventFlagModAlt : 0);
+}
+
 /// Translates [event] to W3C `(key, code, modifiers)` for `RuntimeEvent.key`, or `null` if unmapped.
 ({String key, String code, int modifiers})? nvKeyFromFlutterEvent(KeyEvent event) {
   final kb = HardwareKeyboard.instance;
-  final mods = (kb.isMetaPressed ? nvEventFlagModMeta : 0) |
-      (kb.isControlPressed ? nvEventFlagModCtrl : 0) |
-      (kb.isShiftPressed ? nvEventFlagModShift : 0) |
-      (kb.isAltPressed ? nvEventFlagModAlt : 0) |
-      (event is KeyRepeatEvent ? nvEventFlagModRepeat : 0);
+  final mods = nvHardwareModifiers() | (event is KeyRepeatEvent ? nvEventFlagModRepeat : 0);
 
   String key;
   final logical = event.logicalKey;

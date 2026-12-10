@@ -235,7 +235,11 @@ fun NvSurface(
                                 val kind = when {
                                     ev.type == PointerEventType.Exit -> NvAbi.INTERACTION_EVENT_POINTER_LEAVE
                                     !change.previousPressed && change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
-                                    change.previousPressed && !change.pressed -> NvAbi.INTERACTION_EVENT_POINTER_UP
+                                    // Compose reports a cancelled stream (`ACTION_CANCEL`, an intercepting
+                                    // parent) as a synthetic release whose down change is already consumed.
+                                    change.previousPressed && !change.pressed ->
+                                        if (change.isConsumed) NvAbi.INTERACTION_EVENT_POINTER_CANCEL
+                                        else NvAbi.INTERACTION_EVENT_POINTER_UP
                                     ev.type == PointerEventType.Press && changed != 0 -> NvAbi.INTERACTION_EVENT_POINTER_DOWN
                                     ev.type == PointerEventType.Release && changed != 0 -> NvAbi.INTERACTION_EVENT_POINTER_UP
                                     else -> NvAbi.INTERACTION_EVENT_POINTER_MOVE
@@ -245,6 +249,10 @@ fun NvSurface(
                                     PointerType.Stylus, PointerType.Eraser -> NvAbi.POINTER_TYPE_PEN
                                     else -> NvAbi.POINTER_TYPE_TOUCH
                                 }
+                                // A touch contact cannot hover: a lifted finger still listed in the event
+                                // (Compose's synthetic cancel repeats every change of the last event) is
+                                // no sample.
+                                if (ptype == NvAbi.POINTER_TYPE_TOUCH && !change.pressed && !change.previousPressed) continue
                                 val buttons = if (rawButtons == 0 && ptype != NvAbi.POINTER_TYPE_MOUSE &&
                                     (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN || kind == NvAbi.INTERACTION_EVENT_POINTER_MOVE)
                                 ) 1 else rawButtons

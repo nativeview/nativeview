@@ -7,6 +7,7 @@
 
 #include <nv/host/core_resources.hpp>
 #include <nv/host/session.hpp>
+#include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/platform/glib_helpers.hpp>
 
@@ -238,6 +239,10 @@ class NvGtkHost {
   /// `NV_POINTER_OUTCOME_*` bits (`CLAIMED | CONSUMED | MODAL_BARRIER` stops GTK propagation).
   uint32_t dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us);
+  /// Dispatches one GDK touchpad pinch event (`GDK_TOUCHPAD_PINCH`) at host-widget `(x, y)` as raw
+  /// `Magnify` / `Rotate` samples (`host::TrackpadPinch`) and syncs views; returns
+  /// `NV_POINTER_OUTCOME_*` bits.
+  uint32_t dispatch_touchpad_pinch(GdkEvent* ev, float x, float y);
   /// Consumes whether the immediately preceding raw pointer release already targeted a node.
   bool consume_raw_pointer_release() noexcept;
   void clear_raw_pointer_release_if(uint64_t gen) noexcept;
@@ -397,6 +402,7 @@ class NvGtkHost {
   GtkWidget* root_widget_ = nullptr;
   std::vector<std::unique_ptr<GtkScrimSlot>> scrim_pool_;
   size_t active_scrim_count_ = 0u;
+  host::TrackpadPinch touchpad_pinch_;  // the GDK touchpad pinch stream in progress
   GtkEventController* press_gesture_ = nullptr;  // capture-phase raw pointer & top-layer controller on `overlay_wrapper_`
   bool raw_pointer_handled_release_ = false;
   uint64_t raw_release_gen_ = 0u;

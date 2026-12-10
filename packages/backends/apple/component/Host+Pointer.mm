@@ -2,6 +2,7 @@
 #import <nv/apple/top_layer.h>
 
 #include <nv/host/owned_events.hpp>
+#include <nv/host/trackpad.hpp>
 
 #include <algorithm>
 
@@ -164,11 +165,8 @@
     return 0u;
   }
   bool changed = false;
-  uint32_t disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
   uint32_t outcome = 0u;
-  if (_session.dispatch_events_ex(_rawPointerEvents.batch(), &changed, &disposition, &outcome) != NV_RUNTIME_OK) {
-    return 0u;
-  }
+  if (![self _dispatchRawEvents:&outcome changed:&changed]) return 0u;
   if (_tornDown) return outcome;
   constexpr uint32_t kSwallow =
       NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
@@ -184,10 +182,19 @@
   } else {
     _rawPointerHandledRelease = NO;
   }
-  if (changed) [self syncNativeViewsFromHost];
-  if (_tornDown) return outcome;
-  [self drainEmittedEvents];
+  [self _finishRawDispatch:changed];
   return outcome;
+}
+
+- (BOOL)_dispatchRawEvents:(uint32_t *)outcome changed:(bool *)changed {
+  uint32_t disposition = NV_INPUT_DISPOSITION_PASS_THROUGH;
+  return _session.dispatch_events_ex(_rawPointerEvents.batch(), changed, &disposition, outcome) == NV_RUNTIME_OK;
+}
+
+- (void)_finishRawDispatch:(bool)changed {
+  if (changed) [self syncNativeViewsFromHost];
+  if (_tornDown) return;
+  [self drainEmittedEvents];
 }
 
 - (BOOL)_consumeRawPointerRelease {
@@ -197,12 +204,58 @@
 }
 
 #if TARGET_OS_OSX
+/// An AppKit trackpad pinch (`NSEventTypeMagnify`) or rotation (`NSEventTypeRotate`) sample as a
+/// raw `Magnify` (`1 + magnification`) / `Rotate` (clockwise radians; AppKit reports
+/// counter-clockwise degrees) sample at the cursor. A gesture that began over the surface is
+/// followed to its end, even outside it.
+- (BOOL)_forwardTrackpadEvent:(NSEvent *)event at:(NSPoint)p inside:(BOOL)inside {
+  if (_reconciling || _tornDown || !_appAttached) return NO;
+  NvTrackpadPhase phase = NV_TRACKPAD_PHASE_BEGAN;
+  switch (event.phase) {
+    case NSEventPhaseBegan: phase = NV_TRACKPAD_PHASE_BEGAN; break;
+    case NSEventPhaseChanged: phase = NV_TRACKPAD_PHASE_CHANGED; break;
+    case NSEventPhaseEnded: phase = NV_TRACKPAD_PHASE_ENDED; break;
+    case NSEventPhaseCancelled: phase = NV_TRACKPAD_PHASE_CANCELLED; break;
+    default: return NO;
+  }
+  const bool magnify = event.type == NSEventTypeMagnify;
+  const uint8_t bit = magnify ? 1u : 2u;
+  if (phase == NV_TRACKPAD_PHASE_BEGAN) {
+    if (!inside) return NO;
+    _trackpadActive |= bit;
+  } else if ((_trackpadActive & bit) == 0u) {
+    return NO;
+  }
+  if (phase == NV_TRACKPAD_PHASE_ENDED || phase == NV_TRACKPAD_PHASE_CANCELLED) {
+    _trackpadActive = static_cast<uint8_t>(_trackpadActive & ~bit);
+  }
+  const float delta = magnify ? nv::host::trackpad_scale_from_delta(event.magnification)
+                              : nv::host::trackpad_rad_from_ccw_degrees(event.rotation);
+  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6)
+                                               : nv::host::EventFactory::now_us();
+  _rawPointerEvents.clear();
+  if (!_rawPointerEvents.push_trackpad_raw(_surfaceId, tsUs, magnify ? NV_INTERACTION_EVENT_MAGNIFY : NV_INTERACTION_EVENT_ROTATE,
+                                           static_cast<float>(p.x), static_cast<float>(p.y), delta, phase,
+                                           nv::apple::modifier_flags(event.modifierFlags))) {
+    return NO;
+  }
+  bool changed = false;
+  uint32_t outcome = 0u;
+  if (![self _dispatchRawEvents:&outcome changed:&changed] || _tornDown) return NO;
+  [self _finishRawDispatch:changed];
+  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  return (outcome & kSwallow) != 0u ? YES : NO;
+}
+
 - (BOOL)_forwardMouseEvent:(NSEvent *)event {
   NSView *root = [_adapter nvHostRootView];
   NvAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
   if (overlay == nil || event.window == nil || event.window != root.window) return NO;
   const NSPoint p = [overlay convertPoint:event.locationInWindow fromView:nil];  // flipped: viewport space
   const NSEventType t = event.type;
+  if (t == NSEventTypeMagnify || t == NSEventTypeRotate) {
+    return [self _forwardTrackpadEvent:event at:p inside:NSPointInRect(p, overlay.bounds)];
+  }
   NvInteractionEvent kind = NV_INTERACTION_EVENT_POINTER_MOVE;
   uint8_t button = 0u;
   switch (t) {

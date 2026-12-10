@@ -10,6 +10,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QPointingDevice>
 #include <QTimer>
 #include <QTouchEvent>
@@ -522,6 +523,15 @@ void NvQtQuickItem::wheelEvent(QWheelEvent* event) {
   if (scroll_end && impl_->pending_snap_node_ != 0u) {
     impl_->settle_scroll_snap(impl_->pending_snap_node_);
   }
+}
+
+bool NvQtQuickItem::event(QEvent* event) {
+  if (event->type() != QEvent::NativeGesture) return QQuickItem::event(event);
+  // The item under the cursor owns the stream (no item below sees half of it).
+  auto* ge = static_cast<QNativeGestureEvent*>(event);
+  (void)impl_->dispatch_native_gesture(*ge, ge->position());
+  event->accept();
+  return true;
 }
 
 void NvQtQuickItem::keyPressEvent(QKeyEvent* event) {

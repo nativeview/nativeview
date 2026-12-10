@@ -309,6 +309,9 @@ class NvWinHostWindow {
   static constexpr UINT_PTR kLivePaintTimerId = 1u;
   static constexpr UINT_PTR kTickTimerId = 2u;
   static constexpr UINT_PTR kScrollSnapTimerId = 3u;
+  /// Ends a Ctrl+wheel pinch burst after this long without another step.
+  static constexpr UINT_PTR kWheelPinchTimerId = 4u;
+  static constexpr UINT kWheelPinchIdleMs = 150u;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
   std::function<void(uint32_t)> on_deactivate_;

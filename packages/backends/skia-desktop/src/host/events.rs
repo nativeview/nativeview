@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use nativeview_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
 use nativeview_engine::VsyncPacer;
+use nativeview_abi::InteractionEvent;
 use nativeview_interop::WindowRect;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -14,6 +15,7 @@ use crate::host_bridge::{chrome_hit_to_scene_command, DesktopCloseAction};
 use crate::multi_window::{SurfaceWindow, WindowPresenter};
 use crate::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use crate::pointer::pointer_btn_code;
+use crate::pointer::trackpad::{pinch_scale, rotation_rad};
 use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
@@ -368,6 +370,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 self.handle_mouse_wheel(window_id, delta, phase);
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                self.handle_trackpad_gesture(window_id, InteractionEvent::Magnify, pinch_scale(delta), phase);
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                self.handle_trackpad_gesture(window_id, InteractionEvent::Rotate, rotation_rad(delta), phase);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.flush_pending_input(window_id, true);

@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use nativeview_abi::{
-    ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents,
+    ColorRgba, EventFlags, EventSet, FrameId, InteractionEvent, NodeId, NvTrackpadPhase, SurfaceId, ValidatedEvents,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState};
 use nativeview_engine::Viewport;
@@ -29,6 +29,8 @@ pub(super) struct PointerAndFocusApp {
     frame_buf: Vec<u8>,
     pub(super) log: Vec<(NodeId, InteractionEvent, bool, bool)>,
     pub(super) pointer_buttons_log: Vec<(NodeId, InteractionEvent, u8, u16)>,
+    /// Targeted `Magnify` / `Rotate`: `(node, kind, delta, phase, flags)`.
+    pub(super) trackpad_log: Vec<(NodeId, InteractionEvent, f32, Option<NvTrackpadPhase>, EventFlags)>,
 }
 
 impl PointerAndFocusApp {
@@ -42,6 +44,7 @@ impl PointerAndFocusApp {
             frame_buf: Vec::new(),
             log: Vec::new(),
             pointer_buttons_log: Vec::new(),
+            trackpad_log: Vec::new(),
         }
     }
 }
@@ -75,7 +78,9 @@ impl DesktopApp for PointerAndFocusApp {
                         .with(InteractionEvent::PointerDown)
                         .with(InteractionEvent::PointerUp)
                         .with(InteractionEvent::Focus)
-                        .with(InteractionEvent::Blur),
+                        .with(InteractionEvent::Blur)
+                        .with(InteractionEvent::Magnify)
+                        .with(InteractionEvent::Rotate),
                 );
             tx.edit::<Interaction>(NodeId::new(11, 0))
                 .capture_mode(PointerCaptureMode::OnPrimaryDown)
@@ -129,6 +134,9 @@ impl DesktopApp for PointerAndFocusApp {
                 ) {
                     self.pointer_buttons_log
                         .push((ev.node(), ie, ev.pointer_button(), ev.pointer_buttons()));
+                }
+                if let Some(delta) = ev.trackpad_scale_delta().or_else(|| ev.trackpad_rotation_delta()) {
+                    self.trackpad_log.push((ev.node(), ie, delta, ev.trackpad_phase(), ev.flags()));
                 }
                 handled = true;
             }

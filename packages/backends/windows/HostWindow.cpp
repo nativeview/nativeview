@@ -550,12 +550,21 @@ void NvWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
   ::ScreenToClient(hwnd_, &pt);
   const bool shift_horizontal = !horizontal && ((GET_KEYSTATE_WPARAM(wparam) & MK_SHIFT) != 0);
   const float notches = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / static_cast<float>(WHEEL_DELTA);
+  const uint64_t ts_us = static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL;
+  if (!horizontal && (GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) != 0) {
+    // Ctrl+wheel is a pinch (a Precision Touchpad pinch arrives this way), never a scroll.
+    const auto alive = alive_;
+    (void)host_->wheel_pinch(dip(pt.x), dip(pt.y), notches, win32_modifier_flags(0, false), ts_us);
+    if (alive->load(std::memory_order_acquire) && hwnd_ != nullptr && ::IsWindow(hwnd_)) {
+      (void)::SetTimer(hwnd_, kWheelPinchTimerId, kWheelPinchIdleMs, nullptr);
+    }
+    return;
+  }
   const float step = notches * static_cast<float>(wheel_units(horizontal || shift_horizontal)) * kWheelLineDips;
   // Vertical wheel down (negative) scrolls down (+dy) or right (+dx) when Shift is held;
   // horizontal tilt right (positive WM_MOUSEHWHEEL) scrolls right (+dx).
   const float dx = horizontal ? step : (shift_horizontal ? -step : 0.0f);
   const float dy = (horizontal || shift_horizontal) ? 0.0f : -step;
-  const uint64_t ts_us = static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL;
   const auto alive = alive_;
   (void)host_->wheel_at(dip(pt.x), dip(pt.y), dx, dy, ts_us);
   if (alive->load(std::memory_order_acquire) && hwnd_ != nullptr && ::IsWindow(hwnd_) &&

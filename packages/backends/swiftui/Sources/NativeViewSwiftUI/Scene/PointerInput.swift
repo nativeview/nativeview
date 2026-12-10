@@ -81,6 +81,15 @@ final class NvScenePointerForwarder {
         active.removeAll()
     }
 
+    /// Forwards one OS trackpad sample: `.magnify` (`delta`: scale multiplier) or `.rotate`
+    /// (`delta`: clockwise radians) at `p`, with its `nvTrackpadPhase*` value.
+    @discardableResult
+    func trackpad(_ event: InteractionEventId, at p: CGPoint, delta: Float, phase: UInt32, flags: EventFlags,
+                  timestampUs: UInt64?) -> UInt32 {
+        controller?.dispatchTrackpadRaw(event, x: Float(p.x), y: Float(p.y), delta: delta, phase: phase, flags: flags,
+                                        timestampUs: timestampUs) ?? 0
+    }
+
     @discardableResult
     func scrollWheel(at p: CGPoint, delta: CGVector, timestampUs: UInt64?, ended: Bool) -> Bool {
         guard let controller else { return false }
@@ -156,6 +165,56 @@ extension NvSurfaceController {
         return outcome
     }
 }
+
+extension NvSurfaceController {
+    /// Dispatches one untargeted OS trackpad sample (`pushTrackpadRaw`): the core hit-tests its focal
+    /// point, feeds the installed gesture engine and delivers `Magnify` / `Rotate` to a listening
+    /// hit. Returns the `NV_POINTER_OUTCOME_*` bits (`0` for a sample ingress would reject).
+    @discardableResult
+    public func dispatchTrackpadRaw(
+        _ event: InteractionEventId, x: Float, y: Float, delta: Float, phase: UInt32, flags: EventFlags = [],
+        timestampUs: UInt64? = nil
+    ) -> UInt32 {
+        var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
+        let pushed = batch.pushTrackpadRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event,
+                                           x: x, y: y, delta: delta, phase: phase, flags: flags)
+        let outcome = pushed ? (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0 : 0
+        batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
+        if pushed { pump() }
+        return outcome
+    }
+}
+
+#if os(macOS)
+/// AppKit trackpad gestures as raw `Magnify` / `Rotate` samples.
+enum NvAppKitTrackpad {
+    /// `nvTrackpadPhase*` of an AppKit gesture phase (`nil`: not a sample to forward).
+    static func phase(_ phase: NSEvent.Phase) -> UInt32? {
+        switch phase {
+        case .began: return nvTrackpadPhaseBegan
+        case .changed: return nvTrackpadPhaseChanged
+        case .ended: return nvTrackpadPhaseEnded
+        case .cancelled: return nvTrackpadPhaseCancelled
+        default: return nil
+        }
+    }
+
+    /// `Magnify` multiplier of AppKit `magnification` (additive): `1 + m`, at least `1e-4`; NaN
+    /// stays NaN (refused at ingress).
+    static func scale(magnification m: CGFloat) -> Float {
+        let s = Float(1 + m)
+        return s.isNaN ? s : max(s, 1e-4)
+    }
+
+    /// Clockwise radians of AppKit `rotation` (counter-clockwise degrees).
+    static func radians(rotation degrees: Float) -> Float { -degrees * .pi / 180 }
+
+    /// `MOD_*` flags of AppKit modifier flags (Command is `META`).
+    static func flags(_ m: NSEvent.ModifierFlags) -> EventFlags {
+        .fromModifiers(meta: m.contains(.command), ctrl: m.contains(.control), shift: m.contains(.shift), alt: m.contains(.option))
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder
@@ -290,6 +349,17 @@ struct NvPointerForwardingView: NSViewRepresentable {
         override func otherMouseDown(with e: NSEvent) { forward(e, down: true) }
         override func otherMouseDragged(with e: NSEvent) { forward(e) }
         override func otherMouseUp(with e: NSEvent) { forward(e, ended: true) }
+        override func magnify(with e: NSEvent) { if !forwardTrackpad(e, .magnify, delta: NvAppKitTrackpad.scale(magnification: e.magnification)) { super.magnify(with: e) } }
+        override func rotate(with e: NSEvent) { if !forwardTrackpad(e, .rotate, delta: NvAppKitTrackpad.radians(rotation: e.rotation)) { super.rotate(with: e) } }
+        /// `true` when the core swallowed the sample (modal barrier, claimed or consumed stream).
+        private func forwardTrackpad(_ e: NSEvent, _ event: InteractionEventId, delta: Float) -> Bool {
+            guard let phase = NvAppKitTrackpad.phase(e.phase) else { return false }
+            let p = convert(e.locationInWindow, from: nil)
+            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
+            let outcome = forwarder.trackpad(event, at: CGPoint(x: p.x + origin.x, y: p.y + origin.y), delta: delta, phase: phase,
+                                             flags: NvAppKitTrackpad.flags(e.modifierFlags), timestampUs: tsUs)
+            return (outcome & (NvScenePointerForwarder.keepStreamMask | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER))) != 0
+        }
         override func scrollWheel(with e: NSEvent) {
             let p = convert(e.locationInWindow, from: nil)
             let pt = CGPoint(x: p.x + origin.x, y: p.y + origin.y)

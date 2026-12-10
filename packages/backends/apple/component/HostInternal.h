@@ -44,6 +44,8 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _rawPointerHandledRelease;
   uint64_t _rawReleaseGen;
   uint16_t _mouseButtonsMask;
+  /// Trackpad gestures begun over the surface and not yet ended (bit 0 magnify, bit 1 rotate).
+  uint8_t _trackpadActive;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
@@ -154,10 +156,14 @@ NS_ASSUME_NONNULL_BEGIN
                             buttons:(uint16_t)buttons
                            pressure:(float)pressure
                         timestampUs:(uint64_t)timestampUs;
+/// Dispatches `_rawPointerEvents` to the runtime; `NO` when the runtime refused the batch.
+- (BOOL)_dispatchRawEvents:(uint32_t *)outcome changed:(bool *)changed;
+/// Mirrors a changed scene and drains the emitted events after `_dispatchRawEvents:changed:`.
+- (void)_finishRawDispatch:(bool)changed;
 /// Consumes and returns whether the immediately preceding raw pointer release already targeted a node.
 - (BOOL)_consumeRawPointerRelease;
 #if TARGET_OS_OSX
-/// Forwards one AppKit mouse event through the raw pointer pipeline.
+/// Forwards one AppKit mouse or trackpad gesture event through the raw pointer pipeline.
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;
 #else
 /// Creates the UIKit raw pointer / top-layer touch recognizer bound to this host.

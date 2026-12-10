@@ -289,4 +289,14 @@ bool clip_path_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSi
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
 
+#if TARGET_OS_OSX
+/// `NV_EVENT_FLAG_MOD_*` bits of AppKit modifier flags `m` (Command is `META`).
+[[nodiscard]] inline uint32_t modifier_flags(NSEventModifierFlags m) noexcept {
+  return ((m & NSEventModifierFlagCommand) != 0u ? NV_EVENT_FLAG_MOD_META : 0u) |
+         ((m & NSEventModifierFlagControl) != 0u ? NV_EVENT_FLAG_MOD_CTRL : 0u) |
+         ((m & NSEventModifierFlagShift) != 0u ? NV_EVENT_FLAG_MOD_SHIFT : 0u) |
+         ((m & NSEventModifierFlagOption) != 0u ? NV_EVENT_FLAG_MOD_ALT : 0u);
+}
+#endif
+
 }  // namespace nv::apple

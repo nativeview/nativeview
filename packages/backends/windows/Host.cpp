@@ -351,6 +351,25 @@ bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
   return true;
 }
 
+uint32_t NvWinHost::wheel_pinch(float x, float y, float notches, uint32_t flags, uint64_t timestamp_us) {
+  if (syncing_) return 0u;
+  wheel_pinch_x_ = x;
+  wheel_pinch_y_ = y;
+  const auto alive = alive_;
+  const uint32_t outcome =
+      wheel_pinch_.magnify(*session_, x, y, host::trackpad_scale_from_wheel(notches), flags, timestamp_us);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return outcome;
+}
+
+uint32_t NvWinHost::end_wheel_pinch(uint64_t timestamp_us) {
+  if (syncing_ || !wheel_pinch_.active()) return 0u;
+  const auto alive = alive_;
+  const uint32_t outcome = wheel_pinch_.end(*session_, wheel_pinch_x_, wheel_pinch_y_, false, 0u, timestamp_us);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return outcome;
+}
+
 bool NvWinHost::wheel_at(float x, float y, float dx, float dy, uint64_t timestamp_us) {
   if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
   const WinNodeVisual* hit = tree_.hit_test(x, y);

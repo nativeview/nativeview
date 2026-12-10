@@ -23,18 +23,18 @@ pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/android", 5_759),
-    ("packages/backends/apple", 9_799),
-    ("packages/backends/compose", 3_099),
-    ("packages/backends/flutter", 3_875),
-    ("packages/backends/gtk", 4_253),
+    ("packages/backends/apple", 9_851),
+    ("packages/backends/compose", 3_103),
+    ("packages/backends/flutter", 3_910),
+    ("packages/backends/gtk", 4_292),
     ("packages/backends/headless", 563),
-    ("packages/backends/qt", 7_025),
+    ("packages/backends/qt", 7_082),
     ("packages/backends/skia", 16_894),
-    ("packages/backends/skia-desktop", 10_306),
-    ("packages/backends/swiftui", 6_511),
+    ("packages/backends/skia-desktop", 10_327),
+    ("packages/backends/swiftui", 6_616),
     ("packages/backends/web", 18_271),
     ("packages/backends/web-runtime", 4_739),
-    ("packages/backends/windows", 4_747),
+    ("packages/backends/windows", 4_785),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
@@ -49,7 +49,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 1_357),
     ("hosts/windows-shell", 802),
-    ("packages/core/host-cxx", 13_169),
+    ("packages/core/host-cxx", 13_303),
     ("packages/core/host-dart", 6_591),
     ("packages/core/host-java", 8_308),
     ("packages/core/host-services", 3_870),

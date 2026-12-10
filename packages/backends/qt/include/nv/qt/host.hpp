@@ -9,6 +9,7 @@
 
 #include <nv/host/core_resources.hpp>
 #include <nv/host/session.hpp>
+#include <nv/host/trackpad.hpp>
 #include <nv/host/retained_tree.hpp>
 
 #include <QPointF>
@@ -25,6 +26,7 @@
 #include <utility>
 
 class QKeyEvent;
+class QNativeGestureEvent;
 class QObject;
 class QScreen;
 class QTimer;
@@ -38,6 +40,8 @@ struct MappedQtKey {
   uint32_t key_code = 0u;
 };
 
+/// `NV_EVENT_FLAG_MOD_*` bits of Qt keyboard modifiers `mods`.
+[[nodiscard]] uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept;
 [[nodiscard]] MappedQtKey map_qt_key(const QKeyEvent& event, bool composing = false);
 [[nodiscard]] Qt::CursorShape qt_cursor_shape(uint8_t cursor) noexcept;
 
@@ -147,6 +151,10 @@ class QtHost {
   /// (`HostSession::dispatch_pointer_raw`), re-syncing views; returns `NV_POINTER_OUTCOME_*`.
   uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
                                 uint8_t button = 0u, uint16_t buttons = 0u, uint64_t timestamp_us = 0u);
+  /// One OS trackpad gesture event (`Begin` / `Zoom` / `Rotate` / `EndNativeGesture`) at host point
+  /// `pos` as raw `Magnify` / `Rotate` samples (`host::TrackpadPinch`), re-syncing views; returns
+  /// `NV_POINTER_OUTCOME_*`.
+  uint32_t dispatch_native_gesture(const QNativeGestureEvent& event, QPointF pos);
   /// Routes a wheel delta starting at `node_id` through the core scroll chain (`apply_scroll_chain`),
   /// re-syncing views; returns `true` when any container consumed the delta.
   bool dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags = 0u, uint64_t timestamp_us = 0u);
@@ -314,6 +322,7 @@ class QtHost {
   QTimer* live_paint_timer_ = nullptr;
   QTimer* tick_timer_ = nullptr;
   QObject* motion_filter_ = nullptr;
+  host::TrackpadPinch native_pinch_;  // the native gesture stream in progress
   bool syncing_ = false;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

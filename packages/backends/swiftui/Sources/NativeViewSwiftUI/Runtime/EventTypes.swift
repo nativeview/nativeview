@@ -27,6 +27,8 @@ public enum NvEventKind: UInt8, Sendable, Hashable {
     case gotPointerCapture = 22
     case lostPointerCapture = 23
     case scrollSnap = 24
+    case magnify = 25
+    case rotate = 26
 }
 
 /// Gesture arbitration outcome mirroring `GestureDisposition` in `packages/core/interop`.
@@ -48,6 +50,9 @@ public enum NvEventPayload: Sendable, Equatable {
     case key(key: String, code: String = "", modifiers: UInt8 = 0, keyCode: UInt32 = 0, isComposing: Bool = false)
     case pointer(x: Float, y: Float, modifiers: UInt8 = 0, flags: UInt8 = 0)
     case wheel(deltaX: Float, deltaY: Float, modifiers: UInt8 = 0)
+    /// `magnify` (`delta`: scale multiplier) / `rotate` (`delta`: clockwise radians) at the focal
+    /// point, with its `nvTrackpadPhase*` value.
+    case trackpad(x: Float, y: Float, delta: Float, phase: UInt32, modifiers: UInt8 = 0)
 
     /// Zero-copy view over `.binValue(Data)` payloads encoded in `NvBinValue` format.
     public func withBinValueView<R>(_ body: (NvBinValueView) throws -> R) throws -> R? {
@@ -155,6 +160,16 @@ public extension EventBatchBuilder {
                 pushWheel(surface: s, node: n, timestamp: ts, deltaX: dx, deltaY: dy, flags: flags)
             } else {
                 pushWheel(surface: s, node: n, timestamp: ts, deltaX: 0, deltaY: 0)
+            }
+        case .magnify, .rotate:
+            guard case let .trackpad(x, y, delta, phase, modifiers) = event.payload else { return }
+            let flags = EventFlags(rawValue: UInt32(modifiers) & EventFlags.modMask.rawValue)
+            let id: InteractionEventId = event.kind == .magnify ? .magnify : .rotate
+            if n == 0 {
+                pushTrackpadRaw(surface: s, timestamp: ts, event: id, x: x, y: y, delta: delta, phase: phase, flags: flags)
+            } else {
+                pushTableEvent(table: Key64(nvTableInteraction), surface: s, node: n, timestamp: ts, event: id.rawValue,
+                               flags: flags, p0: x.bitPattern, p1: y.bitPattern, p2: delta.bitPattern, p3: phase)
             }
         case .tableEvent:
             if case let .tableText(table, eventId, text) = event.payload {
@@ -272,6 +287,12 @@ public extension EventBatchReader {
                 payload = .wheel(
                     deltaX: rec.deltaX,
                     deltaY: rec.deltaY,
+                    modifiers: UInt8(rec.flags.rawValue & EventFlags.modMask.rawValue)
+                )
+            case .magnify, .rotate:
+                kind = id == .magnify ? .magnify : .rotate
+                payload = .trackpad(
+                    x: rec.x, y: rec.y, delta: rec.width, phase: rec.p3,
                     modifiers: UInt8(rec.flags.rawValue & EventFlags.modMask.rawValue)
                 )
             }

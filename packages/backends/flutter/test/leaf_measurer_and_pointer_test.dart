@@ -483,4 +483,30 @@ void main() {
     expect(inputFocus.hasPrimaryFocus, isTrue,
         reason: 'non-hit pass-through overlay must not steal primary focus from underlying TextInput');
   });
+
+  testWidgets('a trackpad pan/zoom becomes raw magnify / rotate samples at the focal point', (tester) async {
+    final c = _FakePointerController(_buildScene(), hitResolver: (_) => 0);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(width: 400, height: 200, child: NvCanvasView(controller: c)),
+    ));
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await gesture.panZoomStart(const Offset(100, 50));
+    await gesture.panZoomUpdate(const Offset(100, 50), pan: const Offset(0, 10));  // a scroll: no sample
+    await gesture.panZoomUpdate(const Offset(100, 50), scale: 1.5);
+    await gesture.panZoomUpdate(const Offset(100, 50), scale: 3, rotation: 0.25);
+    await gesture.panZoomEnd();
+    await tester.pump();
+    final samples = c.rawPointers
+        .where((e) => e.interaction == NvInteractionEvent.magnify || e.interaction == NvInteractionEvent.rotate)
+        .map((e) => (e.interaction, e.trackpadPhase, e.delta, e.x, e.y))
+        .toList();
+    expect(samples, [
+      (NvInteractionEvent.magnify, NvTrackpadPhase.began, 1.5, 100, 50),
+      (NvInteractionEvent.magnify, NvTrackpadPhase.changed, 2, 100, 50),
+      (NvInteractionEvent.rotate, NvTrackpadPhase.began, 0.25, 100, 50),
+      (NvInteractionEvent.magnify, NvTrackpadPhase.ended, 1, 100, 50),
+      (NvInteractionEvent.rotate, NvTrackpadPhase.ended, 0, 100, 50),
+    ]);
+  });
 }

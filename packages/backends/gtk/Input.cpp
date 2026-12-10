@@ -26,13 +26,19 @@ bool is_view_focusable(const GtkNodeView& v, const std::vector<uint8_t>& facts) 
 
 namespace gtk_internal {
 
+uint32_t gdk_modifier_flags(GdkModifierType state) noexcept {
+  uint32_t flags = 0u;
+  if ((state & (GDK_META_MASK | GDK_SUPER_MASK)) != 0) flags |= NV_EVENT_FLAG_MOD_META;
+  if ((state & GDK_CONTROL_MASK) != 0) flags |= NV_EVENT_FLAG_MOD_CTRL;
+  if ((state & GDK_SHIFT_MASK) != 0) flags |= NV_EVENT_FLAG_MOD_SHIFT;
+  if ((state & GDK_ALT_MASK) != 0) flags |= NV_EVENT_FLAG_MOD_ALT;
+  return flags;
+}
+
 MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state) {
   MappedKey out;
   out.key_code = keycode;
-  if ((state & (GDK_META_MASK | GDK_SUPER_MASK)) != 0) out.flags |= NV_EVENT_FLAG_MOD_META;
-  if ((state & GDK_CONTROL_MASK) != 0) out.flags |= NV_EVENT_FLAG_MOD_CTRL;
-  if ((state & GDK_SHIFT_MASK) != 0) out.flags |= NV_EVENT_FLAG_MOD_SHIFT;
-  if ((state & GDK_ALT_MASK) != 0) out.flags |= NV_EVENT_FLAG_MOD_ALT;
+  out.flags = gdk_modifier_flags(state);
 
   switch (keyval) {
     case GDK_KEY_Tab:
