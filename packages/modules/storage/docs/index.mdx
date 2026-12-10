@@ -1,0 +1,86 @@
+---
+title: "Storage (nativeview-storage)"
+description: "Embedded crash-safe binary key-value store with atomic write batches, ordered prefix scans, log compaction, and cross-platform host backends."
+order: 0
+---
+
+# Storage (`nativeview-storage`)
+
+`nativeview-storage` is a standalone, pure-Rust binary key-value store for persistent application state, offline caches, and structured local records. It stores each namespace in an append-only write-ahead log (WAL) with per-record checksums, automatic torn-tail recovery on reopen, atomic multi-key write batches, lexicographical prefix scans, and explicit log compaction.
+
+<Callout kind="info" title="Storing credentials or secrets?">
+`nativeview-storage` stores unencrypted application data on disk or in browser `localStorage`. For passwords, OAuth tokens, API keys, or encryption keys, use `nativeview-secure-store`, which delegates to the OS Keychain, Android Keystore, or Windows Credential Manager. For large user-visible files, use `nativeview-filesystem`.
+</Callout>
+
+## 10-Second Quickstart
+
+```rust
+use nativeview_storage::{KvStore, StorageWriteOp};
+
+let mut store = KvStore::in_memory();
+
+// Single-key write and read
+store.put(b"settings:theme", b"dark")?;
+assert_eq!(store.get(b"settings:theme")?.as_deref(), Some(b"dark".as_slice()));
+
+// Atomic multi-key batch
+store.commit_batch(&[
+    StorageWriteOp::Put {
+        key: b"user:01".to_vec(),
+        value: b"alice".to_vec(),
+    },
+    StorageWriteOp::Put {
+        key: b"user:02".to_vec(),
+        value: b"bob".to_vec(),
+    },
+])?;
+
+// Ordered prefix scan
+let users = store.scan_prefix(b"user:", 10);
+assert_eq!(users.len(), 2);
+assert_eq!(users[0].key, b"user:01");
+assert_eq!(users[1].key, b"user:02");
+# Ok::<(), nativeview_storage::StorageError>(())
+```
+
+To persist to disk on desktop or mobile, replace `KvStore::in_memory()` with `KvStore::open("data/app.nv-wal")?` or manage multiple namespaces concurrently with `NativeStorage::with_root_dir("data")`.
+
+## Key Capabilities
+
+- **Crash-safe persistence:** Every `put`, `delete`, and `commit_batch` appends a checksummed frame and syncs to disk. Incomplete writes from a crash or power loss at the end of the file are truncated automatically on reopen, while mid-log corruption is reported as `StorageError::Corrupt`.
+- **Atomic write batches:** `commit_batch` validates every operation up front and commits all puts and deletes in a single synced frame.
+- **Ordered prefix scans:** `scan_prefix` returns matching entries in lexicographical byte order with a caller-specified limit.
+- **On-demand compaction:** `compact` rewrites only live keys into a temporary file, syncs it, and atomically replaces the log to reclaim space from overwrites and deletes.
+- **Thread-safe `StorageBackend` trait:** Write application logic once against `StorageBackend`, then swap `NativeStorage` (disk WAL), `BrowserStorage` (`window.localStorage`), and `MemoryStorage` (tests) without changing call sites.
+
+## Supported Platforms
+
+| Platform | Backend / Crate | Persistence Mechanism |
+| :--- | :--- | :--- |
+| **iOS & macOS** | `nativeview-storage` (`NativeStorage`) / `NativeViewStorageApple` | Append-only `.nv-wal` file on disk, or Swift `AppleStorageHost` (`UserDefaults(suiteName:)`) |
+| **Android** | `nativeview-storage` (`NativeStorage`) / `io.github.nativeview.storage` | Append-only `.nv-wal` file on disk, or Kotlin `AndroidStorageHost` (`SharedPreferences`) |
+| **Windows & Linux** | `nativeview-storage` (`NativeStorage` / `KvStore`) | Append-only `.nv-wal` file on disk with per-commit `sync_data()` |
+| **Web (WASM)** | `nativeview-storage-web` (`BrowserStorage`) | Browser `window.localStorage` with hex-encoded keys and base64 values |
+| **Flutter / Dart** | `nativeview_storage_dart` | Direct-FFI client over Rust WAL (`ffi.dart`) and pure-Dart `InMemoryStorageStore` (`web.dart`) |
+| **C++20** | `<nv/storage/StorageHybridSpec.generated.hpp>` | `nv::hybrid::StorageDirectClient` and `StorageBatch` over Rust WAL |
+| **Headless / Tests** | `MemoryStorage` / `KvStore::in_memory()` | Deterministic in-memory WAL with zero filesystem I/O |
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="/modules/storage/getting-started"
+    description="Add the dependency, open persistent or namespaced stores, understand key and namespace limits, and handle StorageError variants."
+  />
+  <Card
+    title="Batches, Scans & Compaction"
+    href="/modules/storage/batches-scans-and-compaction"
+    description="Commit atomic multi-key updates, query hierarchical keys with scan_prefix, handle crash recovery, and reclaim disk space with compact."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/storage/testing-and-platforms"
+    description="Write parallel headless tests with MemoryStorage, configure desktop, mobile, and browser localStorage backends, and troubleshoot common errors."
+  />
+</Cards>
