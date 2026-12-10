@@ -90,7 +90,7 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 98);
+    assert_eq!(core.consts.len(), 101);
     assert!(core
         .consts
         .iter()
@@ -140,8 +140,8 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 17);
-    assert_eq!(core.records.len(), 26);
+    assert_eq!(core.enums.len(), 18);
+    assert_eq!(core.records.len(), 27);
     assert!(core.consts.iter().any(|c| c.name == "NV_TABLE_GESTURE"));
     assert!(core
         .enums
@@ -155,6 +155,14 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .records
         .iter()
         .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvPanExt" && s.size == 16)));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvGestureTouch" && s.size == 16)));
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvGestureTouchPhase" && e.repr == "u8" && e.variants.len() == 5));
     assert_eq!(core.vtables.len(), 7);
     assert!(core.records.iter().any(|r| matches!(
         r,
