@@ -204,15 +204,12 @@ impl CoordMapper {
             return v0.saturating_add(local).min(max_vis);
         }
 
-        let visual = if clamped_log < l0 {
-            Px16Sum(scale_u64(clamped_log.raw(), l0.raw(), v0.raw()))
+        let visual = if max_vis.raw() <= 1 {
+            Px16Sum::ZERO
         } else {
-            let dl = clamped_log.saturating_sub(l1).raw();
-            let log_rem = max_log.saturating_sub(l1).raw();
-            let vis_rem = max_vis.saturating_sub(v1).raw();
-            v1.saturating_add(Px16Sum(scale_u64(dl, log_rem, vis_rem)))
-        }
-        .min(max_vis);
+            let prop = scale_u64(clamped_log.raw(), max_log.raw(), max_vis.raw());
+            Px16Sum(prop.clamp(1, max_vis.raw() - 1))
+        };
 
         self.recenter_page(clamped_log, visual);
         visual
@@ -244,10 +241,20 @@ impl CoordMapper {
         let max_log = self.max_logical_scroll();
         let span = self.effective_page_span(max_vis).min(max_log);
         let half = Px16Sum(span.raw() / 2);
-        let max_back = logical.min(visual);
-        let max_fwd = max_log
-            .saturating_sub(logical)
-            .min(max_vis.saturating_sub(visual));
+        // Keep interior pages strictly away from visual `0` and `max_vis` unless anchored at the
+        // exact logical endpoint so `visual_to_logical(logical_to_visual(l)) == l` everywhere.
+        let vis_back_cap = if logical == Px16Sum::ZERO {
+            visual
+        } else {
+            visual.saturating_sub(Px16Sum(1))
+        };
+        let vis_fwd_cap = if logical == max_log {
+            max_vis.saturating_sub(visual)
+        } else {
+            max_vis.saturating_sub(visual).saturating_sub(Px16Sum(1))
+        };
+        let max_back = logical.min(vis_back_cap);
+        let max_fwd = max_log.saturating_sub(logical).min(vis_fwd_cap);
         let mut back = half.min(max_back);
         let fwd = span.saturating_sub(back).min(max_fwd);
         let leftover = span.saturating_sub(back.saturating_add(fwd));

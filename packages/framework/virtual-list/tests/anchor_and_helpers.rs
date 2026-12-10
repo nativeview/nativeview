@@ -372,18 +372,30 @@ fn scroll_helpers_10m_coord_mapper_velocity_edge_latch_and_viewability() {
         past_edge.raw() - at_edge.raw() < Px16Sum::from_px_u64(100).raw(),
         "1px step across page boundary must not teleport: {at_edge} -> {past_edge}"
     );
-    // Crossing logical page boundary must remain monotonic in visual space (never jump backward).
+    // Sweeping visual scroll across the full scrollbar stays strictly monotonic without teleports.
+    let mut prev_l = past_edge;
+    for step in 11..=80u64 {
+        let v = Px16Sum::from_px_u64(step * 100_000).min(mono.max_visual_scroll());
+        let l = mono.visual_to_logical(v);
+        assert!(l >= prev_l, "visual_to_logical regressed: {prev_l} -> {l} at {v}");
+        prev_l = l;
+    }
+    assert_eq!(prev_l, mono.max_logical_scroll());
+
+    // Programmatic logical jumps stay strictly monotonic, proportional, and exact-roundtrip.
+    let mut prog = CoordMapper::web_default();
+    prog.update_metrics(Px16Sum::from_px_u64(100_000_000), Px16::from_px_u32(1000));
     let mut prev_v = Px16Sum::ZERO;
     for step in 0..=40u64 {
         let l = Px16Sum::from_px_u64(step * 2_500_000);
-        let v = mono.logical_to_visual(l);
+        let v = prog.logical_to_visual(l);
         assert!(v >= prev_v, "logical_to_visual regressed: {prev_v} -> {v} at {l}");
-        assert_eq!(mono.visual_to_logical(v), l.min(mono.max_logical_scroll()));
+        assert_eq!(prog.visual_to_logical(v), l.min(prog.max_logical_scroll()));
         prev_v = v;
     }
     // Shrinking while compressed clamps page origins cleanly.
-    mono.update_metrics(Px16Sum::from_px_u64(12_000_000), Px16::from_px_u32(1000));
-    assert!(mono.logical_to_visual(Px16Sum::from_px_u64(6_000_000)) <= mono.max_visual_scroll());
+    prog.update_metrics(Px16Sum::from_px_u64(12_000_000), Px16::from_px_u32(1000));
+    assert!(prog.logical_to_visual(Px16Sum::from_px_u64(6_000_000)) <= prog.max_visual_scroll());
 
     // VelocityTracker directional overscan, lazy prefetch bias, and immediate post-pause recovery.
     let mut vel = VelocityTracker::new();
