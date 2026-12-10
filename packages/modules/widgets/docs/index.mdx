@@ -1,0 +1,130 @@
+---
+title: "Widgets (nativeview-widgets)"
+description: "Cross-platform home-screen widgets, lock-screen accessories, and Live Activities for Native View Engine: timelines, interactive actions, crash-safe outbox state, and scene publishing."
+order: 0
+---
+
+# Widgets (`nativeview-widgets`)
+
+`nativeview-widgets` provides the core runtime for home-screen widgets, lock-screen accessories, and Live Activities across iOS, macOS, Android, and Windows 11, with browser/SSR preview support via `nativeview-widgets-web`. You define your domain state and interactive actions once in Rust, render widget scenes through `WidgetProducer` (or `view!` components via `nativeview-widgets-view`), and share state safely between your main app and short-lived OS widget extensions.
+
+<Callout type="info">
+For alert banners, scheduled reminders, or remote push notifications, use [`nativeview-notifications`](/modules/notifications). For authoring widget UI with `view!` components and `TypedStyle`, pair this crate with `nativeview-widgets-view`.
+</Callout>
+
+## Quickstart
+
+Add `nativeview-widgets` and `nativeview-codec` to `Cargo.toml`, define a `WidgetDomain` with a `#[widget_action]`, and dispatch + fold an interactive op through `WidgetActionRouter` and `WidgetOutboxStore`:
+
+```rust
+use nativeview_codec::NvCodec;
+use nativeview_widgets::{
+    widget_action, WidgetActionBinding, WidgetActionRequest, WidgetActionRouter, WidgetDomain,
+    WidgetOutboxStore,
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+struct CounterDomain {
+    count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+enum CounterOp {
+    Add(u32),
+}
+
+impl WidgetDomain for CounterDomain {
+    type Op = CounterOp;
+
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            CounterOp::Add(delta) => self.count = self.count.saturating_add(*delta),
+        }
+    }
+}
+
+#[widget_action(name = "docs.v1.counter_add", reload = "counter")]
+fn add_count(delta: u32) -> CounterOp {
+    CounterOp::Add(delta)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("nv-widgets-quick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let router = WidgetActionRouter::builder()
+        .action::<CounterDomain>(add_count::descriptor())
+        .build()?;
+
+    let call = add_count(3);
+    let spec = call.spec();
+    let req = WidgetActionRequest {
+        action_id: spec.action_id,
+        schema_hash: spec.schema_hash,
+        payload: call.payload_bytes().to_vec(),
+        toggle_value: None,
+        now_ns: 1_700_000_000_000_000_000,
+    };
+
+    router.dispatch(&dir, &req)?;
+
+    let folded = WidgetOutboxStore::new(&dir).fold_state::<CounterDomain>(req.now_ns)?;
+    assert_eq!(folded.domain.count, 3);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+## What You Can Build
+
+- **Shared domain state & lock-free outbox (`WidgetDomain`, `WidgetOutboxStore`)**: Persist canonical state snapshots in `widget-state.nv` and append checksummed `outbox/*.nv-op` files ordered by a monotonic 16-byte Hybrid Logical Clock `OpId`, avoiding cross-process file locks on iOS App Groups.
+- **Interactive local & async HTTP actions (`#[widget_action]`, `#[widget_rpc]`, `WidgetActionRouter`)**: Handle button taps and `Switch` toggles directly from widgets, including optimistic RPC updates with automatic TTL expiration and rollback on failure.
+- **Timelines & scoped rendering (`WidgetProducer`, `WidgetBatchSession`, `WidgetScenePublisher`)**: Serve scheduled `WidgetTimelineMeta` entries, user-selectable `WidgetConfigOption` pickers, and budget-validated widget scenes (depth `<= 8`, live nodes `<= 64`, inline SVG `<= 2 KiB`, no inline raw bitmaps).
+- **Live Activities & host control (`DirectWidgetsHostClient`, `LiveActivityStartRequest`)**: Reload OS widget timelines, list active pinned widgets, resolve the shared container directory, and manage Live Activities on iOS ActivityKit and Android 16+ Live Updates.
+- **Persistent worker & headless testing (`WidgetLocalWorker`, `OwnedWidgetFrame`)**: Reuse warm rendering sessions on long-lived Android/Windows hosts, or test timelines, actions, and scene budgets directly in `cargo test` without simulators.
+
+## Supported Platforms
+
+Every OS host implements the shared scene contract and reports unsupported operations explicitly with `NvModStatus::Unsupported`.
+
+| Capability | iOS | macOS | Android | Windows 11 | Web (Preview) | Linux / Headless |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Home / desktop widgets | WidgetKit `.appex` (SwiftUI) | WidgetKit `.appex` (SwiftUI) | `AppWidgetProvider` (`RemoteViews`, zero-AndroidX) | MSIX `IWidgetProvider` (Adaptive Cards 1.5) | DOM & SSR preview (`nativeview-widgets-web`) | Headless `cargo test` (`WidgetScenePublisher`, `NvWidgetBatch`) |
+| Lock-screen accessories | Circular, Rectangular, Inline | No | No | No | Preview frames | Unit tests |
+| Live Activities / Live Updates | ActivityKit (Lock Screen + 7 Dynamic Island slots) | `Unsupported` | Android 16+ `Notification.ProgressStyle` (API 24–35 progress fallback) | `Unsupported` | Preview frames | Unit tests |
+| Interactive buttons & toggles | `AppIntent` (`Button` / `Toggle`) | `AppIntent` (`Button` / `Toggle`) | `BroadcastReceiver` (`PendingIntent`) | `IWidgetProvider::OnActionInvoked` | DOM `data-nv-*` attributes | `WidgetActionRouter::dispatch` |
+| Shared container & outbox | App Group (`CLASS_C` file protection) | App Group / Application Support | `filesDir/nativeview-widgets` | MSIX `ApplicationData::LocalFolder` | N/A | Local temp/app dir |
+| Host control (`WidgetsHost`) | `AppleWidgetsHost` (`WidgetCenter` + ActivityKit) | `AppleWidgetsHost` (`WidgetCenter`) | `NvWidgetsHost` (`AppWidgetManager` + `NvLiveUpdateManager`) | `WindowsWidgetsHost` (`WidgetManager`) | N/A | Custom/mock host |
+
+**Dart & Flutter** apps can link `package:nativeview_widgets_dart` for native host registration (`WidgetsHostHostRegistration`, `HybridWidgetsHostHost`) and generated `WidgetStyleTable`/`WidgetActionTable` mirrors, or import `package:nativeview_widgets_dart/web.dart` on Web for pure-Dart types and wire codecs without `dart:ffi`.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Domain State & Outbox"
+    href="/modules/widgets/domain-and-outbox"
+    description="Define WidgetDomain, fold state statelessly in extensions, and drain outbox ops safely in the main app."
+  />
+  <Card
+    title="Interactive Actions & RPC"
+    href="/modules/widgets/actions-and-rpc"
+    description="Declare #[widget_action] and #[widget_rpc] handlers, toggle bindings, optimistic updates, and WidgetActionRouter."
+  />
+  <Card
+    title="Producers, Timelines & Budgets"
+    href="/modules/widgets/producers-and-timelines"
+    description="Build WidgetProducer timelines, view! widgets with WidgetStyle, scene budgets, and WidgetLocalWorker."
+  />
+  <Card
+    title="Live Activities & Host Control"
+    href="/modules/widgets/live-activities"
+    description="Use DirectWidgetsHostClient, LiveActivitySummary, the 2,400 B payload cap, and OS host setup."
+  />
+  <Card
+    title="Testing, Studio Preview & C ABI"
+    href="/modules/widgets/testing-and-ffi"
+    description="Test widgets headlessly, preview in browser/SSR with nativeview-widgets-web, and integrate the C ABI."
+  />
+</Cards>

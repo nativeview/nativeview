@@ -1,0 +1,140 @@
+---
+title: "Live Activities & Host Control"
+description: "Reload timelines, enumerate active widgets, locate the shared container, and drive iOS ActivityKit and Android 16+ Live Updates via WidgetsHost."
+order: 4
+---
+
+# Live Activities & Host Control
+
+Your main app communicates with the operating system's widget control plane through the `WidgetsHost` capability (`DirectWidgetsHostClient` in Rust, generated from `nativeview_widgets::spec`). Stateless OS widget extensions do not link `WidgetsHost`; they only expose the provider C ABI.
+
+## App-Side `WidgetsHost` Operations
+
+| Method | Purpose |
+| :--- | :--- |
+| `reload_timelines(kind: Option<String>)` | Ask the OS to refresh one widget `kind`, or all kinds when `None`. |
+| `active_widgets()` | Enumerate currently pinned/configured widgets as `Vec<ActiveWidgetInfo>` (`kind`, `family`, `instance_id`, `config_id`). |
+| `shared_container_dir()` | Resolve the OS shared container path holding `widget-state.nv` and `outbox/`. |
+| `start_live_activity(req)` | Start a Live Activity and return the host-assigned `activity_id`. |
+| `update_live_activity(req)` | Push a new content revision and compact state payload to an active Live Activity. |
+| `end_live_activity(req)` | End a Live Activity with a final state and `LiveActivityDismissalPolicy`. |
+
+Host events emitted back to subscribers:
+
+- `widgets_changed()` — The set of pinned or configured widgets changed.
+- `live_activity_push_token(activity_id, token_hex)` — ActivityKit issued or rotated a per-activity APNs push token.
+- `live_activity_push_to_start_token(token_hex)` — ActivityKit issued or rotated an iOS 17.2+ push-to-start APNs token.
+
+## The `2,400 B` State Payload Limit
+
+Apple enforces a hard `4,096 B` APNs JSON payload limit for remote Live Activity updates. Because Base64 expands binary data by 4/3x (`2,400 B` -> `3,200 B`), `nativeview-widgets` enforces `MAX_LIVE_ACTIVITY_STATE_BYTES = 2_400` so room remains for APNs `aps`, `attributes`, and `alert` headers.
+
+Always validate your encoded state bytes with `validate_live_activity_state_bytes` before calling `start_live_activity`, `update_live_activity`, or `end_live_activity`:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_codec::{NvCodec, NvEncode};
+use nativeview_widgets::{
+    validate_live_activity_state_bytes, LiveActivityDismissalPolicy, LiveActivityEndRequest,
+    LiveActivitySegment, LiveActivityStartRequest, LiveActivitySummary, LiveActivityUpdateRequest,
+    MAX_LIVE_ACTIVITY_STATE_BYTES,
+};
+
+#[derive(Debug, Clone, NvCodec)]
+struct DeliveryState {
+    eta_minutes: u16,
+    progress_pct: u8,
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let state = DeliveryState {
+        eta_minutes: 12,
+        progress_pct: 65,
+    };
+    let state_bytes = state.encode_to_vec()?;
+    validate_live_activity_state_bytes(&state_bytes).map_err(|s| format!("status: {s:?}"))?;
+    assert!(state_bytes.len() <= MAX_LIVE_ACTIVITY_STATE_BYTES);
+
+    let summary = LiveActivitySummary {
+        title: "Order arriving soon".to_owned(),
+        subtitle: Some("12 min away".to_owned()),
+        short_critical_text: Some("12m".to_owned()),
+        progress: Some(0.65),
+        accent_rgba: Some(0x2563_EBFF),
+        segments: vec![
+            LiveActivitySegment {
+                length: 65,
+                color_rgba: 0x2563_EBFF,
+            },
+            LiveActivitySegment {
+                length: 35,
+                color_rgba: 0xCBD5_E1FF,
+            },
+        ],
+    };
+
+    let start_req = LiveActivityStartRequest {
+        kind: "delivery".to_owned(),
+        instance_id: "order-42".to_owned(),
+        rev: 1,
+        state_bytes: state_bytes.clone(),
+        stale_date_epoch_s: Some(1_700_003_600),
+        relevance_score: 90.0,
+        summary: Some(summary.clone()),
+    };
+    assert_eq!(start_req.rev, 1);
+
+    let update_req = LiveActivityUpdateRequest {
+        activity_id: "host-activity-1".to_owned(),
+        rev: 2,
+        state_bytes: state_bytes.clone(),
+        stale_date_epoch_s: Some(1_700_003_600),
+        relevance_score: 95.0,
+        summary: Some(summary),
+    };
+    assert_eq!(update_req.rev, 2);
+
+    let end_req = LiveActivityEndRequest {
+        activity_id: "host-activity-1".to_owned(),
+        final_rev: 3,
+        final_state_bytes: state_bytes,
+        dismissal_policy: LiveActivityDismissalPolicy::AfterDate,
+        dismiss_after_epoch_s: Some(1_700_004_200),
+        summary: None,
+    };
+    assert_eq!(end_req.dismissal_policy, LiveActivityDismissalPolicy::AfterDate);
+
+    // Oversized payloads are rejected with NvModStatus::InvalidArg.
+    let too_big = vec![0u8; MAX_LIVE_ACTIVITY_STATE_BYTES + 1];
+    assert_eq!(
+        validate_live_activity_state_bytes(&too_big),
+        Err(NvModStatus::InvalidArg)
+    );
+    Ok(())
+}
+```
+
+## Cross-Platform Live Activity Behavior
+
+<Tabs items={["iOS / macOS", "Android", "Windows 11", "Web"]}>
+  <Tab value="iOS / macOS">
+    Configure `AppleWidgetsHost` with `NvWidgetsHostConfig(appGroupIdentifier: "group.com.example.app")` so both the main app and the WidgetKit `.appex` resolve the same shared container directory. On iOS, `start_live_activity`, `update_live_activity`, and `end_live_activity` drive ActivityKit (`NvLiveActivityAttributes`) and render Lock Screen + all 7 Dynamic Island slots via your widget producer. On macOS, `WidgetCenter` timeline methods are supported while Live Activity calls return `NvModStatus::Unsupported`.
+  </Tab>
+  <Tab value="Android">
+    Call `NvWidgetsHost.register(context)` on startup. Home-screen widgets use `NvAppWidgetProvider` (`RemoteViews`, zero-AndroidX) and `filesDir/nativeview-widgets`. Live Activity requests populate `NvLiveUpdateManager`: on Android 16+ (API 36+) it posts promoted ongoing `Notification.ProgressStyle` Live Updates using `LiveActivitySummary` (`title`, `subtitle`, `short_critical_text`, `progress`, `segments`); on API 24–35 it falls back to standard ongoing progress notifications without loading API 36 classes.
+  </Tab>
+  <Tab value="Windows 11">
+    Packaged MSIX apps register `WindowsWidgetsHost` backed by `WidgetManager::GetDefault()`, `WidgetProviderCore`, and `ApplicationData::Current().LocalFolder()`. Widgets render to Adaptive Cards 1.5 JSON. Live Activity calls return `NvModStatus::Unsupported`.
+  </Tab>
+  <Tab value="Web">
+    Browsers do not expose OS home-screen widgets or Live Activities. Gate any browser-only preview studio setup with `#[cfg(target_arch = "wasm32")]` and use `nativeview-widgets-web` (`WidgetPreviewSurface` / `WidgetPreviewSsr`) to preview all 15 `WidgetFamily` slots in DOM or SSR.
+  </Tab>
+</Tabs>
+
+## Dismissal Policies
+
+`LiveActivityDismissalPolicy` controls how long an ended Live Activity remains visible on the Lock Screen:
+
+- `LiveActivityDismissalPolicy::Default` — Platform default retention (up to ~4 hours on iOS Lock Screen).
+- `LiveActivityDismissalPolicy::Immediate` — Remove from the Lock Screen and Dynamic Island immediately.
+- `LiveActivityDismissalPolicy::AfterDate` — Remove at or after `dismiss_after_epoch_s`.

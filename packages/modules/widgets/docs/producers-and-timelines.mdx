@@ -1,0 +1,212 @@
+---
+title: "Producers, Timelines & Budgets"
+description: "Implement WidgetProducer timelines, author view! widgets with WidgetStyle, stay within cross-platform scene budgets, and reuse sessions with WidgetLocalWorker."
+order: 3
+---
+
+# Producers, Timelines & Budgets
+
+OS hosts request widget content in two phases:
+
+1. **Timeline query (`WidgetProducer::get_timeline`)** — Returns a `WidgetTimelineMeta` containing one or more `WidgetTimelineEntry { effective_epoch_s, relevance_score, state_bytes }` snapshots plus a `WidgetReloadPolicy` (`AtEnd`, `AfterEpochS(epoch_s)`, or `Never`).
+2. **Scoped batch render (`WidgetProducer::begin_batch`)** — Opens a thread-confined `WidgetBatchSession` on the calling thread and renders each timeline entry in sequence, reusing the same `NodeStore` (and reactive surface in `nativeview-widgets-view`) across entries before dropping on the same thread.
+
+## Widget Families
+
+Every timeline query and render entry receives a `WidgetFamily`:
+
+| Group | `WidgetFamily` variants |
+| :--- | :--- |
+| Home / Desktop | `SystemSmall`, `SystemMedium`, `SystemLarge`, `SystemExtraLarge` |
+| Lock Screen Accessories | `AccessoryCircular`, `AccessoryRectangular`, `AccessoryInline` |
+| Live Activity (Lock Screen) | `LiveActivityLockScreen` |
+| Live Activity (Dynamic Island) | `LiveActivityDynamicIslandCompactLeading`, `LiveActivityDynamicIslandCompactTrailing`, `LiveActivityDynamicIslandMinimal`, `LiveActivityDynamicIslandExpandedLeading`, `LiveActivityDynamicIslandExpandedTrailing`, `LiveActivityDynamicIslandExpandedCenter`, `LiveActivityDynamicIslandExpandedBottom` |
+
+## Implementing a `WidgetProducer`
+
+For low-level or custom `NodeStore` producers, implement `WidgetProducer` (`Send + Sync`) and `WidgetBatchSession` (`!Send` allowed), and publish frames through `WidgetScenePublisher`:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_widgets::{
+    register_widget_tables, WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily,
+    WidgetProducer, WidgetReloadPolicy, WidgetScenePublisher, WidgetStyleValue,
+    WidgetTimelineEntry, WidgetTimelineMeta,
+};
+
+struct MinimalSession {
+    store: NodeStore,
+    changes: ChangeSet,
+}
+
+impl WidgetBatchSession for MinimalSession {
+    fn render_entry(&mut self, _input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
+        register_widget_tables();
+        self.store = NodeStore::new();
+        let style = WidgetStyleValue::default()
+            .container_relative_shape(true)
+            .monospaced_digit(true)
+            .node_key_str("root-card");
+
+        let mut tx = self.store.tx();
+        let card = tx.create();
+        tx.set_children(NodeId::ROOT, &[card]);
+        style.write(&mut tx, card);
+        tx.commit_into(&mut self.changes);
+        Ok(&self.store)
+    }
+
+    fn current_store(&self) -> Option<&NodeStore> {
+        Some(&self.store)
+    }
+}
+
+struct MinimalProducer;
+
+impl WidgetProducer for MinimalProducer {
+    fn get_timeline(
+        &self,
+        kind: &str,
+        _family: WidgetFamily,
+        _config: &[u8],
+    ) -> Result<WidgetTimelineMeta, WidgetError> {
+        if kind != "clock" {
+            return Err(WidgetError::UnknownKind(kind.to_owned()));
+        }
+        Ok(WidgetTimelineMeta {
+            entries: vec![WidgetTimelineEntry {
+                effective_epoch_s: 1_700_000_000,
+                relevance_score: 1.0,
+                state_bytes: Vec::new(),
+            }],
+            reload_policy: WidgetReloadPolicy::AfterEpochS(1_700_000_900),
+        })
+    }
+
+    fn begin_batch(
+        &self,
+        kind: &str,
+        _family: WidgetFamily,
+        _config: &[u8],
+    ) -> Result<Box<dyn WidgetBatchSession>, WidgetError> {
+        if kind != "clock" {
+            return Err(WidgetError::UnknownKind(kind.to_owned()));
+        }
+        Ok(Box::new(MinimalSession {
+            store: NodeStore::new(),
+            changes: ChangeSet::default(),
+        }))
+    }
+}
+
+fn main() -> Result<(), WidgetError> {
+    let producer = MinimalProducer;
+    let meta = producer.get_timeline("clock", WidgetFamily::SystemSmall, &[])?;
+    let mut session = producer.begin_batch("clock", WidgetFamily::SystemSmall, &[])?;
+    let mut publisher = WidgetScenePublisher::new();
+
+    for entry in &meta.entries {
+        let store = session.render_entry(&WidgetEntryInput {
+            kind: "clock",
+            family: WidgetFamily::SystemSmall,
+            config: &[],
+            effective_epoch_s: entry.effective_epoch_s,
+            state_bytes: &entry.state_bytes,
+        })?;
+        let scene = publisher.publish(store)?;
+        assert!(scene.node_capacity >= 2);
+    }
+    Ok(())
+}
+```
+
+## Authoring Widgets with `nativeview-widgets-view`
+
+When building widget UI with `view!` components, use `ViewWidgetProducer::builder()` and read the current entry reactively with `use_widget_entry()`:
+
+```rust,ignore
+use nativeview_abi::FlexAlign;
+use nativeview_reactive::Memo;
+use nativeview_style::TypedStyle;
+use nativeview_ui::Card;
+use nativeview_view::{component, view, ModifierList, View};
+use nativeview_widgets::{WidgetConfigOption, WidgetFamily, WidgetTimelineMeta};
+use nativeview_widgets_view::{
+    use_widget_entry, widget_style, widget_style_modifier, ViewWidgetProducer,
+};
+
+#[component]
+fn StatusWidget() -> impl View {
+    let entry = use_widget_entry();
+    let is_small = Memo::new(move || entry.with(|e| e.family == WidgetFamily::SystemSmall));
+
+    view! {
+        Card(
+            with: ModifierList::new().with(widget_style_modifier(
+                widget_style()
+                    .container_relative_shape()
+                    .monospaced_digit()
+                    .privacy_sensitive()
+                    .into_value(),
+            )),
+            nv_style: move || {
+                TypedStyle::new()
+                    .flex_col()
+                    .align_items(FlexAlign::Start)
+                    .padding(if is_small.get() { 10.0 } else { 14.0 })
+                    .width_pct(100.0)
+                    .height_pct(100.0)
+            },
+        ) {
+            Text("Status: OK")
+        }
+    }
+}
+
+let _producer = ViewWidgetProducer::builder()
+    .widget("status", StatusWidget::new, |_family, _cfg| {
+        Ok(WidgetTimelineMeta::default())
+    })
+    .with_config_options("status", |_query| {
+        Ok(vec![WidgetConfigOption {
+            id: "prod".to_owned(),
+            title: "Production".to_owned(),
+            subtitle: Some("Primary cluster".to_owned()),
+        }])
+    })
+    .build();
+```
+
+### Widget Styling & Transitions (`WidgetStyleValue`)
+
+Attach widget-specific hints through `WidgetStyleValue` (or `widget_style()` in `nativeview-widgets-view`):
+
+- `accentable(true)` — Opt into iOS 18+ tinted/accented home-screen rendering.
+- `privacy_sensitive(true)` — Redact content when the Lock Screen is locked.
+- `container_relative_shape(true)` — Match corner radius to the OS widget bezel.
+- `monospaced_digit(true)` — Tabular fixed-width digits for timers and counters.
+- `image_accent_mode(ImageAccentMode::...)` — `Auto`, `FullColor`, `Desaturated`, `Accented`, `AccentedDesaturated`.
+- `content_transition(WidgetContentTransition::...)` — `Default`, `Identity`, `Interpolate`, `NumericText`, `NumericTextCountdown`, `Opacity`.
+- `presence_transition(WidgetPresenceTransition::...)` — `Default`, `Identity`, `Opacity`, `Scale`, `MoveLeading`, `MoveTrailing`, `MoveTop`, `MoveBottom`, `PushLeading`, `PushTrailing`, `BlurReplace`.
+- `anim_duration_ms(ms)` & `anim_curve(WidgetAnimCurve::...)` — Transition duration (clamped to `MAX_WIDGET_ANIM_DURATION_MS = 2_000` ms) and curve (`Linear`, `EaseIn`, `EaseOut`, `EaseInOut`, `SpringSnappy`, `SpringGentle`, `SpringBouncy`).
+- `node_key(u64)` / `node_key_str(&str)` — Stable structural identity across Live Activity and timeline updates.
+
+## Cross-Platform Scene Budgets
+
+`WidgetScenePublisher::publish` validates every rendered `NodeStore` non-destructively before exposing an `NvSceneView`:
+
+| Budget | Limit | Error on Violation | Notes |
+| :--- | :--- | :--- | :--- |
+| Tree depth | `MAX_WIDGET_DEPTH = 8` | `WidgetError::BudgetExceeded { kind: BudgetKind::Depth, .. }` | Leaves headroom below Android's `RemoteViews.MAX_NESTED_VIEWS = 10`. |
+| Live node count | `MAX_WIDGET_NODES = 64` | `WidgetError::BudgetExceeded { kind: BudgetKind::Nodes, .. }` | Fallback descendants under `nv.toggle` (`TOGGLE_TABLE_KEY`) are pruned before counting. |
+| Inline SVG ops | `MAX_SVG_OP_BYTES = 2_048` | `WidgetError::BudgetExceeded { kind: BudgetKind::SvgOpBytes, .. }` | Applies to `nv.res.svg_picture` and `data:image/svg+xml` URLs. |
+| Inline raw bitmaps | Forbidden | `WidgetError::InlineRasterForbidden` | Reference pre-downsampled files/URIs instead of inline `ImageSrc` raster bytes or `data:image/*` raster URLs. |
+
+For legacy nodes without explicit `nv.adaptive_paint` rows, `fallback_system_color_for_node` and `match_stock_light_theme_rgba` map stock Light-theme RGBA tokens onto semantic `SystemColor` roles in constant time.
+
+## Persistent `WidgetLocalWorker` (Non-Wasm)
+
+On long-lived Android and Windows hosts, `WidgetLocalWorker` (`#[cfg(not(target_arch = "wasm32"))]`) owns a dedicated OS thread with an LRU cache of warm `WidgetBatchSession`s and returns heap-pinned, `Send + Sync` `OwnedWidgetFrame` snapshots:
+
+- Use `WidgetLocalWorker::spawn(producer)` (defaults: `max_cached_sessions = 8`, `idle_ttl = 60 s`) or `spawn_with_config(producer, WidgetWorkerConfig { .. })`.
+- On iOS `.appex` extensions, prefer scoped `NvWidgetBatch` directly instead of `WidgetLocalWorker` so idle RSS stays at zero.

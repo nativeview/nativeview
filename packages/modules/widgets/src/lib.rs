@@ -1,20 +1,76 @@
-//! Pure-spec core crate for NV cross-platform widgets (`packages/modules/widgets`).
+//! Cross-platform home-screen widgets, lock-screen accessories, and Live Activities core for
+//! Native View Engine. Define a [`WidgetDomain`] and interactive `#[widget_action]` /
+//! `#[widget_rpc]` handlers once in Rust, share state lock-free between your main app and
+//! widget extensions through [`WidgetOutboxStore`], and publish budget-checked widget scenes via
+//! [`WidgetProducer`] and [`WidgetScenePublisher`].
 //!
-//! Exposes:
-//! - [`spec`]: App-side Direct-FFI `WidgetsHost` (`interface_id = 0x001D`) + Live Activity
-//!   `MAX_LIVE_ACTIVITY_STATE_BYTES = 2400` enforcement.
-//! - [`tables`]: `WidgetStyle` (`nv.widget.style`, 4 words), `WidgetAction` (`nv.widget.action`,
-//!   8 words), and canonical length-prefixed `WidgetActionPayload` (`FlatResource`).
-//! - [`producer`]: Framework-agnostic `WidgetProducer` (`Send + Sync`) and thread-confined
-//!   `WidgetBatchSession`.
-//! - [`publisher`]: Zero-Taffy exhaustive `WidgetScenePublisher` publishing standard
-//!   `NvSceneView` frames with non-destructive `nv.toggle` pruning and budget enforcement.
-//! - [`domain`], [`router`], [`store`]: `WidgetDomain`, sorted-slice `WidgetActionRouter`, and
-//!   crash-safe monotonic HLC outbox persistence.
-//! - [`ffi`]: 10 stateless provider & scoped `NvWidgetBatch` `extern "C"` functions matching
-//!   `include/nv/widgets/scene.h`.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_codec::NvCodec;
+//! use nativeview_widgets::{
+//!     widget_action, WidgetActionBinding, WidgetActionRequest, WidgetActionRouter, WidgetDomain,
+//!     WidgetOutboxStore,
+//! };
+//!
+//! #[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+//! struct CounterDomain {
+//!     count: u32,
+//! }
+//!
+//! #[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+//! enum CounterOp {
+//!     Add(u32),
+//! }
+//!
+//! impl WidgetDomain for CounterDomain {
+//!     type Op = CounterOp;
+//!     fn apply(&mut self, op: &Self::Op) {
+//!         match op {
+//!             CounterOp::Add(n) => self.count += n,
+//!         }
+//!     }
+//! }
+//!
+//! #[widget_action(name = "crate_doc.v1.add", reload = "counter")]
+//! fn add(n: u32) -> CounterOp {
+//!     CounterOp::Add(n)
+//! }
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let dir = std::env::temp_dir().join(format!("nv-widgets-libdoc-{}", std::process::id()));
+//!     let _ = std::fs::remove_dir_all(&dir);
+//!     let router = WidgetActionRouter::builder()
+//!         .action::<CounterDomain>(add::descriptor())
+//!         .build()?;
+//!     let call = add(2);
+//!     let spec = call.spec();
+//!     router.dispatch(
+//!         &dir,
+//!         &WidgetActionRequest {
+//!             action_id: spec.action_id,
+//!             schema_hash: spec.schema_hash,
+//!             payload: call.payload_bytes().to_vec(),
+//!             toggle_value: None,
+//!             now_ns: 1_700_000_000_000_000_000,
+//!         },
+//!     )?;
+//!     let folded = WidgetOutboxStore::new(&dir).fold_state::<CounterDomain>(1_700_000_000_000_000_000)?;
+//!     assert_eq!(folded.domain.count, 2);
+//!     let _ = std::fs::remove_dir_all(&dir);
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ## Platform Support
+//!
+//! Supported on iOS (WidgetKit + ActivityKit), macOS (WidgetKit), Android (`AppWidgetProvider` +
+//! Android 16+ Live Updates), Windows 11 (MSIX `IWidgetProvider` + Adaptive Cards 1.5), Web
+//! preview (`nativeview-widgets-web`), Dart/Flutter (`nativeview_widgets_dart`), and headless
+//! `cargo test`.
+//!
+//! See the guides in `docs/` (`index.mdx`, `domain-and-outbox.mdx`, `actions-and-rpc.mdx`,
+//! `producers-and-timelines.mdx`, `live-activities.mdx`, `testing-and-ffi.mdx`) for full recipes.
 
 pub use nativeview_codec as codec;
 pub use nativeview_hash as hash;
@@ -103,3 +159,19 @@ pub use tables::{
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_MONOSPACED_DIGIT,
     WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/domain-and-outbox.mdx")]
+    mod domain_and_outbox {}
+    #[doc = include_str!("../docs/actions-and-rpc.mdx")]
+    mod actions_and_rpc {}
+    #[doc = include_str!("../docs/producers-and-timelines.mdx")]
+    mod producers_and_timelines {}
+    #[doc = include_str!("../docs/live-activities.mdx")]
+    mod live_activities {}
+    #[doc = include_str!("../docs/testing-and-ffi.mdx")]
+    mod testing_and_ffi {}
+}

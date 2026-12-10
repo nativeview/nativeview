@@ -1,0 +1,152 @@
+---
+title: "Domain State & Outbox"
+description: "Share WidgetDomain state between your main app and OS widget extensions with WidgetOutboxStore, monotonic HLC OpIds, and crash-safe 4-step draining."
+order: 1
+---
+
+# Domain State & Outbox
+
+OS widget extensions run in separate, short-lived processes with tight memory and suspension rules. Holding SQLite or `flock`/`fcntl` file locks inside an iOS App Group container risks `SIGKILL 0xdead10cc` when the system suspends your app.
+
+`nativeview-widgets` avoids cross-process locks by splitting persistence inside the shared container directory into two lock-free artifacts managed by `WidgetOutboxStore`:
+
+1. **`widget-state.nv`** — A single atomically replaced canonical snapshot (`WidgetStateSnapshot<D>`) written by the main app.
+2. **`outbox/<op_id>.nv-op`** — Individual checksummed operation files (`NV_OP001` 24-byte header + XXH64 checksum) appended by widget actions when the user taps a button or flips a switch.
+
+## Defining a `WidgetDomain`
+
+Implement `WidgetDomain` on a compact, `NvCodec`-serializable struct shared between your main app crate and your widget extension crate:
+
+```rust
+use nativeview_codec::NvCodec;
+use nativeview_widgets::WidgetDomain;
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+pub struct TodoItem {
+    pub id: u32,
+    pub title: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+pub struct TodoDomain {
+    pub items: Vec<TodoItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+pub enum TodoOp {
+    SetDone { id: u32, done: bool },
+    ClearCompleted,
+}
+
+impl WidgetDomain for TodoDomain {
+    type Op = TodoOp;
+
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            TodoOp::SetDone { id, done } => {
+                if let Some(item) = self.items.iter_mut().find(|item| item.id == *id) {
+                    item.done = *done;
+                }
+            }
+            TodoOp::ClearCompleted => {
+                self.items.retain(|item| !item.done);
+            }
+        }
+    }
+}
+```
+
+Keep `apply` pure and deterministic: both the widget extension (`fold_state`) and the main app (`drain_into_snapshot`) replay the same `Op` against `widget-state.nv`.
+
+## Hybrid Logical Clock `OpId`
+
+Every outbox file is identified by a 16-byte `OpId { hlc_ns: u64, logical_seq: u32, writer_nonce: u32 }`. Filenames format as `<hlc_ns:020>-<logical_seq:010>-<writer_nonce:08x>.nv-op`, so lexicographical filename sort order matches `Ord` on `OpId`.
+
+`OpId::try_advance` and `WidgetOutboxStore::append_op` advance above `max(snapshot.high_water_hlc, max_outbox_hlc)`, preserving strict ordering across NTP/DST backward clock jumps and PID reuse across short-lived extensions.
+
+## Folding in Extensions vs. Draining in the Main App
+
+- **In a widget extension (`get_timeline`)**: Call `store.fold_state::<D>(now_ns)`. This reads `widget-state.nv` statelessly (never rotating or locking files), scans valid `outbox/*.nv-op` files (skipping hidden `.tmp` files and corrupt/truncated envelopes), ignores ops already recorded in `applied_op_ids` or at/below `applied_floor_hlc`, skips rolled-back or TTL-expired `PendingApply` ops, and returns `FoldedWidgetState<D>`.
+- **In the main app (on launch, foreground, or before publishing new state)**: Call `store.drain_into_snapshot(&mut snapshot, now_ns)`. This executes a crash-safe 4-step drain:
+  1. Scan `outbox/*.nv-op` (`prepare_drain`).
+  2. Apply newly settled ops in `OpId` order, record each `OpId` in `applied_op_ids` (bounded to `MAX_APPLIED_OP_IDS = 256` with `applied_floor_hlc` preventing double-apply after eviction), and bump `snapshot_version`.
+  3. Atomically publish `widget-state.nv` (`create_new` temp file -> iOS `CLASS_C` `NSFileProtectionCompleteUntilFirstUserAuthentication` via `F_SETPROTECTIONCLASS` -> write -> `sync_all` -> `rename` -> directory `fsync`).
+  4. Unlink only the specific drained filenames (`unlink_drained_files`) and sync the outbox directory. Uncommitted, non-expired `PendingApply` ops remain in `outbox/` until they commit, roll back, or expire.
+
+```rust
+use nativeview_codec::{NvCodec, NvEncode};
+use nativeview_widgets::{
+    OutboxOpKind, WidgetDomain, WidgetOutboxStore, WidgetStateSnapshot,
+};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
+struct NoteDomain {
+    pinned: bool,
+    edits: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NvCodec)]
+enum NoteOp {
+    SetPinned(bool),
+}
+
+impl WidgetDomain for NoteDomain {
+    type Op = NoteOp;
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            NoteOp::SetPinned(v) => {
+                self.pinned = *v;
+                self.edits += 1;
+            }
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = std::env::temp_dir().join(format!("nv-widgets-outbox-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = WidgetOutboxStore::new(&dir);
+
+    // 1. Main app publishes initial snapshot.
+    let mut canonical = WidgetStateSnapshot {
+        snapshot_version: 1,
+        domain: NoteDomain::default(),
+        ..Default::default()
+    };
+    store.publish_snapshot(&canonical)?;
+
+    // 2. Widget extension appends a local op.
+    let now_ns = 1_700_000_000_000_000_000;
+    let op_bytes = NoteOp::SetPinned(true).encode_to_vec()?;
+    store.append_op(OutboxOpKind::Apply { op_bytes }, now_ns)?;
+
+    // 3. Widget extension folds statelessly without mutating widget-state.nv.
+    let folded = store.fold_state::<NoteDomain>(now_ns)?;
+    assert!(folded.domain.pinned);
+    assert_eq!(folded.folded_op_count, 1);
+
+    // 4. Main app drains outbox into canonical snapshot and unlinks drained files.
+    let drained = store.drain_into_snapshot(&mut canonical, now_ns)?;
+    assert_eq!(drained, 1);
+    assert!(canonical.domain.pinned);
+    assert_eq!(canonical.snapshot_version, 2);
+    assert!(store.scan_outbox()?.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+```
+
+## Limits and Error Handling
+
+`WidgetOutboxStore` enforces fixed bounds to keep widget extensions fast and within OS memory limits:
+
+| Constant | Value | Meaning |
+| :--- | :--- | :--- |
+| `MAX_PENDING_OPS` | `64` | Maximum pending `.nv-op` files before new `Apply`/`PendingApply` writes return `OutboxError::QueueFull`. Control ops (`CommitPending`, `RollbackOp`) are still allowed so in-flight HTTP calls can settle. |
+| `MAX_OP_BYTES` | `4_096` | Maximum serialized byte size of one op payload (`OutboxError::PayloadTooLarge`). |
+| `MAX_APPLIED_OP_IDS` | `256` | Maximum recent `OpId`s retained in `WidgetStateSnapshot::applied_op_ids`; older IDs advance `applied_floor_hlc`. |
+| `DEFAULT_PENDING_OP_TTL_NS` | `120 s` | Default expiration window for optimistic `PendingApply` ops that never receive a `CommitPending` or `RollbackOp`. |
+
+Match on `OutboxError` (`Io`, `QueueFull`, `PayloadTooLarge`, `ClockOverflow`, `Corrupt`, `Codec`, `Persistence`) when surfacing storage diagnostics or falling back to a fresh snapshot in your app.

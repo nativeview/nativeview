@@ -2,7 +2,7 @@
 //! [`crate::WidgetLocalWorker`].
 //!
 //! Every raw pointer inside [`NvSceneView`], `NvTableView`, and `NvSceneFact` points strictly
-//! into heap allocations owned via [`RawSlab`] / [`RawBox`] (`Box::into_raw` once after
+//! into heap allocations owned via `RawSlab` / `RawBox` (`Box::into_raw` once after
 //! initialization, freed via `Box::from_raw` in `Drop` — zero `Box` `Unique` move-retag UB and
 //! zero intra-array `&mut` invalidation UB under Stacked/Tree Borrows).
 
