@@ -202,3 +202,24 @@ pub unsafe extern "C" fn nv_box_shape_contains_point(
     }))
     .unwrap_or(0)
 }
+
+/// Returns `1` when the validated `nv.res.box_shape` bytes honour `inset_px` in
+/// [`nv_box_shape_resolve`] (every shape except `BoxShape::Path`, which is emitted as authored),
+/// so hosts can build exact inset/outset rings (outlines, inner borders); `0` for paths or
+/// malformed input.
+///
+/// # Safety
+/// When `shape_len > 0`, `shape_bytes` must point to `shape_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nv_box_shape_offsets_exactly(shape_bytes: *const u8, shape_len: u32) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: caller guarantees `shape_bytes[..shape_len]` is readable when non-null.
+        unsafe {
+            with_validated_shape(shape_bytes, shape_len, |view| {
+                u8::from(!matches!(view, BoxShapeView::Path(_) | BoxShapeView::None))
+            })
+        }
+        .unwrap_or(0)
+    }))
+    .unwrap_or(0)
+}

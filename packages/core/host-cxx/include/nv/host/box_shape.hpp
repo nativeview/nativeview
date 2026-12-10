@@ -27,6 +27,7 @@ NV_RUNTIME_API uint8_t nv_box_shape_resolve(const uint8_t* shape_bytes, uint32_t
                                             uint32_t* out_verb_count, uint32_t* out_coord_count);
 NV_RUNTIME_API uint8_t nv_box_shape_contains_point(const uint8_t* shape_bytes, uint32_t shape_len, float px, float py,
                                                    float width, float height);
+NV_RUNTIME_API uint8_t nv_box_shape_offsets_exactly(const uint8_t* shape_bytes, uint32_t shape_len);
 
 #ifdef __cplusplus
 }  // extern "C"
@@ -98,6 +99,13 @@ template <typename SinkFn>
 
 [[nodiscard]] inline bool box_shape_active(std::span<const uint8_t> bytes) noexcept {
   return box_shape_active(bytes.data(), bytes.size());
+}
+
+/// `true` when the shape honours `inset_px` exactly (all shapes except `BoxShape::Path`), so an
+/// even-odd ring of two offsets is a valid outline/inner border.
+[[nodiscard]] inline bool box_shape_offsets_exactly(std::span<const uint8_t> bytes) noexcept {
+  return bytes.size() <= static_cast<size_t>(UINT32_MAX) &&
+         nv_box_shape_offsets_exactly(bytes.data(), static_cast<uint32_t>(bytes.size())) != 0;
 }
 
 /// Evaluates whether local point `(px, py)` inside `(0..w, 0..h)` lies within `bytes[..len]`.

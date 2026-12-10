@@ -9,7 +9,7 @@ use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout, PolyVertex
 use nativeview_test_support::count_allocs;
 use nv_runtime::box_shape_c_api::{
     NV_PATH_VERB_CLOSE, NV_PATH_VERB_CUBIC_TO, NV_PATH_VERB_LINE_TO, NV_PATH_VERB_MOVE_TO,
-    nv_box_shape_contains_point, nv_box_shape_resolve,
+    nv_box_shape_contains_point, nv_box_shape_offsets_exactly, nv_box_shape_resolve,
 };
 
 fn encode_shape_words(shape: BoxShape) -> Vec<u32> {
@@ -24,6 +24,32 @@ fn words_as_le_bytes(words: &[u32]) -> Vec<u8> {
         bytes.extend_from_slice(&w.to_le_bytes());
     }
     bytes
+}
+
+#[test]
+fn offsets_exactly_is_false_only_for_paths_and_malformed_input() {
+    use nativeview_tables::shape::{ShapeCmd, pct};
+    let offsets = |shape: BoxShape| {
+        let bytes = words_as_le_bytes(&encode_shape_words(shape));
+        // SAFETY: `bytes` is a live readable buffer of `bytes.len()` bytes.
+        unsafe { nv_box_shape_offsets_exactly(bytes.as_ptr(), bytes.len() as u32) }
+    };
+    assert_eq!(offsets(BoxShape::rect(8.0)), 1);
+    assert_eq!(offsets(BoxShape::Capsule), 1);
+    assert_eq!(offsets(BoxShape::regular_polygon(6, 4.0)), 1);
+    let path = BoxShape::path([
+        ShapeCmd::MoveTo(px(0.0), px(0.0)),
+        ShapeCmd::LineTo(pct(100.0), px(0.0)),
+        ShapeCmd::LineTo(px(0.0), pct(100.0)),
+        ShapeCmd::Close,
+    ]);
+    assert_eq!(offsets(path), 0);
+    assert_eq!(offsets(BoxShape::None), 0);
+    // SAFETY: null pointer with zero length is the documented "no shape" input.
+    assert_eq!(unsafe { nv_box_shape_offsets_exactly(core::ptr::null(), 0) }, 0);
+    let garbage = [0xFFu8; 8];
+    // SAFETY: `garbage` is a readable 8-byte buffer.
+    assert_eq!(unsafe { nv_box_shape_offsets_exactly(garbage.as_ptr(), 8) }, 0);
 }
 
 #[test]
