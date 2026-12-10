@@ -1,11 +1,52 @@
-//! `asset://<rel>` bundled-resource capability: [`BundleAssetSource`] resolves application-bundled
-//! files for the process-wide [`nativeview_resources::AssetSourceChain`] (Apple NSBundle resources
-//! via the `native` core, `<exe dir>/assets` on Linux/Windows and unbundled runs), and
-//! [`asset_web_url`] maps the same URIs to document-base-relative URLs for the web leaf. Native
-//! image leaves that resolve `asset://` without Rust share the C policy in
-//! `cxx/include/nv/assets/path.h`.
+//! Read-only bundled application assets via `asset://<rel>` URIs across Apple, Linux, Windows,
+//! Android, Web, and Flutter. [`BundleAssetSource`] and [`BundleFontSource`] plug into
+//! [`nativeview_resources::AssetSourceChain`] and [`nativeview_resources::FontSourceChain`], and
+//! [`asset_web_url`] maps the same URIs to document-base-relative `assets/<rel>` URLs for Web
+//! hosts under one traversal-safe, 32 MiB-capped policy.
+//!
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_assets::{asset_web_url, BundleAssetSource};
+//! use nativeview_resources::{AssetError, AssetSource};
+//!
+//! let dir = std::env::temp_dir().join(format!("nv_assets_doc_{}", std::process::id()));
+//! std::fs::create_dir_all(dir.join("icons")).unwrap();
+//! std::fs::write(dir.join("icons/logo.txt"), b"nativeview").unwrap();
+//!
+//! let bundle = BundleAssetSource::from_dir(&dir);
+//! let payload = bundle.load("asset://icons/logo.txt").unwrap().unwrap();
+//! assert_eq!(&*payload.bytes, b"nativeview");
+//! assert_eq!(bundle.load("asset://../secret.txt"), Some(Err(AssetError::PathTraversal)));
+//! assert_eq!(asset_web_url("asset://icons/a b.png").unwrap().unwrap(), "assets/icons/a%20b.png");
+//!
+//! let _ = std::fs::remove_dir_all(&dir);
+//! ```
+//!
+//! ## Platforms
+//!
+//! - **macOS / iOS (`native` feature)**: `NSBundle` core (`Contents/Resources` on macOS `.app`,
+//!   `<bundle>/assets` on iOS `.app`, `<exe dir>/assets` when unbundled).
+//! - **Linux & Windows**: `<exe dir>/assets` via Rust `BundleAssetSource` and C++20 `file.hpp`.
+//! - **Web (`wasm32`)**: `asset_web_url` maps to document-base-relative `assets/<rel>` fetched by
+//!   the browser (`BundleAssetSource::load` validates paths then returns `AssetError::Unsupported`).
+//! - **Android & Flutter**: Native leaves resolve `asset://` via `AssetManager` / `AssetBundle`
+//!   using the same path policy and 32 MiB cap.
+//!
+//! See the guides in `packages/modules/assets/docs/` (`index.mdx`, `getting-started.mdx`, and
+//! `testing-and-platforms.mdx`) for setup, bundled fonts, headless testing, and platform details.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
