@@ -1,9 +1,10 @@
 //! Live date, countdown, stopwatch, and relative-time text nodes for **Native View Engine**.
 //!
 //! `nativeview-date-text` defines the sparse [`DateText`] (`nv.date_text`) table, [`DateTextMode`]
-//! formatting styles, zero-allocation [`StackTextBuf`] / [`DateText::format_into`] formatters, and
-//! [`DateTextTickHook`] — a boundary-exact `FrameTickHook` that sleeps at 0% CPU between displayed
-//! ticks and wakes only on the exact millisecond a visible string changes.
+//! formatting styles, stack-allocated [`StackTextBuf`] / [`DateText::format_into`] formatters,
+//! UTC calendar helpers ([`utc_components`], [`write_iso8601_utc`]), and [`DateTextTickHook`] — a
+//! boundary-exact `FrameTickHook` that idles at 0% CPU between displayed ticks and wakes only on
+//! the exact millisecond a visible string changes.
 //!
 //! Most applications access this capability via the [`nativeview`](https://crates.io/crates/nativeview)
 //! umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
@@ -18,22 +19,28 @@
 //! ```rust
 //! use nativeview_date_text::{write_iso8601_utc, DateText, DateTextMode, StackTextBuf};
 //!
-//! let mut buf = StackTextBuf::new();
-//! DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "0:00", 1_030, &mut buf);
-//! assert_eq!(buf.as_str(), "1:05");
+//! fn main() {
+//!     let mut buf = StackTextBuf::new();
+//!     DateText::format_into(1_000, 1_095, DateTextMode::BoundedCountdown, "0:00", 1_030, &mut buf);
+//!     assert_eq!(buf.as_str(), "1:05");
 //!
-//! buf.clear();
-//! write_iso8601_utc(1_709_215_509, &mut buf);
-//! assert_eq!(buf.as_str(), "2024-02-29T14:05:09Z");
+//!     buf.clear();
+//!     write_iso8601_utc(1_709_215_509, &mut buf);
+//!     assert_eq!(buf.as_str(), "2024-02-29T14:05:09Z");
+//! }
 //! ```
 //!
-//! ## Key Types
+//! ## Platforms
 //!
-//! - [`DateText`] / [`DateTextValue`] / [`DateTextRef`] / [`DateTextMut`] — Sparse `nv.date_text` node table.
-//! - [`DateTextMode`] — Timer, bounded countdown, relative duration, signed offset, UTC time, or UTC date.
-//! - [`StackTextBuf`] — 64-byte stack-allocated `core::fmt::Write` buffer for zero-alloc formatting.
-//! - [`DateTextTickHook`] — Exact-boundary `FrameTickHook` that dirties only rows whose output changed.
-//! - [`utc_components`] / [`write_iso8601_utc`] — Exact Howard Hinnant civil-calendar UTC helpers.
+//! Supported across Web DOM/SSR (`<time datetime="...">`), Skia Desktop, Apple SwiftUI/WidgetKit
+//! (`Text(timerInterval:countsDown:)` / `Text(date, style:)` and CoreText), Android Views &
+//! `RemoteViews` (`Chronometer`), Jetpack Compose, Windows Direct2D & Adaptive Cards, Linux GTK4,
+//! Qt 6, Dart/Flutter, and deterministic headless tests.
+//!
+//! ## Guides
+//!
+//! See the full app-developer guide in `docs/index.mdx` (and the cross-platform showcase in
+//! `example/`).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -626,4 +633,10 @@ mod tests {
         assert_eq!(len, long_fb.len());
         assert_eq!(allocs, 0);
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    struct Index;
 }
