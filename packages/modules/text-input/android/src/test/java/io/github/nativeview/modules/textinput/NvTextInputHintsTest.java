@@ -32,12 +32,14 @@ final class NvTextInputHintsTest {
         assertEquals(2, NvTextInputTables.TextInput.Event.COMPOSITION_START);
         assertEquals(3, NvTextInputTables.TextInput.Event.COMPOSITION_UPDATE);
         assertEquals(4, NvTextInputTables.TextInput.Event.COMPOSITION_END);
+        assertEquals(5, NvTextInputTables.TextInput.Event.SELECTION_CHANGE);
 
         assertEquals(1, NvTextInputTables.TextInput.Listeners.CHANGE);
         assertEquals(2, NvTextInputTables.TextInput.Listeners.SUBMIT);
         assertEquals(4, NvTextInputTables.TextInput.Listeners.COMPOSITION_START);
         assertEquals(8, NvTextInputTables.TextInput.Listeners.COMPOSITION_UPDATE);
         assertEquals(16, NvTextInputTables.TextInput.Listeners.COMPOSITION_END);
+        assertEquals(32, NvTextInputTables.TextInput.Listeners.SELECTION_CHANGE);
     }
 
     @Test

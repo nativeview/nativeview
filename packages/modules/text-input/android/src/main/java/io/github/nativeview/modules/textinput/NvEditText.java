@@ -29,6 +29,11 @@ final class NvEditText extends EditText {
         void onComposition(int eventId, String text);
     }
 
+    @FunctionalInterface
+    interface SelectionListener {
+        void onSelectionChanged(int selStart, int selEnd);
+    }
+
     /** Non-visual {@code SPAN_COMPOSING} marker keeping IME composition bounds intact when underlines are omitted. */
     private static final Object COMPOSING_MARKER = new NoCopySpan() {};
 
@@ -36,8 +41,11 @@ final class NvEditText extends EditText {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable onCommitReady;
     private CompositionListener onComposition;
+    private SelectionListener onSelectionChange;
     private int batchDepth;
+    private int textChangeDepth;
     private boolean pendingCommit;
+    private boolean pendingSelectionChange;
     private boolean pendingStripUnderline;
     private boolean stripPosted;
     private boolean strippingUnderline;
@@ -60,6 +68,7 @@ final class NvEditText extends EditText {
             public Editable newEditable(CharSequence source) {
                 final Editable ed = super.newEditable(source);
                 pendingCommit = false;
+                pendingSelectionChange = false;
                 resetCompositionState(ed);
                 composingWatcher.reset(ed);
                 ed.setSpan(composingWatcher, 0, ed.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
@@ -74,7 +83,9 @@ final class NvEditText extends EditText {
         }
         addTextChangedListener(new TextWatcher() {
             @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+                textChangeDepth++;
+            }
 
             @Override
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -82,6 +93,7 @@ final class NvEditText extends EditText {
             @Override
             public void afterTextChanged(Editable e) {
                 editGeneration++;
+                if (textChangeDepth > 0) textChangeDepth--;
                 if (batchDepth > 0) {
                     if (!hasActiveComposingSpan(e)) pendingCommit = true;
                     return;
@@ -91,7 +103,10 @@ final class NvEditText extends EditText {
                     stripComposingUnderlines(e);
                 }
                 syncCompositionState(e);
-                if (!hasActiveComposingSpan(e)) notifyCommitReady();
+                if (!hasActiveComposingSpan(e)) {
+                    notifyCommitReady();
+                    if (textChangeDepth == 0) flushPendingSelection();
+                }
             }
         });
     }
@@ -102,6 +117,10 @@ final class NvEditText extends EditText {
 
     void setOnComposition(CompositionListener onComposition) {
         this.onComposition = onComposition;
+    }
+
+    void setOnSelectionChange(SelectionListener onSelectionChange) {
+        this.onSelectionChange = onSelectionChange;
     }
 
     void clearPendingCommit() {
@@ -134,8 +153,10 @@ final class NvEditText extends EditText {
         mainHandler.removeCallbacks(deferredStripTask);
         stripPosted = false;
         pendingStripUnderline = false;
+        pendingSelectionChange = false;
         onCommitReady = null;
         onComposition = null;
+        onSelectionChange = null;
         setOnEditorActionListener(null);
         setOnFocusChangeListener(null);
     }
@@ -181,7 +202,27 @@ final class NvEditText extends EditText {
         if (batchDepth > 0 && --batchDepth == 0) {
             syncCompositionState(getText());
             flushPendingCommit();
+            if (textChangeDepth == 0) flushPendingSelection();
         }
+    }
+
+    @Override
+    protected void onSelectionChanged(int selStart, int selEnd) {
+        super.onSelectionChanged(selStart, selEnd);
+        if (onSelectionChange == null || selStart < 0 || selEnd < 0) return;
+        // Ignore stale callbacks fired by a replaced Editable's sendToSpanWatchers() after a
+        // synchronous verdict called setText() inside afterTextChanged().
+        if (selStart != getSelectionStart() || selEnd != getSelectionEnd()) return;
+        if (batchDepth > 0 || textChangeDepth > 0) {
+            pendingSelectionChange = true;
+            return;
+        }
+        if (hasActiveComposingSpan(getText())) {
+            pendingSelectionChange = true;
+            return;
+        }
+        pendingSelectionChange = false;
+        onSelectionChange.onSelectionChanged(selStart, selEnd);
     }
 
     private void stripComposingUnderlines(Spannable text) {
@@ -250,6 +291,18 @@ final class NvEditText extends EditText {
         if (!pendingCommit || hasActiveComposingSpan(getText())) return;
         pendingCommit = false;
         notifyCommitReady();
+    }
+
+    private void flushPendingSelection() {
+        if (!pendingSelectionChange || batchDepth > 0 || textChangeDepth > 0) return;
+        if (hasActiveComposingSpan(getText())) return;
+        pendingSelectionChange = false;
+        if (onSelectionChange == null) return;
+        final int selStart = getSelectionStart();
+        final int selEnd = getSelectionEnd();
+        if (selStart >= 0 && selEnd >= 0) {
+            onSelectionChange.onSelectionChanged(selStart, selEnd);
+        }
     }
 
     private void notifyCommitReady() {
@@ -380,6 +433,7 @@ final class NvEditText extends EditText {
                 } else {
                     syncCompositionState(text);
                     notifyCommitReady();
+                    if (textChangeDepth == 0) flushPendingSelection();
                 }
             }
         }

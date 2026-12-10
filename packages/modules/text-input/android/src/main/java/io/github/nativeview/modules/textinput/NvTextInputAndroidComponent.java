@@ -97,6 +97,20 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                         TextInput.KEY, eventId, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, safe));
             }
         });
+        edit.setOnSelectionChange((selStart, selEnd) -> {
+            if (reconcileDepth != 0) return;
+            final Editable ed = edit.getText();
+            if (NvEditText.hasActiveComposingSpan(ed)) return;
+            final CharSequence text = ed == null ? "" : ed;
+            if (state.selection.onUserSelection(text, selStart, selEnd, false, state.selScratch)
+                    && (state.listeners & TextInput.Listeners.SELECTION_CHANGE) != 0) {
+                final int anchorUtf8 = state.selScratch[0];
+                final int focusUtf8 = state.selScratch[1];
+                state.host.send(r -> r.tableEvent(
+                        TextInput.KEY, TextInput.Event.SELECTION_CHANGE, nodeId, nowUs(), 0,
+                        anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, null));
+            }
+        });
         edit.setOnEditorActionListener((v, actionId, event) -> {
             if (reconcileDepth != 0 || !isSubmit(actionId, event)) return false;
             final String text = commit(nodeId, state, true);
@@ -222,10 +236,26 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final String value = scene.text(table, row, TextInput.VALUE);
         final int valueGen = table.u32(row, TextInput.VALUE_GEN);
         final Editable current = edit.getText();
-        if (NvEditText.hasActiveComposingSpan(current)) {
+        final boolean composing = NvEditText.hasActiveComposingSpan(current);
+        if (composing) {
             st.controlled.deferAppValue(value, valueGen);
         } else if (st.controlled.appPublished(value, current == null ? "" : current.toString(), valueGen)) {
             quietly(() -> showValue(edit, st.controlled.appValue()));
+            recordWidgetSelection(st);
+        }
+
+        final int selectionStart = table.u32(row, TextInput.SELECTION_START);
+        final int selectionEnd = table.u32(row, TextInput.SELECTION_END);
+        final int selectionGen = table.u32(row, TextInput.SELECTION_GEN);
+        if (composing) {
+            st.selection.deferAppSelection(selectionStart, selectionEnd, selectionGen);
+        } else {
+            final CharSequence displayed = edit.getText() == null ? "" : edit.getText();
+            if (st.selection.appPublished(displayed, selectionStart, selectionEnd, selectionGen, st.selScratch)) {
+                final int startU16 = st.selScratch[0];
+                final int endU16 = st.selScratch[1];
+                quietly(() -> edit.setSelection(startU16, endU16));
+            }
         }
 
         final boolean effectiveSecure = NvTextInputHints.isSecure(secure, kind);
@@ -291,23 +321,38 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final int fallbackGen = hadPending ? st.controlled.pendingValueGen() : st.controlled.lastValueGen();
         final int seqBefore = st.controlled.publishSeq();
         if (st.controlled.userEdited(text)) {
+            st.selection.clearPendingSelection();
+            final int anchorUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(text, Math.max(st.edit.getSelectionStart(), 0));
+            final int focusUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(text, Math.max(st.edit.getSelectionEnd(), 0));
+            st.selection.recordSelection(anchorUtf8, focusUtf8);
             st.host.send(r -> r.tableEventText(
-                    TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, text));
+                    TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0,
+                    anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, text));
             if (st.host.dispatchesSynchronously()) {
                 showVerdict(nodeId, seqBefore, fallbackValue, fallbackGen);
             }
             if (states.get(nodeId) == st) {
                 reapplySpans(st);
             }
-        } else if (st.controlled.replayPendingPublish(text)) {
-            quietly(() -> {
-                showValue(st.edit, st.controlled.appValue());
-                if (!st.effectiveSecure && st.spans != null) {
-                    st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
-                }
-            });
         } else {
-            reapplySpans(st);
+            final boolean valueReplayed = st.controlled.replayPendingPublish(text);
+            if (valueReplayed) {
+                quietly(() -> {
+                    showValue(st.edit, st.controlled.appValue());
+                    if (!st.effectiveSecure && st.spans != null) {
+                        st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
+                    }
+                });
+                recordWidgetSelection(st);
+            } else {
+                reapplySpans(st);
+            }
+            final CharSequence displayed = st.edit.getText() == null ? "" : st.edit.getText();
+            if (st.selection.replayPendingSelection(displayed, st.selScratch)) {
+                final int startU16 = st.selScratch[0];
+                final int endU16 = st.selScratch[1];
+                quietly(() -> st.edit.setSelection(startU16, endU16));
+            }
         }
         return st.host.dispatchesSynchronously() ? st.controlled.appValue() : st.controlled.dispatched();
     }
@@ -325,7 +370,16 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                     st.spanApplier.apply(st.edit.getText(), st.spans, st.spansResId, st.edit.editGeneration());
                 }
             });
+            recordWidgetSelection(st);
         }
+    }
+
+    private static void recordWidgetSelection(NodeState st) {
+        final Editable ed = st.edit.getText();
+        st.selection.recordSelectionUtf16(
+                ed == null ? "" : ed,
+                Math.max(st.edit.getSelectionStart(), 0),
+                Math.max(st.edit.getSelectionEnd(), 0));
     }
 
     private void quietly(Runnable change) {
@@ -359,8 +413,8 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
     /** Shows {@code value} unless already shown, keeping the caret / selection (clamped). */
     static void showValue(EditText edit, String value) {
         if (value.contentEquals(edit.getText())) return;
-        final int start = Math.min(Math.max(edit.getSelectionStart(), 0), value.length());
-        final int end = Math.min(Math.max(edit.getSelectionEnd(), 0), value.length());
+        final int start = NvTextInputSelection.clampUtf16Boundary(value, edit.getSelectionStart());
+        final int end = NvTextInputSelection.clampUtf16Boundary(value, edit.getSelectionEnd());
         edit.setText(value);
         edit.setSelection(start, end);
     }
@@ -380,6 +434,8 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final NvEditText edit;
         FrameHost host;
         final NvControlledText controlled = new NvControlledText();
+        final NvTextInputSelection selection = new NvTextInputSelection();
+        final int[] selScratch = new int[2];
         final NvTextInputSpanApplier spanApplier = new NvTextInputSpanApplier();
         int listeners;
         int inputType = -1;

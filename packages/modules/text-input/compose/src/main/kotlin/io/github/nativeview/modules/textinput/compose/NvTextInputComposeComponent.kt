@@ -33,6 +33,7 @@ import io.github.nativeview.host.TableReader
 import io.github.nativeview.host.Utf8
 import io.github.nativeview.modules.textinput.NvControlledText
 import io.github.nativeview.modules.textinput.NvTextInputHints
+import io.github.nativeview.modules.textinput.NvTextInputSelection
 import io.github.nativeview.modules.textinput.NvTextInputSpans
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import io.github.nativeview.modules.textinput.generated.NvTextInputValues.InputMode
@@ -53,6 +54,9 @@ data class NvTextInputSnapshot(
     val listeners: Int = 0,
     val spansResId: Int = 0,
     val spans: NvTextInputSpans? = null,
+    val selectionStart: Int = 0,
+    val selectionEnd: Int = 0,
+    val selectionGen: Int = 0,
 ) : NvComponentSnapshot {
     override val resourceId: Int get() = spansResId
 }
@@ -65,6 +69,11 @@ data class TextFieldEditOutcome(
 
 private fun hasActiveComposition(composition: TextRange?): Boolean =
     composition != null && !composition.collapsed
+
+private fun clampTextRange(text: String, selection: TextRange): TextRange = TextRange(
+    NvTextInputSelection.clampUtf16Boundary(text, selection.start),
+    NvTextInputSelection.clampUtf16Boundary(text, selection.end),
+)
 
 /**
  * Pure IME-safe `TextFieldValue` reconciler: preserves active non-collapsed IME composition
@@ -81,10 +90,7 @@ fun reconcileTextFieldValue(
         return TextFieldEditOutcome(nextValue = incoming, committedText = null)
     }
     val clamped = NvTextInputHints.clampGraphemes(Utf8.wellFormed(incoming.text), maxLength)
-    val sel = TextRange(
-        incoming.selection.start.coerceIn(0, clamped.length),
-        incoming.selection.end.coerceIn(0, clamped.length),
-    )
+    val sel = clampTextRange(clamped, incoming.selection)
     val next = TextFieldValue(text = clamped, selection = sel, composition = null)
     return TextFieldEditOutcome(
         nextValue = next,
@@ -138,6 +144,9 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             listeners = table.events(row, TextInput.EVENTS_WORD),
             spansResId = rawSpansId,
             spans = spans,
+            selectionStart = table.u32(row, TextInput.SELECTION_START),
+            selectionEnd = table.u32(row, TextInput.SELECTION_END),
+            selectionGen = table.u32(row, TextInput.SELECTION_GEN),
         )
     }
 
@@ -162,26 +171,55 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
     ) {
         val input = snapshot as? NvTextInputSnapshot ?: return
         val enabled = visible && !node.semantics.disabled
-        var fieldValue by remember(node.id) { mutableStateOf(TextFieldValue(input.value, TextRange(input.value.length))) }
+        val selectionTracker = remember(node.id) { NvTextInputSelection() }
+        val selScratch = remember(node.id) { IntArray(2) }
+        var fieldValue by remember(node.id) {
+            val initialSelection = if (input.selectionGen != 0 &&
+                selectionTracker.appPublished(input.value, input.selectionStart, input.selectionEnd, input.selectionGen, selScratch)
+            ) {
+                TextRange(selScratch[0], selScratch[1])
+            } else {
+                val end = input.value.length
+                selectionTracker.recordSelectionUtf16(input.value, end, end)
+                TextRange(end)
+            }
+            mutableStateOf(TextFieldValue(input.value, initialSelection))
+        }
         val controlled = remember(node.id) {
             NvControlledText().apply { appPublished(input.value, input.value, input.valueGen) }
         }
         var wasComposing by remember(node.id) { mutableStateOf(false) }
         var lastComposingText by remember(node.id) { mutableStateOf("") }
 
-        fun applyHostText(value: String, selection: TextRange = fieldValue.selection) {
-            val sel = TextRange(
-                selection.start.coerceIn(0, value.length),
-                selection.end.coerceIn(0, value.length),
-            )
-            fieldValue = TextFieldValue(value, sel)
-        }
-
-        LaunchedEffect(node.id, input.value, input.valueGen) {
+        LaunchedEffect(
+            node.id,
+            input.value,
+            input.valueGen,
+            input.selectionStart,
+            input.selectionEnd,
+            input.selectionGen,
+        ) {
             if (hasActiveComposition(fieldValue.composition)) {
                 controlled.deferAppValue(input.value, input.valueGen)
-            } else if (controlled.appPublished(input.value, fieldValue.text, input.valueGen)) {
-                applyHostText(controlled.appValue())
+                selectionTracker.deferAppSelection(input.selectionStart, input.selectionEnd, input.selectionGen)
+                return@LaunchedEffect
+            }
+            var nextText = fieldValue.text
+            var nextSel = fieldValue.selection
+            var changed = false
+            if (controlled.appPublished(input.value, fieldValue.text, input.valueGen)) {
+                nextText = controlled.appValue()
+                nextSel = clampTextRange(nextText, fieldValue.selection)
+                changed = true
+            }
+            if (selectionTracker.appPublished(nextText, input.selectionStart, input.selectionEnd, input.selectionGen, selScratch)) {
+                nextSel = TextRange(selScratch[0], selScratch[1])
+                changed = true
+            } else if (changed) {
+                selectionTracker.recordSelectionUtf16(nextText, nextSel.start, nextSel.end)
+            }
+            if (changed) {
+                fieldValue = TextFieldValue(nextText, nextSel)
             }
         }
 
@@ -193,6 +231,21 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
         fun emitCompositionIfSubscribed(eventId: Int, bit: Int, text: String) {
             if ((input.listeners and bit) != 0) {
                 controller.sendTableEventText(TextInput.KEY, eventId, node.id, Utf8.wellFormed(text))
+            }
+        }
+
+        fun maybeEmitSelectionChange(text: String, selection: TextRange) {
+            if (selectionTracker.onUserSelection(text, selection.start, selection.end, false, selScratch) &&
+                (input.listeners and TextInput.Listeners.SELECTION_CHANGE) != 0
+            ) {
+                controller.sendTableEvent(
+                    tableKey = TextInput.KEY,
+                    eventId = TextInput.Event.SELECTION_CHANGE,
+                    nodeId = node.id,
+                    p0 = selScratch[0],
+                    p1 = selScratch[1],
+                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                )
             }
         }
 
@@ -220,31 +273,87 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             val outcome = reconcileTextFieldValue(controlled.dispatched(), incoming, input.maxLength)
             val typed = outcome.committedText
             if (typed == null) {
-                if (!hasActiveComposition(outcome.nextValue.composition) && controlled.replayPendingPublish(outcome.nextValue.text)) {
-                    applyHostText(controlled.appValue(), outcome.nextValue.selection)
-                    return controlled.appValue()
+                if (!hasActiveComposition(outcome.nextValue.composition)) {
+                    var nextText = outcome.nextValue.text
+                    var nextSel = outcome.nextValue.selection
+                    var hostApplied = false
+                    if (controlled.replayPendingPublish(nextText)) {
+                        nextText = controlled.appValue()
+                        nextSel = clampTextRange(nextText, nextSel)
+                        hostApplied = true
+                    }
+                    if (selectionTracker.replayPendingSelection(nextText, selScratch)) {
+                        nextSel = TextRange(selScratch[0], selScratch[1])
+                        hostApplied = true
+                    } else if (hostApplied) {
+                        selectionTracker.recordSelectionUtf16(nextText, nextSel.start, nextSel.end)
+                    }
+                    if (hostApplied) {
+                        fieldValue = TextFieldValue(nextText, nextSel)
+                        return nextText
+                    }
+                    fieldValue = outcome.nextValue
+                    maybeEmitSelectionChange(outcome.nextValue.text, outcome.nextValue.selection)
+                    return outcome.nextValue.text
                 }
                 fieldValue = outcome.nextValue
                 return outcome.nextValue.text
             }
             if (!controlled.userEdited(typed)) {
                 fieldValue = outcome.nextValue
+                maybeEmitSelectionChange(outcome.nextValue.text, outcome.nextValue.selection)
                 return controlled.dispatched()
             }
+            selectionTracker.clearPendingSelection()
+            val anchorUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(typed, outcome.nextValue.selection.start)
+            val focusUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(typed, outcome.nextValue.selection.end)
+            selectionTracker.recordSelection(anchorUtf8, focusUtf8)
             return if (controller.dispatchIsSynchronous) {
-                controller.sendTableEventText(TextInput.KEY, TextInput.Event.CHANGE, node.id, typed)
+                controller.sendTableEventText(
+                    tableKey = TextInput.KEY,
+                    eventId = TextInput.Event.CHANGE,
+                    nodeId = node.id,
+                    text = typed,
+                    p0 = anchorUtf8,
+                    p1 = focusUtf8,
+                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                )
                 val verdictSnap = controller.scene[node.id]?.component as? NvTextInputSnapshot
                 val verdict = verdictSnap?.value ?: typed
                 val verdictGen = verdictSnap?.valueGen ?: controlled.lastValueGen()
-                if (controlled.appAnswered(verdict, verdictGen)) {
-                    applyHostText(verdict, outcome.nextValue.selection)
+                val textRewritten = controlled.appAnswered(verdict, verdictGen)
+                val nextText = if (textRewritten) verdict else outcome.nextValue.text
+                var nextSel = if (textRewritten) {
+                    clampTextRange(nextText, outcome.nextValue.selection)
                 } else {
-                    fieldValue = outcome.nextValue
+                    outcome.nextValue.selection
                 }
+                if (verdictSnap != null &&
+                    selectionTracker.appPublished(
+                        nextText,
+                        verdictSnap.selectionStart,
+                        verdictSnap.selectionEnd,
+                        verdictSnap.selectionGen,
+                        selScratch,
+                    )
+                ) {
+                    nextSel = TextRange(selScratch[0], selScratch[1])
+                } else if (textRewritten) {
+                    selectionTracker.recordSelectionUtf16(nextText, nextSel.start, nextSel.end)
+                }
+                fieldValue = TextFieldValue(nextText, nextSel)
                 verdict
             } else {
                 fieldValue = outcome.nextValue
-                controller.sendTableEventText(TextInput.KEY, TextInput.Event.CHANGE, node.id, typed)
+                controller.sendTableEventText(
+                    tableKey = TextInput.KEY,
+                    eventId = TextInput.Event.CHANGE,
+                    nodeId = node.id,
+                    text = typed,
+                    p0 = anchorUtf8,
+                    p1 = focusUtf8,
+                    p2 = NvTextInputSelection.SELECTION_PRESENT,
+                )
                 typed
             }
         }
