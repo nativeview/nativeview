@@ -1,0 +1,249 @@
+---
+title: "Date Picker (nativeview-date-picker)"
+description: "Native date picker primitive (nv.date_picker), packed YYYYMMDD Gregorian civil date math, ISO-8601 formatting and parsing, bounds clamping, and layout measurement across all Native View Engine platforms."
+order: 0
+---
+
+# Date Picker (`nativeview-date-picker`)
+
+`nativeview-date-picker` provides the `DatePicker` (`nv.date_picker`) node table, packed `YYYYMMDD` Gregorian civil date helpers, ISO-8601 formatting and parsing, `DatePickerEvent` change decoding, shared visual policy defaults, and an opt-in intrinsic layout hook (`DatePickerMeasureHook`).
+
+Use `nativeview-date-picker` whenever your app needs a user-editable calendar date input backed by each OS's native date control. For related tasks, see sibling modules:
+
+- **Time-of-day selection**: use `nativeview-time-picker` (`nv.time_picker`).
+- **Locale-formatted date or countdown text display**: use `nativeview-date-text`.
+- **Free-form text entry**: use `nativeview-text-input`.
+
+## Quickstart
+
+Add `nativeview-date-picker` to your `Cargo.toml` (enable `features = ["layout"]` if you register `DatePickerMeasureHook` with `LaidOutScene`):
+
+```toml
+[dependencies]
+nativeview-date-picker = { version = "0.1", features = ["layout"] }
+```
+
+Create a `DatePicker` node with min/max bounds, listen for `DatePickerEvent::Change`, format its value as ISO-8601, and decode an incoming change event:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_date_picker::{
+    DatePicker, DatePickerEvent, DatePickerEventBufExt, DatePickerValue,
+    date_picker_event_value, format_iso_date, pack_date,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    let initial = pack_date(2026, 12, 7).expect("valid civil date");
+    DatePickerValue {
+        value: initial,
+        min: pack_date(2026, 1, 1).expect("valid min date"),
+        max: pack_date(2026, 12, 31).expect("valid max date"),
+        disabled: false,
+        placeholder: "YYYY-MM-DD".to_owned(),
+        label: "Start date".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.edit::<DatePicker>(node).listen(DatePickerEvent::Change);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<DatePicker>(node).expect("date picker row");
+    let mut buf = [0u8; 10];
+    assert_eq!(format_iso_date(row.value(), &mut buf), Some("2026-12-07"));
+
+    let mut events = EventBatchBuf::new();
+    events.push_date_picker_change(SurfaceId::ROOT, node, TimestampUs(100), initial);
+    let validated = events.as_validated();
+    let decoded = date_picker_event_value(&validated.get(0).expect("event"));
+    assert_eq!(decoded, Some(Some(initial)));
+}
+```
+
+## Capabilities
+
+- **Packed civil dates (`i32`)**: dates are stored as timezone-naive Gregorian `YYYYMMDD` integers (`DATE_NONE = 0` for unset; years `MIN_YEAR = 1` through `MAX_YEAR = 9999`), avoiding timezone and DST off-by-one shifts.
+- **Controlled selection & bounds**: native hosts emit `DatePickerEvent::Change` and snap back to the committed `NodeStore` value until your app writes the new date. Inverted or invalid `min`/`max` inputs are normalized automatically via `normalize_date_bounds` and `clamp_date`.
+- **Zero-allocation calendar math & ISO-8601 codec**: `pack_date`, `unpack_date`, `is_leap_year`, `days_in_month`, `add_days_packed`, `add_months_packed`, `format_iso_date`, and `parse_iso_date` perform no heap allocations.
+- **Composite child deferral**: adding visible children to a `DatePicker` node tells every native host to defer rendering to your custom child subtree instead of mounting the standalone native picker, while retaining semantics and event wiring.
+- **Intrinsic layout measurement (`feature = "layout"`)**: `DatePickerMeasureHook` measures the `160 × 36` logical px default trigger box (`100` px `MinContent` floor), subtracts explicit `Layout` padding and `Visual` border width to prevent double-padding, and defers when visual children exist.
+
+## Table Fields & Events
+
+`DatePicker` (`nv.date_picker`) is a sparse published table with 7 fields:
+
+| Field | Type | Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `value` | `i32` | `0` (`DATE_NONE`) | Selected Gregorian civil date packed as `YYYYMMDD` (`0` = unset). |
+| `min` | `i32` | `0` | Inclusive lower bound packed as `YYYYMMDD` (`0` = unbounded). |
+| `max` | `i32` | `0` | Inclusive upper bound packed as `YYYYMMDD` (`0` = unbounded). |
+| `disabled` | `bool` | `false` | Disables user interaction (combined with core `Interaction::disabled`). |
+| `placeholder` | `Str` | `""` | Text shown on trigger-button hosts when `value == 0`. |
+| `label` | `Str` | `""` | Accessible fallback label used when `Accessibility::label` is empty. |
+| `tint` | `Option<Rgba>` | `None` | Optional accent tint overriding the policy default color. |
+
+`DatePickerEvent::Change` is the sole event variant. Decode it with `date_picker_event_value(&ev)`:
+
+- `Some(Some(packed))` — user selected a valid `YYYYMMDD` date.
+- `Some(None)` — user cleared the selection (`DATE_NONE`).
+- `None` — event is not a `DatePickerEvent` or carries a corrupt date payload.
+
+## Supported Platforms
+
+Every host converts packed `YYYYMMDD` dates through UTC Gregorian calendars so local timezones and DST transitions never shift a civil date by ±1 day.
+
+| Platform | Native Control / Leaf | Display Formatting | Min / Max & Notes |
+| :--- | :--- | :--- | :--- |
+| **Web (WASM & SSR)** | `<input type="date">` (`nativeview-date-picker-web`) | Browser / OS locale format; ISO `YYYY-MM-DD` in HTML attributes | Native `min`/`max` attributes; clearing emits `DATE_NONE`. |
+| **macOS (AppKit)** | `NSDatePicker` (`NSDatePickerStyleTextFieldAndStepper`) | System locale | UTC Gregorian bounds; first-click activation preserved. |
+| **iOS (UIKit)** | `UIDatePicker` (`UIDatePickerStyleCompact`) | System locale | UTC Gregorian bounds; anchored to intrinsic pill size. |
+| **Apple (SwiftUI)** | `SwiftUI.DatePicker(..., displayedComponents: .date)` | System locale | `.compact` style; tvOS/watchOS fall back to `Text`. |
+| **Android (Views)** | `Button` + `android.app.DatePickerDialog` (no AndroidX) | Trigger shows `YYYY-MM-DD` or `placeholder`; dialog is locale-aware | Synced UTC epoch `min`/`max` bounds; clean detach dismissal. |
+| **Android (Compose)** | Trigger box + Material 3 `DatePickerDialog` | Trigger shows `YYYY-MM-DD` or `placeholder`; dialog is locale-aware | UTC `SelectableDates` enforces day and year bounds. |
+| **Windows (Win32 / D2D)** | `SysDateTimePick32` (`DATETIMEPICK_CLASSW`) + D2D fallback | Win32 control uses OS short-date locale; D2D paints `YYYY-MM-DD` | Win32 floor is `1753-01-01` (earlier bounds clamp to `1753-01-01`). |
+| **Linux (GTK4)** | `GtkMenuButton` + `GtkPopover` + `GtkCalendar` | Trigger shows `YYYY-MM-DD` or `placeholder` | Selected dates clamp to normalized `[min, max]`. |
+| **Qt (Widgets / Quick)** | `QDateEdit` (calendar popup) / `QQuickPaintedItem` | `"yyyy-MM-dd"` display format | `QDateTimeEdit` clamps years `< 100` to `0100-01-01`. |
+| **Flutter / Dart** | Trigger widget + Material `showDatePicker` | Trigger shows `YYYY-MM-DD` or `placeholder`; dialog is locale-aware | UTC `DateTime` `firstDate`/`lastDate` bounds. |
+| **Skia** | Paint-only trigger box (`nativeview-date-picker-skia`) | `YYYY-MM-DD` or `placeholder` + vector calendar glyph (RTL-aware) | Paint leaf only (no built-in modal popup); compose with children or pair with an interactive host. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `DatePickerMeasureHook` | `format_iso_date` (`YYYY-MM-DD`) | Deterministic, zero-allocation unit and layout testing. |
+
+<Callout kind="info" title="Platform Year Floors & Locale Formatting">
+  `DatePicker` accepts years `1..=9999` in Rust, but native OS controls have narrower calendars: Win32 `SysDateTimePick32` clamps below `1753-01-01` and Qt `QDateTimeEdit` clamps below `0100-01-01`. Native controls on Web, Apple, and Win32 format the visible date using the user's OS locale, while trigger-button hosts (Android, Compose, GTK4, Qt, Flutter, Skia) render ISO-8601 `YYYY-MM-DD` or `placeholder`. If you need custom locale-formatted date text outside the picker, use `nativeview-date-text`.
+</Callout>
+
+## Usage & Recipes
+
+### 1. Bounds Clamping, Month Arithmetic & Controlled Updates
+
+Normalize user-supplied bounds, advance dates across month ends and leap years, and clamp incoming `DatePickerEvent::Change` events before writing back to `NodeStore`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_date_picker::{
+    DATE_NONE, DatePicker, DatePickerEventBufExt, add_days_packed, add_months_packed,
+    clamp_date, date_picker_event_value, normalize_date_bounds, pack_date, parse_iso_date,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    // Month arithmetic clamps day-of-month to the target month's length.
+    let jan_31_leap = pack_date(2024, 1, 31).expect("valid date");
+    assert_eq!(add_months_packed(jan_31_leap, 1), Some(20240229));
+    assert_eq!(add_days_packed(20240228, 1), Some(20240229));
+
+    // Inverted bounds are normalized automatically; invalid bounds become unbounded (0).
+    let (lo, hi) = normalize_date_bounds(20261231, 20260101);
+    assert_eq!((lo, hi), (20260101, 20261231));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let picker = tx.create();
+    tx.set_children(NodeId::ROOT, &[picker]);
+    tx.edit::<DatePicker>(picker)
+        .min(lo)
+        .max(hi)
+        .value(parse_iso_date("2026-06-15").expect("valid iso date"));
+    tx.commit_into(&mut ChangeSet::default());
+
+    // Simulate an out-of-range event and apply a controlled update.
+    let mut batch = EventBatchBuf::new();
+    batch.push_date_picker_change(SurfaceId::ROOT, picker, TimestampUs(1), 20270501);
+    batch.push_date_picker_change(SurfaceId::ROOT, picker, TimestampUs(2), DATE_NONE);
+    let validated = batch.as_validated();
+
+    let mut tx = store.tx();
+    for i in 0..validated.len() {
+        if let Some(ev) = validated.get(i) {
+            match date_picker_event_value(&ev) {
+                Some(Some(picked)) => {
+                    tx.edit::<DatePicker>(picker).value(clamp_date(picked, lo, hi));
+                }
+                Some(None) => {
+                    tx.edit::<DatePicker>(picker).value(DATE_NONE);
+                }
+                None => {}
+            }
+        }
+    }
+    tx.commit_into(&mut ChangeSet::default());
+    assert_eq!(store.try_row::<DatePicker>(picker).expect("row").value(), DATE_NONE);
+}
+```
+
+### 2. Intrinsic Layout Measurement (`feature = "layout"`)
+
+Register `DatePickerMeasureHook` on `LaidOutScene` so standalone `DatePicker` nodes measure to the `160 × 36` logical px default box (or honor explicit `Layout` dimensions and child subtrees):
+
+```rust
+use std::sync::Arc;
+use nativeview_date_picker::{DatePicker, DatePickerMeasureHook};
+use nativeview_date_picker::policy::{date_picker_default_height, date_picker_default_width};
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let picker = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<DatePicker>(node).value(20261207);
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 });
+    scene.register_measure_hook(DatePicker::slot(), Arc::new(DatePickerMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(picker).expect("measured picker rect");
+    assert!((rect.width - date_picker_default_width()).abs() < 0.01);
+    assert!((rect.height - date_picker_default_height()).abs() < 0.01);
+}
+```
+
+### 3. Registering Backend Leaves (Web & Skia)
+
+On Rust-hosted backends, register the matching leaf system with your backend registry during startup:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn register_web(registry: &mut nativeview_backend_web::WebTableRegistry) {
+    nativeview_date_picker_web::register(registry);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn register_skia(registry: &mut nativeview_backend_skia::SkiaTableRegistry) {
+    nativeview_date_picker_skia::register(registry);
+}
+```
+
+Apple (`NativeViewDatePickerApple` / `NativeViewDatePickerSwiftUI`), Android Views (`NvDatePickerAndroidComponent`), Jetpack Compose (`NvDatePickerComposeComponent`), Flutter (`NvDatePickerFlutterOverlay`), Windows, GTK4, and Qt hosts register their module components through each host's native component registry.
+
+## Headless Testing
+
+Because `DatePicker` state lives in `NodeStore` and events travel through `EventBatchBuf`, you can test date validation, bounds clamping, disabled/cleared states, and `DatePickerMeasureHook` layout without a window or browser.
+
+All steady-state operations (`try_row::<DatePicker>`, `clamp_date`, `format_iso_date`, `parse_iso_date`, `add_days_packed`, `add_months_packed`, and `DatePickerMeasureHook::measure`) are verified zero-allocation in `tests/zero_alloc.rs`.
+
+## Troubleshooting
+
+- **Picker snaps back to the previous date after selection**: `DatePicker` is controlled. Ensure you called `.listen(DatePickerEvent::Change)` on the node and wrote the decoded value back to `DatePicker::value` in your event handler.
+- **Unset date (`0`) shows a date on Apple/Win32 instead of `placeholder`**: Native `UIDatePicker`, `NSDatePicker`, and `SwiftUI.DatePicker` always require a concrete `Date` to render their calendar UI, so `NvDatePickerModel::displayDate` falls back to today's UTC date clamped to `[min, max]`. Use `placeholder` on trigger-button hosts or render a custom child subtree if you need an explicit empty state on Apple.
+- **Standalone picker did not appear**: Check whether the `DatePicker` node has visible children (`Layout::display != Display::None`). Any visual child puts the node into composite deferral mode across all hosts and `DatePickerMeasureHook`.
+- **Event decoded as `None`**: `date_picker_event_value` rejects non-`DatePickerEvent` records and invalid calendar payloads (such as `20260230`). Always validate dates with `pack_date` or `parse_iso_date` before encoding.
