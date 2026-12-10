@@ -96,7 +96,7 @@ mod tests {
     #[test]
     fn golden_frame_round_trips_and_covers_every_framing() {
         let events = golden_events();
-        assert_eq!(events.len(), 15, "a push was dropped");
+        assert_eq!(events.len(), 17, "a push was dropped");
         assert_eq!(EventBatchBuf::decode_wire(&events.to_wire_bytes()).unwrap(), events);
         let flags = |i: usize| events.events()[i].flags;
         assert!(flags(3).contains(EventFlags::UTF8_BYTES));
@@ -111,6 +111,9 @@ mod tests {
         let v = events.as_validated();
         assert!(v.get(13).is_some_and(|e| e.is_primary() && !e.is_raw_pointer()));
         assert!(v.get(14).is_some_and(|e| e.is_raw_pointer() && e.pointer_ext().is_some_and(|x| x.pressure == 0.5)));
+        assert!(v.get(15).is_some_and(|e| e.is_raw_trackpad() && e.trackpad_scale_delta() == Some(1.25) && e.ctrl()));
+        assert!(v.get(16).is_some_and(|e| e.is_raw_trackpad() && e.trackpad_rotation_delta() == Some(-0.5)));
+        assert_eq!(flags(15).0 & EventFlags::UTF8_BYTES.0, 0, "trackpad samples keep modifiers only");
     }
 
     #[test]

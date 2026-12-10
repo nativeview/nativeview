@@ -90,7 +90,7 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 92);
+    assert_eq!(core.consts.len(), 97);
     assert!(core
         .consts
         .iter()
@@ -140,8 +140,21 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 14);
-    assert_eq!(core.records.len(), 25);
+    assert_eq!(core.enums.len(), 17);
+    assert_eq!(core.records.len(), 26);
+    assert!(core.consts.iter().any(|c| c.name == "NV_TABLE_GESTURE"));
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvTrackpadPhase" && e.repr == "u8" && e.variants.len() == 4));
+    assert!(core
+        .enums
+        .iter()
+        .any(|e| e.name == "NvGestureEvent" && e.variants.len() == 8));
+    assert!(core
+        .records
+        .iter()
+        .any(|r| matches!(r, AbiRecordDescriptor::Struct(s) if s.name == "NvPanExt" && s.size == 16)));
     assert_eq!(core.vtables.len(), 7);
     assert!(core.records.iter().any(|r| matches!(
         r,
