@@ -349,6 +349,25 @@ impl DecayState {
         }
     }
 
+    /// `(duration_s, resting_value)` of [`Self::eval_at_clamped`] over `[min, max]` (bounds
+    /// sanitized as in [`Self::eval_at_clamped`]): the exact time the clamped trajectory stops
+    /// (boundary hit or settle time, `0.0` when it starts settled or outside the range) and the
+    /// value it rests at.
+    ///
+    /// ```rust
+    /// use nativeview_physics::{DecaySpec, DecayState};
+    ///
+    /// let spec = DecaySpec::apple();
+    /// let fling = DecayState::new(0.0, 2000.0);
+    /// let (t_stop, rest) = fling.clamped_settle(&spec, -300.0, 300.0);
+    /// assert_eq!(rest, 300.0);
+    /// assert_eq!(fling.eval_at_clamped(&spec, t_stop, -300.0, 300.0), (300.0, 0.0));
+    /// ```
+    pub fn clamped_settle(&self, spec: &DecaySpec, min: f32, max: f32) -> (f32, f32) {
+        let (lo, hi) = sanitize_range(min, max);
+        self.clamped_rest(spec, lo, hi)
+    }
+
     /// `(duration_s, resting_value)` of [`Self::eval_at_clamped`] over the sanitized `[lo, hi]`.
     pub(crate) fn clamped_rest(&self, spec: &DecaySpec, lo: f32, hi: f32) -> (f32, f32) {
         let value = finite_or(self.value, 0.0);

@@ -1,0 +1,412 @@
+//! Zero-rerender motion values (`MotionValue`) with Reanimated-style composable animations.
+//!
+//! A [`MotionValue`] is a `Copy` handle into a [`MotionValues`] arena. Setting or animating it
+//! never notifies reactive signals and never commits to `NodeStore`: values bound to node
+//! channels (`.motion_x(x)`, `.motion_opacity(o)`, `.motion_bg(c)`, ...) reach the screen through
+//! [`MotionValueTickHook`] publish-time overrides on native hosts, `MotionValueSkiaHook` on Skia,
+//! and compiled WAAPI animations on the Web (`nativeview-motion-web`).
+//!
+//! ```rust
+//! use nativeview_abi::ColorRgba;
+//! use nativeview_motion::value::{
+//!     with_decay, with_repeat, with_spring, with_timing, ColorMapping, Extrapolation,
+//!     MotionValues, Repeat, ScalarMapping,
+//! };
+//! use nativeview_motion::{DecaySpec, EasingCurve, SpringSpec};
+//!
+//! let values = MotionValues::new();
+//! let x = values.create(0.0);
+//! let scale = values.derived(
+//!     x,
+//!     ScalarMapping::interpolate(&[-150.0, 0.0, 150.0], &[0.85, 1.0, 0.85], Extrapolation::Clamp),
+//! );
+//! let bg = values.derived_color(
+//!     x,
+//!     ColorMapping::interpolate(
+//!         &[-150.0, 0.0, 150.0],
+//!         &[ColorRgba::rgb(255, 0, 0), ColorRgba::WHITE, ColorRgba::rgb(0, 200, 0)],
+//!         Extrapolation::Clamp,
+//!     ),
+//! );
+//! let smooth_x = values.spring(x, SpringSpec::snappy());
+//!
+//! x.set(150.0); // e.g. from a pan gesture
+//! assert_eq!(scale.get(), 0.85);
+//! assert_eq!(bg.get(), ColorRgba::rgb(0, 200, 0));
+//! assert_eq!(smooth_x.get(), 0.0); // follows on the next frames
+//!
+//! x.animate(with_spring(0.0, SpringSpec::bouncy()).with_velocity(-800.0));
+//! while values.tick(1.0 / 120.0) {}
+//! assert_eq!((x.get(), smooth_x.get()), (0.0, 0.0));
+//!
+//! x.animate(with_repeat(with_timing(360.0, 1000, EasingCurve::Linear), Repeat::Infinite, false));
+//! x.animate(with_decay(DecaySpec::apple(), 1200.0).clamp(-300.0, 300.0));
+//! x.cancel();
+//! ```
+
+mod arena;
+mod binding;
+mod derived;
+mod interpolate;
+mod modifiers;
+mod player;
+
+use std::marker::PhantomData;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_engine::SlotWaker;
+
+use crate::spring::{MotionPreference, SpringSpec};
+
+pub use arena::{CompletionCallback, MotionValueArena, MotionValueId, MotionValueObserver};
+use arena::Completions;
+pub use binding::{Binding, MotionChannel, MotionValueTickHook};
+pub use derived::{ColorMapping, ScalarMapping, ValueKind};
+pub use interpolate::{
+    interpolate, interpolate_color, ColorLut, Extrapolation, InterpolateLut, MAX_INTERPOLATE_STOPS,
+};
+pub use modifiers::{
+    with_clamp, with_decay, with_delay, with_repeat, with_sequence, with_spring, with_timing,
+    AnimationNode, MotionAnimation, Repeat, MAX_ANIMATION_NODES,
+};
+pub use player::{ActiveAnimation, ResolvedSpan};
+
+#[cfg(feature = "view")]
+mod hooks;
+#[cfg(feature = "view")]
+pub use hooks::{
+    provide_motion_values, use_derived_color, use_derived_scalar, use_motion_value,
+    use_motion_values, use_spring, use_velocity,
+};
+
+#[cfg(test)]
+mod tests;
+
+struct Shared {
+    arena: Mutex<MotionValueArena>,
+    waker: Mutex<Option<SlotWaker>>,
+}
+
+/// `Copy` handle to a motion value arena shared by app code and the frame driver
+/// ([`MotionValueTickHook`], `MotionValueSkiaHook`, or the Web WAAPI driver).
+///
+/// Arenas live for the rest of the process (one per surface is typical; [`Self::global`] is
+/// the default when no arena is provided through context).
+#[derive(Clone, Copy)]
+pub struct MotionValues {
+    shared: &'static Shared,
+}
+
+impl std::fmt::Debug for MotionValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("MotionValues").field(&(self.shared as *const Shared)).finish()
+    }
+}
+
+impl PartialEq for MotionValues {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.shared, other.shared)
+    }
+}
+
+impl Eq for MotionValues {}
+
+impl Default for MotionValues {
+    fn default() -> Self {
+        Self::global()
+    }
+}
+
+#[inline]
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl MotionValues {
+    /// Creates a new arena (kept for the rest of the process).
+    pub fn new() -> Self {
+        let shared: &'static Shared = Box::leak(Box::new(Shared {
+            arena: Mutex::new(MotionValueArena::new()),
+            waker: Mutex::new(None),
+        }));
+        Self { shared }
+    }
+
+    /// The process-wide default arena.
+    pub fn global() -> Self {
+        static GLOBAL: OnceLock<MotionValues> = OnceLock::new();
+        *GLOBAL.get_or_init(Self::new)
+    }
+
+    /// Runs `f` on the locked arena, then wakes the bound runtime if a frame is needed and runs
+    /// completion callbacks outside the lock.
+    pub fn with_arena<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> R {
+        let (result, wake, mut done) = {
+            let mut arena = lock(&self.shared.arena);
+            let result = f(&mut arena);
+            let wake = arena.needs_frame() || arena.publish_dirty;
+            let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
+            (result, wake, done)
+        };
+        if wake && let Some(waker) = lock(&self.shared.waker).as_ref() {
+            waker.wake();
+        }
+        Self::run_completions(&mut done);
+        result
+    }
+
+    /// Runs `f` on the locked arena without waking or running callbacks.
+    #[inline]
+    pub fn with_arena_ref<R>(&self, f: impl FnOnce(&MotionValueArena) -> R) -> R {
+        f(&lock(&self.shared.arena))
+    }
+
+    /// Frame driver entry: advances by `dt_s`, runs `before` first (e.g. pruning dead nodes),
+    /// and moves finished callbacks into `completions` (run them after the call with
+    /// [`Self::run_completions`]). Returns whether another frame is needed.
+    pub fn tick_collecting(
+        &self,
+        dt_s: f32,
+        completions: &mut Completions,
+        before: impl FnOnce(&mut MotionValueArena),
+    ) -> bool {
+        let mut arena = lock(&self.shared.arena);
+        before(&mut arena);
+        let needs = arena.tick(dt_s);
+        if !arena.completions.is_empty() {
+            std::mem::swap(&mut arena.completions, completions);
+        }
+        needs
+    }
+
+    /// Runs and drains completion callbacks collected by [`Self::tick_collecting`].
+    pub fn run_completions(completions: &mut Completions) {
+        for (cb, finished) in completions.drain(..) {
+            cb(finished);
+        }
+    }
+
+    /// Advances every value by `dt_s` seconds (tests and custom drivers; hosts use
+    /// [`MotionValueTickHook`]). Returns whether another frame is needed.
+    pub fn tick(&self, dt_s: f32) -> bool {
+        let mut done = Vec::new();
+        let needs = self.tick_collecting(dt_s, &mut done, |_| {});
+        if done.is_empty() {
+            return needs;
+        }
+        Self::run_completions(&mut done);
+        // Callbacks may have started new animations.
+        self.with_arena_ref(MotionValueArena::needs_frame)
+    }
+
+    /// Wakes `waker`'s runtime slot whenever `set` / `animate` / binding changes need a frame.
+    pub fn bind_waker(&self, waker: SlotWaker) {
+        let wake = self.with_arena_ref(|a| a.needs_frame() || a.publish_dirty);
+        if wake {
+            waker.wake();
+        }
+        *lock(&self.shared.waker) = Some(waker);
+    }
+
+    /// Applies the user's motion preference to running and future animations.
+    pub fn set_preference(&self, preference: MotionPreference) {
+        self.with_arena(|a| a.set_preference(preference));
+    }
+
+    fn make<T: MotionValueType>(&self, kind: ValueKind, initial: f32) -> MotionValue<T> {
+        let (id, generation) = self.with_arena(|a| a.create(kind, initial));
+        MotionValue { values: *self, id, generation, _type: PhantomData }
+    }
+
+    /// Creates a source value starting at `initial` (`use_motion_value`).
+    pub fn create(&self, initial: f32) -> MotionValue<f32> {
+        self.make(ValueKind::Source, initial)
+    }
+
+    /// Creates a value that follows `source` with spring physics (`use_spring`).
+    pub fn spring(&self, source: MotionValue<f32>, spec: SpringSpec) -> MotionValue<f32> {
+        self.make(ValueKind::Spring { source: source.id.0, spec }, source.get())
+    }
+
+    /// Creates `map(source)` (`use_derived_scalar`).
+    pub fn derived(&self, source: MotionValue<f32>, map: ScalarMapping) -> MotionValue<f32> {
+        self.make(ValueKind::Scalar { source: source.id.0, map }, 0.0)
+    }
+
+    /// Creates the color `map(source)` (`use_derived_color`).
+    pub fn derived_color(&self, source: MotionValue<f32>, map: ColorMapping) -> MotionValue<ColorRgba> {
+        self.make(ValueKind::Color { source: source.id.0, map }, 0.0)
+    }
+
+    /// Creates the velocity of `source` in units/s (`use_velocity`).
+    pub fn velocity_of(&self, source: MotionValue<f32>) -> MotionValue<f32> {
+        self.make(ValueKind::Velocity { source: source.id.0 }, 0.0)
+    }
+
+    /// Binds `value` to `node`'s `channel` (color channels take `MotionValue<ColorRgba>`).
+    pub fn bind<T: MotionValueType>(&self, node: NodeId, channel: MotionChannel, value: MotionValue<T>) {
+        self.with_arena(|a| {
+            if a.is_live(value.id, value.generation) {
+                a.bind(node, channel, value.id);
+            }
+        });
+    }
+
+    /// Removes `node`'s `channel` binding.
+    pub fn unbind(&self, node: NodeId, channel: MotionChannel) {
+        self.with_arena(|a| a.unbind(node, channel));
+    }
+}
+
+/// Value types a [`MotionValue`] carries.
+pub trait MotionValueType: Copy + 'static + sealed::Sealed {
+    /// Value of a disposed handle.
+    const DISPOSED: Self;
+
+    /// Reads the value from `arena`.
+    fn read(arena: &MotionValueArena, id: MotionValueId) -> Self;
+}
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for f32 {}
+    impl Sealed for nativeview_abi::ColorRgba {}
+}
+
+impl MotionValueType for f32 {
+    const DISPOSED: Self = 0.0;
+
+    #[inline]
+    fn read(arena: &MotionValueArena, id: MotionValueId) -> Self {
+        arena.value(id)
+    }
+}
+
+impl MotionValueType for ColorRgba {
+    const DISPOSED: Self = ColorRgba::TRANSPARENT;
+
+    #[inline]
+    fn read(arena: &MotionValueArena, id: MotionValueId) -> Self {
+        arena.color(id)
+    }
+}
+
+/// `Copy` handle to one animated value in a [`MotionValues`] arena: `MotionValue<f32>` for
+/// scalars, `MotionValue<ColorRgba>` for derived colors.
+pub struct MotionValue<T: MotionValueType = f32> {
+    values: MotionValues,
+    id: MotionValueId,
+    generation: u32,
+    _type: PhantomData<fn() -> T>,
+}
+
+impl<T: MotionValueType> Clone for MotionValue<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: MotionValueType> Copy for MotionValue<T> {}
+
+impl<T: MotionValueType> PartialEq for MotionValue<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values && self.id == other.id && self.generation == other.generation
+    }
+}
+
+impl<T: MotionValueType> std::fmt::Debug for MotionValue<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MotionValue").field("id", &self.id).field("generation", &self.generation).finish()
+    }
+}
+
+impl<T: MotionValueType> MotionValue<T> {
+    /// The value's arena.
+    #[inline]
+    pub const fn values(&self) -> MotionValues {
+        self.values
+    }
+
+    /// The value's slot id.
+    #[inline]
+    pub const fn id(&self) -> MotionValueId {
+        self.id
+    }
+
+    #[inline]
+    fn live<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> Option<R> {
+        self.values.with_arena(|a| {
+            a.sync_clock();
+            a.is_live(self.id, self.generation).then(|| f(a))
+        })
+    }
+
+    /// Current value (the default for a disposed value).
+    #[inline]
+    pub fn get(&self) -> T {
+        self.live(|a| T::read(a, self.id)).unwrap_or(T::DISPOSED)
+    }
+
+    /// Whether the handle still refers to a live value.
+    #[inline]
+    pub fn is_live(&self) -> bool {
+        self.live(|_| ()).is_some()
+    }
+
+    /// Releases the value (cancelling its animation and removing its bindings).
+    pub fn dispose(&self) {
+        self.live(|a| a.dispose(self.id));
+    }
+}
+
+impl MotionValue<f32> {
+    /// Current velocity in units/s: analytic while animating, tracked from `set` calls while
+    /// dragged, decaying to `0` after 100 ms without updates.
+    #[inline]
+    pub fn velocity(&self) -> f32 {
+        self.live(|a| a.velocity(self.id)).unwrap_or(0.0)
+    }
+
+    /// Sets the value now, cancelling any animation (see [`MotionValueArena::set`]).
+    #[inline]
+    pub fn set(&self, value: f32) {
+        self.live(|a| a.set(self.id, value, None));
+    }
+
+    /// Sets the value with an explicit monotonic timestamp (e.g. a pointer event's time) for
+    /// velocity tracking.
+    #[inline]
+    pub fn set_at(&self, value: f32, now_ms: u64) {
+        self.live(|a| a.set(self.id, value, Some(now_ms)));
+    }
+
+    /// Starts `animation` from the current value and velocity.
+    #[inline]
+    pub fn animate(&self, animation: MotionAnimation) {
+        self.live(|a| a.animate(self.id, animation, None));
+    }
+
+    /// Starts `animation` and runs `on_complete(finished)` when it ends (`false` when
+    /// interrupted, cancelled, or disposed).
+    pub fn animate_with_on_complete(&self, animation: MotionAnimation, on_complete: impl FnOnce(bool) + Send + 'static) {
+        let cb: CompletionCallback = Box::new(on_complete);
+        let mut cb = Some(cb);
+        self.live(|a| a.animate(self.id, animation, cb.take()));
+        if let Some(cb) = cb {
+            cb(false);
+        }
+    }
+
+    /// Stops the running animation at its current value.
+    #[inline]
+    pub fn cancel(&self) {
+        self.live(|a| a.cancel(self.id));
+    }
+
+    /// Whether an animation (or a spring follower) is in flight.
+    #[inline]
+    pub fn is_animating(&self) -> bool {
+        self.live(|a| a.animation(self.id).is_some()).unwrap_or(false)
+    }
+}

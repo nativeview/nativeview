@@ -97,6 +97,10 @@
 //!   [`engine::RectChannels`] (anchored layout rect), and [`engine::KeyframePlayer`]
 //!   (`@keyframes` clocks), keeping spring velocity across retargets and allocating nothing per
 //!   frame.
+//! - [`value`] — zero-rerender [`MotionValue`]s: Reanimated-style composable animations
+//!   (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`,
+//!   `with_clamp`), `interpolate` / `interpolate_color`, spring followers, velocities, and direct
+//!   node-channel bindings published by [`MotionValueTickHook`].
 //! - [`c_api`] — C-ABI vtable entry points for native host shells.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -119,6 +123,7 @@ mod table;
 #[cfg(test)]
 mod tests;
 mod tick_hook;
+pub mod value;
 #[cfg(feature = "view")]
 pub mod view_ext;
 
@@ -131,8 +136,8 @@ pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };
 pub use nativeview_physics::{
-    evaluate_keyframes, CubicBezier, EasingCurve, KeyframeStop, ScrollTimeline, StepPosition,
-    ViewTimeline, ViewTimelineRange,
+    evaluate_keyframes, CubicBezier, DecaySpec, EasingCurve, KeyframeStop, ScrollTimeline,
+    StepPosition, ViewTimeline, ViewTimelineRange,
 };
 pub use scroll_anim::{
     compute_scroll_container_content_extent, evaluate_scroll_animation_channels,
@@ -165,6 +170,7 @@ pub use declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook};
 pub use tick_hook::MotionRuntimeTickHook;
 #[cfg(feature = "view")]
 pub use view_ext::{
-    animate_modifier, scroll_animation_modifier, starting_pose_modifier, transition_modifier,
-    MotionFieldModifier, NodeMotionExt,
+    animate_modifier, motion_bind_modifier, scroll_animation_modifier, starting_pose_modifier,
+    transition_modifier, MotionBindModifier, MotionFieldModifier, NodeMotionExt,
 };
+pub use value::{MotionValue, MotionValueTickHook, MotionValues};

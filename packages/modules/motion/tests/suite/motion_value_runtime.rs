@@ -1,0 +1,228 @@
+//! `MotionValueTickHook` on a real `SurfaceRuntime`: published `NvSceneView` values, off-tick
+//! wakes, idle demand, zero `NodeStore` commits, zero component re-renders, and `CountingAlloc`
+//! proofs for 120 Hz active and idle frames.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId};
+use nativeview_motion::value::{
+    use_derived_color, use_motion_value, with_repeat, with_sequence, with_spring, with_timing,
+    ColorMapping, Extrapolation, MotionChannel, Repeat, ScalarMapping,
+};
+use nativeview_motion::{
+    EasingCurve, MotionValueTickHook, MotionValues, NodeMotionExt, SpringSpec,
+};
+use nv_runtime::{TickDemand, TickPriority};
+use nativeview_store::wire::WireEncoder;
+use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
+use nativeview_tables::tables::{Layout, Transform, Visual};
+use nativeview_test_support::count_allocs;
+use nativeview_view::{Node, ReactiveSurface};
+
+use crate::common::{make_runtime, read_prop, submit_delta};
+
+#[test]
+fn bound_values_reach_the_published_scene_and_idle_when_settled() {
+    let mut rt = make_runtime();
+    let values = MotionValues::new();
+    let wakes = Arc::new(AtomicU32::new(0));
+    let w = Arc::clone(&wakes);
+    rt.set_wake_callback(Arc::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    }));
+    let (_id, waker) = rt
+        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(MotionValueTickHook::new(values)))
+        .expect("add hook");
+    values.bind_waker(waker);
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(80.0)).height(Length::points(40.0));
+        tx.edit::<Visual>(n).opacity(1.0).background(Rgba::rgb(10, 10, 10));
+        tx.edit::<Transform>(n).translate_x(5.0).translate_y(7.0);
+        tx.commit_into(&mut changes);
+        n
+    };
+    submit_delta(&src, &changes, &mut WireEncoder::default(), &mut Vec::new(), &mut rt);
+    let _ = rt.tick_ex(1.0 / 60.0, 0).expect("seed");
+
+    let x = values.create(0.0);
+    let fade = values.derived(x, ScalarMapping::interpolate(&[0.0, 100.0], &[1.0, 0.25], Extrapolation::Clamp));
+    let bg = values.derived_color(
+        x,
+        ColorMapping::interpolate(&[0.0, 100.0], &[ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(200, 100, 0)], Extrapolation::Clamp),
+    );
+    values.bind(node, MotionChannel::TranslateX, x);
+    values.bind(node, MotionChannel::Opacity, fade);
+    values.bind(node, MotionChannel::Background, bg);
+    let _ = rt.tick_ex(1.0 / 60.0, 16).expect("publish bindings");
+    let wakes_before = wakes.load(Ordering::Relaxed);
+    x.animate(with_timing(100.0, 200, EasingCurve::Linear));
+    assert!(wakes.load(Ordering::Relaxed) > wakes_before, "animate wakes the idle runtime");
+
+    let o = rt.tick_ex(0.1, 100).expect("mid");
+    assert!(o.changed);
+    assert_eq!(o.demand, TickDemand::NextFrame);
+    {
+        let guard = rt.acquire_scene().expect("scene");
+        let v = guard.view();
+        assert!((read_prop(v, node, Transform::TRANSLATE_X).unwrap() - 50.0).abs() < 1e-3);
+        assert_eq!(read_prop(v, node, Transform::TRANSLATE_Y).unwrap(), 7.0, "unbound channels keep authored values");
+        assert!((read_prop(v, node, Visual::OPACITY).unwrap() - 0.625).abs() < 1e-4);
+        assert_eq!(read_prop(v, node, Visual::BACKGROUND).unwrap(), Rgba::rgb(100, 50, 0));
+    }
+    let mut idle = false;
+    for i in 0..60u64 {
+        if rt.tick_ex(1.0 / 60.0, 200 + i * 16).expect("settle").demand == TickDemand::Idle {
+            idle = true;
+            break;
+        }
+    }
+    assert!(idle, "the runtime idles once every value settled");
+    {
+        let guard = rt.acquire_scene().expect("scene");
+        assert_eq!(read_prop(guard.view(), node, Transform::TRANSLATE_X).unwrap(), 100.0);
+    }
+
+    // A synchronous `set` (e.g. from a drag) republishes on the next tick.
+    x.set(-20.0);
+    let o = rt.tick_ex(1.0 / 60.0, 2000).expect("set");
+    assert!(o.changed);
+    {
+        let guard = rt.acquire_scene().expect("scene");
+        assert_eq!(read_prop(guard.view(), node, Transform::TRANSLATE_X).unwrap(), -20.0);
+    }
+
+    // Unbinding restores the authored values.
+    values.unbind(node, MotionChannel::TranslateX);
+    let _ = rt.tick_ex(1.0 / 60.0, 2100).expect("unbind");
+    let guard = rt.acquire_scene().expect("scene");
+    assert_eq!(read_prop(guard.view(), node, Transform::TRANSLATE_X).unwrap(), 5.0);
+}
+
+#[test]
+fn hundred_plus_values_at_120hz_allocate_nothing() {
+    let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+    assert!(probe >= 1, "CountingAlloc observes allocations");
+
+    let mut rt = make_runtime();
+    let values = MotionValues::new();
+    let (_id, waker) = rt
+        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(MotionValueTickHook::new(values)))
+        .expect("add hook");
+    values.bind_waker(waker);
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let nodes: Vec<NodeId> = {
+        let mut tx = src.tx();
+        let nodes: Vec<NodeId> = (0..64).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        for &n in &nodes {
+            tx.edit::<Layout>(n).width(Length::points(10.0)).height(Length::points(10.0));
+        }
+        tx.commit_into(&mut changes);
+        nodes
+    };
+    submit_delta(&src, &changes, &mut WireEncoder::default(), &mut Vec::new(), &mut rt);
+
+    let mut sources = Vec::new();
+    for (i, &n) in nodes.iter().enumerate() {
+        let x = values.create(0.0);
+        let follower = values.spring(x, SpringSpec::gentle());
+        let scale = values.derived(follower, ScalarMapping::interpolate(&[0.0, 50.0, 100.0], &[1.0, 1.2, 1.0], Extrapolation::Extend));
+        let bg = values.derived_color(
+            x,
+            ColorMapping::interpolate(&[0.0, 100.0], &[ColorRgba::BLACK, ColorRgba::WHITE], Extrapolation::Clamp),
+        );
+        values.bind(n, MotionChannel::TranslateX, follower);
+        values.bind(n, MotionChannel::ScaleX, scale);
+        values.bind(n, MotionChannel::Background, bg);
+        let anim = match i % 3 {
+            0 => with_repeat(with_timing(100.0, 400, EasingCurve::EaseInOut), Repeat::Infinite, true),
+            1 => with_repeat(
+                with_sequence([with_spring(100.0, SpringSpec::bouncy()), with_timing(0.0, 300, EasingCurve::Ease)]),
+                Repeat::Infinite,
+                false,
+            ),
+            _ => with_repeat(with_spring(100.0, SpringSpec::stiff()).with_velocity(500.0), Repeat::Infinite, true),
+        };
+        x.animate(anim);
+        sources.push(x);
+    }
+
+    for step in 0u64..4 {
+        let _ = rt.tick_ex(1.0 / 120.0, step * 8).expect("warm");
+    }
+    let (published, active_allocs) = count_allocs(|| {
+        let mut published = 0;
+        for step in 0u64..120 {
+            let o = rt.tick_ex(1.0 / 120.0, 40 + step * 8).expect("active");
+            published += usize::from(o.changed);
+            // App-side reads and retargets are allocation-free too.
+            std::hint::black_box(sources[(step % 64) as usize].get());
+        }
+        published
+    });
+    assert_eq!(published, 120, "every frame republishes");
+    assert_eq!(active_allocs, 0, "steady-state 120 Hz motion value frames must not allocate");
+
+    for x in &sources {
+        x.cancel();
+    }
+    for step in 0u64..2000 {
+        if rt.tick_ex(1.0 / 120.0, 2000 + step * 8).expect("settle").demand == TickDemand::Idle {
+            break;
+        }
+    }
+    let (_, idle_allocs) = count_allocs(|| {
+        for step in 0u64..60 {
+            let o = rt.tick_ex(1.0 / 120.0, 40_000 + step * 8).expect("idle");
+            assert_eq!(o.demand, TickDemand::Idle);
+        }
+    });
+    assert_eq!(idle_allocs, 0, "idle frames must not allocate");
+}
+
+#[test]
+fn view_bindings_animate_without_rerendering_or_committing() {
+    let renders = Rc::new(Cell::new(0u32));
+    let captured = Rc::new(Cell::new(None));
+    let values = MotionValues::new();
+    let (r, c) = (Rc::clone(&renders), Rc::clone(&captured));
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        nativeview_motion::value::provide_motion_values(values);
+        r.set(r.get() + 1);
+        let x = use_motion_value(0.0);
+        let tint = use_derived_color(
+            x,
+            ColorMapping::interpolate(&[0.0, 1.0], &[ColorRgba::BLACK, ColorRgba::WHITE], Extrapolation::Clamp),
+        );
+        c.set(Some(x));
+        Node::new().motion_x(x).motion_scale(x).motion_bg(tint)
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let node = surface.store().children(NodeId::ROOT)[0];
+    let x = captured.get().expect("value");
+    let bound: Vec<MotionChannel> = values.with_arena_ref(|a| a.bindings_of(node).iter().map(|b| b.channel).collect());
+    assert_eq!(bound, [MotionChannel::TranslateX, MotionChannel::ScaleX, MotionChannel::ScaleY, MotionChannel::Background]);
+
+    x.animate(with_spring(1.0, SpringSpec::snappy()));
+    while values.tick(1.0 / 120.0) {}
+    let reconcile = surface.reconcile(FrameId(2));
+    std::hint::black_box(reconcile);
+    assert_eq!(renders.get(), 1, "animating a motion value never re-renders the component");
+    assert!(surface.store().try_row::<Transform>(node).is_none(), "nothing is committed to NodeStore");
+    assert_eq!(x.get(), 1.0);
+
+    drop(surface);
+    assert!(!x.is_live(), "scope disposal releases the value");
+    assert!(values.with_arena_ref(|a| a.bindings().is_empty()), "and its bindings");
+}

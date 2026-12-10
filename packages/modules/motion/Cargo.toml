@@ -21,7 +21,9 @@ default = []
 style = ["dep:nativeview-style"]
 # Enables `NodeMotionExt` (`.transition`, `.spring_transition`, `.animate`, `.starting_pose`,
 # `.scroll_animation`) on `nativeview_view::Node` / `LeafNode`.
-view = ["dep:nativeview-view"]
+# `.motion_x(..)` / `.motion_opacity(..)` / `.motion_bg(..)` bindings and the `use_motion_value`
+# family of scope-owned hooks.
+view = ["dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -31,6 +33,7 @@ nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

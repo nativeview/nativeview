@@ -6,10 +6,18 @@
 //! Every modifier owns one `nv.motion` field and replaces it as a whole: pass a list
 //! (`[spec_a, spec_b]` or a [`Transitions`] / [`Animations`] / [`ScrollAnimations`] value) to
 //! attach several entries.
+//!
+//! `.motion_x(mv)`, `.motion_opacity(mv)`, `.motion_bg(color_mv)`, ... bind a
+//! [`MotionValue`](crate::value::MotionValue) directly to a node channel: the value drives the
+//! published property every frame without re-rendering or committing, and the binding is removed
+//! with the modifier's scope.
 
 use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop};
 
+use nativeview_abi::ColorRgba;
+
+use crate::value::{MotionChannel, MotionValue, MotionValueType};
 use crate::{
     write_animations, write_scroll_animations, write_starting_pose, write_transitions,
     AnimationSpec, Animations, MotionPose, ScrollAnimationSpec, ScrollAnimations, SpringSpec,
@@ -112,6 +120,33 @@ pub fn scroll_animation_modifier<M>(
     MotionFieldModifier { value: animations.into_prop(), write: write_scroll_field }
 }
 
+/// Modifier binding a [`MotionValue`] to up to two channels of its node.
+pub struct MotionBindModifier<T: MotionValueType> {
+    value: MotionValue<T>,
+    channels: [Option<MotionChannel>; 2],
+}
+
+impl<T: MotionValueType> Modifier for MotionBindModifier<T> {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let Self { value, channels } = self;
+        for channel in channels.into_iter().flatten() {
+            value.values().bind(node, channel, value);
+        }
+        table_cleanup(move |_, n| {
+            for channel in channels.into_iter().flatten() {
+                value.values().unbind(n, channel);
+            }
+        })
+        .apply(cx, node);
+    }
+}
+
+/// `.motion_*` binding modifier for `channel` (usable in a `ModifierList`).
+#[inline]
+pub fn motion_bind_modifier<T: MotionValueType>(value: MotionValue<T>, channel: MotionChannel) -> MotionBindModifier<T> {
+    MotionBindModifier { value, channels: [Some(channel), None] }
+}
+
 /// Motion modifiers on [`Node`] and [`LeafNode`] (also usable as `view!` named arguments when in
 /// scope).
 ///
@@ -147,6 +182,75 @@ pub trait NodeMotionExt: Sized {
     /// Sets the node's scroll-driven animations: one [`ScrollAnimationSpec`], an array, a
     /// [`ScrollAnimations`] list, or a reactive source.
     fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self;
+
+    /// Binds `value` to the node's `channel` (see [`MotionChannel`]).
+    fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self;
+
+    /// Drives `translate_x` (logical px) from `value`.
+    #[inline]
+    fn motion_x(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::TranslateX)
+    }
+
+    /// Drives `translate_y` (logical px) from `value`.
+    #[inline]
+    fn motion_y(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::TranslateY)
+    }
+
+    /// Drives both `scale_x` and `scale_y` from `value`.
+    #[inline]
+    fn motion_scale(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::ScaleX).motion_bind(value, MotionChannel::ScaleY)
+    }
+
+    /// Drives `scale_x` from `value`.
+    #[inline]
+    fn motion_scale_x(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::ScaleX)
+    }
+
+    /// Drives `scale_y` from `value`.
+    #[inline]
+    fn motion_scale_y(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::ScaleY)
+    }
+
+    /// Drives `rotate_deg` (degrees) from `value`.
+    #[inline]
+    fn motion_rotate(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::RotateDeg)
+    }
+
+    /// Drives `opacity` (clamped to `0..=1`) from `value`.
+    #[inline]
+    fn motion_opacity(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::Opacity)
+    }
+
+    /// Drives `border_radius` (logical px) from `value`.
+    #[inline]
+    fn motion_radius(self, value: MotionValue<f32>) -> Self {
+        self.motion_bind(value, MotionChannel::BorderRadius)
+    }
+
+    /// Drives the background color from a derived color `value`.
+    #[inline]
+    fn motion_bg(self, value: MotionValue<ColorRgba>) -> Self {
+        self.motion_bind(value, MotionChannel::Background)
+    }
+
+    /// Drives the border color from a derived color `value`.
+    #[inline]
+    fn motion_border_color(self, value: MotionValue<ColorRgba>) -> Self {
+        self.motion_bind(value, MotionChannel::BorderColor)
+    }
+
+    /// Drives the text color from a derived color `value`.
+    #[inline]
+    fn motion_text_color(self, value: MotionValue<ColorRgba>) -> Self {
+        self.motion_bind(value, MotionChannel::TextColor)
+    }
 }
 
 macro_rules! impl_node_motion_ext {
@@ -170,6 +274,11 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn scroll_animation<M>(self, animations: impl IntoProp<ScrollAnimations, M>) -> Self {
                 self.with(scroll_animation_modifier(animations))
+            }
+
+            #[inline]
+            fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self {
+                self.with(motion_bind_modifier(value, channel))
             }
         }
     )*};
