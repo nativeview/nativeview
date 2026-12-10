@@ -37,6 +37,18 @@ impl MarkdownEdit {
     pub fn range(text: String, start: usize, end: usize) -> Self {
         Self::new(text, TextSelection::new(to_u32(start), to_u32(end)))
     }
+
+    /// Reverses a non-empty forward selection when `rev` (a backward user selection stays
+    /// backward through an edit).
+    #[must_use]
+    #[inline]
+    pub(crate) fn directed(mut self, rev: bool) -> Self {
+        let TextSelection { anchor, focus } = self.selection;
+        if rev && anchor < focus {
+            self.selection = TextSelection::new(focus, anchor);
+        }
+        self
+    }
 }
 
 /// Saturating `usize` → `u32` offset conversion (documents are bounded far below `u32::MAX`).

@@ -4,7 +4,8 @@
 //! - **Edit**: a `nativeview-markdown` [`MarkdownInput`] (toolbar, live split preview, word /
 //!   character stats, `@doc-slug` mentions) whose edits stay in a per-document draft until
 //!   `Cmd/Ctrl+Enter` or **Apply** parses them back into typed blocks
-//!   ([`crate::state::WorkspaceState::apply_active_doc_markdown`], one undoable action).
+//!   ([`crate::state::WorkspaceState::apply_active_doc_markdown`], one undoable action). The
+//!   editor remounts when the active document changes, so its Undo history is per document.
 //! - **Rendered**: a read-only [`MarkdownView`] of the blocks.
 
 use std::rc::Rc;
@@ -173,9 +174,13 @@ pub(super) fn DocMarkdownPanel(compact: Prop<bool>) -> impl View {
                     }
                 }
             }
+            // The editor remounts per document: its Undo history never crosses documents.
             {Match::new(
-                move || mode.get(),
-                move |m: &PanelMode| match m {
+                move || {
+                    let m = mode.get();
+                    (m, if m == PanelMode::Edit { active_doc_id(store) } else { None })
+                },
+                move |(m, _): &(PanelMode, Option<u32>)| match m {
                     PanelMode::Export => AnyView::new(view! {
                         Text(
                             move || active_doc_markdown(store),

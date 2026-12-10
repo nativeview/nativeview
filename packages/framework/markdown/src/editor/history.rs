@@ -103,6 +103,16 @@ impl MarkdownEditorHistory {
         self.cursor + 1 < self.entries.len()
     }
 
+    /// The snapshot [`Self::undo`] (`redo == false`) or [`Self::redo`] would step to, without
+    /// stepping.
+    pub(crate) fn peek_step(&self, redo: bool) -> Option<&MarkdownEdit> {
+        if redo {
+            self.entries.get(self.cursor + 1)
+        } else {
+            self.cursor.checked_sub(1).map(|i| &self.entries[i])
+        }
+    }
+
     /// Steps backward one snapshot, returning it if available.
     pub fn undo(&mut self) -> Option<&MarkdownEdit> {
         self.typing_open = false;

@@ -19,7 +19,8 @@ use super::lines::{ListMarker, in_code_fence, parse_line_prefix};
 ///   exiting the list or quote.
 /// - Inside a fenced code block: keeps the line's leading indentation.
 ///
-/// Line endings follow the caret line (`\r\n` lines continue with `\r\n`).
+/// Line endings follow the caret line (`\r\n` lines continue with `\r\n`; a final unterminated
+/// line follows the line before it).
 #[must_use]
 pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<MarkdownEdit> {
     let (s, e) = sel_range(text, selection);
@@ -28,11 +29,13 @@ pub fn apply_smart_enter(text: &str, selection: TextSelection) -> Option<Markdow
     if e > le {
         return None;
     }
-    let newline = if text.as_bytes().get(le) == Some(&b'\r') {
-        "\r\n"
-    } else {
-        "\n"
+    // The last line has no terminator of its own: follow the preceding line's.
+    let bytes = text.as_bytes();
+    let crlf = match bytes.get(le) {
+        Some(&b) => b == b'\r',
+        None => ls >= 2 && bytes[ls - 2] == b'\r',
     };
+    let newline = if crlf { "\r\n" } else { "\n" };
     let line = &text[ls..le];
     if in_code_fence(text, ls) {
         let indent = line.len() - line.trim_start_matches([' ', '\t']).len();

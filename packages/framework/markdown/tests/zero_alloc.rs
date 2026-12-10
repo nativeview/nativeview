@@ -1,6 +1,7 @@
 //! Allocation guards for the editor hot paths: [`active_markdown_formats`] runs on every caret
-//! move and must not allocate; [`highlight_markdown_spans`] runs on every keystroke and its
-//! allocation count must not grow with document size.
+//! move and must not allocate (also on adversarial unclosed-delimiter lines);
+//! [`highlight_markdown_spans`] runs on every keystroke and its allocation count must not grow
+//! with document size.
 
 use std::hint::black_box;
 
@@ -53,6 +54,52 @@ fn active_markdown_formats_does_not_allocate_on_caret_moves() {
             allocs, 0,
             "active_markdown_formats allocated {allocs} times"
         );
+    }
+}
+
+#[test]
+fn nested_emphasis_is_detected_without_allocating() {
+    let text = doc(2 * 1_024);
+    let base = text.find("**nested").unwrap();
+    let probes = [
+        ("nested", true, false),
+        ("italic", true, true),
+        ("text**", true, false),
+        ("Open task", false, false),
+    ];
+    let (results, allocs) = count_allocs(|| {
+        probes.map(|(needle, ..)| {
+            let at = base + text[base..].find(needle).unwrap() + 1;
+            let f = black_box(active_markdown_formats(
+                &text,
+                TextSelection::collapsed(at as u32),
+            ));
+            (f.bold, f.italic)
+        })
+    });
+    assert_eq!(allocs, 0);
+    for ((needle, bold, italic), got) in probes.iter().zip(results) {
+        assert_eq!(got, (*bold, *italic), "at `{needle}`");
+    }
+}
+
+#[test]
+fn adversarial_unclosed_delimiter_lines_do_not_allocate() {
+    let lines = [
+        "[a](".repeat(2_000),
+        format!("* {}", "` ".repeat(2_000)),
+        format!("**{}", "*a _b ~c [d `".repeat(500)),
+        "![x](".repeat(2_000),
+    ];
+    for line in &lines {
+        let carets = [0, line.len() / 2, line.len()]
+            .map(|i| TextSelection::collapsed(line.floor_char_boundary(i) as u32));
+        let (_, allocs) = count_allocs(|| {
+            for sel in carets {
+                black_box(active_markdown_formats(black_box(line), sel));
+            }
+        });
+        assert_eq!(allocs, 0, "{}...", &line[..16]);
     }
 }
 

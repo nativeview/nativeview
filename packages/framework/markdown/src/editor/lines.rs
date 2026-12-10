@@ -202,18 +202,19 @@ pub(crate) fn is_blank(line: &str) -> bool {
 /// Rewrites at most one byte range per selected line while mapping the selection's anchor and
 /// focus through every edit.
 ///
-/// `edit(index, line, insert)` receives each line (blank lines skipped when `skip_blank`), writes
+/// `edit(index, line, insert)` receives each line (blank lines skipped inside a multi-line
+/// selection, so a caret on a blank line or an empty document is still edited), writes
 /// the replacement into `insert`, and returns the replaced range relative to the line start, or
 /// `None` to leave the line untouched.
 pub(crate) fn rewrite_lines(
     text: &str,
     selection: TextSelection,
-    skip_blank: bool,
     mut edit: impl FnMut(usize, &str, &mut String) -> Option<(usize, usize)>,
 ) -> MarkdownEdit {
     let clamped = selection.clamp(text);
     let (s, e) = sel_range(text, clamped);
     let (ls, le) = selected_lines(text, s, e);
+    let skip_blank = text.as_bytes()[ls..le].contains(&b'\n');
     let (anchor, focus) = (clamped.anchor as usize, clamped.focus as usize);
     let (mut new_anchor, mut new_focus) = (anchor, focus);
     let mut out = String::with_capacity(text.len() + 16);
@@ -257,10 +258,7 @@ pub(crate) fn rewrite_lines(
 /// Blank lines inside a multi-line selection are left untouched.
 #[must_use]
 pub fn apply_indent(text: &str, selection: TextSelection, outdent: bool) -> MarkdownEdit {
-    let (s, e) = sel_range(text, selection);
-    let (ls, le) = selected_lines(text, s, e);
-    let multi_line = text.as_bytes()[ls..le].contains(&b'\n');
-    rewrite_lines(text, selection, multi_line, |_, line, insert| {
+    rewrite_lines(text, selection, |_, line, insert| {
         if !outdent {
             insert.push_str("  ");
             return Some((0, 0));

@@ -10,9 +10,8 @@ pub use nativeview_markdown::{
     InlineMathView, InlinesView, MathBlockView,
 };
 
-/// Re-export of standalone Markdown views and editor components from `nativeview-markdown`.
+/// Re-export of the standalone Markdown views from `nativeview-markdown`.
 pub mod markdown {
-    pub use nativeview_markdown::editor;
     pub use nativeview_markdown::view::{
         try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
         MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,

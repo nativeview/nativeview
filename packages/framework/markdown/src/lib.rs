@@ -43,7 +43,7 @@ pub use editor::{
     apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
     toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit, MarkdownEditKind,
     MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput, MarkdownInputMode,
-    MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY,
+    MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY, MARKDOWN_SHORTCUT_MODIFIER,
 };
 pub use host::{
     provide_markdown_host_context, try_use_markdown_host_context, MarkdownHost,

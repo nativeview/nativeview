@@ -1,7 +1,7 @@
 //! Docs Markdown codec ([`parse_markdown_blocks`] / `WorkspaceDoc::to_markdown`), the
 //! `apply_active_doc_markdown` action, and the `nativeview-markdown` source editor panel.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, KeyEventInput, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, KeyEventInput, SurfaceId, TimestampUs};
 use nativeview_studio_workspace_app::{DocBlockKind, WorkspaceState, parse_markdown_blocks};
 use nv_runtime::RuntimeApp;
 
@@ -105,7 +105,7 @@ fn press_cmd_enter(h: &mut MultiBackendHarness, test_id: &str) {
         timestamp: TimestampUs(h.next_frame * 16_000),
         key: "Enter",
         code: "Enter",
-        flags: EventFlags::from_modifiers(true, false, false, false, false),
+        flags: nativeview_markdown::MARKDOWN_SHORTCUT_MODIFIER,
         key_code: 0,
     });
     assert!(RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated()));
@@ -190,4 +190,44 @@ fn docs_markdown_editor_edits_mentions_reverts_and_applies_back_into_blocks() {
     assert!(h_mob.find_by_test_id("doc-md-editor-textarea").is_some());
     assert!(h_mob.find_by_test_id("doc-md-editor-preview").is_none());
     h_mob.assert_no_horizontal_overflow("docs-markdown-editor-393x852");
+}
+
+fn editor_value(h: &MultiBackendHarness) -> String {
+    let id = h
+        .find_by_test_id("doc-md-editor-textarea")
+        .expect("editor textarea");
+    h.surface
+        .surface()
+        .store()
+        .try_row::<nativeview_text_input::TextInput>(id)
+        .expect("text input row")
+        .value()
+        .to_owned()
+}
+
+#[test]
+fn docs_markdown_editor_undo_history_is_per_document() {
+    let mut h = MultiBackendHarness::new(1280.0, 800.0);
+    h.press("nav-docs");
+    h.press("doc-export-md");
+    h.press("doc-md-mode-edit");
+    let rfc = editor_value(&h);
+    assert!(rfc.starts_with("# RFC-042"), "{rfc}");
+    h.type_text("doc-md-editor-textarea", "# RFC-042 draft only in doc 1");
+    assert_eq!(editor_value(&h), "# RFC-042 draft only in doc 1");
+
+    // Switching documents remounts the editor with a fresh history: Undo has nothing to undo
+    // and never writes doc 1's text into doc 2.
+    h.press("doc-tab-2");
+    let release = editor_value(&h);
+    assert!(release.starts_with("# Release Checklist"), "{release}");
+    h.press("doc-md-editor-undo");
+    assert_eq!(editor_value(&h), release);
+    assert!(h.ascii().contains("In sync with the blocks"));
+
+    // Back on doc 1 the unapplied draft is still shown, again with its own fresh history.
+    h.press("doc-tab-1");
+    assert_eq!(editor_value(&h), "# RFC-042 draft only in doc 1");
+    h.press("doc-md-editor-undo");
+    assert_eq!(editor_value(&h), "# RFC-042 draft only in doc 1");
 }

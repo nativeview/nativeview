@@ -22,6 +22,7 @@ math = ["dep:nativeview-math"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-hash = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-math = { workspace = true, optional = true }
 nativeview-mdx = { version = "0.1.0", path = "../mdx", default-features = false }

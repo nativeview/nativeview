@@ -15,8 +15,8 @@ mod history;
 mod inline;
 mod keys;
 mod lines;
-mod mention;
 mod mentions;
+mod scan;
 mod smart;
 mod state;
 mod tasks;
@@ -29,16 +29,21 @@ use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
 pub use nativeview_text_input::TextSelection;
+use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, text_input_selection};
 use nativeview_ui::{Separator, TextInput, use_theme};
-use nativeview_view::{AnyView, Node, OptProp, OptTextProp, Prop, Show, Text, View, component};
+use nativeview_view::{
+    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TypedEventModifier, View,
+    component,
+};
 
 pub use actions::{MarkdownFormatAction, apply_markdown_format};
 pub use edit::MarkdownEdit;
 pub use formats::{ActiveMarkdownFormats, active_markdown_formats};
 pub use highlight::highlight_markdown_spans;
 pub use history::{DEFAULT_MAX_HISTORY, MarkdownEditKind, MarkdownEditorHistory};
+pub use keys::MARKDOWN_SHORTCUT_MODIFIER;
 pub use lines::apply_indent;
-pub use mention::{active_mention_query, apply_mention_completion};
+pub use mentions::{active_mention_query, apply_mention_completion};
 pub use smart::{apply_smart_enter, locate_insertion};
 pub use tasks::toggle_task_checkbox;
 
@@ -205,17 +210,49 @@ pub fn MarkdownInput(
         },
         move || {
             let pfx = Rc::clone(&pfx_editor);
-            let (m_open, m_desc, m_sel, m_change, m_key, m_ptr) = (
-                mentions_editor.clone(),
-                mentions_editor.clone(),
+            let (m_open, m_desc, m_change, m_key) = (
                 mentions_editor.clone(),
                 mentions_editor.clone(),
                 mentions_editor.clone(),
                 mentions_editor.clone(),
             );
             let has_mentions = mentions_editor.is_some();
-            let is_open = move || m_open.as_ref().is_some_and(|m| m.matched().is_some());
-            let is_open2 = is_open.clone();
+            let is_open = Rc::new(move || m_open.as_ref().is_some_and(|m| m.matched().is_some()));
+            let (is_open_exp, is_open_ctl) = (Rc::clone(&is_open), is_open);
+            let pfx_ctl = Rc::clone(&pfx);
+            // Change and SelectionChange are handled directly so a change and the selection the
+            // host reported with it arrive together.
+            let events = ModifierList::new()
+                .with(TypedEventModifier::<TextInputTable> {
+                    event: TextInputEvent::Change,
+                    listener: Rc::new(move |cx| {
+                        let reported = text_input_selection(cx.event());
+                        let next = cx.event().text().to_owned();
+                        let m_rule = m_change.clone();
+                        state.native_change(next, reported, move |prev, inserted, s, e| {
+                            if let Some(done) = m_rule
+                                .as_ref()
+                                .and_then(|m| m.complete_inserted(prev, s, e))
+                            {
+                                return Some(done);
+                            }
+                            let sel = TextSelection::new(edit::to_u32(s), edit::to_u32(e));
+                            if inserted == "\t" {
+                                Some(apply_indent(prev, sel, false))
+                            } else {
+                                apply_smart_enter(prev, sel)
+                            }
+                        });
+                    }),
+                })
+                .with(TypedEventModifier::<TextInputTable> {
+                    event: TextInputEvent::SelectionChange,
+                    listener: Rc::new(move |cx| {
+                        if let Some(sel) = text_input_selection(cx.event()) {
+                            state.native_selection(sel);
+                        }
+                    }),
+                });
             Node::new()
                 .data_slot("md-input-editor-pane")
                 .class(editor_class.clone())
@@ -237,18 +274,23 @@ pub fn MarkdownInput(
                         })
                         .placeholder(placeholder.clone())
                         .accessibility_label("Markdown editor")
-                        .accessibility_role(move || is_open().then_some(AriaRole::ComboBox))
+                        // ARIA 1.2 editable combobox: the role and `aria-expanded` are present
+                        // whenever suggestions are possible; `aria-controls` only while the
+                        // listbox exists.
+                        .accessibility_role(has_mentions.then_some(AriaRole::ComboBox))
                         .aria_haspopup(has_mentions.then_some(AriaHasPopup::Listbox))
                         .aria_expanded(move || {
                             has_mentions.then(|| {
-                                if is_open2() {
+                                if is_open_exp() {
                                     AriaTriState::True
                                 } else {
                                     AriaTriState::False
                                 }
                             })
                         })
-                        .aria_controls(has_mentions.then(|| format!("{pfx}-mentions")))
+                        .aria_controls(OptTextProp::Derived(Box::new(move || {
+                            is_open_ctl().then(|| format!("{pfx_ctl}-mentions").into())
+                        })))
                         .aria_activedescendant(OptTextProp::Derived(Box::new(move || {
                             m_desc
                                 .as_ref()
@@ -270,46 +312,11 @@ pub fn MarkdownInput(
                             }
                             st
                         })
-                        .on_selection_change(move |sel: TextSelection| {
-                            if m_sel
-                                .as_ref()
-                                .is_some_and(|m| m.absorb_selection(state, sel))
-                            {
-                                return;
-                            }
-                            state.native_selection(sel);
-                        })
-                        .on_change(move |next: String| {
-                            if let Some(m) = &m_change {
-                                m.unpin();
-                            }
-                            let m_rule = m_change.clone();
-                            state.native_change(next, move |prev, inserted, s, e| {
-                                if let Some(done) = m_rule
-                                    .as_ref()
-                                    .and_then(|m| m.complete_inserted(prev, s, e))
-                                {
-                                    return Some(done);
-                                }
-                                let sel = TextSelection::new(edit::to_u32(s), edit::to_u32(e));
-                                if inserted == "\t" {
-                                    Some(apply_indent(prev, sel, false))
-                                } else {
-                                    apply_smart_enter(prev, sel)
-                                }
-                            });
-                        })
+                        .with(events)
                         .on_composition_start(move |_: String| state.composing.set(true))
                         .on_composition_end(move |_: String| state.composing.set(false))
-                        .on_pointer_down(Rc::new(move |_| {
-                            if let Some(m) = &m_ptr {
-                                m.unpin();
-                            }
-                        }))
+                        .on_pointer_down(Rc::new(move |_| state.unpin()))
                         .on_key_down(Rc::new(move |cx| {
-                            if let Some(m) = &m_key {
-                                m.unpin();
-                            }
                             let (key, flags) = (cx.event().key(), cx.event().flags());
                             if keys::handle_key_down(state, m_key.as_ref(), key, flags, on_submit) {
                                 cx.prevent_default();

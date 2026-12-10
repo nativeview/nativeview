@@ -5131,6 +5131,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-backend-web",
  "nativeview-engine",
+ "nativeview-hash",
  "nativeview-island",
  "nativeview-linking",
  "nativeview-linking-web",

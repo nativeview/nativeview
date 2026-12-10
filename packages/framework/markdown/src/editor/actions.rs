@@ -4,11 +4,11 @@
 use nativeview_text_input::TextSelection;
 
 use super::edit::{MarkdownEdit, sel_range};
-use super::formats::InlineKind;
 use super::inline::{apply_code_block, apply_link, apply_mention, toggle_inline};
 use super::lines::{
     LinePrefix, ListMarker, is_blank, lines_in, parse_line_prefix, rewrite_lines, selected_lines,
 };
+use super::scan::InlineKind;
 
 /// Formatting actions supported by [`apply_markdown_format`] and the [`super::MarkdownInput`]
 /// toolbar / keyboard shortcuts.
@@ -47,7 +47,8 @@ pub enum MarkdownFormatAction {
 ///
 /// Inline actions toggle: a selection or caret inside an existing span of the same kind (or a
 /// selection covering its delimiters) unwraps it. Block actions toggle off when every selected
-/// line already carries the format.
+/// line already carries the format; on a blank line or an empty document they insert the
+/// prefix. A backward selection (`anchor > focus`) stays backward.
 #[must_use]
 pub fn apply_markdown_format(
     text: &str,
@@ -55,17 +56,16 @@ pub fn apply_markdown_format(
     action: MarkdownFormatAction,
 ) -> MarkdownEdit {
     let (s, e) = sel_range(text, selection);
+    let clamped = selection.clamp(text);
+    let rev = clamped.anchor > clamped.focus;
+    let inline = |kind, placeholder| toggle_inline(text, s, e, rev, kind, placeholder);
     match action {
-        MarkdownFormatAction::Bold => toggle_inline(text, s, e, InlineKind::Bold, "bold text"),
-        MarkdownFormatAction::Italic => {
-            toggle_inline(text, s, e, InlineKind::Italic, "italic text")
-        }
-        MarkdownFormatAction::Strikethrough => {
-            toggle_inline(text, s, e, InlineKind::Strike, "strikethrough")
-        }
-        MarkdownFormatAction::InlineCode => toggle_inline(text, s, e, InlineKind::Code, "code"),
-        MarkdownFormatAction::Link => apply_link(text, s, e),
-        MarkdownFormatAction::CodeBlock => apply_code_block(text, s, e),
+        MarkdownFormatAction::Bold => inline(InlineKind::Bold, "bold text"),
+        MarkdownFormatAction::Italic => inline(InlineKind::Italic, "italic text"),
+        MarkdownFormatAction::Strikethrough => inline(InlineKind::Strike, "strikethrough"),
+        MarkdownFormatAction::InlineCode => inline(InlineKind::Code, "code"),
+        MarkdownFormatAction::Link => apply_link(text, s, e, rev),
+        MarkdownFormatAction::CodeBlock => apply_code_block(text, s, e, rev),
         MarkdownFormatAction::Mention => apply_mention(text, s, e),
         MarkdownFormatAction::Heading(level) => {
             set_heading(text, selection, level.clamp(1, 6), true)
@@ -113,7 +113,7 @@ fn set_heading(text: &str, selection: TextSelection, level: u8, toggle: bool) ->
     } else {
         level
     };
-    rewrite_lines(text, selection, true, |_, line, insert| {
+    rewrite_lines(text, selection, |_, line, insert| {
         let p = parse_line_prefix(line);
         for _ in 0..level {
             insert.push('#');
@@ -127,7 +127,7 @@ fn set_heading(text: &str, selection: TextSelection, level: u8, toggle: bool) ->
 
 fn toggle_blockquote(text: &str, selection: TextSelection) -> MarkdownEdit {
     let remove = all_lines(text, selection, |p| p.quote_depth > 0);
-    rewrite_lines(text, selection, true, |_, line, insert| {
+    rewrite_lines(text, selection, |_, line, insert| {
         let p = parse_line_prefix(line);
         if remove {
             Some((p.indent, p.first_quote_end))
@@ -158,7 +158,7 @@ fn list_kind(marker: ListMarker) -> Option<ListKind> {
 /// otherwise replaces any existing marker with `kind` (renumbering ordered items from 1).
 fn toggle_list(text: &str, selection: TextSelection, kind: ListKind) -> MarkdownEdit {
     let remove = all_lines(text, selection, |p| list_kind(p.marker) == Some(kind));
-    rewrite_lines(text, selection, true, |index, line, insert| {
+    rewrite_lines(text, selection, |index, line, insert| {
         let p = parse_line_prefix(line);
         if !remove {
             match kind {

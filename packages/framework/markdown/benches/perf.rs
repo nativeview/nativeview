@@ -1,5 +1,6 @@
 //! Criterion micro-benchmarks for `nativeview-markdown`: live editor span highlighting (1 KB /
-//! 10 KB), active-format detection on caret moves (short line / 10 KB document), formatting
+//! 10 KB), active-format detection on caret moves (short line / 10 KB document / adversarial
+//! unclosed-delimiter lines), formatting
 //! operations, `@mention` detection, syntax/callout tone lookups, and slot recipe resolution.
 
 #[cfg(target_arch = "wasm32")]
@@ -67,6 +68,27 @@ mod native {
         c.bench_function("markdown_active_formats_10kb_doc", |b| {
             b.iter(|| black_box(active_markdown_formats(black_box(&doc_10k), doc_caret)));
         });
+
+        // Unclosed links / code spans / emphasis: must stay linear in the line length.
+        for (name, line) in [
+            (
+                "markdown_active_formats_unclosed_links_8kb",
+                "[a](".repeat(2_000),
+            ),
+            (
+                "markdown_active_formats_unclosed_ticks_8kb",
+                format!("* {}", "` ".repeat(4_000)),
+            ),
+            (
+                "markdown_active_formats_unclosed_emphasis_8kb",
+                format!("**{}", "*a _b ~c [d `".repeat(600)),
+            ),
+        ] {
+            let caret = TextSelection::collapsed(line.len() as u32);
+            c.bench_function(name, |b| {
+                b.iter(|| black_box(active_markdown_formats(black_box(&line), caret)));
+            });
+        }
 
         c.bench_function("markdown_format_and_mention_ops", |b| {
             b.iter(|| {

@@ -1,24 +1,102 @@
-//! Keyboard-navigable `@mention` suggestion listbox for [`super::MarkdownInput`].
+//! `@mention` query detection ([`active_mention_query`]) and completion
+//! ([`apply_mention_completion`]), plus the keyboard-navigable suggestion listbox of
+//! [`super::MarkdownInput`].
 
 use std::rc::Rc;
 
-use nativeview_reactive::{LocalSignal, Memo};
+use nativeview_hash::xxh64;
+use nativeview_reactive::{LocalSignal, Memo, create_effect};
 use nativeview_style::StyleSpec;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_text_input::TextSelection;
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, table_fn};
 
 use super::MarkdownMentionProvider;
-use super::edit::MarkdownEdit;
-use super::mention::{active_mention_query, apply_mention_completion};
+use super::edit::{MarkdownEdit, to_u32};
 use super::state::EditorState;
 
-/// Keyboard navigation state of the suggestion list, keyed by the `@query` it belongs to
-/// (`at` byte index + caret) so a new query starts at the first item and un-dismisses.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct MentionNav {
+/// Detects an active `@mention` query ending at `cursor`, returning `(at_byte_index, query)`.
+///
+/// Only triggers when `@` sits at the start of the buffer or after whitespace / opening
+/// punctuation, and the query contains only handle characters (alphanumeric, `_`, `-`, `.`).
+#[must_use]
+pub fn active_mention_query(text: &str, cursor: usize) -> Option<(usize, &str)> {
+    let end = text.floor_char_boundary(cursor.min(text.len()));
+    let before = &text[..end];
+    let at_idx = before.rfind('@')?;
+    let query = &before[at_idx + 1..];
+    if !query
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return None;
+    }
+    if at_idx > 0 {
+        let prev = before[..at_idx].chars().next_back()?;
+        if !(prev.is_whitespace() || matches!(prev, '(' | '[' | '{' | '>' | ':')) {
+            return None;
+        }
+    }
+    Some((at_idx, query))
+}
+
+/// Replaces the `@query` spanning `at_byte_index..cursor` with `@handle ` and places the caret
+/// after the trailing space.
+#[must_use]
+pub fn apply_mention_completion(
+    text: &str,
+    at_byte_index: usize,
+    cursor: usize,
+    handle: &str,
+) -> MarkdownEdit {
+    let start = text.floor_char_boundary(at_byte_index.min(text.len()));
+    let end = text.floor_char_boundary(cursor.min(text.len())).max(start);
+    let clean = handle.trim().trim_start_matches('@');
+    let mut out = String::with_capacity(text.len() + clean.len() + 2);
+    out.push_str(&text[..start]);
+    out.push('@');
+    out.push_str(clean);
+    out.push(' ');
+    let caret = to_u32(out.len());
+    out.push_str(&text[end..]);
+    MarkdownEdit::new(out, TextSelection::collapsed(caret))
+}
+
+/// Identity of an `@query`: its `@` byte index and the `xxh64` of the query text.
+type QueryKey = (usize, u64);
+
+/// The `@query` at a collapsed caret with its suggestions (`at..caret` is the query range).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Suggestions {
+    key: QueryKey,
     at: usize,
     caret: usize,
+    items: Vec<String>,
+}
+
+/// Runs `provider` for the `@query` at `sel` in `text`.
+fn suggestions(
+    provider: &MarkdownMentionProvider,
+    text: &str,
+    sel: TextSelection,
+) -> Option<Suggestions> {
+    if !sel.is_collapsed() {
+        return None;
+    }
+    let (at, query) = active_mention_query(text, sel.focus as usize)?;
+    Some(Suggestions {
+        key: (at, xxh64(query.as_bytes(), 0)),
+        at,
+        caret: at + 1 + query.len(),
+        items: provider(query),
+    })
+}
+
+/// Keyboard navigation state of the suggestion list for the query `key`; reset to the first
+/// item (not dismissed) whenever the query text changes or disappears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct MentionNav {
+    key: Option<QueryKey>,
     index: usize,
     dismissed: bool,
 }
@@ -26,10 +104,30 @@ struct MentionNav {
 /// An open suggestion list for the `@query` at `at..caret`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MentionMatch {
+    key: QueryKey,
     pub at: usize,
     pub caret: usize,
     pub items: Vec<String>,
     pub active: usize,
+}
+
+/// The open list for `found` under `nav` (`None` without suggestions or when dismissed).
+fn open_list(found: &Suggestions, nav: MentionNav) -> Option<MentionMatch> {
+    let same = nav.key == Some(found.key);
+    if found.items.is_empty() || (same && nav.dismissed) {
+        return None;
+    }
+    Some(MentionMatch {
+        key: found.key,
+        at: found.at,
+        caret: found.caret,
+        items: found.items.clone(),
+        active: if same {
+            nav.index % found.items.len()
+        } else {
+            0
+        },
+    })
 }
 
 /// `@mention` provider plus navigation state.
@@ -37,10 +135,7 @@ pub(crate) struct MentionMatch {
 pub(crate) struct Mentions {
     provider: MarkdownMentionProvider,
     nav: LocalSignal<MentionNav>,
-    /// Caret to keep while an arrow key navigates the list: hosts that also move the native
-    /// caret report a selection right after the key, which is reverted.
-    arrow_pin: LocalSignal<Option<TextSelection>>,
-    /// The open suggestion list at the editor caret (one provider call per text / caret change).
+    /// The open suggestion list at the editor caret.
     open: Memo<Option<MentionMatch>>,
 }
 
@@ -48,20 +143,27 @@ impl Mentions {
     pub(crate) fn new(provider: MarkdownMentionProvider, state: EditorState) -> Self {
         let nav = LocalSignal::new(MentionNav::default());
         let p = Rc::clone(&provider);
-        let open = Memo::new(move || {
+        // One provider call per text / caret change; navigation keys only re-derive `open`.
+        let found = Memo::new(move || {
             let sel = state.selection.get();
-            if !sel.is_collapsed() {
-                return None;
+            state.text.with(|t| suggestions(&p, t, sel))
+        });
+        create_effect(move || {
+            let key = found.with(|f| f.as_ref().map(|f| f.key));
+            if nav.peek().key != key {
+                nav.set(MentionNav {
+                    key,
+                    ..MentionNav::default()
+                });
             }
+        });
+        let open = Memo::new(move || {
             let nav = nav.get();
-            state
-                .text
-                .with(|t| matched_at(&p, t, sel.focus as usize, nav))
+            found.with(|f| f.as_ref().and_then(|f| open_list(f, nav)))
         });
         Self {
             provider,
             nav,
-            arrow_pin: LocalSignal::new(None),
             open,
         }
     }
@@ -71,13 +173,12 @@ impl Mentions {
         self.open.get()
     }
 
-    /// The completion for an `Enter` / `Tab` inserted at caret `s` of `prev`, when the list is
-    /// open there.
+    /// The completion for an `Enter` / `Tab` the host inserted at caret `s` of `prev` without a
+    /// key event (soft keyboards), when the list is open there.
     pub(crate) fn complete_inserted(&self, prev: &str, s: usize, e: usize) -> Option<MarkdownEdit> {
-        if s != e {
-            return None;
-        }
-        let m = matched_at(&self.provider, prev, s, self.nav.peek())?;
+        let sel = TextSelection::new(to_u32(s), to_u32(e));
+        let found = suggestions(&self.provider, prev, sel)?;
+        let m = open_list(&found, self.nav.peek())?;
         Some(apply_mention_completion(
             prev,
             m.at,
@@ -86,16 +187,15 @@ impl Mentions {
         ))
     }
 
-    /// Handles `ArrowDown` / `ArrowUp` (wrapping) and `Escape` while the list is open;
-    /// returns `true` when the key was consumed.
+    /// Handles an unmodified `ArrowDown` / `ArrowUp` (wrapping), `Escape`, and `Enter` / `Tab`
+    /// (completes the active item) while the list is open; returns `true` when consumed.
     pub(crate) fn handle_key(&self, state: EditorState, key: &str) -> bool {
         let Some(m) = self.open.peek() else {
             return false;
         };
         let len = m.items.len();
         let mut nav = MentionNav {
-            at: m.at,
-            caret: m.caret,
+            key: Some(m.key),
             index: m.active,
             dismissed: false,
         };
@@ -103,32 +203,16 @@ impl Mentions {
             "ArrowDown" => nav.index = (m.active + 1) % len,
             "ArrowUp" => nav.index = (m.active + len - 1) % len,
             "Escape" => nav.dismissed = true,
+            "Enter" | "Tab" => {
+                Self::pick(state, &m, &m.items[m.active]);
+                return true;
+            }
             _ => return false,
         }
         if key != "Escape" {
-            self.arrow_pin.set(Some(state.selection.peek()));
+            state.pin_selection();
         }
         self.nav.set(nav);
-        true
-    }
-
-    /// Drops the arrow-key caret pin (any other key, pointer down, or text change).
-    pub(crate) fn unpin(&self) {
-        if self.arrow_pin.peek().is_some() {
-            self.arrow_pin.set(None);
-        }
-    }
-
-    /// Reverts a host caret move caused by a list-navigation arrow key; returns `true` when
-    /// `sel` was absorbed.
-    pub(crate) fn absorb_selection(&self, state: EditorState, sel: TextSelection) -> bool {
-        let Some(pin) = self.arrow_pin.peek() else {
-            return false;
-        };
-        self.arrow_pin.set(None);
-        if sel != pin {
-            state.restore_selection(pin);
-        }
         true
     }
 
@@ -138,29 +222,6 @@ impl Mentions {
             .with_untracked(|t| apply_mention_completion(t, m.at, m.caret, handle));
         state.commit(edit);
     }
-}
-
-/// The open suggestion list for `text` with the caret at `caret` (`None` when there is no query,
-/// no suggestion, or the list was dismissed with `Escape`).
-fn matched_at(
-    provider: &MarkdownMentionProvider,
-    text: &str,
-    caret: usize,
-    nav: MentionNav,
-) -> Option<MentionMatch> {
-    let (at, query) = active_mention_query(text, caret)?;
-    let items = provider(query);
-    let same = nav.at == at && nav.caret == caret;
-    if items.is_empty() || (same && nav.dismissed) {
-        return None;
-    }
-    let active = if same { nav.index % items.len() } else { 0 };
-    Some(MentionMatch {
-        at,
-        caret,
-        items,
-        active,
-    })
 }
 
 /// Stable DOM id of suggestion `index` for `aria-activedescendant`.

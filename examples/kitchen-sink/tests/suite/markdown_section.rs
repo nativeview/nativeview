@@ -6,7 +6,7 @@
 use super::common;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs,
+    EventBatchBuf, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs,
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
@@ -73,7 +73,7 @@ impl Gallery {
             timestamp: TimestampUs(self.frame * 16_000),
             key: "Enter",
             code: "Enter",
-            flags: EventFlags::from_modifiers(true, false, false, false, false),
+            flags: nativeview_markdown::MARKDOWN_SHORTCUT_MODIFIER,
             key_code: 0,
         });
         self.dispatch(&batch);

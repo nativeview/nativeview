@@ -5,156 +5,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{
-    EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs,
-};
-use nativeview_backend_headless::HeadlessBackend;
-use nativeview_markdown::{MarkdownInput, MarkdownInputMode, TextSelection};
+use nativeview_abi::{EventFlags, SurfaceId};
+use nativeview_markdown::{MarkdownInput, MarkdownInputMode};
 use nativeview_reactive::LocalSignal;
-use nativeview_store::NodeStore;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{
-    Accessibility, AccessibilityRef, AriaRole, AriaTriState, TextContent,
-};
-use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, TextInputEventBufExt};
-use nativeview_ui::{AppBrand, Appearance, ThemeConfig, ThemeProvider};
-use nativeview_view::{ReactiveSurface, View};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_text_input::{TextInputEvent, TextInputEventBufExt};
 
+use super::harness::{Harness, Log, PRIMARY, editor, last};
 use super::ops::{caret, sel};
-
-type Log = Rc<RefCell<Vec<String>>>;
-
-struct Harness {
-    surface: ReactiveSurface,
-    backend: HeadlessBackend,
-    frame: u64,
-    ts: u64,
-}
-
-impl Harness {
-    fn new<V: View + 'static>(build: impl Fn() -> V + 'static) -> Self {
-        let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::LIGHT);
-            ThemeProvider::new().theme(theme).children(build())
-        });
-        let mut h = Self {
-            surface,
-            backend: HeadlessBackend::new(),
-            frame: 0,
-            ts: 0,
-        };
-        h.commit();
-        h
-    }
-
-    fn commit(&mut self) {
-        self.frame += 1;
-        self.surface
-            .commit_to(FrameId(self.frame), &mut self.backend)
-            .expect("commit");
-    }
-
-    fn run<R>(&self, f: impl FnOnce() -> R) -> R {
-        self.surface.run_in_runtime(f)
-    }
-
-    fn store(&self) -> &NodeStore {
-        self.surface.store()
-    }
-
-    fn id(&self, test_id: &str) -> NodeId {
-        self.store()
-            .get_by_test_id(test_id)
-            .unwrap_or_else(|_| panic!("missing test_id `{test_id}`"))
-    }
-
-    fn dispatch(&mut self, fill: impl FnOnce(&mut EventBatchBuf, NodeId, TimestampUs)) {
-        self.ts += 10;
-        let ta = self.id("ed-textarea");
-        let mut batch = EventBatchBuf::with_capacity(2, 128);
-        fill(&mut batch, ta, TimestampUs(self.ts));
-        self.surface.dispatch_events(batch.as_validated());
-        self.commit();
-    }
-
-    fn select(&mut self, s: TextSelection) {
-        self.dispatch(|b, n, ts| b.push_selection_change(SurfaceId::ROOT, n, ts, s));
-    }
-
-    fn type_text(&mut self, text: &str, s: TextSelection) {
-        self.dispatch(|b, n, ts| {
-            b.push_text_change_with_selection(SurfaceId::ROOT, n, ts, text, s)
-        });
-    }
-
-    fn key(&mut self, key: &'static str, flags: EventFlags) {
-        self.dispatch(|b, node, timestamp| {
-            b.push_key_down(KeyEventInput {
-                surface: SurfaceId::ROOT,
-                node,
-                timestamp,
-                key,
-                code: key,
-                flags,
-                key_code: 0,
-            });
-        });
-    }
-
-    fn press(&mut self, test_id: &str) {
-        let id = self.id(test_id);
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_press(SurfaceId::ROOT, id, TimestampUs::ZERO, 2.0, 2.0);
-        self.surface.dispatch_events(batch.as_validated());
-        self.commit();
-    }
-
-    fn row(&self) -> (String, TextSelection, u32, u32) {
-        let r = self
-            .store()
-            .try_row::<TextInputTable>(self.id("ed-textarea"))
-            .expect("text input row");
-        (
-            r.value().to_owned(),
-            TextSelection::new(r.selection_start(), r.selection_end()),
-            r.value_gen(),
-            r.selection_gen(),
-        )
-    }
-
-    fn a11y(&self, test_id: &str) -> AccessibilityRef<'_> {
-        self.store()
-            .try_row::<Accessibility>(self.id(test_id))
-            .expect("a11y row")
-    }
-
-    fn text_of(&self, test_id: &str) -> String {
-        let mut out = String::new();
-        let mut stack = vec![self.id(test_id)];
-        while let Some(id) = stack.pop() {
-            if let Some(t) = self.store().try_row::<TextContent>(id) {
-                out.push_str(t.text());
-                out.push('|');
-            }
-            stack.extend(self.store().children(id).iter().rev());
-        }
-        out
-    }
-}
-
-fn editor(initial: &str, log: &Log) -> MarkdownInput {
-    let log = Rc::clone(log);
-    MarkdownInput::new()
-        .initial_value(initial.to_owned())
-        .id_prefix("ed".to_owned())
-        .on_change(move |v: String| log.borrow_mut().push(v))
-}
-
-fn last(log: &Log) -> String {
-    log.borrow().last().cloned().unwrap_or_default()
-}
-
-const META: EventFlags = EventFlags::MOD_META;
 
 #[test]
 fn toolbar_formats_the_host_selection_mid_document_and_restores_it() {
@@ -268,7 +127,7 @@ fn composition_and_hosts_without_selection_reports_are_handled() {
         b.push_composition(SurfaceId::ROOT, n, ts, TextInputEvent::CompositionEnd, "b")
     });
     // Shortcuts are ignored while composing.
-    h.key("b", META.union(EventFlags::COMPOSING));
+    h.key("b", PRIMARY.union(EventFlags::COMPOSING));
     assert_eq!(last(&log), "- a\n- b\n");
 }
 
@@ -284,35 +143,41 @@ fn shortcuts_cover_formats_history_and_submit_without_breaking_typing() {
     let all = sel(0, 4);
     h.select(all);
     for (key, flags, expected) in [
-        ("b", META, "**word**"),
-        ("i", EventFlags::MOD_CTRL, "***word***"),
-        ("z", META, "**word**"),
-        ("Z", META.union(EventFlags::MOD_SHIFT), "***word***"),
-        ("z", META, "**word**"),
-        ("y", EventFlags::MOD_CTRL, "***word***"),
+        ("b", PRIMARY, "**word**"),
+        ("i", PRIMARY, "***word***"),
+        ("z", PRIMARY, "**word**"),
+        ("Z", PRIMARY.union(EventFlags::MOD_SHIFT), "***word***"),
+        ("z", PRIMARY, "**word**"),
+        ("y", PRIMARY, "***word***"),
     ] {
         h.key(key, flags);
         assert_eq!(last(&log), expected, "{key} {flags:?}");
     }
     h.type_text("word", all);
     h.select(all);
-    h.key("X", META.union(EventFlags::MOD_SHIFT));
+    h.key("X", PRIMARY.union(EventFlags::MOD_SHIFT));
     assert_eq!(last(&log), "~~word~~");
-    h.key("e", META);
+    h.key("e", PRIMARY);
     assert_eq!(last(&log), "~~`word`~~");
-    h.key("k", META);
+    h.key("k", PRIMARY);
     assert_eq!(last(&log), "~~`[word](https://)`~~");
     h.type_text("word", all);
     h.select(all);
-    h.key("C", META.union(EventFlags::MOD_SHIFT));
+    h.key("C", PRIMARY.union(EventFlags::MOD_SHIFT));
     assert_eq!(last(&log), "```\nword\n```");
     let count = log.borrow().len();
     // Plain letters, Cmd+C (copy) and AltGr chords are not shortcuts.
     h.key("b", EventFlags::EMPTY);
-    h.key("c", META);
-    h.key("b", EventFlags::MOD_CTRL.union(EventFlags::MOD_ALT));
+    h.key("c", PRIMARY);
+    h.key("b", PRIMARY.union(EventFlags::MOD_ALT));
+    // Only the platform's primary modifier: `Ctrl+B` stays a Cocoa text binding on macOS.
+    for other in [EventFlags::MOD_META, EventFlags::MOD_CTRL] {
+        if !PRIMARY.intersects(other) {
+            h.key("b", other);
+        }
+    }
     assert_eq!(log.borrow().len(), count);
-    h.key("Enter", META);
+    h.key("Enter", PRIMARY);
     assert_eq!(submitted.borrow().as_slice(), ["```\nword\n```"]);
 }
 
