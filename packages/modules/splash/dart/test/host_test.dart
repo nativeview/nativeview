@@ -68,16 +68,25 @@ void main() {
       expect(hidingMetrics.iconWidth, 120);
       expect(hidingMetrics.viewportWidth, 390);
 
+      // Calling hide() while Hiding is an idempotent no-op.
+      client.hideFade(durationMs: 100);
+      expect(client.state(), SplashState.hiding);
+      expect(host.memory.lastExit?.kind, SplashExitKind.scaleFade);
+
       expect(host.memory.finishHide(), isTrue);
       expect(host.memory.finishHide(), isFalse);
       expect(client.state(), SplashState.hidden);
       expect(client.metrics().visible, isFalse);
 
-      // Reset and test reducedMotion bypasses deferred settling.
+      // Reset and test reducedMotion downgrades ScaleFade to opacity-only Fade (preserves hiding).
       host.memory.reset();
       host.memory.reducedMotion = true;
       expect(client.state(), SplashState.visible);
-      client.hideFade(durationMs: 300);
+      client.hideScaleFade(durationMs: 300, scaleX1000: 1200);
+      expect(client.state(), SplashState.hiding);
+      expect(host.memory.lastExit?.kind, SplashExitKind.fade);
+      expect(host.memory.lastExit?.scaleX1000, 1000);
+      expect(host.memory.finishHide(), isTrue);
       expect(client.state(), SplashState.hidden);
     });
 

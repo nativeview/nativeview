@@ -138,16 +138,18 @@ final class InMemorySplashAdapter implements SplashPlatformAdapter {
   void hide(SplashExit exit) {
     SplashValidator.validateExit(exit);
     _hideCalls += 1;
-    _lastExit = exit;
-    _exitHistory.add(exit);
-
-    if (_state == SplashState.hidden) {
+    if (_state == SplashState.hidden || _state == SplashState.hiding) {
       return;
     }
+    final effective = (reducedMotion && exit.kind == SplashExitKind.scaleFade)
+        ? SplashExit(kind: SplashExitKind.fade, durationMs: exit.durationMs, scaleX1000: 1000)
+        : exit;
+    _lastExit = effective;
+    _exitHistory.add(effective);
+
     if (deferredSettling &&
-        !reducedMotion &&
-        exit.kind != SplashExitKind.instant &&
-        exit.durationMs > 0) {
+        effective.kind != SplashExitKind.instant &&
+        effective.durationMs > 0) {
       _state = SplashState.hiding;
     } else {
       _state = SplashState.hidden;

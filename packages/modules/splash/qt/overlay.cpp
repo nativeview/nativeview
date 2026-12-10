@@ -6,6 +6,7 @@
 #include <QEasingCurve>
 #include <QGraphicsOpacityEffect>
 #include <QGuiApplication>
+#include <QMetaObject>
 #include <QPainter>
 #include <QPixmap>
 #include <QPropertyAnimation>
@@ -38,16 +39,26 @@ bool is_dark_color_scheme() {
 
 class QtSplashOverlay::SurfaceWidget final : public QWidget {
  public:
-  SurfaceWidget(QWidget* parent, QColor bg, QPixmap pixmap, double image_width_dp)
+  SurfaceWidget(
+      NvSplashLinuxHost* core,
+      QWidget* parent,
+      QColor bg,
+      QPixmap pixmap,
+      double image_width_dp)
       : QWidget(parent),
+        core_(core),
         bg_(bg),
         pixmap_(std::move(pixmap)),
         image_width_dp_(image_width_dp) {
     setAttribute(Qt::WA_StyledBackground, true);
     setAutoFillBackground(false);
+    opacity_effect_ = new QGraphicsOpacityEffect(this);
+    opacity_effect_->setOpacity(1.0);
+    setGraphicsEffect(opacity_effect_);
     setGeometry(parent->rect());
     raise();
     show();
+    push_geometry();
   }
 
   void set_icon_scale(double scale) {
@@ -68,7 +79,84 @@ class QtSplashOverlay::SurfaceWidget final : public QWidget {
     return true;
   }
 
+  void push_geometry() const noexcept {
+    if (core_ == nullptr) return;
+    const QWidget* parent_w = parentWidget();
+    const float vw = static_cast<float>(parent_w != nullptr ? parent_w->width() : width());
+    const float vh = static_cast<float>(parent_w != nullptr ? parent_w->height() : height());
+    uint8_t has_rect = 0u;
+    float ix = 0.0f;
+    float iy = 0.0f;
+    float iw = 0.0f;
+    float ih = 0.0f;
+    QRectF icon_rect;
+    if (compute_icon_rect(icon_rect)) {
+      const QPoint origin =
+          (parent_w != nullptr) ? mapTo(parent_w, QPoint(0, 0)) : QPoint(0, 0);
+      has_rect = 1u;
+      ix = static_cast<float>(origin.x()) + static_cast<float>(icon_rect.x());
+      iy = static_cast<float>(origin.y()) + static_cast<float>(icon_rect.y());
+      iw = static_cast<float>(icon_rect.width());
+      ih = static_cast<float>(icon_rect.height());
+    }
+    (void)nv_splash_linux_set_geometry(core_, vw, vh, has_rect, ix, iy, iw, ih);
+  }
+
+  void start_animation_on_gui(uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000) {
+    stop_animations();
+    if (opacity_effect_ == nullptr) return;
+
+    opacity_anim_ = new QPropertyAnimation(opacity_effect_, "opacity", this);
+    opacity_anim_->setDuration(static_cast<int>(duration_ms));
+    opacity_anim_->setStartValue(1.0);
+    opacity_anim_->setEndValue(0.0);
+    opacity_anim_->setEasingCurve(QEasingCurve::OutCubic);
+    QPointer<SurfaceWidget> guard(this);
+    QObject::connect(opacity_anim_, &QPropertyAnimation::finished, this, [guard]() {
+      if (guard.isNull()) return;
+      NvSplashLinuxHost* core = guard->core_;
+      if (core != nullptr) {
+        (void)nv_splash_linux_complete_hide(core);
+      } else {
+        guard->stop_and_remove_on_gui();
+      }
+    });
+    opacity_anim_->start();
+
+    if (kind == NV_SPLASH_EXIT_SCALE_FADE) {
+      scale_anim_ = new QVariantAnimation(this);
+      scale_anim_->setDuration(static_cast<int>(duration_ms));
+      scale_anim_->setStartValue(1.0);
+      scale_anim_->setEndValue(static_cast<double>(scale_x1000) / 1000.0);
+      scale_anim_->setEasingCurve(QEasingCurve::OutCubic);
+      QObject::connect(
+          scale_anim_, &QVariantAnimation::valueChanged, this, [guard](const QVariant& val) {
+            if (!guard.isNull()) {
+              guard->set_icon_scale(val.toDouble());
+            }
+          });
+      scale_anim_->start();
+    }
+  }
+
+  void stop_and_remove_on_gui() {
+    stop_animations();
+    core_ = nullptr;
+    hide();
+    deleteLater();
+  }
+
  protected:
+  void resizeEvent(QResizeEvent* event) override {
+    QWidget::resizeEvent(event);
+    push_geometry();
+  }
+
+  void showEvent(QShowEvent* event) override {
+    QWidget::showEvent(event);
+    push_geometry();
+  }
+
   void paintEvent(QPaintEvent* /*event*/) override {
     QPainter p(this);
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -87,10 +175,27 @@ class QtSplashOverlay::SurfaceWidget final : public QWidget {
   }
 
  private:
+  void stop_animations() {
+    if (opacity_anim_ != nullptr) {
+      opacity_anim_->stop();
+      opacity_anim_->deleteLater();
+      opacity_anim_ = nullptr;
+    }
+    if (scale_anim_ != nullptr) {
+      scale_anim_->stop();
+      scale_anim_->deleteLater();
+      scale_anim_ = nullptr;
+    }
+  }
+
+  NvSplashLinuxHost* core_ = nullptr;
   QColor bg_;
   QPixmap pixmap_;
   double image_width_dp_ = static_cast<double>(NV_DEFAULT_IMAGE_WIDTH_DP);
   double icon_scale_ = 1.0;
+  QGraphicsOpacityEffect* opacity_effect_ = nullptr;
+  QPropertyAnimation* opacity_anim_ = nullptr;
+  QVariantAnimation* scale_anim_ = nullptr;
 };
 
 QtSplashOverlay::QtSplashOverlay(
@@ -114,142 +219,73 @@ QtSplashOverlay::QtSplashOverlay(
     pixmap.load(QString::fromUtf8(path.c_str(), static_cast<qsizetype>(path.size())));
   }
 
-  overlay_widget_ =
-      new SurfaceWidget(parent_, bg, std::move(pixmap), static_cast<double>(config_.image_width_dp));
-  opacity_effect_ = new QGraphicsOpacityEffect(overlay_widget_);
-  opacity_effect_->setOpacity(1.0);
-  overlay_widget_->setGraphicsEffect(opacity_effect_);
+  overlay_widget_ = new SurfaceWidget(
+      core_, parent_, bg, std::move(pixmap), static_cast<double>(config_.image_width_dp));
 
   NvSplashLinuxPresenter presenter{};
   presenter.user_data = this;
   presenter.on_hide_start = &QtSplashOverlay::on_hide_start_cb;
   presenter.on_hide_complete = &QtSplashOverlay::on_hide_complete_cb;
-  presenter.on_query_metrics = &QtSplashOverlay::on_query_metrics_cb;
+  presenter.on_query_metrics = nullptr;  // Geometry is pushed on the Qt GUI thread.
   nv_splash_linux_set_presenter(core_, &presenter);
 }
 
 QtSplashOverlay::~QtSplashOverlay() {
   if (core_ != nullptr) {
+    // Blocks until any in-flight off-thread callback returns before destroying `this`.
     nv_splash_linux_set_presenter(core_, nullptr);
   }
-  stop_and_remove();
+  if (!overlay_widget_.isNull()) {
+    overlay_widget_->stop_and_remove_on_gui();
+    overlay_widget_.clear();
+  }
 }
 
 void QtSplashOverlay::sync_geometry() noexcept {
-  if (overlay_widget_ != nullptr && parent_ != nullptr) {
+  if (!overlay_widget_.isNull() && !parent_.isNull()) {
     overlay_widget_->setGeometry(parent_->rect());
     overlay_widget_->raise();
+    overlay_widget_->push_geometry();
   }
 }
 
 void QtSplashOverlay::dismiss_immediately() noexcept {
-  stop_and_remove();
+  if (!overlay_widget_.isNull()) {
+    overlay_widget_->stop_and_remove_on_gui();
+    overlay_widget_.clear();
+  }
   if (core_ != nullptr) {
     (void)nv_splash_linux_complete_hide(core_);
-  }
-}
-
-void QtSplashOverlay::stop_and_remove() noexcept {
-  if (opacity_anim_ != nullptr) {
-    opacity_anim_->stop();
-    opacity_anim_->deleteLater();
-    opacity_anim_ = nullptr;
-  }
-  if (scale_anim_ != nullptr) {
-    scale_anim_->stop();
-    scale_anim_->deleteLater();
-    scale_anim_ = nullptr;
-  }
-  if (overlay_widget_ != nullptr) {
-    overlay_widget_->hide();
-    overlay_widget_->deleteLater();
-    overlay_widget_ = nullptr;
-    opacity_effect_ = nullptr;
-  }
-}
-
-void QtSplashOverlay::start_animation(uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000) {
-  if (overlay_widget_ == nullptr || opacity_effect_ == nullptr) return;
-  if (opacity_anim_ != nullptr) {
-    opacity_anim_->stop();
-    opacity_anim_->deleteLater();
-    opacity_anim_ = nullptr;
-  }
-  if (scale_anim_ != nullptr) {
-    scale_anim_->stop();
-    scale_anim_->deleteLater();
-    scale_anim_ = nullptr;
-  }
-
-  opacity_anim_ = new QPropertyAnimation(opacity_effect_, "opacity", overlay_widget_);
-  opacity_anim_->setDuration(static_cast<int>(duration_ms));
-  opacity_anim_->setStartValue(1.0);
-  opacity_anim_->setEndValue(0.0);
-  opacity_anim_->setEasingCurve(QEasingCurve::OutCubic);
-  QObject::connect(opacity_anim_, &QPropertyAnimation::finished, overlay_widget_, [this]() {
-    if (core_ != nullptr) {
-      (void)nv_splash_linux_complete_hide(core_);
-    } else {
-      stop_and_remove();
-    }
-  });
-  opacity_anim_->start();
-
-  if (kind == NV_SPLASH_EXIT_SCALE_FADE) {
-    scale_anim_ = new QVariantAnimation(overlay_widget_);
-    scale_anim_->setDuration(static_cast<int>(duration_ms));
-    scale_anim_->setStartValue(1.0);
-    scale_anim_->setEndValue(static_cast<double>(scale_x1000) / 1000.0);
-    scale_anim_->setEasingCurve(QEasingCurve::OutCubic);
-    QObject::connect(
-        scale_anim_, &QVariantAnimation::valueChanged, overlay_widget_, [this](const QVariant& val) {
-          if (overlay_widget_ != nullptr) {
-            overlay_widget_->set_icon_scale(val.toDouble());
-          }
-        });
-    scale_anim_->start();
   }
 }
 
 void QtSplashOverlay::on_hide_start_cb(
     void* user_data, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000) {
   auto* self = static_cast<QtSplashOverlay*>(user_data);
-  if (self != nullptr) {
-    self->start_animation(kind, duration_ms, scale_x1000);
-  }
+  if (self == nullptr || self->overlay_widget_.isNull()) return;
+  QPointer<SurfaceWidget> target = self->overlay_widget_;
+  QMetaObject::invokeMethod(
+      target.data(),
+      [target, kind, duration_ms, scale_x1000]() {
+        if (!target.isNull()) {
+          target->start_animation_on_gui(kind, duration_ms, scale_x1000);
+        }
+      },
+      Qt::QueuedConnection);
 }
 
 void QtSplashOverlay::on_hide_complete_cb(void* user_data) {
   auto* self = static_cast<QtSplashOverlay*>(user_data);
-  if (self != nullptr) {
-    self->stop_and_remove();
-  }
-}
-
-int QtSplashOverlay::on_query_metrics_cb(void* user_data, NvSplashMetricsData* out_metrics) {
-  auto* self = static_cast<QtSplashOverlay*>(user_data);
-  if (self == nullptr || out_metrics == nullptr || self->parent_ == nullptr) return 0;
-
-  out_metrics->viewport_width = static_cast<float>(self->parent_->width());
-  out_metrics->viewport_height = static_cast<float>(self->parent_->height());
-  out_metrics->has_icon_rect = 0u;
-  out_metrics->icon_x = 0.0f;
-  out_metrics->icon_y = 0.0f;
-  out_metrics->icon_width = 0.0f;
-  out_metrics->icon_height = 0.0f;
-
-  if (self->overlay_widget_ != nullptr) {
-    QRectF icon_rect;
-    if (self->overlay_widget_->compute_icon_rect(icon_rect)) {
-      const QPoint origin = self->overlay_widget_->mapTo(self->parent_, QPoint(0, 0));
-      out_metrics->has_icon_rect = 1u;
-      out_metrics->icon_x = static_cast<float>(origin.x()) + static_cast<float>(icon_rect.x());
-      out_metrics->icon_y = static_cast<float>(origin.y()) + static_cast<float>(icon_rect.y());
-      out_metrics->icon_width = static_cast<float>(icon_rect.width());
-      out_metrics->icon_height = static_cast<float>(icon_rect.height());
-    }
-  }
-  return 1;
+  if (self == nullptr || self->overlay_widget_.isNull()) return;
+  QPointer<SurfaceWidget> target = self->overlay_widget_;
+  QMetaObject::invokeMethod(
+      target.data(),
+      [target]() {
+        if (!target.isNull()) {
+          target->stop_and_remove_on_gui();
+        }
+      },
+      Qt::QueuedConnection);
 }
 
 }  // namespace nv::splash::qt_host

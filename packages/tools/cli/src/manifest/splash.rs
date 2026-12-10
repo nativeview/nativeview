@@ -143,12 +143,12 @@ impl SplashSection {
         Some((r, g, b))
     }
 
-    /// Resolves a relative splash asset path to its staged Web URL under `assets/...`.
+    /// Resolves a relative splash asset path to its staged Web filesystem path under `assets/...`.
     ///
     /// Paths already prefixed with `assets/` keep their path verbatim (matching `stage_app_assets`);
     /// paths outside `assets/` are placed under `assets/<rel>` in the Web stage.
     #[must_use]
-    pub fn web_asset_url(rel_path: &str) -> String {
+    pub fn web_asset_rel_path(rel_path: &str) -> String {
         let asset_prefix = format!("{}/", nativeview_resources::APP_ASSET_DIR);
         if rel_path.starts_with(&asset_prefix) {
             rel_path.to_owned()
@@ -156,6 +156,34 @@ impl SplashSection {
             format!("{asset_prefix}{rel_path}")
         }
     }
+
+    /// Resolves a relative splash asset path to its percent-encoded Web URL under `assets/...`,
+    /// safe for `<img src>` and `<source srcset>` (encoding spaces, commas, and non-unreserved bytes).
+    #[must_use]
+    pub fn web_asset_url(rel_path: &str) -> String {
+        let raw = Self::web_asset_rel_path(rel_path);
+        percent_encode_url_path(&raw)
+    }
+}
+
+fn percent_encode_url_path(path: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(path.len());
+    for (idx, seg) in path.split('/').enumerate() {
+        if idx > 0 {
+            out.push('/');
+        }
+        for &b in seg.as_bytes() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                out.push(b as char);
+            } else {
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0x0F) as usize] as char);
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -212,31 +240,133 @@ pub(super) fn parse_splash_section(
     Ok(Some(SplashSection { background, dark_background, image, dark_image, image_width, hold }))
 }
 
-fn contains_nv_splash_element(html: &str) -> bool {
-    let dq = format!("id=\"{WEB_SPLASH_ELEMENT_ID}\"");
-    let sq = format!("id='{WEB_SPLASH_ELEMENT_ID}'");
-    find_ascii_case_insensitive(html, &dq).is_some()
-        || find_ascii_case_insensitive(html, &sq).is_some()
+fn is_tag_delim(b: u8) -> bool {
+    b == b'>' || b.is_ascii_whitespace() || b == b'/'
 }
 
-fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
-    let h = haystack.as_bytes();
+fn starts_with_ci(bytes: &[u8], pos: usize, needle: &[u8]) -> bool {
+    bytes.get(pos..pos + needle.len()).is_some_and(|w| w.eq_ignore_ascii_case(needle))
+}
+
+/// Computes sorted non-overlapping byte ranges of HTML comments (`<!-- ... -->`),
+/// `<script ...>...</script>`, and `<style ...>...</style>` blocks so tag/id scans never match
+/// commented-out markup or string literals inside scripts/styles.
+fn html_inert_ranges(html: &str) -> Vec<(usize, usize)> {
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+    let mut ranges = Vec::new();
+    let mut i = 0usize;
+
+    while i < len {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if starts_with_ci(bytes, i, b"<!--") {
+            let start = i;
+            let mut j = i + 4;
+            let end = loop {
+                if j + 3 > len {
+                    break len;
+                }
+                if &bytes[j..j + 3] == b"-->" {
+                    break j + 3;
+                }
+                j += 1;
+            };
+            ranges.push((start, end));
+            i = end;
+            continue;
+        }
+        for raw_tag in [b"script".as_slice(), b"style".as_slice()] {
+            let after_name = i + 1 + raw_tag.len();
+            if starts_with_ci(bytes, i + 1, raw_tag)
+                && bytes.get(after_name).copied().is_some_and(is_tag_delim)
+            {
+                let start = i;
+                let Some(open_end_rel) = html[after_name..].find('>') else {
+                    ranges.push((start, len));
+                    return ranges;
+                };
+                let mut j = after_name + open_end_rel + 1;
+                let end = loop {
+                    if j >= len {
+                        break len;
+                    }
+                    if bytes[j] == b'<'
+                        && bytes.get(j + 1) == Some(&b'/')
+                        && starts_with_ci(bytes, j + 2, raw_tag)
+                        && bytes
+                            .get(j + 2 + raw_tag.len())
+                            .copied()
+                            .is_some_and(|b| b == b'>' || b.is_ascii_whitespace())
+                    {
+                        if let Some(gt) = html[j + 2 + raw_tag.len()..].find('>') {
+                            break j + 2 + raw_tag.len() + gt + 1;
+                        }
+                        break len;
+                    }
+                    j += 1;
+                };
+                ranges.push((start, end));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    ranges
+}
+
+fn find_outside_inert(html: &str, needle: &str, inert: &[(usize, usize)]) -> Option<usize> {
+    let h = html.as_bytes();
     let n = needle.as_bytes();
     if n.is_empty() || n.len() > h.len() {
         return None;
     }
-    h.windows(n.len()).position(|w| w.eq_ignore_ascii_case(n))
+    let mut pos = 0usize;
+    let mut inert_idx = 0usize;
+    while pos + n.len() <= h.len() {
+        while inert_idx < inert.len() && inert[inert_idx].1 <= pos {
+            inert_idx += 1;
+        }
+        if inert_idx < inert.len() && pos >= inert[inert_idx].0 {
+            pos = inert[inert_idx].1;
+            continue;
+        }
+        let limit = if inert_idx < inert.len() { inert[inert_idx].0 } else { h.len() };
+        if pos + n.len() > limit {
+            pos = inert[inert_idx].1;
+            continue;
+        }
+        if let Some(rel) = h[pos..limit].windows(n.len()).position(|w| w.eq_ignore_ascii_case(n)) {
+            return Some(pos + rel);
+        }
+        pos = if inert_idx < inert.len() { inert[inert_idx].1 } else { h.len() };
+    }
+    None
 }
 
-fn find_body_open_tag_end(html: &str) -> Option<usize> {
+fn contains_nv_splash_element(html: &str, inert: &[(usize, usize)]) -> bool {
+    let dq = format!("id=\"{WEB_SPLASH_ELEMENT_ID}\"");
+    let sq = format!("id='{WEB_SPLASH_ELEMENT_ID}'");
+    find_outside_inert(html, &dq, inert).is_some()
+        || find_outside_inert(html, &sq, inert).is_some()
+}
+
+fn contains_web_manifest_link(html: &str, inert: &[(usize, usize)]) -> bool {
+    find_outside_inert(html, "rel=\"manifest\"", inert).is_some()
+        || find_outside_inert(html, "rel='manifest'", inert).is_some()
+}
+
+fn find_body_open_tag_end(html: &str, inert: &[(usize, usize)]) -> Option<usize> {
     let bytes = html.as_bytes();
     let mut offset = 0usize;
-    while let Some(rel) = find_ascii_case_insensitive(&html[offset..], "<body") {
+    while offset < bytes.len() {
+        let rel = find_outside_inert(&html[offset..], "<body", &shift_inert(inert, offset))?;
         let start = offset + rel;
         let after_name = start + 5;
-        let valid_delim = bytes
-            .get(after_name)
-            .is_some_and(|b| *b == b'>' || b.is_ascii_whitespace() || *b == b'/');
+        let valid_delim = bytes.get(after_name).copied().is_some_and(is_tag_delim);
         if valid_delim {
             if let Some(gt_rel) = html[after_name..].find('>') {
                 return Some(after_name + gt_rel + 1);
@@ -248,14 +378,50 @@ fn find_body_open_tag_end(html: &str) -> Option<usize> {
     None
 }
 
+fn shift_inert(inert: &[(usize, usize)], offset: usize) -> Vec<(usize, usize)> {
+    inert
+        .iter()
+        .filter_map(|&(s, e)| {
+            if e <= offset {
+                None
+            } else {
+                Some((s.saturating_sub(offset), e - offset))
+            }
+        })
+        .collect()
+}
+
+/// Injects `<link rel="manifest" href="...">` into `<head>` (ignoring HTML comments and
+/// `<script>`/`<style>` blocks). Idempotent if a `rel="manifest"` link is already present.
+#[must_use]
+pub fn inject_web_manifest_link(html: &str, href: &str) -> String {
+    let inert = html_inert_ranges(html);
+    if contains_web_manifest_link(html, &inert) {
+        return html.to_owned();
+    }
+    let escaped_href = xml_escape(href);
+    let link_tag = format!("<link rel=\"manifest\" href=\"{escaped_href}\">");
+    let mut out = html.to_owned();
+    if let Some(head_close) = find_outside_inert(&out, "</head>", &inert) {
+        out.insert_str(head_close, &format!("{link_tag}\n"));
+    } else if let Some(body_open) = find_outside_inert(&out, "<body", &inert) {
+        out.insert_str(body_open, &format!("{link_tag}\n"));
+    } else {
+        out.insert_str(0, &format!("{link_tag}\n"));
+    }
+    out
+}
+
 /// Injects the deterministic `[app.splash]` `<style id="nv-splash-style">` into `<head>` and
 /// `<div id="nv-splash" data-nv-splash-hold="...">` at the start of `<body>`.
 ///
-/// Idempotent: if the document already authors an element with `id="nv-splash"`, returns `html`
-/// unchanged so custom user splash markup is never double-injected.
+/// Idempotent: if the document already authors an element with `id="nv-splash"` (outside comments,
+/// `<script>`, and `<style>` blocks), returns `html` unchanged so custom user splash markup is
+/// never double-injected.
 #[must_use]
 pub fn inject_web_splash_html(html: &str, splash: &SplashSection) -> String {
-    if contains_nv_splash_element(html) {
+    let inert = html_inert_ranges(html);
+    if contains_nv_splash_element(html, &inert) {
         return html.to_owned();
     }
 
@@ -312,15 +478,16 @@ pub fn inject_web_splash_html(html: &str, splash: &SplashSection) -> String {
     );
 
     let mut out = html.to_owned();
-    if let Some(head_close) = find_ascii_case_insensitive(&out, "</head>") {
+    if let Some(head_close) = find_outside_inert(&out, "</head>", &inert) {
         out.insert_str(head_close, &format!("{style_tag}\n"));
-    } else if let Some(body_open) = find_ascii_case_insensitive(&out, "<body") {
+    } else if let Some(body_open) = find_outside_inert(&out, "<body", &inert) {
         out.insert_str(body_open, &format!("{style_tag}\n"));
     } else {
         out.insert_str(0, &format!("{style_tag}\n"));
     }
 
-    if let Some(body_end) = find_body_open_tag_end(&out) {
+    let inert_after_head = html_inert_ranges(&out);
+    if let Some(body_end) = find_body_open_tag_end(&out, &inert_after_head) {
         out.insert_str(body_end, &format!("\n{div_tag}"));
     } else {
         out.push('\n');

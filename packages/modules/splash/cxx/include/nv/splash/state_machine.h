@@ -152,6 +152,30 @@ static inline int32_t nv_splash_sm_set_icon_rect(
   return NV_SPLASH_OK;
 }
 
+static inline int32_t nv_splash_sm_set_geometry(
+    NvSplashStateMachine* sm,
+    float viewport_width,
+    float viewport_height,
+    uint8_t has_icon_rect,
+    float icon_x,
+    float icon_y,
+    float icon_width,
+    float icon_height) {
+  if (!sm) return NV_SPLASH_INVALID_ARG;
+  if (!nv_splash_is_valid_metrics(
+          icon_x, icon_y, icon_width, icon_height, viewport_width, viewport_height)) {
+    return NV_SPLASH_INVALID_ARG;
+  }
+  sm->viewport_width = viewport_width;
+  sm->viewport_height = viewport_height;
+  sm->has_icon_rect = has_icon_rect ? 1u : 0u;
+  sm->icon_x = icon_x;
+  sm->icon_y = icon_y;
+  sm->icon_width = icon_width;
+  sm->icon_height = icon_height;
+  return NV_SPLASH_OK;
+}
+
 static inline void nv_splash_sm_prevent_auto_hide(NvSplashStateMachine* sm) {
   if (!sm) return;
   sm->auto_hide_prevented = 1u;
@@ -173,9 +197,12 @@ static inline uint8_t nv_splash_sm_on_first_frame(NvSplashStateMachine* sm) {
 }
 
 /* Begins a validated hide transition.
+ * - Idempotent no-op when already `Hiding` or `Hidden` (does not restart an in-flight exit).
+ * - Under `reduced_motion`, preserves opacity fade for `Fade` and downgrades `ScaleFade` to
+ *   opacity-only `Fade` (`scale = 1.0`, zero zoom), matching Apple, Web, and Skia leaves.
  * Sets `*out_needs_animation` to 1 when the host should animate `Hiding -> Hidden` over time,
- * or 0 when the splash is now `Hidden` (instant, zero duration, reduced motion, or already hidden).
- * Sets `*out_transitioned_to_hidden` to 1 when this call immediately moved `Visible|Hiding -> Hidden`. */
+ * or 0 when the splash is now `Hidden` (or already `Hiding`/`Hidden`).
+ * Sets `*out_transitioned_to_hidden` to 1 when this call immediately moved `Visible -> Hidden`. */
 static inline int32_t nv_splash_sm_begin_hide(
     NvSplashStateMachine* sm,
     uint8_t kind,
@@ -190,16 +217,23 @@ static inline int32_t nv_splash_sm_begin_hide(
   if (!nv_splash_is_valid_exit(kind, duration_ms, scale_x1000)) {
     return NV_SPLASH_INVALID_ARG;
   }
-  if (sm->state == NV_SPLASH_STATE_HIDDEN) {
+  if (sm->state == NV_SPLASH_STATE_HIDDEN || sm->state == NV_SPLASH_STATE_HIDING) {
     return NV_SPLASH_OK;
   }
 
-  sm->exit_kind = kind;
+  uint8_t effective_kind = kind;
+  uint32_t effective_scale_x1000 = scale_x1000;
+  if (sm->reduced_motion != 0u && effective_kind == NV_SPLASH_EXIT_SCALE_FADE) {
+    effective_kind = NV_SPLASH_EXIT_FADE;
+    effective_scale_x1000 = 1000u;
+  }
+
+  sm->exit_kind = effective_kind;
   sm->exit_duration_ms = duration_ms;
-  sm->exit_scale_x1000 = scale_x1000;
+  sm->exit_scale_x1000 = effective_scale_x1000;
   sm->exit_start_time_ms = now_ms;
 
-  if (kind == NV_SPLASH_EXIT_INSTANT || duration_ms == 0u || sm->reduced_motion != 0u) {
+  if (effective_kind == NV_SPLASH_EXIT_INSTANT || duration_ms == 0u) {
     sm->state = NV_SPLASH_STATE_HIDDEN;
     sm->exit_active = 0u;
     if (out_transitioned_to_hidden) *out_transitioned_to_hidden = 1u;
@@ -214,7 +248,8 @@ static inline int32_t nv_splash_sm_begin_hide(
 
 /* Pure deterministic animation curve sampler at `now_ms`.
  * Smooth cubic ease-out (`1 - (1 - t)^3`) for `Fade` and `ScaleFade`; instant finish on
- * `Instant`, `duration_ms == 0`, or `reduced_motion`. Does not mutate `sm`. */
+ * `Instant` or `duration_ms == 0`; `reduced_motion` suppresses zoom (`scale = 1.0`) while
+ * preserving opacity fade. Does not mutate `sm`. */
 static inline NvSplashExitSample nv_splash_sm_sample_exit(
     const NvSplashStateMachine* sm, uint64_t now_ms) {
   NvSplashExitSample out;
@@ -224,9 +259,9 @@ static inline NvSplashExitSample nv_splash_sm_sample_exit(
 
   if (!sm) return out;
 
-  const double target_scale = (sm->exit_kind == NV_SPLASH_EXIT_SCALE_FADE)
-                                  ? ((double)sm->exit_scale_x1000 / 1000.0)
-                                  : 1.0;
+  const uint8_t use_scale =
+      (sm->exit_kind == NV_SPLASH_EXIT_SCALE_FADE && sm->reduced_motion == 0u) ? 1u : 0u;
+  const double target_scale = use_scale ? ((double)sm->exit_scale_x1000 / 1000.0) : 1.0;
 
   if (sm->state == NV_SPLASH_STATE_VISIBLE) {
     out.opacity = 1.0f;
@@ -244,7 +279,7 @@ static inline NvSplashExitSample nv_splash_sm_sample_exit(
 
   /* NV_SPLASH_STATE_HIDING */
   if (sm->exit_active == 0u || sm->exit_kind == NV_SPLASH_EXIT_INSTANT ||
-      sm->exit_duration_ms == 0u || sm->reduced_motion != 0u) {
+      sm->exit_duration_ms == 0u) {
     out.opacity = 0.0f;
     out.scale = (float)target_scale;
     out.finished = 1u;
@@ -268,9 +303,7 @@ static inline NvSplashExitSample nv_splash_sm_sample_exit(
   if (opacity > 1.0) opacity = 1.0;
 
   out.opacity = (float)opacity;
-  out.scale = (sm->exit_kind == NV_SPLASH_EXIT_SCALE_FADE)
-                  ? (float)(1.0 + (target_scale - 1.0) * eased)
-                  : 1.0f;
+  out.scale = use_scale ? (float)(1.0 + (target_scale - 1.0) * eased) : 1.0f;
   out.finished = 0u;
   return out;
 }

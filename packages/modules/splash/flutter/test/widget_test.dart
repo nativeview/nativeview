@@ -110,6 +110,11 @@ void main() {
     final midOpacity = tester.widget<Opacity>(find.byType(Opacity)).opacity;
     expect(midOpacity, closeTo(0.125, 0.02));
 
+    // Calling hide() again while Hiding is an idempotent no-op (does not restart opacity to 1.0).
+    adapter.hide(const SplashExit(kind: SplashExitKind.fade, durationMs: 240, scaleX1000: 1000));
+    expect(adapter.state(), SplashState.hiding);
+    expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, closeTo(0.125, 0.02));
+
     await tester.pump(const Duration(milliseconds: 140));
     await tester.pump();
     expect(adapter.state(), SplashState.hidden);
@@ -143,7 +148,8 @@ void main() {
     expect(adapter.state(), SplashState.hidden);
   });
 
-  testWidgets('respects MediaQuery.disableAnimations (reduced motion) by hiding immediately',
+  testWidgets(
+      'respects MediaQuery.disableAnimations (reduced motion) by preserving opacity fade and removing scale zoom',
       (WidgetTester tester) async {
     final adapter = FlutterSplashAdapter();
     await tester.pumpWidget(
@@ -151,10 +157,21 @@ void main() {
     );
 
     adapter.hide(
-      const SplashExit(kind: SplashExitKind.scaleFade, durationMs: 500, scaleX1000: 1300),
+      const SplashExit(kind: SplashExitKind.scaleFade, durationMs: 400, scaleX1000: 1300),
     );
-    expect(adapter.state(), SplashState.hidden);
+    expect(adapter.state(), SplashState.hiding);
+
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(adapter.state(), SplashState.hiding);
+    expect(tester.widget<Opacity>(find.byType(Opacity)).opacity, closeTo(0.125, 0.02));
+    // Zoom transform is suppressed under reduced motion (scale stays 1.0).
+    final transform = tester.widget<Transform>(find.byType(Transform));
+    expect(transform.transform.storage[0], closeTo(1.0, 0.001));
+
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump();
+    expect(adapter.state(), SplashState.hidden);
     expect(find.byKey(const Key('light-logo')), findsNothing);
   });
 

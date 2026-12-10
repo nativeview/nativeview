@@ -22,7 +22,7 @@ pub use signing::{
     WindowsSigningSection,
 };
 pub use splash::{
-    inject_web_splash_html, SplashHold, SplashSection, ANDROID_COLOR_BG, ANDROID_DEFAULT_THEME,
+    inject_web_manifest_link, inject_web_splash_html, SplashHold, SplashSection, ANDROID_COLOR_BG, ANDROID_DEFAULT_THEME,
     ANDROID_DRAWABLE_ICON, ANDROID_DRAWABLE_LAYER, ANDROID_META_BACKGROUND,
     ANDROID_META_DARK_BACKGROUND, ANDROID_META_HOLD, ANDROID_META_IMAGE_WIDTH,
     ANDROID_SPLASH_THEME, ANDROID_STYLE_NAME, APPLE_PLIST_KEY_BACKGROUND,

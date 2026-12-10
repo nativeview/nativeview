@@ -244,7 +244,7 @@ fn prepare_build_plan(
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let (app, sdk_root) = if target_pre == BuildTarget::Web {
+    let (mut app, sdk_root) = if target_pre == BuildTarget::Web {
         resolve_app_and_optional_sdk(
             selector,
             sdk_root_opt,
@@ -262,6 +262,9 @@ fn prepare_build_plan(
     };
     let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
+    if !target.is_export_package() {
+        app.apply_manifest_host_modules(&manifest);
+    }
     let out_dir =
         resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
     let plan = ResolvedBuildPlan { target, shell, out_dir, release, signing };

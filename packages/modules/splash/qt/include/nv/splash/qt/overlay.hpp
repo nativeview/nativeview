@@ -1,4 +1,6 @@
 // Qt 6 overlay widget adapter driving `NvSplashLinuxHost` (`QT_NO_KEYWORDS` & `AUTOMOC OFF` clean).
+// Marshals all Qt mutations onto the Qt GUI thread via `QMetaObject::invokeMethod(..., Qt::QueuedConnection)`
+// guarded by `QPointer`, and pushes layout geometry into the C core so `metrics()` never calls Qt off-thread.
 #pragma once
 
 #include <nv/splash/linux/core.h>
@@ -7,22 +9,18 @@
 #include <string>
 
 #if defined(NV_HAVE_QT6) && NV_HAVE_QT6
+#include <QPointer>
 #include <QWidget>
 #elif !defined(NV_HAVE_QT6) && defined(__has_include)
 #if __has_include(<QWidget>)
 #define NV_HAVE_QT6 1
+#include <QPointer>
 #include <QWidget>
 #else
 #define NV_HAVE_QT6 0
 #endif
 #else
 #define NV_HAVE_QT6 0
-#endif
-
-#if NV_HAVE_QT6
-class QGraphicsOpacityEffect;
-class QPropertyAnimation;
-class QVariantAnimation;
 #endif
 
 namespace nv::splash::qt_host {
@@ -39,7 +37,7 @@ struct QtSplashConfig {
 #if NV_HAVE_QT6
 
 /// Full-bleed Qt 6 splash overlay widget over a parent `QWidget`, using `QPropertyAnimation`
-/// (opacity) and `QVariantAnimation` (scale) driven through `NvSplashLinuxHost`.
+/// (opacity) and `QVariantAnimation` (scale) driven through `NvSplashLinuxHost` on the GUI thread.
 class QtSplashOverlay final {
  public:
   QtSplashOverlay(NvSplashLinuxHost* core, QWidget* parent, const QtSplashConfig& config);
@@ -50,7 +48,7 @@ class QtSplashOverlay final {
 
   void sync_geometry() noexcept;
   void dismiss_immediately() noexcept;
-  [[nodiscard]] bool is_attached() const noexcept { return overlay_widget_ != nullptr; }
+  [[nodiscard]] bool is_attached() const noexcept { return !overlay_widget_.isNull(); }
 
  private:
   class SurfaceWidget;
@@ -58,17 +56,10 @@ class QtSplashOverlay final {
   static void on_hide_start_cb(
       void* user_data, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
   static void on_hide_complete_cb(void* user_data);
-  static int on_query_metrics_cb(void* user_data, NvSplashMetricsData* out_metrics);
-
-  void start_animation(uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
-  void stop_and_remove() noexcept;
 
   NvSplashLinuxHost* core_ = nullptr;
-  QWidget* parent_ = nullptr;
-  SurfaceWidget* overlay_widget_ = nullptr;
-  QGraphicsOpacityEffect* opacity_effect_ = nullptr;
-  QPropertyAnimation* opacity_anim_ = nullptr;
-  QVariantAnimation* scale_anim_ = nullptr;
+  QPointer<QWidget> parent_;
+  QPointer<SurfaceWidget> overlay_widget_;
   QtSplashConfig config_{};
 };
 

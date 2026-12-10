@@ -1,9 +1,13 @@
 // GTK4 `GtkOverlay` / `GtkBox` splash screen adapter driving `NvSplashLinuxHost`.
+// Marshals all GTK mutations onto the GTK main thread via `g_idle_add_full` with a
+// shared alive-guarded state and pushes layout geometry into the C core so `metrics()`
+// never touches GTK widgets off-thread.
 #pragma once
 
 #include <nv/splash/linux/core.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #if defined(NV_HAVE_GTK4) && NV_HAVE_GTK4
@@ -34,7 +38,7 @@ struct GtkSplashConfig {
 
 /// Attaches a full-bleed GTK4 splash layer (`GtkBox` + centered `GtkPicture`) onto a host
 /// `GtkOverlay`, drives `Fade` / `ScaleFade` via `gtk_widget_add_tick_callback`, respects
-/// `gtk-enable-animations`, and reports live `gtk_widget_compute_bounds` icon metrics.
+/// `gtk-enable-animations`, and pushes `gtk_widget_compute_bounds` metrics on the GTK main thread.
 class GtkSplashOverlay final {
  public:
   GtkSplashOverlay(NvSplashLinuxHost* core, GtkOverlay* overlay, const GtkSplashConfig& config);
@@ -43,31 +47,23 @@ class GtkSplashOverlay final {
   GtkSplashOverlay(const GtkSplashOverlay&) = delete;
   GtkSplashOverlay& operator=(const GtkSplashOverlay&) = delete;
 
+  /// Samples current `GtkOverlay` + icon bounds on the GTK main thread and pushes them into `core`.
+  void sync_geometry() noexcept;
   void dismiss_immediately() noexcept;
-  [[nodiscard]] bool is_attached() const noexcept { return attached_; }
+  [[nodiscard]] bool is_attached() const noexcept;
 
  private:
+  struct SharedState;
+
   static void on_hide_start_cb(
       void* user_data, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
   static void on_hide_complete_cb(void* user_data);
-  static int on_query_metrics_cb(void* user_data, NvSplashMetricsData* out_metrics);
+  static gboolean on_idle_hide_start(gpointer data);
+  static gboolean on_idle_hide_complete(gpointer data);
+  static gboolean on_idle_sync_geometry(gpointer data);
   static gboolean on_tick_cb(GtkWidget* widget, GdkFrameClock* clock, gpointer user_data);
 
-  void start_animation(uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
-  void apply_sample(const NvSplashExitSample& sample);
-  void detach_widgets() noexcept;
-  void update_reduced_motion() noexcept;
-  void apply_css(double scale);
-
-  NvSplashLinuxHost* core_ = nullptr;
-  GtkOverlay* overlay_ = nullptr;
-  GtkWidget* container_ = nullptr;
-  GtkWidget* icon_widget_ = nullptr;
-  GtkCssProvider* css_provider_ = nullptr;
-  GtkSplashConfig config_{};
-  guint tick_id_ = 0u;
-  bool attached_ = false;
-  bool dark_mode_ = false;
+  std::shared_ptr<SharedState> state_;
 };
 
 #else
@@ -88,6 +84,7 @@ class GtkSplashOverlay final {
   }
   ~GtkSplashOverlay() = default;
 
+  void sync_geometry() noexcept {}
   void dismiss_immediately() noexcept {
     if (core_ != nullptr) {
       (void)nv_splash_linux_complete_hide(core_);

@@ -153,16 +153,18 @@ class _NvSplashOverlayState extends State<NvSplashOverlay> with SingleTickerProv
 
   bool _handleHideRequest(SplashExit exit) {
     final reducedMotion = _isReducedMotion();
-    if (exit.kind == SplashExitKind.instant || exit.durationMs == 0 || reducedMotion) {
+    final effectiveKind =
+        (reducedMotion && exit.kind == SplashExitKind.scaleFade) ? SplashExitKind.fade : exit.kind;
+    if (effectiveKind == SplashExitKind.instant || exit.durationMs == 0) {
       _controller.stop();
       _controller.value = 1.0;
-      _activeExitKind = exit.kind;
-      _targetScale = exit.kind == SplashExitKind.scaleFade ? exit.scaleX1000 / 1000.0 : 1.0;
+      _activeExitKind = effectiveKind;
+      _targetScale = 1.0;
       return false;
     }
 
-    _activeExitKind = exit.kind;
-    _targetScale = exit.kind == SplashExitKind.scaleFade ? exit.scaleX1000 / 1000.0 : 1.0;
+    _activeExitKind = effectiveKind;
+    _targetScale = effectiveKind == SplashExitKind.scaleFade ? exit.scaleX1000 / 1000.0 : 1.0;
     _controller.duration = Duration(milliseconds: exit.durationMs);
     _controller.forward(from: 0.0);
     return true;

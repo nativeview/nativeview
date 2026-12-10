@@ -116,7 +116,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         app_path: opts.app_path.clone(),
         package: opts.package.clone(),
     };
-    let (app, sdk_root) = cargo_env::resolve_app_and_optional_sdk(
+    let (mut app, sdk_root) = cargo_env::resolve_app_and_optional_sdk(
         &selector,
         opts.sdk_root.as_deref(),
         &cwd,
@@ -130,6 +130,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+    app.apply_manifest_host_modules(&manifest);
     let dev_mode = launch::resolve_dev_mode_for_os(
         opts.skia,
         opts.shell.as_deref(),

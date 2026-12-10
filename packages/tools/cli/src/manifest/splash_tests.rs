@@ -282,3 +282,56 @@ fn injects_web_splash_html_for_light_dark_picture_and_is_idempotent() {
     assert!(dark_html.contains("@media (prefers-color-scheme:light){#nv-splash-image{display:none}}"));
     assert!(dark_html.contains("src=\"assets/dark.svg\""));
 }
+
+#[test]
+fn web_splash_percent_encodes_spaces_commas_and_ignores_comments_and_scripts() {
+    // Spaces and commas in asset filenames must be percent-encoded for srcset/src while keeping
+    // unencoded filesystem relative paths for staging copies.
+    assert_eq!(
+        SplashSection::web_asset_rel_path("branding/my logo,2x.png"),
+        "assets/branding/my logo,2x.png"
+    );
+    assert_eq!(
+        SplashSection::web_asset_url("branding/my logo,2x.png"),
+        "assets/branding/my%20logo%2C2x.png"
+    );
+    let spaced = SplashSection {
+        background: "#1E40FF".into(),
+        dark_background: Some("#0F172A".into()),
+        image: Some("assets/brand mark,light.svg".into()),
+        dark_image: Some("branding/dark logo,2x.png".into()),
+        image_width: 120,
+        hold: SplashHold::FirstFrame,
+    };
+
+    // Commented-out #nv-splash, fake </head>/<body> inside <script>, and commented rel="manifest"
+    // must all be ignored cleanly.
+    let tricky_html = concat!(
+        "<!doctype html>\n<html>\n<head>\n",
+        "  <!-- <div id=\"nv-splash\"></div> <link rel=\"manifest\" href=\"old.json\"> </head> -->\n",
+        "  <script>const tmpl = '<div id=\"nv-splash\"></div></head><body><link rel=\"manifest\">';</script>\n",
+        "  <style>/* </head> <body id=\"fake\"> */</style>\n",
+        "  <title>Tricky</title>\n",
+        "</head>\n",
+        "<body>\n  <div id=\"app\"></div>\n</body>\n</html>\n",
+    );
+    let injected = inject_web_splash_html(tricky_html, &spaced);
+    assert!(injected.contains("src=\"assets/brand%20mark%2Clight.svg\""));
+    assert!(injected.contains("srcset=\"assets/branding/dark%20logo%2C2x.png\""));
+    // Style must be injected right before the real </head>, not inside the comment/script/style.
+    let style_pos = injected.find("<style id=\"nv-splash-style\">").expect("style tag");
+    let title_pos = injected.find("<title>Tricky</title>").expect("title tag");
+    let head_close_pos = injected.rfind("</head>").expect("real </head>");
+    assert!(style_pos > title_pos && style_pos < head_close_pos);
+
+    // Div must be injected right after the real <body>, not inside <script>.
+    let real_body_pos = injected.rfind("<body>").expect("real <body>");
+    let div_pos = injected.find("<div id=\"nv-splash\" data-nv-splash-hold=\"first-frame\">").expect("div");
+    assert!(div_pos > real_body_pos);
+
+    // inject_web_manifest_link ignores commented/scripted rel="manifest" and is idempotent.
+    let linked = inject_web_manifest_link(&injected, "manifest.webmanifest");
+    let link_pos = linked.find("<link rel=\"manifest\" href=\"manifest.webmanifest\">").expect("manifest link");
+    assert!(link_pos > title_pos && link_pos < linked.rfind("</head>").unwrap());
+    assert_eq!(inject_web_manifest_link(&linked, "manifest.webmanifest"), linked);
+}

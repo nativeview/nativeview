@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_os_module(
   NAME splash
   WIN_SOURCES            windows/core.c windows/overlay.cpp windows/Host.cpp
-  WIN_LIBS               user32 gdi32
+  WIN_LIBS               user32 gdi32 msimg32
   LINUX_SOURCES          linux/core.c linux/Host.cpp
   GTK_SOURCES            gtk/overlay.cpp
   QT_SOURCES             qt/overlay.cpp

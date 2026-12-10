@@ -86,7 +86,7 @@ void test_first_frame_and_hold_policies() {
   assert(sm.image_width_dp == NV_DEFAULT_IMAGE_WIDTH_DP);
 }
 
-void test_fade_and_scale_fade_sampling() {
+void test_fade_scale_fade_and_idempotent_hiding() {
   NvSplashStateMachine sm{};
   nv_splash_sm_init(&sm);
 
@@ -106,11 +106,21 @@ void test_fade_and_scale_fade_sampling() {
   assert(immediate_hidden == 0u);
   assert(sm.state == NV_SPLASH_STATE_HIDING);
 
-  // Before start timestamp clamps to elapsed = 0.
-  auto s_before = nv_splash_sm_sample_exit(&sm, 900u);
-  assert(approx_eq(s_before.opacity, 1.0f));
-  assert(approx_eq(s_before.scale, 1.0f));
-  assert(s_before.finished == 0u);
+  // Calling hide() again while Hiding is an idempotent no-op (does NOT restart animation).
+  assert(nv_splash_sm_begin_hide(
+             &sm, NV_SPLASH_EXIT_FADE, 100u, 1000u, 1200u, &needs_anim, &immediate_hidden) ==
+         NV_SPLASH_OK);
+  assert(needs_anim == 0u);
+  assert(immediate_hidden == 0u);
+  assert(sm.state == NV_SPLASH_STATE_HIDING);
+  assert(sm.exit_start_time_ms == 1000u);
+  assert(sm.exit_duration_ms == 400u);
+  assert(sm.exit_kind == NV_SPLASH_EXIT_SCALE_FADE);
+
+  // Even while Hiding, invalid exit arguments are still rejected.
+  assert(nv_splash_sm_begin_hide(
+             &sm, NV_SPLASH_EXIT_INSTANT, 10u, 1000u, 1200u, &needs_anim, &immediate_hidden) ==
+         NV_SPLASH_INVALID_ARG);
 
   // Midpoint t = 0.5: cubic ease-out = 1 - 0.5^3 = 0.875 -> opacity = 0.125, scale = 1.175.
   auto s_mid = nv_splash_sm_sample_exit(&sm, 1200u);
@@ -131,17 +141,6 @@ void test_fade_and_scale_fade_sampling() {
   auto s_after = nv_splash_sm_advance(&sm, 1500u, &just_completed);
   assert(s_after.finished == 1u);
   assert(just_completed == 0u);
-
-  // Fade keeps scale == 1.0 throughout.
-  nv_splash_sm_init(&sm);
-  assert(nv_splash_sm_begin_hide(
-             &sm, NV_SPLASH_EXIT_FADE, 200u, 1500u, 500u, &needs_anim, &immediate_hidden) ==
-         NV_SPLASH_OK);
-  assert(needs_anim == 1u);
-  auto f_mid = nv_splash_sm_sample_exit(&sm, 600u);
-  assert(approx_eq(f_mid.opacity, 0.125f));
-  assert(approx_eq(f_mid.scale, 1.0f));
-  assert(f_mid.finished == 0u);
 }
 
 void test_instant_zero_duration_and_reduced_motion() {
@@ -174,27 +173,48 @@ void test_instant_zero_duration_and_reduced_motion() {
   assert(immediate_hidden == 1u);
   assert(sm.state == NV_SPLASH_STATE_HIDDEN);
 
-  // Reduced motion collapses animated ScaleFade into an immediate finish.
+  // Reduced motion preserves opacity fade and downgrades ScaleFade to opacity-only (scale == 1.0).
   nv_splash_sm_init(&sm);
   nv_splash_sm_set_reduced_motion(&sm, 1u);
   assert(nv_splash_sm_begin_hide(
-             &sm, NV_SPLASH_EXIT_SCALE_FADE, 300u, 1150u, 100u, &needs_anim, &immediate_hidden) ==
+             &sm, NV_SPLASH_EXIT_SCALE_FADE, 400u, 1300u, 100u, &needs_anim, &immediate_hidden) ==
          NV_SPLASH_OK);
-  assert(needs_anim == 0u);
-  assert(immediate_hidden == 1u);
+  assert(needs_anim == 1u);
+  assert(immediate_hidden == 0u);
+  assert(sm.state == NV_SPLASH_STATE_HIDING);
+  assert(sm.exit_kind == NV_SPLASH_EXIT_FADE);
+  assert(sm.exit_scale_x1000 == 1000u);
+
+  auto rm_mid = nv_splash_sm_sample_exit(&sm, 300u);
+  assert(approx_eq(rm_mid.opacity, 0.125f));
+  assert(approx_eq(rm_mid.scale, 1.0f));
+  assert(rm_mid.finished == 0u);
+
+  uint8_t just_completed = 0u;
+  auto rm_end = nv_splash_sm_advance(&sm, 500u, &just_completed);
+  assert(approx_eq(rm_end.opacity, 0.0f));
+  assert(approx_eq(rm_end.scale, 1.0f));
+  assert(rm_end.finished == 1u);
+  assert(just_completed == 1u);
   assert(sm.state == NV_SPLASH_STATE_HIDDEN);
 
-  // Invalid exit is rejected even when already Hidden.
+  // Reduced motion also preserves Fade opacity curve.
+  nv_splash_sm_init(&sm);
+  nv_splash_sm_set_reduced_motion(&sm, 1u);
   assert(nv_splash_sm_begin_hide(
-             &sm, NV_SPLASH_EXIT_INSTANT, 50u, 1000u, 100u, &needs_anim, &immediate_hidden) ==
-         NV_SPLASH_INVALID_ARG);
+             &sm, NV_SPLASH_EXIT_FADE, 200u, 1000u, 100u, &needs_anim, &immediate_hidden) ==
+         NV_SPLASH_OK);
+  assert(needs_anim == 1u);
+  auto rf_mid = nv_splash_sm_sample_exit(&sm, 200u);
+  assert(approx_eq(rf_mid.opacity, 0.125f));
+  assert(approx_eq(rf_mid.scale, 1.0f));
 }
 
 void test_metrics_and_geometry() {
   NvSplashStateMachine sm{};
   nv_splash_sm_init(&sm);
-  assert(nv_splash_sm_set_viewport(&sm, 1280.0f, 720.0f) == NV_SPLASH_OK);
-  assert(nv_splash_sm_set_icon_rect(&sm, 1u, 580.0f, 300.0f, 120.0f, 120.0f) == NV_SPLASH_OK);
+  assert(nv_splash_sm_set_geometry(&sm, 1280.0f, 720.0f, 1u, 580.0f, 300.0f, 120.0f, 120.0f) ==
+         NV_SPLASH_OK);
 
   NvSplashMetricsData m{};
   assert(nv_splash_sm_metrics(&sm, &m) == NV_SPLASH_OK);
@@ -231,7 +251,7 @@ void test_metrics_and_geometry() {
 int main() {
   test_policy_and_validation();
   test_first_frame_and_hold_policies();
-  test_fade_and_scale_fade_sampling();
+  test_fade_scale_fade_and_idempotent_hiding();
   test_instant_zero_duration_and_reduced_motion();
   test_metrics_and_geometry();
   return 0;

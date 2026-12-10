@@ -104,8 +104,8 @@ final class FlutterSplashAdapter extends ChangeNotifier implements SplashPlatfor
   @override
   void hide(SplashExit exit) {
     SplashValidator.validateExit(exit);
+    if (_state == SplashState.hidden || _state == SplashState.hiding) return;
     _lastExit = exit;
-    if (_state == SplashState.hidden) return;
 
     final onHide = _onHide;
     if (onHide != null) {

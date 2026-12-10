@@ -83,6 +83,17 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    /// Ensures declarative manifest capabilities (such as `[app.splash]`) are included in
+    /// `self.host_modules` (deduplicated and sorted), even when the app crate does not depend
+    /// directly on the corresponding Rust capability crate.
+    pub fn apply_manifest_host_modules(&mut self, manifest: &crate::manifest::NvManifest) {
+        if manifest.app.splash.is_some() && !self.host_modules.iter().any(|m| m == "splash") {
+            self.host_modules.push("splash".to_owned());
+            self.host_modules.sort();
+            self.host_modules.dedup();
+        }
+    }
+
     /// Builds [`crate::manifest::ManifestAppInfo`] from this resolved app context.
     pub fn manifest_app_info(&self) -> crate::manifest::ManifestAppInfo {
         crate::manifest::ManifestAppInfo {

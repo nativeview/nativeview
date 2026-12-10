@@ -23,14 +23,27 @@
 struct NvSplashWinHost {
 #if defined(_WIN32)
   SRWLOCK lock;
+  CONDITION_VARIABLE presenter_idle_cv;
 #else
   pthread_mutex_t lock;
+  pthread_cond_t presenter_idle_cv;
 #endif
+  uint32_t presenter_in_flight;
+  uint8_t presenter_detaching;
   NvSplashStateMachine sm;
   NvSplashWinPresenter presenter;
   NvSplashWinClockFn clock_fn;
   void* clock_ctx;
 };
+
+#if defined(_MSC_VER)
+#define NV_SPLASH_TLS __declspec(thread)
+#else
+#define NV_SPLASH_TLS _Thread_local
+#endif
+
+static NV_SPLASH_TLS NvSplashWinHost* tls_win_cb_host = NULL;
+static NV_SPLASH_TLS uint32_t tls_win_cb_depth = 0u;
 
 static void nv_splash_win_lock(NvSplashWinHost* host) {
 #if defined(_WIN32)
@@ -48,13 +61,32 @@ static void nv_splash_win_unlock(NvSplashWinHost* host) {
 #endif
 }
 
+static void nv_splash_win_wait_idle_locked(NvSplashWinHost* host) {
+#if defined(_WIN32)
+  (void)SleepConditionVariableSRW(&host->presenter_idle_cv, &host->lock, INFINITE, 0u);
+#else
+  pthread_cond_wait(&host->presenter_idle_cv, &host->lock);
+#endif
+}
+
+static void nv_splash_win_wake_idle_locked(NvSplashWinHost* host) {
+#if defined(_WIN32)
+  WakeAllConditionVariable(&host->presenter_idle_cv);
+#else
+  pthread_cond_broadcast(&host->presenter_idle_cv);
+#endif
+}
+
 static uint64_t nv_splash_win_default_now_ms(void* ctx) {
   (void)ctx;
 #if defined(_WIN32)
   LARGE_INTEGER freq;
   LARGE_INTEGER counter;
-  if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&counter)) {
-    return (uint64_t)((counter.QuadPart * 1000LL) / freq.QuadPart);
+  if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 &&
+      QueryPerformanceCounter(&counter) && counter.QuadPart >= 0) {
+    const uint64_t q = (uint64_t)counter.QuadPart;
+    const uint64_t f = (uint64_t)freq.QuadPart;
+    return (q / f) * 1000u + ((q % f) * 1000u) / f;
   }
   return (uint64_t)GetTickCount64();
 #else
@@ -85,6 +117,65 @@ static uint8_t nv_splash_win_query_os_reduced_motion(void) {
 #endif
 }
 
+static int nv_splash_win_acquire_presenter_locked(
+    NvSplashWinHost* host, NvSplashWinPresenter* out_presenter) {
+  if (host->presenter_detaching != 0u) {
+    memset(out_presenter, 0, sizeof(*out_presenter));
+    return 0;
+  }
+  if (host->presenter.on_hide_start == NULL && host->presenter.on_hide_complete == NULL &&
+      host->presenter.on_query_metrics == NULL) {
+    memset(out_presenter, 0, sizeof(*out_presenter));
+    return 0;
+  }
+  *out_presenter = host->presenter;
+  host->presenter_in_flight += 1u;
+  return 1;
+}
+
+static void nv_splash_win_release_presenter_cb(NvSplashWinHost* host) {
+  nv_splash_win_lock(host);
+  if (host->presenter_in_flight > 0u) {
+    host->presenter_in_flight -= 1u;
+  }
+  if (host->presenter_in_flight == 0u) {
+    nv_splash_win_wake_idle_locked(host);
+  }
+  nv_splash_win_unlock(host);
+}
+
+static void nv_splash_win_invoke_hide_start(
+    NvSplashWinHost* host,
+    const NvSplashWinPresenter* presenter,
+    uint8_t kind,
+    uint32_t duration_ms,
+    uint32_t scale_x1000) {
+  if (presenter->on_hide_start != NULL) {
+    NvSplashWinHost* prev_host = tls_win_cb_host;
+    uint32_t prev_depth = tls_win_cb_depth;
+    tls_win_cb_host = host;
+    tls_win_cb_depth = (prev_host == host) ? (prev_depth + 1u) : 1u;
+    presenter->on_hide_start(presenter->user_data, kind, duration_ms, scale_x1000);
+    tls_win_cb_host = prev_host;
+    tls_win_cb_depth = prev_depth;
+  }
+  nv_splash_win_release_presenter_cb(host);
+}
+
+static void nv_splash_win_invoke_hide_complete(
+    NvSplashWinHost* host, const NvSplashWinPresenter* presenter) {
+  if (presenter->on_hide_complete != NULL) {
+    NvSplashWinHost* prev_host = tls_win_cb_host;
+    uint32_t prev_depth = tls_win_cb_depth;
+    tls_win_cb_host = host;
+    tls_win_cb_depth = (prev_host == host) ? (prev_depth + 1u) : 1u;
+    presenter->on_hide_complete(presenter->user_data);
+    tls_win_cb_host = prev_host;
+    tls_win_cb_depth = prev_depth;
+  }
+  nv_splash_win_release_presenter_cb(host);
+}
+
 uint8_t nv_splash_win_is_supported(void) {
   return 1u;
 }
@@ -99,8 +190,14 @@ NvSplashWinHost* nv_splash_win_create(void) {
   if (host == NULL) return NULL;
 #if defined(_WIN32)
   InitializeSRWLock(&host->lock);
+  InitializeConditionVariable(&host->presenter_idle_cv);
 #else
   if (pthread_mutex_init(&host->lock, NULL) != 0) {
+    free(host);
+    return NULL;
+  }
+  if (pthread_cond_init(&host->presenter_idle_cv, NULL) != 0) {
+    pthread_mutex_destroy(&host->lock);
     free(host);
     return NULL;
   }
@@ -112,7 +209,9 @@ NvSplashWinHost* nv_splash_win_create(void) {
 
 void nv_splash_win_destroy(NvSplashWinHost* host) {
   if (host == NULL) return;
+  nv_splash_win_set_presenter(host, NULL);
 #if !defined(_WIN32)
+  pthread_cond_destroy(&host->presenter_idle_cv);
   pthread_mutex_destroy(&host->lock);
 #endif
   free(host);
@@ -120,12 +219,17 @@ void nv_splash_win_destroy(NvSplashWinHost* host) {
 
 void nv_splash_win_set_presenter(NvSplashWinHost* host, const NvSplashWinPresenter* presenter) {
   if (host == NULL) return;
+  const uint32_t own_depth = (tls_win_cb_host == host) ? tls_win_cb_depth : 0u;
   nv_splash_win_lock(host);
+  host->presenter_detaching = 1u;
+  memset(&host->presenter, 0, sizeof(host->presenter));
+  while (host->presenter_in_flight > own_depth) {
+    nv_splash_win_wait_idle_locked(host);
+  }
   if (presenter != NULL) {
     host->presenter = *presenter;
-  } else {
-    memset(&host->presenter, 0, sizeof(host->presenter));
   }
+  host->presenter_detaching = 0u;
   nv_splash_win_unlock(host);
 }
 
@@ -188,16 +292,44 @@ int32_t nv_splash_win_set_icon_rect(
   return rc;
 }
 
+int32_t nv_splash_win_set_geometry(
+    NvSplashWinHost* host,
+    float viewport_width,
+    float viewport_height,
+    uint8_t has_icon_rect,
+    float icon_x,
+    float icon_y,
+    float icon_width,
+    float icon_height) {
+  if (host == NULL) return NV_SPLASH_INVALID_ARG;
+  nv_splash_win_lock(host);
+  const int32_t rc = nv_splash_sm_set_geometry(
+      &host->sm,
+      viewport_width,
+      viewport_height,
+      has_icon_rect,
+      icon_x,
+      icon_y,
+      icon_width,
+      icon_height);
+  nv_splash_win_unlock(host);
+  return rc;
+}
+
 uint8_t nv_splash_win_on_first_frame(NvSplashWinHost* host) {
   if (host == NULL) return 0u;
   NvSplashWinPresenter presenter;
+  int pinned = 0;
+
   nv_splash_win_lock(host);
   const uint8_t hid = nv_splash_sm_on_first_frame(&host->sm);
-  presenter = host->presenter;
+  if (hid != 0u) {
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
-  if (hid != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
+  if (pinned) {
+    nv_splash_win_invoke_hide_complete(host, &presenter);
   }
   return hid;
 }
@@ -217,20 +349,32 @@ int32_t nv_splash_win_hide(
   NvSplashWinPresenter presenter;
   uint8_t needs_anim = 0u;
   uint8_t immediate_hidden = 0u;
+  uint8_t effective_kind = kind;
+  uint32_t effective_scale_x1000 = scale_x1000;
+  int pinned = 0;
 
   nv_splash_win_lock(host);
   const uint64_t now_ms = nv_splash_win_now_ms_locked(host);
   const int32_t rc = nv_splash_sm_begin_hide(
       &host->sm, kind, duration_ms, scale_x1000, now_ms, &needs_anim, &immediate_hidden);
-  presenter = host->presenter;
+  if (rc == NV_SPLASH_OK && (needs_anim != 0u || immediate_hidden != 0u)) {
+    effective_kind = host->sm.exit_kind;
+    effective_scale_x1000 = host->sm.exit_scale_x1000;
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
   if (rc != NV_SPLASH_OK) return rc;
 
-  if (needs_anim != 0u && presenter.on_hide_start != NULL) {
-    presenter.on_hide_start(presenter.user_data, kind, duration_ms, scale_x1000);
-  } else if (immediate_hidden != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
+  if (pinned) {
+    if (needs_anim != 0u) {
+      nv_splash_win_invoke_hide_start(
+          host, &presenter, effective_kind, duration_ms, effective_scale_x1000);
+    } else if (immediate_hidden != 0u) {
+      nv_splash_win_invoke_hide_complete(host, &presenter);
+    } else {
+      nv_splash_win_release_presenter_cb(host);
+    }
   }
   return NV_SPLASH_OK;
 }
@@ -240,15 +384,18 @@ int32_t nv_splash_win_tick(NvSplashWinHost* host, NvSplashExitSample* out_sample
 
   NvSplashWinPresenter presenter;
   uint8_t just_completed = 0u;
+  int pinned = 0;
 
   nv_splash_win_lock(host);
   const uint64_t now_ms = nv_splash_win_now_ms_locked(host);
   *out_sample = nv_splash_sm_advance(&host->sm, now_ms, &just_completed);
-  presenter = host->presenter;
+  if (just_completed != 0u) {
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
-  if (just_completed != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
+  if (pinned) {
+    nv_splash_win_invoke_hide_complete(host, &presenter);
   }
   return NV_SPLASH_OK;
 }
@@ -257,13 +404,17 @@ uint8_t nv_splash_win_complete_hide(NvSplashWinHost* host) {
   if (host == NULL) return 0u;
 
   NvSplashWinPresenter presenter;
+  int pinned = 0;
+
   nv_splash_win_lock(host);
   const uint8_t completed = nv_splash_sm_complete_hide(&host->sm);
-  presenter = host->presenter;
+  if (completed != 0u) {
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
-  if (completed != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
+  if (pinned) {
+    nv_splash_win_invoke_hide_complete(host, &presenter);
   }
   return completed;
 }
@@ -273,6 +424,7 @@ int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
 
   NvSplashWinPresenter presenter;
   uint8_t just_completed = 0u;
+  int pinned = 0;
 
   nv_splash_win_lock(host);
   if (host->sm.state == NV_SPLASH_STATE_HIDING) {
@@ -280,11 +432,13 @@ int32_t nv_splash_win_state(NvSplashWinHost* host, uint8_t* out_state) {
     (void)nv_splash_sm_advance(&host->sm, now_ms, &just_completed);
   }
   *out_state = host->sm.state;
-  presenter = host->presenter;
+  if (just_completed != 0u) {
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
-  if (just_completed != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
+  if (pinned) {
+    nv_splash_win_invoke_hide_complete(host, &presenter);
   }
   return NV_SPLASH_OK;
 }
@@ -297,6 +451,7 @@ int32_t nv_splash_win_metrics(NvSplashWinHost* host, NvSplashMetricsData* out_me
   uint8_t state_snapshot = NV_SPLASH_STATE_HIDDEN;
   NvSplashMetricsData fallback;
   memset(&fallback, 0, sizeof(fallback));
+  int pinned = 0;
 
   nv_splash_win_lock(host);
   if (host->sm.state == NV_SPLASH_STATE_HIDING) {
@@ -305,33 +460,49 @@ int32_t nv_splash_win_metrics(NvSplashWinHost* host, NvSplashMetricsData* out_me
   }
   state_snapshot = host->sm.state;
   const int32_t fallback_rc = nv_splash_sm_metrics(&host->sm, &fallback);
-  presenter = host->presenter;
+  if (just_completed != 0u || host->presenter.on_query_metrics != NULL) {
+    pinned = nv_splash_win_acquire_presenter_locked(host, &presenter);
+  }
   nv_splash_win_unlock(host);
 
-  if (just_completed != 0u && presenter.on_hide_complete != NULL) {
-    presenter.on_hide_complete(presenter.user_data);
-  }
+  int32_t result_rc = fallback_rc;
+  NvSplashMetricsData result = fallback;
 
-  if (presenter.on_query_metrics != NULL) {
-    NvSplashMetricsData live;
-    memset(&live, 0, sizeof(live));
-    if (presenter.on_query_metrics(presenter.user_data, &live) != 0) {
-      live.visible = (state_snapshot != NV_SPLASH_STATE_HIDDEN) ? 1u : 0u;
-      if (!nv_splash_is_valid_metrics(
-              live.icon_x,
-              live.icon_y,
-              live.icon_width,
-              live.icon_height,
-              live.viewport_width,
-              live.viewport_height)) {
-        return NV_SPLASH_INVALID_ARG;
-      }
-      *out_metrics = live;
-      return NV_SPLASH_OK;
+  if (pinned) {
+    NvSplashWinHost* prev_host = tls_win_cb_host;
+    uint32_t prev_depth = tls_win_cb_depth;
+    tls_win_cb_host = host;
+    tls_win_cb_depth = (prev_host == host) ? (prev_depth + 1u) : 1u;
+
+    if (just_completed != 0u && presenter.on_hide_complete != NULL) {
+      presenter.on_hide_complete(presenter.user_data);
     }
+    if (presenter.on_query_metrics != NULL) {
+      NvSplashMetricsData live;
+      memset(&live, 0, sizeof(live));
+      if (presenter.on_query_metrics(presenter.user_data, &live) != 0) {
+        live.visible = (state_snapshot != NV_SPLASH_STATE_HIDDEN) ? 1u : 0u;
+        if (!nv_splash_is_valid_metrics(
+                live.icon_x,
+                live.icon_y,
+                live.icon_width,
+                live.icon_height,
+                live.viewport_width,
+                live.viewport_height)) {
+          result_rc = NV_SPLASH_INVALID_ARG;
+        } else {
+          result = live;
+          result_rc = NV_SPLASH_OK;
+        }
+      }
+    }
+
+    tls_win_cb_host = prev_host;
+    tls_win_cb_depth = prev_depth;
+    nv_splash_win_release_presenter_cb(host);
   }
 
-  if (fallback_rc != NV_SPLASH_OK) return fallback_rc;
-  *out_metrics = fallback;
+  if (result_rc != NV_SPLASH_OK) return result_rc;
+  *out_metrics = result;
   return NV_SPLASH_OK;
 }

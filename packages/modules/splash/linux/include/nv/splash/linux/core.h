@@ -21,6 +21,7 @@ extern "C" {
 #define nv_splash_linux_set_reduced_motion nv_splash_linux_rs_set_reduced_motion
 #define nv_splash_linux_set_viewport nv_splash_linux_rs_set_viewport
 #define nv_splash_linux_set_icon_rect nv_splash_linux_rs_set_icon_rect
+#define nv_splash_linux_set_geometry nv_splash_linux_rs_set_geometry
 #define nv_splash_linux_on_first_frame nv_splash_linux_rs_on_first_frame
 #define nv_splash_linux_prevent_auto_hide nv_splash_linux_rs_prevent_auto_hide
 #define nv_splash_linux_hide nv_splash_linux_rs_hide
@@ -35,12 +36,17 @@ typedef struct NvSplashLinuxHost NvSplashLinuxHost;
 typedef uint64_t (*NvSplashLinuxClockFn)(void* ctx);
 
 /* Optional UI presenter callbacks implemented by GTK4, Qt 6, or test harnesses.
- * Always invoked OUTSIDE the internal mutex so callbacks may safely re-enter the core. */
+ * Always invoked OUTSIDE the internal mutex under an active-callback barrier:
+ * calling `nv_splash_linux_set_presenter(host, NULL)` blocks until every in-flight
+ * callback returns (guaranteeing zero UAF on presenter destruction).
+ * UI toolkit adapters MUST marshal UI work onto the toolkit main thread inside these
+ * callbacks and push geometry via `nv_splash_linux_set_geometry` instead of calling
+ * toolkit APIs off-thread in `on_query_metrics`. */
 typedef struct NvSplashLinuxPresenter {
   void* user_data;
   void (*on_hide_start)(void* user_data, uint8_t kind, uint32_t duration_ms, uint32_t scale_x1000);
   void (*on_hide_complete)(void* user_data);
-  /* Populates `*out_metrics` and returns 1 when live widget geometry is available, else 0. */
+  /* Optional same-thread/headless hook; UI toolkits leave this NULL and push cached geometry. */
   int (*on_query_metrics)(void* user_data, NvSplashMetricsData* out_metrics);
 } NvSplashLinuxPresenter;
 
@@ -50,6 +56,8 @@ uint8_t nv_splash_linux_is_supported(void);
 NvSplashLinuxHost* nv_splash_linux_create(void);
 void nv_splash_linux_destroy(NvSplashLinuxHost* host);
 
+/* Replaces or clears the presenter. Blocks until any in-flight callback referencing the
+ * previous presenter finishes (safe from re-entrant callbacks on the same thread). */
 void nv_splash_linux_set_presenter(
     NvSplashLinuxHost* host, const NvSplashLinuxPresenter* presenter);
 void nv_splash_linux_set_clock(
@@ -70,6 +78,17 @@ int32_t nv_splash_linux_set_icon_rect(
     float y,
     float width,
     float height);
+/* Atomically updates cached viewport + icon geometry from the UI thread so `metrics()`
+ * can be queried safely from any thread without touching GTK/Qt widgets off-thread. */
+int32_t nv_splash_linux_set_geometry(
+    NvSplashLinuxHost* host,
+    float viewport_width,
+    float viewport_height,
+    uint8_t has_icon_rect,
+    float icon_x,
+    float icon_y,
+    float icon_width,
+    float icon_height);
 
 /* Notifies the core that the first app frame rendered; fires `on_hide_complete` if auto-hidden. */
 uint8_t nv_splash_linux_on_first_frame(NvSplashLinuxHost* host);

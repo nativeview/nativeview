@@ -109,6 +109,7 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/share/android", "nativeview-share-android"),
         ("packages/modules/slider/android", "nativeview-slider-android"),
         ("packages/modules/slider/compose", "nativeview-slider-compose"),
+        ("packages/modules/splash/android", "nativeview-splash-android"),
         ("packages/modules/stepper/android", "nativeview-stepper-android"),
         ("packages/modules/stepper/compose", "nativeview-stepper-compose"),
         ("packages/modules/svg/android", "nativeview-svg-android"),

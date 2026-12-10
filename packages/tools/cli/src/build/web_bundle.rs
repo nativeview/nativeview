@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_cli::manifest::{inject_web_splash_html, NvManifest, SplashSection};
+use nativeview_cli::manifest::{
+    inject_web_manifest_link, inject_web_splash_html, ManifestAppInfo, NvManifest, SplashSection,
+};
 
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
 use crate::cargo_env::{build_artifact, AppContext, NvSdkRoot};
@@ -129,7 +131,7 @@ pub(crate) fn stage_web_splash(
 ) -> Result<(), String> {
     for rel in [splash.image.as_deref(), splash.dark_image.as_deref()].into_iter().flatten() {
         let src = manifest_dir.join(rel);
-        let dst = stage.join(SplashSection::web_asset_url(rel));
+        let dst = stage.join(SplashSection::web_asset_rel_path(rel));
         copy_file_ensuring_parent(&src, &dst)?;
     }
     let index_path = stage.join(index_rel);
@@ -139,6 +141,31 @@ pub(crate) fn stage_web_splash(
     if injected != html {
         fs::write(&index_path, injected).map_err(|e| {
             format!("failed to write splash-injected web index '{}': {e}", index_path.display())
+        })?;
+    }
+    Ok(())
+}
+
+/// Emits `manifest.webmanifest` into `<stage>/` and injects `<link rel="manifest" href="manifest.webmanifest">`
+/// into the staged HTML document (idempotent when a `rel="manifest"` link is already authored).
+pub(crate) fn stage_web_pwa_manifest(
+    stage: &Path,
+    index_rel: &str,
+    manifest: &NvManifest,
+    info: &ManifestAppInfo,
+) -> Result<(), String> {
+    let pwa_json = manifest.emit_web_pwa_manifest_json(info).map_err(|e| e.to_string())?;
+    let manifest_path = stage.join("manifest.webmanifest");
+    fs::write(&manifest_path, pwa_json).map_err(|e| {
+        format!("failed to write web manifest '{}': {e}", manifest_path.display())
+    })?;
+    let index_path = stage.join(index_rel);
+    let html = fs::read_to_string(&index_path)
+        .map_err(|e| format!("failed to read staged web index '{}': {e}", index_path.display()))?;
+    let linked = inject_web_manifest_link(&html, "manifest.webmanifest");
+    if linked != html {
+        fs::write(&index_path, linked).map_err(|e| {
+            format!("failed to write manifest-linked web index '{}': {e}", index_path.display())
         })?;
     }
     Ok(())
@@ -205,6 +232,8 @@ pub(crate) fn stage_web_app_with_toolchain(
     stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
     if let Some(splash) = &manifest.app.splash {
         stage_web_splash(&app.manifest_dir, pwa_guard.path(), &manifest.web.index, splash)?;
+        let info = app.manifest_app_info();
+        stage_web_pwa_manifest(pwa_guard.path(), &manifest.web.index, manifest, &info)?;
     }
 
     let ext_guard = if let Some(ext) = &manifest.web.extension {

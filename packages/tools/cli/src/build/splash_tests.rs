@@ -18,7 +18,7 @@ use super::splash_assets::{
     render_android_styles_xml, stage_macos_splash_resources, SplashImageFormat,
     ANDROID_SPLASH_DENSITIES,
 };
-use super::web_bundle::stage_web_splash;
+use super::web_bundle::{stage_web_pwa_manifest, stage_web_splash};
 
 const SAMPLE_RECT_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
   <defs>
@@ -167,6 +167,14 @@ hold = "manual"
     )
     .expect("synthesize compose project with splash");
 
+    // Compose settings.gradle.kts must includeBuild nativeview-splash-android so standard-android resolves.
+    let settings_kts = fs::read_to_string(&proj.settings_gradle).expect("read settings.gradle.kts");
+    assert!(
+        settings_kts.contains("packages/modules/splash/android")
+            && settings_kts.contains("nativeview-splash-android"),
+        "Compose settings.gradle.kts missing nativeview-splash-android:\n{settings_kts}"
+    );
+
     let res = proj.project_dir.join("src/main/res");
     assert!(res.join("values/colors.xml").is_file());
     assert!(res.join("values-night/colors.xml").is_file());
@@ -234,6 +242,49 @@ fn stages_macos_resources_and_web_splash_assets_and_xcode_resources_phase() {
     assert!(staged_html.contains("id=\"nv-splash\""));
     assert!(staged_html.contains("src=\"assets/branding/logo.svg\""));
     assert!(staged_html.contains("srcset=\"assets/branding/logo-dark.png\""));
+
+    // Web PWA manifest emission & <link rel="manifest"> injection.
+    let pwa_manifest = NvManifest::parse_toml(
+        r##"
+[app]
+name = "Splash PWA"
+[app.splash]
+background = "#1E40FF"
+"##,
+    )
+    .unwrap();
+    let pwa_info = ManifestAppInfo::new("splash-pwa", "0.1.0", "splash_pwa");
+    stage_web_pwa_manifest(&web_stage, "index.html", &pwa_manifest, &pwa_info)
+        .expect("stage web PWA manifest");
+    let emitted_manifest: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(web_stage.join("manifest.webmanifest")).unwrap())
+            .unwrap();
+    assert_eq!(emitted_manifest["background_color"], "#1E40FF");
+    assert_eq!(emitted_manifest["theme_color"], "#1E40FF");
+    let linked_html = fs::read_to_string(web_stage.join("index.html")).unwrap();
+    assert!(linked_html.contains("<link rel=\"manifest\" href=\"manifest.webmanifest\">"));
+
+    // Declarative [app.splash] automatically adds "splash" to AppContext.host_modules (sorted & deduped).
+    let mut ctx = crate::cargo_env::AppContext {
+        manifest_path: dir.path().join("Cargo.toml"),
+        manifest_dir: dir.path().to_path_buf(),
+        workspace_root: dir.path().to_path_buf(),
+        target_directory: dir.path().join("target"),
+        package_id: "demo@0.1.0".into(),
+        package_name: "demo".into(),
+        package_version: "0.1.0".into(),
+        lib_name: "demo".into(),
+        has_web_feature: true,
+        has_lockfile: true,
+        host_modules: vec!["webview".into(), "camera".into()],
+        path_deps: Vec::new(),
+    };
+    ctx.apply_manifest_host_modules(&NvManifest::default());
+    assert_eq!(ctx.host_modules, vec!["webview", "camera"]);
+    ctx.apply_manifest_host_modules(&pwa_manifest);
+    assert_eq!(ctx.host_modules, vec!["camera", "splash", "webview"]);
+    ctx.apply_manifest_host_modules(&pwa_manifest);
+    assert_eq!(ctx.host_modules, vec!["camera", "splash", "webview"]);
 
     // Xcode pbxproj includes Assets.xcassets in PBXResourcesBuildPhase and passes plutil -lint.
     let xcode_dir = dir.path().join("xcode");
