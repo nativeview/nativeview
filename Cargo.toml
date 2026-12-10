@@ -122,6 +122,7 @@ members = [
     "packages/modules/gauge",
     "packages/modules/gauge/skia",
     "packages/modules/gauge/web",
+    "packages/modules/gestures",
     "packages/modules/gpu-canvas",
     "packages/modules/gpu-canvas/skia",
     "packages/modules/gpu-canvas/web",
@@ -358,6 +359,7 @@ nativeview-filesystem = { path = "packages/modules/filesystem" }
 nativeview-gauge = { version = "0.1.0", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
 nativeview-gauge-web = { path = "packages/modules/gauge/web" }
+nativeview-gestures = { version = "0.1.0", path = "packages/modules/gestures" }
 nativeview-gpu-canvas = { version = "0.1.0", path = "packages/modules/gpu-canvas" }
 nativeview-gpu-canvas-skia = { version = "0.1.0", path = "packages/modules/gpu-canvas/skia" }
 nativeview-gpu-canvas-web = { path = "packages/modules/gpu-canvas/web" }

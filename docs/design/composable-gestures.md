@@ -1,6 +1,6 @@
 # Composable Multi-Touch & Multi-Modal Gesture System
 
-**Status:** Approved design; Slice 0 (core ABI, engine vocabulary, layout seam, host push helpers) and Slice 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped
+**Status:** Approved design; Slice 0 (core ABI, engine vocabulary, layout seam, host push helpers), Slice 1 (`packages/modules/gestures` engine) and Slice 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped
 **Backlog Item:** [docs/BACKLOG.md](../BACKLOG.md) — *Composable Multi-Touch Gesture Recognizers*
 **Related Docs:** [docs/architecture.md](../architecture.md), [docs/design/archive/pluggable-engines.md](./archive/pluggable-engines.md) (§7), [docs/design/archive/declarative-haptics.md](./archive/declarative-haptics.md)
 

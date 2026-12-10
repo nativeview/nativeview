@@ -65,7 +65,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Composable Multi-Touch Gesture Recognizers** — design: [docs/design/composable-gestures.md](./design/composable-gestures.md)
   - Extend `GestureArena` beyond its closed 4-member `CoreRecognizer` (`Tap`, `CapturePan`, `ScrollDrag`, `ContextMenu`) + standalone `PinchTransformRecognizer` with `DoubleTap`, `Swipe`/`Fling`, two-finger `Rotate`, simultaneous vs. exclusive gesture composition, and an extension seam for custom recognizers.
-  - Slices 0 (core ABI, engine vocabulary, `GestureEngine` seam on `LaidOutScene`, trackpad stage, host push helpers) and 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped. Open: Slice 1 (`packages/modules/gestures` recognizers + composition), Slice 2 (`view!` API), Slice 3 (Web), Slice 5 (showcase + live multi-OS QA), UIKit / Android 14+ touchpad pinch → `Magnify`.
+  - Slices 0 (core ABI, engine vocabulary, `GestureEngine` seam on `LaidOutScene`, trackpad stage, host push helpers), 1 (`packages/modules/gestures` engine, recognizers, composition, relations, custom seam) and 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped. Open: Slice 2 (`view!` API: `NodeGestureExt`, automatic `touch-action`, `ReactiveSurface` dispatch), Slice 3 (Web `WebGestureSystem` driving the same `GestureEngineState` through `GestureHost`), Slice 5 (showcase + live multi-OS QA), UIKit / Android 14+ touchpad pinch → `Magnify`.
 
 - [ ] **Layout `subgrid` & Runtime `calc()` / `min()` / `max()` / `clamp()`**
   - Wire CSS `subgrid` and dynamic layout-time math expressions (`calc()`, `min()`, `max()`, `clamp()`) through core `Layout` tables and native Taffy/Yoga layout engines.

@@ -4553,6 +4553,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-gestures"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-gestures",
+ "nativeview-hash",
+ "nativeview-layout",
+ "nativeview-physics",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-golden"
 version = "0.1.0"
 dependencies = [
