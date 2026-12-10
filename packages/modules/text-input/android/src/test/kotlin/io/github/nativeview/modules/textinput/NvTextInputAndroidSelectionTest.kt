@@ -286,4 +286,95 @@ class NvTextInputAndroidSelectionTest {
         assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
         assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
     }
+
+    @Test
+    fun synchronousRejectionAppliesRequestedSelectionGenOntoRestoredText() {
+        val s1 = scene(1, value = "hello")
+        apply(s1)
+        val edit = edit(s1)
+        edit.setSelection(5)
+        host.rings.clear()
+        host.synchronous = true
+        var answered = 0
+        host.answer = { ring ->
+            if (ring.isEvent(TextInput.KEY, TextInput.Event.CHANGE)) {
+                answered++
+                // App rejects the edit (value unchanged, no value_gen bump) and requests caret (3, 3).
+                apply(scene(frameId = 2, value = "hello", selectionStart = 3, selectionEnd = 3, selectionGen = 1, dirty = intArrayOf(4)))
+            }
+        }
+
+        edit.text.clear()
+        assertEquals(1, answered)
+        assertEquals("rejected edit restores app value", "hello", edit.text.toString())
+        assertEquals("requested selection clamps against the restored text, not the cleared edit", 3, edit.selectionStart)
+        assertEquals(3, edit.selectionEnd)
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
+        assertEquals("applied selection must not echo", 0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
+
+        // The next frame repeating selection_gen = 1 leaves a later user caret alone.
+        host.answer = null
+        edit.setSelection(1)
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
+        apply(scene(frameId = 3, value = "hello", selectionStart = 3, selectionEnd = 3, selectionGen = 1, dirty = intArrayOf(4)))
+        assertEquals(1, edit.selectionStart)
+        assertEquals(1, edit.selectionEnd)
+
+        // selection_gen = 0 during the verdict hands selection back to the host: caret clamps naturally.
+        edit.setSelection(5)
+        host.answer = { ring ->
+            if (ring.isEvent(TextInput.KEY, TextInput.Event.CHANGE)) {
+                apply(scene(frameId = 4, value = "hello", selectionStart = 2, selectionEnd = 2, dirty = intArrayOf(4)))
+            }
+        }
+        edit.text.insert(5, "!")
+        assertEquals("hello", edit.text.toString())
+        assertEquals("host-owned caret clamps to restored text", 5, edit.selectionStart)
+        host.answer = null
+        apply(scene(frameId = 5, value = "hello", selectionStart = 2, selectionEnd = 4, selectionGen = 1, dirty = intArrayOf(4)))
+        assertEquals("gen 0 re-armed generation 1", 2, edit.selectionStart)
+        assertEquals(4, edit.selectionEnd)
+    }
+
+    @Test
+    fun imeCommitConsumesDeferredSelectionGenSoNextFrameDoesNotYankCaret() {
+        for (synchronous in listOf(false, true)) {
+            setUp()
+            val s1 = scene(1, value = "hello")
+            apply(s1)
+            val edit = edit(s1)
+            edit.setSelection(5)
+            val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
+            host.rings.clear()
+            host.synchronous = synchronous
+
+            assertTrue(ic.setComposingText("world", 1))
+            // App requests caret (1, 1) with selection_gen = 1 while the IME is composing -> deferred.
+            apply(scene(frameId = 2, value = "hello", selectionStart = 1, selectionEnd = 1, selectionGen = 1, dirty = intArrayOf(4)))
+            assertEquals("helloworld", edit.text.toString())
+
+            // Accepting app: its verdict frame echoes the committed text and still carries selection_gen = 1.
+            host.answer = { ring ->
+                if (ring.isEvent(TextInput.KEY, TextInput.Event.CHANGE)) {
+                    apply(scene(frameId = 3, value = ring.text(0), selectionStart = 1, selectionEnd = 1, selectionGen = 1, dirty = intArrayOf(4)))
+                }
+            }
+            assertTrue(ic.finishComposingText())
+            assertEquals("helloworld", edit.text.toString())
+            assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
+            assertEquals("sync=$synchronous: commit keeps the user's caret", 10, edit.selectionStart)
+            assertEquals(10, edit.selectionEnd)
+
+            host.answer = null
+            apply(scene(frameId = 4, value = "helloworld", selectionStart = 1, selectionEnd = 1, selectionGen = 1, dirty = intArrayOf(4)))
+            assertEquals("sync=$synchronous: stale selection_gen must not yank the caret", 10, edit.selectionStart)
+            assertEquals(10, edit.selectionEnd)
+
+            // A new generation still applies.
+            apply(scene(frameId = 5, value = "helloworld", selectionStart = 2, selectionEnd = 7, selectionGen = 2, dirty = intArrayOf(4)))
+            assertEquals(2, edit.selectionStart)
+            assertEquals(7, edit.selectionEnd)
+            assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
+        }
+    }
 }

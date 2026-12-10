@@ -456,4 +456,98 @@ void main() {
     expect(changes.single.text, 'a\u{1F680}');
     expect(changes.single.rawPayload, <int>[5, 5, 1, 0, 0, 0]);
   });
+
+  for (final synchronous in <bool>[false, true]) {
+    testWidgets('IME commit consumes deferred selectionGen so the next frame does not yank the caret '
+        '(synchronous: $synchronous)', (tester) async {
+      final c = _SelectionFakeController(_selectionScene(frameId: 1, value: 'hello'), synchronous: synchronous);
+      addTearDown(c.dispose);
+      await tester.pumpWidget(_mount(c));
+      await tester.pump();
+      TextEditingController ctrl() => tester.widget<EditableText>(find.byType(EditableText)).controller;
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'helloworld',
+          selection: TextSelection.collapsed(offset: 10),
+          composing: TextRange(start: 5, end: 10),
+        ),
+      );
+      await tester.pump();
+      // App requests caret (1, 1) with selectionGen = 1 while composing -> deferred.
+      c.publish(_selectionScene(frameId: 2, value: 'hello', selectionStart: 1, selectionEnd: 1, selectionGen: 1));
+      await tester.pump();
+      expect(ctrl().text, 'helloworld');
+
+      // Accepting app: the verdict frame echoes the committed text and still carries selectionGen = 1.
+      var frame = 3;
+      c.onDispatch = (events) {
+        for (final ev in events) {
+          if (ev.table == TextInputTable.key && ev.event == TextInputTable.eventChange) {
+            c.publish(_selectionScene(frameId: frame++, value: ev.text, selectionStart: 1, selectionEnd: 1, selectionGen: 1));
+          }
+        }
+      };
+      c.dispatched.clear();
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(text: 'helloworld', selection: TextSelection.collapsed(offset: 10)),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(ctrl().text, 'helloworld');
+      expect(c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange),
+          hasLength(1));
+      expect(ctrl().selection, const TextSelection.collapsed(offset: 10), reason: 'commit keeps the user caret');
+
+      // The next frame repeating selectionGen = 1 must not yank the caret back to (1, 1).
+      c.onDispatch = null;
+      c.publish(_selectionScene(frameId: frame++, value: 'helloworld', selectionStart: 1, selectionEnd: 1, selectionGen: 1));
+      await tester.pump();
+      expect(ctrl().selection, const TextSelection.collapsed(offset: 10), reason: 'stale selectionGen ignored');
+
+      // A fresh generation still applies, without echo.
+      c.publish(_selectionScene(frameId: frame++, value: 'helloworld', selectionStart: 2, selectionEnd: 7, selectionGen: 2));
+      await tester.pump();
+      expect(ctrl().selection, const TextSelection(baseOffset: 2, extentOffset: 7));
+      expect(
+        c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventSelectionChange),
+        isEmpty,
+      );
+    });
+  }
+
+  testWidgets('selectionGen 0 during IME hands selection back to the host before the commit', (tester) async {
+    final c = _SelectionFakeController(
+      _selectionScene(frameId: 1, value: 'hello', selectionStart: 5, selectionEnd: 5, selectionGen: 1),
+    );
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_mount(c));
+    await tester.pump();
+    TextEditingController ctrl() => tester.widget<EditableText>(find.byType(EditableText)).controller;
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'helloworld',
+        selection: TextSelection.collapsed(offset: 10),
+        composing: TextRange(start: 5, end: 10),
+      ),
+    );
+    await tester.pump();
+    c.publish(_selectionScene(frameId: 2, value: 'hello'));
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(text: 'helloworld', selection: TextSelection.collapsed(offset: 10)),
+    );
+    await tester.pump();
+    expect(ctrl().selection, const TextSelection.collapsed(offset: 10));
+
+    // The app re-arms generation 1 right after the commit: it applies because gen 0 reset the baseline.
+    c.publish(_selectionScene(frameId: 3, value: 'helloworld', selectionStart: 3, selectionEnd: 3, selectionGen: 1));
+    await tester.pump();
+    expect(ctrl().selection, const TextSelection.collapsed(offset: 3));
+  });
 }

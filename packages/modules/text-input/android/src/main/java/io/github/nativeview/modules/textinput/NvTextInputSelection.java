@@ -191,12 +191,23 @@ public final class NvTextInputSelection {
         hasPendingSelection = true;
     }
 
-    /** Clears any selection command deferred during active IME composition. */
-    public void clearPendingSelection() {
+    private void clearPendingSelection() {
         hasPendingSelection = false;
         pendingAnchorUtf8 = 0;
         pendingFocusUtf8 = 0;
         pendingSelectionGen = 0;
+    }
+
+    /**
+     * Drops a deferred selection command superseded by a committing user / IME edit while marking
+     * its {@code selectionGen} as consumed, so the next frame still carrying that generation does
+     * not yank the caret back to the stale pre-commit offsets.
+     */
+    public void consumePendingGenOnUserEdit() {
+        if (hasPendingSelection) {
+            lastSelectionGen = pendingSelectionGen;
+        }
+        clearPendingSelection();
     }
 
     /**

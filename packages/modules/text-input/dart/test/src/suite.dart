@@ -522,4 +522,39 @@ void _runTextInputSelectionSuite(TextInputCheck c) {
   tracker.reset();
   c.eq(tracker.lastSelectionGen, 0, 'reset gen');
   c.eq(tracker.lastSelection, null, 'reset selection');
+
+  // IME commit consumes a deferred gen: the next frame carrying the same gen must not yank the caret.
+  const committed = 'helloworld';
+  final ime = NvControlledSelection();
+  ime.consumePendingGenOnUserEdit();
+  c.eq(ime.lastSelectionGen, 0, 'consume without pending keeps gen 0');
+  ime.deferAppSelection(const NvTextSelection.collapsed(1), selectionGen: 1);
+  c.eq(ime.hasPendingPublish, true, 'gen 1 deferred during IME');
+  c.eq(ime.lastSelectionGen, 0, 'deferred gen not yet applied');
+  ime.consumePendingGenOnUserEdit();
+  c.eq(ime.hasPendingPublish, false, 'IME commit drops pending selection');
+  c.eq(ime.lastSelectionGen, 1, 'IME commit marks deferred gen consumed');
+  c.eq(ime.replayPendingPublish(committed), null, 'consumed gen does not replay');
+  c.eq(ime.appPublished(const NvTextSelection.collapsed(1), committed, selectionGen: 1), null,
+      'next frame with same gen does not yank caret');
+  c.eq(ime.appPublished(const NvTextSelection(2, 7), committed, selectionGen: 2), const NvTextSelection(2, 7),
+      'fresh gen after commit applies');
+  ime.deferAppSelection(const NvTextSelection.collapsed(3), selectionGen: 2);
+  c.eq(ime.hasPendingPublish, false, 'deferring the already-applied gen is a no-op');
+
+  // selectionGen == 0 during IME hands selection back to the host immediately.
+  ime.deferAppSelection(const NvTextSelection.collapsed(4), selectionGen: 3);
+  c.eq(ime.hasPendingPublish, true, 'gen 3 deferred');
+  ime.deferAppSelection(const NvTextSelection.collapsed(0), selectionGen: 0);
+  c.eq(ime.hasPendingPublish, false, 'gen 0 during IME drops pending');
+  c.eq(ime.lastSelectionGen, 0, 'gen 0 during IME resets lastSelectionGen');
+  c.eq(ime.replayPendingPublish(committed), null, 'nothing replays after gen 0');
+  ime.consumePendingGenOnUserEdit();
+  c.eq(ime.lastSelectionGen, 0, 'commit after gen 0 stays host-owned');
+  c.eq(ime.appPublished(const NvTextSelection.collapsed(2), committed, selectionGen: 2), const NvTextSelection.collapsed(2),
+      'gen 2 re-arms after host-owned reset');
+  ime.deferAppSelection(const NvTextSelection.collapsed(5), selectionGen: 0x1FFFFFFFF);
+  c.eq(ime.hasPendingPublish, true, 'deferred gen masks to u32');
+  ime.consumePendingGenOnUserEdit();
+  c.eq(ime.lastSelectionGen, 0xFFFFFFFF, 'consumed gen is u32-masked');
 }

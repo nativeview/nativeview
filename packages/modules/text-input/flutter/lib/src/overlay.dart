@@ -442,7 +442,7 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
         : null;
 
     if (_controlled.userEdited(clamped)) {
-      _selection.clearPendingPublish();
+      _selection.consumePendingGenOnUserEdit();
       if (liveSelection != null) {
         _selection.recordSelection(liveSelection);
       }

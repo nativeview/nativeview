@@ -304,7 +304,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 maybeEmitSelectionChange(outcome.nextValue.text, outcome.nextValue.selection)
                 return controlled.dispatched()
             }
-            selectionTracker.clearPendingSelection()
+            selectionTracker.consumePendingGenOnUserEdit()
             val anchorUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(typed, outcome.nextValue.selection.start)
             val focusUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(typed, outcome.nextValue.selection.end)
             selectionTracker.recordSelection(anchorUtf8, focusUtf8)

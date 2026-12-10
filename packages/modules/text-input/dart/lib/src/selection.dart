@@ -205,13 +205,31 @@ final class NvControlledSelection {
 
   /// Records a published `(selection, selectionGen)` received while IME composition is active
   /// without advancing [lastSelectionGen] until composition ends or cancels.
+  ///
+  /// `selectionGen == 0` hands selection back to the host immediately (resets [lastSelectionGen]
+  /// and drops any pending publish); a generation equal to [lastSelectionGen] is already applied.
   void deferAppSelection(NvTextSelection selection, {required int selectionGen}) {
+    final gen = selectionGen & 0xFFFFFFFF;
+    if (gen == 0) {
+      _clearPendingPublish();
+      _lastSelectionGen = 0;
+      return;
+    }
+    if (gen == _lastSelectionGen) return;
     _pendingSelection = selection;
-    _pendingSelectionGen = selectionGen & 0xFFFFFFFF;
+    _pendingSelectionGen = gen;
   }
 
-  /// Clears any controlled selection deferred during active IME composition.
-  void clearPendingPublish() {
+  /// Drops a deferred selection publish superseded by a committing user / IME edit while marking
+  /// its `selectionGen` as consumed, so the next frame still carrying that generation does not
+  /// yank the caret back to the stale pre-commit offsets.
+  void consumePendingGenOnUserEdit() {
+    final gen = _pendingSelectionGen;
+    if (gen != null) _lastSelectionGen = gen;
+    _clearPendingPublish();
+  }
+
+  void _clearPendingPublish() {
     _pendingSelection = null;
     _pendingSelectionGen = null;
   }
@@ -223,7 +241,7 @@ final class NvControlledSelection {
     final pending = _pendingSelection;
     final gen = _pendingSelectionGen;
     if (pending == null || gen == null) return null;
-    clearPendingPublish();
+    _clearPendingPublish();
     return appPublished(pending, text, selectionGen: gen);
   }
 
@@ -239,7 +257,7 @@ final class NvControlledSelection {
     String text, {
     required int selectionGen,
   }) {
-    clearPendingPublish();
+    _clearPendingPublish();
     final gen = selectionGen & 0xFFFFFFFF;
     if (gen == 0) {
       _lastSelectionGen = 0;
@@ -273,6 +291,6 @@ final class NvControlledSelection {
   void reset() {
     _lastSelectionGen = 0;
     _lastSelection = null;
-    clearPendingPublish();
+    _clearPendingPublish();
   }
 }

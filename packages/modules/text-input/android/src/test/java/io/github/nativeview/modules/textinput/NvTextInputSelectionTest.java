@@ -133,4 +133,42 @@ final class NvTextInputSelectionTest {
         assertFalse(tracker.hasLastSelection());
         assertFalse(tracker.hasPendingSelection());
     }
+
+    @Test
+    void consumePendingGenOnUserEditMarksDeferredGenerationApplied() {
+        final String text = "hello world";
+        final NvTextInputSelection tracker = new NvTextInputSelection();
+        final int[] u16 = new int[2];
+
+        // Without anything pending, a user edit keeps the current generation.
+        assertTrue(tracker.appPublished(text, 1, 1, 1, u16));
+        tracker.consumePendingGenOnUserEdit();
+        assertEquals(1, tracker.lastSelectionGen());
+
+        // App publishes gen 2 during IME composition -> deferred; the IME commit supersedes it.
+        tracker.deferAppSelection(3, 3, 2);
+        assertTrue(tracker.hasPendingSelection());
+        assertEquals(1, tracker.lastSelectionGen());
+        tracker.consumePendingGenOnUserEdit();
+        assertFalse(tracker.hasPendingSelection());
+        assertEquals(2, tracker.lastSelectionGen());
+        assertFalse(tracker.replayPendingSelection(text, u16), "consumed generation must not replay");
+
+        // The next frame still carrying gen 2 must not yank the caret back to (3, 3).
+        assertFalse(tracker.appPublished(text, 3, 3, 2, u16));
+        // A fresh generation applies normally.
+        assertTrue(tracker.appPublished(text, 4, 6, 3, u16));
+        assertEquals(4, u16[0]);
+        assertEquals(6, u16[1]);
+
+        // selectionGen == 0 during composition hands selection back to the host and drops pending.
+        tracker.deferAppSelection(2, 2, 4);
+        tracker.deferAppSelection(0, 0, 0);
+        assertFalse(tracker.hasPendingSelection());
+        assertEquals(0, tracker.lastSelectionGen());
+        tracker.consumePendingGenOnUserEdit();
+        assertEquals(0, tracker.lastSelectionGen(), "nothing pending -> stays host-owned");
+        // Generation 4 re-arms after the reset to host-owned.
+        assertTrue(tracker.appPublished(text, 2, 2, 4, u16));
+    }
 }

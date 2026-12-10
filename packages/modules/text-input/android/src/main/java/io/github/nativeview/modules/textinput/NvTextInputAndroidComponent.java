@@ -247,7 +247,10 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final int selectionStart = table.u32(row, TextInput.SELECTION_START);
         final int selectionEnd = table.u32(row, TextInput.SELECTION_END);
         final int selectionGen = table.u32(row, TextInput.SELECTION_GEN);
-        if (composing) {
+        if (composing || st.awaitingVerdict) {
+            // A synchronous edit verdict is still being dispatched: the displayed text is the user's
+            // pre-verdict edit, so the requested selection is clamped against the final text in
+            // showVerdict instead.
             st.selection.deferAppSelection(selectionStart, selectionEnd, selectionGen);
         } else {
             final CharSequence displayed = edit.getText() == null ? "" : edit.getText();
@@ -321,14 +324,20 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         final int fallbackGen = hadPending ? st.controlled.pendingValueGen() : st.controlled.lastValueGen();
         final int seqBefore = st.controlled.publishSeq();
         if (st.controlled.userEdited(text)) {
-            st.selection.clearPendingSelection();
+            st.selection.consumePendingGenOnUserEdit();
             final int anchorUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(text, Math.max(st.edit.getSelectionStart(), 0));
             final int focusUtf8 = NvTextInputSelection.utf16OffsetToUtf8Byte(text, Math.max(st.edit.getSelectionEnd(), 0));
             st.selection.recordSelection(anchorUtf8, focusUtf8);
-            st.host.send(r -> r.tableEventText(
-                    TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0,
-                    anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, text));
-            if (st.host.dispatchesSynchronously()) {
+            final boolean synchronous = st.host.dispatchesSynchronously();
+            st.awaitingVerdict = synchronous;
+            try {
+                st.host.send(r -> r.tableEventText(
+                        TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0,
+                        anchorUtf8, focusUtf8, NvTextInputSelection.SELECTION_PRESENT, 0, 0, 0, text));
+            } finally {
+                st.awaitingVerdict = false;
+            }
+            if (synchronous) {
                 showVerdict(nodeId, seqBefore, fallbackValue, fallbackGen);
             }
             if (states.get(nodeId) == st) {
@@ -347,12 +356,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
             } else {
                 reapplySpans(st);
             }
-            final CharSequence displayed = st.edit.getText() == null ? "" : st.edit.getText();
-            if (st.selection.replayPendingSelection(displayed, st.selScratch)) {
-                final int startU16 = st.selScratch[0];
-                final int endU16 = st.selScratch[1];
-                quietly(() -> st.edit.setSelection(startU16, endU16));
-            }
+            replayPendingSelection(st);
         }
         return st.host.dispatchesSynchronously() ? st.controlled.appValue() : st.controlled.dispatched();
     }
@@ -371,6 +375,17 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
                 }
             });
             recordWidgetSelection(st);
+        }
+        replayPendingSelection(st);
+    }
+
+    /** Applies a selection deferred during IME composition or a synchronous verdict to the final text. */
+    private void replayPendingSelection(NodeState st) {
+        final CharSequence displayed = st.edit.getText() == null ? "" : st.edit.getText();
+        if (st.selection.replayPendingSelection(displayed, st.selScratch)) {
+            final int startU16 = st.selScratch[0];
+            final int endU16 = st.selScratch[1];
+            quietly(() -> st.edit.setSelection(startU16, endU16));
         }
     }
 
@@ -443,6 +458,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         int autofillHint = Integer.MIN_VALUE;
         int maxLength = -1;
         boolean readOnly;
+        boolean awaitingVerdict;
         boolean effectiveSecure;
         int spansResId;
         NvTextInputSpans spans;

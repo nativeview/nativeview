@@ -352,4 +352,68 @@ class NvTextInputComposeSelectionTest {
         assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
         assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
     }
+
+    @Test
+    fun imeCommitConsumesDeferredSelectionGenWithAsyncDispatch() =
+        assertImeCommitDoesNotYankCaret(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
+
+    @Test
+    fun imeCommitConsumesDeferredSelectionGenWithSynchronousVerdict() =
+        assertImeCommitDoesNotYankCaret(NvSource.App("/libnv_app.so"))
+
+    private fun assertImeCommitDoesNotYankCaret(source: NvSource) {
+        val host = FakeRuntimeHost(fieldScene(value = "hello"))
+        val controller = NvSurfaceController(host, registry())
+        controller.start(source)
+        var hostView: View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").requestFocus()
+        compose.waitForIdle()
+        host.rings.clear()
+
+        compose.runOnIdle { hostView!!.onCreateInputConnection(EditorInfo())!!.setComposingText("world", 1) }
+        compose.waitForIdle()
+
+        // App requests caret (1, 1) with selection_gen = 1 while the IME is composing -> deferred.
+        host.scene = fieldScene(value = "hello", selectionStart = 1, selectionEnd = 1, selectionGen = 1, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("helloworld")
+
+        // Accepting app: its verdict frame echoes the committed text and still carries selection_gen = 1.
+        host.onSend = { ring ->
+            if (ring.isEvent(TextInput.KEY, TextInput.Event.CHANGE)) {
+                host.scene = fieldScene(
+                    value = ring.text(0),
+                    selectionStart = 1,
+                    selectionEnd = 1,
+                    selectionGen = 1,
+                    frameDirty = intArrayOf(3),
+                )
+                if (host.synchronous) host.render()
+            }
+        }
+        compose.runOnIdle { hostView!!.onCreateInputConnection(EditorInfo())!!.finishComposingText() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("helloworld")
+        assertEquals(1, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) })
+        assertEquals("commit keeps the user's caret", TextRange(10), currentSelectionRange())
+
+        // The next frame still carrying selection_gen = 1 must not yank the caret back to (1, 1).
+        host.onSend = null
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        assertEquals("stale selection_gen must not yank the caret", TextRange(10), currentSelectionRange())
+
+        // A fresh generation still applies, without echoing a SelectionChange.
+        host.scene = fieldScene(value = "helloworld", selectionStart = 2, selectionEnd = 7, selectionGen = 2, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        assertEquals(TextRange(2, 7), currentSelectionRange())
+        assertEquals(0, host.rings.count { it.isEvent(TextInput.KEY, TextInput.Event.SELECTION_CHANGE) })
+    }
 }
