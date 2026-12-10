@@ -28,16 +28,29 @@
 //! because host event timestamps and the tick clock are different clocks; [`GestureArenas::demand`]
 //! reports `AfterMs(min deadline)` and `Idle` without one, so idle arenas cost no frames.
 //! Everything is fixed-capacity: zero heap allocations.
+//!
+//! Installed gesture engines (`nativeview_layout::GestureEngine`, a module recognizing taps, pans,
+//! pinches and custom gestures over the same samples) share the vocabulary here: the recognizer
+//! state machine ([`GestureState`]), typed input samples ([`PointerSample`], [`TrackpadSample`])
+//! and lazily armed frame-clock deadlines ([`Deadline`], [`MultiDeadline`]).
 
 mod arena;
+mod deadline;
 mod pinch;
+mod sample;
+mod state;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_vocabulary;
 
 use nativeview_abi::NodeId;
 
 pub use arena::{ArenaDecision, GestureArenas, PointerArena, MAX_ARENA_MEMBERS};
+pub use deadline::{Deadline, MultiDeadline};
 pub use pinch::{PinchConfig, PinchPhase, PinchSample, PinchTransformRecognizer, PinchUpdate};
+pub use sample::{PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample};
+pub use state::{GestureState, GestureTransition};
 
 /// The closed core recognizer set (see the module docs).
 #[repr(u8)]

@@ -1,8 +1,11 @@
 //! Interactive pseudo-state tracking and cursor resolution forwarding to [`nativeview_layout::LaidOutScene`].
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent, ValidatedEvent};
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, EventSet, InteractionEvent, NvTrackpadPhase, RawPointerInput, RawTrackpadInput, SurfaceId,
+    TimestampUs, ValidatedEvent, NV_POINTER_TYPE_TOUCH,
+};
 use nativeview_engine::InteractionTracker;
-use nativeview_layout::{PointerResolution, StoreLayoutEngine};
+use nativeview_layout::{GestureEngine, PointerResolution, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
 use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
@@ -98,6 +101,30 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.resolve_pointer(store, ev, out)
     }
 
+    /// Resolves raw trackpad sample `ev` through the core trackpad stage
+    /// ([`nativeview_layout::LaidOutScene::resolve_trackpad`]).
+    #[inline]
+    pub fn dispatch_trackpad(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        self.scene.resolve_trackpad(store, ev, EventSet::EMPTY, out)
+    }
+
+    /// Installs a gesture engine on the scene ([`nativeview_layout::LaidOutScene::set_gesture_engine`]).
+    #[inline]
+    pub fn set_gesture_engine(&mut self, engine: Box<dyn GestureEngine>) {
+        self.scene.set_gesture_engine(engine);
+    }
+
+    /// Fires due gesture deadlines (core long press, the engine's timers) at frame-clock `now_ms`.
+    #[inline]
+    pub fn tick_gestures(&mut self, store: &NodeStore, now_ms: u64, out: &mut EventBatchBuf) -> PointerResolution {
+        self.scene.tick_gestures(store, SurfaceId::ROOT, now_ms, out)
+    }
+
     /// Test driver: resolves a primary-button mouse sample of `kind` at `(x, y)`, returning the
     /// resolution and the targeted events.
     pub fn dispatch_mouse(
@@ -110,6 +137,35 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let mut out = EventBatchBuf::new();
         let r = self.scene.resolve_mouse(store, kind, x, y, &mut out);
         (r, out)
+    }
+
+    /// Test driver: resolves a raw touch sample of `kind` for contact `id` at `(x, y)` (event time
+    /// `ts_us`), returning the resolution and the targeted events.
+    pub fn dispatch_touch(&mut self, store: &NodeStore, kind: InteractionEvent, id: u32, x: f32, y: f32, ts_us: u64) -> (PointerResolution, EventBatchBuf) {
+        let buttons = u16::from(!matches!(kind, InteractionEvent::PointerUp | InteractionEvent::PointerCancel));
+        let at = RawPointerInput::at(SurfaceId::ROOT, TimestampUs(ts_us), kind, x, y);
+        self.dispatch_raw(store, |b| b.push_pointer_raw(RawPointerInput { pointer_id: id, buttons, pointer_type: NV_POINTER_TYPE_TOUCH, ..at }))
+    }
+
+    /// Test driver: resolves a raw trackpad pinch sample (`scale`: multiplier) at `(x, y)`.
+    pub fn dispatch_magnify(&mut self, store: &NodeStore, x: f32, y: f32, scale: f32, phase: NvTrackpadPhase, ts_us: u64) -> (PointerResolution, EventBatchBuf) {
+        let input = RawTrackpadInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ts_us), x, y, delta: scale, phase, flags: EventFlags::EMPTY };
+        self.dispatch_raw(store, |b| b.push_magnify_raw(input))
+    }
+
+    /// Test driver: resolves a raw trackpad rotation sample (`rad`: clockwise) at `(x, y)`.
+    pub fn dispatch_rotate(&mut self, store: &NodeStore, x: f32, y: f32, rad: f32, phase: NvTrackpadPhase, ts_us: u64) -> (PointerResolution, EventBatchBuf) {
+        let input = RawTrackpadInput { surface: SurfaceId::ROOT, timestamp: TimestampUs(ts_us), x, y, delta: rad, phase, flags: EventFlags::EMPTY };
+        self.dispatch_raw(store, |b| b.push_rotate_raw(input))
+    }
+
+    fn dispatch_raw(&mut self, store: &NodeStore, push: impl FnOnce(&mut EventBatchBuf)) -> (PointerResolution, EventBatchBuf) {
+        let (mut raw, mut out) = (EventBatchBuf::new(), EventBatchBuf::new());
+        push(&mut raw);
+        let r = raw.as_validated().get(0).and_then(|ev| {
+            self.scene.resolve_pointer(store, &ev, &mut out).or_else(|| self.scene.resolve_trackpad(store, &ev, EventSet::EMPTY, &mut out))
+        });
+        (r.unwrap_or_default(), out)
     }
 
     /// Moves focus to `node_id` under `modality`, returning the dirty nodes.

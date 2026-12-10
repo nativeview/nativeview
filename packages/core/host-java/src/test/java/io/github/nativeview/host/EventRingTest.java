@@ -28,7 +28,7 @@ final class EventRingTest {
     /** Writes {@code golden_events()} (codegen abi/java_host.rs) and compares byte-for-byte. */
     static EventRingWriter golden(EventRingWriter w) {
         final int mods = NvAbi.EVENT_FLAG_MOD_META | NvAbi.EVENT_FLAG_MOD_SHIFT;
-        return w.focus(node(1), 10L)
+        w.focus(node(1), 10L)
                 .press(node(2), 11L, 1.5f, -2.0f)
                 .scroll(node(3), 12L, 0.0f, 30.0f, 300.0f, 900.0f)
                 .tableEventText(EventRingVectors.TABLE, 0, node(4), 13L, 0, 0, 0, 0, 0, 0, 0, "h\u00e9\ud83d\ude80")
@@ -45,12 +45,15 @@ final class EventRingTest {
                 .pointer(NvAbi.INTERACTION_EVENT_POINTER_UP, node(12), 23L, 5.0f, 6.0f, 3, 0, NvAbi.POINTER_TYPE_TOUCH, true, 0)
                 .pointerRaw(NvAbi.INTERACTION_EVENT_POINTER_MOVE, 24L, 7.0f, 8.0f, 4, 1, NvAbi.POINTER_TYPE_PEN,
                         NvAbi.EVENT_FLAG_MOD_ALT | NvAbi.EVENT_FLAG_POINTER_EXT, new float[] {0.5f, 0f, 30f, 0f, 90f, 4f, 6f});
+        w.magnifyRaw(25L, 9.0f, 10.0f, 1.25f, NvAbi.TRACKPAD_PHASE_BEGAN, NvAbi.EVENT_FLAG_MOD_CTRL | NvAbi.EVENT_FLAG_UTF8_BYTES);
+        w.rotateRaw(26L, 9.0f, 10.0f, -0.5f, NvAbi.TRACKPAD_PHASE_ENDED, 0);
+        return w;
     }
 
     static void goldenLayoutAndRead(Check c) {
         final EventRingWriter w = golden(new EventRingWriter(ByteBuffer.allocateDirect(2048), EventRingVectors.SURFACE));
         final byte[] expected = EventRingVectors.frame();
-        c.eq(w.count(), 15, "golden count");
+        c.eq(w.count(), 17, "golden count");
         c.eq(w.length(), expected.length, "golden length");
         final byte[] actual = new byte[w.length()];
         final ByteBuffer b = w.buffer().duplicate();
@@ -63,9 +66,9 @@ final class EventRingTest {
         c.eq(mismatch, -1, "first byte differing from Rust golden NV0V v2 frame");
         c.that(java.util.Arrays.equals(expected, actual), "NV0V v2 frame equals nativeview_abi::EventBatchBuf::to_wire_bytes");
 
-        // Decode the golden frame with EventRingReader and check all 15 events.
+        // Decode the golden frame with EventRingReader and check all 17 events.
         final EventRingReader r = new EventRingReader().attach(expected);
-        c.eq(r.count(), 15, "reader count");
+        c.eq(r.count(), 17, "reader count");
         c.eq(r.arenaLength(), 66 + NvAbi.POINTER_EXT_SIZE, "reader arena length");
         c.that(r.table(0).equals(NvAbi.TABLE_INTERACTION) && r.event(0) == NvAbi.INTERACTION_EVENT_FOCUS && r.timestamp(0) == 10L, "focus");
         c.that(r.payloadF32(1, 0) == 1.5f && r.payloadF32(1, 1) == -2.0f && r.surface(1) == EventRingVectors.SURFACE, "press");
@@ -97,12 +100,25 @@ final class EventRingTest {
         c.that(r.isRawPointer(14) && !r.isPrimary(14) && r.node(14) == 0 && r.pointerButtons(14) == 1
                 && (r.flags(14) & NvAbi.EVENT_FLAG_POINTER_EXT) != 0 && ext.getFloat(0) == 0.5f && ext.getFloat(16) == 90f,
                 "raw pen sample with NvPointerExt");
+        c.that(r.isRawPointer(15) && r.event(15) == NvAbi.INTERACTION_EVENT_MAGNIFY && r.node(15) == 0
+                && r.payloadF32(15, 2) == 1.25f && r.payloadU32(15, 3) == NvAbi.TRACKPAD_PHASE_BEGAN
+                && r.flags(15) == (NvAbi.EVENT_FLAG_MOD_CTRL | NvAbi.EVENT_FLAG_RAW_POINTER), "raw trackpad magnify, modifiers only");
+        c.that(r.isRawPointer(16) && r.event(16) == NvAbi.INTERACTION_EVENT_ROTATE && r.payloadF32(16, 2) == -0.5f
+                && r.payloadU32(16, 3) == NvAbi.TRACKPAD_PHASE_ENDED, "raw trackpad rotate");
+        final EventRingWriter bad = new EventRingWriter(ByteBuffer.allocate(256), 1);
+        c.that(!bad.magnifyRaw(1L, 0f, 0f, 0f, NvAbi.TRACKPAD_PHASE_BEGAN, 0)
+                && !bad.magnifyRaw(1L, 0f, 0f, -1f, NvAbi.TRACKPAD_PHASE_BEGAN, 0)
+                && !bad.rotateRaw(1L, Float.NaN, 0f, 0.1f, NvAbi.TRACKPAD_PHASE_BEGAN, 0)
+                && !bad.rotateRaw(1L, 0f, 0f, Float.POSITIVE_INFINITY, NvAbi.TRACKPAD_PHASE_BEGAN, 0)
+                && !bad.rotateRaw(1L, 0f, 0f, 0.1f, 4, 0)
+                && !bad.trackpadRaw(NvAbi.INTERACTION_EVENT_WHEEL, 1L, 0f, 0f, 1f, 0, 0)
+                && bad.count() == 0, "invalid trackpad samples are dropped");
 
         // Null / empty arena payloads produce RawEventBytes {0, 0}.
         w.tableEvent(EventRingVectors.TABLE, 4, node(10), 23L, NvAbi.EVENT_FLAG_UTF8_BYTES | NvAbi.EVENT_FLAG_CUSTOM_NAMED, 0, 0, 0, 0, 0, 0, null);
         c.eq(w.length(), expected.length + EventRingWriter.EVENT_SIZE, "null table payload adds only 64 bytes");
         r.attach(w.buffer(), w.length());
-        c.that(r.bytesOffset(15) == 0 && r.bytesLen(15) == 0 && r.flags(15) == 0, "internal framing flags stripped & empty bytes = (0,0)");
+        c.that(r.bytesOffset(17) == 0 && r.bytesLen(17) == 0 && r.flags(17) == 0, "internal framing flags stripped & empty bytes = (0,0)");
         // Pointer buttons + pointerType packed into payload[3] round-trip.
         w.reset().pointer(NvAbi.INTERACTION_EVENT_POINTER_MOVE, node(8), 24L, 12.5f, 34.5f, 7, 5, 2,
                 NvAbi.EVENT_FLAG_CAPTURE | EventRingWriter.pointerButtonFlag(2));

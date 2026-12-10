@@ -4,6 +4,9 @@
 mod buf;
 mod buf_builders;
 mod drag;
+mod gesture;
+#[cfg(test)]
+mod gesture_tests;
 mod pointer;
 #[cfg(test)]
 mod pointer_tests;
@@ -30,6 +33,12 @@ pub use drag::{
     NV_DROP_EFFECT_NONE,
 };
 pub(crate) use drag::DRAG_ABI_CONSTS;
+pub(crate) use gesture::GESTURE_ABI_CONSTS;
+pub use gesture::{
+    gesture_word0, is_trackpad_kind, GestureEventInput, GestureEventKind, NvGesturePhase, NvPanExt,
+    NvTrackpadPhase, RawTrackpadInput, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_POINTERS_SHIFT,
+    NV_GESTURE_SLOT_MASK, NV_PAN_EXT_SIZE,
+};
 pub(crate) use pointer::POINTER_ABI_CONSTS;
 pub use pointer::{
     is_pointer_kind, is_raw_pointer_kind, pointer_word3, NvPointerExt, NvPointerSample,
@@ -78,6 +87,9 @@ nativeview_abi_macros::abi_consts! {
     /// Canonical compile-time table key for ad-hoc named custom host events (`nv.custom`).
     #[nativeview_abi(hex)]
     pub const NV_TABLE_CUSTOM: TableKey = Key64::of("nv.custom");
+    /// Canonical compile-time table key for recognized gestures (`nv.gesture`).
+    #[nativeview_abi(hex)]
+    pub const NV_TABLE_GESTURE: TableKey = Key64::of("nv.gesture");
 }
 
 nativeview_abi_macros::abi_consts! {
@@ -339,6 +351,10 @@ pub enum InteractionEvent {
     GotPointerCapture = 13,
     /// This node lost the pointer's capture (W3C `lostpointercapture`, non-bubbling).
     LostPointerCapture = 14,
+    /// OS trackpad pinch-zoom sample (`[x, y, scale_delta, phase]`, see `NvTrackpadPhase`).
+    Magnify = 15,
+    /// OS trackpad two-finger rotation sample (`[x, y, delta_rad, phase]`, clockwise-positive).
+    Rotate = 16,
 }
 
 /// Events emitted by the `Scroll` table (`nv.scroll`).

@@ -357,6 +357,7 @@ void runEventBatch(Check c) {
     c.eq(rt.flags, ev.flags, 'custom flags ($label) matches wire-decoded u32 flags');
   }
   _runPointerRecords(c);
+  _runTrackpadRecords(c);
 }
 
 /// `isPrimary`, `RAW_POINTER` samples, `POINTER_EXT` records and the capture kinds round-trip.
@@ -388,4 +389,31 @@ void _runPointerRecords(Check c) {
   c.eq(rt[3].interaction, NvInteractionEvent.gotPointerCapture, 'got capture kind');
   c.that(rt[3].isPrimary && rt[3].pointerId == 9, 'got capture pointer fields');
   c.eq(rt[4].interaction, NvInteractionEvent.lostPointerCapture, 'lost capture kind');
+}
+
+/// Raw trackpad `magnify` / `rotate` samples: `[x, y, delta, phase, 0, 0]`, modifiers + `RAW_POINTER`
+/// only, round-trip; samples ingress would reject are never built.
+void _runTrackpadRecords(Check c) {
+  final events = [
+    RuntimeEvent.magnifyRaw(10, 20, 1.25, NvTrackpadPhase.began, modifiers: nvEventFlagModCtrl | nvEventFlagUtf8Bytes)!,
+    RuntimeEvent.rotateRaw(1, 2, -0.5, NvTrackpadPhase.ended)!,
+  ];
+  final batch = EventBatch.encode(events, defaultSurfaceId: 1);
+  final view = ByteData.sublistView(batch.records);
+  c.eq(view.getUint32(20, Endian.little), 0, 'raw trackpad sample is untargeted');
+  c.eq(view.getUint32(28, Endian.little), nvEventFlagModCtrl | nvEventFlagRawPointer, 'modifiers + RAW_POINTER only');
+  c.eq(view.getFloat32(40, Endian.little), 1.25, 'payload[2] = scale');
+  c.eq(view.getUint32(44, Endian.little), NvTrackpadPhase.began.code, 'payload[3] = phase');
+  c.eq(view.getUint32(48, Endian.little) | view.getUint32(52, Endian.little), 0, 'payload[4..6] reserved');
+  final rt = EventBatch.fromWireBytes(batch.toWireBytes()).decodeEvents();
+  c.that(rt[0].interaction == NvInteractionEvent.magnify && rt[0].isRawPointer, 'magnify kind');
+  c.that(rt[0].x == 10 && rt[0].y == 20 && rt[0].delta == 1.25, 'magnify focal point and scale');
+  c.eq(rt[0].trackpadPhase, NvTrackpadPhase.began, 'magnify phase');
+  c.that(rt[1].interaction == NvInteractionEvent.rotate && rt[1].delta == -0.5, 'rotate radians');
+  c.eq(rt[1].trackpadPhase, NvTrackpadPhase.ended, 'rotate phase');
+  c.that(RuntimeEvent.magnifyRaw(0, 0, 0, NvTrackpadPhase.began) == null, 'zero scale rejected');
+  c.that(RuntimeEvent.magnifyRaw(0, 0, -1, NvTrackpadPhase.began) == null, 'negative scale rejected');
+  c.that(RuntimeEvent.rotateRaw(double.nan, 0, 0.1, NvTrackpadPhase.began) == null, 'non-finite x rejected');
+  c.that(RuntimeEvent.rotateRaw(0, 0, double.infinity, NvTrackpadPhase.began) == null, 'non-finite delta rejected');
+  c.that(RuntimeEvent.trackpadRaw(NvInteractionEvent.wheel, 0, 0, 1, NvTrackpadPhase.began) == null, 'non-trackpad kind rejected');
 }

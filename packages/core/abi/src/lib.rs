@@ -120,7 +120,10 @@ pub use event::{
     NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK,
     NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT,
     NV_POINTER_TYPE_TOUCH, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION,
-    NV_TABLE_LAYOUT, NV_TABLE_SCROLL, target_local_norm,
+    NV_TABLE_LAYOUT, NV_TABLE_SCROLL, target_local_norm, gesture_word0, is_trackpad_kind,
+    GestureEventInput, GestureEventKind, NvGesturePhase, NvPanExt, NvTrackpadPhase,
+    RawTrackpadInput, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK,
+    NV_PAN_EXT_SIZE, NV_TABLE_GESTURE,
 };
 pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};

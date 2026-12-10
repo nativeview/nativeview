@@ -252,6 +252,39 @@ public final class EventRingWriter {
                 p0, p1, pointerId, p3, 0, 0, off, len);
     }
 
+    /**
+     * Untargeted OS trackpad sample ({@code RAW_POINTER}, Rust {@code try_push_trackpad_raw}) the core
+     * hit-tests at its focal point: {@code delta} is the scale multiplier of a {@code Magnify}
+     * ({@code > 0}, 1 = no change) or the clockwise radians of a {@code Rotate}; {@code phase} is a
+     * {@code NvAbi.TRACKPAD_PHASE_*} value and only modifier flags are kept. A sample ingress would
+     * reject is dropped (returns {@code false}).
+     */
+    public boolean trackpadRaw(int interactionEvent, long timestampUs, float x, float y, float delta, int phase, int flags) {
+        final boolean magnify = interactionEvent == NvAbi.INTERACTION_EVENT_MAGNIFY;
+        if ((!magnify && interactionEvent != NvAbi.INTERACTION_EVENT_ROTATE) || !Float.isFinite(x) || !Float.isFinite(y)
+                || !Float.isFinite(delta) || (magnify && !(delta > 0f))
+                || phase < NvAbi.TRACKPAD_PHASE_BEGAN || phase > NvAbi.TRACKPAD_PHASE_CANCELLED) {
+            return false;
+        }
+        writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, (flags & MODIFIER_FLAGS) | NvAbi.EVENT_FLAG_RAW_POINTER,
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), Float.floatToRawIntBits(delta), phase, 0, 0, 0, 0);
+        return true;
+    }
+
+    /** {@link #trackpadRaw} of a pinch sample ({@code scale}: multiplier, {@code > 0}). */
+    public boolean magnifyRaw(long timestampUs, float x, float y, float scale, int phase, int flags) {
+        return trackpadRaw(NvAbi.INTERACTION_EVENT_MAGNIFY, timestampUs, x, y, scale, phase, flags);
+    }
+
+    /** {@link #trackpadRaw} of a rotation sample ({@code radians}: clockwise). */
+    public boolean rotateRaw(long timestampUs, float x, float y, float radians, int phase, int flags) {
+        return trackpadRaw(NvAbi.INTERACTION_EVENT_ROTATE, timestampUs, x, y, radians, phase, flags);
+    }
+
+    /** Modifier flags a trackpad sample keeps (Rust {@code EventFlags::MOD_MASK}). */
+    private static final int MODIFIER_FLAGS = NvAbi.EVENT_FLAG_MOD_META | NvAbi.EVENT_FLAG_MOD_CTRL
+            | NvAbi.EVENT_FLAG_MOD_SHIFT | NvAbi.EVENT_FLAG_MOD_ALT | NvAbi.EVENT_FLAG_MOD_REPEAT;
+
     /** W3C ranges of the {@code NvPointerExt} floats (pressure, tangential, tilt x / y, twist, width, height). */
     private static final float[] EXT_MIN = {0f, -1f, -90f, -90f, 0f, 0f, 0f};
     private static final float[] EXT_MAX = {1f, 1f, 90f, 90f, 359f, Float.MAX_VALUE, Float.MAX_VALUE};

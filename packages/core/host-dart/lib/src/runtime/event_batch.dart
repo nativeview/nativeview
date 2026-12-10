@@ -177,6 +177,12 @@ final class EventBatch {
               arena.writeBytes(ext.toBytes());
               byteLen = nvPointerExtSize;
             }
+          case NvInteractionEvent.magnify:
+          case NvInteractionEvent.rotate:
+            p0 = f32ToBits(e.x);
+            p1 = f32ToBits(e.y);
+            p2 = f32ToBits(e.delta);
+            p3 = e.trackpadPhase?.code ?? 0;
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
@@ -359,7 +365,8 @@ final class EventBatch {
       final hasSplitKey = (flags & nvEventFlagKeySplitBytes) != 0;
       final hasCustom = (flags & nvEventFlagCustomNamed) != 0;
 
-      var x = 0.0, y = 0.0, width = 0.0, height = 0.0;
+      var x = 0.0, y = 0.0, width = 0.0, height = 0.0, delta = 0.0;
+      NvTrackpadPhase? trackpadPhase;
       var pointerId = 0, pointerButtons = 0, pointerType = 0, keyCode = 0;
       var isPrimary = false;
       PointerExt? pointerExt;
@@ -417,6 +424,12 @@ final class EventBatch {
             if ((flags & nvEventFlagPointerExt) != 0 && data != null) {
               pointerExt = PointerExt.fromBytes(data);
             }
+          case NvInteractionEvent.magnify:
+          case NvInteractionEvent.rotate:
+            x = f32FromBits(p0);
+            y = f32FromBits(p1);
+            delta = f32FromBits(p2);
+            trackpadPhase = NvTrackpadPhase.fromCode(p3);
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
@@ -448,6 +461,8 @@ final class EventBatch {
         pointerType: pointerType,
         isPrimary: isPrimary,
         pointerExt: pointerExt,
+        delta: delta,
+        trackpadPhase: trackpadPhase,
         keyCode: keyCode,
         key: key,
         code: code,

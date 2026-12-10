@@ -134,6 +134,9 @@ struct AlignedAllocator {
 /// Flags only the pointer builders set (norm, raw, extension record).
 inline constexpr uint32_t kPointerBuilderBits =
     NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_POINTER_EXT;
+/// Modifier flags a trackpad sample keeps (Rust `EventFlags::MOD_MASK`).
+inline constexpr uint32_t kModifierFlags = NV_EVENT_FLAG_MOD_META | NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_SHIFT |
+                                           NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_REPEAT;
 
 [[nodiscard]] inline std::span<const NvEvent> batch_events(NvEventBatch batch) noexcept {
   return batch.events != nullptr && batch.event_count != 0u
@@ -431,6 +434,17 @@ class OwnedEvents {
     }
     ev.flags |= NV_EVENT_FLAG_POINTER_EXT;
     return push_raw(ev, std::span<const uint8_t>(bytes.data(), NV_POINTER_EXT_SIZE + coalesced.size_bytes()));
+  }
+
+  /// An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`): `Magnify` (`delta`: scale
+  /// `> 0`) or `Rotate` (clockwise radians) at `(x, y)`, modifiers only; `false` if ingress would reject it.
+  bool push_trackpad_raw(uint32_t surface, uint64_t ts, NvInteractionEvent kind, float x, float y, float delta,
+                         NvTrackpadPhase phase, uint32_t flags = 0u) {
+    const bool magnify = kind == NV_INTERACTION_EVENT_MAGNIFY, ok = std::isfinite(x) && std::isfinite(y) && std::isfinite(delta);
+    if (!ok || (!magnify && kind != NV_INTERACTION_EVENT_ROTATE) || (magnify && delta <= 0.0f) || phase > NV_TRACKPAD_PHASE_CANCELLED) return false;
+    return push_interaction(surface, 0u, ts, kind, (flags & kModifierFlags) | NV_EVENT_FLAG_RAW_POINTER,
+                            {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), std::bit_cast<uint32_t>(delta),
+                             static_cast<uint32_t>(phase), 0u, 0u});
   }
 
   bool push_wheel(uint32_t surface, uint32_t node, uint64_t ts, float dx, float dy, uint32_t flags = 0u) {

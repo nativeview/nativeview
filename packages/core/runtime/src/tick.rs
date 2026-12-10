@@ -4,7 +4,7 @@
 use nativeview_engine::ext::frame::{
     clamp_dt_s, FrameTickHook, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
 };
-use nativeview_layout::{LaidOutScene, ScrollPhysicsEngine};
+use nativeview_layout::{GestureEngine, LaidOutScene, ScrollPhysicsEngine};
 
 use nativeview_abi::SurfaceId;
 
@@ -301,6 +301,17 @@ impl SurfaceRuntime {
             if let Some(scene) = inner.state.scene.as_mut() {
                 scene.set_scroll_physics(engine);
                 let _ = scene.set_scroll_reduced_motion(reduced);
+            }
+            Ok(())
+        })
+    }
+
+    /// Installs a gesture engine ([`GestureEngine`]) on this surface's scene, fed every raw
+    /// pointer and trackpad sample next to the core arenas (no-op on headless surfaces).
+    pub fn set_gesture_engine(&mut self, engine: Box<dyn GestureEngine>) -> Result<(), RuntimeError> {
+        self.with_write(|inner| {
+            if let Some(scene) = inner.state.scene.as_mut() {
+                scene.set_gesture_engine(engine);
             }
             Ok(())
         })

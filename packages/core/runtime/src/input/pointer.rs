@@ -1,4 +1,4 @@
-//! Stage 0 (pointer resolution), stage 1 (pointer norms) and stage 5 (app capture requests) of
+//! Stage 0 (pointer and trackpad resolution), stage 1 (pointer norms) and stage 5 (app capture requests) of
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
@@ -54,7 +54,29 @@ impl RuntimeInner {
             let has_overrides =
                 has_rect_overrides || state.publish_overrides.has_transform_overrides();
             for ev in events.iter() {
-                if ev.is_raw_pointer() {
+                if ev.is_raw_trackpad() {
+                    if let Some(scene) = state.scene.as_mut() {
+                        let r = if has_overrides {
+                            let (overrides, buf) = (&state.publish_overrides, &state.override_buffers);
+                            scene.resolve_trackpad_with_overrides(
+                                store,
+                                &ev,
+                                extra_emit,
+                                has_rect_overrides,
+                                |id, base| overrides.resolve_transform(id, base),
+                                |id, base| buf.resolve_rect(id, base),
+                                &mut out,
+                            )
+                        } else {
+                            scene.resolve_trackpad(store, &ev, extra_emit, &mut out)
+                        };
+                        if let Some(r) = r {
+                            prepared.outcome.insert(r.outcome);
+                            prepared.scene_dirty |= r.changed || r.scrolled;
+                            prepared.gesture_pending |= r.animating;
+                        }
+                    }
+                } else if ev.is_raw_pointer() {
                     if let Some(scene) = state.scene.as_mut() {
                         let res = if has_overrides {
                             let (overrides, buf) =

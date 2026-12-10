@@ -26,7 +26,13 @@ import {
   NV_EVENT_WIRE_HEADER_SIZE,
   NV_EVENT_WIRE_MAGIC,
   NV_EVENT_WIRE_VERSION,
+  NV_GESTURE_EVENT,
+  NV_GESTURE_PHASE,
+  NV_GESTURE_PHASE_SHIFT,
   NV_INTERACTION_EVENT,
+  NV_PAN_EXT_SIZE,
+  NV_TABLE_GESTURE,
+  NV_TRACKPAD_PHASE,
   NV_POINTER_EXT_SIZE,
   NV_POINTER_ID_ALL,
   NV_POINTER_TYPE_PEN,
@@ -479,4 +485,72 @@ test('NvPointerExt and pointer ingress validation parity with Rust', () => {
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM, [0, 0, 1, 0, 0x7fc0_0000, 0]), 'invalidTargetLocalNorm');
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM, [0, 0, 1, 0, 0, 0x7f80_0000]), 'invalidTargetLocalNorm');
   expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_INLINE_KEY_UTF8, [0, 0, 1, 0, 0, 0]), 'conflictingFlags');
+});
+
+test('raw trackpad samples round-trip and ingress parity with Rust', () => {
+  const b = new EventBatchBuilder();
+  const ts = new Key64(9, 0);
+  assert.ok(b.pushMagnifyRaw(1, ts, 10, 20, 1.25, NV_TRACKPAD_PHASE.BEGAN, NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_UTF8_BYTES));
+  assert.ok(b.pushRotateRaw(1, ts, 1, 2, -0.5, NV_TRACKPAD_PHASE.ENDED));
+  for (const [what, pushed] of [
+    ['zero scale', b.pushMagnifyRaw(1, ts, 0, 0, 0, NV_TRACKPAD_PHASE.BEGAN)],
+    ['scale rounding to f32 zero', b.pushMagnifyRaw(1, ts, 0, 0, 1e-50, NV_TRACKPAD_PHASE.BEGAN)],
+    ['negative scale', b.pushMagnifyRaw(1, ts, 0, 0, -1, NV_TRACKPAD_PHASE.BEGAN)],
+    ['NaN x', b.pushRotateRaw(1, ts, Number.NaN, 0, 0.1, NV_TRACKPAD_PHASE.BEGAN)],
+    ['f32-infinite y', b.pushRotateRaw(1, ts, 0, 1e39, 0.1, NV_TRACKPAD_PHASE.BEGAN)],
+    ['infinite delta', b.pushRotateRaw(1, ts, 0, 0, Number.POSITIVE_INFINITY, NV_TRACKPAD_PHASE.BEGAN)],
+    ['phase 4', b.pushRotateRaw(1, ts, 0, 0, 0.1, 4 as never)],
+    ['wheel kind', b.pushTrackpadRaw(1, ts, NV_INTERACTION_EVENT.WHEEL, 0, 0, 1, NV_TRACKPAD_PHASE.BEGAN)],
+  ] as const) {
+    assert.equal(pushed, false, what);
+  }
+  const r = EventBatchReader.decodeWire(b.encodeWire());
+  assert.equal(r.length, 2);
+  const m = r.get(0);
+  assert.ok(m.isRawPointer && m.node === 0 && m.event === NV_INTERACTION_EVENT.MAGNIFY);
+  assert.equal(m.flags, NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_RAW_POINTER);
+  assert.deepEqual([m.x, m.y, m.payloadF32(2), m.payloadU32(3), m.payloadU32(4), m.payloadU32(5)], [10, 20, 1.25, NV_TRACKPAD_PHASE.BEGAN, 0, 0]);
+  const rot = r.get(1);
+  assert.equal(rot.event, NV_INTERACTION_EVENT.ROTATE);
+  assert.deepEqual([rot.payloadF32(2), rot.payloadU32(3)], [-0.5, NV_TRACKPAD_PHASE.ENDED]);
+
+  const wire = (table: Key64, eventId: number, node: number, flags: number, p: readonly number[], arena = new Uint8Array(0)): Uint8Array => {
+    const out = new Uint8Array(14 + 64 + arena.byteLength);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, 0x5630_564e, true); v.setUint16(4, 2, true); v.setUint32(6, 1, true); v.setUint32(10, arena.byteLength, true);
+    v.setUint32(14 + 8, table.lo, true); v.setUint32(14 + 12, table.hi, true);
+    v.setUint32(14 + 16, 1, true); v.setUint32(14 + 20, node, true);
+    v.setUint32(14 + 24, eventId, true); v.setUint32(14 + 28, flags, true);
+    p.forEach((w, i) => v.setUint32(14 + 32 + i * 4, w >>> 0, true));
+    v.setUint32(14 + 60, arena.byteLength, true);
+    out.set(arena, 14 + 64);
+    return out;
+  };
+  const bits = (x: number): number => { const d = new DataView(new ArrayBuffer(4)); d.setFloat32(0, x, true); return d.getUint32(0, true); };
+  const one = bits(1);
+  const rejects = (bytes: Uint8Array, kind: string): void => {
+    assert.throws(() => EventBatchReader.decodeWire(bytes), (e: unknown) => e instanceof EventError && e.kind === kind);
+  };
+  const MAG = NV_INTERACTION_EVENT.MAGNIFY;
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, bits(-1), 0, 0, 0]), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, one, 4, 0, 0]), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, one, 0, 1, 0]), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 7, NV_EVENT_FLAG_RAW_POINTER, [0, 0, one, 0, 0, 0]), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 0, NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_TARGET_LOCAL_NORM, [0, 0, one, 0, 0, 0]), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, MAG, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, one, 0, 0, 0], new Uint8Array(4)), 'invalidTrackpad');
+  rejects(wire(NV_TABLE_INTERACTION, NV_INTERACTION_EVENT.WHEEL, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 0, 0, 0, 0]), 'invalidPointer');
+  rejects(wire(NV_TABLE_GESTURE, 8, 3, 0, [0, 0, 0, 0, 0, 0]), 'invalidGesture');
+  rejects(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.TAP, 3, 0, [7 << NV_GESTURE_PHASE_SHIFT, 0, 0, 0, 0, 0]), 'invalidGesture');
+  rejects(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.TAP, 3, 0, [0, 0, 0, 0, 0, 0], new Uint8Array(1)), 'invalidGesture');
+  rejects(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.PAN, 3, 0, [0, 0, 0, 0, 0, 0], new Uint8Array(12)), 'invalidGesture');
+  const nanPan = new Uint8Array(NV_PAN_EXT_SIZE);
+  new DataView(nanPan.buffer).setFloat32(8, Number.NaN, true);
+  rejects(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.PAN, 3, 0, [0, 0, 0, 0, 0, 0], nanPan), 'invalidGesture');
+  rejects(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.TAP, 3, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 0, 0, 0, 0]), 'invalidPointer');
+  const pan = new Uint8Array(NV_PAN_EXT_SIZE);
+  new DataView(pan.buffer).setFloat32(8, 300, true);
+  assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.PAN, 3, NV_EVENT_FLAG_MOD_ALT,
+    [NV_GESTURE_PHASE.ACTIVE << NV_GESTURE_PHASE_SHIFT, 0, 0, 0, 0, 0], pan)).length, 1);
+  assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.CUSTOM, 3, 0, [0, 0, 0, 0, 0, 0], new Uint8Array(3))).length, 1);
+  assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_INTERACTION, MAG, 5, 0, [0, 0, one, 1, 0, 0])).length, 1, 'targeted sample');
 });

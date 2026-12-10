@@ -12,16 +12,19 @@ import {
   NV_EVENT_FLAG_MOD_ALT, NV_EVENT_FLAG_MOD_CTRL, NV_EVENT_FLAG_MOD_META, NV_EVENT_FLAG_MOD_REPEAT,
   NV_EVENT_FLAG_MOD_SHIFT, NV_EVENT_FLAG_NO_BUBBLE, NV_EVENT_FLAG_POINTER_EXT, NV_EVENT_FLAG_RAW_POINTER,
   NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_POINTER_EXT_SIZE,
-  NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
-  NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
+  NV_POINTER_PRIMARY_BIT, NV_POINTER_TYPE_SHIFT, NV_TRACKPAD_PHASE,
   NV_EVENT_LAYOUT, NV_EVENT_SIZE,
   NV_INTERACTION_EVENT, NV_LAYOUT_EVENT, NV_SCROLL_EVENT, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT,
   NV_TABLE_SCROLL, RAW_EVENT_BYTES_LAYOUT,
 } from '../generated/nv_abi.generated.ts';
-import type { NvInteractionEvent } from '../generated/nv_abi.generated.ts';
+import type { NvInteractionEvent, NvTrackpadPhase } from '../generated/nv_abi.generated.ts';
 import { Key64 } from '../codec/key64.ts';
-import { NODE_INDEX_MASK, f32FromBits, f64FromBits, isIntIn } from '../scene/table_reader.ts';
+import { f32FromBits, f64FromBits, isIntIn } from '../scene/table_reader.ts';
 import { UTF8_DECODER, isValidUtf8, requireWellFormed } from '../codec/utf8.ts';
+import { EventError, canonicalHandle, isTrackpadKind, validateGestureEvent, validatePointerEvent } from './ingress.ts';
+
+export { EventError } from './ingress.ts';
+export type { EventErrorKind } from './ingress.ts';
 
 /** The `NvPointerExt` record: pressure `[0, 1]`, tangential pressure `[-1, 1]`, tilt `[-90, 90]` deg, twist `[0, 359]`, contact size (logical px). */
 export interface PointerExt {
@@ -78,20 +81,6 @@ const F32_SCRATCH = new DataView(new ArrayBuffer(4));
 const EMPTY_BYTES = new Uint8Array(0);
 const ZERO_PAYLOAD: readonly [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0];
 
-export type EventErrorKind =
-  | 'truncated' | 'invalidMagic' | 'unsupportedVersion' | 'trailingBytes' | 'spanOutOfBounds'
-  | 'invalidUtf8' | 'invalidInlineKeyLen' | 'invalidSplitKeyLen' | 'invalidCustomNameLen' | 'conflictingFlags'
-  | 'invalidTargetLocalNorm' | 'invalidPointer' | 'invalidPointerExt' | 'overflow';
-
-export class EventError extends Error {
-  readonly kind: EventErrorKind;
-  constructor(kind: EventErrorKind, detail: string) {
-    super(`${kind}: ${detail}`);
-    this.name = 'EventError';
-    this.kind = kind;
-  }
-}
-
 /** Builds keyboard/pointer modifier bits for `NvEvent::flags`. */
 export function eventFlagsFromModifiers(meta: boolean, ctrl: boolean, shift: boolean, alt: boolean, repeat = false): number {
   return (
@@ -108,83 +97,6 @@ export function eventFlagsWithPointerButton(flags: number, button: number): numb
 function f32ToBits(v: number): number {
   F32_SCRATCH.setFloat32(0, v, true);
   return F32_SCRATCH.getUint32(0, true);
-}
-
-function canonicalHandle(raw: number): number {
-  return (raw & NODE_INDEX_MASK) === 0 ? 0 : raw >>> 0;
-}
-
-function isPointerKind(ev: number): boolean {
-  return (ev >= NV_INTERACTION_EVENT.POINTER_DOWN && ev <= NV_INTERACTION_EVENT.POINTER_LEAVE)
-    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL
-    || ev === NV_INTERACTION_EVENT.GOT_POINTER_CAPTURE
-    || ev === NV_INTERACTION_EVENT.LOST_POINTER_CAPTURE;
-}
-
-function isRawPointerKind(ev: number): boolean {
-  return ev === NV_INTERACTION_EVENT.POINTER_DOWN || ev === NV_INTERACTION_EVENT.POINTER_MOVE
-    || ev === NV_INTERACTION_EVENT.POINTER_UP || ev === NV_INTERACTION_EVENT.POINTER_LEAVE
-    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL;
-}
-
-function cmpU64(aLo: number, aHi: number, bLo: number, bHi: number): number {
-  return aHi !== bHi ? (aHi < bHi ? -1 : 1) : (aLo === bLo ? 0 : (aLo < bLo ? -1 : 1));
-}
-
-function validatePointerEvent(
-  index: number, base: number, evView: DataView, flags: number, arena: Uint8Array, off: number, len: number,
-): void {
-  const isRaw = (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0;
-  const hasExt = (flags & NV_EVENT_FLAG_POINTER_EXT) !== 0;
-  const tableLo = evView.getUint32(base + EV.table, true);
-  const tableHi = evView.getUint32(base + EV.table + 4, true);
-  const eventId = evView.getUint32(base + EV.event, true);
-  const pointerKind = tableLo === NV_TABLE_INTERACTION.lo && tableHi === NV_TABLE_INTERACTION.hi && isPointerKind(eventId);
-  if (!pointerKind) {
-    if (isRaw || hasExt) throw new EventError('invalidPointer', `event ${index} pointer flags on non-pointer event`);
-    return;
-  }
-  const word3 = evView.getUint32(base + EV.payload + 12, true);
-  const x = f32FromBits(evView.getUint32(base + EV.payload, true));
-  const y = f32FromBits(evView.getUint32(base + EV.payload + 4, true));
-  if ((word3 & NV_POINTER_RESERVED_MASK) !== 0 || ((word3 >>> NV_POINTER_TYPE_SHIFT) & 0xff) > NV_POINTER_TYPE_TOUCH
-    || !Number.isFinite(x) || !Number.isFinite(y)) {
-    throw new EventError('invalidPointer', `event ${index} malformed pointer payload`);
-  }
-  if (isRaw && (!isRawPointerKind(eventId) || canonicalHandle(evView.getUint32(base + EV.node, true)) !== 0)) {
-    throw new EventError('invalidPointer', `event ${index} invalid raw pointer kind or non-null node`);
-  }
-  if (!hasExt) return;
-  if ((flags & INTERNAL_FRAMING_MASK) !== 0 || len < NV_POINTER_EXT_SIZE) {
-    throw new EventError('invalidPointerExt', `event ${index} malformed POINTER_EXT header`);
-  }
-  const v = new DataView(arena.buffer, arena.byteOffset + off, len);
-  const pressure = v.getFloat32(0, true), tang = v.getFloat32(4, true);
-  const tiltX = v.getFloat32(8, true), tiltY = v.getFloat32(12, true);
-  const twist = v.getFloat32(16, true), width = v.getFloat32(20, true), height = v.getFloat32(24, true);
-  const coalesced = v.getUint32(28, true);
-  const validRec = Number.isFinite(pressure) && pressure >= 0 && pressure <= 1
-    && Number.isFinite(tang) && tang >= -1 && tang <= 1
-    && Number.isFinite(tiltX) && tiltX >= -90 && tiltX <= 90
-    && Number.isFinite(tiltY) && tiltY >= -90 && tiltY <= 90
-    && Number.isFinite(twist) && twist >= 0 && twist < 360
-    && Number.isFinite(width) && width >= 0 && Number.isFinite(height) && height >= 0
-    && coalesced <= NV_POINTER_MAX_COALESCED
-    && len === NV_POINTER_EXT_SIZE + coalesced * NV_POINTER_SAMPLE_SIZE;
-  if (!validRec) throw new EventError('invalidPointerExt', `event ${index} NvPointerExt out of range`);
-  const evTsLo = evView.getUint32(base + EV.timestamp, true);
-  const evTsHi = evView.getUint32(base + EV.timestamp + 4, true);
-  let prevLo = 0, prevHi = 0;
-  for (let i = 0; i < coalesced; i++) {
-    const so = NV_POINTER_EXT_SIZE + i * NV_POINTER_SAMPLE_SIZE;
-    const sLo = v.getUint32(so, true), sHi = v.getUint32(so + 4, true);
-    const sx = v.getFloat32(so + 8, true), sy = v.getFloat32(so + 12, true), sp = v.getFloat32(so + 16, true);
-    if (cmpU64(prevLo, prevHi, sLo, sHi) > 0 || cmpU64(sLo, sHi, evTsLo, evTsHi) > 0
-      || !Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sp) || sp < 0 || sp > 1) {
-      throw new EventError('invalidPointerExt', `event ${index} coalesced sample ${i} invalid`);
-    }
-    prevLo = sLo; prevHi = sHi;
-  }
 }
 
 function validateOneEvent(index: number, events: Uint8Array, evView: DataView, arena: Uint8Array): void {
@@ -212,6 +124,7 @@ function validateOneEvent(index: number, events: Uint8Array, evView: DataView, a
     }
   }
   validatePointerEvent(index, base, evView, flags, arena, off, len);
+  validateGestureEvent(index, base, evView, flags, arena, off, len);
   if (hasUtf8 && !isValidUtf8(arena, off, end)) throw new EventError('invalidUtf8', `event ${index} bytes`);
   if (hasInlineKey) {
     const klen = evView.getUint32(base + EV.payload + 4, true);
@@ -572,6 +485,34 @@ export class EventBatchBuilder {
     const f = ((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) >>> 0;
     const payload = [f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0] as const;
     this.pushSealedPair(NV_TABLE_INTERACTION, surface, 0, timestamp, event, (f & ~INTERNAL_FRAMING_MASK) >>> 0, payload, ext ? pointerExtBytes(ext) : EMPTY_BYTES, EMPTY_BYTES);
+  }
+  /**
+   * An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests at its
+   * focal point: `delta` is the scale multiplier of a `MAGNIFY` (`> 0`, `1` = no change) or the clockwise
+   * radians of a `ROTATE`; only modifier flags are kept. Returns `false` (nothing pushed) for a sample
+   * ingress would reject.
+   */
+  pushTrackpadRaw(
+    surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, delta: number,
+    phase: NvTrackpadPhase, flags = 0,
+  ): boolean {
+    // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
+    const [fx, fy, fd] = [Math.fround(x), Math.fround(y), Math.fround(delta)];
+    if (!isTrackpadKind(event) || !Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fd)
+      || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !(phase >= 0 && phase <= NV_TRACKPAD_PHASE.CANCELLED)) {
+      return false;
+    }
+    const f = ((flags & NV_EVENT_FLAG_MOD_MASK) | NV_EVENT_FLAG_RAW_POINTER) >>> 0;
+    this.pushTableEvent(NV_TABLE_INTERACTION, surface, 0, timestamp, event, f, [f32ToBits(x), f32ToBits(y), f32ToBits(delta), phase, 0, 0]);
+    return true;
+  }
+  /** `pushTrackpadRaw` of a pinch sample (`scale`: multiplier, `> 0`). */
+  pushMagnifyRaw(surface: number, timestamp: Key64, x: number, y: number, scale: number, phase: NvTrackpadPhase, flags = 0): boolean {
+    return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.MAGNIFY, x, y, scale, phase, flags);
+  }
+  /** `pushTrackpadRaw` of a rotation sample (`radians`: clockwise). */
+  pushRotateRaw(surface: number, timestamp: Key64, x: number, y: number, radians: number, phase: NvTrackpadPhase, flags = 0): boolean {
+    return this.pushTrackpadRaw(surface, timestamp, NV_INTERACTION_EVENT.ROTATE, x, y, radians, phase, flags);
   }
   pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void {
     this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, flags, [f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0]);

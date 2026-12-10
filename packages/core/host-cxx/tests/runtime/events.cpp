@@ -184,6 +184,34 @@ void test_raw_pointer_samples() {
   CHECK(!event_pointer_ext(b.events[2], b).has_value() && (b.events[2].flags & NV_EVENT_FLAG_POINTER_EXT) == 0u);
 }
 
+/// Raw trackpad samples (`push_trackpad_raw`): modifiers only, `RAW_POINTER`, payload
+/// `[x, y, delta, phase, 0, 0]`; every sample Rust ingress would reject is refused.
+void test_raw_trackpad_samples() {
+  OwnedEvents src;
+  CHECK(src.push_trackpad_raw(2u, 5u, NV_INTERACTION_EVENT_MAGNIFY, 10.0f, 20.0f, 1.25f, NV_TRACKPAD_PHASE_BEGAN,
+                              NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_UTF8_BYTES | NV_EVENT_FLAG_POINTER_EXT));
+  CHECK(src.push_trackpad_raw(2u, 6u, NV_INTERACTION_EVENT_ROTATE, 1.0f, 2.0f, -0.5f, NV_TRACKPAD_PHASE_ENDED));
+  CHECK(src.push_trackpad_raw(2u, 7u, NV_INTERACTION_EVENT_ROTATE, 1.0f, 2.0f, 0.0f, NV_TRACKPAD_PHASE_CHANGED));
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_MAGNIFY, 0.0f, 0.0f, 0.0f, NV_TRACKPAD_PHASE_BEGAN));
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_MAGNIFY, 0.0f, 0.0f, -1.0f, NV_TRACKPAD_PHASE_BEGAN));
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, nan, 0.0f, 0.1f, NV_TRACKPAD_PHASE_BEGAN));
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, 0.0f, 0.0f, nan, NV_TRACKPAD_PHASE_BEGAN));
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_WHEEL, 0.0f, 0.0f, 1.0f, NV_TRACKPAD_PHASE_BEGAN));
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, 0.0f, 0.0f, 1.0f, static_cast<NvTrackpadPhase>(4)));
+  const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(src.to_wire_bytes());
+  CHECK(dec.has_value() && dec->size() == 3u);
+  if (!dec) return;
+  const NvEventBatch b = dec->batch();
+  const NvEvent& m = b.events[0];
+  CHECK(m.node == 0u && m.event == NV_INTERACTION_EVENT_MAGNIFY && m.flags == (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_RAW_POINTER));
+  CHECK(std::bit_cast<float>(m.payload[0]) == 10.0f && std::bit_cast<float>(m.payload[1]) == 20.0f);
+  CHECK(std::bit_cast<float>(m.payload[2]) == 1.25f && m.payload[3] == NV_TRACKPAD_PHASE_BEGAN);
+  CHECK(m.payload[4] == 0u && m.payload[5] == 0u && m.bytes.len == 0u);
+  CHECK(b.events[1].event == NV_INTERACTION_EVENT_ROTATE && std::bit_cast<float>(b.events[1].payload[2]) == -0.5f);
+  CHECK(b.events[1].payload[3] == NV_TRACKPAD_PHASE_ENDED && b.events[1].flags == NV_EVENT_FLAG_RAW_POINTER);
+}
+
 void test_nv0v_v2_wire_codec() {
   OwnedEvents src;
   CHECK(src.push_press(2u, 3u, 55u, 1.0f, 2.0f));
@@ -396,6 +424,25 @@ void test_dispatch_pointer_raw_allocates_nothing() {
     (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_MOVE, x, 4.0f, 1u, NV_POINTER_TYPE_MOUSE);
     (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_DOWN, x, 4.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u, &ext);
     (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_UP, x, 4.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 0u, &ext);
+  };
+  for (int i = 0; i < 4; ++i) cycle(static_cast<float>(i));
+  CHECK(allocations([&] {
+          for (int i = 0; i < 100; ++i) cycle(static_cast<float>(i));
+        }) == 0u);
+}
+
+/// `HostSession::dispatch_magnify_raw` / `dispatch_rotate_raw` reach the runtime's trackpad stage and
+/// reuse the sample batch: zero C++ allocations once warm; an invalid sample is refused (`0`).
+void test_dispatch_trackpad_raw_allocates_nothing() {
+  auto host = HostSession::create(RuntimeSession::default_config());
+  CHECK(host != nullptr);
+  if (!host) return;
+  CHECK(host->attach(&Emitter::get_interface));
+  CHECK(host->dispatch_magnify_raw(4.0f, 4.0f, 0.0f, NV_TRACKPAD_PHASE_BEGAN) == 0u);
+  const auto cycle = [&](float x) {
+    (void)host->dispatch_magnify_raw(x, 4.0f, 1.1f, NV_TRACKPAD_PHASE_BEGAN);
+    (void)host->dispatch_rotate_raw(x, 4.0f, 0.2f, NV_TRACKPAD_PHASE_CHANGED, NV_EVENT_FLAG_MOD_SHIFT);
+    (void)host->dispatch_magnify_raw(x, 4.0f, 0.9f, NV_TRACKPAD_PHASE_ENDED);
   };
   for (int i = 0; i < 4; ++i) cycle(static_cast<float>(i));
   CHECK(allocations([&] {
@@ -694,9 +741,11 @@ int main() {
   test_owned_events_builders_and_copy();
   test_nv0v_v2_wire_codec();
   test_raw_pointer_samples();
+  test_raw_trackpad_samples();
   test_owned_events_reuse_allocates_nothing();
   test_steady_state_pump_allocates_nothing();
   test_dispatch_pointer_raw_allocates_nothing();
+  test_dispatch_trackpad_raw_allocates_nothing();
   test_sink_destroying_the_session();
   test_host_session_dispatch_custom_flags();
   test_drag_events_codec_and_zero_alloc();

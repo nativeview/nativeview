@@ -31,7 +31,9 @@ internal enum PointerValidation {
         let table = UInt64(littleEndian: records.loadUnaligned(fromByteOffset: base + 8, as: UInt64.self))
         let event = UInt32(littleEndian: records.loadUnaligned(fromByteOffset: base + 24, as: UInt32.self))
         guard table == nvTableInteraction && isPointerKind(event) else {
-            if isRaw || hasExt { throw .invalidPointer(index: index) }
+            // Raw trackpad samples are checked by `GestureValidation`.
+            let trackpad = table == nvTableInteraction && GestureValidation.isTrackpadKind(event)
+            if (isRaw && !trackpad) || hasExt { throw .invalidPointer(index: index) }
             return
         }
         let x = Float(bitPattern: UInt32(littleEndian: records.loadUnaligned(fromByteOffset: base + 32, as: UInt32.self)))

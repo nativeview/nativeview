@@ -27,6 +27,7 @@ use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll, TouchAction};
 
+use super::arbitration::TakenBy;
 use super::resolve::Emit;
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::{LaidOutScene, ScrollGestureEnd, ScrollInputKind, ScrollTouchPhase};
@@ -43,6 +44,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn set_gesture_settings(&mut self, settings: NvGestureSettings) {
         self.gesture = settings.resolved();
         self.interaction.pointers_mut().set_limit(self.gesture.max_pointers as usize);
+        self.engine_settings(self.gesture);
     }
 
     /// The resolved gesture settings in effect.
@@ -51,18 +53,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.gesture
     }
 
-    /// The frame the gesture arenas need next (frame clock `now_ms`): `Idle` without a pending
-    /// long press, so an idle scene costs no frames.
+    /// The frame the gesture arenas and the installed gesture engine need next (frame clock
+    /// `now_ms`): `Idle` without a pending deadline, so an idle scene costs no frames.
     #[inline]
     pub fn gesture_demand(&self, now_ms: u64) -> TickDemand {
-        self.gestures.demand(now_ms)
+        self.engine_demand(now_ms, self.gestures.demand(now_ms))
     }
 
     /// Arms new long-press countdowns on the frame clock and fires the due ones, appending the
-    /// takeover events (`pointercancel`, `ContextMenu`) to `out`.
+    /// takeover events (`pointercancel`, `ContextMenu`) to `out`, then ticks the installed
+    /// gesture engine.
     pub fn tick_gestures(&mut self, store: &NodeStore, surface: SurfaceId, now_ms: u64, out: &mut EventBatchBuf) -> PointerResolution {
         let mut r = PointerResolution::default();
-        if self.gestures.is_empty() {
+        if self.gestures.is_empty() && self.gesture_engine.is_none() {
             return r;
         }
         self.gestures.arm(now_ms);
@@ -75,7 +78,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let em = Emit { store, ev: None, surface, timestamp, at, key, primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
             self.apply_arena_decision(store, &em, out, d, &mut r);
         }
-        r.truncated = truncated.get();
+        self.tick_engine(store, surface, now_ms, out, &mut r);
+        r.truncated |= truncated.get();
         r
     }
 
@@ -94,21 +98,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let truncated = Cell::new(false);
         if let Some(s) = self.interaction.pointers().get(key).copied() {
             let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
-            self.cancel_for_takeover(store, &em, out, &mut r);
+            self.cancel_for_takeover(store, &em, out, &mut r, TakenBy::Host);
         }
         r.truncated = truncated.get();
         r
     }
 
-    /// The takeover itself: the slot blocked, `:active` dropped, `pointercancel` emitted.
-    /// Returns the slot as it was.
-    fn cancel_for_takeover(
+    /// The takeover itself: the slot blocked, `:active` dropped, `pointercancel` emitted, the
+    /// installed gesture engine told. Returns the slot as it was.
+    pub(super) fn cancel_for_takeover(
         &mut self,
         store: &NodeStore,
         em: &Emit<'_, '_>,
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
+        by: TakenBy,
     ) -> Option<nativeview_engine::tracker::PointerSlot> {
+        self.notify_takeover(em.key, by);
         r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         let slot = self.interaction.pointer_take_over(em.key);
         self.sync_tracker(store, r);
@@ -278,7 +284,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                             extra_emit: em.extra_emit,
                             truncated: em.truncated,
                         };
-                        let _ = self.cancel_for_takeover(store, &next_em, out, r);
+                        let _ = self.cancel_for_takeover(store, &next_em, out, r, TakenBy::Core(CoreRecognizer::ScrollDrag));
                         if self.gestures.insert_rekeyed(a, next.key, next.last_xy, p.timestamp) {
                             return;
                         }
@@ -359,7 +365,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             return false;
         };
-        let slot = self.cancel_for_takeover(store, em, out, r);
+        let slot = self.cancel_for_takeover(store, em, out, r, TakenBy::Core(won.kind));
         let Some(a) = self.gestures.get(em.key).copied() else {
             return true;
         };

@@ -147,7 +147,8 @@ pub use taffy_store::responsive::text::ResponsiveTextEnv;
 pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
 pub use scene::pointer::{
-    with_mouse_sample, PointerHitTest, PointerOutcomeFlags, PointerProbe, PointerResolution,
+    with_mouse_sample, CoreArenaView, GestureEngine, GestureEngineCx, PointerHitTest, PointerOutcomeFlags,
+    PointerProbe, PointerResolution, TrackpadProbe,
 };
 pub use top::display::DisplayEnv;
 

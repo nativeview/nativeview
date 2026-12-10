@@ -63,8 +63,9 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Inline Embedded Widgets in Text (`WidgetSpan`) & OpenType Feature Tags**
   - Extend `Typography` and `ParagraphStore` with OpenType `font-feature-settings` (`tnum`, `liga`, `zero`, `ss01`, etc., alongside existing `font_variations`) and inline embedded widget boxes (`Display::InlineBlock` / `WidgetSpan`) flowing inside wrapping text paragraphs across all hosts.
 
-- [ ] **Composable Multi-Touch Gesture Recognizers**
+- [ ] **Composable Multi-Touch Gesture Recognizers** — design: [docs/design/composable-gestures.md](./design/composable-gestures.md)
   - Extend `GestureArena` beyond its closed 4-member `CoreRecognizer` (`Tap`, `CapturePan`, `ScrollDrag`, `ContextMenu`) + standalone `PinchTransformRecognizer` with `DoubleTap`, `Swipe`/`Fling`, two-finger `Rotate`, simultaneous vs. exclusive gesture composition, and an extension seam for custom recognizers.
+  - Slice 0 shipped (core ABI, engine vocabulary, `GestureEngine` seam on `LaidOutScene`, trackpad stage, host push helpers). Open: Slice 1 (`packages/modules/gestures` recognizers + composition), Slice 2 (`view!` API), Slice 3 (Web), Slice 4 (OS trackpad forwarding in every backend), Slice 5 (showcase + live multi-OS QA).
 
 - [ ] **Layout `subgrid` & Runtime `calc()` / `min()` / `max()` / `clamp()`**
   - Wire CSS `subgrid` and dynamic layout-time math expressions (`calc()`, `min()`, `max()`, `clamp()`) through core `Layout` tables and native Taffy/Yoga layout engines.

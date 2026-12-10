@@ -1,0 +1,157 @@
+/**
+ * Ingress validation of pointer, trackpad (`Magnify` / `Rotate`) and `nv.gesture` events, byte-identical
+ * to Rust `packages/core/abi/src/event/{pointer,gesture}.rs` (`validate_pointer_event`,
+ * `validate_gesture_event`).
+ */
+import {
+  NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES, NV_EVENT_FLAG_POINTER_EXT,
+  NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_LAYOUT, NV_GESTURE_EVENT,
+  NV_GESTURE_PHASE, NV_GESTURE_PHASE_SHIFT, NV_INTERACTION_EVENT, NV_PAN_EXT_SIZE, NV_POINTER_EXT_SIZE,
+  NV_POINTER_MAX_COALESCED, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_SHIFT,
+  NV_POINTER_TYPE_TOUCH, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TRACKPAD_PHASE,
+} from '../generated/nv_abi.generated.ts';
+import { NODE_INDEX_MASK, f32FromBits } from '../scene/table_reader.ts';
+
+const EV = NV_EVENT_LAYOUT;
+const INTERNAL_FRAMING_MASK =
+  NV_EVENT_FLAG_UTF8_BYTES | NV_EVENT_FLAG_INLINE_KEY_UTF8 | NV_EVENT_FLAG_CUSTOM_NAMED | NV_EVENT_FLAG_KEY_SPLIT_BYTES;
+/** Byte framing a trackpad sample (and a `Custom` gesture's bytes) never carries. */
+const GESTURE_FRAMING_MASK = INTERNAL_FRAMING_MASK | NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_POINTER_EXT;
+
+export type EventErrorKind =
+  | 'truncated' | 'invalidMagic' | 'unsupportedVersion' | 'trailingBytes' | 'spanOutOfBounds'
+  | 'invalidUtf8' | 'invalidInlineKeyLen' | 'invalidSplitKeyLen' | 'invalidCustomNameLen' | 'conflictingFlags'
+  | 'invalidTargetLocalNorm' | 'invalidPointer' | 'invalidPointerExt' | 'invalidTrackpad' | 'invalidGesture'
+  | 'overflow';
+
+export class EventError extends Error {
+  readonly kind: EventErrorKind;
+  constructor(kind: EventErrorKind, detail: string) {
+    super(`${kind}: ${detail}`);
+    this.name = 'EventError';
+    this.kind = kind;
+  }
+}
+
+export function canonicalHandle(raw: number): number {
+  return (raw & NODE_INDEX_MASK) === 0 ? 0 : raw >>> 0;
+}
+
+function isPointerKind(ev: number): boolean {
+  return (ev >= NV_INTERACTION_EVENT.POINTER_DOWN && ev <= NV_INTERACTION_EVENT.POINTER_LEAVE)
+    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL
+    || ev === NV_INTERACTION_EVENT.GOT_POINTER_CAPTURE
+    || ev === NV_INTERACTION_EVENT.LOST_POINTER_CAPTURE;
+}
+
+function isRawPointerKind(ev: number): boolean {
+  return ev === NV_INTERACTION_EVENT.POINTER_DOWN || ev === NV_INTERACTION_EVENT.POINTER_MOVE
+    || ev === NV_INTERACTION_EVENT.POINTER_UP || ev === NV_INTERACTION_EVENT.POINTER_LEAVE
+    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL;
+}
+
+function cmpU64(aLo: number, aHi: number, bLo: number, bHi: number): number {
+  return aHi !== bHi ? (aHi < bHi ? -1 : 1) : (aLo === bLo ? 0 : (aLo < bLo ? -1 : 1));
+}
+
+export function validatePointerEvent(
+  index: number, base: number, evView: DataView, flags: number, arena: Uint8Array, off: number, len: number,
+): void {
+  const isRaw = (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0;
+  const hasExt = (flags & NV_EVENT_FLAG_POINTER_EXT) !== 0;
+  const tableLo = evView.getUint32(base + EV.table, true);
+  const tableHi = evView.getUint32(base + EV.table + 4, true);
+  const eventId = evView.getUint32(base + EV.event, true);
+  const pointerKind = tableLo === NV_TABLE_INTERACTION.lo && tableHi === NV_TABLE_INTERACTION.hi && isPointerKind(eventId);
+  if (!pointerKind) {
+    // Raw trackpad samples are checked by `validateGestureEvent`.
+    const trackpad = tableLo === NV_TABLE_INTERACTION.lo && tableHi === NV_TABLE_INTERACTION.hi && isTrackpadKind(eventId);
+    if ((isRaw && !trackpad) || hasExt) throw new EventError('invalidPointer', `event ${index} pointer flags on non-pointer event`);
+    return;
+  }
+  const word3 = evView.getUint32(base + EV.payload + 12, true);
+  const x = f32FromBits(evView.getUint32(base + EV.payload, true));
+  const y = f32FromBits(evView.getUint32(base + EV.payload + 4, true));
+  if ((word3 & NV_POINTER_RESERVED_MASK) !== 0 || ((word3 >>> NV_POINTER_TYPE_SHIFT) & 0xff) > NV_POINTER_TYPE_TOUCH
+    || !Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new EventError('invalidPointer', `event ${index} malformed pointer payload`);
+  }
+  if (isRaw && (!isRawPointerKind(eventId) || canonicalHandle(evView.getUint32(base + EV.node, true)) !== 0)) {
+    throw new EventError('invalidPointer', `event ${index} invalid raw pointer kind or non-null node`);
+  }
+  if (!hasExt) return;
+  if ((flags & INTERNAL_FRAMING_MASK) !== 0 || len < NV_POINTER_EXT_SIZE) {
+    throw new EventError('invalidPointerExt', `event ${index} malformed POINTER_EXT header`);
+  }
+  const v = new DataView(arena.buffer, arena.byteOffset + off, len);
+  const pressure = v.getFloat32(0, true), tang = v.getFloat32(4, true);
+  const tiltX = v.getFloat32(8, true), tiltY = v.getFloat32(12, true);
+  const twist = v.getFloat32(16, true), width = v.getFloat32(20, true), height = v.getFloat32(24, true);
+  const coalesced = v.getUint32(28, true);
+  const validRec = Number.isFinite(pressure) && pressure >= 0 && pressure <= 1
+    && Number.isFinite(tang) && tang >= -1 && tang <= 1
+    && Number.isFinite(tiltX) && tiltX >= -90 && tiltX <= 90
+    && Number.isFinite(tiltY) && tiltY >= -90 && tiltY <= 90
+    && Number.isFinite(twist) && twist >= 0 && twist < 360
+    && Number.isFinite(width) && width >= 0 && Number.isFinite(height) && height >= 0
+    && coalesced <= NV_POINTER_MAX_COALESCED
+    && len === NV_POINTER_EXT_SIZE + coalesced * NV_POINTER_SAMPLE_SIZE;
+  if (!validRec) throw new EventError('invalidPointerExt', `event ${index} NvPointerExt out of range`);
+  const evTsLo = evView.getUint32(base + EV.timestamp, true);
+  const evTsHi = evView.getUint32(base + EV.timestamp + 4, true);
+  let prevLo = 0, prevHi = 0;
+  for (let i = 0; i < coalesced; i++) {
+    const so = NV_POINTER_EXT_SIZE + i * NV_POINTER_SAMPLE_SIZE;
+    const sLo = v.getUint32(so, true), sHi = v.getUint32(so + 4, true);
+    const sx = v.getFloat32(so + 8, true), sy = v.getFloat32(so + 12, true), sp = v.getFloat32(so + 16, true);
+    if (cmpU64(prevLo, prevHi, sLo, sHi) > 0 || cmpU64(sLo, sHi, evTsLo, evTsHi) > 0
+      || !Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sp) || sp < 0 || sp > 1) {
+      throw new EventError('invalidPointerExt', `event ${index} coalesced sample ${i} invalid`);
+    }
+    prevLo = sLo; prevHi = sHi;
+  }
+}
+
+/** Whether `ev` is an OS trackpad sample kind (`Magnify` / `Rotate`). */
+export function isTrackpadKind(ev: number): boolean {
+  return ev === NV_INTERACTION_EVENT.MAGNIFY || ev === NV_INTERACTION_EVENT.ROTATE;
+}
+
+/** Trackpad `Magnify` / `Rotate` samples and `nv.gesture` events (Rust `validate_gesture_event`). */
+export function validateGestureEvent(
+  index: number, base: number, evView: DataView, flags: number, arena: Uint8Array, off: number, len: number,
+): void {
+  const tableLo = evView.getUint32(base + EV.table, true);
+  const tableHi = evView.getUint32(base + EV.table + 4, true);
+  const eventId = evView.getUint32(base + EV.event, true);
+  const word = (i: number): number => evView.getUint32(base + EV.payload + 4 * i, true);
+  const f32 = (i: number): number => f32FromBits(word(i));
+  if (tableLo === NV_TABLE_GESTURE.lo && tableHi === NV_TABLE_GESTURE.hi) {
+    const bytesOk = eventId === NV_GESTURE_EVENT.CUSTOM ? (flags & GESTURE_FRAMING_MASK) === 0
+      : eventId === NV_GESTURE_EVENT.PAN ? len === 0 || panExtValid(arena, off, len)
+        : len === 0;
+    const phase = (word(0) >>> NV_GESTURE_PHASE_SHIFT) & 0xff;
+    if (eventId > NV_GESTURE_EVENT.CUSTOM || phase > NV_GESTURE_PHASE.CANCELLED || !Number.isFinite(f32(1))
+      || !Number.isFinite(f32(2)) || (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0 || !bytesOk) {
+      throw new EventError('invalidGesture', `event ${index} malformed nv.gesture event`);
+    }
+    return;
+  }
+  if (tableLo !== NV_TABLE_INTERACTION.lo || tableHi !== NV_TABLE_INTERACTION.hi || !isTrackpadKind(eventId)) return;
+  const delta = f32(2);
+  const node = canonicalHandle(evView.getUint32(base + EV.node, true));
+  const ok = Number.isFinite(f32(0)) && Number.isFinite(f32(1)) && Number.isFinite(delta)
+    && (eventId === NV_INTERACTION_EVENT.ROTATE || delta > 0)
+    && word(3) <= NV_TRACKPAD_PHASE.CANCELLED && word(4) === 0 && word(5) === 0
+    && (flags & GESTURE_FRAMING_MASK) === 0 && len === 0
+    && ((flags & NV_EVENT_FLAG_RAW_POINTER) === 0 || node === 0);
+  if (!ok) throw new EventError('invalidTrackpad', `event ${index} malformed trackpad sample`);
+}
+
+/** Every component of the `NvPanExt` record at `arena[off..off + len]` is finite (exactly 16 bytes). */
+function panExtValid(arena: Uint8Array, off: number, len: number): boolean {
+  if (len !== NV_PAN_EXT_SIZE) return false;
+  const v = new DataView(arena.buffer, arena.byteOffset + off, len);
+  for (let i = 0; i < 4; i++) if (!Number.isFinite(v.getFloat32(i * 4, true))) return false;
+  return true;
+}

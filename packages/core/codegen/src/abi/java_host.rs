@@ -29,12 +29,13 @@ pub const VECTOR_TABLE: Key64 = Key64::of("nv.vector_table");
 
 /// One event per `EventBatchBuf` framing: empty, inline payload, UTF-8 text, IME composition,
 /// inline key, arena-split key (`> NV_EVENT_INLINE_KEY_CAP` bytes), pointer with button and
-/// capture flags, wheel, named custom, and a module-table event with raw bytes. Host suites write
+/// capture flags, wheel, named custom, a module-table event with raw bytes, a raw pen sample and raw
+/// trackpad `Magnify` / `Rotate` samples. Host suites write
 /// the same list and compare the `NV0V` v2 frame byte for byte.
 pub fn golden_events() -> EventBatchBuf {
     let (s, node, ts) = (VECTOR_SURFACE, |i| NodeId::new(i, 1), TimestampUs);
     let mods = EventFlags::MOD_META | EventFlags::MOD_SHIFT;
-    let mut b = EventBatchBuf::with_capacity(15, 160);
+    let mut b = EventBatchBuf::with_capacity(17, 160);
     b.push_focus(s, node(1), ts(10));
     b.push_press(s, node(2), ts(11), 1.5, -2.0);
     b.push_scroll(nativeview_abi::ScrollEventInput { surface: s, node: node(3), timestamp: ts(12), x: 0.0, y: 30.0, content_width: 300.0, content_height: 900.0 });
@@ -52,6 +53,9 @@ pub fn golden_events() -> EventBatchBuf {
     let ext = NvPointerExt { pressure: 0.5, tilt_x: 30.0, twist: 90.0, width: 4.0, height: 6.0, ..NvPointerExt::default() };
     let pushed = b.try_push_pointer_raw_ext(nativeview_abi::RawPointerInput { surface: s, timestamp: ts(24), event: InteractionEvent::PointerMove, x: 7.0, y: 8.0, pointer_id: 4, buttons: 1, pointer_type: NV_POINTER_TYPE_PEN, flags: EventFlags::MOD_ALT }, Some(ext), &[]);
     debug_assert!(pushed.is_ok());
+    let trackpad = nativeview_abi::RawTrackpadInput { surface: s, timestamp: ts(25), x: 9.0, y: 10.0, delta: 1.25, phase: nativeview_abi::NvTrackpadPhase::Began, flags: EventFlags::MOD_CTRL | EventFlags::UTF8_BYTES };
+    b.push_magnify_raw(trackpad);
+    b.push_rotate_raw(nativeview_abi::RawTrackpadInput { timestamp: ts(26), delta: -0.5, phase: nativeview_abi::NvTrackpadPhase::Ended, flags: EventFlags::EMPTY, ..trackpad });
     b
 }
 
@@ -63,8 +67,8 @@ pub fn java_event_ring_vectors() -> GeneratedFile {
         &mut out,
         "{@code nativeview_abi::EventBatchBuf} {@code NV0V} v2 frame of the golden events (see abi/java_host.rs): Focus, Press, \
          Scroll, two UTF-8 module-table text events, Layout, Custom, inline-key KeyDown, split-key KeyUp, PointerDown, Wheel, \
-         a module-table event with raw bytes, a target-only ({@code NO_BUBBLE}) Custom event, a primary touch PointerUp \
-         and a raw pen PointerMove with an {@code NvPointerExt} record.",
+         a module-table event with raw bytes, a target-only ({@code NO_BUBBLE}) Custom event, a primary touch PointerUp, \
+         a raw pen PointerMove with an {@code NvPointerExt} record, and raw trackpad Magnify and Rotate samples.",
         "EventRingVectors",
     );
     let _ = writeln!(out, "\n    public static final int SURFACE = 0x{:08X};", VECTOR_SURFACE.raw());

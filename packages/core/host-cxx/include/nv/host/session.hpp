@@ -434,6 +434,20 @@ class HostSession {
     return outcome;
   }
 
+  /// Dispatches one untargeted OS trackpad pinch sample (`push_trackpad_raw`, `scale` multiplier `> 0`) to the
+  /// core trackpad stage (hit test at `(x, y)`, the installed gesture engine, targeted `Magnify`) and pumps.
+  /// Returns `NV_POINTER_OUTCOME_*` (`0` on failure). Allocation-free once warm.
+  uint32_t dispatch_magnify_raw(float x, float y, float scale, NvTrackpadPhase phase, uint32_t flags = 0u,
+                                uint64_t timestamp_us = 0u) {
+    return dispatch_trackpad_raw(NV_INTERACTION_EVENT_MAGNIFY, x, y, scale, phase, flags, timestamp_us);
+  }
+
+  /// [`dispatch_magnify_raw`] for a two-finger rotation sample (`rad`: clockwise radians).
+  uint32_t dispatch_rotate_raw(float x, float y, float rad, NvTrackpadPhase phase, uint32_t flags = 0u,
+                               uint64_t timestamp_us = 0u) {
+    return dispatch_trackpad_raw(NV_INTERACTION_EVENT_ROTATE, x, y, rad, phase, flags, timestamp_us);
+  }
+
   /// Dispatches one wheel delta starting at `node` through the core scroll chain
   /// (`apply_scroll_chain` + `ScrollEvent::Scroll`) and pumps; returns `NV_POINTER_OUTCOME_*`
   /// (`CONSUMED` when any container consumed the delta). Allocation-free once warm.
@@ -552,6 +566,16 @@ class HostSession {
   }
 
  private:
+  uint32_t dispatch_trackpad_raw(NvInteractionEvent kind, float x, float y, float delta, NvTrackpadPhase phase,
+                                 uint32_t flags, uint64_t timestamp_us) {
+    raw_.clear();
+    const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
+    if (!raw_.push_trackpad_raw(events_.surface_id, ts, kind, x, y, delta, phase, flags)) return 0u;
+    uint32_t outcome = 0u;
+    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
+    (void)pump();
+    return outcome;
+  }
   HostSession(RuntimeSession rt, uint32_t surface_id) : runtime_(std::move(rt)) { events_.surface_id = surface_id; }
 
   bool load(std::string_view path, bool carry_state, ModuleError* out_error, std::string* out_message) {

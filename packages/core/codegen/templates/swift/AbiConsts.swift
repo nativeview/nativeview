@@ -12,3 +12,10 @@ public let {{ spell::camel(k.name) }}: UInt64 = {{ spell::uint64(k.value, k.hex)
 public let {{ spell::camel(k.name) }}: UInt32 = {{ spell::uint(k.value, k.hex) }}
 {%- endif %}
 {%- endfor %}
+{%- for e in m.enums() %}
+
+/// `{{ e.name }}` discriminants.
+{%- for v in e.variants %}
+public let {{ spell::camel(model::c_enum_const(e, v).as_str()) }}: {% if model::enum_is_signed(e) %}Int32{% else %}UInt32{% endif %} = {{ spell::int(v.value) }}
+{%- endfor %}
+{%- endfor %}

@@ -4,7 +4,7 @@
 use nativeview_abi::{NodeId, TimestampUs};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
-use super::{ArenaMember, CoreRecognizer, MemberState, PanAxes, PinchTransformRecognizer};
+use super::{ArenaMember, CoreRecognizer, Deadline, MemberState, PanAxes, PinchTransformRecognizer};
 use crate::ext::frame::TickDemand;
 use crate::tracker::{PointerKey, MAX_ACTIVE_POINTERS};
 
@@ -24,17 +24,6 @@ pub struct ArenaDecision {
     pub won: Option<ArenaMember>,
     /// The tap was rejected on this step: the press must not click (drop `:active`).
     pub tap_rejected: bool,
-}
-
-/// The long-press deadline of an arena's ContextMenu member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Deadline {
-    #[default]
-    None,
-    /// Waiting for the frame clock: fires `delay_ms` after [`GestureArenas::arm`].
-    Unarmed { delay_ms: u32 },
-    /// Armed at frame-clock `arm_ms`; fires at `fire_ms`.
-    At { arm_ms: u64, fire_ms: u64 },
 }
 
 /// One active pointer's arena (see the module docs for the rules).
@@ -165,7 +154,7 @@ impl PointerArena {
     /// Starts the ContextMenu member's long-press countdown (armed on the next frame).
     #[inline]
     pub fn start_long_press(&mut self, delay_ms: u32) {
-        self.long_press = Deadline::Unarmed { delay_ms };
+        self.long_press = Deadline::after(delay_ms);
     }
 
     /// Closes the arena after the down: a sole non-takeover member wins immediately.
@@ -221,6 +210,20 @@ impl PointerArena {
         d
     }
 
+    /// An installed gesture engine claims the contact over `kind`: a pending `kind` member
+    /// rejects (a rejected long press also drops its deadline), so the last member standing may
+    /// win by default.
+    pub fn reject_kind(&mut self, kind: CoreRecognizer) -> ArenaDecision {
+        let mut d = ArenaDecision::default();
+        if let Some(i) = self.pending(kind) {
+            if kind == CoreRecognizer::ContextMenu {
+                self.long_press = Deadline::None;
+            }
+            self.reject(i, &mut d);
+        }
+        d
+    }
+
     fn pending(&self, kind: CoreRecognizer) -> Option<usize> {
         (0..self.len as usize).find(|&i| self.members[i].kind == kind && self.members[i].state == MemberState::Pending)
     }
@@ -266,14 +269,10 @@ impl PointerArena {
     /// advanced by the elapsed frame-clock wait).
     fn on_deadline(&mut self, now_ms: u64) -> (ArenaDecision, TimestampUs) {
         let mut d = ArenaDecision::default();
-        let Deadline::At { arm_ms, fire_ms } = self.long_press else {
+        let Some(elapsed_ms) = self.long_press.take_due(now_ms) else {
             return (d, self.last_ts);
         };
-        if now_ms < fire_ms {
-            return (d, self.last_ts);
-        }
-        self.long_press = Deadline::None;
-        let elapsed_us = now_ms.saturating_sub(arm_ms).saturating_mul(1_000);
+        let elapsed_us = elapsed_ms.saturating_mul(1_000);
         let ts = TimestampUs(self.last_ts.0.saturating_add(elapsed_us));
         self.last_ts = ts;
         if let Some(i) = self.pending(CoreRecognizer::ContextMenu) {
@@ -406,6 +405,17 @@ impl GestureArenas {
         Some(self.arenas[i])
     }
 
+    /// The pointers with an open arena (the first `n` keys).
+    pub fn keys(&self) -> ([PointerKey; MAX_ACTIVE_POINTERS], usize) {
+        let mut keys = [PointerKey::default(); MAX_ACTIVE_POINTERS];
+        let mut n = 0;
+        for i in self.live() {
+            keys[n] = self.arenas[i].key;
+            n += 1;
+        }
+        (keys, n)
+    }
+
     /// Borrows the shared multi-touch [`PinchTransformRecognizer`].
     #[inline]
     pub const fn pinch(&self) -> &PinchTransformRecognizer {
@@ -432,13 +442,8 @@ impl GestureArenas {
     /// Arms pending long-press countdowns on the frame clock (`now_ms`).
     pub fn arm(&mut self, now_ms: u64) {
         for i in 0..MAX_ACTIVE_POINTERS {
-            if self.live & (1 << i) != 0
-                && let Deadline::Unarmed { delay_ms } = self.arenas[i].long_press
-            {
-                self.arenas[i].long_press = Deadline::At {
-                    arm_ms: now_ms,
-                    fire_ms: now_ms.saturating_add(u64::from(delay_ms)),
-                };
+            if self.live & (1 << i) != 0 {
+                self.arenas[i].long_press.arm(now_ms);
             }
         }
     }
@@ -446,24 +451,14 @@ impl GestureArenas {
     /// The frame the arenas need next: `NextFrame` to arm a countdown, `AfterMs` until the
     /// earliest deadline, `Idle` without one.
     pub fn demand(&self, now_ms: u64) -> TickDemand {
-        let mut demand = TickDemand::Idle;
-        for i in self.live() {
-            demand = demand.merge(match self.arenas[i].long_press {
-                Deadline::None => TickDemand::Idle,
-                Deadline::Unarmed { .. } => TickDemand::NextFrame,
-                Deadline::At { fire_ms, .. } => TickDemand::AfterMs(u32::try_from(fire_ms.saturating_sub(now_ms)).unwrap_or(u32::MAX)),
-            });
-        }
-        demand
+        self.live().fold(TickDemand::Idle, |acc, i| acc.merge(self.arenas[i].long_press.demand(now_ms)))
     }
 
     /// Fires the first deadline due at `now_ms`, returning its pointer, decision, and event-clock
     /// timestamp (call until `None`).
     pub fn fire_due(&mut self, now_ms: u64) -> Option<(PointerKey, ArenaDecision, TimestampUs)> {
         for i in 0..MAX_ACTIVE_POINTERS {
-            if self.live & (1 << i) != 0
-                && matches!(self.arenas[i].long_press, Deadline::At { fire_ms, .. } if now_ms >= fire_ms)
-            {
+            if self.live & (1 << i) != 0 && self.arenas[i].long_press.is_due(now_ms) {
                 let (d, ts) = self.arenas[i].on_deadline(now_ms);
                 return Some((self.arenas[i].key, d, ts));
             }

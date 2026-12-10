@@ -18,7 +18,7 @@ use nativeview_engine::ext::input::{InputKinds, InputPriority};
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, LeafHitTestHook, LeafMeasureHook,
-    ScrollPhysicsEngine, TaffyStoreLayout, TextMeasurer,
+    GestureEngine, ScrollPhysicsEngine, TaffyStoreLayout, TextMeasurer,
 };
 use nativeview_resources::MemoryPressureHub;
 use nativeview_store::wire::WireDecoder;
@@ -135,6 +135,7 @@ pub struct RuntimeBuilder {
     tick_hooks: Vec<(TickPriority, Box<dyn FrameTickHook>)>,
     focus_traversal_policy: Option<Box<dyn FocusTraversalPolicy>>,
     scroll_physics: Option<Box<dyn ScrollPhysicsEngine>>,
+    gesture_engine: Option<Box<dyn GestureEngine>>,
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
     memory_pressure_hub: Option<Arc<MemoryPressureHub>>,
@@ -164,6 +165,7 @@ impl RuntimeBuilder {
             tick_hooks: Vec::new(),
             focus_traversal_policy: None,
             scroll_physics: None,
+            gesture_engine: None,
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
             memory_pressure_hub: None,
@@ -249,6 +251,13 @@ impl RuntimeBuilder {
     /// Installs a custom [`ScrollPhysicsEngine`] for momentum and overscroll stepping.
     pub fn scroll_physics(mut self, engine: Box<dyn ScrollPhysicsEngine>) -> Self {
         self.scroll_physics = Some(engine);
+        self
+    }
+
+    /// Installs a [`GestureEngine`] fed every raw pointer and trackpad sample (ignored by headless
+    /// runtimes, which have no scene).
+    pub fn gesture_engine(mut self, engine: Box<dyn GestureEngine>) -> Self {
+        self.gesture_engine = Some(engine);
         self
     }
 
@@ -353,6 +362,9 @@ impl RuntimeBuilder {
             }
             if let Some(physics) = self.scroll_physics {
                 s.set_scroll_physics(physics);
+            }
+            if let Some(engine) = self.gesture_engine {
+                s.set_gesture_engine(engine);
             }
             for (slot, hook) in self.measure_hooks {
                 s.register_measure_hook(slot, hook);

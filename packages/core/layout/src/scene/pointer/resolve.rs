@@ -143,22 +143,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             r.truncated = truncated.get();
             return r;
         }
-        if self.gestures.get(p.key).is_some_and(|a| a.taken_over()) {
-            if p.phase != InteractionEvent::PointerDown {
-                let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);
-                self.drive_taken_over(store, &Emit::sample(store, ev, p.key, primary, extra_emit, &truncated), out, p, &mut r);
-                r.truncated = truncated.get();
-                return r;
-            }
-            // The host lost the taken-over contact's end: drop it before the new contact.
-            self.cancel_arenas(store, p.key, p.timestamp);
-            let _ = self.interaction.pointers_mut().end(p.key);
-        }
-        let em = Emit::sample(store, ev, p.key, true, extra_emit, &truncated);
-        if self.apply_sample(store, &em, out, p, &mut r) {
-            self.sync_tracker(store, &mut r);
-        }
-        r.truncated = truncated.get();
+        let requests = self.engine_on_pointer(store, ev, p, out, &mut r);
+        self.apply_core_sample(store, ev, p, extra_emit, &truncated, out, &mut r);
+        self.finish_engine_requests(store, ev.surface(), p, requests, out, &mut r);
+        r.truncated |= truncated.get();
         r
     }
 
@@ -173,7 +161,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// [`Self::apply_pointer`] minus the pseudo-state sync; returns whether the tracker ran a
     /// transition.
-    fn apply_sample(
+    pub(super) fn apply_sample(
         &mut self,
         store: &NodeStore,
         em: &Emit<'_, '_>,

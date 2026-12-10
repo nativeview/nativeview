@@ -108,6 +108,7 @@ public struct EventBatchReader {
             }
         }
         try PointerValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
+        try GestureValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
         if hasUtf8 && !Utf8.isValid(slice) {
             throw .invalidUtf8(index: index)
         }

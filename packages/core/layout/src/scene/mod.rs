@@ -36,8 +36,7 @@ use std::sync::Arc;
 use nativeview_abi::DragPayload;
 use nativeview_engine::drag::{DragPayloadContributor, DragPayloadRegistry};
 use nativeview_engine::ext::slot_registry::SlotRegistry;
-use nativeview_engine::InteractionTracker;
-use nativeview_engine::{LayoutRect, Viewport};
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, Scroll};
 
@@ -99,6 +98,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) gestures: nativeview_engine::ext::gesture::GestureArenas,
     /// Resolved live OS gesture settings (`set_gesture_settings`).
     pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
+    /// The installed gesture engine (`pointer::engine`); `None`: the core arenas alone.
+    pub(crate) gesture_engine: Option<Box<dyn pointer::GestureEngine>>,
     /// Opt-in core overlay scrollbar thumb drag (`SkiaBackend`, Windows D2D).
     pub(crate) overlay_scrollbars: bool,
     pub(crate) scrollbar_drag: Option<pointer::ScrollbarDrag>,
@@ -177,6 +178,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction_epoch: 1,
             gestures: Default::default(),
             gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
+            gesture_engine: None,
             overlay_scrollbars: false,
             scrollbar_drag: None,
             scroll: ScrollOffsets::default(),
@@ -406,6 +408,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction_epoch: self.interaction_epoch,
             gestures: self.gestures,
             gesture: self.gesture,
+            gesture_engine: self.gesture_engine,
             overlay_scrollbars: self.overlay_scrollbars,
             scrollbar_drag: None,
             scroll: self.scroll,

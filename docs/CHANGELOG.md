@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Composable Gestures Slice 0: Trackpad Input ABI, Gesture Event ABI & `GestureEngine` Seam (`packages/core/{abi,engine,layout,runtime,codegen,host-cxx,host-swift,host-java,host-dart,host-ts}`, `packages/backends/{skia,headless}`)
+
+Design: [docs/design/composable-gestures.md](./design/composable-gestures.md).
+
+- **ABI (`nativeview-abi`)**: `InteractionEvent::Magnify = 15` / `Rotate = 16` (raw OS trackpad samples `[x, y, delta, phase]`, `NvTrackpadPhase`), `NV_TABLE_GESTURE` with `GestureEventKind` (`NvGestureEvent`), `NvGesturePhase`, `NvPanExt` and `payload[0]` packing constants; builders `push_magnify_raw` / `push_rotate_raw` / `try_push_resolved_trackpad` / `try_push_gesture`; ingress validation (`InvalidTrackpad`, `InvalidGesture`) and typed `ValidatedEvent` accessors. `NvEvent` stays 64 bytes.
+- **Engine vocabulary (`nativeview_engine::ext::gesture`)**: `GestureState` (6-state FSM with finalize semantics), `PointerSample`, `TrackpadSample`, `Deadline` / `MultiDeadline` (the core long press now runs on the shared `Deadline`), `PointerArena::reject_kind`, `GestureArenas::keys`.
+- **Layout seam (`nativeview-layout`)**: `GestureEngine` + `GestureEngineCx` (requests: cancel scroll drags, cancel a long-press menu, take a pointer over; core takeovers reported back), `LaidOutScene::{set,clear}_gesture_engine`, `resolve_trackpad` / `apply_trackpad` / `TrackpadProbe` (focal-point hit test, modal barrier, targeted `Magnify` / `Rotate` for listeners). Without an engine the pointer path pays one `Option` check.
+- **Runtime & backends**: `RuntimeBuilder::gesture_engine`, `SurfaceRuntime::set_gesture_engine`, raw trackpad routing in `prepare_pointer_batch`; `SkiaBackend::{set_gesture_engine, resolve_trackpad}`; `HeadlessBackend::{set_gesture_engine, dispatch_trackpad, dispatch_touch, dispatch_magnify, dispatch_rotate, tick_gestures}`.
+- **Hosts**: raw trackpad push helpers in C++ (`push_trackpad_raw`, `HostSession::dispatch_{magnify,rotate}_raw`), Swift (`pushTrackpadRaw` / `pushMagnifyRaw` / `pushRotateRaw` + ingress mirror), Java (`trackpadRaw` / `magnifyRaw` / `rotateRaw`, in the golden `NV0V` frame), Dart (`RuntimeEvent.trackpadRaw` / `magnifyRaw` / `rotateRaw`), TypeScript (`pushTrackpadRaw` / `pushMagnifyRaw` / `pushRotateRaw` + ingress mirror in `runtime/ingress.ts`). The Swift ABI constants now include every core enum's discriminants.
+- **Tests**: ABI validation / builder / accessor unit tests, engine FSM / deadline / sample tests with a `CountingAlloc` guard, layout conformance for engine arbitration (scroll drag, long press, takeover, deadlines) and trackpad resolution with zero-allocation steady states, and host-package tests in every language.
+
+---
+
 ## Animation System Pillar 2B-core — Publish-Time Top-Layer Promotion & Clip Override (`packages/core/{abi,engine,layout,runtime,compositor}`, `packages/backends/skia`, `packages/modules/motion`)
 
 - **`OVERRIDE_TOP_LAYER_PROMOTE` (`NV_OVERRIDE_TOP_LAYER_PROMOTE = 1 << 12`)**: a frame hook can lift a node above ancestor `overflow` clips, stacking contexts, siblings, and open overlays for the duration of a flight, without reparenting it, touching `NodeStore`, or running layout.

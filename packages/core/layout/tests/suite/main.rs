@@ -18,7 +18,7 @@ mod changed_rects_parity;
 mod container;
 mod flex1d_zero_alloc;
 mod focus_traversal;
-mod gesture_arena;
+mod gesture;
 mod inspector_zero_alloc;
 mod layering;
 mod leaf_measure_hook;

@@ -319,6 +319,16 @@ pub fn is_dart_fallback(e: &AbiEnumDescriptor, v: &AbiEnumVariantDescriptor) -> 
     e.dart_fallback == Some(v.name)
 }
 
+/// C constant name of variant `v` of `e` (`NV_TRACKPAD_PHASE_BEGAN`).
+pub fn c_enum_const(e: &AbiEnumDescriptor, v: &AbiEnumVariantDescriptor) -> String {
+    format!("{}{}", c_enum_prefix(e), super::spell::screaming(v.name))
+}
+
+/// Whether any variant of `e` is negative (its constants need a signed type).
+pub fn enum_is_signed(e: &AbiEnumDescriptor) -> bool {
+    e.variants.iter().any(|v| v.value < 0)
+}
+
 /// [`c_enum_prefix`] without the `NV_` namespace (`NV_VAL_` -> `VAL_`).
 pub fn bare_enum_prefix(e: &AbiEnumDescriptor) -> String {
     let prefix = c_enum_prefix(e);

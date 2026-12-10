@@ -24,10 +24,13 @@
 //! both against the scene's own hit test (`SurfaceRuntime`); the Skia backend probes with its
 //! paint-accurate hit test. Zero heap allocations in steady state.
 
+mod arbitration;
+mod engine;
 mod geometry;
 mod gesture;
 mod resolve;
 mod scrollbar;
+mod trackpad;
 
 pub(crate) use scrollbar::ScrollbarDrag;
 use scrollbar::ScrollbarHit;
@@ -42,6 +45,8 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;
 use nativeview_tables::transform::Transform2D;
 
+pub use engine::{CoreArenaView, GestureEngine, GestureEngineCx};
+pub use trackpad::TrackpadProbe;
 pub use geometry::{SceneGeometry, SceneGeometryWithOverrides, SceneGeometryWithTransform};
 pub use nativeview_abi::runtime::PointerOutcomeFlags;
 

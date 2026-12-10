@@ -253,7 +253,12 @@ pub(super) fn validate_pointer_event(
         .flatten()
         .filter(|&k| is_pointer_kind(k));
     let Some(kind) = kind else {
-        return if raw || ext {
+        // Raw trackpad samples are checked by `validate_gesture_event`.
+        let trackpad = (ev.table == NV_TABLE_INTERACTION)
+            .then(|| InteractionEvent::from_event_id(ev.event))
+            .flatten()
+            .is_some_and(super::is_trackpad_kind);
+        return if (raw && !trackpad) || ext {
             Err(EventValidationError::InvalidPointer { index })
         } else {
             Ok(())

@@ -3,8 +3,8 @@
 
 use nativeview_abi::{EventBatchBuf, EventSet, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_layout::{
-    ForegroundLeafHitHook, LaidOutScene, PointerHitTest, PointerProbe, PointerResolution,
-    ResolvedOverlay, StoreLayoutEngine,
+    ForegroundLeafHitHook, GestureEngine, LaidOutScene, PointerHitTest, PointerProbe, PointerResolution,
+    ResolvedOverlay, StoreLayoutEngine, TrackpadProbe,
 };
 use nativeview_store::NodeStore;
 
@@ -225,6 +225,29 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if r.scrolled { self.sync_scroll_physics_nodes(store, false); }
         if r.changed { let _ = self.apply_interaction_change(store, r.relayout); }
         Some(r)
+    }
+
+    /// Resolves raw trackpad sample `ev` (`Magnify` / `Rotate`) through the core trackpad stage
+    /// ([`nativeview_layout::LaidOutScene::apply_trackpad`]) against this backend's paint-accurate
+    /// hit test, appending the gesture and targeted events to `out`.
+    pub fn resolve_trackpad(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        let probe = TrackpadProbe::new(self.layout_tree.scene(), store, ev, &*self)?;
+        let r = self.layout_tree.scene_mut().apply_trackpad(store, ev, &probe, EventSet::EMPTY, out);
+        if r.scrolled { self.sync_scroll_physics_nodes(store, false); }
+        if r.changed { let _ = self.apply_interaction_change(store, r.relayout); }
+        Some(r)
+    }
+
+    /// Installs a gesture engine fed every raw pointer and trackpad sample
+    /// ([`nativeview_layout::LaidOutScene::set_gesture_engine`]).
+    #[inline]
+    pub fn set_gesture_engine(&mut self, engine: Box<dyn GestureEngine>) {
+        self.layout_tree.scene_mut().set_gesture_engine(engine);
     }
 
     /// [`Self::resolve_pointer`] of a [`nativeview_layout::with_mouse_sample`] mouse sample

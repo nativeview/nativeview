@@ -82,6 +82,19 @@ pub enum EventValidationError {
         /// Zero-based event index in the batch.
         index: usize,
     },
+    /// Malformed `Magnify` / `Rotate` trackpad sample (non-finite position or delta, a
+    /// non-positive magnify scale, an unknown phase, reserved words, byte framing, or a targeted
+    /// `RAW_POINTER` sample).
+    InvalidTrackpad {
+        /// Zero-based event index in the batch.
+        index: usize,
+    },
+    /// Malformed `nv.gesture` event (unknown kind or phase, non-finite focal point, or bytes
+    /// other than one valid `NvPanExt` on a `Pan` / any bytes on a `Custom`).
+    InvalidGesture {
+        /// Zero-based event index in the batch.
+        index: usize,
+    },
     /// Malformed `POINTER_EXT` record (length, range, finiteness, or clashing byte framing).
     InvalidPointerExt {
         /// Zero-based event index in the batch.
@@ -212,6 +225,7 @@ pub(crate) fn validate_one_event(
         return Err(EventValidationError::InvalidTargetLocalNorm { index });
     }
     super::pointer::validate_pointer_event(index, &ev, slice)?;
+    super::gesture::validate_gesture_event(index, &ev, slice)?;
     if has_utf8 && core::str::from_utf8(slice).is_err() {
         return Err(EventValidationError::InvalidUtf8 { index });
     }

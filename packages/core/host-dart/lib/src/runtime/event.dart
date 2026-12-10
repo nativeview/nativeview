@@ -29,6 +29,8 @@ final class RuntimeEvent {
     this.pointerType = 0,
     this.isPrimary = false,
     this.pointerExt,
+    this.delta = 0,
+    this.trackpadPhase,
     this.keyCode = 0,
     this.key = '',
     this.code = '',
@@ -176,6 +178,57 @@ final class RuntimeEvent {
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
+
+  /// An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`) the core hit-tests
+  /// at its focal point: [kind] is `magnify` ([delta] = scale multiplier, `> 0`, `1` = no change) or
+  /// `rotate` ([delta] = clockwise radians); only [modifiers] are kept. `null` for a sample ingress
+  /// would reject (non-finite values, a non-positive scale, another kind).
+  static RuntimeEvent? trackpadRaw(
+    NvInteractionEvent kind,
+    double x,
+    double y,
+    double delta,
+    NvTrackpadPhase phase, {
+    int modifiers = 0,
+    int surfaceId = 0,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) {
+    // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
+    final f = Float32List.fromList([x, y, delta]);
+    final magnify = kind == NvInteractionEvent.magnify;
+    if ((!magnify && kind != NvInteractionEvent.rotate) ||
+        !f[0].isFinite ||
+        !f[1].isFinite ||
+        !f[2].isFinite ||
+        (magnify && !(f[2] > 0))) {
+      return null;
+    }
+    return RuntimeEvent(
+      table: nvTableInteraction,
+      event: kind.code,
+      surfaceId: surfaceId,
+      x: x,
+      y: y,
+      delta: delta,
+      trackpadPhase: phase,
+      flags: (modifiers & _modMask) | nvEventFlagRawPointer,
+      timestampUs: timestampUs,
+      timestamp: timestamp,
+    );
+  }
+
+  /// [trackpadRaw] of a pinch sample ([scale]: multiplier, `> 0`).
+  static RuntimeEvent? magnifyRaw(double x, double y, double scale, NvTrackpadPhase phase,
+          {int modifiers = 0, int surfaceId = 0, int timestampUs = 0, Key64? timestamp}) =>
+      trackpadRaw(NvInteractionEvent.magnify, x, y, scale, phase,
+          modifiers: modifiers, surfaceId: surfaceId, timestampUs: timestampUs, timestamp: timestamp);
+
+  /// [trackpadRaw] of a rotation sample ([radians]: clockwise).
+  static RuntimeEvent? rotateRaw(double x, double y, double radians, NvTrackpadPhase phase,
+          {int modifiers = 0, int surfaceId = 0, int timestampUs = 0, Key64? timestamp}) =>
+      trackpadRaw(NvInteractionEvent.rotate, x, y, radians, phase,
+          modifiers: modifiers, surfaceId: surfaceId, timestampUs: timestampUs, timestamp: timestamp);
 
   const RuntimeEvent.wheel(
     int nodeId,
@@ -358,6 +411,10 @@ final class RuntimeEvent {
   final bool isPrimary;
   /// Pen / touch properties (`POINTER_EXT`), when present.
   final PointerExt? pointerExt;
+  /// `magnify`: scale multiplier (`> 0`); `rotate`: clockwise radians (`payload[2]`).
+  final double delta;
+  /// The OS gesture phase of a `magnify` / `rotate` sample (`payload[3]`).
+  final NvTrackpadPhase? trackpadPhase;
   final int keyCode;
   final String key;
   final String code;
