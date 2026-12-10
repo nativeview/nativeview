@@ -1,6 +1,6 @@
 //! Configuration and column-sizing types for [`super::GridLayout`].
 
-use crate::layout::{Axis, Direction, PositioningMode};
+use crate::layout::{Axis, InlineDirection, PositioningMode, resolve_column_count};
 use crate::px::Px16;
 
 /// Upper bound on active column tracks (`u16::MAX - 1`), reserving `u16::MAX` as an unpinned
@@ -76,7 +76,7 @@ pub struct GridLayoutConfig {
     /// Primary scroll axis (`Vertical` or `Horizontal`).
     pub axis: Axis,
     /// Inline direction (`Ltr` or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
     /// Placement strategy (`PositionedCanvas` default or `FlowSpacers`).
     pub positioning: PositioningMode,
     /// Fixed or responsive column specification.
@@ -99,7 +99,7 @@ impl Default for GridLayoutConfig {
     fn default() -> Self {
         Self {
             axis: Axis::Vertical,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
             positioning: PositioningMode::PositionedCanvas,
             columns: GridColumns::Fixed(2),
             main_gap_px16: Px16::ZERO,
@@ -109,5 +109,19 @@ impl Default for GridLayoutConfig {
             cross_padding_start_px16: Px16::ZERO,
             cross_padding_end_px16: Px16::ZERO,
         }
+    }
+}
+
+impl GridLayoutConfig {
+    /// Resolves the active column count (`>= 1`) for `viewport_cross_px16`.
+    #[inline]
+    pub fn resolve_columns(&self, viewport_cross_px16: Px16) -> usize {
+        resolve_column_count(
+            self.columns,
+            viewport_cross_px16,
+            self.cross_padding_start_px16,
+            self.cross_padding_end_px16,
+            self.cross_gap_px16,
+        )
     }
 }

@@ -1,7 +1,7 @@
 //! Unit tests for `GridLayout` and `MasonryLayout`.
 
 use nativeview_virtual_list::{
-    Axis, Direction, GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey,
+    Axis, InlineDirection, GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey,
     ItemLoadState, ItemSpanProvider, ItemType, MasonryLayout, MasonryLayoutConfig,
     MasonryPlacement, NavDirection, PositioningMode, Px16, Px16Sum, SizeModel, ViewportGeometry,
     VirtualLayout,
@@ -65,7 +65,7 @@ fn grid_spans_variable_row_heights_ragged_tail_and_rtl() {
     let mut grid = GridLayout::synced(
         GridLayoutConfig {
             axis: Axis::Vertical,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
             columns: GridColumns::Fixed(3),
             main_gap_px16: Px16::from_px_u32(10),
             cross_gap_px16: Px16::from_px_u32(10),
@@ -140,7 +140,7 @@ fn grid_spans_variable_row_heights_ragged_tail_and_rtl() {
 
     // RTL cross-axis mirroring & navigation.
     let mut rtl_cfg = grid.config();
-    rtl_cfg.direction = Direction::Rtl;
+    rtl_cfg.direction = InlineDirection::Rtl;
     grid.set_config(rtl_cfg, &sizes);
     let f3 = grid
         .item_frame(3, &sizes, &catalog, Px16::from_px_u32(320))
@@ -163,7 +163,7 @@ fn grid_horizontal_autofit_resize_anchor_and_navigation() {
     let mut grid = GridLayout::synced(
         GridLayoutConfig {
             axis: Axis::Horizontal,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
             columns: GridColumns::AutoFit {
                 min_item_width_px: 100.0,
                 max_columns: Some(4),

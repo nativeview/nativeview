@@ -17,7 +17,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
-    Axis, CellCoord, CellPin, Direction, Grid2DControllerConfig, GridColumns, GridLayoutConfig,
+    Axis, CellCoord, CellPin, InlineDirection, Grid2DControllerConfig, GridColumns, GridLayoutConfig,
     ItemKey, LifecycleMode, MasonryLayoutConfig, MasonryPlacement, NavDirection, OverscanConfig,
     Px16, RecyclePoolConfig, RecycledSlot, ScrollAlign, Sliver, SliverController,
     SliverControllerConfig, SliverScrollView, StickyMode, VirtualGrid, VirtualGrid2D,
@@ -117,7 +117,7 @@ fn virtual_grid_positioned_canvas_clears_virtual_top_spacer_and_mirrors_rtl_colu
             },
             GridLayoutConfig {
                 columns: GridColumns::Fixed(3),
-                direction: Direction::Rtl,
+                direction: InlineDirection::Rtl,
                 cross_gap_px16: Px16::from_px_u32(10),
                 ..GridLayoutConfig::default()
             },

@@ -2,7 +2,7 @@
 
 use crate::anchor::{ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, Direction, ItemCatalog};
+use crate::layout::{Axis, InlineDirection, ItemCatalog};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
@@ -133,7 +133,7 @@ impl VirtualListController {
                 0.0
             };
             let signed_px = if eng.layout.axis() == Axis::Horizontal
-                && eng.layout.direction() == Direction::Rtl
+                && eng.layout.direction() == InlineDirection::Rtl
             {
                 -raw_px
             } else {

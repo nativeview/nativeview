@@ -8,6 +8,13 @@ use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{GridColumns, MasonryPlacement, VirtualLayout};
 use crate::view::sliver::descriptors::{Sliver, SliverBlueprint, SliverRenderSpec};
 
+#[inline]
+fn col_span_callback(
+    f: impl Fn(usize, usize) -> usize + 'static,
+) -> Option<Callback<(usize, usize), usize>> {
+    Some(Callback::new(move |(i, cols)| f(i, cols)))
+}
+
 /// Fluent builder for a [`crate::SliverKind::Linear`] sliver.
 pub struct SliverListBuilder {
     pub(crate) key: ItemKey,
@@ -156,7 +163,7 @@ impl SliverGridBuilder {
 
     /// Sets a per-item column span resolver `(index, active_columns) -> span`.
     pub fn get_col_span(mut self, f: impl Fn(usize, usize) -> usize + 'static) -> Self {
-        self.get_col_span = Some(Callback::new(move |(i, cols)| f(i, cols)));
+        self.get_col_span = col_span_callback(f);
         self
     }
 
@@ -275,7 +282,7 @@ impl SliverMasonryBuilder {
 
     /// Sets a per-item column span resolver `(index, active_columns) -> span`.
     pub fn get_col_span(mut self, f: impl Fn(usize, usize) -> usize + 'static) -> Self {
-        self.get_col_span = Some(Callback::new(move |(i, cols)| f(i, cols)));
+        self.get_col_span = col_span_callback(f);
         self
     }
 

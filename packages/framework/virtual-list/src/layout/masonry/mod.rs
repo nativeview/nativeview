@@ -9,6 +9,7 @@ pub use types::{MasonryItemRect, MasonryLayoutConfig, MasonryPlacement};
 
 use crate::layout::grid::types::MAX_GRID_COLUMNS;
 use crate::layout::grid::{GridColumns, ItemSpanProvider};
+use crate::layout::init_synced_multi_column;
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
 
@@ -97,10 +98,7 @@ impl MasonryLayout {
 
     /// Creates a [`MasonryLayout`] and lays out all items in `sizes` for `viewport_cross_px16`.
     pub fn synced(config: MasonryLayoutConfig, sizes: &SizeModel, viewport_cross_px16: Px16) -> Self {
-        let mut layout = Self::new(config);
-        layout.active_columns = layout.resolve_columns(viewport_cross_px16);
-        layout.sync(sizes);
-        layout
+        init_synced_multi_column(Self::new(config), sizes, viewport_cross_px16)
     }
 
     /// Active layout configuration.
@@ -142,12 +140,7 @@ impl MasonryLayout {
     /// Resolves column count for `viewport_cross_px16`.
     #[inline]
     pub fn resolve_columns(&self, viewport_cross_px16: Px16) -> usize {
-        let avail = viewport_cross_px16
-            .saturating_sub(self.config.cross_padding_start_px16)
-            .saturating_sub(self.config.cross_padding_end_px16);
-        self.config
-            .columns
-            .columns_for_width(avail, self.config.cross_gap_px16)
+        self.config.resolve_columns(viewport_cross_px16)
     }
 
     /// O(1) lookup of an item's cached placement rectangle.
@@ -284,12 +277,12 @@ impl MasonryLayout {
             self.raw_spans.truncate(new_len);
         }
         let mut pins = vec![u16::MAX; new_len];
-        for old_i in 0..old_len {
+        for (old_i, placed) in self.placements.iter().enumerate().take(old_len) {
             if let Some(new_i) = old_i.checked_add(count)
                 && new_i < new_len
-                && self.placements[old_i].col_span > 0
+                && placed.col_span > 0
             {
-                pins[new_i] = self.placements[old_i].col_start;
+                pins[new_i] = placed.col_start;
             }
         }
         self.pinned_cols = pins;

@@ -21,17 +21,13 @@ use nativeview_view::{
     table_effect,
 };
 
-use crate::layout::{Axis, CellCoord, CellPin, Direction, NavDirection, ScrollAlign};
+use crate::layout::{Axis, CellCoord, CellPin, InlineDirection, NavDirection, ScrollAlign};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
 use crate::view::grid2d::cells::{CellRenderContext, build_cell_band, build_frozen_overlays};
 use crate::view::grid2d::engine::CellBand;
+use crate::view::pos_finite;
 use crate::view::rows::key_to_nav_direction;
-
-#[inline]
-fn pos_finite(v: Option<f32>) -> Option<f32> {
-    v.filter(|x| x.is_finite() && *x > 0.0)
-}
 
 /// Headless dual-axis X×Y virtualized 2D grid component backed by [`crate::Grid2DLayout`].
 ///
@@ -92,7 +88,7 @@ pub fn VirtualGrid2D(
     overscan_cols: usize,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
-    direction: Direction,
+    direction: InlineDirection,
     /// Auto-measure row heights from mounted cell `.on_layout` feedback (default `false`).
     #[prop(default)]
     auto_measure_rows: bool,
@@ -293,7 +289,7 @@ pub fn VirtualGrid2D(
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .overflow_anchor(OverflowAnchor::None);
-            if eff_dir == Direction::Rtl {
+            if eff_dir == InlineDirection::Rtl {
                 s = s.direction(LayoutDirection::Rtl);
             }
             s
@@ -307,8 +303,8 @@ pub fn VirtualGrid2D(
         .on_scroll(move |cx| {
             let ev = cx.event();
             let x = match eff_dir {
-                Direction::Ltr => f64::from(ev.x()),
-                Direction::Rtl => -f64::from(ev.x()),
+                InlineDirection::Ltr => f64::from(ev.x()),
+                InlineDirection::Rtl => -f64::from(ev.x()),
             };
             ctrl.on_host_scroll(x, f64::from(ev.y()));
         })

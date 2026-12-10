@@ -15,7 +15,7 @@ use nativeview_view::{
 };
 
 use crate::anchor::{RevealPhase, UserScrollState};
-use crate::layout::{Axis, Direction, NavDirection, PositioningMode, ScrollAlign};
+use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode, ScrollAlign};
 use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::controller::VirtualListController;
@@ -51,19 +51,14 @@ pub(crate) struct VirtualScrollMountArgs {
 }
 
 #[inline]
-fn positive_finite(v: Option<f32>) -> Option<f32> {
-    v.filter(|x| x.is_finite() && *x > 0.0)
-}
-
-#[inline]
 fn apply_viewport_overrides(
     ctrl: VirtualListController,
     axis: Axis,
     main_ov: Option<f32>,
     cross_ov: Option<f32>,
 ) {
-    let main = positive_finite(main_ov).unwrap_or(0.0);
-    let cross = positive_finite(cross_ov).unwrap_or(0.0);
+    let main = crate::view::pos_finite(main_ov).unwrap_or(0.0);
+    let cross = crate::view::pos_finite(cross_ov).unwrap_or(0.0);
     if main > 0.0 || cross > 0.0 {
         match axis {
             Axis::Vertical => ctrl.on_viewport_layout(cross, main, 0),
@@ -279,8 +274,8 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
         ))
         .with(args.with)
         .style(move || {
-            let vp_ov = positive_finite(viewport_override.get());
-            let cross_ov = positive_finite(viewport_cross_override.get());
+            let vp_ov = crate::view::pos_finite(viewport_override.get());
+            let cross_ov = crate::view::pos_finite(viewport_cross_override.get());
             let reveal = signals.reveal_phase.get();
             let mut base = match eff_axis {
                 Axis::Vertical => {
@@ -304,7 +299,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
                     }
                 }
             };
-            if eff_direction == Direction::Rtl {
+            if eff_direction == InlineDirection::Rtl {
                 base = base.direction(LayoutDirection::Rtl);
             }
             let merged = nv_style.with(|extra| base.merge_opt(extra.as_ref()));
@@ -319,13 +314,13 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             let ev = cx.event();
             let now_ms = ev.timestamp().0 / 1_000;
             let (mut w, mut h) = (ev.width(), ev.height());
-            if let Some(vp) = positive_finite(untrack(|| viewport_override.get())) {
+            if let Some(vp) = crate::view::pos_finite(untrack(|| viewport_override.get())) {
                 match eff_axis {
                     Axis::Vertical => h = vp,
                     Axis::Horizontal => w = vp,
                 }
             }
-            if let Some(cp) = positive_finite(untrack(|| viewport_cross_override.get())) {
+            if let Some(cp) = crate::view::pos_finite(untrack(|| viewport_cross_override.get())) {
                 match eff_axis {
                     Axis::Vertical => w = cp,
                     Axis::Horizontal => h = cp,
@@ -391,8 +386,8 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
     }
     wrapper
         .style(move || {
-            let vp_ov = positive_finite(viewport_override.get());
-            let cross_ov = positive_finite(viewport_cross_override.get());
+            let vp_ov = crate::view::pos_finite(viewport_override.get());
+            let cross_ov = crate::view::pos_finite(viewport_cross_override.get());
             let base = TypedStyle::new()
                 .position(Position::Relative)
                 .overflow(Overflow::Hidden);

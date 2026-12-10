@@ -21,7 +21,7 @@ use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Interaction, Layout, PointerEvents, Scroll, Transform, Visual};
 use nativeview_view::{IntoAnyView, Node, ReactiveSurface, Text, View};
 use nativeview_virtual_list::{
-    AnchorConfig, Axis, Direction, InitialAnchor, ItemKey, ItemLoadState, ItemType, LifecycleMode,
+    AnchorConfig, Axis, InlineDirection, InitialAnchor, ItemKey, ItemLoadState, ItemType, LifecycleMode,
     OverscanConfig, PositioningMode, Px16, RecyclePoolConfig, RecycledSlot, RevealPhase,
     StickToEndConfig, StickyHeaderPlacement, StickyMode, UserScrollState, VirtualList,
     VirtualListController, VirtualListControllerConfig, sticky_specs_from_indices,
@@ -573,7 +573,7 @@ fn rtl_compressed_positioned_canvas_and_recycled_fallback_plus_pooled_item_type(
             item_count: 10_000,
             fixed_item_size: Some(50.0), // 500k logical > 100k visual cap
             axis: Axis::Horizontal,
-            direction: Direction::Rtl,
+            direction: InlineDirection::Rtl,
             positioning: PositioningMode::PositionedCanvas,
             enable_web_coord_compression: true,
             web_max_safe_scroll_px: 100_000,

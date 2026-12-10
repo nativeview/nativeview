@@ -5,7 +5,7 @@ use core::ops::Range;
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, untrack};
 
 use crate::layout::{
-    CellCoord, CellPin, Direction, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
+    CellCoord, CellPin, InlineDirection, Grid2DConfig, NavDirection, PlacedCell, ScrollAlign,
 };
 use crate::px::{Px16, Px16Sum};
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
@@ -43,7 +43,7 @@ pub struct Grid2DControllerConfig {
     /// Extra scrollable columns mounted before and after the visible band (default `2`).
     pub overscan_cols: usize,
     /// Inline layout direction (`Ltr` default or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
 }
 
 impl Default for Grid2DControllerConfig {
@@ -63,7 +63,7 @@ impl Default for Grid2DControllerConfig {
             frozen_cols: 0,
             overscan_rows: 2,
             overscan_cols: 2,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
         }
     }
 }
@@ -367,7 +367,7 @@ impl VirtualGrid2DController {
         self.signals
     }
 
-    pub(crate) fn direction(self) -> Direction {
+    pub(crate) fn direction(self) -> InlineDirection {
         self.engine.with(|eng| eng.layout.config().direction)
     }
 

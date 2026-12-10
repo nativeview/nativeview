@@ -32,3 +32,26 @@ pub use sliver::{
     SliverListBuilder, SliverMasonryBuilder, SliverScrollView,
 };
 pub use sticky::sticky_specs_from_indices;
+
+use nativeview_reactive::{LocalSignal, untrack};
+
+/// Filters an optional `f32` dimension to strictly positive, finite values.
+#[inline]
+pub(crate) fn pos_finite(v: Option<f32>) -> Option<f32> {
+    v.filter(|x| x.is_finite() && *x > 0.0)
+}
+
+/// Replaces `sig`'s vector contents in place only when `next` differs, preserving capacity.
+#[inline]
+pub(crate) fn sync_signal_vec<T: Copy + PartialEq + 'static>(
+    sig: LocalSignal<Vec<T>>,
+    next: &[T],
+) {
+    let changed = untrack(|| sig.with(|cur| cur.as_slice() != next));
+    if changed {
+        sig.with_mut(|cur| {
+            cur.clear();
+            cur.extend_from_slice(next);
+        });
+    }
+}

@@ -40,7 +40,7 @@ impl Axis {
 
 /// Inline layout direction (relevant for horizontal lists and multi-column grids).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Direction {
+pub enum InlineDirection {
     /// Left-to-right.
     #[default]
     Ltr,
@@ -237,17 +237,17 @@ impl PlacedItem {
 
     /// Physical main-axis coordinate for [`PositioningMode::PositionedCanvas`] hosts.
     ///
-    /// For [`Axis::Horizontal`] with [`Direction::Rtl`], mirrors the logical offset inside
+    /// For [`Axis::Horizontal`] with [`InlineDirection::Rtl`], mirrors the logical offset inside
     /// `total_extent_px16` so index `0` sits at the right edge.
     #[inline(always)]
     pub const fn visual_main_offset(
         &self,
         total_extent_px16: Px16Sum,
         axis: Axis,
-        direction: Direction,
+        direction: InlineDirection,
     ) -> Px16Sum {
         match (axis, direction) {
-            (Axis::Horizontal, Direction::Rtl) => total_extent_px16
+            (Axis::Horizontal, InlineDirection::Rtl) => total_extent_px16
                 .saturating_sub(self.main_offset_px16)
                 .saturating_sub_px16(self.main_size_px16),
             _ => self.main_offset_px16,
@@ -281,12 +281,29 @@ impl VisibleWindow {
     /// Returns `true` if exact fixed-point conservation holds.
     #[inline(always)]
     pub const fn is_conserved(&self) -> bool {
-        self.leading_spacer_px16
-            .raw()
-            .saturating_add(self.rendered_extent_px16.raw())
-            .saturating_add(self.trailing_spacer_px16.raw())
-            == self.total_extent_px16.raw()
+        extent_is_conserved(
+            self.leading_spacer_px16,
+            self.rendered_extent_px16,
+            self.trailing_spacer_px16,
+            self.total_extent_px16,
+        )
     }
+}
+
+/// Checks exact `u64` fixed-point conservation:
+/// `leading + rendered + trailing == total`.
+#[inline(always)]
+pub(crate) const fn extent_is_conserved(
+    leading: Px16Sum,
+    rendered: Px16Sum,
+    trailing: Px16Sum,
+    total: Px16Sum,
+) -> bool {
+    leading
+        .raw()
+        .saturating_add(rendered.raw())
+        .saturating_add(trailing.raw())
+        == total.raw()
 }
 
 /// Pluggable layout strategy for virtualized lists, grids, masonry, and custom containers.
@@ -295,7 +312,7 @@ pub trait VirtualLayout {
     fn axis(&self) -> Axis;
 
     /// Inline direction (`Ltr` or `Rtl`).
-    fn direction(&self) -> Direction;
+    fn direction(&self) -> InlineDirection;
 
     /// Host placement mode (`FlowSpacers` or `PositionedCanvas`).
     fn positioning(&self) -> PositioningMode;
@@ -470,7 +487,7 @@ pub(crate) fn track_cross_rect(
     pad_start_px16: Px16,
     pad_end_px16: Px16,
     axis: Axis,
-    direction: Direction,
+    direction: InlineDirection,
 ) -> (Px16, Px16) {
     let cols = columns.max(1);
     let span = col_span.clamp(1, cols);
@@ -490,7 +507,7 @@ pub(crate) fn track_cross_rect(
         .saturating_add(((span - 1) as u64).saturating_mul(gap_raw));
 
     let (visual_col, leading_pad) = match (axis, direction) {
-        (Axis::Vertical, Direction::Rtl) => (cols - (start + span), pad_end_px16),
+        (Axis::Vertical, InlineDirection::Rtl) => (cols - (start + span), pad_end_px16),
         _ => (start, pad_start_px16),
     };
 
@@ -501,4 +518,83 @@ pub(crate) fn track_cross_rect(
         Px16Sum(offset_raw).saturating_to_px16(),
         Px16Sum(size_raw).saturating_to_px16(),
     )
+}
+
+/// Resolves the active column count for `viewport_cross_px16` after subtracting cross-axis
+/// padding and accounting for `cross_gap_px16`.
+#[inline]
+pub(crate) fn resolve_column_count(
+    columns: GridColumns,
+    viewport_cross_px16: Px16,
+    cross_padding_start_px16: Px16,
+    cross_padding_end_px16: Px16,
+    cross_gap_px16: Px16,
+) -> usize {
+    let avail = viewport_cross_px16
+        .saturating_sub(cross_padding_start_px16)
+        .saturating_sub(cross_padding_end_px16);
+    columns.columns_for_width(avail, cross_gap_px16)
+}
+
+/// Internal contract shared by multi-column virtual layouts (`GridLayout`, `MasonryLayout`) for
+/// initial column synchronization and anchor-preserving cross-axis resizes.
+pub(crate) trait MultiColumnSync {
+    fn active_columns_val(&self) -> usize;
+    fn set_active_columns_val(&mut self, cols: usize);
+    fn resolve_columns_for(&self, viewport_cross_px16: Px16) -> usize;
+    fn sync_to_sizes(&mut self, sizes: &SizeModel);
+    fn set_columns_for_viewport(&mut self, viewport_cross_px16: Px16, sizes: &SizeModel) -> bool;
+    fn resize_cross_axis_anchored(
+        &mut self,
+        new_cross_px16: Px16,
+        sizes: &SizeModel,
+        anchor_index: usize,
+        anchor_edge_offset_px16: i64,
+        viewport_main_px16: Px16,
+    ) -> Option<Px16Sum>;
+}
+
+/// Synchronizes a freshly constructed multi-column layout with `sizes` and `viewport_cross_px16`.
+#[inline]
+pub(crate) fn init_synced_multi_column<L: MultiColumnSync>(
+    mut layout: L,
+    sizes: &SizeModel,
+    viewport_cross_px16: Px16,
+) -> L {
+    let cols = layout.resolve_columns_for(viewport_cross_px16);
+    layout.set_active_columns_val(cols);
+    layout.sync_to_sizes(sizes);
+    layout
+}
+
+/// Shared [`VirtualLayout::on_cross_axis_resize`] dispatch for multi-column layouts.
+#[inline]
+pub(crate) fn handle_multi_column_cross_resize<L: MultiColumnSync>(
+    layout: &mut L,
+    new_cross_px16: Px16,
+    sizes: &SizeModel,
+    anchor_index: Option<usize>,
+    anchor_edge_offset_px16: i64,
+    viewport_main_px16: Px16,
+) -> (bool, Option<Px16Sum>) {
+    let prev_cols = layout.active_columns_val();
+    match anchor_index {
+        Some(idx) => {
+            let preserved = layout.resize_cross_axis_anchored(
+                new_cross_px16,
+                sizes,
+                idx,
+                anchor_edge_offset_px16,
+                viewport_main_px16,
+            );
+            (
+                layout.active_columns_val() != prev_cols || preserved.is_some(),
+                preserved,
+            )
+        }
+        None => {
+            let changed = layout.set_columns_for_viewport(new_cross_px16, sizes);
+            (changed, None)
+        }
+    }
 }

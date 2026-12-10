@@ -12,7 +12,7 @@ use nativeview_tables::tables::{Display, Position};
 use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, table_effect};
 
 use crate::estimator::ItemType;
-use crate::layout::{Axis, Direction, NavDirection, PositioningMode};
+use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
 use crate::view::aria::{AriaConfig, build_item_aria_modifiers};
@@ -338,7 +338,7 @@ pub(crate) fn build_recycled_slots(
 pub(crate) fn build_flow_spacers_body(
     ctrl: VirtualListController,
     axis: Axis,
-    direction: Direction,
+    direction: InlineDirection,
     gap: f32,
     rows_view: AnyView,
     base_id: Option<&str>,
@@ -370,7 +370,7 @@ pub(crate) fn build_flow_spacers_body(
     if gap.is_finite() && gap > 0.0 {
         items_style = items_style.gap(gap);
     }
-    if direction == Direction::Rtl {
+    if direction == InlineDirection::Rtl {
         items_style = items_style.direction(LayoutDirection::Rtl);
     }
     items_box = items_box.style(items_style).child(rows_view);

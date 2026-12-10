@@ -5,7 +5,7 @@ use nativeview_view::AnyView;
 
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{
-    Axis, Direction, GridColumns, GridLayout, GridLayoutConfig, LinearLayout, LinearLayoutConfig,
+    Axis, InlineDirection, GridColumns, GridLayout, GridLayoutConfig, LinearLayout, LinearLayoutConfig,
     MasonryLayout, MasonryLayoutConfig, MasonryPlacement, PositioningMode, VirtualLayout,
 };
 use crate::px::Px16;
@@ -263,7 +263,7 @@ impl Sliver {
     pub(crate) fn into_kind_and_meta(
         self,
         axis: Axis,
-        direction: Direction,
+        direction: InlineDirection,
         viewport_cross_px16: Px16,
     ) -> (ItemKey, SliverKind, Option<usize>, SliverRenderSpec) {
         let key = self.key;

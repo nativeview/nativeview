@@ -175,11 +175,12 @@ impl SliverSlice {
     /// Returns `true` when exact fixed-point conservation holds.
     #[inline(always)]
     pub const fn is_conserved(&self) -> bool {
-        self.leading_spacer_px16
-            .raw()
-            .saturating_add(self.rendered_extent_px16.raw())
-            .saturating_add(self.trailing_spacer_px16.raw())
-            == self.total_extent_px16.raw()
+        crate::layout::extent_is_conserved(
+            self.leading_spacer_px16,
+            self.rendered_extent_px16,
+            self.trailing_spacer_px16,
+            self.total_extent_px16,
+        )
     }
 }
 

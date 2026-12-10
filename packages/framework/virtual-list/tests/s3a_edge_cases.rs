@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use nativeview_virtual_list::{
-    Axis, CellCoord, CellPin, DefaultSliverCatalogs, Direction, Grid2DConfig, Grid2DLayout,
+    Axis, CellCoord, CellPin, DefaultSliverCatalogs, InlineDirection, Grid2DConfig, Grid2DLayout,
     GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey, ItemLoadState, ItemType,
     LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig, MasonryPlacement,
     NavDirection, PlacedCell, Px16, Px16Sum, ScrollAlign, SizeModel, SliverCoordinator,
@@ -96,7 +96,7 @@ fn grid_hostile_inputs_spans_rtl_padding_and_paging() {
     let mut grid = GridLayout::synced(
         GridLayoutConfig {
             columns: GridColumns::Fixed(3),
-            direction: Direction::Rtl,
+            direction: InlineDirection::Rtl,
             cross_gap_px16: Px16::from_px_u32(10),
             cross_padding_start_px16: Px16::from_px_u32(12),
             cross_padding_end_px16: Px16::from_px_u32(28),

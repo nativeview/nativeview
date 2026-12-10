@@ -2,8 +2,9 @@
 
 use crate::layout::grid::{GridLayout, ItemSpanProvider};
 use crate::layout::{
-    Axis, Direction, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
-    ViewportGeometry, VirtualLayout, VisibleWindow, align_range_target, track_cross_rect,
+    Axis, InlineDirection, ItemCatalog, MultiColumnSync, NavDirection, PlacedItem, PositioningMode,
+    ScrollAlign, ViewportGeometry, VirtualLayout, VisibleWindow, align_range_target,
+    handle_multi_column_cross_resize, track_cross_rect,
 };
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
@@ -15,7 +16,7 @@ impl VirtualLayout for GridLayout {
     }
 
     #[inline(always)]
-    fn direction(&self) -> Direction {
+    fn direction(&self) -> InlineDirection {
         self.config.direction
     }
 
@@ -302,16 +303,16 @@ impl VirtualLayout for GridLayout {
                 Axis::Horizontal => GridMove::NextInRow,
             },
             NavDirection::Left => match (self.config.axis, self.config.direction) {
-                (Axis::Vertical, Direction::Ltr) => GridMove::PrevInRow,
-                (Axis::Vertical, Direction::Rtl) => GridMove::NextInRow,
-                (Axis::Horizontal, Direction::Ltr) => GridMove::PrevRow,
-                (Axis::Horizontal, Direction::Rtl) => GridMove::NextRow,
+                (Axis::Vertical, InlineDirection::Ltr) => GridMove::PrevInRow,
+                (Axis::Vertical, InlineDirection::Rtl) => GridMove::NextInRow,
+                (Axis::Horizontal, InlineDirection::Ltr) => GridMove::PrevRow,
+                (Axis::Horizontal, InlineDirection::Rtl) => GridMove::NextRow,
             },
             NavDirection::Right => match (self.config.axis, self.config.direction) {
-                (Axis::Vertical, Direction::Ltr) => GridMove::NextInRow,
-                (Axis::Vertical, Direction::Rtl) => GridMove::PrevInRow,
-                (Axis::Horizontal, Direction::Ltr) => GridMove::NextRow,
-                (Axis::Horizontal, Direction::Rtl) => GridMove::PrevRow,
+                (Axis::Vertical, InlineDirection::Ltr) => GridMove::NextInRow,
+                (Axis::Vertical, InlineDirection::Rtl) => GridMove::PrevInRow,
+                (Axis::Horizontal, InlineDirection::Ltr) => GridMove::NextRow,
+                (Axis::Horizontal, InlineDirection::Rtl) => GridMove::PrevRow,
             },
         };
 
@@ -380,26 +381,14 @@ impl VirtualLayout for GridLayout {
         anchor_edge_offset_px16: i64,
         viewport_main_px16: Px16,
     ) -> (bool, Option<Px16Sum>) {
-        let prev_cols = self.active_columns;
-        match anchor_index {
-            Some(idx) => {
-                let preserved = self.resize_cross_axis(
-                    new_cross_px16,
-                    sizes,
-                    idx,
-                    anchor_edge_offset_px16,
-                    viewport_main_px16,
-                );
-                (
-                    self.active_columns != prev_cols || preserved.is_some(),
-                    preserved,
-                )
-            }
-            None => {
-                let changed = self.set_columns_for_width(new_cross_px16, sizes);
-                (changed, None)
-            }
-        }
+        handle_multi_column_cross_resize(
+            self,
+            new_cross_px16,
+            sizes,
+            anchor_index,
+            anchor_edge_offset_px16,
+            viewport_main_px16,
+        )
     }
 
     #[inline]
@@ -415,5 +404,50 @@ impl VirtualLayout for GridLayout {
     #[inline]
     fn clear_spans(&mut self, sizes: &SizeModel) {
         GridLayout::clear_spans(self, sizes);
+    }
+}
+
+impl MultiColumnSync for GridLayout {
+    #[inline(always)]
+    fn active_columns_val(&self) -> usize {
+        self.active_columns
+    }
+
+    #[inline(always)]
+    fn set_active_columns_val(&mut self, cols: usize) {
+        self.active_columns = cols;
+    }
+
+    #[inline]
+    fn resolve_columns_for(&self, viewport_cross_px16: Px16) -> usize {
+        self.resolve_columns(viewport_cross_px16)
+    }
+
+    #[inline]
+    fn sync_to_sizes(&mut self, sizes: &SizeModel) {
+        self.sync(sizes);
+    }
+
+    #[inline]
+    fn set_columns_for_viewport(&mut self, viewport_cross_px16: Px16, sizes: &SizeModel) -> bool {
+        self.set_columns_for_width(viewport_cross_px16, sizes)
+    }
+
+    #[inline]
+    fn resize_cross_axis_anchored(
+        &mut self,
+        new_cross_px16: Px16,
+        sizes: &SizeModel,
+        anchor_index: usize,
+        anchor_edge_offset_px16: i64,
+        viewport_main_px16: Px16,
+    ) -> Option<Px16Sum> {
+        self.resize_cross_axis(
+            new_cross_px16,
+            sizes,
+            anchor_index,
+            anchor_edge_offset_px16,
+            viewport_main_px16,
+        )
     }
 }

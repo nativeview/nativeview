@@ -7,7 +7,7 @@ use nativeview_reactive::untrack;
 use crate::anchor::{AnchorAction, AnchorEngine, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
 use crate::layout::{
-    Axis, Direction, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem,
+    Axis, InlineDirection, ItemCatalog, LinearLayout, LinearLayoutConfig, NavDirection, PlacedItem,
     ViewportGeometry, VirtualLayout, VisibleWindow,
 };
 use crate::px::{Px16, Px16Sum};
@@ -463,7 +463,7 @@ impl ControllerEngine {
                 },
                 Axis::Horizontal => {
                     let signed_x =
-                        if self.layout.direction() == Direction::Rtl && target_f32 > 0.0 {
+                        if self.layout.direction() == InlineDirection::Rtl && target_f32 > 0.0 {
                             -target_f32
                         } else {
                             target_f32

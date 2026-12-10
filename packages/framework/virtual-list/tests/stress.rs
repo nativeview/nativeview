@@ -4,7 +4,7 @@
 
 use nativeview_hash::xxh64;
 use nativeview_virtual_list::{
-    AnchorAction, AnchorConfig, AnchorEngine, Axis, CoordMapper, Direction, ItemKey, ItemLoadState,
+    AnchorAction, AnchorConfig, AnchorEngine, Axis, CoordMapper, InlineDirection, ItemKey, ItemLoadState,
     ItemType, LayoutSignature, LinearLayout, LinearLayoutConfig, MvcpConfig, PlacedItem,
     PositioningMode, Px16, ReconcileTrigger, RecycleMode, RecyclePoolConfig, RenderStack,
     SizeModel, SliceCatalog, StickyHeaderEngine, StickyHeaderPlacement, StickyMode,
@@ -59,7 +59,7 @@ fn property_600_randomized_sequences_preserve_all_invariants() {
         let pad_e = Px16::from_px_u32(rng.gen_range(24) as u32);
         let layout = LinearLayout::new(LinearLayoutConfig {
             axis: if seq % 2 == 0 { Axis::Vertical } else { Axis::Horizontal },
-            direction: if seq % 3 == 0 { Direction::Rtl } else { Direction::Ltr },
+            direction: if seq % 3 == 0 { InlineDirection::Rtl } else { InlineDirection::Ltr },
             positioning: if seq % 2 == 0 {
                 PositioningMode::FlowSpacers
             } else {

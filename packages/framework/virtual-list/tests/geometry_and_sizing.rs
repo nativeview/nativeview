@@ -1,7 +1,7 @@
 //! Geometry, Fenwick sizing, estimator, `SizeModel`, and `LinearLayout` edge-case tests.
 
 use nativeview_virtual_list::{
-    AverageWindow, Axis, Direction, FenwickSizeTree, HYSTERESIS_PX16, IndexCatalog, ItemKey,
+    AverageWindow, Axis, InlineDirection, FenwickSizeTree, HYSTERESIS_PX16, IndexCatalog, ItemKey,
     ItemLoadState, ItemType, LayoutSignature, LinearLayout, LinearLayoutConfig, MIN_ITEM_PX16,
     MeasuredSizeCache, MultiTypeAverageWindow, NavDirection, PositioningMode, Px16, Px16Sum,
     SizeModel, ViewportGeometry, VirtualLayout,
@@ -257,7 +257,7 @@ fn linear_layout_conservation_rtl_and_positioning_modes() {
 
     let cfg = LinearLayoutConfig {
         axis: Axis::Horizontal,
-        direction: Direction::Rtl,
+        direction: InlineDirection::Rtl,
         positioning: PositioningMode::PositionedCanvas,
         gap_px16: Px16::from_px_u32(10),
         padding_start_px16: Px16::from_px_u32(20),
@@ -282,7 +282,7 @@ fn linear_layout_conservation_rtl_and_positioning_modes() {
     let first = layout
         .item_frame(0, &sizes, &catalog, Px16::from_px_u32(200))
         .expect("item 0 exists");
-    let vis_x = first.visual_main_offset(win.total_extent_px16, Axis::Horizontal, Direction::Rtl);
+    let vis_x = first.visual_main_offset(win.total_extent_px16, Axis::Horizontal, InlineDirection::Rtl);
     assert_eq!(
         vis_x,
         win.total_extent_px16

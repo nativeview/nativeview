@@ -12,7 +12,7 @@ use crate::anchor::{
 };
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{
-    Axis, Direction, GridColumns, MasonryLayoutConfig, MasonryPlacement, NavDirection,
+    Axis, InlineDirection, GridColumns, MasonryLayoutConfig, MasonryPlacement, NavDirection,
     PositioningMode,
 };
 use crate::px::Px16;
@@ -98,7 +98,7 @@ pub fn VirtualMasonry(
     axis: Axis,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
-    direction: Direction,
+    direction: InlineDirection,
     /// Item lifecycle strategy (`Keyed` default or `Recycled(RecyclePoolConfig)`).
     #[prop(default)]
     lifecycle: LifecycleMode,

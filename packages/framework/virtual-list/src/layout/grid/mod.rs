@@ -3,14 +3,14 @@
 //! O(log R) zero-allocation visibility slicing, and 2D keyboard navigation.
 
 pub mod types;
-mod virtual_layout;
+mod trait_impl;
 
 pub use types::{GridColumns, GridLayoutConfig, ItemSpanProvider};
 
 use types::MAX_GRID_COLUMNS;
 
 use crate::fenwick::FenwickSizeTree;
-use crate::layout::VirtualLayout;
+use crate::layout::{VirtualLayout, init_synced_multi_column};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
 
@@ -70,10 +70,7 @@ impl GridLayout {
 
     /// Creates a [`GridLayout`] and immediately synchronizes it with `sizes` and `viewport_cross_px16`.
     pub fn synced(config: GridLayoutConfig, sizes: &SizeModel, viewport_cross_px16: Px16) -> Self {
-        let mut layout = Self::new(config);
-        layout.active_columns = layout.resolve_columns(viewport_cross_px16);
-        layout.sync(sizes);
-        layout
+        init_synced_multi_column(Self::new(config), sizes, viewport_cross_px16)
     }
 
     /// Active layout configuration.
@@ -97,12 +94,7 @@ impl GridLayout {
     /// Resolves the column count for `viewport_cross_px16` using `config.columns`.
     #[inline]
     pub fn resolve_columns(&self, viewport_cross_px16: Px16) -> usize {
-        let avail = viewport_cross_px16
-            .saturating_sub(self.config.cross_padding_start_px16)
-            .saturating_sub(self.config.cross_padding_end_px16);
-        self.config
-            .columns
-            .columns_for_width(avail, self.config.cross_gap_px16)
+        self.config.resolve_columns(viewport_cross_px16)
     }
 
     /// Updates `config` and resynchronizes rows with `sizes`.
@@ -439,8 +431,7 @@ impl GridLayout {
             let idx = start + target_col;
             return Some(idx.min(end - 1));
         }
-        for i in start..end {
-            let cell = self.cells[i];
+        for (i, &cell) in self.cells.iter().enumerate().take(end).skip(start) {
             let c0 = cell.col_start as usize;
             let c1 = c0 + cell.col_span as usize;
             if target_col >= c0 && target_col < c1 {

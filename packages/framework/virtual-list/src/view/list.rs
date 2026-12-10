@@ -11,7 +11,7 @@ use crate::anchor::{
     AnchorConfig, InitialAnchor, MvcpConfig, StickToEndConfig, WebAnchorLockConfig,
 };
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, Direction, NavDirection, PositioningMode};
+use crate::layout::{Axis, InlineDirection, NavDirection, PositioningMode};
 use crate::scroll_helpers::{
     EdgeLatchConfig, OverscanConfig, PrefetchConfig, ViewabilityConfig, ViewabilityEvent,
 };
@@ -76,7 +76,7 @@ pub fn VirtualList(
     axis: Axis,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
-    direction: Direction,
+    direction: InlineDirection,
     /// Item placement mode (`FlowSpacers` default or `PositionedCanvas`).
     #[prop(default)]
     positioning: PositioningMode,

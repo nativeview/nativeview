@@ -1,7 +1,7 @@
 //! Unit tests for `Grid2DLayout` and `SliverCoordinator`.
 
 use nativeview_virtual_list::{
-    Axis, CellCoord, CellPin, DefaultSliverCatalogs, Direction, Grid2DConfig, Grid2DLayout,
+    Axis, CellCoord, CellPin, DefaultSliverCatalogs, InlineDirection, Grid2DConfig, Grid2DLayout,
     GridColumns, GridLayout, GridLayoutConfig, ItemCatalog, ItemKey, ItemLoadState, ItemType,
     LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig, NavDirection, PlacedCell,
     PlacedItem, PositioningMode, Px16, Px16Sum, ScrollAlign, SizeModel, SliverCoordinator,
@@ -25,7 +25,7 @@ fn grid2d_100k_by_10k_frozen_resize_conservation_and_nav() {
             padding_right_px16: Px16::from_px_u32(10),
             frozen_rows: 2,
             frozen_cols: 1,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
         },
     );
 
@@ -134,8 +134,8 @@ impl VirtualLayout for DummyCustomLayout {
     fn axis(&self) -> Axis {
         Axis::Vertical
     }
-    fn direction(&self) -> Direction {
-        Direction::Ltr
+    fn direction(&self) -> InlineDirection {
+        InlineDirection::Ltr
     }
     fn positioning(&self) -> PositioningMode {
         PositioningMode::FlowSpacers
@@ -189,7 +189,7 @@ impl VirtualLayout for DummyCustomLayout {
 fn sliver_coordinator_heterogeneous_sticky_push_and_mvcp() {
     let mut coord = SliverCoordinator::new(SliverCoordinatorConfig {
         axis: Axis::Vertical,
-        direction: Direction::Ltr,
+        direction: InlineDirection::Ltr,
         sliver_gap_px16: Px16::ZERO,
         padding_start_px16: Px16::from_px_u32(10),
         padding_end_px16: Px16::from_px_u32(20),

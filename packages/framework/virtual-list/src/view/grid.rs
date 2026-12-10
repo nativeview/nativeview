@@ -11,7 +11,7 @@ use crate::anchor::{
 };
 use crate::estimator::{ItemKey, ItemType};
 use crate::layout::{
-    Axis, Direction, GridColumns, GridLayoutConfig, NavDirection, PositioningMode,
+    Axis, InlineDirection, GridColumns, GridLayoutConfig, NavDirection, PositioningMode,
 };
 use crate::px::Px16;
 use crate::scroll_helpers::{
@@ -93,7 +93,7 @@ pub fn VirtualGrid(
     axis: Axis,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
-    direction: Direction,
+    direction: InlineDirection,
     /// Row lifecycle strategy (`Keyed` default or `Recycled(RecyclePoolConfig)`).
     #[prop(default)]
     lifecycle: LifecycleMode,

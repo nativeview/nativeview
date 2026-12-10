@@ -15,7 +15,7 @@ use core::fmt;
 
 use crate::estimator::{ItemKey, ItemType};
 use crate::fenwick::FenwickSizeTree;
-use crate::layout::{Axis, Direction, GridLayout, LinearLayout, MasonryLayout, VirtualLayout};
+use crate::layout::{Axis, InlineDirection, GridLayout, LinearLayout, MasonryLayout, VirtualLayout};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::{ItemLoadState, MeasurementOutcome, SizeModel};
 use crate::sliver::sticky::StickySliverMeta;
@@ -27,7 +27,7 @@ pub struct SliverCoordinatorConfig {
     /// Unified scroll axis (`Vertical` or `Horizontal`).
     pub axis: Axis,
     /// Inline layout direction (`Ltr` or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
     /// Uniform main-axis spacing inserted between consecutive slivers.
     pub sliver_gap_px16: Px16,
     /// Leading padding before sliver `0`.

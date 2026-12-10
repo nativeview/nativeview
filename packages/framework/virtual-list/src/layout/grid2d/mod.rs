@@ -11,7 +11,7 @@ pub use types::{
 
 use crate::fenwick::FenwickSizeTree;
 use crate::layout::grid2d::slice::axis_total_extent;
-use crate::layout::{Direction, NavDirection, ScrollAlign, align_range_target};
+use crate::layout::{InlineDirection, NavDirection, ScrollAlign, align_range_target};
 use crate::px::{MIN_ITEM_PX16, Px16, Px16Sum};
 
 /// Dual-axis X×Y virtual grid backed by two [`FenwickSizeTree`] instances.
@@ -383,12 +383,12 @@ impl Grid2DLayout {
             NavDirection::Up => CellCoord::new(r.saturating_sub(1), c),
             NavDirection::Down => CellCoord::new((r + 1).min(rows - 1), c),
             NavDirection::Left => match self.config.direction {
-                Direction::Ltr => CellCoord::new(r, c.saturating_sub(1)),
-                Direction::Rtl => CellCoord::new(r, (c + 1).min(cols - 1)),
+                InlineDirection::Ltr => CellCoord::new(r, c.saturating_sub(1)),
+                InlineDirection::Rtl => CellCoord::new(r, (c + 1).min(cols - 1)),
             },
             NavDirection::Right => match self.config.direction {
-                Direction::Ltr => CellCoord::new(r, (c + 1).min(cols - 1)),
-                Direction::Rtl => CellCoord::new(r, c.saturating_sub(1)),
+                InlineDirection::Ltr => CellCoord::new(r, (c + 1).min(cols - 1)),
+                InlineDirection::Rtl => CellCoord::new(r, c.saturating_sub(1)),
             },
             NavDirection::PageUp => {
                 let page = Px16Sum::from_px16(viewport_height_px16)

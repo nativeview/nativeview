@@ -1,14 +1,42 @@
-# nativeview-virtual-list
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
 
-Pure sans-IO virtualization engine for lists of arbitrary size, shared across native and `wasm32` hosts.
+# `nativeview-virtual-list`
+
+[![crates.io](https://img.shields.io/crates/v/nativeview-virtual-list.svg)](https://crates.io/crates/nativeview-virtual-list)
+[![docs.rs](https://docs.rs/nativeview-virtual-list/badge.svg)](https://docs.rs/nativeview-virtual-list)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
+
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-virtual-list) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/virtual-list)
+
+Pure sans-IO virtualization engine and optional headless reactive view components for Native View Engine.
+
+All core modules are `wasm32`-clean, deterministic, and designed for zero heap allocations on
+steady-state scroll, measurement, anchoring, recycling, and sticky-header paths.
 
 ## Capabilities
 
-- **Sub-pixel fixed-point geometry (`px`)**: `Px16(u32)` and `Px16Sum(u64)` represent lengths in 1/16 logical pixels (0.0625 px resolution) without cumulative float drift.
-- **Dual-accumulator Fenwick sizing (`fenwick`, `estimator`, `size_model`)**: O(log N) prefix sums, lower-bound lookups, and 0-allocation measurement updates; updating the default running estimate updates all unmeasured rows in O(1).
-- **Pluggable layouts (`layout`)**: `VirtualLayout` trait with `LinearLayout` supporting vertical/horizontal axes, LTR/RTL direction, gaps, padding, and `FlowSpacers` or `PositionedCanvas` placement.
-- **UX-first scroll anchoring (`anchor`)**: gesture-aware MVCP (`Idle`, `Dragging`, `Flinging`, `Scrubbing`), bounce guards, Web multi-frame anchor lock, un-inverted chat `StickToEnd`, and multi-step `scroll_to_index` convergence.
-- **Scroll helpers, recycling, and sticky headers (`scroll_helpers`, `recycle`, `sticky`)**: velocity-adaptive overscan and lazy prefetch ranges, 10M+ row page-compressed coordinate mapping, edge latches, viewability dwell tracking, opt-in/out typed slot recycling, and push/stack sticky headers.
+- **Sub-pixel fixed-point geometry (`px`)**: [`Px16`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=Px16) and [`Px16Sum`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=Px16Sum) represent lengths in 1/16
+  logical pixels (0.0625 px resolution) without cumulative floating-point drift.
+- **Dual-accumulator Fenwick sizing (`fenwick`, `estimator`, `size_model`)**: `O(log N)` prefix
+  sums, lower-bound lookups, and 0-allocation measurement updates; updating the default running
+  estimate updates all unmeasured rows in `O(1)`.
+- **Pluggable layouts (`layout`, `sliver`)**: [`VirtualLayout`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=VirtualLayout) trait with [`LinearLayout`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=LinearLayout),
+  multi-column [`GridLayout`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=GridLayout), waterfall [`MasonryLayout`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=MasonryLayout), dual-axis [`Grid2DLayout`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=Grid2DLayout), and
+  composable [`SliverCoordinator`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=SliverCoordinator) supporting vertical/horizontal axes, LTR/RTL inline
+  direction, gaps, padding, and `FlowSpacers` or `PositionedCanvas` placement.
+- **Gesture-aware scroll anchoring (`anchor`)**: [`AnchorEngine`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=AnchorEngine) with MVCP states (`Idle`,
+  `Dragging`, `Flinging`, `Scrubbing`), bounce guards, Web multi-frame anchor lock, un-inverted
+  chat `StickToEnd`, and multi-step `scroll_to_index` convergence.
+- **Scroll helpers, recycling, and sticky headers (`scroll_helpers`, `recycle`, `sticky`)**:
+  velocity-adaptive overscan and lazy prefetch ranges, 10M+ row page-compressed coordinate
+  mapping ([`CoordMapper`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=CoordMapper)), edge latches ([`EdgeLatch`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=EdgeLatch)), viewability dwell tracking
+  ([`ViewabilityTracker`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=ViewabilityTracker)), typed slot recycling ([`RenderStack`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=RenderStack)), and push/stack sticky
+  headers ([`StickyHeaderEngine`](https://docs.rs/nativeview-virtual-list/latest/nativeview_virtual_list/?search=StickyHeaderEngine)).
+- **Headless reactive views (`view`, default feature)**: unstyled `nativeview-view` components
+  (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`) with
+  `.on_layout` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
 
 ## Example
 
@@ -43,11 +71,10 @@ let viewport = ViewportGeometry::new(
 
 let mut visible: Vec<PlacedItem> = Vec::with_capacity(32);
 let window = layout.compute_visible(&sizes, &catalog, &viewport, &mut visible);
-assert_eq!(
-    window.leading_spacer_px16.raw()
-        + window.rendered_extent_px16.raw()
-        + window.trailing_spacer_px16.raw(),
-    window.total_extent_px16.raw()
-);
+assert!(window.is_conserved());
 assert!(!visible.is_empty());
 ```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

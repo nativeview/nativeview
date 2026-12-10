@@ -1,10 +1,71 @@
-//! Pure sans-IO virtualization engine for Native View Engine lists, chats, and grids.
+//! Pure sans-IO virtualization engine and optional headless reactive view components for Native View Engine.
 //!
-//! All modules are `wasm32`-clean, deterministic, and designed for zero heap allocations on
+//! All core modules are `wasm32`-clean, deterministic, and designed for zero heap allocations on
 //! steady-state scroll, measurement, anchoring, recycling, and sticky-header paths.
+//!
+//! ## Capabilities
+//!
+//! - **Sub-pixel fixed-point geometry (`px`)**: [`Px16`] and [`Px16Sum`] represent lengths in 1/16
+//!   logical pixels (0.0625 px resolution) without cumulative floating-point drift.
+//! - **Dual-accumulator Fenwick sizing (`fenwick`, `estimator`, `size_model`)**: `O(log N)` prefix
+//!   sums, lower-bound lookups, and 0-allocation measurement updates; updating the default running
+//!   estimate updates all unmeasured rows in `O(1)`.
+//! - **Pluggable layouts (`layout`, `sliver`)**: [`VirtualLayout`] trait with [`LinearLayout`],
+//!   multi-column [`GridLayout`], waterfall [`MasonryLayout`], dual-axis [`Grid2DLayout`], and
+//!   composable [`SliverCoordinator`] supporting vertical/horizontal axes, LTR/RTL inline
+//!   direction, gaps, padding, and `FlowSpacers` or `PositionedCanvas` placement.
+//! - **Gesture-aware scroll anchoring (`anchor`)**: [`AnchorEngine`] with MVCP states (`Idle`,
+//!   `Dragging`, `Flinging`, `Scrubbing`), bounce guards, Web multi-frame anchor lock, un-inverted
+//!   chat `StickToEnd`, and multi-step `scroll_to_index` convergence.
+//! - **Scroll helpers, recycling, and sticky headers (`scroll_helpers`, `recycle`, `sticky`)**:
+//!   velocity-adaptive overscan and lazy prefetch ranges, 10M+ row page-compressed coordinate
+//!   mapping ([`CoordMapper`]), edge latches ([`EdgeLatch`]), viewability dwell tracking
+//!   ([`ViewabilityTracker`]), typed slot recycling ([`RenderStack`]), and push/stack sticky
+//!   headers ([`StickyHeaderEngine`]).
+//! - **Headless reactive views (`view`, default feature)**: unstyled `nativeview-view` components
+//!   (`VirtualList`, `VirtualGrid`, `VirtualMasonry`, `VirtualGrid2D`, `SliverScrollView`) with
+//!   `.on_layout` auto-measurement, keyed or recycled row lifecycles, and ARIA set semantics.
+//!
+//! ## Example
+//!
+//! ```rust
+//! use nativeview_virtual_list::{
+//!     Axis, IndexCatalog, ItemKey, ItemLoadState, ItemType, LinearLayout, LinearLayoutConfig,
+//!     PlacedItem, Px16, Px16Sum, SizeModel, ViewportGeometry, VirtualLayout,
+//! };
+//!
+//! let mut sizes = SizeModel::new(10_000, Px16::from_f32_item(48.0));
+//! sizes.record_measurement(
+//!     0,
+//!     ItemKey::from_u64(0),
+//!     ItemType::DEFAULT,
+//!     Px16::from_f32_item(72.0),
+//!     ItemLoadState::Ready,
+//! );
+//!
+//! let layout = LinearLayout::new(LinearLayoutConfig {
+//!     axis: Axis::Vertical,
+//!     gap_px16: Px16::from_f32(8.0),
+//!     ..LinearLayoutConfig::default()
+//! });
+//! let catalog = IndexCatalog::new(10_000);
+//! let viewport = ViewportGeometry::new(
+//!     Px16Sum::from_f32(400.0),
+//!     Px16::from_f32(600.0),
+//!     Px16::from_f32(360.0),
+//!     Px16::from_f32(120.0),
+//!     Px16::from_f32(120.0),
+//! );
+//!
+//! let mut visible: Vec<PlacedItem> = Vec::with_capacity(32);
+//! let window = layout.compute_visible(&sizes, &catalog, &viewport, &mut visible);
+//! assert!(window.is_conserved());
+//! assert!(!visible.is_empty());
+//! ```
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
 pub mod anchor;
@@ -32,7 +93,7 @@ pub use estimator::{
 };
 pub use fenwick::FenwickSizeTree;
 pub use layout::{
-    Axis, AxisSlice, CellCoord, CellPin, Direction, Grid2DConfig, Grid2DLayout, GridColumns,
+    Axis, AxisSlice, CellCoord, CellPin, InlineDirection, Grid2DConfig, Grid2DLayout, GridColumns,
     GridLayout, GridLayoutConfig, IndexCatalog, ItemCatalog, ItemSpanProvider, LinearLayout,
     LinearLayoutConfig, MasonryItemRect, MasonryLayout, MasonryLayoutConfig, MasonryPlacement,
     NavDirection, PlacedCell, PlacedItem, PositioningMode, ScrollAlign, SliceCatalog, Viewport2D,

@@ -66,9 +66,9 @@ impl FenwickSizeTree {
 
         self.bit_default.clear();
         self.bit_default.resize(len + 1, 0);
-        for i in 1..=len {
+        for (i, slot) in self.bit_default.iter_mut().enumerate().skip(1) {
             // Node `i` in a 1-indexed BIT covers `lowbit(i)` entries.
-            self.bit_default[i] = lowbit(i) as u32;
+            *slot = lowbit(i) as u32;
         }
 
         self.total_explicit = 0;

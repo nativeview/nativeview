@@ -5,11 +5,12 @@ use core::ops::Range;
 use nativeview_reactive::{LocalSignal, batch, untrack};
 
 use crate::layout::{
-    CellCoord, CellPin, Direction, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D,
+    CellCoord, CellPin, InlineDirection, Grid2DLayout, PlacedCell, Viewport2D, VisibleWindow2D,
 };
 use crate::px::{Px16, Px16Sum};
 use crate::view::engine::types::{ScrollCommand, advance_scroll_seq};
 use crate::view::grid2d::controller::Grid2DControllerConfig;
+use crate::view::sync_signal_vec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CellBand {
@@ -197,8 +198,8 @@ impl Grid2DEngine {
             self.req_seq = advance_scroll_seq(self.req_seq);
             self.last_emitted_scroll = Some((self.scroll_x_px16, self.scroll_y_px16));
             let req_x = match self.layout.config().direction {
-                Direction::Ltr => self.scroll_x_px16.to_f32(),
-                Direction::Rtl => -self.scroll_x_px16.to_f32(),
+                InlineDirection::Ltr => self.scroll_x_px16.to_f32(),
+                InlineDirection::Rtl => -self.scroll_x_px16.to_f32(),
             };
             ScrollCommand {
                 req_x: Some(req_x),
@@ -285,20 +286,10 @@ impl Grid2DEngine {
                 }
             }
 
-            sync_key_vec(signals.body_keys, &self.next_body_keys);
-            sync_key_vec(signals.frozen_row_keys, &self.next_fr_keys);
-            sync_key_vec(signals.frozen_col_keys, &self.next_fc_keys);
-            sync_key_vec(signals.frozen_corner_keys, &self.next_corner_keys);
-        });
-    }
-}
-
-fn sync_key_vec(sig: LocalSignal<Vec<CellCoord>>, next: &[CellCoord]) {
-    let changed = untrack(|| sig.with(|cur| cur.as_slice() != next));
-    if changed {
-        sig.with_mut(|cur| {
-            cur.clear();
-            cur.extend_from_slice(next);
+            sync_signal_vec(signals.body_keys, &self.next_body_keys);
+            sync_signal_vec(signals.frozen_row_keys, &self.next_fr_keys);
+            sync_signal_vec(signals.frozen_col_keys, &self.next_fc_keys);
+            sync_signal_vec(signals.frozen_corner_keys, &self.next_corner_keys);
         });
     }
 }

@@ -3,7 +3,7 @@
 use crate::layout::grid::ItemSpanProvider;
 use crate::layout::masonry::MasonryLayout;
 use crate::layout::{
-    Axis, Direction, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
+    Axis, InlineDirection, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
     ViewportGeometry, VirtualLayout, VisibleWindow, align_range_target, track_cross_rect,
 };
 use crate::px::{Px16, Px16Sum};
@@ -177,7 +177,7 @@ impl VirtualLayout for MasonryLayout {
     }
 
     #[inline(always)]
-    fn direction(&self) -> Direction {
+    fn direction(&self) -> InlineDirection {
         self.config.direction
     }
 
@@ -460,16 +460,16 @@ impl VirtualLayout for MasonryLayout {
                 Axis::Horizontal => MasonryMove::ColHigher,
             },
             NavDirection::Left => match (self.config.axis, self.config.direction) {
-                (Axis::Vertical, Direction::Ltr) => MasonryMove::ColLower,
-                (Axis::Vertical, Direction::Rtl) => MasonryMove::ColHigher,
-                (Axis::Horizontal, Direction::Ltr) => MasonryMove::PrevInCol,
-                (Axis::Horizontal, Direction::Rtl) => MasonryMove::NextInCol,
+                (Axis::Vertical, InlineDirection::Ltr) => MasonryMove::ColLower,
+                (Axis::Vertical, InlineDirection::Rtl) => MasonryMove::ColHigher,
+                (Axis::Horizontal, InlineDirection::Ltr) => MasonryMove::PrevInCol,
+                (Axis::Horizontal, InlineDirection::Rtl) => MasonryMove::NextInCol,
             },
             NavDirection::Right => match (self.config.axis, self.config.direction) {
-                (Axis::Vertical, Direction::Ltr) => MasonryMove::ColHigher,
-                (Axis::Vertical, Direction::Rtl) => MasonryMove::ColLower,
-                (Axis::Horizontal, Direction::Ltr) => MasonryMove::NextInCol,
-                (Axis::Horizontal, Direction::Rtl) => MasonryMove::PrevInCol,
+                (Axis::Vertical, InlineDirection::Ltr) => MasonryMove::ColHigher,
+                (Axis::Vertical, InlineDirection::Rtl) => MasonryMove::ColLower,
+                (Axis::Horizontal, InlineDirection::Ltr) => MasonryMove::NextInCol,
+                (Axis::Horizontal, InlineDirection::Rtl) => MasonryMove::PrevInCol,
             },
         };
 
@@ -600,26 +600,14 @@ impl VirtualLayout for MasonryLayout {
         anchor_edge_offset_px16: i64,
         viewport_main_px16: Px16,
     ) -> (bool, Option<Px16Sum>) {
-        let prev_cols = self.active_columns;
-        match anchor_index {
-            Some(idx) => {
-                let preserved = self.resize_cross_axis(
-                    new_cross_px16,
-                    sizes,
-                    idx,
-                    anchor_edge_offset_px16,
-                    viewport_main_px16,
-                );
-                (
-                    self.active_columns != prev_cols || preserved.is_some(),
-                    preserved,
-                )
-            }
-            None => {
-                let changed = self.set_columns_for_width(new_cross_px16, sizes);
-                (changed, None)
-            }
-        }
+        crate::layout::handle_multi_column_cross_resize(
+            self,
+            new_cross_px16,
+            sizes,
+            anchor_index,
+            anchor_edge_offset_px16,
+            viewport_main_px16,
+        )
     }
 
     #[inline]

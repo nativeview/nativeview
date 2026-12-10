@@ -26,18 +26,14 @@ use nativeview_view::{
 };
 
 use crate::anchor::UserScrollState;
-use crate::layout::{Axis, Direction};
+use crate::layout::{Axis, InlineDirection};
 use crate::sticky::StickyMode;
 use crate::view::aria::{AriaConfig, build_container_aria};
 use crate::view::engine::types::ScrollCommand;
+use crate::view::pos_finite;
 use crate::view::sliver::render::{
     build_sliver_boxes, build_sliver_items, build_sliver_sticky_overlay,
 };
-
-#[inline]
-fn pos_finite(v: Option<f32>) -> Option<f32> {
-    v.filter(|x| x.is_finite() && *x > 0.0)
-}
 
 #[inline]
 fn apply_overrides(ctrl: SliverController, axis: Axis, main: Option<f32>, cross: Option<f32>) {
@@ -71,7 +67,7 @@ pub fn SliverScrollView(
     axis: Axis,
     /// Inline layout direction (`Ltr` default or `Rtl`).
     #[prop(default)]
-    direction: Direction,
+    direction: InlineDirection,
     /// Main-axis gap inserted between consecutive slivers in logical pixels.
     #[prop(default)]
     sliver_gap: f32,
@@ -210,7 +206,7 @@ pub fn SliverScrollView(
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .overflow_anchor(OverflowAnchor::None);
-            if eff_dir == Direction::Rtl {
+            if eff_dir == InlineDirection::Rtl {
                 s = s.direction(LayoutDirection::Rtl);
             }
             s
@@ -237,8 +233,8 @@ pub fn SliverScrollView(
             let offset = match eff_axis {
                 Axis::Vertical => f64::from(ev.y()),
                 Axis::Horizontal => match eff_dir {
-                    Direction::Ltr => f64::from(ev.x()),
-                    Direction::Rtl => -f64::from(ev.x()),
+                    InlineDirection::Ltr => f64::from(ev.x()),
+                    InlineDirection::Rtl => -f64::from(ev.x()),
                 },
             };
             ctrl.on_host_scroll(offset);

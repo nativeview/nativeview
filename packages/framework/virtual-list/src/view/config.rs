@@ -1,7 +1,7 @@
 //! Configuration struct [`VirtualListControllerConfig`] for [`super::VirtualListController`].
 
 use crate::anchor::{AnchorConfig, WebAnchorLockConfig};
-use crate::layout::{Axis, Direction, PositioningMode};
+use crate::layout::{Axis, InlineDirection, PositioningMode};
 use crate::scroll_helpers::{
     DEFAULT_PAGE_SPAN_PX, DEFAULT_WEB_MAX_SAFE_SCROLL_PX, EdgeLatchConfig, OverscanConfig,
     PrefetchConfig, ViewabilityConfig,
@@ -22,7 +22,7 @@ pub struct VirtualListControllerConfig {
     /// Primary scroll axis (`Vertical` or `Horizontal`).
     pub axis: Axis,
     /// Inline layout direction (`Ltr` or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
     /// Placement strategy (`FlowSpacers` default or `PositionedCanvas`).
     pub positioning: PositioningMode,
     /// Inter-item main-axis spacing in logical pixels.
@@ -68,7 +68,7 @@ impl Default for VirtualListControllerConfig {
             item_size_estimate: 48.0,
             fixed_item_size: None,
             axis: Axis::Vertical,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
             positioning: PositioningMode::FlowSpacers,
             gap: 0.0,
             padding_start: 0.0,

@@ -7,7 +7,7 @@ use nativeview_view::{AnyView, IntoAnyView, Node};
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, Direction, ScrollAlign};
+use crate::layout::{Axis, InlineDirection, ScrollAlign};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::ItemLoadState;
 use crate::sliver::{
@@ -26,7 +26,7 @@ pub struct SliverControllerConfig {
     /// Unified scroll axis (`Vertical` default or `Horizontal`).
     pub axis: Axis,
     /// Inline layout direction (`Ltr` default or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
     /// Main-axis gap inserted between consecutive slivers in logical pixels.
     pub sliver_gap: f32,
     /// Leading content padding before sliver `0` in logical pixels.
@@ -45,7 +45,7 @@ impl Default for SliverControllerConfig {
     fn default() -> Self {
         Self {
             axis: Axis::Vertical,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
             sliver_gap: 0.0,
             padding_start: 0.0,
             padding_end: 0.0,

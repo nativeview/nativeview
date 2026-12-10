@@ -9,7 +9,7 @@ use nativeview_tables::tables::{Display, PointerEvents, Position, Transform};
 use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, table_effect};
 
 use crate::estimator::ItemKey;
-use crate::layout::{Axis, Direction};
+use crate::layout::{Axis, InlineDirection};
 use crate::px::PX16_SCALE;
 use crate::sticky::{StickyHeaderPlacement, StickySpec};
 use crate::view::controller::VirtualListController;
@@ -76,12 +76,12 @@ pub(crate) fn build_sticky_overlay(
                         .inset_left_px(0.0)
                         .inset_right_px(0.0),
                     Axis::Horizontal => match direction {
-                        Direction::Ltr => TypedStyle::new()
+                        InlineDirection::Ltr => TypedStyle::new()
                             .position(Position::Absolute)
                             .inset_top_px(0.0)
                             .inset_bottom_px(0.0)
                             .inset_left_px(0.0),
-                        Direction::Rtl => TypedStyle::new()
+                        InlineDirection::Rtl => TypedStyle::new()
                             .position(Position::Absolute)
                             .inset_top_px(0.0)
                             .inset_bottom_px(0.0)
@@ -110,8 +110,8 @@ pub(crate) fn build_sticky_overlay(
                     }
                     Axis::Horizontal => {
                         let tx_val = match direction {
-                            Direction::Ltr => rel,
-                            Direction::Rtl => -rel,
+                            InlineDirection::Ltr => rel,
+                            InlineDirection::Rtl => -rel,
                         };
                         tx.edit::<Transform>(node).translate_x(tx_val);
                     }

@@ -4,7 +4,7 @@
 use nativeview_reactive::{batch, untrack};
 
 use crate::estimator::{ItemKey, ItemType};
-use crate::layout::{Axis, Direction, PlacedItem, PositioningMode, VisibleWindow};
+use crate::layout::{Axis, InlineDirection, PlacedItem, PositioningMode, VisibleWindow};
 use crate::px::{Px16, Px16Sum};
 use crate::recycle::SlotId;
 use crate::size_model::ItemLoadState;
@@ -99,13 +99,13 @@ impl ControllerEngine {
         item: &PlacedItem,
         align_end_px16: Px16Sum,
         axis: Axis,
-        dir: Direction,
+        dir: InlineDirection,
     ) -> f32 {
         if self.coord_mapper.is_compressed() {
             let vis_logical = self
                 .coord_mapper
                 .item_logical_to_visual(item.main_offset_px16);
-            if (axis, dir) == (Axis::Horizontal, Direction::Rtl) {
+            if (axis, dir) == (Axis::Horizontal, InlineDirection::Rtl) {
                 self.coord_mapper
                     .visual_extent()
                     .saturating_sub(vis_logical)
@@ -116,7 +116,7 @@ impl ControllerEngine {
             }
         } else {
             let base = item.visual_main_offset(self.last_window.total_extent_px16, axis, dir);
-            if (axis, dir) == (Axis::Horizontal, Direction::Rtl) {
+            if (axis, dir) == (Axis::Horizontal, InlineDirection::Rtl) {
                 base.to_f32()
             } else {
                 base.saturating_add(align_end_px16).to_f32()
@@ -143,7 +143,7 @@ impl ControllerEngine {
         signals: ControllerSignals,
         align_end_px16: Px16Sum,
         axis: Axis,
-        dir: Direction,
+        dir: InlineDirection,
     ) {
         for &(key, row_sigs) in &self.keyed_rows {
             if let Some(placed) = self.visible_buf.iter().find(|it| it.key == key) {
@@ -197,7 +197,7 @@ impl ControllerEngine {
         signals: ControllerSignals,
         align_end_px16: Px16Sum,
         axis: Axis,
-        dir: Direction,
+        dir: InlineDirection,
     ) {
         let active_slots = self.render_stack.active_slots();
         for slot_sigs in &self.recycled_slots {

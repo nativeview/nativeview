@@ -1,6 +1,6 @@
 //! Geometry, configuration, and slice summary types for [`super::Grid2DLayout`].
 
-use crate::layout::Direction;
+use crate::layout::InlineDirection;
 use crate::px::{Px16, Px16Sum};
 
 /// Logical `(row, col)` cell coordinate in a [`super::Grid2DLayout`].
@@ -133,11 +133,12 @@ impl AxisSlice {
     /// Returns `true` when exact fixed-point conservation holds on this axis.
     #[inline(always)]
     pub const fn is_conserved(&self) -> bool {
-        self.leading_spacer_px16
-            .raw()
-            .saturating_add(self.rendered_extent_px16.raw())
-            .saturating_add(self.trailing_spacer_px16.raw())
-            == self.total_extent_px16.raw()
+        crate::layout::extent_is_conserved(
+            self.leading_spacer_px16,
+            self.rendered_extent_px16,
+            self.trailing_spacer_px16,
+            self.total_extent_px16,
+        )
     }
 }
 
@@ -186,7 +187,7 @@ pub struct Grid2DConfig {
     /// Number of leading columns pinned at the start edge (`0..frozen_cols`).
     pub frozen_cols: usize,
     /// Inline direction (`Ltr` or `Rtl`).
-    pub direction: Direction,
+    pub direction: InlineDirection,
 }
 
 impl Default for Grid2DConfig {
@@ -202,7 +203,7 @@ impl Default for Grid2DConfig {
             padding_right_px16: Px16::ZERO,
             frozen_rows: 0,
             frozen_cols: 0,
-            direction: Direction::Ltr,
+            direction: InlineDirection::Ltr,
         }
     }
 }

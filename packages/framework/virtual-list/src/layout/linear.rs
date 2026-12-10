@@ -1,7 +1,7 @@
 //! Single-axis [`LinearLayout`] implementing [`VirtualLayout`] in O(log N) with zero allocations.
 
 use crate::layout::{
-    Axis, Direction, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
+    Axis, InlineDirection, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
     ViewportGeometry, VirtualLayout, VisibleWindow,
 };
 use crate::px::{Px16, Px16Sum};
@@ -13,7 +13,7 @@ pub struct LinearLayoutConfig {
     /// Scroll axis (`Vertical` or `Horizontal`).
     pub axis: Axis,
     /// Inline direction (`Ltr` or `Rtl`, affects horizontal navigation and RTL canvas placement).
-    pub direction: Direction,
+    pub direction: InlineDirection,
     /// Placement strategy (`FlowSpacers` default or `PositionedCanvas`).
     pub positioning: PositioningMode,
     /// Inter-item main-axis spacing.
@@ -86,7 +86,7 @@ impl VirtualLayout for LinearLayout {
     }
 
     #[inline(always)]
-    fn direction(&self) -> Direction {
+    fn direction(&self) -> InlineDirection {
         self.config.direction
     }
 
@@ -302,13 +302,13 @@ impl VirtualLayout for LinearLayout {
             NavDirection::Down if self.config.axis == Axis::Vertical => Some((cur + 1).min(len - 1)),
             NavDirection::Left if self.config.axis == Axis::Horizontal => match self.config.direction
             {
-                Direction::Ltr => Some(cur.saturating_sub(1)),
-                Direction::Rtl => Some((cur + 1).min(len - 1)),
+                InlineDirection::Ltr => Some(cur.saturating_sub(1)),
+                InlineDirection::Rtl => Some((cur + 1).min(len - 1)),
             },
             NavDirection::Right if self.config.axis == Axis::Horizontal => {
                 match self.config.direction {
-                    Direction::Ltr => Some((cur + 1).min(len - 1)),
-                    Direction::Rtl => Some(cur.saturating_sub(1)),
+                    InlineDirection::Ltr => Some((cur + 1).min(len - 1)),
+                    InlineDirection::Rtl => Some(cur.saturating_sub(1)),
                 }
             }
             NavDirection::PageUp => {

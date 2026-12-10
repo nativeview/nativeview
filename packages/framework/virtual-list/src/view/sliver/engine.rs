@@ -6,7 +6,7 @@ use nativeview_reactive::{LocalSignal, batch, untrack};
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType, LayoutSignature};
-use crate::layout::{Axis, Direction, ItemCatalog, ViewportGeometry};
+use crate::layout::{Axis, InlineDirection, ItemCatalog, ViewportGeometry};
 use crate::px::{Px16, Px16Sum};
 use crate::sliver::{
     SliverAnchorSnapshot, SliverCatalogProvider, SliverCoordinator, SliverCoordinatorConfig,
@@ -17,6 +17,7 @@ use crate::view::engine::types::{
 };
 use crate::view::sliver::controller::SliverControllerConfig;
 use crate::view::sliver::descriptors::SliverRenderSpec;
+use crate::view::sync_signal_vec;
 
 /// Composite stable identity key for a mounted child item inside a sliver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -171,7 +172,7 @@ impl SliverEngine {
 
     pub(crate) fn visual_offset(&self, logical_start: Px16Sum, size: Px16, total: Px16Sum) -> f32 {
         match (self.config.axis, self.config.direction) {
-            (Axis::Horizontal, Direction::Rtl) => total
+            (Axis::Horizontal, InlineDirection::Rtl) => total
                 .saturating_sub(logical_start)
                 .saturating_sub_px16(size)
                 .to_f32(),
@@ -376,8 +377,8 @@ impl SliverEngine {
                 },
                 Axis::Horizontal => {
                     let signed = match self.config.direction {
-                        Direction::Ltr => target,
-                        Direction::Rtl => -target,
+                        InlineDirection::Ltr => target,
+                        InlineDirection::Rtl => -target,
                     };
                     ScrollCommand {
                         req_x: Some(signed),
@@ -491,19 +492,9 @@ impl SliverEngine {
                 }
             }
 
-            sync_vec(signals.box_keys, &self.next_box_keys);
-            sync_vec(signals.item_keys, &self.next_item_keys);
-            sync_vec(signals.sticky_placements, &self.buffers.sticky_headers);
-        });
-    }
-}
-
-fn sync_vec<T: Copy + PartialEq + 'static>(sig: LocalSignal<Vec<T>>, next: &[T]) {
-    let changed = untrack(|| sig.with(|cur| cur.as_slice() != next));
-    if changed {
-        sig.with_mut(|cur| {
-            cur.clear();
-            cur.extend_from_slice(next);
+            sync_signal_vec(signals.box_keys, &self.next_box_keys);
+            sync_signal_vec(signals.item_keys, &self.next_item_keys);
+            sync_signal_vec(signals.sticky_placements, &self.buffers.sticky_headers);
         });
     }
 }

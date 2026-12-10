@@ -478,6 +478,15 @@
         "gaps": [
           "Live OS keychain round-trip verification and benchmarks remain to be run across Linux Secret Service and Windows Credential Manager."
         ]
+      },
+      {
+        "id": "virtual-list",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Sans-IO virtualization core (Px16/Px16Sum fixed-point geometry, dual-accumulator FenwickSizeTree, SizeModel, LinearLayout, GridLayout, MasonryLayout, Grid2DLayout, SliverCoordinator, gesture-aware AnchorEngine, CoordMapper, VelocityTracker, EdgeLatch, ViewabilityTracker, RenderStack recycling, StickyHeaderEngine) and optional headless nativeview-view layer (VirtualList, VirtualGrid, VirtualMasonry, VirtualGrid2D, SliverScrollView) verified over HeadlessBackend and live SurfaceRuntime 2-pass pre-publish relayout, wasm32-unknown-unknown clean, CountingAlloc 0-alloc guards, and Criterion benches.",
+        "gaps": [
+          "Live Skia desktop, Chrome CDP, and nativeview-ui VirtualList integration/visual E2E verification remains in progress."
+        ]
       }
     ],
     "modules": [
@@ -1149,7 +1158,8 @@
           "ios",
           "linux",
           "macos",
-          "web"
+          "web",
+          "windows"
         ],
         "disposition": "keep",
         "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Swift 6 Apple package (`NativeViewNotificationsApple` in `standard-swift`) and canonical Apple UNUserNotificationCenter core, shared C++20 host adapters (`host_helpers.hpp`, Apple/Linux/Windows Direct-FFI hosts, declarative `direct_host` catalog wired into `macos-shell`, `ios-shell`, `gtk-shell`, `qt-shell`, `windows-shell`, and `skia-shell`), pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core, Win32 Shell_NotifyIconW NIF_INFO core, zero-AndroidX Android NotificationManager/NotificationChannel host + Kotlin `AndroidNotificationsHost`, pure-Dart `nativeview_notifications_dart`, Flutter plugin `nativeview_notifications_flutter` (Darwin + Android Robolectric + Dart), Browser Notification Web API leaf, and standalone desktop Skia, Web, macOS & iOS Simulator SwiftUI, Linux GTK4 + GIO D-Bus, Android, and Flutter showcase examples.",
