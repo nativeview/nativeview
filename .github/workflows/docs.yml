@@ -26,8 +26,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup nightly Rust toolchain (WASM -Zbuild-std)
-        uses: dtolnay/rust-toolchain@nightly-2026-10-20
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-10-20
           components: rust-src
           targets: wasm32-unknown-unknown
 
