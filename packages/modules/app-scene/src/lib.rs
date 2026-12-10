@@ -1,17 +1,59 @@
-//! Platform-universal multi-surface lifecycle, process presence, anchored flyout, and display
-//! capability module (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`) backed by
-//! `src/spec.rs`.
+//! Multi-window and multi-surface lifecycle, process presence (`Standard`, `Accessory`, `Adaptive`),
+//! anchored flyouts and popovers, parent-owned modal sheets, Picture-in-Picture, app badges, and
+//! display work-area metrics for Native View Engine applications.
 //!
-//! Provides:
-//! - Wire-free Direct-FFI ops ([`NvModAppSceneHostOps`] / [`DirectAppSceneClient`]).
-//! - Lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch via
-//!   [`AppSceneBackend`] (`SLOT_APP_SCENE = 9`).
-//! - Single-source policy constants ([`policy::APP_SCENE_POLICY`]) rendered across host languages.
-//! - Strict ingress validation ([`validate`]) and deterministic [`MemoryAppScene`] for tests & SSR.
-//! - Ergonomic [`SurfaceOpenSpec`] constructors for primary, secondary, floating-panel, PiP,
-//!   status-item flyout, surface-anchored flyout, and sheet surfaces.
+//! ## Quickstart
+//!
+//! ```rust
+//! use nativeview_app_scene::{
+//!     AppPresence, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f, SurfaceOpenSpec,
+//! };
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let scene = MemoryAppScene::new();
+//!     scene.set_app_presence(AppPresence::Adaptive)?;
+//!
+//!     let settings_id = scene.open_surface(SurfaceOpenSpec::secondary_singleton(
+//!         "settings", "Settings", 680.0, 480.0,
+//!     ))?;
+//!     assert_eq!(scene.effective_presence(), AppPresence::Standard);
+//!
+//!     let flyout = SurfaceOpenSpec::status_flyout(
+//!         "popover",
+//!         1,
+//!         Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+//!         Size2f::new(340.0, 480.0),
+//!     );
+//!     let _flyout_id = scene.toggle_surface(flyout)?.expect("flyout opened");
+//!
+//!     scene.close_surface(settings_id, true)?;
+//!     assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ## Platform Support
+//!
+//! Backed by native platform leaves on macOS (AppKit), iOS/iPadOS/visionOS (UIKit), Windows
+//! (Win32), Linux (GTK4 and Qt6), Android (Kotlin `Activity` / bottom sheets / PiP), Web
+//! (`wasm32` `window.open`, Document PiP, `[popover]`, MV3 extension popups), JS/TS, and
+//! Dart/Flutter, plus deterministic headless testing via [`MemoryAppScene`].
+//!
+//! See the full guides in `docs/` (rendered at <https://nativeview.org/docs/modules/app-scene>)
+//! for component wiring, anchored flyout sizing and debounce, close-request vetoes, host
+//! coordination (`HostAppScene`), and per-platform capability details.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    pub struct Index;
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    pub struct GettingStarted;
+    #[doc = include_str!("../docs/surfaces-and-flyouts.mdx")]
+    pub struct SurfacesAndFlyouts;
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    pub struct TestingAndPlatforms;
+}
 
 pub mod spec;
 

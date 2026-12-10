@@ -3,7 +3,7 @@ name = "nativeview-app-scene"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV multi-surface app lifecycle, presence, anchored flyout, and display capability module (NV_MOD_APP_SCENE_SERVICE_ID = 0x001A, SLOT_APP_SCENE = 9)"
+description = "Multi-window and multi-surface lifecycle, process presence, anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display metrics for Native View Engine"
 publish = false
 
 [features]
