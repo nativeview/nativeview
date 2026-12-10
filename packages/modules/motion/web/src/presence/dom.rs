@@ -7,6 +7,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::waapi_dom::{element_animate, element_animations, on_settled};
+pub(super) use crate::waapi_dom::prefers_reduced_motion;
 
 use super::{PresenceFill, PresenceSegment, PRESENCE_ANIMATION_ID, SAFETY_MARGIN_MS};
 
@@ -24,12 +25,6 @@ pub(super) fn elapsed_ms(el: &web_sys::Element) -> Option<f64> {
     presence_animation(el)?.current_time()
 }
 
-/// `matchMedia("(prefers-reduced-motion: reduce)").matches`.
-pub(super) fn prefers_reduced_motion() -> bool {
-    web_sys::window()
-        .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
-        .is_some_and(|m| m.matches())
-}
 
 /// Calls `settle_exit(token)` once `promise` settles (either way) and at the latest after
 /// `timeout_ms`; the registry ignores the second report.

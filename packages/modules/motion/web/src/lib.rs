@@ -25,6 +25,7 @@ use nativeview_tables::transform::Transform2D;
 
 mod keyframes;
 pub mod presence;
+pub mod projection;
 mod scroll_anim;
 pub mod waapi_value;
 #[cfg(target_arch = "wasm32")]
@@ -35,6 +36,8 @@ mod tests;
 mod keyframes_tests;
 #[cfg(test)]
 mod presence_tests;
+#[cfg(test)]
+mod projection_tests;
 
 pub use keyframes::{
     compile_animations, compile_starting_style, starting_style_decls, CompiledAnimationRule,
@@ -390,12 +393,27 @@ pub struct MotionWebSystem {
     compiled_scroll: Mutex<HashMap<ScrollAnimCacheKey, Option<Arc<CompiledScrollAnimationRule>>>>,
     compiled_animations: Mutex<HashMap<AnimationCacheKey, Option<Arc<CompiledAnimationRule>>>>,
     presence: WebPresence,
+    projection: projection::WebProjection,
 }
 
 impl MotionWebSystem {
     pub fn new() -> Self {
         nativeview_motion::register_motion_style_hook();
         Self::default()
+    }
+
+    /// Scrubs or releases a shared-element flight between commits: the running projection
+    /// animations are replaced from the engine's state (read back through `currentTime`).
+    /// Returns `false` when the element has no flight.
+    pub fn apply_projection_command(&self, cmd: nativeview_motion::projection::ProjectionCommand) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            projection::relaunch(&self.projection, cmd)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.projection.advance_and_apply(0.0, None, cmd)
+        }
     }
 }
 
@@ -405,7 +423,22 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::STYLE.union(WebTableCaps::REMOVE_NODE)
+        WebTableCaps::STYLE.union(WebTableCaps::REMOVE_NODE).union(WebTableCaps::FRAME_HOOKS)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn before_live_commit(
+        &self,
+        store: &NodeStore,
+        changes: &nativeview_store::ChangeSet,
+        live: &HashMap<NodeId, web_sys::Element>,
+    ) {
+        projection::before_live_commit(&self.projection, store, changes, live);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn after_live_commit(&self, store: &NodeStore, live: &HashMap<NodeId, web_sys::Element>) {
+        projection::after_live_commit(&self.projection, store, live);
     }
 
     fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _dirty_words: u32) {
@@ -418,6 +451,7 @@ impl WebTableSystem for MotionWebSystem {
 
     fn reset(&self) {
         self.presence.reset();
+        self.projection.reset();
     }
 
     #[cfg(target_arch = "wasm32")]

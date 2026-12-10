@@ -24,6 +24,9 @@ pub struct ProjectedPose {
     pub(crate) size: (f32, f32),
     /// Corner radius to publish (already compensated for the node's total scale).
     pub radius: Option<f32>,
+    /// Elliptical `(rx, ry)` form of [`Self::radius`] (CSS `border-radius: rx / ry`), exact on
+    /// both axes.
+    pub radius_xy: Option<(f32, f32)>,
     /// Opacity multiplier (cross-fade, covered owner).
     pub opacity: Option<f32>,
     /// Paint as a top-layer root (`OVERRIDE_TOP_LAYER_PROMOTE`).
@@ -37,10 +40,23 @@ impl ProjectedPose {
         flip: LocalFlip::IDENTITY,
         size: (0.0, 0.0),
         radius: None,
+        radius_xy: None,
         opacity: None,
         promote: false,
         clip: None,
     };
+
+    /// Laid-out `(width, height)` the pose applies to.
+    #[inline]
+    pub fn size(&self) -> (f32, f32) {
+        self.size
+    }
+
+    /// The identity pose for the same box (a flight that ended).
+    #[inline]
+    pub fn at_rest(&self) -> Self {
+        Self { size: self.size, ..Self::NONE }
+    }
 
     /// `true` when the pose changes nothing.
     #[inline]
@@ -66,6 +82,13 @@ impl ProjectedPose {
             return base;
         }
         Some(self.flip.compose(&base.unwrap_or(Transform2D::IDENTITY), self.size.0, self.size.1))
+    }
+
+    /// [`Self::transform`] as one center-origin transform even when the pose does not move the
+    /// node (Web keyframes keep a constant `transform-origin`).
+    #[inline]
+    pub fn center_transform(&self, base: Transform2D) -> Transform2D {
+        self.flip.compose(&base, self.size.0, self.size.1)
     }
 
     /// `base` opacity times this pose's multiplier.
@@ -170,6 +193,7 @@ impl ProjectionEngine {
                 if pose.clip.is_none() && (n.radius > 0.0 || cur.border_radius > 0.0) {
                     let total = (psx * pose.flip.scale.0, psy * pose.flip.scale.1);
                     pose.radius = Some(compensated_radius(cur.border_radius, total));
+                    pose.radius_xy = Some(nativeview_physics::compensated_border_radius(cur.border_radius, total.0, total.1));
                 }
                 pose.promote = f.promote;
                 if !f.partner.is_null() || f.fade.is_some() {

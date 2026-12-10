@@ -56,6 +56,10 @@ impl WebTableCaps {
     /// Plugin owns focusability / `tabindex` on inner descendants via [`WebTableSystem::owns_tabindex`],
     /// suppressing the core `tabindex` attribute on the outer wrapper element.
     pub const OWN_TABINDEX: Self = Self(1 << 13);
+    /// Plugin observes whole live DOM commits through [`WebTableSystem::before_live_commit`]
+    /// (DOM still shows the previous frame) and [`WebTableSystem::after_live_commit`] (DOM
+    /// reconciled and styled, before the browser paints), e.g. to measure FLIP boxes.
+    pub const FRAME_HOOKS: Self = Self(1 << 14);
     /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL`,
     /// `SUBMIT_TARGET`, and `DECORATION` are opt-in).
     pub const ALL: Self = Self(0x01FF);
@@ -236,6 +240,24 @@ pub trait WebTableSystem: Send + Sync + 'static {
     #[cfg(target_arch = "wasm32")]
     fn sync_connected(&self, _store: &NodeStore, _node: NodeId, _el: &web_sys::Element) {}
 
+    /// Runs once per live DOM commit before any element is created, removed, or restyled (the
+    /// DOM still shows the previous frame), with every live element. Systems overriding this
+    /// MUST include [`WebTableCaps::FRAME_HOOKS`] in [`Self::capabilities`].
+    #[cfg(target_arch = "wasm32")]
+    fn before_live_commit(
+        &self,
+        _store: &NodeStore,
+        _changes: &nativeview_store::ChangeSet,
+        _live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
+    ) {
+    }
+
+    /// Runs once per live DOM commit after elements are reconciled, styled, and connected
+    /// (before the browser paints). Systems overriding this MUST include
+    /// [`WebTableCaps::FRAME_HOOKS`] in [`Self::capabilities`].
+    #[cfg(target_arch = "wasm32")]
+    fn after_live_commit(&self, _store: &NodeStore, _live: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>) {}
+
     /// Declarative bitset of other table slots whose changes must re-run [`Self::commit_node`].
     fn watched_slots(&self) -> TableSet { TableSet::EMPTY }
 
@@ -275,6 +297,7 @@ pub struct WebTableRegistry {
     submit_target: u128,
     root_listeners: u128,
     own_tabindex: u128,
+    frame_hooks: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -303,6 +326,7 @@ impl WebTableRegistry {
             submit_target: 0,
             root_listeners: 0,
             own_tabindex: 0,
+            frame_hooks: 0,
             revision: 0,
         }
     }
@@ -333,6 +357,7 @@ impl WebTableRegistry {
         self.submit_target = (self.submit_target & !bit) | if caps.contains(WebTableCaps::SUBMIT_TARGET) { bit } else { 0 };
         self.root_listeners = (self.root_listeners & !bit) | if caps.contains(WebTableCaps::ROOT_LISTENERS) { bit } else { 0 };
         self.own_tabindex = (self.own_tabindex & !bit) | if caps.contains(WebTableCaps::OWN_TABINDEX) { bit } else { 0 };
+        self.frame_hooks = (self.frame_hooks & !bit) | if caps.contains(WebTableCaps::FRAME_HOOKS) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -434,6 +459,20 @@ impl WebTableRegistry {
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
     /// Looks up the plugin registered for `slot`, if any.
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
+
+    /// Calls `f` for every system declaring [`WebTableCaps::FRAME_HOOKS`] (priority order).
+    pub fn for_each_frame_hook(&self, mut f: impl FnMut(&dyn WebTableSystem)) {
+        if self.frame_hooks == 0 {
+            return;
+        }
+        for &slot in self.order_slots() {
+            if self.frame_hooks & slot.bit() != 0
+                && let Some(sys) = self.get(slot)
+            {
+                f(sys.as_ref());
+            }
+        }
+    }
     /// Iterates over registered plugins in descending priority order.
     #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
 

@@ -43,3 +43,10 @@ pub(crate) fn element_animations(el: &web_sys::Element) -> impl Iterator<Item = 
 pub(crate) fn on_settled(promise: &Promise, f: &JsValue) {
     let _ = promise.unchecked_ref::<Thenable>().then(f, f);
 }
+
+/// `matchMedia("(prefers-reduced-motion: reduce)").matches`.
+pub(crate) fn prefers_reduced_motion() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}

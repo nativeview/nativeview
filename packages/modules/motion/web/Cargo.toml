@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-motion = { workspace = true, features = ["style"] }
 nativeview-physics = { workspace = true }
@@ -19,15 +20,16 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Animation",
     "Document",
+    "DomRect",
     "Element",
     "HtmlHeadElement",
     "MediaQueryList",
+    "Node",
     "Performance",
     "Window",
 ] }
 
 [dev-dependencies]
-nativeview-engine = { workspace = true }
 nativeview-motion = { workspace = true, features = ["style"] }
 nativeview-style = { workspace = true }
 

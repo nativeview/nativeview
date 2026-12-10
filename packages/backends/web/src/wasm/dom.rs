@@ -149,6 +149,9 @@ impl WebBackend {
         self.sync_maintain_scroll_nodes(store, changes);
         self.capture_maintain_scroll_anchors(store, changes);
 
+        // 0b. Frame hooks observe the previous frame's DOM (e.g. FLIP "first" measurements).
+        self.renderer.registry().for_each_frame_hook(|sys| sys.before_live_commit(store, changes, &self.live_elements));
+
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
         if let Some(ref mut delegator) = self.delegated_events {
@@ -447,6 +450,8 @@ impl WebBackend {
                 .resolve_anchor_elements(store, &self.live_elements);
             self.overlay_anchors.reposition_all();
         }
+        // 9. Frame hooks observe the committed, styled DOM before the browser paints.
+        self.renderer.registry().for_each_frame_hook(|sys| sys.after_live_commit(store, &self.live_elements));
         core_muts + plugin_muts
     }
 

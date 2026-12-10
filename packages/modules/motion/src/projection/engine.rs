@@ -218,6 +218,46 @@ impl ProjectionEngine {
         (!n.pose.is_none()).then_some((n.pose, n.base_tf, n.opacity))
     }
 
+    /// Calls `f` for every tracked node (parents first after a layout).
+    pub fn for_each_tracked(&self, mut f: impl FnMut(NodeId)) {
+        for &slot in &self.tracked {
+            if let Some(n) = self.node(slot) {
+                f(n.id);
+            }
+        }
+    }
+
+    /// `id`'s last observed layout box (`None` when hidden or untracked).
+    #[inline]
+    pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+        self.node(self.slot_of(id)?)?.layout
+    }
+
+    /// `true` while `id` has a flight (running, scrubbed, fading, or held).
+    #[inline]
+    pub fn is_flying(&self, id: NodeId) -> bool {
+        self.slot_of(id).and_then(|s| self.node(s)).is_some_and(|n| n.flight.is_some())
+    }
+
+    /// `id`'s authored `(transform, corner radius, opacity)`.
+    #[inline]
+    pub fn authored(&self, id: NodeId) -> Option<(Transform2D, f32, f32)> {
+        let n = self.node(self.slot_of(id)?)?;
+        Some((n.base_tf, n.radius, n.opacity))
+    }
+
+    /// Seconds until every running flight and fade settles (`0.0` when none runs).
+    pub fn remaining_s(&self) -> f32 {
+        self.tracked
+            .iter()
+            .filter_map(|&s| self.node(s)?.flight.filter(|f| !f.hold))
+            .map(|f| match f.fade {
+                Some(t) => (REDUCED_MOTION_FADE_MS as f32 / 1000.0 - t).max(0.0),
+                None => f.f.settle_duration_s(),
+            })
+            .fold(0.0, f32::max)
+    }
+
     /// Calls `f(id, pose, authored_transform, authored_opacity)` for every node with a pose,
     /// parents before children.
     pub fn for_each_pose_with_base(&self, mut f: impl FnMut(NodeId, &ProjectedPose, Transform2D, f32)) {
