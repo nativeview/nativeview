@@ -292,22 +292,6 @@ static inline int nv_notif_validate_url(const uint8_t* ptr, size_t len) {
   return nv_notif_validate_uri(ptr, len, (size_t)NV_MAX_NOTIFICATION_URL_BYTES);
 }
 
-/* Push key material (APNs/FCM token, Web Push endpoint keys, VAPID public key): 1..=
- * `NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES` strict UTF-8 with no control/Bidi/invisible characters and
- * at least one visible character (mirrors Rust `validate_push_register_config`). */
-static inline int nv_notif_validate_push_key(const uint8_t* ptr, size_t len) {
-  if (ptr == NULL || len == 0u || len > (size_t)NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES) return 0;
-  int visible = 0;
-  size_t pos = 0u;
-  while (pos < len) {
-    uint32_t cp = 0u;
-    if (!nv_notif_decode_utf8_next(ptr, len, &pos, &cp)) return 0;
-    if (nv_notif_is_uri_disallowed(cp)) return 0;
-    if (!visible && !nv_notif_is_unicode_whitespace(cp)) visible = 1;
-  }
-  return visible;
-}
-
 static inline int nv_notif_starts_with(const uint8_t* ptr, size_t len, const char* prefix) {
   size_t prefix_len = strlen(prefix);
   return (len >= prefix_len && memcmp(ptr, prefix, prefix_len) == 0) ? 1 : 0;
