@@ -15,9 +15,16 @@ fn uninverted_chat_initial_end_stick_to_end_tail_grow_disengage_and_align_end() 
     });
     let short_scroller = h_short.find("short-chat");
     let short_sr = h_short.scroll_row(short_scroller);
+    assert_eq!(short_sr.virtual_top_spacer(), None);
+    let short_leading = h_short.find("short-chat-leading-spacer");
     assert_eq!(
-        short_sr.virtual_top_spacer(),
-        Some(180.0),
+        h_short
+            .surface
+            .store()
+            .try_row::<Layout>(short_leading)
+            .expect("leading spacer layout")
+            .height(),
+        nativeview_store::Length::points(180.0),
         "3*40=120px content in 300px viewport needs 180px top align spacer"
     );
 

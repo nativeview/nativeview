@@ -364,6 +364,17 @@ impl ControllerEngine {
 
         let known_sizes =
             self.fixed_item_size_px16.is_some() || self.callbacks.get_item_size.is_some();
+        let all_sizes_exact = self.fixed_item_size_px16.is_some()
+            || (self.callbacks.get_item_size.is_some() && self.sizes.len() <= 1024);
+        if all_sizes_exact
+            && self.viewport_main_px16.raw() > 0
+            && self.anchor.is_scroll_to_active()
+        {
+            // All item sizes were exact before `reconcile`, so a single step already landed
+            // at the final offset; clear `scroll_to` so subsequent mutations/resizes do not
+            // re-snap to a stale raw index.
+            self.anchor.cancel_scroll_to_index();
+        }
         if known_sizes
             && self.anchor.reveal_phase() == RevealPhase::Settling
             && self.viewport_main_px16.raw() > 0

@@ -1,5 +1,6 @@
 import { runContainerQuerySuite } from "./container_query.mjs";
 import { capturePng, findByTestId, getRect } from "./helpers.mjs";
+import { runVirtualizationModesSuite } from "./virtualization.mjs";
 
 /**
  * Section 5 & 5b: Layout & Virtualization (Tabs ARIA, SplitPane drag, ContainerQuery,
@@ -267,6 +268,10 @@ export async function runLayoutAndDndSection({
     );
   }
 
+  // 5a-vl. All 6 nativeview-virtual-list engine showcase modes (Auto-Measured, Carousel,
+  // Masonry, Slivers + Sticky, Streaming Chat, Recycled 100k) + zero ResizeObserver loop warnings.
+  await runVirtualizationModesSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir });
+
   // 5a. Per-node LayoutEvent::Layout via lazy ResizeObserver (mount, dynamic growth, unmount cleanup)
   await runLayoutObserverCheck({ cdp, evalJs, waitForCondition, clickElement });
 
@@ -510,7 +515,9 @@ export async function runLayoutObserverCheck({ cdp, evalJs, waitForCondition, cl
     throw new Error(`LayoutObserver dynamic growth mismatch: initial=${JSON.stringify(initial)} grown=${JSON.stringify(grown)}`);
   }
 
-  // Unmounting the observed node clears use_node_rect, disconnects the lazy ResizeObserver, and stops events.
+  // Unmounting the observed node clears use_node_rect, removes it from the lazy ResizeObserver
+  // (decrementing observed count by 1; other VirtualList containers on the Layout section keep
+  // their own observations active), and stops events for this target.
   await clickElement(cdp, findByTestId("ks-lo-toggle-mount"), "Unmount LayoutObserver target box");
   await waitForCondition(
     cdp,
@@ -522,14 +529,20 @@ export async function runLayoutObserverCheck({ cdp, evalJs, waitForCondition, cl
   );
   await new Promise((r) => setTimeout(r, 60));
   const unmounted = await evalJs(cdp, parseReadout);
-  if (unmounted.hasObserver !== false || unmounted.observerCount !== 0) {
-    throw new Error(`Expected lazy ResizeObserver disconnected on unmount, got ${JSON.stringify(unmounted)}`);
+  const expectedAfterUnmount = Math.max(0, initial.observerCount - 1);
+  if (
+    unmounted.observerCount !== expectedAfterUnmount ||
+    unmounted.hasObserver !== (expectedAfterUnmount > 0)
+  ) {
+    throw new Error(
+      `Expected lazy ResizeObserver count to drop by 1 (${initial.observerCount} -> ${expectedAfterUnmount}) on unmount, got ${JSON.stringify(unmounted)}`
+    );
   }
   const eventsAfterUnmount = unmounted.events;
   await clickElement(cdp, findByTestId("ks-lo-toggle-grow"), "Toggle grow while unmounted");
   await new Promise((r) => setTimeout(r, 60));
   const stillQuiet = await evalJs(cdp, parseReadout);
-  if (stillQuiet.events !== eventsAfterUnmount || stillQuiet.hasObserver !== false) {
+  if (stillQuiet.events !== eventsAfterUnmount || stillQuiet.observerCount !== expectedAfterUnmount) {
     throw new Error(`LayoutObserver must stay silent after unmount: before=${eventsAfterUnmount} after=${JSON.stringify(stillQuiet)}`);
   }
 }

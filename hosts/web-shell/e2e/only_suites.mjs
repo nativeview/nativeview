@@ -11,7 +11,7 @@ import { runClipboardWebSuite } from "./platform/clipboard.mjs";
 import { runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
-import { runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
+import { runLayoutAndDndSection, runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
@@ -78,6 +78,13 @@ const ONLY_SUITES = {
       await runContainerQuerySuite(ctx);
     },
   },
+  virtualization: {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await setViewport(ctx.cdp, 1280, 840, false);
+      await runLayoutAndDndSection(ctx);
+    },
+  },
   "layout-observer": {
     ...KITCHEN_SINK,
     async run(ctx) {
@@ -87,6 +94,14 @@ const ONLY_SUITES = {
       }
       await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
       await runLayoutObserverCheck(ctx);
+      await navigate(ctx, "ks-nav-overview", "Return to Overview");
+      await ctx.waitForCondition(
+        ctx.cdp,
+        "Lazy ResizeObserver fully disconnected after leaving Layout",
+        () =>
+          window.__nvController?.has_layout_observer() === false &&
+          window.__nvController?.layout_observer_count() === 0
+      );
     },
   },
   "canvas-dpr": {
@@ -157,6 +172,40 @@ const ONLY_SUITES = {
     ready: () =>
       window.__nvBundle === "studio" && window.__nvController?.app_name === "StudioWorkspaceApp",
     run: (ctx) => runStudioStoragePersistenceSuite(ctx),
+  },
+  "studio-stream": {
+    bundle: "studio",
+    url: "?app=studio&ws=off&reset=1",
+    ready: () =>
+      window.__nvBundle === "studio" && window.__nvController?.app_name === "StudioWorkspaceApp",
+    async run(ctx) {
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="nav-stream"]')`, "nav-stream");
+      await ctx.waitForCondition(ctx.cdp, "100k Stream view rendered", () =>
+        Boolean(document.querySelector('[data-testid="stream-viewport"]'))
+      );
+      const count0 = await ctx.evalJs(ctx.cdp, `document.querySelectorAll('[data-testid^="stream-row-"]').length`);
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="stream-jump-50k"]')`, "stream-jump-50k");
+      await ctx.waitForCondition(ctx.cdp, "100k Stream jumped to #50k (STR-50000)", () =>
+        (document.getElementById("app")?.innerText || "").includes("STR-50000")
+      );
+      const count50k = await ctx.evalJs(ctx.cdp, `document.querySelectorAll('[data-testid^="stream-row-"]').length`);
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="stream-row-50000"]')`, "expand STR-50000");
+      await ctx.capturePng(ctx.cdp, ctx.qaDir, "studio-stream-50k");
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="stream-toggle-heights"]')`, "toggle Var H");
+      await ctx.waitForCondition(ctx.cdp, "100k Stream toggled to O(1) FixedH", () =>
+        (document.querySelector('[data-testid="stream-window-readout"]')?.innerText || "").includes("O(1) FixedH")
+      );
+      await ctx.clickElement(ctx.cdp, `document.querySelector('[data-testid="stream-jump-end"]')`, "stream-jump-end");
+      await ctx.waitForCondition(ctx.cdp, "100k Stream jumped to #99,999 (STR-99999)", () =>
+        (document.getElementById("app")?.innerText || "").includes("STR-99999")
+      );
+      const countEnd = await ctx.evalJs(ctx.cdp, `document.querySelectorAll('[data-testid^="stream-row-"]').length`);
+      await ctx.capturePng(ctx.cdp, ctx.qaDir, "studio-stream-end");
+      if (!(count0 > 0 && count0 <= 40 && count50k <= 40 && countEnd <= 40)) {
+        throw new Error(`Expected O(viewport) Studio 100k stream DOM rows, got ${count0}/${count50k}/${countEnd}`);
+      }
+      console.log(`    PASS Studio 100k Stream (DOM rows: ${count0}/${count50k}/${countEnd}, #50k expanded, VarH->FixedH, #99,999)`);
+    },
   },
 };
 

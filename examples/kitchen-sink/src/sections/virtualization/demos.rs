@@ -17,7 +17,6 @@ use crate::sections::{caption_muted_style, ui_bold_style};
 #[component]
 pub(super) fn AutoMeasuredFeedDemo() -> impl View {
     let expanded_idx = LocalSignal::new(Option::<usize>::None);
-    let ctrl = VirtualListController::with_count(200);
 
     view! {
         Node(test_id: "ks-vl-panel-auto", style: TypedStyle::col().width_pct(100.0).gap(8.0)) {
@@ -26,7 +25,7 @@ pub(super) fn AutoMeasuredFeedDemo() -> impl View {
                 style: caption_muted_style,
             )
             VirtualList(
-                controller: ctrl,
+                item_count: 200usize,
                 test_id: "ks-vl-auto-list",
                 viewport_override: 220.0f32,
                 gap: 6.0f32,
@@ -63,7 +62,7 @@ pub(super) fn AutoMeasuredFeedDemo() -> impl View {
                                 move || {
                                     if expanded_idx.get() == Some(idx) {
                                         "Expanded details measured live by on_layout without hardcoding row pixel height. Click again to collapse."
-                                    } else if idx % 3 == 0 {
+                                    } else if idx.is_multiple_of(3) {
                                         "Multi-line summary card demonstrating dynamic height convergence as items enter the viewport."
                                     } else {
                                         "Compact entry — click to expand."
@@ -71,6 +70,26 @@ pub(super) fn AutoMeasuredFeedDemo() -> impl View {
                                 },
                                 style: caption_muted_style,
                             )
+                            if expanded_idx.get() == Some(idx) {
+                                Node(style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::col()
+                                        .width_pct(100.0)
+                                        .padding(8.0)
+                                        .gap(4.0)
+                                        .radius(4.0)
+                                        .bg(theme.surface.subtle)
+                                }) {
+                                    Text(
+                                        "Live ResizeObserver / on_layout measurement updated the FenwickSizeTree row height.",
+                                        style: caption_muted_style,
+                                    )
+                                    Text(
+                                        "Following cards shift down cleanly with zero overlap and accurate total scroll extent.",
+                                        style: caption_muted_style,
+                                    )
+                                }
+                            }
                         }
                     })
                 },
@@ -161,6 +180,10 @@ pub(super) fn MasonryWaterfallDemo() -> impl View {
                 },
                 main_gap: 8.0f32,
                 cross_gap: 8.0f32,
+                padding_start: 8.0f32,
+                padding_end: 8.0f32,
+                cross_padding_start: 8.0f32,
+                cross_padding_end: 8.0f32,
                 viewport_override: 220.0f32,
                 get_item_size: move |idx: usize| 72.0 + ((idx * 29) % 5) as f32 * 22.0,
                 nv_style: move || {

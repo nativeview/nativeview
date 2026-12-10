@@ -351,3 +351,4 @@ mod kitchen_sink_e2e_tests;
 mod multi_window_tests;
 mod reactive_app_tests;
 mod tests;
+mod virtualization_tests;

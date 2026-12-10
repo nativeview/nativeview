@@ -590,3 +590,42 @@ fn sticky_headers_push_stack_and_max_level_edge_case() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].index, 0);
 }
+
+#[test]
+fn prepend_immediately_after_scroll_to_index_cancels_stale_index_and_applies_mvcp() {
+    let mut sizes = SizeModel::new(1_000, Px16::from_px_u32(47));
+    for i in 0..1_000 {
+        let h = [38u32, 48, 58, 44][i % 4];
+        let _ = sizes.record_measurement(
+            i,
+            ItemKey::from_u64((i as u64) + 1_000),
+            ItemType::DEFAULT,
+            Px16::from_px_u32(h),
+            ItemLoadState::Ready,
+        );
+    }
+    let mut layout = LinearLayout::new(LinearLayoutConfig::default());
+    layout.sync_sizes(&sizes);
+    let mut engine = AnchorEngine::new(AnchorConfig::default(), Px16::from_px_u32(240));
+    engine.request_scroll_to_index(500, ScrollAlign::Start);
+    let jump = engine.reconcile(&layout, &sizes, ReconcileTrigger::Tick, 16, |_, _| None);
+    assert!(matches!(jump, AnchorAction::Adjust { target_scroll_px16, reason: AdjustmentReason::ScrollToIndex, .. } if target_scroll_px16 == Px16Sum::from_px_u64(23_500)));
+    engine.capture_anchor(&[PlacedItem {
+        index: 500,
+        key: ItemKey::from_u64(1_500),
+        item_type: ItemType::DEFAULT,
+        main_offset_px16: Px16Sum::from_px_u64(23_500),
+        cross_offset_px16: Px16::ZERO,
+        main_size_px16: Px16::from_px_u32(38),
+        cross_size_px16: Px16::from_px_u32(300),
+        measured: true,
+    }]);
+    sizes.prepend(3);
+    for (idx, h) in [40u32, 56, 64].into_iter().enumerate() {
+        let _ = sizes.record_measurement(idx, ItemKey::from_u64(999 - idx as u64), ItemType::DEFAULT, Px16::from_px_u32(h), ItemLoadState::Ready);
+    }
+    layout.sync_sizes(&sizes);
+    let prepend = engine.reconcile(&layout, &sizes, ReconcileTrigger::Prepend { count: 3 }, 32, |k, _| (k.raw() == 1_500).then_some(503));
+    assert!(!engine.is_scroll_to_active());
+    assert!(matches!(prepend, AnchorAction::Adjust { target_scroll_px16, reason: AdjustmentReason::Mvcp, .. } if target_scroll_px16 == Px16Sum::from_px_u64(23_660)));
+}

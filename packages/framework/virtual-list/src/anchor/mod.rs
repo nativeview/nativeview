@@ -326,6 +326,14 @@ impl AnchorEngine {
         }
 
         // 3. Programmatic multi-step scroll_to_index (only when Idle).
+        //    Structural mutations (`Prepend` / `Mutation`) invalidate any in-flight raw-index
+        //    `scroll_to` target and hand control to key-based MVCP.
+        if matches!(
+            trigger,
+            ReconcileTrigger::Prepend { .. } | ReconcileTrigger::Mutation
+        ) {
+            self.scroll_to = None;
+        }
         if self.session.user_state == UserScrollState::Idle
             && let Some(action) =
                 self.step_scroll_to(layout, sizes, prev_scroll_signed, current_scroll, max_scroll)

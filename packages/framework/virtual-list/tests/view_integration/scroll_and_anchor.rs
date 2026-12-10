@@ -74,10 +74,11 @@ fn auto_measured_viewport_and_variable_height_items_with_zero_upfront_heights() 
         "auto-measured FlowSpacers row wrapper must not force fixed height_px"
     );
 
-    // Verify Scroll virtual hints match exact converged totals.
+    // Verify Scroll virtual hints match exact converged totals (FlowSpacers uses a real
+    // leading-spacer child node, so `virtual_top_spacer` stays `None` to avoid double-subtraction).
     let scroller = h.find("auto-list");
     let sr = h.scroll_row(scroller);
-    assert_eq!(sr.virtual_top_spacer(), Some(0.0));
+    assert_eq!(sr.virtual_top_spacer(), None);
     let total_expected = h.surface.in_root_scope(|| untrack(|| ctrl.total_extent().get()));
     let virtual_total = sr.virtual_total_height().expect("virtual_total_height set");
     assert!(
