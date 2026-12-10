@@ -3,6 +3,7 @@ package io.github.nativeview.compose
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.BackgroundFill
@@ -126,5 +127,46 @@ class NvBorderShapeComposeTest {
         // Concave cutout hit-test via BoxShapeNative.containsPointScaled.
         assertFalse(BoxShapeNative.containsPointScaled(shapeBytes, 20f, 20f, 280f, 180f, 2f))
         assertTrue(BoxShapeNative.containsPointScaled(shapeBytes, 140f, 100f, 280f, 180f, 2f))
+    }
+
+    @Test
+    fun collapsedBorderShapeHidesClippedChildren() {
+        BoxShapeNative.setTestBackend(concaveBackend)
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 100f, 60f)
+            .node(3, 2, 0f, 0f, 100f, 60f)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s.set(vis, 2, NvTables.Visual.BORDER_SHAPE, 201)
+            .set(vis, 2, NvTables.Visual.BORDER_COLOR, 0x4000FF00) // packed ABGR translucent green: an unclipped child would show
+            .set(vis, 2, NvTables.Visual.BORDER_WIDTH, 30f) // >= min(w, h) / 2: no padding box
+            .set(vis, 2, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.CLIP)
+            .set(vis, 2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.CLIP)
+            .set(vis, 2, NvTables.Visual.OPACITY, 1f)
+            .set(vis, 3, NvTables.Visual.BACKGROUND, 0xFF00FFFF.toInt()) // packed ABGR: yellow
+            .set(vis, 3, NvTables.Visual.OPACITY, 1f)
+        val host = FakeRuntimeHost(s)
+        host.resources[201] = NvResource(BoxShapeNative.RESOURCE_KIND, ByteBuffer.wrap(shapeBytes))
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(120.dp, 80.dp))
+        }
+        compose.waitForIdle()
+
+        // `captureToImage` times out under Robolectric (robolectric#8071); draw the view instead.
+        val bmp = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(bmp)) }
+        var yellow = 0
+        var green = 0
+        for (x in 0 until 100) for (y in 0 until 60) {
+            val c = bmp.getPixel(x, y)
+            val r = android.graphics.Color.red(c); val g = android.graphics.Color.green(c); val b = android.graphics.Color.blue(c)
+            if (r > 150 && g > 150 && b < 80) yellow++
+            if (g > r + 20 && g > b + 20) green++
+        }
+        assertTrue("the translucent border itself paints", green > 0)
+        assertEquals("collapsed inner path draws no clipped child", 0, yellow)
     }
 }

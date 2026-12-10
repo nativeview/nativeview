@@ -445,15 +445,14 @@ private fun Modifier.nvOutline(box: NvBox, density: Float = 1f): Modifier {
     if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
     val shapeBytes = box.borderShape?.bytes
     if (shapeBytes != null) {
-        val outlinePath = androidx.compose.ui.graphics.Path()
+        val outline = NvShapeOutlinePath()
         return drawWithContent {
             drawContent()
             val wPx = box.outlineWidth * density
-            val offPx = box.outlineOffset * density
-            val midPx = offPx + 0.5f * wPx
-            if (nvBuildBoxShapePath(outlinePath, shapeBytes, 0f, 0f, size.width, size.height, -midPx, density)) {
+            val midPx = box.outlineOffset * density + 0.5f * wPx
+            if (outline.resolve(shapeBytes, size.width, size.height, midPx, density)) {
                 drawPath(
-                    path = outlinePath,
+                    path = outline.path,
                     color = argb(box.outlineColor),
                     style = Stroke(width = wPx, join = androidx.compose.ui.graphics.StrokeJoin.Round),
                 )
