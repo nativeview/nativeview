@@ -4,7 +4,7 @@ Thin Web (`nativeview-backend-web`) leaf adapter rendering `nativeview-web-eleme
 
 ## Role & API
 
-- Exports `register_web_element_web_system(registry: &mut WebTableRegistry)` implementing `WebTableSystem` for `WebElement`.
+- Exports `WebElementWebSystem`, a `WebTableSystem` plugin for `WebElement` registered via `registry.register(WebElementWebSystem)`.
 
 ## Invariants
 

@@ -1,30 +1,60 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-web-element`
 
-Pure-spec capability crate defining the `WebElement` (`nv.web_element`) word table for custom HTML/Web Component tag interop.
+[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.
 
-- Exposes `WebElement` (`#[derive(NvTable)]`) with validated tag name and attribute list resource (`WebAttrList`).
-- Web leaf adapter lives in `web/`.
+[Module Docs](https://nativeview.org/docs/modules/web-element) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/web-element)
 
-## Invariants
+Custom HTML and Web Component tag interop (`WebElement`, `WebElementAttrs`) for Native View Engine.
 
-- Pure specification crate with zero backend or platform dependencies.
-- Validates custom element tag names and strips unsafe attribute names.
+This crate defines the pure-spec `WebElement` (`nv.web_element`) sparse table and its flat
+`WebElementAttrs` resource with zero backend dependencies. Register `WebElementWebSystem` from
+`nativeview-web-element-web` on `WebTableRegistry` to render custom tags and sanitized
+attributes in Web DOM and SSR under the ADR-019 live DOM ownership contract.
 
-## Live DOM contract (ADR-019)
+# Quickstart
 
-- Attributes this table writes are the element's: the core never writes or removes a name the
-  `WebElementAttrs` list carries (any case), in the live DOM and in SSR; dropping a name from the
-  list hands it back to the core (`slot`, `id`, `tabindex`, ARIA) in the same commit.
-- Class tokens the custom element adds itself (e.g. Stencil `hydrated`) survive core class
-  changes: on custom elements the core applies its own token diff through `classList`.
-- Other host mutations by the component (attributes the core owns, light-DOM children replacing
-  the node's own text) are overwritten when the store changes that value. Render component
-  content into its shadow root or into children the store does not own.
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_web_element::{WebElement, WebElementAttrs};
 
-## Verification
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
 
-```bash
-cargo test -p nativeview-web-element
+    let attrs = WebElementAttrs::from_pairs(vec![
+        ("tone".into(), "info".into()),
+        ("count".into(), "1".into()),
+    ]);
+    tx.edit::<WebElement>(node)
+        .tag("nv-status-card")
+        .attrs(Some(&attrs));
+
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let row = store.try_row::<WebElement>(node).expect("WebElement row");
+    assert_eq!(row.tag(), "nv-status-card");
+    let view = store.resource::<WebElementAttrs>(row.attrs()).expect("attrs");
+    assert_eq!(view.iter().collect::<Vec<_>>(), vec![("count", "1"), ("tone", "info")]);
+}
 ```
+
+# Platforms
+
+- **Web (WASM DOM) & Web SSR:** rendered by `nativeview-web-element-web` (`WebElementWebSystem`).
+- **Native / Skia / Flutter:** table rows compile and store cleanly in `NodeStore` and are
+  ignored by non-Web backends.
+
+See `packages/modules/web-element/docs/index.mdx` for full guides, ADR-019 ownership rules,
+sanitization details, and the runnable showcase in `packages/modules/web-element/example/`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

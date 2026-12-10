@@ -1,6 +1,48 @@
-//! Standalone custom Web Element / HTML tag escape hatch (`packages/modules/web-element`).
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Custom HTML and Web Component tag interop (`WebElement`, `WebElementAttrs`) for Native View Engine.
+//!
+//! This crate defines the pure-spec `WebElement` (`nv.web_element`) sparse table and its flat
+//! `WebElementAttrs` resource with zero backend dependencies. Register `WebElementWebSystem` from
+//! `nativeview-web-element-web` on `WebTableRegistry` to render custom tags and sanitized
+//! attributes in Web DOM and SSR under the ADR-019 live DOM ownership contract.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//! use nativeview_web_element::{WebElement, WebElementAttrs};
+//!
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!
+//!     let attrs = WebElementAttrs::from_pairs(vec![
+//!         ("tone".into(), "info".into()),
+//!         ("count".into(), "1".into()),
+//!     ]);
+//!     tx.edit::<WebElement>(node)
+//!         .tag("nv-status-card")
+//!         .attrs(Some(&attrs));
+//!
+//!     let mut changes = ChangeSet::default();
+//!     tx.commit_into(&mut changes);
+//!
+//!     let row = store.try_row::<WebElement>(node).expect("WebElement row");
+//!     assert_eq!(row.tag(), "nv-status-card");
+//!     let view = store.resource::<WebElementAttrs>(row.attrs()).expect("attrs");
+//!     assert_eq!(view.iter().collect::<Vec<_>>(), vec![("count", "1"), ("tone", "info")]);
+//! }
+//! ```
+//!
+//! # Platforms
+//!
+//! - **Web (WASM DOM) & Web SSR:** rendered by `nativeview-web-element-web` (`WebElementWebSystem`).
+//! - **Native / Skia / Flutter:** table rows compile and store cleanly in `NodeStore` and are
+//!   ignored by non-Web backends.
+//!
+//! See `packages/modules/web-element/docs/index.mdx` for full guides, ADR-019 ownership rules,
+//! sanitization details, and the runnable showcase in `packages/modules/web-element/example/`.
 
 use std::sync::Arc;
 
@@ -73,6 +115,12 @@ pub struct WebElement {
     pub tag: Str,
     #[effect(semantics, paint)]
     pub attrs: Res<WebElementAttrs>,
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
 }
 
 #[cfg(test)]

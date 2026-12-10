@@ -3,6 +3,7 @@ name = "nativeview-web-element"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Custom HTML and Web Component tag and attribute table (WebElement, WebElementAttrs) for Native View Engine."
 publish = false
 
 [dependencies]
