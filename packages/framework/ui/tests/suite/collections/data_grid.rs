@@ -317,7 +317,8 @@ fn data_grid_view_virtualization_aria_scroll_resize_and_sort_isolation() {
     let _ = surface.reconcile(FrameId(6));
     let scrolled_slice = surface.runtime().run(|| grid.visible_slice());
     assert!(scrolled_slice.row_start >= 95 && scrolled_slice.row_start <= 105, "{scrolled_slice:?}");
-    assert!(surface.store().find_by_test_id("sheet-row-100").is_some());
+    assert!(surface.store().find_by_test_id("sheet-cell-100-0").is_some(), "frozen col cell at row 100");
+    assert!(surface.store().find_by_test_id("sheet-cell-100-5").is_some(), "scrolled body cell at row 100");
 
     // P0 #11: Shrinking viewport / resizing column clamps scroll and bumps scroll_seq!
     let seq_before = surface.runtime().run(|| grid.scroll_seq_signal().peek());
@@ -364,7 +365,10 @@ fn data_grid_steady_state_slicing_navigation_and_resizing_are_zero_allocation() 
     let cols: Vec<DataGridColumn> = (0..500)
         .map(|c| DataGridColumn::new(format!("c{c}"), format!("C{c}")).width(100))
         .collect();
-    let mut state = DataGridState::new(50_000, 32, cols, 800.0, 600.0).with_frozen_cols(2);
+    let mut state = DataGridState::new(50_000, 32, cols, 800.0, 600.0)
+        .with_frozen_rows(2)
+        .with_frozen_cols(2)
+        .with_auto_measure_rows(true);
     let _ = state.select_cell(CellCoord::new(0, 0), false);
 
     let (_, allocs) = count_allocs(|| {
@@ -377,11 +381,134 @@ fn data_grid_steady_state_slicing_navigation_and_resizing_are_zero_allocation() 
             let _ = black_box(state.handle_key("ArrowRight", false, false));
             let _ = black_box(state.resize_column((i % 10) as usize, 90 + (i % 60)));
             let _ = black_box(state.resize_row((i % 50) as usize, 28 + (i % 16)));
+            let _ = black_box(state.record_measured_row_height((i % 50) as usize, 36.0 + (i % 24) as f32));
         }
     });
 
     assert_eq!(
         allocs, 0,
-        "steady-state DataGridState slicing/navigation/resize allocated {allocs} times"
+        "steady-state DataGridState slicing/navigation/resize/auto-measure allocated {allocs} times"
     );
+}
+
+#[test]
+fn data_grid_frozen_rows_and_auto_measured_variable_row_heights() {
+    // 1. State-level frozen rows conservation & scroll_cell_into_view clearing frozen rows.
+    let cols: Vec<DataGridColumn> = (0..20)
+        .map(|c| DataGridColumn::new(format!("c{c}"), format!("Col {c}")).width(100))
+        .collect();
+    let mut state = DataGridState::new(1_000, 32, cols, 500.0, 260.0)
+        .with_frozen_rows(2)
+        .with_frozen_cols(1)
+        .with_auto_measure_rows(true)
+        .with_overscan(1, 1);
+    assert_eq!(state.frozen_rows(), 2);
+    assert_eq!(state.frozen_rows_height_px(), 64);
+    assert!(state.auto_measure_rows());
+
+    assert!(state.record_measured_row_height(0, 44.0));
+    assert_eq!(state.row_height(0), 44);
+    assert_eq!(state.frozen_rows_height_px(), 76);
+    assert!(!state.record_measured_row_height(0, 44.2), "within hysteresis");
+
+    assert!(state.set_scroll(300.0, 3_200.0));
+    let sl = state.visible_slice();
+    assert_eq!(sl.frozen_rows, 2);
+    assert_eq!(sl.frozen_rows_height_px, 76);
+    assert!(sl.row_start >= 2);
+    let vis_row_h: u64 = (sl.row_start..sl.row_end)
+        .map(|r| u64::from(state.row_height(r)))
+        .sum();
+    assert_eq!(
+        sl.frozen_rows_height_px + sl.top_spacer_px + vis_row_h + sl.bottom_spacer_px,
+        sl.total_height_px
+    );
+
+    // 2. Live HeadlessBackend layout: header row stays fixed while tall body row auto-measures,
+    //    and frozen data row 0 remains mounted even when scrolled deep vertically.
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_style::TypedStyle;
+
+    let handle_slot: Rc<RefCell<Option<DataGridHandle>>> = Rc::new(RefCell::new(None));
+    let handle_cap = Rc::clone(&handle_slot);
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 480.0, height: 280.0, scale_factor: 1.0 });
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let cols: Vec<DataGridColumn> = (0..12)
+            .map(|c| DataGridColumn::new(format!("c{c}"), format!("H{c}")).width(100))
+            .collect();
+        let st = DataGridState::new(500, 32, cols, 480.0, 240.0)
+            .with_frozen_rows(1)
+            .with_frozen_cols(1)
+            .with_auto_measure_rows(true)
+            .with_overscan(1, 1);
+        let grid = use_data_grid(st);
+        *handle_cap.borrow_mut() = Some(grid);
+        ThemeProvider::builder()
+            .children(
+                Node::new()
+                    .style(TypedStyle::new().width_px(480.0).height_px(280.0))
+                    .child(
+                        DataGrid::builder()
+                            .grid(grid)
+                            .header_height(40)
+                            .test_id("auto-sheet")
+                            .render_cell(|(r, c)| {
+                                let h = if r == 2 && c == 1 { 72.0 } else { 20.0 };
+                                AnyView::new(
+                                    Node::new()
+                                        .style(TypedStyle::new().height_px(h))
+                                        .child(Text(format!("R{r}C{c}"))),
+                                )
+                            })
+                            .build(),
+                    ),
+            )
+            .build()
+    });
+    let mut frame = FrameId::ZERO;
+    let mut ts = 16_000u64;
+    let mut layout_buf = EventBatchBuf::new();
+    for _ in 0..6 {
+        frame = frame.next();
+        surface.commit_to(frame, &mut backend).expect("commit");
+        ts += 16_000;
+        layout_buf.clear();
+        let pushed = backend.scene_mut().push_changed_layout_events(
+            surface.store(),
+            surface.last_changes(),
+            SurfaceId::ROOT,
+            TimestampUs(ts),
+            &mut layout_buf,
+        );
+        if pushed == 0 {
+            break;
+        }
+        let _ = surface.dispatch_events(layout_buf.as_validated());
+    }
+    let grid = handle_slot.borrow().expect("handle");
+    let measured_r2 = surface.runtime().run(|| grid.row_height(2));
+    assert!(measured_r2 >= 72, "row 2 must auto-measure >= 72px, got {measured_r2}");
+
+    // Scroll deep vertically & horizontally: frozen summary row 0 and frozen col 0 stay mounted!
+    let body = surface.store().find_by_test_id("auto-sheet-body").expect("body");
+    let mut sev = EventBatchBuf::new();
+    sev.push_scroll(nativeview_abi::ScrollEventInput {
+        surface: SurfaceId::ROOT,
+        node: body,
+        timestamp: TimestampUs(ts + 16_000),
+        x: 400.0,
+        y: 3_200.0,
+        content_width: 1_200.0,
+        content_height: 16_000.0,
+    });
+    let _ = surface.dispatch_events(sev.as_validated());
+    frame = frame.next();
+    surface.commit_to(frame, &mut backend).expect("commit scrolled");
+    assert!(surface.store().find_by_test_id("auto-sheet-hdr-0").is_some(), "frozen corner header");
+    assert!(surface.store().find_by_test_id("auto-sheet-cell-0-0").is_some(), "frozen summary corner");
+    assert!(surface.store().find_by_test_id("auto-sheet-cell-0-5").is_some(), "frozen summary row scrolled col");
+    assert!(surface.store().find_by_test_id("auto-sheet-cell-100-0").is_some(), "frozen col at scrolled row 100");
+    assert!(surface.store().find_by_test_id("auto-sheet-cell-100-5").is_some(), "scrolled body cell (100, 5)");
 }

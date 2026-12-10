@@ -380,7 +380,7 @@ pub fn VirtualGrid2D(
         .style(move || {
             let mut base = TypedStyle::new()
                 .position(Position::Relative)
-                .overflow(Overflow::Hidden);
+                .overflow(Overflow::Clip);
             base = match pos_finite(vp_w_ov.get()) {
                 Some(w) => base.width_px(w),
                 None => base.width_pct(100.0),

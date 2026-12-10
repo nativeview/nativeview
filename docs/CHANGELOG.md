@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `DataGrid` Unification onto `Grid2DLayout` & `VirtualGrid2D` with Frozen Data Rows and Auto-Measured Variable Row Heights (`packages/framework/{virtual-list,ui}`, `examples/kitchen-sink`, `hosts/{web-shell,skia-shell}`)
+
+- **`Grid2DLayout::compute_window` & `VirtualGrid2D` composition hooks** (`nativeview-virtual-list`):
+  - Extracted the pure `O(log R + log C)` zero-allocation window computation into `Grid2DLayout::compute_window(&self, viewport: &Viewport2D) -> Grid2DWindow` (with `frozen_rows_extent_px16` and `frozen_cols_extent_px16`), called directly by `compute_visible`.
+  - Added composition hooks on `VirtualGrid2DController` (`set_scroll`, `set_viewport`, `set_overscan`, `set_row_count`, `set_col_count`, `frozen_rows`, `frozen_cols`, `row_offset`, `col_offset`, batched `update_layout`) and `VirtualGrid2D` (`keyboard_navigation`, `auto_measure_from_row`, `on_scroll`, `on_viewport_change`, `on_row_measured`), plus `min_height_px`/`min_width_px` stretch alignment for auto-measured variable-height cells and `Overflow::Clip` on frozen overlay bands to prevent browser focus-scroll drift.
+- **Unified `DataGrid` over `Grid2DLayout` + `VirtualGrid2D`** (`nativeview-ui`):
+  - Replaced `DataGridState`'s duplicate dual `FenwickSizeTree` slicing/spacer math with `Grid2DLayout` + `compute_window` + `scroll_target_for_cell`, adding frozen leading data rows (`with_frozen_rows`, `set_frozen_rows`, `frozen_rows`, `frozen_rows_height_px`) and auto-measured variable row heights (`with_auto_measure_rows`, `auto_measure_rows`, `record_measured_row_height`), all zero-allocation on steady-state paths.
+  - Composed `DataGrid` directly over `VirtualGrid2D` (virtual row `0` = sticky header row, rows `1..=frozen_rows` = frozen data rows, remaining rows = scrollable body), removing hand-rolled header `Transform2D` scroll syncing, duplicate spacer bars, and manual frozen-column overlays while preserving WAI-ARIA `grid`/`columnheader`/`gridcell`/`separator` roles, `TableSemantics`, sort isolation (`sort_rev`), and pointer/keyboard column resizing.
+- **Kitchen Sink showcase & multi-host verification**:
+  - Added a 10,000 × 50 `DataGrid` tab in Kitchen Sink (`examples/kitchen-sink/src/sections/virtualization/data_grid_demo.rs`) with sticky headers, 1 frozen leading column, 1 frozen summary row, auto-measured multi-line rows, interactive column resize, sorting, and multi-cell selection.
+  - Verified with unit/headless/0-alloc suites (`nativeview-virtual-list`, `nativeview-ui`) and live Web Chrome CDP + Skia Desktop E2E runs with visual PNG inspection across initial, X+Y scrolled, resized, sorted, and 3×3 selected states.
+
+---
+
 ## Motion Hooks on Native C-ABI Hosts: App-Supplied Tick Hooks (`NV_IFACE_TICK_HOOKS`) (`packages/core/{abi,engine,app,runtime}`, `packages/modules/motion`, `examples/kitchen-sink`, `hosts/*`, [docs/design/animation-system.md](./design/animation-system.md))
 
 - **Problem**: on hosts that load an app `cdylib` (macOS / iOS, SwiftUI, Android, Flutter, Windows, GTK, Qt) nothing in `nv.motion` played. The C++ shells looked up `nv_motion_install_declarative_hook` with `dlsym(RTLD_DEFAULT)` or in `libnv_motion`, but app libraries load `RTLD_LOCAL` and bundles ship no `libnv_motion`; Android, Flutter, SwiftUI and Windows installed nothing; no host installed `MotionValueTickHook`, and a hook from another image would have driven another `MotionValues::global()` arena.

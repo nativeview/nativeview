@@ -1,10 +1,10 @@
 //! Column header cell and interactive keyboard/pointer resize separator for [`super::DataGrid`].
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
-use nativeview_accessibility::TableSemantics;
-use nativeview_reactive::{Callback, CopyProp, StoredValue};
+use nativeview_accessibility::{TableSemantics, TableSortDirection};
+use nativeview_reactive::{Callback, StoredValue};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, CursorKind, Overflow};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, CursorKind};
 use nativeview_view::{table_effect, AnyView, AriaProps, Node, Text};
 
 use crate::components::interactive::{with_pressable_states, InteractionProps};
@@ -22,7 +22,6 @@ pub(super) fn render_header_cell(
     grid: DataGridHandle,
     header_base: &str,
     col: usize,
-    header_height: CopyProp<u32>,
     on_action: Option<Callback<DataGridAction>>,
 ) -> AnyView {
     let hdr_id = format!("{header_base}-hdr-{col}");
@@ -63,18 +62,16 @@ pub(super) fn render_header_cell(
             },
         ))
         .style(move || {
-            let _ = grid.layout_rev_signal().get();
             let theme = use_theme();
-            let w = grid.col_width(col) as f32;
-            let h = header_height.get().max(24) as f32;
             let base = TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
-                .width_px(w)
-                .height_px(h)
-                .flex_shrink(0.0)
-                .padding_xy(theme.spacing.sm, 0.0)
-                .overflow_mode(Overflow::Hidden)
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .flex_grow(1.0)
+                .padding_left(theme.spacing.sm)
+                .gap(4.0)
+                .overflow_clip()
                 .background(theme.surface.subtle)
                 .border_width(1.0)
                 .border_color(theme.border.subtle);
@@ -123,6 +120,7 @@ pub(super) fn render_header_cell(
         format!("Resize {title} column")
     };
 
+    let title_for_label = title.clone();
     cell = cell.child(
         Node::new()
             .aria(AriaProps::new().role(AriaRole::Presentation))
@@ -130,10 +128,20 @@ pub(super) fn render_header_cell(
                 let theme = use_theme();
                 TypedStyle::new()
                     .flex_grow(1.0)
+                    .min_width_px(0.0)
+                    .overflow_clip()
                     .font_size(theme.typography.label.size)
+                    .font_weight(600)
                     .color(theme.text.primary)
             })
-            .child(Text(title)),
+            .child(Text(move || {
+                let _ = grid.sort_rev_signal().get();
+                match grid.sort().filter(|s| s.col == col).map(|s| s.direction) {
+                    Some(TableSortDirection::Ascending) => format!("{title_for_label} ▲"),
+                    Some(TableSortDirection::Descending) => format!("{title_for_label} ▼"),
+                    _ => title_for_label.clone(),
+                }
+            })),
     );
 
     if resizable {

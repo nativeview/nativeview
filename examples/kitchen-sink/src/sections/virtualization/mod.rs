@@ -4,6 +4,7 @@
 //! - Interactive demo switcher for Auto-Measured Feed, Horizontal Carousel, Masonry Waterfall,
 //!   Slivers + Sticky Headers, Un-Inverted Streaming Chat, and Recycled 100k List.
 
+mod data_grid_demo;
 mod demos;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -19,6 +20,7 @@ use nativeview_view::{component, view, AnyView, Match, Prop, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::{title_text_style, ui_muted_style};
+use data_grid_demo::DataGridDemo;
 use demos::{
     AutoMeasuredFeedDemo, HorizontalCarouselDemo, MasonryWaterfallDemo, Recycled100kDemo,
     SliverStickyDemo, StreamingChatDemo,
@@ -35,16 +37,18 @@ enum DemoTab {
     Slivers,
     StreamingChat,
     Recycled100k,
+    DataGrid,
 }
 
 impl DemoTab {
-    const ALL: [(Self, &'static str, &'static str); 6] = [
+    const ALL: [(Self, &'static str, &'static str); 7] = [
         (Self::AutoMeasured, "auto", "Auto-Measured"),
         (Self::Carousel, "carousel", "Carousel"),
         (Self::Masonry, "masonry", "Masonry"),
         (Self::Slivers, "slivers", "Slivers + Sticky"),
         (Self::StreamingChat, "chat", "Streaming Chat"),
         (Self::Recycled100k, "recycled", "Recycled 100k"),
+        (Self::DataGrid, "datagrid", "DataGrid 10k×50"),
     ];
 }
 
@@ -97,6 +101,7 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
             DemoTab::Slivers => AnyView::new(SliverStickyDemo::new()),
             DemoTab::StreamingChat => AnyView::new(StreamingChatDemo::new()),
             DemoTab::Recycled100k => AnyView::new(Recycled100kDemo::new()),
+            DemoTab::DataGrid => AnyView::new(DataGridDemo::new()),
         },
     );
 
@@ -294,7 +299,7 @@ pub fn VirtualizationShowcase(pseudo: Prop<bool>) -> impl View {
                         "Virtualization Modes — nativeview-virtual-list",
                         style: title_text_style,
                     )
-                    Badge(label: "6 Engine Modes", variant: BadgeVariant::Accent)
+                    Badge(label: "7 Engine Modes", variant: BadgeVariant::Accent)
                 }
                 Node(
                     style: TypedStyle::new()

@@ -1,16 +1,19 @@
-//! Dual-axis virtualized spreadsheet grid state machine ([`DataGridState`]) backed by two
-//! [`FenwickSizeTree`] prefix-sum trees for **O(log R + log C)** zero-allocation viewport
-//! slicing, frozen leading columns, rectangular multi-cell range selection, column resizing,
-//! sorting, and keyboard navigation.
+//! Dual-axis virtualized spreadsheet grid state machine ([`DataGridState`]) unified onto
+//! [`Grid2DLayout`] for **O(log R + log C)** zero-allocation viewport slicing, frozen leading
+//! rows and columns, auto-measured variable row heights, rectangular multi-cell range selection,
+//! column resizing, sorting, and keyboard navigation.
 //!
 //! ## Precision note
 //!
-//! Prefix sums and spacers are maintained in exact `u64` logical pixels. When rendered into `f32`
-//! layout coordinates by [`super::DataGrid`], pixel offsets remain exact up to `2^24 = 16,777,216`
-//! px (~524k rows at 32 px height); larger virtual scroll ranges round at `f32` precision in layout.
+//! Geometry is stored in sub-pixel `Px16`/`Px16Sum` units inside [`Grid2DLayout`] and exposed in
+//! whole `u64` pixels via [`DataGridViewportSlice`]. When rendered into `f32` layout coordinates by
+//! [`super::DataGrid`], pixel offsets remain exact up to `2^24 = 16,777,216` px (~524k rows at
+//! 32 px height).
 
 use nativeview_accessibility::TableSortDirection;
-use nativeview_virtual_list::{FenwickSizeTree, Px16, Px16Sum, PX16_SCALE};
+use nativeview_virtual_list::{
+    Grid2DConfig, Grid2DLayout, Px16, Px16Sum, ScrollAlign, Viewport2D, PX16_SCALE,
+};
 
 pub use super::types::{
     CellCoord, CellRange, DataGridAction, DataGridColumn, DataGridSort, DataGridViewportSlice,
@@ -18,15 +21,13 @@ pub use super::types::{
     MIN_DATA_GRID_COL_WIDTH,
 };
 
-/// Dual-axis virtualized grid state backed by two [`FenwickSizeTree`]s (rows & columns).
+/// Dual-axis virtualized grid state backed by [`Grid2DLayout`].
 #[derive(Debug, Clone)]
 pub struct DataGridState {
-    row_tree: FenwickSizeTree,
-    default_row_height: Px16,
-    col_tree: FenwickSizeTree,
-    default_col_width: Px16,
+    layout: Grid2DLayout,
     columns: Vec<DataGridColumn>,
-    frozen_cols: usize,
+    auto_measure_rows: bool,
+    has_custom_row_heights: bool,
     scroll_y: f64,
     scroll_x: f64,
     viewport_height: f64,
@@ -60,20 +61,23 @@ impl DataGridState {
         for col in &mut columns {
             col.normalize();
         }
-        let default_row_height = Px16::from_px_u32(rh);
-        let default_col_width = Px16::from_px_u32(DEFAULT_DATA_GRID_COL_WIDTH);
-        let row_tree = FenwickSizeTree::new(row_count);
-        let mut col_tree = FenwickSizeTree::new(columns.len());
+        let mut layout = Grid2DLayout::new(
+            row_count,
+            columns.len(),
+            Grid2DConfig {
+                default_row_height_px16: Px16::from_px_u32(rh),
+                default_col_width_px16: Px16::from_px_u32(DEFAULT_DATA_GRID_COL_WIDTH),
+                ..Grid2DConfig::default()
+            },
+        );
         for (i, col) in columns.iter().enumerate() {
-            let _ = col_tree.set_measured(i, Px16::from_px_u32(col.width_px));
+            let _ = layout.set_col_width(i, Px16::from_px_u32(col.width_px));
         }
         Self {
-            row_tree,
-            default_row_height,
-            col_tree,
-            default_col_width,
+            layout,
             columns,
-            frozen_cols: 0,
+            auto_measure_rows: false,
+            has_custom_row_heights: false,
             scroll_y: 0.0,
             scroll_x: 0.0,
             viewport_height: clean_extent(viewport_height),
@@ -87,53 +91,35 @@ impl DataGridState {
 
     /// Configures per-row variable heights in **O(R)** time.
     pub fn with_row_heights(mut self, heights: Vec<u32>) -> Self {
-        let mut tree = FenwickSizeTree::new(heights.len());
+        self.layout.reset_rows(heights.len());
         for (i, h) in heights.into_iter().enumerate() {
-            let _ = tree.set_measured(i, Px16::from_px_u32(h.max(1)));
+            let _ = self.layout.set_row_height(i, Px16::from_px_u32(h.max(1)));
         }
-        self.row_tree = tree;
+        self.has_custom_row_heights = true;
+        let fr = self.layout.frozen_rows();
+        let fc = self.layout.frozen_cols();
+        self.layout.set_frozen(fr, fc);
         self.clamp_scrolls();
         self.clamp_selection();
         self
     }
 
-    #[inline]
-    fn row_total_px(&self) -> u64 {
-        self.row_tree.total_extent(self.default_row_height).raw() / u64::from(PX16_SCALE)
-    }
-
-    #[inline]
-    fn col_total_px(&self) -> u64 {
-        self.col_tree.total_extent(self.default_col_width).raw() / u64::from(PX16_SCALE)
-    }
-
-    #[inline]
-    fn row_prefix_px(&self, count: usize) -> u64 {
-        self.row_tree.prefix_sum(count, self.default_row_height).raw() / u64::from(PX16_SCALE)
-    }
-
-    #[inline]
-    fn col_prefix_px(&self, count: usize) -> u64 {
-        self.col_tree.prefix_sum(count, self.default_col_width).raw() / u64::from(PX16_SCALE)
-    }
-
-    #[inline]
-    fn row_lower_bound(&self, px: u64) -> usize {
-        self.row_tree
-            .lower_bound_with_offset(Px16Sum::from_px_u64(px), self.default_row_height)
-            .0
-    }
-
-    #[inline]
-    fn col_lower_bound(&self, px: u64) -> usize {
-        self.col_tree
-            .lower_bound_with_offset(Px16Sum::from_px_u64(px), self.default_col_width)
-            .0
+    /// Pins the leading `count` data rows below the sticky header during vertical scrolling.
+    pub fn with_frozen_rows(mut self, count: usize) -> Self {
+        self.set_frozen_rows(count);
+        self
     }
 
     /// Pins the leading `count` columns so they remain visible during horizontal scrolling.
     pub fn with_frozen_cols(mut self, count: usize) -> Self {
         self.set_frozen_cols(count);
+        self
+    }
+
+    /// Enables or disables live auto-measurement of variable data row heights.
+    #[inline]
+    pub const fn with_auto_measure_rows(mut self, enabled: bool) -> Self {
+        self.auto_measure_rows = enabled;
         self
     }
 
@@ -145,16 +131,26 @@ impl DataGridState {
         self
     }
 
-    /// Updates the frozen leading column count (clamped to `<= columns.len()`).
+    /// Updates the frozen leading data row count (clamped to `<= row_count()`).
+    pub fn set_frozen_rows(&mut self, count: usize) {
+        let fr = count.min(self.row_count());
+        let fc = self.layout.frozen_cols();
+        self.layout.set_frozen(fr, fc);
+        self.clamp_scrolls();
+    }
+
+    /// Updates the frozen leading column count (clamped to `<= col_count()`).
     pub fn set_frozen_cols(&mut self, count: usize) {
-        self.frozen_cols = count.min(self.columns.len());
+        let fr = self.layout.frozen_rows();
+        let fc = count.min(self.col_count());
+        self.layout.set_frozen(fr, fc);
         self.clamp_scrolls();
     }
 
     /// Number of body rows.
     #[inline]
     pub fn row_count(&self) -> usize {
-        self.row_tree.len()
+        self.layout.row_count()
     }
 
     /// Number of columns.
@@ -163,10 +159,28 @@ impl DataGridState {
         self.columns.len()
     }
 
+    /// Number of frozen leading data rows.
+    #[inline]
+    pub fn frozen_rows(&self) -> usize {
+        self.layout.frozen_rows()
+    }
+
+    /// Total height of frozen leading data rows in logical pixels.
+    #[inline]
+    pub fn frozen_rows_height_px(&self) -> u64 {
+        self.layout.frozen_rows_extent().raw() / u64::from(PX16_SCALE)
+    }
+
     /// Number of frozen leading columns.
     #[inline]
-    pub const fn frozen_cols(&self) -> usize {
-        self.frozen_cols
+    pub fn frozen_cols(&self) -> usize {
+        self.layout.frozen_cols()
+    }
+
+    /// Whether live row auto-measurement is enabled.
+    #[inline]
+    pub const fn auto_measure_rows(&self) -> bool {
+        self.auto_measure_rows
     }
 
     /// Slice of column definitions.
@@ -178,20 +192,20 @@ impl DataGridState {
     /// Width of column `col` in logical pixels.
     #[inline]
     pub fn col_width(&self, col: usize) -> u32 {
-        if col >= self.col_tree.len() {
+        if col >= self.layout.col_count() {
             0
         } else {
-            self.col_tree.size_of(col, self.default_col_width).raw() / PX16_SCALE
+            self.layout.col_width(col).raw() / PX16_SCALE
         }
     }
 
     /// Height of row `row` in logical pixels.
     #[inline]
     pub fn row_height(&self, row: usize) -> u32 {
-        if row >= self.row_tree.len() {
+        if row >= self.layout.row_count() {
             0
         } else {
-            self.row_tree.size_of(row, self.default_row_height).raw() / PX16_SCALE
+            self.layout.row_height(row).raw() / PX16_SCALE
         }
     }
 
@@ -217,6 +231,41 @@ impl DataGridState {
     #[inline]
     pub const fn sort(&self) -> Option<DataGridSort> {
         self.sort
+    }
+
+    #[inline]
+    pub(super) fn default_row_height_px(&self) -> u32 {
+        self.layout.config().default_row_height_px16.raw() / PX16_SCALE
+    }
+
+    #[inline]
+    pub(super) const fn overscan(&self) -> (usize, usize) {
+        (self.overscan_rows, self.overscan_cols)
+    }
+
+    #[inline]
+    pub(super) const fn viewport_size(&self) -> (f64, f64) {
+        (self.viewport_width, self.viewport_height)
+    }
+
+    #[inline]
+    pub(super) const fn has_custom_row_heights(&self) -> bool {
+        self.has_custom_row_heights
+    }
+
+    #[inline]
+    pub(super) const fn layout(&self) -> &Grid2DLayout {
+        &self.layout
+    }
+
+    #[inline]
+    fn row_total_px(&self) -> u64 {
+        self.layout.total_height().raw() / u64::from(PX16_SCALE)
+    }
+
+    #[inline]
+    fn col_total_px(&self) -> u64 {
+        self.layout.total_width().raw() / u64::from(PX16_SCALE)
     }
 
     /// Updates `(viewport_width, viewport_height)` and reclamps scroll offsets.
@@ -275,86 +324,48 @@ impl DataGridState {
         }
     }
 
-    /// Computes the exact dual-axis visible window and spacers in **O(log R + log C)** time with
-    /// zero heap allocations.
+    /// Computes the exact dual-axis visible window and spacers via [`Grid2DLayout::compute_window`]
+    /// in **O(log R + log C)** time with zero heap allocations.
     pub fn visible_slice(&self) -> DataGridViewportSlice {
-        let total_height_px = self.row_total_px();
-        let total_width_px = self.col_total_px();
-        let frozen_cols = self.frozen_cols.min(self.columns.len());
-        let frozen_width_px = self.col_prefix_px(frozen_cols);
-
-        let (row_start, row_end, top_spacer_px, bottom_spacer_px) = if self.row_tree.is_empty() {
-            (0, 0, 0, 0)
-        } else {
-            let sy = self.scroll_y.floor().max(0.0) as u64;
-            let bottom_edge = sy.saturating_add(self.viewport_height.ceil().max(0.0) as u64);
-            let bottom_query = if bottom_edge > sy {
-                bottom_edge.saturating_sub(1)
-            } else {
-                sy
-            };
-            let raw_rs = self.row_lower_bound(sy).min(self.row_tree.len() - 1);
-            let rs = raw_rs.saturating_sub(self.overscan_rows);
-            let raw_re = self
-                .row_lower_bound(bottom_query)
-                .saturating_add(1)
-                .min(self.row_tree.len());
-            let re = raw_re
-                .saturating_add(self.overscan_rows)
-                .min(self.row_tree.len())
-                .max(rs);
-            let top = self.row_prefix_px(rs);
-            let end_px = self.row_prefix_px(re);
-            let bot = total_height_px.saturating_sub(end_px);
-            (rs, re, top, bot)
-        };
-
-        let (col_start, col_end, left_spacer_px, right_spacer_px) =
-            if frozen_cols >= self.columns.len() {
-                (frozen_cols, frozen_cols, 0, 0)
-            } else {
-                let vis_w = (self.viewport_width - frozen_width_px as f64)
-                    .max(0.0)
-                    .ceil() as u64;
-                let abs_left =
-                    frozen_width_px.saturating_add(self.scroll_x.floor().max(0.0) as u64);
-                let abs_right = abs_left.saturating_add(vis_w);
-                let right_query = if abs_right > abs_left {
-                    abs_right.saturating_sub(1)
-                } else {
-                    abs_left
-                };
-                let raw_cs = self
-                    .col_lower_bound(abs_left)
-                    .max(frozen_cols)
-                    .min(self.columns.len() - 1);
-                let cs = raw_cs.saturating_sub(self.overscan_cols).max(frozen_cols);
-                let raw_ce = self
-                    .col_lower_bound(right_query)
-                    .saturating_add(1)
-                    .max(cs)
-                    .min(self.columns.len());
-                let ce = raw_ce
-                    .saturating_add(self.overscan_cols)
-                    .min(self.columns.len())
-                    .max(cs);
-                let left = self.col_prefix_px(cs).saturating_sub(frozen_width_px);
-                let right = total_width_px.saturating_sub(self.col_prefix_px(ce));
-                (cs, ce, left, right)
-            };
+        let vp = Viewport2D::new(
+            Px16Sum::from_f64(self.scroll_x),
+            Px16Sum::from_f64(self.scroll_y),
+            Px16::from_f64(self.viewport_width),
+            Px16::from_f64(self.viewport_height),
+            self.overscan_rows,
+            self.overscan_cols,
+        );
+        let win = self.layout.compute_window(&vp);
+        let scale = u64::from(PX16_SCALE);
+        let frozen_rows_height_px = win.frozen_rows_extent_px16.raw() / scale;
+        let frozen_width_px = win.frozen_cols_extent_px16.raw() / scale;
+        let top_spacer_px = win
+            .rows
+            .leading_spacer_px16
+            .saturating_sub(win.frozen_rows_extent_px16)
+            .raw()
+            / scale;
+        let left_spacer_px = win
+            .cols
+            .leading_spacer_px16
+            .saturating_sub(win.frozen_cols_extent_px16)
+            .raw()
+            / scale;
 
         DataGridViewportSlice {
-            row_start,
-            row_end,
-            frozen_cols,
-            col_start,
-            col_end,
+            frozen_rows: win.frozen_rows,
+            row_start: win.rows.start_index,
+            row_end: win.rows.end_index,
+            frozen_cols: win.frozen_cols,
+            col_start: win.cols.start_index,
+            col_end: win.cols.end_index,
             top_spacer_px,
-            bottom_spacer_px,
+            bottom_spacer_px: win.rows.trailing_spacer_px16.raw() / scale,
             left_spacer_px,
-            right_spacer_px,
-            total_height_px,
-            total_width_px,
+            right_spacer_px: win.cols.trailing_spacer_px16.raw() / scale,
+            total_height_px: win.rows.total_extent_px16.raw() / scale,
+            total_width_px: win.cols.total_extent_px16.raw() / scale,
+            frozen_rows_height_px,
             frozen_width_px,
         }
     }
@@ -375,25 +386,56 @@ impl DataGridState {
             return false;
         }
         def.width_px = clamped;
-        let _ = self.col_tree.set_measured(col, Px16::from_px_u32(clamped));
+        let _ = self.layout.set_col_width(col, Px16::from_px_u32(clamped));
         self.clamp_scrolls();
         true
     }
 
     /// Resizes body row `row` to `new_height_px` (`>= 1`) in **O(log R)** time with zero allocations.
     pub fn resize_row(&mut self, row: usize, new_height_px: u32) -> bool {
-        if row >= self.row_tree.len() {
+        if row >= self.layout.row_count() {
             return false;
         }
         let clamped = new_height_px.max(1);
         if self.row_height(row) == clamped {
             return false;
         }
-        let updated = self.row_tree.set_measured(row, Px16::from_px_u32(clamped)).is_some();
+        let updated = self
+            .layout
+            .set_row_height(row, Px16::from_px_u32(clamped))
+            .is_some();
         if updated {
+            self.has_custom_row_heights = true;
             self.clamp_scrolls();
         }
         updated
+    }
+
+    /// Records a live measured height for body `row` in **O(log R)** with hysteresis and zero
+    /// allocations, rounding up to whole pixels so exact `u64` spacer conservation holds.
+    pub fn record_measured_row_height(&mut self, row: usize, height_px: f32) -> bool {
+        if row >= self.layout.row_count() || !height_px.is_finite() || height_px <= 0.0 {
+            return false;
+        }
+        let cur = self.layout.row_height(row);
+        let measured = Px16::from_f32_item(height_px);
+        if measured.abs_diff(cur).raw() <= Px16::HYSTERESIS.raw() {
+            return false;
+        }
+        let next_px = height_px
+            .ceil()
+            .clamp(1.0, (u32::MAX / PX16_SCALE) as f32) as u32;
+        let next = Px16::from_px_u32(next_px);
+        if next == cur {
+            return false;
+        }
+        if self.layout.set_row_height(row, next).is_some() {
+            self.has_custom_row_heights = true;
+            self.clamp_scrolls();
+            true
+        } else {
+            false
+        }
     }
 
     /// Selects `coord`; when `extend` is `true`, preserves the current `anchor` to form a
@@ -453,35 +495,24 @@ impl DataGridState {
         self.sort
     }
 
-    /// Scrolls the viewport minimally so `coord` is visible on both axes (respecting `frozen_cols`
-    /// width). Stabilizes at the cell's leading edge for cells larger than the viewport without
-    /// oscillating. Returns `true` when either scroll offset changed. Zero allocations.
+    /// Scrolls the viewport minimally so `coord` is visible on both axes (respecting both
+    /// `frozen_rows` and `frozen_cols`). Stabilizes at the cell's leading edge for cells larger
+    /// than the viewport without oscillating. Returns `true` when either scroll offset changed.
+    /// Zero allocations.
     pub fn scroll_cell_into_view(&mut self, coord: CellCoord) -> bool {
-        if coord.row >= self.row_count() || coord.col >= self.col_count() {
+        let Some((tx, ty)) = self.layout.scroll_target_for_cell(
+            coord.row,
+            coord.col,
+            ScrollAlign::Nearest,
+            ScrollAlign::Nearest,
+            Px16::from_f64(self.viewport_width),
+            Px16::from_f64(self.viewport_height),
+            Px16Sum::from_f64(self.scroll_x),
+            Px16Sum::from_f64(self.scroll_y),
+        ) else {
             return false;
-        }
-        let mut next_y = self.scroll_y;
-        let row_top = self.row_prefix_px(coord.row) as f64;
-        let row_bot = row_top + f64::from(self.row_height(coord.row));
-        if row_top < next_y {
-            next_y = row_top;
-        } else if self.viewport_height > 0.0 && row_bot > next_y + self.viewport_height {
-            next_y = (row_bot - self.viewport_height).min(row_top).max(0.0);
-        }
-
-        let mut next_x = self.scroll_x;
-        if coord.col >= self.frozen_cols {
-            let frozen_w = self.col_prefix_px(self.frozen_cols) as f64;
-            let vis_scroll_w = (self.viewport_width - frozen_w).max(0.0);
-            let col_left = self.col_prefix_px(coord.col) as f64 - frozen_w;
-            let col_right = col_left + f64::from(self.col_width(coord.col));
-            if col_left < next_x {
-                next_x = col_left;
-            } else if vis_scroll_w > 0.0 && col_right > next_x + vis_scroll_w {
-                next_x = (col_right - vis_scroll_w).min(col_left).max(0.0);
-            }
-        }
-        self.set_scroll(next_x, next_y)
+        };
+        self.set_scroll(tx.to_f64(), ty.to_f64())
     }
 
     /// Processes spreadsheet keyboard navigation, multi-cell `Shift` selection, and clipboard/edit
@@ -516,8 +547,9 @@ impl DataGridState {
         let max_c = self.col_count() - 1;
         let avg_row = (self.row_total_px() / (self.row_count() as u64).max(1)).max(1);
         let max_page = self.row_count().max(1);
-        let page_rows = if self.viewport_height.is_finite() {
-            ((self.viewport_height / avg_row as f64)
+        let eff_vp_h = (self.viewport_height - self.frozen_rows_height_px() as f64).max(0.0);
+        let page_rows = if eff_vp_h.is_finite() {
+            ((eff_vp_h / avg_row as f64)
                 .floor()
                 .clamp(1.0, max_page as f64)) as usize
         } else {

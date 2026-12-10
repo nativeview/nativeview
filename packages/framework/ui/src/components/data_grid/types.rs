@@ -201,9 +201,11 @@ pub struct DataGridSort {
 /// at `32 px` height); beyond that ceiling, `f32` spacer rounding applies at the layout layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataGridViewportSlice {
-    /// First rendered body row index (inclusive).
+    /// Number of frozen leading body rows (`0..frozen_rows`, always mounted).
+    pub frozen_rows: usize,
+    /// First rendered scrollable body row index (`>= frozen_rows`, inclusive).
     pub row_start: usize,
-    /// Past-the-end rendered body row index (exclusive).
+    /// Past-the-end rendered scrollable body row index (exclusive).
     pub row_end: usize,
     /// Number of frozen leading columns (`0..frozen_cols`, always mounted).
     pub frozen_cols: usize,
@@ -211,7 +213,7 @@ pub struct DataGridViewportSlice {
     pub col_start: usize,
     /// Past-the-end rendered scrollable column index (exclusive).
     pub col_end: usize,
-    /// Pixel spacer above `row_start`.
+    /// Pixel spacer above `row_start` (after frozen rows).
     pub top_spacer_px: u64,
     /// Pixel spacer below `row_end`.
     pub bottom_spacer_px: u64,
@@ -219,10 +221,12 @@ pub struct DataGridViewportSlice {
     pub left_spacer_px: u64,
     /// Pixel spacer to the right of `col_end`.
     pub right_spacer_px: u64,
-    /// Total height of all body rows in pixels.
+    /// Total height of all body rows in pixels (frozen + scrollable).
     pub total_height_px: u64,
     /// Total width of all columns in pixels (frozen + scrollable).
     pub total_width_px: u64,
+    /// Total height of frozen leading body rows in pixels.
+    pub frozen_rows_height_px: u64,
     /// Total width of frozen leading columns in pixels.
     pub frozen_width_px: u64,
 }

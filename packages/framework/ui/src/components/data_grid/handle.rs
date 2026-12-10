@@ -13,7 +13,8 @@ use super::types::{
 
 /// Copyable reactive handle owning a [`DataGridState`] with separated fine-grained revision
 /// signals (`viewport_rev`, `selection_rev`, `layout_rev`, `sort_rev`, `scroll_seq`) so sorting
-/// never re-styles body cells and programmatic scroll clamps stay synchronized with native scroll.
+/// never re-styles body cells and programmatic geometry/scroll mutations stay synchronized with
+/// the underlying [`nativeview_virtual_list::VirtualGrid2DController`].
 #[derive(Clone, Copy)]
 pub struct DataGridHandle {
     state: LocalSignal<Rc<RefCell<DataGridState>>>,
@@ -22,6 +23,9 @@ pub struct DataGridHandle {
     layout_rev: Signal<u64>,
     sort_rev: Signal<u64>,
     scroll_seq: Signal<u32>,
+    scroll_sync_rev: Signal<u64>,
+    viewport_sync_rev: Signal<u64>,
+    last_resized_row: LocalSignal<Option<(usize, u32)>>,
 }
 
 /// Allocates a scope-owned [`DataGridHandle`] initialized from `initial`.
@@ -33,6 +37,9 @@ pub fn use_data_grid(initial: DataGridState) -> DataGridHandle {
         layout_rev: Signal::new(0),
         sort_rev: Signal::new(0),
         scroll_seq: Signal::new(0),
+        scroll_sync_rev: Signal::new(0),
+        viewport_sync_rev: Signal::new(0),
+        last_resized_row: LocalSignal::new(None),
     }
 }
 
@@ -84,6 +91,8 @@ impl DataGridHandle {
     fn bump_scroll_seq(&self) {
         let next = self.scroll_seq.peek().wrapping_add(1).max(1);
         self.scroll_seq.set(next);
+        self.scroll_sync_rev
+            .set(self.scroll_sync_rev.peek().wrapping_add(1));
     }
 
     /// Revision signal bumped on scroll/viewport/layout window changes.
@@ -98,7 +107,7 @@ impl DataGridHandle {
         self.selection_rev
     }
 
-    /// Revision signal bumped on column/row geometry or frozen-column layout changes.
+    /// Revision signal bumped on column/row geometry or frozen-band layout changes.
     #[inline]
     pub fn layout_rev_signal(&self) -> Signal<u64> {
         self.layout_rev
@@ -114,6 +123,25 @@ impl DataGridHandle {
     #[inline]
     pub fn scroll_seq_signal(&self) -> Signal<u32> {
         self.scroll_seq
+    }
+
+    #[inline]
+    pub(super) fn scroll_sync_rev_signal(&self) -> Signal<u64> {
+        self.scroll_sync_rev
+    }
+
+    #[inline]
+    pub(super) fn viewport_sync_rev_signal(&self) -> Signal<u64> {
+        self.viewport_sync_rev
+    }
+
+    #[inline]
+    pub(super) fn take_last_resized_row(&self) -> Option<(usize, u32)> {
+        let prev = self.last_resized_row.peek();
+        if prev.is_some() {
+            self.last_resized_row.set(None);
+        }
+        prev
     }
 
     /// Returns the current [`DataGridViewportSlice`].
@@ -136,6 +164,26 @@ impl DataGridHandle {
         self.with_state(|s| (s.row_count(), s.col_count()))
     }
 
+    /// Returns the number of frozen leading data rows.
+    pub fn frozen_rows(&self) -> usize {
+        self.with_state(DataGridState::frozen_rows)
+    }
+
+    /// Returns total height of frozen leading data rows in logical pixels.
+    pub fn frozen_rows_height_px(&self) -> u64 {
+        self.with_state(DataGridState::frozen_rows_height_px)
+    }
+
+    /// Returns the number of frozen leading columns.
+    pub fn frozen_cols(&self) -> usize {
+        self.with_state(DataGridState::frozen_cols)
+    }
+
+    /// Returns whether live auto-measurement of data row heights is enabled.
+    pub fn auto_measure_rows(&self) -> bool {
+        self.with_state(DataGridState::auto_measure_rows)
+    }
+
     /// Returns column `col`'s width in logical pixels.
     pub fn col_width(&self, col: usize) -> u32 {
         self.with_state(|s| s.col_width(col))
@@ -150,8 +198,21 @@ impl DataGridHandle {
         self.with_state(|s| s.columns().get(col).cloned())
     }
 
-    /// Updates `(scroll_x, scroll_y)` from scroll events.
+    /// Programmatically updates `(scroll_x, scroll_y)` and syncs the underlying virtual grid.
     pub fn set_scroll(&self, scroll_x: f64, scroll_y: f64) -> bool {
+        let changed = self.with_state_mut(|s| s.set_scroll(scroll_x, scroll_y));
+        if changed {
+            batch(|| {
+                self.bump_viewport();
+                self.scroll_sync_rev
+                    .set(self.scroll_sync_rev.peek().wrapping_add(1));
+            });
+        }
+        changed
+    }
+
+    /// Updates `(scroll_x, scroll_y)` from host scroll events without echoing a scroll command.
+    pub(super) fn set_scroll_from_host(&self, scroll_x: f64, scroll_y: f64) -> bool {
         let changed = self.with_state_mut(|s| s.set_scroll(scroll_x, scroll_y));
         if changed {
             self.bump_viewport();
@@ -159,7 +220,8 @@ impl DataGridHandle {
         changed
     }
 
-    /// Updates `(viewport_width, viewport_height)`, syncing native scroll if clamping occurred.
+    /// Programmatically updates `(viewport_width, viewport_height)`, syncing native scroll if
+    /// clamping occurred.
     pub fn set_viewport(&self, width: f64, height: f64) -> bool {
         let (changed, clamped) = self.with_state_mut(|s| {
             let (px, py) = (s.scroll_x(), s.scroll_y());
@@ -169,10 +231,21 @@ impl DataGridHandle {
         if changed {
             batch(|| {
                 self.bump_viewport();
+                self.viewport_sync_rev
+                    .set(self.viewport_sync_rev.peek().wrapping_add(1));
                 if clamped {
                     self.bump_scroll_seq();
                 }
             });
+        }
+        changed
+    }
+
+    /// Updates `(viewport_width, viewport_height)` from host resize events without echoing back.
+    pub(super) fn set_viewport_from_host(&self, width: f64, height: f64) -> bool {
+        let changed = self.with_state_mut(|s| s.set_viewport(width, height));
+        if changed {
+            self.bump_viewport();
         }
         changed
     }
@@ -222,15 +295,53 @@ impl DataGridHandle {
 
     /// Resizes body row `row` to `height_px`, syncing native scroll if clamping occurred.
     pub fn resize_row(&self, row: usize, height_px: u32) -> bool {
-        let (changed, clamped) = self.with_state_mut(|s| {
+        let (changed, clamped, actual) = self.with_state_mut(|s| {
             let (px, py) = (s.scroll_x(), s.scroll_y());
             let c = s.resize_row(row, height_px);
-            (c, scroll_changed(px, py, s))
+            (c, scroll_changed(px, py, s), s.row_height(row))
         });
         if changed {
+            self.last_resized_row.set(Some((row, actual)));
             self.bump_layout(clamped);
         }
         changed
+    }
+
+    /// Records a measured row height programmatically and updates layout geometry.
+    pub fn record_measured_row_height(&self, row: usize, height_px: f32) -> bool {
+        let (changed, clamped, actual) = self.with_state_mut(|s| {
+            let (px, py) = (s.scroll_x(), s.scroll_y());
+            let c = s.record_measured_row_height(row, height_px);
+            (c, scroll_changed(px, py, s), s.row_height(row))
+        });
+        if changed {
+            self.last_resized_row.set(Some((row, actual)));
+            self.bump_layout(clamped);
+        }
+        changed
+    }
+
+    /// Records a measured row height reported by `VirtualGrid2D::on_row_measured` without re-syncing
+    /// back into the virtual grid controller.
+    pub(super) fn sync_measured_row_height(&self, row: usize, height_px: f32) -> bool {
+        let changed = self.with_state_mut(|s| s.record_measured_row_height(row, height_px));
+        if changed {
+            self.bump_viewport();
+        }
+        changed
+    }
+
+    /// Updates the number of frozen leading data rows, syncing native scroll if clamping occurred.
+    pub fn set_frozen_rows(&self, count: usize) {
+        let (changed, clamped) = self.with_state_mut(|s| {
+            let prev = s.frozen_rows();
+            let (px, py) = (s.scroll_x(), s.scroll_y());
+            s.set_frozen_rows(count);
+            (s.frozen_rows() != prev, scroll_changed(px, py, s))
+        });
+        if changed || clamped {
+            self.bump_layout(clamped);
+        }
     }
 
     /// Updates the number of frozen leading columns, syncing native scroll if clamping occurred.

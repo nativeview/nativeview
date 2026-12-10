@@ -394,4 +394,96 @@ fn kitchen_sink_skia_virtualization_all_modes_e2e() {
         "Recycled 100k active slots at #50k must remain O(viewport), got {slots_50k}"
     );
     save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-07-recycled.png");
+
+    // -------------------------------------------------------------------------
+    // 8. DataGrid 10k×50 (VirtualGrid2D: frozen row+col, auto-measure, resize, sort, select)
+    // -------------------------------------------------------------------------
+    click_test_id(&mut session, "ks-vl-demo-datagrid");
+    let _ = ensure_visible_in_viewport(&mut session, "ks-datagrid");
+    session.render_and_rasterize().expect("datagrid post-layout");
+
+    let dg_cells = collect_rects_with_prefix(&session, "ks-datagrid-cell-");
+    assert!(
+        !dg_cells.is_empty() && dg_cells.len() < 220,
+        "DataGrid 10k×50 must mount O(viewport) cells, got {}",
+        dg_cells.len()
+    );
+    let rect_of = |s: &KsSession, tid: &str| {
+        let id = s.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing {tid}"));
+        s.backend().layout_tree().scene().visual_rect_of(s.store(), id).unwrap_or_else(|| panic!("no rect for {tid}"))
+    };
+    let hdr0_r = rect_of(&session, "ks-datagrid-hdr-0");
+    let hdr1_r0 = rect_of(&session, "ks-datagrid-hdr-1");
+    let sum0_r = rect_of(&session, "ks-datagrid-cell-0-0");
+    let r1c1_r = rect_of(&session, "ks-datagrid-cell-1-1");
+    let r3c0_r = rect_of(&session, "ks-datagrid-cell-3-0");
+    let r3c1_r = rect_of(&session, "ks-datagrid-cell-3-1");
+    let r4c1_r = rect_of(&session, "ks-datagrid-cell-4-1");
+    assert!((hdr0_r.height - 36.0).abs() <= 2.0, "header height={}", hdr0_r.height);
+    assert!((sum0_r.y - (hdr0_r.y + hdr0_r.height)).abs() <= 2.0, "summary row flush below header");
+    assert!(
+        r3c1_r.height > r1c1_r.height + 6.0,
+        "row 3 must auto-measure taller than row 1 ({} vs {})",
+        r3c1_r.height,
+        r1c1_r.height
+    );
+    assert!(
+        (r3c0_r.height - r3c1_r.height).abs() <= 2.0,
+        "frozen col cell in row 3 must match auto-measured height ({} vs {})",
+        r3c0_r.height,
+        r3c1_r.height
+    );
+    assert!(
+        r4c1_r.y >= r3c1_r.y + r3c1_r.height - 1.5,
+        "row 4 must sit cleanly below auto-measured row 3"
+    );
+    save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-08-datagrid-initial.png");
+
+    // Jump deep X+Y (R500, C20) and verify frozen corner/row/col alignment.
+    click_test_id(&mut session, "ks-dg-jump-mid");
+    session.render_and_rasterize().expect("datagrid scrolled");
+    let hdr0_m = rect_of(&session, "ks-datagrid-hdr-0");
+    let hdr20_m = rect_of(&session, "ks-datagrid-hdr-20");
+    let sum20_m = rect_of(&session, "ks-datagrid-cell-0-20");
+    let r500c0_m = rect_of(&session, "ks-datagrid-cell-500-0");
+    let r500c20_m = rect_of(&session, "ks-datagrid-cell-500-20");
+    assert!((hdr20_m.x - r500c20_m.x).abs() <= 2.0, "hdr-20 and cell-500-20 X aligned");
+    assert!((hdr20_m.x - sum20_m.x).abs() <= 2.0, "hdr-20 and frozen summary cell-0-20 X aligned");
+    assert!((r500c0_m.y - r500c20_m.y).abs() <= 2.0, "frozen col cell-500-0 and body cell-500-20 Y aligned");
+    assert!(r500c20_m.x >= hdr0_m.x + hdr0_m.width - 1.5, "cell-500-20 clears frozen col");
+    assert!(r500c20_m.y >= sum20_m.y + sum20_m.height - 1.5, "cell-500-20 clears frozen rows");
+    save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-09-datagrid-scrolled.png");
+
+    // Return to Top-Left, widen Notes +40px, sort Revenue Desc, select 3×3 range.
+    click_test_id(&mut session, "ks-dg-jump-top");
+    click_test_id(&mut session, "ks-dg-widen-col1");
+    session.render_and_rasterize().expect("datagrid resized");
+    let hdr1_r1 = rect_of(&session, "ks-datagrid-hdr-1");
+    let c1_r1 = rect_of(&session, "ks-datagrid-cell-1-1");
+    assert!(
+        hdr1_r1.width >= hdr1_r0.width + 36.0 && (hdr1_r1.width - c1_r1.width).abs() <= 2.0,
+        "Notes column must widen by +40px cleanly (hdr {} -> {}, cell {})",
+        hdr1_r0.width,
+        hdr1_r1.width,
+        c1_r1.width
+    );
+    save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-10-datagrid-resized.png");
+
+    click_test_id(&mut session, "ks-datagrid-hdr-3");
+    click_test_id(&mut session, "ks-datagrid-hdr-3");
+    session.render_and_rasterize().expect("datagrid sorted");
+    assert!(
+        find_text_node_containing(&session, "ACC-09999").is_some()
+            && find_text_node_containing(&session, "SUMMARY").is_some(),
+        "Revenue Desc sort must flip row 1 to ACC-09999 while keeping SUMMARY pinned"
+    );
+    save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-11-datagrid-sorted.png");
+
+    click_test_id(&mut session, "ks-dg-select-range");
+    session.render_and_rasterize().expect("datagrid selected");
+    assert!(
+        find_text_node_containing(&session, "(9)").is_some(),
+        "Select 3×3 must show 9 selected cells in status badge"
+    );
+    save_card_screenshot(&mut session, "ks-vlist-demos-card", "skia-vl-12-datagrid-selected.png");
 }

@@ -1,14 +1,20 @@
-//! Declarative dual-axis virtualized [`DataGrid`] view component.
+//! Declarative dual-axis virtualized [`DataGrid`] view component composed directly over
+//! [`VirtualGrid2D`] and [`VirtualGrid2DController`].
+
+use std::cell::Cell;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::TableSemantics;
-use nativeview_reactive::{untrack, Callback, Memo};
+use nativeview_reactive::{create_effect, untrack, Callback, Memo};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Overflow, Scroll, ScrollAxes};
-use nativeview_tables::transform::Transform2D;
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, table_effect, table_fn, AnyView, AriaProps, ForKeyed, ModifierList, Node, OptProp,
-    OptTextProp, Prop, ScrollProps, View,
+    component, table_effect, table_fn, AnyView, AriaProps, ModifierList, Node, OptProp,
+    OptTextProp, Prop, View,
+};
+use nativeview_virtual_list::{
+    CellCoord as VCellCoord, CellPin, Grid2DControllerConfig, Px16, VirtualGrid2D,
+    VirtualGrid2DController,
 };
 
 use crate::components::interactive::{use_instance_id, InteractionProps};
@@ -17,7 +23,7 @@ use crate::theme::use_theme;
 use super::handle::DataGridHandle;
 use super::header::render_header_cell;
 use super::state::DataGridState;
-use super::types::{CellCoord, DataGridAction};
+use super::types::{CellCoord, DataGridAction, DEFAULT_DATA_GRID_COL_WIDTH};
 
 /// Callback rendering the content view of a single data cell `(row, col)`.
 ///
@@ -25,12 +31,12 @@ use super::types::{CellCoord, DataGridAction};
 /// `aria-selected` automatically without remounting cell content.
 pub type DataGridCellRenderer = Callback<(usize, usize), AnyView>;
 
-/// Spreadsheet-grade dual-axis virtualized [`DataGrid`] rendering O(visible rows × visible cols)
-/// nodes even for large datasets, with frozen leading columns, sticky column headers, interactive
-/// column resize, sorting, multi-cell selection, and sparse `TableSemantics`.
+/// Spreadsheet-grade dual-axis virtualized [`DataGrid`] composed directly over [`VirtualGrid2D`].
 ///
-/// Spacer totals are tracked in exact `u64` pixels in [`DataGridState`]; layout positions in `f32`
-/// remain exact up to `2^24 = 16,777,216 px`.
+/// Maps virtual row `0` to the sticky column header row, virtual rows `1..=frozen_rows` to frozen
+/// data/summary rows, and remaining virtual rows to the scrollable body — sharing one dual-axis
+/// virtualization engine for sticky headers, frozen rows/columns, auto-measured variable row
+/// heights, interactive column resize, sorting, multi-cell selection, and sparse `TableSemantics`.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn DataGrid(
@@ -51,21 +57,128 @@ pub fn DataGrid(
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-data-grid", tid_str.as_deref());
 
-    let slice_memo = Memo::new(move || {
-        let _ = grid.viewport_rev_signal().get();
-        grid.visible_slice()
+    let init_hdr_h = untrack(|| header_height.get()).max(24);
+    let (
+        init_rows,
+        init_cols,
+        init_default_rh,
+        init_frozen_rows,
+        init_frozen_cols,
+        init_overscan,
+        init_vp,
+        init_scroll,
+        auto_measure,
+    ) = grid.with_state(|s| {
+        (
+            s.row_count(),
+            s.col_count(),
+            s.default_row_height_px(),
+            s.frozen_rows(),
+            s.frozen_cols(),
+            s.overscan(),
+            s.viewport_size(),
+            (s.scroll_x(), s.scroll_y()),
+            s.auto_measure_rows(),
+        )
     });
-    let row_range_memo = Memo::new(move || {
-        let s = slice_memo.get();
-        s.row_start..s.row_end
+
+    let ctrl = VirtualGrid2DController::new(Grid2DControllerConfig {
+        row_count: 1 + init_rows,
+        col_count: init_cols,
+        default_row_height: init_default_rh as f32,
+        default_col_width: DEFAULT_DATA_GRID_COL_WIDTH as f32,
+        frozen_rows: (1 + init_frozen_rows).min(1 + init_rows),
+        frozen_cols: init_frozen_cols,
+        overscan_rows: init_overscan.0,
+        overscan_cols: init_overscan.1,
+        ..Grid2DControllerConfig::default()
     });
-    let col_range_memo = Memo::new(move || {
-        let s = slice_memo.get();
-        s.col_start..s.col_end
+
+    // Apply initial header height, per-column widths, and any explicit row heights in one batch.
+    ctrl.update_layout(|layout| {
+        let _ = layout.set_row_height(0, Px16::from_px_u32(init_hdr_h));
+        grid.with_state(|s| {
+            for (c, col) in s.columns().iter().enumerate() {
+                let _ = layout.set_col_width(c, Px16::from_px_u32(col.width_px));
+            }
+            if s.has_custom_row_heights() {
+                let src = s.layout();
+                let def = src.config().default_row_height_px16;
+                for r in 0..s.row_count() {
+                    let h = src.row_height(r);
+                    if h != def {
+                        let _ = layout.set_row_height(r + 1, h);
+                    }
+                }
+            }
+        });
+        true
     });
-    let frozen_range_memo = Memo::new(move || {
-        let _ = grid.layout_rev_signal().get();
-        0..grid.visible_slice().frozen_cols
+    if init_vp.0 > 0.0 || init_vp.1 > 0.0 {
+        ctrl.set_viewport(init_vp.0 as f32, (init_vp.1 + f64::from(init_hdr_h)) as f32);
+    }
+    if init_scroll.0 > 0.0 || init_scroll.1 > 0.0 {
+        ctrl.set_scroll(init_scroll.0, init_scroll.1);
+    }
+
+    // Sync programmatic geometry mutations (column/row resize, frozen bands, header height) -> ctrl.
+    let synced_layout_rev = Cell::new(untrack(|| grid.layout_rev_signal().peek()));
+    let synced_hdr_h = Cell::new(init_hdr_h);
+    create_effect(move || {
+        let rev = grid.layout_rev_signal().get();
+        let hdr_h = header_height.get().max(24);
+        if rev == synced_layout_rev.get() && hdr_h == synced_hdr_h.get() {
+            return;
+        }
+        let prev_rev = synced_layout_rev.replace(rev);
+        let prev_hdr = synced_hdr_h.replace(hdr_h);
+        let resized_row = grid.take_last_resized_row();
+        ctrl.update_layout(|layout| {
+            if hdr_h != prev_hdr {
+                let _ = layout.set_row_height(0, Px16::from_px_u32(hdr_h));
+            }
+            if rev != prev_rev {
+                grid.with_state(|s| {
+                    let target_fr = (1 + s.frozen_rows()).min(1 + s.row_count());
+                    layout.set_frozen(target_fr, s.frozen_cols());
+                    for (c, col) in s.columns().iter().enumerate() {
+                        let w = Px16::from_px_u32(col.width_px);
+                        if layout.col_width(c) != w {
+                            let _ = layout.set_col_width(c, w);
+                        }
+                    }
+                });
+                if let Some((row, h)) = resized_row {
+                    let _ = layout.set_row_height(row + 1, Px16::from_px_u32(h));
+                }
+            }
+            true
+        });
+    });
+
+    // Sync programmatic viewport changes -> ctrl.
+    let synced_vp_rev = Cell::new(untrack(|| grid.viewport_sync_rev_signal().peek()));
+    create_effect(move || {
+        let rev = grid.viewport_sync_rev_signal().get();
+        if rev == synced_vp_rev.get() {
+            return;
+        }
+        synced_vp_rev.set(rev);
+        let hdr_h = untrack(|| header_height.get()).max(24);
+        let (vw, vh) = grid.with_state(DataGridState::viewport_size);
+        ctrl.set_viewport(vw as f32, (vh + f64::from(hdr_h)) as f32);
+    });
+
+    // Sync programmatic scroll changes (keyboard nav, scroll_cell_into_view, set_scroll) -> ctrl.
+    let synced_scroll_rev = Cell::new(untrack(|| grid.scroll_sync_rev_signal().peek()));
+    create_effect(move || {
+        let rev = grid.scroll_sync_rev_signal().get();
+        if rev == synced_scroll_rev.get() {
+            return;
+        }
+        synced_scroll_rev.set(rev);
+        let (sx, sy) = grid.with_state(|s| (s.scroll_x(), s.scroll_y()));
+        ctrl.set_scroll(sx, sy);
     });
 
     let emit = move |act: DataGridAction| {
@@ -74,90 +187,40 @@ pub fn DataGrid(
         }
     };
 
-    let header_base = base_id.clone();
-    let make_header = move |col: usize| -> AnyView {
-        render_header_cell(grid, &header_base, col, header_height, on_action)
-    };
-
-    let header_row = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Row))
-        .with(table_fn(|tx, node| {
-            tx.edit::<TableSemantics>(node).row_index(1);
-        }))
-        .style(move || {
-            let theme = use_theme();
-            TypedStyle::new()
-                .flex_row()
-                .align_items(FlexAlign::Stretch)
-                .flex_shrink(0.0)
-                .overflow_mode(Overflow::Hidden)
-                .background(theme.surface.subtle)
-        })
-        .child(
-            Node::new()
-                .aria(AriaProps::new().role(AriaRole::Presentation))
-                .style(move || {
-                    TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Stretch)
-                        .flex_shrink(0.0)
-                        .z_index(2)
-                })
-                .child(ForKeyed::range(frozen_range_memo, make_header.clone())),
-        )
-        .child(
-            Node::new()
-                .aria(AriaProps::new().role(AriaRole::Presentation))
-                .style(move || {
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_grow(1.0)
-                        .min_width_px(0.0)
-                        .overflow_mode(Overflow::Hidden)
-                })
-                .child(
-                    Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Presentation))
-                        .style(move || {
-                            let _ = grid.viewport_rev_signal().get();
-                            let sx = grid.with_state(DataGridState::scroll_x) as f32;
-                            let mut s = TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Stretch)
-                                .flex_shrink(0.0);
-                            if sx > 0.0 {
-                                s = s.transform(Transform2D::translate(-sx, 0.0));
-                            }
-                            s
-                        })
-                        .child(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::Presentation))
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .width_px(slice_memo.get().left_spacer_px as f32)
-                                        .flex_shrink(0.0)
-                                }),
-                        )
-                        .child(ForKeyed::range(col_range_memo, make_header))
-                        .child(
-                            Node::new()
-                                .aria(AriaProps::new().role(AriaRole::Presentation))
-                                .style(move || {
-                                    TypedStyle::new()
-                                        .width_px(slice_memo.get().right_spacer_px as f32)
-                                        .flex_shrink(0.0)
-                                }),
-                        ),
-                ),
-        );
-
     let cell_base = base_id.clone();
-    let render_body_row = move |row: usize| -> AnyView {
-        let row_id = format!("{cell_base}-row-{row}");
-        let row_base = cell_base.clone();
-        let make_cell = move |col: usize| -> AnyView {
-            let cid = format!("{row_base}-cell-{row}-{col}");
+    let virtual_body = VirtualGrid2D::builder()
+        .controller(ctrl)
+        .test_id(format!("{base_id}-body"))
+        .keyboard_navigation(false)
+        .auto_measure_rows(auto_measure)
+        .auto_measure_from_row(1)
+        .on_scroll(move |(sx, sy)| {
+            let _ = grid.set_scroll_from_host(sx, sy);
+        })
+        .on_viewport_change(move |(w, h)| {
+            let hdr_h = untrack(|| header_height.get()).max(24) as f64;
+            let body_h = (f64::from(h) - hdr_h).max(0.0);
+            let _ = grid.set_viewport_from_host(f64::from(w), body_h);
+        })
+        .on_row_measured(move |(vrow, mh)| {
+            if vrow >= 1 {
+                let _ = grid.sync_measured_row_height(vrow - 1, mh);
+            }
+        })
+        .nv_style(
+            TypedStyle::new()
+                .flex_grow(1.0)
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .min_height_px(0.0),
+        )
+        .render_cell(move |(vcoord, pin): (VCellCoord, CellPin)| {
+            if vcoord.row == 0 {
+                return render_header_cell(grid, &cell_base, vcoord.col, on_action);
+            }
+            let row = vcoord.row - 1;
+            let col = vcoord.col;
+            let cid = format!("{cell_base}-cell-{row}-{col}");
             let sel_state = Memo::new(move || {
                 let _ = grid.selection_rev_signal().get();
                 match grid.selection() {
@@ -168,6 +231,8 @@ pub fn DataGrid(
                     None => (false, false),
                 }
             });
+            let is_frozen_row = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenRow);
+            let is_frozen_col = matches!(pin, CellPin::FrozenCorner | CellPin::FrozenCol);
 
             AnyView::new(
                 Node::new()
@@ -186,31 +251,34 @@ pub fn DataGrid(
                             .col_index((col + 1) as u32);
                     }))
                     .style(move || {
-                        let _ = grid.layout_rev_signal().get();
                         let theme = use_theme();
                         let (selected, focused) = sel_state.get();
-                        let w = grid.col_width(col) as f32;
-                        let h = grid.row_height(row) as f32;
                         let bg = if selected {
                             theme.status.accent.subtle
+                        } else if is_frozen_row {
+                            theme.surface.raised
+                        } else if is_frozen_col {
+                            theme.surface.subtle
                         } else {
                             theme.surface.base
+                        };
+                        let border_col = if focused {
+                            theme.border.focus
+                        } else if is_frozen_row || is_frozen_col {
+                            theme.border.default
+                        } else {
+                            theme.border.subtle
                         };
                         TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
-                            .width_px(w)
-                            .height_px(h)
-                            .flex_shrink(0.0)
-                            .padding_xy(theme.spacing.sm, 0.0)
-                            .overflow_mode(Overflow::Hidden)
+                            .width_pct(100.0)
+                            .flex_grow(1.0)
+                            .padding_xy(theme.spacing.sm, if auto_measure { 6.0 } else { 0.0 })
+                            .overflow_clip()
                             .background(bg)
                             .border_width(1.0)
-                            .border_color(if focused {
-                                theme.border.focus
-                            } else {
-                                theme.border.subtle
-                            })
+                            .border_color(border_col)
                     })
                     .on_press(move |ev_cx| {
                         let extend = ev_cx.event().shift();
@@ -220,121 +288,8 @@ pub fn DataGrid(
                     })
                     .child(render_cell.call((row, col))),
             )
-        };
-
-        AnyView::new(
-            Node::new()
-                .debug_id(row_id.clone())
-                .test_id(row_id)
-                .aria(AriaProps::new().role(AriaRole::Row))
-                .with(table_fn(move |tx, node| {
-                    tx.edit::<TableSemantics>(node).row_index((row + 2) as u32);
-                }))
-                .style(move || {
-                    let _ = grid.layout_rev_signal().get();
-                    TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Stretch)
-                        .height_px(grid.row_height(row) as f32)
-                        .flex_shrink(0.0)
-                })
-                .child(
-                    Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Presentation))
-                        .style(move || {
-                            let _ = grid.viewport_rev_signal().get();
-                            let sx = grid.with_state(DataGridState::scroll_x) as f32;
-                            let mut s = TypedStyle::new()
-                                .flex_row()
-                                .align_items(FlexAlign::Stretch)
-                                .flex_shrink(0.0)
-                                .z_index(1);
-                            if sx > 0.0 {
-                                s = s.transform(Transform2D::translate(sx, 0.0));
-                            }
-                            s
-                        })
-                        .child(ForKeyed::range(frozen_range_memo, make_cell.clone())),
-                )
-                .child(
-                    Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Presentation))
-                        .style(move || {
-                            TypedStyle::new()
-                                .width_px(slice_memo.get().left_spacer_px as f32)
-                                .flex_shrink(0.0)
-                        }),
-                )
-                .child(ForKeyed::range(col_range_memo, make_cell))
-                .child(
-                    Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Presentation))
-                        .style(move || {
-                            TypedStyle::new()
-                                .width_px(slice_memo.get().right_spacer_px as f32)
-                                .flex_shrink(0.0)
-                        }),
-                ),
-        )
-    };
-
-    let body_id = format!("{base_id}-body");
-    let body = Node::new()
-        .debug_id(body_id.clone())
-        .test_id(body_id)
-        .aria(AriaProps::new().role(AriaRole::Presentation))
-        .with(ScrollProps::new().axes(ScrollAxes::Both))
-        .with(table_effect(
-            move || {
-                let seq = grid.scroll_seq_signal().get();
-                let (sx, sy) = grid.with_state(|s| (s.scroll_x() as f32, s.scroll_y() as f32));
-                (seq, sx, sy)
-            },
-            |tx, node, (seq, sx, sy)| {
-                if *seq == 0 {
-                    return;
-                }
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_x(Some(*sx))
-                    .requested_scroll_y(Some(*sy))
-                    .requested_scroll_seq(*seq);
-            },
-        ))
-        .on_scroll(move |ev_cx| {
-            let ev = ev_cx.event();
-            let _ = grid.set_scroll(f64::from(ev.x()), f64::from(ev.y()));
         })
-        .on_layout(move |ev_cx| {
-            let ev = ev_cx.event();
-            let _ = grid.set_viewport(f64::from(ev.width()), f64::from(ev.height()));
-        })
-        .style(move || {
-            TypedStyle::new()
-                .flex_col()
-                .flex_grow(1.0)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .min_height_px(0.0)
-        })
-        .child(
-            Node::new()
-                .aria(AriaProps::new().role(AriaRole::Presentation))
-                .style(move || {
-                    TypedStyle::new()
-                        .height_px(slice_memo.get().top_spacer_px as f32)
-                        .flex_shrink(0.0)
-                }),
-        )
-        .child(ForKeyed::range(row_range_memo, render_body_row))
-        .child(
-            Node::new()
-                .aria(AriaProps::new().role(AriaRole::Presentation))
-                .style(move || {
-                    TypedStyle::new()
-                        .height_px(slice_memo.get().bottom_spacer_px as f32)
-                        .flex_shrink(0.0)
-                }),
-        );
+        .build();
 
     let active_base = base_id.clone();
     Node::new()
@@ -382,12 +337,11 @@ pub fn DataGrid(
                 .flex_col()
                 .width_pct(100.0)
                 .height_pct(100.0)
-                .overflow_mode(Overflow::Hidden)
+                .overflow_clip()
                 .background(theme.surface.base)
                 .border_width(1.0)
                 .border_color(theme.border.subtle)
                 .merge_opt(nv_style.get().as_ref())
         })
-        .child(header_row)
-        .child(body)
+        .child(virtual_body)
 }

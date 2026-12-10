@@ -194,7 +194,7 @@ pub(crate) fn build_frozen_overlays(
                 .inset_left_px(clip_left)
                 .inset_right_px(0.0)
                 .height_px(h)
-                .overflow(Overflow::Hidden)
+                .overflow(Overflow::Clip)
                 .z_index(2)
                 .pointer_events(PointerEvents::None);
             if h > 0.0 && has_fr && (vp_w <= 0.0 || clip_left < vp_w) {
@@ -255,7 +255,7 @@ pub(crate) fn build_frozen_overlays(
                 .inset_bottom_px(0.0)
                 .inset_left_px(band_left)
                 .width_px(w)
-                .overflow(Overflow::Hidden)
+                .overflow(Overflow::Clip)
                 .z_index(2)
                 .pointer_events(PointerEvents::None);
             if w > 0.0 && has_fc && (vp_h <= 0.0 || clip_top < vp_h) {
@@ -286,7 +286,7 @@ pub(crate) fn build_frozen_overlays(
                 .inset_left_px(band_left)
                 .width_px(w)
                 .height_px(h)
-                .overflow(Overflow::Hidden)
+                .overflow(Overflow::Clip)
                 .z_index(3)
                 .pointer_events(PointerEvents::None);
             if w > 0.0 && h > 0.0 && has_corner {
