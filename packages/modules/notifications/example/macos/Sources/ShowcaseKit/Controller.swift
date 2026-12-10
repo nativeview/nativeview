@@ -12,7 +12,7 @@ public struct DeliveredNotificationEntry: Identifiable, Equatable, Sendable {
     public let tag: String?
     public let urgency: NotificationUrgency
     public let silent: Bool
-    public let actionLabels: [String]
+    public let actions: [NotificationAction]
 
     public init(request: NotificationRequest) {
         self.id = request.id
@@ -22,7 +22,7 @@ public struct DeliveredNotificationEntry: Identifiable, Equatable, Sendable {
         self.tag = request.tag
         self.urgency = request.urgency
         self.silent = request.silent
-        self.actionLabels = request.actionLabels
+        self.actions = request.actions
     }
 }
 
@@ -39,10 +39,15 @@ public struct EventLogEntry: Identifiable, Equatable, Sendable {
     public var summary: String {
         switch record.kind {
         case .clicked:
+            if let actionId = record.actionId {
+                return "Clicked \(record.id) (action \(actionId))"
+            }
             if let actionIndex = record.actionIndex {
                 return "Clicked \(record.id) (action #\(actionIndex))"
             }
             return "Clicked \(record.id)"
+        case .replied:
+            return "Replied to \(record.id): \(record.replyText ?? "")"
         case .dismissed:
             return "Dismissed \(record.id)"
         }
@@ -111,7 +116,10 @@ public final class NotificationsShowcaseController: ObservableObject {
     @Published public var draftUrgency: NotificationUrgency = .normal
     @Published public var draftSilent: Bool = false
     @Published public var draftDelaySeconds: Int = 0
-    @Published public var draftActionLabels: [String] = ["Open", "Dismiss"]
+    @Published public var draftActions: [NotificationAction] = [
+        NotificationAction(id: "open", label: "Open", foreground: true),
+        NotificationAction(id: "dismiss", label: "Dismiss"),
+    ]
     @Published public var cancelIdInput: String = ""
 
     @Published public private(set) var permission: NotificationPermission = .notDetermined
@@ -240,7 +248,7 @@ public final class NotificationsShowcaseController: ObservableObject {
             tag: trimmedTag,
             urgency: draftUrgency,
             silent: draftSilent,
-            actionLabels: draftActionLabels
+            actions: draftActions
         )
     }
 
@@ -274,7 +282,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         draftUrgency = preset.request.urgency
         draftSilent = preset.request.silent
         draftDelaySeconds = preset.delaySeconds
-        draftActionLabels = preset.request.actionLabels
+        draftActions = preset.request.actions
         send(request: preset.request, delaySeconds: preset.delaySeconds)
     }
 
@@ -289,7 +297,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         draftUrgency = req.urgency
         draftSilent = req.silent
         draftDelaySeconds = 0
-        draftActionLabels = req.actionLabels
+        draftActions = req.actions
         send(request: req, delaySeconds: 0)
     }
 
@@ -425,16 +433,20 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
     }
 
-    /// Adds a new action label button up to `NV_MAX_NOTIFICATION_ACTION_LABELS`.
-    public func addActionLabel() {
-        guard draftActionLabels.count < NotificationsPolicyLimits.maxActionLabels else { return }
-        draftActionLabels.append("Action \(draftActionLabels.count + 1)")
+    /// Adds a new action button with a unique identifier, up to `NV_MAX_NOTIFICATION_ACTIONS`.
+    public func addAction() {
+        guard draftActions.count < NotificationsPolicyLimits.maxActions else { return }
+        var serial = draftActions.count + 1
+        while draftActions.contains(where: { $0.id == "action-\(serial)" }) {
+            serial += 1
+        }
+        draftActions.append(NotificationAction(id: "action-\(serial)", label: "Action \(serial)"))
     }
 
-    /// Removes the action label at `index` if valid.
-    public func removeActionLabel(at index: Int) {
-        guard draftActionLabels.indices.contains(index) else { return }
-        draftActionLabels.remove(at: index)
+    /// Removes the action at `index` if valid.
+    public func removeAction(at index: Int) {
+        guard draftActions.indices.contains(index) else { return }
+        draftActions.remove(at: index)
     }
 
     /// Clears the rendered event log list.
@@ -450,7 +462,7 @@ public final class NotificationsShowcaseController: ObservableObject {
         }
         do {
             switch kind {
-            case .clicked:
+            case .clicked, .replied:
                 try sim.simulateClick(id: id, actionIndex: actionIndex)
             case .dismissed:
                 try sim.simulateDismiss(id: id)

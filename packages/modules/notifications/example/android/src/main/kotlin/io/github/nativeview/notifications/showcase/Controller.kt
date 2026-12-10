@@ -1,6 +1,7 @@
 package io.github.nativeview.notifications.showcase
 
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.NotificationAction
 import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
@@ -45,7 +46,9 @@ enum class ValidationProbe(val label: String) {
             id = "probe-actions",
             title = "Title",
             body = "Body",
-            actionLabels = (1..(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS + 1)).map { "Act $it" },
+            actions = (1..(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS + 1)).map {
+                NotificationAction(id = "act-$it", label = "Act $it")
+            },
         )
         NUL_IN_ID -> NotificationRequest(id = "bad\u0000id", title = "Title", body = "Body")
     }
@@ -127,7 +130,11 @@ class ShowcaseController(
                         false
                     } else {
                         _pushWakeCount += 1
-                        recordLocked("push", "kind=${rec.kind} id=${rec.id} action=${rec.actionIndex}", "EVENT")
+                        recordLocked(
+                            "push",
+                            "kind=${rec.kind} id=${rec.id} action=${rec.actionId ?: rec.actionIndex}",
+                            "EVENT",
+                        )
                         true
                     }
                 }
@@ -193,7 +200,10 @@ class ShowcaseController(
         body: String,
         subtitle: String? = "NativeView Android",
         tag: String? = "showcase",
-        actions: List<String> = listOf("Reply", "Snooze"),
+        actions: List<NotificationAction> = listOf(
+            NotificationAction(id = "reply", label = "Reply", foreground = true),
+            NotificationAction(id = "snooze", label = "Snooze"),
+        ),
     ): Boolean {
         val (currentUrgency, currentSilent) = synchronized(stateLock) { _urgency to _silent }
         val request = NotificationRequest(
@@ -204,7 +214,7 @@ class ShowcaseController(
             tag = tag,
             urgency = currentUrgency,
             silent = currentSilent,
-            actionLabels = actions,
+            actions = actions,
         )
         return try {
             host.scheduleOrShow(SURFACE_TOKEN, request)

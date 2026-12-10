@@ -38,7 +38,7 @@ static int nv_parse_action_index(NSString* suffix, uint32_t* out_idx) {
     unichar ch = [suffix characterAtIndex:i];
     if (ch < (unichar)'0' || ch > (unichar)'9') return 0;
     val = val * 10u + (uint32_t)(ch - (unichar)'0');
-    if (val >= (uint32_t)NV_MAX_NOTIFICATION_ACTION_LABELS) return 0;
+    if (val >= (uint32_t)NV_MAX_NOTIFICATION_ACTIONS) return 0;
   }
   *out_idx = val;
   return 1;

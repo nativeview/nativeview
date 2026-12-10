@@ -20,75 +20,73 @@ final class NotificationShowcasePreset {
 }
 
 /// Curated presets covering normal, critical, silent, multi-action, and delayed delivery.
-const List<NotificationShowcasePreset> kNotificationShowcasePresets = <NotificationShowcasePreset>[
+final List<NotificationShowcasePreset> kNotificationShowcasePresets = <NotificationShowcasePreset>[
   NotificationShowcasePreset(
     keyName: 'preset-normal',
     label: 'Normal',
-    request: NotificationRequest(
-      id: 'notif-normal',
-      title: 'Build Finished',
+    request: notificationRequest(
+      'notif-normal',
+      'Build Finished',
       body: 'Workspace compilation succeeded with 0 warnings.',
       subtitle: 'CI Runner',
       tag: 'builds',
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>[],
     ),
   ),
   NotificationShowcasePreset(
     keyName: 'preset-critical',
     label: 'Critical',
-    request: NotificationRequest(
-      id: 'notif-critical',
-      title: 'Deployment Alert',
+    request: notificationRequest(
+      'notif-critical',
+      'Deployment Alert',
       body: 'Canary error rate crossed threshold on cluster eu-west.',
       subtitle: 'Production',
       tag: 'alerts',
       urgency: NotificationUrgency.critical,
-      silent: false,
-      actionLabels: <String>[],
     ),
   ),
   NotificationShowcasePreset(
     keyName: 'preset-silent',
     label: 'Silent',
-    request: NotificationRequest(
-      id: 'notif-silent',
-      title: 'Background Sync',
+    request: notificationRequest(
+      'notif-silent',
+      'Background Sync',
       body: 'Synced 14 offline records silently.',
       subtitle: 'Sync',
       tag: 'sync',
       urgency: NotificationUrgency.low,
       silent: true,
-      actionLabels: <String>[],
     ),
   ),
   NotificationShowcasePreset(
     keyName: 'preset-actions',
     label: 'With Actions',
-    request: NotificationRequest(
-      id: 'notif-actions',
-      title: 'New Review Comment',
+    request: notificationRequest(
+      'notif-actions',
+      'New Review Comment',
       body: 'Alex commented on PR #412: Looks good to merge.',
       subtitle: 'Code Review',
       tag: 'reviews',
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>['Reply', 'Approve', 'Open Diff', 'Mute'],
+      actions: <NotificationAction>[
+        notificationTextInput('reply', 'Reply', placeholder: 'Write a reply'),
+        notificationButton('approve', 'Approve', foreground: false),
+        notificationButton('open-diff', 'Open Diff'),
+        notificationButton('mute', 'Mute', destructive: true, foreground: false),
+      ],
     ),
   ),
   NotificationShowcasePreset(
     keyName: 'preset-delayed',
     label: 'Delayed (2s)',
-    request: NotificationRequest(
-      id: 'notif-delayed',
-      title: 'Scheduled Reminder',
+    request: notificationRequest(
+      'notif-delayed',
+      'Scheduled Reminder',
       body: 'Delivered after a 2-second delay.',
       subtitle: 'Timer',
       tag: 'reminders',
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>['Snooze', 'Done'],
+      actions: <NotificationAction>[
+        notificationButton('snooze', 'Snooze', foreground: false),
+        notificationButton('done', 'Done', foreground: false),
+      ],
     ),
     delaySeconds: 2,
   ),
@@ -105,9 +103,13 @@ final class LoggedNotificationEvent {
   final NotificationEventRecord record;
 
   String get summary => switch (record.kind) {
+        NotificationEventKind.clicked when record.actionId != null =>
+          'Clicked ${record.id} (action ${record.actionId})',
         NotificationEventKind.clicked when record.actionIndex != null =>
           'Clicked ${record.id} (action #${record.actionIndex})',
         NotificationEventKind.clicked => 'Clicked ${record.id}',
+        NotificationEventKind.replied =>
+          'Replied to ${record.id} (${record.actionId ?? '#${record.actionIndex}'}): ${record.replyText ?? ''}',
         NotificationEventKind.dismissed => 'Dismissed ${record.id}',
       };
 }
@@ -412,11 +414,12 @@ final class NotificationsShowcaseController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Simulates a click or dismiss event on the fallback [InMemoryNotificationsAdapter], then polls.
+  /// Simulates a click, inline reply, or dismiss event on the fallback [InMemoryNotificationsAdapter], then polls.
   Future<void> simulateAndPoll({
     required String id,
     required NotificationEventKind kind,
     int? actionIndex,
+    String? replyText,
   }) async {
     final sim = simulator;
     if (sim == null) {
@@ -428,6 +431,8 @@ final class NotificationsShowcaseController extends ChangeNotifier {
       switch (kind) {
         case NotificationEventKind.clicked:
           sim.simulateClick(id, actionIndex: actionIndex);
+        case NotificationEventKind.replied:
+          sim.simulateReply(id, actionIndex ?? 0, replyText ?? '');
         case NotificationEventKind.dismissed:
           sim.simulateDismiss(id);
       }

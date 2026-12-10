@@ -5,11 +5,21 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.ForegroundPresentation
 import io.github.nativeview.hybrid.HybridNotificationsHost
+import io.github.nativeview.hybrid.NotificationAction
+import io.github.nativeview.hybrid.NotificationChannelSpec
 import io.github.nativeview.hybrid.NotificationEventKind
 import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
+import io.github.nativeview.hybrid.NotificationsCapabilities
+import io.github.nativeview.hybrid.PendingNotificationInfo
+import io.github.nativeview.hybrid.PushMessageRecord
+import io.github.nativeview.hybrid.PushRegisterConfig
+import io.github.nativeview.hybrid.PushRegistration
+import io.github.nativeview.hybrid.PushTransportKind
+import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
@@ -97,6 +107,13 @@ class AndroidNotificationsHost(
         }
         nativeHost.dispose()
     }
+
+    override fun capabilities(surfaceToken: Long): NotificationsCapabilities =
+        NotificationsCapabilities(
+            supportsActionButtons = true,
+            maxActions = NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS,
+            pushTransport = PushTransportKind.None,
+        )
 
     override fun checkPermission(surfaceToken: Long): NotificationPermission {
         val raw = nativeHost.checkPermission(activityRef?.get())
@@ -196,7 +213,7 @@ class AndroidNotificationsHost(
             request.body,
             request.subtitle,
             request.tag,
-            request.actionLabels,
+            request.actions.map(NotificationAction::toValidatorAction),
         ) ?: throw WireCodec.DirectException(
             WireCodec.ModStatus.INVALID_ARG.code,
             "invalid notification request",
@@ -209,7 +226,7 @@ class AndroidNotificationsHost(
             clean.tag,
             request.urgency.rawValue,
             request.silent,
-            clean.actionLabels,
+            clean.actions,
         )
         requireOk(status, "scheduleOrShow failed")
     }
@@ -228,21 +245,50 @@ class AndroidNotificationsHost(
         requireOk(nativeHost.cancelAll(), "cancelAll failed")
     }
 
+    override fun listPending(surfaceToken: Long): List<PendingNotificationInfo> =
+        throw unsupported("listPending")
+
+    override fun listDelivered(surfaceToken: Long): List<String> =
+        throw unsupported("listDelivered")
+
+    override fun upsertChannel(surfaceToken: Long, channel: NotificationChannelSpec) {
+        throw unsupported("upsertChannel")
+    }
+
+    override fun deleteChannel(surfaceToken: Long, channelId: String) {
+        throw unsupported("deleteChannel")
+    }
+
+    override fun setBadgeCount(surfaceToken: Long, count: Int?) {
+        throw unsupported("setBadgeCount")
+    }
+
+    override fun setForegroundPresentation(surfaceToken: Long, policy: ForegroundPresentation) {
+        throw unsupported("setForegroundPresentation")
+    }
+
+    override fun registerPush(
+        surfaceToken: Long,
+        requestId: Long,
+        config: PushRegisterConfig,
+        onDone: (Int, PushRegistration?) -> Unit,
+    ) {
+        onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+    }
+
+    override fun unregisterPush(surfaceToken: Long, requestId: Long, onDone: (Int) -> Unit) {
+        onDone(WireCodec.ModStatus.UNSUPPORTED.code)
+    }
+
+    override fun currentPushRegistration(surfaceToken: Long): PushRegistration? = null
+
     override fun pollEvents(surfaceToken: Long): List<NotificationEventRecord> {
         val raw = nativeHost.pollEvents()
         if (raw.isEmpty()) return emptyList()
-        val out = ArrayList<NotificationEventRecord>(raw.size)
-        for (rec in raw) {
-            out.add(
-                NotificationEventRecord(
-                    kind = NotificationEventKind.fromRaw(rec.kind),
-                    id = rec.id,
-                    actionIndex = rec.actionIndex,
-                ),
-            )
-        }
-        return out
+        return raw.map(NativeNotificationsHost.EventRecord::toHybridRecord)
     }
+
+    override fun pollPushMessages(surfaceToken: Long): List<PushMessageRecord> = emptyList()
 
     override fun cancel(surfaceToken: Long, requestId: Long) {
         val cancelledCode: Int? = synchronized(lock) {
@@ -276,6 +322,9 @@ class AndroidNotificationsHost(
         private const val REQUEST_CODE_MAX = 0x7EFF
         private const val MAX_CANCEL_TOMBSTONES = 256
 
+        private fun unsupported(method: String) =
+            WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "$method is not supported on Android yet")
+
         private fun requireOk(status: Int, message: String) {
             if (status != NativeNotificationsHost.STATUS_OK) {
                 throw WireCodec.DirectException(status, "$message (status=$status)")
@@ -283,3 +332,24 @@ class AndroidNotificationsHost(
         }
     }
 }
+
+/** Maps a generated [NotificationAction] onto the shared Java [NotificationValidator.Action]. */
+fun NotificationAction.toValidatorAction(): NotificationValidator.Action =
+    NotificationValidator.Action(
+        id,
+        label,
+        kind.rawValue,
+        destructive,
+        foreground,
+        inputPlaceholder,
+        submitLabel,
+    )
+
+/** Maps a polled/pushed Java [NativeNotificationsHost.EventRecord] onto [NotificationEventRecord]. */
+fun NativeNotificationsHost.EventRecord.toHybridRecord(): NotificationEventRecord =
+    NotificationEventRecord(
+        kind = NotificationEventKind.fromRaw(kind),
+        id = id,
+        actionId = actionId,
+        actionIndex = actionIndex,
+    )

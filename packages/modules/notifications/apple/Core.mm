@@ -80,6 +80,15 @@ bool AppleNotificationsHost::is_bundled() noexcept {
   return nv_notifications_apple_is_bundled() != 0u;
 }
 
+nv::hybrid::NotificationsCapabilities AppleNotificationsHost::capabilities(
+    NvSurfaceToken /*surface*/) {
+  nv::hybrid::NotificationsCapabilities caps{};
+  caps.supportsActionButtons = true;
+  caps.maxActions = static_cast<uint8_t>(NV_MAX_NOTIFICATION_ACTIONS);
+  caps.pushTransport = nv::hybrid::PushTransportKind::Apns;
+  return caps;
+}
+
 nv::hybrid::NotificationPermission AppleNotificationsHost::checkPermission(
     NvSurfaceToken /*surface*/) {
   uint8_t perm_raw = 0u;
@@ -142,9 +151,65 @@ void AppleNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
   throw_if_status_error(rc, "Apple notifications cancel_all failed");
 }
 
+std::vector<nv::hybrid::PendingNotificationInfo> AppleNotificationsHost::listPending(
+    NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_pending not yet wired on Apple C++ host");
+}
+
+std::vector<std::string> AppleNotificationsHost::listDelivered(NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_delivered not yet wired on Apple C++ host");
+}
+
+void AppleNotificationsHost::upsertChannel(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::NotificationChannelSpec& /*channel*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "upsert_channel unsupported on Apple");
+}
+
+void AppleNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
+                                           std::string_view /*channelId*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "delete_channel unsupported on Apple");
+}
+
+void AppleNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
+                                           const std::optional<uint32_t>& /*count*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "set_badge_count not yet wired on Apple C++ host");
+}
+
+void AppleNotificationsHost::setForegroundPresentation(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::ForegroundPresentation& /*policy*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED,
+                              "set_foreground_presentation not yet wired on Apple C++ host");
+}
+
+void AppleNotificationsHost::registerPush(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    const nv::hybrid::PushRegisterConfig& /*config*/,
+    std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED, nv::hybrid::PushRegistration{});
+}
+
+void AppleNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
+                                            uint64_t /*request_id*/,
+                                            std::function<void(int32_t)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED);
+}
+
+std::optional<nv::hybrid::PushRegistration> AppleNotificationsHost::currentPushRegistration(
+    NvSurfaceToken /*surface*/) {
+  return std::nullopt;
+}
+
 std::vector<nv::hybrid::NotificationEventRecord> AppleNotificationsHost::pollEvents(
     NvSurfaceToken /*surface*/) {
   return events_.drain();
+}
+
+std::vector<nv::hybrid::PushMessageRecord> AppleNotificationsHost::pollPushMessages(
+    NvSurfaceToken /*surface*/) {
+  return {};
 }
 
 void AppleNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

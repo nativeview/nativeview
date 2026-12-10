@@ -72,19 +72,53 @@ int main(int argc, const char *argv[]) {
                    [((FlutterError *)badIdRes).code isEqualToString:@"NV_-4"],
                @"oversized id rejected with NV_-4");
 
-        NSMutableArray<NSString *> *tooManyActions = [NSMutableArray array];
-        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_LABELS + 1u; ++i) {
-            [tooManyActions addObject:[NSString stringWithFormat:@"Act%zu", i]];
+        NSMutableArray<NSDictionary *> *tooManyActions = [NSMutableArray array];
+        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTIONS + 1u; ++i) {
+            [tooManyActions addObject:@{
+                @"id": [NSString stringWithFormat:@"act-%zu", i],
+                @"label": [NSString stringWithFormat:@"Act%zu", i],
+            }];
         }
         id badActionsRes = invokeSync(plugin, @"scheduleOrShow", @{
             @"id": @"valid-id",
             @"title": @"Hello",
             @"body": @"World",
-            @"actionLabels": tooManyActions,
+            @"actions": tooManyActions,
         });
         EXPECT([badActionsRes isKindOfClass:[FlutterError class]] &&
                    [((FlutterError *)badActionsRes).code isEqualToString:@"NV_-4"],
-               @"actionLabels > policy cap rejected with NV_-4");
+               @"actions > policy cap rejected with NV_-4");
+
+        NSMutableString *oversizedActionId = [NSMutableString string];
+        for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_ID_BYTES + 1u; ++i) [oversizedActionId appendString:@"i"];
+        NSArray<NSArray *> *invalidActionLists = @[
+            @[ @"Open" ],                                                    // legacy string entry
+            @[ @{@"label": @"Open"} ],                                      // missing id
+            @[ @{@"id": @"", @"label": @"Open"} ],                          // empty id
+            @[ @{@"id": @"has space", @"label": @"Open"} ],                 // whitespace id
+            @[ @{@"id": oversizedActionId, @"label": @"Open"} ],            // oversized id
+            @[ @{@"id": @"dup", @"label": @"One"}, @{@"id": @"dup", @"label": @"Two"} ],
+            @[ @{@"id": @"blank", @"label": @" \u200B "} ],                 // invisible label
+            @[ @{@"id": @"k", @"label": @"Open", @"kind": @2} ],            // unknown kind
+            @[ @{@"id": @"k", @"label": @"Open", @"kind": @YES} ],          // boolean kind
+            @[ @{@"id": @"f", @"label": @"Open", @"foreground": @1} ],      // non-boolean flag
+            @[ @{@"id": @"b", @"label": @"Open", @"kind": @0, @"inputPlaceholder": @"x"} ],
+            @[ @{@"id": @"t", @"label": @"Reply", @"kind": @1, @"submitLabel": @3} ],
+        ];
+        for (NSArray *actions in invalidActionLists) {
+            id res = invokeSync(plugin, @"scheduleOrShow", @{
+                @"id": @"valid-id", @"title": @"Hello", @"actions": actions,
+            });
+            EXPECT([res isKindOfClass:[FlutterError class]] &&
+                       [((FlutterError *)res).code isEqualToString:@"NV_-4"],
+                   @"invalid action entry rejected with NV_-4");
+        }
+        id badActionsType = invokeSync(plugin, @"scheduleOrShow", @{
+            @"id": @"valid-id", @"title": @"Hello", @"actions": @{@"id": @"a"},
+        });
+        EXPECT([badActionsType isKindOfClass:[FlutterError class]] &&
+                   [((FlutterError *)badActionsType).code isEqualToString:@"NV_-4"],
+               @"non-list actions rejected with NV_-4");
 
         id badUrgencyBool = invokeSync(plugin, @"scheduleOrShow", @{
             @"id": @"valid-id",
@@ -113,7 +147,7 @@ int main(int argc, const char *argv[]) {
         NSMutableString *oversizedLabel = [NSMutableString string];
         for (size_t i = 0; i < NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u; ++i) [oversizedLabel appendString:@"a"];
         id badLabelRes = invokeSync(plugin, @"scheduleOrShow", @{
-            @"id": @"ok", @"title": @"Hi", @"actionLabels": @[oversizedLabel]
+            @"id": @"ok", @"title": @"Hi", @"actions": @[ @{@"id": @"long", @"label": oversizedLabel} ]
         });
         EXPECT([badLabelRes isKindOfClass:[FlutterError class]] &&
                    [((FlutterError *)badLabelRes).code isEqualToString:@"NV_-4"],
@@ -134,7 +168,12 @@ int main(int argc, const char *argv[]) {
             @"tag": @"deploys",
             @"urgency": @(NV_NOTIFICATIONS_URGENCY_CRITICAL),
             @"silent": @NO,
-            @"actionLabels": @[@"Open", @"Mute"],
+            @"actions": @[
+                @{@"id": @"open", @"label": @"Open", @"kind": @0, @"destructive": @NO, @"foreground": @YES,
+                  @"inputPlaceholder": [NSNull null], @"submitLabel": [NSNull null]},
+                @{@"id": @"reply", @"label": @"Reply", @"kind": @1, @"destructive": @NO, @"foreground": @NO,
+                  @"inputPlaceholder": @"Message", @"submitLabel": @"Send"},
+            ],
         });
         EXPECT([showRes isKindOfClass:[FlutterError class]] &&
                    [((FlutterError *)showRes).code isEqualToString:@"NV_-2"],

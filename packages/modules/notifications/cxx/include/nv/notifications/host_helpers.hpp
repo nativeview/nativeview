@@ -73,15 +73,15 @@ inline void validate_tag(std::string_view tag) {
   return out;
 }
 
-/// Zero-allocation stack-backed view of `NotificationRequest::actionLabels`.
+/// Zero-allocation stack-backed view of `NotificationRequest::actions`.
 struct ActionSlicePack {
-  std::array<const uint8_t*, NV_MAX_NOTIFICATION_ACTION_LABELS> ptrs{};
-  std::array<size_t, NV_MAX_NOTIFICATION_ACTION_LABELS> lens{};
+  std::array<const uint8_t*, NV_MAX_NOTIFICATION_ACTIONS> ptrs{};
+  std::array<size_t, NV_MAX_NOTIFICATION_ACTIONS> lens{};
   size_t count = 0u;
 
   static ActionSlicePack pack(const std::vector<std::string>& labels) {
-    if (labels.size() > NV_MAX_NOTIFICATION_ACTION_LABELS) {
-      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification action labels");
+    if (labels.size() > NV_MAX_NOTIFICATION_ACTIONS) {
+      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification actions");
     }
     ActionSlicePack out{};
     out.count = labels.size();
@@ -129,8 +129,8 @@ struct SanitizedShowRequest {
   if (request.tag.has_value()) {
     validate_tag(*request.tag);
   }
-  if (request.actionLabels.size() > NV_MAX_NOTIFICATION_ACTION_LABELS) {
-    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification action labels");
+  if (request.actions.size() > NV_MAX_NOTIFICATION_ACTIONS) {
+    throw nv::host::DirectError(NV_MOD_INVALID_ARG, "too many notification actions");
   }
 
   SanitizedShowRequest out{};
@@ -146,13 +146,18 @@ struct SanitizedShowRequest {
   if (request.tag.has_value()) {
     out.tag = *request.tag;
   }
-  out.action_labels.reserve(request.actionLabels.size());
-  for (const auto& label : request.actionLabels) {
+  out.action_labels.reserve(request.actions.size());
+  for (const auto& action : request.actions) {
+    if (!nv_notif_validate_identifier(
+            bytes_or_null(action.id), action.id.size(), NV_MAX_NOTIFICATION_ACTION_ID_BYTES)) {
+      throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action id");
+    }
     if (!nv_notif_validate_text(
-            bytes_or_null(label), label.size(), NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
+            bytes_or_null(action.label), action.label.size(),
+            NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES, 1)) {
       throw nv::host::DirectError(NV_MOD_INVALID_ARG, "invalid notification action label");
     }
-    out.action_labels.push_back(sanitize_single_line_str(label));
+    out.action_labels.push_back(sanitize_single_line_str(action.label));
   }
   out.actions = ActionSlicePack::pack(out.action_labels);
   return out;
@@ -183,22 +188,23 @@ class PendingEventRing final {
       const auto kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
       std::string id_str(reinterpret_cast<const char*>(id_ptr), id_len);
       std::optional<uint32_t> action_idx;
-      if (kind == nv::hybrid::NotificationEventKind::Clicked &&
+      if ((kind == nv::hybrid::NotificationEventKind::Clicked ||
+           kind == nv::hybrid::NotificationEventKind::Replied) &&
           action_index_raw != no_action_sentinel &&
-          action_index_raw < static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTION_LABELS)) {
+          action_index_raw < static_cast<uint32_t>(NV_MAX_NOTIFICATION_ACTIONS)) {
         action_idx = action_index_raw;
       }
+      nv::hybrid::NotificationEventRecord rec{};
+      rec.kind = kind;
+      rec.id = id_str;
+      rec.actionIndex = action_idx;
       NvDirectEventSink sink{nullptr, nullptr};
       {
         std::lock_guard<std::mutex> lock(mu_);
-        nv::hybrid::NotificationEventRecord rec{};
-        rec.kind = kind;
-        rec.id = id_str;
-        rec.actionIndex = action_idx;
         while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
           queue_.pop_front();
         }
-        queue_.push_back(std::move(rec));
+        queue_.push_back(rec);
         sink = sink_;
         if (sink.emit_fn != nullptr) {
           in_flight_emits_ += 1u;
@@ -207,9 +213,9 @@ class PendingEventRing final {
       if (sink.emit_fn != nullptr) {
         EmitGuard guard(*this);
         constexpr NvSurfaceToken kBroadcast{0u, 0u};
-        if (kind == nv::hybrid::NotificationEventKind::Clicked) {
-          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(
-              sink, kBroadcast, id_str, action_idx);
+        if (kind == nv::hybrid::NotificationEventKind::Clicked ||
+            kind == nv::hybrid::NotificationEventKind::Replied) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(sink, kBroadcast, rec);
         } else if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
           (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, id_str);
         }

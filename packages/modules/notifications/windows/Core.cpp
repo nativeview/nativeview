@@ -46,6 +46,13 @@ WindowsNotificationsHost::~WindowsNotificationsHost() {
   }
 }
 
+nv::hybrid::NotificationsCapabilities WindowsNotificationsHost::capabilities(
+    NvSurfaceToken /*surface*/) {
+  nv::hybrid::NotificationsCapabilities caps{};
+  caps.pushTransport = nv::hybrid::PushTransportKind::None;
+  return caps;
+}
+
 nv::hybrid::NotificationPermission WindowsNotificationsHost::checkPermission(
     NvSurfaceToken /*surface*/) {
   uint8_t perm_raw = 0u;
@@ -100,9 +107,65 @@ void WindowsNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
   throw_if_status_error(rc, "Windows notifications cancel_all failed");
 }
 
+std::vector<nv::hybrid::PendingNotificationInfo> WindowsNotificationsHost::listPending(
+    NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_pending not yet wired on Windows");
+}
+
+std::vector<std::string> WindowsNotificationsHost::listDelivered(NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_delivered not yet wired on Windows");
+}
+
+void WindowsNotificationsHost::upsertChannel(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::NotificationChannelSpec& /*channel*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "upsert_channel unsupported on Windows");
+}
+
+void WindowsNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
+                                             std::string_view /*channelId*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "delete_channel unsupported on Windows");
+}
+
+void WindowsNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
+                                             const std::optional<uint32_t>& /*count*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "set_badge_count not yet wired on Windows");
+}
+
+void WindowsNotificationsHost::setForegroundPresentation(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::ForegroundPresentation& /*policy*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED,
+                              "set_foreground_presentation unsupported on Windows");
+}
+
+void WindowsNotificationsHost::registerPush(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    const nv::hybrid::PushRegisterConfig& /*config*/,
+    std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED, nv::hybrid::PushRegistration{});
+}
+
+void WindowsNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
+                                              uint64_t /*request_id*/,
+                                              std::function<void(int32_t)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED);
+}
+
+std::optional<nv::hybrid::PushRegistration> WindowsNotificationsHost::currentPushRegistration(
+    NvSurfaceToken /*surface*/) {
+  return std::nullopt;
+}
+
 std::vector<nv::hybrid::NotificationEventRecord> WindowsNotificationsHost::pollEvents(
     NvSurfaceToken /*surface*/) {
   return events_.drain();
+}
+
+std::vector<nv::hybrid::PushMessageRecord> WindowsNotificationsHost::pollPushMessages(
+    NvSurfaceToken /*surface*/) {
+  return {};
 }
 
 void WindowsNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

@@ -30,6 +30,12 @@ pub struct WebNotifications(WebNotificationsHost);
 
 #[cfg(target_arch = "wasm32")]
 impl nativeview_notifications::NotificationsBackend for WebNotifications {
+    fn capabilities(
+        &self,
+    ) -> Result<nativeview_notifications::NotificationsCapabilities, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::capabilities(&self.0)
+    }
+
     fn check_permission(
         &self,
     ) -> Result<nativeview_notifications::NotificationPermission, NvModStatus> {
@@ -57,10 +63,60 @@ impl nativeview_notifications::NotificationsBackend for WebNotifications {
         nativeview_notifications::NotificationsBackend::cancel_all(&self.0)
     }
 
+    fn list_pending(
+        &self,
+    ) -> Result<Vec<nativeview_notifications::PendingNotificationInfo>, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::list_pending(&self.0)
+    }
+
+    fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::list_delivered(&self.0)
+    }
+
+    fn upsert_channel(
+        &self,
+        channel: nativeview_notifications::NotificationChannelSpec,
+    ) -> Result<(), NvModStatus> {
+        <nativeview_notifications::NotificationsRules as nativeview_notifications::NotificationsContract>::upsert_channel(
+            channel,
+            |clean| nativeview_notifications::NotificationsBackend::upsert_channel(&self.0, clean),
+        )
+    }
+
+    fn delete_channel(&self, channel_id: &str) -> Result<(), NvModStatus> {
+        <nativeview_notifications::NotificationsRules as nativeview_notifications::NotificationsContract>::delete_channel(
+            channel_id,
+            |valid| nativeview_notifications::NotificationsBackend::delete_channel(&self.0, valid),
+        )
+    }
+
+    fn set_badge_count(&self, count: Option<u32>) -> Result<(), NvModStatus> {
+        nativeview_notifications::NotificationsBackend::set_badge_count(&self.0, count)
+    }
+
+    fn set_foreground_presentation(
+        &self,
+        policy: nativeview_notifications::ForegroundPresentation,
+    ) -> Result<(), NvModStatus> {
+        nativeview_notifications::NotificationsBackend::set_foreground_presentation(&self.0, policy)
+    }
+
+    fn current_push_registration(
+        &self,
+    ) -> Result<Option<nativeview_notifications::PushRegistration>, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::current_push_registration(&self.0)
+    }
+
     fn poll_events(
         &self,
     ) -> Result<Vec<nativeview_notifications::NotificationEventRecord>, NvModStatus> {
         nativeview_notifications::NotificationsBackend::poll_events(&self.0)
+    }
+
+    fn poll_push_messages(
+        &self,
+    ) -> Result<Vec<nativeview_notifications::PushMessageRecord>, NvModStatus> {
+        nativeview_notifications::NotificationsBackend::poll_push_messages(&self.0)
     }
 }
 
@@ -73,6 +129,27 @@ impl nativeview_notifications::NotificationsAsyncBackend for WebNotifications {
         >,
     ) -> Option<u64> {
         nativeview_notifications::NotificationsAsyncBackend::request_permission(&self.0, on_done)
+    }
+
+    fn register_push(
+        &self,
+        config: nativeview_notifications::PushRegisterConfig,
+        on_done: Box<
+            dyn FnOnce(Result<nativeview_notifications::PushRegistration, NvModStatus>) + Send,
+        >,
+    ) -> Option<u64> {
+        <nativeview_notifications::NotificationsRules as nativeview_notifications::NotificationsContract>::register_push(
+            config,
+            on_done,
+            |cfg, cb| nativeview_notifications::NotificationsAsyncBackend::register_push(&self.0, cfg, cb),
+        )
+    }
+
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        nativeview_notifications::NotificationsAsyncBackend::unregister_push(&self.0, on_done)
     }
 
     fn cancel(&self, request_id: u64) {

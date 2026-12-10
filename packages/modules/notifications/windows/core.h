@@ -5,9 +5,9 @@
  * - Only one balloon notification is visible at a time; newer notifications supersede older ones
  *   using distinct per-notification icon generation IDs so delayed `NIN_BALLOONTIMEOUT` messages
  *   from superseded balloons are never attributed to a newer notification ID.
- * - Interactive action buttons (`action_labels`) are not rendered by `Shell_NotifyIconW`
+ * - Interactive action buttons (`NotificationRequest::actions`) are not rendered by `Shell_NotifyIconW`
  *   balloons (action buttons on Windows require WinRT Toast Notifications with an AppUserModelID
- *   or MSIX package identity). `action_count` is still validated against `NV_MAX_NOTIFICATION_ACTION_LABELS`. */
+ *   or MSIX package identity). `action_count` is still validated against `NV_MAX_NOTIFICATION_ACTIONS`. */
 #ifndef NV_NOTIFICATIONS_WIN_CORE_H
 #define NV_NOTIFICATIONS_WIN_CORE_H
 

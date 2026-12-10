@@ -58,7 +58,10 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 tag: "tag-1",
                 urgency: .normal,
                 silent: false,
-                actionLabels: ["Open", "Dismiss"]
+                actions: [
+                    NotificationAction(id: "open", label: "Open", foreground: true),
+                    NotificationAction(id: "dismiss", label: "Dismiss"),
+                ]
             )
         )
         XCTAssertTrue(controller.validationErrors.isEmpty)
@@ -90,9 +93,10 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
         XCTAssertEqual(controller.permission, .granted)
         XCTAssertNil(controller.lastError)
 
-        // 2. Send instant notification with max NV_MAX_NOTIFICATION_ACTION_LABELS buttons.
-        let maxActions = Int(NV_MAX_NOTIFICATION_ACTION_LABELS)
-        let actionLabels = (1...maxActions).map { "Btn \($0)" }
+        // 2. Send instant notification with max NV_MAX_NOTIFICATION_ACTIONS buttons and metadata.
+        let maxActions = Int(NV_MAX_NOTIFICATION_ACTIONS)
+        let actions = (1...maxActions).map { NotificationAction(id: "btn-\($0)", label: "Btn \($0)") }
+        let data = [NotificationDataEntry(key: "release", value: "v1.2")]
         controller.send(
             request: NotificationRequest(
                 id: "deploy-1",
@@ -102,13 +106,15 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 tag: "deploys",
                 urgency: .critical,
                 silent: false,
-                actionLabels: actionLabels
+                url: "app://deploys/1",
+                actions: actions,
+                data: data
             )
         )
         XCTAssertNil(controller.lastError)
         XCTAssertEqual(controller.deliveredCount, 1)
         XCTAssertEqual(controller.activeNotifications.map(\.id), ["deploy-1"])
-        XCTAssertEqual(driver.activeNotifications.first?.actionLabels, actionLabels)
+        XCTAssertEqual(driver.activeNotifications.first?.actions, actions)
 
         // 3. Send delayed notification and verify delivery after injected sleep.
         controller.send(
@@ -120,7 +126,7 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 tag: "timers",
                 urgency: .normal,
                 silent: true,
-                actionLabels: ["Ack"]
+                actions: [NotificationAction(id: "ack", label: "Ack")]
             ),
             delaySeconds: 2
         )
@@ -141,8 +147,18 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
         XCTAssertEqual(controller.eventLog.count, 2)
         // Newest events are inserted at index 0.
         XCTAssertEqual(controller.eventLog[0].record, NotificationEventRecord(kind: .dismissed, id: "delayed-1", actionIndex: nil))
-        XCTAssertEqual(controller.eventLog[1].record, NotificationEventRecord(kind: .clicked, id: "deploy-1", actionIndex: 1))
-        XCTAssertEqual(controller.eventLog[1].summary, "Clicked deploy-1 (action #1)")
+        XCTAssertEqual(
+            controller.eventLog[1].record,
+            NotificationEventRecord(
+                kind: .clicked,
+                id: "deploy-1",
+                actionId: "btn-2",
+                actionIndex: 1,
+                url: "app://deploys/1",
+                data: data
+            )
+        )
+        XCTAssertEqual(controller.eventLog[1].summary, "Clicked deploy-1 (action btn-2)")
         XCTAssertEqual(controller.eventLog[0].summary, "Dismissed delayed-1")
 
         // 5. Cancel by ID and Cancel All.
@@ -289,11 +305,26 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 id: "ok-action-len",
                 title: "Title",
                 body: "Body",
-                actionLabels: [String(repeating: "a", count: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES) + 1)]
+                actions: [NotificationAction(
+                    id: "a",
+                    label: String(repeating: "a", count: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES) + 1)
+                )]
             )
         )
         XCTAssertFalse(controller.validationErrors.isEmpty)
         XCTAssertEqual(controller.deliveredCount, 0)
+
+        // Invalid and duplicate action identifiers.
+        for actions in [
+            [NotificationAction(id: "has space", label: "Open")],
+            [NotificationAction(id: "", label: "Open")],
+            [NotificationAction(id: String(repeating: "i", count: Int(NV_MAX_NOTIFICATION_ACTION_ID_BYTES) + 1), label: "Open")],
+            [NotificationAction(id: "dup", label: "One"), NotificationAction(id: "dup", label: "Two")],
+        ] {
+            controller.send(request: NotificationRequest(id: "ok-action-id", title: "Title", body: "Body", actions: actions))
+            XCTAssertFalse(controller.validationErrors.isEmpty, "expected rejection for \(actions.map(\.id))")
+            XCTAssertEqual(controller.deliveredCount, 0)
+        }
 
         // Delayed invalid request is rejected immediately without scheduling a timer.
         controller.send(

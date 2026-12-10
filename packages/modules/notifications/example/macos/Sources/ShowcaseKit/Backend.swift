@@ -37,8 +37,7 @@ public struct NotificationsPreset: Identifiable, Sendable {
                 subtitle: "CI Runner",
                 tag: "builds",
                 urgency: .normal,
-                silent: false,
-                actionLabels: []
+                silent: false
             )
         ),
         NotificationsPreset(
@@ -51,8 +50,7 @@ public struct NotificationsPreset: Identifiable, Sendable {
                 subtitle: "Production",
                 tag: "alerts",
                 urgency: .critical,
-                silent: false,
-                actionLabels: []
+                silent: false
             )
         ),
         NotificationsPreset(
@@ -65,8 +63,7 @@ public struct NotificationsPreset: Identifiable, Sendable {
                 subtitle: "Sync",
                 tag: "sync",
                 urgency: .low,
-                silent: true,
-                actionLabels: []
+                silent: true
             )
         ),
         NotificationsPreset(
@@ -80,7 +77,12 @@ public struct NotificationsPreset: Identifiable, Sendable {
                 tag: "reviews",
                 urgency: .normal,
                 silent: false,
-                actionLabels: ["Reply", "Approve", "Open Diff", "Mute"]
+                actions: [
+                    NotificationAction(id: "reply", label: "Reply", foreground: true),
+                    NotificationAction(id: "approve", label: "Approve"),
+                    NotificationAction(id: "open-diff", label: "Open Diff", foreground: true),
+                    NotificationAction(id: "mute", label: "Mute", destructive: true),
+                ]
             )
         ),
         NotificationsPreset(
@@ -94,7 +96,10 @@ public struct NotificationsPreset: Identifiable, Sendable {
                 tag: "reminders",
                 urgency: .normal,
                 silent: false,
-                actionLabels: ["Snooze", "Done"]
+                actions: [
+                    NotificationAction(id: "snooze", label: "Snooze"),
+                    NotificationAction(id: "done", label: "Done"),
+                ]
             ),
             delaySeconds: 3
         ),
@@ -134,12 +139,16 @@ public enum InvalidPayloadCase: String, CaseIterable, Identifiable, Sendable {
             return NotificationRequest(
                 id: "probe-too-many-actions",
                 title: "Too Many Actions",
-                body: "Action list exceeds NV_MAX_NOTIFICATION_ACTION_LABELS.",
-                actionLabels: (1...(NotificationsPolicyLimits.maxActionLabels + 1)).map { "Action \($0)" }
+                body: "Action list exceeds NV_MAX_NOTIFICATION_ACTIONS.",
+                actions: (1...(NotificationsPolicyLimits.maxActions + 1)).map {
+                    NotificationAction(id: "action-\($0)", label: "Action \($0)")
+                }
             )
         }
     }
 }
+
+private let unsupported = DirectError.status(ModStatus.unsupported.rawValue)
 
 /// Injectable in-memory `HybridNotificationsHost` enforcing the same C11 validation rules as
 /// `AppleNotificationsHost` for deterministic tests and interactive unbundled demos.
@@ -181,6 +190,14 @@ public final class SimulatedNotificationsHost: HybridNotificationsHost, @uncheck
 
     public var cancelAllCount: Int {
         lock.withLock { _cancelAllCount }
+    }
+
+    public func capabilities(surface: NvSurfaceToken) throws -> NotificationsCapabilities {
+        _ = surface
+        return NotificationsCapabilities(
+            supportsActionButtons: true,
+            maxActions: UInt8(NotificationsPolicyLimits.maxActions)
+        )
     }
 
     public func checkPermission(surface: NvSurfaceToken) throws -> NotificationPermission {
@@ -244,6 +261,65 @@ public final class SimulatedNotificationsHost: HybridNotificationsHost, @uncheck
         }
     }
 
+    public func listPending(surface: NvSurfaceToken) throws -> [PendingNotificationInfo] {
+        _ = surface
+        throw unsupported
+    }
+
+    public func listDelivered(surface: NvSurfaceToken) throws -> [String] {
+        _ = surface
+        return lock.withLock { _active.map(\.id) }
+    }
+
+    public func upsertChannel(surface: NvSurfaceToken, channel: NotificationChannelSpec) throws {
+        _ = (surface, channel)
+        throw unsupported
+    }
+
+    public func deleteChannel(surface: NvSurfaceToken, channelId: String) throws {
+        _ = (surface, channelId)
+        throw unsupported
+    }
+
+    public func setBadgeCount(surface: NvSurfaceToken, count: UInt32?) throws {
+        _ = (surface, count)
+        throw unsupported
+    }
+
+    public func setForegroundPresentation(surface: NvSurfaceToken, policy: ForegroundPresentation) throws {
+        _ = (surface, policy)
+        throw unsupported
+    }
+
+    public func registerPush(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        config: PushRegisterConfig,
+        completion: @escaping @Sendable (Result<PushRegistration, DirectError>) -> Void
+    ) {
+        _ = (surface, requestId, config)
+        completion(.failure(unsupported))
+    }
+
+    public func unregisterPush(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        _ = (surface, requestId)
+        completion(.failure(unsupported))
+    }
+
+    public func currentPushRegistration(surface: NvSurfaceToken) throws -> PushRegistration? {
+        _ = surface
+        return nil
+    }
+
+    public func pollPushMessages(surface: NvSurfaceToken) throws -> [PushMessageRecord] {
+        _ = surface
+        return []
+    }
+
     public func pollEvents(surface: NvSurfaceToken) throws -> [NotificationEventRecord] {
         _ = surface
         return lock.withLock {
@@ -265,12 +341,23 @@ public final class SimulatedNotificationsHost: HybridNotificationsHost, @uncheck
         if validateNotificationIdWithC11(id) != nil {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
-        if let idx = actionIndex, idx >= UInt32(NotificationsPolicyLimits.maxActionLabels) {
+        if let idx = actionIndex, idx >= UInt32(NotificationsPolicyLimits.maxActions) {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
         lock.withLock {
+            let request = _active.first { $0.id == id }
             _active.removeAll { $0.id == id }
-            enqueueLocked(NotificationEventRecord(kind: .clicked, id: id, actionIndex: actionIndex))
+            let actionId = actionIndex.flatMap { idx in
+                request.flatMap { Int(idx) < $0.actions.count ? $0.actions[Int(idx)].id : nil }
+            }
+            enqueueLocked(NotificationEventRecord(
+                kind: .clicked,
+                id: id,
+                actionId: actionId,
+                actionIndex: actionIndex,
+                url: request?.url,
+                data: request?.data ?? []
+            ))
         }
     }
 

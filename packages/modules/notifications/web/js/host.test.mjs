@@ -65,8 +65,39 @@ function sampleReq(id, overrides = {}) {
     tag: 'ci-builds',
     urgency: 1,
     silent: false,
-    actionLabels: [],
+    badge: null,
+    url: null,
+    channelId: null,
+    trigger: null,
+    actions: [],
+    attachments: [],
+    data: [],
     ...overrides,
+  };
+}
+
+function action(id, label = id) {
+  return { id, label, kind: 0, destructive: false, foreground: true, inputPlaceholder: null, submitLabel: null };
+}
+
+function eventRecord(kind, id, overrides = {}) {
+  return {
+    kind,
+    id,
+    actionId: null,
+    actionIndex: null,
+    replyText: null,
+    url: null,
+    data: [],
+    isRemote: false,
+    ...overrides,
+  };
+}
+
+function capturingEvents(pushed) {
+  return {
+    clicked: (event) => pushed.push(['clicked', event]),
+    dismissed: (id) => pushed.push(['dismissed', id]),
   };
 }
 
@@ -114,11 +145,7 @@ test('denied permission rejects scheduleOrShow with PermissionDenied', () => {
 test('scheduleOrShow replaces without spurious dismissed events and binds browser tag to id', () => {
   const { created } = installStubNotification('granted');
   const pushed = [];
-  const events = {
-    clicked: (id, actionIndex) => pushed.push(['clicked', id, actionIndex]),
-    dismissed: (id) => pushed.push(['dismissed', id]),
-  };
-  const host = createNotificationsHost(events, rt);
+  const host = createNotificationsHost(capturingEvents(pushed), rt);
 
   host.scheduleOrShow(sampleReq('build-1', { silent: true }));
   assert.equal(created.length, 1);
@@ -134,34 +161,39 @@ test('scheduleOrShow replaces without spurious dismissed events and binds browse
   assert.equal(created[1].options.tag, 'build-2');
 
   // Replacing with same ID closes prior notification WITHOUT emitting a false `dismissed` event.
-  host.scheduleOrShow(sampleReq('build-1', { title: 'Build updated', body: 'Ready', subtitle: null, tag: null }));
+  const data = [{ key: 'build', value: '42' }];
+  host.scheduleOrShow(sampleReq('build-1', {
+    title: 'Build updated',
+    body: 'Ready',
+    subtitle: null,
+    tag: null,
+    url: 'app://builds/42',
+    data,
+  }));
   assert.equal(created[0].closed, true);
   assert.equal(created.length, 3);
   assert.equal(created[2].options.tag, 'build-1');
   assert.deepEqual(pushed, []);
   assert.deepEqual(host.pollEvents(), []);
+  assert.deepEqual(host.listDelivered().sort(), ['build-1', 'build-2']);
 
+  // Clicks carry the request's deep link and metadata; dismissals carry neither.
   created[2].onclick();
   created[2].onclose();
+  const clicked = eventRecord(1, 'build-1', { url: 'app://builds/42', data });
   assert.deepEqual(pushed, [
-    ['clicked', 'build-1', null],
+    ['clicked', clicked],
     ['dismissed', 'build-1'],
   ]);
-  assert.deepEqual(host.pollEvents(), [
-    { kind: 1, id: 'build-1', actionIndex: null },
-    { kind: 2, id: 'build-1', actionIndex: null },
-  ]);
+  assert.deepEqual(host.pollEvents(), [clicked, eventRecord(2, 'build-1')]);
   assert.deepEqual(host.pollEvents(), []);
+  assert.deepEqual(host.listDelivered(), ['build-2']);
 });
 
 test('cancelNotification, cancelAll, onerror, and dispose never emit false dismissed events', () => {
   const { created } = installStubNotification('granted');
   const pushed = [];
-  const events = {
-    clicked: (id, actionIndex) => pushed.push(['clicked', id, actionIndex]),
-    dismissed: (id) => pushed.push(['dismissed', id]),
-  };
-  const host = createNotificationsHost(events, rt);
+  const host = createNotificationsHost(capturingEvents(pushed), rt);
 
   host.scheduleOrShow(sampleReq('c-1'));
   host.scheduleOrShow(sampleReq('c-2'));
@@ -193,7 +225,8 @@ test('cancelNotification, cancelAll, onerror, and dispose never emit false dismi
   host.dispose();
   assert.equal(created[5].closed, true);
   assert.deepEqual(host.pollEvents(), []);
-  assert.deepEqual(pushed, [['clicked', 'd-1', null]]);
+  assert.deepEqual(pushed, [['clicked', eventRecord(1, 'd-1')]]);
+  assert.deepEqual(host.listDelivered(), []);
 });
 
 test('event queue evicts oldest entries at NvNotificationsPolicy.maxNotificationPendingEvents', () => {
@@ -210,21 +243,31 @@ test('event queue evicts oldest entries at NvNotificationsPolicy.maxNotification
   assert.equal(drained[cap - 1].id, `n-${cap + 4}`);
 });
 
-test('policy bounds for id bytes and action labels are enforced', () => {
+test('policy bounds for id bytes and actions are enforced', () => {
   installStubNotification('granted');
   const host = createNotificationsHost(undefined, rt);
   const overId = 'a'.repeat(NvNotificationsPolicy.maxNotificationIdBytes + 1);
   assert.throws(() => host.scheduleOrShow(sampleReq(overId)), (err) => err.code === rt.InvalidArg);
   assert.throws(() => host.cancelNotification(overId), (err) => err.code === rt.InvalidArg);
 
-  const tooManyActions = Array.from(
-    { length: NvNotificationsPolicy.maxNotificationActionLabels + 1 },
-    (_, i) => `Act ${i}`,
-  );
+  const maxActions = Array.from({ length: NvNotificationsPolicy.maxNotificationActions }, (_, i) => action(`a-${i}`));
+  host.scheduleOrShow(sampleReq('act-max', { actions: maxActions }));
   assert.throws(
-    () => host.scheduleOrShow(sampleReq('act-over', { actionLabels: tooManyActions })),
+    () => host.scheduleOrShow(sampleReq('act-over', { actions: [...maxActions, action('a-extra')] })),
     (err) => err.code === rt.InvalidArg,
   );
+  for (const bad of [
+    [action('')],
+    [action('i'.repeat(NvNotificationsPolicy.maxNotificationActionIdBytes + 1), 'Open')],
+    [action('dup', 'One'), action('dup', 'Two')],
+    [action('blank', '')],
+  ]) {
+    assert.throws(
+      () => host.scheduleOrShow(sampleReq('act-bad', { actions: bad })),
+      (err) => err.code === rt.InvalidArg,
+      `expected InvalidArg for ${JSON.stringify(bad.map((a) => [a.id, a.label]))}`,
+    );
+  }
 
   assert.throws(
     () => host.scheduleOrShow(sampleReq('title-over', {
@@ -252,8 +295,32 @@ test('policy bounds for id bytes and action labels are enforced', () => {
   );
   assert.throws(
     () => host.scheduleOrShow(sampleReq('label-over', {
-      actionLabels: ['l'.repeat(NvNotificationsPolicy.maxNotificationActionLabelBytes + 1)],
+      actions: [action('long', 'l'.repeat(NvNotificationsPolicy.maxNotificationActionLabelBytes + 1))],
     })),
     (err) => err.code === rt.InvalidArg,
   );
+});
+
+test('v2 capabilities and unsupported operations report honestly', async () => {
+  installStubNotification('granted');
+  const host = createNotificationsHost(undefined, rt);
+  const caps = host.capabilities();
+  assert.equal(caps.supportsActionButtons, false);
+  assert.equal(caps.supportsScheduling, false);
+  assert.equal(caps.supportsRemotePush, false);
+  assert.equal(caps.maxActions, 0);
+  assert.equal(caps.pushTransport, 0);
+
+  const unsupported = (err) => err.code === rt.Unsupported;
+  assert.throws(() => host.listPending(), unsupported);
+  assert.throws(() => host.upsertChannel({ id: 'c', name: 'C' }), unsupported);
+  assert.throws(() => host.deleteChannel('c'), unsupported);
+  assert.throws(() => host.setBadgeCount(3), unsupported);
+  assert.throws(() => host.setBadgeCount(null), unsupported);
+  assert.throws(() => host.setForegroundPresentation({ showBanner: true }), unsupported);
+  await assert.rejects(() => host.registerPush({ vapidPublicKey: null }, 1), unsupported);
+  await assert.rejects(() => host.unregisterPush(2), unsupported);
+  assert.equal(host.currentPushRegistration(), null);
+  assert.deepEqual(host.pollPushMessages(), []);
+  assert.deepEqual(host.listDelivered(), []);
 });

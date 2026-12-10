@@ -12,8 +12,14 @@ import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsHost} HybridNotificationsHost */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventRecord} NotificationEventRecord */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventKind} NotificationEventKind */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationPermission} NotificationPermission */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationsCapabilities} NotificationsCapabilities */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PendingNotificationInfo} PendingNotificationInfo */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegistration} PushRegistration */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PushMessageRecord} PushMessageRecord */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PushTransportKind} PushTransportKind */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsEvents} HybridNotificationsEvents */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
@@ -21,8 +27,10 @@ const PERM_NOT_DETERMINED = /** @type {NotificationPermission} */ (0);
 const PERM_DENIED = /** @type {NotificationPermission} */ (1);
 const PERM_GRANTED = /** @type {NotificationPermission} */ (2);
 
-const EVENT_CLICKED = 1;
-const EVENT_DISMISSED = 2;
+const EVENT_CLICKED = /** @type {NotificationEventKind} */ (1);
+const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
+
+const PUSH_TRANSPORT_NONE = /** @type {PushTransportKind} */ (0);
 
 const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
@@ -99,27 +107,53 @@ class WebNotificationsHost {
     this.maxBodyBytes = NvNotificationsPolicy.maxNotificationBodyBytes;
     this.maxSubtitleBytes = NvNotificationsPolicy.maxNotificationSubtitleBytes;
     this.maxTagBytes = NvNotificationsPolicy.maxNotificationTagBytes;
-    this.maxActionLabels = NvNotificationsPolicy.maxNotificationActionLabels;
+    this.maxActions = NvNotificationsPolicy.maxNotificationActions;
+    this.maxActionIdBytes = NvNotificationsPolicy.maxNotificationActionIdBytes;
     this.maxActionLabelBytes = NvNotificationsPolicy.maxNotificationActionLabelBytes;
   }
 
   /**
-   * @param {1 | 2} kind
-   * @param {string} id
-   * @param {number | null} actionIndex
+   * Queues `record` (evicting the oldest entry on overflow) and pushes it to the bound events sink.
+   * @param {NotificationEventRecord} record
    */
-  recordEvent(kind, id, actionIndex) {
+  recordEvent(record) {
     if (this.queue.length >= this.maxPending) {
       this.queue.shift();
     }
-    this.queue.push({ kind, id, actionIndex });
+    this.queue.push(record);
     if (this.events) {
-      if (kind === EVENT_CLICKED) {
-        this.events.clicked(id, actionIndex);
+      if (record.kind === EVENT_DISMISSED) {
+        this.events.dismissed(record.id);
       } else {
-        this.events.dismissed(id);
+        this.events.clicked(record);
       }
     }
+  }
+
+  /**
+   * Browser `new Notification()` renders neither action buttons nor schedules; those arrive with
+   * the Service Worker leaf.
+   * @returns {NotificationsCapabilities}
+   */
+  capabilities() {
+    return {
+      supportsScheduling: false,
+      supportsRepeatingSchedule: false,
+      supportsActionButtons: false,
+      supportsInlineReply: false,
+      supportsChannels: false,
+      supportsAttachments: false,
+      supportsAppBadge: false,
+      supportsRemotePush: false,
+      supportsSilentPush: false,
+      supportsForegroundPolicy: false,
+      supportsSandboxedPortal: false,
+      maxActions: 0,
+      maxAttachments: 0,
+      pushTransport: PUSH_TRANSPORT_NONE,
+      reserved0: 0,
+      reserved1: 0,
+    };
   }
 
   /** @returns {NotificationPermission} */
@@ -191,14 +225,18 @@ class WebNotificationsHost {
     if (request.tag && utf8ByteLength(request.tag) > this.maxTagBytes) {
       throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification tag length');
     }
-    if (request.actionLabels && request.actionLabels.length > this.maxActionLabels) {
-      throw this.rt.fail(this.rt.InvalidArg, 'Too many notification action labels');
+    const actions = request.actions ?? [];
+    if (actions.length > this.maxActions) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Too many notification actions');
     }
-    if (request.actionLabels) {
-      for (const label of request.actionLabels) {
-        if (!label || utf8ByteLength(label) > this.maxActionLabelBytes) {
-          throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification action label length');
-        }
+    const actionIds = new Set();
+    for (const action of actions) {
+      if (!action.id || utf8ByteLength(action.id) > this.maxActionIdBytes || actionIds.has(action.id)) {
+        throw this.rt.fail(this.rt.InvalidArg, 'Invalid or duplicate notification action id');
+      }
+      actionIds.add(action.id);
+      if (!action.label || utf8ByteLength(action.label) > this.maxActionLabelBytes) {
+        throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification action label length');
       }
     }
     if (mapPermission(Ctor.permission) === PERM_DENIED) {
@@ -234,18 +272,32 @@ class WebNotificationsHost {
 
     this.active.set(request.id, notif);
     const id = request.id;
+    const url = request.url ?? null;
+    const data = request.data ?? [];
+
+    /** @param {NotificationEventKind} kind */
+    const record = (kind) => ({
+      kind,
+      id,
+      actionId: null,
+      actionIndex: null,
+      replyText: null,
+      url: kind === EVENT_DISMISSED ? null : url,
+      data: kind === EVENT_DISMISSED ? [] : data,
+      isRemote: false,
+    });
 
     notif.onclick = () => {
       if (this.active.get(id) === notif) {
         this.active.delete(id);
       }
-      this.recordEvent(EVENT_CLICKED, id, null);
+      this.recordEvent(record(EVENT_CLICKED));
     };
     notif.onclose = () => {
       if (this.active.get(id) === notif) {
         this.active.delete(id);
       }
-      this.recordEvent(EVENT_DISMISSED, id, null);
+      this.recordEvent(record(EVENT_DISMISSED));
     };
     notif.onerror = () => {
       if (this.active.get(id) === notif) {
@@ -270,6 +322,52 @@ class WebNotificationsHost {
       closeQuietly(notif);
     }
     this.active.clear();
+  }
+
+  /** @returns {PendingNotificationInfo[]} */
+  listPending() {
+    throw this.rt.fail(this.rt.Unsupported, 'Scheduled notifications are unavailable on Web');
+  }
+
+  /** @returns {string[]} */
+  listDelivered() {
+    return [...this.active.keys()];
+  }
+
+  upsertChannel() {
+    throw this.rt.fail(this.rt.Unsupported, 'Notification channels are unavailable on Web');
+  }
+
+  deleteChannel() {
+    throw this.rt.fail(this.rt.Unsupported, 'Notification channels are unavailable on Web');
+  }
+
+  setBadgeCount() {
+    throw this.rt.fail(this.rt.Unsupported, 'App badges are not wired on Web yet');
+  }
+
+  setForegroundPresentation() {
+    throw this.rt.fail(this.rt.Unsupported, 'Foreground presentation policy is unavailable on Web');
+  }
+
+  /** @returns {Promise<PushRegistration>} */
+  async registerPush() {
+    throw this.rt.fail(this.rt.Unsupported, 'Web Push is not wired yet');
+  }
+
+  /** @returns {Promise<void>} */
+  async unregisterPush() {
+    throw this.rt.fail(this.rt.Unsupported, 'Web Push is not wired yet');
+  }
+
+  /** @returns {PushRegistration | null} */
+  currentPushRegistration() {
+    return null;
+  }
+
+  /** @returns {PushMessageRecord[]} */
+  pollPushMessages() {
+    return [];
   }
 
   dispose() {

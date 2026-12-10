@@ -10,16 +10,28 @@ import 'package:nativeview_notifications_dart/nativeview_notifications_dart.dart
 final host = MemoryNotificationsHost(initialPermission: NotificationPermission.granted);
 final client = NotificationsClient(host);
 
-client.scheduleOrShow(const NotificationRequest(
-  id: 'build-1',
-  title: 'Build Complete',
+client.scheduleOrShow(notificationRequest(
+  'build-1',
+  'Build Complete',
   body: 'All targets succeeded.',
-  subtitle: null,
   tag: 'builds',
-  urgency: NotificationUrgency.normal,
-  silent: false,
-  actionLabels: <String>['Open'],
+  url: '/builds/1',
+  actions: <NotificationAction>[
+    notificationButton('open', 'Open'),
+    notificationTextInput('reply', 'Reply', placeholder: 'Add a comment'),
+  ],
 ));
+
+// Clicks and inline replies arrive with the action id, url, and data of the notification.
+for (final event in client.pollEvents()) {
+  print('${event.kind} ${event.id} action=${event.actionId} reply=${event.replyText}');
+}
+
+// Query what the bound backend renders before using optional features.
+final caps = client.capabilities();
+if (caps.supportsChannels) {
+  client.upsertChannel(notificationChannel('builds', 'Build results'));
+}
 ```
 
 ## Documentation

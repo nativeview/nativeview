@@ -12,6 +12,7 @@ import io.flutter.plugin.common.PluginRegistry
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.notifications.NativeNotificationsHost
 import io.github.nativeview.notifications.NotificationValidator
+import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -171,10 +172,11 @@ class NotificationsFlutterPlugin(
                     val events = host.pollEvents()
                     val out = ArrayList<Map<String, Any?>>(events.size)
                     for (rec in events) {
-                        val item = HashMap<String, Any?>(3)
+                        val item = HashMap<String, Any?>(4)
                         item["kind"] = rec.kind
                         item["id"] = rec.id
                         item["actionIndex"] = rec.actionIndex
+                        if (rec.actionId != null) item["actionId"] = rec.actionId
                         out.add(item)
                     }
                     result.success(out)
@@ -329,20 +331,16 @@ class NotificationsFlutterPlugin(
             else -> throw invalidArg("notification silent must be a boolean")
         }
 
-        val rawActions = call.argument<Any?>("actionLabels")
-        val actionLabels = when (rawActions) {
+        val rawActions = call.argument<Any?>("actions")
+        val actions = when (rawActions) {
             null -> emptyList()
             is List<*> -> {
-                val parsed = ArrayList<String>(rawActions.size)
-                for (entry in rawActions) {
-                    if (entry !is String) {
-                        throw invalidArg("notification actionLabels must be a list of strings")
-                    }
-                    parsed.add(entry)
+                if (rawActions.size > NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) {
+                    throw invalidArg("notification actions exceeded policy cap")
                 }
-                parsed
+                rawActions.map(::decodeAction)
             }
-            else -> throw invalidArg("notification actionLabels must be a list of strings")
+            else -> throw invalidArg("notification actions must be a list of maps")
         }
 
         val clean = NotificationValidator.validateAndSanitize(
@@ -351,7 +349,7 @@ class NotificationsFlutterPlugin(
             body,
             subtitle,
             tag,
-            actionLabels,
+            actions,
         ) ?: throw invalidArg("invalid notification request")
 
         val status = host.scheduleOrShow(
@@ -362,7 +360,7 @@ class NotificationsFlutterPlugin(
             clean.tag,
             urgency,
             silent,
-            clean.actionLabels,
+            clean.actions,
         )
         requireOk(status, "scheduleOrShow failed")
         result.success(null)
@@ -397,6 +395,48 @@ class NotificationsFlutterPlugin(
 
         private fun invalidArg(message: String) =
             WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, message)
+
+        /**
+         * Decodes one `actions` entry `{id, label, kind, destructive, foreground, inputPlaceholder,
+         * submitLabel}`; value validation happens in [NotificationValidator.validateAndSanitize].
+         */
+        private fun decodeAction(raw: Any?): NotificationValidator.Action {
+            val map = raw as? Map<*, *> ?: throw invalidArg("notification action must be a map")
+            fun optString(key: String): String? = when (val v = map[key]) {
+                null -> null
+                is String -> v
+                else -> throw invalidArg("notification action '$key' must be a string or null")
+            }
+            fun optBool(key: String): Boolean = when (val v = map[key]) {
+                null -> false
+                is Boolean -> v
+                else -> throw invalidArg("notification action '$key' must be a boolean")
+            }
+            val id = map["id"] as? String ?: throw invalidArg("notification action requires string 'id'")
+            val label = map["label"] as? String
+                ?: throw invalidArg("notification action requires string 'label'")
+            val kind = when (val k = map["kind"]) {
+                null -> NotificationValidator.ACTION_KIND_BUTTON
+                is Int, is Long -> (k as Number).toLong().let {
+                    if (it != NotificationValidator.ACTION_KIND_BUTTON.toLong() &&
+                        it != NotificationValidator.ACTION_KIND_TEXT_INPUT.toLong()
+                    ) {
+                        throw invalidArg("notification action kind out of range")
+                    }
+                    it.toInt()
+                }
+                else -> throw invalidArg("notification action 'kind' must be an integer")
+            }
+            return NotificationValidator.Action(
+                id,
+                label,
+                kind,
+                optBool("destructive"),
+                optBool("foreground"),
+                optString("inputPlaceholder"),
+                optString("submitLabel"),
+            )
+        }
 
         private fun requireOk(status: Int, message: String) {
             if (status != NativeNotificationsHost.STATUS_OK) {

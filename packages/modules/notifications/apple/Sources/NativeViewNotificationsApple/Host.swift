@@ -95,9 +95,9 @@ private final class AppleNotificationsEventQueue: @unchecked Sendable {
         guard let kind = NotificationEventKind(rawValue: kindRaw) else { return }
         let id = String(decoding: UnsafeBufferPointer(start: idBytes, count: idLen), as: UTF8.self)
         let actionIndex: UInt32? = (
-            kind == .clicked &&
+            kind != .dismissed &&
             actionIndexRaw != NV_NOTIFICATIONS_NO_ACTION_INDEX &&
-            actionIndexRaw < UInt32(NV_MAX_NOTIFICATION_ACTION_LABELS)
+            actionIndexRaw < UInt32(NV_MAX_NOTIFICATION_ACTIONS)
         ) ? actionIndexRaw : nil
         let record = NotificationEventRecord(kind: kind, id: id, actionIndex: actionIndex)
 
@@ -123,9 +123,9 @@ private final class AppleNotificationsEventQueue: @unchecked Sendable {
             }
             let broadcast = NvSurfaceToken(surface_id: 0, reload_gen: 0)
             switch kind {
-            case .clicked:
+            case .clicked, .replied:
                 _ = NotificationsHostRegistration.emitClicked(
-                    sink: sink, target: broadcast, id: id, actionIndex: actionIndex)
+                    sink: sink, target: broadcast, event: record)
             case .dismissed:
                 _ = NotificationsHostRegistration.emitDismissed(
                     sink: sink, target: broadcast, id: id)
@@ -141,6 +141,8 @@ private final class AppleNotificationsEventQueue: @unchecked Sendable {
         return out
     }
 }
+
+private let unsupported = DirectError.status(ModStatus.unsupported.rawValue)
 
 private typealias ApplePermCallbackBox = NvCancellableRequestBox<NotificationPermission>
 
@@ -251,7 +253,7 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         Unmanaged<AppleNotificationsEventQueue>.fromOpaque(UnsafeRawPointer(eventQueueCtx.raw)).release()
     }
 
-    /// Attaches or detaches the Direct-FFI push event sink notified on click/dismiss events.
+    /// Attaches or detaches the Direct-FFI push event sink notified on click/reply/dismiss events.
     /// Blocks until any in-flight emits on other threads complete before returning.
     public func setEventSink(_ sink: NvDirectEventSink) {
         eventQueue.setEventSink(sink)
@@ -287,6 +289,15 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         permRaw: UInt8
     ) {
         appleNotificationPermCallback(ctx: ctx, status: status, permRaw: permRaw)
+    }
+
+    public func capabilities(surface: NvSurfaceToken) throws -> NotificationsCapabilities {
+        _ = surface
+        return NotificationsCapabilities(
+            supportsActionButtons: true,
+            maxActions: UInt8(NV_MAX_NOTIFICATION_ACTIONS),
+            pushTransport: .apns
+        )
     }
 
     public func checkPermission(surface: NvSurfaceToken) throws -> NotificationPermission {
@@ -353,7 +364,7 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
             }
             tagBytes = candidate
         }
-        if request.actionLabels.count > Int(NV_MAX_NOTIFICATION_ACTION_LABELS) {
+        if request.actions.count > Int(NV_MAX_NOTIFICATION_ACTIONS) {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
 
@@ -361,11 +372,16 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         var flatActions: [UInt8] = []
         var actionOffsets: [Int] = []
         var actionLens: [Int] = []
-        actionOffsets.reserveCapacity(request.actionLabels.count)
-        actionLens.reserveCapacity(request.actionLabels.count)
-        for label in request.actionLabels {
+        actionOffsets.reserveCapacity(request.actions.count)
+        actionLens.reserveCapacity(request.actions.count)
+        for action in request.actions {
+            guard validateIdentifierBytes(
+                Array(action.id.utf8), maxBytes: Int(NV_MAX_NOTIFICATION_ACTION_ID_BYTES)
+            ) else {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
             let clean = try validateAndSanitizeUtf8(
-                Array(label.utf8),
+                Array(action.label.utf8),
                 maxBytes: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES),
                 requireVisible: true,
                 allowBodyBreaks: false
@@ -445,9 +461,68 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         }
     }
 
+    public func listPending(surface: NvSurfaceToken) throws -> [PendingNotificationInfo] {
+        _ = surface
+        throw unsupported
+    }
+
+    public func listDelivered(surface: NvSurfaceToken) throws -> [String] {
+        _ = surface
+        throw unsupported
+    }
+
+    public func upsertChannel(surface: NvSurfaceToken, channel: NotificationChannelSpec) throws {
+        _ = (surface, channel)
+        throw unsupported
+    }
+
+    public func deleteChannel(surface: NvSurfaceToken, channelId: String) throws {
+        _ = (surface, channelId)
+        throw unsupported
+    }
+
+    public func setBadgeCount(surface: NvSurfaceToken, count: UInt32?) throws {
+        _ = (surface, count)
+        throw unsupported
+    }
+
+    public func setForegroundPresentation(surface: NvSurfaceToken, policy: ForegroundPresentation) throws {
+        _ = (surface, policy)
+        throw unsupported
+    }
+
+    public func registerPush(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        config: PushRegisterConfig,
+        completion: @escaping @Sendable (Result<PushRegistration, DirectError>) -> Void
+    ) {
+        _ = (surface, requestId, config)
+        completion(.failure(unsupported))
+    }
+
+    public func unregisterPush(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        _ = (surface, requestId)
+        completion(.failure(unsupported))
+    }
+
+    public func currentPushRegistration(surface: NvSurfaceToken) throws -> PushRegistration? {
+        _ = surface
+        return nil
+    }
+
     public func pollEvents(surface: NvSurfaceToken) throws -> [NotificationEventRecord] {
         _ = surface
         return eventQueue.drain()
+    }
+
+    public func pollPushMessages(surface: NvSurfaceToken) throws -> [PushMessageRecord] {
+        _ = surface
+        return []
     }
 
     public func cancel(surface: NvSurfaceToken, requestId: UInt64) {

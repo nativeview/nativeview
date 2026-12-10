@@ -25,6 +25,7 @@ Pod::Spec.new do |s|
       '"$(PODS_TARGET_SRCROOT)/Classes"',
       '"$(PODS_TARGET_SRCROOT)/../../apple/Sources/NativeViewNotificationsAppleCore/include"',
       '"$(PODS_TARGET_SRCROOT)/../../cxx/include"',
+      '"$(PODS_TARGET_SRCROOT)/../../../../core/host-cxx/include"',
     ].join(' '),
   }
 end

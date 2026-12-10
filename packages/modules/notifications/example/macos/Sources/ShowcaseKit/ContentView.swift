@@ -276,30 +276,30 @@ public struct NotificationsShowcaseView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Action Buttons (\(controller.draftActionLabels.count)/\(NotificationsPolicyLimits.maxActionLabels))")
+                        Text("Action Buttons (\(controller.draftActions.count)/\(NotificationsPolicyLimits.maxActions))")
                             .font(.subheadline.weight(.medium))
                         Spacer()
                         Button("Add Action") {
-                            controller.addActionLabel()
+                            controller.addAction()
                         }
                         #if os(iOS)
                         .buttonStyle(.bordered)
                         #endif
-                        .disabled(controller.draftActionLabels.count >= NotificationsPolicyLimits.maxActionLabels)
+                        .disabled(controller.draftActions.count >= NotificationsPolicyLimits.maxActions)
                     }
-                    ForEach(Array(controller.draftActionLabels.enumerated()), id: \.offset) { idx, _ in
+                    ForEach(Array(controller.draftActions.enumerated()), id: \.element.id) { idx, _ in
                         HStack {
                             TextField(
                                 "Action #\(idx + 1)",
                                 text: Binding(
                                     get: {
-                                        controller.draftActionLabels.indices.contains(idx)
-                                            ? controller.draftActionLabels[idx]
+                                        controller.draftActions.indices.contains(idx)
+                                            ? controller.draftActions[idx].label
                                             : ""
                                     },
                                     set: { newValue in
-                                        if controller.draftActionLabels.indices.contains(idx) {
-                                            controller.draftActionLabels[idx] = newValue
+                                        if controller.draftActions.indices.contains(idx) {
+                                            controller.draftActions[idx].label = newValue
                                         }
                                     }
                                 )
@@ -309,7 +309,7 @@ public struct NotificationsShowcaseView: View {
                             .submitLabel(.done)
                             #endif
                             Button("Remove") {
-                                controller.removeActionLabel(at: idx)
+                                controller.removeAction(at: idx)
                             }
                             #if os(iOS)
                             .buttonStyle(.bordered)
@@ -462,8 +462,8 @@ public struct NotificationsShowcaseView: View {
                                     gridButton("Click") {
                                         controller.simulateAndPollEvent(id: item.id, kind: .clicked)
                                     }
-                                    if !item.actionLabels.isEmpty {
-                                        gridButton("Action #0") {
+                                    if let first = item.actions.first {
+                                        gridButton(first.label) {
                                             controller.simulateAndPollEvent(id: item.id, kind: .clicked, actionIndex: 0)
                                         }
                                     }
@@ -490,8 +490,8 @@ public struct NotificationsShowcaseView: View {
                                     controller.simulateAndPollEvent(id: item.id, kind: .clicked)
                                 }
                                 .controlSize(.small)
-                                if !item.actionLabels.isEmpty {
-                                    Button("Action #0") {
+                                if let first = item.actions.first {
+                                    Button(first.label) {
                                         controller.simulateAndPollEvent(id: item.id, kind: .clicked, actionIndex: 0)
                                     }
                                     .controlSize(.small)
@@ -588,8 +588,8 @@ public struct NotificationsShowcaseView: View {
             Text(item.body)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            if !item.actionLabels.isEmpty {
-                Text("Actions: \(item.actionLabels.joined(separator: ", "))")
+            if !item.actions.isEmpty {
+                Text("Actions: \(item.actions.map(\.label).joined(separator: ", "))")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

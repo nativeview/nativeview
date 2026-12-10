@@ -44,12 +44,15 @@ NOTIFICATIONS_CLASSES="$REPO_ROOT/packages/modules/notifications/flutter/darwin/
 NOTIFICATIONS_TESTS="$REPO_ROOT/packages/modules/notifications/flutter/darwin/Tests"
 NOTIFICATIONS_CORE_INC="$REPO_ROOT/packages/modules/notifications/apple/Sources/NativeViewNotificationsAppleCore/include"
 NOTIFICATIONS_POLICY_INC="$REPO_ROOT/packages/modules/notifications/cxx/include"
+NOTIFICATIONS_ABI_INC="$REPO_ROOT/packages/core/host-cxx/include"
 
 for generated in \
   "$WEBVIEW_CLASSES/NvWebviewPolicy.generated.swift" \
   "$VIDEO_CLASSES/NvVideoPolicy.generated.swift" \
   "$CLIPBOARD_CLASSES/NvClipboardPolicy.generated.swift" \
-  "$NOTIFICATIONS_POLICY_INC/nv/notifications/nv_notifications_policy.generated.h"; do
+  "$NOTIFICATIONS_POLICY_INC/nv/notifications/nv_notifications_policy.generated.h" \
+  "$NOTIFICATIONS_POLICY_INC/nv/notifications/NotificationsHybridAbi.generated.h" \
+  "$NOTIFICATIONS_ABI_INC/nv/generated/nv_abi.generated.h"; do
   if [ ! -f "$generated" ]; then
     echo "[flutter-darwin] error: missing generated policy file $generated (run \`cargo xtask codegen abi\`)" >&2
     exit 1
@@ -141,19 +144,19 @@ echo "[flutter-darwin] compiling notifications plugin (iOS Simulator $IOS_SIM_TA
 xcrun clang -c -fobjc-arc -Wall -Wextra -Werror \
   -isysroot "$IOS_SIM_SDK" -target "$IOS_SIM_TARGET" \
   -F "$IOS_SIM_FW_DIR" \
-  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" -I "$NOTIFICATIONS_ABI_INC" \
   "$NOTIFICATIONS_CLASSES/Core.m" -o "$WORK_DIR/notifications_core_ios.o"
 xcrun clang -c -fobjc-arc -Wall -Wextra -Werror \
   -isysroot "$IOS_SIM_SDK" -target "$IOS_SIM_TARGET" \
   -F "$IOS_SIM_FW_DIR" \
-  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" -I "$NOTIFICATIONS_ABI_INC" \
   "$NOTIFICATIONS_CLASSES/Plugin.m" -o "$WORK_DIR/notifications_plugin_ios.o"
 
 echo "[flutter-darwin] building & running live macOS Notifications runtime tests..."
 xcrun clang -fobjc-arc -Wall -Wextra -Werror \
   -isysroot "$MACOS_SDK" -target "$MACOS_TARGET" \
   -F "$MACOS_FW_DIR" -Wl,-rpath,"$MACOS_FW_DIR" \
-  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" \
+  -I "$NOTIFICATIONS_CLASSES" -I "$NOTIFICATIONS_CORE_INC" -I "$NOTIFICATIONS_POLICY_INC" -I "$NOTIFICATIONS_ABI_INC" \
   -framework FlutterMacOS -framework AppKit -framework Foundation -framework UserNotifications \
   "$NOTIFICATIONS_CLASSES/Core.m" \
   "$NOTIFICATIONS_CLASSES/Plugin.m" \

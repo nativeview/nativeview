@@ -5,7 +5,8 @@ import NotificationsPolicy
 /// Single-sourced notification policy caps read directly from `nv_notifications_policy.generated.h`.
 public enum NotificationsPolicyLimits {
     public static let maxPendingEvents = Int(NV_MAX_NOTIFICATION_PENDING_EVENTS)
-    public static let maxActionLabels = Int(NV_MAX_NOTIFICATION_ACTION_LABELS)
+    public static let maxActions = Int(NV_MAX_NOTIFICATION_ACTIONS)
+    public static let maxActionIdBytes = Int(NV_MAX_NOTIFICATION_ACTION_ID_BYTES)
     public static let maxIdBytes = Int(NV_MAX_NOTIFICATION_ID_BYTES)
     public static let maxTitleBytes = Int(NV_MAX_NOTIFICATION_TITLE_BYTES)
     public static let maxBodyBytes = Int(NV_MAX_NOTIFICATION_BODY_BYTES)
@@ -89,15 +90,25 @@ public func validateNotificationRequestWithC11(_ request: NotificationRequest) -
         tagBytes = []
     }
 
-    if request.actionLabels.count > NotificationsPolicyLimits.maxActionLabels {
-        errors.append("Action buttons exceed limit of \(NotificationsPolicyLimits.maxActionLabels) (got \(request.actionLabels.count)).")
+    if request.actions.count > NotificationsPolicyLimits.maxActions {
+        errors.append("Action buttons exceed limit of \(NotificationsPolicyLimits.maxActions) (got \(request.actions.count)).")
     }
 
     var flatActions: [UInt8] = []
     var actionOffsets: [Int] = []
     var actionLens: [Int] = []
-    for (idx, label) in request.actionLabels.enumerated() {
-        let bytes = Array(label.utf8)
+    for (idx, action) in request.actions.enumerated() {
+        let idBytes = Array(action.id.utf8)
+        let idOk = idBytes.withUnsafeBufferPointer { buf in
+            nv_notif_validate_identifier(buf.baseAddress, buf.count, NotificationsPolicyLimits.maxActionIdBytes) != 0
+        }
+        if !idOk {
+            errors.append("Action #\(idx + 1) ID must be 1..\(NotificationsPolicyLimits.maxActionIdBytes) UTF-8 bytes without whitespace, control, bidi, or invisible characters.")
+        }
+        if request.actions[..<idx].contains(where: { $0.id == action.id }) {
+            errors.append("Action #\(idx + 1) ID \"\(action.id)\" is not unique.")
+        }
+        let bytes = Array(action.label.utf8)
         let labelOk = bytes.withUnsafeBufferPointer { buf in
             nv_notif_validate_text(buf.baseAddress, buf.count, NotificationsPolicyLimits.maxActionLabelBytes, 1) != 0
         }

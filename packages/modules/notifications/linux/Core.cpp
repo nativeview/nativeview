@@ -46,6 +46,15 @@ LinuxNotificationsHost::~LinuxNotificationsHost() {
   }
 }
 
+nv::hybrid::NotificationsCapabilities LinuxNotificationsHost::capabilities(
+    NvSurfaceToken /*surface*/) {
+  nv::hybrid::NotificationsCapabilities caps{};
+  caps.supportsActionButtons = true;
+  caps.maxActions = static_cast<uint8_t>(NV_MAX_NOTIFICATION_ACTIONS);
+  caps.pushTransport = nv::hybrid::PushTransportKind::None;
+  return caps;
+}
+
 nv::hybrid::NotificationPermission LinuxNotificationsHost::checkPermission(
     NvSurfaceToken /*surface*/) {
   uint8_t perm_raw = 0u;
@@ -102,9 +111,65 @@ void LinuxNotificationsHost::cancelAll(NvSurfaceToken /*surface*/) {
   throw_if_status_error(rc, "Linux notifications cancel_all failed");
 }
 
+std::vector<nv::hybrid::PendingNotificationInfo> LinuxNotificationsHost::listPending(
+    NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_pending not yet wired on Linux");
+}
+
+std::vector<std::string> LinuxNotificationsHost::listDelivered(NvSurfaceToken /*surface*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "list_delivered not yet wired on Linux");
+}
+
+void LinuxNotificationsHost::upsertChannel(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::NotificationChannelSpec& /*channel*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "upsert_channel unsupported on Linux");
+}
+
+void LinuxNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
+                                           std::string_view /*channelId*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "delete_channel unsupported on Linux");
+}
+
+void LinuxNotificationsHost::setBadgeCount(NvSurfaceToken /*surface*/,
+                                           const std::optional<uint32_t>& /*count*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "set_badge_count not yet wired on Linux");
+}
+
+void LinuxNotificationsHost::setForegroundPresentation(
+    NvSurfaceToken /*surface*/,
+    const nv::hybrid::ForegroundPresentation& /*policy*/) {
+  throw nv::host::DirectError(NV_MOD_UNSUPPORTED,
+                              "set_foreground_presentation unsupported on Linux");
+}
+
+void LinuxNotificationsHost::registerPush(
+    NvSurfaceToken /*surface*/,
+    uint64_t /*request_id*/,
+    const nv::hybrid::PushRegisterConfig& /*config*/,
+    std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED, nv::hybrid::PushRegistration{});
+}
+
+void LinuxNotificationsHost::unregisterPush(NvSurfaceToken /*surface*/,
+                                            uint64_t /*request_id*/,
+                                            std::function<void(int32_t)> on_done) {
+  if (on_done) on_done(NV_MOD_UNSUPPORTED);
+}
+
+std::optional<nv::hybrid::PushRegistration> LinuxNotificationsHost::currentPushRegistration(
+    NvSurfaceToken /*surface*/) {
+  return std::nullopt;
+}
+
 std::vector<nv::hybrid::NotificationEventRecord> LinuxNotificationsHost::pollEvents(
     NvSurfaceToken /*surface*/) {
   return events_.drain();
+}
+
+std::vector<nv::hybrid::PushMessageRecord> LinuxNotificationsHost::pollPushMessages(
+    NvSurfaceToken /*surface*/) {
+  return {};
 }
 
 void LinuxNotificationsHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

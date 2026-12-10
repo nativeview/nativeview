@@ -11,6 +11,7 @@ private final class SwiftSinkCapture: @unchecked Sendable {
     let lock = NSLock()
     var clickedIds: [String] = []
     var clickedActions: [UInt32?] = []
+    var clickedKinds: [NotificationEventKind] = []
     var dismissedIds: [String] = []
 }
 
@@ -144,7 +145,9 @@ final class AppleNotificationsHostTests: XCTestCase {
                     id: "act-overflow",
                     title: "Hello",
                     body: "World",
-                    actionLabels: Array(repeating: "Btn", count: Int(NV_MAX_NOTIFICATION_ACTION_LABELS) + 1)
+                    actions: (0...Int(NV_MAX_NOTIFICATION_ACTIONS)).map {
+                        NotificationAction(id: "a\($0)", label: "Btn")
+                    }
                 )
             )
         }
@@ -155,7 +158,34 @@ final class AppleNotificationsHostTests: XCTestCase {
                     id: "act-too-long",
                     title: "Hello",
                     body: "World",
-                    actionLabels: [String(repeating: "x", count: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES) + 1)]
+                    actions: [NotificationAction(
+                        id: "x",
+                        label: String(repeating: "x", count: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES) + 1)
+                    )]
+                )
+            )
+        }
+        for badId in ["", "has space", String(repeating: "i", count: Int(NV_MAX_NOTIFICATION_ACTION_ID_BYTES) + 1)] {
+            assertInvalidArg {
+                try host.scheduleOrShow(
+                    surface: surface,
+                    request: NotificationRequest(
+                        id: "act-bad-id",
+                        title: "Hello",
+                        body: "World",
+                        actions: [NotificationAction(id: badId, label: "Open")]
+                    )
+                )
+            }
+        }
+        assertInvalidArg {
+            try host.scheduleOrShow(
+                surface: surface,
+                request: NotificationRequest(
+                    id: "act-blank-label",
+                    title: "Hello",
+                    body: "World",
+                    actions: [NotificationAction(id: "blank", label: "  \u{200B} ")]
                 )
             )
         }
@@ -169,7 +199,10 @@ final class AppleNotificationsHostTests: XCTestCase {
             tag: "build",
             urgency: .normal,
             silent: false,
-            actionLabels: ["Open", "Dismiss"]
+            actions: [
+                NotificationAction(id: "open", label: "Open", foreground: true),
+                NotificationAction(id: "dismiss", label: "Dismiss", destructive: true),
+            ]
         )
         XCTAssertThrowsError(try host.scheduleOrShow(surface: surface, request: validReq)) { err in
             guard case DirectError.status(let code) = err else {
@@ -217,8 +250,9 @@ final class AppleNotificationsHostTests: XCTestCase {
             if evId == 1 {
                 var reader = WireReader(Array(bytes))
                 if let ev = try? NotificationsClickedEvent.decodeWire(from: &reader) {
-                    c.clickedIds.append(ev.id)
-                    c.clickedActions.append(ev.actionIndex)
+                    c.clickedIds.append(ev.event.id)
+                    c.clickedActions.append(ev.event.actionIndex)
+                    c.clickedKinds.append(ev.event.kind)
                 }
             } else if evId == 2 {
                 c.dismissedIds.append(String(decoding: bytes, as: UTF8.self))
@@ -234,19 +268,30 @@ final class AppleNotificationsHostTests: XCTestCase {
             host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "bad id", actionIndexRaw: 0)
             host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "bidi\u{202E}bad", actionIndexRaw: 0)
 
-            // Valid click & dismiss (dismiss clamps actionIndex to nil).
+            // Unknown kind raw values are dropped on ingress.
+            host.pushEventForTesting(kindRaw: 0, id: "ev-unknown-kind", actionIndexRaw: 0)
+            host.pushEventForTesting(kindRaw: 9, id: "ev-unknown-kind", actionIndexRaw: 0)
+
+            // Valid click, reply & dismiss (dismiss clamps actionIndex to nil; out-of-range index clamps to nil).
             host.pushEventForTesting(kindRaw: NotificationEventKind.clicked.rawValue, id: "ev-click", actionIndexRaw: 1)
+            host.pushEventForTesting(kindRaw: NotificationEventKind.replied.rawValue, id: "ev-reply", actionIndexRaw: 0)
+            host.pushEventForTesting(
+                kindRaw: NotificationEventKind.clicked.rawValue,
+                id: "ev-click-oob",
+                actionIndexRaw: UInt32(NV_MAX_NOTIFICATION_ACTIONS)
+            )
             host.pushEventForTesting(kindRaw: NotificationEventKind.dismissed.rawValue, id: "ev-dismiss", actionIndexRaw: 2)
 
             let drained = try host.pollEvents(surface: surface)
-            XCTAssertEqual(drained.count, 2)
-            XCTAssertEqual(drained[0].id, "ev-click")
-            XCTAssertEqual(drained[0].actionIndex, 1)
-            XCTAssertEqual(drained[1].id, "ev-dismiss")
-            XCTAssertNil(drained[1].actionIndex)
+            XCTAssertEqual(drained.map(\.id), ["ev-click", "ev-reply", "ev-click-oob", "ev-dismiss"])
+            XCTAssertEqual(drained.map(\.kind), [.clicked, .replied, .clicked, .dismissed])
+            XCTAssertEqual(drained.map(\.actionIndex), [1, 0, nil, nil])
+            XCTAssertTrue(drained.allSatisfy { !$0.isRemote && $0.data.isEmpty })
+            XCTAssertTrue(try host.pollEvents(surface: surface).isEmpty)
 
-            XCTAssertEqual(cap.clickedIds, ["ev-click"])
-            XCTAssertEqual(cap.clickedActions, [1])
+            XCTAssertEqual(cap.clickedIds, ["ev-click", "ev-reply", "ev-click-oob"])
+            XCTAssertEqual(cap.clickedActions, [1, 0, nil])
+            XCTAssertEqual(cap.clickedKinds, [.clicked, .replied, .clicked])
             XCTAssertEqual(cap.dismissedIds, ["ev-dismiss"])
             // `host` goes out of scope here, exercising `deinit` sink teardown + native destroy.
         }
@@ -335,6 +380,52 @@ final class AppleNotificationsHostTests: XCTestCase {
         XCTAssertEqual(rctx.calls, 1)
     }
 
+    func testV2SurfaceReportsCapabilitiesAndUnsupportedOperations() throws {
+        let host = AppleNotificationsHost()
+        let caps = try host.capabilities(surface: surface)
+        XCTAssertTrue(caps.supportsActionButtons)
+        XCTAssertEqual(caps.maxActions, UInt8(NV_MAX_NOTIFICATION_ACTIONS))
+        XCTAssertEqual(caps.pushTransport, .apns)
+        XCTAssertFalse(caps.supportsRemotePush)
+
+        func assertUnsupported(_ block: () throws -> Void) {
+            XCTAssertThrowsError(try block()) { err in
+                guard case DirectError.status(let code) = err else {
+                    XCTFail("Expected DirectError.status, got \(err)")
+                    return
+                }
+                XCTAssertEqual(code, ModStatus.unsupported.rawValue)
+            }
+        }
+        assertUnsupported { _ = try host.listPending(surface: surface) }
+        assertUnsupported { _ = try host.listDelivered(surface: surface) }
+        assertUnsupported {
+            try host.upsertChannel(surface: surface, channel: NotificationChannelSpec(id: "c", name: "C"))
+        }
+        assertUnsupported { try host.deleteChannel(surface: surface, channelId: "c") }
+        assertUnsupported { try host.setBadgeCount(surface: surface, count: 3) }
+        assertUnsupported {
+            try host.setForegroundPresentation(surface: surface, policy: ForegroundPresentation(showBanner: true))
+        }
+        XCTAssertNil(try host.currentPushRegistration(surface: surface))
+        XCTAssertTrue(try host.pollPushMessages(surface: surface).isEmpty)
+
+        final class Box: @unchecked Sendable {
+            var register: Result<PushRegistration, DirectError>?
+            var unregister: Result<Void, DirectError>?
+        }
+        let box = Box()
+        host.registerPush(surface: surface, requestId: 1, config: PushRegisterConfig()) { box.register = $0 }
+        host.unregisterPush(surface: surface, requestId: 2) { box.unregister = $0 }
+        guard case .failure(.status(let regCode)) = box.register,
+              case .failure(.status(let unregCode)) = box.unregister else {
+            XCTFail("push registration must complete synchronously with a failure")
+            return
+        }
+        XCTAssertEqual(regCode, ModStatus.unsupported.rawValue)
+        XCTAssertEqual(unregCode, ModStatus.unsupported.rawValue)
+    }
+
     func testDuplicateRequestIdCancelsSupersededToken() {
         let host = AppleNotificationsHost()
         final class Counter: @unchecked Sendable {
@@ -379,5 +470,9 @@ final class AppleNotificationsHostTests: XCTestCase {
 
         let cancelRc = ops.cancel_all!(ops.host_ctx, surface)
         XCTAssertEqual(cancelRc, ModStatus.unsupported.rawValue)
+
+        var caps = NvHybridNotificationsCapabilities()
+        XCTAssertEqual(ops.capabilities!(ops.host_ctx, surface, &caps), ModStatus.ok.rawValue)
+        XCTAssertEqual(try NotificationsCapabilities.fromAbi(caps).maxActions, UInt8(NV_MAX_NOTIFICATION_ACTIONS))
     }
 }

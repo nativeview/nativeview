@@ -1,8 +1,8 @@
 //! Preset notification payloads and UI snapshot models for the Notifications showcase.
 
 use nativeview_notifications::{
-    NotificationEventKind, NotificationEventRecord, NotificationPermission, NotificationRequest,
-    NotificationUrgency,
+    NotificationAction, NotificationEventKind, NotificationEventRecord, NotificationPermission,
+    NotificationRequest, NotificationUrgency,
 };
 
 /// One selectable notification preset posted by the showcase UI.
@@ -17,23 +17,28 @@ pub struct NotificationPreset {
     pub tag: Option<&'static str>,
     pub urgency: NotificationUrgency,
     pub silent: bool,
-    pub action_labels: &'static [&'static str],
+    /// `(id, label)` pairs rendered as action buttons.
+    pub actions: &'static [(&'static str, &'static str)],
 }
 
 impl NotificationPreset {
     /// Materializes this preset as a [`NotificationRequest`].
     #[must_use]
     pub fn to_request(self) -> NotificationRequest {
-        NotificationRequest {
-            id: self.id.to_owned(),
-            title: self.title.to_owned(),
-            body: self.body.to_owned(),
-            subtitle: self.subtitle.map(str::to_owned),
-            tag: self.tag.map(str::to_owned),
-            urgency: self.urgency,
-            silent: self.silent,
-            action_labels: self.action_labels.iter().map(|s| (*s).to_owned()).collect(),
+        let mut req = NotificationRequest::new(self.id, self.title)
+            .body(self.body)
+            .urgency(self.urgency)
+            .silent(self.silent);
+        if let Some(sub) = self.subtitle {
+            req = req.subtitle(sub);
         }
+        if let Some(tag) = self.tag {
+            req = req.tag(tag);
+        }
+        for &(id, label) in self.actions {
+            req = req.action(NotificationAction::button(id, label));
+        }
+        req
     }
 }
 
@@ -49,7 +54,7 @@ pub const NOTIFICATION_PRESETS: [NotificationPreset; 4] = [
         tag: Some("builds"),
         urgency: NotificationUrgency::Normal,
         silent: false,
-        action_labels: &[],
+        actions: &[],
     },
     NotificationPreset {
         test_id: "preset-critical",
@@ -61,7 +66,7 @@ pub const NOTIFICATION_PRESETS: [NotificationPreset; 4] = [
         tag: Some("alerts"),
         urgency: NotificationUrgency::Critical,
         silent: false,
-        action_labels: &[],
+        actions: &[],
     },
     NotificationPreset {
         test_id: "preset-silent",
@@ -73,7 +78,7 @@ pub const NOTIFICATION_PRESETS: [NotificationPreset; 4] = [
         tag: Some("sync"),
         urgency: NotificationUrgency::Low,
         silent: true,
-        action_labels: &[],
+        actions: &[],
     },
     NotificationPreset {
         test_id: "preset-actions",
@@ -85,7 +90,7 @@ pub const NOTIFICATION_PRESETS: [NotificationPreset; 4] = [
         tag: Some("reviews"),
         urgency: NotificationUrgency::Normal,
         silent: false,
-        action_labels: &["Reply", "Mark Read"],
+        actions: &[("reply", "Reply"), ("mark-read", "Mark Read")],
     },
 ];
 
@@ -109,6 +114,11 @@ pub fn format_event_record(rec: &NotificationEventRecord) -> String {
             None => format!("Clicked({})", rec.id),
         },
         NotificationEventKind::Dismissed => format!("Dismissed({})", rec.id),
+        NotificationEventKind::Replied => format!(
+            "Replied({}, {:?})",
+            rec.id,
+            rec.reply_text.as_deref().unwrap_or("")
+        ),
     }
 }
 

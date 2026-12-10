@@ -11,7 +11,7 @@ mod native {
     use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::SurfaceToken;
     use nativeview_notifications::{
-        DirectNotificationsClient, NotificationPermission, NotificationRequest,
+        DirectNotificationsClient, NotificationAction, NotificationPermission, NotificationRequest,
         NotificationUrgency, NotificationsBackend,
     };
     use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
@@ -27,16 +27,11 @@ mod native {
             b.iter(|| black_box(client.check_permission().expect("perm")));
         });
 
-        let req = NotificationRequest {
-            id: "web-bench-1".to_owned(),
-            title: "Build finished".to_owned(),
-            body: "All checks passed".to_owned(),
-            subtitle: None,
-            tag: Some("ci".to_owned()),
-            urgency: NotificationUrgency::Normal,
-            silent: false,
-            action_labels: vec!["Open".to_owned()],
-        };
+        let req = NotificationRequest::new("web-bench-1", "Build finished")
+            .body("All checks passed")
+            .tag("ci")
+            .urgency(NotificationUrgency::Normal)
+            .action(NotificationAction::button("open", "Open"));
         c.bench_function("notifications_web_show_and_cancel_direct", |b| {
             b.iter_batched(
                 || {

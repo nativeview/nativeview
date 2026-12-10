@@ -162,6 +162,7 @@ class ShowcaseActivityTest {
             activity,
             Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
                 putExtra(NotificationActionReceiver.EXTRA_ID, "nv-demo-1")
+                putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, "snooze")
                 putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 1)
             },
         )
@@ -177,9 +178,11 @@ class ShowcaseActivityTest {
         assertEquals(NotificationEventKind.Clicked, drained[0].kind)
         assertEquals("nv-demo-1", drained[0].id)
         assertEquals(1, drained[0].actionIndex)
+        assertEquals("snooze", drained[0].actionId)
         assertEquals(NotificationEventKind.Dismissed, drained[1].kind)
         assertEquals("nv-demo-1", drained[1].id)
         assertNull(drained[1].actionIndex)
+        assertNull(drained[1].actionId)
         assertTrue(activity.controller.pushWakeCount >= 2)
     }
 

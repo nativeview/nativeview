@@ -1,0 +1,343 @@
+/// Web-safe (zero `dart:ffi`) Notifications v2 policy validation and control-character
+/// sanitization, mirroring `nativeview_notifications::contract` rule-for-rule.
+library;
+
+import 'dart:convert';
+
+import 'package:nativeview_host/nativeview_host.dart';
+
+import 'notifications_hybrid_types.generated.dart';
+import 'nv_notifications_policy.generated.dart';
+
+const int _maxU32 = 0xFFFFFFFF;
+const int _maxMimeBytes = 128;
+
+bool _isAsciiControl(int cp) => cp < 0x20 || cp == 0x7F;
+
+bool _isBodyDisallowedControl(int cp) => (cp < 0x20 && cp != 0x0A && cp != 0x09) || cp == 0x7F;
+
+bool _isUnicodeControl(int cp) => cp <= 0x001F || (cp >= 0x007F && cp <= 0x009F);
+
+bool _isDisallowedControlOrBidi(int cp) =>
+    (cp >= 0x0080 && cp <= 0x009F) ||
+    cp == 0x061C ||
+    (cp >= 0x200E && cp <= 0x200F) ||
+    (cp >= 0x2028 && cp <= 0x202E) ||
+    (cp >= 0x2066 && cp <= 0x2069);
+
+bool _isZeroWidthInvisible(int cp) =>
+    cp == 0x00AD ||
+    cp == 0x034F ||
+    cp == 0x180E ||
+    (cp >= 0x200B && cp <= 0x200D) ||
+    cp == 0x2060 ||
+    cp == 0xFEFF;
+
+bool _isUnicodeWhitespace(int cp) =>
+    (cp >= 0x0009 && cp <= 0x000D) ||
+    cp == 0x0020 ||
+    cp == 0x0085 ||
+    cp == 0x00A0 ||
+    cp == 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200A) ||
+    cp == 0x2028 ||
+    cp == 0x2029 ||
+    cp == 0x202F ||
+    cp == 0x205F ||
+    cp == 0x3000;
+
+bool _isInvisible(int cp) =>
+    _isUnicodeControl(cp) ||
+    _isUnicodeWhitespace(cp) ||
+    _isDisallowedControlOrBidi(cp) ||
+    _isZeroWidthInvisible(cp);
+
+bool _hasVisibleContent(String value) => value.runes.any((cp) => !_isInvisible(cp));
+
+bool _hasDisallowedUriChars(String value) => value.runes.any(
+      (cp) => _isUnicodeControl(cp) || _isDisallowedControlOrBidi(cp) || _isZeroWidthInvisible(cp),
+    );
+
+bool _isForbiddenUriScheme(String uri) {
+  final colon = uri.indexOf(':');
+  if (colon < 0) return false;
+  final scheme = uri.substring(0, colon).toLowerCase();
+  return scheme == 'javascript' || scheme == 'vbscript' || scheme == 'data';
+}
+
+int _utf8Len(String value) => utf8.encode(value).length;
+
+Never _invalid(String message) =>
+    throw DirectException(ModStatus.invalidArg.code, 'notification $message');
+
+String _sanitize(String input, {required bool allowBodyBreaks}) {
+  bool drop(int cp) => cp < 0x80
+      ? (allowBodyBreaks ? _isBodyDisallowedControl(cp) : _isAsciiControl(cp))
+      : _isDisallowedControlOrBidi(cp);
+  if (!input.runes.any(drop)) return input;
+  final buf = StringBuffer();
+  for (final cp in input.runes) {
+    if (!drop(cp)) buf.writeCharCode(cp);
+  }
+  return buf.toString();
+}
+
+/// Strips ASCII/C1 control, Bidi override/isolate/mark, and line/paragraph separator characters
+/// from single-line text (titles, subtitles, action labels, channel names).
+String sanitizeSingleLine(String input) => _sanitize(input, allowBodyBreaks: false);
+
+/// Like [sanitizeSingleLine] but preserves `\n` and `\t` (bodies, reply text, metadata values).
+String sanitizeBody(String input) => _sanitize(input, allowBodyBreaks: true);
+
+String? _sanitizeOptionalLine(String? input) {
+  if (input == null) return null;
+  final clean = sanitizeSingleLine(input);
+  return _hasVisibleContent(clean) ? clean : null;
+}
+
+void _validateIdentifier(String value, int maxBytes, String label) {
+  if (value.isEmpty || _utf8Len(value) > maxBytes) {
+    _invalid('$label must be 1..=$maxBytes UTF-8 bytes');
+  }
+  if (value.runes.any(_isInvisible)) {
+    _invalid('$label must not contain whitespace, control, or invisible characters');
+  }
+}
+
+void _validateText(String value, int maxBytes, String label, {bool requireVisible = false}) {
+  if (_utf8Len(value) > maxBytes ||
+      value.contains('\u0000') ||
+      (requireVisible && !_hasVisibleContent(value))) {
+    _invalid(
+      '$label must be <=$maxBytes UTF-8 bytes${requireVisible ? ' with visible content' : ''} '
+      'and no NUL bytes',
+    );
+  }
+}
+
+void _validateUri(String uri, int maxBytes, String label) {
+  if (uri.isEmpty ||
+      _utf8Len(uri) > maxBytes ||
+      _hasDisallowedUriChars(uri) ||
+      _isForbiddenUriScheme(uri) ||
+      !_hasVisibleContent(uri)) {
+    _invalid('$label must be a 1..=$maxBytes byte URI without control characters or '
+        'javascript:/vbscript:/data: schemes');
+  }
+}
+
+/// Validates a notification identifier (`id`) against [NvNotificationsPolicy].
+void validateNotificationId(String id) =>
+    _validateIdentifier(id, NvNotificationsPolicy.maxNotificationIdBytes, 'id');
+
+/// Validates a notification grouping tag (`tag`) against [NvNotificationsPolicy].
+void validateNotificationTag(String tag) =>
+    _validateIdentifier(tag, NvNotificationsPolicy.maxNotificationTagBytes, 'tag');
+
+/// Validates a custom notification channel identifier against [NvNotificationsPolicy].
+void validateNotificationChannelId(String id) =>
+    _validateIdentifier(id, NvNotificationsPolicy.maxNotificationChannelIdBytes, 'channel id');
+
+/// Validates an action identifier (`NotificationAction.id`) against [NvNotificationsPolicy].
+void validateNotificationActionId(String id) =>
+    _validateIdentifier(id, NvNotificationsPolicy.maxNotificationActionIdBytes, 'action id');
+
+/// Validates a deep-link URL (relative path or explicit scheme, no script/data schemes).
+void validateNotificationUrl(String url) =>
+    _validateUri(url, NvNotificationsPolicy.maxNotificationUrlBytes, 'url');
+
+/// Validates an optional badge count against the `u32` ABI range.
+void validateNotificationBadge(int? count) {
+  if (count != null && (count < 0 || count > _maxU32)) {
+    _invalid('badge must be in 0..=$_maxU32');
+  }
+}
+
+/// Validates a delivery [NotificationTrigger] schedule.
+void validateNotificationTrigger(NotificationTrigger trigger) {
+  final ok = switch (trigger.kind) {
+    NotificationTriggerKind.immediate => true,
+    // Apple `UNTimeIntervalNotificationTrigger` requires >= 60s when repeating.
+    NotificationTriggerKind.delaySeconds =>
+      trigger.valueI64 > 0 && (!trigger.repeats || trigger.valueI64 >= 60),
+    NotificationTriggerKind.unixTimestampMs => trigger.valueI64 > 0 && !trigger.repeats,
+    NotificationTriggerKind.calendarDaily => trigger.hour <= 23 && trigger.minute <= 59,
+    NotificationTriggerKind.calendarWeekly => trigger.hour <= 23 &&
+        trigger.minute <= 59 &&
+        trigger.weekday >= 1 &&
+        trigger.weekday <= 7,
+  };
+  if (!ok) _invalid('trigger ${trigger.kind.name} has out-of-range fields');
+}
+
+/// Validates a single interactive [NotificationAction].
+void validateNotificationAction(NotificationAction action) {
+  validateNotificationActionId(action.id);
+  const maxLabel = NvNotificationsPolicy.maxNotificationActionLabelBytes;
+  _validateText(action.label, maxLabel, 'action label', requireVisible: true);
+  if (action.inputPlaceholder case final ph?) {
+    _validateText(ph, maxLabel, 'action input placeholder');
+  }
+  if (action.submitLabel case final submit?) {
+    _validateText(submit, maxLabel, 'action submit label');
+  }
+  if (action.kind == NotificationActionKind.button &&
+      (action.inputPlaceholder != null || action.submitLabel != null)) {
+    _invalid('button action must not set inputPlaceholder or submitLabel');
+  }
+}
+
+/// Validates a media [NotificationAttachment] (`file://`, `asset://`, or `https://`).
+void validateNotificationAttachment(NotificationAttachment attachment) {
+  final uri = attachment.uri;
+  _validateUri(uri, NvNotificationsPolicy.maxNotificationAttachmentUriBytes, 'attachment uri');
+  if (!uri.startsWith('file://') && !uri.startsWith('asset://') && !uri.startsWith('https://')) {
+    _invalid('attachment uri must use file://, asset://, or https://');
+  }
+  if (attachment.mimeType case final mime?) {
+    if (mime.isEmpty || _utf8Len(mime) > _maxMimeBytes || _hasDisallowedUriChars(mime)) {
+      _invalid('attachment mimeType must be 1..=$_maxMimeBytes bytes without control characters');
+    }
+  }
+}
+
+/// Validates bounded key-value metadata entries.
+void validateNotificationData(List<NotificationDataEntry> entries) {
+  const maxEntries = NvNotificationsPolicy.maxNotificationDataEntries;
+  if (entries.length > maxEntries) _invalid('data must contain at most $maxEntries entries');
+  for (final entry in entries) {
+    _validateIdentifier(entry.key, NvNotificationsPolicy.maxNotificationDataKeyBytes, 'data key');
+    _validateText(entry.value, NvNotificationsPolicy.maxNotificationDataValueBytes, 'data value');
+  }
+}
+
+/// Validates an inline reply text payload.
+void validateNotificationReply(String reply) =>
+    _validateText(reply, NvNotificationsPolicy.maxNotificationReplyBytes, 'reply');
+
+/// Validates a [NotificationChannelSpec].
+void validateNotificationChannel(NotificationChannelSpec channel) {
+  validateNotificationChannelId(channel.id);
+  _validateText(
+    channel.name,
+    NvNotificationsPolicy.maxNotificationChannelNameBytes,
+    'channel name',
+    requireVisible: true,
+  );
+  if (channel.description case final desc?) {
+    _validateText(desc, NvNotificationsPolicy.maxNotificationChannelDescBytes, 'channel description');
+  }
+  if (channel.groupId case final group?) {
+    validateNotificationChannelId(group);
+  }
+}
+
+/// Validates a [PushRegisterConfig].
+void validatePushRegisterConfig(PushRegisterConfig config) {
+  if (config.vapidPublicKey case final vapid?) {
+    if (vapid.isEmpty ||
+        _utf8Len(vapid) > NvNotificationsPolicy.maxNotificationPushTokenBytes ||
+        _hasDisallowedUriChars(vapid) ||
+        !_hasVisibleContent(vapid)) {
+      _invalid('vapidPublicKey is invalid');
+    }
+  }
+  if (config.serviceWorkerPath case final sw?) {
+    if (sw.isEmpty ||
+        _utf8Len(sw) > NvNotificationsPolicy.maxNotificationUrlBytes ||
+        _hasDisallowedUriChars(sw) ||
+        _isForbiddenUriScheme(sw)) {
+      _invalid('serviceWorkerPath is invalid');
+    }
+  }
+}
+
+/// Validates a [NotificationRequest] against [NvNotificationsPolicy] and the shared contract.
+void validateNotificationRequest(NotificationRequest request) {
+  validateNotificationId(request.id);
+  _validateText(
+    request.title,
+    NvNotificationsPolicy.maxNotificationTitleBytes,
+    'title',
+    requireVisible: true,
+  );
+  _validateText(request.body, NvNotificationsPolicy.maxNotificationBodyBytes, 'body');
+  if (request.subtitle case final sub?) {
+    _validateText(sub, NvNotificationsPolicy.maxNotificationSubtitleBytes, 'subtitle');
+  }
+  if (request.tag case final tag?) validateNotificationTag(tag);
+  if (request.channelId case final channelId?) validateNotificationChannelId(channelId);
+  validateNotificationBadge(request.badge);
+  if (request.url case final url?) validateNotificationUrl(url);
+  if (request.trigger case final trigger?) validateNotificationTrigger(trigger);
+
+  const maxActions = NvNotificationsPolicy.maxNotificationActions;
+  if (request.actions.length > maxActions) {
+    _invalid('actions must contain at most $maxActions entries');
+  }
+  for (var i = 0; i < request.actions.length; i++) {
+    final action = request.actions[i];
+    validateNotificationAction(action);
+    for (var j = 0; j < i; j++) {
+      if (request.actions[j].id == action.id) _invalid('action id "${action.id}" is duplicated');
+    }
+  }
+
+  const maxAttachments = NvNotificationsPolicy.maxNotificationAttachments;
+  if (request.attachments.length > maxAttachments) {
+    _invalid('attachments must contain at most $maxAttachments entries');
+  }
+  request.attachments.forEach(validateNotificationAttachment);
+  validateNotificationData(request.data);
+}
+
+/// Validates [request] and strips disallowed control/Bidi characters, normalizing blank
+/// subtitles, input placeholders, and submit labels to `null`.
+NotificationRequest sanitizeNotificationRequest(NotificationRequest request) {
+  validateNotificationRequest(request);
+  return NotificationRequest(
+    id: request.id,
+    title: sanitizeSingleLine(request.title),
+    body: sanitizeBody(request.body),
+    subtitle: _sanitizeOptionalLine(request.subtitle),
+    tag: request.tag,
+    channelId: request.channelId,
+    urgency: request.urgency,
+    silent: request.silent,
+    badge: request.badge,
+    url: request.url,
+    trigger: request.trigger,
+    actions: List<NotificationAction>.unmodifiable(
+      request.actions.map(
+        (a) => NotificationAction(
+          id: a.id,
+          label: sanitizeSingleLine(a.label),
+          kind: a.kind,
+          destructive: a.destructive,
+          foreground: a.foreground,
+          inputPlaceholder: _sanitizeOptionalLine(a.inputPlaceholder),
+          submitLabel: _sanitizeOptionalLine(a.submitLabel),
+        ),
+      ),
+    ),
+    attachments: List<NotificationAttachment>.unmodifiable(request.attachments),
+    data: List<NotificationDataEntry>.unmodifiable(
+      request.data.map((e) => NotificationDataEntry(key: e.key, value: sanitizeBody(e.value))),
+    ),
+  );
+}
+
+/// Validates and sanitizes a [NotificationChannelSpec].
+NotificationChannelSpec sanitizeNotificationChannel(NotificationChannelSpec channel) {
+  validateNotificationChannel(channel);
+  return NotificationChannelSpec(
+    id: channel.id,
+    name: sanitizeSingleLine(channel.name),
+    description: _sanitizeOptionalLine(channel.description),
+    urgency: channel.urgency,
+    silent: channel.silent,
+    vibration: channel.vibration,
+    showBadge: channel.showBadge,
+    groupId: channel.groupId,
+  );
+}

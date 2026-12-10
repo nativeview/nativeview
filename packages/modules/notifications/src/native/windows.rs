@@ -128,7 +128,7 @@ impl OsHost {
             tag_len: req.tag.as_deref().map_or(0, str::len),
             urgency: req.urgency as u8,
             silent: u8::from(req.silent),
-            action_count: req.action_labels.len(),
+            action_count: req.actions.len(),
         };
         // SAFETY: all pointers borrow from `req` for this synchronous call.
         let rc = unsafe { nv_notifications_win_rs_show(self.raw, &raw_req) };

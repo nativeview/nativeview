@@ -186,7 +186,7 @@ class ShowcaseActivity : Activity() {
                 text = "AndroidNotificationsHost · Policy caps: id=${NvNotificationsPolicy.MAX_NOTIFICATION_ID_BYTES}B, " +
                     "title=${NvNotificationsPolicy.MAX_NOTIFICATION_TITLE_BYTES}B, " +
                     "body=${NvNotificationsPolicy.MAX_NOTIFICATION_BODY_BYTES}B, " +
-                    "actions=${NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS}"
+                    "actions=${NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS}"
                 textSize = 12f
                 setTextColor(palette.secondaryText)
                 setPadding(0, dp(4), 0, dp(12))
@@ -397,7 +397,7 @@ class ShowcaseActivity : Activity() {
                 (controller.lastError?.let { "\nerror=$it" } ?: "")
 
         polledText.text = controller.polledRecords.joinToString("\n") { rec ->
-            "${rec.kind.name} id=${rec.id} actionIndex=${rec.actionIndex}"
+            "${rec.kind.name} id=${rec.id} actionId=${rec.actionId} actionIndex=${rec.actionIndex}"
         }.ifEmpty { "(no events drained yet)" }
 
         logText.text = controller.events.joinToString("\n") { ev ->

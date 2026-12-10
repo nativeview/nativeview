@@ -171,13 +171,13 @@ class NotificationComposerCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: <Widget>[
                 Text(
-                  'Action Buttons (${actionControllers.length}/${NvNotificationsPolicy.maxNotificationActionLabels})',
+                  'Action Buttons (${actionControllers.length}/${NvNotificationsPolicy.maxNotificationActions})',
                   style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
                 TextButton(
                   key: const Key('btn-add-action'),
                   onPressed: actionControllers.length >=
-                          NvNotificationsPolicy.maxNotificationActionLabels
+                          NvNotificationsPolicy.maxNotificationActions
                       ? null
                       : onAddAction,
                   child: const Text('Add Action'),

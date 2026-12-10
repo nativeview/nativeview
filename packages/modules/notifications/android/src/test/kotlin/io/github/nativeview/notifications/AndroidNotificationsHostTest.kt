@@ -14,12 +14,20 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.BinReader
 import io.github.nativeview.host.BinWriter
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.ForegroundPresentation
+import io.github.nativeview.hybrid.NotificationAction
+import io.github.nativeview.hybrid.NotificationActionKind
+import io.github.nativeview.hybrid.NotificationChannelSpec
+import io.github.nativeview.hybrid.NotificationDataEntry
 import io.github.nativeview.hybrid.NotificationEventKind
 import io.github.nativeview.hybrid.NotificationEventRecord
 import io.github.nativeview.hybrid.NotificationPermission
 import io.github.nativeview.hybrid.NotificationRequest
 import io.github.nativeview.hybrid.NotificationUrgency
 import io.github.nativeview.hybrid.NotificationsHostRegistration
+import io.github.nativeview.hybrid.PushRegisterConfig
+import io.github.nativeview.hybrid.PushRegistration
+import io.github.nativeview.hybrid.PushTransportKind
 import io.github.nativeview.notifications.generated.NvNotificationsPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -53,6 +61,8 @@ class AndroidNotificationsHostTest {
     private fun denyPostNotifications() {
         Shadows.shadowOf(appContext()).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
     }
+
+    private fun button(id: String, label: String = id) = NotificationAction(id = id, label = label)
 
     private fun assertDirectError(expected: WireCodec.ModStatus, block: () -> Unit) {
         var got = 0
@@ -254,7 +264,7 @@ class AndroidNotificationsHostTest {
 
         grantPostNotifications()
 
-        // Validation rejections: empty id, oversized id, blank title, > MAX action labels.
+        // Validation rejections: empty id, oversized id, blank title, > MAX actions, bad action ids.
         assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
             host.scheduleOrShow(0L, NotificationRequest(id = "", title = "Title", body = "Body"))
         }
@@ -271,21 +281,38 @@ class AndroidNotificationsHostTest {
         assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
             host.scheduleOrShow(0L, NotificationRequest(id = "ok", title = "   ", body = "Body"))
         }
-        val tooManyActions = List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS + 1) { "Act $it" }
-        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
-            host.scheduleOrShow(
-                0L,
-                NotificationRequest(
-                    id = "too-many-actions",
-                    title = "Title",
-                    body = "Body",
-                    actionLabels = tooManyActions,
+        val invalidActionSets = listOf(
+            List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS + 1) { button("act-$it", "Act $it") },
+            listOf(button("", "Empty id")),
+            listOf(button("has space", "Spaced id")),
+            listOf(button("bidi\u202Eid", "Bidi id")),
+            listOf(button("x".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_ID_BYTES + 1), "Long id")),
+            listOf(button("dup", "One"), button("dup", "Two")),
+            listOf(button("blank", "  \u200B ")),
+            listOf(button("long-label", "l".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1))),
+            // Plain buttons must not carry text-input fields.
+            listOf(NotificationAction(id = "btn", label = "Btn", inputPlaceholder = "Type")),
+            listOf(
+                NotificationAction(
+                    id = "reply",
+                    label = "Reply",
+                    kind = NotificationActionKind.TextInput,
+                    submitLabel = "s".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1),
                 ),
-            )
+            ),
+        )
+        for (actions in invalidActionSets) {
+            assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+                host.scheduleOrShow(
+                    0L,
+                    NotificationRequest(id = "bad-actions", title = "Title", body = "Body", actions = actions),
+                )
+            }
         }
+        assertEquals(0, nmShadow.size())
 
-        // Critical notification with subtitle, tag, and max action labels.
-        val maxActions = List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) { "Action $it" }
+        // Critical notification with subtitle, tag, and max actions.
+        val maxActions = List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) { button("action-$it", "Action $it") }
         host.scheduleOrShow(
             0L,
             NotificationRequest(
@@ -296,7 +323,7 @@ class AndroidNotificationsHostTest {
                 tag = "deployments",
                 urgency = NotificationUrgency.Critical,
                 silent = false,
-                actionLabels = maxActions,
+                actions = maxActions,
             ),
         )
         val posted = nmShadow.getNotification(
@@ -309,8 +336,16 @@ class AndroidNotificationsHostTest {
         assertEquals("Build #42 is live", posted.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals("Production", posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
         assertEquals("deployments", posted.group)
-        assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS, posted.actions?.size)
+        assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS, posted.actions?.size)
         assertEquals("Action 0", posted.actions[0].title.toString())
+        // Each action button's PendingIntent carries its deterministic action id + index.
+        for ((i, action) in posted.actions.withIndex()) {
+            val saved = Shadows.shadowOf(action.actionIntent).savedIntent
+            assertEquals("action-$i", saved.getStringExtra(NotificationActionReceiver.EXTRA_ACTION_ID))
+            assertEquals(i, saved.getIntExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, -1))
+        }
+        val bodyIntent = Shadows.shadowOf(posted.contentIntent).savedIntent
+        assertNull(bodyIntent.getStringExtra(NotificationActionReceiver.EXTRA_ACTION_ID))
 
         // Silent notification selects silent channel regardless of urgency.
         host.scheduleOrShow(
@@ -374,7 +409,7 @@ class AndroidNotificationsHostTest {
                 id = "msg-1",
                 title = "New Message",
                 body = "Tap Reply",
-                actionLabels = listOf("Reply", "Mute"),
+                actions = listOf(button("reply", "Reply"), button("mute", "Mute")),
             ),
         )
         assertEquals(1, nmShadow.size())
@@ -383,9 +418,21 @@ class AndroidNotificationsHostTest {
             putExtra(NotificationActionReceiver.EXTRA_ID, "msg-body")
             putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, NotificationActionReceiver.NO_ACTION_INDEX)
         }
-        val actionClick = Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
-            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-1")
-            putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 1)
+        // The real action-button PendingIntent posted by NativeNotificationsHost.
+        val actionClick = Shadows.shadowOf(
+            nmShadow.getNotification("msg-1", NativeNotificationsHost.stableNotificationId("msg-1"))
+                .actions[1].actionIntent,
+        ).savedIntent
+        // Out-of-range index and invalid action id are clamped to null on ingress.
+        val badActionClick = Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
+            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-oob")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, "bad id")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS)
+        }
+        val badIdClick = Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
+            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-badid")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, "bad id")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 0)
         }
         val dismiss = Intent(NotificationActionReceiver.ACTION_DISMISSED).apply {
             putExtra(NotificationActionReceiver.EXTRA_ID, "msg-2")
@@ -393,6 +440,8 @@ class AndroidNotificationsHostTest {
 
         receiver.onReceive(ctx, bodyClick)
         receiver.onReceive(ctx, actionClick)
+        receiver.onReceive(ctx, badActionClick)
+        receiver.onReceive(ctx, badIdClick)
         receiver.onReceive(ctx, dismiss)
 
         // Action click cancelled active notification "msg-1".
@@ -401,9 +450,16 @@ class AndroidNotificationsHostTest {
         val events = host.pollEvents(0L)
         assertEquals(
             listOf(
-                NotificationEventRecord(NotificationEventKind.Clicked, "msg-body", null),
-                NotificationEventRecord(NotificationEventKind.Clicked, "msg-1", 1),
-                NotificationEventRecord(NotificationEventKind.Dismissed, "msg-2", null),
+                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-body"),
+                NotificationEventRecord(
+                    kind = NotificationEventKind.Clicked,
+                    id = "msg-1",
+                    actionId = "mute",
+                    actionIndex = 1,
+                ),
+                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-oob"),
+                NotificationEventRecord(kind = NotificationEventKind.Clicked, id = "msg-badid", actionIndex = 0),
+                NotificationEventRecord(kind = NotificationEventKind.Dismissed, id = "msg-2"),
             ),
             events,
         )
@@ -437,7 +493,18 @@ class AndroidNotificationsHostTest {
             tag = "group-a",
             urgency = NotificationUrgency.Critical,
             silent = true,
-            actionLabels = listOf("Open", "Dismiss"),
+            url = "app://wire/1",
+            actions = listOf(
+                NotificationAction(id = "open", label = "Open", foreground = true),
+                NotificationAction(
+                    id = "reply",
+                    label = "Reply",
+                    kind = NotificationActionKind.TextInput,
+                    inputPlaceholder = "Message",
+                    submitLabel = "Send",
+                ),
+            ),
+            data = listOf(NotificationDataEntry(key = "k", value = "v")),
         )
         val wireW = WireCodec.Writer()
         req.encodeWire(wireW)
@@ -454,7 +521,10 @@ class AndroidNotificationsHostTest {
         val ev = NotificationEventRecord(
             kind = NotificationEventKind.Clicked,
             id = "wire-1",
-            actionIndex = 2,
+            actionId = "reply",
+            actionIndex = 1,
+            replyText = "On my way",
+            data = listOf(NotificationDataEntry(key = "k", value = "v")),
         )
         val evWireW = WireCodec.Writer()
         ev.encodeWire(evWireW)
@@ -529,7 +599,7 @@ class AndroidNotificationsHostTest {
             tag = "grp-1",
             urgency = NotificationUrgency.Normal,
             silent = false,
-            actionLabels = listOf("Go\u0008Now"),
+            actions = listOf(button("go", "Go\u0008Now")),
         )
         val w = WireCodec.Writer()
         dirtyReq.encodeWire(w)
@@ -558,8 +628,8 @@ class AndroidNotificationsHostTest {
                 ),
             )
         }
-        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_CLICKED, "bad id", 0)
-        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", 2)
+        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_CLICKED, "bad id", "go", 0)
+        NativeNotificationsHost.dispatchEvent(NativeNotificationsHost.EVENT_DISMISSED, "direct-1", "go", 2)
 
         val pollR = WireCodec.Reader(reg._nvDispatchPollEvents(0L))
         assertEquals(WireCodec.ModStatus.OK.code, pollR.readI32())
@@ -569,6 +639,7 @@ class AndroidNotificationsHostTest {
         assertEquals("direct-1", polledEv.id)
         assertEquals(NotificationEventKind.Dismissed, polledEv.kind)
         assertNull(polledEv.actionIndex)
+        assertNull(polledEv.actionId)
 
         val cancelR = WireCodec.Reader(reg._nvDispatchCancelNotification(0L, "direct-1"))
         assertEquals(WireCodec.ModStatus.OK.code, cancelR.readI32())
@@ -578,6 +649,47 @@ class AndroidNotificationsHostTest {
         val cancelAllR = WireCodec.Reader(reg._nvDispatchCancelAll(0L))
         assertEquals(WireCodec.ModStatus.OK.code, cancelAllR.readI32())
         cancelAllR.requireEnd()
+        host.dispose()
+    }
+
+    @Test
+    fun v2CapabilitiesAndUnsupportedOperationsReportCleanly() {
+        val host = AndroidNotificationsHost(appContext(), mainExecutor = directExecutor)
+        val caps = host.capabilities(0L)
+        assertTrue(caps.supportsActionButtons)
+        assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS, caps.maxActions)
+        assertFalse(caps.supportsChannels)
+        assertFalse(caps.supportsRemotePush)
+        assertEquals(PushTransportKind.None, caps.pushTransport)
+
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.listPending(0L) }
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.listDelivered(0L) }
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
+            host.upsertChannel(0L, NotificationChannelSpec(id = "c", name = "C"))
+        }
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.deleteChannel(0L, "c") }
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) { host.setBadgeCount(0L, 3) }
+        assertDirectError(WireCodec.ModStatus.UNSUPPORTED) {
+            host.setForegroundPresentation(0L, ForegroundPresentation(showBanner = true))
+        }
+        assertNull(host.currentPushRegistration(0L))
+        assertTrue(host.pollPushMessages(0L).isEmpty())
+
+        var regStatus = 0
+        var reg: PushRegistration? = PushRegistration()
+        host.registerPush(0L, 1L, PushRegisterConfig()) { status, value ->
+            regStatus = status
+            reg = value
+        }
+        assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, regStatus)
+        assertNull(reg)
+        var unregStatus = 0
+        host.unregisterPush(0L, 2L) { unregStatus = it }
+        assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, unregStatus)
+
+        // Direct-FFI dispatch of capabilities encodes the same POD.
+        val capsR = WireCodec.Reader(NotificationsHostRegistration(host)._nvDispatchCapabilities(0L))
+        assertEquals(WireCodec.ModStatus.OK.code, capsR.readI32())
         host.dispose()
     }
 }

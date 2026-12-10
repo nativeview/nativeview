@@ -66,15 +66,18 @@ void main() {
     await adapter.flushPending();
 
     // 3. scheduleOrShow (async & sync via host).
-    const req = NotificationRequest(
-      id: 'deploy-1',
-      title: 'Deploy Ready',
+    final req = notificationRequest(
+      'deploy-1',
+      'Deploy Ready',
       body: 'All targets succeeded',
       subtitle: 'Production',
       tag: 'deploys',
       urgency: NotificationUrgency.critical,
       silent: true,
-      actionLabels: <String>['Open', 'Rollback'],
+      actions: <NotificationAction>[
+        notificationButton('open', 'Open'),
+        notificationTextInput('reply', 'Reply', placeholder: 'Message'),
+      ],
     );
     await adapter.scheduleOrShowAsync(req);
     expect(active['deploy-1']?['title'], 'Deploy Ready');
@@ -82,17 +85,32 @@ void main() {
     expect(active['deploy-1']?['tag'], 'deploys');
     expect(active['deploy-1']?['urgency'], NotificationUrgency.critical.rawValue);
     expect(active['deploy-1']?['silent'], isTrue);
-    expect(active['deploy-1']?['actionLabels'], <String>['Open', 'Rollback']);
+    expect(active['deploy-1']?['actions'], <Map<String, Object?>>[
+      <String, Object?>{
+        'id': 'open',
+        'label': 'Open',
+        'kind': NotificationActionKind.button.rawValue,
+        'destructive': false,
+        'foreground': true,
+        'inputPlaceholder': null,
+        'submitLabel': null,
+      },
+      <String, Object?>{
+        'id': 'reply',
+        'label': 'Reply',
+        'kind': NotificationActionKind.textInput.rawValue,
+        'destructive': false,
+        'foreground': false,
+        'inputPlaceholder': 'Message',
+        'submitLabel': 'Send',
+      },
+    ]);
 
-    client.scheduleOrShow(const NotificationRequest(
-      id: 'deploy-2',
-      title: 'Second Alert',
+    client.scheduleOrShow(notificationRequest(
+      'deploy-2',
+      'Second Alert',
       body: 'Body 2',
-      subtitle: null,
-      tag: null,
       urgency: NotificationUrgency.low,
-      silent: false,
-      actionLabels: <String>[],
     ));
     await adapter.flushPending();
     expect(active.keys, containsAll(<String>['deploy-1', 'deploy-2']));
@@ -109,17 +127,34 @@ void main() {
 
     // 6. pollEvents (async direct + sync ring drain after refresh).
     pendingEvents.addAll(<Map<String, Object?>>[
-      <String, Object?>{'kind': NotificationEventKind.clicked.rawValue, 'id': 'deploy-1', 'actionIndex': 1},
-      <String, Object?>{'kind': NotificationEventKind.dismissed.rawValue, 'id': 'deploy-2', 'actionIndex': null},
+      <String, Object?>{
+        'kind': NotificationEventKind.clicked.rawValue,
+        'id': 'deploy-1',
+        'actionIndex': 1,
+        'actionId': 'reply',
+      },
+      <String, Object?>{
+        'kind': NotificationEventKind.replied.rawValue,
+        'id': 'deploy-1',
+        'actionIndex': 1,
+      },
+      <String, Object?>{
+        'kind': NotificationEventKind.dismissed.rawValue,
+        'id': 'deploy-2',
+        'actionIndex': 2,
+        'actionId': 'stale',
+      },
     ]);
     final polled = await adapter.pollEventsAsync();
-    expect(polled.length, 2);
-    expect(polled[0].kind, NotificationEventKind.clicked);
-    expect(polled[0].id, 'deploy-1');
-    expect(polled[0].actionIndex, 1);
-    expect(polled[1].kind, NotificationEventKind.dismissed);
-    expect(polled[1].id, 'deploy-2');
-    expect(polled[1].actionIndex, isNull);
+    expect(polled.map((e) => e.kind), <NotificationEventKind>[
+      NotificationEventKind.clicked,
+      NotificationEventKind.replied,
+      NotificationEventKind.dismissed,
+    ]);
+    expect(polled.map((e) => e.id), <String>['deploy-1', 'deploy-1', 'deploy-2']);
+    expect(polled.map((e) => e.actionIndex), <int?>[1, 1, null]);
+    expect(polled.map((e) => e.actionId), <String?>['reply', null, null]);
+    expect(polled.every((e) => !e.isRemote && e.data.isEmpty), isTrue);
     expect(await adapter.pollEventsAsync(), isEmpty);
 
     pendingEvents.add(<String, Object?>{
@@ -151,15 +186,10 @@ void main() {
     // Unsupported platform (Linux/Windows) delegates directly to UnsupportedNotificationsAdapter.
     final linuxHost = createFlutterNotificationsHost(platformOverride: TargetPlatform.linux);
     final surface = nvSurfaceToken();
-    const validReq = NotificationRequest(
-      id: 'n-1',
-      title: 'Title',
+    final validReq = notificationRequest(
+      'n-1',
+      'Title',
       body: 'Body',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>[],
     );
 
     expect(
@@ -261,12 +291,30 @@ void main() {
               'actionIndex': null,
             },
           );
+        case 'badActionId':
+          return <Map<String, Object?>>[
+            <String, Object?>{
+              'kind': NotificationEventKind.clicked.rawValue,
+              'id': 'ev-bad-act-id',
+              'actionIndex': 0,
+              'actionId': 'has space',
+            },
+          ];
+        case 'nonStringActionId':
+          return <Map<String, Object?>>[
+            <String, Object?>{
+              'kind': NotificationEventKind.clicked.rawValue,
+              'id': 'ev-bad-act-id',
+              'actionIndex': 0,
+              'actionId': 7,
+            },
+          ];
         case 'badActionIndex':
           return <Map<String, Object?>>[
             <String, Object?>{
               'kind': NotificationEventKind.clicked.rawValue,
               'id': 'ev-bad-act',
-              'actionIndex': NvNotificationsPolicy.maxNotificationActionLabels,
+              'actionIndex': NvNotificationsPolicy.maxNotificationActions,
             },
           ];
         default:
@@ -275,15 +323,10 @@ void main() {
     });
 
     final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
-    const req = NotificationRequest(
-      id: 'n-1',
-      title: 'Title',
+    final req = notificationRequest(
+      'n-1',
+      'Title',
       body: 'Body',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>[],
     );
 
     mode = 'permDenied';
@@ -316,11 +359,14 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
     );
 
-    mode = 'badActionIndex';
-    await expectLater(
-      adapter.pollEventsAsync(),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
-    );
+    for (final m in <String>['badActionIndex', 'badActionId', 'nonStringActionId']) {
+      mode = m;
+      await expectLater(
+        adapter.pollEventsAsync(),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
+        reason: m,
+      );
+    }
   });
 
   test('NvNotificationsPolicy validation rejects invalid requests client-side before channel calls', () async {
@@ -334,46 +380,32 @@ void main() {
     final adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
 
     await expectLater(
-      adapter.scheduleOrShowAsync(NotificationRequest(
-        id: 'x' * (NvNotificationsPolicy.maxNotificationIdBytes + 1),
-        title: 'Title',
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'x' * (NvNotificationsPolicy.maxNotificationIdBytes + 1),
+        'Title',
         body: 'Body',
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: const <String>[],
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
     await expectLater(
-      adapter.scheduleOrShowAsync(NotificationRequest(
-        id: 'ok-id',
-        title: 'Title',
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'ok-id',
+        'Title',
         body: 'Body',
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: List<String>.generate(
-          NvNotificationsPolicy.maxNotificationActionLabels + 1,
-          (i) => 'Act $i',
+        actions: List<NotificationAction>.generate(
+          NvNotificationsPolicy.maxNotificationActions + 1,
+          (i) => notificationButton('act-$i', 'Act $i'),
         ),
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
     await expectLater(
-      adapter.scheduleOrShowAsync(const NotificationRequest(
-        id: 'ok-id',
-        title: '  \u200B  ',
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'ok-id',
+        '  \u200B  ',
         body: 'Body',
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: <String>[],
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
@@ -385,41 +417,27 @@ void main() {
 
     // Newly single-sourced policy byte caps enforced client-side before channel calls.
     await expectLater(
-      adapter.scheduleOrShowAsync(NotificationRequest(
-        id: 'ok-id',
-        title: 't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'ok-id',
+        't' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
         body: 'Body',
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: const <String>[],
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     await expectLater(
-      adapter.scheduleOrShowAsync(NotificationRequest(
-        id: 'ok-id',
-        title: 'Title',
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'ok-id',
+        'Title',
         body: 'b' * (NvNotificationsPolicy.maxNotificationBodyBytes + 1),
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: const <String>[],
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     await expectLater(
-      adapter.scheduleOrShowAsync(NotificationRequest(
-        id: 'ok-id',
-        title: 'Title',
+      adapter.scheduleOrShowAsync(notificationRequest(
+        'ok-id',
+        'Title',
         body: 'Body',
-        subtitle: null,
-        tag: null,
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: <String>['l' * (NvNotificationsPolicy.maxNotificationActionLabelBytes + 1)],
+        actions: <NotificationAction>[notificationButton('long', 'l' * (NvNotificationsPolicy.maxNotificationActionLabelBytes + 1))],
       )),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
@@ -506,20 +524,81 @@ void main() {
       platformOverride: TargetPlatform.iOS,
       fallback: memFallback,
     );
-    const req = NotificationRequest(
-      id: 'cold-1',
-      title: 'Cold Start',
+    final req = notificationRequest(
+      'cold-1',
+      'Cold Start',
       body: 'Delivered to fallback',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>[],
     );
     coldFallback.scheduleOrShowSync(req);
     await coldFallback.flushPending();
     expect(memFallback.activeNotifications.map((n) => n.id).toList(), <String>['cold-1']);
     // Subsequent sync call hits fallback synchronously.
     expect(coldFallback.checkPermissionSync(), NotificationPermission.granted);
+  });
+
+  test('v2 methods not yet bridged report Unsupported on native platforms and delegate to fallback otherwise', () async {
+    var invoked = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(methodChannel, (call) async {
+      invoked++;
+      return null;
+    });
+    final unsupported =
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code));
+    final invalid =
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code));
+
+    final native = FlutterNotificationsAdapter(platformOverride: TargetPlatform.android);
+    final caps = native.capabilitiesSync();
+    expect(caps.supportsActionButtons, isTrue);
+    expect(caps.maxActions, NvNotificationsPolicy.maxNotificationActions);
+    expect(caps.supportsRemotePush, isFalse);
+    expect(() => native.listPendingSync(), unsupported);
+    expect(() => native.listDeliveredSync(), unsupported);
+    expect(() => native.upsertChannelSync(notificationChannel('ops', 'Ops')), unsupported);
+    expect(() => native.deleteChannelSync('ops'), unsupported);
+    expect(() => native.setBadgeCountSync(3), unsupported);
+    expect(() => native.setForegroundPresentationSync(foregroundPresentationAll), unsupported);
+    await expectLater(native.registerPushAsync(pushRegisterConfig()), unsupported);
+    await expectLater(native.unregisterPushAsync(), unsupported);
+    expect(native.currentPushRegistrationSync(), isNull);
+    expect(native.pollPushMessagesSync(), isEmpty);
+    // Validation still runs first.
+    expect(() => native.deleteChannelSync('bad id'), invalid);
+    expect(() => native.setBadgeCountSync(-1), invalid);
+    await expectLater(native.registerPushAsync(pushRegisterConfig(vapidPublicKey: '')), invalid);
+    expect(invoked, 0);
+
+    final mem = InMemoryNotificationsAdapter(initialPermission: NotificationPermission.granted);
+    final web = FlutterNotificationsAdapter(platformOverride: TargetPlatform.linux, fallback: mem);
+    final host = DartNotificationsHost(adapter: web);
+    final client = NotificationsClient(host);
+    expect(client.capabilities().supportsChannels, isTrue);
+    client.upsertChannel(notificationChannel('ops', 'Ops'));
+    expect(mem.channels.single.id, 'ops');
+    client.setBadgeCount(4);
+    expect(mem.badgeCount, 4);
+    client.setForegroundPresentation(foregroundPresentationSuppressed);
+    expect(mem.foregroundPresentation.playSound, isFalse);
+    expect((await client.registerPush(pushRegisterConfig())).token, 'memory-push-token-1');
+    expect(client.currentPushRegistration(), isNotNull);
+    await client.unregisterPush();
+    expect(client.currentPushRegistration(), isNull);
+    client.scheduleOrShow(notificationRequest(
+      'mem-1',
+      'Fallback',
+      url: '/inbox',
+      actions: <NotificationAction>[notificationButton('open', 'Open')],
+    ));
+    expect(client.listDelivered(), <String>['mem-1']);
+    expect(client.listPending(), isEmpty);
+    mem.simulateClick('mem-1', actionIndex: 0);
+    final ev = client.pollEvents().single;
+    expect(ev.actionId, 'open');
+    expect(ev.url, '/inbox');
+    expect(client.pollPushMessages(), isEmpty);
+    client.deleteChannel('ops');
+    expect(mem.channels, isEmpty);
+    expect(invoked, 0);
   });
 }

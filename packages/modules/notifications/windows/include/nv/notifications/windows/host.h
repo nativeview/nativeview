@@ -24,6 +24,7 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
 
   void set_event_sink(NvDirectEventSink sink) noexcept { events_.set_event_sink(sink); }
 
+  nv::hybrid::NotificationsCapabilities capabilities(NvSurfaceToken surface) override;
   nv::hybrid::NotificationPermission checkPermission(NvSurfaceToken surface) override;
   void requestPermission(
       NvSurfaceToken surface,
@@ -33,7 +34,26 @@ class WindowsNotificationsHost final : public nv::hybrid::HybridNotificationsHos
                       const nv::hybrid::NotificationRequest& request) override;
   void cancelNotification(NvSurfaceToken surface, std::string_view id) override;
   void cancelAll(NvSurfaceToken surface) override;
+  std::vector<nv::hybrid::PendingNotificationInfo> listPending(NvSurfaceToken surface) override;
+  std::vector<std::string> listDelivered(NvSurfaceToken surface) override;
+  void upsertChannel(NvSurfaceToken surface,
+                     const nv::hybrid::NotificationChannelSpec& channel) override;
+  void deleteChannel(NvSurfaceToken surface, std::string_view channelId) override;
+  void setBadgeCount(NvSurfaceToken surface, const std::optional<uint32_t>& count) override;
+  void setForegroundPresentation(NvSurfaceToken surface,
+                                 const nv::hybrid::ForegroundPresentation& policy) override;
+  void registerPush(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const nv::hybrid::PushRegisterConfig& config,
+      std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) override;
+  void unregisterPush(NvSurfaceToken surface,
+                      uint64_t request_id,
+                      std::function<void(int32_t)> on_done) override;
+  std::optional<nv::hybrid::PushRegistration> currentPushRegistration(
+      NvSurfaceToken surface) override;
   std::vector<nv::hybrid::NotificationEventRecord> pollEvents(NvSurfaceToken surface) override;
+  std::vector<nv::hybrid::PushMessageRecord> pollPushMessages(NvSurfaceToken surface) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
  private:

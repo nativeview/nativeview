@@ -164,14 +164,31 @@ class NotificationsFlutterPluginTest {
                 "tag" to "builds",
                 "urgency" to NativeNotificationsHost.URGENCY_CRITICAL,
                 "silent" to false,
-                "actionLabels" to listOf("Open", "Dismiss"),
+                "actions" to listOf(
+                    mapOf("id" to "open", "label" to "Open", "kind" to 0, "foreground" to true),
+                    mapOf(
+                        "id" to "reply",
+                        "label" to "Reply",
+                        "kind" to 1,
+                        "destructive" to false,
+                        "inputPlaceholder" to "Message",
+                        "submitLabel" to "Send",
+                    ),
+                ),
             ),
         )
         assertTrue(showRes.successCalled)
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val shadowNm = shadowOf(nm)
         assertEquals(1, shadowNm.allNotifications.size)
-        assertEquals(2, shadowNm.allNotifications.first().actions.size)
+        val postedActions = shadowNm.allNotifications.first().actions
+        assertEquals(2, postedActions.size)
+        assertEquals("Reply", postedActions[1].title.toString())
+        assertEquals(
+            "reply",
+            shadowOf(postedActions[1].actionIntent).savedIntent
+                .getStringExtra(NotificationActionReceiver.EXTRA_ACTION_ID),
+        )
 
         // Replace same id keeps single active notification.
         assertTrue(
@@ -183,7 +200,7 @@ class NotificationsFlutterPluginTest {
                     "body" to "v2",
                     "urgency" to NativeNotificationsHost.URGENCY_LOW,
                     "silent" to true,
-                    "actionLabels" to emptyList<String>(),
+                    "actions" to emptyList<Map<String, Any?>>(),
                 ),
             ).successCalled,
         )
@@ -210,6 +227,7 @@ class NotificationsFlutterPluginTest {
             context,
             Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
                 putExtra(NotificationActionReceiver.EXTRA_ID, "build-1")
+                putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, "reply")
                 putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 1)
             },
         )
@@ -228,9 +246,11 @@ class NotificationsFlutterPluginTest {
         assertEquals(NativeNotificationsHost.EVENT_CLICKED, events[0]["kind"])
         assertEquals("build-1", events[0]["id"])
         assertEquals(1, events[0]["actionIndex"])
+        assertEquals("reply", events[0]["actionId"])
         assertEquals(NativeNotificationsHost.EVENT_DISMISSED, events[1]["kind"])
         assertEquals("build-2", events[1]["id"])
         assertNull(events[1]["actionIndex"])
+        assertFalse(events[1].containsKey("actionId"))
 
         @Suppress("UNCHECKED_CAST")
         val secondPoll = invoke("pollEvents").successValue as List<Map<String, Any?>>
@@ -295,14 +315,36 @@ class NotificationsFlutterPluginTest {
             "NV_${WireCodec.ModStatus.INVALID_ARG.code}",
             invoke("scheduleOrShow", mapOf("id" to oversizedId, "title" to "Hi")).errorCode,
         )
-        val tooManyActions = (0..NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS).map { "Act$it" }
-        assertEquals(
-            "NV_${WireCodec.ModStatus.INVALID_ARG.code}",
-            invoke(
-                "scheduleOrShow",
-                mapOf("id" to "ok", "title" to "Hi", "actionLabels" to tooManyActions),
-            ).errorCode,
+        val tooManyActions = (0..NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS).map {
+            mapOf("id" to "act-$it", "label" to "Act$it")
+        }
+        val invalidActionArgs: List<Any?> = listOf(
+            tooManyActions,
+            "not-a-list",
+            listOf("Open"),
+            listOf(mapOf("label" to "Missing id")),
+            listOf(mapOf("id" to "missing-label")),
+            listOf(mapOf("id" to "has space", "label" to "Open")),
+            listOf(mapOf("id" to "", "label" to "Open")),
+            listOf(mapOf("id" to "x".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_ID_BYTES + 1), "label" to "Open")),
+            listOf(mapOf("id" to "dup", "label" to "One"), mapOf("id" to "dup", "label" to "Two")),
+            listOf(mapOf("id" to "blank", "label" to "  \u200B ")),
+            listOf(mapOf("id" to "k", "label" to "Open", "kind" to 7)),
+            listOf(mapOf("id" to "k", "label" to "Open", "kind" to "button")),
+            listOf(mapOf("id" to "k", "label" to "Open", "destructive" to "yes")),
+            listOf(mapOf("id" to "k", "label" to "Open", "inputPlaceholder" to "Type")),
+            listOf(mapOf("id" to "k", "label" to "Open", "kind" to 1, "submitLabel" to 5)),
         )
+        for (actions in invalidActionArgs) {
+            assertEquals(
+                "invalid actions $actions must be rejected",
+                "NV_${WireCodec.ModStatus.INVALID_ARG.code}",
+                invoke(
+                    "scheduleOrShow",
+                    mapOf("id" to "ok", "title" to "Hi", "actions" to actions),
+                ).errorCode,
+            )
+        }
         assertEquals(
             "NV_${WireCodec.ModStatus.INVALID_ARG.code}",
             invoke("scheduleOrShow", mapOf("id" to "has space", "title" to "Hi")).errorCode,

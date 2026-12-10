@@ -44,7 +44,15 @@ int main() {
   dirty.body = std::string("Line1\n\tLine2\x01\xE2\x81\xA6!");
   dirty.subtitle = std::string("   \xE2\x80\x8B  "); // blank/invisible -> normalized to nullopt
   dirty.tag = std::string("group-1");
-  dirty.actionLabels = {std::string("Go\x08Now")};
+  auto make_action = [](std::string id, std::string label) {
+    NotificationAction a{};
+    a.id = std::move(id);
+    a.label = std::move(label);
+    a.kind = NotificationActionKind::Button;
+    a.foreground = true;
+    return a;
+  };
+  dirty.actions = {make_action("go", std::string("Go\x08Now"))};
   const auto sanitized = sanitize_show_request(dirty);
   assert(sanitized.title == "HiWorld");
   assert(sanitized.body == "Line1\n\tLine2!");
@@ -67,13 +75,27 @@ int main() {
   expect_invalid([&] { auto r = base_req(); r.subtitle = std::string(NV_MAX_NOTIFICATION_SUBTITLE_BYTES + 1u, 's'); (void)sanitize_show_request(r); });
   expect_invalid([&] { auto r = base_req(); r.tag = ""; (void)sanitize_show_request(r); });
   expect_invalid([&] { auto r = base_req(); r.tag = std::string(NV_MAX_NOTIFICATION_TAG_BYTES + 1u, 'g'); (void)sanitize_show_request(r); });
-  expect_invalid([&] { auto r = base_req(); r.actionLabels = std::vector<std::string>(NV_MAX_NOTIFICATION_ACTION_LABELS + 1u, "X"); (void)sanitize_show_request(r); });
-  expect_invalid([&] { auto r = base_req(); r.actionLabels = {std::string(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u, 'a')}; (void)sanitize_show_request(r); });
-  expect_invalid([&] { auto r = base_req(); r.actionLabels = {"   "}; (void)sanitize_show_request(r); });
+  expect_invalid([&] {
+    auto r = base_req();
+    for (size_t i = 0; i <= NV_MAX_NOTIFICATION_ACTIONS; ++i) {
+      r.actions.push_back(make_action("a" + std::to_string(i), "X"));
+    }
+    (void)sanitize_show_request(r);
+  });
+  expect_invalid([&] {
+    auto r = base_req();
+    r.actions = {make_action("a", std::string(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u, 'a'))};
+    (void)sanitize_show_request(r);
+  });
+  expect_invalid([&] {
+    auto r = base_req();
+    r.actions = {make_action("a", "   ")};
+    (void)sanitize_show_request(r);
+  });
 
-  std::vector<std::string> ok_labels(NV_MAX_NOTIFICATION_ACTION_LABELS, "Act");
+  std::vector<std::string> ok_labels(NV_MAX_NOTIFICATION_ACTIONS, "Act");
   auto pack = ActionSlicePack::pack(ok_labels);
-  assert(pack.count == NV_MAX_NOTIFICATION_ACTION_LABELS);
+  assert(pack.count == NV_MAX_NOTIFICATION_ACTIONS);
   assert(pack.lens[0] == 3u && pack.ptrs[0] != nullptr);
 
   // 2. PendingEventRing FIFO overflow eviction + ingress validation + Dismissed actionIndex clamping.
@@ -83,12 +105,12 @@ int main() {
     std::string id = "ev-" + std::to_string(i);
     ring.push(static_cast<uint8_t>(NotificationEventKind::Clicked),
               reinterpret_cast<const uint8_t*>(id.data()), id.size(),
-              (i % 2u == 0u) ? 0xFFFFFFFFu : (i % NV_MAX_NOTIFICATION_ACTION_LABELS), 0xFFFFFFFFu);
+              (i % 2u == 0u) ? 0xFFFFFFFFu : (i % NV_MAX_NOTIFICATION_ACTIONS), 0xFFFFFFFFu);
   }
   auto drained = ring.drain();
   assert(drained.size() == NV_MAX_NOTIFICATION_PENDING_EVENTS);
   assert(drained.front().id == "ev-5");
-  assert(drained.front().actionIndex.has_value() && *drained.front().actionIndex == (5u % NV_MAX_NOTIFICATION_ACTION_LABELS));
+  assert(drained.front().actionIndex.has_value() && *drained.front().actionIndex == (5u % NV_MAX_NOTIFICATION_ACTIONS));
   assert(drained.back().id == "ev-" + std::to_string(NV_MAX_NOTIFICATION_PENDING_EVENTS + 4u));
   assert(ring.drain().empty());
 

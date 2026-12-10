@@ -166,6 +166,7 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
       final rawKind = entry['kind'];
       final rawId = entry['id'];
       final rawActionIndex = entry['actionIndex'];
+      final rawActionId = entry['actionId'];
       if (rawKind is! int || rawId is! String) {
         throw DirectException(ModStatus.codec.code, 'pollEvents event missing valid kind or id');
       }
@@ -180,19 +181,32 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
       } on DirectException catch (e) {
         throw DirectException(ModStatus.codec.code, e.message);
       }
+      final isDismiss = kind == NotificationEventKind.dismissed;
       int? actionIndex;
       if (rawActionIndex != null) {
         if (rawActionIndex is! int ||
             rawActionIndex < 0 ||
-            rawActionIndex >= NvNotificationsPolicy.maxNotificationActionLabels) {
+            rawActionIndex >= NvNotificationsPolicy.maxNotificationActions) {
           throw DirectException(
             ModStatus.codec.code,
             'pollEvents returned invalid actionIndex $rawActionIndex',
           );
         }
-        actionIndex = kind == NotificationEventKind.clicked ? rawActionIndex : null;
+        actionIndex = isDismiss ? null : rawActionIndex;
       }
-      out.add(NotificationEventRecord(kind: kind, id: rawId, actionIndex: actionIndex));
+      String? actionId;
+      if (rawActionId != null) {
+        if (rawActionId is! String) {
+          throw DirectException(ModStatus.codec.code, 'pollEvents returned non-string actionId');
+        }
+        try {
+          validateNotificationActionId(rawActionId);
+        } on DirectException catch (e) {
+          throw DirectException(ModStatus.codec.code, e.message);
+        }
+        actionId = isDismiss ? null : rawActionId;
+      }
+      out.add(notificationEvent(kind, rawId, actionId: actionId, actionIndex: actionIndex));
     }
     return out;
   }
@@ -205,7 +219,18 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
         'tag': request.tag,
         'urgency': request.urgency.rawValue,
         'silent': request.silent,
-        'actionLabels': List<String>.of(request.actionLabels),
+        'actions': <Map<String, Object?>>[
+          for (final action in request.actions)
+            <String, Object?>{
+              'id': action.id,
+              'label': action.label,
+              'kind': action.kind.rawValue,
+              'destructive': action.destructive,
+              'foreground': action.foreground,
+              'inputPlaceholder': action.inputPlaceholder,
+              'submitLabel': action.submitLabel,
+            },
+        ],
       };
 
   /// Queries OS notification permission asynchronously and updates the synchronous cache.
@@ -286,6 +311,72 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
     );
     return completer.future;
   }
+
+  /// Native plugins (Android `NotificationManager`, Apple `UNUserNotificationCenter`) render
+  /// action buttons today; scheduling, channels, badges, and push are not yet bridged.
+  @override
+  NotificationsCapabilities capabilitiesSync() {
+    if (!_canUseChannel) {
+      return _fallback.capabilitiesSync();
+    }
+    return notificationsCapabilities(
+      supportsActionButtons: true,
+      maxActions: NvNotificationsPolicy.maxNotificationActions,
+    );
+  }
+
+  Never _notBridged(String method) => throw DirectException(
+        ModStatus.unsupported.code,
+        '$method is not bridged by the Flutter notifications plugin',
+      );
+
+  @override
+  List<PendingNotificationInfo> listPendingSync() =>
+      _canUseChannel ? _notBridged('listPending') : _fallback.listPendingSync();
+
+  @override
+  List<String> listDeliveredSync() =>
+      _canUseChannel ? _notBridged('listDelivered') : _fallback.listDeliveredSync();
+
+  @override
+  void upsertChannelSync(NotificationChannelSpec channel) => _canUseChannel
+      ? _notBridged('upsertChannel')
+      : _fallback.upsertChannelSync(sanitizeNotificationChannel(channel));
+
+  @override
+  void deleteChannelSync(String channelId) {
+    validateNotificationChannelId(channelId);
+    _canUseChannel ? _notBridged('deleteChannel') : _fallback.deleteChannelSync(channelId);
+  }
+
+  @override
+  void setBadgeCountSync(int? count) {
+    validateNotificationBadge(count);
+    _canUseChannel ? _notBridged('setBadgeCount') : _fallback.setBadgeCountSync(count);
+  }
+
+  @override
+  void setForegroundPresentationSync(ForegroundPresentation policy) => _canUseChannel
+      ? _notBridged('setForegroundPresentation')
+      : _fallback.setForegroundPresentationSync(policy);
+
+  @override
+  Future<PushRegistration> registerPushAsync(PushRegisterConfig config) async {
+    validatePushRegisterConfig(config);
+    return _canUseChannel ? _notBridged('registerPush') : _fallback.registerPushAsync(config);
+  }
+
+  @override
+  Future<void> unregisterPushAsync() async =>
+      _canUseChannel ? _notBridged('unregisterPush') : _fallback.unregisterPushAsync();
+
+  @override
+  PushRegistration? currentPushRegistrationSync() =>
+      _canUseChannel ? null : _fallback.currentPushRegistrationSync();
+
+  @override
+  List<PushMessageRecord> pollPushMessagesSync() =>
+      _canUseChannel ? const <PushMessageRecord>[] : _fallback.pollPushMessagesSync();
 
   @override
   NotificationPermission checkPermissionSync() {

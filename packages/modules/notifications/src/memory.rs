@@ -5,28 +5,43 @@ use std::sync::Mutex;
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
-    sanitize_notification_request_if_unchecked, validate_notification_id,
-    validate_notification_id_if_unchecked, PendingNotificationEventQueue,
+    sanitize_notification_channel_if_unchecked, sanitize_notification_request_if_unchecked,
+    validate_notification_channel_id_if_unchecked, validate_notification_id,
+    validate_notification_id_if_unchecked, validate_notification_reply,
+    validate_push_register_config, PendingNotificationEventQueue, PendingPushMessageQueue,
+    MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ATTACHMENTS, MAX_NOTIFICATION_PENDING_LIST,
 };
 use crate::spec::{
-    emit_notifications_clicked, emit_notifications_dismissed, NotificationEventKind,
-    NotificationEventRecord, NotificationPermission, NotificationRequest, NotificationsAsyncBackend,
-    NotificationsBackend,
+    emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
+    emit_notifications_push_token_changed, ForegroundPresentation, NotificationChannelSpec,
+    NotificationEventKind, NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationTriggerKind, NotificationsAsyncBackend, NotificationsBackend,
+    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
+    PushRegistration, PushTransportKind,
 };
 
 struct MemoryNotificationsState {
+    capabilities: NotificationsCapabilities,
     permission: NotificationPermission,
     request_permission_result: Option<NotificationPermission>,
     active: Vec<NotificationRequest>,
+    pending: Vec<NotificationRequest>,
     delivered_history: Vec<NotificationRequest>,
+    channels: Vec<NotificationChannelSpec>,
+    badge_count: Option<u32>,
+    foreground_presentation: ForegroundPresentation,
     cancelled_ids: Vec<String>,
     cancel_all_count: usize,
+    push_registration: Option<PushRegistration>,
+    next_push_registration: PushRegistration,
     events: PendingNotificationEventQueue,
+    push_messages: PendingPushMessageQueue,
     event_sink: Option<NvDirectEventSink>,
 }
 
-/// Deterministic in-memory [`NotificationsBackend`] recording delivered/cancelled notifications,
-/// permission transitions, and simulated click/dismiss events.
+/// Deterministic in-memory [`NotificationsBackend`] recording delivered/pending/cancelled
+/// notifications, channels, badge count, foreground presentation, permission transitions, remote
+/// push registrations, and simulated click/reply/dismiss/push events.
 pub struct MemoryNotifications {
     state: Mutex<MemoryNotificationsState>,
 }
@@ -42,13 +57,44 @@ impl MemoryNotifications {
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MemoryNotificationsState {
+                capabilities: NotificationsCapabilities {
+                    supports_scheduling: true,
+                    supports_repeating_schedule: true,
+                    supports_action_buttons: true,
+                    supports_inline_reply: true,
+                    supports_channels: true,
+                    supports_attachments: true,
+                    supports_app_badge: true,
+                    supports_remote_push: true,
+                    supports_silent_push: true,
+                    supports_foreground_policy: true,
+                    supports_sandboxed_portal: false,
+                    max_actions: MAX_NOTIFICATION_ACTIONS as u8,
+                    max_attachments: MAX_NOTIFICATION_ATTACHMENTS as u8,
+                    push_transport: PushTransportKind::Custom,
+                    reserved0: 0,
+                    reserved1: 0,
+                },
                 permission: NotificationPermission::NotDetermined,
                 request_permission_result: Some(NotificationPermission::Granted),
                 active: Vec::new(),
+                pending: Vec::new(),
                 delivered_history: Vec::new(),
+                channels: Vec::new(),
+                badge_count: None,
+                foreground_presentation: ForegroundPresentation::all(),
                 cancelled_ids: Vec::new(),
                 cancel_all_count: 0,
+                push_registration: None,
+                next_push_registration: PushRegistration {
+                    transport: PushTransportKind::Custom,
+                    token: "memory-push-token-1".to_owned(),
+                    web_push_p256dh: None,
+                    web_push_auth: None,
+                    sandbox: true,
+                },
                 events: PendingNotificationEventQueue::default(),
+                push_messages: PendingPushMessageQueue::default(),
                 event_sink: None,
             }),
         }
@@ -65,25 +111,54 @@ impl MemoryNotifications {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Overrides the reported [`NotificationsCapabilities`].
+    pub fn set_capabilities(&self, caps: NotificationsCapabilities) {
+        self.lock().capabilities = caps;
+    }
+
     /// Sets the current [`NotificationPermission`] returned by `check_permission`.
     pub fn set_permission(&self, permission: NotificationPermission) {
         self.lock().permission = permission;
     }
 
-    /// Configures the [`NotificationPermission`] that `request_permission` transitions to when called.
-    /// Passing `None` causes `request_permission` to keep the current permission state.
+    /// Configures the [`NotificationPermission`] that `request_permission` transitions to.
     pub fn set_request_permission_result(&self, next: Option<NotificationPermission>) {
         self.lock().request_permission_result = next;
     }
 
-    /// Binds or clears a Direct-FFI push event sink notified whenever simulated clicks/dismissals occur.
+    /// Configures the [`PushRegistration`] returned by `register_push`.
+    pub fn set_next_push_registration(&self, registration: PushRegistration) {
+        self.lock().next_push_registration = registration;
+    }
+
+    /// Binds or clears a Direct-FFI push event sink notified on click/reply/dismiss/push events.
     pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         self.lock().event_sink = sink;
     }
 
-    /// Returns a snapshot of currently active (undismissed, uncancelled) notifications.
+    /// Returns a snapshot of currently delivered (undismissed, uncancelled) notifications.
     pub fn active_notifications(&self) -> Vec<NotificationRequest> {
         self.lock().active.clone()
+    }
+
+    /// Returns a snapshot of currently scheduled pending notifications.
+    pub fn pending_notifications(&self) -> Vec<NotificationRequest> {
+        self.lock().pending.clone()
+    }
+
+    /// Returns a snapshot of registered custom channels.
+    pub fn channels(&self) -> Vec<NotificationChannelSpec> {
+        self.lock().channels.clone()
+    }
+
+    /// Returns the current application badge count.
+    pub fn badge_count(&self) -> Option<u32> {
+        self.lock().badge_count
+    }
+
+    /// Returns the current foreground presentation policy.
+    pub fn foreground_presentation(&self) -> ForegroundPresentation {
+        self.lock().foreground_presentation
     }
 
     /// Returns the full chronological history of delivered notifications.
@@ -91,7 +166,7 @@ impl MemoryNotifications {
         self.lock().delivered_history.clone()
     }
 
-    /// Returns the list of IDs passed to `cancel`.
+    /// Returns the list of IDs passed to `cancel_notification`.
     pub fn cancelled_ids(&self) -> Vec<String> {
         self.lock().cancelled_ids.clone()
     }
@@ -101,8 +176,7 @@ impl MemoryNotifications {
         self.lock().cancel_all_count
     }
 
-    /// Clears recorded delivery and cancellation history while leaving active notifications and
-    /// queued events untouched (prevents unbounded growth in long-running loops and benchmarks).
+    /// Clears recorded delivery and cancellation history while leaving active/pending state untouched.
     pub fn clear_history(&self) {
         let mut st = self.lock();
         st.delivered_history.clear();
@@ -110,33 +184,110 @@ impl MemoryNotifications {
         st.cancel_all_count = 0;
     }
 
-    /// Simulates a user clicking notification `id` (optionally clicking action button `action_index`).
-    ///
-    /// Removes `id` from `active`, appends the event to the poll queue, and emits a Direct-FFI
-    /// `clicked` push event if an event sink is bound.
+    /// Simulates a scheduled pending notification firing and moving to `active`.
+    pub fn simulate_fire_pending(&self, id: &str) -> Result<bool, NvModStatus> {
+        let valid = validate_notification_id(id)?;
+        let mut st = self.lock();
+        let Some(pos) = st.pending.iter().position(|n| n.id == valid) else {
+            return Ok(false);
+        };
+        let req = if st.pending[pos]
+            .trigger
+            .as_ref()
+            .is_some_and(|t| t.repeats)
+        {
+            st.pending[pos].clone()
+        } else {
+            st.pending.remove(pos)
+        };
+        if let Some(slot) = st.active.iter_mut().find(|n| n.id == req.id) {
+            *slot = req.clone();
+        } else {
+            st.active.push(req.clone());
+        }
+        st.delivered_history.push(req);
+        Ok(true)
+    }
+
+    /// Simulates a user clicking notification `id` (optionally activating `action_index`).
     pub fn simulate_click(
         &self,
         id: &str,
         action_index: Option<u32>,
     ) -> Result<(), NvModStatus> {
         let valid_id = validate_notification_id(id)?;
-        let sink = {
+        let (record, sink) = {
             let mut st = self.lock();
-            st.active.retain(|n| n.id != valid_id);
-            st.events
-                .push_event(NotificationEventKind::Clicked, valid_id, action_index)?;
-            st.event_sink
+            let matched = st
+                .active
+                .iter()
+                .position(|n| n.id == valid_id)
+                .map(|pos| st.active.remove(pos));
+            let action_id = matched.as_ref().and_then(|req| {
+                action_index.and_then(|idx| req.actions.get(idx as usize).map(|a| a.id.clone()))
+            });
+            let url = matched.as_ref().and_then(|req| req.url.clone());
+            let data = matched.map(|req| req.data).unwrap_or_default();
+            let rec = NotificationEventRecord {
+                kind: NotificationEventKind::Clicked,
+                id: valid_id.to_owned(),
+                action_id,
+                action_index,
+                reply_text: None,
+                url,
+                data,
+                is_remote: false,
+            };
+            st.events.push_record(rec.clone())?;
+            (rec, st.event_sink)
         };
         if let Some(sink) = sink {
-            let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, valid_id, action_index);
+            let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
+        }
+        Ok(())
+    }
+
+    /// Simulates a user submitting an inline text reply on notification `id`.
+    pub fn simulate_reply(
+        &self,
+        id: &str,
+        action_index: u32,
+        reply_text: &str,
+    ) -> Result<(), NvModStatus> {
+        let valid_id = validate_notification_id(id)?;
+        validate_notification_reply(reply_text)?;
+        let (record, sink) = {
+            let mut st = self.lock();
+            let matched = st
+                .active
+                .iter()
+                .position(|n| n.id == valid_id)
+                .map(|pos| st.active.remove(pos));
+            let action_id = matched
+                .as_ref()
+                .and_then(|req| req.actions.get(action_index as usize).map(|a| a.id.clone()));
+            let url = matched.as_ref().and_then(|req| req.url.clone());
+            let data = matched.map(|req| req.data).unwrap_or_default();
+            let rec = NotificationEventRecord {
+                kind: NotificationEventKind::Replied,
+                id: valid_id.to_owned(),
+                action_id,
+                action_index: Some(action_index),
+                reply_text: Some(reply_text.to_owned()),
+                url,
+                data,
+                is_remote: false,
+            };
+            st.events.push_record(rec.clone())?;
+            (rec, st.event_sink)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
         }
         Ok(())
     }
 
     /// Simulates a user dismissing notification `id`.
-    ///
-    /// Removes `id` from `active`, appends the event to the poll queue, and emits a Direct-FFI
-    /// `dismissed` push event if an event sink is bound.
     pub fn simulate_dismiss(&self, id: &str) -> Result<(), NvModStatus> {
         let valid_id = validate_notification_id(id)?;
         let sink = {
@@ -151,9 +302,55 @@ impl MemoryNotifications {
         }
         Ok(())
     }
+
+    /// Simulates a remote push token rotation, updating the cached registration and emitting
+    /// `push_token_changed`.
+    pub fn simulate_push_token_rotation(&self, registration: PushRegistration) {
+        let sink = {
+            let mut st = self.lock();
+            st.push_registration = Some(registration.clone());
+            st.event_sink
+        };
+        if let Some(sink) = sink {
+            let _ = emit_notifications_push_token_changed(sink, SurfaceToken::NULL, registration);
+        }
+    }
+
+    /// Simulates an inbound remote push message (foreground or silent background).
+    pub fn simulate_push_received(&self, msg: PushMessageRecord) -> Result<(), NvModStatus> {
+        let sink = {
+            let mut st = self.lock();
+            st.push_messages.push_message(msg.clone())?;
+            st.event_sink
+        };
+        if let Some(sink) = sink {
+            let _ = emit_notifications_push_received(sink, SurfaceToken::NULL, msg);
+        }
+        Ok(())
+    }
+}
+
+fn is_scheduled_trigger(req: &NotificationRequest) -> bool {
+    req.trigger
+        .as_ref()
+        .is_some_and(|t| t.kind != NotificationTriggerKind::Immediate)
+}
+
+fn estimate_next_fire_ms(req: &NotificationRequest) -> Option<i64> {
+    let trigger = req.trigger.as_ref()?;
+    match trigger.kind {
+        NotificationTriggerKind::Immediate => None,
+        NotificationTriggerKind::UnixTimestampMs => Some(trigger.value_i64),
+        NotificationTriggerKind::DelaySeconds => Some(trigger.value_i64.saturating_mul(1_000)),
+        NotificationTriggerKind::CalendarDaily | NotificationTriggerKind::CalendarWeekly => None,
+    }
 }
 
 impl NotificationsBackend for MemoryNotifications {
+    fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
+        Ok(self.lock().capabilities)
+    }
+
     fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
         Ok(self.lock().permission)
     }
@@ -164,12 +361,28 @@ impl NotificationsBackend for MemoryNotifications {
         if st.permission == NotificationPermission::Denied {
             return Err(NvModStatus::PermissionDenied);
         }
-        if let Some(slot) = st.active.iter_mut().find(|n| n.id == clean.id) {
-            *slot = clean.clone();
-        } else {
-            st.active.push(clean.clone());
+        if let Some(badge) = clean.badge {
+            st.badge_count = (badge > 0).then_some(badge);
         }
-        st.delivered_history.push(clean);
+        if is_scheduled_trigger(&clean) {
+            st.active.retain(|n| n.id != clean.id);
+            if let Some(slot) = st.pending.iter_mut().find(|n| n.id == clean.id) {
+                *slot = clean;
+            } else {
+                if st.pending.len() >= MAX_NOTIFICATION_PENDING_LIST {
+                    let _ = st.pending.remove(0);
+                }
+                st.pending.push(clean);
+            }
+        } else {
+            st.pending.retain(|n| n.id != clean.id);
+            if let Some(slot) = st.active.iter_mut().find(|n| n.id == clean.id) {
+                *slot = clean.clone();
+            } else {
+                st.active.push(clean.clone());
+            }
+            st.delivered_history.push(clean);
+        }
         Ok(())
     }
 
@@ -177,6 +390,7 @@ impl NotificationsBackend for MemoryNotifications {
         let valid = validate_notification_id_if_unchecked(id)?;
         let mut st = self.lock();
         st.active.retain(|n| n.id != valid);
+        st.pending.retain(|n| n.id != valid);
         st.cancelled_ids.push(valid.to_owned());
         Ok(())
     }
@@ -184,12 +398,70 @@ impl NotificationsBackend for MemoryNotifications {
     fn cancel_all(&self) -> Result<(), NvModStatus> {
         let mut st = self.lock();
         st.active.clear();
+        st.pending.clear();
         st.cancel_all_count += 1;
         Ok(())
     }
 
+    fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
+        let st = self.lock();
+        Ok(st
+            .pending
+            .iter()
+            .map(|req| PendingNotificationInfo {
+                id: req.id.clone(),
+                title: req.title.clone(),
+                channel_id: req.channel_id.clone(),
+                next_fire_unix_ms: estimate_next_fire_ms(req),
+                repeats: req.trigger.as_ref().is_some_and(|t| t.repeats),
+            })
+            .collect())
+    }
+
+    fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
+        Ok(self.lock().active.iter().map(|n| n.id.clone()).collect())
+    }
+
+    fn upsert_channel(&self, channel: NotificationChannelSpec) -> Result<(), NvModStatus> {
+        let clean = sanitize_notification_channel_if_unchecked(channel)?;
+        let mut st = self.lock();
+        if let Some(existing) = st.channels.iter_mut().find(|c| c.id == clean.id) {
+            *existing = clean;
+        } else {
+            st.channels.push(clean);
+        }
+        Ok(())
+    }
+
+    fn delete_channel(&self, channel_id: &str) -> Result<(), NvModStatus> {
+        let valid = validate_notification_channel_id_if_unchecked(channel_id)?;
+        self.lock().channels.retain(|c| c.id != valid);
+        Ok(())
+    }
+
+    fn set_badge_count(&self, count: Option<u32>) -> Result<(), NvModStatus> {
+        self.lock().badge_count = count.filter(|&c| c > 0);
+        Ok(())
+    }
+
+    fn set_foreground_presentation(
+        &self,
+        policy: ForegroundPresentation,
+    ) -> Result<(), NvModStatus> {
+        self.lock().foreground_presentation = policy;
+        Ok(())
+    }
+
+    fn current_push_registration(&self) -> Result<Option<PushRegistration>, NvModStatus> {
+        Ok(self.lock().push_registration.clone())
+    }
+
     fn poll_events(&self) -> Result<Vec<NotificationEventRecord>, NvModStatus> {
         Ok(self.lock().events.drain_all())
+    }
+
+    fn poll_push_messages(&self) -> Result<Vec<PushMessageRecord>, NvModStatus> {
+        Ok(self.lock().push_messages.drain_all())
     }
 }
 
@@ -206,6 +478,37 @@ impl NotificationsAsyncBackend for MemoryNotifications {
             st.permission
         };
         on_done(Ok(next));
+        None
+    }
+
+    fn register_push(
+        &self,
+        config: PushRegisterConfig,
+        on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        if let Err(err) = validate_push_register_config(&config) {
+            on_done(Err(err));
+            return None;
+        }
+        let (reg, sink) = {
+            let mut st = self.lock();
+            let reg = st.next_push_registration.clone();
+            st.push_registration = Some(reg.clone());
+            (reg, st.event_sink)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_notifications_push_token_changed(sink, SurfaceToken::NULL, reg.clone());
+        }
+        on_done(Ok(reg));
+        None
+    }
+
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        self.lock().push_registration = None;
+        on_done(Ok(()));
         None
     }
 }

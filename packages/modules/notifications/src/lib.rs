@@ -1,60 +1,87 @@
 //! Cross-platform native OS notifications capability module (`SLOT_NOTIFICATIONS`).
 //!
 //! Provides a single Direct-FFI specification ([`spec`]), shared validation and control-character
-//! sanitization ([`contract`]), deterministic [`MemoryNotifications`] for headless tests, and
-//! opt-in native OS backends behind the `native` Cargo feature:
+//! sanitization ([`contract`]), fluent request builders ([`builder`]), deterministic
+//! [`MemoryNotifications`] for headless tests, and opt-in native OS backends behind the `native`
+//! Cargo feature:
 //!
-//! - **macOS / iOS**: `UNUserNotificationCenter` (`UserNotifications.framework`) with automatic
-//!   detection of unbundled/headless executables so test binaries never abort on Objective-C
-//!   exceptions.
-//! - **Linux**: Pure-C11 `org.freedesktop.Notifications` D-Bus client over `GIO` (`GDBusConnection`,
-//!   zero `libnotify`, zero GTK3).
-//! - **Windows**: Pure-C11 Win32 `Shell_NotifyIconW` (`NIF_INFO`) over a hidden message window
-//!   (works for unpackaged desktop executables without requiring MSIX package identity).
-//! - **Android**: Pure `NotificationManager` / `NotificationChannel` Java host (zero AndroidX).
-//! - **Web**: Browser `Notification` Web API leaf (`nativeview-notifications-web`).
+//! - **macOS / iOS**: `UNUserNotificationCenter` (`UserNotifications.framework`) + standalone
+//!   `NativeViewNotificationsExtensionApple` iOS Notification Service Extension (NSE).
+//! - **Linux**: Pure-C11 `org.freedesktop.Notifications` + `org.freedesktop.portal.Notification`
+//!   v2 D-Bus client over `GIO` (zero `libnotify`, zero GTK3).
+//! - **Windows**: WinRT `ToastNotificationManager` + `Shell_NotifyIconW` fallback.
+//! - **Android**: Pure `NotificationManager` / `NotificationChannel` / `AlarmManager` / `RemoteInput`
+//!   Java host (zero AndroidX, zero Firebase) with opt-in `android-fcm` adapter.
+//! - **Web**: Browser `ServiceWorkerRegistration.showNotification()` + Web Push (`PushManager`) +
+//!   `Notification` Web API leaf (`nativeview-notifications-web`).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
-/// Generated Direct-FFI hybrid specification for native notifications.
-pub mod spec;
-/// Shared notification validation policy, sanitization helpers, and bounded event queue.
+/// Ergonomic builders and constructors for notification requests, triggers, actions, and channels.
+pub mod builder;
+/// Shared notification validation policy (`NOTIFICATIONS_POLICY`) and Direct-FFI contract.
 pub mod contract;
 mod memory;
-/// Native OS notification backends (Apple, Linux GIO D-Bus, Windows Win32).
+/// Native OS notification backends (Apple, Linux GIO D-Bus, Windows).
 #[cfg(feature = "native")]
 pub mod native;
+/// Bounded FIFO queues for notification interaction events and remote push messages.
+pub mod queues;
+/// Generated Direct-FFI hybrid specification for native notifications.
+pub mod spec;
+/// Zero-allocation validation and control-character sanitization helpers.
+pub mod validate;
 
 pub use contract::{
-    is_in_notifications_contract_scope, sanitize_body, sanitize_notification_request,
-    sanitize_notification_request_if_unchecked, sanitize_single_line, validate_notification_id,
-    validate_notification_id_if_unchecked, validate_notification_id_utf8,
-    validate_notification_request, validate_notification_tag, NotificationsRules,
-    PendingNotificationEventQueue, MAX_NOTIFICATION_ACTION_LABELS,
-    MAX_NOTIFICATION_ACTION_LABEL_BYTES, MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_ID_BYTES,
-    MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES,
-    MAX_NOTIFICATION_TITLE_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY,
+    data_entry, is_in_notifications_contract_scope, sanitize_body, sanitize_notification_channel,
+    sanitize_notification_channel_if_unchecked, sanitize_notification_request,
+    sanitize_notification_request_if_unchecked, sanitize_single_line,
+    validate_notification_action, validate_notification_action_id,
+    validate_notification_attachment, validate_notification_channel,
+    validate_notification_channel_id, validate_notification_channel_id_if_unchecked,
+    validate_notification_data, validate_notification_id, validate_notification_id_if_unchecked,
+    validate_notification_id_utf8, validate_notification_reply, validate_notification_request,
+    validate_notification_tag, validate_notification_trigger, validate_notification_url,
+    validate_push_register_config, NotificationsRules, PendingNotificationEventQueue,
+    PendingPushMessageQueue, MAX_NOTIFICATION_ACTIONS, MAX_NOTIFICATION_ACTION_ID_BYTES,
+    MAX_NOTIFICATION_ACTION_LABEL_BYTES, MAX_NOTIFICATION_ATTACHMENTS,
+    MAX_NOTIFICATION_ATTACHMENT_URI_BYTES, MAX_NOTIFICATION_BODY_BYTES,
+    MAX_NOTIFICATION_CHANNEL_DESC_BYTES, MAX_NOTIFICATION_CHANNEL_ID_BYTES,
+    MAX_NOTIFICATION_CHANNEL_NAME_BYTES, MAX_NOTIFICATION_DATA_ENTRIES,
+    MAX_NOTIFICATION_DATA_KEY_BYTES, MAX_NOTIFICATION_DATA_VALUE_BYTES,
+    MAX_NOTIFICATION_ID_BYTES, MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_PENDING_LIST,
+    MAX_NOTIFICATION_PUSH_TOKEN_BYTES, MAX_NOTIFICATION_REPLY_BYTES,
+    MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES, MAX_NOTIFICATION_TITLE_BYTES,
+    MAX_NOTIFICATION_URL_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY,
 };
 pub use memory::MemoryNotifications;
 #[cfg(feature = "native")]
 pub use native::NativeNotifications;
 pub use spec::{
     box_notifications_host_ops, decode_notifications_clicked, decode_notifications_dismissed,
-    emit_notifications_clicked, emit_notifications_dismissed, DirectNotificationsClient,
-    NotificationEventKind, NotificationEventRecord, NotificationPermission, NotificationRequest,
+    decode_notifications_push_received, decode_notifications_push_token_changed,
+    emit_notifications_clicked, emit_notifications_dismissed, emit_notifications_push_received,
+    emit_notifications_push_token_changed, DirectNotificationsClient, ForegroundPresentation,
+    NotificationAction, NotificationActionKind, NotificationAttachment, NotificationAttachmentKind,
+    NotificationChannelSpec, NotificationDataEntry, NotificationEventKind, NotificationEventRecord,
+    NotificationPermission, NotificationRequest, NotificationTrigger, NotificationTriggerKind,
     NotificationUrgency, NotificationsAsyncBackend, NotificationsBackend,
-    NotificationsClickedEvent, NotificationsContract, NotificationsDismissedEvent,
-    NotificationsProvider, NotificationsService, NvModNotificationsHostOps,
-    NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+    NotificationsCapabilities, NotificationsClickedEvent, NotificationsContract,
+    NotificationsDismissedEvent, NotificationsProvider, NotificationsPushReceivedEvent,
+    NotificationsPushTokenChangedEvent, NotificationsService, NvModNotificationsHostOps,
+    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
+    PushTransportKind, NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID,
 };
 
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_NOTIFICATIONS};
 
+/// Wire method ID for [`NotificationsBackend::capabilities`].
+pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_CAPABILITIES;
 /// Wire method ID for [`NotificationsBackend::check_permission`].
 pub const METHOD_CHECK_PERMISSION: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_CHECK_PERMISSION;
-/// Wire method ID for [`NotificationsBackend::request_permission`].
+/// Wire method ID for [`NotificationsAsyncBackend::request_permission`].
 pub const METHOD_REQUEST_PERMISSION: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_REQUEST_PERMISSION;
 /// Wire method ID for [`NotificationsBackend::schedule_or_show`].
 pub const METHOD_SCHEDULE_OR_SHOW: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_SCHEDULE_OR_SHOW;
@@ -62,29 +89,84 @@ pub const METHOD_SCHEDULE_OR_SHOW: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_SCHED
 pub const METHOD_CANCEL_NOTIFICATION: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_CANCEL_NOTIFICATION;
 /// Wire method ID for [`NotificationsBackend::cancel_all`].
 pub const METHOD_CANCEL_ALL: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_CANCEL_ALL;
+/// Wire method ID for [`NotificationsBackend::list_pending`].
+pub const METHOD_LIST_PENDING: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_LIST_PENDING;
+/// Wire method ID for [`NotificationsBackend::list_delivered`].
+pub const METHOD_LIST_DELIVERED: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_LIST_DELIVERED;
+/// Wire method ID for [`NotificationsBackend::upsert_channel`].
+pub const METHOD_UPSERT_CHANNEL: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_UPSERT_CHANNEL;
+/// Wire method ID for [`NotificationsBackend::delete_channel`].
+pub const METHOD_DELETE_CHANNEL: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_DELETE_CHANNEL;
+/// Wire method ID for [`NotificationsBackend::set_badge_count`].
+pub const METHOD_SET_BADGE_COUNT: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_SET_BADGE_COUNT;
+/// Wire method ID for [`NotificationsBackend::set_foreground_presentation`].
+pub const METHOD_SET_FOREGROUND_PRESENTATION: u32 =
+    spec::NV_MOD_NOTIFICATIONS_METHOD_SET_FOREGROUND_PRESENTATION;
+/// Wire method ID for [`NotificationsAsyncBackend::register_push`].
+pub const METHOD_REGISTER_PUSH: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_REGISTER_PUSH;
+/// Wire method ID for [`NotificationsAsyncBackend::unregister_push`].
+pub const METHOD_UNREGISTER_PUSH: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_UNREGISTER_PUSH;
+/// Wire method ID for [`NotificationsBackend::current_push_registration`].
+pub const METHOD_CURRENT_PUSH_REGISTRATION: u32 =
+    spec::NV_MOD_NOTIFICATIONS_METHOD_CURRENT_PUSH_REGISTRATION;
 /// Wire method ID for [`NotificationsBackend::poll_events`].
 pub const METHOD_POLL_EVENTS: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_POLL_EVENTS;
+/// Wire method ID for [`NotificationsBackend::poll_push_messages`].
+pub const METHOD_POLL_PUSH_MESSAGES: u32 = spec::NV_MOD_NOTIFICATIONS_METHOD_POLL_PUSH_MESSAGES;
 
-/// Push event ID for user click/action activation.
+/// Push event ID for user click/action/reply activation.
 pub const EVENT_CLICKED: u32 = spec::NV_MOD_NOTIFICATIONS_EVENT_CLICKED;
 /// Push event ID for user dismissal.
 pub const EVENT_DISMISSED: u32 = spec::NV_MOD_NOTIFICATIONS_EVENT_DISMISSED;
+/// Retained push event ID for remote push device-token registration or rotation.
+pub const EVENT_PUSH_TOKEN_CHANGED: u32 = spec::NV_MOD_NOTIFICATIONS_EVENT_PUSH_TOKEN_CHANGED;
+/// Push event ID for inbound foreground or silent background remote push payloads.
+pub const EVENT_PUSH_RECEIVED: u32 = spec::NV_MOD_NOTIFICATIONS_EVENT_PUSH_RECEIVED;
 
-/// Ergonomic Rust representation of a notification interaction event.
+/// Ergonomic Rust representation of a notification interaction or remote push event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationEvent {
-    /// The user clicked the notification body (`action_index = None`) or an action button (`Some(idx)`).
+    /// The user clicked the notification body (`action_id = None`) or an action button.
     Clicked {
         /// Deterministic notification identifier.
         id: String,
+        /// Action identifier when an action button was activated.
+        action_id: Option<String>,
         /// Zero-based action button index, or `None` for body clicks.
         action_index: Option<u32>,
+        /// Deep-link URI attached to the notification, if any.
+        url: Option<String>,
+        /// Application key-value metadata attached to the notification.
+        data: Vec<NotificationDataEntry>,
+        /// `true` when the notification originated from a remote push payload.
+        is_remote: bool,
     },
     /// The user dismissed or closed the notification.
     Dismissed {
         /// Deterministic notification identifier.
         id: String,
     },
+    /// The user submitted an inline text reply from a notification action.
+    Replied {
+        /// Deterministic notification identifier.
+        id: String,
+        /// Action identifier of the text-input action.
+        action_id: Option<String>,
+        /// Zero-based index into `actions`.
+        action_index: Option<u32>,
+        /// Sanitized reply text submitted by the user.
+        reply_text: String,
+        /// Deep-link URI attached to the notification, if any.
+        url: Option<String>,
+        /// Application key-value metadata attached to the notification.
+        data: Vec<NotificationDataEntry>,
+        /// `true` when the notification originated from a remote push payload.
+        is_remote: bool,
+    },
+    /// The device's remote push token was registered or rotated.
+    PushTokenChanged(PushRegistration),
+    /// A foreground or silent background remote push payload was received.
+    PushReceived(PushMessageRecord),
 }
 
 impl From<NotificationEventRecord> for NotificationEvent {
@@ -93,27 +175,76 @@ impl From<NotificationEventRecord> for NotificationEvent {
         match record.kind {
             NotificationEventKind::Clicked => Self::Clicked {
                 id: record.id,
+                action_id: record.action_id,
                 action_index: record.action_index,
+                url: record.url,
+                data: record.data,
+                is_remote: record.is_remote,
             },
             NotificationEventKind::Dismissed => Self::Dismissed { id: record.id },
+            NotificationEventKind::Replied => Self::Replied {
+                id: record.id,
+                action_id: record.action_id,
+                action_index: record.action_index,
+                reply_text: record.reply_text.unwrap_or_default(),
+                url: record.url,
+                data: record.data,
+                is_remote: record.is_remote,
+            },
         }
     }
 }
 
-impl From<NotificationEvent> for NotificationEventRecord {
+impl From<NotificationEvent> for Option<NotificationEventRecord> {
     #[inline]
     fn from(event: NotificationEvent) -> Self {
         match event {
-            NotificationEvent::Clicked { id, action_index } => Self {
+            NotificationEvent::Clicked {
+                id,
+                action_id,
+                action_index,
+                url,
+                data,
+                is_remote,
+            } => Some(NotificationEventRecord {
                 kind: NotificationEventKind::Clicked,
                 id,
+                action_id,
                 action_index,
-            },
-            NotificationEvent::Dismissed { id } => Self {
+                reply_text: None,
+                url,
+                data,
+                is_remote,
+            }),
+            NotificationEvent::Dismissed { id } => Some(NotificationEventRecord {
                 kind: NotificationEventKind::Dismissed,
                 id,
+                action_id: None,
                 action_index: None,
-            },
+                reply_text: None,
+                url: None,
+                data: Vec::new(),
+                is_remote: false,
+            }),
+            NotificationEvent::Replied {
+                id,
+                action_id,
+                action_index,
+                reply_text,
+                url,
+                data,
+                is_remote,
+            } => Some(NotificationEventRecord {
+                kind: NotificationEventKind::Replied,
+                id,
+                action_id,
+                action_index,
+                reply_text: Some(reply_text),
+                url,
+                data,
+                is_remote,
+            }),
+            NotificationEvent::PushTokenChanged(_) | NotificationEvent::PushReceived(_) => None,
         }
     }
 }
@@ -125,13 +256,16 @@ impl NotificationEvent {
         match event_id {
             EVENT_CLICKED => decode_notifications_clicked(payload)
                 .ok()
-                .map(|ev| Self::Clicked {
-                    id: ev.id,
-                    action_index: ev.action_index,
-                }),
+                .map(|ev| Self::from(ev.event)),
             EVENT_DISMISSED => decode_notifications_dismissed(payload)
                 .ok()
                 .map(|ev| Self::Dismissed { id: ev.id }),
+            EVENT_PUSH_TOKEN_CHANGED => decode_notifications_push_token_changed(payload)
+                .ok()
+                .map(|ev| Self::PushTokenChanged(ev.registration)),
+            EVENT_PUSH_RECEIVED => decode_notifications_push_received(payload)
+                .ok()
+                .map(|ev| Self::PushReceived(ev.message)),
             _ => None,
         }
     }

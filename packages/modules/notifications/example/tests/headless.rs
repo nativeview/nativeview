@@ -11,9 +11,11 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
 use nativeview_engine::{AppFrame, RuntimeApp, StoreBackend, Viewport};
 use nativeview_notifications::{
-    box_notifications_host_ops, MemoryNotifications, NotificationEventRecord,
-    NotificationPermission, NotificationRequest, NotificationUrgency, NotificationsAsyncBackend,
-    NotificationsBackend,
+    box_notifications_host_ops, ForegroundPresentation, MemoryNotifications,
+    NotificationChannelSpec, NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationUrgency, NotificationsAsyncBackend, NotificationsBackend,
+    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
+    PushRegistration,
 };
 use nativeview_notifications_showcase::create_notifications_surface;
 use nativeview_notifications_showcase::state::NOTIFICATION_PRESETS;
@@ -24,6 +26,10 @@ use nativeview_tables::TestIdExt;
 struct DeniedNotifications;
 
 impl NotificationsBackend for DeniedNotifications {
+    fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
+        Ok(NotificationsCapabilities::default())
+    }
+
     fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
         Ok(NotificationPermission::Denied)
     }
@@ -40,7 +46,42 @@ impl NotificationsBackend for DeniedNotifications {
         Err(NvModStatus::PermissionDenied)
     }
 
+    fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn upsert_channel(&self, _channel: NotificationChannelSpec) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn delete_channel(&self, _channel_id: &str) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn set_badge_count(&self, _count: Option<u32>) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn set_foreground_presentation(
+        &self,
+        _policy: ForegroundPresentation,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn current_push_registration(&self) -> Result<Option<PushRegistration>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
     fn poll_events(&self) -> Result<Vec<NotificationEventRecord>, NvModStatus> {
+        Err(NvModStatus::PermissionDenied)
+    }
+
+    fn poll_push_messages(&self) -> Result<Vec<PushMessageRecord>, NvModStatus> {
         Err(NvModStatus::PermissionDenied)
     }
 }
@@ -49,6 +90,23 @@ impl NotificationsAsyncBackend for DeniedNotifications {
     fn request_permission(
         &self,
         on_done: Box<dyn FnOnce(Result<NotificationPermission, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::PermissionDenied));
+        None
+    }
+
+    fn register_push(
+        &self,
+        _config: PushRegisterConfig,
+        on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::PermissionDenied));
+        None
+    }
+
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
         on_done(Err(NvModStatus::PermissionDenied));
         None
@@ -221,7 +279,9 @@ fn permissions_presets_cancellations_and_polled_events_roundtrip() {
     assert_eq!(active.len(), 4);
     assert_eq!(active[1].urgency, NotificationUrgency::Critical);
     assert!(active[2].silent);
-    assert_eq!(active[3].action_labels, vec!["Reply", "Mark Read"]);
+    let actions: Vec<(&str, &str)> =
+        active[3].actions.iter().map(|a| (a.id.as_str(), a.label.as_str())).collect();
+    assert_eq!(actions, vec![("reply", "Reply"), ("mark-read", "Mark Read")]);
     assert_eq!(h.text_of("badge-active-count"), "Active: 4");
     assert_eq!(
         h.text_of("notifications-delivered-readout"),

@@ -256,7 +256,7 @@ static inline int nv_notif_validate_show_fields(
   if (tag != NULL || tag_len > 0u) {
     if (!nv_notif_validate_tag(tag, tag_len)) return 0;
   }
-  if (action_count > (size_t)NV_MAX_NOTIFICATION_ACTION_LABELS) return 0;
+  if (action_count > (size_t)NV_MAX_NOTIFICATION_ACTIONS) return 0;
   if (action_count > 0u && (action_ptrs != NULL || action_lens != NULL)) {
     if (action_ptrs == NULL || action_lens == NULL) return 0;
     for (size_t i = 0u; i < action_count; ++i) {

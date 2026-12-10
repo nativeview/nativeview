@@ -29,8 +29,9 @@ use nativeview_haptics::{
     NotificationHaptic,
 };
 use nativeview_notifications::{
-    DirectNotificationsClient, MemoryNotifications, NotificationEventKind, NotificationPermission,
-    NotificationRequest, NotificationUrgency, NotificationsBackend, NotificationsService,
+    DirectNotificationsClient, MemoryNotifications, NotificationAction, NotificationEventKind,
+    NotificationPermission, NotificationRequest, NotificationUrgency, NotificationsBackend,
+    NotificationsService,
 };
 use nativeview_host_services::{
     FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError, ServiceSlots,
@@ -228,16 +229,14 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
         NotificationPermission::Granted
     );
     notifications
-        .schedule_or_show(NotificationRequest {
-            id: "skia-test-1".into(),
-            title: "Build Complete".into(),
-            body: "All checks green".into(),
-            subtitle: Some("Skia".into()),
-            tag: Some("ci".into()),
-            urgency: NotificationUrgency::Normal,
-            silent: false,
-            action_labels: vec!["Open".into()],
-        })
+        .schedule_or_show(
+            NotificationRequest::new("skia-test-1", "Build Complete")
+                .body("All checks green")
+                .subtitle("Skia")
+                .tag("ci")
+                .urgency(NotificationUrgency::Normal)
+                .action(NotificationAction::button("open", "Open")),
+        )
         .unwrap();
     assert_eq!(handles.notifications.active_notifications().len(), 1);
     handles.notifications.simulate_click("skia-test-1", Some(0)).unwrap();

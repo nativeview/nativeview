@@ -68,15 +68,29 @@ void main() {
     // 2. Send notification using form defaults (includes 2 action buttons).
     await _scrollAndTap(tester, find.byKey(const Key('btn-send')));
     expect(active['notif-1']?['title'], 'Build Finished');
-    expect(active['notif-1']?['actionLabels'], <String>['Open', 'Dismiss']);
+    expect(_actionField(active['notif-1'], 'id'), <Object?>['open', 'dismiss']);
+    expect(_actionField(active['notif-1'], 'label'), <Object?>['Open', 'Dismiss']);
+    expect(_actionField(active['notif-1'], 'foreground'), <Object?>[true, false]);
     expect(find.text('Active: 1'), findsOneWidget);
     // In Native Plugin mode, synthetic Click/Dismiss simulation buttons are not shown.
     expect(find.byKey(const Key('sim-click-notif-1')), findsNothing);
     expect(find.byKey(const Key('sim-dismiss-notif-1')), findsNothing);
 
-    // 3. Post multi-action preset (4 actions = NvNotificationsPolicy.maxNotificationActionLabels).
+    // 3. Post multi-action preset (4 actions = NvNotificationsPolicy.maxNotificationActions).
     await _scrollAndTap(tester, find.byKey(const Key('preset-actions')));
-    expect(active['notif-actions']?['actionLabels'], <String>['Reply', 'Approve', 'Open Diff', 'Mute']);
+    expect(_actionField(active['notif-actions'], 'label'), <Object?>['Reply', 'Approve', 'Open Diff', 'Mute']);
+    expect(_actionField(active['notif-actions'], 'id'), <Object?>['reply', 'approve', 'open-diff', 'mute']);
+    expect(
+      _actionField(active['notif-actions'], 'kind'),
+      <Object?>[
+        NotificationActionKind.textInput.rawValue,
+        NotificationActionKind.button.rawValue,
+        NotificationActionKind.button.rawValue,
+        NotificationActionKind.button.rawValue,
+      ],
+    );
+    expect(_actionField(active['notif-actions'], 'inputPlaceholder').first, 'Write a reply');
+    expect(_actionField(active['notif-actions'], 'destructive').last, isTrue);
     expect(find.text('Active: 2'), findsOneWidget);
 
     // 4. Cancel single notification by ID button.
@@ -91,6 +105,7 @@ void main() {
         'kind': NotificationEventKind.clicked.rawValue,
         'id': 'notif-actions',
         'actionIndex': 1,
+        'actionId': 'approve',
       },
       <String, Object?>{
         'kind': NotificationEventKind.dismissed.rawValue,
@@ -100,7 +115,7 @@ void main() {
     ]);
     await _scrollAndTap(tester, find.byKey(const Key('btn-poll-events')));
     expect(find.text('Events: 2'), findsOneWidget);
-    expect(find.text('#1 Clicked notif-actions (action #1)'), findsOneWidget);
+    expect(find.text('#1 Clicked notif-actions (action approve)'), findsOneWidget);
     expect(find.text('#2 Dismissed notif-1'), findsOneWidget);
     expect(find.text('Active: 0'), findsOneWidget);
 
@@ -143,11 +158,11 @@ void main() {
       findsOneWidget,
     );
 
-    // Too many action labels (> NvNotificationsPolicy.maxNotificationActionLabels).
+    // Too many actions (> NvNotificationsPolicy.maxNotificationActions).
     await _scrollAndTap(tester, find.byKey(const Key('probe-too-many-actions')));
     expect(find.byKey(const Key('status-error-banner')), findsOneWidget);
     expect(
-      find.textContaining('at most ${NvNotificationsPolicy.maxNotificationActionLabels} entries'),
+      find.textContaining('at most ${NvNotificationsPolicy.maxNotificationActions} entries'),
       findsOneWidget,
     );
 
@@ -183,7 +198,7 @@ void main() {
     // Simulate click action #0 via UI button and confirm event log update.
     await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-delayed')));
     expect(find.text('Events: 1'), findsOneWidget);
-    expect(find.text('#1 Clicked notif-delayed (action #0)'), findsOneWidget);
+    expect(find.text('#1 Clicked notif-delayed (action snooze)'), findsOneWidget);
 
     // Schedule another delayed notification and dispose widget tree -> no pending timer assertion.
     await _scrollAndTap(tester, find.byKey(const Key('preset-delayed')));
@@ -236,7 +251,10 @@ void main() {
     expect(find.byKey(const Key('sim-dismiss-notif-normal')), findsOneWidget);
     await _scrollAndTap(tester, find.byKey(const Key('sim-click-notif-actions')));
     await _scrollAndTap(tester, find.byKey(const Key('sim-dismiss-notif-normal')));
-    expect(find.text('#1 Clicked notif-actions (action #0)'), findsOneWidget);
+    expect(find.text('#1 Clicked notif-actions (action reply)'), findsOneWidget);
     expect(find.text('#2 Dismissed notif-normal'), findsOneWidget);
   });
 }
+
+List<Object?> _actionField(Map<Object?, Object?>? request, String field) =>
+    <Object?>[for (final a in request!['actions']! as List<Object?>) (a! as Map<Object?, Object?>)[field]];

@@ -1,7 +1,8 @@
 //! Per-thread `CountingAlloc` zero-allocation guard for `nativeview-notifications` hot paths:
 //! - Validation (`validate_notification_id`, `validate_notification_request`) on both valid and error paths
 //! - Clean-string sanitization (`sanitize_single_line`, `sanitize_body`)
-//! - `check_permission`, `cancel`, `cancel_all`, and empty `poll_events` across `ServiceSlots`,
+//! - `capabilities`, `check_permission`, `cancel`, `cancel_all`, `set_badge_count`,
+//!   `set_foreground_presentation`, and empty `poll_events` across `ServiceSlots`,
 //!   Direct C-ABI (`DirectNotificationsClient`), and Wire (`WireNotificationsClient`)
 
 use std::hint::black_box;
@@ -15,9 +16,11 @@ use nativeview_notifications::spec::wire::{dispatch_notifications_wire, WireNoti
 use nativeview_notifications::{
     box_notifications_host_ops, sanitize_body, sanitize_notification_request, sanitize_single_line,
     validate_notification_id, validate_notification_request, DirectNotificationsClient,
-    NotificationEventRecord, NotificationPermission, NotificationRequest, NotificationUrgency,
-    NotificationsAsyncBackend, NotificationsBackend, NotificationsContract, NotificationsRules,
-    NotificationsService,
+    ForegroundPresentation, NotificationAction, NotificationChannelSpec, NotificationEventRecord,
+    NotificationPermission, NotificationRequest, NotificationUrgency, NotificationsAsyncBackend,
+    NotificationsBackend, NotificationsCapabilities, NotificationsContract, NotificationsRules,
+    NotificationsService, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
+    PushRegistration,
 };
 
 use nativeview_test_support::count_allocs;
@@ -29,6 +32,11 @@ struct NoAllocNotifications {
 }
 
 impl NotificationsBackend for NoAllocNotifications {
+    fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(NotificationsCapabilities::default())
+    }
+
     fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(NotificationPermission::Granted)
@@ -49,7 +57,50 @@ impl NotificationsBackend for NoAllocNotifications {
         Ok(())
     }
 
+    fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(Vec::new())
+    }
+
+    fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(Vec::new())
+    }
+
+    fn upsert_channel(&self, _channel: NotificationChannelSpec) -> Result<(), NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn delete_channel(&self, _channel_id: &str) -> Result<(), NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn set_badge_count(&self, _count: Option<u32>) -> Result<(), NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn set_foreground_presentation(
+        &self,
+        _policy: ForegroundPresentation,
+    ) -> Result<(), NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn current_push_registration(&self) -> Result<Option<PushRegistration>, NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(None)
+    }
+
     fn poll_events(&self) -> Result<Vec<NotificationEventRecord>, NvModStatus> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Ok(Vec::new())
+    }
+
+    fn poll_push_messages(&self) -> Result<Vec<PushMessageRecord>, NvModStatus> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         Ok(Vec::new())
     }
@@ -61,6 +112,23 @@ impl NotificationsAsyncBackend for NoAllocNotifications {
         on_done: Box<dyn FnOnce(Result<NotificationPermission, NvModStatus>) + Send>,
     ) -> Option<u64> {
         on_done(Ok(NotificationPermission::Granted));
+        None
+    }
+
+    fn register_push(
+        &self,
+        _config: PushRegisterConfig,
+        on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(()));
         None
     }
 }
@@ -91,35 +159,20 @@ impl ByteTransport for InlineWireTransport {
 
 #[test]
 fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
-    // Positive control: CountingAlloc must detect a real heap allocation.
     let (_, probe) = count_allocs(|| black_box(Box::new(42u8)));
-    assert!(
-        probe >= 1,
-        "CountingAlloc positive control must observe >= 1 allocation"
-    );
+    assert!(probe >= 1, "CountingAlloc positive control must observe >= 1 allocation");
 
-    let valid_req = NotificationRequest {
-        id: "sync-job-42".to_owned(),
-        title: "Build succeeded".to_owned(),
-        body: "All checks passed\nready to ship".to_owned(),
-        subtitle: Some("Workspace".to_owned()),
-        tag: Some("ci".to_owned()),
-        urgency: NotificationUrgency::Normal,
-        silent: false,
-        action_labels: vec!["Open".to_owned(), "Logs".to_owned()],
-    };
-    let invalid_req = NotificationRequest {
-        id: "bad id with space".to_owned(),
-        title: String::new(),
-        body: String::new(),
-        subtitle: None,
-        tag: None,
-        urgency: NotificationUrgency::Low,
-        silent: true,
-        action_labels: Vec::new(),
-    };
+    let valid_req = NotificationRequest::new("sync-job-42", "Build succeeded")
+        .body("All checks passed\nready to ship")
+        .subtitle("Workspace")
+        .tag("ci")
+        .url("myapp://builds/42")
+        .action(NotificationAction::button("open", "Open"))
+        .action(NotificationAction::button("logs", "Logs"));
+    let invalid_req = NotificationRequest::new("bad id with space", "")
+        .urgency(NotificationUrgency::Low)
+        .silent(true);
 
-    // 1. Validation & clean-text sanitization: 0 allocs on both success and failure.
     let (_, val_allocs) = count_allocs(|| {
         for _ in 0..64 {
             assert!(validate_notification_id(black_box("sync-job-42")).is_ok());
@@ -132,24 +185,16 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
             let _ = black_box(sanitize_body(black_box("Line 1 🚀\n\tLine 2")));
         }
     });
-    assert_eq!(
-        val_allocs, 0,
-        "notification validation and clean sanitization must perform 0 heap allocations"
-    );
+    assert_eq!(val_allocs, 0, "validation and clean sanitization must perform 0 allocs");
 
-    // 1b. Full `sanitize_notification_request` and `NotificationsRules::schedule_or_show` on
-    // already-clean requests (both ASCII and UTF-8): 0 extra heap allocations.
     let clean_ascii = valid_req.clone();
-    let clean_utf8 = NotificationRequest {
-        id: "sync-utf8-42".to_owned(),
-        title: "Build succeeded 🚀".to_owned(),
-        body: "All checks passed 日本語\nready to ship".to_owned(),
-        subtitle: Some("Workspace ✨".to_owned()),
-        tag: Some("ci-tag".to_owned()),
-        urgency: NotificationUrgency::Normal,
-        silent: false,
-        action_labels: vec!["Open 🚀".to_owned(), "Logs".to_owned()],
-    };
+    let clean_utf8 = NotificationRequest::new("sync-utf8-42", "Build succeeded 🚀")
+        .body("All checks passed 日本語\nready to ship")
+        .subtitle("Workspace ✨")
+        .tag("ci-tag")
+        .action(NotificationAction::button("open", "Open 🚀"))
+        .action(NotificationAction::button("logs", "Logs"));
+
     let (sanitized_ascii, sanitize_ascii_allocs) = count_allocs(|| {
         let r = sanitize_notification_request(black_box(clean_ascii)).expect("clean ascii");
         let mut out = None;
@@ -160,10 +205,7 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
         .expect("rules ascii");
         out.expect("forwarded")
     });
-    assert_eq!(
-        sanitize_ascii_allocs, 0,
-        "sanitize_notification_request and NotificationsRules::schedule_or_show must perform 0 allocs on clean ASCII"
-    );
+    assert_eq!(sanitize_ascii_allocs, 0, "clean ASCII sanitize must perform 0 allocs");
     drop(sanitized_ascii);
 
     let (sanitized_utf8, sanitize_utf8_allocs) = count_allocs(|| {
@@ -176,13 +218,9 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
         .expect("rules utf8");
         out.expect("forwarded")
     });
-    assert_eq!(
-        sanitize_utf8_allocs, 0,
-        "sanitize_notification_request and NotificationsRules::schedule_or_show must perform 0 allocs on clean UTF-8"
-    );
+    assert_eq!(sanitize_utf8_allocs, 0, "clean UTF-8 sanitize must perform 0 allocs");
     drop(sanitized_utf8);
 
-    // 2. ServiceSlots, Direct C-ABI, and Wire dispatch for zero-payload / empty-poll hot paths.
     let backend = Arc::new(NoAllocNotifications::default());
     let slots = ServiceSlotsBuilder::new()
         .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&backend))))
@@ -195,28 +233,28 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
     let (_, dispatch_allocs) = count_allocs(|| {
         for _ in 0..64 {
             let svc = slots.get::<NotificationsService>().unwrap();
-            assert_eq!(
-                black_box(svc.check_permission().unwrap()),
-                NotificationPermission::Granted
-            );
+            let _ = black_box(svc.capabilities().unwrap());
+            assert_eq!(black_box(svc.check_permission().unwrap()), NotificationPermission::Granted);
             svc.cancel_notification(black_box("sync-job-42")).unwrap();
             svc.cancel_all().unwrap();
+            svc.set_badge_count(Some(3)).unwrap();
+            svc.set_foreground_presentation(ForegroundPresentation::all()).unwrap();
             assert!(black_box(svc.poll_events().unwrap()).is_empty());
 
-            assert_eq!(
-                black_box(direct.check_permission().unwrap()),
-                NotificationPermission::Granted
-            );
+            let _ = black_box(direct.capabilities().unwrap());
+            assert_eq!(black_box(direct.check_permission().unwrap()), NotificationPermission::Granted);
             direct.cancel_notification(black_box("sync-job-42")).unwrap();
             direct.cancel_all().unwrap();
+            direct.set_badge_count(Some(3)).unwrap();
+            direct.set_foreground_presentation(ForegroundPresentation::all()).unwrap();
             assert!(black_box(direct.poll_events().unwrap()).is_empty());
 
-            assert_eq!(
-                black_box(wire.check_permission().unwrap()),
-                NotificationPermission::Granted
-            );
+            let _ = black_box(wire.capabilities().unwrap());
+            assert_eq!(black_box(wire.check_permission().unwrap()), NotificationPermission::Granted);
             wire.cancel_notification(black_box("sync-job-42")).unwrap();
             wire.cancel_all().unwrap();
+            wire.set_badge_count(Some(3)).unwrap();
+            wire.set_foreground_presentation(ForegroundPresentation::all()).unwrap();
             assert!(black_box(wire.poll_events().unwrap()).is_empty());
         }
     });

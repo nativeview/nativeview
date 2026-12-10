@@ -21,6 +21,8 @@
 
 namespace {
 
+using nv::hybrid::NotificationAction;
+using nv::hybrid::NotificationActionKind;
 using nv::hybrid::NotificationEventKind;
 using nv::hybrid::NotificationPermission;
 using nv::hybrid::NotificationRequest;
@@ -39,6 +41,19 @@ const char* permission_name(NotificationPermission perm) noexcept {
   return "Unknown";
 }
 
+NotificationAction make_action(std::string id, std::string label) {
+  NotificationAction action{};
+  action.id = std::move(id);
+  action.label = std::move(label);
+  action.kind = NotificationActionKind::Button;
+  action.foreground = true;
+  return action;
+}
+
+std::vector<NotificationAction> default_actions() {
+  return {make_action("open", "Open"), make_action("dismiss", "Dismiss")};
+}
+
 NotificationRequest make_valid_request() {
   NotificationRequest req{};
   req.id = "linux-demo-1";
@@ -48,7 +63,7 @@ NotificationRequest make_valid_request() {
   req.tag = "build-status";
   req.urgency = NotificationUrgency::Normal;
   req.silent = false;
-  req.actionLabels = {"Open", "Dismiss"};
+  req.actions = default_actions();
   return req;
 }
 
@@ -115,18 +130,26 @@ bool verify_policy_validation_probes(LinuxNotificationsHost& host, std::string* 
     return false;
   }
   if (!check_show("too many actions", [](auto& r) {
-        r.actionLabels.assign(NV_MAX_NOTIFICATION_ACTION_LABELS + 1u, "Act");
+        r.actions.clear();
+        for (size_t i = 0; i <= NV_MAX_NOTIFICATION_ACTIONS; ++i) {
+          r.actions.push_back(make_action("act-" + std::to_string(i), "Act"));
+        }
       })) {
     return false;
   }
   if (!check_show("oversized action label", [](auto& r) {
-        r.actionLabels = {std::string(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u, 'x')};
+        r.actions = {make_action("long", std::string(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES + 1u, 'x'))};
+      })) {
+    return false;
+  }
+  if (!check_show("invalid action id", [](auto& r) {
+        r.actions = {make_action("has space", "Open")};
       })) {
     return false;
   }
 
   if (detail != nullptr) {
-    *detail = "13 NvNotificationsPolicy probes rejected with NV_MOD_INVALID_ARG";
+    *detail = "14 NvNotificationsPolicy probes rejected with NV_MOD_INVALID_ARG";
   }
   return true;
 }
@@ -187,9 +210,12 @@ struct EventCollector {
       if (event_id == NV_MOD_NOTIFICATIONS_EVENT_CLICKED) {
         const auto ev = nv::hybrid::NotificationsClickedEvent::decode_wire(reader);
         if (!reader.require_end()) return NV_MOD_CODEC;
-        summary = "push clicked(id=" + ev.id +
-                  (ev.actionIndex.has_value()
-                       ? (", action=" + std::to_string(*ev.actionIndex))
+        const auto& rec = ev.event;
+        summary = std::string(rec.kind == NotificationEventKind::Replied ? "push replied(id="
+                                                                          : "push clicked(id=") +
+                  rec.id +
+                  (rec.actionIndex.has_value()
+                       ? (", action=" + std::to_string(*rec.actionIndex))
                        : std::string(", body")) +
                   ")";
       } else if (event_id == NV_MOD_NOTIFICATIONS_EVENT_DISMISSED) {
@@ -237,7 +263,11 @@ bool verify_event_codec_probes(EventCollector& collector, std::string* detail) {
   }
 
   nv::host::WireWriter clicked_w;
-  nv::hybrid::NotificationsClickedEvent clicked_ev{"demo-1", 1u};
+  nv::hybrid::NotificationsClickedEvent clicked_ev{};
+  clicked_ev.event.kind = NotificationEventKind::Clicked;
+  clicked_ev.event.id = "demo-1";
+  clicked_ev.event.actionId = "dismiss";
+  clicked_ev.event.actionIndex = 1u;
   clicked_ev.encode_wire(clicked_w);
   auto clicked_trailing = clicked_w.take_bytes();
   const size_t clicked_exact_len = clicked_trailing.size();
@@ -393,7 +423,7 @@ struct GuiState {
                   : (sel == 2u) ? NotificationUrgency::Critical
                                 : NotificationUrgency::Normal;
     req.silent = (silent_check != nullptr) && (gtk_check_button_get_active(silent_check) != FALSE);
-    req.actionLabels = {"Open", "Dismiss"};
+    req.actions = default_actions();
     return req;
   }
 
@@ -459,7 +489,9 @@ void on_poll_events(GtkButton*, gpointer data) noexcept {
     const auto events = st.host->pollEvents(kSurface);
     st.append_log("pollEvents -> count=" + std::to_string(events.size()));
     for (const auto& ev : events) {
-      const char* kind = (ev.kind == NotificationEventKind::Clicked) ? "Clicked" : "Dismissed";
+      const char* kind = (ev.kind == NotificationEventKind::Clicked)   ? "Clicked"
+                         : (ev.kind == NotificationEventKind::Replied) ? "Replied"
+                                                                       : "Dismissed";
       std::string line = std::string("  ") + kind + " id=" + ev.id;
       if (ev.actionIndex.has_value()) line += " action=" + std::to_string(*ev.actionIndex);
       st.append_log(line);

@@ -14,6 +14,7 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
     public static final String ACTION_DISMISSED = "io.github.nativeview.notifications.ACTION_DISMISSED";
     public static final String EXTRA_ID = "nv_notification_id";
     public static final String EXTRA_ACTION_INDEX = "nv_notification_action_index";
+    public static final String EXTRA_ACTION_ID = "nv_notification_action_id";
     public static final int NO_ACTION_INDEX = -1;
 
     @Override
@@ -35,11 +36,13 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             NativeNotificationsHost.dispatchEvent(
                     NativeNotificationsHost.EVENT_CLICKED,
                     id,
+                    idx >= 0 ? intent.getStringExtra(EXTRA_ACTION_ID) : null,
                     idx >= 0 ? Integer.valueOf(idx) : null);
         } else if (ACTION_DISMISSED.equals(action)) {
             NativeNotificationsHost.dispatchEvent(
                     NativeNotificationsHost.EVENT_DISMISSED,
                     id,
+                    null,
                     null);
         }
     }

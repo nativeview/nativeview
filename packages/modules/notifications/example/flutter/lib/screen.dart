@@ -33,6 +33,13 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
     TextEditingController(text: 'Open'),
     TextEditingController(text: 'Dismiss'),
   ];
+
+  /// Action templates (id, kind, flags) paired index-for-index with [_actionControllers], whose
+  /// text supplies the edited label.
+  final List<NotificationAction> _actionTemplates = <NotificationAction>[
+    notificationButton('open', 'Open'),
+    notificationButton('dismiss', 'Dismiss', foreground: false),
+  ];
   final Set<TextEditingController> _pendingDispose = <TextEditingController>{};
 
   NotificationUrgency _urgency = NotificationUrgency.normal;
@@ -77,15 +84,26 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
   NotificationRequest _buildDraft() {
     final subtitle = _subtitleController.text.isEmpty ? null : _subtitleController.text;
     final tag = _tagController.text.isEmpty ? null : _tagController.text;
-    return NotificationRequest(
-      id: _idController.text,
-      title: _titleController.text,
+    return notificationRequest(
+      _idController.text,
+      _titleController.text,
       body: _bodyController.text,
       subtitle: subtitle,
       tag: tag,
       urgency: _urgency,
       silent: _silent,
-      actionLabels: _actionControllers.map((c) => c.text).toList(growable: false),
+      actions: <NotificationAction>[
+        for (var i = 0; i < _actionTemplates.length; i++)
+          NotificationAction(
+            id: _actionTemplates[i].id,
+            label: _actionControllers[i].text,
+            kind: _actionTemplates[i].kind,
+            destructive: _actionTemplates[i].destructive,
+            foreground: _actionTemplates[i].foreground,
+            inputPlaceholder: _actionTemplates[i].inputPlaceholder,
+            submitLabel: _actionTemplates[i].submitLabel,
+          ),
+      ],
     );
   }
 
@@ -96,7 +114,10 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
     _subtitleController.text = request.subtitle ?? '';
     _tagController.text = request.tag ?? '';
 
-    final labels = request.actionLabels;
+    final labels = request.actions.map((a) => a.label).toList(growable: false);
+    _actionTemplates
+      ..clear()
+      ..addAll(request.actions);
     final shared = _actionControllers.length < labels.length
         ? _actionControllers.length
         : labels.length;
@@ -124,50 +145,45 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
   }
 
   void _addActionField() {
-    if (_actionControllers.length >= NvNotificationsPolicy.maxNotificationActionLabels) {
+    if (_actionControllers.length >= NvNotificationsPolicy.maxNotificationActions) {
       return;
     }
+    var serial = _actionControllers.length + 1;
+    while (_actionTemplates.any((a) => a.id == 'action-$serial')) {
+      serial++;
+    }
     setState(() {
-      _actionControllers.add(
-        TextEditingController(text: 'Action ${_actionControllers.length + 1}'),
-      );
+      _actionTemplates.add(notificationButton('action-$serial', 'Action $serial'));
+      _actionControllers.add(TextEditingController(text: 'Action $serial'));
     });
   }
 
   void _removeActionField(int index) {
     if (index < 0 || index >= _actionControllers.length) return;
     final removed = _actionControllers.removeAt(index);
+    _actionTemplates.removeAt(index);
     setState(() {});
     _deferDispose(removed);
   }
 
   Future<void> _triggerOversizedTitleProbe() async {
-    final oversized = NotificationRequest(
-      id: 'probe-oversized-title',
-      title: 'T' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
+    final oversized = notificationRequest(
+      'probe-oversized-title',
+      'T' * (NvNotificationsPolicy.maxNotificationTitleBytes + 1),
       body: 'Title exceeds NvNotificationsPolicy.maxNotificationTitleBytes.',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: const <String>[],
     );
     _applyRequestToForm(oversized);
     await _controller.scheduleOrShow(oversized);
   }
 
   Future<void> _triggerTooManyActionsProbe() async {
-    final tooMany = NotificationRequest(
-      id: 'probe-too-many-actions',
-      title: 'Too Many Actions',
-      body: 'Exceeds NvNotificationsPolicy.maxNotificationActionLabels.',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: List<String>.generate(
-        NvNotificationsPolicy.maxNotificationActionLabels + 1,
-        (i) => 'Action ${i + 1}',
+    final tooMany = notificationRequest(
+      'probe-too-many-actions',
+      'Too Many Actions',
+      body: 'Exceeds NvNotificationsPolicy.maxNotificationActions.',
+      actions: List<NotificationAction>.generate(
+        NvNotificationsPolicy.maxNotificationActions + 1,
+        (i) => notificationButton('action-${i + 1}', 'Action ${i + 1}'),
       ),
     );
     _applyRequestToForm(tooMany);
@@ -175,15 +191,10 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
   }
 
   Future<void> _triggerInvalidIdProbe() async {
-    const invalid = NotificationRequest(
-      id: 'bad id with spaces',
-      title: 'Invalid ID Probe',
+    final invalid = notificationRequest(
+      'bad id with spaces',
+      'Invalid ID Probe',
       body: 'Identifiers cannot contain whitespace.',
-      subtitle: null,
-      tag: null,
-      urgency: NotificationUrgency.normal,
-      silent: false,
-      actionLabels: <String>[],
     );
     _applyRequestToForm(invalid);
     await _controller.scheduleOrShow(invalid);
@@ -419,9 +430,9 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
                   contentPadding: EdgeInsets.zero,
                   title: Text('${item.title} [${item.id}]'),
                   subtitle: Text(
-                    item.actionLabels.isEmpty
+                    item.actions.isEmpty
                         ? item.body
-                        : '${item.body} • Actions: ${item.actionLabels.join(', ')}',
+                        : '${item.body} • Actions: ${item.actions.map((a) => a.label).join(', ')}',
                   ),
                   trailing: Wrap(
                     spacing: 4,
@@ -433,7 +444,7 @@ class _NotificationsShowcaseScreenState extends State<NotificationsShowcaseScree
                             _controller.simulateAndPoll(
                               id: item.id,
                               kind: NotificationEventKind.clicked,
-                              actionIndex: item.actionLabels.isNotEmpty ? 0 : null,
+                              actionIndex: item.actions.isNotEmpty ? 0 : null,
                             ),
                           ),
                           child: const Text('Click'),

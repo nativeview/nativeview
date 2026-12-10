@@ -48,14 +48,14 @@ struct NvNotificationsLinuxHost {
   size_t count;
 };
 
-/* Strict ASCII-digit parser bounded by `NV_MAX_NOTIFICATION_ACTION_LABELS`. */
+/* Strict ASCII-digit parser bounded by `NV_MAX_NOTIFICATION_ACTIONS`. */
 static int nv_linux_parse_action_index(const char* s, uint32_t* out_idx) {
   if (s == NULL || s[0] == '\0') return 0;
   uint32_t val = 0u;
   for (const char* p = s; *p != '\0'; ++p) {
     if (*p < '0' || *p > '9') return 0;
     val = val * 10u + (uint32_t)(*p - '0');
-    if (val >= (uint32_t)NV_MAX_NOTIFICATION_ACTION_LABELS) return 0;
+    if (val >= (uint32_t)NV_MAX_NOTIFICATION_ACTIONS) return 0;
   }
   *out_idx = val;
   return 1;

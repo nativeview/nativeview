@@ -16,6 +16,48 @@ import java.util.List;
 public final class NotificationValidator {
     private NotificationValidator() {}
 
+    /** {@code NotificationActionKind.Button} raw value. */
+    public static final int ACTION_KIND_BUTTON = 0;
+    /** {@code NotificationActionKind.TextInput} raw value. */
+    public static final int ACTION_KIND_TEXT_INPUT = 1;
+
+    /** One interactive notification action mirroring {@code NotificationAction}. */
+    public static final class Action {
+        public final String id;
+        public final String label;
+        public final int kind;
+        public final boolean destructive;
+        public final boolean foreground;
+        public final String inputPlaceholder;
+        public final String submitLabel;
+
+        public Action(
+                String id,
+                String label,
+                int kind,
+                boolean destructive,
+                boolean foreground,
+                String inputPlaceholder,
+                String submitLabel) {
+            this.id = id;
+            this.label = label;
+            this.kind = kind;
+            this.destructive = destructive;
+            this.foreground = foreground;
+            this.inputPlaceholder = inputPlaceholder;
+            this.submitLabel = submitLabel;
+        }
+
+        /** Plain tap button. */
+        public static Action button(String id, String label) {
+            return new Action(id, label, ACTION_KIND_BUTTON, false, false, null, null);
+        }
+
+        Action withLabel(String cleanLabel) {
+            return new Action(id, cleanLabel, kind, destructive, foreground, inputPlaceholder, submitLabel);
+        }
+    }
+
     /** Validated and sanitized notification payload ready for {@link NativeNotificationsHost}. */
     public static final class SanitizedRequest {
         public final String id;
@@ -23,7 +65,7 @@ public final class NotificationValidator {
         public final String body;
         public final String subtitle;
         public final String tag;
-        public final List<String> actionLabels;
+        public final List<Action> actions;
 
         SanitizedRequest(
                 String id,
@@ -31,13 +73,13 @@ public final class NotificationValidator {
                 String body,
                 String subtitle,
                 String tag,
-                List<String> actionLabels) {
+                List<Action> actions) {
             this.id = id;
             this.title = title;
             this.body = body;
             this.subtitle = subtitle;
             this.tag = tag;
-            this.actionLabels = actionLabels;
+            this.actions = actions;
         }
     }
 
@@ -138,6 +180,31 @@ public final class NotificationValidator {
         return isValidIdentifier(tag, NvNotificationsPolicy.MAX_NOTIFICATION_TAG_BYTES);
     }
 
+    public static boolean isValidActionId(String actionId) {
+        return isValidIdentifier(actionId, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_ID_BYTES);
+    }
+
+    /**
+     * Validates one action against {@code validate_notification_action}: identifier rules for
+     * {@code id}, visible bounded {@code label}, bounded optional input texts, and no input texts on
+     * plain buttons.
+     */
+    public static boolean isValidAction(Action action) {
+        if (action == null || !isValidActionId(action.id)) return false;
+        if (action.kind != ACTION_KIND_BUTTON && action.kind != ACTION_KIND_TEXT_INPUT) return false;
+        if (!validateText(action.label, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, true)) {
+            return false;
+        }
+        if (!validateText(action.inputPlaceholder, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, false)) {
+            return false;
+        }
+        if (!validateText(action.submitLabel, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, false)) {
+            return false;
+        }
+        return action.kind != ACTION_KIND_BUTTON
+                || (action.inputPlaceholder == null && action.submitLabel == null);
+    }
+
     public static boolean hasVisibleContent(String value) {
         if (value == null || value.isEmpty()) return false;
         final int len = value.length();
@@ -228,7 +295,7 @@ public final class NotificationValidator {
             String body,
             String subtitle,
             String tag,
-            List<String> actionLabels) {
+            List<Action> actions) {
         if (!isValidId(id)) return null;
         if (!validateText(title, NvNotificationsPolicy.MAX_NOTIFICATION_TITLE_BYTES, true)) return null;
 
@@ -248,19 +315,20 @@ public final class NotificationValidator {
 
         if (tag != null && !isValidTag(tag)) return null;
 
-        final List<String> cleanActions;
-        if (actionLabels == null || actionLabels.isEmpty()) {
+        final List<Action> cleanActions;
+        if (actions == null || actions.isEmpty()) {
             cleanActions = Collections.emptyList();
         } else {
-            if (actionLabels.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) {
+            if (actions.size() > NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS) {
                 return null;
             }
-            cleanActions = new ArrayList<>(actionLabels.size());
-            for (String label : actionLabels) {
-                if (!validateText(label, NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABEL_BYTES, true)) {
-                    return null;
+            cleanActions = new ArrayList<>(actions.size());
+            for (Action action : actions) {
+                if (!isValidAction(action)) return null;
+                for (Action prev : cleanActions) {
+                    if (prev.id.equals(action.id)) return null;
                 }
-                cleanActions.add(sanitizeSingleLine(label));
+                cleanActions.add(action.withLabel(sanitizeSingleLine(action.label)));
             }
         }
 

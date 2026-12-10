@@ -11,15 +11,13 @@ void main() {
     expect(await mem.requestPermissionAsync(), NotificationPermission.granted);
 
     mem.scheduleOrShowSync(
-      const NotificationRequest(
-        id: 'web-1',
-        title: 'Build Finished',
+      notificationRequest(
+        'web-1',
+        'Build Finished',
         body: 'All suites passed.',
-        subtitle: null,
         tag: 'ci',
-        urgency: NotificationUrgency.normal,
-        silent: false,
-        actionLabels: <String>['Open'],
+        url: '/builds/1',
+        actions: <NotificationAction>[notificationButton('open', 'Open')],
       ),
     );
     expect(mem.activeNotifications.length, 1);
@@ -29,9 +27,17 @@ void main() {
     expect(events.length, 1);
     expect(events.single.kind, NotificationEventKind.clicked);
     expect(events.single.actionIndex, 0);
+    expect(events.single.actionId, 'open');
+    expect(events.single.url, '/builds/1');
+    expect(mem.capabilitiesSync().maxActions, NvNotificationsPolicy.maxNotificationActions);
+    expect(const UnsupportedNotificationsAdapter().capabilitiesSync().supportsActionButtons, isFalse);
 
     expect(
       () => validateNotificationId('bad id with spaces'),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(
+      () => validateNotificationActionId('bad id'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     expect(NvNotificationsPolicy.maxNotificationPendingEvents, greaterThan(0));

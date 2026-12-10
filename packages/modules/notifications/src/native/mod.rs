@@ -1,5 +1,5 @@
 //! Native OS notifications backend wrapping the canonical Apple (`UNUserNotificationCenter`),
-//! Linux (`org.freedesktop.Notifications` over pure `GIO`), and Windows (`Shell_NotifyIconW`) cores.
+//! Linux (`org.freedesktop.Notifications` / Portal over pure `GIO`), and Windows cores.
 
 use std::cell::Cell;
 use std::fmt;
@@ -8,13 +8,16 @@ use std::sync::{Arc, Condvar, Mutex};
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
-    sanitize_notification_request_if_unchecked, validate_notification_id_if_unchecked,
-    PendingNotificationEventQueue,
+    sanitize_notification_channel_if_unchecked, sanitize_notification_request_if_unchecked,
+    validate_notification_channel_id_if_unchecked, validate_notification_id_if_unchecked,
+    PendingNotificationEventQueue, PendingPushMessageQueue, MAX_NOTIFICATION_ACTIONS,
 };
 use crate::spec::{
-    emit_notifications_clicked, emit_notifications_dismissed, NotificationEventKind,
-    NotificationEventRecord, NotificationPermission, NotificationRequest,
-    NotificationsAsyncBackend, NotificationsBackend,
+    emit_notifications_clicked, emit_notifications_dismissed, ForegroundPresentation,
+    NotificationChannelSpec, NotificationEventKind, NotificationEventRecord,
+    NotificationPermission, NotificationRequest, NotificationsAsyncBackend, NotificationsBackend,
+    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
+    PushRegistration, PushTransportKind,
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -31,6 +34,9 @@ use linux as platform;
 mod windows;
 #[cfg(target_os = "windows")]
 use windows as platform;
+
+#[cfg(test)]
+mod tests;
 
 thread_local! {
     static ACTIVE_SINK_OWNER: Cell<usize> = const { Cell::new(0) };
@@ -52,7 +58,11 @@ impl Drop for EmitScopeGuard<'_> {
     fn drop(&mut self) {
         ACTIVE_SINK_OWNER.with(|o| o.set(self.prev_owner));
         ACTIVE_SINK_DEPTH.with(|d| d.set(self.prev_depth));
-        let mut state = self.inner.event_sink.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self
+            .inner
+            .event_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         state.in_flight_emits -= 1;
         self.inner.event_sink_cond.notify_all();
     }
@@ -60,6 +70,7 @@ impl Drop for EmitScopeGuard<'_> {
 
 pub(crate) struct NativeNotificationsInner {
     events: Mutex<PendingNotificationEventQueue>,
+    push_messages: Mutex<PendingPushMessageQueue>,
     event_sink: Mutex<EventSinkState>,
     event_sink_cond: Condvar,
 }
@@ -98,12 +109,26 @@ impl NativeNotificationsInner {
         action_index: Option<u32>,
     ) {
         let clamped_action = match kind {
-            NotificationEventKind::Clicked => action_index,
+            NotificationEventKind::Clicked | NotificationEventKind::Replied => action_index,
             NotificationEventKind::Dismissed => None,
         };
+        let record = NotificationEventRecord {
+            kind,
+            id: id.to_owned(),
+            action_id: None,
+            action_index: clamped_action,
+            reply_text: None,
+            url: None,
+            data: Vec::new(),
+            is_remote: false,
+        };
+        self.on_os_event_record(record);
+    }
+
+    pub(crate) fn on_os_event_record(&self, record: NotificationEventRecord) {
         {
             let mut q = self.events.lock().unwrap_or_else(|e| e.into_inner());
-            if q.push_event(kind, id, clamped_action).is_err() {
+            if q.push_record(record.clone()).is_err() {
                 return;
             }
         }
@@ -127,18 +152,18 @@ impl NativeNotificationsInner {
             prev_owner,
             prev_depth,
         };
-        match kind {
-            NotificationEventKind::Clicked => {
-                let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, id, clamped_action);
+        match record.kind {
+            NotificationEventKind::Clicked | NotificationEventKind::Replied => {
+                let _ = emit_notifications_clicked(sink, SurfaceToken::NULL, record);
             }
             NotificationEventKind::Dismissed => {
-                let _ = emit_notifications_dismissed(sink, SurfaceToken::NULL, id);
+                let _ = emit_notifications_dismissed(sink, SurfaceToken::NULL, &record.id);
             }
         }
     }
 }
 
-/// Native OS [`NotificationsBackend`] backed by canonical Apple, Linux GIO D-Bus, and Win32 cores.
+/// Native OS [`NotificationsBackend`] backed by canonical Apple, Linux GIO D-Bus, and Windows cores.
 pub struct NativeNotifications {
     inner: Arc<NativeNotificationsInner>,
     #[cfg(any(
@@ -167,6 +192,7 @@ impl NativeNotifications {
     pub fn new() -> Self {
         let inner = Arc::new(NativeNotificationsInner {
             events: Mutex::new(PendingNotificationEventQueue::default()),
+            push_messages: Mutex::new(PendingPushMessageQueue::default()),
             event_sink: Mutex::new(EventSinkState {
                 sink: None,
                 in_flight_emits: 0,
@@ -199,11 +225,7 @@ impl NativeNotifications {
         this
     }
 
-    /// Binds or clears the Direct-FFI push event sink notified on click/dismiss events.
-    ///
-    /// When replacing or clearing a non-null sink, blocks until all in-flight emits on other
-    /// threads have returned so the caller can safely drop sink resources immediately after.
-    /// Re-entrant calls from inside the sink callback on the same thread never self-deadlock.
+    /// Binds or clears the Direct-FFI push event sink notified on click/reply/dismiss/push events.
     pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
         self.inner.set_event_sink(sink);
     }
@@ -223,6 +245,45 @@ impl NativeNotifications {
 }
 
 impl NotificationsBackend for NativeNotifications {
+    fn capabilities(&self) -> Result<NotificationsCapabilities, NvModStatus> {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            Ok(NotificationsCapabilities {
+                supports_action_buttons: true,
+                max_actions: MAX_NOTIFICATION_ACTIONS as u8,
+                push_transport: PushTransportKind::Apns,
+                ..NotificationsCapabilities::default()
+            })
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Ok(NotificationsCapabilities {
+                supports_action_buttons: true,
+                max_actions: MAX_NOTIFICATION_ACTIONS as u8,
+                push_transport: PushTransportKind::None,
+                ..NotificationsCapabilities::default()
+            })
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Ok(NotificationsCapabilities {
+                push_transport: PushTransportKind::None,
+                ..NotificationsCapabilities::default()
+            })
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            let _ = MAX_NOTIFICATION_ACTIONS;
+            let _ = PushTransportKind::None;
+            Ok(NotificationsCapabilities::default())
+        }
+    }
+
     fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
         #[cfg(any(
             target_os = "macos",
@@ -311,10 +372,52 @@ impl NotificationsBackend for NativeNotifications {
         }
     }
 
+    fn list_pending(&self) -> Result<Vec<PendingNotificationInfo>, NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn list_delivered(&self) -> Result<Vec<String>, NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn upsert_channel(&self, channel: NotificationChannelSpec) -> Result<(), NvModStatus> {
+        let _clean = sanitize_notification_channel_if_unchecked(channel)?;
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn delete_channel(&self, channel_id: &str) -> Result<(), NvModStatus> {
+        let _valid = validate_notification_channel_id_if_unchecked(channel_id)?;
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn set_badge_count(&self, _count: Option<u32>) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn set_foreground_presentation(
+        &self,
+        _policy: ForegroundPresentation,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn current_push_registration(&self) -> Result<Option<PushRegistration>, NvModStatus> {
+        Ok(None)
+    }
+
     fn poll_events(&self) -> Result<Vec<NotificationEventRecord>, NvModStatus> {
         Ok(self
             .inner
             .events
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain_all())
+    }
+
+    fn poll_push_messages(&self) -> Result<Vec<PushMessageRecord>, NvModStatus> {
+        Ok(self
+            .inner
+            .push_messages
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .drain_all())
@@ -345,6 +448,23 @@ impl NotificationsAsyncBackend for NativeNotifications {
             on_done(Err(NvModStatus::Unsupported));
             None
         }
+    }
+
+    fn register_push(
+        &self,
+        _config: PushRegisterConfig,
+        on_done: Box<dyn FnOnce(Result<PushRegistration, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
     }
 
     fn cancel(&self, request_id: u64) {
@@ -442,174 +562,4 @@ pub(crate) unsafe extern "C" fn on_raw_os_event(
         };
         inner.on_os_event(ev_kind, id_str, idx);
     }));
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Barrier;
-    use std::time::Duration;
-
-    use nativeview_abi::HostServiceId;
-
-    use super::*;
-
-    struct DrainTestCtx {
-        entered: Barrier,
-        release: Barrier,
-        freed: AtomicBool,
-        emit_count: AtomicUsize,
-    }
-
-    unsafe extern "C" fn blocking_emit_fn(
-        ctx: *mut std::ffi::c_void,
-        _target: SurfaceToken,
-        _svc: HostServiceId,
-        _ev_id: u32,
-        _flags: u32,
-        _ptr: *const u8,
-        _len: usize,
-    ) -> i32 {
-        // SAFETY: `ctx` stays alive until `set_event_sink(None)` finishes draining.
-        let state = unsafe { &*(ctx as *const DrainTestCtx) };
-        state.entered.wait();
-        state.release.wait();
-        assert!(
-            !state.freed.load(Ordering::Acquire),
-            "sink ctx was freed before in-flight emit completed!"
-        );
-        state.emit_count.fetch_add(1, Ordering::AcqRel);
-        NvModStatus::Ok.as_i32()
-    }
-
-    #[test]
-    fn set_event_sink_none_drains_in_flight_emits_before_returning() {
-        let notif = Arc::new(NativeNotifications::new());
-        let ctx = Box::new(DrainTestCtx {
-            entered: Barrier::new(2),
-            release: Barrier::new(2),
-            freed: AtomicBool::new(false),
-            emit_count: AtomicUsize::new(0),
-        });
-        let ctx_ptr = std::ptr::from_ref(ctx.as_ref()) as *mut std::ffi::c_void;
-        notif.set_event_sink(Some(NvDirectEventSink {
-            sink_ctx: ctx_ptr,
-            emit_fn: Some(blocking_emit_fn),
-        }));
-
-        let emitter_inner = Arc::clone(&notif.inner);
-        let emitter = std::thread::spawn(move || {
-            emitter_inner.on_os_event(NotificationEventKind::Clicked, "drain-1", Some(0));
-        });
-
-        // Wait until `emitter` is actively inside `blocking_emit_fn`.
-        ctx.entered.wait();
-
-        let cleared = Arc::new(AtomicBool::new(false));
-        let cleared_bg = Arc::clone(&cleared);
-        let clearer_notif = Arc::clone(&notif);
-        let clearer = std::thread::spawn(move || {
-            clearer_notif.set_event_sink(None);
-            cleared_bg.store(true, Ordering::Release);
-        });
-
-        std::thread::sleep(Duration::from_millis(25));
-        assert!(
-            !cleared.load(Ordering::Acquire),
-            "set_event_sink(None) must block while an emit is in flight"
-        );
-
-        ctx.release.wait();
-        emitter.join().expect("emitter thread");
-        clearer.join().expect("clearer thread");
-        ctx.freed.store(true, Ordering::Release);
-        assert!(cleared.load(Ordering::Acquire));
-        assert_eq!(ctx.emit_count.load(Ordering::Acquire), 1);
-    }
-
-    struct ReentrantCtx {
-        inner: Arc<NativeNotificationsInner>,
-        calls: AtomicUsize,
-    }
-
-    unsafe extern "C" fn reentrant_clear_emit_fn(
-        ctx: *mut std::ffi::c_void,
-        _target: SurfaceToken,
-        _svc: HostServiceId,
-        _ev_id: u32,
-        _flags: u32,
-        _ptr: *const u8,
-        _len: usize,
-    ) -> i32 {
-        // SAFETY: `ctx` is live for the duration of the test.
-        let state = unsafe { &*(ctx as *const ReentrantCtx) };
-        state.calls.fetch_add(1, Ordering::AcqRel);
-        // Must not self-deadlock when clearing the sink from inside the callback.
-        state.inner.set_event_sink(None);
-        NvModStatus::Ok.as_i32()
-    }
-
-    #[test]
-    fn reentrant_set_event_sink_none_does_not_deadlock() {
-        let notif = NativeNotifications::new();
-        let ctx = Box::new(ReentrantCtx {
-            inner: Arc::clone(&notif.inner),
-            calls: AtomicUsize::new(0),
-        });
-        let ctx_ptr = std::ptr::from_ref(ctx.as_ref()) as *mut std::ffi::c_void;
-        notif.set_event_sink(Some(NvDirectEventSink {
-            sink_ctx: ctx_ptr,
-            emit_fn: Some(reentrant_clear_emit_fn),
-        }));
-
-        notif
-            .inner
-            .on_os_event(NotificationEventKind::Dismissed, "reentrant-1", None);
-        notif
-            .inner
-            .on_os_event(NotificationEventKind::Dismissed, "reentrant-2", None);
-        assert_eq!(ctx.calls.load(Ordering::Acquire), 1);
-    }
-
-    #[test]
-    fn invalid_os_event_id_is_filtered_before_queue_and_sink() {
-        static SINK_CALLS: AtomicUsize = AtomicUsize::new(0);
-        unsafe extern "C" fn counting_emit(
-            _ctx: *mut std::ffi::c_void,
-            _target: SurfaceToken,
-            _svc: HostServiceId,
-            _ev_id: u32,
-            _flags: u32,
-            _ptr: *const u8,
-            _len: usize,
-        ) -> i32 {
-            SINK_CALLS.fetch_add(1, Ordering::AcqRel);
-            NvModStatus::Ok.as_i32()
-        }
-
-        SINK_CALLS.store(0, Ordering::Release);
-        let notif = NativeNotifications::new();
-        notif.set_event_sink(Some(NvDirectEventSink {
-            sink_ctx: std::ptr::null_mut(),
-            emit_fn: Some(counting_emit),
-        }));
-
-        notif
-            .inner
-            .on_os_event(NotificationEventKind::Clicked, "bad id with space", Some(0));
-        notif
-            .inner
-            .on_os_event(NotificationEventKind::Clicked, "bad\u{202E}bidi", Some(0));
-        notif
-            .inner
-            .on_os_event(NotificationEventKind::Dismissed, "valid-id", Some(2));
-        notif.set_event_sink(None);
-
-        assert_eq!(SINK_CALLS.load(Ordering::Acquire), 1);
-        let events = notif.poll_events().expect("poll_events");
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].id, "valid-id");
-        assert_eq!(events[0].kind, NotificationEventKind::Dismissed);
-        assert_eq!(events[0].action_index, None);
-    }
 }

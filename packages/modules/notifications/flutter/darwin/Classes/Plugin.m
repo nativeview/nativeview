@@ -1,4 +1,5 @@
 #import "Plugin.h"
+#import "Args.h"
 
 #import <nv/notifications/apple/core.h>
 #import <nv/notifications/nv_notifications_policy.generated.h>
@@ -16,45 +17,6 @@
 static NSString *const kNvNotificationsChannelName = @"io.github.nativeview.notifications/host";
 static const int32_t kNvStatusInvalidArg = NV_NOTIFICATIONS_APPLE_INVALID_ARG;
 static const int32_t kNvStatusNullHandle = -10;
-
-static BOOL nvIsBooleanNumber(id value) {
-    return [value isKindOfClass:[NSNumber class]] &&
-           CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID();
-}
-
-static NSData *nvUtf8DataStrict(NSString *str) {
-    if (str == nil) return nil;
-    return [str dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
-}
-
-static BOOL nvIsValidIdentifier(NSString *value, size_t maxBytes) {
-    NSData *utf8 = nvUtf8DataStrict(value);
-    if (utf8 == nil) return NO;
-    return nv_notif_validate_identifier((const uint8_t *)utf8.bytes, (size_t)utf8.length, maxBytes) != 0;
-}
-
-static NSData *nvValidateAndSanitizeText(
-    NSString *value,
-    size_t maxBytes,
-    BOOL requireVisible,
-    BOOL allowBodyBreaks) {
-    NSData *utf8 = nvUtf8DataStrict(value);
-    if (utf8 == nil) return nil;
-    const uint8_t *src = utf8.length > 0u ? (const uint8_t *)utf8.bytes : NULL;
-    size_t srcLen = (size_t)utf8.length;
-    if (!nv_notif_validate_text(src, srcLen, maxBytes, requireVisible ? 1 : 0)) {
-        return nil;
-    }
-    if (srcLen == 0u) return [NSData data];
-    NSMutableData *out = [NSMutableData dataWithLength:srcLen];
-    size_t outLen = 0u;
-    int ok = allowBodyBreaks
-                 ? nv_notif_sanitize_body(src, srcLen, (uint8_t *)out.mutableBytes, srcLen, &outLen)
-                 : nv_notif_sanitize_single_line(src, srcLen, (uint8_t *)out.mutableBytes, srcLen, &outLen);
-    if (!ok) return nil;
-    out.length = (NSUInteger)outLen;
-    return out;
-}
 
 static FlutterError *nvMakeError(int32_t status, NSString *message) {
     return [FlutterError errorWithCode:[NSString stringWithFormat:@"NV_%d", status]
@@ -94,7 +56,7 @@ static void nvRunOnMain(void (^work)(void)) {
     if (kind != NV_NOTIFICATIONS_EVENT_CLICKED && kind != NV_NOTIFICATIONS_EVENT_DISMISSED) return;
     id actionVal = (kind == NV_NOTIFICATIONS_EVENT_CLICKED &&
                     actionIndex != NV_NOTIFICATIONS_NO_ACTION_INDEX &&
-                    actionIndex < (uint32_t)NV_MAX_NOTIFICATION_ACTION_LABELS)
+                    actionIndex < (uint32_t)NV_MAX_NOTIFICATION_ACTIONS)
                        ? @(actionIndex)
                        : [NSNull null];
     NSDictionary<NSString *, id> *record = @{
@@ -436,7 +398,7 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
     id rawTag = args[@"tag"];
     id rawUrgency = args[@"urgency"];
     id rawSilent = args[@"silent"];
-    id rawActions = args[@"actionLabels"];
+    id rawActions = args[@"actions"];
 
     if (![rawId isKindOfClass:[NSString class]] ||
         !nvIsValidIdentifier((NSString *)rawId, (size_t)NV_MAX_NOTIFICATION_ID_BYTES)) {
@@ -526,32 +488,27 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
     NSMutableArray<NSData *> *actionUtf8 = [NSMutableArray array];
     if (rawActions != nil && ![rawActions isKindOfClass:[NSNull class]]) {
         if (![rawActions isKindOfClass:[NSArray class]]) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification actionLabels must be a list"));
+            result(nvMakeError(kNvStatusInvalidArg, @"notification actions must be a list"));
             return;
         }
         NSArray *list = (NSArray *)rawActions;
-        if (list.count > (NSUInteger)NV_MAX_NOTIFICATION_ACTION_LABELS) {
-            result(nvMakeError(kNvStatusInvalidArg, @"notification actionLabels exceeded policy cap"));
+        if (list.count > (NSUInteger)NV_MAX_NOTIFICATION_ACTIONS) {
+            result(nvMakeError(kNvStatusInvalidArg, @"notification actions exceeded policy cap"));
             return;
         }
+        NSMutableSet<NSString *> *seenIds = [NSMutableSet setWithCapacity:list.count];
         for (id entry in list) {
-            NSData *labelData = [entry isKindOfClass:[NSString class]]
-                                    ? nvValidateAndSanitizeText(
-                                          (NSString *)entry,
-                                          (size_t)NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES,
-                                          YES,
-                                          NO)
-                                    : nil;
+            NSData *labelData = nvParseActionLabel(entry, seenIds);
             if (labelData == nil) {
-                result(nvMakeError(kNvStatusInvalidArg, @"invalid notification action label"));
+                result(nvMakeError(kNvStatusInvalidArg, @"invalid notification action"));
                 return;
             }
             [actionUtf8 addObject:labelData];
         }
     }
 
-    const uint8_t *actionPtrs[NV_MAX_NOTIFICATION_ACTION_LABELS];
-    size_t actionLens[NV_MAX_NOTIFICATION_ACTION_LABELS];
+    const uint8_t *actionPtrs[NV_MAX_NOTIFICATION_ACTIONS];
+    size_t actionLens[NV_MAX_NOTIFICATION_ACTIONS];
     size_t actionCount = (size_t)actionUtf8.count;
     for (size_t i = 0u; i < actionCount; ++i) {
         NSData *d = actionUtf8[i];

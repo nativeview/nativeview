@@ -45,6 +45,7 @@ public final class NativeNotificationsHost {
 
     public static final int EVENT_CLICKED = 1;
     public static final int EVENT_DISMISSED = 2;
+    public static final int EVENT_REPLIED = 3;
 
     private static final String PREFS_NAME = "nv_notifications_prefs";
     private static final String KEY_PERM_REQUESTED = "post_notifications_requested";
@@ -58,11 +59,13 @@ public final class NativeNotificationsHost {
     public static final class EventRecord {
         public final int kind;
         public final String id;
+        public final String actionId;
         public final Integer actionIndex;
 
-        public EventRecord(int kind, String id, Integer actionIndex) {
+        public EventRecord(int kind, String id, String actionId, Integer actionIndex) {
             this.kind = kind;
             this.id = id;
+            this.actionId = actionId;
             this.actionIndex = actionIndex;
         }
     }
@@ -155,16 +158,17 @@ public final class NativeNotificationsHost {
         }
     }
 
-    static void dispatchEvent(int kind, String id, Integer actionIndex) {
-        if (kind != EVENT_CLICKED && kind != EVENT_DISMISSED) return;
+    static void dispatchEvent(int kind, String id, String actionId, Integer actionIndex) {
+        if (kind != EVENT_CLICKED && kind != EVENT_DISMISSED && kind != EVENT_REPLIED) return;
         if (!NotificationValidator.isValidId(id)) return;
-        final Integer safeAction = (kind == EVENT_CLICKED
+        final boolean hasAction = kind != EVENT_DISMISSED
                 && actionIndex != null
                 && actionIndex >= 0
-                && actionIndex < NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS)
-                ? actionIndex
-                : null;
-        final EventRecord rec = new EventRecord(kind, id, safeAction);
+                && actionIndex < NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS;
+        final Integer safeAction = hasAction ? actionIndex : null;
+        final String safeActionId =
+                hasAction && NotificationValidator.isValidActionId(actionId) ? actionId : null;
+        final EventRecord rec = new EventRecord(kind, id, safeActionId, safeAction);
         final EventListener listener;
         synchronized (EVENT_LOCK) {
             if (PENDING_EVENTS.size() >= NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS) {
@@ -290,12 +294,12 @@ public final class NativeNotificationsHost {
             String tag,
             int urgency,
             boolean silent,
-            List<String> actionLabels) {
+            List<NotificationValidator.Action> actions) {
         if (manager == null) {
             return STATUS_UNSUPPORTED;
         }
         final NotificationValidator.SanitizedRequest clean =
-                NotificationValidator.validateAndSanitize(id, title, body, subtitle, tag, actionLabels);
+                NotificationValidator.validateAndSanitize(id, title, body, subtitle, tag, actions);
         if (clean == null) {
             return STATUS_INVALID_ARG;
         }
@@ -316,7 +320,7 @@ public final class NativeNotificationsHost {
         final String safeBody = clean.body;
         final String safeSubtitle = clean.subtitle;
         final String safeTag = clean.tag;
-        final List<String> safeActions = clean.actionLabels;
+        final List<NotificationValidator.Action> safeActions = clean.actions;
 
         builder.setSmallIcon(smallIconResId)
                 .setContentTitle(safeTitle)
@@ -325,11 +329,13 @@ public final class NativeNotificationsHost {
                 .setContentIntent(buildEventPendingIntent(
                         NotificationActionReceiver.ACTION_CLICKED,
                         safeId,
+                        null,
                         NotificationActionReceiver.NO_ACTION_INDEX,
                         0))
                 .setDeleteIntent(buildEventPendingIntent(
                         NotificationActionReceiver.ACTION_DISMISSED,
                         safeId,
+                        null,
                         NotificationActionReceiver.NO_ACTION_INDEX,
                         1));
 
@@ -355,15 +361,16 @@ public final class NativeNotificationsHost {
             }
         }
 
-        final int count = Math.min(safeActions.size(), NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS);
+        final int count = Math.min(safeActions.size(), NvNotificationsPolicy.MAX_NOTIFICATION_ACTIONS);
         for (int i = 0; i < count; i++) {
-            final String label = safeActions.get(i);
+            final NotificationValidator.Action action = safeActions.get(i);
             final PendingIntent pi = buildEventPendingIntent(
                     NotificationActionReceiver.ACTION_CLICKED,
                     safeId,
+                    action.id,
                     i,
                     10 + i);
-            builder.addAction(new Notification.Action.Builder(null, label, pi).build());
+            builder.addAction(new Notification.Action.Builder(null, action.label, pi).build());
         }
 
         try {
@@ -445,6 +452,7 @@ public final class NativeNotificationsHost {
     private PendingIntent buildEventPendingIntent(
             String action,
             String id,
+            String actionId,
             int actionIndex,
             int salt) {
         final Intent intent = new Intent(appContext, NotificationActionReceiver.class);
@@ -452,6 +460,9 @@ public final class NativeNotificationsHost {
         intent.setData(Uri.fromParts("nvnotif", id, Integer.toString(salt)));
         intent.putExtra(NotificationActionReceiver.EXTRA_ID, id);
         intent.putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, actionIndex);
+        if (actionId != null) {
+            intent.putExtra(NotificationActionReceiver.EXTRA_ACTION_ID, actionId);
+        }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             flags |= PendingIntent.FLAG_IMMUTABLE;

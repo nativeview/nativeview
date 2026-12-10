@@ -16,21 +16,18 @@ mod native {
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_notifications::{
         box_notifications_host_ops, sanitize_single_line, validate_notification_request,
-        DirectNotificationsClient, MemoryNotifications, NotificationPermission,
+        DirectNotificationsClient, MemoryNotifications, NotificationAction, NotificationPermission,
         NotificationRequest, NotificationUrgency, NotificationsBackend, NotificationsService,
     };
 
     fn bench_notifications(c: &mut Criterion) {
-        let req = NotificationRequest {
-            id: "bench-notif-1".to_owned(),
-            title: "Deployment complete".to_owned(),
-            body: "Release v1.2.3 is live across all regions.".to_owned(),
-            subtitle: Some("Production".to_owned()),
-            tag: Some("deploys".to_owned()),
-            urgency: NotificationUrgency::Normal,
-            silent: false,
-            action_labels: vec!["Inspect".to_owned(), "Rollback".to_owned()],
-        };
+        let req = NotificationRequest::new("bench-notif-1", "Deployment complete")
+            .body("Release v1.2.3 is live across all regions.")
+            .subtitle("Production")
+            .tag("deploys")
+            .urgency(NotificationUrgency::Normal)
+            .action(NotificationAction::button("inspect", "Inspect"))
+            .action(NotificationAction::button("rollback", "Rollback"));
 
         let mut g_val = c.benchmark_group("notifications_validate");
         g_val.bench_function("validate_request_zero_alloc", |b| {

@@ -114,17 +114,14 @@ impl OsHost {
         if self.raw.is_null() {
             return Err(NvModStatus::Unsupported);
         }
-        let mut action_ptrs: [*const u8; crate::MAX_NOTIFICATION_ACTION_LABELS] =
-            [std::ptr::null(); crate::MAX_NOTIFICATION_ACTION_LABELS];
-        let mut action_lens: [usize; crate::MAX_NOTIFICATION_ACTION_LABELS] =
-            [0; crate::MAX_NOTIFICATION_ACTION_LABELS];
-        let action_count = req
-            .action_labels
-            .len()
-            .min(crate::MAX_NOTIFICATION_ACTION_LABELS);
-        for (i, label) in req.action_labels.iter().take(action_count).enumerate() {
-            action_ptrs[i] = label.as_ptr();
-            action_lens[i] = label.len();
+        let mut action_ptrs: [*const u8; crate::MAX_NOTIFICATION_ACTIONS] =
+            [std::ptr::null(); crate::MAX_NOTIFICATION_ACTIONS];
+        let mut action_lens: [usize; crate::MAX_NOTIFICATION_ACTIONS] =
+            [0; crate::MAX_NOTIFICATION_ACTIONS];
+        let action_count = req.actions.len().min(crate::MAX_NOTIFICATION_ACTIONS);
+        for (i, action) in req.actions.iter().take(action_count).enumerate() {
+            action_ptrs[i] = action.label.as_ptr();
+            action_lens[i] = action.label.len();
         }
         let raw_req = RawShowRequest {
             id: req.id.as_ptr(),
