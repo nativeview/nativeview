@@ -19,6 +19,8 @@ struct Exit {
     token: ExitToken,
     /// `None`: a keyframe exit on the node's `animations`.
     pose: Option<MotionPose>,
+    /// Channels the exit pose sets (only these delay the settle report).
+    mask: ChannelMask,
     reported: bool,
 }
 
@@ -66,7 +68,8 @@ impl MotionDriver {
         match presence.exiting {
             Some(token) if current != Some(token) => {
                 let pose = presence.exit.map(|(pose, _)| pose);
-                self.exits.nodes.insert(id, Exit { token, pose, reported: false });
+                let mask = pose.map_or(ChannelMask::NONE, MotionPose::channels);
+                self.exits.nodes.insert(id, Exit { token, pose, mask, reported: false });
                 if let Some((pose, spec)) = presence.exit {
                     let authored = targets_values(&targets(id));
                     let prev = self.last_target.get(&id).copied().unwrap_or(authored);
@@ -78,7 +81,9 @@ impl MotionDriver {
                     if !channels.has_active() {
                         self.active.remove(&id);
                     }
-                    self.last_target.insert(id, end);
+                    // Only the exit channels jump to the pose: an authored change to another
+                    // channel in the same commit still transitions in `sync`.
+                    self.last_target.insert(id, pose.split(prev).1);
                 }
                 self.report_settled_exits();
             }
@@ -110,14 +115,18 @@ impl MotionDriver {
         }
     }
 
-    /// Reports every exit whose node no longer animates (no allocation).
+    /// Reports every exit whose exit channels (or exit keyframes) stopped; other channels still
+    /// animating on the node never delay it (no allocation).
     pub(crate) fn report_settled_exits(&mut self) {
         if self.exits.is_empty() {
             return;
         }
         let (active, keyframes) = (&self.active, &self.keyframes);
         for (&id, exit) in &mut self.exits.nodes {
-            let moving = active.contains_key(&id) || (exit.pose.is_none() && keyframes.is_running_node(id));
+            let moving = match exit.pose {
+                Some(_) => active.get(&id).is_some_and(|c| !c.active_mask().and(exit.mask).is_empty()),
+                None => keyframes.is_running_node(id),
+            };
             if !exit.reported && !moving {
                 exit.reported = true;
                 settle_exit(exit.token);

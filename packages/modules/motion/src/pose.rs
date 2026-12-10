@@ -81,6 +81,12 @@ impl MotionPose {
         self
     }
 
+    /// The channels this pose sets.
+    #[inline]
+    pub fn channels(self) -> ChannelMask {
+        self.split(ChannelValues::default()).0
+    }
+
     /// The channels this pose sets, and `base` with those channels replaced by the pose values.
     pub fn split(self, mut base: ChannelValues) -> (ChannelMask, ChannelValues) {
         let mut mask = ChannelMask::NONE;

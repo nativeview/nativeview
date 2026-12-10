@@ -47,6 +47,13 @@ fn presence_motion_rejects_malformed_words() {
     let mut stray_spec = w.clone();
     stray_spec[4] = 1;
     assert!(!PresenceMotion::validate(&stray_spec), "spec words without their flag");
+    let mut stray_pose = w.clone();
+    let pose_at = w.len() - 13;
+    stray_pose[pose_at] = 1;
+    assert!(!PresenceMotion::validate(&stray_pose), "exit pose words without HAS_EXIT");
+    stray_pose[pose_at] = 0;
+    stray_pose[pose_at + 4] = 1.0f32.to_bits();
+    assert!(!PresenceMotion::validate(&stray_pose), "unmasked exit pose values without HAS_EXIT");
     let mut unknown_flag = w.clone();
     unknown_flag[0] |= 1 << 7;
     assert!(!PresenceMotion::validate(&unknown_flag));
@@ -92,6 +99,31 @@ fn settle_calls_the_listener_once_and_forget_drops_it() {
     settle_exit(other);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(ExitToken::next() > other, "tokens increase");
+}
+
+#[test]
+fn settled_exit_event_round_trips_and_ignores_malformed_payloads() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let token = ExitToken::next();
+    let c = Arc::clone(&calls);
+    on_exit_settled(token, move || {
+        c.fetch_add(1, Ordering::SeqCst);
+    });
+    let payload = encode_exit_settled(token);
+    settle_exit_event(&payload[..7]);
+    settle_exit_event(&[0; 8]);
+    settle_exit_event(&[payload.as_slice(), &[0]].concat());
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "malformed payloads settle nothing");
+    settle_exit_event(&payload);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn exit_tokens_carry_a_per_image_salt() {
+    let (a, b) = (ExitToken::next(), ExitToken::next());
+    assert_eq!(a.get() >> 32, b.get() >> 32, "one salt per image");
+    assert_ne!(a.get() >> 32, 0, "salted");
+    assert_eq!(b.get(), a.get() + 1);
 }
 
 #[test]

@@ -164,7 +164,7 @@ struct PinnedLayout {
 }
 
 /// A presence child root's values before its exit took it out of hit-testing, the
-/// accessibility tree, and (for `PopLayout`) the flow.
+/// accessibility tree, and (for `PopLayout`, once pinned) the flow.
 pub(super) struct RootSnapshot {
     node: NodeId,
     pointer_events: Option<PointerEvents>,
@@ -173,13 +173,34 @@ pub(super) struct RootSnapshot {
 }
 
 impl RootSnapshot {
-    /// Marks `node` exiting: `pointer-events: none` and `aria-hidden`; with `pin` (its rect and
-    /// its parent's rect), also absolutely positioned at that rect relative to the parent.
-    pub(super) fn exit(tx: &mut Transaction<'_>, node: NodeId, pin: Option<(LayoutRect, LayoutRect)>) -> Self {
+    /// Marks `node` exiting: `pointer-events: none` and `aria-hidden`.
+    pub(super) fn exit(tx: &mut Transaction<'_>, node: NodeId) -> Self {
         let store = tx.store();
         let pointer_events = store.try_row::<Interaction>(node).and_then(|r| r.pointer_events());
         let aria_hidden = store.try_row::<Accessibility>(node).is_some_and(|r| r.hidden());
-        let layout_row = store.try_row::<Layout>(node);
+        tx.edit::<Interaction>(node).pointer_events(Some(PointerEvents::None));
+        tx.edit::<Accessibility>(node).hidden(true);
+        Self { node, pointer_events, aria_hidden, layout: None }
+    }
+
+    #[inline]
+    pub(super) fn node(&self) -> NodeId {
+        self.node
+    }
+
+    #[inline]
+    pub(super) fn is_pinned(&self) -> bool {
+        self.layout.is_some()
+    }
+
+    /// Takes the root out of the flow: absolutely positioned at `rect` (its laid-out rect)
+    /// relative to `parent` (its parent's rect).
+    pub(super) fn pin(&mut self, tx: &mut Transaction<'_>, rect: LayoutRect, parent: LayoutRect) {
+        if self.is_pinned() || !tx.store().is_live(self.node) {
+            return;
+        }
+        let node = self.node;
+        let layout_row = tx.store().try_row::<Layout>(node);
         let prev_layout = PinnedLayout {
             position: layout_row.map_or(Position::Static, |l| l.position()),
             inset: layout_row.map_or([Length::AUTO; 4], |l| {
@@ -190,29 +211,22 @@ impl RootSnapshot {
         };
         let points = |l: Length| if l.is_points() { l.value() } else { 0.0 };
         let margin = layout_row.map_or((0.0, 0.0), |l| (points(l.margin_left()), points(l.margin_top())));
-        let pinned = pin.map(|(rect, parent)| {
-            let border = tx.store().try_row::<Visual>(parent_of(tx, node)).map_or(0.0, |v| v.border_width());
-            PinnedLayout {
-                position: Position::Absolute,
-                inset: [
-                    Length::points(rect.y - parent.y - border - margin.1),
-                    Length::AUTO,
-                    Length::AUTO,
-                    Length::points(rect.x - parent.x - border - margin.0),
-                ],
-                width: Length::points(rect.width),
-                height: Length::points(rect.height),
-            }
+        let border = tx.store().try_row::<Visual>(parent_of(tx, node)).map_or(0.0, |v| v.border_width());
+        write_layout(tx, node, PinnedLayout {
+            position: Position::Absolute,
+            inset: [
+                Length::points(rect.y - parent.y - border - margin.1),
+                Length::AUTO,
+                Length::AUTO,
+                Length::points(rect.x - parent.x - border - margin.0),
+            ],
+            width: Length::points(rect.width),
+            height: Length::points(rect.height),
         });
-        tx.edit::<Interaction>(node).pointer_events(Some(PointerEvents::None));
-        tx.edit::<Accessibility>(node).hidden(true);
-        if let Some(pin) = pinned {
-            write_layout(tx, node, pin);
-        }
-        Self { node, pointer_events, aria_hidden, layout: pinned.map(|_| prev_layout) }
+        self.layout = Some(prev_layout);
     }
 
-    /// Restores the values [`Self::exit`] replaced.
+    /// Restores the values [`Self::exit`] and [`Self::pin`] replaced.
     pub(super) fn restore(self, tx: &mut Transaction<'_>) {
         if !tx.store().is_live(self.node) {
             return;

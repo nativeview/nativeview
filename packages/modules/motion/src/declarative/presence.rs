@@ -1,9 +1,12 @@
 //! Presence exits (`nv.res.presence`) for [`DeclarativeMotionTickHook`]: starts the exit when a
 //! node's exit token appears, returns to the authored values (keeping spring velocity) when it is
-//! cleared, and reports the settled exit through [`crate::settle_exit`].
+//! cleared, and reports the settled exit through [`crate::settle_exit`] or, for a hook given an
+//! exit sink, as a Direct-FFI push event.
+
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::engine::ChannelMask;
-use crate::presence::settle_exit;
+use crate::presence::{encode_exit_settled, settle_exit, ExitToken, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE};
 
 use super::source::MotionSource;
 use super::state::hold_groups;
@@ -84,7 +87,19 @@ impl DeclarativeMotionTickHook {
         };
         if let Some(token) = state.settled_presence_exit() {
             state.presence_exit_reported = true;
-            settle_exit(token);
+            report_exit(self.exit_sink, token);
         }
+    }
+}
+
+/// Reports `token` as a broadcast push event through `sink` (the registry `Presence` listens on
+/// may live in another image), else to this image's registry.
+pub(super) fn report_exit(sink: Option<NvDirectEventSink>, token: ExitToken) {
+    let sent = sink.is_some_and(|sink| {
+        let payload = encode_exit_settled(token);
+        sink.emit_bytes(SurfaceToken::NULL, EXIT_SETTLED_SERVICE, EXIT_SETTLED_EVENT, false, &payload) == NvModStatus::Ok
+    });
+    if !sent {
+        settle_exit(token);
     }
 }

@@ -6,7 +6,7 @@ use core::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_abi::{
-    NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeApi,
+    NvCommitView, NvDirectEventSink, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeApi,
     NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookVtable,
     NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
 };
@@ -258,6 +258,8 @@ pub extern "C" fn nv_motion_declarative_hook_create(reduced_motion: u32) -> *mut
 ///
 /// Validates `api` alignment, `abi_version`, and `struct_size` before reading `api->add_tick_hook`,
 /// and frees the allocated hook automatically whenever `add_tick_hook` returns non-`NV_RUNTIME_OK`.
+/// Settled presence exits are reported through `api->direct_event_emit`
+/// ([`crate::EXIT_SETTLED_SERVICE`]), which reaches `Presence` in the app's image.
 ///
 /// # Safety
 /// `api` must be null or point to at least the 8-byte `(abi_version, struct_size)` header of a
@@ -285,10 +287,20 @@ pub unsafe extern "C" fn nv_motion_install_declarative_hook(
         }
         // SAFETY: `struct_size >= NvRuntimeApi::MIN_ADD_TICK_HOOK_SIZE` proves `add_tick_hook` lies in bounds.
         let add_hook = unsafe { (*api).add_tick_hook };
+        let emit_end = core::mem::offset_of!(NvRuntimeApi, direct_event_emit) + size_of::<usize>();
+        // SAFETY: `struct_size` covers `direct_event_emit`.
+        let emit = (struct_size >= emit_end).then(|| unsafe { (*api).direct_event_emit });
         let vtable = nv_motion_declarative_hook_vtable();
         let ctx = nv_motion_declarative_hook_create(0);
         if ctx.is_null() {
             return NvRuntimeStatus::Panic.as_i32();
+        }
+        if let Some(emit) = emit {
+            // SAFETY: `ctx` is the hook just created above and not yet shared.
+            let hook = unsafe { &mut *ctx.cast::<DeclarativeMotionTickHook>() };
+            // Settled presence exits travel through the runtime's process-wide Direct-FFI event
+            // hub: `Presence` lives in the app image, whose exit registry is not this image's.
+            hook.report_exits_to(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(emit) });
         }
         // SAFETY: `handle`, `vtable`, `ctx`, and optional `out_hook_id` satisfy `add_tick_hook`'s ABI contract.
         let rc = unsafe { add_hook(handle, &raw const vtable, ctx, out_hook_id) };

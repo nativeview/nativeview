@@ -164,8 +164,8 @@ pub use keyframes::{
 };
 pub use pose::{MotionPose, StartingPose, StartingPoseView};
 pub use presence::{
-    forget_exit, is_exit_pending, on_exit_settled, read_presence_motion, settle_exit,
-    update_presence_motion, write_presence_motion, EnterExitPreset, ExitToken, FadeIn, FadeOut,
+    encode_exit_settled, forget_exit, is_exit_pending, on_exit_settled, read_presence_motion,
+    settle_exit, settle_exit_event, update_presence_motion, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE, write_presence_motion, EnterExitPreset, ExitToken, FadeIn, FadeOut,
     PresenceMotion, PresenceMotionView, PresetMotion, ScaleIn, ScaleOut, SlideInDown, SlideInLeft,
     SlideInRight, SlideInUp, SlideOutDown, SlideOutLeft, SlideOutRight, SlideOutUp, ZoomIn,
     ZoomOut,

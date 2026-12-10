@@ -5,7 +5,7 @@ use core::hash::Hash;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::hash::HashMap;
+use nativeview_abi::hash::{HashMap, HashSet};
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
@@ -19,6 +19,7 @@ use nativeview_view::{
 
 use super::presets::{EnterExitPreset, PresetMotion};
 use super::resource::update_presence_motion;
+use super::settle::{settle_exit_event, EXIT_SETTLED_EVENT, EXIT_SETTLED_SERVICE};
 use super::state::{EntryCx, EntryShared, RootSnapshot};
 use crate::table::{write_animations, write_starting_pose};
 
@@ -129,15 +130,17 @@ impl<K: Eq + Hash + Clone + 'static> Presence<K> {
         let items = items.into_prop();
         let current: Rc<RefCell<Vec<T>>> = Rc::default();
         let cur = Rc::clone(&current);
+        let mut seen = HashSet::default();
         Self {
             mode,
             read_keys: Box::new(move |out| {
                 let mut buf = cur.borrow_mut();
                 buf.clear();
+                seen.clear();
                 items.with(|v| {
                     for item in v {
                         let key = key_fn(item);
-                        if !out.contains(&key) {
+                        if seen.insert(key.clone()) {
                             out.push(key);
                             buf.push(item.clone());
                         }
@@ -157,7 +160,7 @@ struct Entry<K> {
     /// Laid-out rects of the child's roots (`PopLayout` only).
     rects: Vec<(NodeId, LocalSignal<Option<LayoutRect>>)>,
     roots: Vec<RootSnapshot>,
-    /// Key of the present child this exiting child follows (`None`: first).
+    /// Key of the child this exiting child follows (`None`: first). It may itself be exiting.
     anchor: Option<K>,
 }
 
@@ -198,11 +201,23 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
             let e = &self.entries[i];
             if e.shared.is_exiting() && e.shared.exit_settled() {
                 let e = self.entries.remove(i);
+                // Children that followed it now follow what it followed.
+                for other in &mut self.entries {
+                    if other.anchor.as_ref() == Some(&e.key) {
+                        other.anchor.clone_from(&e.anchor);
+                    }
+                }
                 e.shared.forget_all();
                 cx.dispose_scope(e.scope);
                 cx.regions_mut().free_region_subtree(e.region);
             } else {
                 i += 1;
+            }
+        }
+        self.pin_exiting(cx);
+        for i in 0..self.entries.len() {
+            if !self.entries[i].shared.is_exiting() {
+                self.observe_roots(cx, i);
             }
         }
         let waiting = self.mode == PresenceMode::Wait && self.entries.iter().any(|e| e.shared.is_exiting());
@@ -227,30 +242,74 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
         provide_context_in_scope(scope, EntryCx(Rc::clone(&shared)));
         let parent = self.parent;
         in_scope(scope, || render(i, key).mount(cx, &mut ChildTarget::region(parent, region)));
-        let mut rects = Vec::new();
-        if self.mode == PresenceMode::PopLayout {
-            self.nodes.clear();
-            cx.collect_region_nodes(region, &mut self.nodes);
-            for &node in &self.nodes {
-                let rect = LocalSignal::new_in_scope(scope, None);
-                cx.register_node_rect(node, rect.write_only());
-                rects.push((node, rect));
-            }
-        }
-        self.entries.push(Entry { key: key.clone(), scope, region, shared, rects, roots: Vec::new(), anchor: None });
+        self.entries.push(Entry { key: key.clone(), scope, region, shared, rects: Vec::new(), roots: Vec::new(), anchor: None });
+        let i = self.entries.len() - 1;
+        self.observe_roots(cx, i);
     }
 
-    fn begin_exit(&mut self, cx: &mut MountCx<'_>, i: usize) {
-        let parent_rect = self.parent_rect.and_then(|r| r.with_untracked(|r| *r));
+    /// `PopLayout`: observes the laid-out rect of every current root of entry `i` (roots mounted
+    /// after the entry, e.g. by a `Show` inside it, are picked up on later reconciles).
+    fn observe_roots(&mut self, cx: &mut MountCx<'_>, i: usize) {
+        if self.mode != PresenceMode::PopLayout {
+            return;
+        }
         self.nodes.clear();
         cx.collect_region_nodes(self.entries[i].region, &mut self.nodes);
         let e = &mut self.entries[i];
         for &node in &self.nodes {
-            let rect = e.rects.iter().find(|(n, _)| *n == node).and_then(|(_, r)| r.with_untracked(|r| *r));
-            let pin = rect.zip(parent_rect);
-            e.roots.push(RootSnapshot::exit(&mut cx.tx, node, pin));
+            if !e.rects.iter().any(|(n, _)| *n == node) {
+                let rect = LocalSignal::new_in_scope(e.scope, None);
+                cx.register_node_rect(node, rect.write_only());
+                e.rects.push((node, rect));
+            }
+        }
+    }
+
+    fn begin_exit(&mut self, cx: &mut MountCx<'_>, i: usize) {
+        self.observe_roots(cx, i);
+        self.nodes.clear();
+        cx.collect_region_nodes(self.entries[i].region, &mut self.nodes);
+        let e = &mut self.entries[i];
+        for &node in &self.nodes {
+            e.roots.push(RootSnapshot::exit(&mut cx.tx, node));
         }
         e.shared.begin_exit(&mut cx.tx);
+    }
+
+    /// `PopLayout`: pins every exiting root whose rect (and the parent's) is known. A root with no
+    /// rect yet is pinned once its first layout reports one ([`Self::track_unpinned`] wakes the
+    /// reconcile).
+    fn pin_exiting(&mut self, cx: &mut MountCx<'_>) {
+        let Some(parent) = self.parent_rect.and_then(|r| r.with_untracked(|r| *r)) else {
+            return;
+        };
+        for e in self.entries.iter_mut().filter(|e| e.shared.is_exiting()) {
+            for root in e.roots.iter_mut().filter(|r| !r.is_pinned()) {
+                let rect = e.rects.iter().find(|(n, _)| *n == root.node()).and_then(|(_, r)| r.with_untracked(|r| *r));
+                if let Some(rect) = rect {
+                    root.pin(&mut cx.tx, rect, parent);
+                }
+            }
+        }
+    }
+
+    /// Subscribes the calling effect to the rects an unpinned exiting root still waits for.
+    fn track_unpinned(&self) {
+        let Some(parent) = self.parent_rect else {
+            return;
+        };
+        let mut waiting = false;
+        for e in self.entries.iter().filter(|e| e.shared.is_exiting()) {
+            for root in e.roots.iter().filter(|r| !r.is_pinned()) {
+                if let Some((_, rect)) = e.rects.iter().find(|(n, _)| *n == root.node()) {
+                    rect.with(|_| ());
+                    waiting = true;
+                }
+            }
+        }
+        if waiting {
+            parent.with(|_| ());
+        }
     }
 
     fn reenter(&mut self, cx: &mut MountCx<'_>, i: usize) {
@@ -262,20 +321,25 @@ impl<K: Eq + Hash + Clone + 'static> Core<K> {
         e.anchor = None;
     }
 
-    /// Orders present children by `keys`, each exiting child right after its anchor.
+    /// Orders present children by `keys`, each exiting child right after its anchor (and after
+    /// the exiting children that follow it in turn).
     fn reorder(&mut self, cx: &mut MountCx<'_>, keys: &[K]) {
-        let mut entries = core::mem::take(&mut self.entries);
-        let mut ordered = Vec::with_capacity(entries.len());
-        let take_exiting = |anchor: Option<&K>, out: &mut Vec<Entry<K>>, entries: &mut Vec<Entry<K>>| {
+        fn take_exiting<K: PartialEq + Clone>(anchor: Option<&K>, out: &mut Vec<Entry<K>>, entries: &mut Vec<Entry<K>>) {
             let mut j = 0;
             while j < entries.len() {
                 if entries[j].shared.is_exiting() && entries[j].anchor.as_ref() == anchor {
-                    out.push(entries.remove(j));
+                    let e = entries.remove(j);
+                    let key = e.key.clone();
+                    out.push(e);
+                    take_exiting(Some(&key), out, entries);
+                    j = 0;
                 } else {
                     j += 1;
                 }
             }
-        };
+        }
+        let mut entries = core::mem::take(&mut self.entries);
+        let mut ordered = Vec::with_capacity(entries.len());
         take_exiting(None, &mut ordered, &mut entries);
         for key in keys {
             if let Some(pos) = entries.iter().position(|e| &e.key == key && !e.shared.is_exiting()) {
@@ -322,6 +386,8 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
                 e.shared.forget_all();
             }
         });
+        // A hook loaded from `libnv_motion` (another image) reports settled exits as push events.
+        nativeview_app::use_direct_event(EXIT_SETTLED_SERVICE, EXIT_SETTLED_EVENT, settle_exit_event);
         let Self { mut read_keys, render, .. } = self;
         let mut keys = Vec::new();
         create_effect_with_payload_in_scope(scope, move |payload| {
@@ -331,6 +397,7 @@ impl<K: Eq + Hash + Clone + 'static> View for Presence<K> {
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| core.borrow_mut().reconcile(cx, &keys, &*render));
             });
+            core.borrow().track_unpinned();
         });
     }
 }
@@ -355,32 +422,32 @@ pub fn exiting_modifier(preset: impl Into<EnterExitPreset>) -> PresenceModifier 
 
 impl Modifier for PresenceModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let entry = try_use_context::<EntryCx>();
         let spec = self.preset.spec;
-        match (&self.preset.motion, self.exit) {
+        // The presence child entry this node reports to (exits and keyframe entries only).
+        let entry = match (&self.preset.motion, self.exit) {
             (PresetMotion::Pose(pose), false) => {
                 write_starting_pose(&mut cx.tx, node, Some(*pose));
                 update_presence_motion(&mut cx.tx, node, |p| p.enter = Some(spec));
+                None
             }
-            (PresetMotion::Keyframes(_), false) => {
-                if let Some(anim) = self.preset.animation() {
-                    write_animations(&mut cx.tx, node, core::slice::from_ref(&anim));
-                    if let Some(EntryCx(e)) = &entry {
-                        e.register_enter_keyframes(node, anim);
-                    }
-                }
-            }
+            (PresetMotion::Keyframes(_), false) => self.preset.animation().and_then(|anim| {
+                write_animations(&mut cx.tx, node, core::slice::from_ref(&anim));
+                let EntryCx(e) = try_use_context::<EntryCx>()?;
+                e.register_enter_keyframes(node, anim);
+                Some(e)
+            }),
             (motion, true) => {
                 if let PresetMotion::Pose(pose) = motion {
                     let pose = *pose;
                     update_presence_motion(&mut cx.tx, node, |p| p.exit = Some((pose, spec)));
                 }
-                if let Some(EntryCx(e)) = &entry {
+                try_use_context::<EntryCx>().map(|EntryCx(e)| {
                     e.register_exit(node, self.preset.animation());
-                }
+                    e
+                })
             }
-        }
-        if let Some(EntryCx(e)) = entry {
+        };
+        if let Some(e) = entry {
             on_cleanup(move || e.unregister(node));
         }
     }

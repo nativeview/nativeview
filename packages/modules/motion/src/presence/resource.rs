@@ -23,20 +23,43 @@ const EXIT_POSE: usize = EXIT_SPEC + TRANSITION_STRIDE;
 /// `[flags, token_lo, token_hi, enter_spec(7), exit_spec(7), exit_pose(13)]`.
 const PRESENCE_WORDS: usize = EXIT_POSE + POSE_WORDS;
 
-/// Process-unique identifier of one exit request.
+/// Identifier of one exit request, unique across the images loaded in a process and across their
+/// reloads.
 ///
 /// Motion backends report the end of the exit with [`crate::settle_exit`]; a cancelled or
-/// replaced exit gets a fresh token, so late reports for an old one are ignored.
+/// replaced exit gets a fresh token, so late reports for an old one are ignored. The high 32 bits
+/// are a per-image salt, so a settled-exit event broadcast from `libnv_motion` never matches a
+/// token of another app image (or of the previous generation of a hot-reloaded one).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExitToken(NonZeroU64);
 
-static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+/// Next token of this image; `0` until the first [`ExitToken::next`] seeds it with the salt.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Per-image salt in the high 32 bits: this image's address of [`NEXT_TOKEN`] mixed with the
+/// wall clock (a reloaded image may land at the same address).
+fn image_salt() -> u64 {
+    let addr = (&raw const NEXT_TOKEN) as usize as u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    #[cfg(target_arch = "wasm32")]
+    let clock = 0u64;
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&addr.to_le_bytes());
+    bytes[8..].copy_from_slice(&clock.to_le_bytes());
+    nativeview_abi::xxh64(&bytes, 0) << 32
+}
 
 impl ExitToken {
-    /// Allocates the next process-unique token.
+    /// Allocates the next token (increasing within one image).
     #[inline]
     pub fn next() -> Self {
+        if NEXT_TOKEN.load(Ordering::Relaxed) == 0 {
+            let _ = NEXT_TOKEN.compare_exchange(0, image_salt() | 1, Ordering::Relaxed, Ordering::Relaxed);
+        }
         let raw = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
         Self(NonZeroU64::new(raw).unwrap_or(NonZeroU64::MIN))
     }
@@ -149,7 +172,7 @@ impl FlatResource for PresenceMotion {
         let none = [0u32; TRANSITION_STRIDE];
         out.extend_from_slice(&self.enter.as_ref().map_or(none, encode_transition_words));
         out.extend_from_slice(&self.exit.as_ref().map_or(none, |(_, s)| encode_transition_words(s)));
-        out.extend_from_slice(&encode_pose(&self.exit.map_or(MotionPose::new(), |(p, _)| p)));
+        out.extend_from_slice(&self.exit.map_or([0; POSE_WORDS], |(p, _)| encode_pose(&p)));
         if !Self::validate(&out[start..]) {
             out.truncate(start);
             return false;
@@ -166,10 +189,9 @@ impl FlatResource for PresenceMotion {
             if words[0] & flag != 0 { decode_transition_words(w).is_some() } else { w == [0; TRANSITION_STRIDE] }
         };
         let token_ok = (words[0] & EXITING != 0) == (words[1] != 0 || words[2] != 0);
-        token_ok
-            && spec_ok(HAS_ENTER, ENTER)
-            && spec_ok(HAS_EXIT, EXIT_SPEC)
-            && validate_pose_words(&words[EXIT_POSE..])
+        let pose = &words[EXIT_POSE..];
+        let pose_ok = if words[0] & HAS_EXIT != 0 { validate_pose_words(pose) } else { pose == [0; POSE_WORDS] };
+        token_ok && spec_ok(HAS_ENTER, ENTER) && spec_ok(HAS_EXIT, EXIT_SPEC) && pose_ok
     }
 
     #[inline(always)]

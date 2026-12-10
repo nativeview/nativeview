@@ -1,7 +1,10 @@
 //! `wasm32` DOM side of [`super::WebPresence`]: `element.animate(...)`, `getAnimations()`,
-//! `animation.finished`, and the safety `setTimeout`; no per-frame callbacks.
+//! `animation.finished`, and the cleared-on-settle safety `setTimeout`; no per-frame callbacks.
+
+use std::cell::RefCell;
 
 use js_sys::{Array, Object, Promise, Reflect};
+use nativeview_abi::hash::HashMap;
 use nativeview_motion::{settle_exit, ExitToken};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -26,21 +29,55 @@ pub(super) fn elapsed_ms(el: &web_sys::Element) -> Option<f64> {
 }
 
 
+/// A pending safety `setTimeout`: its handle and callback.
+type SafetyTimer = (i32, Closure<dyn FnMut()>);
+
+thread_local! {
+    /// Safety timers of exits waiting for their animations.
+    static TIMERS: RefCell<HashMap<ExitToken, SafetyTimer>> = RefCell::default();
+}
+
+/// Number of exits with a pending safety timer (tests and diagnostics).
+pub(super) fn pending_safety_timers() -> usize {
+    TIMERS.with(|t| t.borrow().len())
+}
+
+/// Clears `token`'s safety timer (its animation settled, the exit was replaced, or the node was
+/// removed).
+pub(super) fn cancel_wait(token: ExitToken) {
+    let timer = TIMERS.with(|t| t.borrow_mut().remove(&token));
+    if let Some((handle, callback)) = timer {
+        if let Some(window) = web_sys::window() {
+            window.clear_timeout_with_handle(handle);
+        }
+        drop(callback);
+    }
+}
+
 /// Calls `settle_exit(token)` once `promise` settles (either way) and at the latest after
-/// `timeout_ms`; the registry ignores the second report.
+/// `timeout_ms`; the registry ignores the second report. Without a promise (no animation runs,
+/// e.g. under `display: none`) the exit is over at once.
 fn settle_after(token: ExitToken, promise: Option<Promise>, timeout_ms: f64) {
-    if let Some(promise) = promise {
-        let once = Closure::once_into_js(move |_: JsValue| settle_exit(token));
-        on_settled(&promise, &once);
-    }
-    let timer = Closure::once_into_js(move || settle_exit(token));
-    let delay = timeout_ms.clamp(0.0, f64::from(i32::MAX)) as i32;
-    let scheduled = web_sys::window().and_then(|w| {
-        w.set_timeout_with_callback_and_timeout_and_arguments_0(timer.unchecked_ref(), delay).ok()
-    });
-    if scheduled.is_none() {
+    let Some(promise) = promise else {
         settle_exit(token);
+        return;
+    };
+    cancel_wait(token);
+    if let Some(window) = web_sys::window() {
+        // The timer only reports: its entry (and callback) is dropped by the promise or by
+        // `cancel_wait`, never while it runs.
+        let callback = Closure::<dyn FnMut()>::new(move || settle_exit(token));
+        let delay = timeout_ms.clamp(0.0, f64::from(i32::MAX)) as i32;
+        match window.set_timeout_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), delay) {
+            Ok(handle) => TIMERS.with(|t| t.borrow_mut().insert(token, (handle, callback))),
+            Err(_) => None,
+        };
     }
+    let once = Closure::once_into_js(move |_: JsValue| {
+        cancel_wait(token);
+        settle_exit(token);
+    });
+    on_settled(&promise, &once);
 }
 
 /// Replaces `el`'s presence animation with `segment`; reports `settle` when it finishes.

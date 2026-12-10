@@ -8,9 +8,13 @@
 //! - An exit holds its end pose (`fill: forwards`) and reports completion through
 //!   [`nativeview_motion::settle_exit`] from `animation.finished`, backed by a `setTimeout` of
 //!   duration + delay + [`SAFETY_MARGIN_MS`] so hidden or detached documents never keep an
-//!   exiting element. A keyframe exit waits for the element's CSS animations the same way.
-//! - A return reads the exit animation's `currentTime`, evaluates the exact progress and
-//!   velocity, and starts from there (a spring keeps its velocity).
+//!   exiting element (the timer is cleared once the animation settles, the exit is replaced, or
+//!   the node is removed). A keyframe exit waits for the element's CSS animations the same way;
+//!   an exit with no animation to wait for (no element, a detached element, no running
+//!   animation) settles at once.
+//! - A return (or an exit interrupting an entry) reads the running animation's `currentTime`,
+//!   evaluates the exact progress and velocity, and starts from there: a spring keeps the value
+//!   velocity, scaled to the new segment's span.
 //!
 //! No per-frame script runs: the browser plays every frame.
 
@@ -23,8 +27,8 @@ use nativeview_backend_web::css::{write_px, WriteCss};
 use nativeview_backend_web::WebSystemCommitCtx;
 use nativeview_motion::engine::{Channel, ChannelMask, ChannelValues};
 use nativeview_motion::{
-    lerp_color_rgba, lerp_f32, lerp_transform_2d, read_presence_motion, Animations, EasingCurve,
-    ExitToken, Motion, MotionPose, PresenceMotion, SpringState, StartingPose, TransitionSpec,
+    lerp_color_rgba, lerp_f32, lerp_transform_2d, read_presence_motion, settle_exit, Animations,
+    EasingCurve, ExitToken, Motion, MotionPose, PresenceMotion, SpringState, StartingPose, TransitionSpec,
 };
 use nativeview_physics::{sample_spring_waapi_stops, WaapiStop};
 use nativeview_store::{NodeId, NodeStore};
@@ -281,9 +285,11 @@ pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Opt
             record.exiting = Some(token);
             action = Some(match p.exit {
                 Some((pose, spec)) => {
-                    let (_, cur, _) = live(&record);
+                    let (seg, cur, (_, rate)) = live(&record);
                     let (mask, to) = pose.split(inp.authored);
-                    let segment = PresenceSegment { mask, from: cur, to, spec: reduced_spec(spec, inp.reduced), velocity: 0.0 };
+                    let spec = reduced_spec(spec, inp.reduced);
+                    let velocity = carried_velocity(spec, seg, rate, &cur, &to, mask);
+                    let segment = PresenceSegment { mask, from: cur, to, spec, velocity };
                     record.segment = Some(segment);
                     PresenceAction::Animate { segment, fill: PresenceFill::Forwards, settle: Some(token) }
                 }
@@ -295,14 +301,10 @@ pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Opt
         }
         (Some(_), None) => {
             record.exiting = None;
-            let (seg, cur, (progress, rate)) = live(&record);
+            let (seg, cur, (_, rate)) = live(&record);
             action = seg.filter(|_| p.exit.is_some()).map(|exit| {
                 let spec = reduced_spec(p.return_spec().unwrap_or(exit.spec), inp.reduced);
-                // Back toward the authored values: progress velocity of the reversed segment.
-                let velocity = match spec.easing {
-                    EasingCurve::Spring(_) if progress > 1e-3 => -rate / progress,
-                    _ => 0.0,
-                };
+                let velocity = carried_velocity(spec, Some(exit), rate, &cur, &inp.authored, exit.mask);
                 let segment = PresenceSegment { mask: exit.mask, from: cur, to: inp.authored, spec, velocity };
                 record.segment = Some(segment);
                 PresenceAction::Animate { segment, fill: PresenceFill::Backwards, settle: None }
@@ -311,6 +313,56 @@ pub fn plan_presence(prev: Option<PresenceRecord>, inp: &PresenceInputs) -> (Opt
         _ => {}
     }
     (action, record)
+}
+
+/// Scalar components of the `mask` channels of `v` (`0` for the others): background, border and
+/// text color RGBA, border radius, opacity, and the transform's translate / scale / rotate.
+fn components(v: &ChannelValues, mask: ChannelMask) -> [f32; 19] {
+    let mut out = [0.0; 19];
+    let rgba = |c: ColorRgba| [c.r, c.g, c.b, c.a].map(f32::from);
+    let tf = v.transform;
+    let parts: [(Channel, usize, &[f32]); 6] = [
+        (Channel::Background, 0, &rgba(v.background)),
+        (Channel::BorderColor, 4, &rgba(v.border_color)),
+        (Channel::TextColor, 8, &rgba(v.text_color)),
+        (Channel::BorderRadius, 12, &[v.border_radius]),
+        (Channel::Opacity, 13, &[v.opacity]),
+        (Channel::Transform, 14, &[tf.translate_x, tf.translate_y, tf.scale_x, tf.scale_y, tf.rotate_deg]),
+    ];
+    for (ch, at, values) in parts {
+        if mask.contains(ch) {
+            out[at..at + values.len()].copy_from_slice(values);
+        }
+    }
+    out
+}
+
+/// Initial progress velocity (1/s) of a spring segment `from -> to` over `mask` that continues
+/// `prev` moving at progress rate `rate`: the value velocity `rate * (prev.to - prev.from)` over
+/// the new span `to - from`, on the shared component with the largest new span (`0` for timed
+/// specs, without a shared moving component, or when the new span is near zero).
+fn carried_velocity(
+    spec: TransitionSpec,
+    prev: Option<PresenceSegment>,
+    rate: f32,
+    from: &ChannelValues,
+    to: &ChannelValues,
+    mask: ChannelMask,
+) -> f32 {
+    let (EasingCurve::Spring(_), Some(prev)) = (spec.easing, prev) else {
+        return 0.0;
+    };
+    let shared = prev.mask.and(mask);
+    let (a, b) = (components(&prev.from, shared), components(&prev.to, shared));
+    let (f, t) = (components(from, shared), components(to, shared));
+    let (mut span, mut prev_span) = (0.0f32, 0.0f32);
+    for i in 0..f.len() {
+        let d = t[i] - f[i];
+        if d.abs() > span.abs() {
+            (span, prev_span) = (d, b[i] - a[i]);
+        }
+    }
+    if span.abs() < 1e-4 { 0.0 } else { rate * prev_span / span }
 }
 
 /// Total active time of `node`'s keyframe animations (finite iterations), in milliseconds.
@@ -364,56 +416,69 @@ impl WebPresence {
         let (action, record) = plan_presence(prev, &inputs);
         nodes.insert(node, record);
         drop(nodes);
+        if let Some(old) = prev.and_then(|p| p.exiting).filter(|&t| record.exiting != Some(t)) {
+            self.drop_exit(node, old);
+        }
         match action {
             #[cfg(target_arch = "wasm32")]
-            Some(PresenceAction::Animate { segment, fill, settle }) => {
-                if let Some(el) = ctx.live_element {
-                    dom::animate(el, &segment, fill, settle);
-                } else if let Some(token) = settle {
-                    nativeview_motion::settle_exit(token);
-                }
-            }
+            Some(PresenceAction::Animate { segment, fill, settle }) => match ctx.live_element {
+                Some(el) => dom::animate(el, &segment, fill, settle),
+                None => settle.into_iter().for_each(settle_exit),
+            },
+            #[cfg(target_arch = "wasm32")]
             Some(PresenceAction::AwaitKeyframes { token, timeout_ms }) => {
-                self.pending_keyframes(node, token, timeout_ms);
-                ctx.request_connected_sync(node);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(PresenceAction::Animate { settle, .. }) => {
-                // No DOM (SSR): nothing animates, so the exit is over at once.
-                if let Some(token) = settle {
-                    nativeview_motion::settle_exit(token);
+                // The element's CSS animations exist once it is connected and styled; an element
+                // that is missing or detached never gets there, so its exit is over at once.
+                if ctx.live_element.is_some_and(|el| el.is_connected()) {
+                    self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).push((node, token, timeout_ms));
+                    ctx.request_connected_sync(node);
+                } else {
+                    settle_exit(token);
                 }
+            }
+            // No DOM (SSR): nothing animates, so the exit is over at once.
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(PresenceAction::Animate { settle: Some(token), .. } | PresenceAction::AwaitKeyframes { token, .. }) => {
+                settle_exit(token);
                 let _ = ctx;
             }
-            None => {}
+            _ => {}
         }
     }
 
-    fn pending_keyframes(&self, node: NodeId, token: ExitToken, timeout_ms: f64) {
+    /// Stops waiting for `node`'s exit `token` (replaced, cancelled, or the node is gone).
+    fn drop_exit(&self, node: NodeId, token: ExitToken) {
+        self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(n, t, _)| n != node || t != token);
         #[cfg(target_arch = "wasm32")]
-        self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).push((node, token, timeout_ms));
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            // No DOM (SSR): nothing animates, so the exit is over at once.
-            let _ = (node, timeout_ms);
-            nativeview_motion::settle_exit(token);
-        }
+        dom::cancel_wait(token);
     }
 
     /// Starts waiting for `node`'s keyframe exit once its element is connected and styled.
     #[cfg(target_arch = "wasm32")]
     pub fn sync_connected(&self, node: NodeId, el: &web_sys::Element) {
-        let mut pending = self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner());
-        while let Some(i) = pending.iter().position(|&(n, _, _)| n == node) {
-            let (_, token, timeout_ms) = pending.swap_remove(i);
+        loop {
+            // Never hold the lock across the DOM calls (a settle may re-enter this system).
+            let next = {
+                let mut pending = self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner());
+                pending.iter().position(|&(n, _, _)| n == node).map(|i| pending.swap_remove(i))
+            };
+            let Some((_, token, timeout_ms)) = next else {
+                return;
+            };
             dom::await_keyframes(el, token, timeout_ms);
         }
     }
 
     /// Forgets `node` (removed or its `nv.motion` row detached).
     pub fn remove_node(&self, node: NodeId) {
-        self.nodes.lock().unwrap_or_else(|e| e.into_inner()).remove(&node);
+        let record = self.nodes.lock().unwrap_or_else(|e| e.into_inner()).remove(&node);
         self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).retain(|&(n, _, _)| n != node);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(token) = record.and_then(|r| r.exiting) {
+            dom::cancel_wait(token);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = record;
     }
 
     /// The record of `node` (tests and diagnostics).
@@ -421,9 +486,18 @@ impl WebPresence {
         self.nodes.lock().unwrap_or_else(|e| e.into_inner()).get(&node).copied()
     }
 
+    /// Number of exits of this thread still holding a safety timer (tests and diagnostics).
+    #[cfg(target_arch = "wasm32")]
+    pub fn pending_safety_timers() -> usize {
+        dom::pending_safety_timers()
+    }
+
     /// Clears every record (renderer reset).
     pub fn reset(&self) {
-        self.nodes.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let nodes = core::mem::take(&mut *self.nodes.lock().unwrap_or_else(|e| e.into_inner()));
+        #[cfg(target_arch = "wasm32")]
+        nodes.values().filter_map(|r| r.exiting).for_each(dom::cancel_wait);
+        drop(nodes);
         self.pending_keyframes.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }

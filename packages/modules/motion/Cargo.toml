@@ -24,7 +24,7 @@ style = ["dep:nativeview-style"]
 # `.motion_x(..)` / `.motion_opacity(..)` / `.motion_bg(..)` bindings, the `use_motion_value`
 # family of scope-owned hooks, the `Presence` enter/exit view, and the `.layout*()` /
 # `.layout_id*()` projection modifiers with `LayoutGroup`.
-view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+view = ["dep:nativeview-view", "dep:nativeview-reactive", "dep:nativeview-app"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -34,6 +34,7 @@ nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-view = { workspace = true, optional = true }
+nativeview-app = { workspace = true, optional = true }
 nativeview-reactive = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

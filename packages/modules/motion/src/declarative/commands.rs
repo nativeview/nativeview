@@ -114,7 +114,7 @@ impl DeclarativeMotionTickHook {
         let (mask, end) = to.split(cur);
         let _ = state.channels.retarget(mask, true, &cur, &end, resolve, pref);
 
-        let new_hold = if state.transitions_active() {
+        let new_hold = if !state.channels.active_mask().and(mask).is_empty() {
             state.pending_exit_hold = Some(to);
             None
         } else {

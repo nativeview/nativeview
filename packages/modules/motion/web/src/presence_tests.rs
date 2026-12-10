@@ -188,3 +188,58 @@ impl IntoSpec for FadeIn {
         EnterExitPreset::from(self).spec
     }
 }
+
+#[test]
+fn return_velocity_scales_to_the_return_span_when_the_authored_value_moved() {
+    let (pose, spec) = split(FadeOut::new().spring(SpringSpec::gentle()));
+    let exiting = PresenceMotion { exit: Some((pose, spec)), exiting: Some(ExitToken::next()), ..PresenceMotion::default() };
+    let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
+    let exit = record.segment.expect("exit segment");
+    let elapsed = 120.0;
+    let (_, rate) = exit.progress_at(elapsed);
+    let cur = exit.values_at(elapsed).opacity;
+    let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
+    back.elapsed_ms = Some(elapsed);
+    back.authored.opacity = 0.9;
+    let (seg, _, _) = animate(plan_presence(Some(record), &back).0);
+    let expected = rate * (exit.to.opacity - exit.from.opacity) / (0.9 - cur);
+    assert!((seg.velocity - expected).abs() < 1e-4, "velocity {} vs {expected}", seg.velocity);
+    // The presented value keeps its velocity across the reversal.
+    let value_velocity = seg.velocity * (seg.to.opacity - seg.from.opacity);
+    assert!((value_velocity - rate * (exit.to.opacity - exit.from.opacity)).abs() < 1e-4);
+}
+
+#[test]
+fn return_from_a_settled_position_has_no_velocity() {
+    let (pose, spec) = split(FadeOut::new().spring(SpringSpec::gentle()));
+    let exiting = PresenceMotion { exit: Some((pose, spec)), exiting: Some(ExitToken::next()), ..PresenceMotion::default() };
+    let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
+    let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
+    back.elapsed_ms = Some(0.0);
+    let (seg, _, _) = animate(plan_presence(Some(record), &back).0);
+    assert_eq!(seg.velocity, 0.0, "no span to scale into (from == to)");
+    assert!(seg.velocity.is_finite());
+}
+
+#[test]
+fn exit_interrupting_a_spring_entry_keeps_its_velocity() {
+    let (enter_pose, enter_spec) = split(FadeIn::new().spring(SpringSpec::gentle()));
+    let (exit_pose, exit_spec) = split(FadeOut::new().spring(SpringSpec::gentle()));
+    let entering = PresenceMotion { enter: Some(enter_spec), exit: Some((exit_pose, exit_spec)), exiting: None };
+    let mut first = inputs(entering);
+    first.starting_pose = Some(enter_pose);
+    let (_, record) = plan_presence(None, &first);
+    let enter = record.segment.expect("entry segment");
+    let elapsed = 80.0;
+    let (_, rate) = enter.progress_at(elapsed);
+    let cur = enter.values_at(elapsed).opacity;
+    assert!(rate > 0.0 && cur > 0.0 && cur < 1.0, "mid-entry: {cur} {rate}");
+    let mut out = inputs(PresenceMotion { exiting: Some(ExitToken::next()), ..entering });
+    out.elapsed_ms = Some(elapsed);
+    let (seg, fill, _) = animate(plan_presence(Some(record), &out).0);
+    assert_eq!(fill, PresenceFill::Forwards);
+    assert!((seg.from.opacity - cur).abs() < 1e-6);
+    let expected = rate * (enter.to.opacity - enter.from.opacity) / (0.0 - cur);
+    assert!(seg.velocity < 0.0, "still rising when the exit starts");
+    assert!((seg.velocity - expected).abs() < 1e-4, "velocity {} vs {expected}", seg.velocity);
+}

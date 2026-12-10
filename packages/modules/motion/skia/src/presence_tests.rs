@@ -7,13 +7,16 @@ use std::sync::Arc;
 
 use nativeview_backend_skia::SkiaFrameHook;
 use nativeview_motion::{
-    is_exit_pending, on_exit_settled, update_presence_motion, EnterExitPreset, ExitToken, FadeOut,
-    SpringSpec,
+    is_exit_pending, on_exit_settled, update_presence_motion, write_starting_pose,
+    write_transitions, AnimationSpec, Animations, EnterExitPreset, ExitToken, FadeOut,
+    KeyframeStep, Motion, SlideInUp, SpringSpec, TransitionSpec,
 };
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, Visual};
 
 use crate::engine_parity_tests::{driver_values, targets};
+use crate::tests::build_redefine_resource_frame;
 use crate::MotionDriver;
 
 const DT: f32 = 1.0 / 60.0;
@@ -123,4 +126,101 @@ fn authored_changes_mid_exit_keep_the_exit_pose() {
     tx.commit_into(&mut changes);
     driver.after_commit(&store, &changes, &targets(&store));
     assert_eq!(opacity(&driver, &store, node), 0.0, "an exiting node keeps its exit pose");
+}
+
+#[test]
+fn exit_reports_when_its_channels_stop_while_the_entry_still_slides() {
+    register_core_tables();
+    let (enter, exit) = (SlideInUp::new().duration_ms(500), FadeOut::new().duration_ms(100));
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<Visual>(node).opacity(1.0);
+    write_starting_pose(&mut tx, node, enter.as_pose());
+    let exit_pose = exit.as_pose().expect("pose");
+    update_presence_motion(&mut tx, node, |p| {
+        p.enter = Some(enter.spec);
+        p.exit = Some((exit_pose, exit.spec));
+    });
+    tx.commit_into(&mut changes);
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    driver.advance(DT);
+    let token = ExitToken::next();
+    let done = listen(token);
+    set_exiting(&mut store, &mut driver, node, Some(token));
+    let mut last = opacity(&driver, &store, node);
+    let mut settled_at = None;
+    for frame in 1..=20 {
+        driver.advance(DT);
+        let cur = opacity(&driver, &store, node);
+        assert!(cur <= last + 1e-6, "frame {frame}: opacity rose from {last} to {cur}");
+        last = cur;
+        if settled_at.is_none() && done.load(Ordering::SeqCst) {
+            settled_at = Some(frame);
+        }
+    }
+    assert_eq!(last, 0.0);
+    let settled_at = settled_at.expect("exit reported");
+    assert!((6..=8).contains(&settled_at), "100 ms exit reported at frame {settled_at}");
+    let ty = driver_values(&driver, &store, node).transform.translate_y;
+    assert!(ty > 0.0 && driver.needs_next_frame(), "the 500 ms slide still runs ({ty})");
+}
+
+#[test]
+fn authored_change_on_another_channel_in_the_exit_commit_transitions() {
+    let (mut store, node, mut driver) = setup(FadeOut::new().duration_ms(100));
+    let mut commit = |edit: &dyn Fn(&mut nativeview_store::Transaction<'_>)| {
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        edit(&mut tx);
+        tx.commit_into(&mut changes);
+        driver.after_commit(&store, &changes, &targets(&store));
+    };
+    commit(&|tx| {
+        tx.edit::<Visual>(node).background(Rgba::rgb(0, 0, 0));
+    });
+    commit(&|tx| write_transitions(tx, node, &[TransitionSpec::all(200)]));
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Visual>(node).background(Rgba::rgb(200, 0, 0));
+    update_presence_motion(&mut tx, node, |p| p.exiting = Some(ExitToken::next()));
+    tx.commit_into(&mut changes);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert_eq!(driver_values(&driver, &store, node).background.r, 0, "background starts from its painted value");
+    for _ in 0..6 {
+        driver.advance(DT);
+    }
+    let r = driver_values(&driver, &store, node).background.r;
+    assert!(r > 0 && r < 200, "background transitions ({r})");
+}
+
+#[test]
+fn keyframe_exit_ended_by_an_in_place_resource_edit_reports_at_once() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    let long = Animations::new([AnimationSpec::new("presence-skia-out", 1000, [KeyframeStep::at(1.0).opacity(0.0)])]);
+    tx.edit::<Motion>(node).animations_ephemeral(&long);
+    tx.commit_into(&mut changes);
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets(&store));
+    let token = ExitToken::next();
+    let done = listen(token);
+    set_exiting(&mut store, &mut driver, node, Some(token));
+    driver.advance(DT);
+    assert!(!done.load(Ordering::SeqCst), "keyframe exit still playing");
+    let rid = store.row::<Motion>(node).animations();
+    let frame = build_redefine_resource_frame(rid, &Animations::new([]));
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    WireDecoder::default().apply(&mut tx, &frame).expect("redefine");
+    tx.commit_into(&mut changes);
+    driver.after_commit(&store, &changes, &targets(&store));
+    assert!(done.load(Ordering::SeqCst), "reported in the commit that ended the keyframes");
 }

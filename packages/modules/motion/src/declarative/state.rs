@@ -223,6 +223,7 @@ pub(super) struct NodeMotionState {
     pub(super) channels: NodeChannels,
     pub(super) rect: RectChannels,
     pub(super) exit_hold: Option<NodePublishOverride>,
+    /// Exit pose to hold once its channels stop animating.
     pub(super) pending_exit_hold: Option<MotionPose>,
     pub(super) in_active_list: bool,
     pub(super) in_anchored_list: bool,
@@ -288,19 +289,22 @@ impl NodeMotionState {
         self.transitions_active() || self.keyframes.is_running()
     }
 
-    /// Whether a transition channel or the rect is still moving (an exit hold waits for these,
-    /// never for keyframe animations, which may run forever).
+    /// Whether a transition channel or the rect is still moving.
     #[inline]
     pub(super) fn transitions_active(&self) -> bool {
         self.channels.has_active() || self.rect.is_active()
     }
 
-    /// The unreported presence exit token once its exit animation has settled.
+    /// The unreported presence exit token once its exit animation has settled: the exit pose's
+    /// channels stopped (and are held), or the exit keyframes stopped. Unrelated channels, such as
+    /// an entry still running on other properties or a rect glide, never delay it.
     pub(super) fn settled_presence_exit(&self) -> Option<ExitToken> {
         let token = self.presence_exit?;
-        let moving = self.transitions_active()
-            || self.pending_exit_hold.is_some()
-            || (self.presence_exit_keyframes && self.keyframes.is_running());
+        let moving = if self.presence_exit_keyframes {
+            self.keyframes.is_running()
+        } else {
+            self.pending_exit_hold.is_some() || !self.channels.active_mask().and(self.presence_exit_mask).is_empty()
+        };
         (!self.presence_exit_reported && !moving).then_some(token)
     }
 
@@ -395,8 +399,10 @@ impl NodeMotionState {
         settled.merge(kf.ended.groups());
         let rect_settled = rect_finished && !self.rect.is_active();
 
+        // Hold the exit pose as soon as its own channels stop: an unrelated channel still moving
+        // must not let them fall back to their authored values.
         if let Some(exit_pose) = self.pending_exit_hold
-            && !self.transitions_active()
+            && self.channels.active_mask().and(exit_pose.channels()).is_empty()
         {
             let hold = pose_to_override(self.id, exit_pose);
             self.exit_hold = Some(hold);

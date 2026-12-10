@@ -12,8 +12,7 @@ mod declarative_runtime;
 mod hit_test;
 mod keyframes_runtime;
 mod motion_value;
-#[cfg(feature = "view")]
-mod presence_view;
+mod presence;
 mod projection;
 mod runtime_waker;
 mod scroll_driven;

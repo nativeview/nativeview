@@ -85,6 +85,11 @@ impl Harness {
             .map(|ov| ov.opacity)
     }
 
+    /// Every override of the last publish.
+    pub fn published_entries(&self) -> &[nativeview_engine::NodePublishOverride] {
+        &self.published.entries
+    }
+
     /// Children of the root container.
     pub fn items(&self) -> Vec<NodeId> {
         let root = self.store().children(NodeId::ROOT)[0];
@@ -377,4 +382,75 @@ fn disposing_presence_mid_exit_forgets_its_exits() {
     h.set(outer, false);
     assert!(h.items().is_empty());
     assert!(!nativeview_motion::is_exit_pending(token), "no listener outlives its Presence");
+}
+
+fn rows_harness(exit_ms: fn(u32) -> u32) -> (Harness, Signal<Vec<u32>>) {
+    let (cap, out) = slot();
+    let h = Harness::new(MotionPreference::Full, move || {
+        let rows = Signal::new(vec![1u32, 2, 3]);
+        cap.set(Some(rows));
+        container(Presence::for_keyed(PresenceMode::Sync, rows, |r: &u32| *r, move |r: u32| {
+            Node::new().opacity(r as f32 / 10.0).exiting(FadeOut::new().duration_ms(exit_ms(r)))
+        }))
+    });
+    (h, out.get().expect("signal"))
+}
+
+#[test]
+fn for_keyed_row_following_an_exiting_row_keeps_its_place() {
+    let (mut h, rows) = rows_harness(|_| 100);
+    let before = h.items();
+    h.set(rows, vec![1, 3]);
+    h.set(rows, vec![3]);
+    assert_eq!(h.items(), before, "row 2 stays after row 1 once row 1 exits too");
+    h.frames(12);
+    assert_eq!(h.items(), vec![before[2]]);
+}
+
+#[test]
+fn for_keyed_exiting_row_keeps_its_place_after_its_anchor_is_removed() {
+    let (mut h, rows) = rows_harness(|r| if r == 1 { 50 } else { 400 });
+    let before = h.items();
+    h.set(rows, vec![1, 3]);
+    h.set(rows, vec![3]);
+    h.frames(6);
+    assert_eq!(h.items(), vec![before[1], before[2]], "row 1 removed, row 2 still before row 3");
+    h.set(rows, vec![3, 4]);
+    assert_eq!(&h.items()[..2], &[before[1], before[2]]);
+}
+
+#[test]
+fn for_keyed_skips_duplicate_keys() {
+    let (mut h, rows) = rows_harness(|_| 100);
+    h.set(rows, vec![1, 1, 2, 3, 2]);
+    assert_eq!(h.items().len(), 3);
+}
+
+#[test]
+fn pop_layout_pins_a_root_mounted_after_the_child_once_it_is_laid_out() {
+    let (cap, out) = slot();
+    let mut h = Harness::new(MotionPreference::Full, move || {
+        let on = Signal::new(true);
+        let inner = Signal::new(false);
+        cap.set(Some((on, inner)));
+        container(Presence::show(PresenceMode::PopLayout, on, move || {
+            nativeview_view::Show::new(inner, || Node::new().exiting(FadeOut::new().duration_ms(100)))
+        }))
+    });
+    let (on, inner) = out.get().expect("signals");
+    h.set(inner, true);
+    let card = h.items()[0];
+    let parent = h.store().children(NodeId::ROOT)[0];
+    h.surface.set_node_rect(parent, LayoutRect { x: 10.0, y: 20.0, width: 300.0, height: 200.0 });
+    h.reconcile();
+    h.set(on, false);
+    let position = |h: &Harness| h.store().try_row::<Layout>(card).map_or(Position::Static, |l| l.position());
+    assert_eq!(position(&h), Position::Static, "no rect known yet");
+    h.surface.set_node_rect(card, LayoutRect { x: 30.0, y: 60.0, width: 120.0, height: 40.0 });
+    h.reconcile();
+    let l = h.store().try_row::<Layout>(card).expect("layout row");
+    assert_eq!(l.position(), Position::Absolute, "pinned at its first reported rect");
+    assert_eq!((l.inset_left(), l.inset_top()), (Length::points(20.0), Length::points(40.0)));
+    h.set(on, true);
+    assert_eq!(position(&h), Position::Static, "flow restored");
 }

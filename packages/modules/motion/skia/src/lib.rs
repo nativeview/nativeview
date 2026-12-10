@@ -265,6 +265,8 @@ impl SkiaFrameHook for MotionDriver {
             && (!changes.resources_defined.is_empty() || !changes.resources_released.is_empty())
         {
             self.keyframes.sync_all(store, self.preference);
+            // An in-place resource edit may have ended a keyframe exit.
+            self.report_settled_exits();
         }
         let total_res_changed =
             changes.resources_defined.len() + changes.resources_released.len();

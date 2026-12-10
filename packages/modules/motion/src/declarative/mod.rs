@@ -22,7 +22,7 @@ mod state;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{NodeId, NvLayoutRect, NvScrollContainer, NvScrollOffset};
+use nativeview_abi::{NodeId, NvDirectEventSink, NvLayoutRect, NvScrollContainer, NvScrollOffset};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
@@ -68,6 +68,8 @@ pub struct DeclarativeMotionTickHook {
     projection: ProjectionEngine,
     tree: projection::TreeCache,
     proj_emitted: Vec<NodeId>,
+    /// Where settled presence exits go: `None` = this image's [`crate::settle_exit`] registry.
+    exit_sink: Option<NvDirectEventSink>,
 }
 
 impl Default for DeclarativeMotionTickHook {
@@ -115,7 +117,17 @@ impl DeclarativeMotionTickHook {
             projection: ProjectionEngine::with_preference(preference),
             tree: projection::TreeCache::default(),
             proj_emitted: Vec::new(),
+            exit_sink: None,
         }
+    }
+
+    /// Reports settled presence exits as Direct-FFI push events through `sink`
+    /// ([`crate::EXIT_SETTLED_SERVICE`]) instead of this image's [`crate::settle_exit`] registry.
+    ///
+    /// `nv_motion_install_declarative_hook` sets the runtime's `direct_event_emit`, so a hook
+    /// loaded from `libnv_motion` reaches `Presence` in the app image.
+    pub fn report_exits_to(&mut self, sink: NvDirectEventSink) {
+        self.exit_sink = sink.emit_fn.is_some().then_some(sink);
     }
 
     /// Returns a cloneable thread-safe [`DeclarativeMotionHandle`].
@@ -409,9 +421,9 @@ impl DeclarativeMotionTickHook {
             if moved {
                 self.publish_dirty = true;
             }
-            if let Some(token) = state.settled_presence_exit() {
+            let settled_exit = state.settled_presence_exit();
+            if settled_exit.is_some() {
                 state.presence_exit_reported = true;
-                crate::presence::settle_exit(token);
             }
             let still_active = state.has_active();
             let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;
@@ -422,6 +434,9 @@ impl DeclarativeMotionTickHook {
                 i += 1;
             }
             self.emit_settled(id, settled, rect_settled);
+            if let Some(token) = settled_exit {
+                presence::report_exit(self.exit_sink, token);
+            }
             if now_holding_exit {
                 self.mark_exit_hold_slot(idx);
             }
