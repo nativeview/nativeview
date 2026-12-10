@@ -40,8 +40,10 @@ pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// Focus target of a primary press on `hit` for every host that moves focus on press: the
-/// nearest focusable ancestor-or-self (`None` blurs), or `current` unchanged when the press lands
-/// inside an `Interaction::keep_focus_on_press` node first (HTML `mousedown` `preventDefault`).
+/// nearest focusable ancestor-or-self (`None` blurs), or `current` unchanged when the walk reaches
+/// an `Interaction::keep_focus_on_press` node first (HTML `mousedown` `preventDefault`). The keeper
+/// itself never takes focus, so a focusable toolbar button that keeps focus on press leaves the
+/// caret and native selection in the editor (the Web host's `has_focusable_inside` rule).
 pub fn press_focus_target<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
@@ -50,14 +52,14 @@ pub fn press_focus_target<O: SemanticStyleOracle + ?Sized>(
 ) -> Option<NodeId> {
     let mut cur = hit?;
     for _ in 0..MAX_TREE_DEPTH {
-        if is_focusable_node(store, oracle, cur) {
-            return Some(cur);
-        }
         if store
             .try_row::<Interaction>(cur)
             .is_some_and(|i| i.keep_focus_on_press())
         {
             return current;
+        }
+        if is_focusable_node(store, oracle, cur) {
+            return Some(cur);
         }
         match store.parent(cur) {
             Some(p) if p != cur => cur = p,

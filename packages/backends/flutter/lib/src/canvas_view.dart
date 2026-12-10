@@ -210,13 +210,17 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
     );
     if (!_hasOverlays) return surface;
     final epoch = _captured.sceneEpoch;
-    return Stack(
-      fit: StackFit.expand,
-      clipBehavior: Clip.hardEdge,
-      children: <Widget>[
-        surface,
-        for (final entry in _captured.entries) _buildPositionedOverlay(context, c, epoch, entry),
-      ],
+    // Text overlays share this tap region (`groupId`): presses on the canvas leave focus to press focus.
+    return TapRegion(
+      groupId: c,
+      child: Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.hardEdge,
+        children: <Widget>[
+          surface,
+          for (final entry in _captured.entries) _buildPositionedOverlay(context, c, epoch, entry),
+        ],
+      ),
     );
   }
 
@@ -492,6 +496,16 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   @override
   bool hitTestSelf(Offset position) => size.contains(position);
 
+  /// Whether a press at [p] keeps focus on the node a focused overlay (`EditableText`) holds, by the
+  /// engine's press-focus rule (`keep_focus_on_press`, e.g. a toolbar button): Flutter focus stays.
+  bool _keepsOverlayFocus(NvCanvasController c, Offset p) {
+    final node = focusNode;
+    final current = c.focusedNodeId;
+    if (node == null || !node.hasFocus || node.hasPrimaryFocus || current == 0) return false;
+    final hit = c.pressHit(p) ?? 0;
+    return hit != 0 && c.withTree((t) => t.s.pressFocusTarget(hit, current)) == current;
+  }
+
   @override
   void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
     final c = _controller;
@@ -515,7 +529,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
       case PointerPanZoomStartEvent() || PointerPanZoomUpdateEvent() || PointerPanZoomEndEvent():
         _panZoom.handle(event, c);  // trackpad two-finger scroll, pinch and rotation (desktop)
       case PointerDownEvent():
-        focusNode?.requestFocus();
+        if (!_keepsOverlayFocus(c, p)) focusNode?.requestFocus();
         _arena.addPointer(event);
       case PointerHoverEvent():
         // Hover-capable pointers move `:hover` in the core without a press.

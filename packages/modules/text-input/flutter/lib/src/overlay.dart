@@ -589,6 +589,8 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
             EditableText(
               controller: _textController,
               focusNode: _focusNode,
+              // Presses on the surface are inside the canvas's tap region: press focus decides.
+              groupId: widget.controller,
               style: textStyle,
               cursorColor: cursorColor,
               backgroundCursorColor: const Color(0xFF9E9E9E),

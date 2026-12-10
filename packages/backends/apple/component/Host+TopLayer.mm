@@ -44,8 +44,8 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
 }
 
 #if !TARGET_OS_OSX
-/// Nearest focusable ancestor-or-self of `hit` (or `current` if `keep_focus_on_press` hits first),
-/// mirroring `nativeview_engine::press_focus_target`.
+/// Nearest focusable ancestor-or-self of `hit` (or `current` if `keep_focus_on_press` hits first;
+/// the keeper itself never takes focus), mirroring `nativeview_engine::press_focus_target`.
 uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, uint32_t current) noexcept {
   const auto inter = scene.find_table(nv::host::Key64{NV_TABLE_INTERACTION_KEY});
   uint32_t cur = hit;
@@ -53,13 +53,13 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
     const uint32_t idx = nv::host::node_index(cur);
     const NvNodeRow *row = scene.is_live(idx) ? scene.row(idx) : nullptr;
     if (row == nullptr || row->generation != nv::host::node_generation(cur)) return 0u;
-    if (scene.facts().focusable_at(idx) != 0u) return cur;
     if (inter) {
       if (const auto r = inter->row_of_node(idx);
           r && inter->bits(*r, NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS).value_or(0u) != 0u) {
         return current;
       }
     }
+    if (scene.facts().focusable_at(idx) != 0u) return cur;
     if (idx == nv::host::kRootIndex || row->parent == cur) return 0u;
     cur = row->parent;
   }
