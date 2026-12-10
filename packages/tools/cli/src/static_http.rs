@@ -235,6 +235,10 @@ pub(crate) fn mime_type_for(path: &Path) -> &'static str {
         "image/svg+xml"
     } else if ext.eq_ignore_ascii_case("png") {
         "image/png"
+    } else if ext.eq_ignore_ascii_case("md") {
+        "text/markdown; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("txt") {
+        "text/plain; charset=utf-8"
     } else {
         "application/octet-stream"
     }
@@ -280,6 +284,14 @@ mod tests {
         assert!(headers.contains(&format!("Critical-CH: {SSR_CRITICAL_CH_HEADER}\r\n")));
         assert!(headers.contains(&format!("Vary: {SSR_VARY_HEADER}\r\n")));
         assert!(headers.contains("Content-Length: 128\r\n"));
+    }
+
+    #[test]
+    fn machine_readable_docs_are_served_as_text() {
+        assert_eq!(mime_type_for(Path::new("docs/modules.md")), "text/markdown; charset=utf-8");
+        assert_eq!(mime_type_for(Path::new("llms-full.txt")), "text/plain; charset=utf-8");
+        assert_eq!(mime_type_for(Path::new("docs/modules.json")), "application/json; charset=utf-8");
+        assert_eq!(mime_type_for(Path::new("blob.bin")), "application/octet-stream");
     }
 
     #[test]
