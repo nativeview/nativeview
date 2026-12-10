@@ -2,7 +2,10 @@
 // rounded clips, borders, opacity groups, registered `WinPaintComponent` plugins, and per-target
 // `D2DPaintCache`). Values arrive sealed (`read_node`, `decode_box_shadows`): nothing here
 // re-validates them.
+#include <nv/windows/d2d_clip_guard.hpp>
 #include <nv/windows/d2d_internal.hpp>
+
+#include <nv/host/box_shape.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +14,7 @@
 
 namespace nv::win {
 
+using d2d_internal::build_box_shape_geometry;
 using d2d_internal::to_d2d;
 
 namespace {
@@ -32,6 +36,7 @@ struct Pushed {
   Layer group;       // opacity
   Layer clip_path;   // CSS clip-path
   Layer clip;        // rounded/continuous overflow clip
+  D2DGeometryClipGuard shape_clip;  // BoxShape overflow clip (`inner_geom`)
   Layer fade_y;      // scroll vertical fading-edge opacity brush
   Layer fade_x;      // scroll horizontal fading-edge opacity brush
   bool clip_path_empty = false;  // degenerate active clip-path (fail closed)
@@ -48,6 +53,7 @@ class Painter {
           const Rect* dirty, bool offscreen, bool scrgb_linear) noexcept
       : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
         dirty_(dirty), offscreen_(offscreen), scrgb_linear_(scrgb_linear) {}
+  ~Painter() noexcept { if (round_stroke_ != nullptr) round_stroke_->Release(); }
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
@@ -62,10 +68,19 @@ class Painter {
       }
     }
     const float radius = corner_radius(n, r);
-    const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
+    const bool has_shape = n.has_border_shape();
+    const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
-      if (n.background_wide_color.has_value()) {
+      if (has_shape) {
+        if (n.background_wide_color.has_value()) {
+          if (n.background_wide_color->is_visible()) {
+            fill_box_shape(r, n.border_shape_bytes, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_));
+          }
+        } else if ((n.visual.background >> 24u) != 0u) {
+          fill_box_shape(r, n.border_shape_bytes, to_d2d(n.visual.background));
+        }
+      } else if (n.background_wide_color.has_value()) {
         if (n.background_wide_color->is_visible()) {
           fill_color(r, radius, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_), continuous);
         }
@@ -86,7 +101,17 @@ class Painter {
       if (!has_realizing && n.kind == host::NodeKind::Text) text(n, content);
     }
     if (n.clips() && !r.empty()) {
-      if (radius > 0.0f) {
+      if (has_shape) {
+        const float bw = (n.visual.border_width > 0.0f && (n.visual.border_color >> 24u) != 0u)
+                             ? std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height))
+                             : 0.0f;
+        if (ID2D1PathGeometry* inner_geom = build_box_shape_geometry(factory_, r, n.border_shape_bytes, bw)) {
+          p.shape_clip = D2DGeometryClipGuard(rt_, inner_geom, to_d2d(r), /*take_mask=*/true);
+        } else {
+          rt_->PushAxisAlignedClip(D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f), D2D1_ANTIALIAS_MODE_ALIASED);
+          p.axis_clip = true;
+        }
+      } else if (radius > 0.0f) {
         p.clip = push_layer(box_geometry(r, radius, continuous), 1.0f, &r);
       } else {
         rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -111,39 +136,53 @@ class Painter {
     pop_layer(p.fade_x);
     pop_layer(p.fade_y);
     if (p.axis_clip) rt_->PopAxisAlignedClip();
+    p.shape_clip.reset();
     pop_layer(p.clip);
     const Rect& r = f.rect;
     if (f.visible && (dirty_ == nullptr || dirty_->intersects(r))) paint_scrollbar_thumbs(n, r);
     const float bw = n.visual.border_width;
-    const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
+    const bool has_shape = n.has_border_shape();
+    const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
     if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(r))) {
-      const float half = 0.5f * bw;
-      const Rect inset{r.x + half, r.y + half, r.width - bw, r.height - bw};
-      if (!inset.empty()) {
-        brush_->SetColor(to_d2d(n.visual.border_color));
-        const float rr = std::max(0.0f, corner_radius(n, r) - half);
-        if (rr > 0.0f && continuous) {
-          if (ID2D1Geometry* g = box_geometry(inset, rr, true)) { rt_->DrawGeometry(g, brush_, bw); g->Release(); }
-        } else if (rr > 0.0f) {
-          rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(inset), rr, rr), brush_, bw);
-        } else {
-          rt_->DrawRectangle(to_d2d(inset), brush_, bw);
+      if (has_shape) {
+        const float clamped_bw = std::min(bw, 0.5f * std::min(r.width, r.height));
+        if (clamped_bw > 0.0f) stroke_box_shape_inner(r, r, n.border_shape_bytes, 0.0f, clamped_bw, n.visual.border_color);
+      } else {
+        const float half = 0.5f * bw;
+        const Rect inset{r.x + half, r.y + half, r.width - bw, r.height - bw};
+        if (!inset.empty()) {
+          brush_->SetColor(to_d2d(n.visual.border_color));
+          const float rr = std::max(0.0f, corner_radius(n, r) - half);
+          if (rr > 0.0f && continuous) {
+            if (ID2D1Geometry* g = box_geometry(inset, rr, true)) { rt_->DrawGeometry(g, brush_, bw); g->Release(); }
+          } else if (rr > 0.0f) {
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(inset), rr, rr), brush_, bw);
+          } else {
+            rt_->DrawRectangle(to_d2d(inset), brush_, bw);
+          }
         }
       }
     }
     if (f.visible && (n.visual.outline_color >> 24u) != 0u &&
         (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
-      const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius,
-                                                 n.visual.outline_width, n.visual.outline_offset);
-      if (!os.empty()) {
-        brush_->SetColor(to_d2d(n.visual.outline_color));
-        const Rect orect{os.x, os.y, os.width, os.height};
-        if (os.radius > 0.0f && continuous) {
-          if (ID2D1Geometry* g = box_geometry(orect, os.radius, true)) { rt_->DrawGeometry(g, brush_, os.stroke_width); g->Release(); }
-        } else if (os.radius > 0.0f) {
-          rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(orect), os.radius, os.radius), brush_, os.stroke_width);
-        } else {
-          rt_->DrawRectangle(to_d2d(orect), brush_, os.stroke_width);
+      if (has_shape && n.visual.outline_width > 0.0f) {
+        const float ow = n.visual.outline_width;
+        const float off = std::isfinite(n.visual.outline_offset) ? n.visual.outline_offset : 0.0f;
+        const Rect obounds = r.inflate(std::max(0.0f, off + ow) + ow + 1.0f);
+        stroke_box_shape_inner(r, obounds, n.border_shape_bytes, -(off + ow), ow, n.visual.outline_color);
+      } else if (!has_shape) {
+        const auto os = host::outline_stroke_shape(r.x, r.y, r.width, r.height, n.visual.border_radius,
+                                                   n.visual.outline_width, n.visual.outline_offset);
+        if (!os.empty()) {
+          brush_->SetColor(to_d2d(n.visual.outline_color));
+          const Rect orect{os.x, os.y, os.width, os.height};
+          if (os.radius > 0.0f && continuous) {
+            if (ID2D1Geometry* g = box_geometry(orect, os.radius, true)) { rt_->DrawGeometry(g, brush_, os.stroke_width); g->Release(); }
+          } else if (os.radius > 0.0f) {
+            rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(orect), os.radius, os.radius), brush_, os.stroke_width);
+          } else {
+            rt_->DrawRectangle(to_d2d(orect), brush_, os.stroke_width);
+          }
         }
       }
     }
@@ -151,11 +190,18 @@ class Painter {
         (dirty_ == nullptr || dirty_->intersects(r))) {
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       if (!content.empty()) {
-        Layer fg_clip;
-        bool fg_axis = false;
-        if (push_clip(r, corner_radius(n, r), continuous, fg_clip, fg_axis)) {
-          paint_components_local(n, content, host::PaintLayer::Foreground);
-          pop_clip(fg_clip, fg_axis);
+        if (has_shape) {
+          if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
+            D2DGeometryClipGuard fg_guard(rt_, g, to_d2d(r), /*take_mask=*/true);
+            if (fg_guard.active()) paint_components_local(n, content, host::PaintLayer::Foreground);
+          }
+        } else {
+          Layer fg_clip;
+          bool fg_axis = false;
+          if (push_clip(r, corner_radius(n, r), continuous, fg_clip, fg_axis)) {
+            paint_components_local(n, content, host::PaintLayer::Foreground);
+            pop_clip(fg_clip, fg_axis);
+          }
         }
       }
     }
@@ -319,6 +365,36 @@ class Painter {
     }
   }
 
+  void fill_box_shape(const Rect& r, std::span<const uint8_t> bytes, D2D1_COLOR_F color) {
+    if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, bytes, 0.0f)) {
+      brush_->SetColor(color);
+      rt_->FillGeometry(g, brush_);
+      g->Release();
+    }
+  }
+
+  ID2D1StrokeStyle* round_join_stroke() noexcept {
+    if (round_stroke_ != nullptr || factory_ == nullptr) return round_stroke_;
+    const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
+        D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+    if (FAILED(factory_->CreateStrokeStyle(props, nullptr, 0u, &round_stroke_))) round_stroke_ = nullptr;
+    return round_stroke_;
+  }
+
+  void stroke_box_shape_inner(const Rect& box, const Rect& clip_bounds, std::span<const uint8_t> bytes, float inset_px,
+                              float width, uint32_t rgba) {
+    ID2D1PathGeometry* g = build_box_shape_geometry(factory_, box, bytes, inset_px);
+    if (g == nullptr) return;
+    {
+      D2DGeometryClipGuard guard(rt_, g, to_d2d(clip_bounds));
+      if (guard.active()) {
+        brush_->SetColor(to_d2d(rgba));
+        rt_->DrawGeometry(g, brush_, 2.0f * width, round_join_stroke());
+      }
+    }
+    g->Release();
+  }
+
   void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
     fill_color(r, radius, to_d2d(rgba, alpha), continuous);
   }
@@ -339,6 +415,13 @@ class Painter {
   /// BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
   void paint_before_components(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius,
                                bool continuous) {
+    if (n.has_border_shape()) {
+      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, n.border_shape_bytes, 0.0f)) {
+        D2DGeometryClipGuard guard(rt_, g, to_d2d(r), /*take_mask=*/true);
+        if (guard.active()) paint_components_local(n, content, host::PaintLayer::BeforeBorders);
+      }
+      return;
+    }
     Layer clip;
     bool axis = false;
     if (!push_clip(r, radius, continuous, clip, axis)) return;
@@ -404,6 +487,7 @@ class Painter {
   ID2D1DeviceContext* dc_;  // `rt_`'s Direct2D 1.1 face (effects); null before Windows 8
   ID2D1Factory* factory_;
   ID2D1SolidColorBrush* brush_;
+  ID2D1StrokeStyle* round_stroke_ = nullptr;
   const NvWinVisualTree& tree_;
   const DirectWriteTextMeasurer& text_;
   D2DPaintCache& cache_;

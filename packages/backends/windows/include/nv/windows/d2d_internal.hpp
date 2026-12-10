@@ -1,6 +1,7 @@
 // Helpers shared by the Direct2D renderer, shadow cache, and host window.
 #pragma once
 
+#include <nv/host/box_shape.hpp>
 #include <nv/windows/host_window.hpp>
 
 namespace nv::win::d2d_internal {
@@ -24,6 +25,54 @@ namespace nv::win::d2d_internal {
   }
   const auto srgb = host::wide_color_to_srgb_gamut_mapped(c);
   return D2D1::ColorF(srgb[0], srgb[1], srgb[2], srgb[3] * alpha);
+}
+
+/// Builds an `ID2D1PathGeometry` from flat `nv.res.box_shape` bytes anchored at `r` with
+/// concentric `inset_px` (`> 0` shrinks inward, `< 0` expands outward). Caller owns the returned
+/// COM pointer (`Release()`). Returns `nullptr` on empty, invalid, or collapsed shapes.
+[[nodiscard]] inline ID2D1PathGeometry* build_box_shape_geometry(ID2D1Factory* factory, const Rect& r,
+                                                                 std::span<const uint8_t> bytes,
+                                                                 float inset_px = 0.0f) {
+  if (factory == nullptr || r.empty() || !host::box_shape_active(bytes)) return nullptr;
+  ID2D1PathGeometry* pg = nullptr;
+  ID2D1GeometrySink* sink = nullptr;
+  if (FAILED(factory->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) {
+    if (pg != nullptr) pg->Release();
+    return nullptr;
+  }
+  sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+  bool in_figure = false;
+  uint32_t verbs = 0u;
+  const bool ok =
+      host::resolve_box_shape(bytes, r.x, r.y, r.width, r.height, inset_px, [&](uint8_t verb, const float* c) {
+        switch (verb) {
+          case NV_PATH_VERB_MOVE_TO:
+            if (in_figure) sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->BeginFigure(D2D1::Point2F(c[0], c[1]), D2D1_FIGURE_BEGIN_FILLED);
+            in_figure = true;
+            ++verbs;
+            break;
+          case NV_PATH_VERB_LINE_TO:
+            if (in_figure) { sink->AddLine(D2D1::Point2F(c[0], c[1])); ++verbs; }
+            break;
+          case NV_PATH_VERB_CUBIC_TO:
+            if (in_figure) {
+              sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c[0], c[1]), D2D1::Point2F(c[2], c[3]),
+                                                  D2D1::Point2F(c[4], c[5])));
+              ++verbs;
+            }
+            break;
+          case NV_PATH_VERB_CLOSE:
+            if (in_figure) { sink->EndFigure(D2D1_FIGURE_END_CLOSED); in_figure = false; }
+            break;
+          default: break;
+        }
+      });
+  if (in_figure) sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+  const HRESULT hr = sink->Close();
+  sink->Release();
+  if (!ok || verbs == 0u || FAILED(hr)) { pg->Release(); return nullptr; }
+  return pg;
 }
 
 }  // namespace nv::win::d2d_internal

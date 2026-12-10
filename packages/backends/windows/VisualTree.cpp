@@ -307,8 +307,11 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
           !host::clip_shape_contains_point(*n.clip_path, x - f.rect.x, y - f.rect.y, f.rect.width, f.rect.height)) {
         return false;
       }
-      if (f.hit(x, y)) top = &n;
-      return !n.clips() || f.rect.contains(x, y);  // nothing under a clip outside its box is hit
+      const bool in_shape = !n.has_border_shape() || host::box_shape_contains_point(
+                                                         n.border_shape_bytes, x - f.rect.x, y - f.rect.y,
+                                                         f.rect.width, f.rect.height);
+      if (f.hit(x, y) && in_shape) top = &n;
+      return !n.clips() || (f.rect.contains(x, y) && in_shape);  // nothing under a clip outside its box/shape is hit
     }
     void leave(const WinNodeVisual&, const PaintFrame&, bool) {}
   };
@@ -486,6 +489,14 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.clip_path = node.visual.clip_path != 0u
                       ? host::decode_clip_path(tree->resource(node.visual.clip_path, host::kClipPathKind))
                       : std::nullopt;
+  }
+  if (tree->reread(v, v.border_shape_res, node.visual.border_shape)) {
+    v.border_shape_res = node.visual.border_shape;
+    v.border_shape_bytes.clear();
+    if (node.visual.border_shape != 0u) {
+      const auto raw = tree->resource(node.visual.border_shape, host::kBoxShapeKind);
+      v.border_shape_bytes.assign(raw.begin(), raw.end());
+    }
   }
   if (tree->reread(v, v.background_fill_res, node.visual.background_fill)) {
     v.background_fill_res = node.visual.background_fill;

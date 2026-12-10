@@ -42,6 +42,13 @@ struct GtkNodeView {
   float border_radius = 0.0f;
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   std::optional<host::ClipShape> clip_path;
+  std::vector<uint8_t> border_shape_bytes;
+  uint32_t background_rgba = 0u;
+  std::optional<host::BackgroundFill> background_fill;
+  uint32_t outline_color = 0u;
+  float outline_width = 0.0f;
+  float outline_offset = 0.0f;
+  bool clips_overflow = false;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.
@@ -120,7 +127,8 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
                                          WidgetKind kind, std::span<const host::BoxShadow> shadows,
                                          const std::optional<host::BackgroundFill>& bg_fill = std::nullopt,
-                                         std::span<const host::FontVariationAxis> font_variations = {});
+                                         std::span<const host::FontVariationAxis> font_variations = {},
+                                         bool has_border_shape = false);
 [[nodiscard]] std::string css_rgba(uint32_t rgba);
 [[nodiscard]] std::string css_background_fill(const std::optional<host::BackgroundFill>& fill, uint32_t fallback_rgba);
 /// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,

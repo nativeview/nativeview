@@ -1,5 +1,6 @@
 #include <nv/gtk/internal.hpp>
 
+#include <nv/host/box_shape.hpp>
 #include <nv/host/font_family.hpp>
 
 #include <algorithm>
@@ -375,28 +376,30 @@ const char* cursor_name(uint8_t cursor) noexcept {
 std::string build_css_rule(const std::string& selector, const host::NodeData& node, WidgetKind kind,
                            std::span<const host::BoxShadow> shadows,
                            const std::optional<host::BackgroundFill>& bg_fill,
-                           std::span<const host::FontVariationAxis> font_variations) {
+                           std::span<const host::FontVariationAxis> font_variations, bool has_border_shape) {
   const host::VisualStyle& v = node.visual;
   std::string d;
   d.reserve(256u);
-  d += "  background-color: " + css_background_fill(bg_fill, v.background) + ";\n";
+  d += "  background-color: " +
+       (has_border_shape ? std::string("transparent") : css_background_fill(bg_fill, v.background)) + ";\n";
   d += "  background-image: none;\n";
 #if GTK_CHECK_VERSION(4, 14, 0)
   const bool gsk_squircle =
-      v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(v.border_radius) && v.border_radius > 0.0f;
+      !has_border_shape && v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(v.border_radius) &&
+      v.border_radius > 0.0f;
 #else
   const bool gsk_squircle = false;
 #endif
-  if (!gsk_squircle && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
+  if (!has_border_shape && !gsk_squircle && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
     d += "  border-radius: " + css_float(v.border_radius) + "px;\n";
   }
   if (std::isfinite(v.border_width) && v.border_width > 0.0f && v.border_color != 0u) {
     d += "  border: " + css_float(v.border_width) + "px solid " +
-         (gsk_squircle ? std::string("transparent") : css_rgba(v.border_color)) + ";\n";
+         ((has_border_shape || gsk_squircle) ? std::string("transparent") : css_rgba(v.border_color)) + ";\n";
   } else if (kind != WidgetKind::NativeComponent) {
     d += "  border: 0px none transparent;\n";
   }
-  if (std::isfinite(v.outline_width) && v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
+  if (!has_border_shape && std::isfinite(v.outline_width) && v.outline_width > 0.0f && (v.outline_color >> 24u) != 0u) {
     d += "  outline: " + css_float(v.outline_width) + "px solid " + css_rgba(v.outline_color) + ";\n";
     const float off = std::isfinite(v.outline_offset) ? v.outline_offset : 0.0f;
     d += "  outline-offset: " + css_float(off) + "px;\n";
@@ -604,7 +607,8 @@ void NvGtkHost::apply_css(GtkNodeView& view, const host::NodeData& node) {
       variations = std::move(*decoded);
     }
   }
-  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind, shadows, bg_fill, variations));
+  set_css_rule(view.id, gtk_internal::build_css_rule(scoped_class(view.id), node, view.kind, shadows, bg_fill,
+                                                     variations, host::box_shape_active(view.border_shape_bytes)));
 }
 
 std::string NvGtkHost::scoped_class(uint32_t node_id) const {

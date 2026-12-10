@@ -6,6 +6,7 @@
 #include <cstdint>
 #ifdef __cplusplus
 #include <cstddef>
+#include <span>
 #include <vector>
 #endif
 
@@ -86,10 +87,37 @@ template <typename SinkFn>
   return true;
 }
 
+/// Returns `true` when `bytes[..len]` is a non-empty, 4-byte-aligned, non-`None` (`tag != 0`)
+/// `nv.res.box_shape` payload.
+[[nodiscard]] inline bool box_shape_active(const uint8_t* bytes, size_t len) noexcept {
+  if (bytes == nullptr || len < 4u || (len & 3u) != 0u) return false;
+  const uint32_t tag = static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8u) |
+                       (static_cast<uint32_t>(bytes[2]) << 16u) | (static_cast<uint32_t>(bytes[3]) << 24u);
+  return tag != 0u;
+}
+
+[[nodiscard]] inline bool box_shape_active(std::span<const uint8_t> bytes) noexcept {
+  return box_shape_active(bytes.data(), bytes.size());
+}
+
 /// Evaluates whether local point `(px, py)` inside `(0..w, 0..h)` lies within `bytes[..len]`.
 [[nodiscard]] inline bool box_shape_contains_point(const uint8_t* bytes, uint32_t len, float px, float py, float w,
                                                    float h) noexcept {
   return nv_box_shape_contains_point(bytes, len, px, py, w, h) != 0;
+}
+
+[[nodiscard]] inline bool box_shape_contains_point(std::span<const uint8_t> bytes, float px, float py, float w,
+                                                   float h) noexcept {
+  return bytes.size() <= static_cast<size_t>(UINT32_MAX) &&
+         box_shape_contains_point(bytes.data(), static_cast<uint32_t>(bytes.size()), px, py, w, h);
+}
+
+template <typename SinkFn>
+[[nodiscard]] inline bool resolve_box_shape(std::span<const uint8_t> bytes, float x, float y, float w, float h,
+                                            float inset_px, SinkFn&& sink) {
+  return bytes.size() <= static_cast<size_t>(UINT32_MAX) &&
+         resolve_box_shape(bytes.data(), static_cast<uint32_t>(bytes.size()), x, y, w, h, inset_px,
+                           static_cast<SinkFn&&>(sink));
 }
 
 }  // namespace nv::host

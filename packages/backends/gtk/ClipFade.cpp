@@ -2,6 +2,8 @@
 // borders) and scroll `fading_edge_length` masking, split out of `Reconciler.cpp`.
 #include <nv/gtk/internal.hpp>
 
+#include <nv/host/box_shape.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -171,7 +173,166 @@ void push_gsk_path_mask(GtkSnapshot* snapshot, GskPath* path, GskFillRule rule, 
   if (path != nullptr) gsk_path_unref(path);
   ++pushed;
 }
+
+GskPath* build_box_shape_gsk_path(std::span<const uint8_t> bytes, float ox, float oy, float fw, float fh,
+                                  float inset_px) {
+  GskPathBuilder* pb = gsk_path_builder_new();
+  (void)host::resolve_box_shape(
+      bytes, ox, oy, fw, fh, inset_px, [&](uint8_t verb, const float* c) {
+        switch (verb) {
+          case NV_PATH_VERB_MOVE_TO: gsk_path_builder_move_to(pb, c[0], c[1]); break;
+          case NV_PATH_VERB_LINE_TO: gsk_path_builder_line_to(pb, c[0], c[1]); break;
+          case NV_PATH_VERB_CUBIC_TO: gsk_path_builder_cubic_to(pb, c[0], c[1], c[2], c[3], c[4], c[5]); break;
+          case NV_PATH_VERB_CLOSE: gsk_path_builder_close(pb); break;
+          default: break;
+        }
+      });
+  return gsk_path_builder_free_to_path(pb);
+}
 #endif
+
+bool append_box_shape_cairo_path(cairo_t* cr, std::span<const uint8_t> bytes, float ox, float oy, float fw, float fh,
+                                 float inset_px) {
+  uint32_t verbs = 0u;
+  const bool ok = host::resolve_box_shape(bytes, ox, oy, fw, fh, inset_px, [&](uint8_t verb, const float* c) {
+    ++verbs;
+    switch (verb) {
+      case NV_PATH_VERB_MOVE_TO: cairo_move_to(cr, c[0], c[1]); break;
+      case NV_PATH_VERB_LINE_TO: cairo_line_to(cr, c[0], c[1]); break;
+      case NV_PATH_VERB_CUBIC_TO: cairo_curve_to(cr, c[0], c[1], c[2], c[3], c[4], c[5]); break;
+      case NV_PATH_VERB_CLOSE: cairo_close_path(cr); break;
+      default: break;
+    }
+  });
+  return ok && verbs > 0u;
+}
+
+void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
+  cairo_set_source_rgba(cr, static_cast<double>((rgba >> 0u) & 0xFFu) / 255.0,
+                        static_cast<double>((rgba >> 8u) & 0xFFu) / 255.0,
+                        static_cast<double>((rgba >> 16u) & 0xFFu) / 255.0,
+                        static_cast<double>((rgba >> 24u) & 0xFFu) / 255.0);
+}
+
+void paint_box_shape_background(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {
+  const auto& bg_fill = v.background_fill;
+  const bool has_fill_res = bg_fill.has_value();
+  if (!has_fill_res && (v.background_rgba >> 24u) == 0u) return;
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+  cairo_save(cr);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+  if (append_box_shape_cairo_path(cr, v.border_shape_bytes, bounds.origin.x, bounds.origin.y, bounds.size.width,
+                                  bounds.size.height, 0.0f)) {
+    bool painted = false;
+    if (has_fill_res) {
+      switch (bg_fill->kind) {
+        case host::BackgroundFill::Kind::Solid:
+          if ((bg_fill->solid_rgba >> 24u) != 0u) { set_cairo_rgba(cr, bg_fill->solid_rgba); painted = true; }
+          break;
+        case host::BackgroundFill::Kind::WideSolid:
+          if (bg_fill->wide_solid.is_visible()) {
+            const auto c = host::wide_color_to_srgb_gamut_mapped(bg_fill->wide_solid);
+            cairo_set_source_rgba(cr, c[0], c[1], c[2], c[3]);
+            painted = true;
+          }
+          break;
+        case host::BackgroundFill::Kind::Linear:
+          if (bg_fill->stops.size() >= 2u) {
+            constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+            const double rad = static_cast<double>(bg_fill->angle_deg) * kDegToRad;
+            const double dx = std::sin(rad), dy = -std::cos(rad);
+            const double half = 0.5 * (std::abs(bounds.size.width * dx) + std::abs(bounds.size.height * dy));
+            const double cx = bounds.origin.x + bounds.size.width * 0.5;
+            const double cy = bounds.origin.y + bounds.size.height * 0.5;
+            cairo_pattern_t* pat =
+                cairo_pattern_create_linear(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half);
+            for (const auto& s : bg_fill->stops) {
+              cairo_pattern_add_color_stop_rgba(pat, std::clamp(static_cast<double>(s.offset), 0.0, 1.0),
+                                                static_cast<double>((s.color >> 0u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 8u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 16u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 24u) & 0xFFu) / 255.0);
+            }
+            cairo_set_source(cr, pat);
+            cairo_fill(cr);
+            cairo_pattern_destroy(pat);
+            painted = false;
+          }
+          break;
+        case host::BackgroundFill::Kind::Radial:
+          if (bg_fill->stops.size() >= 2u) {
+            const double cx = bounds.origin.x + static_cast<double>(bg_fill->center_x) * bounds.size.width;
+            const double cy = bounds.origin.y + static_cast<double>(bg_fill->center_y) * bounds.size.height;
+            const double r =
+                std::max(1e-3, static_cast<double>(bg_fill->radius) * std::max(bounds.size.width, bounds.size.height) * 0.5);
+            cairo_pattern_t* pat = cairo_pattern_create_radial(cx, cy, 0.0, cx, cy, r);
+            for (const auto& s : bg_fill->stops) {
+              cairo_pattern_add_color_stop_rgba(pat, std::clamp(static_cast<double>(s.offset), 0.0, 1.0),
+                                                static_cast<double>((s.color >> 0u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 8u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 16u) & 0xFFu) / 255.0,
+                                                static_cast<double>((s.color >> 24u) & 0xFFu) / 255.0);
+            }
+            cairo_set_source(cr, pat);
+            cairo_fill(cr);
+            cairo_pattern_destroy(pat);
+            painted = false;
+          }
+          break;
+      }
+    } else if ((v.background_rgba >> 24u) != 0u) {
+      set_cairo_rgba(cr, v.background_rgba);
+      painted = true;
+    }
+    if (painted) cairo_fill(cr);
+  }
+  cairo_restore(cr);
+  cairo_destroy(cr);
+}
+
+void paint_box_shape_inner_stroke(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
+                                  const graphene_rect_t& clip_bounds, float inset_px, float stroke_width,
+                                  uint32_t rgba) {
+  if (!(stroke_width > 0.0f) || (rgba >> 24u) == 0u) return;
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &clip_bounds);
+  cairo_save(cr);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+  if (append_box_shape_cairo_path(cr, bytes, box.origin.x, box.origin.y, box.size.width, box.size.height, inset_px)) {
+    cairo_clip_preserve(cr);
+    set_cairo_rgba(cr, rgba);
+    cairo_set_line_width(cr, 2.0 * static_cast<double>(stroke_width));
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_stroke(cr);
+  }
+  cairo_restore(cr);
+  cairo_destroy(cr);
+}
+
+void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
+                              float inset_px, int& pushed) {
+#if GTK_CHECK_VERSION(4, 14, 0)
+  push_gsk_path_mask(snapshot,
+                     build_box_shape_gsk_path(bytes, box.origin.x, box.origin.y, box.size.width, box.size.height, inset_px),
+                     GSK_FILL_RULE_EVEN_ODD, pushed);
+#elif GTK_CHECK_VERSION(4, 10, 0)
+  gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &box);
+  cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+  if (append_box_shape_cairo_path(cr, bytes, box.origin.x, box.origin.y, box.size.width, box.size.height, inset_px)) {
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
+    cairo_fill(cr);
+  }
+  cairo_destroy(cr);
+  gtk_snapshot_pop(snapshot);
+  ++pushed;
+#else
+  (void)snapshot;
+  (void)bytes;
+  (void)box;
+  (void)inset_px;
+  (void)pushed;
+#endif
+}
 
 }  // namespace
 
@@ -194,12 +355,13 @@ GtkWidget* new_mask_fixed() {
 void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* snapshot) {
   const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(child), kViewKey));
   const bool has_clip_path = v != nullptr && v->clip_path.has_value() && v->clip_path->active();
-  const bool has_squircle = v != nullptr && v->corner_curve == NV_CORNER_CURVE_CONTINUOUS && v->border_radius > 0.0f;
-  if (!has_clip_path && !has_squircle) {
+  const bool has_box_shape = v != nullptr && host::box_shape_active(v->border_shape_bytes);
+  const bool has_squircle =
+      !has_box_shape && v != nullptr && v->corner_curve == NV_CORNER_CURVE_CONTINUOUS && v->border_radius > 0.0f;
+  if (!has_clip_path && !has_box_shape && !has_squircle) {
     gtk_widget_snapshot_child(parent, child, snapshot);
     return;
   }
-#if GTK_CHECK_VERSION(4, 14, 0)
   graphene_rect_t bounds{};
   if (!gtk_widget_compute_bounds(child, parent, &bounds) || !(bounds.size.width > 0.0f) || !(bounds.size.height > 0.0f)) {
     if (!has_clip_path) gtk_widget_snapshot_child(parent, child, snapshot);
@@ -208,11 +370,36 @@ void snapshot_masked_child(GtkWidget* parent, GtkWidget* child, GtkSnapshot* sna
   const float ox = bounds.origin.x, oy = bounds.origin.y;
   const float fw = bounds.size.width, fh = bounds.size.height;
   int pushed = 0;
+#if GTK_CHECK_VERSION(4, 14, 0)
   if (has_clip_path) {
     const GskFillRule rule =
         v->clip_path->kind == host::ClipShape::Kind::Polygon ? GSK_FILL_RULE_EVEN_ODD : GSK_FILL_RULE_WINDING;
     push_gsk_path_mask(snapshot, build_clip_gsk_path(*v->clip_path, ox, oy, fw, fh), rule, pushed);
   }
+#endif
+  if (has_box_shape) {
+    paint_box_shape_background(snapshot, *v, bounds);
+    const float bw = (v->css_border_width > 0.0f && (v->border_color >> 24u) != 0u)
+                         ? std::min(v->css_border_width, std::min(fw, fh) * 0.5f)
+                         : 0.0f;
+    int child_clip = 0;
+    if (v->clips_overflow) push_box_shape_clip_mask(snapshot, v->border_shape_bytes, bounds, bw, child_clip);
+    gtk_widget_snapshot_child(parent, child, snapshot);
+    while (child_clip-- > 0) gtk_snapshot_pop(snapshot);
+    if (bw > 0.0f) {
+      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, bounds, 0.0f, bw, v->border_color);
+    }
+    if (v->outline_width > 0.0f && (v->outline_color >> 24u) != 0u) {
+      const float ow = v->outline_width;
+      const float off = std::isfinite(v->outline_offset) ? v->outline_offset : 0.0f;
+      const float pad = std::max(0.0f, off + ow) + ow + 2.0f;
+      const graphene_rect_t obounds = GRAPHENE_RECT_INIT(ox - pad, oy - pad, fw + 2.0f * pad, fh + 2.0f * pad);
+      paint_box_shape_inner_stroke(snapshot, v->border_shape_bytes, bounds, obounds, -(off + ow), ow, v->outline_color);
+    }
+    while (pushed-- > 0) gtk_snapshot_pop(snapshot);
+    return;
+  }
+#if GTK_CHECK_VERSION(4, 14, 0)
   if (has_squircle) {
     push_gsk_path_mask(snapshot, build_squircle_gsk_path(ox, oy, fw, fh, v->border_radius), GSK_FILL_RULE_WINDING,
                        pushed);
@@ -247,12 +434,19 @@ bool view_contains_point(const GtkNodeView* v, GtkWidget* widget, double x, doub
   const graphene_point_t pt = GRAPHENE_POINT_INIT(static_cast<float>(x), static_cast<float>(y));
   for (GtkWidget* cur = widget; cur != nullptr; cur = gtk_widget_get_parent(cur)) {
     const auto* cv = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(cur), kViewKey));
-    if (cv == nullptr || !cv->clip_path.has_value() || !cv->clip_path->active()) continue;
+    if (cv == nullptr) continue;
+    const bool has_clip = cv->clip_path.has_value() && cv->clip_path->active();
+    const bool has_shape = host::box_shape_active(cv->border_shape_bytes);
+    if (!has_clip && !has_shape) continue;
     graphene_point_t local = pt;
     if (cur != widget && !gtk_widget_compute_point(widget, cur, &pt, &local)) return false;
     const float w = static_cast<float>(gtk_widget_get_width(cur));
     const float h = static_cast<float>(gtk_widget_get_height(cur));
-    if (!host::clip_shape_contains_point(*cv->clip_path, local.x, local.y, w, h)) return false;
+    if (has_clip && !host::clip_shape_contains_point(*cv->clip_path, local.x, local.y, w, h)) return false;
+    if (has_shape && (cur == widget || cv->clips_overflow) &&
+        !host::box_shape_contains_point(cv->border_shape_bytes, local.x, local.y, w, h)) {
+      return false;
+    }
   }
   return true;
 }

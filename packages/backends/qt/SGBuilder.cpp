@@ -76,6 +76,8 @@ class NodeSG final : public QSGTransformNode {
     clip_curve = NV_CORNER_CURVE_CIRCULAR;
     clip_overflow = false;
     clip_shape.reset();
+    clip_border_shape.clear();
+    clip_border_width = 0.0;
   }
 
   /// Shows `image` at `rect` in `quad` under `parent` (created before `before`), or removes it when null.
@@ -141,6 +143,8 @@ class NodeSG final : public QSGTransformNode {
   uint8_t clip_curve = NV_CORNER_CURVE_CIRCULAR;
   bool clip_overflow = false;
   std::optional<host::ClipShape> clip_shape;
+  std::vector<uint8_t> clip_border_shape;
+  qreal clip_border_width = 0.0;
 };
 
 namespace {
@@ -222,7 +226,7 @@ void triangulate_polygon(const QPolygonF& raw, std::vector<QPointF>& out) {
 QSGGeometry* path_clip_geometry(const QPainterPath& path) {
   std::vector<QPointF> tris;
   const QPainterPath resolved = path.simplified();
-  for (const QPolygonF& sub : resolved.toSubpathPolygons()) triangulate_polygon(sub, tris);
+  for (const QPolygonF& sub : resolved.toFillPolygons()) triangulate_polygon(sub, tris);
   auto* g = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), static_cast<int>(tris.size()));
   g->setDrawingMode(QSGGeometry::DrawTriangles);
   QSGGeometry::Point2D* pts = g->vertexDataAsPoint2D();
@@ -234,13 +238,18 @@ QSGGeometry* path_clip_geometry(const QPainterPath& path) {
 
 void update_clip(NodeSG& sg, const QuickNodeView& v) {
   const bool has_clip_path = v.paint.visual.clip_path && v.paint.visual.clip_path->active();
+  const bool has_border_shape = v.clips && v.paint.visual.has_border_shape();
   const bool need_clip = v.clips || has_clip_path;
   sg.set_clipping(need_clip);
   if (!need_clip) return;
   const qreal radius = v.clips && v.paint.clip_rounded ? v.paint.visual.radius : 0.0;
   const uint8_t curve = v.paint.visual.corner_curve;
+  const qreal bw = has_border_shape && v.paint.visual.has_border()
+                       ? std::min(v.paint.visual.border_width, std::min(v.local.width(), v.local.height()) * 0.5)
+                       : 0.0;
   if (sg.clip_size == v.local.size() && sg.clip_radius == radius && sg.clip_curve == curve &&
-      sg.clip_overflow == v.clips && sg.clip_shape == v.paint.visual.clip_path) {
+      sg.clip_overflow == v.clips && sg.clip_shape == v.paint.visual.clip_path &&
+      sg.clip_border_shape == v.paint.visual.border_shape_bytes && sg.clip_border_width == bw) {
     return;
   }
   sg.clip_size = v.local.size();
@@ -248,9 +257,11 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
   sg.clip_curve = curve;
   sg.clip_overflow = v.clips;
   sg.clip_shape = v.paint.visual.clip_path;
+  sg.clip_border_shape = v.paint.visual.border_shape_bytes;
+  sg.clip_border_width = bw;
   auto* clip = static_cast<QSGClipNode*>(sg.clip_parent);
   const QRectF r(QPointF(), v.local.size());
-  const bool rectangular = v.clips && !has_clip_path && radius <= 0.0;
+  const bool rectangular = v.clips && !has_clip_path && !has_border_shape && radius <= 0.0;
   clip->setClipRect(r);  // the rectangular / software path
   clip->setIsRectangular(rectangular);
   QSGGeometry* g = nullptr;
@@ -259,7 +270,9 @@ void update_clip(NodeSG& sg, const QuickNodeView& v) {
     QSGGeometry::updateRectGeometry(g, r);
     g->setDrawingMode(QSGGeometry::DrawTriangleStrip);
   } else {
-    QPainterPath p = v.clips ? rounded_path(r, radius, curve) : clip_shape_path(r, *v.paint.visual.clip_path);
+    QPainterPath p = has_border_shape ? box_shape_path(r, v.paint.visual.border_shape_bytes, static_cast<float>(bw))
+                     : v.clips        ? rounded_path(r, radius, curve)
+                                      : clip_shape_path(r, *v.paint.visual.clip_path);
     if (v.clips && has_clip_path) p = p.intersected(clip_shape_path(r, *v.paint.visual.clip_path));
     g = path_clip_geometry(p);
   }

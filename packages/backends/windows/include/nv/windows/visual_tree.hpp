@@ -7,6 +7,7 @@
 
 #include <nv/windows/component.hpp>
 
+#include <nv/host/box_shape.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
@@ -127,12 +128,14 @@ struct WinNodeVisual {
   std::optional<uint32_t> background_solid_override;
   std::vector<host::BoxShadow> shadows;
   std::optional<host::ClipShape> clip_path;
+  std::vector<uint8_t> border_shape_bytes;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
   TextPaint text_style;
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint32_t clip_path_res = 0u;
+  uint32_t border_shape_res = 0u;
   uint32_t background_fill_res = 0u;
   uint32_t font_variations_res = 0u;
   uint64_t redraw_count = 0u;  // paint-component invalidation count
@@ -179,6 +182,7 @@ struct WinNodeVisual {
   [[nodiscard]] bool clips() const noexcept {
     return scrollable() || visual.overflow_x != NV_OVERFLOW_VISIBLE || visual.overflow_y != NV_OVERFLOW_VISIBLE;
   }
+  [[nodiscard]] bool has_border_shape() const noexcept { return host::box_shape_active(border_shape_bytes); }
 };
 
 /// Where (and how) a node paints: absolute scroll-shifted rect, inherited clip, visibility, and

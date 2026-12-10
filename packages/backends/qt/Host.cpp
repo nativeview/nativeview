@@ -543,13 +543,24 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   if (resource_unchanged(cp_id, applied.clip_path)) clip_path = previous.clip_path;
   else if (cp_id != 0u) clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
   applied.clip_path = cp_id;
+  const uint32_t bs_id = node.visual.border_shape;
+  std::vector<uint8_t> border_shape_bytes;
+  if (resource_unchanged(bs_id, applied.border_shape)) border_shape_bytes = previous.border_shape_bytes;
+  else if (bs_id != 0u) {
+    const auto raw = scene_resource(bs_id, host::kBoxShapeKind);
+    border_shape_bytes.assign(raw.begin(), raw.end());
+  }
+  applied.border_shape = bs_id;
   const uint32_t bf_id = node.visual.background_fill;
-  if (bf_id == 0u) applied.background_fill_override.reset();
+  if (bf_id == 0u) { applied.background_fill_override.reset(); applied.background_fill_decoded.reset(); }
   else if (!resource_unchanged(bf_id, applied.background_fill)) {
-    applied.background_fill_override = resolve_background_fill_color(scene_resource(bf_id, host::kBackgroundFillKind));
+    const auto raw = scene_resource(bf_id, host::kBackgroundFillKind);
+    applied.background_fill_override = resolve_background_fill_color(raw);
+    applied.background_fill_decoded = host::decode_background_fill(raw);
   }
   applied.background_fill = bf_id;
-  return box_visual(node, std::move(shadows), std::move(clip_path), applied.background_fill_override);
+  return box_visual(node, std::move(shadows), std::move(clip_path), applied.background_fill_override,
+                    std::move(border_shape_bytes), applied.background_fill_decoded);
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {

@@ -1,8 +1,10 @@
 #include <nv/qt/paint.hpp>
 
+#include <QBrush>
 #include <QLinearGradient>
 #include <QPaintDevice>
 #include <QPen>
+#include <QRadialGradient>
 
 #include <algorithm>
 #include <cmath>
@@ -37,15 +39,18 @@ bool BoxVisual::has_inset_shadow() const noexcept {
 }
 
 BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
-                     std::optional<host::ClipShape> clip_path, std::optional<QColor> background_override) {
+                     std::optional<host::ClipShape> clip_path, std::optional<QColor> background_override,
+                     std::vector<uint8_t> border_shape_bytes, std::optional<host::BackgroundFill> background_fill) {
   const host::VisualStyle& v = node.visual;
   BoxVisual out;
   out.background = background_override.value_or(qcolor(v.background));
+  out.background_fill = std::move(background_fill);
   out.border_color = qcolor(v.border_color);
   out.border_width = v.border_width;  // sealed by `read_node`
   out.radius = v.border_radius;
   out.corner_curve = v.corner_curve;
   out.clip_path = std::move(clip_path);
+  out.border_shape_bytes = std::move(border_shape_bytes);
   out.outline_color = qcolor(v.outline_color);
   out.outline_width = v.outline_width;
   out.outline_offset = v.outline_offset;
@@ -106,6 +111,60 @@ QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s) {
   return path;
 }
 
+QPainterPath box_shape_path(const QRectF& box, std::span<const uint8_t> bytes, float inset_px) {
+  QPainterPath path;
+  path.setFillRule(Qt::OddEvenFill);
+  if (bytes.empty() || !(box.width() > 0.0) || !(box.height() > 0.0)) return path;
+  (void)host::resolve_box_shape(
+      bytes, static_cast<float>(box.x()), static_cast<float>(box.y()), static_cast<float>(box.width()),
+      static_cast<float>(box.height()), inset_px, [&](uint8_t verb, const float* c) {
+        switch (verb) {
+          case NV_PATH_VERB_MOVE_TO: path.moveTo(c[0], c[1]); break;
+          case NV_PATH_VERB_LINE_TO: path.lineTo(c[0], c[1]); break;
+          case NV_PATH_VERB_CUBIC_TO: path.cubicTo(c[0], c[1], c[2], c[3], c[4], c[5]); break;
+          case NV_PATH_VERB_CLOSE: path.closeSubpath(); break;
+          default: break;
+        }
+      });
+  return path;
+}
+
+namespace {
+
+std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
+  if (v.has_gradient_background()) {
+    const host::BackgroundFill& f = *v.background_fill;
+    if (f.kind == host::BackgroundFill::Kind::Linear) {
+      constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+      const double rad = static_cast<double>(f.angle_deg) * kDegToRad;
+      const double dx = std::sin(rad), dy = -std::cos(rad);
+      const double half = 0.5 * (std::abs(box.width() * dx) + std::abs(box.height() * dy));
+      const QPointF center = box.center();
+      QLinearGradient grad(QPointF(center.x() - dx * half, center.y() - dy * half),
+                           QPointF(center.x() + dx * half, center.y() + dy * half));
+      for (const auto& s : f.stops) grad.setColorAt(std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      return QBrush(grad);
+    }
+    if (f.kind == host::BackgroundFill::Kind::Radial) {
+      const QPointF center(box.x() + static_cast<qreal>(f.center_x) * box.width(),
+                           box.y() + static_cast<qreal>(f.center_y) * box.height());
+      const qreal radius = std::max<qreal>(1e-3, static_cast<qreal>(f.radius) * std::max(box.width(), box.height()) * 0.5);
+      QRadialGradient grad(center, radius);
+      for (const auto& s : f.stops) grad.setColorAt(std::clamp<qreal>(s.offset, 0.0, 1.0), qcolor(s.color));
+      return QBrush(grad);
+    }
+  }
+  if (v.background.alpha() > 0) return QBrush(v.background);
+  return std::nullopt;
+}
+
+QPainterPath box_outline_or_clip_path(const QRectF& box, const BoxVisual& v) {
+  return v.has_border_shape() ? box_shape_path(box, v.border_shape_bytes, 0.0f)
+                              : rounded_path(box, v.radius, v.corner_curve);
+}
+
+}  // namespace
+
 void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, QPointF scroll, QSizeF content) {
   if (!(len > 0.0f) || !(vp.width() > 0.0) || !(vp.height() > 0.0)) return;
   const bool ax = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
@@ -128,15 +187,27 @@ void paint_fading_edges(QPainter& p, const QRectF& vp, uint8_t axes, float len, 
 
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (box.width() <= 0.0 || box.height() <= 0.0) return;
-  if (v.background.alpha() > 0) {
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillPath(rounded_path(box, v.radius, v.corner_curve), v.background);
-    p.restore();
+  if (const auto brush = background_brush(box, v)) {
+    const QPainterPath shape = box_outline_or_clip_path(box, v);
+    if (!shape.isEmpty()) {
+      p.save();
+      p.setRenderHint(QPainter::Antialiasing, true);
+      p.fillPath(shape, *brush);
+      p.restore();
+    }
   }
   if (!v.has_inset_shadow()) return;
   // CSS: inset shadows are cast inside the padding box (the border box minus the border).
   const qreal bw = v.has_border() ? std::min(v.border_width, std::min(box.width(), box.height()) * 0.5) : 0.0;
+  if (v.has_border_shape()) {
+    const QPainterPath inner = box_shape_path(box, v.border_shape_bytes, static_cast<float>(bw));
+    if (inner.isEmpty()) return;
+    p.save();
+    p.setClipPath(inner, Qt::IntersectClip);
+    paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), 0.0, v.shadows);
+    p.restore();
+    return;
+  }
   paint_inset_shadows(p, box.adjusted(bw, bw, -bw, -bw), std::max(0.0, v.radius - bw), v.shadows);
 }
 
@@ -144,6 +215,20 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (!v.has_border()) return;
   const qreal bw = std::min(v.border_width, std::min(box.width(), box.height()) * 0.5);
   if (bw <= 0.0) return;
+  if (v.has_border_shape()) {
+    const QPainterPath outer = box_shape_path(box, v.border_shape_bytes, 0.0f);
+    if (outer.isEmpty()) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setClipPath(outer, Qt::IntersectClip);
+    QPen pen(v.border_color, 2.0 * bw);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(outer);
+    p.restore();
+    return;
+  }
   // Fill the ring between the outer and the inner rounded rect (CSS border geometry).
   const QRectF inner = box.adjusted(bw, bw, -bw, -bw);
   QPainterPath ring = rounded_path(box, v.radius, v.corner_curve);
@@ -167,6 +252,22 @@ QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept {
 
 void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v) {
   if (!v.has_outline()) return;
+  if (v.has_border_shape()) {
+    const float ow = static_cast<float>(v.outline_width);
+    const float off = std::isfinite(v.outline_offset) ? static_cast<float>(v.outline_offset) : 0.0f;
+    const QPainterPath outer = box_shape_path(box, v.border_shape_bytes, -(off + ow));
+    if (outer.isEmpty()) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setClipPath(outer, Qt::IntersectClip);
+    QPen pen(v.outline_color, 2.0 * v.outline_width);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(outer);
+    p.restore();
+    return;
+  }
   const auto os = host::outline_stroke_shape(
       static_cast<float>(box.x()), static_cast<float>(box.y()), static_cast<float>(box.width()),
       static_cast<float>(box.height()), static_cast<float>(v.radius),
@@ -218,7 +319,7 @@ void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const 
   const QRectF content = n.content_box.translated(box.topLeft());
   if (!(content.width() > 0.0 && content.height() > 0.0)) return;
   p.save();
-  p.setClipPath(rounded_path(box, n.visual.radius, n.visual.corner_curve), Qt::IntersectClip);
+  p.setClipPath(box_outline_or_clip_path(box, n.visual), Qt::IntersectClip);
   p.translate(content.topLeft());
   QtPaintContext ctx{&p};
   const NvLayoutRect local{0.0f, 0.0f, static_cast<float>(content.width()), static_cast<float>(content.height())};
@@ -239,7 +340,7 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
     switch (n.content) {
       case NodeContent::Text:
         p.save();
-        p.setClipPath(rounded_path(box, n.visual.radius, n.visual.corner_curve), Qt::IntersectClip);
+        p.setClipPath(box_outline_or_clip_path(box, n.visual), Qt::IntersectClip);
         (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft(), n.text_formats);
         p.restore();
         break;

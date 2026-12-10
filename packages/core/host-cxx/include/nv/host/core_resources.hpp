@@ -32,6 +32,7 @@ namespace nv::host {
 inline constexpr Key64 kBoxShadowsKind = Key64::of("nv.res.box_shadows");
 inline constexpr Key64 kAriaRelationsKind = Key64::of("nv.res.aria_relations");
 inline constexpr Key64 kClipPathKind = Key64::of("nv.res.clip_path");
+inline constexpr Key64 kBoxShapeKind = Key64::of("nv.res.box_shape");
 
 namespace detail {
 class ResourceCursor {

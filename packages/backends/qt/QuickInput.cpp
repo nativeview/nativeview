@@ -16,6 +16,7 @@
 #include <QTouchEvent>
 #include <QWheelEvent>
 
+#include <nv/host/box_shape.hpp>
 #include <nv/host/scrollbar.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
@@ -46,13 +47,21 @@ bool passes_clip_path(const QuickNodeView& v, QPointF local) noexcept {
                                          static_cast<float>(v.local.height()));
 }
 
+bool passes_border_shape(const QuickNodeView& v, QPointF local) noexcept {
+  if (!v.paint.visual.has_border_shape()) return true;
+  return host::box_shape_contains_point(v.paint.visual.border_shape_bytes, static_cast<float>(local.x()),
+                                        static_cast<float>(local.y()), static_cast<float>(v.local.width()),
+                                        static_cast<float>(v.local.height()));
+}
+
 QuickNodeView* pick_in(QuickNodeView& parent, QPointF p) {
   for (QuickNodeView* v : topmost_first(parent)) {
     if (!v->visible) continue;
     const QPointF local = p - v->local.topLeft();
     if (!passes_clip_path(*v, local)) continue;
     const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= v->local.width() &&
-                        local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0;
+                        local.y() <= v->local.height() && v->local.width() > 0.0 && v->local.height() > 0.0 &&
+                        passes_border_shape(*v, local);
     if (!inside && v->clips) continue;
     if (QuickNodeView* hit = pick_in(*v, local + v->scroll)) return hit;
     if (inside) return v;
@@ -83,7 +92,8 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
       continue;
     }
     const bool inside = host::TopLayerPolicy::contains(item, static_cast<float>(item_pos.x()),
-                                                       static_cast<float>(item_pos.y()));
+                                                       static_cast<float>(item_pos.y())) &&
+                        passes_border_shape(*ov, local);
     if (inside || !ov->clips) {
       if (QuickNodeView* hit = pick_in(*ov, local + ov->scroll)) return hit;
     }

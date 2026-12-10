@@ -162,6 +162,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
       runtime_session:runtime/session
       runtime_hooks:runtime/hooks
       runtime_scene_builder:runtime/scene_builder
+      box_shape:runtime/box_shape
       retained_tree:retained_tree/core
       retained_tree_batch:retained_tree/batch
       retained_tree_chrome:retained_tree/chrome
