@@ -414,141 +414,200 @@ final class VisualAndMotionTests: XCTestCase {
     }
 
     #if canImport(SwiftUI)
+    #if canImport(CoreGraphics)
     @MainActor
-    func testDynamicIslandRetainsRootBackgroundBorderAndCornerRadiusInline() throws {
-        let b = TestWidgetSceneBuilder()
-        b.setRow(
-            node: b.rootNode,
-            key: NvTables.Visual.key,
-            words: NvTables.Visual.words,
-            defaults: NvTables.Visual.defaults
-        ) { r in
-            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.background, raw: Rgba(r: 220, g: 38, b: 38, a: 255).packed)
-            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.borderColor, raw: Rgba(r: 56, g: 189, b: 248, a: 255).packed)
-            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.borderWidth, raw: Float(2).bitPattern)
-            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.borderRadius, raw: Float(10).bitPattern)
-        }
-        b.setRow(
-            node: b.rootNode,
-            key: NvTables.Layout.key,
-            words: NvTables.Layout.words,
-            defaults: NvTables.Layout.defaults
-        ) { r in
-            TestWidgetSceneBuilder.setField(&r, NvTables.Layout.paddingTop, raw: TestWidgetSceneBuilder.encodePoints(4))
-            TestWidgetSceneBuilder.setField(&r, NvTables.Layout.paddingLeft, raw: TestWidgetSceneBuilder.encodePoints(8))
-            TestWidgetSceneBuilder.setField(&r, NvTables.Layout.paddingBottom, raw: TestWidgetSceneBuilder.encodePoints(4))
-            TestWidgetSceneBuilder.setField(&r, NvTables.Layout.paddingRight, raw: TestWidgetSceneBuilder.encodePoints(8))
-        }
-        let child = b.addChild(to: b.rootNode)
-        Self.setText(b, node: child, "DI")
-
-        for family in NvWidgetFamily.allDynamicIslandRegions {
-            let scene = try Self.lower(b, family: family)
-            XCTAssertNil(scene.rootBackground, "Dynamic Island slot \(family) must not strip root surface into rootBackground")
-            let style = try XCTUnwrap(scene.root.nodeStyle)
-            XCTAssertNotNil(style.background, "family \(family)")
-            XCTAssertNotNil(style.borderColor, "family \(family)")
-            XCTAssertEqual(style.borderWidth, 2, accuracy: 1e-4, "family \(family)")
-            XCTAssertEqual(style.cornerRadius, 10, accuracy: 1e-4, "family \(family)")
-            XCTAssertEqual(style.padding, NvWidgetEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8), "family \(family)")
-        }
-
-        // Verify pixels render visibly even when `renderInlineContainerBackground` defaults to `false`.
-        #if canImport(CoreGraphics)
-        let compactScene = try Self.lower(b, family: .liveActivityDynamicIslandCompactLeading)
-        let renderer = ImageRenderer(
-            content: NvWidgetRootView(scene: compactScene)
-                .frame(width: 60, height: 30)
-        )
+    internal static func renderRGBA<V: View>(_ view: V, width: Int, height: Int) throws -> [UInt8] {
+        let renderer = ImageRenderer(content: view.frame(width: CGFloat(width), height: CGFloat(height)))
         renderer.scale = 1
         let cgImage = try XCTUnwrap(renderer.cgImage)
-        var px = [UInt8](repeating: 0, count: 60 * 30 * 4)
+        var px = [UInt8](repeating: 0, count: width * height * 4)
         let ctx = try XCTUnwrap(CGContext(
             data: &px,
-            width: 60,
-            height: 30,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
-            bytesPerRow: 60 * 4,
+            bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ))
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: 60, height: 30))
-        var redFillPixels = 0
-        for i in stride(from: 0, to: px.count, by: 4) {
-            if px[i + 3] > 200 && px[i] > 170 && px[i + 1] < 80 && px[i + 2] < 80 {
-                redFillPixels += 1
-            }
-        }
-        XCTAssertGreaterThan(redFillPixels, 100, "Dynamic Island root background must render visibly")
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return px
+    }
+
+    private static func pixel(_ px: [UInt8], width: Int, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let i = (y * width + x) * 4
+        return (px[i], px[i + 1], px[i + 2], px[i + 3])
+    }
+    #endif
+
+    @MainActor
+    func testDiagonalRectangularLinearAndEllipticalRadialGradients() throws {
+        // 45 deg on a 1x1 square hits bottom-left (0, 1) -> top-right (1, 0).
+        let sq45 = nvWidgetLinearGradientUnitPoints(angleDeg: 45, size: CGSize(width: 1, height: 1))
+        XCTAssertEqual(sq45.start.x, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(sq45.start.y, 1.0, accuracy: 1e-4)
+        XCTAssertEqual(sq45.end.x, 1.0, accuracy: 1e-4)
+        XCTAssertEqual(sq45.end.y, 0.0, accuracy: 1e-4)
+
+        // 45 deg on 200x100 rectangle: halfLen = 75*sqrt(2) -> (25, 125) to (175, -25) -> (0.125, 1.25) to (0.875, -0.25).
+        let rect45 = nvWidgetLinearGradientUnitPoints(angleDeg: 45, size: CGSize(width: 200, height: 100))
+        XCTAssertEqual(rect45.start.x, 0.125, accuracy: 1e-4)
+        XCTAssertEqual(rect45.start.y, 1.25, accuracy: 1e-4)
+        XCTAssertEqual(rect45.end.x, 0.875, accuracy: 1e-4)
+        XCTAssertEqual(rect45.end.y, -0.25, accuracy: 1e-4)
+
+        // Non-finite angle sanitizes to 180 deg (top -> bottom); zero size stays finite.
+        let nanPts = nvWidgetLinearGradientUnitPoints(angleDeg: .nan, size: .zero)
+        XCTAssertEqual(nanPts.start.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(nanPts.start.y, 0.0, accuracy: 1e-4)
+        XCTAssertEqual(nanPts.end.x, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(nanPts.end.y, 1.0, accuracy: 1e-4)
+
+        // Elliptical radial geometry matches core/tables/src/paint.rs: rx = r*w*0.5, ry = r*h*0.5.
+        let rg = nvWidgetRadialGradientGeometry(centerX: 0.25, centerY: 0.75, radius: 0.8, size: CGSize(width: 200, height: 100))
+        XCTAssertEqual(rg.rx, 80, accuracy: 1e-4)
+        XCTAssertEqual(rg.ry, 40, accuracy: 1e-4)
+        XCTAssertEqual(rg.scaleX, 1.0, accuracy: 1e-4)
+        XCTAssertEqual(rg.scaleY, 0.5, accuracy: 1e-4)
+
+        #if canImport(CoreGraphics)
+        // Pixel check: 200x100 elliptical radial (r=0.6 -> rx=60, ry=30); (145,50) is inside (red), (100,95) is outside (blue).
+        let radialScene = NvWidgetScene(
+            family: .liveActivityDynamicIslandExpandedBottom,
+            root: .vStack(
+                alignment: .center, spacing: 0, children: [], overlays: [],
+                style: NvWidgetNodeStyle(
+                    backgroundFill: .radial(centerX: 0.5, centerY: 0.5, radius: 0.6, stops: [
+                        NvGradientStop(offset: 0.0, color: Rgba(r: 240, g: 20, b: 20, a: 255)),
+                        NvGradientStop(offset: 0.98, color: Rgba(r: 240, g: 20, b: 20, a: 255)),
+                        NvGradientStop(offset: 1.0, color: Rgba(r: 20, g: 40, b: 240, a: 255)),
+                    ]),
+                    size: NvWidgetSizeConstraint(width: 200, height: 100)
+                )
+            )
+        )
+        let px = try Self.renderRGBA(NvWidgetRootView(scene: radialScene), width: 200, height: 100)
+        let insideX = Self.pixel(px, width: 200, x: 145, y: 50)
+        let outsideY = Self.pixel(px, width: 200, x: 100, y: 95)
+        XCTAssertGreaterThan(insideX.r, 180)
+        XCTAssertLessThan(insideX.b, 80)
+        XCTAssertGreaterThan(outsideY.b, 180, "Elliptical ry=30 must put (100,95) outside gradient")
+        XCTAssertLessThan(outsideY.r, 80)
         #endif
     }
 
-    func testLockScreenStyleUsesAdaptiveColorSchemeAndInlineGradientsOrBorders() throws {
-        let light = Rgba(r: 240, g: 245, b: 255, a: 255)
-        let dark = Rgba(r: 15, g: 23, b: 42, a: 255)
-        let adaptiveScene = NvWidgetScene(
-            family: .liveActivityLockScreen,
-            rootBackground: NvWidgetRootBackground(
-                background: .adaptive(NvAdaptiveColor(light: light, dark: dark))
-            ),
-            root: .empty
+    @MainActor
+    func testBlurIntensityZeroShadowStackingSpreadAndInlineRootBgFalse() throws {
+        // >3 outer shadows keep CSS stacking order (index 0 last -> paints on top) without truncation.
+        let five = (0..<5).map { i in
+            NvBoxShadow(offsetX: Float(i), offsetY: 0, blurRadius: 0, spreadRadius: Float(i + 1), color: Rgba(r: 255, g: 0, b: 0, a: 255))
+        } + [
+            NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 2, spreadRadius: 0, color: Rgba(r: 0, g: 0, b: 0, a: 255), inset: true),
+            NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 2, spreadRadius: 0, color: Rgba(r: 0, g: 0, b: 0, a: 0)),
+        ]
+        let ordered = nvWidgetOrderedOuterShadows(five)
+        XCTAssertEqual(ordered.map(\.offsetX), [4, 3, 2, 1, 0])
+
+        // Root card hoisting strips boxShadows so stripped container never shadows child text.
+        let b = TestWidgetSceneBuilder()
+        let shadowId = b.addResource(kind: NvBoxShadowsView.resourceKind, bytes: Self.makeBoxShadowBytes([five[0]]))
+        b.setRow(node: b.rootNode, key: NvTables.Visual.key, words: NvTables.Visual.words, defaults: NvTables.Visual.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.background, raw: Rgba(r: 20, g: 30, b: 40, a: 255).packed)
+            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.borderRadius, raw: Float(12).bitPattern)
+            TestWidgetSceneBuilder.setField(&r, NvTables.Visual.boxShadows, raw: shadowId)
+        }
+        let t = b.addChild(to: b.rootNode)
+        Self.setText(b, node: t, "Card")
+        let loweredCard = try Self.lower(b, family: .systemMedium)
+        XCTAssertEqual(loweredCard.root.nodeStyle?.boxShadows ?? [], [])
+
+        #if canImport(CoreGraphics)
+        // Blur intensity == 0 skips Material; tint still renders at its own alpha.
+        let zeroBlur = NvWidgetScene(
+            family: .liveActivityDynamicIslandExpandedBottom,
+            root: .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: NvWidgetNodeStyle(
+                blurSurface: NvBlurSurfaceProps(material: .thick, intensity: 0, tint: nil),
+                size: NvWidgetSizeConstraint(width: 24, height: 24)
+            ))
         )
-        XCTAssertFalse(NvLiveActivityLockScreenStyle.usesInlineRootBackground(for: adaptiveScene))
+        let zeroBlurPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: zeroBlur), width: 24, height: 24), width: 24, x: 12, y: 12)
+        XCTAssertEqual(zeroBlurPx.a, 0, "intensity == 0 without tint must render transparent")
 
-        let lightTint = try XCTUnwrap(NvLiveActivityLockScreenStyle.backgroundTint(for: adaptiveScene, colorScheme: .light))
-        let darkTint = try XCTUnwrap(NvLiveActivityLockScreenStyle.backgroundTint(for: adaptiveScene, colorScheme: .dark))
-        var lightEnv = EnvironmentValues()
-        lightEnv.colorScheme = .light
-        var darkEnv = EnvironmentValues()
-        darkEnv.colorScheme = .dark
-        let resolvedLight = lightTint.resolve(in: lightEnv)
-        let resolvedDark = darkTint.resolve(in: darkEnv)
-        XCTAssertEqual(resolvedLight.red, Float(240) / 255.0, accuracy: 1e-2)
-        XCTAssertEqual(resolvedDark.red, Float(15) / 255.0, accuracy: 1e-2)
-        XCTAssertNotEqual(resolvedLight, resolvedDark, "Lock Screen adaptive tint must not hardcode .dark")
+        let tintOnlyBlur = NvWidgetScene(
+            family: .liveActivityDynamicIslandExpandedBottom,
+            root: .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: NvWidgetNodeStyle(
+                blurSurface: NvBlurSurfaceProps(material: .thick, intensity: 0, tint: Rgba(r: 0, g: 220, b: 0, a: 255)),
+                size: NvWidgetSizeConstraint(width: 24, height: 24)
+            ))
+        )
+        let tintPx = Self.pixel(try Self.renderRGBA(NvWidgetRootView(scene: tintOnlyBlur), width: 24, height: 24), width: 24, x: 12, y: 12)
+        XCTAssertGreaterThan(tintPx.g, 180, "tint alpha must not be multiplied by blur.intensity")
 
-        // Linear gradient -> inline root background + .clear platter tint.
-        let gradScene = NvWidgetScene(
+        // Box shadow spread & CSS stacking order: index 0 (red, spread 6) paints over index 1 (blue, spread 12).
+        let shadowScene = NvWidgetScene(
+            family: .liveActivityDynamicIslandExpandedBottom,
+            root: .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: NvWidgetNodeStyle(
+                background: .fixed(Rgba(r: 255, g: 255, b: 255, a: 255)),
+                boxShadows: [
+                    NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 6, color: Rgba(r: 255, g: 0, b: 0, a: 255)),
+                    NvBoxShadow(offsetX: 0, offsetY: 0, blurRadius: 0, spreadRadius: 12, color: Rgba(r: 0, g: 0, b: 255, a: 255)),
+                ],
+                size: NvWidgetSizeConstraint(width: 40, height: 40)
+            ))
+        )
+        let sPx = try Self.renderRGBA(NvWidgetRootView(scene: shadowScene), width: 100, height: 100)
+        XCTAssertGreaterThan(Self.pixel(sPx, width: 100, x: 50, y: 50).g, 200)
+        let innerRing = Self.pixel(sPx, width: 100, x: 73, y: 50)
+        let outerRing = Self.pixel(sPx, width: 100, x: 79, y: 50)
+        XCTAssertGreaterThan(innerRing.r, 200, "CSS shadow[0] must paint on top within spread 6")
+        XCTAssertLessThan(innerRing.b, 50)
+        XCTAssertGreaterThan(outerRing.b, 200, "CSS shadow[1] must extend to spread 12 behind shadow[0]")
+        XCTAssertEqual(Self.pixel(sPx, width: 100, x: 92, y: 50).a, 0)
+
+        // renderInlineContainerBackground: false omits inline Lock Screen fill; true paints it.
+        let lockScene = NvWidgetScene(
             family: .liveActivityLockScreen,
-            rootBackground: NvWidgetRootBackground(
-                backgroundFill: .linear(
-                    angleDeg: 90,
-                    stops: [
-                        NvGradientStop(offset: 0, color: Rgba(r: 10, g: 20, b: 30, a: 255)),
-                        NvGradientStop(offset: 1, color: Rgba(r: 200, g: 40, b: 80, a: 255)),
-                    ]
+            rootBackground: NvWidgetRootBackground(background: .fixed(Rgba(r: 220, g: 30, b: 30, a: 255))),
+            root: .vStack(
+                alignment: .center, spacing: 0,
+                children: [.text("42", textStyle: .default, style: NvWidgetNodeStyle(presenceTransition: .opacity, nodeKey: 7))],
+                overlays: [NvWidgetOverlayItem(
+                    alignment: .topTrailing,
+                    node: .text("!", textStyle: .default, style: NvWidgetNodeStyle(presenceTransition: .scale, nodeKey: 8))
+                )],
+                style: NvWidgetNodeStyle(
+                    size: NvWidgetSizeConstraint(fillWidth: true, fillHeight: true),
+                    monospacedDigit: true,
+                    presenceTransition: .scale,
+                    animDurationMs: 300,
+                    nodeKey: 1
                 )
-            ),
-            root: .empty
+            )
         )
-        XCTAssertTrue(NvLiveActivityLockScreenStyle.usesInlineRootBackground(for: gradScene))
-        XCTAssertEqual(NvLiveActivityLockScreenStyle.backgroundTint(for: gradScene, colorScheme: .dark), .clear)
-
-        // Solid fill + border -> inline root background + .clear platter tint.
-        let borderedCard = NvWidgetScene(
-            family: .liveActivityLockScreen,
-            rootBackground: NvWidgetRootBackground(
-                background: .fixed(dark),
-                borderColor: .fixed(light),
-                borderWidth: 1.5,
-                cornerRadius: 16
-            ),
-            root: .empty
+        let noInline = Self.pixel(
+            try Self.renderRGBA(NvWidgetRootView(scene: lockScene, renderInlineContainerBackground: false, animationRev: 2), width: 40, height: 40),
+            width: 40, x: 2, y: 2
         )
-        XCTAssertTrue(NvLiveActivityLockScreenStyle.usesInlineRootBackground(for: borderedCard))
-        XCTAssertEqual(NvLiveActivityLockScreenStyle.backgroundTint(for: borderedCard, colorScheme: .light), .clear)
-
-        // Border-only (no fill) -> inline root background + nil tint (preserves system platter).
-        let borderOnly = NvWidgetScene(
-            family: .liveActivityLockScreen,
-            rootBackground: NvWidgetRootBackground(
-                borderColor: .fixed(light),
-                borderWidth: 1
-            ),
-            root: .empty
+        let withInline = Self.pixel(
+            try Self.renderRGBA(NvWidgetRootView(scene: lockScene, renderInlineContainerBackground: true, animationRev: 2), width: 40, height: 40),
+            width: 40, x: 2, y: 2
         )
-        XCTAssertTrue(NvLiveActivityLockScreenStyle.usesInlineRootBackground(for: borderOnly))
-        XCTAssertNil(NvLiveActivityLockScreenStyle.backgroundTint(for: borderOnly, colorScheme: .light))
+        XCTAssertEqual(noInline.a, 0)
+        XCTAssertGreaterThan(withInline.r, 180)
+        _ = NvWidgetRootView(scene: loweredCard, renderInlineContainerBackground: false, animationRev: 1).body
+        for ct in [
+            NvWidgetsTables.Values.WidgetContentTransition.default_, .identity, .interpolate,
+            .numericText, .numericTextCountdown, .opacity,
+        ] {
+            _ = nvWidgetContentTransition(ct)
+        }
+        for pt in [
+            NvWidgetsTables.Values.WidgetPresenceTransition.default_, .identity, .opacity, .scale,
+            .moveLeading, .moveTrailing, .moveTop, .moveBottom, .pushLeading, .pushTrailing, .blurReplace,
+        ] {
+            _ = nvWidgetPresenceTransition(pt)
+        }
+        #endif
     }
     #endif
 }

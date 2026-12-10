@@ -84,17 +84,16 @@ internal struct NvWidgetSurfaceModifier: ViewModifier {
 
     private static let clearColor = NvWidgetColor.fixed(Rgba(r: 0, g: 0, b: 0, a: 0))
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         let hasBorder = borderWidth > 0 && borderColor != nil
         let hasFill = background != nil || backgroundFill != nil || blurSurface != nil
         let hasSurface = hasFill || hasBorder || cornerRadius > 0 || containerRelativeShape
-        let surfaceView = surfaceBody(content: content, hasSurface: hasSurface, hasFill: hasFill, hasBorder: hasBorder)
-        if boxShadows.isEmpty {
-            surfaceView
-        } else {
-            surfaceView.modifier(NvWidgetBoxShadowsModifier(shadows: boxShadows))
-        }
+        surfaceBody(content: content, hasSurface: hasSurface, hasFill: hasFill, hasBorder: hasBorder)
+            .modifier(NvWidgetBoxShadowsModifier(
+                shadows: boxShadows,
+                cornerRadius: cornerRadius,
+                containerRelativeShape: containerRelativeShape
+            ))
     }
 
     @ViewBuilder
@@ -223,10 +222,10 @@ internal struct NvWidgetStyleModifier: ViewModifier {
             .applyPadding(style.margin)
             .opacity(Double(style.opacity))
             .modifier(NvWidgetTransformModifier(transform: style.transform))
+            .applyOptionalMonospacedDigit(style.monospacedDigit)
             .applyOptionalPrivacySensitive(style.privacySensitive)
             .applyWidgetAccentable(style.accentable)
             .applyWidgetContentTransition(style.contentTransition)
-            .applyWidgetPresenceTransition(style.presenceTransition)
             .applyOptionalNodeAnimation(
                 durationMs: style.animDurationMs,
                 curve: style.animCurve,

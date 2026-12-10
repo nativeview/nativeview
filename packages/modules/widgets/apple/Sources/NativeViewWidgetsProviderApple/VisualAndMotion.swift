@@ -18,10 +18,12 @@ extension NvWidgetSceneLowerer {
         reader: SceneReader<View>,
         node: Int,
         tables: ResolvedTables,
+        visualRow: Int?,
+        widgetStyleRow: Int?,
         resources: NvWidgetResourceLookup,
         into style: inout NvWidgetNodeStyle
     ) {
-        if let visual = tables.visual, let row = reader.tableRow(visual, forNode: node) {
+        if let visual = tables.visual, let row = visualRow {
             if let fillRes = visual.u32(row, NvTables.Visual.backgroundFill), fillRes != 0 {
                 style.backgroundFill = resources.withPayload(
                     resourceId: fillRes,
@@ -55,9 +57,18 @@ extension NvWidgetSceneLowerer {
             style.blurSurface = NvBlurSurfaceProps.decode(table: blurTable, row: row)
         }
 
-        if let ws = tables.widgetStyle, let row = reader.tableRow(ws, forNode: node) {
+        if let ws = tables.widgetStyle, let row = widgetStyleRow {
             let flags = ws.u32(row, NvWidgetsTables.WidgetStyle.styleFlags) ?? 0
+            style.accentable = (flags & NvWidgetStyleFlags.accentable) != 0
+            style.privacySensitive = (flags & NvWidgetStyleFlags.privacySensitive) != 0
+            style.containerRelativeShape = (flags & NvWidgetStyleFlags.containerRelativeShape) != 0
             style.monospacedDigit = (flags & NvWidgetStyleFlags.monospacedDigit) != 0
+            if let rawMode = ws.enumValue(row, NvWidgetsTables.WidgetStyle.imageAccentMode),
+               let mode = NvWidgetsTables.Values.ImageAccentMode(rawValue: rawMode)
+            {
+                style.imageAccentMode = mode
+            }
+            style.nodeKey = ws.u64(row, NvWidgetsTables.WidgetStyle.nodeKey) ?? 0
             if let rawCT = ws.enumValue(row, NvWidgetsTables.WidgetStyle.contentTransition),
                let ct = NvWidgetsTables.Values.WidgetContentTransition(rawValue: rawCT)
             {
@@ -120,15 +131,65 @@ internal func nvWidgetWideColor(_ c: NvWideColor) -> Color? {
     }
 }
 
-/// Resolves CSS gradient `angleDeg` (0 deg = bottom->top, 90 deg = left->right, matching
-/// `NvShapePaint.resolveBackgroundShading`) into SwiftUI `UnitPoint` start/end coordinates.
-public func nvWidgetLinearGradientUnitPoints(angleDeg: Float) -> (start: UnitPoint, end: UnitPoint) {
-    let rad = Double(angleDeg) * .pi / 180.0
+/// Resolves CSS Images 3/4 linear gradient `angleDeg` (0 deg = bottom->top, 90 deg = left->right;
+/// non-finite -> 180 deg) into SwiftUI `UnitPoint` start/end coordinates for box `size`,
+/// matching `core/tables/src/paint.rs` (`halfLen = 0.5 * (abs(dx)*w + abs(dy)*h)`).
+public func nvWidgetLinearGradientUnitPoints(
+    angleDeg: Float,
+    size: CGSize = CGSize(width: 1, height: 1)
+) -> (start: UnitPoint, end: UnitPoint) {
+    let sanitizedAngle = angleDeg.isFinite ? Double(angleDeg) : 180.0
+    let rad = sanitizedAngle * .pi / 180.0
     let dx = CGFloat(sin(rad))
     let dy = CGFloat(-cos(rad))
-    let start = UnitPoint(x: 0.5 - dx * 0.5, y: 0.5 - dy * 0.5)
-    let end = UnitPoint(x: 0.5 + dx * 0.5, y: 0.5 + dy * 0.5)
+    let w = size.width.isFinite && size.width > 0 ? size.width : 1
+    let h = size.height.isFinite && size.height > 0 ? size.height : 1
+    let halfLen = 0.5 * (abs(dx) * w + abs(dy) * h)
+    let cx = w * 0.5
+    let cy = h * 0.5
+    let start = UnitPoint(x: (cx - dx * halfLen) / w, y: (cy - dy * halfLen) / h)
+    let end = UnitPoint(x: (cx + dx * halfLen) / w, y: (cy + dy * halfLen) / h)
     return (start, end)
+}
+
+/// Elliptical radial gradient geometry matching `core/tables/src/paint.rs`
+/// (`rx = radius * w * 0.5`, `ry = radius * h * 0.5`) mapped onto a scaled square `RadialGradient`.
+public struct NvWidgetRadialGradientGeometry: Equatable, Sendable {
+    public let unitCenter: UnitPoint
+    public let rx: CGFloat
+    public let ry: CGFloat
+    public let squareSide: CGFloat
+    public let squareEndRadius: CGFloat
+    public let scaleX: CGFloat
+    public let scaleY: CGFloat
+}
+
+/// Computes elliptical radial gradient geometry matching `core/tables/src/paint.rs`.
+public func nvWidgetRadialGradientGeometry(
+    centerX: Float,
+    centerY: Float,
+    radius: Float,
+    size: CGSize
+) -> NvWidgetRadialGradientGeometry {
+    let cxNorm = centerX.isFinite ? CGFloat(centerX) : 0.5
+    let cyNorm = centerY.isFinite ? CGFloat(centerY) : 0.5
+    let r = radius.isFinite ? max(0, CGFloat(radius)) : 1.0
+    let w = size.width.isFinite && size.width > 0 ? size.width : 0
+    let h = size.height.isFinite && size.height > 0 ? size.height : 0
+    let side = max(w, h)
+    let rx = r * w * 0.5
+    let ry = r * h * 0.5
+    let scaleX = side > 0 ? w / side : 1
+    let scaleY = side > 0 ? h / side : 1
+    return NvWidgetRadialGradientGeometry(
+        unitCenter: UnitPoint(x: cxNorm, y: cyNorm),
+        rx: rx,
+        ry: ry,
+        squareSide: side,
+        squareEndRadius: r * side * 0.5,
+        scaleX: scaleX,
+        scaleY: scaleY
+    )
 }
 
 /// Maps `NvBlurMaterial` to its canonical SwiftUI `Material` tier.
@@ -202,9 +263,13 @@ internal struct NvWidgetBackgroundFillView: View {
     var body: some View {
         ZStack {
             if let blur = blurSurface {
-                Rectangle().fill(nvWidgetBlurMaterial(blur.material))
-                if let tint = blur.tint, tint.a > 0, blur.intensity > 0 {
-                    nvWidgetRgbaColor(tint).opacity(Double(blur.intensity))
+                if blur.intensity > 0 {
+                    Rectangle()
+                        .fill(nvWidgetBlurMaterial(blur.material))
+                        .opacity(Double(blur.intensity))
+                }
+                if let tint = blur.tint, tint.a > 0 {
+                    nvWidgetRgbaColor(tint)
                 }
             }
             fillLayer
@@ -231,8 +296,10 @@ internal struct NvWidgetBackgroundFillView: View {
                             location: CGFloat(min(max(stop.offset, 0), 1))
                         )
                     }
-                    let pts = nvWidgetLinearGradientUnitPoints(angleDeg: angleDeg)
-                    LinearGradient(stops: gradStops, startPoint: pts.start, endPoint: pts.end)
+                    GeometryReader { proxy in
+                        let pts = nvWidgetLinearGradientUnitPoints(angleDeg: angleDeg, size: proxy.size)
+                        LinearGradient(stops: gradStops, startPoint: pts.start, endPoint: pts.end)
+                    }
                 } else if let fallback = background {
                     Rectangle().fill(fallback)
                 }
@@ -244,15 +311,24 @@ internal struct NvWidgetBackgroundFillView: View {
                             location: CGFloat(min(max(stop.offset, 0), 1))
                         )
                     }
-                    let center = UnitPoint(x: CGFloat(centerX), y: CGFloat(centerY))
                     GeometryReader { proxy in
-                        let endRadius = max(0, CGFloat(radius) * max(proxy.size.width, proxy.size.height) * 0.5)
-                        RadialGradient(
-                            stops: gradStops,
-                            center: center,
-                            startRadius: 0,
-                            endRadius: endRadius
+                        let geom = nvWidgetRadialGradientGeometry(
+                            centerX: centerX,
+                            centerY: centerY,
+                            radius: radius,
+                            size: proxy.size
                         )
+                        if geom.squareSide > 0 {
+                            RadialGradient(
+                                stops: gradStops,
+                                center: geom.unitCenter,
+                                startRadius: 0,
+                                endRadius: geom.squareEndRadius
+                            )
+                            .frame(width: geom.squareSide, height: geom.squareSide)
+                            .scaleEffect(x: geom.scaleX, y: geom.scaleY, anchor: .center)
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                        }
                     }
                 } else if let fallback = background {
                     Rectangle().fill(fallback)
@@ -264,53 +340,124 @@ internal struct NvWidgetBackgroundFillView: View {
     }
 }
 
-/// Applies outer `NvBoxShadow` entries decoded from `Visual::boxShadows` via SwiftUI `.shadow(...)`.
+/// Returns visible outer shadows in paint order (bottom-most first, CSS index 0 on top).
+public func nvWidgetOrderedOuterShadows(_ shadows: [NvBoxShadow]) -> [NvBoxShadow] {
+    shadows.filter { !$0.inset && $0.color.a > 0 }.reversed()
+}
+
+/// Applies outer `NvBoxShadow` entries decoded from `Visual::boxShadows` in a `.background` `ZStack`
+/// in reverse order (CSS index 0 paints on top), honoring `spreadRadius`, blur sigma, and offset
+/// without truncating shadow count or double-shadowing chained layers.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetBoxShadowsModifier: ViewModifier {
     let shadows: [NvBoxShadow]
+    let cornerRadius: Float
+    let containerRelativeShape: Bool
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        let outer = shadows.filter { !$0.inset && $0.color.a > 0 }
-        switch outer.count {
-        case 0:
-            content
-        case 1:
-            applyShadow(content, outer[0])
-        case 2:
-            applyShadow(applyShadow(content, outer[1]), outer[0])
-        default:
-            applyShadow(applyShadow(applyShadow(content, outer[2]), outer[1]), outer[0])
+        let outer = nvWidgetOrderedOuterShadows(shadows)
+        content.background {
+            if !outer.isEmpty {
+                ZStack {
+                    ForEach(Array(outer.enumerated()), id: \.offset) { _, s in
+                        shadowLayer(s)
+                    }
+                }
+            }
         }
     }
 
-    private func applyShadow<V: View>(_ view: V, _ s: NvBoxShadow) -> some View {
-        view.shadow(
-            color: nvWidgetRgbaColor(s.color),
-            radius: CGFloat(max(0, s.blurRadius * NvBoxShadowsView.sigmaPerBlur)),
-            x: CGFloat(s.offsetX),
-            y: CGFloat(s.offsetY)
-        )
+    @ViewBuilder
+    private func shadowLayer(_ s: NvBoxShadow) -> some View {
+        let spread = s.spreadRadius.isFinite ? CGFloat(s.spreadRadius) : 0
+        let sigma = s.blurRadius.isFinite ? CGFloat(max(0, s.blurRadius * NvBoxShadowsView.sigmaPerBlur)) : 0
+        let dx = s.offsetX.isFinite ? CGFloat(s.offsetX) : 0
+        let dy = s.offsetY.isFinite ? CGFloat(s.offsetY) : 0
+        shadowShape(color: nvWidgetRgbaColor(s.color), spread: spread)
+            .padding(-spread)
+            .blur(radius: sigma)
+            .offset(x: dx, y: dy)
+    }
+
+    @ViewBuilder
+    private func shadowShape(color: Color, spread: CGFloat) -> some View {
+        if containerRelativeShape {
+            ContainerRelativeShape().fill(color)
+        } else if cornerRadius > 0 {
+            let r = max(0, CGFloat(cornerRadius) + spread)
+            RoundedRectangle(cornerRadius: r, style: .continuous).fill(color)
+        } else {
+            Rectangle().fill(color)
+        }
     }
 }
 
-/// Applies a non-identity `NvTransform2D` (`nv.transform`) in canonical order:
-/// rotation -> scale around `(originX, originY)` -> translation offset.
+/// Applies `NvTransform2D` (`nv.transform`) unconditionally with identity defaults so animating
+/// between resting and transformed states preserves SwiftUI structural view identity.
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
 internal struct NvWidgetTransformModifier: ViewModifier {
     let transform: NvTransform2D?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if let t = transform, !t.isIdentity {
-            let anchor = UnitPoint(x: CGFloat(t.originX), y: CGFloat(t.originY))
-            content
-                .rotationEffect(.degrees(Double(t.rotateDeg)), anchor: anchor)
-                .scaleEffect(x: CGFloat(t.scaleX), y: CGFloat(t.scaleY), anchor: anchor)
-                .offset(x: CGFloat(t.translateX), y: CGFloat(t.translateY))
-        } else {
-            content
-        }
+        let rotateDeg = Double(transform?.rotateDeg ?? 0)
+        let scaleX = CGFloat(transform?.scaleX ?? 1)
+        let scaleY = CGFloat(transform?.scaleY ?? 1)
+        let translateX = CGFloat(transform?.translateX ?? 0)
+        let translateY = CGFloat(transform?.translateY ?? 0)
+        let anchor = transform.map { UnitPoint(x: CGFloat($0.originX), y: CGFloat($0.originY)) } ?? .center
+        content
+            .rotationEffect(.degrees(rotateDeg), anchor: anchor)
+            .scaleEffect(x: scaleX, y: scaleY, anchor: anchor)
+            .offset(x: translateX, y: translateY)
+    }
+}
+
+/// Resolves a `WidgetContentTransition` into a single concrete `ContentTransition` (`.identity` default).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
+public func nvWidgetContentTransition(
+    _ transition: NvWidgetsTables.Values.WidgetContentTransition
+) -> ContentTransition {
+    switch transition {
+    case .default_, .identity:
+        return .identity
+    case .interpolate:
+        return .interpolate
+    case .numericText:
+        return .numericText(countsDown: false)
+    case .numericTextCountdown:
+        return .numericText(countsDown: true)
+    case .opacity:
+        return .opacity
+    }
+}
+
+/// Resolves a `WidgetPresenceTransition` into a single concrete `AnyTransition` (`.identity` default).
+@available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)
+@MainActor
+public func nvWidgetPresenceTransition(
+    _ transition: NvWidgetsTables.Values.WidgetPresenceTransition
+) -> AnyTransition {
+    switch transition {
+    case .default_, .identity:
+        return .identity
+    case .opacity:
+        return .opacity
+    case .scale:
+        return .scale
+    case .moveLeading:
+        return .move(edge: .leading)
+    case .moveTrailing:
+        return .move(edge: .trailing)
+    case .moveTop:
+        return .move(edge: .top)
+    case .moveBottom:
+        return .move(edge: .bottom)
+    case .pushLeading:
+        return .push(from: .leading)
+    case .pushTrailing:
+        return .push(from: .trailing)
+    case .blurReplace:
+        return AnyTransition(.blurReplace)
     }
 }
 
@@ -325,54 +472,16 @@ internal extension View {
         }
     }
 
-    @ViewBuilder
     func applyWidgetContentTransition(
         _ transition: NvWidgetsTables.Values.WidgetContentTransition
     ) -> some View {
-        switch transition {
-        case .default_:
-            self
-        case .identity:
-            self.contentTransition(.identity)
-        case .interpolate:
-            self.contentTransition(.interpolate)
-        case .numericText:
-            self.contentTransition(.numericText(countsDown: false))
-        case .numericTextCountdown:
-            self.contentTransition(.numericText(countsDown: true))
-        case .opacity:
-            self.contentTransition(.opacity)
-        }
+        self.contentTransition(nvWidgetContentTransition(transition))
     }
 
-    @ViewBuilder
     func applyWidgetPresenceTransition(
         _ transition: NvWidgetsTables.Values.WidgetPresenceTransition
     ) -> some View {
-        switch transition {
-        case .default_:
-            self
-        case .identity:
-            self.transition(.identity)
-        case .opacity:
-            self.transition(.opacity)
-        case .scale:
-            self.transition(.scale)
-        case .moveLeading:
-            self.transition(.move(edge: .leading))
-        case .moveTrailing:
-            self.transition(.move(edge: .trailing))
-        case .moveTop:
-            self.transition(.move(edge: .top))
-        case .moveBottom:
-            self.transition(.move(edge: .bottom))
-        case .pushLeading:
-            self.transition(.push(from: .leading))
-        case .pushTrailing:
-            self.transition(.push(from: .trailing))
-        case .blurReplace:
-            self.transition(.blurReplace)
-        }
+        self.transition(nvWidgetPresenceTransition(transition))
     }
 
     @ViewBuilder

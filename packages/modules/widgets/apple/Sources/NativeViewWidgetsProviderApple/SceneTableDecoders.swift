@@ -254,7 +254,8 @@ extension NvWidgetSceneLowerer {
         let darkBg = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NvAdaptivePaintTables.AdaptivePaint.darkBg) }
         let darkBorder = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NvAdaptivePaintTables.AdaptivePaint.darkBorder) }
 
-        if let visual = tables.visual, let row = reader.tableRow(visual, forNode: node) {
+        let visualRow = tables.visual.flatMap { reader.tableRow($0, forNode: node) }
+        if let visual = tables.visual, let row = visualRow {
             let lightBg = visual.color(row, NvTables.Visual.background).flatMap { $0.a > 0 ? $0 : nil }
             let lightBorder = visual.color(row, NvTables.Visual.borderColor).flatMap { $0.a > 0 ? $0 : nil }
             style.background = NvWidgetColor.resolve(
@@ -313,18 +314,7 @@ extension NvWidgetSceneLowerer {
             )
         }
 
-        if let ws = tables.widgetStyle, let row = reader.tableRow(ws, forNode: node) {
-            let flags = ws.u32(row, NvWidgetsTables.WidgetStyle.styleFlags) ?? 0
-            style.accentable = (flags & NvWidgetStyleFlags.accentable) != 0
-            style.privacySensitive = (flags & NvWidgetStyleFlags.privacySensitive) != 0
-            style.containerRelativeShape = (flags & NvWidgetStyleFlags.containerRelativeShape) != 0
-            if let rawMode = ws.enumValue(row, NvWidgetsTables.WidgetStyle.imageAccentMode),
-               let mode = NvWidgetsTables.Values.ImageAccentMode(rawValue: rawMode)
-            {
-                style.imageAccentMode = mode
-            }
-            style.nodeKey = ws.u64(row, NvWidgetsTables.WidgetStyle.nodeKey) ?? 0
-        }
+        let widgetStyleRow = tables.widgetStyle.flatMap { reader.tableRow($0, forNode: node) }
 
         if let a11y = tables.accessibility, let row = reader.tableRow(a11y, forNode: node),
            let span = a11y.str(row, NvTables.Accessibility.label),
@@ -337,6 +327,8 @@ extension NvWidgetSceneLowerer {
             reader: reader,
             node: node,
             tables: tables,
+            visualRow: visualRow,
+            widgetStyleRow: widgetStyleRow,
             resources: resources,
             into: &style
         )

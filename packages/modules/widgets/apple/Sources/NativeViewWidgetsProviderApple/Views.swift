@@ -165,9 +165,12 @@ public struct NvWidgetRootView: View {
                 node: scene.root,
                 family: scene.family,
                 timerProgressSnapshotEpochS: timerSnapshotEpochS,
-                animationRev: animationRev
+                animationRev: animationRev,
+                skipNodeAnimation: true,
+                applyPresenceTransition: false
             )
             .applyOptionalNodeKey(scene.root.nodeKey)
+            .applyWidgetPresenceTransition(scene.root.nodeStyle?.presenceTransition ?? .default_)
             .applyPadding(scene.rootBackground?.padding ?? .zero)
         }
     }
@@ -228,28 +231,40 @@ public struct NvWidgetNodeView: View {
     public nonisolated let family: NvWidgetFamily
     public nonisolated let timerProgressSnapshotEpochS: Int64?
     public nonisolated let animationRev: UInt64?
+    public nonisolated let skipNodeAnimation: Bool
+    public nonisolated let applyPresenceTransition: Bool
 
     public nonisolated init(
         node: NvWidgetNode,
         family: NvWidgetFamily = .systemMedium,
         timerProgressSnapshotEpochS: Int64? = nil,
-        animationRev: UInt64? = nil
+        animationRev: UInt64? = nil,
+        skipNodeAnimation: Bool = false,
+        applyPresenceTransition: Bool = true
     ) {
         self.node = node
         self.family = family
         self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
         self.animationRev = animationRev
+        self.skipNodeAnimation = skipNodeAnimation
+        self.applyPresenceTransition = applyPresenceTransition
+    }
+
+    public var body: some View {
+        let transition = applyPresenceTransition ? (node.nodeStyle?.presenceTransition ?? .default_) : .default_
+        nodeBody.applyWidgetPresenceTransition(transition)
     }
 
     @ViewBuilder
-    public var body: some View {
+    private var nodeBody: some View {
+        let nodeAnimRev = skipNodeAnimation ? nil : animationRev
         switch node {
         case .empty, .spacer, .text, .image, .separator, .leaf:
             NvWidgetLeafNodeView(
                 node: node,
                 family: family,
                 timerProgressSnapshotEpochS: timerProgressSnapshotEpochS,
-                animationRev: animationRev
+                animationRev: nodeAnimRev
             )
         case let .vStack(alignment, spacing, children, overlays, style):
             VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
@@ -263,7 +278,7 @@ public struct NvWidgetNodeView: View {
                 }
             }
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
-            .applyWidgetStyle(style, animationRev: animationRev)
+            .applyWidgetStyle(style, animationRev: nodeAnimRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .hStack(alignment, spacing, children, overlays, style):
             HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
@@ -277,7 +292,7 @@ public struct NvWidgetNodeView: View {
                 }
             }
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
-            .applyWidgetStyle(style, animationRev: animationRev)
+            .applyWidgetStyle(style, animationRev: nodeAnimRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .zStack(alignment, children, overlays, style):
             ZStack(alignment: alignment.swiftUI) {
@@ -291,7 +306,7 @@ public struct NvWidgetNodeView: View {
                 }
             }
             .applyOptionalOverlay(overlays) { overlayLayer($0) }
-            .applyWidgetStyle(style, animationRev: animationRev)
+            .applyWidgetStyle(style, animationRev: nodeAnimRev)
             .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         }
     }
@@ -332,7 +347,8 @@ public struct NvWidgetNodeView: View {
                     node: entry.item.node,
                     family: family,
                     timerProgressSnapshotEpochS: timerProgressSnapshotEpochS,
-                    animationRev: animationRev
+                    animationRev: animationRev,
+                    applyPresenceTransition: false
                 )
                 .applyPadding(entry.item.insets)
                 .frame(
@@ -340,6 +356,7 @@ public struct NvWidgetNodeView: View {
                     maxHeight: .infinity,
                     alignment: entry.item.alignment.swiftUI
                 )
+                .applyWidgetPresenceTransition(entry.item.node.nodeStyle?.presenceTransition ?? .default_)
             }
         }
     }
@@ -375,7 +392,7 @@ public struct NvWidgetLeafNodeView: View {
         case .spacer(let minLength):
             Spacer(minLength: minLength.map { CGFloat($0) })
         case let .text(content, textStyle, style):
-            styledText(content, textStyle: textStyle, monospacedDigit: style.monospacedDigit)
+            styledText(content, textStyle: textStyle)
                 .applyWidgetStyle(style, animationRev: animationRev)
                 .applyWidgetInteractionAndLink(style, isLiveActivity: family.isLiveActivity)
         case let .image(model, style):
@@ -409,12 +426,10 @@ public struct NvWidgetLeafNodeView: View {
     @ViewBuilder
     private func styledText(
         _ content: String,
-        textStyle: NvWidgetTextStyle,
-        monospacedDigit: Bool
+        textStyle: NvWidgetTextStyle
     ) -> some View {
         let base = Text(content)
             .font(.system(size: CGFloat(textStyle.fontSize), weight: nvWidgetFontWeight(textStyle.fontWeight)))
-            .applyOptionalMonospacedDigit(monospacedDigit)
             .italic(textStyle.italic)
             .underline(textStyle.underline)
             .strikethrough(textStyle.strikethrough)
@@ -461,7 +476,6 @@ public struct NvWidgetLeafNodeView: View {
         case let .dateText(model, textStyle):
             let base = NvDateTextView(model: model)
                 .font(.system(size: CGFloat(textStyle.fontSize), weight: nvWidgetFontWeight(textStyle.fontWeight)))
-                .applyOptionalMonospacedDigit(style.monospacedDigit)
                 .lineLimit(textStyle.maxLines)
                 .multilineTextAlignment(nvWidgetTextAlignment(textStyle.textAlign))
             if let color = textStyle.color {

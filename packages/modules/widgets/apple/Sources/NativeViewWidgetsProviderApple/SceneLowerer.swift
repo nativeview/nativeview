@@ -487,6 +487,7 @@ public struct NvWidgetSceneLowerer: Sendable {
         stripped.background = nil
         stripped.backgroundFill = nil
         stripped.blurSurface = nil
+        stripped.boxShadows = []
         stripped.padding = .zero
         stripped.borderColor = nil
         stripped.borderWidth = 0
