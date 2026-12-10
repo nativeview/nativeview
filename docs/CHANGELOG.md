@@ -26,7 +26,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Invariants**: `guards::motion` enforces `[INV:motion-web-zero-raf]` (no `request_animation_frame` / `requestAnimationFrame` in `nativeview-motion-web` production sources, strings included) and `[INV:motion-single-engine]` (no `SpringState::` / `DecayState::` / `TimedTransition::` construction in `nativeview-motion-skia` production sources); both are registered in `REPO_GUARDS` and listed in `docs/architecture.md` §4.
 - **Tests**: `tests/suite/drag` (axes, rubber band forward + inverse continuity, bounce-back velocity, snap selection for slow vs fast releases, momentum into elastic and hard bounds, catching a fling, reduced motion, callbacks, sanitization, `CountingAlloc == 0` for active drag updates and for warm pan dispatch through `ReactiveSurface` + `install_gestures`, `.drag(..)` driven by raw touches with no wrapper node, unmount mid-drag, edge-swipe commands for left/right/top edges, commit thresholds, cancel/failure, and a `ProjectionEngine` round trip); `tests/suite/choreography` (every `StaggerFrom`, saturation, `Timeline` offsets checked frame by frame against `MotionValues::tick`, same-value folding, chaining past one animation, spring durations, `stop`, reduced motion, infinite repeats).
 - **Not built**: a separate `Motion(...)` wrapper — `Motion` is the `nv.motion` table type, and `Node` + `NodeMotionExt` already put every modifier on the node itself. Remaining work is listed under "Animation System Pillar 4 follow-ups" in `docs/BACKLOG.md`.
-## Markdown Slices 3–5 Re-check Fixes: Shared Task Walker, Link Scanning & Echo Guard (`packages/framework/markdown`, `examples/studio-workspace`)
+
+---
+
 ## Notifications v2 — Scheduling, Interactive Notifications, Remote Push & Router Deep Links on Every Platform (`packages/modules/notifications`, `packages/framework/router`)
 
 `nativeview-notifications` moved from show/cancel-only notifications to the v2 API on Apple, Android, Web, Windows, Linux, and Flutter, documented for app developers in `packages/modules/notifications/docs/` (`/modules/notifications`).
