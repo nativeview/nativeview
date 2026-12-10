@@ -26,6 +26,7 @@ pub fn row_gesture(item: usize, strip: LocalSignal<ReorderState>, log: LocalSign
             // that was lifted but never dragged.
             .on_finalize(move |_| strip.with_mut(ReorderState::settle)),
         logged(Gesture::pan(), log, SOURCE, None)
+            .on_start(move |e| strip.with_mut(|s| s.drag(e.translation_y)))
             .on_update(move |e| strip.with_mut(|s| s.drag(e.translation_y)))
             .on_finalize(move |_| strip.with_mut(ReorderState::settle)),
     )

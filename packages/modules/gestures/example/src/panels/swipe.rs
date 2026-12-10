@@ -22,6 +22,7 @@ pub fn card_gesture(i: usize, deck: LocalSignal<DeckState>, log: LocalSignal<Ges
         logged(Gesture::pan(), log, SOURCE, None)
             .active_offset_x(-12.0..=12.0)
             .fail_offset_y(-6.0..=6.0)
+            .on_start(move |e| deck.with_mut(|d| d.drag[i] = e.translation_x))
             .on_update(move |e| deck.with_mut(|d| d.drag[i] = e.translation_x))
             .on_end(move |e| {
                 if let Some(side) = dismiss_side(e.translation_x, e.velocity_x) {

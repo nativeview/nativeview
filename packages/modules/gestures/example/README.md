@@ -58,6 +58,19 @@ Serve `packages/modules/gestures/example/web/` with any static HTTP server and o
 `index.html`. The page gives the mount element a flex column, so the app's full-height scroll
 view fits the window.
 
+### Flutter
+
+`flutter/` paints the app with `nativeview_flutter` (`NvCanvasView`) on `libnv_runtime`; Flutter
+forwards pointer, touch and trackpad pan/zoom events and the app's Rust recognizers handle them.
+It loads `NV_RUNTIME_LIB` and `NV_GESTURES_SHOWCASE_LIB`, or the libraries in
+`target/debug` and `packages/modules/gestures/example/target/debug`:
+
+```bash
+cargo build -p nativeview-runtime-cdylib
+cargo build --manifest-path packages/modules/gestures/example/Cargo.toml --lib
+(cd packages/modules/gestures/example/flutter && flutter pub get && flutter analyze && flutter test)
+```
+
 ## Tests
 
 ```bash

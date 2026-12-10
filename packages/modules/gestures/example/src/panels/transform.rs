@@ -16,7 +16,9 @@ use crate::state::{CanvasState, GestureLog};
 
 const SOURCE: &str = "Canvas";
 
-/// The stage's gestures, writing into `canvas` and `log`.
+/// The stage's gestures, writing into `canvas` and `log`. The activating event already carries
+/// the gesture's value (a short trackpad pinch may activate and end without an update), so
+/// `on_start` applies it as well as `on_update`.
 pub fn canvas_gestures(canvas: LocalSignal<CanvasState>, log: LocalSignal<GestureLog>) -> (Gesture, Gesture) {
     let taps = Gesture::exclusive(
         logged(Gesture::double_tap(), log, SOURCE, Some("DoubleTap"))
@@ -25,12 +27,15 @@ pub fn canvas_gestures(canvas: LocalSignal<CanvasState>, log: LocalSignal<Gestur
     );
     let transform = Gesture::simultaneous3(
         logged(Gesture::pinch(), log, SOURCE, None)
+            .on_start(move |e| canvas.with_mut(|c| c.pinch = e.scale))
             .on_update(move |e| canvas.with_mut(|c| c.pinch = e.scale))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_pinch)),
         logged(Gesture::rotate(), log, SOURCE, None)
+            .on_start(move |e| canvas.with_mut(|c| c.rotation_deg = e.rotation_rad.to_degrees()))
             .on_update(move |e| canvas.with_mut(|c| c.rotation_deg = e.rotation_rad.to_degrees()))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_rotation)),
         logged(Gesture::pan(), log, SOURCE, None)
+            .on_start(move |e| canvas.with_mut(|c| c.pan = [e.translation_x, e.translation_y]))
             .on_update(move |e| canvas.with_mut(|c| c.pan = [e.translation_x, e.translation_y]))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_pan)),
     );

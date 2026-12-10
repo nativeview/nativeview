@@ -258,6 +258,14 @@ fn trackpad_magnify_and_rotate_drive_the_canvas() {
         assert!((scale - 1.1f32.powi(3)).abs() < 0.02, "{stage:?} scale {scale}");
         assert!((angle - 0.6f32.to_degrees()).abs() <= 1.0, "{stage:?} angle {angle}");
         assert_eq!([dx, dy], [0.0, 0.0], "{stage:?}");
+
+        // A short pinch activates on its second sample and ends without an update: the value
+        // of the activating event still applies (Flutter's pan/zoom stream sends exactly this).
+        lab.trackpad(true, 200, c, 1.2, NvTrackpadPhase::Began);
+        lab.trackpad(true, 216, c, 1.2, NvTrackpadPhase::Changed);
+        lab.trackpad(true, 232, c, 1.0, NvTrackpadPhase::Ended);
+        let [after, ..] = readout_numbers(&lab.text("transform-readout"));
+        assert!((after - scale * 1.44).abs() < 0.02, "{stage:?} {scale} → {after}");
     }
 }
 
