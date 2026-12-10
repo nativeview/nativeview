@@ -12,7 +12,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{RuntimeApp, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink_app::create_surface;
-use nativeview_tables::tables::{DebugId, Overflow, Visual};
+use nativeview_tables::tables::{Accessibility, AriaTriState, DebugId, Overflow, Visual};
 use nativeview_tables::TestIdExt;
 use nativeview_text_input::TextInputEventBufExt;
 
@@ -150,6 +150,23 @@ fn markdown_section_renders_gfm_sample_and_swaps_recipe_theme() {
     assert!(soft_radius > default_radius, "soft recipe rounds code blocks: {default_radius} -> {soft_radius}");
     g.press("ks-md-theme-default");
     assert_eq!(radius(&g), default_radius);
+}
+
+#[test]
+fn markdown_view_task_checkbox_toggles_its_source() {
+    let mut g = Gallery::new(1440.0);
+    g.press("ks-nav-markdown");
+    // The sample's third task is the only `md-task-checkbox-2` (the editor draft has two tasks).
+    let checked = |g: &Gallery| {
+        let store = g.app.surface().store();
+        store.try_row::<Accessibility>(g.node("md-task-checkbox-2")).expect("a11y row").checked()
+    };
+    assert_eq!(checked(&g), Some(AriaTriState::False));
+    g.press("md-task-checkbox-2");
+    assert_eq!(checked(&g), Some(AriaTriState::True), "press checks the task");
+    assert!(g.ascii().contains("Task lists continued by"), "the toggled document keeps its content");
+    g.press("md-task-checkbox-2");
+    assert_eq!(checked(&g), Some(AriaTriState::False), "second press unchecks it");
 }
 
 #[test]

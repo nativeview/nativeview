@@ -1,13 +1,13 @@
 //! Section 8: Markdown & Rich Text — `nativeview-markdown` on native views: a GFM document
-//! (table, fenced code, task list, blockquote) rendered by `MarkdownView` under a swappable
-//! `MarkdownThemeProvider` recipe theme, and a `MarkdownInput` editor in split mode with the
-//! formatting toolbar, `@mention` completion, word / character stats, and `Cmd/Ctrl+Enter` submit.
+//! (table, fenced code, interactive task list, links, blockquote) rendered by `MarkdownView` under
+//! a swappable `MarkdownThemeProvider` recipe theme, and a `MarkdownInput` editor in split mode with
+//! the formatting toolbar, `@mention` completion, word / character stats, and `Cmd/Ctrl+Enter` submit.
 
 use std::rc::Rc;
 
 use nativeview_markdown::{
-    MarkdownInput, MarkdownInputMode, MarkdownMentionProvider, MarkdownRecipeTheme,
-    MarkdownThemeProvider, MarkdownView,
+    toggle_task_checkbox, MarkdownCallbacks, MarkdownInput, MarkdownInputMode,
+    MarkdownMentionProvider, MarkdownRecipeTheme, MarkdownThemeProvider, MarkdownView,
 };
 use nativeview_reactive::LocalSignal;
 use nativeview_style::{tw, StyleSpec, TypedStyle};
@@ -22,6 +22,7 @@ use crate::state::GallerySection;
 const SAMPLE_DOC: &str = r#"## Editor shortcuts
 
 `MarkdownInput` maps these chords on every host; **Cmd** on Apple platforms, **Ctrl** elsewhere.
+The syntax is [CommonMark](https://commonmark.org) with [GFM](https://github.github.com/gfm/) tables and task lists.
 
 | Shortcut | Action | Markdown |
 | :------- | :----- | -------: |
@@ -88,7 +89,15 @@ pub fn MarkdownSection(handle: AppHandle) -> impl View {
     let soft = LocalSignal::new(false);
     let submitted: LocalSignal<Option<usize>> = LocalSignal::new(None);
     let pseudo = move || handle.read_state().pseudo_locale;
-    let document = MarkdownView::new(SAMPLE_DOC.to_owned())
+    let source = LocalSignal::new(SAMPLE_DOC.to_owned());
+    let toggle_task = MarkdownCallbacks::new().with_on_toggle_task(move |index, checked| {
+        let next = source.with_untracked(|text| toggle_task_checkbox(text, index, checked));
+        if let Some(next) = next {
+            source.set(next);
+        }
+    });
+    let document = MarkdownView::new(move || source.get())
+        .callbacks(Some(toggle_task))
         .scope_prefix("ks-md".to_owned())
         .test_id(Some("ks-md-view".to_owned()));
     let editor = MarkdownInput::new()
