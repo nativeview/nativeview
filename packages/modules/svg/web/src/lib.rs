@@ -452,4 +452,75 @@ mod tests {
         assert!(ssr.html.contains(&format!("id=\"{p2}-g0\"")), "{}", ssr.html);
         assert!(ssr.html.contains(&format!("fill=\"url(#{p2}-g0)\"")), "{}", ssr.html);
     }
+
+    #[test]
+    fn svg_web_emits_expanded_user_space_filter_region_and_full_illustration_defs() {
+        use nativeview_svg::{
+            Affine2D, DropShadow, FillRule, GradientStop, LayerEffect, RadialGradient,
+            SpreadMethod, StrokeDash, SvgItem,
+        };
+
+        let rad = RadialGradient {
+            cx: 50.0,
+            cy: 50.0,
+            r: 30.0,
+            fx: 40.0,
+            fy: 40.0,
+            fr: 5.0,
+            stops: Arc::from([
+                GradientStop::new(0.0, ColorRgba::WHITE),
+                GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
+            ]),
+            spread: SpreadMethod::Reflect,
+            transform: Affine2D::new(1.2, 0.0, 0.0, 0.8, 0.0, 0.0),
+        };
+        let shape = VectorShape::filled_gradient(
+            vec![
+                VectorPathCmd::MoveTo(10.0, 10.0),
+                VectorPathCmd::LineTo(90.0, 10.0),
+                VectorPathCmd::LineTo(90.0, 90.0),
+                VectorPathCmd::Close,
+            ],
+            rad,
+        )
+        .with_stroke(ColorRgba::BLACK, 2.0)
+        .with_stroke_dash(StrokeDash::new(vec![(6.0, 3.0)], 1.5));
+
+        let pic = SvgPicture::from_items(
+            (0.0, 0.0, 100.0, 100.0),
+            vec![SvgItem::Layer {
+                effect: LayerEffect {
+                    opacity: 0.8,
+                    blur_sigma: 2.0,
+                    drop_shadow: Some(DropShadow {
+                        dx: 4.0,
+                        dy: 6.0,
+                        sigma: 3.0,
+                        color: ColorRgba::rgba(0, 0, 0, 180),
+                    }),
+                },
+                children: Arc::from([SvgItem::Clip {
+                    path: Arc::from([
+                        VectorPathCmd::MoveTo(5.0, 5.0),
+                        VectorPathCmd::LineTo(95.0, 5.0),
+                        VectorPathCmd::LineTo(95.0, 95.0),
+                        VectorPathCmd::Close,
+                    ]),
+                    fill_rule: FillRule::EvenOdd,
+                    children: Arc::from([SvgItem::Shape(shape)]),
+                }]),
+            }],
+        );
+        let store = svg_store(&pic, None);
+        let mut web = WebBackend::new();
+        web.register_table_system(SvgWebSystem);
+        let ssr = web.render_ssr(&store);
+
+        assert!(ssr.html.contains("filterUnits=\"userSpaceOnUse\""), "{}", ssr.html);
+        assert!(ssr.html.contains("x=\"-19\" y=\"-21\" width=\"138\" height=\"142\""), "{}", ssr.html);
+        assert!(ssr.html.contains("clip-rule=\"evenodd\""), "{}", ssr.html);
+        assert!(ssr.html.contains("gradientTransform=\"matrix(1.2 0 0 0.8 0 0)\""), "{}", ssr.html);
+        assert!(ssr.html.contains("stroke-dasharray=\"6 3\""), "{}", ssr.html);
+        assert!(ssr.html.contains("stroke-dashoffset=\"1.5\""), "{}", ssr.html);
+    }
 }

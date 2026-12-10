@@ -69,6 +69,7 @@ pub(crate) fn write_shapes_svg_children_into(
 
 fn write_items_defs(
     items: &[SvgItem],
+    view_box: (f32, f32, f32, f32),
     prefix: &str,
     grad_idx: &mut usize,
     clip_idx: &mut usize,
@@ -94,14 +95,14 @@ fn write_items_defs(
             } => {
                 write_clip_def(prefix, *clip_idx, path.iter().copied(), *fill_rule, out);
                 *clip_idx += 1;
-                write_items_defs(children, prefix, grad_idx, clip_idx, filter_idx, out);
+                write_items_defs(children, view_box, prefix, grad_idx, clip_idx, filter_idx, out);
             }
             SvgItem::Layer { effect, children } => {
                 if effect.needs_filter_def() {
-                    write_filter_def(prefix, *filter_idx, *effect, out);
+                    write_filter_def(prefix, *filter_idx, *effect, view_box, out);
                     *filter_idx += 1;
                 }
-                write_items_defs(children, prefix, grad_idx, clip_idx, filter_idx, out);
+                write_items_defs(children, view_box, prefix, grad_idx, clip_idx, filter_idx, out);
             }
         }
     }
@@ -174,6 +175,7 @@ fn write_items_body(
 /// Writes inline `<svg>` children for an owned [`SvgItem`] scene tree.
 pub(crate) fn write_items_svg_children_into(
     items: &[SvgItem],
+    view_box: (f32, f32, f32, f32),
     has_defs: bool,
     tint_mode: Option<Option<ColorRgba>>,
     id_prefix: &str,
@@ -182,7 +184,7 @@ pub(crate) fn write_items_svg_children_into(
     if has_defs {
         out.push_str("<defs>");
         let (mut g, mut c, mut f) = (0, 0, 0);
-        write_items_defs(items, id_prefix, &mut g, &mut c, &mut f, out);
+        write_items_defs(items, view_box, id_prefix, &mut g, &mut c, &mut f, out);
         out.push_str("</defs>");
     }
     let (mut g, mut c, mut f) = (0, 0, 0);

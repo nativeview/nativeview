@@ -18,7 +18,12 @@ use super::{
     write_id, write_layer_open, write_linear_grad_open, write_radial_grad_open,
 };
 
-fn write_ops_defs(words: &[u32], id_prefix: &str, out: &mut String) {
+fn write_ops_defs(
+    words: &[u32],
+    view_box: (f32, f32, f32, f32),
+    id_prefix: &str,
+    out: &mut String,
+) {
     out.push_str("<defs>");
     let mut grad_idx = 0usize;
     let mut clip_idx = 0usize;
@@ -116,7 +121,7 @@ fn write_ops_defs(words: &[u32], id_prefix: &str, out: &mut String) {
                     }),
                 };
                 if effect.needs_filter_def() {
-                    write_filter_def(id_prefix, filter_idx, effect, out);
+                    write_filter_def(id_prefix, filter_idx, effect, view_box, out);
                     filter_idx += 1;
                 }
                 has_path = false;
@@ -146,7 +151,7 @@ pub(crate) fn write_ops_svg_children_into(
 ) {
     let words = &view.words()[HEADER_WORDS..];
     if view.has_defs() {
-        write_ops_defs(words, id_prefix, out);
+        write_ops_defs(words, view.view_box(), id_prefix, out);
     }
 
     let mut grad_idx = 0usize;

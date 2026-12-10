@@ -288,9 +288,45 @@ pub(super) fn write_clip_def(
     out.push_str("/></clipPath>");
 }
 
-pub(super) fn write_filter_def(prefix: &str, idx: usize, effect: LayerEffect, out: &mut String) {
+pub(super) fn write_filter_def(
+    prefix: &str,
+    idx: usize,
+    effect: LayerEffect,
+    view_box: (f32, f32, f32, f32),
+    out: &mut String,
+) {
+    let (vx, vy, vw, vh) = sanitize_view_box(view_box);
+    let blur_pad = if effect.blur_sigma.is_finite() && effect.blur_sigma > 0.0 {
+        effect.blur_sigma * 3.0
+    } else {
+        0.0
+    };
+    let (shadow_pad_x, shadow_pad_y) = match effect.drop_shadow {
+        Some(sh) if sh.color.a > 0 => {
+            let s = if sh.sigma.is_finite() && sh.sigma > 0.0 {
+                sh.sigma * 3.0
+            } else {
+                0.0
+            };
+            (
+                sanitize_coord(sh.dx).abs() + s,
+                sanitize_coord(sh.dy).abs() + s,
+            )
+        }
+        _ => (0.0, 0.0),
+    };
+    let pad_x = blur_pad + shadow_pad_x;
+    let pad_y = blur_pad + shadow_pad_y;
     out.push_str("<filter id=\"");
     write_id(prefix, 'f', idx, out);
+    out.push_str("\" filterUnits=\"userSpaceOnUse\" x=\"");
+    write_f32(out, sanitize_coord(vx - pad_x));
+    out.push_str("\" y=\"");
+    write_f32(out, sanitize_coord(vy - pad_y));
+    out.push_str("\" width=\"");
+    write_f32(out, sanitize_coord(vw + pad_x * 2.0));
+    out.push_str("\" height=\"");
+    write_f32(out, sanitize_coord(vh + pad_y * 2.0));
     out.push_str("\" color-interpolation-filters=\"sRGB\">");
     if effect.blur_sigma > 0.0 && effect.blur_sigma.is_finite() {
         out.push_str("<feGaussianBlur stdDeviation=\"");

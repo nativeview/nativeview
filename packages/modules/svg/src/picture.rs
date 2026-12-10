@@ -432,7 +432,14 @@ impl SvgPicture {
                 write_shapes_svg_children_into(shapes, self.has_defs, Some(tint), id_prefix, out);
             }
             SvgPictureRepr::Items(items) => {
-                write_items_svg_children_into(items, self.has_defs, Some(tint), id_prefix, out);
+                write_items_svg_children_into(
+                    items,
+                    self.view_box,
+                    self.has_defs,
+                    Some(tint),
+                    id_prefix,
+                    out,
+                );
             }
         }
     }
@@ -469,7 +476,14 @@ impl SvgPicture {
                 write_shapes_svg_children_into(shapes, self.has_defs, None, id_prefix, out);
             }
             SvgPictureRepr::Items(items) => {
-                write_items_svg_children_into(items, self.has_defs, None, id_prefix, out);
+                write_items_svg_children_into(
+                    items,
+                    self.view_box,
+                    self.has_defs,
+                    None,
+                    id_prefix,
+                    out,
+                );
             }
         }
     }

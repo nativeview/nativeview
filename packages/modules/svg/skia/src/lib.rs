@@ -7,24 +7,20 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod record;
+
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::ColorRgba;
-use nativeview_backend_skia::{
-    MemoryPressureLevel, PluginCanvas, SkiaTableSystem, retained_picture_bytes,
-};
+use nativeview_backend_skia::{MemoryPressureLevel, PluginCanvas, SkiaTableSystem};
 use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_svg::{
-    FillRule, Paint as SvgPaint, StrokeCap, StrokeJoin, Svg, SvgPicture, SvgPictureView,
-    VectorPathCmd,
-};
+use nativeview_svg::{Svg, SvgPicture, SvgPictureView};
 pub use nativeview_svg::{Svg as SvgTable, SvgHitTestHook, SvgMeasureHook};
-use skia_safe::{
-    Color, Image, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
-    PictureRecorder, Rect, SamplingOptions, surfaces,
-};
+use skia_safe::{ClipOp, Color, Image, Paint, Picture, Rect, SamplingOptions, surfaces};
+
+use self::record::record_svg_picture_with_flags;
 
 /// Default maximum cached SVG pictures in [`SvgCache`].
 pub const DEFAULT_SVG_CACHE_MAX_ENTRIES: usize = 512;
@@ -365,116 +361,14 @@ impl SvgCache {
     }
 }
 
-#[inline]
-fn skia_color(c: ColorRgba) -> Color {
-    Color::from_argb(c.a, c.r, c.g, c.b)
-}
-
-/// Records every shape of `picture` (tinted when `tint` is set) into a picture in viewBox space,
-/// with the heap bytes it keeps alive ([`retained_picture_bytes`]: path data included).
+/// Records every shape, gradient, clip, and layer of `picture` (tinted when `tint` is set) into
+/// a picture in viewBox space, with the heap bytes it keeps alive
+/// ([`nativeview_backend_skia::retained_picture_bytes`]: path data included).
 pub fn record_svg_picture(
     picture: SvgPictureView<'_>,
     tint: Option<ColorRgba>,
 ) -> Option<(Picture, usize)> {
     record_svg_picture_with_flags(picture, tint).map(|(pic, bytes, _)| (pic, bytes))
-}
-
-fn record_svg_picture_with_flags(
-    picture: SvgPictureView<'_>,
-    tint: Option<ColorRgba>,
-) -> Option<(Picture, usize, bool)> {
-    let (vx, vy, vw, vh) = picture.view_box();
-    let max_stroke = picture
-        .shapes()
-        .map(|s| s.stroke_width())
-        .filter(|w| w.is_finite())
-        .fold(0.0f32, f32::max);
-    let bounds = Rect::from_xywh(vx, vy, vw, vh).with_outset((max_stroke, max_stroke));
-    if !bounds.is_finite() || bounds.is_empty() {
-        return None;
-    }
-    let mut recorder = PictureRecorder::new();
-    let canvas = recorder.begin_recording(bounds, false);
-    let mut fill = Paint::default();
-    fill.set_anti_alias(true).set_style(PaintStyle::Fill);
-    let mut stroke = Paint::default();
-    stroke
-        .set_anti_alias(true)
-        .set_style(PaintStyle::Stroke)
-        .set_stroke_cap(PaintCap::Round)
-        .set_stroke_join(PaintJoin::Round);
-    let mut builder = PathBuilder::new();
-    let mut drew = false;
-    let mut has_current_color = false;
-    let mut path_bytes = 0usize;
-    for shape in picture.shapes() {
-        has_current_color |= shape.fill().is_some_and(SvgPaint::is_current_color)
-            || shape.stroke().is_some_and(SvgPaint::is_current_color);
-        let (fill_color, stroke_color) = shape.effective_colors(tint);
-        let fill_color = fill_color.filter(|c| c.a > 0);
-        let stroke_width = shape.stroke_width();
-        let stroke_color =
-            stroke_color.filter(|c| c.a > 0 && stroke_width.is_finite() && stroke_width > 0.0);
-        if shape.cmd_count() == 0 || (fill_color.is_none() && stroke_color.is_none()) {
-            continue;
-        }
-        builder.reset();
-        builder.set_fill_type(match shape.fill_rule() {
-            FillRule::NonZero => PathFillType::Winding,
-            FillRule::EvenOdd => PathFillType::EvenOdd,
-        });
-        for cmd in shape.cmds() {
-            match cmd {
-                VectorPathCmd::MoveTo(x, y) => {
-                    builder.move_to((x, y));
-                }
-                VectorPathCmd::LineTo(x, y) => {
-                    builder.line_to((x, y));
-                }
-                VectorPathCmd::QuadTo(cx, cy, x, y) => {
-                    builder.quad_to((cx, cy), (x, y));
-                }
-                VectorPathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
-                    builder.cubic_to((c1x, c1y), (c2x, c2y), (x, y));
-                }
-                VectorPathCmd::Close => {
-                    builder.close();
-                }
-            }
-        }
-        let path = builder.snapshot();
-        if !path.is_finite() {
-            continue;
-        }
-        path_bytes = path_bytes.saturating_add(path.approximate_bytes_used());
-        if let Some(color) = fill_color {
-            fill.set_color(skia_color(color));
-            canvas.draw_path(&path, &fill);
-            drew = true;
-        }
-        if let Some(color) = stroke_color {
-            stroke
-                .set_color(skia_color(color))
-                .set_stroke_width(stroke_width)
-                .set_stroke_cap(match shape.stroke_cap() {
-                    StrokeCap::Round => PaintCap::Round,
-                    StrokeCap::Butt => PaintCap::Butt,
-                    StrokeCap::Square => PaintCap::Square,
-                })
-                .set_stroke_join(match shape.stroke_join() {
-                    StrokeJoin::Round => PaintJoin::Round,
-                    StrokeJoin::Miter => PaintJoin::Miter,
-                    StrokeJoin::Bevel => PaintJoin::Bevel,
-                });
-            canvas.draw_path(&path, &stroke);
-            drew = true;
-        }
-    }
-    let recorded = recorder.finish_recording_as_picture(Some(&bounds))?;
-    drew.then(|| {
-        let bytes = retained_picture_bytes(&recorded, path_bytes);
-        (recorded, bytes, has_current_color)
-    })
 }
 
 impl MemoryTrimParticipant for SvgCache {
@@ -574,6 +468,9 @@ impl SkiaTableSystem for SvgSkiaSystem {
             return false;
         };
         canvas.save();
+        // Clip to the node's viewport `(0, 0, w, h)` matching SVG `overflow: hidden` and the
+        // `icon_raster` fast path so blurs/drop shadows never bleed outside the SVG box.
+        canvas.clip_rect(Rect::from_xywh(0.0, 0.0, w, h), ClipOp::Intersect, false);
         if row.mirror_directional() && target.is_rtl() {
             canvas.translate((w, 0.0));
             canvas.scale((-1.0, 1.0));
@@ -586,5 +483,7 @@ impl SkiaTableSystem for SvgSkiaSystem {
     }
 }
 
+#[cfg(test)]
+mod illustration_tests;
 #[cfg(test)]
 mod tests;

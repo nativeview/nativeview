@@ -420,6 +420,10 @@ fn inline_svg_defs_emission_and_prefix_scoping() {
     assert!(html_owned.contains("<clipPath id=\"nv-"), "{html_owned}");
     assert!(html_owned.contains("clip-rule=\"evenodd\""), "{html_owned}");
     assert!(html_owned.contains("<filter id=\"nv-"), "{html_owned}");
+    assert!(
+        html_owned.contains("filterUnits=\"userSpaceOnUse\" x=\"-24\" y=\"-25\" width=\"148\" height=\"150\""),
+        "filter must expand userSpaceOnUse bounds by blur + drop shadow pad: {html_owned}"
+    );
     assert!(html_owned.contains("<feGaussianBlur stdDeviation=\"2\"/>"), "{html_owned}");
     assert!(html_owned.contains("<feDropShadow dx=\"3\" dy=\"4\" stdDeviation=\"5\" flood-color=\"#0a141e\""), "{html_owned}");
     assert!(html_owned.contains("stroke-dasharray=\"6 3 2 3\""), "{html_owned}");
