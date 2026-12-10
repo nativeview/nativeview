@@ -117,6 +117,12 @@ and `.scroll_animation(...)` to `nativeview_view::Node`.
   (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`,
   `with_clamp`), `interpolate` / `interpolate_color`, spring followers, velocities, and direct
   node-channel bindings published by [`MotionValueTickHook`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=MotionValueTickHook).
+- [`drag`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=drag) — gesture-driven physics: [`DragConfig`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DragConfig) / [`DragController`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=DragController) move motion values
+  with rubber-band bounds, momentum, and snap points; with feature `gestures`,
+  `DragController::handle_pan` takes `nativeview-gestures` pan events and
+  `EdgeSwipeScrubController` scrubs a shared-element flight from an edge swipe; with `view` +
+  `gestures`, `.drag(..)` / `.edge_swipe_scrub(..)` attach them to a node.
+- [`choreography`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=choreography) — [`stagger`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=stagger) delays and [`Timeline`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=Timeline) schedules over motion values.
 - [`c_api`](https://docs.rs/nativeview-motion/latest/nativeview_motion/?search=c_api) — C-ABI vtable entry points for native host shells.
 
 ## License

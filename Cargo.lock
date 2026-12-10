@@ -5227,6 +5227,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-app",
  "nativeview-engine",
+ "nativeview-gestures",
  "nativeview-layout",
  "nativeview-motion",
  "nativeview-physics",

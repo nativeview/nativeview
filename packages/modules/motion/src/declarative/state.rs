@@ -123,18 +123,24 @@ impl DeclarativeMotionHandle {
     /// its current flight plus a free `drag_offset` in dp, pausing its springs (interactive
     /// swipe-back). Ignored when the element has no flight.
     pub fn scrub_shared(&self, layout_id: Key64, progress: f32, drag_offset: (f32, f32)) {
-        self.push(MotionCommand::Projection(ProjectionCommand::Scrub { layout_id, progress, drag_offset }));
+        self.send_projection(ProjectionCommand::Scrub { layout_id, progress, drag_offset });
     }
 
     /// Releases a scrubbed shared element with finger velocity `(vel_x, vel_y)` dp/s, springing
     /// to its laid-out box (`commit`) or back to its source.
     pub fn release_shared(&self, layout_id: Key64, vel_x: f32, vel_y: f32, commit: bool) {
-        self.push(MotionCommand::Projection(ProjectionCommand::Release { layout_id, velocity: (vel_x, vel_y), commit }));
+        self.send_projection(ProjectionCommand::Release { layout_id, velocity: (vel_x, vel_y), commit });
     }
 
     /// Like [`Self::release_shared`] with a gesture velocity in progress per second.
     pub fn release_shared_progress(&self, layout_id: Key64, progress_per_s: f32, commit: bool) {
-        self.push(MotionCommand::Projection(ProjectionCommand::ReleaseProgress { layout_id, progress_per_s, commit }));
+        self.send_projection(ProjectionCommand::ReleaseProgress { layout_id, progress_per_s, commit });
+    }
+
+    /// Queues any [`ProjectionCommand`] (e.g. from an
+    /// [`EdgeSwipeScrubController`](crate::drag::EdgeSwipeScrubController)).
+    pub fn send_projection(&self, cmd: ProjectionCommand) {
+        self.push(MotionCommand::Projection(cmd));
     }
 
     fn push(&self, cmd: MotionCommand) {

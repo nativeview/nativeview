@@ -1,0 +1,56 @@
+//! Motion module guards: the web leaf never requests animation frames and the Skia leaf never
+//! runs its own physics solvers.
+
+use nativeview_arch_invariants::{assert_no_violations, motion_guard, repo_index};
+
+const REASON: &str = "test";
+
+/// Enforces [INV:motion-web-zero-raf].
+#[test]
+fn motion_web_never_requests_animation_frames() {
+    let violations = motion_guard::check_motion_web_zero_raf(repo_index());
+    assert_no_violations(
+        "nativeview-motion-web plays CSS / WAAPI with event-driven completion, never requestAnimationFrame ([INV:motion-web-zero-raf])",
+        &violations,
+    );
+    // The scanner catches both spellings in code and strings, and skips comments and tests.
+    let src = r#"
+// window.request_animation_frame(cb) is banned
+fn tick(w: &web_sys::Window, cb: &js_sys::Function) {
+    let _ = w.request_animation_frame(cb);
+    let _ = js_sys::Reflect::get(w, &"requestAnimationFrame".into());
+    let _ = w.cancel_request_animation_frame_soon();
+}
+#[cfg(test)]
+mod tests {
+    fn probe(w: &web_sys::Window) { let _ = w.request_animation_frame(&f); }
+}
+"#;
+    let hits = motion_guard::scan_source("web/src/x.rs", src, motion_guard::RAF_TOKENS, REASON);
+    assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [4, 5], "{hits:?}");
+}
+
+/// Enforces [INV:motion-single-engine].
+#[test]
+fn motion_skia_evaluates_physics_only_through_the_shared_engine() {
+    let violations = motion_guard::check_motion_single_engine(repo_index());
+    assert_no_violations(
+        "nativeview-motion-skia constructs no SpringState / DecayState / TimedTransition of its own ([INV:motion-single-engine])",
+        &violations,
+    );
+    let src = r#"
+use nativeview_motion::engine::NodeChannels;
+fn step(s: &mut Driver) {
+    let spring = SpringState::new(0.0, 1.0);
+    let decay = nativeview_physics::DecayState::with(0.0, 10.0);
+    let t = TimedTransition::new(spec, 0.0, 1.0);
+    let ok = MySpringState::new(); // another type that merely ends with the name
+}
+#[cfg(test)]
+mod tests {
+    fn reference() { let _ = SpringState::new(0.0, 1.0); }
+}
+"#;
+    let hits = motion_guard::scan_source("skia/src/x.rs", src, motion_guard::SOLVER_TOKENS, REASON);
+    assert_eq!(hits.iter().map(|v| v.line).collect::<Vec<_>>(), [4, 5, 6], "{hits:?}");
+}

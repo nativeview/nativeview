@@ -15,6 +15,9 @@
 //! [`MotionValue`](crate::value::MotionValue) directly to a node channel: the value drives the
 //! published property every frame without re-rendering or committing, and the binding is removed
 //! with the modifier's scope.
+//!
+//! With feature `gestures`, `.drag(config, x, y)` and `.edge_swipe_scrub(config, sink)` attach
+//! gesture-driven physics ([`crate::drag`]).
 
 use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop};
@@ -24,6 +27,11 @@ use nativeview_abi::ColorRgba;
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
 use crate::presence::{entering_modifier, exiting_modifier};
 use crate::projection::{layout_id_modifier, layout_modifier, layout_spring_modifier};
+#[cfg(feature = "gestures")]
+use crate::{
+    drag::{DragConfig, DragController, EdgeSwipeScrubConfig, EdgeSwipeScrubController},
+    projection::ProjectionCommand,
+};
 use crate::{
     EnterExitPreset, LayoutAnimMode, SharedElementConfig, write_animations, write_scroll_animations, write_starting_pose, write_transitions,
     AnimationSpec, Animations, MotionPose, ScrollAnimationSpec, ScrollAnimations, SpringSpec,
@@ -305,6 +313,42 @@ pub trait NodeMotionExt: Sized {
 
     /// Sets the spring layout and shared-element flights of this node use.
     fn layout_spring(self, spring: SpringSpec) -> Self;
+
+    /// Makes the node draggable: a pan (matching `config`'s axis) moves `x` / `y`, bound to the
+    /// node's `translate_x` / `translate_y`, and the release settles them per `config` (rubber
+    /// band, momentum, snap points). The pan and bindings go with the modifier's scope; a drag
+    /// interrupted by an unmount settles where it was left.
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    #[inline]
+    fn drag(self, config: DragConfig, x: MotionValue<f32>, y: MotionValue<f32>) -> Self {
+        self.drag_with(DragController::new(config, x, y))
+    }
+
+    /// [`Self::drag`] with a prepared [`DragController`] (callbacks set).
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    fn drag_with(self, controller: DragController) -> Self;
+
+    /// Scrubs the shared element `config.layout_id` with edge swipes on this node (usually the
+    /// screen's root), sending the scrub and release commands to `sink` (e.g.
+    /// `DeclarativeMotionHandle::send_projection`).
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    #[inline]
+    fn edge_swipe_scrub(self, config: EdgeSwipeScrubConfig, sink: impl Fn(ProjectionCommand) + 'static) -> Self {
+        self.edge_swipe_scrub_with(EdgeSwipeScrubController::new(config), sink)
+    }
+
+    /// [`Self::edge_swipe_scrub`] with a prepared [`EdgeSwipeScrubController`] (`on_activate` /
+    /// `on_release` set).
+    #[cfg(feature = "gestures")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
+    fn edge_swipe_scrub_with(
+        self,
+        controller: EdgeSwipeScrubController,
+        sink: impl Fn(ProjectionCommand) + 'static,
+    ) -> Self;
 }
 
 macro_rules! impl_node_motion_ext {
@@ -358,6 +402,22 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn layout_spring(self, spring: SpringSpec) -> Self {
                 self.with(layout_spring_modifier(spring))
+            }
+
+            #[cfg(feature = "gestures")]
+            #[inline]
+            fn drag_with(self, controller: DragController) -> Self {
+                self.with(crate::drag::drag_modifier(controller))
+            }
+
+            #[cfg(feature = "gestures")]
+            #[inline]
+            fn edge_swipe_scrub_with(
+                self,
+                controller: EdgeSwipeScrubController,
+                sink: impl Fn(ProjectionCommand) + 'static,
+            ) -> Self {
+                self.with(crate::drag::edge_swipe_scrub_modifier(controller, sink))
             }
         }
     )*};

@@ -7,8 +7,11 @@ mod common;
 mod anchor_glide;
 mod anchor_glide_edge_cases;
 mod c_abi_declarative_runtime;
+mod choreography;
 mod declarative_edge_cases;
 mod declarative_runtime;
+#[cfg(all(feature = "view", feature = "gestures"))]
+mod drag;
 mod hit_test;
 mod keyframes_runtime;
 mod motion_value;

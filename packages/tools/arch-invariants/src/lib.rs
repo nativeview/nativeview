@@ -24,7 +24,7 @@ pub use dag::{examples as examples_dag, rpc as rpc_dag};
 pub use guards::{
     close_request as close_request_guard, core_controls as core_controls_guard,
     drag_drop as drag_drop_guard, dynamic_type as dynamic_type_guard,
-    effective_display as effective_display_guard, persistence as persistence_guard,
+    effective_display as effective_display_guard, motion as motion_guard, persistence as persistence_guard,
     progress as progress_guard, state_border as state_border_guard, ui_focus as ui_focus_guard,
 };
 pub use guards::eviction::{

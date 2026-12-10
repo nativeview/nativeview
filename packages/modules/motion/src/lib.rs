@@ -101,6 +101,12 @@
 //!   (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`,
 //!   `with_clamp`), `interpolate` / `interpolate_color`, spring followers, velocities, and direct
 //!   node-channel bindings published by [`MotionValueTickHook`].
+//! - [`drag`] — gesture-driven physics: [`DragConfig`] / [`DragController`] move motion values
+//!   with rubber-band bounds, momentum, and snap points; with feature `gestures`,
+//!   `DragController::handle_pan` takes `nativeview-gestures` pan events and
+//!   `EdgeSwipeScrubController` scrubs a shared-element flight from an edge swipe; with `view` +
+//!   `gestures`, `.drag(..)` / `.edge_swipe_scrub(..)` attach them to a node.
+//! - [`choreography`] — [`stagger`] delays and [`Timeline`] schedules over motion values.
 //! - [`c_api`] — C-ABI vtable entry points for native host shells.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -109,8 +115,10 @@
 #![warn(missing_docs)]
 
 pub mod c_api;
+pub mod choreography;
 mod clock;
 mod declarative;
+pub mod drag;
 pub mod engine;
 mod interpolate;
 mod keyframes;
@@ -137,9 +145,13 @@ pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTran
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };
+pub use choreography::{stagger, StaggerFrom, StaggerSpec, Timeline, TimelineSegment};
+pub use drag::{DragAxis, DragBounds, DragConfig, DragController, DragState, DEFAULT_ELASTIC_VIEWPORT};
+#[cfg(feature = "gestures")]
+pub use drag::{EdgeSwipeScrubConfig, EdgeSwipeScrubController};
 pub use nativeview_physics::{
-    evaluate_keyframes, CubicBezier, DecaySpec, EasingCurve, KeyframeStop, ScrollTimeline,
-    StepPosition, ViewTimeline, ViewTimelineRange,
+    evaluate_keyframes, CubicBezier, DecaySpec, EasingCurve, KeyframeStop, RubberBandSpec,
+    ScrollTimeline, StepPosition, ViewTimeline, ViewTimelineRange,
 };
 pub use scroll_anim::{
     compute_scroll_container_content_extent, evaluate_scroll_animation_channels,

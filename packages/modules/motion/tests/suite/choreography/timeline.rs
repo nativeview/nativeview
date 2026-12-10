@@ -1,0 +1,191 @@
+//! `Timeline`: `to` / `with` / `at` / `wait` / `stagger_to` offsets, same-value steps folded into
+//! one sequence (and chained past `MAX_ANIMATION_NODES`), `stop`, spring durations, reduced
+//! motion, and saturation — checked against `MotionValues::tick` frame by frame.
+
+use nativeview_motion::value::{with_repeat, with_spring, with_timing, MotionAnimation, MotionValue, Repeat};
+use nativeview_motion::{EasingCurve, MotionPreference, MotionValues, SpringSpec, StaggerFrom, Timeline};
+
+const MS: f32 = 0.001;
+
+fn linear(target: f32, ms: u32) -> MotionAnimation {
+    with_timing(target, ms, EasingCurve::Linear)
+}
+
+/// Advances `values` to `ms` milliseconds after `*now` in 1 ms frames.
+fn advance(values: MotionValues, now: &mut u32, to_ms: u32) {
+    while *now < to_ms {
+        values.tick(MS);
+        *now += 1;
+    }
+}
+
+#[track_caller]
+fn at(v: MotionValue<f32>, want: f32) {
+    assert!((v.get() - want).abs() < 0.05, "{} != {want}", v.get());
+}
+
+#[track_caller]
+fn at_all(expected: &[(MotionValue<f32>, f32)]) {
+    for &(v, want) in expected {
+        at(v, want);
+    }
+}
+
+#[test]
+fn to_with_at_and_wait_schedule_and_play_on_time() {
+    let values = MotionValues::new();
+    let [a, b, c] = [0.0; 3].map(|v| values.create(v));
+    let tl = Timeline::new()
+        .to(a, linear(100.0, 200))
+        .with(b, linear(50.0, 100))
+        .wait(50)
+        .to(c, linear(10.0, 100))
+        .at(400, a, linear(0.0, 100))
+        .with(b, linear(0.0, 100));
+    let spans: Vec<(u32, u32)> = tl.segments().iter().map(|s| (s.start_ms, s.duration_ms)).collect();
+    assert_eq!(spans, [(0, 200), (0, 100), (250, 100), (400, 100), (400, 100)]);
+    assert_eq!(tl.total_duration_ms(), 500);
+
+    tl.play();
+    let mut now = 0;
+    advance(values, &mut now, 100);
+    at_all(&[(a, 50.0), (b, 50.0), (c, 0.0)]);
+    advance(values, &mut now, 300);
+    at_all(&[(a, 100.0), (b, 50.0), (c, 5.0)]);
+    advance(values, &mut now, 450);
+    at_all(&[(a, 50.0), (b, 25.0), (c, 10.0)]);
+    advance(values, &mut now, 501);
+    at_all(&[(a, 0.0), (b, 0.0), (c, 10.0)]);
+    assert!(!values.tick(MS), "everything settled");
+}
+
+#[test]
+fn steps_of_one_value_fold_into_one_sequence() {
+    let values = MotionValues::new();
+    let a = values.create(0.0);
+    let tl = Timeline::new().to(a, linear(100.0, 100)).wait(50).to(a, linear(0.0, 100));
+    assert_eq!((tl.segments()[1].start_ms, tl.total_duration_ms()), (150, 250));
+    tl.play();
+    let duration = values.with_arena_ref(|ar| ar.animation(a.id()).map(|an| an.duration_s()));
+    assert!((duration.expect("one animation") - 0.25).abs() < 1e-6, "the later step did not overwrite the earlier");
+    let mut now = 0;
+    for (t, want) in [(50, 50.0), (120, 100.0), (149, 100.0), (200, 50.0), (251, 0.0)] {
+        advance(values, &mut now, t);
+        at(a, want);
+    }
+
+    // A step scheduled while the value's previous step still runs waits for it.
+    let tl = Timeline::new().to(a, linear(100.0, 100)).at(20, a, linear(0.0, 100)).with(values.create(0.0), linear(1.0, 10));
+    assert_eq!(tl.segments().iter().map(|s| s.start_ms).collect::<Vec<_>>(), [0, 100, 100]);
+}
+
+#[test]
+fn stagger_to_offsets_each_value_from_the_cursor() {
+    let values = MotionValues::new();
+    let items: Vec<_> = (0..4).map(|_| values.create(0.0)).collect();
+    let marker = values.create(0.0);
+    let tl = Timeline::new()
+        .wait(10)
+        .stagger_to(&items, 30, StaggerFrom::Last, |i| linear(10.0 * (i + 1) as f32, 60))
+        .with(marker, linear(1.0, 10));
+    let starts: Vec<u32> = tl.segments().iter().map(|s| s.start_ms).collect();
+    assert_eq!(starts, [100, 70, 40, 10, 10], "last item first; `with` joins the group's start");
+    assert_eq!(tl.total_duration_ms(), 160);
+    tl.play();
+    let mut now = 0;
+    advance(values, &mut now, 55);
+    at_all(&[(items[3], 30.0), (items[2], 7.5), (items[0], 0.0), (marker, 1.0)]);
+    advance(values, &mut now, 161);
+    for (i, v) in items.iter().enumerate() {
+        at(*v, 10.0 * (i + 1) as f32);
+    }
+}
+
+#[test]
+fn spring_steps_last_as_long_as_they_take_to_settle() {
+    let values = MotionValues::new();
+    let (x, y) = (values.create(0.0), values.create(0.0));
+    let spring = with_spring(100.0, SpringSpec::snappy());
+    let from_50 = (spring.start(50.0, 0.0, MotionPreference::Full).duration_s() * 1000.0).round() as u32;
+    let tl = Timeline::new().to(x, linear(50.0, 100)).to(x, spring).to(y, linear(1.0, 10));
+    assert_eq!(tl.segments()[1].duration_ms, from_50, "resolved from the value the previous step leaves");
+    assert_eq!(tl.segments()[2].start_ms, 100 + from_50);
+    tl.play();
+    let mut now = 0;
+    advance(values, &mut now, 100 + from_50);
+    at(x, 100.0);
+    assert_eq!(y.get(), 0.0, "y waits for the spring to settle");
+    advance(values, &mut now, 111 + from_50);
+    at(y, 1.0);
+}
+
+#[test]
+fn long_schedules_continue_past_one_animation_without_drifting() {
+    let values = MotionValues::new();
+    let x = values.create(0.0);
+    let mut tl = Timeline::new();
+    for i in 0..12 {
+        tl = tl.wait(10).to(x, linear(if i % 2 == 0 { 100.0 } else { 0.0 }, 20));
+    }
+    assert_eq!(tl.total_duration_ms(), 360);
+    tl.play();
+    let mut now = 0;
+    let mut peaks = 0;
+    let mut prev = 0.0;
+    while values.tick(MS) {
+        now += 1;
+        if x.get() == 100.0 && prev < 100.0 {
+            peaks += 1;
+        }
+        prev = x.get();
+        assert!(now < 400, "chained parts keep the schedule (within a frame per part)");
+    }
+    assert_eq!((peaks, x.get()), (6, 0.0));
+    assert!(now >= 355, "{now}");
+}
+
+#[test]
+fn stop_cancels_every_value_where_it_is() {
+    let values = MotionValues::new();
+    let (a, b) = (values.create(0.0), values.create(0.0));
+    let tl = Timeline::new().to(a, linear(100.0, 100)).to(b, linear(100.0, 100)).to(a, linear(0.0, 100));
+    tl.play();
+    let mut now = 0;
+    advance(values, &mut now, 50);
+    tl.stop();
+    assert!(!a.is_animating() && !b.is_animating());
+    assert!(!values.tick(MS));
+    at_all(&[(a, 50.0), (b, 0.0)]);
+}
+
+#[test]
+fn reduced_motion_lands_every_value_at_once() {
+    let values = MotionValues::new();
+    values.set_preference(MotionPreference::Reduce);
+    let (a, b) = (values.create(0.0), values.create(0.0));
+    Timeline::new().to(a, linear(100.0, 100)).wait(500).to(b, linear(7.0, 100)).play();
+    assert_eq!((a.get(), b.get()), (100.0, 7.0));
+}
+
+#[test]
+fn infinite_and_empty_timelines_saturate_without_panicking() {
+    let values = MotionValues::new();
+    let (spin, after) = (values.create(0.0), values.create(0.0));
+    let tl = Timeline::new()
+        .to(spin, with_repeat(linear(360.0, 1000), Repeat::Infinite, false))
+        .wait(u32::MAX)
+        .to(after, linear(1.0, 10))
+        .at(u32::MAX, spin, linear(0.0, 10));
+    assert_eq!(tl.segments()[0].duration_ms, u32::MAX);
+    assert_eq!(tl.total_duration_ms(), u32::MAX);
+    assert!(tl.segments().iter().all(|s| s.end_ms() == u32::MAX));
+    tl.play();
+    assert!(spin.is_animating());
+    tl.stop();
+
+    let empty = Timeline::new();
+    assert_eq!(empty.total_duration_ms(), 0);
+    empty.play();
+    empty.stop();
+    assert!(!values.tick(MS));
+}

@@ -15,6 +15,7 @@ mod extension_point;
 mod handle_hygiene;
 mod hosts;
 mod hygiene;
+mod motion_guard;
 mod placement;
 mod rendering;
 mod rpc_server_purity;

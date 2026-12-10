@@ -71,6 +71,7 @@ pub use modifiers::{
     AnimationNode, MotionAnimation, Repeat, MAX_ANIMATION_NODES,
 };
 pub use player::{ActiveAnimation, ResolvedSpan};
+pub(crate) use modifiers::sanitize_bounds;
 
 #[cfg(feature = "view")]
 mod hooks;

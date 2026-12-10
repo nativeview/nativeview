@@ -1,0 +1,240 @@
+//! Interactive shared-element back swipe: an [`EdgeSwipeRecognizer`] gesture scrubs a
+//! `layout_id` flight and releases it with the finger's velocity.
+
+use std::rc::Rc;
+
+use nativeview_abi::{Key64, NvGesturePhase};
+use nativeview_gestures::{CustomConfig, CustomEvent, EdgeSwipeRecognizer, ScreenEdge};
+
+use crate::projection::{ProjectionCommand, ProjectionHandle};
+
+/// Default inward travel (dp) that scrubs a flight to its end.
+pub const DEFAULT_SCRUB_TRAVEL_DP: f32 = 300.0;
+/// Default progress past which a release commits.
+pub const DEFAULT_COMMIT_PROGRESS: f32 = 0.45;
+/// Default inward release velocity (dp/s) that commits regardless of progress.
+pub const DEFAULT_COMMIT_VELOCITY: f32 = 600.0;
+
+/// Which edges start the swipe, how far it travels, and when a release commits.
+///
+/// ```rust
+/// use nativeview_gestures::ScreenEdge;
+/// use nativeview_motion::{EdgeSwipeScrubConfig, Key64};
+///
+/// let back = EdgeSwipeScrubConfig::new(Key64::of("photo-42"), ScreenEdge::LEFT).travel_dp(320.0);
+/// assert_eq!(back.recognizer_config().params[0], ScreenEdge::LEFT.bits() as u32);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeSwipeScrubConfig {
+    /// The (group-resolved) shared element the swipe scrubs (`LayoutGroup::resolve`).
+    pub layout_id: Key64,
+    /// Edges a swipe may start from.
+    pub edges: ScreenEdge,
+    /// Start zone along each edge (dp; `0` = 20 dp).
+    pub margin_dp: f32,
+    /// Inward travel that activates the swipe (dp; `0` = the OS touch slop).
+    pub activation_dp: f32,
+    /// Inward travel that scrubs to progress `1` (dp).
+    pub travel_dp: f32,
+    /// Progress at or past which a release commits.
+    pub commit_progress: f32,
+    /// Inward release velocity (dp/s) at or past which a release commits.
+    pub commit_velocity: f32,
+}
+
+impl EdgeSwipeScrubConfig {
+    /// Swipes from `edges` scrub `layout_id`, with the default margin, activation, 300 dp of
+    /// travel, and commit at 45 % progress or 600 dp/s.
+    pub const fn new(layout_id: Key64, edges: ScreenEdge) -> Self {
+        Self {
+            layout_id,
+            edges,
+            margin_dp: 0.0,
+            activation_dp: 0.0,
+            travel_dp: DEFAULT_SCRUB_TRAVEL_DP,
+            commit_progress: DEFAULT_COMMIT_PROGRESS,
+            commit_velocity: DEFAULT_COMMIT_VELOCITY,
+        }
+    }
+
+    /// Start zone along each edge (dp).
+    #[must_use]
+    pub const fn margin_dp(mut self, dp: f32) -> Self {
+        self.margin_dp = dp;
+        self
+    }
+
+    /// Inward travel that activates the swipe (dp).
+    #[must_use]
+    pub const fn activation_dp(mut self, dp: f32) -> Self {
+        self.activation_dp = dp;
+        self
+    }
+
+    /// Inward travel that scrubs to progress `1` (dp; non-positive values keep 300).
+    #[must_use]
+    pub const fn travel_dp(mut self, dp: f32) -> Self {
+        self.travel_dp = dp;
+        self
+    }
+
+    /// Progress at or past which a release commits.
+    #[must_use]
+    pub const fn commit_progress(mut self, progress: f32) -> Self {
+        self.commit_progress = progress;
+        self
+    }
+
+    /// Inward release velocity (dp/s) at or past which a release commits.
+    #[must_use]
+    pub const fn commit_velocity(mut self, dp_per_s: f32) -> Self {
+        self.commit_velocity = dp_per_s;
+        self
+    }
+
+    /// The edge-swipe recognizer leaf (`GestureSpec::custom` / `Gesture::custom`).
+    #[inline]
+    pub fn recognizer_config(&self) -> CustomConfig {
+        EdgeSwipeRecognizer::config(self.edges, self.margin_dp, self.activation_dp)
+    }
+
+    fn travel(&self) -> f32 {
+        if self.travel_dp.is_finite() && self.travel_dp > 0.0 {
+            self.travel_dp
+        } else {
+            DEFAULT_SCRUB_TRAVEL_DP
+        }
+    }
+
+    /// Whether a release at `progress` moving inward at `velocity` dp/s commits: a fast inward
+    /// fling always does; past `commit_progress` it does unless flung back outward as fast.
+    pub fn commits(&self, progress: f32, velocity: f32) -> bool {
+        velocity >= self.commit_velocity || (progress >= self.commit_progress && velocity > -self.commit_velocity)
+    }
+}
+
+/// Turns edge-swipe events into [`ProjectionCommand`]s for one shared element.
+///
+/// While the swipe is active every event scrubs the flight to `inward / travel_dp` progress plus
+/// the finger's offset across the edge (a left-edge swipe that drifts down moves the element
+/// down). The release hands the flight back to its springs with the inward velocity in progress
+/// per second, toward the laid-out box when it commits ([`EdgeSwipeScrubConfig::commits`]) or
+/// back to its source otherwise; a cancelled swipe returns to the source at rest.
+///
+/// Scrubbing needs a running flight: navigate in [`Self::on_activate`] (e.g. pop the route that
+/// owns the element, so it flies back to the previous screen's `layout_id` owner), and restore
+/// the route in [`Self::on_release`] when the release did not commit.
+pub struct EdgeSwipeScrubController {
+    config: EdgeSwipeScrubConfig,
+    start: [f32; 2],
+    progress: f32,
+    active: bool,
+    on_activate: Option<Rc<dyn Fn()>>,
+    on_release: Option<Rc<dyn Fn(bool)>>,
+}
+
+impl std::fmt::Debug for EdgeSwipeScrubController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EdgeSwipeScrubController")
+            .field("config", &self.config)
+            .field("progress", &self.progress)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EdgeSwipeScrubController {
+    /// A controller for `config`.
+    pub fn new(config: EdgeSwipeScrubConfig) -> Self {
+        Self { config, start: [0.0; 2], progress: 0.0, active: false, on_activate: None, on_release: None }
+    }
+
+    /// Runs `f` when the swipe activates (before its first scrub).
+    #[must_use]
+    pub fn on_activate(mut self, f: impl Fn() + 'static) -> Self {
+        self.on_activate = Some(Rc::new(f));
+        self
+    }
+
+    /// Runs `f(commit)` after the release (or cancellation) of an active swipe.
+    #[must_use]
+    pub fn on_release(mut self, f: impl Fn(bool) + 'static) -> Self {
+        self.on_release = Some(Rc::new(f));
+        self
+    }
+
+    /// The configuration.
+    #[inline]
+    pub fn config(&self) -> &EdgeSwipeScrubConfig {
+        &self.config
+    }
+
+    /// The last scrubbed progress (`0..=1`).
+    #[inline]
+    pub fn progress(&self) -> f32 {
+        self.progress
+    }
+
+    /// Whether the swipe is active.
+    #[inline]
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Handles one edge-swipe event (`payload = [edge, inward dp, inward dp/s]`), sending the
+    /// resulting commands to `sink`.
+    pub fn handle_event(&mut self, ev: &CustomEvent, mut sink: impl FnMut(ProjectionCommand)) {
+        let c = ev.common;
+        match c.phase {
+            NvGesturePhase::Began => {
+                (self.start, self.progress, self.active) = ([c.x, c.y], 0.0, false);
+            }
+            NvGesturePhase::Active | NvGesturePhase::Update => {
+                if !self.active {
+                    self.active = true;
+                    if let Some(f) = &self.on_activate {
+                        f();
+                    }
+                }
+                self.progress = (finite(ev.payload.f32(1)) / self.config.travel()).clamp(0.0, 1.0);
+                let edge = ScreenEdge::from_bits_truncate(ev.payload.0[0] as u8);
+                let (dx, dy) = (finite(c.x - self.start[0]), finite(c.y - self.start[1]));
+                let drag_offset = if edge.intersects(ScreenEdge::LEFT | ScreenEdge::RIGHT) { (0.0, dy) } else { (dx, 0.0) };
+                sink(ProjectionCommand::Scrub { layout_id: self.config.layout_id, progress: self.progress, drag_offset });
+            }
+            NvGesturePhase::End => {
+                let velocity = finite(ev.payload.f32(2));
+                let commit = self.config.commits(self.progress, velocity);
+                self.release(velocity / self.config.travel(), commit, &mut sink);
+            }
+            NvGesturePhase::Failed | NvGesturePhase::Cancelled => self.cancel(sink),
+            NvGesturePhase::Undetermined => {}
+        }
+    }
+
+    /// [`Self::handle_event`] sending to a renderer's [`ProjectionHandle`].
+    #[inline]
+    pub fn handle_event_with_handle(&mut self, ev: &CustomEvent, handle: &ProjectionHandle) {
+        self.handle_event(ev, |cmd| handle.send(cmd));
+    }
+
+    /// Ends an active swipe without committing (its node unmounted mid-swipe, say).
+    pub fn cancel(&mut self, mut sink: impl FnMut(ProjectionCommand)) {
+        self.release(0.0, false, &mut sink);
+    }
+
+    fn release(&mut self, progress_per_s: f32, commit: bool, sink: &mut impl FnMut(ProjectionCommand)) {
+        if !std::mem::take(&mut self.active) {
+            return;
+        }
+        sink(ProjectionCommand::ReleaseProgress { layout_id: self.config.layout_id, progress_per_s, commit });
+        if let Some(f) = &self.on_release {
+            f(commit);
+        }
+    }
+}
+
+#[inline]
+fn finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}

@@ -319,12 +319,20 @@ pub fn with_repeat(inner: MotionAnimation, repeat: Repeat, reverse: bool) -> Mot
 /// infinite bounds on the wrong side, such as a `+inf` minimum, leave that side unbounded).
 #[inline]
 pub fn with_clamp(min: f32, max: f32, inner: MotionAnimation) -> MotionAnimation {
+    let (min, max) = sanitize_bounds(min, max);
+    inner.wrap(|inner| AnimationNode::Clamp { min, max, inner })
+}
+
+/// `[min, max]` reordered when swapped; a NaN bound, or an infinite bound on the wrong side (a
+/// `+inf` minimum), leaves that side unbounded.
+#[inline]
+pub(crate) fn sanitize_bounds(min: f32, max: f32) -> (f32, f32) {
     let lo = if min.is_nan() { f32::NEG_INFINITY } else { min };
     let hi = if max.is_nan() { f32::INFINITY } else { max };
     let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
     let min = if lo == f32::INFINITY { f32::NEG_INFINITY } else { lo };
     let max = if hi == f32::NEG_INFINITY { f32::INFINITY } else { hi };
-    inner.wrap(|inner| AnimationNode::Clamp { min, max, inner })
+    (min, max)
 }
 
 #[inline]
