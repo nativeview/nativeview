@@ -11,10 +11,50 @@
  * @typedef {NotificationOptions & { actions?: { action: string, title: string }[], image?: string }} ShowOptions
  */
 
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationPermission} NotificationPermission */
+
+export const PERM_NOT_DETERMINED = /** @type {NotificationPermission} */ (0);
+export const PERM_DENIED = /** @type {NotificationPermission} */ (1);
+export const PERM_GRANTED = /** @type {NotificationPermission} */ (2);
+
 const URGENCY_CRITICAL = 2;
 const ATTACHMENT_IMAGE = 0;
-/** Schemes a browser notification can load an image from. */
-const IMAGE_SCHEMES = new Set(['https:', 'http:', 'data:', 'blob:']);
+
+/**
+ * Maps Web `Notification.permission` string to `NotificationPermission`.
+ * @param {string | undefined} raw
+ * @returns {NotificationPermission}
+ */
+export function mapPermission(raw) {
+  if (raw === 'granted') return PERM_GRANTED;
+  if (raw === 'denied') return PERM_DENIED;
+  return PERM_NOT_DETERMINED;
+}
+
+/**
+ * `Notification.requestPermission()` in both forms: Safari only supports the legacy callback,
+ * others return a Promise; whichever answers first wins.
+ * @param {typeof Notification} Ctor
+ * @returns {Promise<string>}
+ */
+export function requestPermissionCompat(Ctor) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    /** @param {(v: any) => void} fn */
+    const once = (fn) => (/** @type {any} */ v) => {
+      if (!settled) {
+        settled = true;
+        fn(v);
+      }
+    };
+    try {
+      const maybePromise = Ctor.requestPermission(/** @type {NotificationPermissionCallback} */ (once(resolve)));
+      if (maybePromise && typeof maybePromise.then === 'function') maybePromise.then(once(resolve), once(reject));
+    } catch (err) {
+      once(reject)(err);
+    }
+  });
+}
 
 /** @returns {typeof Notification | null} */
 export function getNotificationCtor() {
@@ -40,21 +80,19 @@ export function isPageVisible() {
 }
 
 /**
- * The first image attachment a browser can load, resolved against the page.
+ * The first `https:` image attachment (the only attachment scheme a page can load; `file://` and
+ * `asset://` are native-only), resolved for the notification.
  * @param {NotificationRequest} request
  * @returns {string | null}
  */
 function imageOf(request) {
-  for (const a of request.attachments) {
-    if (a.kind !== ATTACHMENT_IMAGE) continue;
-    try {
-      const url = new URL(a.uri, globalThis.location?.href);
-      if (IMAGE_SCHEMES.has(url.protocol)) return url.href;
-    } catch {
-      // Unresolvable URIs (`file://` / `asset://` outside a page) are skipped.
-    }
+  const att = request.attachments.find((a) => a.kind === ATTACHMENT_IMAGE && /^https:\/\//i.test(a.uri));
+  if (!att) return null;
+  try {
+    return new URL(att.uri).href;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /**

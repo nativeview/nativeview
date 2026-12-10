@@ -20,13 +20,16 @@ const VAPID_KEY_BYTES = 65;
 const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
 
 /**
- * Decodes base64url (padding optional); `null` for malformed input.
+ * Decodes base64url (padding optional, but when present it must complete the last quantum);
+ * `null` for malformed input.
  * @param {string} text
  * @returns {Uint8Array<ArrayBuffer> | null}
  */
 export function base64UrlToBytes(text) {
   if (!BASE64URL.test(text)) return null;
-  const b64 = text.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+  const bare = text.replace(/=+$/, '');
+  if (bare.length !== text.length && (text.length % 4 !== 0 || bare.length % 4 === 0)) return null;
+  const b64 = bare.replace(/-/g, '+').replace(/_/g, '/');
   if (b64.length % 4 === 1) return null;
   try {
     const raw = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
@@ -52,12 +55,13 @@ export function bytesToBase64Url(buf) {
 }
 
 /**
- * Decodes a VAPID application server key: 65 bytes starting with `0x04`, else `null`.
+ * Decodes a VAPID application server key: 65 bytes starting with `0x04`, else `null` (whitespace
+ * is never trimmed: the contract rejects it).
  * @param {string} key
  * @returns {Uint8Array<ArrayBuffer> | null}
  */
 export function decodeVapidKey(key) {
-  const bytes = base64UrlToBytes(key.trim());
+  const bytes = base64UrlToBytes(key);
   return bytes && bytes.length === VAPID_KEY_BYTES && bytes[0] === 0x04 ? bytes : null;
 }
 
@@ -108,6 +112,8 @@ export function whenActive(reg) {
       }
     };
     worker.addEventListener('statechange', onState);
+    // The worker may have activated (or died) before the listener existed.
+    onState();
   });
 }
 

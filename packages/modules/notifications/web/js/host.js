@@ -24,16 +24,22 @@ import {
   subscriptionWire,
 } from './push.js';
 import {
+  PERM_DENIED,
+  PERM_GRANTED,
+  PERM_NOT_DETERMINED,
   badgeApi,
   closeQuietly,
   closeWorkerNotifications,
   getNotificationCtor,
+  mapPermission,
+  requestPermissionCompat,
   isPageVisible,
   serviceWorkerContainer,
   showOptions,
 } from './browser.js';
 import { Scheduler, isDeferred } from './scheduler.js';
 import { SwBridge } from './sw_bridge.js';
+import { isIdentifier, pushConfigError, requestError } from './validate.js';
 
 /** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsHost} HybridNotificationsHost */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').ForegroundPresentation} ForegroundPresentation */
@@ -47,11 +53,7 @@ import { SwBridge } from './sw_bridge.js';
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegistration} PushRegistration */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushMessageRecord} PushMessageRecord */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').HybridNotificationsEvents} HybridNotificationsEvents */
-/** @typedef {import('./sw_bridge.js').SubscriptionWire} SubscriptionWire */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
-const PERM_NOT_DETERMINED = /** @type {NotificationPermission} */ (0);
-const PERM_DENIED = /** @type {NotificationPermission} */ (1);
-const PERM_GRANTED = /** @type {NotificationPermission} */ (2);
 
 const EVENT_CLICKED = /** @type {NotificationEventKind} */ (1);
 const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
@@ -68,16 +70,6 @@ const P = NvNotificationsPolicy;
  */
 const SYNC_QUIET_MS = 2000;
 
-/**
- * Maps Web `Notification.permission` string to `NotificationPermission`.
- * @param {string | undefined} raw
- * @returns {NotificationPermission}
- */
-function mapPermission(raw) {
-  if (raw === 'granted') return PERM_GRANTED;
-  if (raw === 'denied') return PERM_DENIED;
-  return PERM_NOT_DETERMINED;
-}
 
 /**
  * @param {PushRegistration | null} a
@@ -100,9 +92,13 @@ class WebNotificationsHost {
     /** Delivered ids: the page `Notification`, or `null` when the Service Worker showed it. */
     /** @type {Map<string, Notification | null>} */
     this.delivered = new Map();
-    /** Worker notifications whose `showNotification` has not settled yet. */
-    /** @type {Set<string>} */
-    this.showing = new Set();
+    /**
+     * Worker shows not settled yet: id -> generation of its latest show (a replacement bumps it,
+     * a cancel removes it, so a settling show knows whether it is still wanted).
+     * @type {Map<string, number>}
+     */
+    this.showing = new Map();
+    this.showGeneration = 0;
     /** No `getNotifications()` read before this time (see `SYNC_QUIET_MS`). */
     this.quietUntil = 0;
     /** Bumped by every local change to `delivered`, so an older `getNotifications()` result is dropped. */
@@ -117,6 +113,8 @@ class WebNotificationsHost {
     this.registration = null;
     /** @type {PushRegistration | null} */
     this.push = null;
+    /** Bumped by every push state change, so a slower async result never overwrites a newer one. */
+    this.pushEpoch = 0;
     this.scheduler = new Scheduler((request) => this.fireScheduled(request), P.maxNotificationPendingList);
     const container = serviceWorkerContainer();
     /** @type {SwBridge | null} */
@@ -126,7 +124,11 @@ class WebNotificationsHost {
         {
           event: (record) => this.onWorkerEvent(record),
           push: (message) => this.onPushMessage(message),
-          subscription: (sub) => this.onSubscription(sub),
+          subscription: (sub) => {
+            this.pushEpoch += 1;
+            this.setPush(sub && pushRegistrationOf(sub));
+          },
+          controllerChanged: () => this.onControllerChange(),
         },
         container,
       );
@@ -137,18 +139,44 @@ class WebNotificationsHost {
 
   /**
    * Starts delivering through `reg` once it has an active worker: sends the foreground policy,
-   * claims cold-launch clicks, syncs delivered ids, and restores an existing push subscription.
+   * claims cold-launch clicks, syncs delivered ids, and (unless `registerPush` is about to set it)
+   * restores an existing push subscription.
    * @param {ServiceWorkerRegistration} reg
+   * @param {{ restorePush?: boolean }} [options]
    */
-  adopt(reg) {
+  adopt(reg, { restorePush = true } = {}) {
     if (this.disposed || !reg.active || this.registration === reg) return;
     this.registration = reg;
     this.bridge?.attach(reg, this.presentation);
     this.syncDelivered();
+    if (!restorePush) return;
+    const epoch = this.pushEpoch;
     reg.pushManager?.getSubscription().then(
-      (sub) => sub && !this.disposed && this.onSubscription(subscriptionWire(sub)),
+      (sub) => sub && !this.disposed && epoch === this.pushEpoch && this.setPush(pushRegistrationOf(subscriptionWire(sub))),
       () => {},
     );
+  }
+
+  /** A new controlling worker (update or first claim): re-send the policy and re-claim clicks. */
+  onControllerChange() {
+    const container = serviceWorkerContainer();
+    container?.getRegistration().then(
+      (reg) => {
+        if (!reg?.active || this.disposed) return;
+        if (reg === this.registration) this.bridge?.attach(reg, this.presentation);
+        else this.adopt(reg);
+      },
+      () => {},
+    );
+  }
+
+  /**
+   * Runs `fn` with the worker registration, looking it up when `adopt` has not settled yet.
+   * @param {(reg: ServiceWorkerRegistration) => void} fn
+   */
+  withRegistration(fn) {
+    if (this.registration) fn(this.registration);
+    else serviceWorkerContainer()?.getRegistration().then((reg) => reg && fn(reg), () => {});
   }
 
   /**
@@ -161,7 +189,8 @@ class WebNotificationsHost {
     this.registration?.getNotifications().then(
       (list) => {
         if (this.disposed || epoch !== this.epoch) return;
-        const live = new Set(list.map((n) => String(n.data?.nvId ?? n.tag)));
+        // Foreign notifications (another script's, without `nvId` or tag) have no id to report.
+        const live = new Set(list.map((n) => String(n.data?.nvId ?? n.tag)).filter((id) => id !== ''));
         for (const [id, notif] of this.delivered) {
           if (notif === null && !live.has(id)) this.delivered.delete(id);
         }
@@ -200,15 +229,14 @@ class WebNotificationsHost {
   }
 
   /**
-   * Caches a (rotated) subscription and emits `pushTokenChanged` when it differs; `null` clears.
-   * @param {SubscriptionWire | null} sub
+   * Caches a (rotated) registration and emits `pushTokenChanged` when it differs; `null` clears.
+   * @param {PushRegistration | null} registration
    */
-  onSubscription(sub) {
-    if (sub === null) {
+  setPush(registration) {
+    if (registration === null) {
       this.push = null;
       return;
     }
-    const registration = pushRegistrationOf(sub);
     if (samePush(this.push, registration)) return;
     this.push = registration;
     this.events?.pushTokenChanged(registration);
@@ -261,24 +289,7 @@ class WebNotificationsHost {
       throw this.rt.fail(this.rt.Unsupported, 'Notification API is unavailable');
     }
     try {
-      const result = await new Promise((resolve, reject) => {
-        let settled = false;
-        /** @param {(v: any) => void} fn */
-        const once = (fn) => (/** @type {any} */ v) => {
-          if (!settled) {
-            settled = true;
-            fn(v);
-          }
-        };
-        try {
-          // Safari only supports the legacy callback form; others return a Promise.
-          const maybePromise = Ctor.requestPermission(/** @type {NotificationPermissionCallback} */ (once(resolve)));
-          if (maybePromise && typeof maybePromise.then === 'function') maybePromise.then(once(resolve), once(reject));
-        } catch (err) {
-          once(reject)(err);
-        }
-      });
-      return mapPermission(result);
+      return mapPermission(await requestPermissionCompat(Ctor));
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.PermissionDenied);
     }
@@ -289,26 +300,8 @@ class WebNotificationsHost {
    * @param {NotificationRequest} request
    */
   validate(request) {
-    const len = this.rt.utf8ByteLen;
-    const invalid = (/** @type {string} */ message) => this.rt.fail(this.rt.InvalidArg, message);
-    if (!request.id || len(request.id) > P.maxNotificationIdBytes) throw invalid('Invalid notification id length');
-    if (!request.title || len(request.title) > P.maxNotificationTitleBytes) throw invalid('Invalid notification title length');
-    if (request.body && len(request.body) > P.maxNotificationBodyBytes) throw invalid('Invalid notification body length');
-    if (request.subtitle && len(request.subtitle) > P.maxNotificationSubtitleBytes) {
-      throw invalid('Invalid notification subtitle length');
-    }
-    if (request.tag && len(request.tag) > P.maxNotificationTagBytes) throw invalid('Invalid notification tag length');
-    if (request.actions.length > P.maxNotificationActions) throw invalid('Too many notification actions');
-    const actionIds = new Set();
-    for (const action of request.actions) {
-      if (!action.id || len(action.id) > P.maxNotificationActionIdBytes || actionIds.has(action.id)) {
-        throw invalid('Invalid or duplicate notification action id');
-      }
-      actionIds.add(action.id);
-      if (!action.label || len(action.label) > P.maxNotificationActionLabelBytes) {
-        throw invalid('Invalid notification action label length');
-      }
-    }
+    const error = requestError(request);
+    if (error) throw this.rt.fail(this.rt.InvalidArg, error);
   }
 
   /** @param {NotificationRequest} request */
@@ -323,9 +316,7 @@ class WebNotificationsHost {
     }
     const { trigger } = request;
     if (isDeferred(trigger)) {
-      if (!this.scheduler.schedule({ ...request, trigger })) {
-        throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification trigger');
-      }
+      this.scheduler.schedule({ ...request, trigger });
       return;
     }
     this.scheduler.cancel(request.id);
@@ -365,7 +356,7 @@ class WebNotificationsHost {
 
     const reg = this.registration;
     if (reg?.active) {
-      this.showViaWorker(reg, request, silent);
+      this.showViaWorker(reg, request, silent, this.beginShow(request.id));
       return;
     }
     const Ctor = getNotificationCtor();
@@ -380,7 +371,45 @@ class WebNotificationsHost {
           ? this.rt.fail(this.rt.Unsupported, `Page notifications are unavailable here; register a Service Worker (${err.message})`)
           : this.rt.fromDomError(err, this.rt.IoError);
       }
-      container.ready.then((r) => !this.disposed && this.showViaWorker(r, request, silent), () => {});
+      // Recorded now so a cancel or replacement before `ready` settles wins over this show.
+      const generation = this.beginShow(request.id);
+      container.ready.then(
+        (r) => {
+          if (this.disposed || this.showing.get(request.id) !== generation) return;
+          this.adopt(r);
+          this.showViaWorker(r, request, silent, generation);
+        },
+        () => this.endShow(request.id, generation, false),
+      );
+    }
+  }
+
+  /**
+   * Records a worker show of `id` as delivered and in flight; returns its generation.
+   * @param {string} id
+   */
+  beginShow(id) {
+    this.epoch += 1;
+    this.showGeneration += 1;
+    this.delivered.set(id, null);
+    this.showing.set(id, this.showGeneration);
+    return this.showGeneration;
+  }
+
+  /**
+   * Settles show `generation` of `id`. A show cancelled while in flight is closed again; a
+   * superseded one is left to its replacement (same tag); a failed current one is forgotten.
+   * @param {string} id
+   * @param {number} generation
+   * @param {boolean} shown
+   */
+  endShow(id, generation, shown) {
+    this.quietUntil = Date.now() + SYNC_QUIET_MS;
+    if (this.showing.get(id) === generation) {
+      this.showing.delete(id);
+      if (!shown && this.delivered.get(id) === null) this.delivered.delete(id);
+    } else if (shown && !this.showing.has(id) && !this.delivered.has(id)) {
+      this.withRegistration((reg) => closeWorkerNotifications(reg, id));
     }
   }
 
@@ -388,22 +417,16 @@ class WebNotificationsHost {
    * @param {ServiceWorkerRegistration} reg
    * @param {NotificationRequest} request
    * @param {boolean} silent
+   * @param {number} generation from `beginShow`
    */
-  showViaWorker(reg, request, silent) {
+  showViaWorker(reg, request, silent, generation) {
     const { id } = request;
     const options = showOptions(request, silent);
     options.actions = request.actions.slice(0, this.workerMaxActions()).map((a) => ({ action: a.id, title: a.label }));
-    this.epoch += 1;
-    this.delivered.set(id, null);
-    this.showing.add(id);
-    const settled = () => {
-      this.showing.delete(id);
-      this.quietUntil = Date.now() + SYNC_QUIET_MS;
-    };
-    reg.showNotification(request.title, options).then(settled, () => {
-      settled();
-      if (this.delivered.get(id) === null) this.delivered.delete(id);
-    });
+    reg.showNotification(request.title, options).then(
+      () => this.endShow(id, generation, true),
+      () => this.endShow(id, generation, false),
+    );
   }
 
   /**
@@ -439,23 +462,23 @@ class WebNotificationsHost {
 
   /** @param {string} id */
   cancelNotification(id) {
-    if (!id || this.rt.utf8ByteLen(id) > P.maxNotificationIdBytes) {
-      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id length');
-    }
+    if (!isIdentifier(id, P.maxNotificationIdBytes)) throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id');
     this.scheduler.cancel(id);
     this.epoch += 1;
+    this.showing.delete(id);
     const existing = this.delivered.get(id);
     this.delivered.delete(id);
     if (existing) closeQuietly(existing);
-    else closeWorkerNotifications(this.registration, id);
+    else this.withRegistration((reg) => closeWorkerNotifications(reg, id));
   }
 
   cancelAll() {
     this.scheduler.clear();
     this.epoch += 1;
+    this.showing.clear();
     for (const notif of this.delivered.values()) if (notif) closeQuietly(notif);
     this.delivered.clear();
-    closeWorkerNotifications(this.registration);
+    this.withRegistration((reg) => closeWorkerNotifications(reg));
   }
 
   /** @returns {PendingNotificationInfo[]} */
@@ -513,6 +536,8 @@ class WebNotificationsHost {
     if (!container || !('PushManager' in globalThis)) {
       throw this.rt.fail(this.rt.Unsupported, 'Web Push needs Service Worker and PushManager support in a secure context');
     }
+    const configError = pushConfigError(config);
+    if (configError) throw this.rt.fail(this.rt.InvalidArg, configError);
     const key = config.vapidPublicKey === null ? null : decodeVapidKey(config.vapidPublicKey);
     if (!key) {
       throw this.rt.fail(this.rt.InvalidArg, 'Web Push needs a base64url VAPID public key (65-byte uncompressed P-256 point)');
@@ -522,24 +547,39 @@ class WebNotificationsHost {
     if (permission !== PERM_GRANTED) {
       throw this.rt.fail(this.rt.PermissionDenied, 'Notification permission is required for Web Push');
     }
-    try {
-      const reg = await ensureRegistration(container, config.serviceWorkerPath);
-      this.adopt(reg);
-      this.onSubscription(subscriptionWire(await subscribe(reg, key)));
-    } catch (err) {
-      // `AbortError` here is the push service failing, not a user cancellation.
-      const name = err instanceof Error || err instanceof DOMException ? err.name : '';
-      throw name === 'AbortError'
-        ? this.rt.fail(this.rt.IoError, `Push service error: ${/** @type {Error} */ (err).message}`)
-        : this.rt.fromDomError(err, this.rt.IoError);
-    }
-    if (!this.push) throw this.rt.fail(this.rt.IoError, 'Push subscription vanished');
-    return this.push;
+    const epoch = (this.pushEpoch += 1);
+    const disposed = () => this.rt.fail(this.rt.Cancelled, 'Notifications host disposed');
+    const reg = await ensureRegistration(container, config.serviceWorkerPath).catch((err) => {
+      throw this.pushError(err);
+    });
+    if (this.disposed) throw disposed();
+    this.adopt(reg, { restorePush: false });
+    const sub = await subscribe(reg, key).catch((err) => {
+      throw this.pushError(err);
+    });
+    if (this.disposed) throw disposed();
+    const registration = pushRegistrationOf(subscriptionWire(sub));
+    // A newer register / unregister / rotation owns the cached state; this call still reports
+    // the subscription it obtained.
+    if (epoch === this.pushEpoch) this.setPush(registration);
+    return registration;
+  }
+
+  /**
+   * Maps a Service Worker / Push API failure; `AbortError` there is the push service failing,
+   * not a user cancellation.
+   * @param {unknown} err
+   */
+  pushError(err) {
+    return err instanceof DOMException && err.name === 'AbortError'
+      ? this.rt.fail(this.rt.IoError, `Push service error: ${err.message}`)
+      : this.rt.fromDomError(err, this.rt.IoError);
   }
 
   /** @returns {Promise<void>} */
   async unregisterPush() {
     const container = serviceWorkerContainer();
+    const epoch = (this.pushEpoch += 1);
     try {
       const reg = this.registration ?? (await container?.getRegistration());
       const sub = await reg?.pushManager?.getSubscription();
@@ -547,7 +587,7 @@ class WebNotificationsHost {
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.IoError);
     }
-    this.push = null;
+    if (epoch === this.pushEpoch) this.push = null;
   }
 
   /** @returns {PushRegistration | null} */
@@ -568,6 +608,8 @@ class WebNotificationsHost {
    */
   dispose() {
     this.disposed = true;
+    this.pushEpoch += 1;
+    this.showing.clear();
     this.scheduler.clear();
     for (const notif of this.delivered.values()) if (notif) closeQuietly(notif);
     this.delivered.clear();

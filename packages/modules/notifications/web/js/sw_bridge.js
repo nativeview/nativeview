@@ -17,8 +17,8 @@
  */
 
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
+import { bodyText, boundedData, isIdentifier, isValidUri, singleLine } from './validate.js';
 
-/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationDataEntry} NotificationDataEntry */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventRecord} NotificationEventRecord */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationEventKind} NotificationEventKind */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PushMessageRecord} PushMessageRecord */
@@ -32,70 +32,30 @@ const EVENT_DISMISSED = /** @type {NotificationEventKind} */ (2);
 
 const P = NvNotificationsPolicy;
 const SEEN_CAPACITY = 4 * P.maxNotificationPendingEvents;
-const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
-const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
-
 /**
- * `value` as a string of at most `maxBytes` UTF-8 bytes with C0 controls (but `\t` / `\n`)
- * removed; `null` when it is not a non-empty string.
- * @param {unknown} value
- * @param {number} maxBytes
- * @returns {string | null}
+ * A deep link from the worker if it passes the shared URI policy, else `null`.
+ * @param {unknown} url
  */
-export function boundedText(value, maxBytes) {
-  if (typeof value !== 'string') return null;
-  const clean = value.replace(CONTROL_CHARS, '');
-  if (clean.length === 0) return null;
-  const bytes = ENCODER.encode(clean);
-  if (bytes.length <= maxBytes) return clean;
-  return DECODER.decode(bytes.subarray(0, maxBytes)).replace(/\uFFFD+$/, '') || null;
-}
+const linkOf = (url) => (isValidUri(url, P.maxNotificationUrlBytes) ? url : null);
 
 /**
- * Key-value metadata from an array of `{ key, value }` or a plain object, bounded by the policy.
- * @param {unknown} raw
- * @returns {NotificationDataEntry[]}
- */
-export function boundedData(raw) {
-  /** @type {[unknown, unknown][]} */
-  let pairs = [];
-  if (Array.isArray(raw)) {
-    pairs = raw.map((e) => (e !== null && typeof e === 'object' ? [e.key, e.value] : [null, null]));
-  } else if (raw !== null && typeof raw === 'object') {
-    pairs = Object.entries(raw);
-  }
-  /** @type {NotificationDataEntry[]} */
-  const out = [];
-  for (const [k, v] of pairs) {
-    if (out.length >= P.maxNotificationDataEntries) break;
-    const key = boundedText(k, P.maxNotificationDataKeyBytes);
-    if (key === null) continue;
-    const value = typeof v === 'string' ? v : v === null || v === undefined ? '' : JSON.stringify(v);
-    out.push({ key, value: boundedText(value, P.maxNotificationDataValueBytes) ?? '' });
-  }
-  return out;
-}
-
-/**
- * A worker-sent event record, or `null` when malformed.
+ * A worker-sent event record, or `null` when malformed (invalid ids drop the record).
  * @param {any} raw
  * @returns {NotificationEventRecord | null}
  */
 export function eventRecordOf(raw) {
   if (raw === null || typeof raw !== 'object') return null;
-  const id = boundedText(raw.id, P.maxNotificationIdBytes);
-  if (id === null || (raw.kind !== EVENT_CLICKED && raw.kind !== EVENT_DISMISSED)) return null;
+  if (!isIdentifier(raw.id, P.maxNotificationIdBytes) || (raw.kind !== EVENT_CLICKED && raw.kind !== EVENT_DISMISSED)) return null;
   const clicked = raw.kind === EVENT_CLICKED;
-  const actionId = clicked ? boundedText(raw.actionId, P.maxNotificationActionIdBytes) : null;
+  const actionId = clicked && isIdentifier(raw.actionId, P.maxNotificationActionIdBytes) ? raw.actionId : null;
   const index = raw.actionIndex;
   return {
     kind: raw.kind,
-    id,
+    id: raw.id,
     actionId,
     actionIndex: actionId !== null && Number.isInteger(index) && index >= 0 && index < P.maxNotificationActions ? index : null,
     replyText: null,
-    url: clicked ? boundedText(raw.url, P.maxNotificationUrlBytes) : null,
+    url: clicked ? linkOf(raw.url) : null,
     data: clicked ? boundedData(raw.data) : [],
     isRemote: raw.isRemote === true,
   };
@@ -107,15 +67,13 @@ export function eventRecordOf(raw) {
  * @returns {PushMessageRecord | null}
  */
 export function pushMessageOf(raw) {
-  if (raw === null || typeof raw !== 'object') return null;
-  const id = boundedText(raw.id, P.maxNotificationIdBytes);
-  if (id === null) return null;
+  if (raw === null || typeof raw !== 'object' || !isIdentifier(raw.id, P.maxNotificationIdBytes)) return null;
   const at = raw.receivedUnixMs;
   return {
-    id,
-    title: boundedText(raw.title, P.maxNotificationTitleBytes),
-    body: boundedText(raw.body, P.maxNotificationBodyBytes),
-    url: boundedText(raw.url, P.maxNotificationUrlBytes),
+    id: raw.id,
+    title: singleLine(raw.title, P.maxNotificationTitleBytes),
+    body: bodyText(raw.body, P.maxNotificationBodyBytes),
+    url: linkOf(raw.url),
     silent: raw.silent === true,
     data: boundedData(raw.data),
     receivedUnixMs: BigInt(Number.isSafeInteger(at) && at > 0 ? at : Date.now()),
@@ -130,12 +88,12 @@ export function pushMessageOf(raw) {
 export function subscriptionOf(raw) {
   if (raw === null) return null;
   if (typeof raw !== 'object') return undefined;
-  const endpoint = boundedText(raw.endpoint, P.maxNotificationPushTokenBytes);
-  if (endpoint === null) return undefined;
+  const max = P.maxNotificationPushTokenBytes;
+  if (!isValidUri(raw.endpoint, max) || !/^https:\/\//i.test(raw.endpoint)) return undefined;
   return {
-    endpoint,
-    p256dh: boundedText(raw.p256dh, P.maxNotificationPushTokenBytes),
-    auth: boundedText(raw.auth, P.maxNotificationPushTokenBytes),
+    endpoint: raw.endpoint,
+    p256dh: isIdentifier(raw.p256dh, max) ? raw.p256dh : null,
+    auth: isIdentifier(raw.auth, max) ? raw.auth : null,
   };
 }
 
@@ -144,6 +102,7 @@ export function subscriptionOf(raw) {
  *   event(record: NotificationEventRecord): void,
  *   push(message: PushMessageRecord): void,
  *   subscription(sub: SubscriptionWire | null): void,
+ *   controllerChanged(): void,
  * }} BridgeSink
  */
 
@@ -163,10 +122,13 @@ export class SwBridge {
     this.seen = new Set();
     /** @param {MessageEvent} ev */
     this.onMessage = (ev) => this.receive(ev.data);
+    // A Service Worker update (or first `clients.claim()`) swaps the controller: re-attach.
+    this.onControllerChange = () => sink.controllerChanged();
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
     this.channel?.addEventListener('message', this.onMessage);
     if (container) {
       container.addEventListener('message', this.onMessage);
+      container.addEventListener('controllerchange', this.onControllerChange);
       // Delivers messages queued before this listener existed (cold-launch clicks).
       container.startMessages();
     }
@@ -191,7 +153,8 @@ export class SwBridge {
   /** @param {Record<string, unknown>} msg */
   post(msg) {
     try {
-      this.registration?.active?.postMessage(msg);
+      // Before `ready` settles on a cold launch the controller still takes acks and claims.
+      (this.registration?.active ?? this.container?.controller)?.postMessage(msg);
     } catch {
       // A worker turning redundant mid-update rejects messages; the next message reaches its successor.
     }
@@ -234,6 +197,7 @@ export class SwBridge {
     this.channel?.close();
     this.channel = null;
     this.container?.removeEventListener('message', this.onMessage);
+    this.container?.removeEventListener('controllerchange', this.onControllerChange);
     this.registration = null;
     this.seen.clear();
   }

@@ -317,7 +317,7 @@ const SW_SOURCE = readFileSync(new URL('./service-worker.js', import.meta.url), 
  * Runs `service-worker.js` against `env` (from `installServiceWorker`) with its globals passed in,
  * returning `dispatch(type, event)` which resolves once every `waitUntil` promise settles.
  */
-export function loadServiceWorker(env, { maxActions = 2 } = {}) {
+export function loadServiceWorker(env, { maxActions = 2, caches } = {}) {
   const handlers = new Map();
   const badge = [];
   const scope = {
@@ -326,16 +326,18 @@ export function loadServiceWorker(env, { maxActions = 2 } = {}) {
       matchAll: async () => [...env.windowClients],
       openWindow: async (url) => {
         env.opened.push(url);
+        // The opened window is the page whose host claims later: same client id, and its
+        // `message` events reach the page container (lost while nothing listens yet).
         if (env.openWindowResult !== 'client') return null;
-        const client = { id: `opened-${env.opened.length}`, url, focused: true, visibilityState: 'visible' };
-        client.postMessage = (msg) => (env.openedMessages ??= []).push(structuredClone(msg));
-        return client;
+        env.windowClients.push(env.pageClient);
+        return env.pageClient;
       },
     },
     navigator: {
       setAppBadge: async (n) => badge.push(n),
       clearAppBadge: async () => badge.push(0),
     },
+    caches,
     addEventListener: (type, fn) => {
       if (!handlers.has(type)) handlers.set(type, []);
       handlers.get(type).push(fn);
@@ -348,7 +350,7 @@ export function loadServiceWorker(env, { maxActions = 2 } = {}) {
     return t;
   };
   const run = new Function('self', 'Notification', 'setTimeout', SW_SOURCE);
-  run(scope, { maxActions }, unrefTimeout);
+  run(scope, maxActions === null ? {} : { maxActions }, unrefTimeout);
   const worker = {
     badge,
     handlers,
@@ -376,5 +378,26 @@ export function pushData(payload) {
   return {
     json: () => JSON.parse(text),
     text: () => text,
+  };
+}
+
+/** In-memory `CacheStorage` (shared across worker restarts when passed to each load). */
+export function fakeCaches() {
+  const stores = new Map();
+  return {
+    stores,
+    async open(name) {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const store = stores.get(name);
+      return {
+        async match(key) {
+          const body = store.get(String(key));
+          return body === undefined ? undefined : new Response(body);
+        },
+        async put(key, res) {
+          store.set(String(key), await res.text());
+        },
+      };
+    },
   };
 }

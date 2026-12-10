@@ -39,6 +39,7 @@
  *     openWindow(url: string): Promise<Client | null>,
  *   },
  *   navigator: { setAppBadge?: (n?: number) => Promise<void>, clearAppBadge?: () => Promise<void> },
+ *   caches?: CacheStorage,
  *   addEventListener(type: string, fn: (ev: any) => void): void,
  * }} WorkerScope
  */
@@ -50,14 +51,31 @@
   /** How long an unclaimed click stays in the handoff (and keeps this worker alive). */
   const HANDOFF_TTL_MS = 30_000;
   const HANDOFF_CAPACITY = 16;
+  /** How long a claim waits for clicks whose target window is still being focused / opened. */
+  const CLAIM_WAIT_MS = 5_000;
+  /** `NvNotificationsPolicy.maxNotificationActions` / `maxNotificationIdBytes` (no imports here). */
+  const MAX_ACTIONS = 4;
+  const MAX_ID_BYTES = 128;
+  /** Where the foreground policy survives worker restarts (Cache Storage, when available). */
+  const POLICY_CACHE = CHANNEL;
+  const POLICY_KEY = '/__nv-notifications/foreground-policy';
+  const BAD_ID = /[\s\u0000-\u001F\u007F-\u009F\u061C\u00AD\u034F\u180E\u200B-\u200F\u2028-\u202E\u2060\u2066-\u2069\uFEFF]/u;
 
   const sw = /** @type {WorkerScope} */ (/** @type {unknown} */ (self));
   const boot = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   let seq = 0;
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(CHANNEL) : null;
-  /** Foreground policy last sent by a page (`setForegroundPresentation`). */
+  /** Foreground policy last sent by a page (`setForegroundPresentation`), persisted. */
   let foreground = { showBanner: true, playSound: true, updateBadge: true, addToList: true };
-  /** @type {{ msg: { boot: string, seq: number }, release: () => void }[]} */
+  /** Set once a page sent a policy, so a slower restore never overwrites it. */
+  let foregroundFromPage = false;
+  /** @type {Promise<void> | null} */
+  let foregroundRestored = null;
+  /**
+   * Unclaimed clicks; `target` is the id of the window the click landed in (`null`: none, any
+   * page may claim it; `undefined`: still focusing / opening).
+   * @type {{ msg: { boot: string, seq: number }, target: string | null | undefined, targeted: Promise<void>, setTarget: (id: string | null) => void, release: () => void }[]}
+   */
   const handoff = [];
 
   /**
@@ -101,6 +119,62 @@
   /** @param {unknown} v */
   const str = (v) => (typeof v === 'string' && v.length > 0 ? v : null);
 
+  /** @param {number} ms */
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /**
+   * A notification id usable as a tag and accepted by the page contract, else `null`.
+   * @param {unknown} v
+   */
+  const idOf = (v) => {
+    const s = str(v);
+    return s && !BAD_ID.test(s) && new TextEncoder().encode(s).length <= MAX_ID_BYTES ? s : null;
+  };
+
+  /**
+   * An image / icon URL the worker may load: `https:`, or `http:` on the worker's own origin.
+   * @param {unknown} v
+   */
+  const mediaUrl = (v) => {
+    const s = str(v);
+    if (!s) return null;
+    try {
+      const url = new URL(s, sw.registration.scope);
+      const local = url.protocol === 'http:' && url.origin === new URL(sw.registration.scope).origin;
+      return url.protocol === 'https:' || local ? url.href : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** @param {any} raw */
+  const policyOf = (raw) => ({
+    showBanner: raw?.showBanner !== false,
+    playSound: raw?.playSound !== false,
+    updateBadge: raw?.updateBadge !== false,
+    addToList: raw?.addToList !== false,
+  });
+
+  /** Loads the persisted foreground policy once per worker start. */
+  const restoreForeground = () =>
+    (foregroundRestored ??= (async () => {
+      try {
+        const res = await (await sw.caches?.open(POLICY_CACHE))?.match(POLICY_KEY);
+        if (res && !foregroundFromPage) foreground = policyOf(await res.json());
+      } catch {
+        // No Cache Storage (or a corrupt entry): the default policy applies.
+      }
+    })());
+
+  const persistForeground = async () => {
+    try {
+      const cache = await sw.caches?.open(POLICY_CACHE);
+      await cache?.put(POLICY_KEY, new Response(JSON.stringify(foreground), { headers: { 'content-type': 'application/json' } }));
+    } catch {
+      // Best effort: the policy still applies until this worker stops.
+    }
+  };
+
   /**
    * A push payload: JSON `{ id, title, body, url, silent, data, actions, image, icon, badge }`
    * (or `{ notification: {...}, data }`), else the text as `body`.
@@ -119,18 +193,19 @@
     if (p === null || typeof p !== 'object') p = { body: String(p) };
     const n = p.notification && typeof p.notification === 'object' ? { ...p, ...p.notification } : p;
     /** @type {{ action: string, title: string }[]} */
-    const actions = Array.isArray(n.actions)
-      ? n.actions
-          .map((/** @type {any} */ a) => ({ action: str(a?.id) ?? str(a?.action), title: str(a?.label) ?? str(a?.title) }))
-          .filter((/** @type {any} */ a) => a.action && a.title)
-      : [];
+    const actions = [];
+    for (const a of Array.isArray(n.actions) ? n.actions : []) {
+      const action = idOf(a?.id) ?? idOf(a?.action);
+      const title = str(a?.label) ?? str(a?.title);
+      if (action && title && actions.length < MAX_ACTIONS && !actions.some((x) => x.action === action)) actions.push({ action, title });
+    }
     return {
-      id: str(n.id) ?? str(n.tag) ?? `push-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      id: idOf(n.id) ?? idOf(n.tag) ?? `push-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
       title: str(n.title),
       body: str(n.body),
       url: str(n.url),
-      image: str(n.image),
-      icon: str(n.icon),
+      image: mediaUrl(n.image),
+      icon: mediaUrl(n.icon),
       badge: Number.isInteger(n.badge) && n.badge >= 0 ? n.badge : null,
       silent: n.silent === true || str(n.title) === null,
       data: dataEntries(n.data),
@@ -140,9 +215,6 @@
 
   /** Whether a page is visible (the app is in the foreground), as the page host judges it. */
   const pageVisible = async () => (await windows()).some((c) => c.visibilityState === 'visible');
-
-  /** Whether the page's policy hides foreground banners while a page is visible. */
-  const hiddenByForeground = async () => !foreground.showBanner && !foreground.addToList && (await pageVisible());
 
   /** @param {number} count */
   const applyBadge = (count) => {
@@ -156,16 +228,19 @@
     const p = parsePush(event.data);
     const message = { id: p.id, title: p.title, body: p.body, url: p.url, silent: p.silent, data: p.data, receivedUnixMs: Date.now() };
     await broadcast(envelope('push', { message }));
-    if (p.badge !== null) await applyBadge(p.badge);
-    if (p.silent || p.title === null || (await hiddenByForeground())) return;
-    const maxActions = /** @type {{ maxActions?: number }} */ (Notification).maxActions ?? p.actions.length;
+    await restoreForeground();
+    const visible = await pageVisible();
+    // The page's foreground policy applies while a page is visible, as on the page itself.
+    if (p.badge !== null && (foreground.updateBadge || !visible)) await applyBadge(p.badge);
+    if (p.silent || p.title === null || (visible && !foreground.showBanner && !foreground.addToList)) return;
+    const browserMax = typeof Notification === 'undefined' ? undefined : /** @type {{ maxActions?: number }} */ (Notification).maxActions;
     /** @type {NotificationOptions & { actions?: { action: string, title: string }[], image?: string }} */
     const options = {
       body: p.body ?? '',
       tag: p.id,
-      silent: !foreground.playSound && (await pageVisible()),
+      silent: visible && !foreground.playSound,
       data: { nvId: p.id, nvUrl: p.url, nvData: p.data, nvActions: p.actions.map((a) => a.action), nvRemote: true },
-      actions: p.actions.slice(0, maxActions),
+      actions: p.actions.slice(0, browserMax ?? MAX_ACTIONS),
     };
     if (p.image) options.image = p.image;
     if (p.icon) options.icon = p.icon;
@@ -194,8 +269,10 @@
     const scope = sw.registration.scope;
     let href = scope;
     try {
+      // Only same-origin http(s) pages: `blob:` / `data:` URLs can carry a foreign origin's content.
       const resolved = new URL(url ?? scope, scope);
-      if (resolved.origin === new URL(scope).origin) href = resolved.href;
+      const web = resolved.protocol === 'https:' || resolved.protocol === 'http:';
+      if (web && resolved.origin === new URL(scope).origin) href = resolved.href;
     } catch {
       // Keep the scope for unparsable deep links (custom schemes are routed in-app).
     }
@@ -214,6 +291,8 @@
     if (handoff.length >= HANDOFF_CAPACITY) handoff[0]?.release();
     /** @type {() => void} */
     let release = () => {};
+    /** @type {(id: string | null) => void} */
+    let setTarget = () => {};
     const released = new Promise((resolve) => {
       const timer = setTimeout(() => release(), HANDOFF_TTL_MS);
       release = () => {
@@ -223,9 +302,30 @@
         resolve(undefined);
       };
     });
-    const entry = { msg, release };
+    /** @type {Promise<void>} */
+    const targeted = new Promise((resolve) => {
+      setTarget = (id) => {
+        entry.target = id;
+        resolve();
+      };
+    });
+    /** @type {(typeof handoff)[number]} */
+    const entry = { msg, target: undefined, targeted, setTarget, release };
     handoff.push(entry);
-    return released;
+    return { released, setTarget };
+  };
+
+  /**
+   * Hands `source` the clicks meant for it (its own window, or none in particular), after clicks
+   * still focusing / opening a window settle.
+   * @param {Client | null} source
+   */
+  const claim = async (source) => {
+    const pending = handoff.filter((e) => e.target === undefined).map((e) => e.targeted);
+    if (pending.length > 0) await Promise.race([Promise.all(pending), sleep(CLAIM_WAIT_MS)]);
+    const mine = handoff.filter((e) => e.target === null || (source !== null && e.target === source.id));
+    for (const entry of mine) entry.release();
+    source?.postMessage({ nv: CHANNEL, type: 'handoff', items: mine.map((e) => e.msg) });
   };
 
   /** @param {NotificationEvt} event */
@@ -249,8 +349,9 @@
     const held = holdForHandoff(msg);
     // Only the window the click lands in gets it (every tab acting on one tap would repeat it).
     const client = await focusOrOpen(record.url, !background);
+    held.setTarget(client?.id ?? null);
     client?.postMessage(msg);
-    await held;
+    await held.released;
   };
 
   /** @param {NotificationEvt} event */
@@ -281,16 +382,11 @@
     const m = event.data;
     if (!m || m.nv !== CHANNEL) return;
     if (m.type === 'policy' && m.policy && typeof m.policy === 'object') {
-      foreground = {
-        showBanner: m.policy.showBanner !== false,
-        playSound: m.policy.playSound !== false,
-        updateBadge: m.policy.updateBadge !== false,
-        addToList: m.policy.addToList !== false,
-      };
+      foreground = policyOf(m.policy);
+      foregroundFromPage = true;
+      event.waitUntil(persistForeground());
     } else if (m.type === 'claim') {
-      const items = handoff.map((e) => e.msg);
-      for (const entry of [...handoff]) entry.release();
-      event.source?.postMessage({ nv: CHANNEL, type: 'handoff', items });
+      event.waitUntil(claim(event.source));
     } else if (m.type === 'ack') {
       const entry = handoff.find((e) => e.msg.boot === m.boot && e.msg.seq === m.seq);
       entry?.release();

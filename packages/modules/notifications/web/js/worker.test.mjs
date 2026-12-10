@@ -24,7 +24,7 @@ import {
 } from './fixtures.mjs';
 import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
 import { base64UrlToBytes, bytesToBase64Url, decodeVapidKey } from './push.js';
-import { CHANNEL, boundedText } from './sw_bridge.js';
+import { CHANNEL } from './sw_bridge.js';
 
 afterEach(() => {
   mock.timers.reset();
@@ -238,8 +238,10 @@ test('cold launch: a click with no open window opens url and is handed to the ho
   assert.equal(hub.open.size, 2);
 
   // Foreign-origin deep links and custom schemes open the worker scope instead.
-  for (const url of ['https://evil.example/phish', 'myapp://orders/7']) {
+  // Foreign origins, custom schemes, and `blob:` URLs (which can carry another origin) open the scope.
+  for (const url of ['https://evil.example/phish', 'myapp://orders/7', 'blob:https://app.example.test/0b7c', 'data:text/html,x']) {
     env.opened.length = 0;
+    env.windowClients = [];
     const n = { tag: 'x', data: { nvId: 'x', nvUrl: url }, close() {} };
     worker.fire('notificationclick', { notification: n, action: '' });
     await settle();
@@ -330,7 +332,7 @@ test('the page bridge ignores foreign traffic and bounds hostile worker payloads
     boot: 'b',
     seq: 6,
     type: 'push',
-    message: { id: 'big\u0007', title: '€'.repeat(P.maxNotificationTitleBytes), body: 7, data: hugeData, receivedUnixMs: -5 },
+    message: { id: 'big', title: '€'.repeat(P.maxNotificationTitleBytes), body: 7, data: hugeData, receivedUnixMs: -5 },
   });
   send({ nv: CHANNEL, boot: 'b', seq: 6, type: 'push', message: { id: 'dup' } });
   send({ nv: CHANNEL, boot: 'b', seq: 7, type: 'event', record: { kind: 1, id: 'e', actionId: 'a', actionIndex: 99 } });
@@ -345,8 +347,6 @@ test('the page bridge ignores foreign traffic and bounds hostile worker payloads
   assert.equal(msg.data[0].value.length, P.maxNotificationDataValueBytes);
   assert.equal(msg.receivedUnixMs > 0n, true);
   assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null })]);
-  assert.equal(boundedText('\u0001\u0002', 10), null);
-  assert.equal(boundedText('a\tb\nc', 10), 'a\tb\nc');
 });
 
 test('dispose closes the BroadcastChannel and detaches listeners; worker notifications stay', async () => {
@@ -383,7 +383,8 @@ test('base64url and VAPID key decoding reject malformed keys', () => {
   assert.equal(base64UrlToBytes(''), null);
   assert.equal(bytesToBase64Url(new Uint8Array([255, 239, 190]).buffer), '_---');
   assert.equal(bytesToBase64Url(null), null);
-  assert.deepEqual(decodeVapidKey(` ${VAPID} `), VAPID_BYTES);
+  assert.deepEqual(decodeVapidKey(VAPID), VAPID_BYTES);
+  assert.equal(decodeVapidKey(` ${VAPID} `), null);
   assert.equal(decodeVapidKey(bytesToBase64Url(VAPID_BYTES.subarray(0, 64).slice().buffer)), null);
   const wrongPrefix = VAPID_BYTES.slice();
   wrongPrefix[0] = 2;

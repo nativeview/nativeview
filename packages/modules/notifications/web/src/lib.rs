@@ -28,6 +28,7 @@ nativeview_notifications::export_notifications_web_host!(
         "/js/push.js",
         "/js/scheduler.js",
         "/js/sw_bridge.js",
+        "/js/validate.js",
         "/js/nv_notifications_policy.generated.js"
     ]
 );

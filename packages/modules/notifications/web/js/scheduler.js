@@ -9,13 +9,11 @@
  * longer wait re-arms in capped steps until its fire time.
  */
 
-/** @typedef {import('../ts/notifications_hybrid.generated.js')} Gen */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationTrigger} NotificationTrigger */
 /** @typedef {import('../ts/notifications_hybrid.generated.js').PendingNotificationInfo} PendingNotificationInfo */
 
-/** @type {Gen['NotificationTriggerKind']} */
-export const TriggerKind = { Immediate: 0, DelaySeconds: 1, UnixTimestampMs: 2, CalendarDaily: 3, CalendarWeekly: 4 };
+import { TriggerKind, isValidTrigger } from './validate.js';
 
 /** Largest delay `setTimeout` honors (`2^31 - 1` ms). */
 export const MAX_TIMEOUT_MS = 0x7fffffff;
@@ -33,42 +31,30 @@ export function isDeferred(trigger) {
 }
 
 /**
- * Whether a deferred `trigger` is one this scheduler can arm (the shape `NotificationsRules`
- * admits; re-checked so a malformed interval can never spin a zero-delay timer loop).
- * @param {NotificationTrigger} t
- * @returns {boolean}
- */
-export function isValidTrigger(t) {
-  const v = t.valueI64;
-  const clock = t.hour <= 23 && t.minute <= 59;
-  switch (t.kind) {
-    case TriggerKind.DelaySeconds:
-      return v > 0n && (!t.repeats || v >= 60n);
-    case TriggerKind.UnixTimestampMs:
-      return v > 0n && !t.repeats;
-    case TriggerKind.CalendarDaily:
-      return clock;
-    case TriggerKind.CalendarWeekly:
-      return clock && t.weekday >= 1 && t.weekday <= 7;
-    default:
-      return false;
-  }
-}
-
-/**
  * The next local `(hour, minute)` (on ISO `weekday` when non-zero) strictly after `after`.
+ *
+ * On a fall-back day the wall time can occur twice; `setHours` picks the first. A one-shot
+ * (`secondOccurrence`) still fires today at the repeated hour when the first one already passed;
+ * a repeating schedule that fired at the first occurrence moves on to the next day.
  * @param {number} after epoch ms
  * @param {number} hour
  * @param {number} minute
  * @param {number} weekday ISO `1` = Monday .. `7` = Sunday, `0` = any day
+ * @param {boolean} [secondOccurrence]
  * @returns {number}
  */
-export function nextCalendarMs(after, hour, minute, weekday) {
+export function nextCalendarMs(after, hour, minute, weekday, secondOccurrence = false) {
   const d = new Date(after);
   d.setHours(hour, minute, 0, 0);
   for (let i = 0; i < 8; i += 1) {
     const iso = d.getDay() === 0 ? 7 : d.getDay();
-    if (d.getTime() > after && (weekday === 0 || iso === weekday)) return d.getTime();
+    if (weekday === 0 || iso === weekday) {
+      if (d.getTime() > after) return d.getTime();
+      const repeat = new Date(d.getTime() + 3_600_000);
+      if (secondOccurrence && repeat.getTime() > after && repeat.getHours() === hour && repeat.getMinutes() === minute) {
+        return repeat.getTime();
+      }
+    }
     // `setDate` keeps local wall time across DST changes (adding 24h would drift by an hour).
     d.setDate(d.getDate() + 1);
     d.setHours(hour, minute, 0, 0);
@@ -89,9 +75,9 @@ export function firstFireMs(trigger, now) {
     case TriggerKind.UnixTimestampMs:
       return Math.min(Math.max(Number(trigger.valueI64), now), MAX_DATE_MS);
     case TriggerKind.CalendarDaily:
-      return nextCalendarMs(now, trigger.hour, trigger.minute, 0);
+      return nextCalendarMs(now, trigger.hour, trigger.minute, 0, !trigger.repeats);
     case TriggerKind.CalendarWeekly:
-      return nextCalendarMs(now, trigger.hour, trigger.minute, trigger.weekday);
+      return nextCalendarMs(now, trigger.hour, trigger.minute, trigger.weekday, !trigger.repeats);
     default:
       return now;
   }

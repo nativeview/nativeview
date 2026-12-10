@@ -1,0 +1,268 @@
+// @ts-check
+/**
+ * The notification contract at the JS boundary, mirroring `nativeview_notifications::validate`
+ * (`src/validate.rs`) rule for rule: identifiers, single-line / body text, the shared URI policy
+ * (deep links, attachments, Service Worker paths), attachments, actions, data entries, triggers,
+ * and push registration config. Rust validates before a request reaches the host; this module
+ * re-checks direct calls and sanitizes what the Service Worker relays (untrusted push payloads).
+ *
+ * Character classes follow Rust: `char::is_control` (Cc), `char::is_whitespace` (`White_Space`),
+ * Bidi marks / overrides / isolates and line / paragraph separators, and zero-width formatting
+ * characters (rejected in identifiers and URIs, never counted as visible content, but kept in
+ * text, where the joiner forms emoji sequences).
+ */
+
+import { NvNotificationsPolicy } from './nv_notifications_policy.generated.js';
+
+/** @typedef {import('../ts/notifications_hybrid.generated.js')} Gen */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationAttachment} NotificationAttachment */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationAction} NotificationAction */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationDataEntry} NotificationDataEntry */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationRequest} NotificationRequest */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').NotificationTrigger} NotificationTrigger */
+/** @typedef {import('../ts/notifications_hybrid.generated.js').PushRegisterConfig} PushRegisterConfig */
+
+/** @type {Gen['NotificationTriggerKind']} */
+export const TriggerKind = { Immediate: 0, DelaySeconds: 1, UnixTimestampMs: 2, CalendarDaily: 3, CalendarWeekly: 4 };
+
+const ACTION_BUTTON = 0;
+const P = NvNotificationsPolicy;
+
+/** `char::is_control`: C0, DEL, and C1. */
+const CC = '\\u0000-\\u001F\\u007F-\\u009F';
+/** `char::is_whitespace` (Unicode `White_Space`). */
+const WS = '\\t\\n\\u000B\\f\\r \\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000';
+/** Bidi marks / overrides / isolates and line / paragraph separators. */
+const BIDI = '\\u061C\\u200E\\u200F\\u2028-\\u202E\\u2066-\\u2069';
+/** Zero-width and invisible formatting characters. */
+const ZW = '\\u00AD\\u034F\\u180E\\u200B-\\u200D\\u2060\\uFEFF';
+
+const VISIBLE = new RegExp(`[^${CC}${WS}${BIDI}${ZW}]`);
+const IDENTIFIER_BAD = new RegExp(`[${CC}${WS}${BIDI}${ZW}]`);
+const URI_BAD = new RegExp(`[${CC}${BIDI}${ZW}]`);
+const EDGE_WS = new RegExp(`^[${WS}]|[${WS}]$`);
+const LINE_STRIP = new RegExp(`[\\u0000-\\u001F\\u007F-\\u009F${BIDI}]`, 'g');
+const BODY_STRIP = new RegExp(`[\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F${BIDI}]`, 'g');
+const FORBIDDEN_SCHEMES = new Set(['javascript', 'vbscript', 'data']);
+
+const ENCODER = new TextEncoder();
+const DECODER = new TextDecoder();
+
+/** @param {string} s */
+export const utf8Len = (s) => ENCODER.encode(s).byteLength;
+
+/** @param {string} s */
+export const hasVisibleContent = (s) => VISIBLE.test(s);
+
+/**
+ * `validate_identifier_bytes`: non-empty, `<= maxBytes`, no control / whitespace / Bidi /
+ * zero-width characters.
+ * @param {unknown} value
+ * @param {number} maxBytes
+ * @returns {value is string}
+ */
+export function isIdentifier(value, maxBytes) {
+  return typeof value === 'string' && value.length > 0 && utf8Len(value) <= maxBytes && !IDENTIFIER_BAD.test(value);
+}
+
+/**
+ * `is_valid_uri`: non-empty, `<= maxBytes`, no control / Bidi / zero-width characters, no edge
+ * whitespace, no `javascript:` / `vbscript:` / `data:` scheme, and visible content.
+ * @param {unknown} value
+ * @param {number} maxBytes
+ * @returns {value is string}
+ */
+export function isValidUri(value, maxBytes) {
+  if (typeof value !== 'string' || value.length === 0 || utf8Len(value) > maxBytes) return false;
+  if (URI_BAD.test(value) || EDGE_WS.test(value) || !hasVisibleContent(value)) return false;
+  const colon = value.indexOf(':');
+  return colon < 0 || !FORBIDDEN_SCHEMES.has(value.slice(0, colon).toLowerCase());
+}
+
+/**
+ * `NUL`-free and `<= maxBytes` (the rule for free text fields).
+ * @param {string} value
+ * @param {number} maxBytes
+ */
+const isBoundedText = (value, maxBytes) => !value.includes('\u0000') && utf8Len(value) <= maxBytes;
+
+/**
+ * `validate_notification_attachment`: shared URI policy, a `file://` / `asset://` / `https://`
+ * target naming a host (https) or path, and a visible, bounded MIME type.
+ * @param {NotificationAttachment} att
+ */
+export function isValidAttachment(att) {
+  if (!isValidUri(att.uri, P.maxNotificationAttachmentUriBytes)) return false;
+  const prefix = ['file://', 'asset://', 'https://'].find((p) => att.uri.startsWith(p));
+  if (!prefix) return false;
+  const target = att.uri.slice(prefix.length);
+  const named = prefix === 'https://' ? target.split(/[/?#]/, 1)[0] ?? '' : target.replace(/^\/+/, '');
+  if (!hasVisibleContent(named)) return false;
+  const mime = att.mimeType;
+  return mime === null || (mime.length > 0 && utf8Len(mime) <= P.maxNotificationMimeTypeBytes && !URI_BAD.test(mime) && hasVisibleContent(mime));
+}
+
+/**
+ * `validate_notification_action`.
+ * @param {NotificationAction} a
+ */
+export function isValidAction(a) {
+  if (!isIdentifier(a.id, P.maxNotificationActionIdBytes)) return false;
+  if (!isBoundedText(a.label, P.maxNotificationActionLabelBytes) || !hasVisibleContent(a.label)) return false;
+  for (const extra of [a.inputPlaceholder, a.submitLabel]) {
+    if (extra !== null && !isBoundedText(extra, P.maxNotificationActionLabelBytes)) return false;
+  }
+  return a.kind !== ACTION_BUTTON || (a.inputPlaceholder === null && a.submitLabel === null);
+}
+
+/**
+ * `validate_notification_data`.
+ * @param {NotificationDataEntry[]} entries
+ */
+export function isValidData(entries) {
+  return (
+    entries.length <= P.maxNotificationDataEntries &&
+    entries.every((e) => isIdentifier(e.key, P.maxNotificationDataKeyBytes) && isBoundedText(e.value, P.maxNotificationDataValueBytes))
+  );
+}
+
+/** @param {unknown} v */
+const isByte = (v) => Number.isInteger(v) && /** @type {number} */ (v) >= 0;
+
+/**
+ * `validate_notification_trigger` (plus integer checks a JS caller could violate).
+ * @param {NotificationTrigger} t
+ */
+export function isValidTrigger(t) {
+  const v = t.valueI64;
+  if (typeof v !== 'bigint' || !isByte(t.hour) || !isByte(t.minute) || !isByte(t.weekday)) return false;
+  const clock = t.hour <= 23 && t.minute <= 59;
+  switch (t.kind) {
+    case TriggerKind.Immediate:
+      return true;
+    case TriggerKind.DelaySeconds:
+      return v > 0n && (!t.repeats || v >= 60n);
+    case TriggerKind.UnixTimestampMs:
+      return v > 0n && !t.repeats;
+    case TriggerKind.CalendarDaily:
+      return clock;
+    case TriggerKind.CalendarWeekly:
+      return clock && t.weekday >= 1 && t.weekday <= 7;
+    default:
+      return false;
+  }
+}
+
+/**
+ * `validate_notification_request`: the reason `request` is invalid, or `null`.
+ * @param {NotificationRequest} r
+ * @returns {string | null}
+ */
+export function requestError(r) {
+  if (!isIdentifier(r.id, P.maxNotificationIdBytes)) return 'Invalid notification id';
+  if (!isBoundedText(r.title, P.maxNotificationTitleBytes) || !hasVisibleContent(r.title)) return 'Invalid notification title';
+  if (!isBoundedText(r.body, P.maxNotificationBodyBytes)) return 'Invalid notification body';
+  if (r.subtitle !== null && !isBoundedText(r.subtitle, P.maxNotificationSubtitleBytes)) return 'Invalid notification subtitle';
+  if (r.tag !== null && !isIdentifier(r.tag, P.maxNotificationTagBytes)) return 'Invalid notification tag';
+  if (r.channelId !== null && !isIdentifier(r.channelId, P.maxNotificationChannelIdBytes)) return 'Invalid notification channel id';
+  if (r.url !== null && !isValidUri(r.url, P.maxNotificationUrlBytes)) return 'Invalid notification url';
+  if (r.trigger !== null && !isValidTrigger(r.trigger)) return 'Invalid notification trigger';
+  if (r.actions.length > P.maxNotificationActions) return 'Too many notification actions';
+  const ids = new Set();
+  for (const a of r.actions) {
+    if (!isValidAction(a) || ids.has(a.id)) return 'Invalid or duplicate notification action';
+    ids.add(a.id);
+  }
+  if (r.attachments.length > P.maxNotificationAttachments || !r.attachments.every(isValidAttachment)) {
+    return 'Invalid notification attachment';
+  }
+  if (!isValidData(r.data)) return 'Invalid notification data';
+  return null;
+}
+
+/**
+ * `validate_push_register_config`: the reason `config` is invalid, or `null`.
+ * @param {PushRegisterConfig} c
+ * @returns {string | null}
+ */
+export function pushConfigError(c) {
+  const key = c.vapidPublicKey;
+  if (key !== null && (key.length === 0 || utf8Len(key) > P.maxNotificationPushTokenBytes || URI_BAD.test(key) || !hasVisibleContent(key))) {
+    return 'Invalid VAPID public key';
+  }
+  if (c.serviceWorkerPath !== null && !isValidUri(c.serviceWorkerPath, P.maxNotificationUrlBytes)) {
+    return 'Invalid Service Worker path';
+  }
+  return null;
+}
+
+/**
+ * Cuts `s` to at most `maxBytes` UTF-8 bytes without splitting a code point.
+ * @param {string} s
+ * @param {number} maxBytes
+ */
+function truncateUtf8(s, maxBytes) {
+  const bytes = ENCODER.encode(s);
+  return bytes.length <= maxBytes ? s : DECODER.decode(bytes.subarray(0, maxBytes)).replace(/\uFFFD+$/, '');
+}
+
+/**
+ * `sanitize_single_line` + truncation for untrusted text: `null` unless a non-empty string with
+ * visible content remains.
+ * @param {unknown} value
+ * @param {number} maxBytes
+ * @returns {string | null}
+ */
+export function singleLine(value, maxBytes) {
+  if (typeof value !== 'string') return null;
+  const clean = truncateUtf8(value.replace(LINE_STRIP, ''), maxBytes);
+  return hasVisibleContent(clean) ? clean : null;
+}
+
+/**
+ * `sanitize_body` (keeps `\n` / `\t`) + truncation for untrusted text; `null` without content.
+ * @param {unknown} value
+ * @param {number} maxBytes
+ * @returns {string | null}
+ */
+export function bodyText(value, maxBytes) {
+  if (typeof value !== 'string') return null;
+  const clean = truncateUtf8(value.replace(BODY_STRIP, ''), maxBytes);
+  return hasVisibleContent(clean) ? clean : null;
+}
+
+/**
+ * Key-value metadata from an array of `{ key, value }` or a plain object: invalid keys are
+ * skipped, values sanitized and bounded (non-string values JSON-encoded when possible).
+ * @param {unknown} raw
+ * @returns {NotificationDataEntry[]}
+ */
+export function boundedData(raw) {
+  /** @type {[unknown, unknown][]} */
+  let pairs = [];
+  if (Array.isArray(raw)) {
+    pairs = raw.map((e) => (e !== null && typeof e === 'object' ? [e.key, e.value] : [null, null]));
+  } else if (raw !== null && typeof raw === 'object') {
+    pairs = Object.entries(raw);
+  }
+  /** @type {NotificationDataEntry[]} */
+  const out = [];
+  for (const [key, v] of pairs) {
+    if (out.length >= P.maxNotificationDataEntries) break;
+    if (!isIdentifier(key, P.maxNotificationDataKeyBytes)) continue;
+    let text = '';
+    if (typeof v === 'string') text = v;
+    else if (v !== null && v !== undefined) {
+      try {
+        text = JSON.stringify(v) ?? '';
+      } catch {
+        // BigInt and cyclic values have no JSON form.
+      }
+    }
+    out.push({ key, value: bodyText(text, P.maxNotificationDataValueBytes) ?? '' });
+  }
+  return out;
+}
+
+/** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */
+export function nvHostModule() {}

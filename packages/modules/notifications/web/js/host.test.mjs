@@ -249,27 +249,32 @@ test('capabilities without a Service Worker and unsupported operations report ho
   assert.equal(bare.supportsForegroundPolicy, false);
 });
 
-test('in-page delivery maps urgency, image attachments, and never passes actions to new Notification()', () => {
+test('in-page delivery maps urgency, https image attachments, and never passes actions to new Notification()', () => {
   const { created } = installStubNotification('granted');
-  setGlobal('location', { href: 'https://app.example.test/inbox/' });
   const host = makeHost(undefined);
   host.scheduleOrShow(sampleReq('rich', {
     urgency: 2,
     actions: [action('open', 'Open')],
     attachments: [
       { uri: 'file:///tmp/a.png', kind: 0, mimeType: null },
-      { uri: 'clip.mp4', kind: 2, mimeType: null },
-      { uri: 'img/cover.png', kind: 0, mimeType: 'image/png' },
+      { uri: 'https://cdn.example.test/clip.mp4', kind: 2, mimeType: null },
+      { uri: 'https://cdn.example.test/img/cover.png', kind: 0, mimeType: 'image/png' },
     ],
   }));
   const opts = created[0].options;
   assert.equal(opts.requireInteraction, true);
-  assert.equal(opts.image, 'https://app.example.test/inbox/img/cover.png');
+  assert.equal(opts.image, 'https://cdn.example.test/img/cover.png');
   assert.equal(opts.actions, undefined);
   assert.deepEqual(opts.data.nvActions, ['open']);
-  host.scheduleOrShow(sampleReq('plain', { urgency: 0, attachments: [{ uri: 'javascript:alert(1)', kind: 0, mimeType: null }] }));
+  host.scheduleOrShow(sampleReq('native-only', { urgency: 0, attachments: [{ uri: 'asset://cover.png', kind: 0, mimeType: null }] }));
   assert.equal(created[1].options.requireInteraction, false);
-  assert.equal(created[1].options.image, undefined);
+  assert.equal(created[1].options.image, undefined, 'file:// and asset:// images are native-only');
+
+  // Script, data, blob, plain-http, and relative image URIs never reach the browser.
+  for (const uri of ['javascript:alert(1)', 'data:image/png;base64,AAAA', 'blob:https://app.test/u', 'http://cdn.test/a.png', 'img/a.png']) {
+    assert.throws(() => host.scheduleOrShow(sampleReq('bad', { attachments: [{ uri, kind: 0, mimeType: null }] })), hasCode(rt.InvalidArg), uri);
+  }
+  assert.equal(created.length, 2);
 });
 
 test('a throwing Notification constructor without a controlling worker surfaces the error', () => {
@@ -423,6 +428,17 @@ test('calendar triggers compute the next local wall time, including weekdays and
     process.env.TZ = 'Europe/Berlin';
     const before = Date.UTC(2027, 2, 27, 8, 0); // 09:00 CET Saturday
     assert.equal(nextCalendarMs(before, 9, 0, 0), Date.UTC(2027, 2, 28, 7, 0));
+
+    // It falls back on 2026-10-25: 02:30 local happens at 00:30 UTC (CEST) and 01:30 UTC (CET).
+    // A one-shot made between them still fires today at the second 02:30; a repeating one that
+    // fired at the first moves on to tomorrow.
+    const between = Date.UTC(2026, 9, 25, 1, 0);
+    assert.equal(firstFireMs(trigger(3, { hour: 2, minute: 30 }), between), Date.UTC(2026, 9, 25, 1, 30));
+    assert.equal(firstFireMs(trigger(3, { hour: 2, minute: 30, repeats: true }), between), Date.UTC(2026, 9, 26, 1, 30));
+    const firedFirst = Date.UTC(2026, 9, 25, 0, 30);
+    assert.equal(repeatFireMs(trigger(3, { hour: 2, minute: 30, repeats: true }), firedFirst, firedFirst), Date.UTC(2026, 9, 26, 1, 30));
+    // After both occurrences have passed the next day is the answer either way.
+    assert.equal(firstFireMs(trigger(3, { hour: 2, minute: 30 }), Date.UTC(2026, 9, 25, 2, 0)), Date.UTC(2026, 9, 26, 1, 30));
   } finally {
     if (tz === undefined) delete process.env.TZ;
     else process.env.TZ = tz;
