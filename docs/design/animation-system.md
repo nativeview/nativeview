@@ -1,0 +1,290 @@
+# Cross-Platform Animation, Layout Projection & Shared Element System
+
+**Status:** Approved Design (In Progress)
+**Related Docs:** [docs/architecture.md](../architecture.md), [docs/design/composable-gestures.md](./composable-gestures.md), [docs/design/styling-system.md](./styling-system.md)
+**Inspirations & Contrast:** [software-mansion/react-native-reanimated](https://github.com/software-mansion/react-native-reanimated) (v4 CSS + SharedValues + Layout Animations), [motiondivision/motion](https://github.com/motiondivision/motion) (Projection Tree FLIP + Scale Correction + `AnimatePresence` + `MotionValue` + WAAPI hybrid)
+
+---
+
+## 1. Goals, Non-Goals & Core Thesis
+
+### Core Thesis
+
+React Native Reanimated needs a secondary JS VM (`react-native-worklets`) only because RN runs app code on an async JS thread off the UI thread. `native-view-engine` runs native Rust directly on the host's frame tick via zero-allocation `ScenePublishOverrides` (and compiles to native CSS/WAAPI on Web). We therefore combine:
+
+1. **Reanimated 4's Dual-Tier Model**: Zero-boilerplate declarative CSS-like transitions & `@keyframes` for 80% of UI state changes, paired with imperative reactive `MotionValue`s + composable physics modifiers (`with_spring`, `with_decay`, `with_sequence`, `with_repeat`, `interpolate`) for continuous, gesture-driven, and choreographed motion.
+2. **Motion's Layout Projection & Presence Engine**: `Presence` (`Sync` / `Wait` / `PopLayout`) and a FLIP projection engine (`layout`, `layout_position`, `layout_id`) with child inverse-scale and border-radius distortion correction, unified with Shared Element Transitions.
+3. **Pure CSS/WAAPI on Web (Zero WASM `rAF` Tick Loop)**: All Web animations run off-main-thread on the browser compositor via CSS `transition`, `@keyframes`, `@starting-style`, `scroll()`/`view()`, and WAAPI (`Element.animate`). Because `nativeview-physics` solves `SpringState` and `DecayState` in **closed analytical form**, Web compiles spring/decay trajectories directly into WAAPI keyframes/easings and recovers exact mid-flight `(position, velocity)` on interruption from `animation.currentTime` without running any WASM frame loop.
+
+### Goals
+
+1. **Pillar 1 — Unified Declarative Engine & `@keyframes`**: Single zero-alloc channel engine shared by `DeclarativeMotionTickHook` (all native hosts) and `MotionDriver` (Skia — restoring true mid-flight spring velocity preservation); full CSS `@keyframes` (`nv.res.animations`) + Tailwind `animate-{spin,pulse,bounce,ping}`; automatic `@starting-style` mount entry; ergonomic `view!` modifiers.
+2. **Pillar 2 — `Presence`, FLIP Layout & 100%-Correct Shared Element Transitions**: `Presence` lifecycle controller (`Sync`/`Wait`/`PopLayout`), entering/exiting presets (`FadeIn`/`SlideInDown`/`ZoomIn`/custom `Keyframe`), universal FLIP layout animation with child scale-correction, and rock-solid Shared Element Transitions (`layout_id`, `LayoutGroup`, top-layer clip-escape, aspect-ratio/border-radius correction, cross-fade & live-node handoff, 4-axis velocity-preserving interruption, interactive gesture scrubbing).
+3. **Pillar 3 — Zero-Rerender `MotionValue` Graph & Modifiers**: `MotionValue<f32>` (plus color/transform), `use_spring`, `use_derived`, `use_velocity`, `interpolate`/`interpolate_color`, and Reanimated-style modifiers (`with_spring`, `with_timing`, `with_decay`, `with_delay`, `with_sequence`, `with_repeat`, `with_clamp`, `cancel_animation`) writing directly to `ScenePublishOverrides` (native/Skia) or WAAPI/inline style (Web) with zero reactive view re-renders.
+4. **Pillar 4 — Gesture-Driven Physics & Choreography**: Direct bindings from `packages/modules/gestures` (`PanEvent`, `PinchEvent`, `RotateEvent`, `SwipeEvent`, `EdgeSwipeRecognizer`) + `RubberBandSpec`/`DecaySpec`/`SpringSpec` into `MotionValue`s (draggable cards, elastic constraints, snap-point bottom sheets, swipe-to-dismiss, interactive shared-element edge-swipe back), plus `stagger`, parent→child variants, and imperative `Timeline` sequences.
+5. **Strict Engine Invariants**:
+   - Zero core table growth (`[INV:core-tables-minimal-box-set]` stays at 14 tables; all new state lives in `packages/modules/motion`).
+   - Zero backend dependencies on modules (`[INV:module-and-host-boundaries]`).
+   - `CountingAlloc == 0` in steady-state 120 Hz active and idle ticks (`TickDemand::Idle` at 0% CPU when settled).
+   - Full platform parity across Web (Pure CSS/WAAPI), Skia, Apple (AppKit/UIKit/SwiftUI), Android (Views/Compose), Flutter, GTK4, Qt6, and Windows.
+   - First-class `prefers-reduced-motion` across every primitive (transitions, keyframes, presence, FLIP, shared elements, and `MotionValue`s).
+
+### Non-Goals
+
+- Running a WASM `requestAnimationFrame` tick loop on Web.
+- Adding a JS worklet VM or duplicating `packages/modules/gestures` recognition logic.
+- Designer vector playback (`Lottie` / `Rive`) — tracked separately as an opt-in module.
+
+---
+
+## 2. Layer Placement & Architecture Overview
+
+```
+Authoring Surface (packages/modules/motion + view! modifiers + thin Motion/Presence wrappers)
+  ├─ Declarative: TypedStyle/tw! (transition-*, animate-*, starting:*) + .entering()/.exiting()/.layout()/.layout_id()
+  ├─ Imperative/Reactive: MotionValue<f32>, use_motion_value, use_spring, use_derived, with_spring/timing/decay/sequence/repeat
+  └─ Gestures & Choreography: .drag(...) / .bind_pan(...) / Timeline / stagger / LayoutGroup
+         │
+         ▼
+NodeStore Sparse Table `nv.motion` (packages/modules/motion)
+  ├─ transitions:       Res<Transitions>        (existing, 7 words/spec)
+  ├─ scroll_animations: Res<ScrollAnimations>   (existing)
+  ├─ animations:        Res<KeyframesList>      (NEW: declarative @keyframes + play_state/iteration/direction/fill)
+  └─ layout_flags:      MotionLayoutSpec        (NEW: 1-2 words: layout/position/preserve_aspect/layout_id Key64/enter-exit pose)
+         │
+         ├───────────────────────────────────────────────────────────┐
+         ▼                                                           ▼
+Native & Skia Runtime Path (Zero-Alloc 120 Hz)            Web Path (Pure CSS / WAAPI, 0 WASM rAF)
+  Single shared `MotionEngine` core in `nativeview-motion`  `MotionWebSystem` (`packages/modules/motion/web`)
+  ├─ DeclarativeMotionTickHook (all 9 native hosts via      ├─ CSS `transition` + `linear()` springs
+  │   `libnv_motion` + `ScenePublishOverrides`)             ├─ CSS `@keyframes` + `animation:*` + `@starting-style`
+  ├─ MotionDriver (Skia `SkiaFrameHook`, delegates to       ├─ CSS `scroll()` / `view()` timelines
+  │   same `MotionEngine` — zero duplicated physics!)       ├─ WAAPI `Element.animate(...)` for FLIP, Shared Elements,
+  ├─ MotionValueArena (direct `ScenePublishOverrides`,      │   Presence exits, and `MotionValue` springs/decays
+  │   0 reactive re-renders)                                ├─ Analytical mid-flight interruption via `anim.currentTime`
+  └─ ProjectionEngine (pre/post `LaidOutScene` rects,       ├─ Top-layer `popover="manual"` / fixed flight container
+      4-axis springs, child scale-correction,               │   (or optional `document.startViewTransition`)
+      `OVERRIDE_TOP_LAYER_PROMOTE` clip-escape)             └─ Event-driven `animation.finished` / `transitionend`
+```
+
+### Crate & Seam Ownership
+
+| Crate | Change | Invariants Preserved |
+| :--- | :--- | :--- |
+| `packages/core/physics` | Add analytical `SpringState::eval_at(spec, t_s) -> (value, velocity)` and `DecayState::eval_at(spec, t_s) -> (value, velocity)` + `sample_waapi_stops(...)` helper (pure `f64`, 0-alloc stack/sink output) + 4-axis `FlipFlight4D` (replacing 1D-only `HeroFlight` limits while keeping `HeroRect`/`FlipTransform`). | Zero deps, `wasm32`-clean, 0-alloc. |
+| `packages/core/abi` + `packages/core/engine` | Add `OVERRIDE_TOP_LAYER_PROMOTE` (1 bit in `NodePublishOverride::mask`) + optional `OVERRIDE_CLIP_RECT` (4 `f32` inset clip for `ClipMorph` aspect-safe image/video shared transitions). | `NvEvent == 64 B`, zero new `NvRuntimeApi` entries, additive mask bits. |
+| `packages/core/runtime` + `packages/core/compositor` | Honor `OVERRIDE_TOP_LAYER_PROMOTE` by shadowing `top_layer_states[idx] = NV_TOP_LAYER_STATE_HOISTED` in published `NvSceneView` / `CompositorScene` without touching layout. | Zero host-language changes across Apple/Android/Flutter/GTK/Qt/Windows — all hosts already read `top_layer_states`. |
+| `packages/core/style-syntax` + `packages/core/style` | Add `animate-{none,spin,pulse,bounce,ping}`, `animate-[...]`, and `MotionStyleSpec` fields for named keyframe presets & exit poses. | Zero dependency from `style` to `motion` (uses existing `StyleExtension` hook). |
+| `packages/core/view` | Add lightweight lifecycle hook for `Presence` (deferred scope/region disposal until async/event completion callback fires) and `Modifier` ergonomics. | Zero dependency from `view` to `motion`. |
+| `packages/modules/motion` | Unified `MotionEngine` core, `Keyframes`/`AnimationSpec`, `ProjectionEngine` (FLIP + Shared Element Transitions + scale correction), `MotionValue` arena + modifiers (`with_*`, `interpolate`), `view` module (`Presence`, `Motion`, `LayoutGroup`, `NodeMotionExt`), `Timeline`/`stagger`, gesture bridges. | Standalone module; `CountingAlloc == 0` in steady state. |
+| `packages/modules/motion/skia` | Thin adapter delegating directly to `nativeview_motion::MotionEngine` (removes duplicated `TimedTransition`-only visual/transform state machine). | Fixes Skia velocity-preserving spring retargeting & cuts code duplication. |
+| `packages/modules/motion/web` | Pure CSS/WAAPI engine: `@keyframes`, `@starting-style`, WAAPI FLIP + child inverse-scale + border-radius correction, WAAPI `MotionValue` compiler + `currentTime` analytical interruption, `Presence` `Animation.finished` completion wiring, Shared Element flight layer. | Zero WASM `rAF` tick loop; zero idle DOM listeners. |
+| `packages/framework/router` | Rebase `Hero` / `HeroRegistry` onto `nativeview-motion`'s universal `layout_id` / `ProjectionEngine` (eliminating duplicate signal-driven hero loop while preserving route-stack ownership & swipe-back scrubbing). | Single source of truth for shared elements everywhere. |
+
+---
+
+## 3. Pillar 1 — Unified Declarative Engine & `@keyframes`
+
+### 3.1 Unifying `MotionDriver` (Skia) and `DeclarativeMotionTickHook` (Native Hosts)
+
+Today [`MotionDriver`](file:///Users/user/Developer/Developer/respond/native-view-engine/packages/modules/motion/skia/src/lib.rs) reimplements visual/transform transitions using `TimedTransition` (dropping live spring velocity on interruption) while [`DeclarativeMotionTickHook`](file:///Users/user/Developer/Developer/respond/native-view-engine/packages/modules/motion/src/declarative/mod.rs) implements real `SpringState` channels.
+
+- Extract a backend-agnostic `MotionEngine` struct inside `packages/modules/motion/src/engine/` operating over `MotionSource` (reading `NodeStore` directly or via C-ABI view) and emitting `ScenePublishOverrides` / per-node overrides.
+- Both `DeclarativeMotionTickHook` and `MotionDriver` become thin ~100-line adapters over `MotionEngine`.
+- Result: 100% identical spring physics, velocity-preserving interruption, `@keyframes`, `@starting-style`, scroll-driven animations, FLIP layout, and Shared Elements across Skia and all 9 native hosts.
+
+### 3.2 Declarative `@keyframes` (`nv.res.animations`)
+
+Extend sparse `nv.motion` with `animations: Res<Animations>` (`FlatResource`, validated word slice):
+
+```rust
+pub struct AnimationSpec {
+    pub id: Key64,                    // content/name hash (used to detect restart vs unchanged)
+    pub duration_ms: DurationMs,
+    pub delay_ms: DurationMs,
+    pub default_easing: EasingCurve,
+    pub iteration_count: IterationCount, // Finite(f32) | Infinite
+    pub direction: AnimationDirection,   // Normal | Reverse | Alternate | AlternateReverse
+    pub fill_mode: AnimationFillMode,    // None | Forwards | Backwards | Both
+    pub play_state: AnimationPlayState,  // Running | Paused
+    pub reduced_motion: ReducedMotionBehavior, // InstantEnd | Pause | FadeOnly | Keep
+    pub keyframes: Arc<[KeyframeStep]>,  // sorted offsets 0.0..=1.0, per-step optional easing + channel values
+}
+```
+
+Animatable keyframe channels: `opacity`, `background`, `border_color`, `text_color`, `border_radius`, `translate_x`, `translate_y`, `scale_x`, `scale_y`, `rotate_deg`.
+
+- **Built-in presets & `tw!` classes**: `animate-spin`, `animate-pulse`, `animate-bounce`, `animate-ping`, `animate-none`.
+- **Web compilation**: Content-addressed `@keyframes nv-kf-<8hex> { ... }` + `.nv-a-<8hex> { animation: ... }` in `MotionWebSystem`, deduplicated by resource words, with `@media (prefers-reduced-motion:reduce)` handling. Zero JS!
+- **Native/Skia execution**: Evaluated inside `MotionEngine::tick` with zero heap allocations; `Paused` and settled `Forwards` animations report `TickDemand::Idle` while retaining their held override.
+
+### 3.3 Automatic `@starting-style` Mount Entry
+
+- When a node carrying `starting:*` (`MotionStyleSpec::has_starting_pose()`) is newly created:
+  - **Web**: `MotionWebSystem` emits a native CSS `@starting-style { .nv-ss-<hash> { opacity: ...; transform: ...; } }` rule — zero JS!
+  - **Native/Skia**: `MotionEngine::on_commit` detects newly created nodes with a starting pose on `nv.motion` and seeds their initial channel state on frame 0 (before first publish — zero flash!), transitioning immediately to the authored target using the node's `TransitionSpec`.
+
+---
+
+## 4. Pillar 2 — `Presence`, Universal FLIP Layout & 100%-Correct Shared Element Transitions
+
+### 4.1 `Presence` (`AnimatePresence`) Lifecycle
+
+`view!` control flow (`Show`, `Match`, `ForKeyed`) currently disposes child scopes synchronously (`cx.dispose_scope(old)`). To support exit animations cleanly without bloating core `Show`/`For`:
+
+- Add a thin `Presence` primitive (`Presence::show`, `Presence::match_key`, `Presence::for_keyed`) with 3 modes:
+  1. **`PresenceMode::Sync`** (default): Exiting and entering children animate simultaneously.
+  2. **`PresenceMode::Wait`**: Holds mounting the incoming child until every exiting child completes its exit animation.
+  3. **`PresenceMode::PopLayout`**: Immediately marks exiting children out-of-flow (anchoring them at their exact pre-exit viewport rect via `OVERRIDE_RECT` / Web `position: absolute` at their snapshot rect) so siblings reflow immediately with FLIP while the exiting node animates out!
+- **Exit Completion Signaling**:
+  - **Native/Skia**: `MotionEngine` tracks exit animations per `NodeId` and invokes a single zero-alloc completion callback when all exit channels settle (or immediately on `prefers-reduced-motion` / cancellation / re-enter!).
+  - **Web (Zero `rAF`)**: `MotionWebSystem` runs the exit WAAPI animation (`element.animate(...)`) or listens to `transitionend`/`animationend`, resolving the presence cleanup callback on `animation.finished` (with a safety timeout equal to `duration + delay + 50ms` so hidden/detached tabs never leak exiting nodes!).
+- **Re-entry Interruption**: If `when` flips `true → false → true` mid-exit, `Presence` cancels the pending removal and smoothly reverses the in-flight spring/WAAPI animation back to the entered state with preserved velocity (never destroys and recreates state!).
+- **Typed Entering / Exiting Presets**: `FadeIn`/`FadeOut`, `SlideInUp`/`Down`/`Left`/`Right`, `ZoomIn`/`ZoomOut`, `ScaleIn`/`ScaleOut`, plus builder chaining (`.duration(250)`, `.spring(SpringSpec::snappy())`, `.delay(50)`) and custom `Keyframe` sequences.
+
+### 4.2 Universal FLIP Layout Engine (`layout`, `layout_position`, `layout_id`)
+
+Unlike existing `anchor-fill` rect glide (which mutates `OVERRIDE_RECT` and only works for anchored nodes), general layout animation animates **any** flexbox/grid item when its box moves or resizes (list insert/remove/reorder, accordion expand, sidebar toggle, responsive wrap) via GPU compositor transforms:
+
+- **Opt-in Modes (`LayoutAnimMode`)**:
+  - `LayoutAnimMode::Bounds` (`layout`): Animates position AND size via `translate + scale`, with automatic **child scale-distortion correction** and **border-radius correction**.
+  - `LayoutAnimMode::Position` (`layout_position`): Animates position only (`translate`), snapping size immediately (ideal for containers with reflowing text or variable-aspect children).
+  - `LayoutAnimMode::PreserveAspect` (`layout_preserve_aspect`): Automatically receives inverse scale `(1/sx, 1/sy)` relative to any animating `Bounds` ancestor so text, icons, and avatars stay crisp and undistorted!
+- **Border-Radius Distortion Compensation**:
+  - When a box of target size `(tw, th)` and radius `r` is rendered with FLIP scale `(sx, sy)`, naive scaling turns circular corners into ellipses `(r*sx, r*sy)`.
+  - We compute compensated radius (`r_eff = r / sx.min(sy)` for uniform radius, and elliptical `(r / sx, r / sy)` on Web via WAAPI `borderRadius: "${rx}px / ${ry}px"` and Skia/native once per-axis radii land), plus interpolate between source `r_from` and target `r_to`!
+
+### 4.3 Shared Element Transitions (`layout_id`) — All 12 Edge Cases Solved
+
+Shared Element Transitions are notoriously fragile because naive implementations break as soon as real app layouts appear. Every one of the 12 classic failure modes is addressed by design:
+
+| # | Failure Mode | Exact Architectural Solution |
+| :-: | :--- | :--- |
+| **1** | **Ancestor clipping & z-order** (source inside `overflow: scroll/hidden` list, destination in modal/detail; flying card clips or slides behind header/tab bar) | **Native/Skia**: Publish-time `OVERRIDE_TOP_LAYER_PROMOTE` shadows `top_layer_states[id] = NV_TOP_LAYER_STATE_HOISTED` during active flight — zero reparenting, zero layout change, works automatically on all 9 native hosts + Skia. **Web**: Promotes flying element into top layer (`popover="manual"` + `showPopover()` or fixed viewport flight portal) during active WAAPI flight, restoring seamlessly on `animation.finished`. |
+| **2** | **Aspect-ratio mismatch & child text/image stretching** (`80×80` thumbnail → `360×200` banner) | Three explicit `SharedContentMode`s: (a) `ScaleCorrect` (default: GPU FLIP + automatic inverse-scale on `PreserveAspect`/text descendants + border-radius compensation), (b) `ClipMorph` (lays out media/image at target aspect, animates `OVERRIDE_CLIP_RECT` / CSS `clip-path: inset(...) round ...` so photos/videos NEVER stretch), (c) `LiveTransfer` (reparents/moves one live node such as `<VideoPlayer>` or `<CameraPreview>` with zero frame drops). |
+| **3** | **Coordinate-space mismatch** (different scroll containers, nested ancestor transforms, sticky/fixed/modal overlays, RTL, HiDPI) | Every snapshot records **canonical viewport coordinates** including full ancestor scroll + ancestor 2D transform matrix + overlay origin. Local FLIP transform is computed by multiplying by the **inverse of the destination's ancestor transform matrix**, never raw `(x, y)` subtraction. |
+| **4** | **Live scroll while mid-flight** (user scrolls list while element is flying) | Generalize `NV_LAYOUT_FLAG_SCROLL_ONLY` synchronous `shift_by(dx, dy)` to all active FLIP & shared-element flights so moving scroll containers carry active flights smoothly without restarting springs. |
+| **5** | **Mid-flight interruption & 3-way retargeting** (tap card A → mid-flight tap Back or tap card C) | Flights use **4 independent velocity-preserving `SpringState`s** `(cx, cy, width, height)` (not a 1D `0..1` scalar!), so mid-flight retargeting to a third location curves smoothly in 2D preserving exact `(vx, vy, vw, vh)`. On Web (zero `rAF`), read `animation.currentTime` → evaluate closed-form `SpringState::eval_at(t)` → recover exact `(pos, vel)` → launch replacement WAAPI animation! |
+| **6** | **Interactive gesture scrubbing** (iOS/Android swipe-back dragging shared element + free 2D drag offset) | First-class `ScrubState { progress, drag_offset: (dx, dy) }` driven directly by `EdgeSwipeRecognizer` / `PanEvent`. On release, `release(vx, vy, commit)` seeds the 4-axis springs with exact finger velocity. On Web, `pointermove` scrubs `animation.currentTime` directly (zero `rAF`), and `pointerup` launches velocity-seeded analytical WAAPI keyframes. |
+| **7** | **Source + Target content divergence** (compact card → rich hero banner) | Support both **`Morph`** (target only, source hidden) and **`CrossFade`** (source kept alive in `Presence`/route stack, both source & target fly along the exact same synchronized 4-axis trajectory with alpha-compensated cross-fade `opacity_src` ↔ `opacity_dst` so combined opacity never dips to 0.5). |
+| **8** | **Duplicate IDs across sibling widgets** (two independent tab bars both using `"active-pill"`) | `LayoutGroup(id)` reactive context namespaces every descendant `layout_id` into `Key64::combine(group_key, local_key)`. Ownership stack ensures stacked routes (where previous screen stays mounted underneath) automatically hide covered owners (`opacity: 0`) and restore return flights on pop. |
+| **9** | **Mount/unmount ordering & async Suspense mounts** | Two-phase commit matching: departing shared elements snapshot into a bounded LRU slab (`departed_ttl_ms`, default 150 ms for async routes; instant same-frame match for sync swaps), and matching runs post-layout (`on_layout`) so mount-before-unmount and unmount-before-mount behave identically. Unmatched mounts gracefully run their `entering` preset instead of flying from `(0, 0, 0, 0)`. |
+| **10** | **First-frame flash (16 ms jump)** | **Native/Skia**: `on_layout` computes and seeds frame-0 FLIP overrides synchronously *before* `publish_scene` / `sync_commit`. **Web**: `MotionWebSystem` captures pre-commit `getBoundingClientRect()` snapshots, commits DOM, measures post-commit rects synchronously, and calls `element.animate(...)` before browser paint. Guaranteed 0-frame flash. |
+| **11** | **Window resize / rotation / content reflow mid-flight** | If destination canonical rect changes while a flight is active, `on_layout` smoothly retargets the 4-axis springs to the new rect without resetting velocity or snapping. |
+| **12** | **Hit-testing, focus, a11y & reduced motion** | Active overrides flow through `ScenePublishOverrides` so hit-testing tracks the live flying element; exiting/cross-fading ghosts are automatically `pointer-events: none` + `aria-hidden`. Under `prefers-reduced-motion`, shared flights degrade to instant snap or subtle 120 ms zero-movement cross-fade (`ReducedMotionSharedMode`). |
+
+---
+
+## 5. Pillar 3 — Zero-Rerender `MotionValue` Graph & Modifiers
+
+### 5.1 Rust API (Reanimated + Motion Ergonomics)
+
+```rust
+let x = use_motion_value(0.0);
+let scale = use_derived(move || interpolate(x.get(), &[-150.0, 0.0, 150.0], &[0.85, 1.0, 0.85], Clamp));
+let bg = use_derived(move || interpolate_color(x.get(), &[-150.0, 0.0, 150.0], &[RED, SURFACE, GREEN]));
+let smooth_x = use_spring(x, SpringSpec::snappy());
+
+// Imperative physics & composable modifiers (Reanimated-style):
+x.animate(with_spring(0.0, SpringSpec::bouncy()).with_velocity(vx));
+x.animate(with_sequence([
+    with_timing(20.0, 120, EasingCurve::EaseOut),
+    with_delay(80, with_spring(0.0, SpringSpec::snappy())),
+]));
+x.animate(with_repeat(with_timing(360.0, 1000, EasingCurve::Linear), Repeat::Infinite, false));
+x.animate(with_decay(DecaySpec::apple(), vx).clamp(-300.0, 300.0));
+x.cancel();
+```
+
+### 5.2 Zero-Rerender Execution Architecture
+
+- **Native & Skia**:
+  - `MotionValue<T>` is a `Copy` handle (`MotionValueId(u32)`) into a flat, dense `MotionValueArena` hosted inside `MotionEngine`.
+  - Binding `.motion_x(x)`, `.motion_scale(scale)`, `.motion_opacity(op)`, `.motion_bg(bg)` registers a zero-alloc `(NodeId, Channel, MotionValueId)` binding in `MotionEngine`.
+  - Every frame, `MotionEngine` advances active tracks (springs, decays, timings, sequences, repeats) in topological order of derived DAG edges and writes directly into `ScenePublishOverrides` — **zero reactive `Signal` notifications, zero component re-renders, zero `NodeStore` commits, zero heap allocations**.
+  - Reading `x.get()` inside a normal reactive effect is still supported (opt-in throttled/on-settle bridge), while compositor bindings stay 100% off the reactive graph.
+
+- **Web (Pure CSS/WAAPI — Zero WASM `rAF` Loop!)**:
+  - **Direct synchronous updates** (e.g., `x.set(dx)` inside `on_pan`): immediately patches the bound DOM element's inline transform/opacity/color (coalesced per event, zero `rAF` loop).
+  - **Animated updates** (`with_spring`, `with_timing`, `with_decay`, `with_sequence`, `with_repeat`):
+    - Compiles the exact analytical trajectory (plus any downstream `interpolate` / `interpolate_color` derived bindings!) into a bounded array of WAAPI `Keyframe`s (typically 24–64 stops via `SpringState::eval_at` / `DecayState::eval_at`) and launches `element.animate(keyframes, options)` on the browser compositor thread!
+    - **Analytical Interruption**: Each active Web binding stores `(ActiveTrackSpec, start_time_ms, web_sys::Animation)`. If interrupted mid-flight (`x.set(...)` or `x.animate(new_target)`), we read `t = animation.current_time()`, evaluate the exact closed-form `(value, velocity) = track.eval_at(t)` in Rust, cancel the old WAAPI animation, and immediately either apply the live drag value or launch the next velocity-seeded WAAPI animation!
+    - **Velocity tracking (`use_velocity`)**: Computed analytically from `track.eval_at(t).1` during WAAPI playback and via `VelocityTracker` during pointer drags — zero `rAF` loop needed!
+
+---
+
+## 6. Pillar 4 — Gesture-Driven Physics & Choreography
+
+### 6.1 Gesture Integration (Composing with `docs/design/composable-gestures.md`)
+
+Because `packages/modules/gestures` delivers zero-alloc `PanEvent`, `PinchEvent`, `RotateEvent`, `SwipeEvent`, and `EdgeSwipeRecognizer` events with exact `(translation, delta, velocity)`:
+
+- **Declarative `.drag(...)` modifier** on any `Node`:
+  - `DragConfig`: axis (`X` | `Y` | `Both`), `constraints: DragBounds` (pixel bounds or parent-relative), `elastic: f32` (backed by `RubberBandSpec`), `momentum: Option<DecaySpec>`, `snap_points: &[f32]` (projects stopping position via `DecaySpec::projected_distance(v)` and launches a velocity-preserving `SpringSpec` to the nearest snap point!), `bind_x: MotionValue<f32>`, `bind_y: MotionValue<f32>`.
+  - Unlocks iOS-grade **bottom sheets with detents**, **swipe-to-delete list rows**, **Tinder/card stacks**, **draggable drawers**, and **pinch/pan/rotate photo viewers** in ~10 lines of Rust!
+- **Interactive Shared-Element Back Scrubbing**:
+  - Connects `EdgeSwipeRecognizer` directly to `SharedElementFlight::scrub(progress, (dx, dy))` and `release(vx, vy, should_pop)`.
+
+### 6.2 Choreography (`Timeline`, `stagger`, Variants)
+
+- **`stagger(delay_ms, StaggerFrom::First | Last | Center | Index(i))`**: Computes per-child delay offsets for list entrances and transitions.
+- **`Timeline`**: Imperative multi-target orchestration (`timeline.to(node_a, ...).with(node_b, ...).then(node_c, ...).play()`), running on `MotionEngine` (native/Skia) or synchronized WAAPI `startTime` (Web).
+- **Thin `Motion` & `Presence` View Wrappers**: Built directly over the modifier primitives (`NodeMotionExt`):
+
+```rust
+// Style-first + composable modifiers (zero wrapper nodes):
+view! {
+    Node(style: tw!("rounded-xl bg-surface transition-all spring-snappy starting:opacity-0 starting:scale-95"))
+        .layout()
+        .layout_id("card-hero")
+        .entering(FadeIn::new().spring(SpringSpec::snappy()))
+        .exiting(FadeOut::new().duration_ms(160))
+        .motion_x(drag_x)
+}
+
+// Thin Presence + LayoutGroup wrappers for conditional/keyed choreography:
+view! {
+    LayoutGroup("gallery") {
+        Presence(mode: PresenceMode::PopLayout) {
+            Show(when: is_open) {
+                DetailCard() // contains .layout_id("photo-42")
+            }
+        }
+    }
+}
+```
+
+---
+
+## 7. Incremental Implementation Roadmap & Verification Plan
+
+Each pillar ships as small, independently landable, verified slices:
+
+### Pillar 1 — Unified Engine, `@keyframes` & `@starting-style`
+- **Slice 1A**: Extract shared `MotionEngine` from `DeclarativeMotionTickHook`; rebase `nativeview-motion-skia::MotionDriver` onto `MotionEngine` (fixing Skia mid-flight spring velocity preservation + `CountingAlloc == 0` guard).
+- **Slice 1B**: Add `Keyframes` / `AnimationSpec` (`nv.res.animations`), `tw!` `animate-{spin,pulse,bounce,ping}`, `MotionEngine` keyframe stepping, and Web `@keyframes` compilation.
+- **Slice 1C**: Automatic `@starting-style` (Web CSS + Native/Skia frame-0 entry), `NodeMotionExt` modifiers, and live visual verification across Skia + Web Chrome CDP + macOS/iOS/Android/Flutter.
+
+### Pillar 2 — `Presence`, Universal FLIP & 100%-Correct Shared Element Transitions
+- **Slice 2A**: `Presence` (`Sync` / `Wait` / `PopLayout`) + re-entry interruption + entering/exiting presets (`Fade`, `Slide`, `Zoom`, custom `Keyframe`) on Native/Skia & Web WAAPI `animation.finished`.
+- **Slice 2B**: `OVERRIDE_TOP_LAYER_PROMOTE` & `OVERRIDE_CLIP_RECT` in core `abi`/`engine`/`runtime`/`compositor` + universal FLIP `ProjectionEngine` (`layout`, `layout_position`, `PreserveAspect` inverse-scale, border-radius compensation, scroll-delta shifting) + Web WAAPI FLIP.
+- **Slice 2C**: Full Shared Element Transitions (`layout_id`, `LayoutGroup`, 4-axis `FlipFlight4D` springs, `Morph` / `CrossFade` / `ClipMorph` / `LiveTransfer`, two-phase commit + async TTL matching, interactive scrubbing, mid-flight 3-way interruption, Web WAAPI top-layer flight + `currentTime` velocity recovery) + rebase `nativeview-router::Hero` onto `ProjectionEngine`.
+- **Slice 2D**: Comprehensive 12-edge-case automated + live OS visual/interactive showcase (grid→detail card with clipping scroll container, rapid mid-flight reversal, 3-way tab-pill interruption, aspect-mismatched photo morph, swipe-back scrubbing) verified across Web Chrome CDP, Skia, macOS/iOS Simulator, Android Emulator, and Flutter.
+
+### Pillar 3 — Zero-Rerender `MotionValue` Graph & Modifiers
+- **Slice 3A**: Analytical `SpringState::eval_at` & `DecayState::eval_at` + WAAPI stop sampler in `nativeview-physics`.
+- **Slice 3B**: `MotionValue<T>`, `MotionValueArena`, `use_motion_value`, `use_spring`, `use_derived`, `use_velocity`, `interpolate`/`interpolate_color`, and `with_spring`/`with_timing`/`with_decay`/`with_delay`/`with_sequence`/`with_repeat`/`with_clamp` on Native/Skia (0-alloc `CountingAlloc == 0`).
+- **Slice 3C**: Pure-WAAPI Web `MotionValue` compiler + `currentTime` analytical interruption + live Chrome CDP verification proving 0 WASM `rAF` frames during active spring/decay playback.
+
+### Pillar 4 — Gesture-Driven Physics & Choreography
+- **Slice 4A**: `.drag(...)` modifier wiring `packages/modules/gestures` (`Pan`/`Pinch`/`Rotate`/`Swipe`/`EdgeSwipe`) + `RubberBandSpec` + `DecaySpec` snap-point projection into `MotionValue`s and Shared Element scrubbing.
+- **Slice 4B**: `Timeline`, `stagger`, thin `Motion(...)` wrapper component, updated Kitchen Sink & `packages/modules/motion/example` full showcase across all platforms, and benchmarks (120 Hz active node scaling, 0-alloc guards, Web WAAPI compile latency).
+
+---
+
+## 8. Mechanical Invariants to Add
+
+- `[INV:motion-single-engine]`: `nativeview-motion-skia` delegates declarative/keyframe/FLIP channel evaluation to `nativeview-motion`'s shared engine (no second physics/transition state machine).
+- `[INV:motion-web-zero-raf]`: `packages/modules/motion/web` contains zero `request_animation_frame` calls (pure CSS/WAAPI + event-driven completion only).
+- `[INV:motion-zero-alloc-120hz]`: `CountingAlloc == 0` verified across steady-state active transitions, keyframes, FLIP layout, shared-element flights, and `MotionValue` ticks (and `TickDemand::Idle` once settled).
+- `[INV:shared-element-zero-flash]`: Frame-0 publish immediately after `layout_id` swap emits the exact inverted source geometry before first paint on both native/Skia and Web.
