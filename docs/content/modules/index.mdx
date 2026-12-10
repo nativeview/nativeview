@@ -1,6 +1,6 @@
 ---
 title: "Modules"
-description: "Opt-in capability modules for Native View Engine covering camera, notifications, media, graphics, UI controls, OS services, and web interop."
+description: "Opt-in capability modules for Native View Engine covering UI controls, media and graphics, device and OS services, data persistence, layout and motion, and web interop."
 order: 0
 ---
 
@@ -8,27 +8,317 @@ order: 0
 
 Platform capabilities in Native View Engine live as opt-in crates under `packages/modules/<name>/`. Each module's documentation is stored alongside its source in `packages/modules/<name>/docs/` and compiled into this site.
 
-## Available Modules
+## UI Controls & Inputs
+
+<Cards cols={2}>
+  <Card
+    title="Button & Pressable (nativeview-button)"
+    href="/modules/button"
+    description="Cross-platform native button and unstyled pressable primitives with interaction states and accessibility semantics."
+  />
+  <Card
+    title="Checkbox (nativeview-checkbox)"
+    href="/modules/checkbox"
+    description="Tri-state native checkbox supporting unchecked, checked, and indeterminate states with intrinsic layout measurement."
+  />
+  <Card
+    title="Toggle (nativeview-toggle)"
+    href="/modules/toggle"
+    description="Semantic switch and toggle control backed by native OS widgets, accessibility semantics, and headless testing."
+  />
+  <Card
+    title="Slider (nativeview-slider)"
+    href="/modules/slider"
+    description="Continuous and stepped native range sliders with bounded value math and opt-in layout measurement."
+  />
+  <Card
+    title="Stepper (nativeview-stepper)"
+    href="/modules/stepper"
+    description="Numeric stepper control with bounded or wrapping step math, RTL keyboard navigation, and intrinsic layout measurement."
+  />
+  <Card
+    title="Select (nativeview-select)"
+    href="/modules/select"
+    description="Native dropdown and select picker with flat option lists, placeholder text, disabled items, and accent tinting."
+  />
+  <Card
+    title="Segmented Control (nativeview-segmented-control)"
+    href="/modules/segmented-control"
+    description="Native segmented control supporting controlled selection, RTL keyboard navigation, and cross-platform host rendering."
+  />
+  <Card
+    title="Text Input (nativeview-text-input)"
+    href="/modules/text-input"
+    description="Single-line and multi-line text input with password masking, keyboard and autofill hints, IME composition, and inline styled spans."
+  />
+  <Card
+    title="Color Picker (nativeview-color-picker)"
+    href="/modules/color-picker"
+    description="Native color picker with RGBA8888 color values, alpha channel support, hex formatting, and layout measurement."
+  />
+  <Card
+    title="Date Picker (nativeview-date-picker)"
+    href="/modules/date-picker"
+    description="Native date picker with Gregorian civil date math, ISO-8601 formatting and parsing, and bounds clamping."
+  />
+  <Card
+    title="Time Picker (nativeview-time-picker)"
+    href="/modules/time-picker"
+    description="Native wall-clock time picker supporting 12-hour and 24-hour display, step intervals, and min/max bounds."
+  />
+  <Card
+    title="Progress (nativeview-progress)"
+    href="/modules/progress"
+    description="Determinate, indeterminate, and wall-clock timer progress indicators with native host controls and accessibility semantics."
+  />
+  <Card
+    title="Gauge (nativeview-gauge)"
+    href="/modules/gauge"
+    description="Circular ring and linear bar gauge primitives with range normalization and threshold tinting."
+  />
+  <Card
+    title="DateText (nativeview-date-text)"
+    href="/modules/date-text"
+    description="Live countdown, timer, relative-time, and UTC date/time text nodes with boundary-exact ticking."
+  />
+</Cards>
+
+## Media & Graphics
 
 <Cards cols={2}>
   <Card
     title="Camera (nativeview-camera)"
     href="/modules/camera"
-    description="Live camera preview, photo capture (JPEG, HEIF, RAW, ProRAW), snapshots, video recording, optical and manual 3A controls, OS video effects, frame processing, and headless testing."
+    description="Live camera preview, photo capture, snapshots, video recording, manual exposure and white balance, OS video effects, and frame processing."
   />
   <Card
     title="Media Picker (nativeview-media-picker)"
     href="/modules/media-picker"
-    description="Zero-permission photo and video picking, OS camera capture sheets, embedded inline photo grids on iOS 17+ and Android 14+/15+, progressive CameraPreview upgrade, and MemoryMediaPicker testing."
+    description="Zero-permission photo and video picking, OS camera capture sheets, and embedded inline photo grids across platforms."
   />
+  <Card
+    title="Video (nativeview-video)"
+    href="/modules/video"
+    description="Cross-platform video playback with session lifecycle, seeking, playback rate, audio controls, and push events."
+  />
+  <Card
+    title="Image (nativeview-image)"
+    href="/modules/image"
+    description="Cross-platform image decoding, rendering, quantized LRU caching, fit and sampling layout, and on-disk HTTP caching."
+  />
+  <Card
+    title="Media Fit (nativeview-media-fit)"
+    href="/modules/media-fit"
+    description="Aspect-preserving image and video placement, texture downscaling, and resampling filter math shared across hosts."
+  />
+  <Card
+    title="SVG (nativeview-svg)"
+    href="/modules/svg"
+    description="Vector SVG rendering with compile-time baking, runtime parsing, currentColor tinting, gradients, clips, filters, and RTL mirroring."
+  />
+  <Card
+    title="Icons (nativeview-icons)"
+    href="/modules/icons"
+    description="Iconify-compatible vector icon definitions, binary icon packs, and a memory-pressure-aware icon registry built on SVG."
+  />
+  <Card
+    title="Canvas (nativeview-canvas)"
+    href="/modules/canvas"
+    description="Declarative 2D vector canvas with portable draw lists, object-safe painters, and direct in-process painting."
+  />
+  <Card
+    title="GPU Canvas (nativeview-gpu-canvas)"
+    href="/modules/gpu-canvas"
+    description="Retained instanced 2D GPU canvas with anti-aliased SDF primitives, 2D camera pan/zoom, spatial picking, glyph labels, and external textures."
+  />
+  <Card
+    title="Shader (nativeview-shader)"
+    href="/modules/shader"
+    description="Portable fragment shader effects with typed uniforms, single-source WESL compilation to SkSL, GLSL, WGSL, MSL, HLSL, and SPIR-V, and CPU reference evaluation."
+  />
+  <Card
+    title="Charts (nativeview-charts)"
+    href="/modules/charts"
+    description="Declarative bar, stacked bar, line, area, sparkline, treemap, and heatmap charts with shared axes, palettes, and hit-testing."
+  />
+  <Card
+    title="Backdrop Blur (nativeview-blur)"
+    href="/modules/blur"
+    description="Declarative backdrop blur surfaces with material tiers, intensity scaling, and tint overlays across all supported hosts."
+  />
+  <Card
+    title="Adaptive Paint (nativeview-adaptive-paint)"
+    href="/modules/adaptive-paint"
+    description="OS-native system color roles, semantic tone hints, and custom light/dark color pairs."
+  />
+</Cards>
+
+## Device & OS Services
+
+<Cards cols={2}>
   <Card
     title="Notifications (nativeview-notifications)"
     href="/modules/notifications"
-    description="Local and scheduled notifications, action buttons, inline replies, attachments, channels, badges, router deep links, and remote push (APNs, FCM, Web Push, WNS, UnifiedPush)."
+    description="Local and remote OS notifications with scheduling, action buttons, inline replies, attachments, channels, badges, and deep links."
+  />
+  <Card
+    title="Clipboard (nativeview-clipboard)"
+    href="/modules/clipboard"
+    description="System clipboard access for UTF-8 text, rich HTML and RTF payloads, PNG images, and file lists across desktop, mobile, and web."
+  />
+  <Card
+    title="Filesystem (nativeview-filesystem)"
+    href="/modules/filesystem"
+    description="OS standard directories, asynchronous native open/save/folder pickers, and sandboxed local file asset loading."
+  />
+  <Card
+    title="Haptics (nativeview-haptics)"
+    href="/modules/haptics"
+    description="Tactile haptic feedback with declarative node triggers, imperative playback, batching, and headless test recording."
+  />
+  <Card
+    title="Share (nativeview-share)"
+    href="/modules/share"
+    description="Native OS share sheets and the browser Web Share API for sharing text, URLs, and files."
+  />
+  <Card
+    title="Linking (nativeview-linking)"
+    href="/modules/linking"
+    description="External URL opening, incoming deep links, Universal Links and App Links, URL validation, and declarative hyperlinks."
+  />
+  <Card
+    title="Shortcuts (nativeview-shortcuts)"
+    href="/modules/shortcuts"
+    description="Declarative, priority-scoped keyboard shortcuts with primary modifiers, physical keys, and IME and text-input guards."
+  />
+  <Card
+    title="Desktop Menu (nativeview-desktop-menu)"
+    href="/modules/desktop-menu"
+    description="Native OS menu bars, per-window menus, context menus, system tray icons, and portable keyboard shortcuts."
   />
   <Card
     title="Splash Screen (nativeview-splash)"
     href="/modules/splash"
-    description="Declarative [app.splash] OS launch screens, manual hold control, live SplashMetrics icon geometry, shared-element handoff with nativeview-motion, and MemorySplash testing."
+    description="Declarative OS launch screens, manual hold control, live icon geometry metrics, and handoff transitions."
+  />
+  <Card
+    title="System Environment (nativeview-system-env)"
+    href="/modules/system-env"
+    description="Query and observe live OS color scheme, contrast, reduced motion, accent color, font scale, locale, text direction, and timezone."
+  />
+  <Card
+    title="Web Auth (nativeview-web-auth)"
+    href="/modules/web-auth"
+    description="Browser OAuth 2.0, OIDC, and SSO authentication using ASWebAuthenticationSession, Android Custom Tabs, popups, and desktop loopback listeners."
+  />
+  <Card
+    title="Widgets (nativeview-widgets)"
+    href="/modules/widgets"
+    description="Home-screen widgets, lock-screen accessories, and Live Activities with timelines, interactive actions, and outbox state."
+  />
+</Cards>
+
+## Data & Persistence
+
+<Cards cols={2}>
+  <Card
+    title="Storage (nativeview-storage)"
+    href="/modules/storage"
+    description="Embedded crash-safe binary key-value store with atomic write batches, ordered prefix scans, and log compaction."
+  />
+  <Card
+    title="Secure Store (nativeview-secure-store)"
+    href="/modules/secure-store"
+    description="OS-backed secret storage using Apple Keychain, AndroidKeyStore, Windows Credential Manager, Linux Secret Service, and an in-memory test backend."
+  />
+  <Card
+    title="Assets (nativeview-assets)"
+    href="/modules/assets"
+    description="Read-only bundled application assets addressed via asset:// URIs with a shared path and containment policy across platforms."
+  />
+  <Card
+    title="Document Extract (nativeview-document-extract)"
+    href="/modules/document-extract"
+    description="Extract UTF-8 text from PDF, DOCX, HTML, RTF, plain text, and raster images with bounded decompression limits and pluggable OCR."
+  />
+</Cards>
+
+## Layout, Motion & Navigation
+
+<Cards cols={2}>
+  <Card
+    title="Yoga Layout Engine (nativeview-layout-yoga)"
+    href="/modules/layout-yoga"
+    description="Opt-in Yoga C++20 flexbox layout engine with text and custom leaf measurement, incremental caching, and top-layer overlays."
+  />
+  <Card
+    title="Motion (nativeview-motion)"
+    href="/modules/motion"
+    description="Closed-form springs, declarative transitions, keyframes, enter/exit presence, FLIP layout and shared elements, and reduced-motion support."
+  />
+  <Card
+    title="Scroll Physics (nativeview-scroll-physics)"
+    href="/modules/scroll-physics"
+    description="Momentum scrolling, asymptotic rubber-banding, smooth wheel easing, nested scroll chaining, and snap-point physics."
+  />
+  <Card
+    title="Gestures (nativeview-gestures)"
+    href="/modules/gestures"
+    description="Composable touch, pen, mouse, and trackpad gesture recognizers with arena disambiguation and cross-node relations."
+  />
+  <Card
+    title="Graph Layout (nativeview-graph-layout)"
+    href="/modules/graph-layout"
+    description="Deterministic hierarchical graph layout with hexagonal leaf packing, Barnes-Hut cluster placement, layered focus views, and edge routing."
+  />
+  <Card
+    title="App Scene (nativeview-app-scene)"
+    href="/modules/app-scene"
+    description="Multi-window and multi-surface lifecycle, anchored flyouts, modal sheets, Picture-in-Picture, app badges, and display work-area metrics."
+  />
+  <Card
+    title="TV & D-Pad Navigation (nativeview-tv)"
+    href="/modules/tv"
+    description="2D spatial focus navigation, focus groups, modal traps, TV remote and gamepad key normalization, and title-safe overscan geometry."
+  />
+</Cards>
+
+## Web, Interop & Accessibility
+
+<Cards cols={2}>
+  <Card
+    title="WebView (nativeview-webview)"
+    href="/modules/webview"
+    description="Embedded WebView backed by WKWebView, Android WebView, WebView2, WebKitGTK, Qt WebEngine, and sandboxed web iframes with URL safety policies."
+  />
+  <Card
+    title="Web Element (nativeview-web-element)"
+    href="/modules/web-element"
+    description="Mount custom HTML tags and Web Components with sanitized attributes, SSR support, and live DOM ownership."
+  />
+  <Card
+    title="Web HTML & Streaming Boundaries (nativeview-web-html)"
+    href="/modules/web-html"
+    description="Semantic HTML5 element overrides, native forms, table cells, custom data-* attributes, trusted raw HTML fragments, and streaming SSR boundaries."
+  />
+  <Card
+    title="Island (nativeview-island)"
+    href="/modules/island"
+    description="Lazy interactive island boundaries with hydration triggers, configuration encoding, and controller lifecycle state for streaming SSR."
+  />
+  <Card
+    title="Native Component (nativeview-native-component)"
+    href="/modules/native-component"
+    description="Embed host-registered native views and React Native Fabric components by name with binary props and custom-event bridging."
+  />
+  <Card
+    title="Accessibility (nativeview-accessibility)"
+    href="/modules/accessibility"
+    description="Platform-agnostic AccessKit tree projection, semantic roles, live regions, incremental diffing, and epoch-guarded action translation."
+  />
+  <Card
+    title="Visual Layout Inspector (nativeview-inspector)"
+    href="/modules/inspector"
+    description="Backend-agnostic visual layout inspector with box-model snapshots, recomposition heat tracking, and layout warning diagnostics."
   />
 </Cards>

@@ -1,4 +1,68 @@
+sep_ui = { type = "separator", title = "UI Controls & Inputs" }
+button = { title = "Button & Pressable" }
+checkbox = { title = "Checkbox" }
+toggle = { title = "Toggle" }
+slider = { title = "Slider" }
+stepper = { title = "Stepper" }
+select = { title = "Select" }
+segmented-control = { title = "Segmented Control" }
+text-input = { title = "Text Input" }
+color-picker = { title = "Color Picker" }
+date-picker = { title = "Date Picker" }
+time-picker = { title = "Time Picker" }
+progress = { title = "Progress" }
+gauge = { title = "Gauge" }
+date-text = { title = "DateText" }
+
+sep_media = { type = "separator", title = "Media & Graphics" }
 camera = { title = "Camera" }
 media-picker = { title = "Media Picker" }
+video = { title = "Video" }
+image = { title = "Image" }
+media-fit = { title = "Media Fit" }
+svg = { title = "SVG" }
+icons = { title = "Icons" }
+canvas = { title = "Canvas" }
+gpu-canvas = { title = "GPU Canvas" }
+shader = { title = "Shader" }
+charts = { title = "Charts" }
+blur = { title = "Backdrop Blur" }
+adaptive-paint = { title = "Adaptive Paint" }
+
+sep_device = { type = "separator", title = "Device & OS Services" }
 notifications = { title = "Notifications" }
+clipboard = { title = "Clipboard" }
+filesystem = { title = "Filesystem" }
+haptics = { title = "Haptics" }
+share = { title = "Share" }
+linking = { title = "Linking" }
+shortcuts = { title = "Shortcuts" }
+desktop-menu = { title = "Desktop Menu" }
 splash = { title = "Splash Screen" }
+system-env = { title = "System Environment" }
+web-auth = { title = "Web Auth" }
+widgets = { title = "Widgets" }
+
+sep_data = { type = "separator", title = "Data & Persistence" }
+storage = { title = "Storage" }
+secure-store = { title = "Secure Store" }
+assets = { title = "Assets" }
+document-extract = { title = "Document Extract" }
+
+sep_layout = { type = "separator", title = "Layout, Motion & Navigation" }
+layout-yoga = { title = "Yoga Layout Engine" }
+motion = { title = "Motion" }
+scroll-physics = { title = "Scroll Physics" }
+gestures = { title = "Gestures" }
+graph-layout = { title = "Graph Layout" }
+app-scene = { title = "App Scene" }
+tv = { title = "TV & D-Pad Navigation" }
+
+sep_web = { type = "separator", title = "Web, Interop & Accessibility" }
+webview = { title = "WebView" }
+web-element = { title = "Web Element" }
+web-html = { title = "Web HTML & Streaming Boundaries" }
+island = { title = "Island" }
+native-component = { title = "Native Component" }
+accessibility = { title = "Accessibility" }
+inspector = { title = "Visual Layout Inspector" }
