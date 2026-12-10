@@ -132,7 +132,7 @@ struct CustomUniformInputs {
 /// Zero-allocation std140 / HLSL `cbuffer` packer matching `ShaderReflection::pack_std140`.
 /// Zeroes `out[0..buffer_size_bytes]` and writes little-endian IEEE-754 sanitized values into
 /// each reflected slot. Returns `buffer_size_bytes` on success, or `0` if invalid/too small.
-[[nodiscard]] inline size_t pack_reflected_uniforms_std140(std::span<const ReflectedUniformSlot> slots,
+[[nodiscard]] inline size_t pack_reflected_uniforms_std140(std::span<const ReflectedUniformSlot> uniform_slots,
                                                            size_t buffer_size_bytes,
                                                            const CustomUniformInputs& inputs,
                                                            std::span<uint8_t> out) noexcept {
@@ -151,7 +151,7 @@ struct CustomUniformInputs {
     nv_store_u32_le(out.data() + off, std::bit_cast<uint32_t>(sanitize_f32(v)));
   };
 
-  for (const ReflectedUniformSlot& slot : slots) {
+  for (const ReflectedUniformSlot& slot : uniform_slots) {
     const uint32_t need = reflected_uniform_kind_bytes(slot.kind);
     if (need == 0u || slot.size_bytes < need) continue;
     const size_t off = static_cast<size_t>(slot.offset_bytes);
