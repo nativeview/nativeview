@@ -272,5 +272,70 @@ final class CoreGraphicsIllustrationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(sh.a, 150, "drop shadow alpha at (+dx, +dy): \(sh)")
         XCTAssertEqual(pf(114, 14).a, 0, "opposite (-dx, -dy) corner must have no shadow")
     }
+
+    func testDegenerateGradientsRadialFrReflectRepeatAndExtremeLayers() throws {
+        let red = Rgba(r: 255, g: 0, b: 0, a: 255)
+        let green = Rgba(r: 0, g: 255, b: 0, a: 255)
+        let blue = Rgba(r: 0, g: 0, b: 255, a: 255)
+
+        // 1. Degenerate zero-length linear & coincident radial (r == fr == 20 > 0) fill with last stop on Pad.
+        var bd = Builder(vb: (0, 0, 100, 100))
+        bd.rect(0, 0, 100, 50)
+        bd.beginLinearGradient(slot: 0, spread: 0, x1: 25, y1: 25, x2: 25, y2: 25)
+        bd.stop(0, red); bd.stop(1, green)
+        bd.paintPath(flags: NvSvgPicture.paintFill | NvSvgPicture.paintFillGradient)
+
+        bd.rect(0, 50, 100, 50)
+        bd.beginRadialGradient(slot: 0, spread: 0, cx: 50, cy: 75, r: 20, fx: 50, fy: 75, fr: 20)
+        bd.stop(0, red); bd.stop(1, blue)
+        bd.paintPath(flags: NvSvgPicture.paintFill | NvSvgPicture.paintFillGradient)
+
+        let pd = try renderBitmap(bd.finish(), width: 100, height: 100)
+        XCTAssertGreaterThanOrEqual(pd(50, 25).g, 250, "zero-length linear Pad must fill last stop green: \(pd(50, 25))")
+        XCTAssertLessThanOrEqual(pd(50, 25).r, 5)
+        XCTAssertGreaterThanOrEqual(pd(50, 75).b, 250, "coincident radial r==fr>0 Pad must fill last stop blue: \(pd(50, 75))")
+        XCTAssertLessThanOrEqual(pd(50, 75).r, 5)
+
+        // 2. Radial Reflect with fr=20, r=30 (dr=10): tiles BOTH inward inside fr and outward to corners!
+        var br = Builder(vb: (0, 0, 100, 100))
+        br.rect(0, 0, 100, 100)
+        br.beginRadialGradient(slot: 0, spread: 1, cx: 50, cy: 50, r: 30, fx: 50, fy: 50, fr: 20)
+        br.stop(0, red); br.stop(1, blue)
+        br.paintPath(flags: NvSvgPicture.paintFill | NvSvgPicture.paintFillGradient)
+        let pr = try renderBitmap(br.finish(), width: 100, height: 100)
+        // Center d=0 (u=-2 -> red), inward d=10 (u=-1 -> blue), d=20 (u=0 -> red), d=30 (u=1 -> blue),
+        // outward d=40 (u=2 -> red), corner d=68 at (2,2) (u=4.8 -> reflect 0.8 -> bluish).
+        XCTAssertGreaterThanOrEqual(pr(50, 50).r, 220, "inward Reflect at d=0 (u=-2) must be red: \(pr(50, 50))")
+        XCTAssertGreaterThanOrEqual(pr(60, 50).b, 220, "inward Reflect at d=10 (u=-1) must be blue: \(pr(60, 50))")
+        XCTAssertGreaterThanOrEqual(pr(70, 50).r, 220, "Reflect at fr=20 (u=0) must be red: \(pr(70, 50))")
+        XCTAssertGreaterThanOrEqual(pr(80, 50).b, 220, "Reflect at r=30 (u=1) must be blue: \(pr(80, 50))")
+        XCTAssertGreaterThanOrEqual(pr(90, 50).r, 220, "outward Reflect at d=40 (u=2) must be red: \(pr(90, 50))")
+
+        // 3. Radial Repeat with fr=20, r=30 (dr=10): inward d=19 (u=-0.1 -> 0.9 blue) vs d=11 (u=-0.9 -> 0.1 red).
+        var bp = Builder(vb: (0, 0, 100, 100))
+        bp.rect(0, 0, 100, 100)
+        bp.beginRadialGradient(slot: 0, spread: 2, cx: 50, cy: 50, r: 30, fx: 50, fy: 50, fr: 20)
+        bp.stop(0, red); bp.stop(1, blue)
+        bp.paintPath(flags: NvSvgPicture.paintFill | NvSvgPicture.paintFillGradient)
+        let pp = try renderBitmap(bp.finish(), width: 100, height: 100)
+        XCTAssertGreaterThanOrEqual(pp(61, 50).r, 180, "inward Repeat at d=11 (u=-0.9 -> 0.1) must be red: \(pp(61, 50))")
+        XCTAssertGreaterThanOrEqual(pp(69, 50).b, 180, "inward Repeat at d=19 (u=-0.1 -> 0.9) must be blue: \(pp(69, 50))")
+        XCTAssertGreaterThanOrEqual(pp(81, 50).r, 180, "outward Repeat at d=31 (u=1.1 -> 0.1) must be red: \(pp(81, 50))")
+
+        // 4. Extreme blur & shadow parameters render cleanly without crash/UB/misalignment.
+        var be = Builder(vb: (0, 0, 100, 100))
+        be.pushLayer(
+            opacity: 1.0,
+            blurSigma: Float.greatestFiniteMagnitude,
+            sdx: Float.greatestFiniteMagnitude,
+            sdy: -Float.greatestFiniteMagnitude,
+            ssigma: Float.greatestFiniteMagnitude,
+            scolor: green
+        )
+        be.rect(20, 20, 60, 60)
+        be.paintPath(flags: NvSvgPicture.paintFill, fill: red)
+        be.popLayer()
+        _ = try renderBitmap(be.finish(), width: 100, height: 100)
+    }
 }
 #endif

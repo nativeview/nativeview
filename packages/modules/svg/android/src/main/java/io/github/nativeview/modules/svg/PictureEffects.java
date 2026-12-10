@@ -19,6 +19,9 @@ public final class PictureEffects {
     /** Maximum 1D Gaussian half-kernel radius in pixels (matches {@code nv::svg::filter::kMaxBlurRadius}). */
     public static final int MAX_BLUR_RADIUS = 64;
 
+    /** Maximum blur/shadow standard deviation in pixels (matches {@code nv::svg::filter::kMaxBlurSigma}). */
+    public static final float MAX_BLUR_SIGMA = 256f;
+
     /** Maximum per-axis offscreen layer bitmap dimension in pixels (matches {@code kMaxLayerDim}). */
     public static final int MAX_LAYER_DIM = 4096;
 
@@ -275,16 +278,62 @@ public final class PictureEffects {
         return new DashPathEffect(scaled, dash.offset * scale);
     }
 
-    /** Computes pixel padding around the target bounds so blur and drop-shadow outsets never clip. */
-    public static int computeLayerPaddingPx(SvgPicture.LayerSpec spec, float absScale, boolean horizontal) {
-        final float maxSigma = Math.max(spec.blurSigma, spec.shadowSigma) * absScale;
-        final float offset = Math.abs((horizontal ? spec.shadowDx : spec.shadowDy) * absScale);
-        return Math.max(0, (int) Math.ceil(maxSigma * 3f + offset));
+    /** Bounded pixel dimensions and per-axis padding for an offscreen blur/shadow layer bitmap. */
+    public static final class LayerBounds {
+        public final int widthPx;
+        public final int heightPx;
+        public final int padX;
+        public final int padY;
+
+        LayerBounds(int widthPx, int heightPx, int padX, int padY) {
+            this.widthPx = widthPx;
+            this.heightPx = heightPx;
+            this.padX = padX;
+            this.padY = padY;
+        }
     }
 
-    /** Clamps an offscreen layer bitmap dimension into {@code [1, MAX_LAYER_DIM]}. */
-    public static int clampLayerDim(int dimPx) {
-        return Math.max(1, Math.min(MAX_LAYER_DIM, dimPx));
+    /** Clamps {@code sigma * absScale} in double space into {@code [0, MAX_BLUR_SIGMA]}. */
+    public static float clampSigmaPx(float sigma, double absScale) {
+        if (!Float.isFinite(sigma) || sigma <= 0f || !Double.isFinite(absScale) || absScale <= 0.0) return 0f;
+        final double scaled = (double) sigma * absScale;
+        if (!Double.isFinite(scaled)) return MAX_BLUR_SIGMA;
+        return (float) Math.max(0.0, Math.min(MAX_BLUR_SIGMA, scaled));
+    }
+
+    /**
+     * Computes bounded offscreen layer dimensions ({@code <= MAX_LAYER_DIM}) and per-axis padding
+     * using {@code blurSigma + shadowSigma} + {@code |shadowDx|} / {@code |shadowDy|}, clamping
+     * padding in double space to {@code [0, (MAX_LAYER_DIM - active) / 2]} before casting to
+     * {@code int} so signed-int overflow and offscreen composite drift cannot occur.
+     */
+    public static LayerBounds computeLayerBounds(
+            SvgPicture.LayerSpec spec,
+            double activeWidthPx,
+            double activeHeightPx,
+            float absScale) {
+        final double rawW = Double.isFinite(activeWidthPx) && activeWidthPx > 0.0 ? Math.ceil(activeWidthPx) : 1.0;
+        final double rawH = Double.isFinite(activeHeightPx) && activeHeightPx > 0.0 ? Math.ceil(activeHeightPx) : 1.0;
+        final int activeW = (int) (Double.isFinite(rawW) ? Math.max(1.0, Math.min(MAX_LAYER_DIM, rawW)) : MAX_LAYER_DIM);
+        final int activeH = (int) (Double.isFinite(rawH) ? Math.max(1.0, Math.min(MAX_LAYER_DIM, rawH)) : MAX_LAYER_DIM);
+        final int maxPadX = Math.max(0, (MAX_LAYER_DIM - activeW) / 2);
+        final int maxPadY = Math.max(0, (MAX_LAYER_DIM - activeH) / 2);
+
+        final double scale = Float.isFinite(absScale) && absScale > 0f ? Math.abs((double) absScale) : 0.0;
+        final double blurSigma = spec.hasBlur() ? clampSigmaPx(spec.blurSigma, scale) : 0.0;
+        final double shadowSigma = spec.hasShadow() ? clampSigmaPx(spec.shadowSigma, scale) : 0.0;
+        final double sigmaPad = (blurSigma + shadowSigma) * 3.0;
+        final double dxAbs = spec.hasShadow() && Float.isFinite(spec.shadowDx)
+                ? Math.abs((double) spec.shadowDx * scale)
+                : 0.0;
+        final double dyAbs = spec.hasShadow() && Float.isFinite(spec.shadowDy)
+                ? Math.abs((double) spec.shadowDy * scale)
+                : 0.0;
+        final double rawPadX = Math.ceil(sigmaPad + dxAbs);
+        final double rawPadY = Math.ceil(sigmaPad + dyAbs);
+        final int padX = (int) (Double.isFinite(rawPadX) ? Math.max(0.0, Math.min(maxPadX, rawPadX)) : maxPadX);
+        final int padY = (int) (Double.isFinite(rawPadY) ? Math.max(0.0, Math.min(maxPadY, rawPadY)) : maxPadY);
+        return new LayerBounds(activeW + 2 * padX, activeH + 2 * padY, padX, padY);
     }
 
     /**
@@ -298,16 +347,25 @@ public final class PictureEffects {
             SvgPicture.LayerSpec spec,
             float scaleX,
             float scaleY) {
-        final float absScale = Math.abs(scaleY);
+        final double absScale = Float.isFinite(scaleY) ? Math.abs((double) scaleY) : 0.0;
         if (spec.hasBlur()) {
-            blurBitmapInPlace(offscreen, spec.blurSigma * absScale);
+            blurBitmapInPlace(offscreen, clampSigmaPx(spec.blurSigma, absScale));
         }
         if (spec.hasShadow()) {
+            final double maxShift = (double) MAX_LAYER_DIM * 2.0;
+            final double rawDx = (double) spec.shadowDx * (double) scaleX;
+            final double rawDy = (double) spec.shadowDy * (double) scaleY;
+            final float dxPx = Double.isFinite(rawDx)
+                    ? (float) Math.max(-maxShift, Math.min(maxShift, rawDx))
+                    : 0f;
+            final float dyPx = Double.isFinite(rawDy)
+                    ? (float) Math.max(-maxShift, Math.min(maxShift, rawDy))
+                    : 0f;
             return compositeDropShadow(
                     offscreen,
-                    spec.shadowDx * scaleX,
-                    spec.shadowDy * scaleY,
-                    spec.shadowSigma * absScale,
+                    dxPx,
+                    dyPx,
+                    clampSigmaPx(spec.shadowSigma, absScale),
                     spec.shadowArgb);
         }
         return offscreen;
@@ -315,8 +373,10 @@ public final class PictureEffects {
 
     private static int buildGaussianKernel(float sigmaPx, float[] out) {
         if (!Float.isFinite(sigmaPx) || sigmaPx <= 0.05f) return 0;
-        final int rad = Math.max(1, Math.min(MAX_BLUR_RADIUS, (int) Math.ceil(sigmaPx * 3f)));
-        final float inv2s2 = 1f / (2f * sigmaPx * sigmaPx);
+        final float clampedSigma = Math.min(sigmaPx, MAX_BLUR_SIGMA);
+        final float clampedR = Math.max(1f, Math.min(MAX_BLUR_RADIUS, (float) Math.ceil(clampedSigma * 3f)));
+        final int rad = (int) clampedR;
+        final float inv2s2 = 1f / (2f * clampedSigma * clampedSigma);
         float sum = 0f;
         for (int i = -rad; i <= rad; i++) {
             final float w = (float) Math.exp(-(i * i) * inv2s2);
@@ -421,22 +481,28 @@ public final class PictureEffects {
         final float[] alpha = new float[count];
 
         // Shift source alpha by (+dxPx, +dyPx) using bilinear sampling.
-        for (int y = 0; y < h; y++) {
-            final float sy = y - dyPx;
-            final int y0 = (int) Math.floor(sy);
-            final float fy = sy - y0;
-            final int rowOff = y * w;
-            for (int x = 0; x < w; x++) {
-                final float sx = x - dxPx;
-                final int x0 = (int) Math.floor(sx);
-                final float fx = sx - x0;
-                final float a00 = sampleAlpha(srcPixels, w, h, x0, y0);
-                final float a10 = sampleAlpha(srcPixels, w, h, x0 + 1, y0);
-                final float a01 = sampleAlpha(srcPixels, w, h, x0, y0 + 1);
-                final float a11 = sampleAlpha(srcPixels, w, h, x0 + 1, y0 + 1);
-                final float top = a00 + (a10 - a00) * fx;
-                final float bot = a01 + (a11 - a01) * fx;
-                alpha[rowOff + x] = top + (bot - top) * fy;
+        if (Float.isFinite(dxPx) && Float.isFinite(dyPx)) {
+            final float wf = w;
+            final float hf = h;
+            for (int y = 0; y < h; y++) {
+                final float sy = y - dyPx;
+                if (!Float.isFinite(sy) || sy < -1f || sy >= hf) continue;
+                final int y0 = (int) Math.floor(sy);
+                final float fy = sy - y0;
+                final int rowOff = y * w;
+                for (int x = 0; x < w; x++) {
+                    final float sx = x - dxPx;
+                    if (!Float.isFinite(sx) || sx < -1f || sx >= wf) continue;
+                    final int x0 = (int) Math.floor(sx);
+                    final float fx = sx - x0;
+                    final float a00 = sampleAlpha(srcPixels, w, h, x0, y0);
+                    final float a10 = sampleAlpha(srcPixels, w, h, x0 + 1, y0);
+                    final float a01 = sampleAlpha(srcPixels, w, h, x0, y0 + 1);
+                    final float a11 = sampleAlpha(srcPixels, w, h, x0 + 1, y0 + 1);
+                    final float top = a00 + (a10 - a00) * fx;
+                    final float bot = a01 + (a11 - a01) * fx;
+                    alpha[rowOff + x] = top + (bot - top) * fy;
+                }
             }
         }
 

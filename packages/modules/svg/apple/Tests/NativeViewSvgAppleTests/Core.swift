@@ -512,4 +512,44 @@ final class NativeViewSvgAppleTests: XCTestCase {
         XCTAssertEqual(view.model.shapes.count, 2)
         #endif
     }
+
+    func testGradientPaintsDecodeFallbackInsteadOfTransparentBlack() throws {
+        let firstFill = Rgba(r: 255, g: 64, b: 0, a: 255)
+        let secondFill = Rgba(r: 0, g: 64, b: 255, a: 255)
+        let firstStroke = Rgba(r: 0, g: 200, b: 100, a: 255)
+        let secondStroke = Rgba(r: 200, g: 0, b: 100, a: 255)
+        let ops: [UInt32] = [
+            // Shape 0: gradient fill + gradient stroke (canonical 0 fill/stroke words).
+            NvSvgPictureOpcode.beginLinearGradient.rawValue, 0, 0,
+            Float(0).bitPattern, Float(0).bitPattern, Float(24).bitPattern, Float(0).bitPattern,
+            Float(1).bitPattern, Float(0).bitPattern, Float(0).bitPattern, Float(1).bitPattern, Float(0).bitPattern, Float(0).bitPattern,
+            NvSvgPictureOpcode.gradientStop.rawValue, Float(0).bitPattern, firstFill.packed,
+            NvSvgPictureOpcode.gradientStop.rawValue, Float(1).bitPattern, secondFill.packed,
+            NvSvgPictureOpcode.beginRadialGradient.rawValue, 1, 0,
+            Float(12).bitPattern, Float(12).bitPattern, Float(10).bitPattern, Float(12).bitPattern, Float(12).bitPattern, Float(0).bitPattern,
+            Float(1).bitPattern, Float(0).bitPattern, Float(0).bitPattern, Float(1).bitPattern, Float(0).bitPattern, Float(0).bitPattern,
+            NvSvgPictureOpcode.gradientStop.rawValue, Float(0).bitPattern, firstStroke.packed,
+            NvSvgPictureOpcode.gradientStop.rawValue, Float(1).bitPattern, secondStroke.packed,
+            NvSvgPictureOpcode.moveTo.rawValue, Float(0).bitPattern, Float(0).bitPattern,
+            NvSvgPictureOpcode.lineTo.rawValue, Float(24).bitPattern, Float(24).bitPattern,
+            NvSvgPictureOpcode.paintPath.rawValue,
+            NvSvgModel.paintFillFlag | NvSvgModel.paintFillGradientFlag | NvSvgModel.paintStrokeFlag | NvSvgModel.paintStrokeGradientFlag,
+            0, 0, Float(2).bitPattern,
+            // Shape 1: gradient flag with < 2 stops must decode as nil (NOT transparent black).
+            NvSvgPictureOpcode.moveTo.rawValue, Float(1).bitPattern, Float(1).bitPattern,
+            NvSvgPictureOpcode.lineTo.rawValue, Float(5).bitPattern, Float(5).bitPattern,
+            NvSvgPictureOpcode.paintPath.rawValue,
+            NvSvgModel.paintFillFlag | NvSvgModel.paintFillGradientFlag,
+            0, 0, Float(0).bitPattern,
+        ]
+        let words = encodeSvgPictureWords(opCount: 12, viewBox: (0, 0, 24, 24), opWords: ops)
+        let model = try XCTUnwrap(NvSvgModel.decode(pictureBytes: wordsToBytes(words)))
+        XCTAssertEqual(model.shapes.count, 2)
+        XCTAssertEqual(model.shapes[0].fill, .gradient(fallback: firstFill))
+        XCTAssertTrue(model.shapes[0].fill?.isGradient == true)
+        XCTAssertEqual(model.shapes[0].fill?.resolve(tint: nil), firstFill)
+        XCTAssertEqual(model.shapes[0].stroke, .gradient(fallback: firstStroke))
+        XCTAssertTrue(model.shapes[0].stroke?.isGradient == true)
+        XCTAssertNil(model.shapes[1].fill)
+    }
 }

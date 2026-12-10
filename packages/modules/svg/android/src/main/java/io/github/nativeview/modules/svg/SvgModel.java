@@ -16,7 +16,11 @@ import java.util.Objects;
 
 /**
  * Pure-JVM decoded model for an {@code nv.svg} row and its validated {@code nv.res.svg_picture}
- * flat binary operation stream.
+ * flat binary operation stream, targeting lightweight widget rendering ({@link SvgRemoteViews}).
+ *
+ * <p>Decodes path geometry, solid/{@code currentColor} paints, and gradient presence with a
+ * first-stop fallback color ({@link Paint#isGradient()}). Full gradient, dash, clip, and filter
+ * rendering uses {@link SvgPicture} + {@link NvSvgAndroidComponent} / {@code NvSvgPainter}.
  *
  * <p>Enforces exact parity with {@code nativeview_svg::SvgPicture::validate} and {@code NvSvgModel}:
  * rejects unknown opcodes, unknown or non-canonical paint flags, dangling unpainted path commands,
@@ -61,23 +65,34 @@ public final class SvgModel {
     /** Paint specification for a shape's fill or stroke ({@code nativeview_svg::Paint}). */
     public static final class Paint {
         private final boolean currentColor;
+        private final boolean gradient;
         private final int untintedRgba;
 
-        private Paint(boolean currentColor, int untintedRgba) {
+        private Paint(boolean currentColor, boolean gradient, int untintedRgba) {
             this.currentColor = currentColor;
+            this.gradient = gradient;
             this.untintedRgba = untintedRgba;
         }
 
         public static Paint fixed(int packedRgba) {
-            return new Paint(false, packedRgba);
+            return new Paint(false, false, packedRgba);
         }
 
         public static Paint currentColor(int alpha) {
-            return new Paint(true, (alpha & 0xFF) << 24);
+            return new Paint(true, false, (alpha & 0xFF) << 24);
+        }
+
+        /** Gradient paint represented by its first stop color so widget renderers never see transparent black. */
+        public static Paint gradient(int fallbackPackedRgba) {
+            return new Paint(false, true, fallbackPackedRgba);
         }
 
         public boolean isCurrentColor() {
             return currentColor;
+        }
+
+        public boolean isGradient() {
+            return gradient;
         }
 
         /** Raw packed RGBA word (for {@code currentColor}, RGB is 0 and alpha is in bits 24..31). */
@@ -104,12 +119,12 @@ public final class SvgModel {
             if (this == o) return true;
             if (!(o instanceof Paint)) return false;
             final Paint other = (Paint) o;
-            return currentColor == other.currentColor && untintedRgba == other.untintedRgba;
+            return currentColor == other.currentColor && gradient == other.gradient && untintedRgba == other.untintedRgba;
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(currentColor, untintedRgba);
+            return Objects.hash(currentColor, gradient, untintedRgba);
         }
     }
 
@@ -493,101 +508,84 @@ public final class SvgModel {
         ViewBox viewBox;
         final List<Shape> shapes = new ArrayList<>();
         final List<PathCommand> pending = new ArrayList<>();
+        int activeGradientSlot = -1;
+        int fillGradStops, fillGradFirstStop, strokeGradStops, strokeGradFirstStop;
         boolean failed;
 
+        private void resetPendingPaint() {
+            activeGradientSlot = -1;
+            fillGradStops = strokeGradStops = fillGradFirstStop = strokeGradFirstStop = 0;
+        }
+
         @Override
-        public void onHeader(
-                int contentHashLo,
-                int contentHashHi,
-                float viewBoxX,
-                float viewBoxY,
-                float viewBoxWidth,
-                float viewBoxHeight) {
-            this.viewBox = new ViewBox(viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight);
+        public void onHeader(int hashLo, int hashHi, float vx, float vy, float vw, float vh) {
+            this.viewBox = new ViewBox(vx, vy, vw, vh);
         }
 
         private void push(PathCommand cmd) {
+            activeGradientSlot = -1;
             if (failed) return;
-            if (pending.size() >= MAX_COMMANDS_PER_SHAPE) {
-                failed = true;
-                return;
-            }
+            if (pending.size() >= MAX_COMMANDS_PER_SHAPE) { failed = true; return; }
             pending.add(cmd);
         }
 
-        @Override
-        public void onMoveTo(float x, float y) {
-            push(PathCommand.moveTo(x, y));
-        }
-
-        @Override
-        public void onLineTo(float x, float y) {
-            push(PathCommand.lineTo(x, y));
-        }
-
-        @Override
-        public void onQuadTo(float cx, float cy, float x, float y) {
-            push(PathCommand.quadTo(cx, cy, x, y));
-        }
-
-        @Override
-        public void onCubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) {
-            push(PathCommand.cubicTo(c1x, c1y, c2x, c2y, x, y));
-        }
-
-        @Override
-        public void onClose() {
-            push(PathCommand.close());
-        }
+        @Override public void onMoveTo(float x, float y) { push(PathCommand.moveTo(x, y)); }
+        @Override public void onLineTo(float x, float y) { push(PathCommand.lineTo(x, y)); }
+        @Override public void onQuadTo(float cx, float cy, float x, float y) { push(PathCommand.quadTo(cx, cy, x, y)); }
+        @Override public void onCubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) { push(PathCommand.cubicTo(c1x, c1y, c2x, c2y, x, y)); }
+        @Override public void onClose() { push(PathCommand.close()); }
 
         @Override
         public void onPaintPath(int flags, int fill, int stroke, float strokeWidth) {
             if (failed) return;
-            if (shapes.size() >= MAX_SHAPES) {
-                failed = true;
-                return;
-            }
-            final Paint decodedFill = decodePaint(flags, NvSvgPicture.PAINT_FILL, NvSvgPicture.PAINT_FILL_CURRENT_COLOR, fill);
-            final Paint decodedStroke = decodePaint(flags, NvSvgPicture.PAINT_STROKE, NvSvgPicture.PAINT_STROKE_CURRENT_COLOR, stroke);
+            if (shapes.size() >= MAX_SHAPES) { failed = true; return; }
+            final Paint decodedFill = decodePaint(flags, NvSvgPicture.PAINT_FILL, NvSvgPicture.PAINT_FILL_CURRENT_COLOR,
+                    NvSvgPicture.PAINT_FILL_GRADIENT, fill, fillGradStops, fillGradFirstStop);
+            final Paint decodedStroke = decodePaint(flags, NvSvgPicture.PAINT_STROKE, NvSvgPicture.PAINT_STROKE_CURRENT_COLOR,
+                    NvSvgPicture.PAINT_STROKE_GRADIENT, stroke, strokeGradStops, strokeGradFirstStop);
             final FillRule rule = (flags & NvSvgPicture.PAINT_EVEN_ODD) != 0 ? FillRule.EVEN_ODD : FillRule.NON_ZERO;
             shapes.add(new Shape(pending, decodedFill, decodedStroke, strokeWidth, rule));
             pending.clear();
+            resetPendingPaint();
+        }
+
+        private void beginGradient(int slot) {
+            if (slot == SvgPicture.GRADIENT_SLOT_FILL) { fillGradStops = 0; activeGradientSlot = 0; }
+            else if (slot == SvgPicture.GRADIENT_SLOT_STROKE) { strokeGradStops = 0; activeGradientSlot = 1; }
+            else { activeGradientSlot = -1; }
         }
 
         @Override
         public void onBeginLinearGradient(int slot, int spread, float x1, float y1, float x2, float y2,
-                                          float a, float b, float c, float d, float e, float f) {}
+                                          float a, float b, float c, float d, float e, float f) { beginGradient(slot); }
 
         @Override
         public void onBeginRadialGradient(int slot, int spread, float cx, float cy, float r,
                                           float fx, float fy, float fr,
-                                          float a, float b, float c, float d, float e, float f) {}
+                                          float a, float b, float c, float d, float e, float f) { beginGradient(slot); }
 
         @Override
-        public void onGradientStop(float offset, int color) {}
-
-        @Override
-        public void onStrokeDashPair(float on, float off) {}
-
-        @Override
-        public void onStrokeDashOffset(float offset) {}
-
-        @Override
-        public void onPushClip(int evenOdd) {
-            pending.clear();
+        public void onGradientStop(float offset, int color) {
+            if (activeGradientSlot == 0 && fillGradStops < SvgPicture.MAX_GRADIENT_STOPS) {
+                if (fillGradStops == 0) fillGradFirstStop = color;
+                fillGradStops++;
+            } else if (activeGradientSlot == 1 && strokeGradStops < SvgPicture.MAX_GRADIENT_STOPS) {
+                if (strokeGradStops == 0) strokeGradFirstStop = color;
+                strokeGradStops++;
+            }
         }
 
-        @Override
-        public void onPopClip() {}
+        @Override public void onStrokeDashPair(float on, float off) { activeGradientSlot = -1; }
+        @Override public void onStrokeDashOffset(float offset) { activeGradientSlot = -1; }
+        @Override public void onPushClip(int evenOdd) { pending.clear(); resetPendingPaint(); }
+        @Override public void onPopClip() { resetPendingPaint(); }
+        @Override public void onPushLayer(float o, float b, float dx, float dy, float s, int c) { resetPendingPaint(); }
+        @Override public void onPopLayer() { resetPendingPaint(); }
 
-        @Override
-        public void onPushLayer(float opacity, float blurSigma, float shadowDx, float shadowDy,
-                                float shadowSigma, int shadowColor) {}
-
-        @Override
-        public void onPopLayer() {}
-
-        private static Paint decodePaint(int flags, int presentBit, int currentColorBit, int word) {
+        private static Paint decodePaint(
+                int flags, int presentBit, int currentColorBit, int gradientBit,
+                int word, int gradStops, int gradFirstStop) {
+            if ((flags & gradientBit) != 0) return gradStops >= 2 ? Paint.gradient(gradFirstStop) : null;
             if ((flags & presentBit) == 0) return null;
             return (flags & currentColorBit) != 0 ? Paint.currentColor(word >>> 24) : Paint.fixed(word);
         }

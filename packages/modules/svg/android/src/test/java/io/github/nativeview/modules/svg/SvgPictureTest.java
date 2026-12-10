@@ -78,7 +78,7 @@ class SvgPictureTest {
         }
     }
 
-    private static final class Recorder implements SvgPicture.PathCanvas {
+    private static class Recorder implements SvgPicture.PathCanvas {
         final StringBuilder log = new StringBuilder();
         final StringBuilder paints = new StringBuilder();
         final List<PaintCall> calls = new ArrayList<>();
@@ -359,5 +359,44 @@ class SvgPictureTest {
         final Recorder unwound = new Recorder();
         assertTrue(SvgPicture.draw(unclosed, 100f, 100f, false, 0, unwound));
         assertEquals(List.of("pushLayer", "pushClip:eo", "popClip", "popLayer"), unwound.scopes);
+    }
+
+    @Test
+    void protectsActiveScopesOnScopeOverflowAndClampsMonotonicStops() {
+        final PictureBuilder b = new PictureBuilder(0f, 0f, 100f, 100f);
+        for (int i = 0; i < SvgPicture.MAX_SCOPE_DEPTH + 3; i++) {
+            b.pushLayer(0.9f, 0f, 0f, 0f, 0f, 0);
+        }
+        b.rect(0f, 0f, 50f, 50f).pushClip(false).popClip();
+        for (int i = 0; i < 3; i++) b.popLayer();
+        b.beginLinearGradient(SvgPicture.GRADIENT_SLOT_FILL, SvgPicture.SPREAD_PAD,
+                        0f, 0f, 100f, 0f, 1f, 0f, 0f, 1f, 0f, 0f)
+                .stop(0.0f, PictureBuilder.rgba(255, 0, 0, 255))
+                .stop(0.8f, PictureBuilder.rgba(0, 255, 0, 255))
+                .stop(0.3f, PictureBuilder.rgba(0, 0, 255, 255))
+                .stop(1.5f, PictureBuilder.rgba(255, 255, 255, 255))
+                .rect(10f, 10f, 20f, 20f)
+                .paintPath(SvgPicture.PAINT_FILL | SvgPicture.PAINT_FILL_GRADIENT, 0, 0, 0f)
+                .popLayer();
+
+        final int[] popsAtPaint = new int[] {-1};
+        final Recorder r = new Recorder() {
+            @Override
+            public void paint(
+                    boolean fill, int fillArgb, SvgPicture.Gradient fillGradient, boolean evenOdd,
+                    boolean stroke, int strokeArgb, SvgPicture.Gradient strokeGradient, float width,
+                    int strokeCap, int strokeJoin, SvgPicture.StrokeDash strokeDash) {
+                popsAtPaint[0] = (int) scopes.stream().filter("popLayer"::equals).count();
+                super.paint(fill, fillArgb, fillGradient, evenOdd, stroke, strokeArgb, strokeGradient,
+                        width, strokeCap, strokeJoin, strokeDash);
+            }
+        };
+        assertTrue(SvgPicture.draw(b.build(), 100f, 100f, false, 0, r));
+        assertEquals(0, popsAtPaint[0], "overflow pops must never pop active outer layers");
+        assertEquals(SvgPicture.MAX_SCOPE_DEPTH, r.pushedLayers.size());
+        assertEquals(SvgPicture.MAX_SCOPE_DEPTH, r.scopes.stream().filter("popLayer"::equals).count());
+        assertEquals(0, r.scopes.stream().filter(s -> s.startsWith("pushClip") || s.equals("popClip")).count());
+        assertEquals(1, r.calls.size());
+        assertArrayEquals(new float[] {0f, 0.8f, 0.8f, 1f}, r.calls.get(0).fillGradient.offsets, 1e-6f);
     }
 }

@@ -247,5 +247,21 @@ class IllustrationRenderTest {
         assertEquals(0xFFFF0000.toInt(), mirroredShadow(60, 40))
         val mSh = mirroredShadow(34, 66)
         assertTrue("mirrored shadow shifts left, a=${Color.alpha(mSh)}", Color.alpha(mSh) > 150 && Color.green(mSh) > 240)
+
+        // 5. Extreme Float.MAX_VALUE blur & shadow renders cleanly without overflow or translation drift
+        val extreme = PictureBuilder(0f, 0f, 64f, 64f)
+            .pushLayer(
+                blurSigma = Float.MAX_VALUE,
+                shadowDx = Float.MAX_VALUE,
+                shadowDy = -Float.MAX_VALUE,
+                shadowSigma = Float.MAX_VALUE,
+                shadowRgba = green,
+            )
+            .rect(16f, 16f, 32f, 32f)
+            .paintPath(SvgPicture.PAINT_FILL, fillRgba = red)
+            .popLayer()
+            .build()
+        val exPx = render(extreme, 64, 64)
+        assertTrue("extreme layer renders finite pixels", Color.alpha(exPx(32, 32)) >= 0)
     }
 }

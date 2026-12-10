@@ -21,7 +21,15 @@ void set_color(cairo_t* cr, svg::SvgColor c) noexcept {
 
 cairo_pattern_t* create_cairo_gradient(const svg::GradientPaint& g) noexcept {
   if (!g.valid()) return nullptr;
-  if (g.kind == svg::GradientKind::Radial && g.r <= 1e-6f && g.fr <= 1e-6f) {
+  cairo_matrix_t inv_m{};
+  const bool has_transform = !g.transform.is_identity();
+  if (has_transform) {
+    // Cairo maps user-space -> pattern-space, which is the inverse of SVG `gradientTransform`.
+    cairo_matrix_init(&inv_m, g.transform.a, g.transform.b, g.transform.c, g.transform.d, g.transform.e,
+                      g.transform.f);
+    if (cairo_matrix_invert(&inv_m) != CAIRO_STATUS_SUCCESS) return nullptr;
+  }
+  if (svg::is_degenerate_gradient(g)) {
     const svg::SvgColor c = g.stops[g.stop_count - 1u].color;
     return cairo_pattern_create_rgba(c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0);
   }
@@ -41,15 +49,8 @@ cairo_pattern_t* create_cairo_gradient(const svg::GradientPaint& g) noexcept {
                                  ? CAIRO_EXTEND_REFLECT
                                  : (g.spread == svg::SpreadMethod::Repeat ? CAIRO_EXTEND_REPEAT : CAIRO_EXTEND_PAD);
   cairo_pattern_set_extend(pat, ext);
-  if (!g.transform.is_identity()) {
-    // Cairo maps user-space -> pattern-space, which is the inverse of SVG `gradientTransform`.
-    cairo_matrix_t m;
-    cairo_matrix_init(&m, g.transform.a, g.transform.b, g.transform.c, g.transform.d, g.transform.e, g.transform.f);
-    if (cairo_matrix_invert(&m) != CAIRO_STATUS_SUCCESS) {
-      cairo_pattern_destroy(pat);
-      return nullptr;
-    }
-    cairo_pattern_set_matrix(pat, &m);
+  if (has_transform) {
+    cairo_pattern_set_matrix(pat, &inv_m);
   }
   return pat;
 }
@@ -167,16 +168,12 @@ struct CairoPathBackend {
       return;
     }
 
-    const double max_sigma_px =
-        static_cast<double>(std::max(spec.blur_sigma, spec.shadow_sigma)) * xform.scale * std::max(dev_sx, dev_sy);
-    const int pad_px_x =
-        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dx * xform.scale * dev_sx)));
-    const int pad_px_y =
-        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dy * xform.scale * dev_sy)));
-    const int w_px = std::clamp(static_cast<int>(std::ceil(target_w * dev_sx)) + 2 * pad_px_x, 1,
-                                svg::filter::kMaxLayerDim);
-    const int h_px = std::clamp(static_cast<int>(std::ceil(target_h * dev_sy)) + 2 * pad_px_y, 1,
-                                svg::filter::kMaxLayerDim);
+    const svg::filter::LayerBounds lb =
+        svg::filter::compute_layer_bounds(spec, target_w, target_h, dev_sx, dev_sy, xform.scale);
+    const int pad_px_x = lb.pad_px_x;
+    const int pad_px_y = lb.pad_px_y;
+    const int w_px = lb.width_px;
+    const int h_px = lb.height_px;
 
     cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w_px, h_px);
     if (surf == nullptr || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
@@ -212,13 +209,13 @@ struct CairoPathBackend {
     cairo_surface_flush(frame.off_surface);
     cr = frame.parent_cr;
 
-    const float scale_px = xform.scale * static_cast<float>(std::max(dev_sx, dev_sy));
+    const double scale_px = static_cast<double>(xform.scale) * std::max(dev_sx, dev_sy);
     unsigned char* src_data = cairo_image_surface_get_data(frame.off_surface);
     const int src_stride = cairo_image_surface_get_stride(frame.off_surface);
 
     if (frame.spec.has_blur()) {
       svg::filter::blur_argb32(src_data, frame.width_px, frame.height_px, src_stride,
-                               frame.spec.blur_sigma * scale_px);
+                               svg::filter::clamp_sigma_px(frame.spec.blur_sigma, scale_px));
       cairo_surface_mark_dirty(frame.off_surface);
     }
 
@@ -227,12 +224,16 @@ struct CairoPathBackend {
     if (frame.spec.has_shadow()) {
       shadow_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, frame.width_px, frame.height_px);
       if (shadow_surf != nullptr && cairo_surface_status(shadow_surf) == CAIRO_STATUS_SUCCESS) {
-        const float dx_px =
-            frame.spec.shadow_dx * (xform.mirror ? -xform.scale : xform.scale) * static_cast<float>(dev_sx);
-        const float dy_px = frame.spec.shadow_dy * xform.scale * static_cast<float>(dev_sy);
+        const double max_shift = static_cast<double>(svg::filter::kMaxLayerDim) * 2.0;
+        const double raw_dx = static_cast<double>(frame.spec.shadow_dx) *
+                              static_cast<double>(xform.mirror ? -xform.scale : xform.scale) * dev_sx;
+        const double raw_dy = static_cast<double>(frame.spec.shadow_dy) * static_cast<double>(xform.scale) * dev_sy;
+        const float dx_px = std::isfinite(raw_dx) ? static_cast<float>(std::clamp(raw_dx, -max_shift, max_shift)) : 0.0f;
+        const float dy_px = std::isfinite(raw_dy) ? static_cast<float>(std::clamp(raw_dy, -max_shift, max_shift)) : 0.0f;
         svg::filter::drop_shadow_argb32(src_data, src_stride, cairo_image_surface_get_data(shadow_surf),
                                         cairo_image_surface_get_stride(shadow_surf), frame.width_px, frame.height_px,
-                                        dx_px, dy_px, frame.spec.shadow_sigma * scale_px, frame.spec.shadow_color);
+                                        dx_px, dy_px, svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, scale_px),
+                                        frame.spec.shadow_color);
         cairo_surface_mark_dirty(shadow_surf);
         cairo_t* comp_cr = cairo_create(shadow_surf);
         cairo_set_source_surface(comp_cr, frame.off_surface, 0.0, 0.0);

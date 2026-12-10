@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import io.github.nativeview.modules.svg.PictureEffects
 import io.github.nativeview.modules.svg.SvgPicture
-import kotlin.math.ceil
 
 /**
  * Paints `nv.res.svg_picture` (`nv.svg`) pictures through the shared [SvgPicture] driver onto
@@ -214,16 +213,13 @@ class NvSvgPainter : SvgPicture.PathCanvas {
             return
         }
 
-        val padX = PictureEffects.computeLayerPaddingPx(spec, scale, true)
-        val padY = PictureEffects.computeLayerPaddingPx(spec, scale, false)
-        val bmpW = PictureEffects.clampLayerDim(ceil(targetWidth).toInt() + 2 * padX)
-        val bmpH = PictureEffects.clampLayerDim(ceil(targetHeight).toInt() + 2 * padY)
-        val offBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val lb = PictureEffects.computeLayerBounds(spec, targetWidth.toDouble(), targetHeight.toDouble(), scale)
+        val offBmp = Bitmap.createBitmap(lb.widthPx, lb.heightPx, Bitmap.Config.ARGB_8888)
         val offNative = android.graphics.Canvas(offBmp)
-        offNative.translate(padX.toFloat(), padY.toFloat())
+        offNative.translate(lb.padX.toFloat(), lb.padY.toFloat())
         val offCompose = Canvas(offNative)
 
-        layers.addLast(LayerFrame(spec, canvas, offBmp, padX, padY))
+        layers.addLast(LayerFrame(spec, canvas, offBmp, lb.padX, lb.padY))
         activeCanvas = offCompose
     }
 

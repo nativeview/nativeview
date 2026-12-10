@@ -606,6 +606,100 @@ void test_gradients_dashes_clips_layers_and_filters() {
   CHECK(((halo_px >> 24u) & 0xFFu) > 10u && ((halo_px >> 24u) & 0xFFu) < 200u);
 }
 
+void test_filter_bounds_extreme_values_degenerate_gradients_and_scope_overflow() {
+  // 1. Extreme sigma / dx / dy: zero float-to-int UB, bounded <= 4096, combined blur+shadow sum.
+  constexpr float kMaxF = std::numeric_limits<float>::max();
+  constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+  const LayerSpec combined{1.0f, 10.0f, 5.0f, 7.0f, 10.0f, SvgColor::rgb(0u, 0u, 0u)};
+  const filter::LayerBounds cb = filter::compute_layer_bounds(combined, 100.0, 100.0, 1.0, 1.0, 1.0f);
+  // Sum of sigmas = 20 -> 20 * 3 = 60 (+ dx=5 -> 65, + dy=7 -> 67), NOT max(10, 10) * 3 = 30.
+  CHECK(cb.pad_px_x == 65 && cb.pad_px_y == 67 && cb.width_px == 230 && cb.height_px == 234);
+
+  const LayerSpec extreme{1.0f, kMaxF, kMaxF, -kMaxF, kMaxF, SvgColor::rgb(0u, 0u, 0u)};
+  const filter::LayerBounds eb = filter::compute_layer_bounds(extreme, 200.0, 100.0, 1.0, 1.0, 2.0f);
+  CHECK(eb.pad_px_x == (filter::kMaxLayerDim - 200) / 2);
+  CHECK(eb.pad_px_y == (filter::kMaxLayerDim - 100) / 2);
+  CHECK(eb.width_px == 200 + 2 * eb.pad_px_x && eb.width_px <= filter::kMaxLayerDim);
+  CHECK(eb.height_px == 100 + 2 * eb.pad_px_y && eb.height_px <= filter::kMaxLayerDim);
+
+  std::array<float, 2 * filter::kMaxBlurRadius + 1> kernel{};
+  CHECK(filter::build_gaussian_kernel(kMaxF, kernel) == filter::kMaxBlurRadius);
+  CHECK(filter::build_gaussian_kernel(kNan, kernel) == 0);
+  std::vector<uint32_t> tiny(16u * 16u, 0xFF0000FFu);
+  std::vector<uint32_t> sh(16u * 16u, 0u);
+  filter::blur_argb32(reinterpret_cast<uint8_t*>(tiny.data()), 16, 16, 64, kMaxF);
+  filter::drop_shadow_argb32(reinterpret_cast<const uint8_t*>(tiny.data()), 64,
+                             reinterpret_cast<uint8_t*>(sh.data()), 64, 16, 16, kMaxF, -kMaxF, kMaxF,
+                             SvgColor::rgb(0u, 255u, 0u));
+  CHECK(sh[0] == 0u && sh[8 * 16 + 8] == 0u);
+
+  // 2. Degenerate gradient predicates (zero-length linear + coincident radial r == fr > 0).
+  GradientPaint lin{};
+  lin.kind = GradientKind::Linear;
+  lin.x1 = lin.x2 = 10.0f;
+  lin.y1 = lin.y2 = 20.0f;
+  CHECK(is_degenerate_gradient(lin));
+  lin.x2 = 30.0f;
+  CHECK(!is_degenerate_gradient(lin));
+  GradientPaint rad{};
+  rad.kind = GradientKind::Radial;
+  rad.cx = rad.fx = 50.0f;
+  rad.cy = rad.fy = 50.0f;
+  rad.r = rad.fr = 20.0f;
+  CHECK(is_degenerate_gradient(rad));
+  rad.r = 30.0f;
+  CHECK(!is_degenerate_gradient(rad));
+
+  // 3. Scope overflow counter + stop clamping/monotonicity.
+  fixture::PictureBuilder b{0.0f, 0.0f, 100.0f, 100.0f};
+  for (int i = 0; i < static_cast<int>(kMaxScopeDepth) + 3; ++i) {
+    b.push_layer(0.9f, 0.0f, 0.0f, 0.0f, 0.0f, {});
+  }
+  b.rect(0.0f, 0.0f, 50.0f, 50.0f);
+  b.push_clip(false);
+  b.pop_clip();
+  // Pop the 3 overflow layers: none of the 32 active layers should pop yet.
+  for (int i = 0; i < 3; ++i) b.pop_layer();
+  b.rect(10.0f, 10.0f, 20.0f, 20.0f);
+  b.begin_linear_gradient(kGradientSlotFill, SpreadMethod::Pad, 0.0f, 0.0f, 100.0f, 0.0f);
+  b.gradient_stop(0.0f, SvgColor::rgb(255u, 0u, 0u));
+  b.gradient_stop(0.8f, SvgColor::rgb(0u, 255u, 0u));
+  b.gradient_stop(0.3f, SvgColor::rgb(0u, 0u, 255u));
+  b.gradient_stop(1.5f, SvgColor::rgb(255u, 255u, 255u));
+  b.paint_path(kPaintFill | kPaintFillGradient, {}, {}, 0.0f);
+  // Pop 1 real active layer; finish() unwinds the remaining 31.
+  b.pop_layer();
+
+  struct DepthTracker : Recorder {
+    int pops_at_paint = -1;
+    void paint(const ShapePaint& p) {
+      pops_at_paint = layer_pops;
+      Recorder::paint(p);
+    }
+  } dt;
+  CHECK(draw_picture(b.finish(), 100.0f, 100.0f, std::nullopt, dt));
+  CHECK(dt.layers.size() == kMaxScopeDepth && dt.layer_pops == static_cast<int>(kMaxScopeDepth));
+  CHECK(dt.clips.empty() && dt.clip_pops == 0);
+  CHECK(dt.pops_at_paint == 0);
+  CHECK(dt.paints.size() == 1u && dt.paints[0].fill_gradient.has_value());
+  if (dt.paints.size() == 1u && dt.paints[0].fill_gradient) {
+    const auto& g = *dt.paints[0].fill_gradient;
+    CHECK(g.stop_count == 4u && same(g.stops[0].offset, 0.0f) && same(g.stops[1].offset, 0.8f) &&
+          same(g.stops[2].offset, 0.8f) && same(g.stops[3].offset, 1.0f));
+  }
+
+  // Direct unverified visitor call with negative / NaN stop offsets still clamps into [0, 1] monotonically.
+  Recorder direct_rec;
+  PictureVisitor<Recorder> direct_vis{direct_rec, std::nullopt};
+  direct_vis.on_begin_linear_gradient(picture::BeginLinearGradientOp{kGradientSlotFill, 0u, 0.0f, 0.0f, 10.0f, 0.0f,
+                                                                     1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f});
+  direct_vis.on_gradient_stop(picture::GradientStopOp{-0.5f, SvgColor::rgb(255u, 0u, 0u)});
+  direct_vis.on_gradient_stop(picture::GradientStopOp{kNan, SvgColor::rgb(0u, 255u, 0u)});
+  CHECK(direct_vis.pending_fill_gradient && direct_vis.pending_fill_gradient->stop_count == 2u &&
+        same(direct_vis.pending_fill_gradient->stops[0].offset, 0.0f) &&
+        same(direct_vis.pending_fill_gradient->stops[1].offset, 0.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -619,6 +713,7 @@ int main() {
   test_svg_table_decodes_mirror_directional();
   test_paint_state_tint_invariance_and_inherited_color();
   test_gradients_dashes_clips_layers_and_filters();
+  test_filter_bounds_extreme_values_degenerate_gradients_and_scope_overflow();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

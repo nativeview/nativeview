@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <nv/host/platform/apple_cg.h>
+#include <nv/svg/filter.hpp>
 #include <nv/svg/svg.hpp>
 
 #if !__has_feature(objc_arc)
@@ -16,8 +17,6 @@
 #endif
 
 namespace {
-
-constexpr int kMaxOffscreenDim = 4096;
 
 CIContext *shared_ci_context() noexcept {
   static CIContext *ctx = nil;
@@ -88,9 +87,8 @@ void eval_gradient_ramp(void *info, const CGFloat *in, CGFloat *out) noexcept {
 
 void draw_cg_gradient(CGContextRef ctx, const nv::svg::GradientPaint &g) noexcept {
   if (!g.valid()) return;
+  if (nv::svg::is_singular_affine(g.transform)) return;
   if (!g.transform.is_identity()) {
-    const float det = g.transform.a * g.transform.d - g.transform.b * g.transform.c;
-    if (!std::isfinite(det) || std::fabs(det) <= 1e-12f) return;
     CGContextConcatCTM(ctx, CGAffineTransformMake(g.transform.a, g.transform.b, g.transform.c, g.transform.d,
                                                   g.transform.e, g.transform.f));
   }
@@ -102,7 +100,7 @@ void draw_cg_gradient(CGContextRef ctx, const nv::svg::GradientPaint &g) noexcep
     CGContextFillRect(ctx, CGContextGetClipBoundingBox(ctx));
   };
 
-  if (g.kind == nv::svg::GradientKind::Radial && g.r <= 1e-6f && g.fr <= 1e-6f) {
+  if (nv::svg::is_degenerate_gradient(g)) {
     fill_last_stop();
     return;
   }
@@ -171,24 +169,42 @@ void draw_cg_gradient(CGContextRef ctx, const nv::svg::GradientPaint &g) noexcep
     shading = CGShadingCreateAxial(space, start, end, fn, true, true);
     CGFunctionRelease(fn);
   } else {
-    const CGFloat dr = static_cast<CGFloat>(g.r - g.fr);
-    const CGFloat denom = std::max(CGFloat(g.r), CGFloat(1e-3));
+    const CGFloat dr = static_cast<CGFloat>(g.r) - static_cast<CGFloat>(g.fr);
+    const CGFloat dcx = static_cast<CGFloat>(g.cx) - static_cast<CGFloat>(g.fx);
+    const CGFloat dcy = static_cast<CGFloat>(g.cy) - static_cast<CGFloat>(g.fy);
     const CGFloat corners_x[2] = {CGRectGetMinX(clip), CGRectGetMaxX(clip)};
     const CGFloat corners_y[2] = {CGRectGetMinY(clip), CGRectGetMaxY(clip)};
-    CGFloat max_dist = denom;
-    for (CGFloat cx : corners_x) {
-      for (CGFloat cy : corners_y) {
-        max_dist = std::max(max_dist, std::hypot(cx - g.cx, cy - g.cy));
+    CGFloat max_dist = 1e-3;
+    for (CGFloat x : corners_x) {
+      for (CGFloat y : corners_y) {
+        max_dist = std::max(max_dist, std::hypot(x - g.cx, y - g.cy));
+        max_dist = std::max(max_dist, std::hypot(x - g.fx, y - g.fy));
       }
     }
-    const CGFloat k_hi = (dr >= 0.0) ? std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0)) : 1.0;
-    ramp.u_start = 0.0;
-    ramp.u_span = k_hi;
+    CGFloat k_lo = 0.0;
+    CGFloat k_hi = 1.0;
+    if (dr > 1e-6) {
+      const CGFloat denom = std::max(dr, CGFloat(1e-3));
+      k_lo = (g.fr > 0.0f) ? std::clamp(-static_cast<CGFloat>(g.fr) / denom, CGFloat(-32.0), CGFloat(0.0)) : 0.0;
+      k_hi = std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0));
+    } else if (dr < -1e-6) {
+      const CGFloat denom = std::max(-dr, CGFloat(1e-3));
+      k_lo = std::clamp(-(std::ceil(max_dist / denom) + 1.0), CGFloat(-32.0), CGFloat(0.0));
+      k_hi = std::clamp(static_cast<CGFloat>(g.fr) / denom, CGFloat(1.0), CGFloat(32.0));
+    } else {
+      const CGFloat denom = std::max(std::hypot(dcx, dcy), CGFloat(1e-3));
+      k_lo = std::clamp(-(std::ceil(max_dist / denom) + 1.0), CGFloat(-32.0), CGFloat(0.0));
+      k_hi = std::clamp(std::ceil(max_dist / denom) + 1.0, CGFloat(1.0), CGFloat(32.0));
+    }
+    ramp.u_start = k_lo;
+    ramp.u_span = std::max(CGFloat(1e-6), k_hi - k_lo);
     CGFunctionRef fn = CGFunctionCreate(&ramp, 1u, domain, 4u, range, &cbs);
     if (fn == nullptr) return;
-    const CGPoint end_c = CGPointMake(g.fx + k_hi * (g.cx - g.fx), g.fy + k_hi * (g.cy - g.fy));
-    const CGFloat end_r = std::max(CGFloat(0.0), g.fr + k_hi * dr);
-    shading = CGShadingCreateRadial(space, CGPointMake(g.fx, g.fy), g.fr, end_c, end_r, fn, true, true);
+    const CGPoint start_c = CGPointMake(g.fx + k_lo * dcx, g.fy + k_lo * dcy);
+    const CGFloat start_r = std::max(CGFloat(0.0), static_cast<CGFloat>(g.fr) + k_lo * dr);
+    const CGPoint end_c = CGPointMake(g.fx + k_hi * dcx, g.fy + k_hi * dcy);
+    const CGFloat end_r = std::max(CGFloat(0.0), static_cast<CGFloat>(g.fr) + k_hi * dr);
+    shading = CGShadingCreateRadial(space, start_c, start_r, end_c, end_r, fn, true, true);
     CGFunctionRelease(fn);
   }
 
@@ -352,13 +368,13 @@ struct CoreGraphicsPathBackend {
       return;
     }
 
-    const CGFloat max_sigma = static_cast<CGFloat>(std::max(spec.blur_sigma, spec.shadow_sigma)) * xform.scale;
-    const CGFloat pad_x = std::ceil(max_sigma * 3.0 + std::fabs(static_cast<CGFloat>(spec.shadow_dx) * xform.scale));
-    const CGFloat pad_y = std::ceil(max_sigma * 3.0 + std::fabs(static_cast<CGFloat>(spec.shadow_dy) * xform.scale));
-    const int w_px = std::clamp(static_cast<int>(std::ceil((bounds.size.width + 2.0 * pad_x) * base_sx)), 1,
-                                kMaxOffscreenDim);
-    const int h_px = std::clamp(static_cast<int>(std::ceil((bounds.size.height + 2.0 * pad_y) * base_sy)), 1,
-                                kMaxOffscreenDim);
+    const nv::svg::filter::LayerBounds lb = nv::svg::filter::compute_layer_bounds(
+        spec, static_cast<double>(bounds.size.width), static_cast<double>(bounds.size.height),
+        static_cast<double>(base_sx), static_cast<double>(base_sy), xform.scale);
+    const CGFloat pad_x = static_cast<CGFloat>(lb.pad_px_x) / base_sx;
+    const CGFloat pad_y = static_cast<CGFloat>(lb.pad_px_y) / base_sy;
+    const int w_px = lb.width_px;
+    const int h_px = lb.height_px;
     CGColorSpaceRef space = nv_cg_srgb_space();
     CGContextRef off = CGBitmapContextCreate(
         nullptr, static_cast<size_t>(w_px), static_cast<size_t>(h_px), 8u, static_cast<size_t>(w_px) * 4u, space,
@@ -407,10 +423,10 @@ struct CoreGraphicsPathBackend {
     @autoreleasepool {
       CGColorSpaceRef srgb = nv_cg_srgb_space();
       CIImage *ci = [CIImage imageWithCGImage:raw_img];
-      const CGFloat dev_scale = static_cast<CGFloat>(xform.scale) * std::max(base_sx, base_sy);
+      const double dev_scale = static_cast<double>(xform.scale) * static_cast<double>(std::max(base_sx, base_sy));
 
       if (frame.spec.has_blur()) {
-        const CGFloat radius = static_cast<CGFloat>(frame.spec.blur_sigma) * dev_scale;
+        const CGFloat radius = static_cast<CGFloat>(nv::svg::filter::clamp_sigma_px(frame.spec.blur_sigma, dev_scale));
         if (radius > 0.05) {
           ci = [ci imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey : @(radius)}];
         }
@@ -426,15 +442,21 @@ struct CoreGraphicsPathBackend {
         CIImage *flood = [CIImage imageWithColor:ci_color];
         CIImage *shadow =
             [flood imageByApplyingFilter:@"CISourceInCompositing" withInputParameters:@{kCIInputBackgroundImageKey : ci}];
-        const CGFloat sh_radius = static_cast<CGFloat>(frame.spec.shadow_sigma) * dev_scale;
+        const CGFloat sh_radius =
+            static_cast<CGFloat>(nv::svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, dev_scale));
         if (sh_radius > 0.05) {
           shadow =
               [shadow imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey : @(sh_radius)}];
         }
-        const CGFloat dx_px =
-            static_cast<CGFloat>(frame.spec.shadow_dx) * (xform.mirror ? -xform.scale : xform.scale) * base_sx;
+        const double max_shift = static_cast<double>(nv::svg::filter::kMaxLayerDim) * 2.0;
+        const double raw_dx = static_cast<double>(frame.spec.shadow_dx) *
+                              static_cast<double>(xform.mirror ? -xform.scale : xform.scale) *
+                              static_cast<double>(base_sx);
         // CIImage Y points upward, so SVG downward +dy translates by -dy in CIImage space.
-        const CGFloat dy_px = -static_cast<CGFloat>(frame.spec.shadow_dy) * xform.scale * base_sy;
+        const double raw_dy = -static_cast<double>(frame.spec.shadow_dy) * static_cast<double>(xform.scale) *
+                              static_cast<double>(base_sy);
+        const CGFloat dx_px = std::isfinite(raw_dx) ? static_cast<CGFloat>(std::clamp(raw_dx, -max_shift, max_shift)) : 0.0;
+        const CGFloat dy_px = std::isfinite(raw_dy) ? static_cast<CGFloat>(std::clamp(raw_dy, -max_shift, max_shift)) : 0.0;
         shadow = [shadow imageByApplyingTransform:CGAffineTransformMakeTranslation(dx_px, dy_px)];
         ci = [ci imageByApplyingFilter:@"CISourceOverCompositing"
                    withInputParameters:@{kCIInputBackgroundImageKey : shadow}];

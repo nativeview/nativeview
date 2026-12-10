@@ -14,13 +14,75 @@
 namespace nv::svg::filter {
 
 inline constexpr int kMaxBlurRadius = 64;
+inline constexpr float kMaxBlurSigma = 256.0f;
 inline constexpr int kMaxLayerDim = 4096;
+
+/// Clamps `sigma * scale` in double space into `[0, kMaxBlurSigma]` without float overflow.
+[[nodiscard]] inline float clamp_sigma_px(float sigma, double scale) noexcept {
+  if (!std::isfinite(sigma) || sigma <= 0.0f || !std::isfinite(scale) || scale <= 0.0) return 0.0f;
+  const double scaled = static_cast<double>(sigma) * scale;
+  if (!std::isfinite(scaled)) return kMaxBlurSigma;
+  return static_cast<float>(std::clamp(scaled, 0.0, static_cast<double>(kMaxBlurSigma)));
+}
+
+/// Clamped pixel dimensions and padding for an offscreen blur/shadow layer bitmap.
+struct LayerBounds {
+  int width_px = 1;
+  int height_px = 1;
+  int pad_px_x = 0;
+  int pad_px_y = 0;
+};
+
+/// Computes bounded offscreen layer dimensions (`<= kMaxLayerDim`) and per-axis padding using the
+/// combined `blur_sigma + shadow_sigma` outset + `|shadow_dx|` / `|shadow_dy|`. Clamping padding
+/// in double space against `(kMaxLayerDim - active) / 2` before casting to `int` prevents
+/// float-to-`int` UB, signed-`int` overflow, and offscreen composite translation drift.
+[[nodiscard]] inline LayerBounds compute_layer_bounds(const LayerSpec& spec, double target_w, double target_h,
+                                                      double dev_sx, double dev_sy, float view_scale) noexcept {
+  const double sx = (std::isfinite(dev_sx) && dev_sx > 0.0) ? dev_sx : 1.0;
+  const double sy = (std::isfinite(dev_sy) && dev_sy > 0.0) ? dev_sy : 1.0;
+  const double vs = (std::isfinite(view_scale) && view_scale > 0.0f) ? static_cast<double>(view_scale) : 0.0;
+  const double raw_w = (std::isfinite(target_w) && target_w > 0.0) ? std::ceil(target_w * sx) : 1.0;
+  const double raw_h = (std::isfinite(target_h) && target_h > 0.0) ? std::ceil(target_h * sy) : 1.0;
+  const double clamped_w = std::isfinite(raw_w) ? std::clamp(raw_w, 1.0, static_cast<double>(kMaxLayerDim))
+                                                : static_cast<double>(kMaxLayerDim);
+  const double clamped_h = std::isfinite(raw_h) ? std::clamp(raw_h, 1.0, static_cast<double>(kMaxLayerDim))
+                                                : static_cast<double>(kMaxLayerDim);
+  const int active_w = static_cast<int>(clamped_w);
+  const int active_h = static_cast<int>(clamped_h);
+  const int max_pad_x = std::max(0, (kMaxLayerDim - active_w) / 2);
+  const int max_pad_y = std::max(0, (kMaxLayerDim - active_h) / 2);
+
+  const double scale_px = vs * std::max(sx, sy);
+  const double blur_s = spec.has_blur() ? static_cast<double>(clamp_sigma_px(spec.blur_sigma, scale_px)) : 0.0;
+  const double sh_s = spec.has_shadow() ? static_cast<double>(clamp_sigma_px(spec.shadow_sigma, scale_px)) : 0.0;
+  const double sigma_pad = (blur_s + sh_s) * 3.0;
+  const double dx_abs = (spec.has_shadow() && std::isfinite(spec.shadow_dx))
+                            ? std::fabs(static_cast<double>(spec.shadow_dx) * vs * sx)
+                            : 0.0;
+  const double dy_abs = (spec.has_shadow() && std::isfinite(spec.shadow_dy))
+                            ? std::fabs(static_cast<double>(spec.shadow_dy) * vs * sy)
+                            : 0.0;
+  const double raw_pad_x = std::ceil(sigma_pad + dx_abs);
+  const double raw_pad_y = std::ceil(sigma_pad + dy_abs);
+  const double clamped_pad_x = std::isfinite(raw_pad_x)
+                                   ? std::clamp(raw_pad_x, 0.0, static_cast<double>(max_pad_x))
+                                   : static_cast<double>(max_pad_x);
+  const double clamped_pad_y = std::isfinite(raw_pad_y)
+                                   ? std::clamp(raw_pad_y, 0.0, static_cast<double>(max_pad_y))
+                                   : static_cast<double>(max_pad_y);
+  const int pad_px_x = static_cast<int>(clamped_pad_x);
+  const int pad_px_y = static_cast<int>(clamped_pad_y);
+  return LayerBounds{active_w + 2 * pad_px_x, active_h + 2 * pad_px_y, pad_px_x, pad_px_y};
+}
 
 /// Builds a normalized 1D Gaussian kernel of half-width `rad` (`2 * rad + 1` taps).
 inline int build_gaussian_kernel(float sigma, std::array<float, 2 * kMaxBlurRadius + 1>& weights) noexcept {
   if (!std::isfinite(sigma) || sigma <= 0.05f) return 0;
-  const int rad = std::clamp(static_cast<int>(std::ceil(sigma * 3.0f)), 1, kMaxBlurRadius);
-  const float inv_2s2 = 1.0f / (2.0f * sigma * sigma);
+  const float clamped_sigma = std::min(sigma, kMaxBlurSigma);
+  const float clamped_r = std::clamp(std::ceil(clamped_sigma * 3.0f), 1.0f, static_cast<float>(kMaxBlurRadius));
+  const int rad = static_cast<int>(clamped_r);
+  const float inv_2s2 = 1.0f / (2.0f * clamped_sigma * clamped_sigma);
   float sum = 0.0f;
   for (int i = -rad; i <= rad; ++i) {
     const float w = std::exp(-static_cast<float>(i * i) * inv_2s2);
@@ -114,21 +176,27 @@ inline void drop_shadow_argb32(const uint8_t* src, int src_stride, uint8_t* dst,
   };
 
   // Shift alpha by (+dx_px, +dy_px) using bilinear sampling.
-  for (int y = 0; y < height; ++y) {
-    const float sy_f = static_cast<float>(y) - dy_px;
-    const int y0 = static_cast<int>(std::floor(sy_f));
-    const float fy = sy_f - static_cast<float>(y0);
-    for (int x = 0; x < width; ++x) {
-      const float sx_f = static_cast<float>(x) - dx_px;
-      const int x0 = static_cast<int>(std::floor(sx_f));
-      const float fx = sx_f - static_cast<float>(x0);
-      const float a00 = sample_alpha(x0, y0);
-      const float a10 = sample_alpha(x0 + 1, y0);
-      const float a01 = sample_alpha(x0, y0 + 1);
-      const float a11 = sample_alpha(x0 + 1, y0 + 1);
-      const float top = a00 + (a10 - a00) * fx;
-      const float bot = a01 + (a11 - a01) * fx;
-      alpha[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] = top + (bot - top) * fy;
+  const float w_f = static_cast<float>(width);
+  const float h_f = static_cast<float>(height);
+  if (std::isfinite(dx_px) && std::isfinite(dy_px)) {
+    for (int y = 0; y < height; ++y) {
+      const float sy_f = static_cast<float>(y) - dy_px;
+      if (!std::isfinite(sy_f) || sy_f < -1.0f || sy_f >= h_f) continue;
+      const int y0 = static_cast<int>(std::floor(sy_f));
+      const float fy = sy_f - static_cast<float>(y0);
+      for (int x = 0; x < width; ++x) {
+        const float sx_f = static_cast<float>(x) - dx_px;
+        if (!std::isfinite(sx_f) || sx_f < -1.0f || sx_f >= w_f) continue;
+        const int x0 = static_cast<int>(std::floor(sx_f));
+        const float fx = sx_f - static_cast<float>(x0);
+        const float a00 = sample_alpha(x0, y0);
+        const float a10 = sample_alpha(x0 + 1, y0);
+        const float a01 = sample_alpha(x0, y0 + 1);
+        const float a11 = sample_alpha(x0 + 1, y0 + 1);
+        const float top = a00 + (a10 - a00) * fx;
+        const float bot = a01 + (a11 - a01) * fx;
+        alpha[static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)] = top + (bot - top) * fy;
+      }
     }
   }
 

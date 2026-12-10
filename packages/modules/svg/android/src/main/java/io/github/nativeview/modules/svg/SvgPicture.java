@@ -329,7 +329,8 @@ public final class SvgPicture {
 
         void addStop(float offset, int rgba) {
             if (!present || stopCount >= MAX_GRADIENT_STOPS) return;
-            final float clamped = Math.max(0f, Math.min(1f, Float.isFinite(offset) ? offset : 0f));
+            float clamped = Math.max(0f, Math.min(1f, Float.isFinite(offset) ? offset : 0f));
+            if (stopCount > 0 && clamped < offsets[stopCount - 1]) clamped = offsets[stopCount - 1];
             offsets[stopCount] = clamped;
             argbColors[stopCount] = argb(rgba);
             stopCount++;
@@ -373,6 +374,7 @@ public final class SvgPicture {
         private float dashOffset;
         private final byte[] scopeStack = new byte[MAX_SCOPE_DEPTH];
         private int scopeDepth;
+        private int scopeOverflow;
 
         Replay(PathCanvas canvas, float width, float height, boolean hasTint, int tint, boolean mirrorHorizontal) {
             this.canvas = canvas;
@@ -570,10 +572,11 @@ public final class SvgPicture {
             if (!drawable || !hasPath) return;
             hasPath = open = false;
             curX = curY = 0f;
-            if (scopeDepth < MAX_SCOPE_DEPTH) {
+            if (scopeOverflow == 0 && scopeDepth < MAX_SCOPE_DEPTH) {
                 scopeStack[scopeDepth++] = SCOPE_CLIP;
                 canvas.pushClip(evenOdd != 0);
             } else {
+                scopeOverflow++;
                 canvas.reset();
             }
         }
@@ -582,6 +585,10 @@ public final class SvgPicture {
         public void onPopClip() {
             resetPendingPaint();
             if (!drawable) return;
+            if (scopeOverflow > 0) {
+                scopeOverflow--;
+                return;
+            }
             if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_CLIP) {
                 scopeDepth--;
                 canvas.popClip();
@@ -593,9 +600,11 @@ public final class SvgPicture {
                                 float shadowSigma, int shadowColor) {
             resetPendingPaint();
             if (!drawable) return;
-            if (scopeDepth < MAX_SCOPE_DEPTH) {
+            if (scopeOverflow == 0 && scopeDepth < MAX_SCOPE_DEPTH) {
                 scopeStack[scopeDepth++] = SCOPE_LAYER;
                 canvas.pushLayer(new LayerSpec(opacity, blurSigma, shadowDx, shadowDy, shadowSigma, argb(shadowColor)));
+            } else {
+                scopeOverflow++;
             }
         }
 
@@ -603,6 +612,10 @@ public final class SvgPicture {
         public void onPopLayer() {
             resetPendingPaint();
             if (!drawable) return;
+            if (scopeOverflow > 0) {
+                scopeOverflow--;
+                return;
+            }
             if (scopeDepth > 0 && scopeStack[scopeDepth - 1] == SCOPE_LAYER) {
                 scopeDepth--;
                 canvas.popLayer();

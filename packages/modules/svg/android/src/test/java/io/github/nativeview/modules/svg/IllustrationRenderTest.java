@@ -321,5 +321,30 @@ public final class IllustrationRenderTest {
         final int mirroredSh = mirroredShadow.getPixel(34, 66);
         assertTrue("mirrored shadow shifts left to (34,66), a=" + Color.alpha(mirroredSh),
                 Color.alpha(mirroredSh) > 150 && Color.green(mirroredSh) > 240);
+
+        // 6. Combined blur+shadow padding uses sum (not max) and extreme Float.MAX_VALUE never overflows
+        final SvgPicture.LayerSpec combined = new SvgPicture.LayerSpec(1f, 10f, 5f, 7f, 10f, 0xFF000000);
+        final PictureEffects.LayerBounds combBounds = PictureEffects.computeLayerBounds(combined, 100.0, 100.0, 1f);
+        assertEquals(65, combBounds.padX);
+        assertEquals(67, combBounds.padY);
+        assertEquals(230, combBounds.widthPx);
+        assertEquals(234, combBounds.heightPx);
+
+        final SvgPicture.LayerSpec extremeSpec = new SvgPicture.LayerSpec(
+                1f, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, Float.MAX_VALUE, 0xFF00FF00);
+        final PictureEffects.LayerBounds extBounds = PictureEffects.computeLayerBounds(extremeSpec, 200.0, 100.0, 2f);
+        assertEquals((PictureEffects.MAX_LAYER_DIM - 200) / 2, extBounds.padX);
+        assertEquals((PictureEffects.MAX_LAYER_DIM - 100) / 2, extBounds.padY);
+        assertTrue(extBounds.widthPx <= PictureEffects.MAX_LAYER_DIM
+                && extBounds.heightPx <= PictureEffects.MAX_LAYER_DIM);
+
+        final byte[] extremeLayer = new PictureBuilder(0f, 0f, 64f, 64f)
+                .pushLayer(1f, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, Float.MAX_VALUE, green)
+                .rect(16f, 16f, 32f, 32f)
+                .paintPath(SvgPicture.PAINT_FILL, red, 0, 0f)
+                .popLayer()
+                .build();
+        final Bitmap extremeBmp = render(extremeLayer, 64, 64);
+        assertEquals(64, extremeBmp.getWidth());
     }
 }

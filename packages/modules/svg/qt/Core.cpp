@@ -26,8 +26,8 @@ namespace {
 QColor color(svg::SvgColor c) { return QColor(c.r, c.g, c.b, c.a); }
 
 QBrush make_gradient_brush(const svg::GradientPaint& g) {
-  if (!g.valid()) return QBrush();
-  if (g.kind == svg::GradientKind::Radial && g.r <= 1e-6f && g.fr <= 1e-6f) {
+  if (!g.valid() || svg::is_singular_affine(g.transform)) return QBrush();
+  if (svg::is_degenerate_gradient(g)) {
     return QBrush(color(g.stops[g.stop_count - 1u].color));
   }
   const QGradient::Spread spread =
@@ -51,8 +51,6 @@ QBrush make_gradient_brush(const svg::GradientPaint& g) {
     brush = QBrush(grad);
   }
   if (!g.transform.is_identity()) {
-    const float det = g.transform.a * g.transform.d - g.transform.b * g.transform.c;
-    if (!std::isfinite(det) || std::fabs(det) <= 1e-12f) return QBrush();
     brush.setTransform(QTransform(g.transform.a, g.transform.b, g.transform.c, g.transform.d, g.transform.e,
                                   g.transform.f));
   }
@@ -145,16 +143,13 @@ struct PainterPathBackend {
   }
 
   void push_layer(const svg::LayerSpec& spec) {
-    const qreal max_sigma_px =
-        static_cast<qreal>(std::max(spec.blur_sigma, spec.shadow_sigma)) * xform.scale * std::max(dev_sx, dev_sy);
-    const int pad_px_x =
-        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dx * xform.scale * dev_sx)));
-    const int pad_px_y =
-        static_cast<int>(std::ceil(max_sigma_px * 3.0 + std::fabs(spec.shadow_dy * xform.scale * dev_sy)));
-    const int w_px = std::clamp(static_cast<int>(std::ceil(target_w * dev_sx)) + 2 * pad_px_x, 1,
-                                svg::filter::kMaxLayerDim);
-    const int h_px = std::clamp(static_cast<int>(std::ceil(target_h * dev_sy)) + 2 * pad_px_y, 1,
-                                svg::filter::kMaxLayerDim);
+    const svg::filter::LayerBounds lb = svg::filter::compute_layer_bounds(
+        spec, static_cast<double>(target_w), static_cast<double>(target_h), static_cast<double>(dev_sx),
+        static_cast<double>(dev_sy), xform.scale);
+    const int pad_px_x = lb.pad_px_x;
+    const int pad_px_y = lb.pad_px_y;
+    const int w_px = lb.width_px;
+    const int h_px = lb.height_px;
 
     auto img = std::make_unique<QImage>(w_px, h_px, QImage::Format_ARGB32_Premultiplied);
     img->fill(Qt::transparent);
@@ -177,10 +172,11 @@ struct PainterPathBackend {
     frame.painter->end();
     p = frame.parent_p;
 
-    const float scale_px = xform.scale * static_cast<float>(std::max(dev_sx, dev_sy));
+    const double scale_px = static_cast<double>(xform.scale) * static_cast<double>(std::max(dev_sx, dev_sy));
     if (frame.spec.has_blur()) {
       svg::filter::blur_argb32(frame.img->bits(), frame.width_px, frame.height_px,
-                               static_cast<int>(frame.img->bytesPerLine()), frame.spec.blur_sigma * scale_px);
+                               static_cast<int>(frame.img->bytesPerLine()),
+                               svg::filter::clamp_sigma_px(frame.spec.blur_sigma, scale_px));
     }
 
     QImage* final_img = frame.img.get();
@@ -188,12 +184,18 @@ struct PainterPathBackend {
     if (frame.spec.has_shadow()) {
       shadow_img = QImage(frame.width_px, frame.height_px, QImage::Format_ARGB32_Premultiplied);
       shadow_img.fill(Qt::transparent);
-      const float dx_px =
-          frame.spec.shadow_dx * (xform.mirror ? -xform.scale : xform.scale) * static_cast<float>(dev_sx);
-      const float dy_px = frame.spec.shadow_dy * xform.scale * static_cast<float>(dev_sy);
+      const double max_shift = static_cast<double>(svg::filter::kMaxLayerDim) * 2.0;
+      const double raw_dx = static_cast<double>(frame.spec.shadow_dx) *
+                            static_cast<double>(xform.mirror ? -xform.scale : xform.scale) *
+                            static_cast<double>(dev_sx);
+      const double raw_dy = static_cast<double>(frame.spec.shadow_dy) * static_cast<double>(xform.scale) *
+                            static_cast<double>(dev_sy);
+      const float dx_px = std::isfinite(raw_dx) ? static_cast<float>(std::clamp(raw_dx, -max_shift, max_shift)) : 0.0f;
+      const float dy_px = std::isfinite(raw_dy) ? static_cast<float>(std::clamp(raw_dy, -max_shift, max_shift)) : 0.0f;
       svg::filter::drop_shadow_argb32(frame.img->constBits(), static_cast<int>(frame.img->bytesPerLine()),
                                       shadow_img.bits(), static_cast<int>(shadow_img.bytesPerLine()), frame.width_px,
-                                      frame.height_px, dx_px, dy_px, frame.spec.shadow_sigma * scale_px,
+                                      frame.height_px, dx_px, dy_px,
+                                      svg::filter::clamp_sigma_px(frame.spec.shadow_sigma, scale_px),
                                       frame.spec.shadow_color);
       QPainter comp(&shadow_img);
       comp.drawImage(0, 0, *frame.img);

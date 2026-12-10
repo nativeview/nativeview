@@ -271,4 +271,40 @@ final class SvgModelTest {
         final SvgModel.ViewBox hugeVb = new SvgModel.ViewBox(1e38f, 1e38f, 1e-4f, 1e-4f);
         assertFalse(hugeVb.aspectFitTransform(48f, 48f, new float[3]));
     }
+
+    @Test
+    void decodesGradientPaintsAsGradientFallbackInsteadOfTransparentBlack() {
+        final int fill0 = PictureBuilder.rgba(255, 64, 0, 255);
+        final int fill1 = PictureBuilder.rgba(0, 64, 255, 255);
+        final int stroke0 = PictureBuilder.rgba(0, 200, 100, 255);
+        final int stroke1 = PictureBuilder.rgba(200, 0, 100, 255);
+        final byte[] raw = new PictureBuilder(0f, 0f, 24f, 24f)
+                .beginLinearGradient(SvgPicture.GRADIENT_SLOT_FILL, SvgPicture.SPREAD_PAD,
+                        0f, 0f, 24f, 0f, 1f, 0f, 0f, 1f, 0f, 0f)
+                .stop(0f, fill0)
+                .stop(1f, fill1)
+                .beginRadialGradient(SvgPicture.GRADIENT_SLOT_STROKE, SvgPicture.SPREAD_PAD,
+                        12f, 12f, 10f, 12f, 12f, 0f, 1f, 0f, 0f, 1f, 0f, 0f)
+                .stop(0f, stroke0)
+                .stop(1f, stroke1)
+                .rect(0f, 0f, 24f, 24f)
+                .paintPath(SvgPicture.PAINT_FILL | SvgPicture.PAINT_FILL_GRADIENT
+                        | SvgPicture.PAINT_STROKE | SvgPicture.PAINT_STROKE_GRADIENT, 0, 0, 2f)
+                // Second shape with gradient flag but no pending stops decodes fill as null (not fixed(0)).
+                .rect(2f, 2f, 8f, 8f)
+                .paintPath(SvgPicture.PAINT_FILL | SvgPicture.PAINT_FILL_GRADIENT, 0, 0, 0f)
+                .build();
+        final SvgModel model = SvgModel.decode(raw, false, 0, false);
+        assertNotNull(model);
+        assertEquals(2, model.shapes().size());
+        final SvgModel.Shape s0 = model.shapes().get(0);
+        assertNotNull(s0.fill());
+        assertTrue(s0.fill().isGradient());
+        assertEquals(SvgModel.Paint.gradient(fill0), s0.fill());
+        assertEquals(fill0, s0.fill().resolveRgba(false, 0));
+        assertNotNull(s0.stroke());
+        assertTrue(s0.stroke().isGradient());
+        assertEquals(SvgModel.Paint.gradient(stroke0), s0.stroke());
+        assertNull(model.shapes().get(1).fill());
+    }
 }

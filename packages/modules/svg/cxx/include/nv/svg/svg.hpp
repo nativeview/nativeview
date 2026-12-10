@@ -4,6 +4,7 @@
 // so every host paints the same picture the same way.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -110,6 +111,22 @@ struct GradientPaint {
 
   [[nodiscard]] constexpr bool valid() const noexcept { return stop_count >= 2u; }
 };
+
+[[nodiscard]] inline bool is_singular_affine(const Affine2D& m) noexcept {
+  if (m.is_identity()) return false;
+  const float det = m.a * m.d - m.b * m.c;
+  return !std::isfinite(det) || std::fabs(det) <= 1e-12f;
+}
+
+/// True when `g` is degenerate per SVG 2 (zero-length linear or coincident radial circles) and
+/// must render as a solid fill of its last stop color.
+[[nodiscard]] inline bool is_degenerate_gradient(const GradientPaint& g) noexcept {
+  if (g.kind == GradientKind::Linear) {
+    return std::hypot(g.x2 - g.x1, g.y2 - g.y1) <= 1e-6f;
+  }
+  const bool concentric = std::fabs(g.fx - g.cx) <= 1e-6f && std::fabs(g.fy - g.cy) <= 1e-6f;
+  return (g.r <= 1e-6f && g.fr <= 1e-6f) || (concentric && std::fabs(g.r - g.fr) <= 1e-6f);
+}
 
 /// Stroke dash pattern with bounded inline intervals (zero heap allocation).
 struct StrokeDash {
@@ -266,6 +283,7 @@ struct PictureVisitor {
   StrokeDash pending_dash{};
   std::array<uint8_t, kMaxScopeDepth> scope_stack{};  // 1 = clip, 2 = layer
   uint8_t scope_depth = 0u;
+  uint32_t scope_overflow = 0u;
 
   void reset_pending_paint() noexcept {
     pending_fill_gradient.reset();
@@ -367,7 +385,11 @@ struct PictureVisitor {
     if (target == nullptr || !target->has_value()) return;
     GradientPaint& g = **target;
     if (g.stop_count < kMaxGradientStops) {
-      g.stops[g.stop_count++] = GradientStop{op.offset, op.color};
+      float offset = std::isfinite(op.offset) ? std::clamp(op.offset, 0.0f, 1.0f) : 0.0f;
+      if (g.stop_count > 0u) {
+        offset = std::max(offset, g.stops[g.stop_count - 1u].offset);
+      }
+      g.stops[g.stop_count++] = GradientStop{offset, op.color};
     }
   }
   void on_stroke_dash_pair(const picture::StrokeDashPairOp& op) noexcept {
@@ -412,17 +434,22 @@ struct PictureVisitor {
     has_path = open = false;
     moved(0.0f, 0.0f);
     if constexpr (requires(Backend& b, bool eo) { b.push_clip(eo); }) {
-      if (scope_depth < kMaxScopeDepth) {
+      if (scope_overflow == 0u && scope_depth < kMaxScopeDepth) {
         scope_stack[scope_depth++] = 1u;
         backend.push_clip(op.even_odd != 0u);
         return;
       }
+      ++scope_overflow;
     }
     backend.reset();
   }
   void on_pop_clip(const picture::PopClipOp&) {
     reset_pending_paint();
     if constexpr (requires(Backend& b) { b.pop_clip(); }) {
+      if (scope_overflow > 0u) {
+        --scope_overflow;
+        return;
+      }
       if (scope_depth > 0u && scope_stack[scope_depth - 1u] == 1u) {
         --scope_depth;
         backend.pop_clip();
@@ -432,16 +459,22 @@ struct PictureVisitor {
   void on_push_layer(const picture::PushLayerOp& op) {
     reset_pending_paint();
     if constexpr (requires(Backend& b, const LayerSpec& ls) { b.push_layer(ls); }) {
-      if (scope_depth < kMaxScopeDepth) {
+      if (scope_overflow == 0u && scope_depth < kMaxScopeDepth) {
         scope_stack[scope_depth++] = 2u;
         backend.push_layer(
             LayerSpec{op.opacity, op.blur_sigma, op.shadow_dx, op.shadow_dy, op.shadow_sigma, op.shadow_color});
+        return;
       }
+      ++scope_overflow;
     }
   }
   void on_pop_layer(const picture::PopLayerOp&) {
     reset_pending_paint();
     if constexpr (requires(Backend& b) { b.pop_layer(); }) {
+      if (scope_overflow > 0u) {
+        --scope_overflow;
+        return;
+      }
       if (scope_depth > 0u && scope_stack[scope_depth - 1u] == 2u) {
         --scope_depth;
         backend.pop_layer();

@@ -38,21 +38,31 @@ D2D1::ColorF to_color(svg::SvgColor c) noexcept {
 }
 
 ComPtr<ID2D1Brush> create_d2d_gradient(ID2D1RenderTarget* rt, const svg::GradientPaint& g) {
-  if (rt == nullptr || !g.valid()) return nullptr;
-  if (g.kind == svg::GradientKind::Radial && g.r <= 1e-6f) {
+  if (rt == nullptr || !g.valid() || svg::is_singular_affine(g.transform)) return nullptr;
+  auto make_solid_last = [&]() -> ComPtr<ID2D1Brush> {
     ComPtr<ID2D1SolidColorBrush> solid;
     if (SUCCEEDED(rt->CreateSolidColorBrush(to_color(g.stops[g.stop_count - 1u].color), &solid))) {
       return solid;
     }
     return nullptr;
+  };
+  const bool concentric = std::fabs(g.fx - g.cx) <= 1e-6f && std::fabs(g.fy - g.cy) <= 1e-6f;
+  if (svg::is_degenerate_gradient(g) ||
+      (g.kind == svg::GradientKind::Radial && (g.r <= 1e-6f || (g.fr > 0.0f && g.r <= g.fr + 1e-6f)))) {
+    return make_solid_last();
   }
   const D2D1_EXTEND_MODE extend =
       g.spread == svg::SpreadMethod::Reflect
           ? D2D1_EXTEND_MODE_MIRROR
           : (g.spread == svg::SpreadMethod::Repeat ? D2D1_EXTEND_MODE_WRAP : D2D1_EXTEND_MODE_CLAMP);
+  const bool remap_concentric_fr = g.kind == svg::GradientKind::Radial && concentric && g.fr > 0.0f &&
+                                   g.r > g.fr && g.spread == svg::SpreadMethod::Pad;
+  const float fr_span = g.r - g.fr;
   std::array<D2D1_GRADIENT_STOP, svg::kMaxGradientStops> stops{};
   for (uint8_t i = 0u; i < g.stop_count; ++i) {
-    stops[i].position = g.stops[i].offset;
+    stops[i].position = remap_concentric_fr
+                            ? std::clamp((g.fr + g.stops[i].offset * fr_span) / g.r, 0.0f, 1.0f)
+                            : g.stops[i].offset;
     stops[i].color = to_color(g.stops[i].color);
   }
   ComPtr<ID2D1GradientStopCollection> coll;
@@ -74,8 +84,6 @@ ComPtr<ID2D1Brush> create_d2d_gradient(ID2D1RenderTarget* rt, const svg::Gradien
     out = rad;
   }
   if (!g.transform.is_identity()) {
-    const float det = g.transform.a * g.transform.d - g.transform.b * g.transform.c;
-    if (!std::isfinite(det) || std::fabs(det) <= 1e-12f) return nullptr;
     out->SetTransform(D2D1::Matrix3x2F(g.transform.a, g.transform.b, g.transform.c, g.transform.d, g.transform.e,
                                        g.transform.f));
   }
@@ -325,7 +333,9 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
                 SUCCEEDED(rec_dc->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 1.0f), &rec_brush))) {
               rec_dc->SetTarget(list.Get());
               rec_dc->BeginDraw();
-              rec_dc->SetTransform(D2D1::Matrix3x2F::Identity());
+              // Record in scaled device space so small viewBoxes never rasterize blocky and large
+              // viewBoxes never waste intermediate memory; PopLayer composites without double-scaling.
+              rec_dc->SetTransform(D2D1::Matrix3x2F::Scale(t->mirror ? -t->scale : t->scale, t->scale));
               layers.push_back(D2DLayerFrame{spec, active_rt, active_brush, rec_dc, list, rec_brush, false});
               active_rt = rec_dc.Get();
               active_brush = rec_brush.Get();
@@ -359,19 +369,31 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
         ComPtr<ID2D1DeviceContext> parent_dc;
         if (FAILED(active_rt->QueryInterface(IID_PPV_ARGS(&parent_dc))) || !parent_dc) break;
 
+        const auto clamp_d2d_sigma = [](float sigma, float scale) noexcept -> float {
+          if (!std::isfinite(sigma) || sigma <= 0.0f || !std::isfinite(scale) || scale <= 0.0f) return 0.0f;
+          const double scaled = static_cast<double>(sigma) * static_cast<double>(scale);
+          return std::isfinite(scaled) ? static_cast<float>(std::clamp(scaled, 0.0, 250.0)) : 250.0f;
+        };
+
         ComPtr<ID2D1Image> cur_img = frame.cmd_list;
         if (frame.spec.has_blur()) {
           ComPtr<ID2D1Effect> blur;
           if (SUCCEEDED(parent_dc->CreateEffect(CLSID_D2D1GaussianBlur, &blur)) && blur) {
             blur->SetInput(0, cur_img.Get());
             (void)blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION,
-                                 std::clamp(frame.spec.blur_sigma, 0.0f, 250.0f));
+                                 clamp_d2d_sigma(frame.spec.blur_sigma, t->scale));
             (void)blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
             ComPtr<ID2D1Image> out;
             blur->GetOutput(&out);
             if (out) cur_img = std::move(out);
           }
         }
+
+        D2D1::Matrix3x2F saved_xf = D2D1::Matrix3x2F::Identity();
+        parent_dc->GetTransform(&saved_xf);
+        const float inv_sx = t->mirror ? (-1.0f / t->scale) : (1.0f / t->scale);
+        const float inv_sy = 1.0f / t->scale;
+        parent_dc->SetTransform(D2D1::Matrix3x2F::Scale(inv_sx, inv_sy) * saved_xf);
 
         const float opacity = std::clamp(frame.spec.opacity, 0.0f, 1.0f);
         const bool wrap_opacity = opacity < 1.0f;
@@ -385,18 +407,24 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
           if (SUCCEEDED(parent_dc->CreateEffect(CLSID_D2D1Shadow, &sh)) && sh) {
             sh->SetInput(0, cur_img.Get());
             (void)sh->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION,
-                               std::clamp(frame.spec.shadow_sigma, 0.0f, 250.0f));
+                               clamp_d2d_sigma(frame.spec.shadow_sigma, t->scale));
             const D2D1_COLOR_F sc = to_color(frame.spec.shadow_color);
             (void)sh->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(sc.r, sc.g, sc.b, sc.a));
             ComPtr<ID2D1Image> sh_out;
             sh->GetOutput(&sh_out);
             if (sh_out) {
-              parent_dc->DrawImage(sh_out.Get(), D2D1::Point2F(frame.spec.shadow_dx, frame.spec.shadow_dy));
+              const double raw_dx = static_cast<double>(frame.spec.shadow_dx) *
+                                    static_cast<double>(t->mirror ? -t->scale : t->scale);
+              const double raw_dy = static_cast<double>(frame.spec.shadow_dy) * static_cast<double>(t->scale);
+              const float dx_dip = std::isfinite(raw_dx) ? static_cast<float>(std::clamp(raw_dx, -8192.0, 8192.0)) : 0.0f;
+              const float dy_dip = std::isfinite(raw_dy) ? static_cast<float>(std::clamp(raw_dy, -8192.0, 8192.0)) : 0.0f;
+              parent_dc->DrawImage(sh_out.Get(), D2D1::Point2F(dx_dip, dy_dip));
             }
           }
         }
         parent_dc->DrawImage(cur_img.Get(), D2D1::Point2F(0.0f, 0.0f));
         if (wrap_opacity) active_rt->PopLayer();
+        parent_dc->SetTransform(saved_xf);
         break;
       }
     }

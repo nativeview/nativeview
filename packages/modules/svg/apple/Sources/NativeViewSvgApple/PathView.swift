@@ -61,7 +61,7 @@ public struct NvSvgPathView: View {
 
     private func resolvedColor(for paint: NvSvgPaint) -> Color? {
         switch paint {
-        case .color(let fixed):
+        case .color(let fixed), .gradient(let fixed):
             guard fixed.a != 0 else { return nil }
             return fixed.swiftUIColor
         case .currentColor(let alpha):

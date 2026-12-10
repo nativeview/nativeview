@@ -329,16 +329,14 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
         }
 
         final float absScale = Math.abs(viewScaleY);
-        final int padX = PictureEffects.computeLayerPaddingPx(spec, absScale, true);
-        final int padY = PictureEffects.computeLayerPaddingPx(spec, absScale, false);
-        final int bmpW = PictureEffects.clampLayerDim(activeWidth + 2 * padX);
-        final int bmpH = PictureEffects.clampLayerDim(activeHeight + 2 * padY);
-        final Bitmap offBmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
+        final PictureEffects.LayerBounds lb =
+                PictureEffects.computeLayerBounds(spec, activeWidth, activeHeight, absScale);
+        final Bitmap offBmp = Bitmap.createBitmap(lb.widthPx, lb.heightPx, Bitmap.Config.ARGB_8888);
         final Canvas offCanvas = new Canvas(offBmp);
-        offCanvas.translate(padX + viewTx, padY + viewTy);
+        offCanvas.translate(lb.padX + viewTx, lb.padY + viewTy);
         offCanvas.scale(viewScaleX, viewScaleY);
 
-        layers.push(new LayerFrame(spec, activeCanvas, offBmp, padX, padY));
+        layers.push(new LayerFrame(spec, activeCanvas, offBmp, lb.padX, lb.padY));
         activeCanvas = offCanvas;
     }
 
