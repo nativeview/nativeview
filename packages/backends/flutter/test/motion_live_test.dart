@@ -99,5 +99,8 @@ void main() {
     await _frames(tester, 90);
     expect(_transform(c, 'ks-anim-puck', TransformTable.translateX, 0.0), closeTo(192.0, 1.0));
     expect(c.lastError, isNull);
+    // The card's `animate-spin` / pulse tiles loop forever: stop the frame loop before teardown.
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
   });
 }

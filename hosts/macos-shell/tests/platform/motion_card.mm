@@ -1,8 +1,10 @@
 // Kitchen-sink Motion section's animation card on real AppKit views: the app's motion hooks
-// (`NV_IFACE_TICK_HOOKS`) play on this host. "Hide card" fades the `Presence` card out and
-// unmounts its native view, "Show card" brings it back, the tab pill (an in-place shared
-// element) moves to the pressed tab, "Spring puck" moves the puck's layer, and "Play timeline"
-// animates the bars' scale. Runs against `NV_TEST_KITCHEN_SINK_DYLIB` (skips without it).
+// (`NV_IFACE_TICK_HOOKS`) play on this host's frame loop. "Hide card" fades the `Presence` card
+// out and unmounts its native view, "Show card" brings it back, the tab pill (an in-place shared
+// element) settles under the pressed tab, and "Play timeline" / "Spring puck" animate the bars'
+// and puck's motion values in the published scene with no store commit. (This backend does not
+// paint `Transform` on its layers yet, so those two read the scene, not the layers.) Runs
+// against `NV_TEST_KITCHEN_SINK_DYLIB` (skips without it).
 
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -14,10 +16,13 @@
 #import <nv/svg/apple/plugin.h>
 #import <nv/text_input/apple/plugin.h>
 
+#include <nv/host/bound_table.hpp>
+
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -31,8 +36,13 @@ int g_failures = 0;
     }                                                                                      \
   } while (0)
 
+/// The host under test; `pump` renders a frame each step, standing in for the display link of
+/// a window on screen (this offscreen test window gets none).
+NvAppleComponentHost *g_host = nil;
+
 void pump(NSTimeInterval secs) {
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:secs]];
+  [g_host renderFrame];
 }
 
 NSView *find_view(NSView *root, const std::function<bool(NSView *)> &pred) {
@@ -101,9 +111,25 @@ NSRect painted(NSView *v) {
   return r;
 }
 
-double presentation_scale_y(NSView *v) {
-  CALayer *layer = v.layer.presentationLayer ?: v.layer;
-  return [[layer valueForKeyPath:@"transform.scale.y"] doubleValue];
+/// Published `nv.transform` field of the node tagged `test_id` (`fallback` without a row; NaN
+/// when the node is missing).
+float published(RCTNvMacComponentView *view, std::string_view test_id, NvFieldSpec field, float fallback) {
+  __block float out = NAN;
+  NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:view];
+  [host withSceneReader:^(const nv::host::SceneReader &scene) {
+    nv::host::BoundTable debug_id, transform;
+    debug_id.bind(scene, NV_TABLE_DEBUG_ID_DESC);
+    transform.bind(scene, NV_TABLE_TRANSFORM_DESC);
+    for (uint32_t i = 1; i < scene.node_capacity(); ++i) {
+      if (!scene.is_live(i)) continue;
+      const nv::host::RowRef id = debug_id.at(i);
+      if (!id.present() || id.str(NV_TABLE_DEBUG_ID_TEST_ID, scene) != test_id) continue;
+      const nv::host::RowRef t = transform.at(i);
+      out = t.present() ? t.opt_f32(field).value_or(fallback) : fallback;
+      return;
+    }
+  }];
+  return out;
 }
 
 bool sized(NSView *v, CGFloat w, CGFloat h) {
@@ -132,6 +158,7 @@ int main() {
     NSError *err = nil;
     CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
     CHECK([view applyPropsDictionary:@{@"section" : @"motion"}]);
+    g_host = [NvAppleComponentHost hostForRootView:view];
 
     // 1. Presence: the card is mounted; "Hide card" fades it out and unmounts its view.
     CHECK(await([&] { return label_view(view, @"Entered with SlideInUp") != nil; }));
@@ -156,32 +183,17 @@ int main() {
       CHECK(std::fabs(NSMidX(painted(pill())) - before) > 40.0);
     }
 
-    // 3. Motion values: "Play timeline" scales the 12 x 48 bars, then they rest again.
-    std::vector<NSView *> bars;
-    collect(view, [](NSView *v) { return sized(v, 12.0, 48.0); }, bars);
-    CHECK(bars.size() == 6u);
-    if (!bars.empty()) {
-      const double rest = presentation_scale_y(bars.front());
-      press(view, @"Play timeline");
-      CHECK(await([&] { return std::fabs(presentation_scale_y(bars.front()) - rest) > 0.1; }, 1.5));
-      CHECK(await([&] { return std::fabs(presentation_scale_y(bars.front()) - rest) < 0.01; }, 4.0));
-    }
-
-    // 4. "Spring puck" springs the 28 x 28 puck's layer across its track.
-    NSView *puck = nil;
-    {
-      std::vector<NSView *> dots;
-      collect(view, [](NSView *v) { return sized(v, 28.0, 28.0) && v.layer.cornerRadius > 13.0; }, dots);
-      for (NSView *d : dots) {
-        if (puck == nil || NSMinX(d.frame) > NSMinX(puck.frame)) puck = d;  // the pulse dot is left of it
-      }
-    }
-    CHECK(puck != nil);
-    if (puck != nil) {
-      const CGFloat x0 = NSMidX(painted(puck));
-      press(view, @"Spring puck");
-      CHECK(await([&] { return NSMidX(painted(puck)) - x0 > 150.0; }, 3.0));
-    }
+    // 3. Motion values: "Play timeline" springs the bars' scale away from rest and back, and
+    // "Spring puck" springs the puck's translate_x to 192, driven by the host's frame loop alone.
+    const float rest = published(view, "ks-anim-bar-0", NV_TABLE_TRANSFORM_SCALE_Y, 1.0f);
+    CHECK(std::fabs(rest - 0.25f) < 1e-3f);
+    press(view, @"Play timeline");
+    CHECK(await([&] { return std::fabs(published(view, "ks-anim-bar-0", NV_TABLE_TRANSFORM_SCALE_Y, 1.0f) - rest) > 0.1f; }, 1.5));
+    CHECK(await([&] { return std::fabs(published(view, "ks-anim-bar-0", NV_TABLE_TRANSFORM_SCALE_Y, 1.0f) - rest) < 1e-3f; }, 4.0));
+    CHECK(std::fabs(published(view, "ks-anim-puck", NV_TABLE_TRANSFORM_TRANSLATE_X, 0.0f)) < 1e-3f);
+    press(view, @"Spring puck");
+    CHECK(await([&] { return published(view, "ks-anim-puck", NV_TABLE_TRANSFORM_TRANSLATE_X, 0.0f) > 150.0f; }, 1.5));
+    CHECK(await([&] { return std::fabs(published(view, "ks-anim-puck", NV_TABLE_TRANSFORM_TRANSLATE_X, 0.0f) - 192.0f) < 0.5f; }, 4.0));
 
     if (g_failures == 0) std::printf("motion card: OK\n");
   }
