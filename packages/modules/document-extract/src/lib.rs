@@ -1,10 +1,34 @@
-//! Cross-platform document text extraction (PDF, DOCX, HTML, RTF, plain text) and OS-native OCR
-//! capability module.
+//! Cross-platform document text extraction (PDF, DOCX, HTML, RTF, Markdown, plain text) and
+//! pluggable OCR with bounded decompression and output limits.
 //!
-//! Composes directly with `nativeview-filesystem` file pickers: pick files via `FilesystemService`,
-//! then pass paths or bytes to [`extract_file`], [`extract_bytes`], or [`extract_bytes_with_ocr`].
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_document_extract::{extract_bytes, DocumentKind, ExtractError, ExtractOptions};
+//!
+//! fn main() -> Result<(), ExtractError> {
+//!     let html = b"<p>Lease notice: 1,500 &euro; &amp; utilities.</p>";
+//!     let doc = extract_bytes("notice.html", html, &ExtractOptions::default())?;
+//!
+//!     assert_eq!(doc.kind, DocumentKind::Html);
+//!     assert!(doc.text.contains("1,500 € & utilities."));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! # Platforms & Features
+//!
+//! - **Default (pure Rust, all targets including `wasm32`)**: plain text, Markdown, HTML, RTF,
+//!   DOCX (bounded ZIP + XML), and embedded-text PDFs.
+//! - **Feature `native` (macOS 10.15+ / iOS 13.0+)**: adds `NativeDocumentOcr` backed by Apple
+//!   `PDFKit` and `Vision` (`VNRecognizeTextRequest`) for scanned PDFs and raster images. Leave
+//!   disabled on `wasm32` and hot-reloadable app dylibs.
+//! - **Custom & headless OCR**: implement [`DocumentOcrBackend`] or use [`MemoryOcrBackend`] and
+//!   [`NoopOcrBackend`] with [`extract_bytes_with_ocr`].
+//!
+//! See the guides in `docs/` (`index.mdx`, `getting-started.mdx`, `pipelines-and-limits.mdx`,
+//! `testing-and-platforms.mdx`) for format pipelines, safety limits, and UI recipes.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 mod docx;
@@ -82,7 +106,7 @@ pub struct ExtractedDocument {
 }
 
 /// Reads `path` from disk (checking [`ExtractOptions::max_file_bytes`] before allocating) and
-/// extracts its text using the default platform OCR backend ([`NativeDocumentOcr`] when feature
+/// extracts its text using the default platform OCR backend (`NativeDocumentOcr` when feature
 /// `native` is enabled, otherwise [`NoopOcrBackend`]).
 pub fn extract_file(
     path: impl AsRef<Path>,
@@ -106,7 +130,7 @@ pub fn extract_file(
 }
 
 /// Extracts text from an in-memory document buffer using the default platform OCR backend
-/// ([`NativeDocumentOcr`] when feature `native` is enabled, otherwise [`NoopOcrBackend`]).
+/// (`NativeDocumentOcr` when feature `native` is enabled, otherwise [`NoopOcrBackend`]).
 pub fn extract_bytes(
     name: &str,
     bytes: &[u8],
@@ -224,4 +248,19 @@ fn extract_pdf_with_fallback(
         );
     }
     Ok(pure.text)
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/pipelines-and-limits.mdx")]
+    mod pipelines_and_limits {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

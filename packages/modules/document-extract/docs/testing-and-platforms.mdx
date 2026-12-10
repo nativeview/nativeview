@@ -1,0 +1,110 @@
+---
+title: "Platform Setup & Testing"
+description: "Platform-specific build configuration, background-thread execution, Apple Vision accuracy tuning, and deterministic tests with MemoryOcrBackend."
+order: 3
+---
+
+# Platform Setup & Testing
+
+## Platform Configuration
+
+<Tabs default="Apple (macOS & iOS)">
+<Tab label="Apple (macOS & iOS)">
+
+Enable the `native` feature in your host crate to compile `apple/Sources/NativeViewDocumentExtractAppleCore/core.m` and link `Foundation`, `CoreGraphics`, `ImageIO`, `PDFKit`, and `Vision`:
+
+```toml
+[dependencies]
+nativeview-document-extract = { workspace = true, features = ["native"] }
+```
+
+No `Info.plist` privacy keys are required for offline `PDFKit` or `Vision` text recognition on already-loaded bytes or picked files.
+
+- **iOS 13.0+**: runs `Vision` at `VNRequestTextRecognitionLevelAccurate`.
+- **macOS 10.15+**: defaults to `VNRequestTextRecognitionLevelFast` with `usesLanguageCorrection = YES` so headless/CLI sessions cannot deadlock if Apple's `aned` XPC daemon is unavailable. Set `NV_DOCUMENT_EXTRACT_APPLE_ACCURATE=1` in the process environment when you want `Accurate` mode on macOS.
+- If a BCP-47 tag in `opts.ocr_languages` is unsupported on the running OS version, the Apple core automatically retries recognition without language hints.
+
+</Tab>
+<Tab label="Web (WASM)">
+
+Keep default features (do **not** enable `native`). Read uploaded files as `Vec<u8>` in your app or via `nativeview-filesystem`, then call `extract_bytes` or `extract_bytes_with_ocr`.
+
+```toml
+[dependencies]
+nativeview-document-extract = { workspace = true }
+```
+
+Plain text, Markdown, HTML, RTF, DOCX, and embedded-text PDFs run fully in-browser. For image OCR on Web, supply a custom `DocumentOcrBackend`.
+
+</Tab>
+<Tab label="Windows, Linux & Android">
+
+Pure-Rust extraction (plain text, Markdown, HTML, RTF, DOCX, and embedded-text PDFs) works out of the box with default features.
+
+Enabling `native` on these targets compiles cleanly, but `NativeDocumentOcr::is_available()` returns `false` and PDF calls fall back to the pure-Rust embedded extractor. For scanned PDFs or image OCR, implement `DocumentOcrBackend` and pass it to `extract_bytes_with_ocr`.
+
+</Tab>
+</Tabs>
+
+## Threading and UI Responsiveness
+
+`extract_file`, `extract_bytes`, and `extract_bytes_with_ocr` are synchronous and CPU/I/O-bound. On macOS and iOS, `PDFKit` rasterization and `Vision` OCR also run synchronously and can take hundreds of milliseconds per scanned page.
+
+<Callout kind="tip" title="Run extraction off the UI thread">
+  `DocumentOcrBackend` requires `Send + Sync`. Spawn extraction work on a background thread (or worker pool) and send the resulting `ExtractedDocument` back to your UI state so frame pacing stays smooth on large PDFs and multi-page scans.
+</Callout>
+
+## Deterministic Headless Testing
+
+Use `MemoryOcrBackend` to test OCR flows, language-tag forwarding, and error handling without OS frameworks or real raster images. Use `NoopOcrBackend` to verify pure-Rust fallback behavior regardless of whether `feature = "native"` is enabled:
+
+```rust
+use nativeview_document_extract::{
+    extract_bytes_with_ocr, DocumentKind, ExtractError, ExtractOptions, MemoryOcrBackend,
+    NoopOcrBackend, OcrResult,
+};
+
+fn main() -> Result<(), ExtractError> {
+    let ocr = MemoryOcrBackend::new();
+    ocr.set_image_result(Ok(OcrResult {
+        text: "Invoice #2026-04".into(),
+        page_count: None,
+        used_ocr: true,
+        warnings: Vec::new(),
+    }));
+
+    let png_magic = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
+    let opts = ExtractOptions {
+        ocr_languages: vec!["en-US".into(), "de-DE".into()],
+        enable_ocr: true,
+        ..ExtractOptions::default()
+    };
+
+    let doc = extract_bytes_with_ocr("invoice.png", &png_magic, &opts, &ocr)?;
+    assert_eq!(doc.kind, DocumentKind::Image);
+    assert!(doc.used_ocr);
+    assert_eq!(doc.text, "Invoice #2026-04");
+    assert_eq!(ocr.image_calls(), 1);
+    assert_eq!(ocr.last_languages(), vec!["en-US", "de-DE"]);
+
+    // Verify pure-Rust fallback / unavailability with NoopOcrBackend.
+    let noop = NoopOcrBackend::new();
+    let err = extract_bytes_with_ocr("invoice.png", &png_magic, &opts, &noop)
+        .expect_err("noop backend cannot OCR images");
+    assert!(matches!(err, ExtractError::UnsupportedFormat(_)));
+    Ok(())
+}
+```
+
+## Running the Test Suite
+
+```bash
+# Pure-Rust format, limit, and zip-bomb tests (all platforms)
+cargo test -p nativeview-document-extract
+
+# Include Apple PDFKit + Vision end-to-end tests on macOS
+cargo test -p nativeview-document-extract --features native
+
+# Compile-check all crate and MDX documentation examples
+cargo test --doc -p nativeview-document-extract
+```
