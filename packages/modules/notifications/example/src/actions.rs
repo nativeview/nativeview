@@ -1,16 +1,19 @@
-//! Direct-FFI notification action helpers shared by `NotificationsShowcaseApp` buttons.
+//! Direct-FFI notification operations behind the `NotificationsShowcaseApp` buttons.
 
 use std::sync::Arc;
 
 use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_notifications::{
-    DirectNotificationsClient, NotificationRequest, NotificationsAsyncBackend as _,
-    NotificationsBackend as _,
+    DirectNotificationsClient, ForegroundPresentation, NotificationRequest,
+    NotificationsAsyncBackend as _, NotificationsBackend as _, PushRegisterConfig,
 };
 use nativeview_reactive::{SharedSignal, SharedSignalHandle};
 
-use crate::state::NotificationsSnapshot;
+use crate::state::{
+    NotificationsSnapshot, SHOWCASE_CHANNEL_ID, format_event_record, format_push_message,
+    showcase_channel,
+};
 
 /// Resolves a live [`DirectNotificationsClient`] from `host` without subscribing.
 pub fn resolve_notifications_client(host: &DirectHostHandle) -> Option<DirectNotificationsClient> {
@@ -19,168 +22,273 @@ pub fn resolve_notifications_client(host: &DirectHostHandle) -> Option<DirectNot
     unsafe { DirectNotificationsClient::from_env(env, Arc::clone(host.local_async())) }
 }
 
-/// Records an `NvModStatus` error into `snap`.
-pub fn record_status_error(
-    snap: &SharedSignalHandle<NotificationsSnapshot>,
-    op_label: &str,
-    status: NvModStatus,
-) {
-    snap.with_mut(|cur| {
-        cur.last_op = op_label.to_owned();
-        cur.last_error = Some(format!("{status:?}"));
-    });
+fn record(cur: &mut NotificationsSnapshot, label: &str, result: Result<(), String>) {
+    cur.last_op = label.to_owned();
+    cur.last_error = result.err();
 }
 
-/// Records an unbound Direct-FFI host status into `snap`.
-pub fn record_unbound(snap: &SharedSignalHandle<NotificationsSnapshot>, op_label: &str) {
-    snap.with_mut(|cur| {
-        cur.last_op = op_label.to_owned();
-        cur.last_error = Some("Notifications Direct-FFI host not bound".to_owned());
-    });
-}
-
-/// Queries permission synchronously via `check_permission`.
-pub fn trigger_check_permission(
+/// Runs `call` on the bound client and applies its result to the snapshot, recording `label` (or
+/// the error status / an unbound host).
+fn run<T>(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
+    label: &str,
+    call: impl FnOnce(&DirectNotificationsClient) -> Result<T, NvModStatus>,
+    apply: impl FnOnce(&mut NotificationsSnapshot, T),
 ) {
     let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, "Check Permission");
+        snap.with_mut(|cur| {
+            record(
+                cur,
+                label,
+                Err("Notifications Direct-FFI host not bound".to_owned()),
+            );
+        });
         return;
     };
-    match client.check_permission() {
-        Ok(perm) => snap.with_mut(|cur| {
-            cur.permission = perm;
-            cur.last_op = "Checked Permission".to_owned();
-            cur.last_error = None;
-        }),
-        Err(status) => record_status_error(snap, "Check Permission", status),
-    }
+    let result = call(&client);
+    snap.with_mut(|cur| match result {
+        Ok(value) => {
+            apply(cur, value);
+            record(cur, label, Ok(()));
+        }
+        Err(status) => record(cur, label, Err(format!("{status:?}"))),
+    });
 }
 
-/// Prompts for permission asynchronously via `request_permission`.
+/// Reloads the pending and delivered lists and drains queued events and push messages into the log.
+fn sync_lists(
+    client: &DirectNotificationsClient,
+    cur: &mut NotificationsSnapshot,
+) -> Result<(), NvModStatus> {
+    let events = client.poll_events()?;
+    let pushes = client.poll_push_messages()?;
+    cur.log(events.iter().map(format_event_record));
+    cur.log(pushes.iter().map(format_push_message));
+    cur.pending = client.list_pending()?;
+    cur.delivered = client.list_delivered()?;
+    Ok(())
+}
+
+/// Like [`run`], then reloads the lists and drains events through the same client.
+fn run_and_sync<T>(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+    label: &str,
+    call: impl FnOnce(&DirectNotificationsClient) -> Result<T, NvModStatus>,
+    apply: impl FnOnce(&mut NotificationsSnapshot, T),
+) {
+    run(
+        host,
+        snap,
+        label,
+        |client| {
+            let value = call(client)?;
+            let mut synced = NotificationsSnapshot::default();
+            sync_lists(client, &mut synced)?;
+            Ok((value, synced))
+        },
+        |cur, (value, synced)| {
+            apply(cur, value);
+            cur.pending = synced.pending;
+            cur.delivered = synced.delivered;
+            cur.log(synced.event_log.into_iter().rev());
+        },
+    );
+}
+
+/// Loads capabilities, permission, and the push registration, then syncs lists and events.
+pub fn trigger_refresh(host: &DirectHostHandle, snap: &SharedSignalHandle<NotificationsSnapshot>) {
+    run_and_sync(
+        host,
+        snap,
+        "Refreshed",
+        |client| {
+            let caps = client.capabilities()?;
+            let permission = client.check_permission()?;
+            let registration = client.current_push_registration()?;
+            Ok((caps, permission, registration))
+        },
+        |cur, (caps, permission, registration)| {
+            cur.capabilities = Some(caps);
+            cur.permission = permission;
+            cur.registration = registration;
+        },
+    );
+}
+
+/// Drains queued interaction events and push messages and reloads the lists.
+pub fn trigger_poll(host: &DirectHostHandle, snap: &SharedSignalHandle<NotificationsSnapshot>) {
+    run_and_sync(host, snap, "Polled events", |_| Ok(()), |_, ()| {});
+}
+
+/// Prompts for permission asynchronously.
 pub fn trigger_request_permission(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
     shared: &SharedSignal<NotificationsSnapshot>,
 ) {
     let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, "Request Permission");
+        run(host, snap, "Request permission", |_| Ok(()), |_, ()| {});
         return;
     };
-    let shared_cb = shared.clone();
+    let shared = shared.clone();
     let _ = client.request_permission(Box::new(move |res| {
-        shared_cb.with_mut(|cur| match res {
-            Ok(perm) => {
-                cur.permission = perm;
-                cur.last_op = "Requested Permission".to_owned();
-                cur.last_error = None;
-            }
-            Err(status) => {
-                cur.last_op = "Request Permission".to_owned();
-                cur.last_error = Some(format!("{status:?}"));
-            }
+        shared.with_mut(|cur| {
+            let outcome = res
+                .map(|perm| cur.permission = perm)
+                .map_err(|st| format!("{st:?}"));
+            record(cur, "Requested permission", outcome);
         });
     }));
 }
 
-/// Schedules or shows `request` and updates tracked active IDs on success.
-pub fn trigger_post_notification(
+/// Shows or schedules `request`.
+pub fn trigger_post(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
     request: NotificationRequest,
-    op_label: &str,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, op_label);
-        return;
+    let label = if request.trigger.is_some() {
+        format!("Scheduled {}", request.id)
+    } else {
+        format!("Sent {}", request.id)
     };
-    let id = request.id.clone();
-    match client.schedule_or_show(request) {
-        Ok(()) => snap.with_mut(|cur| {
-            if !cur.active_ids.iter().any(|existing| existing == &id) {
-                cur.active_ids.push(id.clone());
+    let badge = request.badge;
+    run_and_sync(
+        host,
+        snap,
+        &label,
+        move |client| client.schedule_or_show(request),
+        move |cur, ()| {
+            if badge.is_some() {
+                cur.badge = badge;
             }
-            cur.delivered_count = cur.delivered_count.saturating_add(1);
-            cur.last_delivered_id = Some(id);
-            cur.last_op = op_label.to_owned();
-            cur.last_error = None;
-        }),
-        Err(status) => record_status_error(snap, op_label, status),
-    }
+        },
+    );
 }
 
-/// Cancels the most recently posted notification ID if one exists.
-pub fn trigger_cancel_last(
+pub fn trigger_cancel(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
+    id: &str,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, "Cancel Last");
-        return;
-    };
-    let target = snap.with(|cur| {
-        cur.last_delivered_id
-            .clone()
-            .or_else(|| cur.active_ids.last().cloned())
-    });
-    let Some(id) = target else {
-        snap.with_mut(|cur| {
-            cur.last_op = "Cancel Last (none)".to_owned();
-            cur.last_error = None;
-        });
-        return;
-    };
-    match client.cancel_notification(&id) {
-        Ok(()) => snap.with_mut(|cur| {
-            cur.active_ids.retain(|existing| existing != &id);
-            cur.last_delivered_id = cur.active_ids.last().cloned();
-            cur.last_op = format!("Cancelled {id}");
-            cur.last_error = None;
-        }),
-        Err(status) => record_status_error(snap, "Cancel Last", status),
-    }
+    run_and_sync(
+        host,
+        snap,
+        &format!("Cancelled {id}"),
+        |client| client.cancel_notification(id),
+        |_, ()| {},
+    );
 }
 
-/// Cancels every active notification via `cancel_all`.
 pub fn trigger_cancel_all(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
 ) {
-    let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, "Cancel All");
-        return;
-    };
-    match client.cancel_all() {
-        Ok(()) => snap.with_mut(|cur| {
-            cur.active_ids.clear();
-            cur.last_delivered_id = None;
-            cur.last_op = "Cancelled All".to_owned();
-            cur.last_error = None;
-        }),
-        Err(status) => record_status_error(snap, "Cancel All", status),
-    }
+    run_and_sync(
+        host,
+        snap,
+        "Cancelled all",
+        |client| client.cancel_all(),
+        |_, ()| {},
+    );
 }
 
-/// Atomically drains pending click/dismiss events via `poll_events`.
-pub fn trigger_poll_events(
+pub fn trigger_upsert_channel(
     host: &DirectHostHandle,
     snap: &SharedSignalHandle<NotificationsSnapshot>,
 ) {
+    run(
+        host,
+        snap,
+        &format!("Created channel {SHOWCASE_CHANNEL_ID}"),
+        |client| client.upsert_channel(showcase_channel()),
+        |cur, ()| cur.channel_created = true,
+    );
+}
+
+pub fn trigger_delete_channel(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+) {
+    run(
+        host,
+        snap,
+        &format!("Deleted channel {SHOWCASE_CHANNEL_ID}"),
+        |client| client.delete_channel(SHOWCASE_CHANNEL_ID),
+        |cur, ()| cur.channel_created = false,
+    );
+}
+
+pub fn trigger_badge(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+    count: Option<u32>,
+) {
+    let label = count.map_or_else(|| "Cleared badge".to_owned(), |n| format!("Badge {n}"));
+    run(
+        host,
+        snap,
+        &label,
+        |client| client.set_badge_count(count),
+        |cur, ()| cur.badge = count,
+    );
+}
+
+pub fn trigger_presentation(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+    policy: ForegroundPresentation,
+) {
+    run(
+        host,
+        snap,
+        "Updated foreground presentation",
+        |client| client.set_foreground_presentation(policy),
+        |cur, ()| cur.presentation = policy,
+    );
+}
+
+pub fn trigger_register_push(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+    shared: &SharedSignal<NotificationsSnapshot>,
+) {
     let Some(client) = resolve_notifications_client(host) else {
-        record_unbound(snap, "Poll Events");
+        run(host, snap, "Register push", |_| Ok(()), |_, ()| {});
         return;
     };
-    match client.poll_events() {
-        Ok(events) => snap.with_mut(|cur| {
-            for ev in &events {
-                cur.active_ids.retain(|id| id != &ev.id);
-            }
-            cur.last_delivered_id = cur.active_ids.last().cloned();
-            cur.polled_events = events;
-            cur.last_op = "Polled Events".to_owned();
-            cur.last_error = None;
+    let shared = shared.clone();
+    let _ = client.register_push(
+        PushRegisterConfig::default(),
+        Box::new(move |res| {
+            shared.with_mut(|cur| {
+                let outcome = res
+                    .map(|reg| cur.registration = Some(reg))
+                    .map_err(|st| format!("{st:?}"));
+                record(cur, "Registered for push", outcome);
+            });
         }),
-        Err(status) => record_status_error(snap, "Poll Events", status),
-    }
+    );
+}
+
+pub fn trigger_unregister_push(
+    host: &DirectHostHandle,
+    snap: &SharedSignalHandle<NotificationsSnapshot>,
+    shared: &SharedSignal<NotificationsSnapshot>,
+) {
+    let Some(client) = resolve_notifications_client(host) else {
+        run(host, snap, "Unregister push", |_| Ok(()), |_, ()| {});
+        return;
+    };
+    let shared = shared.clone();
+    let _ = client.unregister_push(Box::new(move |res| {
+        shared.with_mut(|cur| {
+            let outcome = res
+                .map(|()| cur.registration = None)
+                .map_err(|st| format!("{st:?}"));
+            record(cur, "Unregistered from push", outcome);
+        });
+    }));
 }

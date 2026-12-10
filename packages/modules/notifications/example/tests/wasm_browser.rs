@@ -95,7 +95,9 @@ fn query_el(document: &web_sys::Document, test_id: &str) -> web_sys::HtmlElement
 }
 
 fn text_of(document: &web_sys::Document, test_id: &str) -> String {
-    query_el(document, test_id).text_content().unwrap_or_default()
+    query_el(document, test_id)
+        .text_content()
+        .unwrap_or_default()
 }
 
 fn click_control(document: &web_sys::Document, test_id: &str) {
@@ -113,7 +115,8 @@ async fn mount_notifications_showcase_drives_web_host_and_unmounts_cleanly() {
     handle.flush();
 
     assert_eq!(text_of(&document, "badge-permission"), "Not Determined");
-    assert_eq!(text_of(&document, "badge-active-count"), "Active: 0");
+    assert_eq!(text_of(&document, "badge-active-count"), "Delivered: 0");
+    assert!(text_of(&document, "notifications-capabilities").starts_with("Capabilities: "));
 
     // Request permission resolves asynchronously via stubbed `Notification.requestPermission`.
     click_control(&document, "action-request-permission");
@@ -124,12 +127,12 @@ async fn mount_notifications_showcase_drives_web_host_and_unmounts_cleanly() {
     assert_eq!(text_of(&document, "badge-permission"), "Granted");
 
     // Post two presets and verify live DOM + stubbed `Notification` instances.
-    click_control(&document, "preset-normal");
-    click_control(&document, "preset-critical");
+    click_control(&document, "preset-chat");
+    click_control(&document, "preset-silent");
     handle.flush();
-    assert_eq!(text_of(&document, "badge-active-count"), "Active: 2");
+    assert_eq!(text_of(&document, "badge-active-count"), "Delivered: 2");
 
-    // Trigger click on the second notification, poll events, then cancel remaining via Cancel Last.
+    // Click the second notification; its `clicked` event (or Poll) drains it into the log.
     let click_second = js_sys::Function::new_no_args(
         r#"
         const inst = globalThis.__nvNotifInstances[1];
@@ -139,16 +142,18 @@ async fn mount_notifications_showcase_drives_web_host_and_unmounts_cleanly() {
     let _ = click_second.call0(&JsValue::UNDEFINED);
     click_control(&document, "action-poll-events");
     handle.flush();
-    assert_eq!(text_of(&document, "badge-active-count"), "Active: 1");
     assert_eq!(text_of(&document, "badge-events-count"), "Events: 1");
+    assert!(text_of(&document, "notifications-events-readout").starts_with("Clicked sync-done"));
 
-    click_control(&document, "action-cancel-last");
+    click_control(&document, "action-cancel-all");
     handle.flush();
-    assert_eq!(text_of(&document, "badge-active-count"), "Active: 0");
-    assert_eq!(text_of(&document, "badge-last-op"), "Cancelled notif-normal");
+    assert_eq!(text_of(&document, "badge-active-count"), "Delivered: 0");
+    assert_eq!(text_of(&document, "badge-last-op"), "Cancelled all");
 
     // Dropping the handle cleanly unmounts the showcase from the container.
     drop(handle);
-    let root = document.get_element_by_id(container_id).expect("mount root");
+    let root = document
+        .get_element_by_id(container_id)
+        .expect("mount root");
     assert_eq!(root.child_element_count(), 0);
 }

@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    get_direct_host_ops, ColorRgba, FrameId, InterfaceId, SurfaceId, SurfaceToken,
+    ColorRgba, FrameId, InterfaceId, SurfaceId, SurfaceToken, get_direct_host_ops,
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::SkiaBackend;
@@ -15,17 +15,17 @@ use nativeview_backend_skia_desktop::{
     has_non_uniform_pixels, press_test_id, render_node_interior,
 };
 use nativeview_notifications::{
-    MemoryNotifications, NotificationPermission, NvModNotificationsHostOps,
-    NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+    MemoryNotifications, NV_MOD_NOTIFICATIONS_SCHEMA_HASH, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+    NotificationPermission, NvModNotificationsHostOps,
 };
 use nativeview_notifications_showcase::create_notifications_surface;
 use nativeview_notifications_showcase::desktop::{
-    global_direct_env, run_notifications_smoke, NotificationsDesktopBridge, WINDOW_HEIGHT,
-    WINDOW_WIDTH,
+    NotificationsDesktopBridge, WINDOW_HEIGHT, WINDOW_WIDTH, global_direct_env,
+    run_notifications_smoke,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::TextContent;
 
 static GLOBAL_NOTIFICATIONS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -80,13 +80,13 @@ fn skia_cropped_inspector_card_updates_pixels_across_post_poll_and_cancel() {
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
         clear,
-        "notifications-inspector-card",
+        "card-delivery",
         2,
     )
-    .expect("render empty inspector card");
+    .expect("render empty delivery card");
     assert!(has_non_uniform_pixels(&empty_card.rgba));
 
-    press_test_id(app.surface_mut(), "preset-actions").expect("press preset-actions");
+    press_test_id(app.surface_mut(), "preset-chat").expect("press preset-chat");
     let posted_card = render_node_interior(
         app.surface_mut(),
         &mut backend,
@@ -94,13 +94,13 @@ fn skia_cropped_inspector_card_updates_pixels_across_post_poll_and_cancel() {
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
         clear,
-        "notifications-inspector-card",
+        "card-delivery",
         2,
     )
-    .expect("render posted inspector card");
+    .expect("render posted delivery card");
     assert_ne!(
         posted_card.rgba, empty_card.rgba,
-        "cropped inspector card must change pixels after posting notification"
+        "cropped delivery card must change pixels after posting notification"
     );
 
     press_test_id(app.surface_mut(), "action-cancel-all").expect("press action-cancel-all");
@@ -111,13 +111,13 @@ fn skia_cropped_inspector_card_updates_pixels_across_post_poll_and_cancel() {
         WINDOW_WIDTH,
         WINDOW_HEIGHT,
         clear,
-        "notifications-inspector-card",
+        "card-delivery",
         2,
     )
-    .expect("render cleared inspector card");
+    .expect("render cleared delivery card");
     assert_ne!(
         cleared_card.rgba, posted_card.rgba,
-        "cropped inspector card must change pixels after cancelling notifications"
+        "cropped delivery card must change pixels after cancelling notifications"
     );
 }
 
@@ -140,7 +140,8 @@ fn notifications_desktop_bridge_registers_exercises_app_and_unregisters_direct_f
         "global notifications Direct-FFI slot must start empty before bridge creation"
     );
 
-    let bridge = NotificationsDesktopBridge::try_new().expect("register NotificationsDesktopBridge");
+    let bridge =
+        NotificationsDesktopBridge::try_new().expect("register NotificationsDesktopBridge");
     assert!(
         !lookup().is_null(),
         "NotificationsDesktopBridge must register NV_MOD_NOTIFICATIONS_SERVICE_ID in global Direct-FFI table"
@@ -163,7 +164,7 @@ fn notifications_desktop_bridge_registers_exercises_app_and_unregisters_direct_f
         0,
     )
     .expect("initial render");
-    press_test_id(app.surface_mut(), "preset-normal").expect("press preset-normal");
+    press_test_id(app.surface_mut(), "preset-chat").expect("press preset-chat");
     let _ = render_node_interior(
         app.surface_mut(),
         &mut backend,
@@ -178,11 +179,11 @@ fn notifications_desktop_bridge_registers_exercises_app_and_unregisters_direct_f
     let readout_id = app
         .surface()
         .store()
-        .get_by_test_id("notifications-active-readout")
-        .expect("notifications-active-readout exists");
+        .get_by_test_id("notifications-delivered-readout")
+        .expect("notifications-delivered-readout exists");
     assert_eq!(
         collect_text(app.surface().store(), readout_id),
-        "Active IDs: notif-normal"
+        "Delivered: chat-alex"
     );
 
     drop(app);

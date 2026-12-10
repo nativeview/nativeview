@@ -7,19 +7,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    get_direct_host_ops, ColorRgba, FrameId, NvDirectHostEnv, NvModStatus, OwnedHostOps,
-    SurfaceId, SurfaceToken,
+    ColorRgba, FrameId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    get_direct_host_ops,
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia_desktop::{
+    CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     has_non_uniform_pixels, press_test_id, render_node_interior,
     render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
-    CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
 use nativeview_notifications::{
-    box_notifications_host_ops, MemoryNotifications, NotificationPermission,
-    NotificationsAsyncBackend, NotificationsBackend, NvModNotificationsHostOps,
+    MemoryNotifications, NotificationPermission, NotificationsAsyncBackend, NotificationsBackend,
+    NvModNotificationsHostOps, box_notifications_host_ops,
 };
 
 use crate::app::NotificationsShowcaseApp;
@@ -28,7 +28,7 @@ use crate::create_notifications_surface;
 /// Default desktop window width in logical pixels.
 pub const WINDOW_WIDTH: u32 = 760;
 /// Default desktop window height in logical pixels.
-pub const WINDOW_HEIGHT: u32 = 560;
+pub const WINDOW_HEIGHT: u32 = 780;
 
 /// Builds a lightweight [`NvDirectHostEnv`] resolving ops from the process global Direct-FFI
 /// registry (`DirectHostRegistry::global`), matching the live desktop Skia host path.
@@ -127,7 +127,7 @@ pub fn run_notifications_smoke(
             return Err("notifications showcase root rendered uniform/blank pixels".to_owned());
         }
 
-        press_test_id(app.surface_mut(), "preset-actions")?;
+        press_test_id(app.surface_mut(), "preset-chat")?;
         let after_post = render_node_interior(
             app.surface_mut(),
             &mut backend,
@@ -139,14 +139,14 @@ pub fn run_notifications_smoke(
             0,
         )?;
         if memory.active_notifications().len() != 1 {
-            return Err("pressing preset-actions did not deliver notification".to_owned());
+            return Err("pressing preset-chat did not deliver notification".to_owned());
         }
         if after_post.rgba == initial.rgba {
             return Err("posting notification produced identical Skia pixels".to_owned());
         }
 
         memory
-            .simulate_click("notif-actions", Some(0))
+            .simulate_click("chat-alex", Some(0))
             .map_err(|st| format!("simulate_click failed: {st:?}"))?;
         press_test_id(app.surface_mut(), "action-poll-events")?;
         let after_poll = render_node_interior(
@@ -163,7 +163,7 @@ pub fn run_notifications_smoke(
             return Err("polling notification events produced identical Skia pixels".to_owned());
         }
 
-        press_test_id(app.surface_mut(), "preset-critical")?;
+        press_test_id(app.surface_mut(), "preset-silent")?;
         press_test_id(app.surface_mut(), "action-cancel-all")?;
         let after_clear = render_node_interior(
             app.surface_mut(),

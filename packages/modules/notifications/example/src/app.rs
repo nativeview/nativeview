@@ -1,359 +1,387 @@
 //! Interactive `view!` UI for the standalone `nativeview-notifications` showcase.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_app::use_direct_host;
-use nativeview_notifications::NotificationPermission;
-use nativeview_reactive::SharedSignal;
+use nativeview_app::{use_direct_event, use_direct_host};
+use nativeview_notifications::{
+    EVENT_CLICKED, EVENT_DISMISSED, EVENT_PUSH_RECEIVED, EVENT_PUSH_TOKEN_CHANGED,
+    ForegroundPresentation, NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationEvent,
+    NotificationPermission,
+};
+use nativeview_reactive::{SharedSignal, SharedSignalHandle, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-    ThemeConfig, ThemeProvider,
+    AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ThemeConfig,
+    ThemeProvider, use_theme,
 };
-use nativeview_view::{component, view, AnyView, View};
+use nativeview_view::{AnyView, View, component, view};
 
 use crate::actions::{
-    trigger_cancel_all, trigger_cancel_last, trigger_check_permission, trigger_poll_events,
-    trigger_post_notification, trigger_request_permission,
+    trigger_badge, trigger_cancel, trigger_cancel_all, trigger_delete_channel, trigger_poll,
+    trigger_post, trigger_presentation, trigger_refresh, trigger_register_push,
+    trigger_request_permission, trigger_unregister_push, trigger_upsert_channel,
 };
-use crate::state::{permission_label, NotificationsSnapshot, NOTIFICATION_PRESETS};
+use crate::state::{
+    NOTIFICATION_PRESETS, NotificationsSnapshot, capabilities_summary, permission_label,
+};
 
-/// Root interactive `view!` component exercising `DirectNotificationsClient` permissions,
-/// normal/critical/silent/action notification delivery, cancellation, and polled click/dismiss events.
+type Snap = SharedSignalHandle<NotificationsSnapshot>;
+
+fn button(
+    test_id: &'static str,
+    label: &'static str,
+    variant: ButtonVariant,
+    on_press: impl Fn() + 'static,
+) -> AnyView {
+    AnyView::new(view! {
+        Button(test_id: test_id, size: ButtonSize::Sm, variant: variant, on_press: move |()| on_press()) {
+            Text(label)
+        }
+    })
+}
+
+fn readout(
+    test_id: &'static str,
+    snap: &Snap,
+    text: fn(&NotificationsSnapshot) -> String,
+) -> AnyView {
+    let snap = snap.clone();
+    AnyView::new(view! {
+        Text(
+            move || snap.with(text),
+            test_id: test_id,
+            style: move || TypedStyle::new().color(use_theme().text.secondary).font_size(12.0),
+        )
+    })
+}
+
+fn card(test_id: &'static str, title: &'static str, mut children: Vec<AnyView>) -> AnyView {
+    children.insert(0, AnyView::new(view! {
+        Text(title, style: move || TypedStyle::new().color(use_theme().text.primary).font_size(13.0))
+    }));
+    AnyView::new(view! {
+        Node(
+            test_id: test_id,
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::col()
+                    .width_pct(100.0)
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(12.0)
+                    .border(1.0, theme.border.default)
+                    .bg(theme.surface.raised)
+            },
+        ) {
+            {children}
+        }
+    })
+}
+
+fn row(children: Vec<AnyView>) -> AnyView {
+    AnyView::new(view! {
+        Node(style: TypedStyle::row().width_pct(100.0).flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+            {children}
+        }
+    })
+}
+
+/// Subscribes to the notification push events: taps, replies, dismissals, and pushes wake a
+/// `poll_events` / `poll_push_messages` drain (so each record is logged once); token changes
+/// update the push readout.
+fn subscribe_events(host: &nativeview_app::DirectHostHandle, snap: &Snap) {
+    for event_id in [EVENT_CLICKED, EVENT_DISMISSED, EVENT_PUSH_RECEIVED] {
+        let (host, snap) = (host.clone(), snap.clone());
+        use_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, event_id, move |_| {
+            trigger_poll(&host, &snap)
+        });
+    }
+    let snap = snap.clone();
+    use_direct_event(
+        NV_MOD_NOTIFICATIONS_SERVICE_ID,
+        EVENT_PUSH_TOKEN_CHANGED,
+        move |payload| {
+            if let Some(NotificationEvent::PushTokenChanged(reg)) =
+                NotificationEvent::read_direct(EVENT_PUSH_TOKEN_CHANGED, payload)
+            {
+                snap.with_mut(|cur| cur.registration = Some(reg));
+            }
+        },
+    );
+}
+
+/// Root component exercising the Notifications v2 Direct-FFI surface: capabilities, permission,
+/// immediate and scheduled delivery with actions / inline reply / deep links / metadata, a channel,
+/// the app badge, foreground presentation, push registration, and the event log.
 #[component]
 pub fn NotificationsShowcaseApp() -> impl View {
     let host = use_direct_host();
-    let shared_snap = SharedSignal::new(NotificationsSnapshot::default());
-    let snap = shared_snap.subscribe();
+    let shared = SharedSignal::new(NotificationsSnapshot::default());
+    let snap = shared.subscribe();
+    subscribe_events(&host, &snap);
+    let (host_bind, snap_bind) = (host.clone(), snap.clone());
+    create_effect(move || {
+        // Load capabilities, permission, push state, lists, and queued events whenever a host binds.
+        if host_bind.is_bound() {
+            untrack(|| trigger_refresh(&host_bind, &snap_bind));
+        }
+    });
 
-    let preset_buttons: Vec<AnyView> = NOTIFICATION_PRESETS
+    macro_rules! act {
+        ($test_id:literal, $label:literal, $variant:expr, |$h:ident, $s:ident, $sh:ident| $body:expr) => {{
+            let ($h, $s, $sh) = (host.clone(), snap.clone(), shared.clone());
+            let _ = &$sh;
+            button($test_id, $label, $variant, move || $body)
+        }};
+    }
+
+    let presets: Vec<AnyView> = NOTIFICATION_PRESETS
         .into_iter()
         .map(|preset| {
-            let host = host.clone();
-            let snap = snap.clone();
-            let variant = if preset.test_id == "preset-critical" {
-                ButtonVariant::Primary
-            } else {
-                ButtonVariant::Secondary
-            };
-            AnyView::new(view! {
-                Button(
-                    test_id: preset.test_id,
-                    size: ButtonSize::Sm,
-                    variant: variant,
-                    on_press: move |()| {
-                        trigger_post_notification(
-                            &host,
-                            &snap,
-                            preset.to_request(),
-                            preset.button_label,
-                        );
-                    },
-                ) {
-                    Text(preset.button_label)
-                }
-            })
+            let (host, snap) = (host.clone(), snap.clone());
+            button(
+                preset.test_id,
+                preset.button_label,
+                ButtonVariant::Secondary,
+                move || {
+                    trigger_post(&host, &snap, (preset.build)());
+                },
+            )
         })
         .collect();
 
-    let host_check = host.clone();
-    let snap_check = snap.clone();
-    let host_req = host.clone();
-    let snap_req = snap.clone();
-    let shared_req = shared_snap.clone();
-    let host_cancel_last = host.clone();
-    let snap_cancel_last = snap.clone();
-    let host_cancel_all = host.clone();
-    let snap_cancel_all = snap.clone();
-    let host_poll = host.clone();
-    let snap_poll = snap.clone();
+    let authorization = card(
+        "card-authorization",
+        "Capabilities & permission",
+        vec![
+            readout("notifications-capabilities", &snap, |s| {
+                s.capabilities
+                    .as_ref()
+                    .map_or_else(|| "Capabilities: unknown".to_owned(), capabilities_summary)
+            }),
+            row(vec![
+                act!(
+                    "action-refresh",
+                    "Refresh",
+                    ButtonVariant::Outline,
+                    |h, s, _sh| trigger_refresh(&h, &s)
+                ),
+                act!(
+                    "action-request-permission",
+                    "Request permission",
+                    ButtonVariant::Primary,
+                    |h, s, sh| {
+                        trigger_request_permission(&h, &s, &sh);
+                    }
+                ),
+            ]),
+        ],
+    );
 
-    let snap_perm_var = snap.clone();
-    let snap_perm_lbl = snap.clone();
-    let snap_active_lbl = snap.clone();
-    let snap_events_lbl = snap.clone();
-    let snap_op_var = snap.clone();
-    let snap_op_lbl = snap.clone();
-    let snap_active_readout = snap.clone();
-    let snap_delivered_readout = snap.clone();
-    let snap_events_readout = snap.clone();
-    let snap_status_readout = snap.clone();
+    let delivery = card(
+        "card-delivery",
+        "Send & schedule",
+        vec![
+            row(presets),
+            readout(
+                "notifications-pending-readout",
+                &snap,
+                NotificationsSnapshot::pending_summary,
+            ),
+            readout(
+                "notifications-delivered-readout",
+                &snap,
+                NotificationsSnapshot::delivered_summary,
+            ),
+            row(vec![
+                act!(
+                    "action-cancel-reminder",
+                    "Cancel reminder",
+                    ButtonVariant::Outline,
+                    |h, s, _sh| {
+                        trigger_cancel(&h, &s, "reminder-standup");
+                    }
+                ),
+                act!(
+                    "action-cancel-all",
+                    "Cancel all",
+                    ButtonVariant::Destructive,
+                    |h, s, _sh| trigger_cancel_all(&h, &s)
+                ),
+            ]),
+        ],
+    );
 
+    let settings = card(
+        "card-settings",
+        "Channel, badge, foreground & push",
+        vec![
+            readout(
+                "notifications-settings-readout",
+                &snap,
+                NotificationsSnapshot::settings_summary,
+            ),
+            row(vec![
+                act!(
+                    "action-create-channel",
+                    "Create channel",
+                    ButtonVariant::Outline,
+                    |h, s, _sh| {
+                        trigger_upsert_channel(&h, &s);
+                    }
+                ),
+                act!(
+                    "action-delete-channel",
+                    "Delete channel",
+                    ButtonVariant::Ghost,
+                    |h, s, _sh| {
+                        trigger_delete_channel(&h, &s);
+                    }
+                ),
+                act!(
+                    "action-badge-5",
+                    "Badge 5",
+                    ButtonVariant::Outline,
+                    |h, s, _sh| trigger_badge(&h, &s, Some(5))
+                ),
+                act!(
+                    "action-badge-clear",
+                    "Clear badge",
+                    ButtonVariant::Ghost,
+                    |h, s, _sh| trigger_badge(&h, &s, None)
+                ),
+                act!(
+                    "action-foreground-quiet",
+                    "Quiet in foreground",
+                    ButtonVariant::Outline,
+                    |h, s, _sh| {
+                        trigger_presentation(&h, &s, ForegroundPresentation::silent_banner());
+                    }
+                ),
+                act!(
+                    "action-foreground-all",
+                    "Show all in foreground",
+                    ButtonVariant::Ghost,
+                    |h, s, _sh| {
+                        trigger_presentation(&h, &s, ForegroundPresentation::all());
+                    }
+                ),
+            ]),
+            readout(
+                "notifications-push-readout",
+                &snap,
+                NotificationsSnapshot::push_summary,
+            ),
+            row(vec![
+                act!(
+                    "action-register-push",
+                    "Register push",
+                    ButtonVariant::Outline,
+                    |h, s, sh| {
+                        trigger_register_push(&h, &s, &sh);
+                    }
+                ),
+                act!(
+                    "action-unregister-push",
+                    "Unregister",
+                    ButtonVariant::Ghost,
+                    |h, s, sh| {
+                        trigger_unregister_push(&h, &s, &sh);
+                    }
+                ),
+            ]),
+        ],
+    );
+
+    let log_snap = snap.clone();
+    let events = card(
+        "notifications-inspector-card",
+        "Event log",
+        vec![
+            row(vec![act!(
+                "action-poll-events",
+                "Poll events",
+                ButtonVariant::Secondary,
+                |h, s, _sh| {
+                    trigger_poll(&h, &s);
+                }
+            )]),
+            AnyView::new(view! {
+                Text(
+                    move || log_snap.with(|s| if s.event_log.is_empty() {
+                        "No events yet: tap a notification, an action, or reply inline.".to_owned()
+                    } else {
+                        s.event_log.join("\n")
+                    }),
+                    test_id: "notifications-events-readout",
+                    style: move || TypedStyle::new().color(use_theme().text.primary).font_size(12.0),
+                )
+            }),
+            readout("notifications-status-readout", &snap, |s| {
+                match s.last_error.as_deref() {
+                    Some(err) => format!("Status: {err}"),
+                    None => "Status: OK".to_owned(),
+                }
+            }),
+        ],
+    );
+
+    let (snap_perm_var, snap_perm_lbl, snap_op_var, snap_op_lbl) =
+        (snap.clone(), snap.clone(), snap.clone(), snap.clone());
+    let (snap_count, snap_events) = (snap.clone(), snap.clone());
     let theme = ThemeConfig::new(AppBrand::Default).resolve(Appearance::DARK);
-
     view! {
         ThemeProvider(theme: theme) {
             Node(
                 test_id: "notifications-showcase-root",
                 style: move || {
-                    let theme = use_theme();
-                    TypedStyle::col()
-                        .width_pct(100.0)
-                        .max_width_px(740.0)
-                        .padding(16.0)
-                        .gap(12.0)
-                        .bg(theme.surface.base)
+                    TypedStyle::col().width_pct(100.0).max_width_px(760.0).padding(16.0).gap(12.0)
+                        .bg(use_theme().surface.base)
                 },
             ) {
                 Node(
-                    style: TypedStyle::row()
-                        .width_pct(100.0)
-                        .align(FlexAlign::Center)
-                        .justify(FlexJustify::SpaceBetween)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0),
+                    style: TypedStyle::row().width_pct(100.0).align(FlexAlign::Center)
+                        .justify(FlexJustify::SpaceBetween).flex_wrap(FlexWrap::Wrap).gap(8.0),
                 ) {
                     Text(
-                        "NativeView Notifications Showcase",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.primary)
-                                .font_size(18.0)
-                        },
+                        "NativeView Notifications",
+                        style: move || TypedStyle::new().color(use_theme().text.primary).font_size(18.0),
                     )
-                    Node(
-                        style: TypedStyle::row()
-                            .align(FlexAlign::Center)
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(6.0),
-                    ) {
+                    Node(style: TypedStyle::row().align(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(6.0)) {
                         Badge(
                             test_id: "badge-permission",
-                            variant: move || {
-                                snap_perm_var.with(|s| match s.permission {
-                                    NotificationPermission::Granted
-                                    | NotificationPermission::Provisional => BadgeVariant::Success,
-                                    NotificationPermission::Denied => BadgeVariant::Warning,
-                                    NotificationPermission::NotDetermined => BadgeVariant::Neutral,
-                                })
-                            },
-                            label: move || {
-                                snap_perm_lbl.with(|s| permission_label(s.permission).to_owned())
-                            },
+                            variant: move || snap_perm_var.with(|s| match s.permission {
+                                NotificationPermission::Granted | NotificationPermission::Provisional => BadgeVariant::Success,
+                                NotificationPermission::Denied => BadgeVariant::Warning,
+                                NotificationPermission::NotDetermined => BadgeVariant::Neutral,
+                            }),
+                            label: move || snap_perm_lbl.with(|s| permission_label(s.permission).to_owned()),
                         )
                         Badge(
                             test_id: "badge-active-count",
                             variant: BadgeVariant::Accent,
-                            label: move || {
-                                snap_active_lbl.with(|s| format!("Active: {}", s.active_ids.len()))
-                            },
+                            label: move || snap_count.with(|s| format!("Delivered: {}", s.delivered.len())),
                         )
                         Badge(
                             test_id: "badge-events-count",
                             variant: BadgeVariant::Neutral,
-                            label: move || {
-                                snap_events_lbl
-                                    .with(|s| format!("Events: {}", s.polled_events.len()))
-                            },
+                            label: move || snap_events.with(|s| format!("Events: {}", s.event_log.len())),
                         )
                         Badge(
                             test_id: "badge-last-op",
-                            variant: move || {
-                                if snap_op_var.with(|s| s.last_error.is_some()) {
-                                    BadgeVariant::Warning
-                                } else {
-                                    BadgeVariant::Neutral
-                                }
+                            variant: move || if snap_op_var.with(|s| s.last_error.is_some()) {
+                                BadgeVariant::Warning
+                            } else {
+                                BadgeVariant::Neutral
                             },
                             label: move || snap_op_lbl.with(|s| s.last_op.clone()),
                         )
                     }
                 }
-
-                Text(
-                    "Direct-FFI nativeview-notifications: check/request permission, post normal/critical/silent/action notifications, cancel one or all, and inspect polled click/dismiss events.",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .color(theme.text.secondary)
-                            .font_size(12.0)
-                    },
-                )
-
-                Node(
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::col()
-                            .width_pct(100.0)
-                            .padding(12.0)
-                            .gap(8.0)
-                            .radius(12.0)
-                            .border(1.0, theme.border.default)
-                            .bg(theme.surface.raised)
-                    },
-                ) {
-                    Text(
-                        "Authorization & Delivery Presets",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.primary)
-                                .font_size(13.0)
-                        },
-                    )
-                    Node(
-                        style: TypedStyle::row()
-                            .width_pct(100.0)
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(8.0),
-                    ) {
-                        Button(
-                            test_id: "action-check-permission",
-                            size: ButtonSize::Sm,
-                            variant: ButtonVariant::Outline,
-                            on_press: move |()| trigger_check_permission(&host_check, &snap_check),
-                        ) {
-                            Text("Check Permission")
-                        }
-                        Button(
-                            test_id: "action-request-permission",
-                            size: ButtonSize::Sm,
-                            variant: ButtonVariant::Primary,
-                            on_press: move |()| {
-                                trigger_request_permission(&host_req, &snap_req, &shared_req);
-                            },
-                        ) {
-                            Text("Request Permission")
-                        }
-                        {preset_buttons}
-                    }
-                }
-
-                Node(
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::col()
-                            .width_pct(100.0)
-                            .padding(12.0)
-                            .gap(8.0)
-                            .radius(12.0)
-                            .border(1.0, theme.border.default)
-                            .bg(theme.surface.raised)
-                    },
-                ) {
-                    Text(
-                        "Lifecycle & Polled Interaction Events",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.primary)
-                                .font_size(13.0)
-                        },
-                    )
-                    Node(
-                        style: TypedStyle::row()
-                            .width_pct(100.0)
-                            .flex_wrap(FlexWrap::Wrap)
-                            .gap(8.0),
-                    ) {
-                        Button(
-                            test_id: "action-poll-events",
-                            size: ButtonSize::Sm,
-                            variant: ButtonVariant::Secondary,
-                            on_press: move |()| trigger_poll_events(&host_poll, &snap_poll),
-                        ) {
-                            Text("Poll Events")
-                        }
-                        Button(
-                            test_id: "action-cancel-last",
-                            size: ButtonSize::Sm,
-                            variant: ButtonVariant::Outline,
-                            on_press: move |()| {
-                                trigger_cancel_last(&host_cancel_last, &snap_cancel_last);
-                            },
-                        ) {
-                            Text("Cancel Last")
-                        }
-                        Button(
-                            test_id: "action-cancel-all",
-                            size: ButtonSize::Sm,
-                            variant: ButtonVariant::Destructive,
-                            on_press: move |()| {
-                                trigger_cancel_all(&host_cancel_all, &snap_cancel_all);
-                            },
-                        ) {
-                            Text("Cancel All")
-                        }
-                    }
-                }
-
-                Node(
-                    test_id: "notifications-inspector-card",
-                    style: move || {
-                        let theme = use_theme();
-                        TypedStyle::col()
-                            .width_pct(100.0)
-                            .padding(14.0)
-                            .gap(6.0)
-                            .radius(12.0)
-                            .border(1.0, theme.border.default)
-                            .bg(theme.surface.sunken)
-                    },
-                ) {
-                    Text(
-                        "Live Notifications Inspector",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.primary)
-                                .font_size(14.0)
-                        },
-                    )
-                    Text(
-                        move || snap_active_readout.with(NotificationsSnapshot::active_summary),
-                        test_id: "notifications-active-readout",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.primary)
-                                .font_size(12.0)
-                        },
-                    )
-                    Text(
-                        move || {
-                            snap_delivered_readout.with(|s| {
-                                format!(
-                                    "Delivered Total: {} (Last: {})",
-                                    s.delivered_count,
-                                    s.last_delivered_id.as_deref().unwrap_or("none")
-                                )
-                            })
-                        },
-                        test_id: "notifications-delivered-readout",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.secondary)
-                                .font_size(12.0)
-                        },
-                    )
-                    Text(
-                        move || snap_events_readout.with(NotificationsSnapshot::events_summary),
-                        test_id: "notifications-events-readout",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.secondary)
-                                .font_size(12.0)
-                        },
-                    )
-                    Text(
-                        move || {
-                            snap_status_readout.with(|s| match s.last_error.as_deref() {
-                                Some(err) => format!("Status: {err}"),
-                                None => "Status: OK".to_owned(),
-                            })
-                        },
-                        test_id: "notifications-status-readout",
-                        style: move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .color(theme.text.secondary)
-                                .font_size(11.0)
-                        },
-                    )
-                }
+                {authorization}
+                {delivery}
+                {settings}
+                {events}
             }
         }
     }

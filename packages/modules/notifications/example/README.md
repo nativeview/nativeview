@@ -8,6 +8,8 @@ Interactive cross-platform showcases exercising `nativeview-notifications` acros
 - Atomically draining and inspecting clicked, action-clicked, and dismissed events (`poll_events`),
 - Displaying policy validation rejections from the shared notification limits.
 
+The Desktop Skia / Web WASM (`src/`) and Flutter (`flutter/`) showcases cover the full v2 API: host `capabilities`, OS-scheduled delivery (`NotificationTrigger::delay_secs`, `list_pending`), inline replies, deep-link URLs and metadata, a notification channel (`upsert_channel` / `delete_channel`), the app badge (`set_badge_count`), foreground presentation (`set_foreground_presentation`), push registration (`register_push` / `unregister_push`), and an event log showing each event's action id and index, reply text, URL, metadata, and remote flag. Push events (`clicked`, `dismissed`, `push_received`) trigger a `poll_events` / `poll_push_messages` drain, so each record is logged once.
+
 Run `cargo xtask codegen abi` first on a fresh checkout so generated ABI and policy files exist for all targets:
 
 ```bash

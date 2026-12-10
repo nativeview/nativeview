@@ -1,100 +1,105 @@
-//! Preset notification payloads and UI snapshot models for the Notifications showcase.
+//! Preset notification payloads and the UI snapshot model for the Notifications showcase.
 
 use nativeview_notifications::{
-    NotificationAction, NotificationEventKind, NotificationEventRecord, NotificationPermission,
-    NotificationRequest, NotificationUrgency,
+    ForegroundPresentation, NotificationAction, NotificationChannelSpec, NotificationDataEntry,
+    NotificationEventKind, NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationTrigger, NotificationUrgency, NotificationsCapabilities, PendingNotificationInfo,
+    PushMessageRecord, PushRegistration, PushTransportKind,
 };
 
-/// One selectable notification preset posted by the showcase UI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Channel the showcase creates and posts the order preset to.
+pub const SHOWCASE_CHANNEL_ID: &str = "showcase-updates";
+
+/// Maximum rows kept in the event log.
+pub const EVENT_LOG_CAP: usize = 12;
+
+/// One notification preset posted by a showcase button.
+#[derive(Debug, Clone, Copy)]
 pub struct NotificationPreset {
     pub test_id: &'static str,
     pub button_label: &'static str,
-    pub id: &'static str,
-    pub title: &'static str,
-    pub body: &'static str,
-    pub subtitle: Option<&'static str>,
-    pub tag: Option<&'static str>,
-    pub urgency: NotificationUrgency,
-    pub silent: bool,
-    /// `(id, label)` pairs rendered as action buttons.
-    pub actions: &'static [(&'static str, &'static str)],
+    pub build: fn() -> NotificationRequest,
 }
 
-impl NotificationPreset {
-    /// Materializes this preset as a [`NotificationRequest`].
-    #[must_use]
-    pub fn to_request(self) -> NotificationRequest {
-        let mut req = NotificationRequest::new(self.id, self.title)
-            .body(self.body)
-            .urgency(self.urgency)
-            .silent(self.silent);
-        if let Some(sub) = self.subtitle {
-            req = req.subtitle(sub);
-        }
-        if let Some(tag) = self.tag {
-            req = req.tag(tag);
-        }
-        for &(id, label) in self.actions {
-            req = req.action(NotificationAction::button(id, label));
-        }
-        req
-    }
+/// Chat message with Like / Open buttons and an inline reply, a deep link, and metadata.
+fn chat_request() -> NotificationRequest {
+    NotificationRequest::new("chat-alex", "Alex")
+        .body("Are we still on for 6pm?")
+        .subtitle("Messages")
+        .tag("chat")
+        .url("showcase://chat/alex")
+        .data_entry("thread", "alex")
+        .action(NotificationAction::background_button("like", "Like"))
+        .action(NotificationAction::button("open", "Open"))
+        .action(NotificationAction::text_input(
+            "reply",
+            "Reply",
+            "Write a reply",
+        ))
 }
 
-/// Four presets spanning normal, critical, silent, and multi-action notifications.
+/// Order update on the showcase channel with a deep link, metadata, and an app badge.
+fn order_request() -> NotificationRequest {
+    NotificationRequest::new("order-1042", "Order shipped")
+        .body("Order #1042 is on its way.")
+        .channel_id(SHOWCASE_CHANNEL_ID)
+        .url("showcase://orders/1042")
+        .badge(1)
+        .data_entry("order", "1042")
+        .data_entry("carrier", "DHL")
+        .action(NotificationAction::button("track", "Track"))
+}
+
+/// Critical reminder delivered by the OS scheduler after 10 seconds.
+fn reminder_request() -> NotificationRequest {
+    NotificationRequest::new("reminder-standup", "Standup")
+        .body("Daily standup starts now.")
+        .urgency(NotificationUrgency::Critical)
+        .trigger(NotificationTrigger::delay_secs(10))
+        .action(NotificationAction::background_button("snooze", "Snooze"))
+        .action(NotificationAction::destructive_button("dismiss", "Dismiss").foreground(false))
+}
+
+/// Low-urgency silent notification.
+fn silent_request() -> NotificationRequest {
+    NotificationRequest::new("sync-done", "Sync finished")
+        .body("14 records synced in the background.")
+        .urgency(NotificationUrgency::Low)
+        .silent(true)
+}
+
+/// Presets spanning inline reply, deep link + channel + badge, scheduling, and silent delivery.
 pub const NOTIFICATION_PRESETS: [NotificationPreset; 4] = [
     NotificationPreset {
-        test_id: "preset-normal",
-        button_label: "Post Normal",
-        id: "notif-normal",
-        title: "Build Finished",
-        body: "Workspace compilation succeeded with 0 warnings.",
-        subtitle: Some("CI Runner"),
-        tag: Some("builds"),
-        urgency: NotificationUrgency::Normal,
-        silent: false,
-        actions: &[],
+        test_id: "preset-chat",
+        button_label: "Chat + reply",
+        build: chat_request,
     },
     NotificationPreset {
-        test_id: "preset-critical",
-        button_label: "Post Critical",
-        id: "notif-critical",
-        title: "Deployment Alert",
-        body: "Canary error rate crossed threshold on cluster eu-west.",
-        subtitle: Some("Production"),
-        tag: Some("alerts"),
-        urgency: NotificationUrgency::Critical,
-        silent: false,
-        actions: &[],
+        test_id: "preset-order",
+        button_label: "Order (channel)",
+        build: order_request,
+    },
+    NotificationPreset {
+        test_id: "preset-reminder",
+        button_label: "Reminder in 10s",
+        build: reminder_request,
     },
     NotificationPreset {
         test_id: "preset-silent",
-        button_label: "Post Silent",
-        id: "notif-silent",
-        title: "Background Sync",
-        body: "Synced 14 offline records silently.",
-        subtitle: Some("Sync"),
-        tag: Some("sync"),
-        urgency: NotificationUrgency::Low,
-        silent: true,
-        actions: &[],
-    },
-    NotificationPreset {
-        test_id: "preset-actions",
-        button_label: "Post With Actions",
-        id: "notif-actions",
-        title: "New Review Comment",
-        body: "Alex commented on PR #412: Looks good to merge.",
-        subtitle: Some("Code Review"),
-        tag: Some("reviews"),
-        urgency: NotificationUrgency::Normal,
-        silent: false,
-        actions: &[("reply", "Reply"), ("mark-read", "Mark Read")],
+        button_label: "Silent sync",
+        build: silent_request,
     },
 ];
 
-/// Display label for [`NotificationPermission`].
+/// The showcase notification channel.
+#[must_use]
+pub fn showcase_channel() -> NotificationChannelSpec {
+    NotificationChannelSpec::new(SHOWCASE_CHANNEL_ID, "Showcase updates")
+        .description("Notifications sent from the NativeView showcase")
+        .urgency(NotificationUrgency::Critical)
+}
+
 #[must_use]
 pub const fn permission_label(permission: NotificationPermission) -> &'static str {
     match permission {
@@ -105,31 +110,120 @@ pub const fn permission_label(permission: NotificationPermission) -> &'static st
     }
 }
 
-/// Formats a [`NotificationEventRecord`] as a compact human-readable summary.
 #[must_use]
-pub fn format_event_record(rec: &NotificationEventRecord) -> String {
-    match rec.kind {
-        NotificationEventKind::Clicked => match rec.action_index {
-            Some(idx) => format!("Clicked({}, action #{idx})", rec.id),
-            None => format!("Clicked({})", rec.id),
-        },
-        NotificationEventKind::Dismissed => format!("Dismissed({})", rec.id),
-        NotificationEventKind::Replied => format!(
-            "Replied({}, {:?})",
-            rec.id,
-            rec.reply_text.as_deref().unwrap_or("")
-        ),
+pub const fn transport_label(transport: PushTransportKind) -> &'static str {
+    match transport {
+        PushTransportKind::None => "none",
+        PushTransportKind::Apns => "APNs",
+        PushTransportKind::Fcm => "FCM",
+        PushTransportKind::WebPush => "Web Push",
+        PushTransportKind::Wns => "WNS",
+        PushTransportKind::UnifiedPush => "UnifiedPush",
+        PushTransportKind::Custom => "custom",
     }
 }
 
-/// Live UI readout model shared across sync and async notification operations.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Supported feature names of `caps`, e.g. `"scheduling, actions, inline reply"`.
+#[must_use]
+pub fn capabilities_summary(caps: &NotificationsCapabilities) -> String {
+    let flags = [
+        (caps.supports_scheduling, "scheduling"),
+        (caps.supports_repeating_schedule, "repeating"),
+        (caps.supports_action_buttons, "actions"),
+        (caps.supports_inline_reply, "inline reply"),
+        (caps.supports_channels, "channels"),
+        (caps.supports_attachments, "attachments"),
+        (caps.supports_app_badge, "badge"),
+        (caps.supports_remote_push, "remote push"),
+        (caps.supports_foreground_policy, "foreground policy"),
+    ];
+    let supported: Vec<&str> = flags
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .collect();
+    if supported.is_empty() {
+        "Capabilities: none".to_owned()
+    } else {
+        format!(
+            "Capabilities: {} · up to {} actions · push {}",
+            supported.join(", "),
+            caps.max_actions,
+            transport_label(caps.push_transport)
+        )
+    }
+}
+
+fn data_summary(data: &[NotificationDataEntry]) -> String {
+    let pairs: Vec<String> = data
+        .iter()
+        .map(|e| format!("{}={}", e.key, e.value))
+        .collect();
+    format!("data {}", pairs.join(", "))
+}
+
+/// One event log row: `Replied chat-alex · action reply (#2) · reply "Sure" · url … · data …`.
+#[must_use]
+pub fn format_event_record(rec: &NotificationEventRecord) -> String {
+    let verb = match rec.kind {
+        NotificationEventKind::Clicked => "Clicked",
+        NotificationEventKind::Replied => "Replied",
+        NotificationEventKind::Dismissed => "Dismissed",
+    };
+    let mut parts = vec![format!("{verb} {}", rec.id)];
+    if let Some(action) = rec.action_id.as_deref() {
+        parts.push(match rec.action_index {
+            Some(idx) => format!("action {action} (#{idx})"),
+            None => format!("action {action}"),
+        });
+    }
+    if let Some(reply) = rec.reply_text.as_deref() {
+        parts.push(format!("reply {reply:?}"));
+    }
+    if let Some(url) = rec.url.as_deref() {
+        parts.push(format!("url {url}"));
+    }
+    if !rec.data.is_empty() {
+        parts.push(data_summary(&rec.data));
+    }
+    if rec.is_remote {
+        parts.push("remote".to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// One event log row for an inbound remote push.
+#[must_use]
+pub fn format_push_message(msg: &PushMessageRecord) -> String {
+    let mut parts = vec![format!("Push {}", msg.id)];
+    if let Some(title) = msg.title.as_deref() {
+        parts.push(format!("title {title:?}"));
+    }
+    if msg.silent {
+        parts.push("silent".to_owned());
+    }
+    if let Some(url) = msg.url.as_deref() {
+        parts.push(format!("url {url}"));
+    }
+    if !msg.data.is_empty() {
+        parts.push(data_summary(&msg.data));
+    }
+    parts.join(" · ")
+}
+
+/// Live UI readout model.
+#[derive(Debug, Clone, PartialEq)]
 pub struct NotificationsSnapshot {
+    pub capabilities: Option<NotificationsCapabilities>,
     pub permission: NotificationPermission,
-    pub active_ids: Vec<String>,
-    pub delivered_count: u32,
-    pub last_delivered_id: Option<String>,
-    pub polled_events: Vec<NotificationEventRecord>,
+    pub pending: Vec<PendingNotificationInfo>,
+    pub delivered: Vec<String>,
+    pub channel_created: bool,
+    pub badge: Option<u32>,
+    pub presentation: ForegroundPresentation,
+    pub registration: Option<PushRegistration>,
+    /// Newest first, at most [`EVENT_LOG_CAP`] rows.
+    pub event_log: Vec<String>,
     pub last_op: String,
     pub last_error: Option<String>,
 }
@@ -137,11 +231,15 @@ pub struct NotificationsSnapshot {
 impl Default for NotificationsSnapshot {
     fn default() -> Self {
         Self {
+            capabilities: None,
             permission: NotificationPermission::NotDetermined,
-            active_ids: Vec::new(),
-            delivered_count: 0,
-            last_delivered_id: None,
-            polled_events: Vec::new(),
+            pending: Vec::new(),
+            delivered: Vec::new(),
+            channel_created: false,
+            badge: None,
+            presentation: ForegroundPresentation::all(),
+            registration: None,
+            event_log: Vec::new(),
             last_op: "Ready".to_owned(),
             last_error: None,
         }
@@ -149,28 +247,78 @@ impl Default for NotificationsSnapshot {
 }
 
 impl NotificationsSnapshot {
-    /// Formats currently tracked active notification IDs for the inspector card.
+    /// Prepends `rows` (oldest first) to the event log, keeping the newest [`EVENT_LOG_CAP`].
+    pub fn log(&mut self, rows: impl IntoIterator<Item = String>) {
+        for row in rows {
+            self.event_log.insert(0, row);
+        }
+        self.event_log.truncate(EVENT_LOG_CAP);
+    }
+
     #[must_use]
-    pub fn active_summary(&self) -> String {
-        if self.active_ids.is_empty() {
-            "Active IDs: (none)".to_owned()
+    pub fn pending_summary(&self) -> String {
+        if self.pending.is_empty() {
+            return "Pending: (none)".to_owned();
+        }
+        let rows: Vec<String> = self
+            .pending
+            .iter()
+            .map(|p| {
+                if p.repeats {
+                    format!("{} (repeats)", p.id)
+                } else {
+                    p.id.clone()
+                }
+            })
+            .collect();
+        format!("Pending: {}", rows.join(", "))
+    }
+
+    #[must_use]
+    pub fn delivered_summary(&self) -> String {
+        if self.delivered.is_empty() {
+            "Delivered: (none)".to_owned()
         } else {
-            format!("Active IDs: {}", self.active_ids.join(", "))
+            format!("Delivered: {}", self.delivered.join(", "))
         }
     }
 
-    /// Formats the most recently drained click/dismiss events for the inspector card.
     #[must_use]
-    pub fn events_summary(&self) -> String {
-        if self.polled_events.is_empty() {
-            "Polled Events: (none)".to_owned()
-        } else {
-            let formatted: Vec<String> = self
-                .polled_events
-                .iter()
-                .map(format_event_record)
-                .collect();
-            format!("Polled Events: {}", formatted.join(" · "))
+    pub fn settings_summary(&self) -> String {
+        let p = self.presentation;
+        let on = |flag: bool, name: &'static str| if flag { Some(name) } else { None };
+        let fg: Vec<&str> = [
+            on(p.show_banner, "banner"),
+            on(p.play_sound, "sound"),
+            on(p.update_badge, "badge"),
+            on(p.add_to_list, "list"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        format!(
+            "Channel {}: {} · Badge: {} · Foreground: {}",
+            SHOWCASE_CHANNEL_ID,
+            if self.channel_created {
+                "created"
+            } else {
+                "not created"
+            },
+            self.badge
+                .map_or_else(|| "none".to_owned(), |n| n.to_string()),
+            if fg.is_empty() {
+                "quiet".to_owned()
+            } else {
+                fg.join(" + ")
+            },
+        )
+    }
+
+    #[must_use]
+    pub fn push_summary(&self) -> String {
+        match &self.registration {
+            Some(reg) => format!("Push: {} {}", transport_label(reg.transport), reg.token),
+            None => "Push: not registered".to_owned(),
         }
     }
 }

@@ -11,17 +11,17 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
 use nativeview_engine::{AppFrame, RuntimeApp, StoreBackend, Viewport};
 use nativeview_notifications::{
-    box_notifications_host_ops, ForegroundPresentation, MemoryNotifications,
-    NotificationChannelSpec, NotificationEventRecord, NotificationPermission, NotificationRequest,
-    NotificationUrgency, NotificationsAsyncBackend, NotificationsBackend,
-    NotificationsCapabilities, PendingNotificationInfo, PushMessageRecord, PushRegisterConfig,
-    PushRegistration,
+    ForegroundPresentation, MemoryNotifications, NotificationActionKind, NotificationChannelSpec,
+    NotificationDataEntry, NotificationEventRecord, NotificationPermission, NotificationRequest,
+    NotificationsAsyncBackend, NotificationsBackend, NotificationsCapabilities,
+    PendingNotificationInfo, PushMessageRecord, PushRegisterConfig, PushRegistration,
+    box_notifications_host_ops,
 };
 use nativeview_notifications_showcase::create_notifications_surface;
-use nativeview_notifications_showcase::state::NOTIFICATION_PRESETS;
+use nativeview_notifications_showcase::state::{NOTIFICATION_PRESETS, SHOWCASE_CHANNEL_ID};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::TextContent;
 
 struct DeniedNotifications;
 
@@ -126,9 +126,10 @@ impl NotificationsHarness {
     fn new(bind_host: bool) -> Self {
         let notifications = Arc::new(MemoryNotifications::new());
         let ops = if bind_host {
-            Some(vec![Box::new(box_notifications_host_ops(Arc::clone(
-                &notifications,
-            ))) as Box<dyn DirectOpsEntry>])
+            Some(vec![
+                Box::new(box_notifications_host_ops(Arc::clone(&notifications)))
+                    as Box<dyn DirectOpsEntry>,
+            ])
         } else {
             None
         };
@@ -138,8 +139,7 @@ impl NotificationsHarness {
     fn with_backend<B: NotificationsBackend + NotificationsAsyncBackend + Send + Sync + 'static>(
         backend: Arc<B>,
     ) -> Self {
-        let ops: Vec<Box<dyn DirectOpsEntry>> =
-            vec![Box::new(box_notifications_host_ops(backend))];
+        let ops: Vec<Box<dyn DirectOpsEntry>> = vec![Box::new(box_notifications_host_ops(backend))];
         Self::with_ops(Arc::new(MemoryNotifications::new()), Some(ops))
     }
 
@@ -182,9 +182,9 @@ impl NotificationsHarness {
             let mut events = Vec::new();
             if direct.drain_into(&mut completions, &mut events) > 0 {
                 for c in completions {
-                    let _ = self
-                        .app
-                        .dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
+                    let _ =
+                        self.app
+                            .dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
                 }
                 for ev in events {
                     let _ = self.app.dispatch_direct_event(
@@ -254,140 +254,211 @@ fn collect_node_text(store: &NodeStore, id: NodeId) -> String {
 }
 
 #[test]
-fn permissions_presets_cancellations_and_polled_events_roundtrip() {
+fn v2_surface_roundtrips_through_the_showcase() {
     let mut h = NotificationsHarness::new(true);
 
+    // Binding the host loads capabilities, permission, push state, and lists.
     assert_eq!(h.text_of("badge-permission"), "Not Determined");
-    assert_eq!(h.text_of("badge-active-count"), "Active: 0");
-    assert_eq!(h.text_of("badge-last-op"), "Ready");
-
-    // 1. Check permission and request permission asynchronously.
-    h.press("action-check-permission");
-    assert_eq!(h.text_of("badge-permission"), "Not Determined");
-    assert_eq!(h.text_of("badge-last-op"), "Checked Permission");
+    assert_eq!(h.text_of("badge-last-op"), "Refreshed");
+    assert_eq!(
+        h.text_of("notifications-capabilities"),
+        "Capabilities: scheduling, repeating, actions, inline reply, channels, attachments, badge, \
+         remote push, foreground policy · up to 4 actions · push custom"
+    );
+    assert_eq!(
+        h.text_of("notifications-push-readout"),
+        "Push: not registered"
+    );
 
     h.press("action-request-permission");
     h.commit();
     assert_eq!(h.text_of("badge-permission"), "Granted");
-    assert_eq!(h.text_of("badge-last-op"), "Requested Permission");
 
-    // 2. Post all 4 notification presets (normal, critical, silent, actions).
+    // Channel first, then every preset: chat (actions + inline reply + url + data), order (channel,
+    // badge, url, data), reminder (OS delay trigger), silent.
+    h.press("action-create-channel");
+    assert_eq!(h.notifications.channels()[0].id, SHOWCASE_CHANNEL_ID);
     for preset in NOTIFICATION_PRESETS {
         h.press(preset.test_id);
     }
     let active = h.notifications.active_notifications();
-    assert_eq!(active.len(), 4);
-    assert_eq!(active[1].urgency, NotificationUrgency::Critical);
+    let ids: Vec<&str> = active.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, vec!["chat-alex", "order-1042", "sync-done"]);
+    let chat = &active[0];
+    let actions: Vec<(&str, NotificationActionKind)> = chat
+        .actions
+        .iter()
+        .map(|a| (a.id.as_str(), a.kind))
+        .collect();
+    assert_eq!(
+        actions,
+        vec![
+            ("like", NotificationActionKind::Button),
+            ("open", NotificationActionKind::Button),
+            ("reply", NotificationActionKind::TextInput),
+        ]
+    );
+    assert_eq!(active[1].channel_id.as_deref(), Some(SHOWCASE_CHANNEL_ID));
     assert!(active[2].silent);
-    let actions: Vec<(&str, &str)> =
-        active[3].actions.iter().map(|a| (a.id.as_str(), a.label.as_str())).collect();
-    assert_eq!(actions, vec![("reply", "Reply"), ("mark-read", "Mark Read")]);
-    assert_eq!(h.text_of("badge-active-count"), "Active: 4");
+    assert_eq!(
+        h.notifications.pending_notifications()[0].id,
+        "reminder-standup"
+    );
+    assert_eq!(
+        h.text_of("notifications-pending-readout"),
+        "Pending: reminder-standup"
+    );
     assert_eq!(
         h.text_of("notifications-delivered-readout"),
-        "Delivered Total: 4 (Last: notif-actions)"
+        "Delivered: chat-alex, order-1042, sync-done"
+    );
+    assert_eq!(h.text_of("badge-active-count"), "Delivered: 3");
+
+    h.press("action-cancel-reminder");
+    assert!(h.notifications.pending_notifications().is_empty());
+    assert_eq!(
+        h.text_of("notifications-pending-readout"),
+        "Pending: (none)"
     );
 
-    // 3. Cancel last removes `notif-actions` while keeping the other 3 active.
-    h.press("action-cancel-last");
-    assert_eq!(h.notifications.active_notifications().len(), 3);
-    assert_eq!(h.notifications.cancelled_ids(), vec!["notif-actions"]);
-    assert_eq!(h.text_of("badge-active-count"), "Active: 3");
-    assert_eq!(h.text_of("badge-last-op"), "Cancelled notif-actions");
+    // Badge (the order preset set 1), foreground presentation, push registration.
+    h.press("action-badge-5");
+    assert_eq!(h.notifications.badge_count(), Some(5));
+    h.press("action-foreground-quiet");
+    assert!(!h.notifications.foreground_presentation().play_sound);
+    assert_eq!(
+        h.text_of("notifications-settings-readout"),
+        "Channel showcase-updates: created · Badge: 5 · Foreground: banner + badge + list"
+    );
+    h.press("action-register-push");
+    h.commit();
+    assert_eq!(
+        h.text_of("notifications-push-readout"),
+        "Push: custom memory-push-token-1"
+    );
 
-    // 4. Simulate body click, action click, and dismiss, then drain via Poll Events.
+    // Interactions carry action ids, reply text, deep links, and metadata into the log.
     h.notifications
-        .simulate_click("notif-normal", None)
-        .expect("simulate body click");
+        .simulate_reply("chat-alex", 2, "On my way")
+        .expect("reply");
     h.notifications
-        .simulate_click("notif-critical", Some(1))
-        .expect("simulate action click");
+        .simulate_click("order-1042", Some(0))
+        .expect("click");
     h.notifications
-        .simulate_dismiss("notif-silent")
-        .expect("simulate dismiss");
-
+        .simulate_dismiss("sync-done")
+        .expect("dismiss");
+    h.notifications
+        .simulate_push_received(PushMessageRecord {
+            id: "push-1".to_owned(),
+            title: Some("Inbox".to_owned()),
+            body: None,
+            url: Some("showcase://inbox".to_owned()),
+            silent: true,
+            data: vec![NotificationDataEntry {
+                key: "unread".to_owned(),
+                value: "2".to_owned(),
+            }],
+            received_unix_ms: 1,
+        })
+        .expect("push");
     h.press("action-poll-events");
-    assert_eq!(h.text_of("badge-events-count"), "Events: 3");
-    assert_eq!(h.text_of("badge-active-count"), "Active: 0");
-    assert_eq!(
-        h.text_of("notifications-delivered-readout"),
-        "Delivered Total: 4 (Last: none)"
-    );
     assert_eq!(
         h.text_of("notifications-events-readout"),
-        "Polled Events: Clicked(notif-normal) · Clicked(notif-critical, action #1) · Dismissed(notif-silent)"
+        "Push push-1 · title \"Inbox\" · silent · url showcase://inbox · data unread=2\n\
+         Dismissed sync-done\n\
+         Clicked order-1042 · action track (#0) · url showcase://orders/1042 · data order=1042, carrier=DHL\n\
+         Replied chat-alex · action reply (#2) · reply \"On my way\" · url showcase://chat/alex · data thread=alex"
     );
-
-    // Cancel Last after poll drained every active notification reports `(none)` instead of stale ID.
-    h.press("action-cancel-last");
-    assert_eq!(h.text_of("badge-last-op"), "Cancel Last (none)");
-
-    // Second poll drains empty.
-    h.press("action-poll-events");
-    assert_eq!(h.text_of("badge-events-count"), "Events: 0");
-    assert_eq!(
-        h.text_of("notifications-events-readout"),
-        "Polled Events: (none)"
-    );
-
-    // 5. Dismissing only the newest active notification via poll_events refreshes `last_delivered_id`
-    // so `Cancel Last` targets the remaining active notification.
-    h.press("preset-normal");
-    h.press("preset-critical");
-    assert_eq!(h.notifications.active_notifications().len(), 2);
-    h.notifications
-        .simulate_dismiss("notif-critical")
-        .expect("simulate dismiss newest");
-    h.press("action-poll-events");
-    assert_eq!(h.text_of("badge-active-count"), "Active: 1");
+    assert_eq!(h.text_of("badge-events-count"), "Events: 4");
     assert_eq!(
         h.text_of("notifications-delivered-readout"),
-        "Delivered Total: 6 (Last: notif-normal)"
+        "Delivered: (none)"
     );
-    h.press("action-cancel-last");
-    assert_eq!(h.text_of("badge-last-op"), "Cancelled notif-normal");
-    assert!(h.notifications.active_notifications().is_empty());
 
-    // 6. Post again and cancel all.
-    h.press("preset-normal");
-    h.press("preset-critical");
-    assert_eq!(h.notifications.active_notifications().len(), 2);
+    h.press("action-unregister-push");
+    h.commit();
+    assert_eq!(
+        h.text_of("notifications-push-readout"),
+        "Push: not registered"
+    );
+    h.press("action-delete-channel");
+    assert!(h.notifications.channels().is_empty());
+    h.press("preset-chat");
     h.press("action-cancel-all");
     assert!(h.notifications.active_notifications().is_empty());
-    assert_eq!(h.notifications.cancel_all_count(), 1);
-    assert_eq!(h.text_of("badge-active-count"), "Active: 0");
     assert_eq!(h.text_of("notifications-status-readout"), "Status: OK");
 }
 
 #[test]
 fn unbound_host_reports_error_cleanly() {
     let mut h = NotificationsHarness::new(false);
-    h.press("preset-normal");
+    h.press("preset-chat");
     assert_eq!(
         h.text_of("notifications-status-readout"),
         "Status: Notifications Direct-FFI host not bound"
     );
-    assert_eq!(h.text_of("badge-active-count"), "Active: 0");
+    assert_eq!(
+        h.text_of("notifications-capabilities"),
+        "Capabilities: unknown"
+    );
 }
 
 #[test]
 fn denied_backend_preserves_exact_permission_denied_status() {
     let mut h = NotificationsHarness::with_backend(Arc::new(DeniedNotifications));
-
-    h.press("action-check-permission");
-    assert_eq!(h.text_of("badge-permission"), "Denied");
-
-    h.press("preset-normal");
+    // The bind-time refresh fails at `list_pending` after reading the permission.
     assert_eq!(
         h.text_of("notifications-status-readout"),
         "Status: PermissionDenied"
     );
-    assert_eq!(h.text_of("badge-active-count"), "Active: 0");
+
+    h.press("preset-chat");
+    assert_eq!(
+        h.text_of("notifications-status-readout"),
+        "Status: PermissionDenied"
+    );
+    assert_eq!(h.text_of("badge-last-op"), "Sent chat-alex");
 
     h.press("action-request-permission");
     h.commit();
     assert_eq!(
         h.text_of("notifications-status-readout"),
         "Status: PermissionDenied"
+    );
+    assert_eq!(
+        h.text_of("notifications-push-readout"),
+        "Push: not registered"
+    );
+}
+
+#[test]
+fn scheduled_reminder_moves_from_pending_to_delivered() {
+    let mut h = NotificationsHarness::new(true);
+    h.notifications
+        .set_permission(NotificationPermission::Granted);
+    h.press("preset-reminder");
+    assert_eq!(h.text_of("badge-last-op"), "Scheduled reminder-standup");
+    assert_eq!(
+        h.text_of("notifications-pending-readout"),
+        "Pending: reminder-standup"
+    );
+    assert_eq!(
+        h.text_of("notifications-delivered-readout"),
+        "Delivered: (none)"
+    );
+
+    assert!(
+        h.notifications
+            .simulate_fire_pending("reminder-standup")
+            .expect("fire")
+    );
+    h.press("action-poll-events");
+    assert_eq!(
+        h.text_of("notifications-pending-readout"),
+        "Pending: (none)"
+    );
+    assert_eq!(
+        h.text_of("notifications-delivered-readout"),
+        "Delivered: reminder-standup"
     );
 }
