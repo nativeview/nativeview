@@ -12,12 +12,12 @@
 
 static int64_t nv_linux_now_ms(void) { return g_get_real_time() / 1000; }
 
-static int nv_linux_call(GDBusConnection* bus, const char* name, const char* path,
-                         const char* iface, const char* method, GVariant* params,
-                         const char* reply_type, GVariant** out_reply) {
+static int nv_linux_call(NvNotificationsLinuxHost* host, GDBusConnection* bus, const char* name,
+                         const char* path, const char* iface, const char* method,
+                         GVariant* params, const char* reply_type, GVariant** out_reply) {
   GVariant* reply = g_dbus_connection_call_sync(
       bus, name, path, iface, method, params, reply_type ? G_VARIANT_TYPE(reply_type) : NULL,
-      G_DBUS_CALL_FLAGS_NONE, NV_LINUX_CALL_TIMEOUT_MS, NULL, NULL);
+      G_DBUS_CALL_FLAGS_NONE, NV_LINUX_CALL_TIMEOUT_MS, host->bus_cancel, NULL);
   if (reply == NULL) return 0;
   if (out_reply != NULL) {
     *out_reply = reply;
@@ -39,14 +39,15 @@ static int32_t nv_linux_emit_badge(NvNotificationsLinuxHost* host, GDBusConnecti
 }
 
 /* Closes a tracked notification on the server it was delivered through. */
-static void nv_linux_withdraw(GDBusConnection* bus, const NvLinuxTracked* t) {
+static void nv_linux_withdraw(NvNotificationsLinuxHost* host, GDBusConnection* bus,
+                              const NvLinuxTracked* t) {
   if (t->via_portal) {
     gchar* id = g_strndup((const gchar*)t->owned.req.id.ptr, (gsize)t->owned.req.id.len);
-    (void)nv_linux_call(bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH, NV_LINUX_PORTAL_IFACE,
+    (void)nv_linux_call(host, bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH, NV_LINUX_PORTAL_IFACE,
                         "RemoveNotification", g_variant_new("(s)", id), NULL, NULL);
     g_free(id);
   } else if (t->server_id != 0u) {
-    (void)nv_linux_call(bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_PATH, NV_LINUX_FDO_IFACE,
+    (void)nv_linux_call(host, bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_PATH, NV_LINUX_FDO_IFACE,
                         "CloseNotification", g_variant_new("(u)", (guint32)t->server_id), NULL,
                         NULL);
   }
@@ -68,7 +69,7 @@ static int32_t nv_linux_deliver(NvNotificationsLinuxHost* host, GDBusConnection*
         host->fdo_body_markup};
     pthread_mutex_unlock(&host->mu);
     GVariant* reply = NULL;
-    if (nv_linux_call(bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_PATH, NV_LINUX_FDO_IFACE, "Notify",
+    if (nv_linux_call(host, bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_PATH, NV_LINUX_FDO_IFACE, "Notify",
                       nv_linux_fdo_build_notify(req, &opts), "(u)", &reply)) {
       g_variant_get(reply, "(u)", &server_id);
       g_variant_unref(reply);
@@ -76,7 +77,7 @@ static int32_t nv_linux_deliver(NvNotificationsLinuxHost* host, GDBusConnection*
     }
   } else if (host->backend == NV_NOTIFICATIONS_LINUX_BACKEND_PORTAL) {
     GBytes* icon = nv_linux_load_icon(req->image_uri);
-    delivered = nv_linux_call(bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH,
+    delivered = nv_linux_call(host, bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH,
                               NV_LINUX_PORTAL_IFACE, "AddNotification",
                               nv_linux_portal_build_add(req, host->portal_version, icon), NULL,
                               NULL);
@@ -126,19 +127,19 @@ static void nv_linux_timer_arm(NvNotificationsLinuxHost* host) {
 static gboolean nv_linux_on_timer(gpointer data) {
   NvNotificationsLinuxHost* host = (NvNotificationsLinuxHost*)data;
   NvLinuxOwnedRequest due[NV_LINUX_SCHEDULE_CAP];
+  /* `op_mu` spans pop + delivery (lock order `op_mu` -> `mu`), so a concurrent `cancel` either
+   * removes the schedule before it is popped or closes the notification after it is delivered. */
+  pthread_mutex_lock(&host->op_mu);
   pthread_mutex_lock(&host->mu);
   const size_t n =
       nv_linux_schedule_pop_due(&host->schedule, nv_linux_now_ms(), due, NV_LINUX_SCHEDULE_CAP);
   GDBusConnection* bus = host->bus != NULL ? g_object_ref(host->bus) : NULL;
   pthread_mutex_unlock(&host->mu);
   for (size_t i = 0u; i < n; ++i) {
-    if (bus != NULL) {
-      pthread_mutex_lock(&host->op_mu);
-      (void)nv_linux_deliver(host, bus, &due[i]);
-      pthread_mutex_unlock(&host->op_mu);
-    }
+    if (bus != NULL && !nv_linux_stopping(host)) (void)nv_linux_deliver(host, bus, &due[i]);
     nv_linux_request_free(&due[i]);
   }
+  pthread_mutex_unlock(&host->op_mu);
   if (bus != NULL) g_object_unref(bus);
   /* Re-arm with a fresh source; this one is finished. */
   g_source_unref(host->timer);
@@ -168,9 +169,19 @@ int32_t nv_notifications_linux_show(NvNotificationsLinuxHost* host, const NvNoti
       const int64_t first = nv_linux_schedule_first_fire(&owned.req.trigger, nv_linux_now_ms());
       rc = NV_NOTIFICATIONS_LINUX_INVALID_ARG;
       if (first >= 0) {
+        /* Scheduling an id replaces it everywhere: withdraw a delivered notification with it. */
+        pthread_mutex_lock(&host->op_mu);
         pthread_mutex_lock(&host->mu);
+        const long idx = nv_linux_tracker_find(&host->tracker, owned.req.id.ptr, owned.req.id.len);
+        NvLinuxTracked taken;
+        if (idx >= 0) nv_linux_tracker_take(&host->tracker, (size_t)idx, &taken);
         nv_linux_schedule_upsert(&host->schedule, &owned, first);
         pthread_mutex_unlock(&host->mu);
+        if (idx >= 0) {
+          nv_linux_withdraw(host, bus, &taken);
+          nv_linux_request_free(&taken.owned);
+        }
+        pthread_mutex_unlock(&host->op_mu);
         nv_linux_timer_kick(host);
         rc = NV_NOTIFICATIONS_LINUX_OK;
       }
@@ -203,7 +214,7 @@ int32_t nv_notifications_linux_cancel(NvNotificationsLinuxHost* host, const uint
   if (idx >= 0) nv_linux_tracker_take(&host->tracker, (size_t)idx, &taken);
   pthread_mutex_unlock(&host->mu);
   if (idx >= 0) {
-    nv_linux_withdraw(bus, &taken);
+    nv_linux_withdraw(host, bus, &taken);
     nv_linux_request_free(&taken.owned);
   }
   pthread_mutex_unlock(&host->op_mu);
@@ -224,7 +235,7 @@ int32_t nv_notifications_linux_cancel_all(NvNotificationsLinuxHost* host) {
   while (host->tracker.count > 0u) nv_linux_tracker_take(&host->tracker, 0u, &taken[n++]);
   pthread_mutex_unlock(&host->mu);
   for (size_t i = 0u; i < n; ++i) {
-    nv_linux_withdraw(bus, &taken[i]);
+    nv_linux_withdraw(host, bus, &taken[i]);
     nv_linux_request_free(&taken[i].owned);
   }
   pthread_mutex_unlock(&host->op_mu);

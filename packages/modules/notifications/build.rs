@@ -97,7 +97,13 @@ fn compile_linux(includes: &[&Path]) -> Result<(), Box<dyn Error>> {
         )
         .into());
     }
-    rerun_if_changed(&[CORE_ABI_H, "linux/internal.h"]);
+    rerun_if_changed(&[
+        CORE_ABI_H,
+        "linux/internal.h",
+        "linux/include/nv/notifications/linux/dbus.h",
+        "linux/include/nv/notifications/linux/model.h",
+        "cxx/include/nv/notifications/calendar.h",
+    ]);
     const PURE: &[&str] = &["linux/request.c", "linux/tracker.c", "linux/scheduler.c"];
     const GIO: &[&str] = &[
         "linux/request.c",
@@ -109,6 +115,7 @@ fn compile_linux(includes: &[&Path]) -> Result<(), Box<dyn Error>> {
         "linux/desktop.c",
         "linux/unified_push.c",
         "linux/connector.c",
+        "linux/files.c",
     ];
     let compiled_gio = compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",

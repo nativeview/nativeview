@@ -26,7 +26,7 @@ add_executable(notifications_linux_showcase
   probes.cpp
   "${_core}/core.c" "${_core}/deliver.c" "${_core}/freedesktop.c" "${_core}/portal.c"
   "${_core}/desktop.c" "${_core}/unified_push.c" "${_core}/connector.c" "${_core}/request.c"
-  "${_core}/tracker.c" "${_core}/scheduler.c" "${_core}/Core.cpp"
+  "${_core}/tracker.c" "${_core}/scheduler.c" "${_core}/files.c" "${_core}/Core.cpp"
 )
 
 target_compile_definitions(notifications_linux_showcase PRIVATE

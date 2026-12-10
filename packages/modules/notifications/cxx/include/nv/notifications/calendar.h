@@ -34,9 +34,21 @@ static inline int64_t nv_notif_calendar_after(uint8_t hour, uint8_t minute, uint
     c.tm_min = minute;
     c.tm_sec = 0;
     c.tm_isdst = -1;
-    const time_t at = mktime(&c);
-    if (at == (time_t)-1) continue;
+    time_t at = mktime(&c);
+    if (at == (time_t)-1) {
+      /* Some C libraries reject a wall time inside a spring-forward gap: use the first valid
+       * minute after the gap (the top of the next hour). */
+      c = base;
+      c.tm_mday += day;
+      c.tm_hour = hour + 1;
+      c.tm_min = 0;
+      c.tm_sec = 0;
+      c.tm_isdst = -1;
+      at = mktime(&c);
+      if (at == (time_t)-1) continue;
+    }
     if (weekday != 0u && ((c.tm_wday == 0) ? 7 : c.tm_wday) != (int)weekday) continue;
+    if ((int64_t)at > INT64_MAX / 1000 || (int64_t)at < INT64_MIN / 1000) return -1;
     if ((int64_t)at * 1000 > after_ms) return (int64_t)at * 1000;
   }
   return -1;

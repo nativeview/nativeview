@@ -143,6 +143,9 @@ void LinuxNotificationsHost::requestPermission(
 
 void LinuxNotificationsHost::scheduleOrShow(NvSurfaceToken /*surface*/,
                                             const nv::hybrid::NotificationRequest& request) {
+  // Same contract as Rust `validate_notification_request` (channel, attachments + MIME, action
+  // kinds, empty optionals); the C core then re-validates and sanitizes what it renders.
+  (void)nv::notifications_detail::sanitize_show_request(request);
   const CShowRequest c_req(request);
   throw_if_status_error(nv_notifications_linux_show(raw_, c_req.get()),
                         "Linux notifications schedule_or_show failed");
@@ -194,12 +197,14 @@ std::vector<std::string> LinuxNotificationsHost::listDelivered(NvSurfaceToken /*
 
 void LinuxNotificationsHost::upsertChannel(
     NvSurfaceToken /*surface*/,
-    const nv::hybrid::NotificationChannelSpec& /*channel*/) {
+    const nv::hybrid::NotificationChannelSpec& channel) {
+  (void)nv::notifications_detail::sanitize_channel_spec(channel);
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "upsert_channel unsupported on Linux");
 }
 
 void LinuxNotificationsHost::deleteChannel(NvSurfaceToken /*surface*/,
-                                           std::string_view /*channelId*/) {
+                                           std::string_view channelId) {
+  nv::notifications_detail::validate_channel_id(channelId);
   throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "delete_channel unsupported on Linux");
 }
 
@@ -222,6 +227,12 @@ void LinuxNotificationsHost::registerPush(
     uint64_t request_id,
     const nv::hybrid::PushRegisterConfig& config,
     std::function<void(int32_t, nv::hybrid::PushRegistration)> on_done) {
+  try {
+    nv::notifications_detail::validate_push_register_config(config);
+  } catch (const nv::host::DirectError& err) {
+    if (on_done) on_done(err.code(), nv::hybrid::PushRegistration{});
+    return;
+  }
   auto flag = cancel_tracker_.register_or_suppress(request_id);
   if (!flag) return;
   auto* req = new PushRequest<RegisterDone>{&cancel_tracker_, request_id, flag, std::move(on_done)};

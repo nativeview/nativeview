@@ -254,6 +254,19 @@ struct SanitizedShowRequest {
   return out;
 }
 
+/// Mirrors Rust `validate_push_register_config` (VAPID key and Service Worker path).
+inline void validate_push_register_config(const nv::hybrid::PushRegisterConfig& config) {
+  require_valid(!config.vapidPublicKey.has_value() ||
+                    nv_notif_validate_push_key(bytes_or_null(*config.vapidPublicKey),
+                                               config.vapidPublicKey->size()) != 0,
+                "invalid push VAPID public key");
+  require_valid(!config.serviceWorkerPath.has_value() ||
+                    nv_notif_validate_uri(bytes_or_null(*config.serviceWorkerPath),
+                                          config.serviceWorkerPath->size(),
+                                          (size_t)NV_MAX_NOTIFICATION_URL_BYTES) != 0,
+                "invalid push service worker path");
+}
+
 /// Mirrors Rust `sanitize_notification_channel`: validates id/name/description/group id and returns
 /// the channel with a sanitized name and blank description normalized to `nullopt`.
 [[nodiscard]] inline nv::hybrid::NotificationChannelSpec sanitize_channel_spec(
@@ -350,10 +363,17 @@ class PendingEventRing final {
     }
   }
 
-  /// Queues a remote push for `drain_push()` and emits `push_received`.
+  /// Queues a remote push for `drain_push()` and emits `push_received`. Title and body are
+  /// sanitized like notification text and must fit the title/body caps.
   void push_message(nv::hybrid::PushMessageRecord msg) noexcept {
     if (!nv_notif_validate_id(bytes_or_null(msg.id), msg.id.size())) return;
     try {
+      if ((msg.title.has_value() && !is_valid_text(*msg.title, NV_MAX_NOTIFICATION_TITLE_BYTES, false)) ||
+          (msg.body.has_value() && !is_valid_text(*msg.body, NV_MAX_NOTIFICATION_BODY_BYTES, false))) {
+        return;
+      }
+      msg.title = sanitize_optional_line(msg.title);
+      if (msg.body.has_value()) msg.body = sanitize_body_str(*msg.body);
       {
         std::lock_guard<std::mutex> lock(mu_);
         bounded_push(push_queue_, msg);

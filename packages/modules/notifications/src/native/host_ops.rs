@@ -47,8 +47,12 @@ pub(crate) trait PlatformHost {
         None
     }
 
-    fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
         on_done(Err(NvModStatus::Unsupported));
+        None
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {

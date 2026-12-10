@@ -505,7 +505,10 @@ impl PlatformHost for OsHost {
         self.still_pending(request_id)
     }
 
-    fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
         // SAFETY: valid host handle.
         let result = check(unsafe { nv_notifications_apple_rs_unregister_push(self.raw) });
         if result.is_ok()
@@ -514,6 +517,7 @@ impl PlatformHost for OsHost {
             *inner.registration.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         on_done(result);
+        None
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {

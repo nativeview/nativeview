@@ -6,9 +6,6 @@
 
 #include <string.h>
 
-#define NV_LINUX_UP_ENDPOINT_MAX_BYTES 1000u
-#define NV_LINUX_UP_VAPID_MAX_BYTES 128u
-
 static const char kConnectorXml[] =
     "<node><interface name='" NV_LINUX_UP_CONNECTOR_IFACE "'>"
     "<method name='Message'><arg type='a{sv}' direction='in'/><arg type='a{sv}' direction='out'/></method>"
@@ -38,13 +35,14 @@ static void nv_linux_push_complete(NvNotificationsLinuxHost* host, int32_t statu
   }
   pthread_mutex_lock(&host->mu);
   gchar* endpoint = (status == NV_NOTIFICATIONS_LINUX_OK) ? g_strdup(p->endpoint) : NULL;
+  pthread_mutex_unlock(&host->mu);
   p->op = NV_LINUX_PUSH_OP_NONE;
   p->op_registered = 0;
   p->op_cb = NULL;
   p->op_ctx = NULL;
   p->op_timeout = NULL;
   g_clear_pointer(&p->op_endpoint, g_free);
-  pthread_mutex_unlock(&host->mu);
+  g_clear_pointer(&p->op_distributor, g_free);
   if (cb != NULL) {
     cb(ctx, status, (const uint8_t*)endpoint, endpoint != NULL ? strlen(endpoint) : 0u);
   }
@@ -59,11 +57,12 @@ static gboolean nv_linux_push_on_timeout(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-/* Accepts connector calls only from the current owner of the chosen distributor name. */
+/* Accepts connector calls only from the current owner of the distributor in use. */
 static int nv_linux_push_sender_ok(NvNotificationsLinuxHost* host, GDBusConnection* bus,
                                    const gchar* sender) {
   pthread_mutex_lock(&host->mu);
-  gchar* distributor = g_strdup(host->push.distributor);
+  gchar* distributor = g_strdup(host->push.op_distributor != NULL ? host->push.op_distributor
+                                                                  : host->push.distributor);
   pthread_mutex_unlock(&host->mu);
   if (distributor == NULL || sender == NULL) {
     g_free(distributor);
@@ -71,8 +70,8 @@ static int nv_linux_push_sender_ok(NvNotificationsLinuxHost* host, GDBusConnecti
   }
   GVariant* reply = g_dbus_connection_call_sync(
       bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
-      g_variant_new("(s)", distributor), G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL,
-      NULL);
+      g_variant_new("(s)", distributor), G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NONE, 1500,
+      host->bus_cancel, NULL);
   g_free(distributor);
   if (reply == NULL) return 0;
   const gchar* owner = NULL;
@@ -82,18 +81,46 @@ static int nv_linux_push_sender_ok(NvNotificationsLinuxHost* host, GDBusConnecti
   return ok;
 }
 
+/* Constant-time comparison of the received token with ours (equal lengths only). */
+static int nv_linux_push_token_ok(NvNotificationsLinuxHost* host, const gchar* token) {
+  pthread_mutex_lock(&host->mu);
+  const gchar* ours = host->push.token;
+  int ok = token != NULL && ours != NULL && strlen(token) == strlen(ours);
+  if (ok) {
+    unsigned char diff = 0u;
+    for (size_t i = 0u; ours[i] != '\0'; ++i) diff |= (unsigned char)(ours[i] ^ token[i]);
+    ok = diff == 0u;
+  }
+  pthread_mutex_unlock(&host->mu);
+  return ok;
+}
+
+/* Delivers one `Message`. Text payloads are sanitized like notification bodies; binary payloads
+ * (e.g. RFC 8291 ciphertext) are base64-encoded and flagged `encoding=base64`. Payloads whose body
+ * would exceed `NV_MAX_NOTIFICATION_BODY_BYTES` are dropped. */
 static void nv_linux_push_on_message(NvNotificationsLinuxHost* host, GVariant* dict) {
   GBytes* bytes = nv_linux_dict_bytes(dict, "message");
   if (bytes == NULL) return;
-  const gchar* msg_id = nv_linux_dict_str(dict, "id");
   gsize len = 0u;
-  const gchar* data = (const gchar*)g_bytes_get_data(bytes, &len);
+  const guint8* data = (const guint8*)g_bytes_get_data(bytes, &len);
+  const int text = len == 0u || (g_utf8_validate_len((const gchar*)data, len, NULL) &&
+                                 memchr(data, 0, len) == NULL);
+  gchar* body = NULL;
+  size_t body_len = 0u;
+  if (text && len <= (gsize)NV_MAX_NOTIFICATION_BODY_BYTES) {
+    body = (gchar*)g_malloc(len + 1u);
+    if (!nv_notif_sanitize_body(data, len, (uint8_t*)body, len, &body_len)) body_len = 0u;
+  } else if (!text && (len + 2u) / 3u * 4u <= (gsize)NV_MAX_NOTIFICATION_BODY_BYTES) {
+    body = g_base64_encode(data, len);
+    body_len = strlen(body);
+  } else {
+    g_bytes_unref(bytes);
+    return;
+  }
+  const gchar* msg_id = nv_linux_dict_str(dict, "id");
   gchar* id = (msg_id != NULL && nv_notif_validate_id((const uint8_t*)msg_id, strlen(msg_id)))
                   ? g_strdup(msg_id)
                   : g_strdup_printf("unifiedpush-%" G_GUINT64_FORMAT, ++host->push.message_seq);
-  /* RFC 8291 payloads are binary ciphertext: deliver them base64-encoded and flagged. */
-  const int text = len > 0u && g_utf8_validate_len(data, len, NULL) && memchr(data, 0, len) == NULL;
-  gchar* body = text ? g_strndup(data, len) : g_base64_encode((const guchar*)data, len);
   static const char kEncodingKey[] = "encoding";
   static const char kBase64[] = "base64";
   const NvNotifCDataEntry encoding = {{(const uint8_t*)kEncodingKey, sizeof(kEncodingKey) - 1u},
@@ -101,7 +128,7 @@ static void nv_linux_push_on_message(NvNotificationsLinuxHost* host, GVariant* d
   NvNotifCPushMessage m;
   memset(&m, 0, sizeof(m));
   m.id = (NvNotifCStr){(const uint8_t*)id, strlen(id)};
-  if (body[0] != '\0') m.body = (NvNotifCStr){(const uint8_t*)body, strlen(body)};
+  if (body_len > 0u) m.body = (NvNotifCStr){(const uint8_t*)body, body_len};
   m.data = text ? NULL : &encoding;
   m.data_count = text ? 0u : 1u;
   m.received_unix_ms = g_get_real_time() / 1000;
@@ -117,21 +144,25 @@ static void nv_linux_push_on_message(NvNotificationsLinuxHost* host, GVariant* d
 }
 
 static void nv_linux_push_on_endpoint(NvNotificationsLinuxHost* host, const gchar* endpoint) {
-  if (endpoint == NULL || endpoint[0] == '\0' || strlen(endpoint) > NV_LINUX_UP_ENDPOINT_MAX_BYTES) {
-    return;
-  }
+  if (!nv_linux_up_endpoint_valid(endpoint)) return;
+  NvLinuxPush* p = &host->push;
   pthread_mutex_lock(&host->mu);
-  g_free(host->push.endpoint);
-  host->push.endpoint = g_strdup(endpoint);
-  nv_linux_push_save_locked(host);
+  g_free(p->endpoint);
+  p->endpoint = g_strdup(endpoint);
+  if (p->op == NV_LINUX_PUSH_OP_REGISTER && p->op_distributor != NULL) {
+    /* The distributor accepted this registration: commit it as the one in use. */
+    g_free(p->distributor);
+    p->distributor = g_strdup(p->op_distributor);
+  }
   NvNotifCPushEndpointCb cb = host->shutting_down ? NULL : host->cbs.on_push_endpoint;
   void* ctx = host->cbs.ctx;
   pthread_mutex_unlock(&host->mu);
+  nv_linux_push_save(host);
   if (cb != NULL) cb(ctx, NV_NOTIFICATIONS_LINUX_OK, (const uint8_t*)endpoint, strlen(endpoint));
-  if (host->push.op == NV_LINUX_PUSH_OP_REGISTER) {
-    g_free(host->push.op_endpoint);
-    host->push.op_endpoint = g_strdup(endpoint);
-    if (host->push.op_registered) nv_linux_push_complete(host, NV_NOTIFICATIONS_LINUX_OK);
+  if (p->op == NV_LINUX_PUSH_OP_REGISTER) {
+    g_free(p->op_endpoint);
+    p->op_endpoint = g_strdup(endpoint);
+    if (p->op_registered) nv_linux_push_complete(host, NV_NOTIFICATIONS_LINUX_OK);
   }
 }
 
@@ -139,8 +170,8 @@ static void nv_linux_push_forget(NvNotificationsLinuxHost* host) {
   pthread_mutex_lock(&host->mu);
   g_clear_pointer(&host->push.token, g_free);
   g_clear_pointer(&host->push.endpoint, g_free);
-  nv_linux_push_save_locked(host);
   pthread_mutex_unlock(&host->mu);
+  nv_linux_push_save(host);
 }
 
 static void nv_linux_connector_call(GDBusConnection* conn, const gchar* sender, const gchar* path,
@@ -148,15 +179,13 @@ static void nv_linux_connector_call(GDBusConnection* conn, const gchar* sender, 
                                     GDBusMethodInvocation* invocation, gpointer user_data) {
   (void)path; (void)iface;
   NvNotificationsLinuxHost* host = (NvNotificationsLinuxHost*)user_data;
-  GVariant* dict = g_variant_get_child_value(params, 0);
-  const gchar* token = nv_linux_dict_str(dict, "token");
-  pthread_mutex_lock(&host->mu);
-  const int token_ok = token != NULL && g_strcmp0(token, host->push.token) == 0;
-  pthread_mutex_unlock(&host->mu);
   GVariantBuilder out;
   g_variant_builder_init(&out, G_VARIANT_TYPE("a{sv}"));
-  /* Calls with unknown tokens or from anyone but the distributor are ignored (spec). */
-  if (token_ok && nv_linux_push_sender_ok(host, conn, sender)) {
+  GVariant* dict = g_variant_get_child_value(params, 0);
+  /* Calls during shutdown, from anyone but the distributor, or with unknown tokens are ignored
+   * (spec); the sender is checked first so token comparisons never run for strangers. */
+  if (!nv_linux_stopping(host) && nv_linux_push_sender_ok(host, conn, sender) &&
+      nv_linux_push_token_ok(host, nv_linux_dict_str(dict, "token"))) {
     if (strcmp(method, "Message") == 0) {
       const gchar* msg_id = nv_linux_dict_str(dict, "id");
       if (msg_id != NULL) g_variant_builder_add(&out, "{sv}", "id", g_variant_new_string(msg_id));
@@ -176,17 +205,11 @@ static void nv_linux_connector_call(GDBusConnection* conn, const gchar* sender, 
 
 static const GDBusInterfaceVTable kConnectorVTable = {nv_linux_connector_call, NULL, NULL, {0}};
 
-/* Exports the connector object and claims the service name (worker thread). */
+/* Exports the connector object and claims the service name (worker thread). Returns 0 when no
+ * service name can be used. */
 static int nv_linux_push_export(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
   NvLinuxPush* p = &host->push;
   if (p->object_id != 0u) return 1;
-  GDBusNodeInfo* node = g_dbus_node_info_new_for_xml(kConnectorXml, NULL);
-  if (node == NULL) return 0;
-  p->object_id = g_dbus_connection_register_object(bus, NV_LINUX_UP_CONNECTOR_PATH,
-                                                   node->interfaces[0], &kConnectorVTable, host,
-                                                   NULL, NULL);
-  g_dbus_node_info_unref(node);
-  if (p->object_id == 0u) return 0;
   pthread_mutex_lock(&host->mu);
   gchar* service = g_strdup(p->service);
   pthread_mutex_unlock(&host->mu);
@@ -195,22 +218,32 @@ static int nv_linux_push_export(NvNotificationsLinuxHost* host, GDBusConnection*
     GVariant* reply = g_dbus_connection_call_sync(
         bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "RequestName", g_variant_new("(su)", service, 4u /* DO_NOT_QUEUE */), G_VARIANT_TYPE("(u)"),
-        G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+        G_DBUS_CALL_FLAGS_NONE, 1500, host->bus_cancel, NULL);
     if (reply != NULL) {
       g_variant_get(reply, "(u)", &result);
       g_variant_unref(reply);
     }
   }
-  /* 1 = primary owner, 4 = already owned by this connection (e.g. the app's GApplication). */
+  g_free(service);
+  /* 1 = primary owner, 4 = already owned by this connection. Otherwise (e.g. the app's
+   * `GApplication` owns its id on another connection) the distributor reaches us through our
+   * unique name while the registration stays keyed by the app id. */
   p->owns_name = (result == 1u);
   if (result != 1u && result != 4u) {
+    const gchar* unique = g_dbus_connection_get_unique_name(bus);
+    if (unique == NULL) return 0;
     pthread_mutex_lock(&host->mu);
     g_free(p->service);
-    p->service = g_strdup(g_dbus_connection_get_unique_name(bus));
+    p->service = g_strdup(unique);
     pthread_mutex_unlock(&host->mu);
   }
-  g_free(service);
-  return 1;
+  GDBusNodeInfo* node = g_dbus_node_info_new_for_xml(kConnectorXml, NULL);
+  if (node == NULL) return 0;
+  p->object_id = g_dbus_connection_register_object(bus, NV_LINUX_UP_CONNECTOR_PATH,
+                                                   node->interfaces[0], &kConnectorVTable, host,
+                                                   NULL, NULL);
+  g_dbus_node_info_unref(node);
+  return p->object_id != 0u;
 }
 
 typedef struct NvLinuxPushCall {
@@ -226,15 +259,14 @@ static void nv_linux_push_on_reply(GObject* source, GAsyncResult* res, gpointer 
   host->push.calls_in_flight -= 1u;
   GError* err = NULL;
   GVariant* reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), res, &err);
-  const int cancelled = err != NULL && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  const int32_t failure = (err != NULL && g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+                              ? NV_NOTIFICATIONS_LINUX_CANCELLED : NV_NOTIFICATIONS_LINUX_IO_ERROR;
   if (err != NULL) g_error_free(err);
   NvLinuxPush* p = &host->push;
   if (!current) {
     /* Reply of a superseded operation. */
   } else if (p->op == NV_LINUX_PUSH_OP_REGISTER) {
-    const int32_t rc = reply != NULL ? nv_linux_up_parse_register_reply(reply)
-                                     : (cancelled ? NV_NOTIFICATIONS_LINUX_CANCELLED
-                                                  : NV_NOTIFICATIONS_LINUX_IO_ERROR);
+    const int32_t rc = reply != NULL ? nv_linux_up_parse_register_reply(reply) : failure;
     if (rc != NV_NOTIFICATIONS_LINUX_OK) {
       nv_linux_push_complete(host, rc);
     } else {
@@ -242,22 +274,23 @@ static void nv_linux_push_on_reply(GObject* source, GAsyncResult* res, gpointer 
       if (p->op_endpoint != NULL) nv_linux_push_complete(host, NV_NOTIFICATIONS_LINUX_OK);
     }
   } else if (p->op == NV_LINUX_PUSH_OP_UNREGISTER) {
-    nv_linux_push_forget(host);
-    nv_linux_push_complete(host, reply != NULL ? NV_NOTIFICATIONS_LINUX_OK
-                                 : (cancelled ? NV_NOTIFICATIONS_LINUX_CANCELLED
-                                              : NV_NOTIFICATIONS_LINUX_IO_ERROR));
+    if (reply != NULL) nv_linux_push_forget(host);
+    nv_linux_push_complete(host, reply != NULL ? NV_NOTIFICATIONS_LINUX_OK : failure);
   }
   if (reply != NULL) g_variant_unref(reply);
 }
 
+/* `Register` replies `(a{sv})`; `Unregister` replies are accepted with any signature (`()` or
+ * `(a{sv})`, depending on the distributor). */
 static void nv_linux_push_call(NvNotificationsLinuxHost* host, GDBusConnection* bus,
-                               const char* distributor, const char* method, GVariant* params) {
+                               const char* distributor, const char* method, GVariant* params,
+                               const GVariantType* reply_type) {
   NvLinuxPushCall* call = g_new0(NvLinuxPushCall, 1);
   call->host = host;
   call->seq = host->push.op_seq;
   host->push.calls_in_flight += 1u;
   g_dbus_connection_call(bus, distributor, NV_LINUX_UP_DISTRIBUTOR_PATH,
-                         NV_LINUX_UP_DISTRIBUTOR_IFACE, method, params, G_VARIANT_TYPE("(a{sv})"),
+                         NV_LINUX_UP_DISTRIBUTOR_IFACE, method, params, reply_type,
                          G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PUSH_TIMEOUT_MS, host->bus_cancel,
                          nv_linux_push_on_reply, call);
 }
@@ -269,18 +302,21 @@ static gboolean nv_linux_push_job_run(gpointer data) {
   job->ran = 1;
   nv_linux_push_complete(host, NV_NOTIFICATIONS_LINUX_CANCELLED); /* Supersede any older op. */
   GDBusConnection* bus = host->bus;
-  if (bus == NULL || host->shutting_down || !nv_linux_push_export(host, bus)) {
+  if (bus == NULL || nv_linux_stopping(host)) {
+    job->cb(job->ctx, NV_NOTIFICATIONS_LINUX_CANCELLED, NULL, 0u);
+    return G_SOURCE_REMOVE;
+  }
+  if (!nv_linux_push_export(host, bus)) {
     job->cb(job->ctx, NV_NOTIFICATIONS_LINUX_IO_ERROR, NULL, 0u);
     return G_SOURCE_REMOVE;
   }
   pthread_mutex_lock(&host->mu);
-  if (job->op == NV_LINUX_PUSH_OP_REGISTER) {
-    if (p->token == NULL) p->token = g_uuid_string_random();
-    g_free(p->distributor);
-    p->distributor = g_strdup(job->distributor);
-  }
+  if (job->op == NV_LINUX_PUSH_OP_REGISTER && p->token == NULL) p->token = g_uuid_string_random();
   gchar* token = g_strdup(p->token);
   gchar* service = g_strdup(p->service);
+  /* Unregister from the distributor the token was registered with, if still known. */
+  gchar* distributor = g_strdup(job->op == NV_LINUX_PUSH_OP_UNREGISTER && p->distributor != NULL
+                                    ? p->distributor : job->distributor);
   pthread_mutex_unlock(&host->mu);
   if (job->op == NV_LINUX_PUSH_OP_UNREGISTER && token == NULL) {
     job->cb(job->ctx, NV_NOTIFICATIONS_LINUX_OK, NULL, 0u);
@@ -289,19 +325,23 @@ static gboolean nv_linux_push_job_run(gpointer data) {
     p->op_seq += 1u;
     p->op_cb = job->cb;
     p->op_ctx = job->ctx;
+    p->op_distributor = g_strdup(distributor);
     p->op_timeout = g_timeout_source_new(NV_LINUX_PUSH_TIMEOUT_MS + 1000u);
     g_source_set_callback(p->op_timeout, nv_linux_push_on_timeout, host, NULL);
     g_source_attach(p->op_timeout, host->main_ctx);
     if (job->op == NV_LINUX_PUSH_OP_REGISTER) {
-      nv_linux_push_call(host, bus, job->distributor, "Register",
-                         nv_linux_up_build_register(service, token, host->app_name, job->vapid));
+      nv_linux_push_call(host, bus, distributor, "Register",
+                         nv_linux_up_build_register(service, token, host->app_name, job->vapid),
+                         G_VARIANT_TYPE("(a{sv})"));
     } else {
       GVariantBuilder args;
       g_variant_builder_init(&args, G_VARIANT_TYPE("a{sv}"));
       g_variant_builder_add(&args, "{sv}", "token", g_variant_new_string(token));
-      nv_linux_push_call(host, bus, job->distributor, "Unregister", g_variant_new("(a{sv})", &args));
+      nv_linux_push_call(host, bus, distributor, "Unregister", g_variant_new("(a{sv})", &args),
+                         NULL);
     }
   }
+  g_free(distributor);
   g_free(token);
   g_free(service);
   return G_SOURCE_REMOVE;
@@ -339,9 +379,8 @@ static int32_t nv_linux_push_enqueue(NvNotificationsLinuxHost* host, int op, con
 int32_t nv_notifications_linux_register_push(NvNotificationsLinuxHost* host, const uint8_t* vapid,
                                              size_t vapid_len, NvNotifCPushEndpointCb on_done,
                                              void* ctx) {
-  if (host == NULL || on_done == NULL || vapid_len > NV_LINUX_UP_VAPID_MAX_BYTES ||
-      (vapid_len > 0u && !nv_notif_validate_identifier(vapid, vapid_len,
-                                                       NV_LINUX_UP_VAPID_MAX_BYTES))) {
+  if (host == NULL || on_done == NULL ||
+      (vapid_len > 0u && !nv_notif_validate_push_key(vapid, vapid_len))) {
     return NV_NOTIFICATIONS_LINUX_INVALID_ARG;
   }
   return nv_linux_push_enqueue(host, NV_LINUX_PUSH_OP_REGISTER, vapid, vapid_len, on_done, ctx);
@@ -355,11 +394,14 @@ int32_t nv_notifications_linux_unregister_push(NvNotificationsLinuxHost* host,
 
 void nv_linux_push_shutdown(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
   NvLinuxPush* p = &host->push;
-  /* `bus_cancel` is already cancelled: drain in-flight distributor calls so no reply outlives us. */
+  /* Stop accepting connector calls first, then drain in-flight distributor calls (`bus_cancel`
+   * is already cancelled) so no reply outlives the host. */
+  if (p->object_id != 0u) g_dbus_connection_unregister_object(bus, p->object_id);
+  p->object_id = 0u;
   while (p->calls_in_flight > 0u) g_main_context_iteration(host->main_ctx, TRUE);
   nv_linux_push_complete(host, NV_NOTIFICATIONS_LINUX_CANCELLED);
-  if (p->object_id != 0u) g_dbus_connection_unregister_object(bus, p->object_id);
   if (p->owns_name && p->service != NULL) {
+    /* Not cancellable: `bus_cancel` is already cancelled and the name must be released. */
     GVariant* reply = g_dbus_connection_call_sync(
         bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "ReleaseName", g_variant_new("(s)", p->service), NULL, G_DBUS_CALL_FLAGS_NONE, 1500, NULL,
@@ -367,6 +409,7 @@ void nv_linux_push_shutdown(NvNotificationsLinuxHost* host, GDBusConnection* bus
     if (reply != NULL) g_variant_unref(reply);
   }
   pthread_mutex_lock(&host->mu);
+  g_clear_pointer(&p->app_id, g_free);
   g_clear_pointer(&p->service, g_free);
   g_clear_pointer(&p->token, g_free);
   g_clear_pointer(&p->endpoint, g_free);

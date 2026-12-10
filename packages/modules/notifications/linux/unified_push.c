@@ -75,10 +75,11 @@ gchar* nv_linux_up_pick_distributor(const gchar* const* names, const char* env_c
   return g_strdup(first);
 }
 
-static void nv_linux_collect_names(GDBusConnection* bus, const char* method, GPtrArray* out) {
+static void nv_linux_collect_names(GDBusConnection* bus, const char* method, GPtrArray* out,
+                                   GCancellable* cancel) {
   GVariant* reply = g_dbus_connection_call_sync(
       bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, NULL,
-      G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 1500, NULL, NULL);
+      G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 1500, cancel, NULL);
   if (reply == NULL) return;
   GVariantIter* iter = NULL;
   const gchar* name = NULL;
@@ -92,8 +93,8 @@ static void nv_linux_collect_names(GDBusConnection* bus, const char* method, GPt
 
 gchar* nv_linux_push_distributor(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
   GPtrArray* names = g_ptr_array_new_with_free_func(g_free);
-  nv_linux_collect_names(bus, "ListNames", names);
-  nv_linux_collect_names(bus, "ListActivatableNames", names);
+  nv_linux_collect_names(bus, "ListNames", names, host->bus_cancel);
+  nv_linux_collect_names(bus, "ListActivatableNames", names, host->bus_cancel);
   g_ptr_array_add(names, NULL);
   pthread_mutex_lock(&host->mu);
   gchar* preferred = g_strdup(host->push.distributor);
@@ -105,45 +106,68 @@ gchar* nv_linux_push_distributor(NvNotificationsLinuxHost* host, GDBusConnection
   return pick;
 }
 
-/* Persisted state is only meaningful for a stable well-known service name. */
-static gchar* nv_linux_push_state_path(const char* service) {
-  if (service == NULL || g_dbus_is_unique_name(service)) return NULL;
-  gchar* file = g_strconcat(service, ".state", NULL);
+/* Persisted state is keyed by the stable application id (never by a unique bus name). */
+static gchar* nv_linux_push_state_path(const char* app_id) {
+  if (app_id == NULL) return NULL;
+  gchar* file = g_strconcat(app_id, ".state", NULL);
   gchar* path = g_build_filename(g_get_user_data_dir(), "nativeview", "unifiedpush", file, NULL);
   g_free(file);
   return path;
 }
 
-/* Persists `token\nendpoint\ndistributor\n` (caller holds `mu`). */
-void nv_linux_push_save_locked(NvNotificationsLinuxHost* host) {
-  gchar* path = nv_linux_push_state_path(host->push.service);
+int nv_linux_up_token_valid(const char* token) {
+  return token != NULL &&
+         nv_notif_validate_identifier((const uint8_t*)token, strlen(token), NV_LINUX_UP_TOKEN_MAX_BYTES);
+}
+
+int nv_linux_up_endpoint_valid(const char* endpoint) {
+  if (endpoint == NULL) return 0;
+  const size_t len = strlen(endpoint);
+  if (len > NV_LINUX_UP_ENDPOINT_MAX_BYTES ||
+      !nv_notif_validate_url((const uint8_t*)endpoint, len)) {
+    return 0;
+  }
+  /* Push endpoints are HTTP(S) URLs with a host (`http://` only for local test distributors). */
+  const char* host = g_str_has_prefix(endpoint, "https://") ? endpoint + 8
+                     : g_str_has_prefix(endpoint, "http://") ? endpoint + 7 : NULL;
+  return host != NULL && host[0] != '\0' && host[0] != '/' && host[0] != '?' && host[0] != '#';
+}
+
+int nv_linux_up_distributor_valid(const char* name) {
+  return name != NULL && g_str_has_prefix(name, NV_LINUX_UP_DISTRIBUTOR_PREFIX) &&
+         name[strlen(NV_LINUX_UP_DISTRIBUTOR_PREFIX)] != '\0' && g_dbus_is_name(name) &&
+         !g_dbus_is_unique_name(name);
+}
+
+/* Persists `token\nendpoint\ndistributor\n` from a snapshot taken under `mu`; the disk I/O runs
+ * outside the lock (only the worker thread writes the state file). */
+void nv_linux_push_save(NvNotificationsLinuxHost* host) {
+  pthread_mutex_lock(&host->mu);
+  gchar* path = nv_linux_push_state_path(host->push.app_id);
+  gchar* contents = (path != NULL && host->push.token != NULL)
+                        ? g_strdup_printf("%s\n%s\n%s\n", host->push.token,
+                                          host->push.endpoint != NULL ? host->push.endpoint : "",
+                                          host->push.distributor != NULL ? host->push.distributor : "")
+                        : NULL;
+  pthread_mutex_unlock(&host->mu);
   if (path == NULL) return;
-  if (host->push.token == NULL) {
+  if (contents == NULL) {
     (void)g_remove(path);
   } else {
     gchar* dir = g_path_get_dirname(path);
     (void)g_mkdir_with_parents(dir, 0700);
-    gchar* contents = g_strdup_printf(
-        "%s\n%s\n%s\n", host->push.token, host->push.endpoint != NULL ? host->push.endpoint : "",
-        host->push.distributor != NULL ? host->push.distributor : "");
     (void)g_file_set_contents_full(path, contents, -1, G_FILE_SET_CONTENTS_CONSISTENT, 0600, NULL);
-    g_free(contents);
     g_free(dir);
   }
+  g_free(contents);
   g_free(path);
-}
-
-static gchar* nv_linux_nonempty_dup(const gchar* s) {
-  return (s != NULL && s[0] != '\0') ? g_strdup(s) : NULL;
 }
 
 /* Stable connector service name: Flatpak id, `GApplication` id, then a desktop id that is a valid
  * well-known bus name. NULL falls back to the connection's unique name at registration. */
 static gchar* nv_linux_push_service_name(NvNotificationsLinuxHost* host) {
   const char* flatpak = g_getenv("FLATPAK_ID");
-  if (flatpak != NULL && g_dbus_is_name(flatpak) && !g_dbus_is_unique_name(flatpak)) {
-    return g_strdup(flatpak);
-  }
+  if (flatpak != NULL && g_application_id_is_valid(flatpak)) return g_strdup(flatpak);
   GApplication* app = g_application_get_default();
   const char* app_id = app != NULL ? g_application_get_application_id(app) : NULL;
   if (app_id != NULL && g_application_id_is_valid(app_id)) return g_strdup(app_id);
@@ -157,21 +181,32 @@ void nv_linux_push_init(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
   (void)bus;
   gchar* service = nv_linux_push_service_name(host);
   gchar* path = nv_linux_push_state_path(service);
-  gchar* contents = NULL;
+  GBytes* raw = nv_linux_read_file(path, NV_LINUX_UP_STATE_MAX_BYTES);
   gchar** lines = NULL;
-  if (path != NULL && g_file_get_contents(path, &contents, NULL, NULL)) {
-    lines = g_strsplit(contents, "\n", 4);
+  if (raw != NULL) {
+    gsize len = 0u;
+    const gchar* data = (const gchar*)g_bytes_get_data(raw, &len);
+    if (g_utf8_validate_len(data, len, NULL) && memchr(data, 0, len) == NULL) {
+      gchar* text = g_strndup(data, len);
+      lines = g_strsplit(text, "\n", 4);
+      g_free(text);
+    }
+    g_bytes_unref(raw);
   }
+  /* Every field is re-validated: the file is user-writable and feeds D-Bus calls. */
+  const int ok = lines != NULL && g_strv_length(lines) >= 3u && nv_linux_up_token_valid(lines[0]) &&
+                 (lines[1][0] == '\0' || nv_linux_up_endpoint_valid(lines[1])) &&
+                 (lines[2][0] == '\0' || nv_linux_up_distributor_valid(lines[2]));
   pthread_mutex_lock(&host->mu);
-  host->push.service = service;
-  if (lines != NULL && lines[0] != NULL && lines[0][0] != '\0' && strlen(lines[0]) <= 100u) {
+  host->push.app_id = service;
+  host->push.service = g_strdup(service);
+  if (ok) {
     host->push.token = g_strdup(lines[0]);
-    if (lines[1] != NULL) host->push.endpoint = nv_linux_nonempty_dup(lines[1]);
-    if (lines[1] != NULL && lines[2] != NULL) host->push.distributor = nv_linux_nonempty_dup(lines[2]);
+    host->push.endpoint = lines[1][0] != '\0' ? g_strdup(lines[1]) : NULL;
+    host->push.distributor = lines[2][0] != '\0' ? g_strdup(lines[2]) : NULL;
   }
   pthread_mutex_unlock(&host->mu);
   g_strfreev(lines);
-  g_free(contents);
   g_free(path);
 }
 

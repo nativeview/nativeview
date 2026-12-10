@@ -369,8 +369,12 @@ impl PlatformHost for OsHost {
         Some(self.push.register(&self.handle, on_done))
     }
 
-    fn unregister_push(&self, on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>) {
+    fn unregister_push(
+        &self,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
         on_done(self.push.unregister(&self.handle));
+        None
     }
 
     fn current_push_registration(&self) -> Option<PushRegistration> {

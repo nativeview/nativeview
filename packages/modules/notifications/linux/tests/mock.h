@@ -47,6 +47,8 @@ void nv_mock_fdo_action(NvMock* m, guint32 id, const char* key);
 void nv_mock_fdo_closed(NvMock* m, guint32 id, guint32 reason);
 void nv_mock_portal_action(NvMock* m, const char* id, const char* action);
 void nv_mock_up_message(NvMock* m, const char* token, const void* data, gsize len, const char* id);
+/* Calls the connector's `NewEndpoint` synchronously (as the distributor). */
+void nv_mock_up_new_endpoint(NvMock* m, const char* token, const char* endpoint);
 
 /* Waits up to `timeout_ms` until `pred(m, arg)` holds (checked under `mu`). */
 int nv_mock_wait(NvMock* m, int (*pred)(NvMock* m, void* arg), void* arg, int timeout_ms);

@@ -82,7 +82,7 @@ impl Drop for EmitScopeGuard<'_> {
 pub(crate) struct NativeNotificationsInner {
     pub(super) events: Mutex<PendingNotificationEventQueue>,
     pub(super) push_messages: Mutex<PendingPushMessageQueue>,
-    #[cfg(any(target_os = "macos", target_os = "ios", test))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
     pub(super) registration: Mutex<Option<PushRegistration>>,
     event_sink: Mutex<EventSinkState>,
     event_sink_cond: Condvar,
@@ -170,7 +170,7 @@ impl NativeNotificationsInner {
     /// Caches the registration (`current_push_registration`) and emits `push_token_changed`.
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
     pub(crate) fn on_push_token_changed(&self, registration: PushRegistration) {
-        #[cfg(any(target_os = "macos", target_os = "ios", test))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux", test))]
         {
             *self.registration.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(registration.clone());

@@ -68,8 +68,9 @@ typedef struct NvLinuxTracker {
 long nv_linux_tracker_find(const NvLinuxTracker* t, const uint8_t* id, size_t id_len);
 /* Index of the freedesktop `server_id`, or -1 (`server_id == 0` never matches). */
 long nv_linux_tracker_find_server(const NvLinuxTracker* t, uint32_t server_id);
-/* Takes ownership of `owned` (replacing any entry with the same id; evicts the oldest when full).
- * `out_evicted` receives the evicted entry (caller closes and frees it) and returns 1 if any. */
+/* Takes ownership of `owned`, replacing any entry with the same id. When full, the oldest entry
+ * is evicted: it is moved into `*out_evicted` (the caller frees `out_evicted->owned`; the server
+ * notification stays visible, it is only no longer tracked) and 1 is returned, else 0. */
 int nv_linux_tracker_upsert(
     NvLinuxTracker* t, NvLinuxOwnedRequest* owned, uint32_t server_id, uint8_t via_portal,
     NvLinuxTracked* out_evicted);
@@ -79,8 +80,9 @@ void nv_linux_tracker_clear(NvLinuxTracker* t);
 
 /* Formats the action key `nv.action.<index>` into `buf`; returns the length (0 on overflow). */
 size_t nv_linux_action_key(size_t index, char* buf, size_t cap);
-/* Parses an action key: returns 1 and sets `*out_index` (`NO_ACTION_INDEX` for the default
- * action) when `key` is `default` / `nv.default` or a valid in-range `nv.action.<n>`. */
+/* Parses an action key: returns 1 and sets `*out_index` when `key` is `default` (body click,
+ * `NV_NOTIFICATIONS_LINUX_NO_ACTION_INDEX`) or an in-range `nv.action.<n>` without leading
+ * zeros; returns 0 for anything else. */
 int nv_linux_parse_action_key(const char* key, size_t action_count, uint32_t* out_index);
 
 /* Fills `out` with a v2 event for tracked request `r`. Slices borrow from `r`. */

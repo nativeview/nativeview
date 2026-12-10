@@ -40,8 +40,13 @@ int64_t nv_linux_schedule_next_fire(const NvNotifCTrigger* t, int64_t fired_ms, 
       if (t->value_i64 <= 0 || t->value_i64 > INT64_MAX / 1000) return -1;
       const int64_t interval = t->value_i64 * 1000;
       int64_t steps = 1;
-      if (now_ms >= fired_ms) steps = (now_ms - fired_ms) / interval + 1;
-      if (steps > INT64_MAX / interval) return -1;
+      if (now_ms >= fired_ms) {
+        /* The unsigned difference cannot overflow even for extreme inputs. */
+        const uint64_t behind = (uint64_t)now_ms - (uint64_t)fired_ms;
+        const uint64_t more = behind / (uint64_t)interval + 1u;
+        if (more > (uint64_t)(INT64_MAX / interval)) return -1;
+        steps = (int64_t)more;
+      }
       return nv_linux_add_ms(fired_ms, steps * interval);
     }
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_CALENDAR_DAILY:
@@ -114,8 +119,9 @@ int64_t nv_linux_schedule_arm_delay(const NvLinuxSchedule* s, int64_t now_ms) {
   const int64_t earliest = nv_linux_schedule_earliest(s);
   if (earliest < 0) return -1;
   if (earliest <= now_ms) return 0;
-  const int64_t delta = earliest - now_ms;
-  return delta > NV_LINUX_SCHEDULE_MAX_SLICE_MS ? NV_LINUX_SCHEDULE_MAX_SLICE_MS : delta;
+  const uint64_t delta = (uint64_t)earliest - (uint64_t)now_ms;
+  return delta > (uint64_t)NV_LINUX_SCHEDULE_MAX_SLICE_MS ? NV_LINUX_SCHEDULE_MAX_SLICE_MS
+                                                          : (int64_t)delta;
 }
 
 size_t nv_linux_schedule_pop_due(

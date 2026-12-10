@@ -7,8 +7,17 @@
 
 #include <string.h>
 
+/* Desktop ids end up in D-Bus strings and file names: UTF-8, no `/`, no control characters. */
+static int nv_linux_desktop_id_valid(const char* id) {
+  if (id == NULL || id[0] == '\0' || !g_utf8_validate(id, -1, NULL)) return 0;
+  for (const char* p = id; *p != '\0'; ++p) {
+    if (*p == '/' || (unsigned char)*p < 0x20u || *p == 0x7f) return 0;
+  }
+  return 1;
+}
+
 static int nv_linux_desktop_file_exists(const char* id) {
-  if (id == NULL || id[0] == '\0' || strchr(id, '/') != NULL) return 0;
+  if (!nv_linux_desktop_id_valid(id)) return 0;
   gchar* file = g_strconcat(id, ".desktop", NULL);
   int found = 0;
   gchar* user = g_build_filename(g_get_user_data_dir(), "applications", file, NULL);
@@ -32,7 +41,7 @@ static gchar* nv_linux_strip_desktop_suffix(const char* name) {
 
 gchar* nv_linux_desktop_id(void) {
   const char* flatpak = g_getenv("FLATPAK_ID");
-  if (flatpak != NULL && flatpak[0] != '\0') return g_strdup(flatpak);
+  if (nv_linux_desktop_id_valid(flatpak)) return g_strdup(flatpak);
 
   gchar* launched = nv_linux_strip_desktop_suffix(g_getenv("GIO_LAUNCHED_DESKTOP_FILE"));
   if (nv_linux_desktop_file_exists(launched)) return launched;

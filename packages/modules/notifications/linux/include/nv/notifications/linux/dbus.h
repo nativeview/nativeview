@@ -86,7 +86,13 @@ int32_t nv_linux_up_parse_register_reply(GVariant* reply);
  * `$UNIFIEDPUSH_DISTRIBUTOR`, else `preferred`, else the lexicographically first. NULL if none. */
 gchar* nv_linux_up_pick_distributor(const gchar* const* names, const char* env_choice,
                                     const char* preferred);
-/* Looks up `key` (`s` / `ay`) in an `a{sv}` dictionary; borrowed results. */
+/* Strict checks for UnifiedPush values received over D-Bus or read back from the state file:
+ * token (identifier, <= 100 bytes), endpoint (`http(s)://host...`, URL policy, <= 1000 bytes),
+ * distributor (`org.unifiedpush.Distributor.<name>` well-known bus name). */
+int nv_linux_up_token_valid(const char* token);
+int nv_linux_up_endpoint_valid(const char* endpoint);
+int nv_linux_up_distributor_valid(const char* name);
+/* Looks up `key` (`s` / `ay`) in an `a{sv}` dictionary (strings borrowed, bytes a new ref). */
 const gchar* nv_linux_dict_str(GVariant* dict, const char* key);
 GBytes* nv_linux_dict_bytes(GVariant* dict, const char* key);
 

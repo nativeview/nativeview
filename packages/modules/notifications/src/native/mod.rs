@@ -235,8 +235,7 @@ impl NotificationsAsyncBackend for NativeNotifications {
         &self,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        self.os_host.unregister_push(on_done);
-        None
+        self.os_host.unregister_push(on_done)
     }
 
     fn cancel(&self, request_id: u64) {

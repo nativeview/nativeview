@@ -298,7 +298,46 @@ static void test_unified_push(void) {
   g_variant_unref(dict);
 }
 
+static void test_hostile_inputs(void) {
+  /* `%FF` decodes to a byte a D-Bus string cannot carry: the hint is dropped, not crashed on. */
+  NvNotifCShowRequest r = sample(NULL, 0u);
+  r.image_uri = S("file:///tmp/%FF.png");
+  NvLinuxFdoOptions opts = {"App", NULL, 0u, 0};
+  GVariant* p = g_variant_ref_sink(nv_linux_fdo_build_notify(&r, &opts));
+  GVariant* hints = g_variant_get_child_value(p, 6);
+  CHECK(!dict_has(hints, "image-path"));
+  g_variant_unref(hints);
+  g_variant_unref(p);
+
+  /* Desktop ids from the environment must be UTF-8 without `/` or control characters. */
+  g_setenv("FLATPAK_ID", "../etc/passwd", TRUE);
+  g_set_prgname("nv-no-such-desktop-entry");
+  CHECK(nv_linux_desktop_id() == NULL);
+  g_setenv("FLATPAK_ID", "org.example.Ok", TRUE);
+  gchar* id = nv_linux_desktop_id();
+  CHECK(id != NULL && strcmp(id, "org.example.Ok") == 0);
+  g_free(id);
+  g_unsetenv("FLATPAK_ID");
+
+  /* UnifiedPush values are validated before they are stored, persisted, or emitted. */
+  CHECK(nv_linux_up_endpoint_valid("https://push.example/ep/1"));
+  CHECK(nv_linux_up_endpoint_valid("http://127.0.0.1:8080/x"));
+  CHECK(!nv_linux_up_endpoint_valid("https://push.example/ep\n1"));
+  CHECK(!nv_linux_up_endpoint_valid("javascript:alert(1)"));
+  CHECK(!nv_linux_up_endpoint_valid("ftp://push.example/x"));
+  CHECK(!nv_linux_up_endpoint_valid("https:///path-only"));
+  CHECK(!nv_linux_up_endpoint_valid(NULL));
+  CHECK(nv_linux_up_token_valid("0f6c2b1e-4c1a-4b9f-9a51-0c3c1f0e9a77"));
+  CHECK(!nv_linux_up_token_valid("bad token"));
+  CHECK(!nv_linux_up_token_valid(""));
+  CHECK(nv_linux_up_distributor_valid("org.unifiedpush.Distributor.ntfy"));
+  CHECK(!nv_linux_up_distributor_valid("org.unifiedpush.Distributor."));
+  CHECK(!nv_linux_up_distributor_valid("org.example.Evil"));
+  CHECK(!nv_linux_up_distributor_valid(":1.42"));
+}
+
 int main(void) {
+  test_hostile_inputs();
   test_fdo_notify();
   test_fdo_caps_and_paths();
   test_portal_add();

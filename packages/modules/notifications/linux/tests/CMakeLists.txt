@@ -20,7 +20,7 @@ set(_includes
 set(_model_sources ../request.c ../tracker.c ../scheduler.c)
 set(_gio_sources
   ../core.c ../deliver.c ../freedesktop.c ../portal.c ../desktop.c ../unified_push.c
-  ../connector.c ${_model_sources})
+  ../connector.c ../files.c ${_model_sources})
 
 set(_flags -Wall -Wextra -Werror -Wshadow -Wstrict-prototypes)
 set(_sanitize "")
@@ -76,3 +76,10 @@ nv_notif_linux_test(nv_notifications_linux_bus_test
   DEFINES NV_NOTIFICATIONS_LINUX_HAS_GIO=1)
 add_test(NAME notifications_linux_bus COMMAND nv_notifications_linux_bus_test)
 set_tests_properties(notifications_linux_bus PROPERTIES TIMEOUT 120)
+
+nv_notif_linux_test(nv_notifications_linux_lifecycle_test
+  SOURCES lifecycle.c mock.c ${_gio_sources}
+  LIBS PkgConfig::NV_NOTIF_GIO
+  DEFINES NV_NOTIFICATIONS_LINUX_HAS_GIO=1)
+add_test(NAME notifications_linux_lifecycle COMMAND nv_notifications_linux_lifecycle_test)
+set_tests_properties(notifications_linux_lifecycle PROPERTIES TIMEOUT 180)

@@ -28,7 +28,7 @@ static const char kXml[] =
     "</interface>"
     "<interface name='org.unifiedpush.Distributor2'>"
     "<method name='Register'><arg type='a{sv}' direction='in'/><arg type='a{sv}' direction='out'/></method>"
-    "<method name='Unregister'><arg type='a{sv}' direction='in'/><arg type='a{sv}' direction='out'/></method>"
+    "<method name='Unregister'><arg type='a{sv}' direction='in'/></method>"
     "</interface>"
     "</node>";
 
@@ -39,12 +39,6 @@ static void record(NvMock* m, const char* method) {
   g_mutex_lock(&m->mu);
   g_ptr_array_add(m->calls, g_strdup(method));
   g_mutex_unlock(&m->mu);
-}
-
-static GVariant* empty_dict_reply(void) {
-  GVariantBuilder b;
-  g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
-  return g_variant_new("(a{sv})", &b);
 }
 
 /* Calls a connector method (fire-and-forget, as the spec requires). */
@@ -120,7 +114,7 @@ static void on_method(GDBusConnection* conn, const gchar* sender, const gchar* p
     GVariant* dict = g_variant_get_child_value(params, 0);
     const gchar* token = NULL;
     g_variant_lookup(dict, "token", "&s", &token);
-    g_dbus_method_invocation_return_value(inv, empty_dict_reply());
+    g_dbus_method_invocation_return_value(inv, NULL); /* DBUS_0.3.0: `Unregister` returns `()`. */
     g_mutex_lock(&m->mu);
     gchar* service = g_strdup(m->up_service);
     g_mutex_unlock(&m->mu);
@@ -240,9 +234,8 @@ static void spawn_daemon(NvMock* m) {
   GIOChannel* ch = g_io_channel_unix_new(out_fd);
   gchar* line = NULL;
   g_assert_true(g_io_channel_read_line(ch, &line, NULL, NULL, NULL) == G_IO_STATUS_NORMAL);
-  g_io_channel_shutdown(ch, FALSE, NULL);
+  g_io_channel_shutdown(ch, FALSE, NULL); /* Closes `out_fd`; closing it again could hit a reused fd. */
   g_io_channel_unref(ch);
-  close(out_fd);
   m->address = g_strstrip(line);
   g_daemon_pid = m->daemon;
   atexit(kill_daemon_at_exit);
@@ -372,6 +365,20 @@ void nv_mock_up_message(NvMock* m, const char* token, const void* data, gsize le
     g_assert_cmpstr(echoed, ==, id);
     g_variant_unref(dict);
   }
+  g_variant_unref(reply);
+  g_free(service);
+}
+
+void nv_mock_up_new_endpoint(NvMock* m, const char* token, const char* endpoint) {
+  g_mutex_lock(&m->mu);
+  gchar* service = g_strdup(m->up_service);
+  g_mutex_unlock(&m->mu);
+  g_assert_nonnull(service);
+  GVariant* reply = g_dbus_connection_call_sync(
+      m->conn, service, "/org/unifiedpush/Connector", "org.unifiedpush.Connector2", "NewEndpoint",
+      g_variant_new_tuple((GVariant*[]){token_dict(token, "endpoint", g_variant_new_string(endpoint))}, 1),
+      G_VARIANT_TYPE("(a{sv})"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+  g_assert_nonnull(reply);
   g_variant_unref(reply);
   g_free(service);
 }

@@ -67,6 +67,10 @@ GVariant* nv_linux_fdo_build_notify(const NvNotifCShowRequest* req, const NvLinu
                           g_variant_new_string(opts->desktop_entry));
   }
   gchar* image_path = nv_linux_local_path(req->image_uri);
+  if (image_path != NULL && !g_utf8_validate(image_path, -1, NULL)) {
+    /* `%FF`-style escapes decode to bytes a D-Bus string cannot carry: drop the hint. */
+    g_clear_pointer(&image_path, g_free);
+  }
   if (image_path != NULL) {
     /* Spec 1.2 accepts a `file://` URI or an absolute path; send the decoded absolute path,
      * which every server (GNOME, KDE, dunst, mako, xfce4-notifyd) resolves. */

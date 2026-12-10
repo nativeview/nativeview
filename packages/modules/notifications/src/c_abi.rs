@@ -7,7 +7,7 @@
 use std::ffi::c_void;
 
 use nativeview_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NvStructSchema};
-use nativeview_abi::{abi_callbacks, NvAbi};
+use nativeview_abi::{NvAbi, abi_callbacks};
 
 abi_callbacks! {
     pub(crate) const NOTIFICATIONS_CORE_ABI_CALLBACKS;
@@ -228,6 +228,15 @@ pub struct NvNotifCPendingInfo {
     /// Non-zero when the schedule repeats.
     #[nativeview_abi(offset64 = 41)]
     pub repeats: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 42)]
+    pub reserved0: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 43)]
+    pub reserved1: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 44)]
+    pub reserved2: u32,
 }
 
 /// Inbound remote push message (`PushMessageRecord`).
@@ -259,6 +268,15 @@ pub struct NvNotifCPushMessage {
     /// Non-zero for data-only messages.
     #[nativeview_abi(offset64 = 88)]
     pub silent: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 89)]
+    pub reserved0: u8,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 90)]
+    pub reserved1: u16,
+    /// Reserved (always `0`).
+    #[nativeview_abi(offset64 = 92)]
+    pub reserved2: u32,
 }
 
 /// Callback table handed to an OS core at creation. `ctx` must outlive the core.
@@ -397,9 +415,17 @@ mod convert {
             tag: NvNotifCStr::borrow_opt(req.tag.as_deref()),
             url: NvNotifCStr::borrow_opt(req.url.as_deref()),
             image_uri: NvNotifCStr::borrow_opt(image),
-            actions: if action_count > 0 { actions.as_ptr() } else { std::ptr::null() },
+            actions: if action_count > 0 {
+                actions.as_ptr()
+            } else {
+                std::ptr::null()
+            },
             action_count,
-            data: if data_count > 0 { data.as_ptr() } else { std::ptr::null() },
+            data: if data_count > 0 {
+                data.as_ptr()
+            } else {
+                std::ptr::null()
+            },
             data_count,
             trigger: trigger.map_or_else(NvNotifCTrigger::default, |t| NvNotifCTrigger {
                 value_i64: t.value_i64,

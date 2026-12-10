@@ -10,26 +10,29 @@
 #include <string.h>
 
 #if defined(NV_NOTIFICATIONS_LINUX_HAS_GIO)
+#include <stdatomic.h>
+
 #include "internal.h"
 
 #define NV_LINUX_PROBE_TIMEOUT_MS 1500
 
 static GVariant* nv_linux_call_dbus(GDBusConnection* bus, const char* method, GVariant* params,
-                                    const char* reply_type) {
+                                    const char* reply_type, GCancellable* cancel) {
   return g_dbus_connection_call_sync(
       bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, params,
-      G_VARIANT_TYPE(reply_type), G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, NULL, NULL);
+      G_VARIANT_TYPE(reply_type), G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, cancel, NULL);
 }
 
-int nv_linux_name_available(GDBusConnection* bus, const char* name) {
-  GVariant* reply = nv_linux_call_dbus(bus, "NameHasOwner", g_variant_new("(s)", name), "(b)");
+static int nv_linux_name_available(GDBusConnection* bus, const char* name, GCancellable* cancel) {
+  GVariant* reply =
+      nv_linux_call_dbus(bus, "NameHasOwner", g_variant_new("(s)", name), "(b)", cancel);
   gboolean owned = FALSE;
   if (reply != NULL) {
     g_variant_get(reply, "(b)", &owned);
     g_variant_unref(reply);
   }
   if (owned) return 1;
-  reply = nv_linux_call_dbus(bus, "ListActivatableNames", NULL, "(as)");
+  reply = nv_linux_call_dbus(bus, "ListActivatableNames", NULL, "(as)", cancel);
   if (reply == NULL) return 0;
   int found = 0;
   GVariantIter* iter = NULL;
@@ -41,11 +44,11 @@ int nv_linux_name_available(GDBusConnection* bus, const char* name) {
   return found;
 }
 
-static uint32_t nv_linux_portal_version(GDBusConnection* bus) {
+static uint32_t nv_linux_portal_version(GDBusConnection* bus, GCancellable* cancel) {
   GVariant* reply = g_dbus_connection_call_sync(
       bus, NV_LINUX_PORTAL_BUS, NV_LINUX_PORTAL_PATH, "org.freedesktop.DBus.Properties", "Get",
       g_variant_new("(ss)", NV_LINUX_PORTAL_IFACE, "version"), G_VARIANT_TYPE("(v)"),
-      G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, NULL, NULL);
+      G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, cancel, NULL);
   if (reply == NULL) return 0u;
   GVariant* value = NULL;
   g_variant_get(reply, "(v)", &value);
@@ -59,9 +62,10 @@ static uint32_t nv_linux_portal_version(GDBusConnection* bus) {
 /* Chooses the delivery backend: sandboxed apps prefer the portal, classic desktops prefer
  * `org.freedesktop.Notifications`, each falling back to the other when absent. */
 static void nv_linux_probe(NvNotificationsLinuxHost* host, GDBusConnection* bus) {
-  const int fdo = nv_linux_name_available(bus, NV_LINUX_FDO_BUS);
-  host->portal_version =
-      nv_linux_name_available(bus, NV_LINUX_PORTAL_BUS) ? nv_linux_portal_version(bus) : 0u;
+  GCancellable* cancel = host->bus_cancel;
+  const int fdo = nv_linux_name_available(bus, NV_LINUX_FDO_BUS, cancel);
+  host->portal_version = nv_linux_name_available(bus, NV_LINUX_PORTAL_BUS, cancel)
+                             ? nv_linux_portal_version(bus, cancel) : 0u;
   const int portal = host->portal_version > 0u;
   if (host->prefer_portal) {
     host->backend = portal ? NV_NOTIFICATIONS_LINUX_BACKEND_PORTAL
@@ -75,7 +79,7 @@ static void nv_linux_probe(NvNotificationsLinuxHost* host, GDBusConnection* bus)
   if (host->backend == NV_NOTIFICATIONS_LINUX_BACKEND_FREEDESKTOP) {
     GVariant* caps = g_dbus_connection_call_sync(
         bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_PATH, NV_LINUX_FDO_IFACE, "GetCapabilities", NULL,
-        G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, NULL, NULL);
+        G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, NV_LINUX_PROBE_TIMEOUT_MS, cancel, NULL);
     nv_linux_fdo_parse_caps(caps, &host->fdo_actions, &host->fdo_body_markup);
     if (caps != NULL) g_variant_unref(caps);
   }
@@ -178,12 +182,24 @@ static guint nv_linux_subscribe(NvNotificationsLinuxHost* host, GDBusConnection*
                                             G_DBUS_SIGNAL_FLAGS_NONE, cb, host, NULL);
 }
 
-/* Dedicated GLib worker owning `main_ctx`: connects, probes, subscribes, and pumps `main_loop`
- * until `destroy` quits it; unsubscribes before exiting so zero callbacks run after join. */
+/* Dedicated GLib worker owning `main_ctx`: connects, probes, subscribes, and iterates the context
+ * until `destroy` sets `shutting_down`; unsubscribes before exiting so zero callbacks run after
+ * join, then drops its host reference. */
 static void* nv_linux_worker_thread(void* arg) {
   NvNotificationsLinuxHost* host = (NvNotificationsLinuxHost*)arg;
   g_main_context_push_thread_default(host->main_ctx);
-  GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, host->bus_cancel, NULL);
+  /* A private session-bus connection rather than the process-wide singleton: it is closed
+   * cleanly on destroy (no last-reference finalization racing GDBus's I/O thread), never takes the
+   * app down with exit-on-close, and keeps our signal subscriptions off the app's connection. */
+  gchar* address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, host->bus_cancel, NULL);
+  GDBusConnection* bus =
+      address == NULL ? NULL
+                      : g_dbus_connection_new_for_address_sync(
+                            address,
+                            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+                            NULL, host->bus_cancel, NULL);
+  g_free(address);
   if (bus != NULL) {
     nv_linux_probe(host, bus);
     host->fdo_action_sub = nv_linux_subscribe(host, bus, NV_LINUX_FDO_BUS, NV_LINUX_FDO_IFACE,
@@ -201,11 +217,12 @@ static void* nv_linux_worker_thread(void* arg) {
   pthread_mutex_lock(&host->mu);
   host->bus = bus;
   host->worker_ready = 1;
-  const int should_run = (!host->shutting_down && bus != NULL);
   pthread_cond_broadcast(&host->cond);
   pthread_mutex_unlock(&host->mu);
 
-  if (should_run) g_main_loop_run(host->main_loop);
+  /* `destroy` sets `shutting_down` and wakes the context, so there is no lost-quit window between
+   * startup and the first iteration (unlike `g_main_loop_quit` before `g_main_loop_run`). */
+  while (bus != NULL && !nv_linux_stopping(host)) g_main_context_iteration(host->main_ctx, TRUE);
 
   nv_linux_timer_stop(host);
   if (bus != NULL) {
@@ -218,8 +235,12 @@ static void* nv_linux_worker_thread(void* arg) {
   pthread_mutex_lock(&host->mu);
   host->bus = NULL;
   pthread_mutex_unlock(&host->mu);
-  if (bus != NULL) g_object_unref(bus);
+  if (bus != NULL) {
+    (void)g_dbus_connection_close_sync(bus, NULL, NULL);
+    g_object_unref(bus);
+  }
   g_main_context_pop_thread_default(host->main_ctx);
+  nv_linux_host_release(host);
   return NULL;
 }
 
@@ -238,7 +259,6 @@ static void nv_linux_host_free(NvNotificationsLinuxHost* host) {
   g_free(host->desktop_id);
   g_free(host->app_name);
   if (host->bus_cancel != NULL) g_object_unref(host->bus_cancel);
-  if (host->main_loop != NULL) g_main_loop_unref(host->main_loop);
   if (host->main_ctx != NULL) g_main_context_unref(host->main_ctx);
   pthread_cond_destroy(&host->cond);
   pthread_mutex_destroy(&host->mu);
@@ -270,32 +290,47 @@ NvNotificationsLinuxHost* nv_notifications_linux_create(const NvNotifCHostCallba
                          nv_linux_is_sandboxed());
   host->desktop_id = nv_linux_desktop_id();
   const char* name = g_get_application_name();
-  host->app_name = g_strdup(name != NULL && name[0] != '\0' ? name : "NativeView");
+  host->app_name = g_strdup(name != NULL && name[0] != '\0' && g_utf8_validate(name, -1, NULL)
+                                ? name : "NativeView");
   host->main_ctx = g_main_context_new();
-  host->main_loop = (host->main_ctx != NULL) ? g_main_loop_new(host->main_ctx, FALSE) : NULL;
   host->bus_cancel = g_cancellable_new();
-  if (host->main_ctx == NULL || host->main_loop == NULL || host->bus_cancel == NULL ||
+  /* One reference for the caller, one for the worker; the last release frees the host. */
+  atomic_init(&host->refs, 2);
+  if (host->main_ctx == NULL || host->bus_cancel == NULL ||
       pthread_create(&host->worker, NULL, nv_linux_worker_thread, host) != 0) {
     nv_linux_host_free(host);
     return NULL;
   }
-  host->worker_started = 1;
   return host;
+}
+
+void nv_linux_host_release(NvNotificationsLinuxHost* host) {
+  if (atomic_fetch_sub(&host->refs, 1) == 1) nv_linux_host_free(host);
+}
+
+int nv_linux_stopping(NvNotificationsLinuxHost* host) {
+  pthread_mutex_lock(&host->mu);
+  const int stopping = host->shutting_down;
+  pthread_mutex_unlock(&host->mu);
+  return stopping;
 }
 
 void nv_notifications_linux_destroy(NvNotificationsLinuxHost* host) {
   if (host == NULL) return;
   pthread_mutex_lock(&host->mu);
   host->shutting_down = 1;
+  memset(&host->cbs, 0, sizeof(host->cbs)); /* Zero callbacks once `destroy` returns. */
   pthread_cond_broadcast(&host->cond);
   pthread_mutex_unlock(&host->mu);
   g_cancellable_cancel(host->bus_cancel);
-  g_main_loop_quit(host->main_loop);
-  if (host->worker_started && !pthread_equal(pthread_self(), host->worker)) {
+  g_main_context_wakeup(host->main_ctx);
+  if (pthread_equal(pthread_self(), host->worker)) {
+    /* Called from a callback on the worker: it finishes its teardown and frees the host. */
+    (void)pthread_detach(host->worker);
+  } else {
     (void)pthread_join(host->worker, NULL);
-    host->worker_started = 0;
   }
-  nv_linux_host_free(host);
+  nv_linux_host_release(host);
 }
 
 int32_t nv_notifications_linux_capabilities(

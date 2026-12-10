@@ -10,7 +10,7 @@ use crate::spec::{
     NotificationDataEntry, NotificationEventKind, NotificationEventRecord, PushMessageRecord,
 };
 use crate::validate::{
-    sanitize_body, validate_notification_action_id, validate_notification_data,
+    sanitize_body, sanitize_single_line, validate_notification_action_id, validate_notification_data,
     validate_notification_id, validate_notification_reply, validate_notification_url,
     validate_push_message,
 };
@@ -105,9 +105,20 @@ impl PendingPushMessageQueue {
     /// returns the stored message.
     pub fn push_message(
         &mut self,
-        msg: PushMessageRecord,
+        mut msg: PushMessageRecord,
     ) -> Result<&PushMessageRecord, NvModStatus> {
         validate_push_message(&msg)?;
+        // Remote payloads are untrusted: strip control/Bidi characters like notification text.
+        if let Some(title) = msg.title.as_mut()
+            && let Cow::Owned(clean) = sanitize_single_line(title)
+        {
+            *title = clean;
+        }
+        if let Some(body) = msg.body.as_mut()
+            && let Cow::Owned(clean) = sanitize_body(body)
+        {
+            *body = clean;
+        }
         Ok(push_bounded(&mut self.entries, msg))
     }
 

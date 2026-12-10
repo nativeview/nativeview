@@ -364,6 +364,9 @@ static void test_relative_triggers(void) {
   CHECK_EQ_I64(nv_linux_schedule_first_fire(&t, now), now + 90000);
   CHECK_EQ_I64(nv_linux_schedule_next_fire(&t, now, now), now + 90000);
   CHECK_EQ_I64(nv_linux_schedule_next_fire(&t, now, now + 200000), now + 270000);
+  /* Extreme clocks never overflow (UBSan): the catch-up step count is computed unsigned. */
+  CHECK_EQ_I64(nv_linux_schedule_next_fire(&t, INT64_MIN + 1, INT64_MAX), -1);
+  CHECK(nv_linux_schedule_next_fire(&t, -1000, 1000) == 89000);
   t.value_i64 = INT64_MAX / 10;
   CHECK_EQ_I64(nv_linux_schedule_first_fire(&t, now), -1); /* Overflow is rejected. */
 
@@ -449,6 +452,8 @@ static void test_schedule_table(void) {
   s.entries[0].next_fire_ms = now + kDay;
   CHECK_EQ_I64(nv_linux_schedule_arm_delay(&s, now), NV_LINUX_SCHEDULE_MAX_SLICE_MS);
 
+  s.entries[0].next_fire_ms = INT64_MAX;
+  CHECK_EQ_I64(nv_linux_schedule_arm_delay(&s, INT64_MIN), NV_LINUX_SCHEDULE_MAX_SLICE_MS);
   CHECK(nv_linux_schedule_remove(&s, (const uint8_t*)"rep", 3u));
   CHECK(!nv_linux_schedule_remove(&s, (const uint8_t*)"rep", 3u));
 

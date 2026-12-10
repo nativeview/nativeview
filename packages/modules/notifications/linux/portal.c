@@ -5,11 +5,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include <nv/notifications/linux/core.h>
-#include <nv/notifications/linux/dbus.h>
+#include "internal.h"
 
-#include <glib/gstdio.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 int nv_linux_is_sandboxed(void) {
@@ -20,20 +17,7 @@ int nv_linux_is_sandboxed(void) {
 
 GBytes* nv_linux_load_icon(NvNotifCStr uri) {
   gchar* path = nv_linux_local_path(uri);
-  if (path == NULL) return NULL;
-  GStatBuf st;
-  GBytes* bytes = NULL;
-  if (g_stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 &&
-      (guint64)st.st_size <= (guint64)NV_LINUX_PORTAL_ICON_MAX_BYTES) {
-    gchar* data = NULL;
-    gsize len = 0u;
-    if (g_file_get_contents(path, &data, &len, NULL) && len > 0u &&
-        len <= (gsize)NV_LINUX_PORTAL_ICON_MAX_BYTES) {
-      bytes = g_bytes_new_take(data, len);
-    } else {
-      g_free(data);
-    }
-  }
+  GBytes* bytes = nv_linux_read_file(path, NV_LINUX_PORTAL_ICON_MAX_BYTES);
   g_free(path);
   return bytes;
 }
