@@ -85,7 +85,8 @@ pub mod sync;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 pub use emit::{
-    compute_inherit_hash, resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
+    compute_inherit_hash, resolve_border_shape, resolve_clip_shape,
+    resolve_effective_is_dark_color_scheme, resolve_plugin_epoch, SceneSyncEnv,
 };
 pub use hooks::{
     canonical_f32, for_each_scrollbar_thumb, is_node_display_contents_effective,

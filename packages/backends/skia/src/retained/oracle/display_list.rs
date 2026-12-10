@@ -12,6 +12,7 @@ use nativeview_layout::{
     StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
+use nativeview_tables::clip::ClipShape;
 use nativeview_tables::tables::{is_translucent_opacity, TextContent};
 
 use nativeview_compositor::{
@@ -178,6 +179,21 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
     }
 
+    fn push_clip_path_op(&mut self, rect: LayoutRect, shape: ClipShape) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushClipPath { rect, shape });
+    }
+
+    fn pop_clip_path_op(&mut self) {
+        if let Some(m) = self.depth_markers.pop() {
+            if self.ops.len() == m + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopClipPath);
+            }
+        }
+    }
+
     fn push_opacity_op(&mut self, alpha: f32) {
         self.depth_markers.push(self.ops.len());
         self.ops.push(PaintOp::SaveOpacity(alpha));
@@ -224,6 +240,35 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         Some((rect, delta))
     }
 
+    /// Owner box of clip scope `cs_idx` (enclosing-offset relative), its sticky/top-layer delta,
+    /// and the scroll shift it applies to descendants.
+    fn clip_step(&self, cs_idx: ClipScrollIdx) -> (LayoutRect, (f32, f32), (f32, f32)) {
+        let cs = self.plan.clips[cs_idx.index()];
+        let (owner_rect, delta) = self
+            .box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())
+            .unwrap_or((LayoutRect::default(), (0.0, 0.0)));
+        let shift = if cs.has_scroll() {
+            self.layout_tree.scene().compositor_scroll_shift(self.store, cs.owner)
+        } else {
+            (0.0, 0.0)
+        };
+        (owner_rect, delta, shift)
+    }
+
+    /// Paint offset at descendant clip scope `target` of the current one, without pushing it.
+    fn offset_at(&self, target: ClipScrollIdx) -> (f32, f32) {
+        let base = self.current_clip_idx();
+        let mut off = self.current_offset();
+        let mut cur = target;
+        while cur != base && cur.is_some() {
+            let (_, delta, shift) = self.clip_step(cur);
+            off.0 += delta.0 - shift.0;
+            off.1 += delta.1 - shift.1;
+            cur = self.plan.clips[cur.index()].parent;
+        }
+        off
+    }
+
     pub(super) fn transition_clips(&mut self, target: ClipScrollIdx, any_tf: bool) {
         if self.current_clip_idx() == target {
             return;
@@ -251,9 +296,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             let prev_clip = self.current_clip_rect();
             let prev_empty = self.is_clipped_empty();
 
-            let (owner_rect, delta) = self
-                .box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())
-                .unwrap_or((LayoutRect::default(), (0.0, 0.0)));
+            let (owner_rect, delta, (sx, sy)) = self.clip_step(cs_idx);
             let world_rect = LayoutRect {
                 x: owner_rect.x + prev_off.0 + delta.0,
                 y: owner_rect.y + prev_off.1 + delta.1,
@@ -282,13 +325,6 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     }
                 }
             }
-            let (sx, sy) = if cs.has_scroll() {
-                self.layout_tree
-                    .scene()
-                    .compositor_scroll_shift(self.store, cs.owner)
-            } else {
-                (0.0, 0.0)
-            };
             self.clips.push(OracleClipEntry {
                 cs_idx,
                 pushed_clip,
@@ -308,31 +344,25 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         if style.opacity <= 0.001 {
             return;
         }
+        let Some((base_rect, delta)) =
+            self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky())
+        else {
+            return;
+        };
         let pushed_opacity =
             scope.kind == ScopeKind::RealStackingContext && is_translucent_opacity(style.opacity);
-        let clip_before_scope = if pushed_opacity && scope.min_descendant_clip != scope.clip_scroll {
+        let clip_path = self.resolve_clip_shape(id, base_rect.width, base_rect.height);
+        let pushed_clip_path = clip_path.is_some();
+        let clip_before_scope = if (pushed_opacity || pushed_clip_path)
+            && scope.min_descendant_clip != scope.clip_scroll
+        {
             scope.min_descendant_clip
         } else {
             scope.clip_scroll
         };
         self.transition_clips(clip_before_scope, in_transform);
-        if pushed_opacity {
-            self.push_opacity_op(style.opacity);
-        }
-        if clip_before_scope != scope.clip_scroll {
-            self.transition_clips(scope.clip_scroll, in_transform);
-        }
 
-        let off = self.current_offset();
-        let Some((base_rect, delta)) =
-            self.box_rect_and_delta(id, scope.is_top_layer(), scope.is_sticky())
-        else {
-            if pushed_opacity {
-                self.transition_clips(clip_before_scope, in_transform);
-                self.pop_opacity_op();
-            }
-            return;
-        };
+        let off = self.offset_at(scope.clip_scroll);
         let world_rect = LayoutRect {
             x: base_rect.x + off.0 + delta.0,
             y: base_rect.y + off.1 + delta.1,
@@ -344,6 +374,19 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
         let pushed_tf = scope.has_transform && eff_tf.is_some_and(|t| !t.is_identity());
         let any_tf = in_transform || pushed_tf;
+
+        // Same push order as the retained replay (`replay::enter_scope`): opacity, then the
+        // clip-path (inside the transform when one is pushed), so escaping descendants nest.
+        if pushed_opacity {
+            self.push_opacity_op(style.opacity);
+        }
+        let mut clip_path = clip_path;
+        if !pushed_tf && let Some(shape) = clip_path.take() {
+            self.push_clip_path_op(world_rect, shape);
+        }
+        if clip_before_scope != scope.clip_scroll {
+            self.transition_clips(scope.clip_scroll, in_transform);
+        }
         if pushed_tf && let Some(tf) = eff_tf {
             self.push_tf_op(tf.to_surface_matrix_2d(
                 world_rect.x,
@@ -351,6 +394,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 world_rect.width,
                 world_rect.height,
             ));
+            if let Some(shape) = clip_path.take() {
+                self.push_clip_path_op(world_rect, shape);
+            }
         }
 
         let clip_rect = self.current_clip_rect();
@@ -427,11 +473,26 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
 
         if pushed_tf {
+            if pushed_clip_path {
+                self.transition_clips(scope.clip_scroll, any_tf);
+                self.pop_clip_path_op();
+            }
+            self.transition_clips(scope.clip_scroll, any_tf);
             self.pop_tf_op();
-        }
-        if pushed_opacity {
-            self.transition_clips(clip_before_scope, in_transform);
-            self.pop_opacity_op();
+            if pushed_opacity {
+                self.transition_clips(clip_before_scope, in_transform);
+                self.pop_opacity_op();
+            }
+        } else {
+            if pushed_clip_path || pushed_opacity {
+                self.transition_clips(clip_before_scope, in_transform);
+            }
+            if pushed_clip_path {
+                self.pop_clip_path_op();
+            }
+            if pushed_opacity {
+                self.pop_opacity_op();
+            }
         }
     }
 }

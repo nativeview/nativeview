@@ -418,3 +418,118 @@ fn border_shape_oracle_matches_retained_scene_pixels() {
         "border_shape_oracle_parity",
     );
 }
+
+#[test]
+fn border_shape_clip_path_and_display_contents_oracle_matches_retained_scene_pixels() {
+    use nativeview_tables::shape::{pct, px, BoxShape, BoxShapeRes, ShapeCmd};
+    use nativeview_tables::tables::{BoxShadow, BoxShadows};
+    use nativeview_tables::{ClipShape, ClipShapeRes};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 320.0, height: 160.0, scale_factor: 1.0 });
+    let circle = BoxShape::circle(pct(50.0), pct(50.0), px(40.0));
+    let triangle = BoxShape::path([
+        ShapeCmd::MoveTo(px(0.0), pct(100.0)),
+        ShapeCmd::LineTo(pct(50.0), px(0.0)),
+        ShapeCmd::LineTo(pct(100.0), pct(100.0)),
+        ShapeCmd::Close,
+    ]);
+    let abs = |tx: &mut nativeview_store::Transaction<'_>, x: f32, y: f32, w: f32, h: f32| {
+        let id = tx.create();
+        tx.edit::<Layout>(id)
+            .position(Position::Absolute)
+            .inset_left(Length::points(x))
+            .inset_top(Length::points(y))
+            .width(Length::points(w))
+            .height(Length::points(h));
+        id
+    };
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(160.0))
+            .position(Position::Relative);
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::rgb(12, 16, 28));
+
+        // overflow: clip + border_shape + clip-path on one node, with a child to clip.
+        let combo = abs(&mut tx, 10.0, 10.0, 80.0, 80.0);
+        tx.edit::<Visual>(combo)
+            .background(Rgba::rgb(20, 40, 200))
+            .border_width(4.0)
+            .border_color(Rgba::WHITE)
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Clip)
+            .clip_path(Some(&ClipShapeRes(ClipShape::inset(0.0, 30.0, 0.0, 0.0, 0.0))))
+            .border_shape(Some(&BoxShapeRes(circle.clone())));
+        let child = tx.create();
+        tx.edit::<Layout>(child).width(Length::points(80.0)).height(Length::points(80.0));
+        tx.edit::<Visual>(child).background(Rgba::rgb(236, 72, 153));
+        tx.set_children(combo, &[child]);
+
+        // Transformed clip-path scope inside an overflow clip, with a fixed descendant that
+        // escapes the clip (clip-path pushed before the scope's clip transition).
+        let clipper = abs(&mut tx, 100.0, 10.0, 100.0, 100.0);
+        tx.edit::<Visual>(clipper).overflow_x(Overflow::Clip).overflow_y(Overflow::Clip);
+        let clipped = tx.create();
+        tx.edit::<Layout>(clipped).width(Length::points(90.0)).height(Length::points(90.0));
+        tx.edit::<Transform>(clipped).translate_x(6.0).translate_y(4.0);
+        tx.edit::<Visual>(clipped)
+            .background(Rgba::rgb(60, 200, 120))
+            .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))))
+            .border_shape(Some(&BoxShapeRes(BoxShape::rect(12.0))));
+        let escaping = tx.create();
+        tx.edit::<Layout>(escaping)
+            .position(Position::Fixed)
+            .inset_left(Length::points(180.0))
+            .inset_top(Length::points(100.0))
+            .width(Length::points(40.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(escaping).background(Rgba::rgb(250, 204, 21));
+        tx.set_children(clipped, &[escaping]);
+        tx.set_children(clipper, &[clipped]);
+
+        // `display: contents` ignores its border_shape; its child still paints.
+        let contents = tx.create();
+        tx.edit::<Layout>(contents).display(Display::Contents);
+        tx.edit::<Visual>(contents)
+            .background(Rgba::rgb(255, 0, 0))
+            .border_width(3.0)
+            .border_color(Rgba::WHITE)
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Clip)
+            .border_shape(Some(&BoxShapeRes(circle)));
+        let inner = abs(&mut tx, 220.0, 10.0, 40.0, 40.0);
+        tx.edit::<Visual>(inner).background(Rgba::rgb(80, 140, 250));
+        tx.set_children(contents, &[inner]);
+
+        // `BoxShape::Path` with outer and inset spread shadows and an outline.
+        let path_box = abs(&mut tx, 230.0, 70.0, 70.0, 70.0);
+        tx.edit::<Visual>(path_box)
+            .background(Rgba::rgb(30, 30, 36))
+            .border_width(2.0)
+            .border_color(Rgba::WHITE)
+            .outline_width(2.0)
+            .outline_offset(3.0)
+            .outline_color(Rgba::rgb(250, 204, 21))
+            .box_shadows(Some(&BoxShadows::new([
+                BoxShadow::new(2.0, 3.0, 2.0, Rgba::new(255, 0, 0, 200)).spread(4.0),
+                BoxShadow::new(0.0, 0.0, 2.0, Rgba::rgb(0, 255, 0)).spread(6.0).inset(),
+            ])))
+            .border_shape(Some(&BoxShapeRes(triangle)));
+
+        tx.set_children(NodeId::ROOT, &[combo, clipper, contents, path_box]);
+        tx.commit_into(&mut changes);
+    }
+
+    backend.commit(&store, &changes).expect("commit");
+    super::tests::assert_scene_matches_fresh_display_list(
+        &mut backend,
+        &store,
+        320,
+        160,
+        "border_shape_clip_path_contents_oracle_parity",
+    );
+}

@@ -23,7 +23,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_test_support::count_allocs;
 
-fn make_backend(vw: f32, vh: f32) -> SkiaBackend<nativeview_layout::TaffyStoreLayout> {
+pub(super) fn make_backend(vw: f32, vh: f32) -> SkiaBackend<nativeview_layout::TaffyStoreLayout> {
     let mut backend = SkiaBackend::with_layout_and_text_engine(
         nativeview_layout::TaffyStoreLayout::new(),
         Arc::new(CosmicTextEngine::new_without_system_fonts()),
@@ -36,12 +36,12 @@ fn make_backend(vw: f32, vh: f32) -> SkiaBackend<nativeview_layout::TaffyStoreLa
 }
 
 #[inline]
-fn rgb(pb: &PixelBuffer, x: u32, y: u32) -> (u8, u8, u8) {
+pub(super) fn rgb(pb: &PixelBuffer, x: u32, y: u32) -> (u8, u8, u8) {
     pb.get_rgb(x, y).unwrap_or((0, 0, 0))
 }
 
 #[inline]
-fn close_rgb(actual: (u8, u8, u8), expected: (u8, u8, u8), tol: u8) -> bool {
+pub(super) fn close_rgb(actual: (u8, u8, u8), expected: (u8, u8, u8), tol: u8) -> bool {
     actual.0.abs_diff(expected.0) <= tol
         && actual.1.abs_diff(expected.1) <= tol
         && actual.2.abs_diff(expected.2) <= tol
@@ -453,6 +453,15 @@ fn gradient_shadows_outline_semi_transparent_border_and_child_clip_on_shaped_box
     //    - Inside translucent box at (185, 65): blended blue over dark bg, red channel stays low (< 40)!
     let sh_out = rgb(&pb, 235, 70);
     assert!(sh_out.0 > 120, "outer drop shadow must appear outside right edge, got {sh_out:?}");
+    // Blurred halo (sigma = 2) just past the shifted right edge x = 240: partial red coverage,
+    // proving the blur mask filter ran; ~3 sigma further out it fades back to canvas bg.
+    let halo = rgb(&pb, 241, 70);
+    assert!(
+        (25..200).contains(&halo.0) && halo.0 < sh_out.0,
+        "outer shadow must blur past the shifted edge (partial red halo), got {halo:?}"
+    );
+    let halo_tail = rgb(&pb, 247, 70);
+    assert!(close_rgb(halo_tail, bg, 12), "halo must fade out to bg, got {halo_tail:?}");
     let box_in = rgb(&pb, 185, 65);
     assert!(
         box_in.0 < 40 && box_in.2 > 80,
@@ -465,6 +474,12 @@ fn gradient_shadows_outline_semi_transparent_border_and_child_clip_on_shaped_box
     //    - Far bottom-right interior at (345, 95): dark card fill (no green)!
     let in_sh = rgb(&pb, 276, 40);
     assert!(in_sh.1 > 100, "inset shadow must glow inside top-left edge, got {in_sh:?}");
+    // Falloff past the shifted hole edge (x = 270 + 3 + 8 = 281): blurred partial green.
+    let falloff = rgb(&pb, 282, 65);
+    assert!(
+        (45..200).contains(&falloff.1) && falloff.1 < in_sh.1,
+        "inset shadow must blur past the shifted hole edge, got {falloff:?}"
+    );
     assert_eq!(rgb(&pb, 266, 65), bg, "inset shadow must never bleed outside box");
     let far_in = rgb(&pb, 340, 95);
     assert!(far_in.1 < 50, "far interior should stay unshadowed, got {far_in:?}");
@@ -506,16 +521,17 @@ fn gradient_shadows_outline_semi_transparent_border_and_child_clip_on_shaped_box
     assert_eq!(cav_p, bg, "overflow: clip must clip child out of concave cutout cavity");
     // Deep inside card: magenta child fills interior!
     assert_eq!(rgb(&pb, 290, 190), (236, 72, 153), "child paints inside shaped card");
-    // Semi-transparent white border (alpha=128) over dark card bg (20,20,30) along top edge & cutout arc:
-    // Must not double-blend (red channel ~ 138, NOT ~ 196).
+    // Semi-transparent white border (alpha = 128) blended exactly once over the dark card bg
+    // (20, 20, 30) -> (138, 138, 143), on the straight top edge and the concave cutout arc. A
+    // double blend gives ~(196, 196, 199); a child not clipped at `inset = border_width` gives a
+    // magenta-tinted ~(246, 164, 204).
+    let once = (138u8, 138u8, 143u8);
     let straight_border = rgb(&pb, 290, 142);
     let concave_border = rgb(
         &pb,
         (ccx + 18.0 * FRAC_1_SQRT_2).round() as u32,
         (ccy + 18.0 * FRAC_1_SQRT_2).round() as u32,
     );
-    assert!(
-        straight_border.0.abs_diff(concave_border.0) <= 12,
-        "semi-transparent concave border ({concave_border:?}) must match straight border ({straight_border:?}) without double-blending"
-    );
+    assert!(close_rgb(straight_border, once, 6), "straight border, got {straight_border:?}");
+    assert!(close_rgb(concave_border, once, 10), "concave border, got {concave_border:?}");
 }

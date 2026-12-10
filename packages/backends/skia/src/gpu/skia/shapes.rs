@@ -15,8 +15,8 @@ use skia_safe::gradient::{
 };
 use skia_safe::paint::Join;
 use skia_safe::{
-    BlendMode, Canvas, ClipOp, Color4f, Paint, PaintStyle, Path, PathBuilder, PathFillType, Point,
-    RRect, Rect, TileMode,
+    path_utils, BlendMode, Canvas, ClipOp, Color4f, Paint, PaintStyle, Path, PathBuilder,
+    PathFillType, PathOp, Point, RRect, Rect, TileMode,
 };
 
 use crate::gpu::renderer_cache::SkiaRendererCaches;
@@ -51,27 +51,49 @@ pub(crate) fn append_continuous_rrect(pb: &mut PathBuilder, rect: LayoutRect, ra
     });
 }
 
-/// Appends closed `PathVerb` contours for `shape` anchored at `rect` with signed `inset_px`
-/// (`> 0` shrinks inward for inner clips/borders, `< 0` expands outward for outlines/spread).
-pub(crate) fn append_box_shape(
-    pb: &mut PathBuilder,
-    rect: LayoutRect,
-    shape: &BoxShape,
-    inset_px: f32,
-) {
+/// Builds a Skia `Path` for `shape` anchored at `rect` with signed `inset_px` (`> 0` shrinks
+/// inward for inner clips/borders/inset-shadow holes, `< 0` grows outward for outlines/spread).
+///
+/// Geometric shapes offset analytically in `emit_box_shape`; `BoxShape::Path` has no analytic
+/// normal offset, so its contour is offset here with [`offset_path`]. An empty path means the
+/// shape collapsed (e.g. `inset_px >= min(w, h) / 2`).
+pub(crate) fn build_box_shape_path(rect: LayoutRect, shape: &BoxShape, inset_px: f32) -> Path {
     if !rect_is_valid(rect) || !inset_px.is_finite() || shape.is_none() {
-        return;
+        return Path::new();
     }
-    emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, inset_px, |verb| {
-        feed_path_verb(pb, verb);
+    let is_path = matches!(shape, BoxShape::Path(_));
+    let emit_inset = if is_path { 0.0 } else { inset_px };
+    let mut pb = PathBuilder::new();
+    emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, emit_inset, |verb| {
+        feed_path_verb(&mut pb, verb);
     });
+    let path = pb.detach();
+    if !is_path || inset_px == 0.0 || path.is_empty() {
+        return path;
+    }
+    offset_path(&path, inset_px)
 }
 
-/// Builds a Skia `Path` for `shape` anchored at `rect` with signed `inset_px`.
-#[inline]
-pub(crate) fn build_box_shape_path(rect: LayoutRect, shape: &BoxShape, inset_px: f32) -> Path {
-    let mut pb = PathBuilder::new();
-    append_box_shape(&mut pb, rect, shape, inset_px);
+/// Offsets `path` along its normals by `inset_px` (`> 0` shrinks, `< 0` grows) with round joins:
+/// its stroke outline at `2·|inset_px|` is subtracted from (shrink) or unioned with (grow) the fill.
+fn offset_path(path: &Path, inset_px: f32) -> Path {
+    let mut stroke = Paint::default();
+    stroke.set_style(PaintStyle::Stroke);
+    stroke.set_stroke_width(2.0 * inset_px.abs());
+    stroke.set_stroke_join(Join::Round);
+    let mut outline = PathBuilder::new();
+    if !path_utils::fill_path_with_paint(path, &stroke, &mut outline, None, None) {
+        return path.clone();
+    }
+    let op = if inset_px > 0.0 { PathOp::Difference } else { PathOp::Union };
+    path.op(&outline.detach(), op).unwrap_or_default()
+}
+
+/// `EvenOdd` region between `outer` and `inner` (`inner` empty: all of `outer`).
+fn even_odd_ring(outer: &Path, inner: &Path) -> Path {
+    let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
+    pb.add_path(outer, None);
+    pb.add_path(inner, None);
     pb.detach()
 }
 
@@ -122,8 +144,9 @@ pub(crate) fn draw_fill_shape_gradient(
 ///   arbitrary paths never bleed outside `outer_path` and never suffer miter spikes. Skia
 ///   rasterizes the single stroke path into one coverage mask, so semi-transparent borders never
 ///   double-blend.
-/// - When `inset != 0.0` (CSS `outline` + `outline-offset`), builds an `EvenOdd` concentric ring
-///   between `inset_px = inset` (outer edge) and `inset_px = inset + width` (inner edge).
+/// - When `inset != 0.0` (CSS `outline` + `outline-offset`), fills the `EvenOdd` concentric ring
+///   between `inset_px = inset` (outer edge) and `inset_px = inset + width` (inner edge); a
+///   collapsed inner edge fills the whole outer edge.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_border_shape(
     canvas: &Canvas,
@@ -165,31 +188,12 @@ pub(crate) fn draw_border_shape(
         return;
     }
 
-    if matches!(shape, BoxShape::Path(_)) {
-        // `BoxShape::Path` has no normal-offsetting; stroke the contour directly.
-        let path = build_box_shape_path(rect, shape, 0.0);
-        if !path.is_empty() {
-            let prev_style = paint.style();
-            let prev_width = paint.stroke_width();
-            let prev_join = paint.stroke_join();
-            paint.set_style(PaintStyle::Stroke);
-            paint.set_stroke_width(width);
-            paint.set_stroke_join(Join::Round);
-            canvas.draw_path(&path, paint);
-            paint.set_style(prev_style);
-            paint.set_stroke_width(prev_width);
-            paint.set_stroke_join(prev_join);
-        }
+    let outer = build_box_shape_path(rect, shape, inset);
+    if outer.is_empty() {
         return;
     }
-
-    let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
-    append_box_shape(&mut pb, rect, shape, inset);
-    append_box_shape(&mut pb, rect, shape, inset + width);
-    let ring = pb.detach();
-    if !ring.is_empty() {
-        canvas.draw_path(&ring, paint);
-    }
+    let inner = build_box_shape_path(rect, shape, inset + width);
+    canvas.draw_path(&even_odd_ring(&outer, &inner), paint);
 }
 
 /// Draws an outer or inset CSS `box-shadow` matching a [`BoxShape`] (bypasses 9-slice RRect cache).
@@ -263,28 +267,30 @@ pub(crate) fn draw_shadow_shape(
         paint.set_mask_filter(None);
         return;
     }
+    // The unshadowed hole: the shifted padding box shrunk by `spread_radius`. A collapsed hole
+    // means the shadow covers the whole padding box solidly (blur of full coverage is opaque).
+    let hole_path = build_box_shape_path(shifted_rect, shape, bw + spread_radius);
+    if hole_path.is_empty() {
+        paint.set_mask_filter(None);
+        canvas.draw_path(&inner_clip, paint);
+        return;
+    }
+    // The opaque frame around the hole must reach past both the visible padding box and the
+    // hole (which grows beyond it for negative spread) by the blur's reach, so the blurred
+    // falloff never shows the frame's own outer edge.
     let eff_min_axis = min_axis_scale.max(1e-3);
     let capped_phys_sigma = phys_sigma.unwrap_or(0.0).min(MAX_BLUR_SIGMA);
     let outset = (capped_phys_sigma * 4.0 + 4.0) / eff_min_axis;
-    let extra_spread = (-spread_radius).max(0.0);
-    let outer_l = rect.x.min(shifted_rect.x) - extra_spread - outset;
-    let outer_t = rect.y.min(shifted_rect.y) - extra_spread - outset;
-    let outer_r = (rect.x + rect.width).max(shifted_rect.x + shifted_rect.width) + extra_spread + outset;
-    let outer_b = (rect.y + rect.height).max(shifted_rect.y + shifted_rect.height) + extra_spread + outset;
-    if !outer_l.is_finite()
-        || !outer_t.is_finite()
-        || !outer_r.is_finite()
-        || !outer_b.is_finite()
-        || !(outer_r - outer_l).is_finite()
-        || !(outer_b - outer_t).is_finite()
-    {
+    let mut frame = *inner_clip.bounds();
+    frame.join(hole_path.bounds());
+    let frame = frame.with_outset((outset, outset));
+    if !frame.is_finite() || !frame.width().is_finite() || !frame.height().is_finite() {
         paint.set_mask_filter(None);
         return;
     }
-
     let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
-    pb.add_rect(Rect::from_ltrb(outer_l, outer_t, outer_r, outer_b), None, None);
-    append_box_shape(&mut pb, shifted_rect, shape, bw + spread_radius);
+    pb.add_rect(frame, None, None);
+    pb.add_path(&hole_path, None);
     let inv_path = pb.detach();
 
     canvas.save();

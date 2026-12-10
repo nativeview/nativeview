@@ -3,13 +3,14 @@
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_compositor::{
-    is_node_display_none_effective, outline_outset_px_of, resolve_node_text_style,
-    ResolvedChunkText,
+    is_node_display_contents_effective, is_node_display_none_effective, outline_outset_px_of,
+    resolve_border_shape, resolve_clip_shape, resolve_node_text_style, ResolvedChunkText,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{intersects_clip, ItemPaintPhase, StackingItem, StoreLayoutEngine};
 use nativeview_store::{NodeStore, Rgba};
-use nativeview_tables::shape::{BoxShape, BoxShapeRes};
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, TextContent,
 };
@@ -93,13 +94,18 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         );
     }
 
+    /// Effective `border-shape` of `id`, `None` for `display: contents` (matches the retained scene).
     pub(super) fn resolve_border_shape(&self, id: NodeId) -> Option<BoxShape> {
-        self.layout_tree
-            .scene()
-            .effective_border_shape_res(self.store, id)
-            .and_then(|rid| self.store.resource::<BoxShapeRes>(rid))
-            .filter(|v| !v.is_none())
-            .map(|v| v.to_owned())
+        let scene = self.layout_tree.scene();
+        let is_contents = is_node_display_contents_effective(self.store, scene, id);
+        resolve_border_shape(self.store, scene, id, is_contents)
+    }
+
+    /// Effective `clip-path` of `id` at `(width, height)`, `None` for `display: contents`.
+    pub(super) fn resolve_clip_shape(&self, id: NodeId, width: f32, height: f32) -> Option<ClipShape> {
+        let scene = self.layout_tree.scene();
+        let is_contents = is_node_display_contents_effective(self.store, scene, id);
+        resolve_clip_shape(self.store, scene, self.frame_hooks, id, is_contents, width, height)
     }
 
     pub(super) fn emit_outline_op(

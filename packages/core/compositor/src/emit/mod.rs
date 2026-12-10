@@ -16,6 +16,8 @@ use nativeview_tables::transform::Transform2D;
 pub(crate) mod helpers;
 mod promote;
 
+pub use promote::{resolve_border_shape, resolve_clip_shape};
+
 use self::helpers::{push_outline_op, push_shadow_op, NodeShape};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{

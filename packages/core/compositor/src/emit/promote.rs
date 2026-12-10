@@ -3,7 +3,8 @@
 
 use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
-use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
+use nativeview_store::NodeStore;
 use nativeview_tables::clip::{ClipShape, ClipShapeRes};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 
@@ -44,9 +45,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         })
     }
 
-    /// Effective clip-path of `id` at border-box size `(width, height)`: a live, finite clip
-    /// override as a rounded inset (sizes and radius clamped to `>= 0`), else the authored
-    /// `clip-path` (`None` for `display: contents`).
+    /// See [`resolve_clip_shape`].
+    #[inline]
     pub(crate) fn resolve_clip_shape(
         &self,
         id: NodeId,
@@ -54,29 +54,57 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         width: f32,
         height: f32,
     ) -> Option<ClipShape> {
-        if is_contents {
-            return None;
-        }
-        if let Some((r, radius)) =
-            self.frame_hooks.resolve_clip_rect(id).and_then(|(r, radius)| r.sanitized_clip(radius))
-        {
-            return Some(ClipShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height));
-        }
-        self.layout_scene
-            .effective_clip_path_res(self.store, id)
-            .and_then(|rid| self.store.resource::<ClipShapeRes>(rid))
-            .map(|v| v.to_owned())
+        resolve_clip_shape(self.store, self.layout_scene, self.frame_hooks, id, is_contents, width, height)
     }
 
-    /// Effective `border-shape` of `id` (`None` for `display: contents` or `BoxShape::None`).
+    /// See [`resolve_border_shape`].
+    #[inline]
     pub(crate) fn resolve_border_shape(&self, id: NodeId, is_contents: bool) -> Option<BoxShape> {
-        if is_contents {
-            return None;
-        }
-        self.layout_scene
-            .effective_border_shape_res(self.store, id)
-            .and_then(|rid| self.store.resource::<BoxShapeRes>(rid))
-            .filter(|v| !v.is_none())
-            .map(|v| v.to_owned())
+        resolve_border_shape(self.store, self.layout_scene, id, is_contents)
     }
+}
+
+/// Effective clip-path of `id` at border-box size `(width, height)`: a live, finite clip
+/// override as a rounded inset (sizes and radius clamped to `>= 0`), else the authored
+/// `clip-path` (`None` for `display: contents`). Shared by the retained scene and the
+/// display-list oracles so both clip identically.
+pub fn resolve_clip_shape<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    id: NodeId,
+    is_contents: bool,
+    width: f32,
+    height: f32,
+) -> Option<ClipShape> {
+    if is_contents {
+        return None;
+    }
+    if let Some((r, radius)) =
+        frame_hooks.resolve_clip_rect(id).and_then(|(r, radius)| r.sanitized_clip(radius))
+    {
+        return Some(ClipShape::inset_rect(r.x, r.y, r.width, r.height, radius, width, height));
+    }
+    layout_scene
+        .effective_clip_path_res(store, id)
+        .and_then(|rid| store.resource::<ClipShapeRes>(rid))
+        .filter(|v| !v.is_none())
+        .map(|v| v.to_owned())
+}
+
+/// Effective `border-shape` of `id` (`None` for `display: contents` or `BoxShape::None`).
+pub fn resolve_border_shape<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    id: NodeId,
+    is_contents: bool,
+) -> Option<BoxShape> {
+    if is_contents {
+        return None;
+    }
+    layout_scene
+        .effective_border_shape_res(store, id)
+        .and_then(|rid| store.resource::<BoxShapeRes>(rid))
+        .filter(|v| !v.is_none())
+        .map(|v| v.to_owned())
 }
