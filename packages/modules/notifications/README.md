@@ -1,6 +1,14 @@
 # `nativeview-notifications`
 
-Cross-platform native OS notifications capability module for Native View Engine.
+Local and remote OS notifications for Native View Engine: scheduling, action buttons, inline
+replies, attachments, channels, badges, deep links, and push on Apple, Android, Web, Windows, and
+Linux.
+
+[Module Docs](https://nativeview.org/docs/modules/notifications) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/notifications)
+
+The module docs cover setup per platform, scheduling, interactive notifications, routing taps
+through `nativeview-router`, remote push, and testing. This README summarizes the API and the
+platform-specific behavior.
 
 ## Platform Backends
 
@@ -10,10 +18,14 @@ Cross-platform native OS notifications capability module for Native View Engine.
 | Linux | Pure C11 GIO D-Bus core (no `libnotify`, no GTK): `org.freedesktop.Notifications` on desktops, the XDG notification portal inside Flatpak/Snap, in-process schedules, launcher badges, and UnifiedPush |
 | Windows 10/11 | Pure C11 core. After `configure_windows_toasts`: WinRT toasts through `ToastNotificationManager` (raw ABI, `combase.dll` loaded at runtime, no Windows App SDK) with action buttons, an inline reply box, a hero image, one-shot schedules, Action Center history, and a COM activator for click/reply events; badges and WNS for packaged (MSIX) apps. Before that, or if WinRT is unavailable: `Shell_NotifyIconW` balloons (one at a time, no actions, no schedules) |
 | Android | `NotificationManager` / `NotificationChannel` / `Notification.Builder` host with `RemoteInput` replies, `AlarmManager` scheduling, and a pluggable push transport (no AndroidX or Firebase dependency; FCM in the optional `android-fcm` library) |
-| Web | Browser `Notification` Web API leaf (`nativeview-notifications-web`) |
+| Web | `nativeview-notifications-web`: Service Worker `showNotification` (actions, images) or `new Notification(...)`, Web Push (VAPID), the Badging API, and schedules that run while the page is open |
+| Flutter | `nativeview_notifications_flutter` plugin over the Apple and Android hosts (iOS, macOS, Android) |
 | Headless / Tests | Deterministic `MemoryNotifications` backend |
 
 ## Quick Start
+
+This runs against the in-memory backend used in tests. In an app, call the same methods on the
+`DirectNotificationsClient` you get from the host (see the module docs).
 
 ```rust
 use nativeview_notifications::{

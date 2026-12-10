@@ -1,0 +1,192 @@
+---
+title: "Installation & First Notification"
+description: "Add nativeview-notifications to your app, set up each platform, get a notifications client in a view! component, check capabilities, request permission, and show a notification."
+order: 1
+---
+
+# Installation & First Notification
+
+## 1. Add the Dependency
+
+Add `nativeview-notifications` to your app crate:
+
+```toml
+[dependencies]
+nativeview-notifications = { workspace = true }
+```
+
+The default `spec` feature contains the request types, the `NotificationsBackend` traits, the `DirectNotificationsClient`, and `MemoryNotifications`. It does not link any OS framework. The OS implementation (`NativeNotifications`) is behind the `native` feature, which only the host process enables:
+
+```toml
+# Host binaries only (for example a custom desktop shell):
+[dependencies]
+nativeview-notifications = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Hot-reloadable app libraries">
+Build your app crate in its own `cargo build -p <your-app>` command. Building it together with a host binary or `--workspace` unifies Cargo features and links the OS notification core into the app library as well.
+</Callout>
+
+## 2. Platform Setup
+
+The Skia desktop, macOS, iOS, GTK, Qt, and Windows shells register the OS notifications host automatically. The other platforms need a few lines of setup:
+
+<Tabs default="apple">
+  <Tab label="iOS & macOS">
+Notifications need an app bundle. Run from `cargo test`, `swift test`, or an unbundled command-line binary, every OS call returns `Unsupported` instead of crashing.
+
+Call `NvApplePushDelegateBridge.install()` (Swift) or `nativeview_notifications::apple_push::install()` (Rust) from `application(_:didFinishLaunchingWithOptions:)`, so a tap that launched the app is kept until your UI is ready to receive it. [Remote Push](/modules/notifications/remote-push) shows the full app delegate.
+  </Tab>
+  <Tab label="Android">
+Create an `AndroidNotificationsHost` (artifact `nativeview-notifications-android`) in your launch Activity and forward its intents, so taps that open the app produce `Clicked` events:
+
+```kotlin
+override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    host = AndroidNotificationsHost(applicationContext, activity = this)
+    host.handleLaunchIntent(intent)
+}
+
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    host.handleLaunchIntent(intent)
+}
+```
+
+The library's manifest already declares `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, and its receivers. To schedule exact alarms on Android 12+, also declare `SCHEDULE_EXACT_ALARM` or `USE_EXACT_ALARM` in your app's manifest.
+  </Tab>
+  <Tab label="Web">
+Add `nativeview-notifications-web` and register its Direct-FFI host with the web runtime:
+
+```rust
+use nativeview_backend_web_runtime::DirectOpsEntry;
+use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
+
+let ops: Vec<Box<dyn DirectOpsEntry>> =
+    vec![Box::new(web_notifications_host_ops(web_notifications()))];
+```
+
+Browsers only allow notifications in a secure context (`https://` or `http://localhost`). For action buttons, images, notifications that outlive the tab, and Web Push, serve the drop-in Service Worker (`nativeview_notifications_web::SERVICE_WORKER_JS`) at `/nv-notifications-sw.js`. Android Chrome only shows notifications through a Service Worker.
+  </Tab>
+  <Tab label="Windows">
+The Windows host starts with tray balloons (one at a time, no actions, no schedules). Call `configure_windows_toasts` once at startup to switch to toasts with actions, inline replies, schedules, and Action Center history. See [Remote Push → Windows](/modules/notifications/remote-push#windows-toasts-and-wns).
+  </Tab>
+  <Tab label="Linux">
+No setup is needed: the host talks to `org.freedesktop.Notifications`, or to the XDG notification portal inside Flatpak and Snap. Launcher badges need an installed `.desktop` file whose name matches your application id.
+  </Tab>
+</Tabs>
+
+## 3. Get a Client
+
+Inside a `view!` component, get the host handle with `use_direct_host()` and create a `DirectNotificationsClient` from it. The client implements `NotificationsBackend` (synchronous calls) and `NotificationsAsyncBackend` (permission and push registration):
+
+```rust
+use std::sync::Arc;
+
+use nativeview_app::DirectHostHandle;
+use nativeview_notifications::DirectNotificationsClient;
+
+pub fn notifications_client(host: &DirectHostHandle) -> Option<DirectNotificationsClient> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` stays valid until the host unbinds.
+    unsafe { DirectNotificationsClient::from_env(env, Arc::clone(host.local_async())) }
+}
+```
+
+The function returns `None` while no host is bound or when the host has no notifications service.
+
+## 4. Check Capabilities & Request Permission
+
+`capabilities()` describes what the current host can do. `check_permission()` reads the current state without prompting; `request_permission` shows the OS prompt when the state is `NotDetermined` and reports the result to a callback:
+
+```rust
+use nativeview_notifications::{
+    DirectNotificationsClient, NotificationPermission, NotificationsAsyncBackend as _,
+    NotificationsBackend as _,
+};
+
+pub fn ensure_permission(client: &DirectNotificationsClient) {
+    if let Ok(caps) = client.capabilities() {
+        println!(
+            "scheduling: {}, inline reply: {}, max actions: {}",
+            caps.supports_scheduling, caps.supports_inline_reply, caps.max_actions
+        );
+    }
+    if client.check_permission() == Ok(NotificationPermission::Granted) {
+        return;
+    }
+    let _ = client.request_permission(Box::new(|result| match result {
+        Ok(NotificationPermission::Granted | NotificationPermission::Provisional) => {}
+        Ok(state) => eprintln!("notifications not allowed: {state:?}"),
+        Err(status) => eprintln!("permission request failed: {status:?}"),
+    }));
+}
+```
+
+`Provisional` is Apple's quiet authorization: notifications are delivered to Notification Center without banners or sounds.
+
+## 5. Show a Notification
+
+Build a `NotificationRequest` with `NotificationRequest::new(id, title)` and pass it to `schedule_or_show`. Without a trigger it is shown immediately:
+
+```rust
+use nativeview_notifications::{
+    DirectNotificationsClient, NotificationRequest, NotificationUrgency, NotificationsBackend as _,
+};
+
+pub fn notify_sync_done(client: &DirectNotificationsClient, files: usize) {
+    let request = NotificationRequest::new("sync-done", "Sync complete")
+        .body(format!("{files} files updated"))
+        .subtitle("Workspace")
+        .tag("sync")
+        .urgency(NotificationUrgency::Normal)
+        .url("myapp://sync/history")
+        .data_entry("files", files.to_string());
+    if let Err(status) = client.schedule_or_show(request) {
+        eprintln!("could not show notification: {status:?}");
+    }
+}
+```
+
+- **`id`** identifies the notification: showing a request with the same id replaces the existing notification, and `cancel_notification(id)` removes it. `cancel_all()` removes every notification of your app.
+- **`tag`** groups related notifications (Apple thread identifier, Android notification group).
+- **`urgency`**: `Low`, `Normal`, or `Critical` (Apple time-sensitive, Android high importance, Windows `urgent` scenario on Windows 11 22H2+).
+- **`silent(true)`** turns the sound off.
+- **`url`** and **`data_entry`** travel with the notification and come back with every tap and reply (see [Deep Links](/modules/notifications/deep-links)).
+
+Requests are validated before they reach the OS. Ids are at most 128 bytes, titles 256, bodies 2048, and a request carries at most 4 actions, 4 attachments, and 16 data entries; an oversized or malformed request fails with `NvModStatus::InvalidArg`. URLs with `javascript:`, `vbscript:`, or `data:` schemes are rejected, and control and bidirectional-override characters are stripped from text.
+
+## 6. Receive Taps, Replies, and Dismissals
+
+Interactions are queued by the host and drained with `poll_events()`. The `clicked` and `dismissed` push events tell you when to drain:
+
+```rust
+use nativeview_app::{DirectHostHandle, use_direct_event};
+use nativeview_notifications::{
+    EVENT_CLICKED, EVENT_DISMISSED, NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationEvent,
+    NotificationsBackend as _,
+};
+
+pub fn use_notification_events(host: &DirectHostHandle) {
+    for event_id in [EVENT_CLICKED, EVENT_DISMISSED] {
+        let host = host.clone();
+        use_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, event_id, move |_payload| {
+            let Some(client) = notifications_client(&host) else { return };
+            for record in client.poll_events().unwrap_or_default() {
+                match NotificationEvent::from(record) {
+                    NotificationEvent::Clicked { id, action_id, url, .. } => {
+                        println!("tapped {id} (action {action_id:?}, url {url:?})");
+                    }
+                    NotificationEvent::Replied { id, reply_text, .. } => {
+                        println!("reply to {id}: {reply_text}");
+                    }
+                    NotificationEvent::Dismissed { id } => println!("dismissed {id}"),
+                    _ => {}
+                }
+            }
+        });
+    }
+}
+```
+
+The queue holds the newest 64 events. Taps that happen before your UI subscribes, including the tap that launched the app, stay in the queue until you drain it. If your app uses `nativeview-router`, let the router drain the queue instead: [Deep Links](/modules/notifications/deep-links) routes taps and passes every event to `on_notification_event`.

@@ -1158,14 +1158,14 @@
         "direct_spec": true,
         "interface_id": "0x0015",
         "leaves": {
-          "android": "verified",
+          "android": "cross-verified",
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
           "linux": "cross-verified",
           "web": "verified",
-          "windows": "verified"
+          "windows": "cross-verified"
         },
         "example_platforms": [
           "android",
@@ -1176,9 +1176,12 @@
           "windows"
         ],
         "disposition": "keep",
-        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & Unicode/Bidi/control-character sanitization, deterministic MemoryNotifications, Swift 6 Apple package (`NativeViewNotificationsApple` in `standard-swift`) and canonical Apple UNUserNotificationCenter core, shared C++20 host adapters (`host_helpers.hpp`, Apple/Linux/Windows Direct-FFI hosts, declarative `direct_host` catalog wired into `macos-shell`, `ios-shell`, `gtk-shell`, `qt-shell`, `windows-shell`, and `skia-shell`), pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core, Win32 Shell_NotifyIconW NIF_INFO core, zero-AndroidX Android NotificationManager/NotificationChannel host + Kotlin `AndroidNotificationsHost`, pure-Dart `nativeview_notifications_dart`, Flutter plugin `nativeview_notifications_flutter` (Darwin + Android Robolectric + Dart), Browser Notification Web API leaf, and standalone desktop Skia, Web, macOS & iOS Simulator SwiftUI, Linux GTK4 + GIO D-Bus, Android, and Flutter showcase examples.",
+        "summary": "Direct-FFI OS notifications capability (NotificationsSpec v2, NOTIFICATIONS_POLICY): immediate and scheduled notifications (delay, timestamp, daily, weekly; repeating), action buttons and inline replies, attachments, Android channels, app badges, foreground presentation policy, and remote push, with every interaction returning action id, reply text, url, data, and is_remote. Leaves: Apple UNUserNotificationCenter core with APNs bridge and the NativeViewNotificationsExtensionApple Notification Service Extension library; zero-AndroidX/zero-Firebase Android host with RemoteInput, NotificationChannel, AlarmManager schedules and a PushTokenProvider seam plus optional android-fcm adapter; browser leaf with Service Worker delivery, Web Push (VAPID), Badging API, and session schedules; raw-ABI WinRT toast engine with COM activator, one-shot schedules, WNS, and Shell_NotifyIconW fallback; pure-C11 GIO Linux core over org.freedesktop.Notifications / XDG portal v2 with in-process schedules, launcher badges, and UnifiedPush; C++ hosts wired into the macOS, iOS, GTK, Qt, Windows, and Skia shells; pure-Dart package and Flutter plugin over wire-encoded channels; deterministic MemoryNotifications; nativeview-router notification deep-link drain; showcases for Skia, Web, macOS/iOS SwiftUI, Linux, Windows, Android, and Flutter; app-developer module docs.",
         "gaps": [
-          "Live bundled macOS/iOS app, live Linux D-Bus desktop daemon, and Android Emulator runtime notification delivery QA remain for target-host verification."
+          "Android v2 host is verified by Robolectric only; live Android Emulator run of taps, replies, scheduling, and reboot restore is pending.",
+          "Windows WinRT toast engine has never run on Windows (MinGW cross-compiles and portable ASan tests only); live MSVC /W4 /WX, COM activation, Action Center, badge, and MSIX WNS QA pending on samuel-pc.",
+          "Linux core is tested against mock D-Bus services only; GNOME/KDE, Flatpak portal v2, launcher badges, and a real UnifiedPush distributor are unverified.",
+          "Live APNs push through the Notification Service Extension on a device or signed Simulator build is unverified; Windows raw WNS messages are not delivered as push_received; event records lack the action foreground flag."
         ]
       },
       {

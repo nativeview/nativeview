@@ -1,0 +1,79 @@
+---
+title: "Scheduling"
+description: "Schedule notifications after a delay, at a timestamp, or daily and weekly at a local time; repeat them; and list or cancel pending notifications on each platform."
+order: 2
+---
+
+# Scheduling
+
+Attach a `NotificationTrigger` to a request with `.trigger(...)` and pass it to `schedule_or_show`. A request without a trigger is shown immediately.
+
+## Triggers
+
+| Constructor | Fires |
+| :--- | :--- |
+| `NotificationTrigger::delay_secs(s)` | Once, `s` seconds from now |
+| `NotificationTrigger::repeating_secs(s)` | Every `s` seconds; `s` must be at least 60 |
+| `NotificationTrigger::at_unix_ms(ms)` | Once, at a UTC timestamp in milliseconds; a timestamp in the past fires right away |
+| `NotificationTrigger::daily(hour, minute, repeats)` | At a local wall-clock time, once or every day |
+| `NotificationTrigger::weekly(weekday, hour, minute, repeats)` | At a local time on an ISO weekday (`1` = Monday … `7` = Sunday), once or every week |
+
+Calendar triggers follow local time, so a daily 08:00 reminder still fires at 08:00 after a daylight saving change. `.with_exact(true)` asks for exact timing where the OS distinguishes exact and inexact alarms (Android); other platforms ignore it.
+
+```rust
+use nativeview_notifications::{
+    DirectNotificationsClient, NotificationRequest, NotificationTrigger, NotificationsBackend as _,
+};
+use nativeview_abi::NvModStatus;
+
+pub fn schedule_reminders(client: &DirectNotificationsClient) -> Result<(), NvModStatus> {
+    // Once, in 15 minutes.
+    client.schedule_or_show(
+        NotificationRequest::new("tea", "Tea is ready")
+            .trigger(NotificationTrigger::delay_secs(15 * 60)),
+    )?;
+    // Every weekday morning at 08:30, as exact as the OS allows.
+    for weekday in 1..=5 {
+        client.schedule_or_show(
+            NotificationRequest::new(format!("standup-{weekday}"), "Stand-up in 30 minutes")
+                .url("myapp://calendar/today")
+                .trigger(NotificationTrigger::weekly(weekday, 8, 30, true).with_exact(true)),
+        )?;
+    }
+    Ok(())
+}
+```
+
+Invalid triggers fail with `InvalidArg`: a delay of 0 or less, a repeating delay under 60 seconds, a repeating timestamp, an hour above 23, a minute above 59, or a weekday outside `1..=7`.
+
+## Listing and Cancelling
+
+- `list_pending()` returns the scheduled notifications that have not fired yet (`PendingNotificationInfo`: `id`, `title`, `channel_id`, `next_fire_unix_ms`, `repeats`). `next_fire_unix_ms` is `None` when the platform does not report it.
+- `list_delivered()` returns the ids of notifications currently shown in the notification center or tray.
+- `cancel_notification(id)` removes a pending or delivered notification; `cancel_all()` removes all of them.
+- Scheduling again with the same `id` replaces the earlier schedule.
+
+```rust
+use nativeview_notifications::{DirectNotificationsClient, NotificationsBackend as _};
+
+pub fn print_schedule(client: &DirectNotificationsClient) {
+    for pending in client.list_pending().unwrap_or_default() {
+        println!(
+            "{} — next at {:?}, repeats: {}",
+            pending.id, pending.next_fire_unix_ms, pending.repeats
+        );
+    }
+}
+```
+
+## Platform Behavior
+
+Check `capabilities().supports_scheduling` and `supports_repeating_schedule` before offering scheduling in your UI.
+
+| Platform | Where schedules live | Notes |
+| :--- | :--- | :--- |
+| iOS / macOS | `UNUserNotificationCenter` | Delays map to `UNTimeIntervalNotificationTrigger`, timestamps and calendar triggers to `UNCalendarNotificationTrigger`. Schedules survive app exit and reboot. |
+| Android | `AlarmManager`, stored in the app's files directory | Schedules are restored after reboot and app updates. `exact = true` uses an exact alarm only when the app may schedule one (`SCHEDULE_EXACT_ALARM` granted, or `USE_EXACT_ALARM`); otherwise the OS may delay the alarm. |
+| Web | Page timers | Schedules fire only while the page is open, and background tabs may delay them. `list_pending` lists the schedules armed in the current page. |
+| Windows | Toast scheduler | One-shot only: `DelaySeconds`, `UnixTimestampMs`, and the next occurrence of a calendar trigger. `repeats: true` returns `Unsupported`. Not available in balloon mode (before `configure_windows_toasts`). |
+| Linux | The running process | All trigger kinds, one-shot and repeating, fire on the notification thread while the app runs. Schedules are lost when the process exits: schedule again at startup. |

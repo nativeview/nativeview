@@ -1,0 +1,106 @@
+---
+title: "Deep Links"
+description: "Open the matching nativeview-router route when a notification is tapped, including taps that launched the app, and observe replies, action buttons, and dismissals with on_notification_event."
+order: 4
+---
+
+# Deep Links
+
+A notification's `url` is returned with every tap and reply. When your app uses `nativeview-router`, `RouterProvider` and `Tabs` can drain the notification event queue for you and navigate to the route the URL matches.
+
+## 1. Attach a URL
+
+Use any URL your `DeepLinkConfig` accepts: a custom scheme (`myapp://app/chats/7`), a universal link (`https://example.com/chats/7`), or a path (`/chats/7`). Add `data` entries for anything the route does not encode:
+
+```rust
+use nativeview_notifications::{NotificationAction, NotificationRequest};
+
+let request = NotificationRequest::new("chat-7", "Ada")
+    .body("Are we still on for 3pm?")
+    .url("myapp://app/chats/7")
+    .data_entry("message_id", "981")
+    .action(NotificationAction::text_input("reply", "Reply", "Message"));
+```
+
+## 2. Enable Deep Links on the Router
+
+`.with_deep_links(config)` routes notification taps as well as URLs opened through the linking module. Both are matched against the same `DeepLinkConfig`:
+
+```rust
+use nativeview_router::view_ui::prelude::*;
+use nativeview_view::Text;
+
+define_routes! {
+    pub enum AppRoute {
+        #[route("/")]
+        Inbox,
+        #[route("/chats/:id")]
+        Chat { id: u64 },
+    }
+}
+
+pub fn app_root() -> RouterProvider<AppRoute> {
+    let links = DeepLinkConfig::new()
+        .with_scheme("myapp")
+        .with_scheme_host("app")
+        .with_universal_host("example.com");
+    RouterProvider::new(AppRoute::Inbox, |route: &AppRoute| match route {
+        AppRoute::Inbox => Text("Inbox"),
+        AppRoute::Chat { id } => Text(format!("Chat {id}")),
+    })
+    .with_deep_links(links)
+}
+```
+
+`Tabs` has the same builder methods; it opens the route on the active tab's stack.
+
+The router drains the queue when it mounts, whenever a host binds, and on every `clicked` event. A tap that launched the app is waiting in the queue when the router first mounts, so it opens its route once the UI is up. Each queued tap navigates exactly once, also when the router is remounted. Events without a `url`, and URLs the config rejects or no route matches, do not navigate.
+
+## 3. Observe Replies, Actions, and Dismissals
+
+Draining consumes every queued event, including replies and dismissals. Use `.on_notification_event(...)` to see each one before the router acts on it. The hook receives a `NotificationDeepLinkMatch<R>` with the raw `event` (`kind`, `id`, `action_id`, `action_index`, `reply_text`, `url`, `data`, `is_remote`) and the matched `link`, if any. Return `false` to stay on the current screen:
+
+```rust
+use nativeview_router::view_ui::prelude::*;
+
+pub fn handle_notification(tap: &NotificationDeepLinkMatch<AppRoute>) -> bool {
+    let event = &tap.event;
+    match (event.kind, event.action_id.as_deref()) {
+        (NotificationEventKind::Replied, _) => {
+            if let Some(text) = &event.reply_text {
+                send_reply(&event.id, text);
+            }
+            false // replied from the notification: don't open the chat
+        }
+        (NotificationEventKind::Clicked, Some("mark-read")) => {
+            mark_read(&event.id);
+            false
+        }
+        _ => true, // body taps and other buttons open `tap.link`
+    }
+}
+```
+
+Register it on the router from step 2:
+
+```rust
+pub fn app_root_with_hook() -> RouterProvider<AppRoute> {
+    app_root().on_notification_event(handle_notification)
+}
+```
+
+With a hook installed, the router also drains on `dismissed`, so dismissals reach the hook too.
+
+If your app reads `poll_events()` itself, call `.notification_deep_links(false)` so the router leaves the queue alone; URL deep links from the linking module keep working.
+
+## Remote Notifications
+
+Taps on notifications that came from a push message have `is_remote = true`. The URL comes from the push payload:
+
+- **APNs**: `nv_url` or `url` at the top level of the payload.
+- **FCM**: the `url` data entry, or else the notification's `link`.
+- **Web Push**: the payload's `url` field.
+
+## Without the Router Components
+
+`drain_notification_routes::<R>(&config, host, slots, on_event)` performs one drain and calls `on_event` with a `NotificationDeepLinkMatch<R>` per event; `match_notification_event::<R>(&config, &event)` matches a single event. Both are in `nativeview_router::prelude`.

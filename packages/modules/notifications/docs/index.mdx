@@ -1,0 +1,74 @@
+---
+title: "Notifications (nativeview-notifications)"
+description: "Local and remote OS notifications for Native View Engine: scheduling, action buttons, inline replies, attachments, channels, badges, deep links, and push on Apple, Android, Web, Windows, and Linux."
+order: 0
+---
+
+# Notifications (`nativeview-notifications`)
+
+`nativeview-notifications` shows and schedules notifications through each operating system's notification service and reports taps, action buttons, inline replies, and dismissals back to your app. The same Rust API (`NotificationsBackend` / `NotificationsAsyncBackend`) is implemented on iOS, macOS, Android, Web, Windows, and Linux, with Swift, Kotlin/Java, C++, and Dart/Flutter hosts for apps that are not written in Rust.
+
+## What You Can Build
+
+- **Local notifications** with a title, body, subtitle, thread tag, urgency, sound on/off, and a badge number (`NotificationRequest`).
+- **Scheduled notifications**: after a delay, at a timestamp, or daily/weekly at a local time, one-shot or repeating (`NotificationTrigger`).
+- **Interactive notifications**: up to 4 action buttons and inline text replies (`NotificationAction`), with the action id, reply text, `url`, and `data` returned to the app.
+- **Rich content**: image, audio, and video attachments (`NotificationAttachment`), Android notification channels (`NotificationChannelSpec`), app icon badges, and a foreground presentation policy.
+- **Deep links**: a notification `url` opens the matching route through `nativeview-router`, including taps that launched the app.
+- **Remote push**: APNs, Firebase Cloud Messaging (optional library), Web Push, WNS, and UnifiedPush, plus an iOS Notification Service Extension library for downloading media and rewriting payloads.
+- **Tests without OS prompts** using the in-memory `MemoryNotifications` backend.
+
+## Platform Support
+
+Every feature can be probed at runtime with `capabilities()`. Calls a platform cannot honor return `NvModStatus::Unsupported` rather than silently doing nothing.
+
+| Feature | iOS / macOS | Android | Web | Windows | Linux |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Show notifications | `UNUserNotificationCenter` | `NotificationManager` | Service Worker or `Notification` | WinRT toasts after `configure_windows_toasts`; tray balloons before | `org.freedesktop.Notifications` or XDG portal |
+| Scheduling | Yes, kept by the OS | Yes, `AlarmManager`, survives reboot | While the page is open | One-shot only, kept by the OS | While the process runs |
+| Repeating schedules | Yes | Yes | Yes, while the page is open | No | Yes, while the process runs |
+| Action buttons | Yes | Yes | With a Service Worker (2 in Chrome) | Yes, toasts with an activator CLSID | Yes, if the server supports actions |
+| Inline reply | Yes | Yes (`RemoteInput`) | No | Yes | No (shown as a button) |
+| Channels | No | Yes (API 26+) | No | No | No |
+| Attachments | Local `file://` image, audio, video | First `file://` / `asset://` image | First `https://` image (Service Worker) | First local `file:///C:/…` image | First `file://` image |
+| App badge | Yes | `Notification.number` | Badging API (installed web apps) | Packaged (MSIX) apps only | Launcher entry with a `.desktop` file |
+| Foreground policy | Yes | Yes | While the page is visible | No | No |
+| Remote push | APNs | `PushTokenProvider` (FCM library available) | Web Push (VAPID) | WNS, packaged apps only | UnifiedPush, when a distributor runs |
+| Silent push | Yes (`content-available`) | Yes (data-only messages) | No | No | Messages reach the running app; nothing is shown |
+
+**Flutter** apps use the `nativeview_notifications_flutter` plugin, which runs the Apple and Android hosts above on iOS, macOS, and Android. On Flutter Web, Windows, and Linux the plugin reports every operation as unsupported.
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & First Notification"
+    href="/modules/notifications/getting-started"
+    description="Add the crate, get a client in a view! component, check capabilities, request permission, and show a notification."
+  />
+  <Card
+    title="Scheduling"
+    href="/modules/notifications/scheduling"
+    description="Delay, timestamp, daily, and weekly triggers, repeating schedules, and listing or cancelling pending notifications."
+  />
+  <Card
+    title="Actions, Replies & Content"
+    href="/modules/notifications/actions-and-content"
+    description="Action buttons, inline replies, attachments, channels, badges, foreground presentation, and handling interaction events."
+  />
+  <Card
+    title="Deep Links"
+    href="/modules/notifications/deep-links"
+    description="Route notification taps, including cold launches, through nativeview-router with with_deep_links and on_notification_event."
+  />
+  <Card
+    title="Remote Push"
+    href="/modules/notifications/remote-push"
+    description="Register for APNs, FCM, Web Push, WNS, and UnifiedPush, and add an iOS Notification Service Extension."
+  />
+  <Card
+    title="Testing"
+    href="/modules/notifications/testing"
+    description="Drive notification flows in unit and UI tests with MemoryNotifications: simulated taps, replies, dismissals, and pushes."
+  />
+</Cards>

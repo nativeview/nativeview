@@ -1,0 +1,244 @@
+---
+title: "Remote Push"
+description: "Register devices for APNs, Firebase Cloud Messaging, Web Push, WNS, and UnifiedPush, receive push messages and token changes, and process rich pushes in an iOS Notification Service Extension."
+order: 5
+---
+
+# Remote Push
+
+`register_push` registers the device with the platform's push service and returns a `PushRegistration`. Send its `token` to your server, which delivers messages through the same service. Check `capabilities().supports_remote_push` and `push_transport` first: a host without a configured transport reports `PushTransportKind::None` and `register_push` fails with `Unsupported`.
+
+| Platform | Transport (`PushTransportKind`) | `token` contains |
+| :--- | :--- | :--- |
+| iOS / macOS | `Apns` | Device token, lowercase hex; `sandbox` is `true` for development builds |
+| Android | `Fcm`, `UnifiedPush`, or `Custom` (your `PushTokenProvider`) | Token or endpoint from the provider |
+| Web | `WebPush` | Push endpoint URL, plus `web_push_p256dh` and `web_push_auth` keys |
+| Windows | `Wns` (packaged apps) | WNS channel URI |
+| Linux | `UnifiedPush` | Endpoint URL from the distributor |
+
+## Register and Receive
+
+```rust
+use nativeview_notifications::{
+    DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig,
+};
+
+pub fn register_for_push(client: &DirectNotificationsClient) {
+    let config = PushRegisterConfig {
+        vapid_public_key: None,     // Web Push only
+        service_worker_path: None,  // Web Push only
+        request_provisional: false, // Apple only: quiet provisional authorization
+    };
+    let _ = client.register_push(config, Box::new(|result| match result {
+        Ok(registration) => upload_token(registration.transport, &registration.token),
+        Err(status) => eprintln!("push registration failed: {status:?}"),
+    }));
+}
+```
+
+On Apple platforms and the Web, `register_push` also asks for notification permission when it has not been decided yet. `current_push_registration()` returns the cached registration and `unregister_push(callback)` removes it.
+
+Tokens can rotate. Subscribe to `EVENT_PUSH_TOKEN_CHANGED`, a retained event that is delivered immediately when you subscribe after a token already arrived, and to `EVENT_PUSH_RECEIVED` for incoming messages:
+
+```rust
+use nativeview_app::{DirectHostHandle, use_direct_event};
+use nativeview_notifications::{
+    EVENT_PUSH_RECEIVED, EVENT_PUSH_TOKEN_CHANGED, NV_MOD_NOTIFICATIONS_SERVICE_ID,
+    NotificationEvent, NotificationsBackend as _,
+};
+
+pub fn use_push_events(host: &DirectHostHandle) {
+    use_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, EVENT_PUSH_TOKEN_CHANGED, |payload| {
+        if let Some(NotificationEvent::PushTokenChanged(registration)) =
+            NotificationEvent::read_direct(EVENT_PUSH_TOKEN_CHANGED, payload)
+        {
+            upload_token(registration.transport, &registration.token);
+        }
+    });
+    let host = host.clone();
+    use_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, EVENT_PUSH_RECEIVED, move |_payload| {
+        let Some(client) = notifications_client(&host) else { return };
+        for message in client.poll_push_messages().unwrap_or_default() {
+            println!("push {}: {:?} (silent: {})", message.id, message.title, message.silent);
+        }
+    });
+}
+```
+
+A `PushMessageRecord` has `id`, `title`, `body`, `url`, `silent`, `data`, and `received_unix_ms`. Messages are queued like interaction events (newest 64), so drain them with `poll_push_messages()`. Taps on notifications created from a push arrive through `poll_events()` with `is_remote = true` (see [Deep Links](/modules/notifications/deep-links#remote-notifications)).
+
+## Apple (APNs)
+
+**Project setup**: enable the Push Notifications capability (the `aps-environment` entitlement, signed with a provisioning profile) and add `remote-notification` to `UIBackgroundModes` if you send background pushes.
+
+APNs delivers the device token and background pushes to the application delegate. Forward those callbacks to `NvApplePushDelegateBridge` (SwiftPM product `NativeViewNotificationsApple`):
+
+```swift
+import NativeViewNotificationsApple
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Keeps a tap that launched the app until a host is ready to receive it.
+        NvApplePushDelegateBridge.install()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NvApplePushDelegateBridge.didRegisterForRemoteNotifications(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NvApplePushDelegateBridge.didFailToRegisterForRemoteNotifications(error: error)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        completionHandler(NvApplePushDelegateBridge.didReceiveRemoteNotification(userInfo) ? .newData : .noData)
+    }
+}
+```
+
+In SwiftUI, attach it with `@UIApplicationDelegateAdaptor(AppDelegate.self)`. Apps that host the Rust `NativeNotifications` backend can forward the same callbacks to `nativeview_notifications::apple_push` (`install`, `did_register`, `did_fail`, `did_receive`) instead; either side reaches every notifications host in the process.
+
+**Payloads**:
+
+- `"content-available": 1` produces `push_received`, with `silent = true` when the payload has no alert. Alert pushes received while the app is in the foreground also produce `push_received`.
+- `data` comes from an `nv_data` object or, if absent, from the payload's other top-level string and number values (`aps`, `id`, `url`, and `nv_*` keys excluded). `url` comes from `nv_url` or `url`.
+
+**Errors**: without an app delegate that can receive the token, `register_push` fails with `Unsupported` instead of waiting; without an answer from APNs it fails with `IoError` after 30 seconds. `capabilities()` reports `push_transport: Apns` only in a bundled app whose delegate can receive the token.
+
+## iOS Notification Service Extension
+
+A Notification Service Extension (`.appex`) runs for each push with `"mutable-content": 1` before it is shown. The `NativeViewNotificationsExtensionApple` product implements one. It depends only on Foundation and UserNotifications (no NativeView runtime, no UIKit or SwiftUI), which keeps the extension small enough for iOS's memory limit for service extensions.
+
+1. Add a Notification Service Extension target to your Xcode project and link `NativeViewNotificationsExtensionApple`.
+2. Give the app and the extension the same App Group (`com.apple.security.application-groups`).
+3. Make the extension's principal class a subclass of `NvNotificationServiceHandler`:
+
+```swift
+import NativeViewNotificationsExtensionApple
+
+final class NotificationService: NvNotificationServiceHandler, @unchecked Sendable {
+    override var appGroupIdentifier: String? { "group.com.example.app" }
+    override var incrementsUnreadBadge: Bool { true }
+}
+```
+
+For each push the handler:
+
+1. Runs the optional `mutator` (an `NvNotificationPayloadMutator`), for example to decrypt or localize the content. If it throws, the original content is delivered.
+2. Records an `NvNotificationReceipt` in the App Group store (the newest 64 are kept) and, with `incrementsUnreadBadge`, sets the badge from a shared unread counter.
+3. Downloads the media named by `nv_attachment_url`, `attachment_url`, or `image_url` (top level or inside `nv_data`) and attaches it.
+
+Downloads accept only `https://` URLs on public hosts, on the first request and on each of at most 5 redirects: `localhost`, `*.local`, `*.internal`, loopback, private, and link-local addresses are refused. Host names are not resolved, so a public name that points at a private address is not caught. The response needs a 2xx status and a `Content-Type` matching the file's actual format (JPEG, PNG, GIF, MP3, WAV, AIFF, MP4/M4A audio, MP4, QuickTime, or MPEG video). The body is streamed to a temporary file and aborted above `maxAttachmentBytes` (10 MB by default; Apple's per-type limits also apply). Override `mutator`, `maxAttachmentBytes`, or `downloadConfiguration` to change these defaults.
+
+When iOS calls `serviceExtensionTimeWillExpire()`, the download is cancelled and the content as of the last completed step is delivered.
+
+The app reads what the extension recorded with `NvNotificationAppGroupStore(suiteName:)`:
+
+```swift
+import NativeViewNotificationsExtensionApple
+
+if let store = NvNotificationAppGroupStore(suiteName: "group.com.example.app") {
+    for receipt in store.drainReceipts() {
+        print(receipt.id, receipt.title, receipt.receivedUnixMs)
+    }
+    store.setUnreadCount(0)
+}
+```
+
+With the App Group entitlement the store is a file in the group container that both processes update under a file lock. Without a group container it falls back to `UserDefaults(suiteName:)`, which is not shared between the app and the extension.
+
+`xcrun simctl push` does not run service extensions; test them with a real APNs push on a device or a signed Simulator build.
+
+## Android
+
+The `nativeview-notifications-android` library has no Firebase or Google Play Services dependency. Remote push goes through a `PushTokenProvider` that you install once per process with `NativeNotificationsHost.setPushTokenProvider(provider)`.
+
+**Firebase Cloud Messaging**: add `nativeview-notifications-android-fcm` (which brings in `firebase-messaging`), set up Firebase for your app as usual (`google-services.json`), and install the provider in `Application.onCreate`:
+
+```kotlin
+import io.github.nativeview.notifications.fcm.FcmPushTokenProvider
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        FcmPushTokenProvider.install()
+    }
+}
+```
+
+The library's manifest registers `NvFirebaseMessagingService`, which forwards new tokens and messages. A message with a `notification` payload that arrives while the app is in the foreground is shown through the notifications host, and its taps carry `is_remote = true`. Data-only messages are delivered as silent `push_received`. When the app is in the background, Firebase shows `notification` messages itself, and taps on those are not reported as events.
+
+**Other transports** (UnifiedPush, your own service): implement `PushTokenProvider` (`getTransportKind`, `registerToken`, `unregisterToken`), install it with `setPushTokenProvider`, and report changes with `NativeNotificationsHost.onPushTokenRefreshed(context, transport, token)` and messages with `NativeNotificationsHost.onRemotePushReceived(context, id, title, body, url, silent, data, receivedUnixMs)`. A non-silent message with a title is also shown as a notification.
+
+## Web Push
+
+Web Push needs a Service Worker and your server's VAPID public key (base64url, 65-byte uncompressed P-256 point). `PushRegisterConfig::web_push(key)` fills in the default worker path `/nv-notifications-sw.js`:
+
+```rust
+use nativeview_notifications::{DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig};
+
+pub fn register_web_push(client: &DirectNotificationsClient, vapid_public_key: &str) {
+    let _ = client.register_push(
+        PushRegisterConfig::web_push(vapid_public_key),
+        Box::new(|result| {
+            if let Ok(reg) = result {
+                // Your server encrypts messages for this subscription with these values.
+                upload_subscription(&reg.token, reg.web_push_p256dh.as_deref(), reg.web_push_auth.as_deref());
+            }
+        }),
+    );
+}
+```
+
+Serve `nativeview_notifications_web::SERVICE_WORKER_JS` at that path, or add `importScripts('/nv-notifications-sw.js')` to an existing worker. `register_push` asks for permission if needed, registers the worker (or reuses the page's registration), and subscribes with `userVisibleOnly: true`. Subscribing again with the same key reuses the subscription.
+
+Push payloads are JSON: `{ "id", "title", "body", "url", "silent", "data", "actions", "image", "icon", "badge" }`. `data` is an object of strings or a `[{ "key", "value" }]` list, `actions` is `[{ "id", "label" }]`, and `image` / `icon` must be `https:` or same-origin URLs. A plain-text payload becomes the body. Every payload reaches open pages as `push_received`; a payload with a `title` that is not `silent` is also shown.
+
+Limitations: browsers require a visible notification for every push, so silent push is not available (`supports_silent_push` is `false`), and the page only learns about a rotated subscription while it is open. Clicking a notification focuses an open window of your app or opens its `url` (same-origin `http(s)` URLs only); the worker holds the click for 30 seconds so the page it opened still receives `clicked`.
+
+## Windows: Toasts and WNS
+
+The Windows host starts in balloon mode, which works in any executable but supports no actions or schedules. Call `configure_windows_toasts` once at startup on the `NativeNotifications` instance your host owns:
+
+```rust
+use nativeview_notifications::{NativeNotifications, NotificationsBackend as _, WindowsToastConfig};
+
+let notifications = NativeNotifications::new();
+notifications.configure_windows_toasts(&WindowsToastConfig {
+    aumid: "Acme.Mail".into(),
+    display_name: "Acme Mail".into(),
+    icon_path: String::new(),
+    // A GUID your app owns; Windows activates it for clicks, buttons, and replies.
+    activator_clsid: "{5B0D3C8E-3F0A-4D7B-9E21-6C4A1B7F2D90}".into(),
+})?;
+assert!(notifications.capabilities()?.supports_action_buttons);
+```
+
+For unpackaged apps this writes `HKCU\Software\Classes\AppUserModelId\<aumid>` and `HKCU\Software\Classes\CLSID\<clsid>\LocalServer32`, so a toast clicked in Action Center after the app exited relaunches it with `-Embedding`. No Start Menu shortcut is created. `unregister_windows_toasts(Some(&config))` deletes both keys, also from an uninstaller that never configured toasts. Packaged (MSIX) apps use their package identity; set `activator_clsid` to the manifest's `ToastNotificationActivation` CLSID. C++ hosts call `WindowsNotificationsHost::configureToasts` with the same values.
+
+`url` and `data` travel in the toast's activation arguments, so they come back with every click, including after a relaunch. These arguments are limited to 5 KiB: when they would not fit, buttons carry only the notification and action ids (body clicks keep `url` and `data`), and a request that does not fit even then fails with `InvalidArg`.
+
+**WNS** requires package identity. In a packaged app `register_push` returns the WNS channel URI in `token` (`PushTransportKind::Wns`); unpackaged apps report `Unsupported`. Toasts your server sends through WNS are shown by Windows; the module does not deliver raw WNS messages to the app as `push_received`.
+
+## Linux: UnifiedPush
+
+When a UnifiedPush distributor (for example ntfy or KUnifiedPush) is running on the session bus, `register_push` returns its endpoint URL (`PushTransportKind::UnifiedPush`). `vapid_public_key` is passed to the distributor. The registration is stored under `$XDG_DATA_HOME/nativeview/unifiedpush/<app-id>.state`, and the same endpoint is reused after a restart.
+
+Messages arrive as `push_received` while the app runs and has called `register_push`, so call it at every startup. UTF-8 payloads arrive as `body`; binary payloads (such as RFC 8291 encrypted messages) are base64-encoded with a `data` entry `encoding=base64`, and decrypting them is up to the app. Nothing is shown automatically. Without a distributor, push calls return `Unsupported`.
+
+## Flutter
+
+`FlutterNotificationsAdapter.registerPushAsync(pushRegisterConfig(...))` registers through the same Apple and Android hosts; `pushTokenChanged` and `pushReceived` are streams on the adapter.
+
+- **iOS**: the plugin receives the app delegate's APNs callbacks itself; no forwarding code is needed.
+- **Android**: the plugin forwards launch intents itself. Install a `PushTokenProvider` (for example `FcmPushTokenProvider.install()`) as for native Android apps.
+- **macOS**: Flutter does not pass the APNs device token to plugins. Forward `didRegisterForRemoteNotificationsWithDeviceToken` from your `AppDelegate` to `nv_notifications_apple_push_did_register`.

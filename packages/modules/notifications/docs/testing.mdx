@@ -1,0 +1,111 @@
+---
+title: "Testing"
+description: "Test notification flows without OS prompts using MemoryNotifications: inspect what was shown, fire schedules, and simulate taps, replies, dismissals, remote taps, token changes, and push messages."
+order: 6
+---
+
+# Testing
+
+`MemoryNotifications` implements the same `NotificationsBackend` and `NotificationsAsyncBackend` traits as the OS hosts, validates requests with the same rules, and keeps everything in memory. Use it in unit tests, UI tests, and CI, where no notification permission prompt can be answered.
+
+## Set Up
+
+```rust
+use nativeview_notifications::{MemoryNotifications, NotificationPermission};
+
+let mem = MemoryNotifications::with_permission(NotificationPermission::Granted);
+```
+
+`MemoryNotifications::new()` starts at `NotDetermined`; `request_permission` then answers `Granted` unless you choose another result with `set_request_permission_result(Some(...))`. `set_capabilities(...)` makes it report a specific platform's capabilities, and `set_next_push_registration(...)` sets what `register_push` returns.
+
+## Inspect What the App Did
+
+| Method | Returns |
+| :--- | :--- |
+| `active_notifications()` | Notifications currently shown |
+| `pending_notifications()` | Scheduled notifications that have not fired |
+| `delivered_history()` | Every notification shown so far, in order |
+| `cancelled_ids()` / `cancel_all_count()` | Cancellation calls |
+| `channels()` | Channels created with `upsert_channel` |
+| `badge_count()` | The last badge count |
+| `foreground_presentation()` | The last foreground policy |
+
+`simulate_fire_pending(id)` fires a scheduled notification (a repeating one stays pending) and returns `false` if no schedule has that id.
+
+## Simulate the User
+
+`simulate_click(id, action_index)`, `simulate_reply(id, action_index, text)`, and `simulate_dismiss(id)` act on a shown notification. They queue the same `NotificationEventRecord` an OS host would, carrying the notification's `url`, `data`, and action id:
+
+```rust
+use nativeview_notifications::{
+    MemoryNotifications, NotificationAction, NotificationEvent, NotificationPermission,
+    NotificationRequest, NotificationsBackend as _,
+};
+
+let mem = MemoryNotifications::with_permission(NotificationPermission::Granted);
+mem.schedule_or_show(
+    NotificationRequest::new("chat-7", "Ada")
+        .url("myapp://app/chats/7")
+        .action(NotificationAction::text_input("reply", "Reply", "Message")),
+)
+.unwrap();
+
+mem.simulate_reply("chat-7", 0, "On my way").unwrap();
+
+let events: Vec<NotificationEvent> =
+    mem.poll_events().unwrap().into_iter().map(NotificationEvent::from).collect();
+assert!(matches!(
+    &events[..],
+    [NotificationEvent::Replied { id, action_id: Some(action), reply_text, url: Some(url), .. }]
+        if id == "chat-7" && action == "reply" && reply_text == "On my way" && url == "myapp://app/chats/7"
+));
+```
+
+`simulate_event(record)` queues any record you build yourself, for example a tap on a remote notification (`is_remote: true`) or a tap that should be waiting when your UI first mounts.
+
+For remote push, `simulate_push_received(message)` queues a `PushMessageRecord` for `poll_push_messages()`, and `simulate_push_token_rotation(registration)` changes the cached registration. Both also emit the matching push event when an event sink is set with `set_event_sink`.
+
+## Test Routing
+
+To test that a notification tap opens the right screen, give the router a `ServiceSlots` that holds the memory backend. The router drains the queue when it mounts:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_host_services::ServiceSlots;
+use nativeview_notifications::{
+    MemoryNotifications, NotificationPermission, NotificationRequest, NotificationsBackend as _,
+    NotificationsService,
+};
+use nativeview_router::view_ui::prelude::*;
+use nativeview_view::ReactiveSurface;
+
+#[test]
+fn tapping_a_message_opens_the_chat() {
+    let mem = Arc::new(MemoryNotifications::with_permission(NotificationPermission::Granted));
+    mem.schedule_or_show(NotificationRequest::new("chat-7", "Ada").url("myapp://app/chats/7"))
+        .unwrap();
+    mem.simulate_click("chat-7", None).unwrap();
+
+    let slots = Arc::new(
+        ServiceSlots::builder()
+            .set_value(NotificationsService::new(Arc::clone(&mem)))
+            .build(),
+    );
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        app_root().with_service_slots(Arc::clone(&slots))
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    assert!(mem.poll_events().unwrap().is_empty()); // the router consumed the tap
+}
+```
+
+`app_root()` is the `RouterProvider` from [Deep Links](/modules/notifications/deep-links). Read the current route inside the render closure (or with `use_route()`) to assert where the tap navigated.
+
+## Platform Test Doubles
+
+- **Web**: on non-`wasm32` targets, `nativeview_notifications_web::WebNotifications` is `MemoryNotifications`, so code written against the browser host runs in native tests.
+- **Dart / Flutter**: `MemoryNotificationsHost` (`package:nativeview_notifications_dart/nativeview_notifications_dart.dart`) and `InMemoryNotificationsChannel` (`package:nativeview_notifications_flutter/testing.dart`) stand in for the native plugin.
+- **Swift**: outside an app bundle (`swift test`), `AppleNotificationsHost.isBundled` is `false` and OS calls return `unsupported` instead of touching `UNUserNotificationCenter`.

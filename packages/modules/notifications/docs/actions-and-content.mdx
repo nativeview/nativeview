@@ -1,0 +1,121 @@
+---
+title: "Actions, Replies & Content"
+description: "Add action buttons and inline text replies, attach images, audio, and video, use Android notification channels, set the app badge, and control how notifications appear while your app is in the foreground."
+order: 3
+---
+
+# Actions, Replies & Content
+
+## Action Buttons and Inline Replies
+
+A request carries up to 4 `NotificationAction`s. The host renders at most `capabilities().max_actions` of them (Chrome shows 2; Windows and Linux render none in modes without action support).
+
+| Constructor | Behavior |
+| :--- | :--- |
+| `NotificationAction::button(id, label)` | Opens the app when pressed (`foreground = true`) |
+| `NotificationAction::background_button(id, label)` | Reports the press without opening the app |
+| `NotificationAction::destructive_button(id, label)` | Shown in the destructive style where available (red on Apple) |
+| `NotificationAction::text_input(id, label, placeholder)` | Inline text reply, handled without opening the app; the submit button reads "Send" |
+
+Adjust them with `.foreground(bool)`, `.destructive(bool)`, `.input_placeholder(text)`, and `.with_submit_label(text)`:
+
+```rust
+use nativeview_notifications::{NotificationAction, NotificationRequest};
+
+pub fn message_notification(thread_id: u64, sender: &str, text: &str) -> NotificationRequest {
+    NotificationRequest::new(format!("message-{thread_id}"), sender)
+        .body(text)
+        .tag(format!("thread-{thread_id}"))
+        .url(format!("myapp://chats/{thread_id}"))
+        .data_entry("thread", thread_id.to_string())
+        .action(
+            NotificationAction::text_input("reply", "Reply", "Write a message")
+                .with_submit_label("Send"),
+        )
+        .action(NotificationAction::background_button("mark-read", "Mark as read"))
+        .action(NotificationAction::destructive_button("mute", "Mute"))
+}
+```
+
+When the user presses a button, the app receives `NotificationEvent::Clicked` with `action_id` and `action_index` set; a body tap has both set to `None`. An inline reply arrives as `NotificationEvent::Replied` with `reply_text` (at most 1024 bytes, control characters removed). Both carry the notification's `url`, `data`, and `is_remote`. Event records do not say whether the action was a foreground or background action; tell them apart by `action_id`.
+
+Platform differences:
+
+- **Android**: `foreground = true` actions and body taps open the launch Activity; background actions, replies (`RemoteInput`), and dismissals are handled by a broadcast receiver without opening the app.
+- **Web**: action buttons need an active Service Worker. Background actions report the click without focusing or opening a window. Inline replies are not available.
+- **Windows**: buttons and replies need toast mode with an `activator_clsid` (see [Remote Push → Windows](/modules/notifications/remote-push#windows-toasts-and-wns)). All `TextInput` actions of one toast share a single reply box.
+- **Linux**: buttons are shown when the notification server supports actions. `TextInput` actions are shown as plain buttons (`supports_inline_reply` is `false`).
+
+## Attachments
+
+`NotificationAttachment::image(uri)`, `::audio(uri)`, and `::video(uri)` accept `file://`, `asset://`, and `https://` URIs; `.with_mime_type("image/png")` adds a type hint. A request carries up to 4 attachments; how many are shown is reported by `capabilities().max_attachments`.
+
+```rust
+use nativeview_notifications::{NotificationAttachment, NotificationRequest};
+
+pub fn photo_notification(path: &str) -> NotificationRequest {
+    NotificationRequest::new("photo-ready", "Your photo is ready")
+        .attachment(NotificationAttachment::image(format!("file://{path}")).with_mime_type("image/jpeg"))
+}
+```
+
+| Platform | What is shown |
+| :--- | :--- |
+| iOS / macOS | Local `file://` images (up to 10 MB), audio (5 MB), and video (50 MB). The file is copied, so your original stays in place. Symbolic links and `..` path components are rejected. For images from a server, use the [Notification Service Extension](/modules/notifications/remote-push#ios-notification-service-extension). |
+| Android | The first `file://` or `asset://` image, as a large picture. `file://` paths must be inside the app's own storage (`filesDir`, `cacheDir`, `noBackupFilesDir`, or the external files/cache directories). Large images are downsampled. `https://` attachments are not downloaded. |
+| Web | The first `https://` image, when a Service Worker shows the notification. `file://` and `asset://` attachments are skipped. |
+| Windows | The first image with a local-drive URI (`file:///C:/...`), as the toast's hero image. Network paths are ignored. |
+| Linux | The first `file://` image. `asset://` and `https://` attachments are ignored. |
+
+## Channels (Android)
+
+Android 8 (API 26) and later group notifications into channels that the user can configure in system settings. Create a channel with `upsert_channel` and post to it with `.channel_id(...)`:
+
+```rust
+use nativeview_notifications::{
+    DirectNotificationsClient, NotificationChannelSpec, NotificationRequest, NotificationUrgency,
+    NotificationsBackend as _,
+};
+
+pub fn post_order_update(client: &DirectNotificationsClient) {
+    if client.capabilities().is_ok_and(|caps| caps.supports_channels) {
+        let _ = client.upsert_channel(
+            NotificationChannelSpec::new("orders", "Order updates")
+                .description("Shipping and delivery status")
+                .urgency(NotificationUrgency::Critical)
+                .vibration(true)
+                .show_badge(true),
+        );
+    }
+    let _ = client.schedule_or_show(
+        NotificationRequest::new("order-42", "Order shipped").channel_id("orders"),
+    );
+}
+```
+
+After a channel is created, Android only lets the app change its name, description, and group; importance, sound, and vibration belong to the user from then on. `delete_channel(id)` removes it. Requests without `channel_id` go to built-in channels chosen by `urgency` and `silent`. On every other platform `upsert_channel` and `delete_channel` return `Unsupported`, and `channel_id` does not change how a notification is shown.
+
+## App Badge
+
+`set_badge_count(Some(n))` sets the app icon badge; `set_badge_count(None)` or `Some(0)` clears it. `NotificationRequest::badge(n)` sets it when that notification is delivered.
+
+- **iOS / macOS**: the app icon badge.
+- **Android**: launchers derive badges from notifications, so the count is set as `Notification.number` on notifications posted afterwards.
+- **Web**: `navigator.setAppBadge`, shown for installed web apps. Without the Badging API, `set_badge_count` returns `Unsupported`.
+- **Windows**: packaged (MSIX) apps only.
+- **Linux**: `com.canonical.Unity.LauncherEntry`, shown by Dash to Dock, KDE Plasma, and Unity. Needs a `.desktop` file matching the application id.
+
+## Foreground Presentation
+
+By default notifications are presented normally while your app is in the foreground. `set_foreground_presentation` changes that:
+
+```rust
+use nativeview_notifications::{DirectNotificationsClient, ForegroundPresentation, NotificationsBackend as _};
+
+pub fn quiet_while_open(client: &DirectNotificationsClient) {
+    // Banner and list entry, no sound.
+    let _ = client.set_foreground_presentation(ForegroundPresentation::silent_banner());
+}
+```
+
+`ForegroundPresentation::all()` restores the default and `ForegroundPresentation::suppressed()` hides foreground notifications entirely; set the four fields (`show_banner`, `play_sound`, `update_badge`, `add_to_list`) for other combinations. Apple and Android apply the policy while the app is in the foreground, the Web host while the page is visible (the Service Worker also applies it to incoming pushes). Windows and Linux return `Unsupported`.
