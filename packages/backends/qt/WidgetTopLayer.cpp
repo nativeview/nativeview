@@ -346,7 +346,8 @@ void NvQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEnt
       v->widget->setParent(host->owner_);
       if (v->shadow != nullptr) v->shadow->setParent(host->owner_);
     }
-    v->widget->setGeometry(pixel_rect(NvLayoutRect{ov.x, ov.y, ov.width, ov.height}));
+    v->top_layer_box = NvLayoutRect{ov.x, ov.y, ov.width, ov.height};
+    v->widget->setGeometry(pixel_rect(v->top_layer_box));
     if (v->scroll != nullptr) v->scroll->setGeometry(0, 0, v->widget->width(), v->widget->height());
     v->widget->setVisible(v->visible);
     if (v->shadow != nullptr) {
@@ -354,6 +355,7 @@ void NvQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEnt
       v->shadow->setVisible(v->visible);
       v->shadow->raise();
     }
+    sync_layer_effect(*v);  // the shadow's pivot follows its top-layer position
     v->widget->raise();
     host->set_inert(v->widget, policy.is_inert(i));
   }

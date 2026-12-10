@@ -132,6 +132,7 @@ class NvQtShadowWidget final : public QWidget {
   /// `box`: the node's rect in the parent's coordinates.
   void set_shadow(const BoxVisual& visual, const QRectF& box);
   [[nodiscard]] const BoxVisual& visual() const noexcept { return visual_; }
+  [[nodiscard]] const QRectF& box() const noexcept { return box_; }
 
  protected:
   void paintEvent(QPaintEvent* event) override;
@@ -154,6 +155,7 @@ struct QtNodeView {
   NvQtForegroundWidget* foreground = nullptr;  // optional `PaintLayer::Foreground` overlay above children
 
   NvLayoutRect local{};
+  NvLayoutRect top_layer_box{};  // viewport-space box while an open overlay root (`top_layer`)
   host::Transform2D transform{};  // `nv.transform` and opacity, painted by `sync_layer_effect`
   float opacity = 1.0f;
   int32_t z = 0;

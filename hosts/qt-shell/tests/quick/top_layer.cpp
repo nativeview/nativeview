@@ -141,9 +141,54 @@ void test_quick_modal_focus_contract() {
   NV_CHECK(failed == nullptr);
 }
 
+// Picking an open overlay root follows its `nv.transform` (hit where it paints); a singular
+// (zero-scale) modal hits nothing yet still blocks the content below.
+void test_quick_transformed_overlay_pick() {
+  ScriptedApp app;
+  S::mount(app.w);
+  QuickHarness q(QSize(640, 420));
+  ProbeItem& item = *q.item;
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  S::set_popover(app.w, NV_OVERLAY_FLAGS_OPEN);
+  flush(item.host());
+  const QRectF pop = item.nodeRect(S::kPopover);
+  NV_CHECK(pop.width() == 120.0 && pop.height() == 32.0);
+  const QPointF c = pop.center();
+  NV_CHECK(item.hitTestNode(c + QPointF(50.0, 0.0)) == S::kPopover);
+  NV_CHECK(item.hitTestNode(c + QPointF(0.0, -40.0)) != S::kPopover);
+
+  // rotate(90deg) about its center: 32 wide, 120 tall.
+  app.w.set_f32(S::kPopover, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 90.0f);
+  flush(item.host());
+  NV_CHECK(item.hitTestNode(c) == S::kPopover);
+  NV_CHECK(item.hitTestNode(c + QPointF(0.0, -40.0)) == S::kPopover);
+  NV_CHECK(item.hitTestNode(c + QPointF(0.0, 55.0)) == S::kPopover);
+  NV_CHECK(item.hitTestNode(c + QPointF(50.0, 0.0)) != S::kPopover);
+  NV_CHECK(item.hitTestNode(c + QPointF(-50.0, 0.0)) != S::kPopover);
+
+  // translate(200, 0): the old box misses, the moved one hits.
+  app.w.set_f32(S::kPopover, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 0.0f);
+  app.w.set_f32(S::kPopover, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, 200.0f);
+  flush(item.host());
+  NV_CHECK(item.hitTestNode(c) != S::kPopover && item.hitTestNode(c + QPointF(200.0, 0.0)) == S::kPopover);
+  S::set_popover(app.w, 0u);
+  flush(item.host());
+
+  // A zero-scale modal paints nothing: its button misses, yet the barrier still swallows.
+  S::set_modal(app.w, S::kModalOpen);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 0.0f);
+  flush(item.host());
+  const QPointF btn = item.nodeRect(S::kModalBtn).center();
+  NV_CHECK(item.hitTestNode(btn) == 0u && item.hitTestNode(QPointF(10.0, 10.0)) == 0u);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_SCALE_X, 1.0f);
+  flush(item.host());
+  NV_CHECK(item.hitTestNode(btn) == S::kModalBtn);
+}
+
 }  // namespace
 
 void nv_test_qt_quick_top_layer() {
   test_quick_top_layer_contract();
   test_quick_modal_focus_contract();
+  test_quick_transformed_overlay_pick();
 }

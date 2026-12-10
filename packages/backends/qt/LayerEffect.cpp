@@ -45,10 +45,15 @@ class NvQtLayerEffect final : public QGraphicsOpacityEffect {
     QPoint offset;
     const QPixmap pm = sourcePixmap(Qt::DeviceCoordinates, &offset, QGraphicsEffect::NoPad);
     if (pm.isNull()) return;
+    // A zero scale paints nothing; a singular ancestor transform has no logical space to map back to.
+    if (!transform_.isInvertible()) return;
     const QTransform world = painter->worldTransform();
+    bool invertible = false;
+    const QTransform to_logical = world.inverted(&invertible);
+    if (!invertible) return;
     painter->save();
     painter->setOpacity(painter->opacity() * opacity());
-    painter->setWorldTransform(world.inverted() * transform_ * world);
+    painter->setWorldTransform(to_logical * transform_ * world);
     painter->setRenderHint(QPainter::SmoothPixmapTransform);
     painter->drawPixmap(offset, pm);
     painter->restore();
@@ -64,7 +69,7 @@ void set_effect(QWidget* w, qreal opacity, const QTransform& transform) {
   if (w == nullptr) return;
   auto* effect = dynamic_cast<NvQtLayerEffect*>(w->graphicsEffect());
   if (opacity >= 0.999 && transform.isIdentity()) {
-    if (w->graphicsEffect() != nullptr) w->setGraphicsEffect(nullptr);
+    if (effect != nullptr) w->setGraphicsEffect(nullptr);  // never another owner's effect
     return;
   }
   if (effect == nullptr) {
@@ -80,10 +85,10 @@ void sync_layer_effect(QtNodeView& v) {
   const host::Affine2D m = v.transform.matrix(v.local.width, v.local.height);
   set_effect(v.widget, v.opacity, to_qt(m));
   if (v.shadow == nullptr) return;
-  // The shadow widget sits at its own position in the parent: `T(d) * M * T(-d)`, `d` the node
-  // box's offset from it.
-  const QPoint at = v.shadow->pos();
-  set_effect(v.shadow, v.opacity, to_qt(m.about(at.x() - v.local.x, at.y() - v.local.y)));
+  // The shadow widget sits at its own position in the parent: `T(d) * M * T(-d)`, `d` its offset
+  // from the node box it paints around (nested or in the top layer alike).
+  const QPointF d = QPointF(v.shadow->pos()) - v.shadow->box().topLeft();
+  set_effect(v.shadow, v.opacity, to_qt(m.about(static_cast<float>(d.x()), static_cast<float>(d.y()))));
 }
 
 }  // namespace nv::qt

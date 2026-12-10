@@ -12,6 +12,7 @@
 #include <cstdio>
 
 #include <QAccessible>
+#include <QGraphicsColorizeEffect>
 #include <QKeyEvent>
 #include <QLineEdit>
 
@@ -140,6 +141,82 @@ void test_widget_top_layer_contract() {
   widget.hide();
 }
 
+bool dark(const QColor& c) { return c.red() < 60 && c.green() < 60 && c.blue() < 60; }
+
+// An open overlay root's `nv.transform` carries its outer shadow along (the shadow widget's pivot
+// follows its top-layer position, on open and while the transform animates), and an untransformed
+// opaque node never drops an effect it does not own.
+void test_widget_transformed_overlay_shadow() {
+  ScriptedApp app;
+  S::mount(app.w);
+  app.w.set(S::kModal, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(22, 163, 74));
+  const h::BoxShadow shadow{0.0f, 12.0f, 0.0f, 0.0f, h::rgba(0, 0, 0), false};
+  app.w.define_resource(60u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&shadow, 1u)));
+  app.w.set(S::kModal, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BOX_SHADOWS, 60u);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 180.0f);
+  NvQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
+  NV_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
+  widget.show();
+  spin();
+  QWidget* trigger_w = widget.nativeWidgetForNodeId(S::kTrigger);
+  auto* foreign = new QGraphicsColorizeEffect(trigger_w);
+  trigger_w->setGraphicsEffect(foreign);
+
+  // Opened (no scrim) rotated by 180deg: the shadow 12pt below the box paints 12pt above it.
+  S::set_modal(app.w, NV_OVERLAY_FLAGS_OPEN);
+  flush(widget.host());
+  spin();
+  QWidget* modal = widget.nativeWidgetForNodeId(S::kModal);
+  NV_CHECK(modal != nullptr && modal->parentWidget() == &widget);
+  QRect box = modal->geometry();
+  NV_CHECK(box.width() == 200 && box.height() == 120 && box.top() > 20 && box.left() > 200);
+  const auto shadow_above = [&](bool above) {
+    const QImage img = render(&widget);
+    NV_CHECK(same_rgb(pixel(img, box.center().x(), box.center().y()), 22, 163, 74, 8));
+    NV_CHECK(dark(pixel(img, box.center().x(), box.top() - 6)) == above);
+    NV_CHECK(dark(pixel(img, box.center().x(), box.bottom() + 7)) == !above);
+  };
+  shadow_above(true);
+
+  // Animating the open overlay's transform (geometry-only syncs, the overlay list unchanged):
+  // identity drops the shadow below again, a second half-turn lifts it above.
+  for (const float deg : {0.0f, 180.0f, 0.0f}) {
+    app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, deg);
+    flush(widget.host());
+    spin();
+    shadow_above(deg != 0.0f);
+  }
+  // A layout-only resize of the rotated open overlay re-centers it: the shadow's pivot follows.
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 180.0f);
+  flush(widget.host());
+  S::size(app.w, S::kModal, 240.0f, 100.0f);
+  flush(widget.host());
+  spin();
+  box = modal->geometry();
+  NV_CHECK(box.width() == 240 && box.height() == 100);
+  shadow_above(true);
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_ROTATE_DEG, 0.0f);
+  // ...and a translation moves box and shadow together.
+  app.w.set_f32(S::kModal, NV_TABLE_TRANSFORM_DESC, NV_TABLE_TRANSFORM_TRANSLATE_X, -200.0f);
+  flush(widget.host());
+  spin();
+  const QImage img = render(&widget);
+  NV_CHECK(same_rgb(pixel(img, box.center().x() - 200, box.center().y()), 22, 163, 74, 8));
+  NV_CHECK(dark(pixel(img, box.center().x() - 200, box.bottom() + 7)));
+  NV_CHECK(!dark(pixel(img, box.center().x(), box.bottom() + 7)));
+
+  // The trigger re-synced its (identity, opaque) layer effect along the way: the app's own
+  // effect survives.
+  app.w.set(S::kTrigger, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(200, 0, 0));
+  size_node(app.w, S::kTrigger, 90.0f, 24.0f);
+  flush(widget.host());
+  NV_CHECK(trigger_w->graphicsEffect() == foreign);
+  widget.hide();
+}
+
 }  // namespace
 
-void nv_test_qt_widget_top_layer() { test_widget_top_layer_contract(); }
+void nv_test_qt_widget_top_layer() {
+  test_widget_top_layer_contract();
+  test_widget_transformed_overlay_shadow();
+}

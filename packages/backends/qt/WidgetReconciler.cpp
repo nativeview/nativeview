@@ -307,6 +307,7 @@ void NvQtWidget::Impl::Adapter::move(QtNodeView*& v, const host::NodeGeometry& n
   ++host->reconcile_move_count_;
   host->place(*v, node);
   host->apply_box(*v, node);
+  sync_layer_effect(*v);  // the transform's origin follows the box, the shadow's its new position
   if (v->kind == NativeKind::NativeComponent) {
     if (auto* native = host->native_components_.native_for_slot(v->primary_slot)) {
       QtWidgetSyncContext ctx{host->content_root_, host};
@@ -398,7 +399,6 @@ void NvQtWidget::Impl::place(QtNodeView& v, const host::NodeGeometry& node) {
     v.widget->setGeometry(pixel_rect(node.local));
     if (v.scroll != nullptr) v.scroll->setGeometry(0, 0, v.widget->width(), v.widget->height());
   }
-  sync_layer_effect(v);  // the transform's origin follows the box
 }
 
 void NvQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node) {
@@ -407,7 +407,8 @@ void NvQtWidget::Impl::apply_box(QtNodeView& v, const host::NodeGeometry& node) 
                         v.clips);
   }
   if (v.shadow != nullptr) {
-    v.shadow->set_shadow(v.visual, QRectF(node.local.x, node.local.y, node.local.width, node.local.height));
+    const NvLayoutRect& box = v.top_layer ? v.top_layer_box : node.local;  // in the widget's parent
+    v.shadow->set_shadow(v.visual, QRectF(box.x, box.y, box.width, box.height));
   }
 }
 
@@ -421,7 +422,7 @@ void NvQtWidget::Impl::update_geometry(QtNodeView& v, const host::NodeData& node
   v.visible = node.visual.visibility != NV_VISIBILITY_HIDDEN;
   if (parent != nullptr) v.widget->setVisible(v.visible);
   v.opacity = node.visual.opacity;  // sealed to [0, 1] by `read_node`
-  sync_layer_effect(v);
+  sync_layer_effect(v);  // the transform's origin follows the box
 }
 
 void NvQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node) {

@@ -92,14 +92,20 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
     QuickNodeView* ov = it->view;
     if (!ov->visible) continue;
     const NvOverlayItem& item = it->item;
-    const QPointF local = item_pos - QPointF(item.x, item.y);
-    if (!passes_clip_path(*ov, local)) {
+    QPointF local = item_pos - QPointF(item.x, item.y);
+    bool mapped = true;  // hit where it paints: through the overlay root's inverse `nv.transform`
+    if (!ov->transform.is_identity()) {
+      float x = 0.0f, y = 0.0f;
+      mapped = ov->transform.matrix(item.width, item.height)
+                   .inverse_map(static_cast<float>(local.x()), static_cast<float>(local.y()), x, y);
+      local = QPointF(x, y);
+    }
+    if (!mapped || !passes_clip_path(*ov, local)) {
       if (host::overlay_blocks_input(item)) return nullptr;
       continue;
     }
-    const bool inside = host::TopLayerPolicy::contains(item, static_cast<float>(item_pos.x()),
-                                                       static_cast<float>(item_pos.y())) &&
-                        passes_border_shape(*ov, local);
+    const bool inside = item.width > 0.0f && item.height > 0.0f && local.x() >= 0.0 && local.y() >= 0.0 &&
+                        local.x() <= item.width && local.y() <= item.height && passes_border_shape(*ov, local);
     if (inside || !ov->clips) {
       if (QuickNodeView* hit = pick_in(*ov, local + ov->scroll)) return hit;
     }
