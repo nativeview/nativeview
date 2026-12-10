@@ -125,6 +125,15 @@ int main() {
     if (editor == nil) return 1;
     CHECK(await([&] { return has_label(view, @"Cmd/Ctrl+Enter") && has_label(view, @"editor.rs"); }));
     CHECK(has_label(view, @"Toolbar formatting") && has_label(view, @"21 words"));
+    // GFM tables scroll horizontally in a native `NSScrollView` (not only a clipping box).
+    NSView *headerCell = find_view(view, [](NSView *v) {
+      return [v isKindOfClass:[NSTextField class]] && [((NSTextField *)v).stringValue isEqualToString:@"Shortcut"];
+    });
+    NSScrollView *tableScroll = headerCell.enclosingScrollView;
+    // Its own scroller, not a page-level one (those also hold the editor below the table).
+    CHECK(tableScroll != nil && ![editor isDescendantOf:tableScroll]);
+    // The split textarea fills its pane (the row is as tall as the preview).
+    CHECK(editor.superview != nil && editor.frame.size.height >= editor.superview.bounds.size.height - 1.0);
 
     // 2. Native selection -> Bold wraps exactly the selected word and keeps it selected.
     CHECK([window makeFirstResponder:editor]);
