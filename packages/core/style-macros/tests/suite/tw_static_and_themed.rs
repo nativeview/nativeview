@@ -407,3 +407,49 @@ fn transition_and_starting_utilities_lower_and_compose_via_cn() {
     assert_eq!(om.target, Some(TransitionTarget::None));
     assert_eq!(om.duration_ms, Some(300));
 }
+
+#[test]
+fn animate_presets_lower_compose_via_cn_and_respect_guards() {
+    use nativeview_style::{AnimationPreset, TransitionTarget, TypedStyle};
+
+    let theme = ThemeValues::light();
+    let env = StyleEnv::default();
+    let anim = |spec: StyleSpec, env: &StyleEnv| {
+        spec.resolve(&theme, env).motion_style().and_then(|m| m.animation)
+    };
+
+    let spec = tw!("animate-spin");
+    assert!(!spec.is_theme_dependent(), "`animate-*` takes the static fast path");
+    assert_eq!(spec.resolve(&theme, &env), TypedStyle::new().animate_spin());
+    assert_eq!(anim(tw!("animate-none"), &env), Some(AnimationPreset::None));
+    assert_eq!(anim(tw!("animate-spin"), &env), Some(AnimationPreset::Spin));
+    assert_eq!(anim(tw!("animate-pulse"), &env), Some(AnimationPreset::Pulse));
+    assert_eq!(anim(tw!("animate-bounce"), &env), Some(AnimationPreset::Bounce));
+    assert_eq!(anim(tw!("animate-ping"), &env), Some(AnimationPreset::Ping));
+
+    // Last class in one `tw!` wins; transition fields compose on the same spec.
+    let s = tw!("animate-spin transition-opacity duration-200 animate-ping").resolve(&theme, &env);
+    let m = s.motion_style().expect("motion spec");
+    assert_eq!(m.animation, Some(AnimationPreset::Ping));
+    assert_eq!(m.target, Some(TransitionTarget::Opacity));
+    assert_eq!(m.duration_ms, Some(200));
+
+    // `animate-none` in a later `cn(...)` layer overrides the merged preset.
+    let overridden = cn((tw!("animate-spin duration-700"), tw!("animate-none"))).resolve(&theme, &env);
+    let om = overridden.motion_style().expect("overridden motion spec");
+    assert_eq!(om.animation, Some(AnimationPreset::None));
+    assert_eq!(om.duration_ms, Some(700));
+    // A later layer without `animate-*` keeps the earlier preset.
+    let kept = cn((tw!("animate-bounce"), tw!("bg-red-500 duration-100"))).resolve(&theme, &env);
+    assert_eq!(kept.motion_style().and_then(|m| m.animation), Some(AnimationPreset::Bounce));
+
+    // Platform guards emit base-style builders behind the runtime `if`.
+    let guarded = tw!("animate-pulse ios:animate-spin");
+    assert_eq!(anim(guarded.clone(), &StyleEnv::new(PlatformKind::Ios)), Some(AnimationPreset::Spin));
+    assert_eq!(anim(guarded, &StyleEnv::new(PlatformKind::Macos)), Some(AnimationPreset::Pulse));
+    // Color-scheme guards likewise.
+    let scheme = tw!("animate-spin dark:animate-none");
+    assert_eq!(anim(scheme.clone(), &env), Some(AnimationPreset::Spin));
+    let dark = scheme.resolve(&ThemeValues::dark(), &env);
+    assert_eq!(dark.motion_style().and_then(|m| m.animation), Some(AnimationPreset::None));
+}

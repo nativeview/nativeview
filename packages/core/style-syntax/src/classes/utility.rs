@@ -9,6 +9,8 @@ use crate::css::CssLength;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
+pub use nativeview_abi::AnimationPreset;
+
 pub use crate::classes::effects::{
     CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
     OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
@@ -224,6 +226,9 @@ pub enum UtilityDecl {
     DelayMs(f32),
     /// Transition timing function (`ease-linear`, `ease-in`, `ease-out`, `ease-in-out`, `ease-[...]`).
     Ease(EasingKind),
+    /// Built-in looping keyframe animation (`animate-none`, `animate-spin`, `animate-pulse`,
+    /// `animate-bounce`, `animate-ping`).
+    Animate(AnimationPreset),
 }
 
 /// Parses a single utility segment (with variant prefixes already stripped).

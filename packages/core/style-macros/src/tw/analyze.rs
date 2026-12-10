@@ -471,6 +471,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::DurationMs(_)
         | UtilityDecl::DelayMs(_)
         | UtilityDecl::Ease(_)
+        | UtilityDecl::Animate(_)
         | UtilityDecl::RingOffsetColor(_) => true,
 
         UtilityDecl::Inset { edge, value, .. } => {

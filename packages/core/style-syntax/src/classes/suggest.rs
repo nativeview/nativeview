@@ -298,6 +298,11 @@ pub const KNOWN_UTILITIES: &[&str] = &[
     "ease-in",
     "ease-out",
     "ease-in-out",
+    "animate-none",
+    "animate-spin",
+    "animate-pulse",
+    "animate-bounce",
+    "animate-ping",
 ];
 
 const KNOWN_COLOR_TOKENS: &[&str] = &[

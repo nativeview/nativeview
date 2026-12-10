@@ -1,7 +1,7 @@
-//! Lowering helpers for `tw!` `transition-*`, `duration-*`, `delay-*`, `ease-*`, and
-//! `starting:*` entry-pose utilities.
+//! Lowering helpers for `tw!` `transition-*`, `duration-*`, `delay-*`, `ease-*`, `animate-*`,
+//! and `starting:*` entry-pose utilities.
 
-use nativeview_style_syntax::{Axis2D, EasingKind, TransitionPreset, UtilityDecl};
+use nativeview_style_syntax::{AnimationPreset, Axis2D, EasingKind, TransitionPreset, UtilityDecl};
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
@@ -16,6 +16,16 @@ pub(crate) fn lower_transition_preset(target: TokenStream, preset: TransitionPre
         TransitionPreset::All | TransitionPreset::Default | TransitionPreset::Shadow => {
             quote! { #target.transition_all() }
         }
+    }
+}
+
+pub(crate) fn lower_animation_preset(target: TokenStream, preset: AnimationPreset) -> TokenStream {
+    match preset {
+        AnimationPreset::None => quote! { #target.animate_none() },
+        AnimationPreset::Spin => quote! { #target.animate_spin() },
+        AnimationPreset::Pulse => quote! { #target.animate_pulse() },
+        AnimationPreset::Bounce => quote! { #target.animate_bounce() },
+        AnimationPreset::Ping => quote! { #target.animate_ping() },
     }
 }
 
@@ -124,6 +134,46 @@ mod tests {
             .expect_err("starting:bg-red-500 must fail at compile time");
         let msg = err.to_string();
         assert!(msg.contains("unsupported `starting:` utility"), "unexpected error: {msg}");
+    }
+
+    #[test]
+    fn animate_presets_lower_to_typed_style_builders() {
+        for (class, builder) in [
+            ("animate-none", "animate_none"),
+            ("animate-spin", "animate_spin"),
+            ("animate-pulse", "animate_pulse"),
+            ("animate-bounce", "animate_bounce"),
+            ("animate-ping", "animate_ping"),
+        ] {
+            let out = compile_tw_str(class, Span::call_site())
+                .unwrap_or_else(|e| panic!("`{class}` must lower: {e}"))
+                .to_string();
+            assert!(out.contains(&format!(". {builder} ()")), "`{class}` lowered to: {out}");
+        }
+    }
+
+    #[test]
+    fn animate_under_state_media_container_or_starting_variants_errors_at_compile_time() {
+        for class in [
+            "hover:animate-spin",
+            "group-hover:animate-bounce",
+            "md:animate-pulse",
+            "motion-reduce:animate-none",
+            "@md:animate-ping",
+            "dark:focus:animate-spin",
+        ] {
+            let err = compile_tw_str(class, Span::call_site())
+                .expect_err(class)
+                .to_string();
+            assert!(
+                err.contains("`animate-*` cannot be combined with state, media, or container variants"),
+                "`{class}`: {err}"
+            );
+        }
+        let err = compile_tw_str("starting:animate-spin", Span::call_site())
+            .expect_err("starting:animate-spin")
+            .to_string();
+        assert!(err.contains("unsupported `starting:` utility"), "{err}");
     }
 
     #[test]

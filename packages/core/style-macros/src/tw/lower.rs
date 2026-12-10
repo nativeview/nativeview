@@ -8,7 +8,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::color_lower::{lower_color, semantic_color_tokens};
-use super::transition_lower::{lower_duration_or_delay_ms, lower_easing, lower_transition_preset};
+use super::transition_lower::{
+    lower_animation_preset, lower_duration_or_delay_ms, lower_easing, lower_transition_preset,
+};
 use super::values::{
     align_items_tokens, align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens,
     grid_line_tokens, justify_tokens, lower_css_length_px, lower_font_size, lower_grid_span,
@@ -478,6 +480,15 @@ pub(crate) fn lower_utility(
             quote! { #target.delay_ms(#ms_u32) }
         }
         UtilityDecl::Ease(kind) => lower_easing(target, kind, span)?,
+        UtilityDecl::Animate(_) if is_patch => {
+            return Err(syn::Error::new(
+                span,
+                "`animate-*` cannot be combined with state, media, or container variants \
+                 (`hover:`, `md:`, `motion-reduce:`, `@md:`); apply it unconditionally or under a \
+                 platform/color-scheme variant",
+            ));
+        }
+        UtilityDecl::Animate(preset) => lower_animation_preset(target, *preset),
     };
     Ok(out)
 }

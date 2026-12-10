@@ -44,6 +44,25 @@ fn levenshtein_suggestions_for_typos() {
         Some("Did you mean 'items-center'?")
     );
 
+    // Keyframe animation preset typos
+    for (typo, want) in [
+        ("animate-spn", "animate-spin"),
+        ("animte-pulse", "animate-pulse"),
+        ("animate-bounse", "animate-bounce"),
+        ("animate-pong", "animate-ping"),
+        ("animate-nnoe", "animate-none"),
+    ] {
+        let err = parse_classes(typo).unwrap_err();
+        assert_eq!(
+            err.suggestion.as_deref(),
+            Some(format!("Did you mean '{want}'?").as_str()),
+            "`{typo}`"
+        );
+    }
+    let err = parse_classes("hover:animate-spn").unwrap_err();
+    assert_eq!(err.span, ByteSpan::new(6, 17));
+    assert_eq!(err.suggestion.as_deref(), Some("Did you mean 'animate-spin'?"));
+
     // Completely unrelated garbage yields None (no bogus suggestion)
     let err = parse_classes("zzzzqqqqxxxx").unwrap_err();
     assert_eq!(err.suggestion, None);

@@ -2,6 +2,7 @@
 
 nativeview_test_support::install_counting_allocator!();
 
+mod motion_spec;
 mod multi_extension;
 mod outline;
 mod padding_insets;

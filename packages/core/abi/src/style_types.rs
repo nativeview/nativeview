@@ -1,5 +1,5 @@
-//! Core geometric and color value types shared across NV crates (`ColorRgba`, `Dimension`,
-//! `EdgeInsets`, `FlexDirection`, `FlexJustify`, `FlexAlign`).
+//! Core geometric, color, and animation value types shared across NV crates (`ColorRgba`,
+//! `Dimension`, `EdgeInsets`, `FlexDirection`, `FlexJustify`, `FlexAlign`, `AnimationPreset`).
 
 use crate::table::ValueSetDesc;
 
@@ -130,6 +130,35 @@ pub enum FlexAlign {
     FlexEnd = 3,
     /// Align items along their text baseline.
     Baseline = 4,
+}
+
+/// Built-in looping keyframe animation preset (Tailwind `animate-*`).
+///
+/// Shared by the `tw!` class parser (`nativeview-style-syntax`) and the pure-data
+/// `MotionStyleSpec` (`nativeview-style`); the keyframes themselves are evaluated by
+/// `nativeview-motion`.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum AnimationPreset {
+    /// Explicitly disables keyframe animation (`animate-none`), overriding presets merged from
+    /// earlier style layers.
+    None = 0,
+    /// Full `360deg` rotation per second, linear, infinite (`animate-spin`).
+    Spin = 1,
+    /// Opacity `1 -> 0.5 -> 1` over 2 s with `cubic-bezier(0.4, 0, 0.6, 1)`, infinite
+    /// (`animate-pulse`).
+    Pulse = 2,
+    /// Vertical `translateY(-25%) <-> 0` bounce over 1 s, infinite (`animate-bounce`).
+    Bounce = 3,
+    /// Scale `1 -> 2` while fading opacity `1 -> 0` over 1 s with `cubic-bezier(0, 0, 0.2, 1)`,
+    /// infinite (`animate-ping`).
+    Ping = 4,
+}
+
+impl AnimationPreset {
+    /// Slice of all [`AnimationPreset`] variants in discriminant order.
+    pub const ALL: &'static [Self] = &[Self::None, Self::Spin, Self::Pulse, Self::Bounce, Self::Ping];
 }
 
 /// Four-sided scalar edge insets in logical pixels (`top`, `right`, `bottom`, `left`).

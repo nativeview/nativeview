@@ -81,7 +81,7 @@ pub use classes::color::{
 };
 pub use classes::suggest::{KNOWN_UTILITIES, KNOWN_VARIANTS};
 pub use classes::utility::{
-    AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, CornerCurveKind,
+    AlignItemsKind, AnimationPreset, AlignSelfKind, AspectValue, Axis2D, ContainerKind, CornerCurveKind,
     CursorValue, DisplayKind, EasingKind, FlexDir, FlexShorthand, FlexWrapKind, FontFamilyKind,
     FontSizeValue, GridLineValue, GridSpan, GridTemplate, InsetEdge, JustifyContentKind,
     LineHeightValue, NamedSizeToken, OverflowKind, OverscrollKind, PositionKind, RadiusValue,

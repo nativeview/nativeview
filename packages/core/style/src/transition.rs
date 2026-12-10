@@ -1,12 +1,14 @@
-//! Pure-data declarative transition and `@starting-style` entry-pose specification
-//! ([`MotionStyleSpec`]) stored as a [`StyleExtension`] on [`TypedStyle`].
+//! Pure-data declarative transition, `@starting-style` entry-pose, and keyframe animation preset
+//! specification ([`MotionStyleSpec`]) stored as a [`StyleExtension`] on [`TypedStyle`].
 //!
 //! Keeps `packages/core/style` free of any dependency on `packages/modules/motion` while allowing
-//! `tw!("transition-* duration-* delay-* ease-* starting:*")` and direct `TypedStyle` builders to
-//! lower seamlessly onto `NodeStore`'s `nv.motion` table via [`register_motion_style_hook`].
+//! `tw!("transition-* duration-* delay-* ease-* starting:* animate-*")` and direct `TypedStyle`
+//! builders to lower onto `NodeStore`'s `nv.motion` table via [`register_motion_style_hook`].
 
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
+
+pub use nativeview_abi::AnimationPreset;
 
 use nativeview_physics::{EasingCurve, SpringSpec};
 use nativeview_store::{NodeId, Transaction};
@@ -79,6 +81,9 @@ pub struct MotionStyleSpec {
     pub starting_translate_x: Option<f32>,
     /// Optional entry/mount starting vertical translation in logical px (`starting:translate-y-*`).
     pub starting_translate_y: Option<f32>,
+    /// Built-in looping keyframe animation (`animate-*`). `Some(AnimationPreset::None)`
+    /// (`animate-none`) overrides presets merged from earlier style layers; `None` = unset.
+    pub animation: Option<AnimationPreset>,
 }
 
 impl MotionStyleSpec {
@@ -95,6 +100,7 @@ impl MotionStyleSpec {
             starting_scale: None,
             starting_translate_x: None,
             starting_translate_y: None,
+            animation: None,
         }
     }
 
@@ -110,6 +116,7 @@ impl MotionStyleSpec {
             && self.starting_scale.is_none()
             && self.starting_translate_x.is_none()
             && self.starting_translate_y.is_none()
+            && self.animation.is_none()
     }
 
     /// Returns `true` when this spec declares any starting entry-pose channel.
@@ -208,6 +215,7 @@ impl StyleExtension for MotionStyleSpec {
             if let Some(sc) = src.starting_scale { self.starting_scale = Some(sc); }
             if let Some(tx) = src.starting_translate_x { self.starting_translate_x = Some(tx); }
             if let Some(ty) = src.starting_translate_y { self.starting_translate_y = Some(ty); }
+            if let Some(a) = src.animation { self.animation = Some(a); }
         }
         !self.is_empty()
     }
@@ -412,5 +420,42 @@ impl TypedStyle {
                 Some(normalize_f32_zero(Self::sanitize(px)));
         }
         self
+    }
+
+    /// Sets the built-in keyframe animation preset (`animate-*`).
+    #[inline]
+    pub fn animate(mut self, preset: AnimationPreset) -> Self {
+        self.extension_mut::<MotionStyleSpec>().animation = Some(preset);
+        self
+    }
+
+    /// Explicitly disables keyframe animation (`animate-none`), overriding merged or prior presets.
+    #[inline]
+    pub fn animate_none(self) -> Self {
+        self.animate(AnimationPreset::None)
+    }
+
+    /// Rotates `360deg` per second, linear, infinite (`animate-spin`).
+    #[inline]
+    pub fn animate_spin(self) -> Self {
+        self.animate(AnimationPreset::Spin)
+    }
+
+    /// Pulses opacity `1 -> 0.5 -> 1` every 2 s, infinite (`animate-pulse`).
+    #[inline]
+    pub fn animate_pulse(self) -> Self {
+        self.animate(AnimationPreset::Pulse)
+    }
+
+    /// Bounces vertically by `-25%` of the node height every second, infinite (`animate-bounce`).
+    #[inline]
+    pub fn animate_bounce(self) -> Self {
+        self.animate(AnimationPreset::Bounce)
+    }
+
+    /// Scales to `2x` while fading out every second, infinite (`animate-ping`).
+    #[inline]
+    pub fn animate_ping(self) -> Self {
+        self.animate(AnimationPreset::Ping)
     }
 }

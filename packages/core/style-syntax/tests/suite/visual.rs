@@ -1,5 +1,5 @@
 use nativeview_style_syntax::{
-    parse_classes, Axis2D, ColorAlpha, CssColorExpr, ColorSpec, ColorValue, CornerCurveKind,
+    parse_class_token, parse_classes, AnimationPreset, Axis2D, ColorAlpha, CssColorExpr, ColorSpec, ColorValue, CornerCurveKind,
     CssLength, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue,
     OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, SemanticColor,
     ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
@@ -367,4 +367,41 @@ fn effects_overflow_transform_interaction_and_transitions() {
         u[55],
         &UtilityDecl::Ease(EasingKind::Arbitrary("cubic-bezier(0.4,0,0.2,1)".into()))
     );
+}
+
+#[test]
+fn keyframe_animation_presets_parse_with_variants_and_reject_unknown_forms() {
+    let parsed =
+        parse_classes("animate-none animate-spin animate-pulse animate-bounce animate-ping").unwrap();
+    let u: Vec<&UtilityDecl> = parsed.classes.iter().map(|c| &c.utility).collect();
+    let expected: Vec<UtilityDecl> =
+        AnimationPreset::ALL.iter().map(|p| UtilityDecl::Animate(*p)).collect();
+    assert_eq!(u, expected.iter().collect::<Vec<_>>());
+
+    // Variant stacks parse at the syntax layer (the `tw!` lowering decides what each supports).
+    for (token, preset) in [
+        ("hover:animate-spin", AnimationPreset::Spin),
+        ("motion-reduce:animate-none", AnimationPreset::None),
+        ("dark:md:animate-bounce", AnimationPreset::Bounce),
+        ("ios:animate-ping", AnimationPreset::Ping),
+    ] {
+        let cls = parse_class_token(token, 0).unwrap_or_else(|e| panic!("`{token}`: {e:?}"));
+        assert_eq!(cls.utility, UtilityDecl::Animate(preset), "`{token}`");
+        assert!(!cls.variants.is_empty(), "`{token}` keeps its variants");
+        assert_eq!(cls.utility_span.slice(token), token.rsplit(':').next().unwrap());
+    }
+
+    // Non-preset forms are rejected with an exact span.
+    for bad in [
+        "animate",
+        "animate-",
+        "animate-wiggle",
+        "animate-[wiggle_1s_ease-in-out_infinite]",
+        "animate-spin/50",
+        "-animate-spin",
+        "animate-SPIN",
+    ] {
+        let err = parse_classes(bad).expect_err(bad);
+        assert_eq!(err.span.slice(bad), bad, "`{bad}` error span");
+    }
 }

@@ -6,6 +6,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Post-S6 Styling Follow-Ups & Slice S7 Store-Native Token Palette (`packages/core/{abi,tables,store,layout,runtime,style,style-syntax,style-macros,view}`, `packages/backends/{web,skia,swiftui}`, `packages/modules/motion`, `packages/framework/ui`, `hosts/{cxx,java,dart}`, `examples/{studio-workspace,kitchen-sink}`, `docs/content/guides/styling.mdx`)
 
+- **`tw!` `animate-*` Keyframe Presets — Style Layer (Animation System Pillar 1)**:
+  - Added single-sourced `nativeview_abi::AnimationPreset` (`None`, `Spin`, `Pulse`, `Bounce`, `Ping`), re-exported from `nativeview-style-syntax` and `nativeview-style`.
+  - `nativeview-style-syntax` parses `animate-none|spin|pulse|bounce|ping` into `UtilityDecl::Animate` with typo suggestions; `tw!` lowers them to `TypedStyle::animate_*()` and rejects them under state/media/container variants at compile time.
+  - `MotionStyleSpec::animation` merges like `transition-none` (a later `animate-none` overrides) and stays free of any `nativeview-motion` dependency; playback is tracked in `docs/BACKLOG.md`.
 - **All-Platform `TextTransform` & `tw!` Transitions / `starting:*` (`628d364ab`, `e5fd1398e`, `ea1f00b76`)**:
   - Added single-sourced `TextTransform` (`None`, `Uppercase`, `Lowercase`, `Capitalize`) across `Typography`, Web CSS `text-transform`, Skia, C++20/GTK4/Qt 6/Windows, Apple AppKit/UIKit/SwiftUI (fixing `NvTextTransform.none_` enum case), Android Views/Compose (`host-java` inherited `Typography.TEXT_TRANSFORM` resolution via `explicitMask`), and Flutter/Dart.
   - Lowered `tw!` `transition-*`, `duration-*`, `delay-*`, `ease-*`, and `starting:*` utilities directly into `nv.motion` transitions and entry animations.

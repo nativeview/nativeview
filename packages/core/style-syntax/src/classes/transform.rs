@@ -1,10 +1,11 @@
-//! Effects, overflow, overscroll, interaction, 2D transform, visibility, and transition parsers.
+//! Effects, overflow, overscroll, interaction, 2D transform, visibility, transition, and
+//! keyframe animation parsers.
 
 use crate::classes::layout::parse_size_value;
 use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
 use crate::classes::utility::{
-    Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind, SizeValue,
-    TouchActionKind, TransformOrigin, TransitionPreset, UtilityDecl, VisibilityKind,
+    AnimationPreset, Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind, ShadowKind,
+    SizeValue, TouchActionKind, TransformOrigin, TransitionPreset, UtilityDecl, VisibilityKind,
 };
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -107,6 +108,12 @@ fn match_static_effect_keyword(raw: &str) -> Option<UtilityDecl> {
         "ease-in" => UtilityDecl::Ease(EasingKind::In),
         "ease-out" => UtilityDecl::Ease(EasingKind::Out),
         "ease-in-out" => UtilityDecl::Ease(EasingKind::InOut),
+        // Keyframe animation presets
+        "animate-none" => UtilityDecl::Animate(AnimationPreset::None),
+        "animate-spin" => UtilityDecl::Animate(AnimationPreset::Spin),
+        "animate-pulse" => UtilityDecl::Animate(AnimationPreset::Pulse),
+        "animate-bounce" => UtilityDecl::Animate(AnimationPreset::Bounce),
+        "animate-ping" => UtilityDecl::Animate(AnimationPreset::Ping),
         _ => return None,
     };
     Some(d)
