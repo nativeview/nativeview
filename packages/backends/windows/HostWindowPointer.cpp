@@ -140,6 +140,10 @@ bool NvWinHostWindow::on_pointer(UINT msg, WPARAM wparam) {
 }
 
 void NvWinHostWindow::cancel_pointers() {
+  const auto alive = alive_;
+  kill_wheel_pinch_timer();
+  (void)host_->end_wheel_pinch(true);
+  if (!alive->load(std::memory_order_acquire)) return;
   (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE);
 }
 

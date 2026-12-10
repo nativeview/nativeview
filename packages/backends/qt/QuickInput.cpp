@@ -526,7 +526,9 @@ void NvQtQuickItem::wheelEvent(QWheelEvent* event) {
 }
 
 bool NvQtQuickItem::event(QEvent* event) {
-  if (event->type() != QEvent::NativeGesture) return QQuickItem::event(event);
+  if (event->type() != QEvent::NativeGesture || !is_trackpad_gesture(*static_cast<QNativeGestureEvent*>(event))) {
+    return QQuickItem::event(event);  // smart zoom, swipe, pan: not forwarded
+  }
   // The item under the cursor owns the stream (no item below sees half of it).
   auto* ge = static_cast<QNativeGestureEvent*>(event);
   (void)impl_->dispatch_native_gesture(*ge, ge->position());
@@ -554,6 +556,9 @@ QVariant NvQtQuickItem::inputMethodQuery(Qt::InputMethodQuery query) const {
 
 void NvQtQuickItem::focusOutEvent(QFocusEvent* event) {
   QQuickItem::focusOutEvent(event);
+  const auto alive = impl_->alive_token();
+  (void)impl_->cancel_native_gesture();
+  if (!alive->load(std::memory_order_acquire)) return;
   impl_->set_focus(0u);
 }
 

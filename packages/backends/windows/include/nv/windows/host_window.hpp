@@ -266,6 +266,7 @@ class NvWinHostWindow {
   void sync_tick_timer() noexcept;
   void kill_tick_timer() noexcept;
   void kill_scroll_snap_timer() noexcept;
+  void kill_wheel_pinch_timer() noexcept;
   void schedule_native_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
@@ -306,6 +307,7 @@ class NvWinHostWindow {
   bool live_paint_timer_active_ = false;
   bool tick_timer_active_ = false;
   bool scroll_snap_timer_active_ = false;
+  bool wheel_pinch_timer_active_ = false;
   static constexpr UINT_PTR kLivePaintTimerId = 1u;
   static constexpr UINT_PTR kTickTimerId = 2u;
   static constexpr UINT_PTR kScrollSnapTimerId = 3u;

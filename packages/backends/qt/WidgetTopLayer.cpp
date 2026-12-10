@@ -26,6 +26,7 @@
 #include <nv/host/top_layer_scene.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <bit>
 #include <utility>
 
@@ -179,6 +180,7 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
       case QEvent::NativeGesture: {
         // Qt propagates an unaccepted native gesture to the parent widgets with the same event.
         auto* ge = static_cast<QNativeGestureEvent*>(event);
+        if (!is_trackpad_gesture(*ge) || !std::isfinite(ge->value())) return false;
         if (t == last_type_ && ge->timestamp() == last_ts_ && is_propagated_to(w) &&
             ge->gestureType() == last_gesture_ && ge->value() == last_gesture_value_) return false;
         record_propagation(w, t, ge->timestamp()); last_move_type_ = QEvent::None;
@@ -187,6 +189,9 @@ class NvQtWidget::Impl::PressFilter final : public QObject {
         if ((host_->dispatch_native_gesture(*ge, p) & kPointerSwallow) == 0u) return false;
         event->accept(); return true;
       }
+      case QEvent::WindowDeactivate:
+        if (w == host_->owner_) (void)host_->cancel_native_gesture();
+        return false;
       default: return false;
     }
   }

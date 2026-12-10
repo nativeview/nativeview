@@ -24,6 +24,9 @@ final class NvScenePointerForwarder {
     /// Contacts yielded to a native overlay control (`ownsNativePointer == true`).
     private var yielded: [AnyHashable: Kind] = [:]
     private var nextId: UInt32 = 2
+    /// Trackpad gestures begun and not ended, and the focal point of their last sample.
+    private var activeTrackpad: Set<InteractionEventId> = []
+    private var trackpadPoint: CGPoint = .zero
     /// `true` once the core claims or consumes an active stream (stops enclosing scroll theft).
     private(set) var isClaimingStream = false
 
@@ -79,15 +82,29 @@ final class NvScenePointerForwarder {
         yielded.removeAll()
         for (_, c) in active { _ = send(.pointerCancel, at: .zero, id: c.id, kind: c.kind, button: 0, buttons: 0, pressure: nil, timestampUs: nil) }
         active.removeAll()
+        let kinds = activeTrackpad
+        activeTrackpad.removeAll()
+        for kind in kinds.sorted(by: { $0.rawValue < $1.rawValue }) {
+            _ = controller?.dispatchTrackpadRaw(kind, x: Float(trackpadPoint.x), y: Float(trackpadPoint.y),
+                                                delta: kind == .magnify ? 1 : 0, phase: nvTrackpadPhaseCancelled)
+        }
     }
+
+    /// A contact or a trackpad gesture is in progress.
+    var hasActiveStreams: Bool { !active.isEmpty || !yielded.isEmpty || !activeTrackpad.isEmpty }
 
     /// Forwards one OS trackpad sample: `.magnify` (`delta`: scale multiplier) or `.rotate`
     /// (`delta`: clockwise radians) at `p`, with its `nvTrackpadPhase*` value.
     @discardableResult
     func trackpad(_ event: InteractionEventId, at p: CGPoint, delta: Float, phase: UInt32, flags: EventFlags,
                   timestampUs: UInt64?) -> UInt32 {
-        controller?.dispatchTrackpadRaw(event, x: Float(p.x), y: Float(p.y), delta: delta, phase: phase, flags: flags,
-                                        timestampUs: timestampUs) ?? 0
+        let terminal = phase == nvTrackpadPhaseEnded || phase == nvTrackpadPhaseCancelled
+        if terminal { activeTrackpad.remove(event) }
+        guard let outcome = controller?.dispatchTrackpadRaw(event, x: Float(p.x), y: Float(p.y), delta: delta, phase: phase,
+                                                            flags: flags, timestampUs: timestampUs)
+        else { return 0 }
+        if !terminal { activeTrackpad.insert(event); trackpadPoint = p }
+        return outcome
     }
 
     @discardableResult
@@ -169,16 +186,16 @@ extension NvSurfaceController {
 extension NvSurfaceController {
     /// Dispatches one untargeted OS trackpad sample (`pushTrackpadRaw`): the core hit-tests its focal
     /// point, feeds the installed gesture engine and delivers `Magnify` / `Rotate` to a listening
-    /// hit. Returns the `NV_POINTER_OUTCOME_*` bits (`0` for a sample ingress would reject).
+    /// hit. Returns the `NV_POINTER_OUTCOME_*` bits, `nil` for a sample ingress would reject.
     @discardableResult
     public func dispatchTrackpadRaw(
         _ event: InteractionEventId, x: Float, y: Float, delta: Float, phase: UInt32, flags: EventFlags = [],
         timestampUs: UInt64? = nil
-    ) -> UInt32 {
+    ) -> UInt32? {
         var batch = EventBatchBuilder(); swap(&batch, &inboundBatch); batch.clear()
         let pushed = batch.pushTrackpadRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event,
                                            x: x, y: y, delta: delta, phase: phase, flags: flags)
-        let outcome = pushed ? (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0 : 0
+        let outcome = pushed ? (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0 : nil
         batch.clear(); if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
         if pushed { pump() }
         return outcome
@@ -199,11 +216,12 @@ enum NvAppKitTrackpad {
         }
     }
 
-    /// `Magnify` multiplier of AppKit `magnification` (additive): `1 + m`, at least `1e-4`; NaN
-    /// stays NaN (refused at ingress).
+    /// `Magnify` multiplier of AppKit `magnification` (additive): `1 + m`, at least `1e-4`; a
+    /// non-finite or out-of-`Float`-range value becomes NaN (refused at ingress).
     static func scale(magnification m: CGFloat) -> Float {
-        let s = Float(1 + m)
-        return s.isNaN ? s : max(s, 1e-4)
+        let s = Double(1 + m)
+        guard s.isFinite, abs(s) <= Double(Float.greatestFiniteMagnitude) else { return .nan }
+        return max(Float(s), 1e-4)
     }
 
     /// Clockwise radians of AppKit `rotation` (counter-clockwise degrees).
@@ -329,7 +347,7 @@ struct NvPointerForwardingView: NSViewRepresentable {
         override var isFlipped: Bool { true }
         func resetButtons() { pressedMask = 0 }
         override func viewWillMove(toWindow newWindow: NSWindow?) {
-            if newWindow == nil && pressedMask != 0 { pressedMask = 0; forwarder.cancelAll() }
+            if newWindow == nil && (pressedMask != 0 || forwarder.hasActiveStreams) { pressedMask = 0; forwarder.cancelAll() }
             super.viewWillMove(toWindow: newWindow)
         }
         private func forward(_ e: NSEvent, down: Bool = false, ended: Bool = false) {

@@ -335,11 +335,8 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   final NvCanvasSemanticsAssembler _semantics = NvCanvasSemanticsAssembler();
   late final _NvArenaMember _arena = _NvArenaMember(this);
 
-  /// Trackpad pan-zoom pointers and the scroll container each one scrolls.
-  final Map<int, int> _panZoom = <int, int>{};
-
-  /// Trackpad pinch / rotation streams in progress.
-  final NvPanZoomPinches _pinches = NvPanZoomPinches();
+  /// Trackpad pan/zoom streams: the scroll container each pans, its pinch / rotation state.
+  final NvPanZoomStreams _panZoom = NvPanZoomStreams();
 
   NvCanvasController get controller => _controller;
   set controller(NvCanvasController value) {
@@ -348,9 +345,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
       _controller.removeListener(_onFrame);
       value.addListener(_onFrame);
     }
-    _arena.cancelAll();
-    _panZoom.clear();
-    NvScrollPagingCoordinator.of(_controller)?.cancelPending();
+    _cancelInput();
     _controller = value;
     _reportGestureSettings();
     markNeedsLayout();
@@ -447,14 +442,18 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     _bindRepaints(true);
   }
 
+  /// Cancels every contact, trackpad stream and pending snap of the current controller.
+  void _cancelInput() {
+    _arena.cancelAll();
+    _panZoom.cancelAll(_controller.isDisposed ? null : _controller.dispatchPointer);
+    NvScrollPagingCoordinator.of(_controller)?.cancelPending();
+  }
+
   @override
   void detach() {
     _bindRepaints(false);
     _controller.removeListener(_onFrame);
-    _arena.cancelAll();
-    _panZoom.clear();
-    _pinches.cancelAll(_controller.isDisposed ? null : _controller.dispatchPointer);
-    NvScrollPagingCoordinator.of(_controller)?.cancelPending();
+    _cancelInput();
     super.detach();
   }
 
@@ -513,22 +512,8 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
         } else if (c.isBlockedByModalBackdrop(p)) {
           GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
         }
-      case PointerPanZoomStartEvent(:final pointer):
-        // Trackpad two-finger scroll (desktop): pan deltas route through core `apply_scroll_chain`;
-        // its pinch and rotation become raw `magnify` / `rotate` samples at the focal point.
-        _pinches.start(pointer);
-        if (c.scrollableAt(p) case final scroller?) {
-          _panZoom[pointer] = scroller;
-        }
-      case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta, :final scale, :final rotation):
-        final ts = event.timeStamp.inMicroseconds;
-        if (_panZoom[pointer] case final scroller?) {
-          c.dispatchWheel(scroller, -localPanDelta, timestampUs: ts);
-        }
-        _pinches.update(pointer, p, scale, rotation, ts, c.dispatchPointer);
-      case PointerPanZoomEndEvent(:final pointer):
-        if (_panZoom.remove(pointer) != null) NvScrollPagingCoordinator.of(c)?.endPanZoom();
-        _pinches.end(pointer, p, event.timeStamp.inMicroseconds, c.dispatchPointer);
+      case PointerPanZoomStartEvent() || PointerPanZoomUpdateEvent() || PointerPanZoomEndEvent():
+        _panZoom.handle(event, c);  // trackpad two-finger scroll, pinch and rotation (desktop)
       case PointerDownEvent():
         focusNode?.requestFocus();
         _arena.addPointer(event);

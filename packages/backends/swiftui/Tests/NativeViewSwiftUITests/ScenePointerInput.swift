@@ -228,6 +228,8 @@ final class NvScenePointerInputTests: XCTestCase {
         XCTAssertEqual(NvAppKitTrackpad.scale(magnification: -1), 1e-4)
         XCTAssertEqual(NvAppKitTrackpad.scale(magnification: -3), 1e-4)
         XCTAssertTrue(NvAppKitTrackpad.scale(magnification: .nan).isNaN)
+        XCTAssertTrue(NvAppKitTrackpad.scale(magnification: -.infinity).isNaN, "never clamped to 1e-4")
+        XCTAssertTrue(NvAppKitTrackpad.scale(magnification: 1e300).isNaN, "no out-of-range Float conversion")
         XCTAssertEqual(NvAppKitTrackpad.radians(rotation: 90), -.pi / 2, accuracy: 1e-6, "AppKit CCW degrees -> CW radians")
         XCTAssertEqual(NvAppKitTrackpad.radians(rotation: -45), .pi / 4, accuracy: 1e-6)
         XCTAssertEqual(NvAppKitTrackpad.flags([.command, .option]), [.modMeta, .modAlt])
@@ -255,5 +257,43 @@ final class NvScenePointerInputTests: XCTestCase {
             .trackpad(x: 5, y: 7, delta: -0.25, phase: nvTrackpadPhaseChanged),
             .trackpad(x: 5, y: 7, delta: 1, phase: nvTrackpadPhaseEnded),
         ])
+    }
+
+    /// `cancelAll` (dismantle, window detach) cancels every begun trackpad gesture at its last focal
+    /// point; an ended gesture is not cancelled again; the SwiftUI codec validates targeted trackpad
+    /// events like raw ones and never carries `MOD_REPEAT`.
+    @MainActor
+    func testTrackpadStreamsCancelAndCodecValidation() throws {
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        let p = controller.scenePointers
+        p.trackpad(.magnify, at: CGPoint(x: 1, y: 2), delta: 1.2, phase: nvTrackpadPhaseBegan, flags: [], timestampUs: 1)
+        p.trackpad(.rotate, at: CGPoint(x: 3, y: 4), delta: 0.1, phase: nvTrackpadPhaseBegan, flags: [], timestampUs: 2)
+        p.trackpad(.rotate, at: CGPoint(x: 3, y: 4), delta: 0, phase: nvTrackpadPhaseEnded, flags: [], timestampUs: 3)
+        // A refused sample (non-finite delta) starts nothing.
+        p.trackpad(.rotate, at: CGPoint(x: 5, y: 5), delta: .nan, phase: nvTrackpadPhaseBegan, flags: [], timestampUs: 4)
+        XCTAssertTrue(p.hasActiveStreams)
+        MockRuntime.shared.dispatched = []
+        p.cancelAll()
+        p.cancelAll()
+        XCTAssertFalse(p.hasActiveStreams)
+        let cancels = MockRuntime.shared.dispatched.flatMap { $0 }
+        XCTAssertEqual(cancels.map(\.kind), [.magnify], "only the still-active pinch is cancelled, once")
+        XCTAssertEqual(cancels.first?.payload, .trackpad(x: 3, y: 4, delta: 1, phase: nvTrackpadPhaseCancelled))
+
+        var batch = EventBatchBuilder()
+        let repeatCtrl = UInt8(nvEventFlagModCtrl | nvEventFlagModRepeat)
+        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .magnify,
+                           payload: .trackpad(x: 1, y: 1, delta: 2, phase: nvTrackpadPhaseBegan, modifiers: repeatCtrl)))
+        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .magnify,
+                           payload: .trackpad(x: 1, y: 1, delta: -2, phase: nvTrackpadPhaseBegan)))
+        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .rotate,
+                           payload: .trackpad(x: .nan, y: 1, delta: 0.5, phase: nvTrackpadPhaseBegan)))
+        batch.push(NvEvent(surfaceId: 1, nodeId: 7, timestampUs: 1, kind: .rotate,
+                           payload: .trackpad(x: 1, y: 1, delta: 0.5, phase: nvTrackpadPhaseCancelled + 1)))
+        XCTAssertEqual(batch.count, 1, "invalid targeted trackpad events are refused like raw ones")
+        let decoded = try batch.withRawBatch { raw in try EventBatchReader.validate(batch: raw).decodeEvent(at: 0) }
+        XCTAssertEqual(decoded?.nodeId, 7)
+        XCTAssertEqual(decoded?.payload, .trackpad(x: 1, y: 1, delta: 2, phase: nvTrackpadPhaseBegan,
+                                                   modifiers: UInt8(nvEventFlagModCtrl)))
     }
 }

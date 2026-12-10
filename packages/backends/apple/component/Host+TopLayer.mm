@@ -370,6 +370,14 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
                                                                   NvAppleComponentHost *host = weakSelf;
                                                                   return host != nil && [host _forwardMouseEvent:event] ? nil : event;
                                                                 }];
+  _trackpadResignObserver = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSWindowDidResignKeyNotification
+                  object:nil
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                NvAppleComponentHost *host = weakSelf;
+                if (host != nil && note.object == [host->_adapter nvHostRootView].window) [host _cancelTrackpadGestures];
+              }];
   _topLayerTabMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                               handler:^NSEvent *(NSEvent *event) {
                                                                 NvAppleComponentHost *host = weakSelf;
@@ -387,7 +395,9 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #if TARGET_OS_OSX
   if (_topLayerPressMonitor != nil) [NSEvent removeMonitor:_topLayerPressMonitor];
   if (_topLayerTabMonitor != nil) [NSEvent removeMonitor:_topLayerTabMonitor];
-  _topLayerPressMonitor = nil; _topLayerTabMonitor = nil;
+  if (_trackpadResignObserver != nil) [NSNotificationCenter.defaultCenter removeObserver:_trackpadResignObserver];
+  _topLayerPressMonitor = nil; _topLayerTabMonitor = nil; _trackpadResignObserver = nil;
+  [self _cancelTrackpadGestures];
 #else
   [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
   _topLayerPressRecognizer = nil;

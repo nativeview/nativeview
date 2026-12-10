@@ -163,14 +163,9 @@ public extension EventBatchBuilder {
             }
         case .magnify, .rotate:
             guard case let .trackpad(x, y, delta, phase, modifiers) = event.payload else { return }
-            let flags = EventFlags(rawValue: UInt32(modifiers) & EventFlags.modMask.rawValue)
-            let id: InteractionEventId = event.kind == .magnify ? .magnify : .rotate
-            if n == 0 {
-                pushTrackpadRaw(surface: s, timestamp: ts, event: id, x: x, y: y, delta: delta, phase: phase, flags: flags)
-            } else {
-                pushTableEvent(table: Key64(nvTableInteraction), surface: s, node: n, timestamp: ts, event: id.rawValue,
-                               flags: flags, p0: x.bitPattern, p1: y.bitPattern, p2: delta.bitPattern, p3: phase)
-            }
+            let flags = EventFlags(rawValue: UInt32(modifiers)).intersection([.modMeta, .modCtrl, .modShift, .modAlt])
+            pushTrackpad(surface: s, node: n, timestamp: ts, event: event.kind == .magnify ? .magnify : .rotate,
+                         x: x, y: y, delta: delta, phase: phase, flags: flags)
         case .tableEvent:
             if case let .tableText(table, eventId, text) = event.payload {
                 pushTableEventText(table: table, surface: s, node: n, timestamp: ts, event: eventId, text: text)

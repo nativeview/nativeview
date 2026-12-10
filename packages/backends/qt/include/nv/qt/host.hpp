@@ -42,6 +42,8 @@ struct MappedQtKey {
 
 /// `NV_EVENT_FLAG_MOD_*` bits of Qt keyboard modifiers `mods`.
 [[nodiscard]] uint32_t qt_modifier_flags(Qt::KeyboardModifiers mods) noexcept;
+/// `Begin` / `Zoom` / `Rotate` / `EndNativeGesture`: the native gestures `QtHost` forwards.
+[[nodiscard]] bool is_trackpad_gesture(const QNativeGestureEvent& event) noexcept;
 [[nodiscard]] MappedQtKey map_qt_key(const QKeyEvent& event, bool composing = false);
 [[nodiscard]] Qt::CursorShape qt_cursor_shape(uint8_t cursor) noexcept;
 
@@ -155,6 +157,9 @@ class QtHost {
   /// `pos` as raw `Magnify` / `Rotate` samples (`host::TrackpadPinch`), re-syncing views; returns
   /// `NV_POINTER_OUTCOME_*`.
   uint32_t dispatch_native_gesture(const QNativeGestureEvent& event, QPointF pos);
+  /// Cancels the native gesture stream in progress at its last focal point (focus loss, window
+  /// deactivation, or a `Begin` without the previous stream's `End`); resets it quietly while syncing.
+  uint32_t cancel_native_gesture();
   /// Routes a wheel delta starting at `node_id` through the core scroll chain (`apply_scroll_chain`),
   /// re-syncing views; returns `true` when any container consumed the delta.
   bool dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags = 0u, uint64_t timestamp_us = 0u);

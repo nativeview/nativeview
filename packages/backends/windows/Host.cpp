@@ -352,9 +352,7 @@ bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
 }
 
 uint32_t NvWinHost::wheel_pinch(float x, float y, float notches, uint32_t flags, uint64_t timestamp_us) {
-  if (syncing_) return 0u;
-  wheel_pinch_x_ = x;
-  wheel_pinch_y_ = y;
+  if (syncing_ || !session_->has_app()) return 0u;
   const auto alive = alive_;
   const uint32_t outcome =
       wheel_pinch_.magnify(*session_, x, y, host::trackpad_scale_from_wheel(notches), flags, timestamp_us);
@@ -362,11 +360,16 @@ uint32_t NvWinHost::wheel_pinch(float x, float y, float notches, uint32_t flags,
   return outcome;
 }
 
-uint32_t NvWinHost::end_wheel_pinch(uint64_t timestamp_us) {
-  if (syncing_ || !wheel_pinch_.active()) return 0u;
+uint32_t NvWinHost::end_wheel_pinch(bool cancelled, uint64_t timestamp_us) {
+  if (!wheel_pinch_.active()) return 0u;
+  if (syncing_ || !session_->has_app()) {
+    wheel_pinch_.begin();  // never strand the burst
+    return 0u;
+  }
   const auto alive = alive_;
-  const uint32_t outcome = wheel_pinch_.end(*session_, wheel_pinch_x_, wheel_pinch_y_, false, 0u, timestamp_us);
-  if (alive->load(std::memory_order_acquire)) sync_views();
+  const auto is_alive = [&alive] { return alive->load(std::memory_order_acquire); };
+  const uint32_t outcome = wheel_pinch_.end(*session_, cancelled, 0u, timestamp_us, is_alive);
+  if (is_alive()) sync_views();
   return outcome;
 }
 

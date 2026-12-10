@@ -570,7 +570,7 @@ class HostSession {
                                  uint32_t flags, uint64_t timestamp_us) {
     raw_.clear();
     const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
-    if (!raw_.push_trackpad_raw(events_.surface_id, ts, kind, x, y, delta, phase, flags)) return 0u;
+    if (!raw_.push_trackpad_raw(events_.surface_id, ts, kind, x, y, delta, static_cast<uint32_t>(phase), flags)) return 0u;
     uint32_t outcome = 0u;
     if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
     (void)pump();

@@ -4,6 +4,7 @@
 
 use nativeview_abi::{InteractionEvent, NvTrackpadPhase, RawTrackpadInput, TimestampUs};
 use winit::event::TouchPhase;
+use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
 
 use crate::pointer_helpers::pointer_flags;
@@ -15,11 +16,15 @@ use crate::{DesktopApp, DesktopHostError};
 const MIN_SCALE: f32 = 1e-4;
 
 /// `Magnify` multiplier of a winit pinch `delta` (AppKit's additive magnification): `1 + delta`,
-/// at least [`MIN_SCALE`]; NaN stays NaN and is refused at ingress.
+/// at least [`MIN_SCALE`]; a non-finite or out-of-`f32`-range value becomes NaN (refused at ingress,
+/// never clamped or saturated into a valid sample).
 #[inline]
 pub(crate) fn pinch_scale(delta: f64) -> f32 {
-    let s = (1.0 + delta) as f32;
-    if s.is_nan() { s } else { s.max(MIN_SCALE) }
+    let s = 1.0 + delta;
+    if !s.is_finite() || s.abs() > f64::from(f32::MAX) {
+        return f32::NAN;
+    }
+    (s as f32).max(MIN_SCALE)
 }
 
 /// Clockwise radians of a winit rotation `delta` (counter-clockwise degrees).
@@ -42,14 +47,17 @@ pub(crate) fn trackpad_phase(phase: TouchPhase) -> NvTrackpadPhase {
 impl<A: DesktopApp> DesktopSession<A> {
     /// Resolves one OS trackpad sample at the cursor through the core trackpad stage: `kind` is
     /// `Magnify` (`delta`: scale multiplier, `> 0`) or `Rotate` (`delta`: clockwise radians). The
-    /// installed gesture engine sees it and a listening hit receives the targeted event. A sample
-    /// ingress would reject is dropped. Zero allocations per sample (reused batches).
+    /// installed gesture engine sees it and a listening hit receives the targeted event, with the
+    /// live `modifiers`. A sample ingress would reject is dropped. Zero allocations per sample
+    /// (reused batches).
     pub fn handle_trackpad_logical(
         &mut self,
         kind: InteractionEvent,
         delta: f32,
         phase: NvTrackpadPhase,
+        modifiers: ModifiersState,
     ) -> Result<bool, DesktopHostError> {
+        self.modifiers = modifiers;
         if self.debug_overlay.is_pick_mode() {
             return Ok(false);
         }
@@ -86,14 +94,21 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let Some(sw) = self.windows.get_mut(&window_id) else {
             return;
         };
-        match sw.session.handle_trackpad_logical(kind, delta, trackpad_phase(phase)) {
+        let mods = sw.modifiers;
+        let mut reschedule = false;
+        match sw.session.handle_trackpad_logical(kind, delta, trackpad_phase(phase), mods) {
             Ok(true) => {
+                let (_, exhausted) = Self::pump_window_async(sw, false);
+                reschedule = exhausted;
                 sw.sync_cursor_state();
                 sw.sync_a11y_state(false);
                 sw.request_redraw();
             }
             Ok(false) => {}
             Err(err) => eprintln!("[nativeview-backend-skia-desktop] trackpad error: {err}"),
+        }
+        if reschedule {
+            self.host_services.request_frame_wake();
         }
     }
 }

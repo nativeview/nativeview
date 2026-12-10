@@ -94,8 +94,8 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         return 0;
       }
       if (wparam == kWheelPinchTimerId) {
-        ::KillTimer(hwnd, kWheelPinchTimerId);
-        (void)host_->end_wheel_pinch(static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL);
+        kill_wheel_pinch_timer();
+        (void)host_->end_wheel_pinch(false, static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL);
         return 0;
       }
       break;
@@ -256,6 +256,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         ::KillTimer(hwnd, kScrollSnapTimerId);
         scroll_snap_timer_active_ = false;
       }
+      kill_wheel_pinch_timer();
       host_->visual_tree().detach_native_children();
       discard_render_target();
       hwnd_ = nullptr;

@@ -13,6 +13,8 @@ use super::focus_tests::PointerAndFocusApp;
 use super::trackpad::{pinch_scale, rotation_rad, trackpad_phase};
 use crate::DesktopSession;
 
+const NONE: ModifiersState = ModifiersState::empty();
+
 fn session() -> DesktopSession<PointerAndFocusApp> {
     let vp = Viewport { width: 300.0, height: 240.0, scale_factor: 1.0 };
     let mut s = DesktopSession::new(PointerAndFocusApp::new(), SurfaceId::ROOT, vp, ColorRgba::BLACK, false);
@@ -28,7 +30,9 @@ fn winit_deltas_convert_to_scale_multipliers_and_clockwise_radians() {
     assert_eq!(pinch_scale(-1.0), 1e-4, "a full collapse stays a valid multiplier");
     assert_eq!(pinch_scale(-7.0), 1e-4);
     assert!(pinch_scale(f64::NAN).is_nan(), "NaN (winit documents it) stays refusable");
-    assert_eq!(pinch_scale(f64::INFINITY), f32::INFINITY);
+    assert!(pinch_scale(f64::INFINITY).is_nan(), "never saturated into a valid multiplier");
+    assert!(pinch_scale(f64::NEG_INFINITY).is_nan(), "never clamped to the minimum");
+    assert!(pinch_scale(1e300).is_nan() && pinch_scale(-1e300).is_nan(), "past f32 range");
     // winit / AppKit: positive rotation is counter-clockwise degrees.
     assert!((rotation_rad(90.0) + PI / 2.0).abs() < 1e-6);
     assert!((rotation_rad(-30.0) - PI / 6.0).abs() < 1e-6);
@@ -44,13 +48,15 @@ fn samples_target_the_listener_under_the_cursor_with_modifiers() {
     let mut s = session();
     let n10 = NodeId::new(10, 0);
     let r10 = s.layout_of(n10).unwrap();
-    s.handle_pointer_move_logical_with_mods(r10.x + 10.0, r10.y + 10.0, ModifiersState::CONTROL).unwrap();
-
-    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.0), NvTrackpadPhase::Began).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.5), NvTrackpadPhase::Changed).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Rotate, rotation_rad(-45.0), NvTrackpadPhase::Began).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Rotate, rotation_rad(0.0), NvTrackpadPhase::Cancelled).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.0), NvTrackpadPhase::Ended).unwrap();
+    // The cursor moved with no modifier; Control is pressed afterwards without another move
+    // (`WindowEvent::ModifiersChanged` only): the samples carry the live modifiers.
+    s.handle_pointer_move_logical_with_mods(r10.x + 10.0, r10.y + 10.0, NONE).unwrap();
+    let ctrl = ModifiersState::CONTROL;
+    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.0), NvTrackpadPhase::Began, ctrl).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.5), NvTrackpadPhase::Changed, ctrl).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Rotate, rotation_rad(-45.0), NvTrackpadPhase::Began, ctrl).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Rotate, rotation_rad(0.0), NvTrackpadPhase::Cancelled, ctrl).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Magnify, pinch_scale(0.0), NvTrackpadPhase::Ended, ctrl).unwrap();
 
     let log = &s.app().trackpad_log;
     let got: Vec<_> = log.iter().map(|&(n, k, d, p, _)| (n, k, (d * 1e4).round() / 1e4, p)).collect();
@@ -69,6 +75,10 @@ fn samples_target_the_listener_under_the_cursor_with_modifiers() {
         assert!(flags.contains(EventFlags::MOD_CTRL), "modifiers travel with the sample: {flags:?}");
         assert!(!flags.contains(EventFlags::RAW_POINTER), "the app sees the targeted event");
     }
+    // Control released, again without a pointer move: the next sample drops it.
+    s.handle_trackpad_logical(InteractionEvent::Magnify, 2.0, NvTrackpadPhase::Began, NONE).unwrap();
+    let last = s.app().trackpad_log.last().unwrap().4;
+    assert!(!last.contains(EventFlags::MOD_CTRL), "{last:?}");
 }
 
 #[test]
@@ -77,8 +87,8 @@ fn samples_without_a_listener_or_refused_at_ingress_reach_nothing() {
     // Node 12 listens for `Focus` only; the root listens for nothing.
     let r12 = s.layout_of(NodeId::new(12, 0)).unwrap();
     s.handle_pointer_move_logical(r12.x + 5.0, r12.y + 5.0).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Magnify, 2.0, NvTrackpadPhase::Began).unwrap();
-    s.handle_trackpad_logical(InteractionEvent::Rotate, 0.3, NvTrackpadPhase::Began).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Magnify, 2.0, NvTrackpadPhase::Began, NONE).unwrap();
+    s.handle_trackpad_logical(InteractionEvent::Rotate, 0.3, NvTrackpadPhase::Began, NONE).unwrap();
     assert!(s.app().trackpad_log.is_empty());
 
     let r10 = s.layout_of(NodeId::new(10, 0)).unwrap();
@@ -90,7 +100,7 @@ fn samples_without_a_listener_or_refused_at_ingress_reach_nothing() {
         (InteractionEvent::Rotate, f32::INFINITY),
         (InteractionEvent::PointerMove, 1.0),
     ] {
-        assert!(!s.handle_trackpad_logical(kind, delta, NvTrackpadPhase::Changed).unwrap(), "{kind:?} {delta}");
+        assert!(!s.handle_trackpad_logical(kind, delta, NvTrackpadPhase::Changed, NONE).unwrap(), "{kind:?} {delta}");
     }
     assert!(s.app().trackpad_log.is_empty(), "{:?}", s.app().trackpad_log);
 }

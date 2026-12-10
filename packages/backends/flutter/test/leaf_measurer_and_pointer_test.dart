@@ -509,4 +509,27 @@ void main() {
       (NvInteractionEvent.rotate, NvTrackpadPhase.ended, 0, 100, 50),
     ]);
   });
+
+  testWidgets('swapping the controller cancels an open trackpad pinch on the old one', (tester) async {
+    final first = _FakePointerController(_buildScene(), hitResolver: (_) => 0);
+    final second = _FakePointerController(_buildScene(), hitResolver: (_) => 0);
+    Widget canvas(NvCanvasController c) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(width: 400, height: 200, child: NvCanvasView(controller: c)),
+        );
+    await tester.pumpWidget(canvas(first));
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+    await gesture.panZoomStart(const Offset(30, 40));
+    await gesture.panZoomUpdate(const Offset(30, 40), scale: 2);
+    await tester.pumpWidget(canvas(second));
+    final trackpad = first.rawPointers.where((e) => e.interaction == NvInteractionEvent.magnify).toList();
+    expect(trackpad.map((e) => (e.trackpadPhase, e.delta, e.x, e.y)), [
+      (NvTrackpadPhase.began, 2.0, 30.0, 40.0),
+      (NvTrackpadPhase.cancelled, 1.0, 30.0, 40.0),
+    ]);
+    await gesture.panZoomUpdate(const Offset(30, 40), scale: 3);
+    await gesture.panZoomEnd();
+    expect(second.rawPointers.where((e) => e.interaction == NvInteractionEvent.magnify), isEmpty,
+        reason: 'the stream died with the old controller');
+  });
 }

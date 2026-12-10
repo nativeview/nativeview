@@ -46,6 +46,8 @@ NS_ASSUME_NONNULL_BEGIN
   uint16_t _mouseButtonsMask;
   /// Trackpad gestures begun over the surface and not yet ended (bit 0 magnify, bit 1 rotate).
   uint8_t _trackpadActive;
+  /// The focal point of the last forwarded trackpad sample (a cancel reports it).
+  CGPoint _trackpadLastPoint;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
@@ -74,6 +76,8 @@ NS_ASSUME_NONNULL_BEGIN
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
   id _topLayerPressMonitor;
   id _topLayerTabMonitor;
+  /// `NSWindowDidResignKeyNotification` observer cancelling active trackpad gestures.
+  id _trackpadResignObserver;
 #else
   id<NSObject> _memoryWarningObserver;
   id<NSObject> _didEnterBackgroundObserver;
@@ -165,6 +169,8 @@ NS_ASSUME_NONNULL_BEGIN
 #if TARGET_OS_OSX
 /// Forwards one AppKit mouse or trackpad gesture event through the raw pointer pipeline.
 - (BOOL)_forwardMouseEvent:(NSEvent *)event;
+/// Cancels the trackpad gestures in progress at their last focal point (window resign-key, teardown).
+- (void)_cancelTrackpadGestures;
 #else
 /// Creates the UIKit raw pointer / top-layer touch recognizer bound to this host.
 - (UIGestureRecognizer *)_makeTopLayerPressRecognizer;

@@ -606,7 +606,11 @@ void NvGtkHost::on_viewport_realize(GtkWidget*, gpointer user_data) {
   host->sync_surface_size_from_widget();
 }
 
-void NvGtkHost::on_viewport_unrealize(GtkWidget*, gpointer u) { static_cast<NvGtkHost*>(u)->detach_surface_scale(); }
+void NvGtkHost::on_viewport_unrealize(GtkWidget*, gpointer u) {
+  auto* host = static_cast<NvGtkHost*>(u);
+  (void)host->cancel_touchpad_pinch();
+  host->detach_surface_scale();
+}
 
 void NvGtkHost::on_scale_notify(GObject*, GParamSpec*, gpointer u) {
   static_cast<NvGtkHost*>(u)->sync_surface_size_from_widget();

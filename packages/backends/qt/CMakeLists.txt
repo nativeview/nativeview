@@ -8,6 +8,7 @@ nv_find_qt6()
 if(NOT TARGET nv_backend_qt)
   add_library(nv_backend_qt STATIC
     Host.cpp
+    Trackpad.cpp
     Paint.cpp
     Semantics.cpp
     Shadow.cpp

@@ -8,7 +8,6 @@
 #include <QEvent>
 #include <QGuiApplication>
 #include <QMetaObject>
-#include <QNativeGestureEvent>
 #include <QObject>
 #include <QScreen>
 #include <QStyle>
@@ -434,26 +433,6 @@ uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y,
   const auto alive = alive_;
   const uint32_t outcome =
       session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us);
-  if (alive->load(std::memory_order_acquire)) (void)sync();
-  return outcome;
-}
-
-uint32_t QtHost::dispatch_native_gesture(const QNativeGestureEvent& event, QPointF pos) {
-  if (syncing_) return 0u;
-  // Zoom: additive delta (step multiplier `1 + value`); Rotate: clockwise degrees (Cocoa negates
-  // `NSEvent.rotation`, Wayland passes libinput's clockwise delta).
-  const float x = static_cast<float>(pos.x()), y = static_cast<float>(pos.y());
-  const uint32_t flags = qt_modifier_flags(event.modifiers());
-  const uint64_t ts = static_cast<uint64_t>(event.timestamp()) * 1000ULL;
-  const auto alive = alive_;
-  uint32_t outcome = 0u;
-  switch (event.gestureType()) {
-    case Qt::BeginNativeGesture: native_pinch_.begin(); return 0u;
-    case Qt::ZoomNativeGesture: outcome = native_pinch_.magnify(*session_, x, y, host::trackpad_scale_from_delta(event.value()), flags, ts); break;
-    case Qt::RotateNativeGesture: outcome = native_pinch_.rotate(*session_, x, y, host::trackpad_rad_from_cw_degrees(event.value()), flags, ts); break;
-    case Qt::EndNativeGesture: outcome = native_pinch_.end(*session_, x, y, false, flags, ts); break;
-    default: return 0u;
-  }
   if (alive->load(std::memory_order_acquire)) (void)sync();
   return outcome;
 }

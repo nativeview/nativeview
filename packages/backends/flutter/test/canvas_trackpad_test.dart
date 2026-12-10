@@ -86,5 +86,33 @@ void main() {
         (NvInteractionEvent.rotate, NvTrackpadPhase.began, 0.2),
       ]);
     });
+
+    test('a refused sample changes no state and a cancel reports the last focal point', () {
+      final pinch = NvPanZoomPinch();
+      expect(pinch.update(double.nan, 0, 2, 0.5), isEmpty, reason: 'non-finite focal point');
+      expect(pinch.update(0, double.infinity, 2, 0.5), isEmpty);
+      expect(pinch.active, isFalse);
+      // The baselines survived: 2.0 / 0.5 are still full steps from 1 / 0.
+      expect(_samples(pinch.update(7, 8, 2, 0.5)), [
+        (NvInteractionEvent.magnify, NvTrackpadPhase.began, 2),
+        (NvInteractionEvent.rotate, NvTrackpadPhase.began, 0.5),
+      ]);
+      // A ratio past f32 range is refused by `magnifyRaw` and keeps the scale baseline.
+      expect(_samples(pinch.update(7, 8, 1e300, 0.5)), [(NvInteractionEvent.rotate, NvTrackpadPhase.changed, 0)]);
+      expect(_samples(pinch.update(7, 8, 4, 0.5)), [
+        (NvInteractionEvent.magnify, NvTrackpadPhase.changed, 2),
+        (NvInteractionEvent.rotate, NvTrackpadPhase.changed, 0),
+      ]);
+      // A failed sample at a bad point does not move the remembered focal point.
+      expect(pinch.update(double.nan, 1, 8, 1), isEmpty);
+      final cancelled = pinch.cancel();
+      expect(_samples(cancelled), [
+        (NvInteractionEvent.magnify, NvTrackpadPhase.cancelled, 1),
+        (NvInteractionEvent.rotate, NvTrackpadPhase.cancelled, 0),
+      ]);
+      expect(cancelled.every((e) => e.x == 7 && e.y == 8), isTrue);
+      expect(pinch.active, isFalse);
+      expect(pinch.end(double.nan, double.nan), isEmpty, reason: 'nothing left to end');
+    });
   });
 }

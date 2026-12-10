@@ -316,17 +316,22 @@ uint32_t NvGtkHost::dispatch_raw_pointer(NvInteractionEvent kind, float x, float
 }
 
 uint32_t NvGtkHost::dispatch_touchpad_pinch(GdkEvent* ev, float x, float y) {
-  if (syncing_ || !session_ || !session_->has_app()) return 0u;
+  const GdkTouchpadGesturePhase phase = gdk_touchpad_event_get_gesture_phase(ev);
+  if (syncing_ || !session_ || !session_->has_app()) {
+    if (phase != GDK_TOUCHPAD_GESTURE_PHASE_UPDATE) touchpad_pinch_.begin();  // never strand a stream
+    return 0u;
+  }
   // GDK reports the scale since the gesture began and a clockwise per-event angle delta in radians
   // (Wayland `zwp_pointer_gesture_pinch_v1` / XI2.4 degrees, converted by GDK).
   const uint32_t flags = gtk_internal::gdk_modifier_flags(gdk_event_get_modifier_state(ev));
   const uint64_t ts = static_cast<uint64_t>(gdk_event_get_time(ev)) * 1000ULL;
-  const GdkTouchpadGesturePhase phase = gdk_touchpad_event_get_gesture_phase(ev);
   if (phase == GDK_TOUCHPAD_GESTURE_PHASE_BEGIN) {
+    const uint32_t stale = cancel_touchpad_pinch();  // a stream whose end never arrived
     touchpad_pinch_.begin();
-    return 0u;
+    return stale;
   }
   const auto alive = alive_;
+  const auto is_alive = [&alive] { return alive->load(std::memory_order_acquire); };
   uint32_t outcome = 0u;
   if (phase == GDK_TOUCHPAD_GESTURE_PHASE_UPDATE) {
     outcome = touchpad_pinch_.magnify_cumulative(*session_, x, y, gdk_touchpad_event_get_pinch_scale(ev), flags, ts);
@@ -334,9 +339,22 @@ uint32_t NvGtkHost::dispatch_touchpad_pinch(GdkEvent* ev, float x, float y) {
     outcome |= touchpad_pinch_.rotate(*session_, x, y, static_cast<float>(gdk_touchpad_event_get_pinch_angle_delta(ev)),
                                       flags, ts);
   } else {
-    outcome = touchpad_pinch_.end(*session_, x, y, phase == GDK_TOUCHPAD_GESTURE_PHASE_CANCEL, flags, ts);
+    outcome = touchpad_pinch_.end_at(*session_, x, y, phase == GDK_TOUCHPAD_GESTURE_PHASE_CANCEL, flags, ts, is_alive);
   }
-  if (alive->load(std::memory_order_acquire)) sync_views();
+  if (is_alive()) sync_views();
+  return outcome;
+}
+
+uint32_t NvGtkHost::cancel_touchpad_pinch() {
+  if (!touchpad_pinch_.active()) return 0u;
+  if (syncing_ || !session_ || !session_->has_app()) {
+    touchpad_pinch_.begin();
+    return 0u;
+  }
+  const auto alive = alive_;
+  const auto is_alive = [&alive] { return alive->load(std::memory_order_acquire); };
+  const uint32_t outcome = touchpad_pinch_.end(*session_, true, 0u, 0u, is_alive);
+  if (is_alive()) sync_views();
   return outcome;
 }
 

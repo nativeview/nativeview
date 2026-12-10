@@ -5,6 +5,7 @@
 #include <nv/host/trackpad.hpp>
 
 #include <algorithm>
+#include <utility>
 
 #if !TARGET_OS_OSX
 #import <UIKit/UIGestureRecognizerSubclass.h>
@@ -207,9 +208,8 @@
 /// An AppKit trackpad pinch (`NSEventTypeMagnify`) or rotation (`NSEventTypeRotate`) sample as a
 /// raw `Magnify` (`1 + magnification`) / `Rotate` (clockwise radians; AppKit reports
 /// counter-clockwise degrees) sample at the cursor. A gesture that began over the surface is
-/// followed to its end, even outside it.
+/// followed to its end, even outside it; a terminal phase always ends it here.
 - (BOOL)_forwardTrackpadEvent:(NSEvent *)event at:(NSPoint)p inside:(BOOL)inside {
-  if (_reconciling || _tornDown || !_appAttached) return NO;
   NvTrackpadPhase phase = NV_TRACKPAD_PHASE_BEGAN;
   switch (event.phase) {
     case NSEventPhaseBegan: phase = NV_TRACKPAD_PHASE_BEGAN; break;
@@ -220,31 +220,61 @@
   }
   const bool magnify = event.type == NSEventTypeMagnify;
   const uint8_t bit = magnify ? 1u : 2u;
-  if (phase == NV_TRACKPAD_PHASE_BEGAN) {
-    if (!inside) return NO;
-    _trackpadActive |= bit;
-  } else if ((_trackpadActive & bit) == 0u) {
-    return NO;
-  }
+  if (phase != NV_TRACKPAD_PHASE_BEGAN && (_trackpadActive & bit) == 0u) return NO;
   if (phase == NV_TRACKPAD_PHASE_ENDED || phase == NV_TRACKPAD_PHASE_CANCELLED) {
     _trackpadActive = static_cast<uint8_t>(_trackpadActive & ~bit);
   }
+  if (_reconciling || _tornDown || !_appAttached || (phase == NV_TRACKPAD_PHASE_BEGAN && !inside)) return NO;
   const float delta = magnify ? nv::host::trackpad_scale_from_delta(event.magnification)
                               : nv::host::trackpad_rad_from_ccw_degrees(event.rotation);
-  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6)
-                                               : nv::host::EventFactory::now_us();
+  const uint64_t tsUs = event.timestamp > 0.0 ? static_cast<uint64_t>(event.timestamp * 1e6) : 0u;
+  uint32_t outcome = 0u;
+  if (![self _dispatchTrackpadKind:magnify ? NV_INTERACTION_EVENT_MAGNIFY : NV_INTERACTION_EVENT_ROTATE
+                             delta:delta
+                             phase:phase
+                             point:p
+                             flags:nv::apple::modifier_flags(event.modifierFlags)
+                       timestampUs:tsUs
+                           outcome:&outcome]) {
+    return NO;
+  }
+  if (phase == NV_TRACKPAD_PHASE_BEGAN) _trackpadActive |= bit;  // latched once the core took it
+  _trackpadLastPoint = p;
+  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
+  return (outcome & kSwallow) != 0u ? YES : NO;
+}
+
+- (BOOL)_dispatchTrackpadKind:(NvInteractionEvent)kind
+                        delta:(float)delta
+                        phase:(NvTrackpadPhase)phase
+                        point:(NSPoint)p
+                        flags:(uint32_t)flags
+                  timestampUs:(uint64_t)tsUs
+                      outcome:(uint32_t *)outcome {
   _rawPointerEvents.clear();
-  if (!_rawPointerEvents.push_trackpad_raw(_surfaceId, tsUs, magnify ? NV_INTERACTION_EVENT_MAGNIFY : NV_INTERACTION_EVENT_ROTATE,
-                                           static_cast<float>(p.x), static_cast<float>(p.y), delta, phase,
-                                           nv::apple::modifier_flags(event.modifierFlags))) {
+  if (!_rawPointerEvents.push_trackpad_raw(_surfaceId, tsUs != 0u ? tsUs : nv::host::EventFactory::now_us(), kind,
+                                           static_cast<float>(p.x), static_cast<float>(p.y), delta,
+                                           static_cast<uint32_t>(phase), flags)) {
     return NO;
   }
   bool changed = false;
-  uint32_t outcome = 0u;
-  if (![self _dispatchRawEvents:&outcome changed:&changed] || _tornDown) return NO;
+  if (![self _dispatchRawEvents:outcome changed:&changed] || _tornDown) return NO;
   [self _finishRawDispatch:changed];
-  constexpr uint32_t kSwallow = NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
-  return (outcome & kSwallow) != 0u ? YES : NO;
+  return !_tornDown;
+}
+
+- (void)_cancelTrackpadGestures {
+  const uint8_t active = std::exchange(_trackpadActive, static_cast<uint8_t>(0u));
+  if (active == 0u || _reconciling || _tornDown || !_appAttached) return;
+  uint32_t outcome = 0u;
+  if ((active & 1u) != 0u) {
+    (void)[self _dispatchTrackpadKind:NV_INTERACTION_EVENT_MAGNIFY delta:1.0f phase:NV_TRACKPAD_PHASE_CANCELLED
+                                point:_trackpadLastPoint flags:0u timestampUs:0u outcome:&outcome];
+  }
+  if ((active & 2u) != 0u && !_tornDown) {
+    (void)[self _dispatchTrackpadKind:NV_INTERACTION_EVENT_ROTATE delta:0.0f phase:NV_TRACKPAD_PHASE_CANCELLED
+                                point:_trackpadLastPoint flags:0u timestampUs:0u outcome:&outcome];
+  }
 }
 
 - (BOOL)_forwardMouseEvent:(NSEvent *)event {

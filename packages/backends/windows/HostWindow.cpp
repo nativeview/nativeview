@@ -207,6 +207,7 @@ NvWinHostWindow::~NvWinHostWindow() {
   live_paint_timer_active_ = false;
   kill_tick_timer();
   kill_scroll_snap_timer();
+  kill_wheel_pinch_timer();
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
   if (d2d_factory_ != nullptr) d2d_factory_->Release();
@@ -405,6 +406,8 @@ void NvWinHostWindow::hibernate() noexcept {
   live_paint_timer_active_ = false;
   kill_tick_timer();
   kill_scroll_snap_timer();
+  kill_wheel_pinch_timer();
+  (void)host_->end_wheel_pinch(true);
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
   notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   discard_render_target();
@@ -415,6 +418,11 @@ void NvWinHostWindow::kill_tick_timer() noexcept {
     ::KillTimer(hwnd_, kTickTimerId);
   }
   tick_timer_active_ = false;
+}
+
+void NvWinHostWindow::kill_wheel_pinch_timer() noexcept {
+  if (wheel_pinch_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kWheelPinchTimerId);
+  wheel_pinch_timer_active_ = false;
 }
 
 void NvWinHostWindow::kill_scroll_snap_timer() noexcept {
@@ -556,9 +564,15 @@ void NvWinHostWindow::on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal) {
     const auto alive = alive_;
     (void)host_->wheel_pinch(dip(pt.x), dip(pt.y), notches, win32_modifier_flags(0, false), ts_us);
     if (alive->load(std::memory_order_acquire) && hwnd_ != nullptr && ::IsWindow(hwnd_)) {
-      (void)::SetTimer(hwnd_, kWheelPinchTimerId, kWheelPinchIdleMs, nullptr);
+      wheel_pinch_timer_active_ = ::SetTimer(hwnd_, kWheelPinchTimerId, kWheelPinchIdleMs, nullptr) != 0u;
     }
     return;
+  }
+  if (wheel_pinch_timer_active_) {  // Ctrl released mid-burst: the pinch ends before the scroll
+    const auto alive = alive_;
+    kill_wheel_pinch_timer();
+    (void)host_->end_wheel_pinch(false, ts_us);
+    if (!alive->load(std::memory_order_acquire)) return;
   }
   const float step = notches * static_cast<float>(wheel_units(horizontal || shift_horizontal)) * kWheelLineDips;
   // Vertical wheel down (negative) scrolls down (+dy) or right (+dx) when Shift is held;

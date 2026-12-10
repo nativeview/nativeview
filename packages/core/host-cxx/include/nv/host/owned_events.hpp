@@ -289,15 +289,16 @@ class OwnedEvents {
 
   /// An untargeted OS trackpad sample (`RAW_POINTER`, Rust `try_push_trackpad_raw`): `Magnify` (`delta`: scale
   /// `> 0`) or `Rotate` (clockwise radians) at `(x, y)`, modifiers only; `false` if ingress would reject it.
+  /// `phase` is a raw `NV_TRACKPAD_PHASE_*` word, so an out-of-range value is refused instead of being
+  /// forged into an `NvTrackpadPhase` (undefined behavior).
   bool push_trackpad_raw(uint32_t surface, uint64_t ts, NvInteractionEvent kind, float x, float y, float delta,
-                         NvTrackpadPhase phase, uint32_t flags = 0u) {
+                         uint32_t phase, uint32_t flags = 0u) {
     const bool magnify = kind == NV_INTERACTION_EVENT_MAGNIFY, ok = std::isfinite(x) && std::isfinite(y) && std::isfinite(delta);
-    // Unsigned: a negative enum value (MSVC's `int` underlying type) must not pass as a small phase.
-    const bool phase_ok = static_cast<uint32_t>(phase) <= static_cast<uint32_t>(NV_TRACKPAD_PHASE_CANCELLED);
+    const bool phase_ok = phase <= static_cast<uint32_t>(NV_TRACKPAD_PHASE_CANCELLED);
     if (!ok || !phase_ok || (!magnify && kind != NV_INTERACTION_EVENT_ROTATE) || (magnify && delta <= 0.0f)) return false;
     return push_interaction(surface, 0u, ts, kind, (flags & kModifierFlags) | NV_EVENT_FLAG_RAW_POINTER,
                             {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), std::bit_cast<uint32_t>(delta),
-                             static_cast<uint32_t>(phase), 0u, 0u});
+                             phase, 0u, 0u});
   }
 
   bool push_wheel(uint32_t surface, uint32_t node, uint64_t ts, float dx, float dy, uint32_t flags = 0u) {

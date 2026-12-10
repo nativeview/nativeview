@@ -64,14 +64,25 @@ extension EventBatchBuilder {
         surface: UInt32, timestamp: UInt64, event: InteractionEventId, x: Float, y: Float, delta: Float,
         phase: UInt32, flags: EventFlags = []
     ) -> Bool {
+        pushTrackpad(surface: surface, node: 0, timestamp: timestamp, event: event, x: x, y: y, delta: delta,
+                     phase: phase, flags: flags)
+    }
+
+    /// ``pushTrackpadRaw(surface:timestamp:event:x:y:delta:phase:flags:)`` for `node == 0`, else the
+    /// targeted (resolved) event at `node`; the same checks either way.
+    @discardableResult
+    public mutating func pushTrackpad(
+        surface: UInt32, node: UInt32, timestamp: UInt64, event: InteractionEventId, x: Float, y: Float,
+        delta: Float, phase: UInt32, flags: EventFlags = []
+    ) -> Bool {
         let magnify = event == .magnify
         guard magnify || event == .rotate, x.isFinite, y.isFinite, delta.isFinite, !magnify || delta > 0,
               phase <= nvTrackpadPhaseCancelled
         else { return false }
         pushTableEvent(
-            table: Key64(nvTableInteraction), surface: surface, node: 0, timestamp: timestamp, event: event.rawValue,
-            flags: flags.intersection(.modMask).union(.rawPointer), p0: x.bitPattern, p1: y.bitPattern,
-            p2: delta.bitPattern, p3: phase
+            table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp, event: event.rawValue,
+            flags: flags.intersection(.modMask).union(node == 0 ? .rawPointer : []), p0: x.bitPattern,
+            p1: y.bitPattern, p2: delta.bitPattern, p3: phase
         )
         return true
     }

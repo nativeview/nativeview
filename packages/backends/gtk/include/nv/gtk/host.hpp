@@ -243,6 +243,9 @@ class NvGtkHost {
   /// `Magnify` / `Rotate` samples (`host::TrackpadPinch`) and syncs views; returns
   /// `NV_POINTER_OUTCOME_*` bits.
   uint32_t dispatch_touchpad_pinch(GdkEvent* ev, float x, float y);
+  /// Cancels the touchpad pinch in progress at its last focal point (the viewport unrealized, or a
+  /// new pinch began without the old one's end); resets it quietly while views sync.
+  uint32_t cancel_touchpad_pinch();
   /// Consumes whether the immediately preceding raw pointer release already targeted a node.
   bool consume_raw_pointer_release() noexcept;
   void clear_raw_pointer_release_if(uint64_t gen) noexcept;

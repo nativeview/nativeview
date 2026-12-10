@@ -152,8 +152,9 @@ class NvWinHost {
   /// Ctrl+`WM_MOUSEWHEEL`. `notches` is in `WHEEL_DELTA` units (positive zooms in); the first step
   /// of a burst begins the pinch, [`end_wheel_pinch`] ends it. Returns `NV_POINTER_OUTCOME_*`.
   uint32_t wheel_pinch(float x, float y, float notches, uint32_t flags = 0u, uint64_t timestamp_us = 0u);
-  /// Ends the Ctrl+wheel pinch in progress (`Ended` at its last point); `0` when none is.
-  uint32_t end_wheel_pinch(uint64_t timestamp_us = 0u);
+  /// Ends the Ctrl+wheel pinch in progress at its last point (`Cancelled` on blur); `0` when none is.
+  /// While views sync it resets the burst without reporting it.
+  uint32_t end_wheel_pinch(bool cancelled = false, uint64_t timestamp_us = 0u);
   /// `NV_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
   /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
@@ -264,7 +265,6 @@ class NvWinHost {
   std::vector<std::string> active_drag_files_;
   std::string active_drag_text_;
   host::TrackpadPinch wheel_pinch_;  // the Ctrl+wheel pinch burst in progress
-  float wheel_pinch_x_ = 0.0f, wheel_pinch_y_ = 0.0f;
   bool syncing_ = false;
   /// False once destruction began: a pump / dispatch whose event sink destroyed the host stops
   /// before touching it again.
