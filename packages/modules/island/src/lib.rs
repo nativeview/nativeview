@@ -1,63 +1,46 @@
 //! Lazy interactive island boundaries for streaming SSR and partial hydration in **Native View Engine**.
 //!
-//! `nativeview-island` provides the data-oriented tables, Astro-style client hydration directives,
-//! percent-encoded configuration codec, collision-free persistence keys, and lifecycle state
-//! machine shared between server rendering (`nativeview-ssr`) and browser hydration controllers.
-//!
-//! Most applications use islands through the [`nativeview`](https://crates.io/crates/nativeview)
-//! umbrella crate (`features = ["web"]` or `features = ["ssr"]`), or depend on `nativeview-island`
-//! directly to author custom island loaders or SSR pipelines.
-//!
-//! ![Streaming SSR and Partial Hydration Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
-//!
-//! ## Two Island Models
-//!
-//! - [`Island`] (`nv.island`): an independently built ES/WASM module lazily loaded and mounted into
-//!   a host leaf node (`mount_island(app, mountId, config)`). The host never links the island's code.
-//! - [`IslandRegion`] (`nv.island.region`): an in-tree subtree of the host app (such as a live
-//!   documentation demo) that stays static until its [`IslandTrigger`] fires.
+//! `nativeview-island` provides the sparse `NvTable` schemas ([`Island`] and [`IslandRegion`]),
+//! Astro-style hydration directives ([`IslandTrigger`]), percent-encoded configuration parser
+//! ([`IslandConfig`]), collision-free persistence keys ([`island_storage_key`]), deterministic
+//! lifecycle state machine ([`IslandState`]), and single-source DOM vocabulary ([`attr`]). Most
+//! apps access it through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
+//! (`features = ["web"]` or `features = ["docs"]`) or depend on `nativeview-island` directly.
 //!
 //! ## Quick Start
-//!
-//! Parse an island configuration safely, compute an unambiguous persistence key, and drive the
-//! controller lifecycle state machine:
 //!
 //! ```rust
 //! use nativeview_island::{
 //!     island_storage_key, IslandAction, IslandCommand, IslandConfig, IslandState, IslandTrigger,
 //! };
 //!
-//! // Parse client hydration directives.
 //! let trigger = IslandTrigger::parse_or("viewport", IslandTrigger::Load);
 //! assert_eq!(trigger, IslandTrigger::Visible);
-//! assert_eq!(trigger.as_str(), "visible");
 //!
-//! // Parse opaque config strings without query-injection hazards.
-//! let cfg = IslandConfig::parse("sync=wss%3A%2F%2Fsync.example.com%2Fws&room=lobby&reset=1");
+//! let cfg = IslandConfig::parse("sync=wss%3A%2F%2Fsync.example.test%2Fws&room=lobby&reset=1");
 //! assert_eq!(
 //!     cfg.effective_ws_url().as_deref(),
-//!     Some("wss://sync.example.com/ws?room=lobby"),
+//!     Some("wss://sync.example.test/ws?room=lobby"),
 //! );
 //! assert!(cfg.reset);
 //!
-//! // Unambiguous per-instance persistence keys.
 //! assert_eq!(island_storage_key("studio", Some("demo-1")), "studio:demo-1");
 //!
-//! // Drive the mount controller lifecycle (Destroyed is absorbing).
 //! let mut state = IslandState::Active;
 //! assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::SuspendLive);
 //! assert_eq!(state.transition(IslandCommand::Unmount), IslandAction::Unmount);
 //! assert_eq!(state.transition(IslandCommand::Resume), IslandAction::Noop);
 //! ```
 //!
-//! ## Key Types
+//! ## Platforms & Guides
 //!
-//! - [`Island`] / [`IslandValue`] — External lazily loaded ES/WASM island table (`nv.island`).
-//! - [`IslandRegion`] / [`IslandRegionValue`] — In-tree deferred-hydration region (`nv.island.region`).
-//! - [`IslandTrigger`] — Activation strategy (`Load`, `Visible`, `Idle`, `Interaction`).
-//! - [`IslandConfig`] — Query-encoded configuration parser and WebSocket URL builder.
-//! - [`IslandState`] / [`IslandCommand`] / [`IslandAction`] — Deterministic controller lifecycle machine.
-//! - [`attr`] — Canonical `data-nv-*` DOM attributes and `nv:island-hydrated` event name.
+//! `nativeview-island` compiles on all Rust targets for SSR servers and headless tests; the
+//! companion `nativeview-island-web` leaf provides SSR HTML emission and `wasm32` browser trigger
+//! watching, ES module loading, and `IslandController` lifecycle management.
+//!
+//! See the full guides in [`docs/`](https://nativeview.org/docs/modules/island) (`index.mdx`,
+//! `getting-started.mdx`, `lifecycle-and-config.mdx`, and `testing-and-platforms.mdx`) and the
+//! runnable Web/SSR showcase in `packages/modules/island/example/`.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -496,4 +479,19 @@ mod tests {
         assert_eq!(st.transition(IslandCommand::Unmount), IslandAction::Noop);
         assert_eq!(st, IslandState::Destroyed);
     }
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/lifecycle-and-config.mdx")]
+    mod lifecycle_and_config {}
+
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
 }

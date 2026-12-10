@@ -1,0 +1,109 @@
+---
+title: "Platforms & Testing"
+description: "Canonical DOM attributes and hydration events, browser runtime and CSP notes, headless unit tests, and live headless-Chrome wasm32 verification."
+order: 3
+---
+
+# Platforms & Testing
+
+## Canonical DOM Vocabulary (`attr`)
+
+SSR, `nativeview-island-web`, tests, and CSS all reference `nativeview_island::attr` so attribute and event names stay single-sourced:
+
+| Constant | Value | Meaning |
+| :--- | :--- | :--- |
+| `attr::ISLAND` | `"data-nv-island"` | Unique island id (`Island.instance` or `IslandRegion.id`) on the island element. |
+| `attr::HYDRATE` | `"data-nv-hydrate"` | `IslandTrigger::as_str()` (`"load"`, `"visible"`, `"idle"`, `"interaction"`). |
+| `attr::HYDRATED` | `"data-nv-hydrated"` | Set to `"true"` by the browser controller once the trigger fires (never pre-stamped by SSR). |
+| `attr::STATE` | `"data-nv-island-state"` | External `Island` mount-root lifecycle: `pending`, `loading`, `mounted`, `paused`, `resumed`, `failed`, or `destroyed`. |
+| `attr::HYDRATED_EVENT` | `"nv:island-hydrated"` | Bubbling `CustomEvent` dispatched on activation with `detail: { islandId, trigger }`. |
+
+```rust
+use nativeview_island::attr;
+
+fn main() {
+    assert_eq!(attr::ISLAND, "data-nv-island");
+    assert_eq!(attr::HYDRATE, "data-nv-hydrate");
+    assert_eq!(attr::HYDRATED, "data-nv-hydrated");
+    assert_eq!(attr::STATE, "data-nv-island-state");
+    assert_eq!(attr::HYDRATED_EVENT, "nv:island-hydrated");
+}
+```
+
+## Browser Runtime & Platform Notes
+
+- **Unadopted mount root**: `IslandWebSystem` emits `<div data-nv-root id="{instance}" data-nv-scope="{instance}" data-nv-app="{app}">` without `data-nv-id`. Host hydration skips everything inside it, allowing the island bundle to hydrate its own Frame-0 HTML independently.
+- **Module memoization & host state**: the browser controller stores active instances in `document.__nvHost.islands[instance]` and memoizes `default()` wasm-bindgen initializations in `document.__nvHost.modules[src]`. Each `IslandWebSystem` gets its own `owner_id`, so calling `reset()` tears down only the islands that system synced.
+- **Content Security Policy (CSP)**: serve external island bundles from an allowed origin (`script-src 'self'` or your asset host). Inline `data:text/javascript` module URLs work in offline showcases and tests but are blocked by strict CSPs.
+- **Replay cleanup**: on unmount, the loader drains any queued `document.__nvHost.replay[instance]` callback before clearing the mount root.
+- **Non-Web targets**: `nativeview-island` compiles on all Rust targets so shared UI trees and SSR servers can construct `Island` and `IslandRegion` rows uniformly, while `nativeview-island-web` provides the SSR and `wasm32` browser runtime.
+
+## Headless Unit Testing
+
+Test `Island` / `IslandRegion` table round-trips, config parsing, storage key isolation, and lifecycle state transitions directly in native `cargo test` without a browser:
+
+```rust
+use nativeview_island::{
+    island_storage_key, Island, IslandAction, IslandCommand, IslandConfig, IslandState,
+    IslandTrigger, IslandValue,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let node = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.append_child(NodeId::ROOT, node);
+        IslandValue {
+            app: "chart".into(),
+            src: "/islands/chart.js".into(),
+            instance: "chart-1".into(),
+            config: "sync=wss%3A%2F%2Fexample.test%2Fws&room=q4".into(),
+            trigger: IslandTrigger::Idle,
+            generation: 2,
+            suspended: false,
+        }
+        .write(&mut tx, node);
+        tx.commit_into(&mut ChangeSet::default());
+        node
+    };
+
+    let row = store.try_row::<Island>(node).expect("island row");
+    assert_eq!(row.generation(), 2);
+    assert_eq!(island_storage_key(row.app(), Some(row.instance())), "chart:chart-1");
+
+    let cfg = IslandConfig::parse(row.config());
+    assert_eq!(
+        cfg.effective_ws_url().as_deref(),
+        Some("wss://example.test/ws?room=q4"),
+    );
+
+    let mut state = IslandState::Active;
+    assert_eq!(state.transition(IslandCommand::Unmount), IslandAction::Unmount);
+    assert_eq!(state.transition(IslandCommand::Suspend), IslandAction::Noop);
+}
+```
+
+## Running SSR & Live Browser Tests
+
+Run the core and web-leaf native tests:
+
+```bash
+cargo test -p nativeview-island
+cargo test -p nativeview-island-web
+```
+
+Run the standalone showcase's native SSR tests:
+
+```bash
+cargo test --manifest-path packages/modules/island/example/Cargo.toml
+```
+
+Run the live headless-Chrome `wasm32` integration test (verifying `Load` vs `Interaction` regions, `nv:island-hydrated` events, ES module loading, `suspend` / `resume` / `reset`, config remounts, and `Show::new` unmount/remount):
+
+```bash
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $(pwd)/scripts/wasm-browser-test-runner.mjs" \
+  cargo test --manifest-path packages/modules/island/example/Cargo.toml \
+  --target wasm32-unknown-unknown --features web --test wasm_browser
+```
