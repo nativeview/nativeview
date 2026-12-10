@@ -1,0 +1,228 @@
+---
+title: "Decoding, Formats & Caching"
+description: "Quantized half-octave decode buckets, bounded LRU ImageCache, HTTP and atomic disk caching, custom decoders/sources, memory trimming, and error handling."
+order: 2
+---
+
+# Decoding, Formats & Caching
+
+`ImageCache` decodes images at quantized resolutions sized for their destination rectangle, keeps decoded RGBA8888 buffers within strict entry and byte caps, and supports pluggable sources and decoders.
+
+## URI Schemes and Formats
+
+The built-in Rust pipeline resolves sources in order:
+
+1. **Registered bytes (`nv-mem://png/<hash>-<len>`)**: Created by `ImageCache::register_png_bytes`. Compact encoded bytes stay in a bounded 64-entry / 16 MiB LRU so evicted RGBA buffers can re-hydrate without re-reading disk.
+2. **Extra sources**: Any sources passed to `ImageCache::with_extra_sources` or `ImageCache::register_asset_source`.
+3. **Data URIs (`DataUriAssetSource`)**: `data:image/<type>;base64,...` and raw pixels via `data:image/rgba;width=W;height=H;base64,...`.
+4. **Local files (`FileAssetSource`)**: `file://...` on non-`wasm32` targets.
+5. **Process-wide chain (`AssetSourceChain::global()`)**: For example `nativeview-assets`'s `asset://` loader.
+
+For pixel decoding, `image_decoders()` always includes `PngResourceDecoder` (pure-Rust streaming-downscale PNG, RFC 2083). Additional formats (JPEG, WebP, GIF, BMP, ICO, ISO-BMFF) are handled by registering a codec such as `nativeview_image_skia::register_skia_image_decoder()`, or by each native OS host's platform decoder (ImageIO, Android `ImageDecoder`, WIC, `GdkTexture`, `QImage`, `dart:ui`).
+
+## Quantized Decode Buckets & Draw-Time Lookups
+
+Resizing a window smoothly would thrash a cache keyed by exact pixel dimensions. Instead, `ImageCache` quantizes the required max edge into 13 half-octave buckets (`IMAGE_DECODE_BUCKETS`: `32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096`):
+
+- Sources whose natural max edge is `<= SMALL_ICON_NATURAL_THRESHOLD_PX` (`256` px) always decode at natural size (`bucket = 0`) to avoid double resampling.
+- Small inline payloads (`<= SYNC_INLINE_DECODE_MAX_BYTES`, 4 KiB) with small declared dimensions decode synchronously.
+- `ImageSlotHandle` (16 bytes, `Copy`) lets warm frames verify liveness lock-free via `cache.is_handle_live(handle)` and `handle.satisfies(needed_bucket)` (reusing resident buckets within `[need, 2 * need]`).
+
+```rust
+use nativeview_image::{
+    compute_decode_bucket, encode_rgba_png, DecodeMode, ImageCache, ImageFit, ImageLookup,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A 2048x1024 photo drawn in a 300x300 Contain box quantizes to the 384 px bucket.
+    assert_eq!(compute_decode_bucket(2048, 1024, 300.0, 300.0, ImageFit::Contain), 384);
+
+    let png = encode_rgba_png(8, 8, &[10, 180, 90, 255].repeat(64))?;
+    let cache = ImageCache::new(32, 4 * 1024 * 1024);
+    cache.set_decode_mode(DecodeMode::Sync);
+    let key = cache.register_png_bytes(&png)?;
+
+    match cache.lookup_or_enqueue_for_draw(&key, 64.0, 64.0, ImageFit::Contain, || None) {
+        ImageLookup::Hit { handle, image, exact } => {
+            assert!(exact);
+            assert_eq!((image.width(), image.height()), (8, 8));
+            if let Some(h) = handle {
+                assert!(cache.is_handle_live(h));
+                assert!(h.is_natural_size());
+            }
+        }
+        other => panic!("expected Hit in Sync mode, got {other:?}"),
+    }
+    Ok(())
+}
+```
+
+Use `lookup_or_enqueue_for_draw_scaled` with a `resize_multiplier` (clamped to `0.25x..=4.0x`) for zoomable viewports, and call `cache.prefetch(src, dst_w, dst_h, fit, resize_multiplier)` ahead of scroll to warm the exact same bucket off-thread.
+
+## HTTP Fetching and Atomic Disk Caching
+
+On non-`wasm32` targets, combine `HttpImageAssetSource` with `DiskImageCache` and `CachingAssetSource` so remote images are fetched off the UI thread and cached atomically on disk (`<xxh64(uri)>.nvimg` written via `.tmp` + rename, with full-URI verification against hash collisions):
+
+- `StdHttpTransport::default()` uses `HTTP_CONNECT_TIMEOUT_MS` (10 s), `HTTP_READ_TIMEOUT_MS` (15 s), and follows up to `MAX_HTTP_REDIRECTS` (5) 3xx redirects.
+- Enable the `https` Cargo feature for `rustls` TLS support in `StdHttpTransport`; without it, `https://` requests return an error unless you supply a custom `HttpImageTransport`.
+- `DiskImageCache::with_defaults(dir)` enforces `DEFAULT_DISK_CACHE_MAX_ENTRIES` (`512` files) and `DEFAULT_DISK_CACHE_MAX_BYTES` (`128 MiB`).
+
+```rust
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use nativeview_image::{
+        encode_rgba_png, CachingAssetSource, DecodeMode, DiskImageCache, HttpImageAssetSource,
+        HttpImageTransport, ImageCache,
+    };
+    use nativeview_resources::{AssetError, AssetPayload, AssetSource};
+
+    #[derive(Debug)]
+    struct StubTransport {
+        png: Vec<u8>,
+        calls: AtomicUsize,
+    }
+
+    impl HttpImageTransport for StubTransport {
+        fn fetch(&self, _url: &str, _max_bytes: usize) -> Result<AssetPayload, AssetError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(AssetPayload::with_media_type(self.png.clone(), "image/png"))
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("nv-img-doc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let png = encode_rgba_png(4, 4, &[200, 100, 50, 255].repeat(16))?;
+    let transport = Arc::new(StubTransport { png, calls: AtomicUsize::new(0) });
+    let http = Arc::new(HttpImageAssetSource::new(Arc::clone(&transport) as Arc<dyn HttpImageTransport>));
+    let disk = Arc::new(DiskImageCache::new(&dir, 32, 1024 * 1024)?);
+    let cached_http: Arc<dyn AssetSource> = Arc::new(CachingAssetSource::new(Arc::clone(&disk), http));
+
+    let cache = ImageCache::with_extra_sources(16, 1024 * 1024, [cached_http]);
+    cache.set_decode_mode(DecodeMode::Sync);
+
+    let url = "https://example.invalid/banner.png";
+    let img = cache.get_or_decode(url)?;
+    assert_eq!((img.width(), img.height()), (4, 4));
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+
+    // Clear in-memory LRU: second decode is served from disk without hitting the network.
+    cache.clear();
+    let img2 = cache.get_or_decode(url)?;
+    assert_eq!((img2.width(), img2.height()), (4, 4));
+    assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(disk.stats().hits, 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+```
+
+## Custom Sources and Decoders
+
+Implement `nativeview_resources::AssetSource` for virtual schemes (such as authenticated APIs or encrypted bundles) and `ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError>` for custom pixel formats. Register them per cache (`register_asset_source` / `register_decoder`), globally (`image_decoders()`), or build a hermetically isolated pipeline with `ImageCache::isolated`:
+
+```rust
+use std::sync::Arc;
+use nativeview_image::{
+    DecodedImage, ImageCache, ImageDecodeError, ImageDecodeParams, ImageDecoder,
+};
+use nativeview_resources::{
+    AssetError, AssetPayload, AssetSource, AssetSourceChain, DecodedResource, DecoderChain,
+    ResourceDecoder,
+};
+
+struct SolidSource;
+impl AssetSource for SolidSource {
+    fn name(&self) -> &'static str { "solid" }
+    fn can_load(&self, uri: &str) -> bool { uri.starts_with("solid://") }
+    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
+        uri.strip_prefix("solid://").map(|_| Ok(AssetPayload::new(vec![b'S', 2, 2, 0, 255, 0, 255])))
+    }
+}
+
+struct SolidDecoder;
+impl ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError> for SolidDecoder {
+    fn name(&self) -> &'static str { "solid" }
+    fn can_decode(&self, bytes: &[u8]) -> bool { bytes.len() == 7 && bytes[0] == b'S' }
+    fn decode(
+        &self,
+        bytes: &[u8],
+        _params: &ImageDecodeParams,
+    ) -> Option<Result<DecodedResource<DecodedImage>, ImageDecodeError>> {
+        self.can_decode(bytes).then(|| {
+            let (w, h) = (u32::from(bytes[1]), u32::from(bytes[2]));
+            let rgba = bytes[3..7].repeat((w * h) as usize);
+            DecodedImage::from_rgba(w, h, rgba).map(|img| {
+                let cost = img.byte_len();
+                DecodedResource::new(img, cost)
+            })
+        })
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sources = AssetSourceChain::with_sources([Arc::new(SolidSource) as Arc<dyn AssetSource>]);
+    let decoders = DecoderChain::new();
+    decoders.push(Arc::new(SolidDecoder) as Arc<ImageDecoder>);
+
+    let cache = ImageCache::isolated(8, 64 * 1024, sources, decoders);
+    let img = cache.get_or_decode("solid://green")?;
+    assert_eq!((img.width(), img.height()), (2, 2));
+    assert_eq!(img.pixel_clamped(0, 0).g, 255);
+    Ok(())
+}
+```
+
+Decoder panics are caught with `std::panic::catch_unwind` and converted to `ImageDecodeError::DecoderPanicked`, placing the failing key into the `FAILED_DECODE_RETRY_MS` (2000 ms) failure backoff so a broken decoder does not spin every frame.
+
+## Memory Pressure & Trimming
+
+`ImageCache::shared()` automatically registers a weak handle on `MemoryPressureHub::global()`. Custom caches can also be trimmed explicitly:
+
+- `MemoryPressureLevel::Moderate`: evicts oversized buckets first, then trims LRU tail to 50% of `max_bytes`.
+- `MemoryPressureLevel::Background`: trims to 25% of `max_bytes` (0% on iOS).
+- `MemoryPressureLevel::Critical`: purges 100%, increments the cache generation (so stale in-flight decodes are discarded on completion), and drops queued jobs.
+
+```rust
+use nativeview_image::{ImageCache, MemoryPressureLevel};
+
+let cache = ImageCache::new(16, 1024 * 1024);
+cache.insert_raw_rgba("tile://1", 32, 32, vec![255; 32 * 32 * 4]).unwrap();
+assert_eq!(cache.len(), 1);
+
+let outcome = cache.trim_memory_with_outcome(MemoryPressureLevel::Critical);
+assert_eq!(outcome.entries_evicted, 1);
+assert!(cache.is_empty());
+```
+
+## Error Handling (`ImageDecodeError`)
+
+Match on `ImageDecodeError` to distinguish malformed URIs, corrupt payloads, and transport failures:
+
+```rust
+use nativeview_image::{decode_image_uri, decode_png, ImageDecodeError};
+
+assert!(matches!(decode_image_uri("data:missing-comma"), Err(ImageDecodeError::Asset(_))));
+assert!(matches!(decode_png(b"not a png"), Err(ImageDecodeError::InvalidPng(_))));
+assert!(matches!(
+    decode_image_uri("unknown-scheme://item"),
+    Err(ImageDecodeError::UnsupportedFormat(_))
+));
+```
+
+| Variant | Cause |
+| :--- | :--- |
+| `InvalidDataUri` | Empty URI or malformed `data:` header/separator. |
+| `InvalidBase64` | Base64 payload could not be decoded. |
+| `UnsupportedFormat(String)` | No registered `AssetSource` or `ResourceDecoder` handles the URI scheme or byte header. |
+| `InvalidPng(String)` | PNG stream violated RFC 2083 signature, CRC, zlib, or filter rules. |
+| `DimensionsOutOfBounds { width, height }` | Zero dimension, axis `> MAX_IMAGE_DIMENSION` (`16_384`), or RGBA footprint `> MAX_DECODED_IMAGE_BYTES` (`64 MiB`). |
+| `RawBufferLengthMismatch { expected, actual }` | Supplied raw RGBA slice length did not equal `width * height * 4`. |
+| `Asset(AssetError)` | Underlying `AssetSource` failed (`NotFound`, `TooLarge`, `Io`, `InvalidUri`, etc.). |
+| `DecoderPanicked` | A registered `ResourceDecoder` panicked during decode (contained by the pipeline). |

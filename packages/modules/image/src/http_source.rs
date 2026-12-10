@@ -1,4 +1,4 @@
-//! Off-UI `http://` and `https://` [`AssetSource`] for [`crate::ImageCache`].
+//! Off-UI `http://` and `https://` [`nativeview_resources::AssetSource`] for [`crate::ImageCache`].
 //!
 //! Ships a zero-extra-dependency synchronous HTTP/1.1 transport ([`StdHttpTransport`]) over
 //! `std::net::TcpStream` (supporting `Content-Length`, `Transfer-Encoding: chunked`, strict
