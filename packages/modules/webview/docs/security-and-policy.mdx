@@ -1,0 +1,80 @@
+---
+title: "URL Policy & Security"
+description: "Single-source URL allowlist, native navigation interception, Web iframe sandboxing, and multi-surface session isolation."
+order: 4
+---
+
+# URL Policy & Security
+
+Embedded WebViews often load untrusted or user-supplied content. `nativeview-webview` enforces a single-source security policy across Rust, C/Objective-C, Swift, Kotlin, Dart, and JavaScript so every platform applies identical rules.
+
+## Single-Source URL Allowlist
+
+`validate_webview_url` and `is_safe_webview_url` check URLs against these exact rules:
+
+1. **Byte length cap**: Raw input must not exceed `MAX_URL_BYTES` (8,192 bytes) *before* trimming leading spaces.
+2. **Leading spaces only**: Optional leading ASCII space bytes (`0x20`) are trimmed. Tabs, newlines, trailing spaces, and empty/whitespace-only strings are rejected.
+3. **No control characters**: Any ASCII control byte (`< 0x20` or `0x7F`, including `\0`, `\r`, `\n`, `\t`) is rejected.
+4. **Allowed schemes only**:
+   - `https://<authority>` (case-insensitive scheme, non-empty and space-free authority)
+   - `http://<authority>` (case-insensitive scheme, non-empty and space-free authority)
+   - `about:blank` (exact, case-insensitive)
+5. **Blocked schemes**: `javascript:`, `data:`, `file:`, `vbscript:`, `about:srcdoc`, protocol-relative `//host/path`, and all other schemes are rejected with `None` (and `NvModStatus::InvalidArg` on service calls).
+
+```rust
+use nativeview_webview::{is_safe_webview_url, validate_webview_url, MAX_URL_BYTES};
+
+assert_eq!(MAX_URL_BYTES, 8 * 1024);
+assert_eq!(
+    validate_webview_url("  https://example.com/docs?v=1"),
+    Some("https://example.com/docs?v=1")
+);
+assert_eq!(validate_webview_url("about:blank"), Some("about:blank"));
+
+for blocked in [
+    "javascript:alert(1)",
+    "data:text/html,<h1>x</h1>",
+    "file:///etc/passwd",
+    "//evil.example/path",
+    "https://",
+    "https://bad host/path",
+    "https://example.com/\r\nInjected: 1",
+] {
+    assert!(!is_safe_webview_url(blocked), "must block {blocked:?}");
+}
+```
+
+<Callout kind="info" title="Pre-validate URLs in your UI">
+Call `is_safe_webview_url(input)` in your form or address-bar UI to give immediate feedback before calling `create_session`, `navigate`, or `load_html`. The host still re-validates every call independently.
+</Callout>
+
+## Enforcement Across Every Layer
+
+The URL allowlist is not limited to initial Rust API calls — every host also enforces it on in-page navigations and redirects:
+
+- **iOS & macOS (`WKWebView`)**: `WKNavigationDelegate.decidePolicyForNavigationAction` cancels any navigation that fails `nv_apple_webview_is_safe_url`.
+- **Android (`android.webkit.WebView`)**: `WebViewClient.shouldOverrideUrlLoading` blocks disallowed URLs via generated `UrlPolicy`.
+- **Windows (`WebView2`)**: `NavigationStarting` cancels disallowed navigations.
+- **Linux GTK4 (`WebKitGTK`)**: `decide-policy` ignores disallowed navigation requests.
+- **Linux Qt 6 (`QWebEnginePage`)**: `acceptNavigationRequest` rejects disallowed URLs (permitting internal `load_html` loads only when initiated by `load_html`).
+- **Web (WASM `<iframe>`)**: Both SSR (`WebViewWebSystem::write_ssr_attrs`) and client JS (`host.js`) strip disallowed URLs from `src` and `data-nv-webview-initial-url`.
+
+## Web `<iframe>` Sandboxing
+
+On Web (WASM), `WebViewWebSystem` renders every WebView node with:
+
+- `sandbox="allow-scripts allow-forms"` — intentionally omitting `allow-same-origin` so untrusted content cannot escape the sandbox or access the parent page's storage/DOM even when hosted on the same origin.
+- `referrerpolicy="no-referrer"` — prevents leaking parent page URLs to embedded documents.
+- Strict `ev.source === iframe.contentWindow` filtering on the lazy `window` `"message"` listener, so messages from other frames or extensions are never delivered to your WebView session.
+
+## Disabling JavaScript & History
+
+- Set `javascript_enabled: false` in `WebViewConfig` for untrusted static documents. Attempting `post_message` or `evaluate_script` then returns `NvModStatus::PermissionDenied`.
+- Set `allows_back_forward: false` (or call `set_allows_back_forward(sid, false)`) for linear flows such as payment or OAuth callbacks where back navigation should be prevented.
+
+## Multi-Surface Isolation
+
+Each session records the `SurfaceToken` of the surface that created it:
+
+- Another surface calling `navigate`, `post_message`, `evaluate_script`, `current_url`, `navigation_state`, or `close_session` with that `session_id` receives `NvModStatus::NotFound`.
+- Push events (`load_start`, `load_end`, `error`, `message`) are routed strictly to the owning surface and suppressed when the owner is `SurfaceToken::NULL`.

@@ -1,0 +1,146 @@
+---
+title: "JavaScript Bridge & Messaging"
+description: "Send bounded messages between Rust and JavaScript across every platform and run cancellable async evaluate_script calls."
+order: 3
+---
+
+# JavaScript Bridge & Messaging
+
+`nativeview-webview` supports two communication patterns between your Rust app and the hosted document:
+
+1. **Message passing** (`post_message` + `WebViewDirectEvent::Message`) — supported on every platform, including sandboxed Web `<iframe>` hosts.
+2. **Async script evaluation** (`evaluate_script`) — supported on native OS WebViews (`caps.supports_evaluate_script == true`), and unavailable on sandboxed Web iframes.
+
+## Outbound Messages (Rust → Page)
+
+Call `client.post_message(session_id, message)` to deliver a UTF-8 string (such as JSON) to the hosted document.
+
+- Payloads larger than `MAX_MESSAGE_BYTES` (256 KiB) are rejected with `NvModStatus::InvalidArg`.
+- Sessions created with `javascript_enabled: false` reject `post_message` with `NvModStatus::PermissionDenied`.
+
+On the page side, listen for incoming messages:
+
+- **iOS, macOS, Android, Linux (GTK4 & Qt 6), Web**: `window.addEventListener('message', (ev) => { /* ev.data */ })`
+- **Windows (`WebView2`)**: `window.chrome.webview.addEventListener('message', (ev) => { /* ev.data */ })`
+
+## Inbound Messages (Page → Rust)
+
+Each platform exposes a native bridge endpoint inside the hosted page. Incoming messages are clamped to `MAX_MESSAGE_BYTES` on a valid UTF-8 boundary and delivered to your surface as `WebViewDirectEvent::Message { session_id, body }`.
+
+| Platform | Page-Side Call to Send to Rust |
+| :--- | :--- |
+| **iOS & macOS (`WKWebView`)** | `window.webkit.messageHandlers.nv.postMessage(payload)` |
+| **Android (`WebView`)** | `window.nvWebView.postMessage(payload)` |
+| **Windows (`WebView2`)** | `window.chrome.webview.postMessage(payload)` |
+| **Linux GTK4 (`WebKitGTK`)** | `window.webkit.messageHandlers.nativeview.postMessage(payload)` |
+| **Linux Qt 6 (`QWebChannel`)** | `window.nvBridge.postMessage(payload)` |
+| **Web (WASM `<iframe>`)** | `window.parent.postMessage(payload, '*')` |
+
+Use a small page-side helper so one web bundle works across every host:
+
+```js
+function postToNativeView(payload) {
+  const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  if (window.webkit?.messageHandlers?.nv) {
+    window.webkit.messageHandlers.nv.postMessage(body);
+  } else if (window.webkit?.messageHandlers?.nativeview) {
+    window.webkit.messageHandlers.nativeview.postMessage(body);
+  } else if (window.nvWebView?.postMessage) {
+    window.nvWebView.postMessage(body);
+  } else if (window.chrome?.webview?.postMessage) {
+    window.chrome.webview.postMessage(body);
+  } else if (window.nvBridge?.postMessage) {
+    window.nvBridge.postMessage(body);
+  } else if (window.parent && window.parent !== window) {
+    window.parent.postMessage(body, '*');
+  }
+}
+
+function onNativeViewMessage(handler) {
+  if (window.chrome?.webview?.addEventListener) {
+    window.chrome.webview.addEventListener('message', (ev) => handler(ev.data));
+  } else {
+    window.addEventListener('message', (ev) => handler(ev.data));
+  }
+}
+```
+
+## Async Script Evaluation (`evaluate_script`)
+
+`client.evaluate_script(session_id, script, on_done)` runs JavaScript asynchronously in the hosted page and invokes `on_done` with `Result<String, NvModStatus>`.
+
+- Returns `Option<u64>`: `Some(request_id)` when the evaluation is pending asynchronously (pass `request_id` to `client.cancel(request_id)` to cancel it), or `None` when it already completed synchronously.
+- Native engines stringify the JS result (`undefined` → `"undefined"`, `null` → `"null"`, booleans/numbers/strings directly, JSON-serializable objects/arrays as JSON).
+- Always check `caps.supports_evaluate_script` before calling `evaluate_script` and guard your callback against a changed or closed `session_id`.
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+};
+
+let backend = Arc::new(MemoryWebView::new());
+backend.set_script_evaluator(Some(Arc::new(|_sid, script| {
+    if script == "document.title" {
+        Ok("Checkout".into())
+    } else {
+        Ok("undefined".into())
+    }
+})));
+
+let ops = box_web_view_host_ops(backend);
+let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+    .expect("client");
+
+let sid = client
+    .create_session(WebViewConfig {
+        initial_url: "https://example.com/checkout".into(),
+        allows_back_forward: true,
+        javascript_enabled: true,
+        user_agent: None,
+    })
+    .expect("create session");
+
+client.post_message(sid, r#"{"theme":"dark"}"#).expect("post_message");
+
+let output = Arc::new(Mutex::new(None::<Result<String, NvModStatus>>));
+let output_cb = Arc::clone(&output);
+let pending = client.evaluate_script(
+    sid,
+    "document.title",
+    Box::new(move |res| {
+        *output_cb.lock().expect("lock") = Some(res);
+    }),
+);
+if let Some(req_id) = pending {
+    client.cancel(req_id);
+}
+
+assert_eq!(
+    output.lock().expect("lock").take(),
+    Some(Ok("Checkout".into()))
+);
+```
+
+## Message Size Validation & Clamping
+
+Use `validate_message_body` before sending user-generated payloads, or `clamp_message_body` to bound arbitrary text safely on a UTF-8 character boundary:
+
+```rust
+use nativeview_abi::NvModStatus;
+use nativeview_webview::{
+    clamp_message_body, validate_message_body, MAX_MESSAGE_BYTES,
+};
+
+assert_eq!(MAX_MESSAGE_BYTES, 256 * 1024);
+assert!(validate_message_body(r#"{"ok":true}"#).is_ok());
+
+let oversized = "a".repeat(MAX_MESSAGE_BYTES + 1);
+assert_eq!(validate_message_body(&oversized), Err(NvModStatus::InvalidArg));
+
+let emoji_stream = "🚀".repeat(MAX_MESSAGE_BYTES / 4 + 2);
+let clamped = clamp_message_body(&emoji_stream);
+assert!(clamped.len() <= MAX_MESSAGE_BYTES);
+assert!(clamped.is_char_boundary(clamped.len()));
+```

@@ -3,7 +3,7 @@ name = "nativeview-webview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Standalone opt-in NV embedded WebView module: Synchronous-Handle Direct-FFI control-plane spec (0x001B), SSR-bootstrap WebView table, single-source URL policy, and MemoryWebView"
+description = "Cross-platform embedded WebView module for Native View Engine: native WKWebView, Android WebView, WebView2, WebKitGTK, Qt WebEngine, sandboxed Web iframe, URL safety policy, and MemoryWebView test backend"
 publish = false
 
 [dependencies]

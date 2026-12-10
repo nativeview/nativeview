@@ -1,16 +1,54 @@
-//! Standalone embedded WebView capability (`packages/modules/webview`,
-//! `NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `SLOT_WEBVIEW`).
+//! Cross-platform embedded WebView module for **Native View Engine**.
 //!
-//! Splits the WebView into:
-//! - **Control plane** (`src/spec.rs`, `0x001B`, `surface_scoped = true`): Synchronous-Handle
-//!   Direct-FFI OS service (`DirectWebViewClient`, `NvModWebViewHostOps`, [`WebViewBackend`],
-//!   [`WebViewAsyncBackend`], [`MemoryWebView`]).
-//! - **Presentation / SSR-bootstrap table** ([`WebView`], `"nv.web_view"`, 0 commands, 0 table
-//!   events): `session_id`, `scrollable`, and SSR-only `initial_url`.
-//! - **Single-source pure-Rust policy** ([`policy`]): URL allowlist (`https://`, `http://`,
-//!   exact `about:blank`) and script-message byte bounds.
-
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Embed OS-native web views inside a `view!` layout with a shared Rust control plane for
+//! navigation, inline HTML, bidirectional JavaScript messaging, single-source URL allowlist
+//! enforcement, and deterministic headless testing.
+//!
+//! ## Quickstart
+//!
+//! ```rust
+//! use std::sync::Arc;
+//! use nativeview_abi::SurfaceToken;
+//! use nativeview_webview::{
+//!     box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+//! };
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let ops = box_web_view_host_ops(Arc::new(MemoryWebView::new()));
+//!     let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+//!         .expect("create WebView client");
+//!
+//!     let sid = client
+//!         .create_session(WebViewConfig {
+//!             initial_url: "https://example.com".into(),
+//!             allows_back_forward: true,
+//!             javascript_enabled: true,
+//!             user_agent: None,
+//!         })
+//!         .expect("create WebView session");
+//!
+//!     client.navigate(sid, "https://example.com/docs").expect("navigate");
+//!     assert_eq!(client.current_url(sid).expect("url"), "https://example.com/docs");
+//!     client.close_session(sid).expect("close session");
+//!     Ok(())
+//! }
+//! ```
+//!
+//! ## Platform Support
+//!
+//! - **iOS & macOS**: `WKWebView` (`WebKit`) + SwiftUI overlay (tvOS/watchOS report `supported = false`)
+//! - **Android**: `android.webkit.WebView`
+//! - **Windows**: `WebView2` (`ICoreWebView2`, requires `WebView2Loader.dll`)
+//! - **Linux**: GTK4 (`WebKitGTK 6.0`) and Qt 6 (`Qt WebEngineWidgets` + `QWebChannel`)
+//! - **Web (WASM)**: Sandboxed `<iframe>` (`nativeview-webview-web`, `post_message` + `load_html` supported; `evaluate_script` and history queries disabled by sandbox)
+//! - **Dart & Flutter**: `nativeview_webview_dart` and `nativeview_webview_flutter`
+//! - **Headless / Tests**: [`MemoryWebView`] deterministic pure-Rust backend
+//!
+//! ## Documentation & Example
+//!
+//! - Full module guides: `packages/modules/webview/docs/` (`index.mdx`, `getting-started.mdx`,
+//!   `navigation-and-lifecycle.mdx`, `javascript-bridge.mdx`, `security-and-policy.mdx`, `testing.mdx`)
+//! - Runnable showcase app: `packages/modules/webview/example/`
 
 pub mod spec;
 
@@ -160,4 +198,25 @@ impl WebViewDirectEvent {
 
 impl ServiceSlot for WebViewService {
     const SLOT: ServiceSlotId = SLOT_WEBVIEW;
+}
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+
+    #[doc = include_str!("../docs/navigation-and-lifecycle.mdx")]
+    mod navigation_and_lifecycle {}
+
+    #[doc = include_str!("../docs/javascript-bridge.mdx")]
+    mod javascript_bridge {}
+
+    #[doc = include_str!("../docs/security-and-policy.mdx")]
+    mod security_and_policy {}
+
+    #[doc = include_str!("../docs/testing.mdx")]
+    mod testing {}
 }

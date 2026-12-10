@@ -1,0 +1,162 @@
+---
+title: "Sessions, Navigation & History"
+description: "Create and close WebView sessions, navigate URLs, load inline HTML, control history traversal, and handle push events."
+order: 2
+---
+
+# Sessions, Navigation & History
+
+Every embedded WebView is backed by a surface-owned numeric `session_id` (`u32`, always non-zero when valid). You control it synchronously through `DirectWebViewClient` and receive lifecycle updates through push events.
+
+## Creating and Closing Sessions
+
+Pass a `WebViewConfig` to `create_session`:
+
+| Field | Type | Behavior |
+| :--- | :--- | :--- |
+| `initial_url` | `String` | Empty string starts an empty session; non-empty strings must pass the [URL allowlist](/modules/webview/security-and-policy) or `create_session` returns `NvModStatus::InvalidArg`. |
+| `allows_back_forward` | `bool` | Enables history traversal (`go_back` / `go_forward`) and native back/forward swipe gestures where supported. |
+| `javascript_enabled` | `bool` | Enables JavaScript execution, `post_message`, and `evaluate_script`. When `false`, those calls return `NvModStatus::PermissionDenied`. |
+| `user_agent` | `Option<String>` | Overrides the default platform user-agent string when `Some`. |
+
+<Callout kind="info" title="Replacing an existing session safely">
+When recreating a session, call `create_session` first and only close the previous `session_id` if creation succeeds. That way, an `InvalidArg` failure (for example, from user-entered input) leaves the active session intact.
+</Callout>
+
+## Navigating, Loading Inline HTML, and Managing History
+
+- `navigate(session_id, url)` validates `url` against the URL allowlist and loads it.
+- `load_html(session_id, html, base_url)` loads an inline HTML string. If `base_url` is `Some(url)` and non-empty, `base_url` is validated against the same allowlist; `None` resolves relative URLs against `about:blank`.
+- `reload(session_id)` reloads the current document; `stop_loading(session_id)` cancels an in-flight load.
+- `go_back(session_id)` and `go_forward(session_id)` traverse session history when `allows_back_forward` is enabled (otherwise they return `NvModStatus::PermissionDenied`).
+- `set_allows_back_forward(session_id, enabled)` toggles history navigation policy at runtime without allocating.
+- `navigation_state(session_id)` returns an 8-byte `WebViewNavigationState` snapshot (`progress_bps` in `0..=10_000`, `can_go_back`, `can_go_forward`, `is_loading`, `attached`).
+- `current_url(session_id)` returns the active URL string.
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+};
+
+let backend = Arc::new(MemoryWebView::new());
+let ops = box_web_view_host_ops(backend);
+let surface = SurfaceToken::new(SurfaceId::from_raw_or_null(1), 1);
+let client = DirectWebViewClient::from_owned_ops(&ops, surface).expect("client");
+
+let sid = client
+    .create_session(WebViewConfig {
+        initial_url: "https://example.com/start".into(),
+        allows_back_forward: true,
+        javascript_enabled: true,
+        user_agent: Some("MyApp/1.0".into()),
+    })
+    .expect("create session");
+
+client.navigate(sid, "https://example.com/step-2").expect("navigate");
+let state = client.navigation_state(sid).expect("nav state");
+assert_eq!(state.progress_bps, 10_000);
+assert!(state.can_go_back);
+assert!(!state.can_go_forward);
+
+client.go_back(sid).expect("go_back");
+assert_eq!(client.current_url(sid).expect("url"), "https://example.com/start");
+assert!(client.navigation_state(sid).expect("nav").can_go_forward);
+
+client.go_forward(sid).expect("go_forward");
+assert_eq!(client.current_url(sid).expect("url"), "https://example.com/step-2");
+
+// Disable history traversal dynamically.
+client.set_allows_back_forward(sid, false).expect("disable back/forward");
+assert_eq!(client.go_back(sid), Err(NvModStatus::PermissionDenied));
+
+// Load inline HTML with a validated base URL.
+client
+    .load_html(
+        sid,
+        "<!doctype html><html><body><h1>Preview</h1></body></html>",
+        Some("https://example.com/preview".into()),
+    )
+    .expect("load_html");
+assert_eq!(client.current_url(sid).expect("url"), "https://example.com/preview");
+
+client.reload(sid).expect("reload");
+client.stop_loading(sid).expect("stop_loading");
+client.close_session(sid).expect("close_session");
+```
+
+## Decoding Push Events
+
+Hosts emit four non-retained push events, identified by `EVENT_LOAD_START`, `EVENT_LOAD_END`, `EVENT_ERROR`, and `EVENT_MESSAGE`. Decode raw event bytes with `WebViewDirectEvent::read_direct(event_id, payload)`:
+
+| Event Constant | Decoded Variant | Fields |
+| :--- | :--- | :--- |
+| `EVENT_LOAD_START` | `WebViewDirectEvent::LoadStart` | `session_id: u32`, `url: String` |
+| `EVENT_LOAD_END` | `WebViewDirectEvent::LoadEnd` | `session_id: u32`, `url: String`, `can_go_back: bool`, `can_go_forward: bool` |
+| `EVENT_ERROR` | `WebViewDirectEvent::Error` | `session_id: u32`, `code: i32`, `message: String` |
+| `EVENT_MESSAGE` | `WebViewDirectEvent::Message` | `session_id: u32`, `body: String` |
+
+Always check `session_id` inside your event handler if your surface hosts more than one WebView or recreates sessions.
+
+## Surface-Scoped Ownership & Teardown
+
+Every session is owned by the `SurfaceToken` that created it:
+
+- Calls from a different `SurfaceToken` fail with `NvModStatus::NotFound` before mutating session state.
+- When a surface tears down (`client.on_surface_teardown(surface)`), all sessions owned by that surface are closed and any in-flight `evaluate_script` requests for those sessions are cancelled.
+- Sessions created with `SurfaceToken::NULL` (typical in unit tests) never broadcast push events to avoid leaking across surfaces.
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_webview::{
+    box_web_view_host_ops, DirectWebViewClient, MemoryWebView, WebViewConfig,
+};
+
+let backend = Arc::new(MemoryWebView::new());
+let ops = box_web_view_host_ops(Arc::clone(&backend));
+
+use nativeview_webview::WebViewBackend;
+
+let s1 = SurfaceToken::new(SurfaceId::from_raw_or_null(1), 1);
+let s2 = SurfaceToken::new(SurfaceId::from_raw_or_null(2), 1);
+let client1 = DirectWebViewClient::from_owned_ops(&ops, s1).expect("client1");
+let client2 = DirectWebViewClient::from_owned_ops(&ops, s2).expect("client2");
+
+let sid1 = client1
+    .create_session(WebViewConfig {
+        initial_url: "https://example.com/a".into(),
+        allows_back_forward: true,
+        javascript_enabled: true,
+        user_agent: None,
+    })
+    .expect("create sid1");
+
+// Another surface cannot access `sid1`.
+assert_eq!(client2.current_url(sid1), Err(NvModStatus::NotFound));
+
+// Tearing down `s1` automatically releases `sid1`.
+client1.on_surface_teardown(s1);
+assert_eq!(backend.session_count(), 0);
+assert_eq!(client1.current_url(sid1), Err(NvModStatus::NotFound));
+```
+
+## Registering in `ServiceSlots`
+
+Host runtimes that store typed services in `ServiceSlots` can register `WebViewService`:
+
+```rust
+use std::sync::Arc;
+use nativeview_abi::SurfaceToken;
+use nativeview_host_services::ServiceSlots;
+use nativeview_webview::{MemoryWebView, WebViewBackend, WebViewService};
+
+let backend = Arc::new(MemoryWebView::new());
+let slots = ServiceSlots::builder()
+    .set::<WebViewService>(Arc::new(WebViewService::new(backend)))
+    .build();
+
+let service = slots.get::<WebViewService>().expect("WebViewService slot");
+assert!(service.capabilities(SurfaceToken::NULL).expect("caps").supported);
+```
