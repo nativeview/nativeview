@@ -1,7 +1,12 @@
 /* Canonical Apple notifications core (`UserNotifications.framework` / `UNUserNotificationCenter`).
- * Compiled identically by Cargo (`nativeview-notifications` `build.rs`) and Apple host targets.
- * Safely detects unbundled/headless processes before touching `UNUserNotificationCenter` so
- * CLI and unit-test binaries never abort with `NSInternalInconsistencyException`. */
+ * Compiled identically by Cargo (`nativeview-notifications` `build.rs`), SwiftPM, CMake, and the
+ * Flutter Darwin pod. Detects unbundled/headless processes before touching
+ * `UNUserNotificationCenter` so CLI and unit-test binaries never abort with
+ * `NSInternalInconsistencyException`.
+ *
+ * One process-wide `UNUserNotificationCenterDelegate` fans interaction and push events out to every
+ * live host. Events that arrive before any host exists (cold-launch taps, early pushes) are buffered
+ * and replayed to the first host created. */
 #ifndef NV_NOTIFICATIONS_APPLE_CORE_H
 #define NV_NOTIFICATIONS_APPLE_CORE_H
 
@@ -34,12 +39,20 @@ extern "C" {
 /* Matches `NotificationEventKind`. */
 #define NV_NOTIFICATIONS_EVENT_CLICKED 1u
 #define NV_NOTIFICATIONS_EVENT_DISMISSED 2u
+#define NV_NOTIFICATIONS_EVENT_REPLIED 3u
 
 /* Sentinel for body click / dismissal (no action button index). */
 #define NV_NOTIFICATIONS_NO_ACTION_INDEX 0xFFFFFFFFu
 
+/* `ForegroundPresentation` bit flags for `nv_notifications_apple_set_foreground_presentation`. */
+#define NV_NOTIFICATIONS_FG_BANNER 0x1u
+#define NV_NOTIFICATIONS_FG_SOUND 0x2u
+#define NV_NOTIFICATIONS_FG_BADGE 0x4u
+#define NV_NOTIFICATIONS_FG_LIST 0x8u
+
 #ifdef NV_NOTIFICATIONS_APPLE_RUST_BUILD
 #define nv_notifications_apple_is_bundled nv_notifications_apple_rs_is_bundled
+#define nv_notifications_apple_install nv_notifications_apple_rs_install
 #define nv_notifications_apple_create nv_notifications_apple_rs_create
 #define nv_notifications_apple_destroy nv_notifications_apple_rs_destroy
 #define nv_notifications_apple_check_permission nv_notifications_apple_rs_check_permission
@@ -47,77 +60,231 @@ extern "C" {
 #define nv_notifications_apple_show nv_notifications_apple_rs_show
 #define nv_notifications_apple_cancel nv_notifications_apple_rs_cancel
 #define nv_notifications_apple_cancel_all nv_notifications_apple_rs_cancel_all
+#define nv_notifications_apple_list_pending nv_notifications_apple_rs_list_pending
+#define nv_notifications_apple_list_delivered nv_notifications_apple_rs_list_delivered
+#define nv_notifications_apple_set_badge_count nv_notifications_apple_rs_set_badge_count
+#define nv_notifications_apple_set_foreground_presentation \
+  nv_notifications_apple_rs_set_foreground_presentation
+#define nv_notifications_apple_register_push nv_notifications_apple_rs_register_push
+#define nv_notifications_apple_unregister_push nv_notifications_apple_rs_unregister_push
+#define nv_notifications_apple_push_did_register nv_notifications_apple_rs_push_did_register
+#define nv_notifications_apple_push_did_fail nv_notifications_apple_rs_push_did_fail
+#define nv_notifications_apple_push_did_receive nv_notifications_apple_rs_push_did_receive
 #endif
 
 typedef struct NvNotificationsAppleHost NvNotificationsAppleHost;
 
+/* Borrowed UTF-8 slice. `ptr == NULL` means "absent" for optional fields. */
+typedef struct NvNotificationsAppleStr {
+  const uint8_t* ptr;
+  size_t len;
+} NvNotificationsAppleStr;
+
+typedef struct NvNotificationsAppleDataEntry {
+  NvNotificationsAppleStr key;
+  NvNotificationsAppleStr value;
+} NvNotificationsAppleDataEntry;
+
+/* `kind` is `NV_NOTIF_ACTION_BUTTON` or `NV_NOTIF_ACTION_TEXT_INPUT`. */
+typedef struct NvNotificationsAppleAction {
+  NvNotificationsAppleStr id;
+  NvNotificationsAppleStr label;
+  NvNotificationsAppleStr input_placeholder;
+  NvNotificationsAppleStr submit_label;
+  uint8_t kind;
+  uint8_t destructive;
+  uint8_t foreground;
+} NvNotificationsAppleAction;
+
+/* Local notifications accept `file://` URIs only (copied to a private staging file first; the
+ * caller's file is never moved). Remote `https://` media belongs in the Notification Service
+ * Extension (`NativeViewNotificationsExtensionApple`). */
+typedef struct NvNotificationsAppleAttachment {
+  NvNotificationsAppleStr uri;
+  NvNotificationsAppleStr mime_type;
+  uint8_t kind;
+} NvNotificationsAppleAttachment;
+
+/* `kind` is one of `NV_NOTIF_TRIGGER_*`; `IMMEDIATE` delivers now. */
+typedef struct NvNotificationsAppleTrigger {
+  int64_t value_i64;
+  uint8_t kind;
+  uint8_t hour;
+  uint8_t minute;
+  uint8_t weekday;
+  uint8_t repeats;
+} NvNotificationsAppleTrigger;
+
 typedef struct NvNotificationsAppleShowRequest {
-  const uint8_t* id;
-  size_t id_len;
-  const uint8_t* title;
-  size_t title_len;
-  const uint8_t* body;
-  size_t body_len;
-  const uint8_t* subtitle;
-  size_t subtitle_len;
-  const uint8_t* tag;
-  size_t tag_len;
+  NvNotificationsAppleStr id;
+  NvNotificationsAppleStr title;
+  NvNotificationsAppleStr body;
+  NvNotificationsAppleStr subtitle;
+  NvNotificationsAppleStr tag;
+  NvNotificationsAppleStr channel_id;
+  NvNotificationsAppleStr url;
+  const NvNotificationsAppleAction* actions;
+  size_t action_count;
+  const NvNotificationsAppleAttachment* attachments;
+  size_t attachment_count;
+  const NvNotificationsAppleDataEntry* data;
+  size_t data_count;
+  NvNotificationsAppleTrigger trigger;
+  uint32_t badge;
+  uint8_t has_badge;
   uint8_t urgency;
   uint8_t silent;
-  const uint8_t* const* action_ptrs;
-  const size_t* action_lens;
-  size_t action_count;
 } NvNotificationsAppleShowRequest;
 
-typedef void (*nv_notifications_apple_event_cb)(
-    void* ctx,
-    uint8_t kind,
-    const uint8_t* id,
-    size_t id_len,
-    uint32_t action_index);
+/* One interaction (click / action / inline reply / dismissal). All slices are borrowed for the
+ * duration of the callback. `action_index == NV_NOTIFICATIONS_NO_ACTION_INDEX` for body clicks. */
+typedef struct NvNotificationsAppleEvent {
+  NvNotificationsAppleStr id;
+  NvNotificationsAppleStr action_id;
+  NvNotificationsAppleStr reply_text;
+  NvNotificationsAppleStr url;
+  const NvNotificationsAppleDataEntry* data;
+  size_t data_count;
+  uint32_t action_index;
+  uint8_t kind;
+  uint8_t is_remote;
+} NvNotificationsAppleEvent;
 
-typedef void (*nv_notifications_apple_perm_cb)(
+/* One inbound remote push payload (foreground alert or `content-available: 1` silent push). */
+typedef struct NvNotificationsApplePushMessage {
+  NvNotificationsAppleStr id;
+  NvNotificationsAppleStr title;
+  NvNotificationsAppleStr body;
+  NvNotificationsAppleStr url;
+  const NvNotificationsAppleDataEntry* data;
+  size_t data_count;
+  int64_t received_unix_ms;
+  uint8_t silent;
+} NvNotificationsApplePushMessage;
+
+/* One pending scheduled request. `next_fire_unix_ms < 0` when unknown. */
+typedef struct NvNotificationsApplePending {
+  NvNotificationsAppleStr id;
+  NvNotificationsAppleStr title;
+  NvNotificationsAppleStr channel_id;
+  int64_t next_fire_unix_ms;
+  uint8_t repeats;
+} NvNotificationsApplePending;
+
+typedef void (*nv_notifications_apple_event_cb)(void* ctx, const NvNotificationsAppleEvent* ev);
+/* `token_hex` is the lowercase hex APNs device token. */
+typedef void (*nv_notifications_apple_push_token_cb)(
+    void* ctx,
+    NvNotificationsAppleStr token_hex,
+    uint8_t sandbox);
+typedef void (*nv_notifications_apple_push_message_cb)(
+    void* ctx,
+    const NvNotificationsApplePushMessage* msg);
+
+typedef struct NvNotificationsAppleCallbacks {
+  void* ctx;
+  nv_notifications_apple_event_cb on_event;
+  nv_notifications_apple_push_token_cb on_push_token;
+  nv_notifications_apple_push_message_cb on_push_message;
+} NvNotificationsAppleCallbacks;
+
+typedef void (*nv_notifications_apple_perm_cb)(void* ctx, int32_t status, uint8_t permission);
+/* Completes `register_push`: on `OK`, `token_hex` holds the device token. */
+typedef void (*nv_notifications_apple_register_cb)(
     void* ctx,
     int32_t status,
-    uint8_t permission);
+    NvNotificationsAppleStr token_hex,
+    uint8_t sandbox);
+typedef void (*nv_notifications_apple_pending_cb)(void* ctx, const NvNotificationsApplePending* p);
+typedef void (*nv_notifications_apple_delivered_cb)(void* ctx, NvNotificationsAppleStr id);
 
 /* Returns 1 when the current process has a valid `NSBundle.mainBundle.bundleIdentifier`, 0 otherwise. */
 uint8_t nv_notifications_apple_is_bundled(void);
 
-/* Creates an Apple notification host handle and installs a `UNUserNotificationCenterDelegate` when bundled. */
-NvNotificationsAppleHost* nv_notifications_apple_create(
-    nv_notifications_apple_event_cb on_event,
-    void* ctx);
+/* Installs the process-wide `UNUserNotificationCenterDelegate` now. Call from
+ * `application(_:didFinishLaunchingWithOptions:)` (or the SwiftUI `App` initializer) so a tap that
+ * launched the app is captured before any host exists. Idempotent; no-op when unbundled. */
+void nv_notifications_apple_install(void);
 
-/* Detaches the delegate and frees `host`. Zero callbacks fire after return. */
+/* Creates a host, installs the shared delegate when bundled, replays buffered cold-launch events
+ * and the cached push token (retained) to `cbs`. `cbs->ctx` must outlive `destroy`. */
+NvNotificationsAppleHost* nv_notifications_apple_create(const NvNotificationsAppleCallbacks* cbs);
+
+/* Detaches `host` and frees it. Blocks until in-flight callbacks on other threads return; zero
+ * callbacks fire after return. Pending `register_push` callbacks for this host complete with
+ * `UNSUPPORTED` before return. */
 void nv_notifications_apple_destroy(NvNotificationsAppleHost* host);
 
-/* Queries current `UNUserNotificationCenter` authorization state.
- * In unbundled/headless processes, writes `NV_NOTIFICATIONS_PERM_NOT_DETERMINED` and returns OK. */
-int32_t nv_notifications_apple_check_permission(
-    NvNotificationsAppleHost* host,
-    uint8_t* out_perm);
+/* Queries current authorization state. Unbundled: writes `NOT_DETERMINED`, returns OK. */
+int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, uint8_t* out_perm);
 
-/* Requests OS notification permission asynchronously and invokes `on_done(ctx, status, perm)`.
- * In unbundled/headless processes, invokes `on_done` synchronously with `UNSUPPORTED` and `NOT_DETERMINED`. */
+/* Requests authorization asynchronously and invokes `on_done(ctx, status, perm)` exactly once.
+ * Unbundled: invokes `on_done` synchronously with `UNSUPPORTED`. */
 void nv_notifications_apple_request_permission(
     NvNotificationsAppleHost* host,
     nv_notifications_apple_perm_cb on_done,
     void* ctx);
 
-/* Schedules/displays a local notification via `UNUserNotificationCenter`. */
+/* Validates, then schedules or displays a notification (same `id` replaces). */
 int32_t nv_notifications_apple_show(
     NvNotificationsAppleHost* host,
     const NvNotificationsAppleShowRequest* req);
 
 /* Removes pending and delivered notifications matching `id`. */
-int32_t nv_notifications_apple_cancel(
-    NvNotificationsAppleHost* host,
-    const uint8_t* id,
-    size_t id_len);
+int32_t nv_notifications_apple_cancel(NvNotificationsAppleHost* host, const uint8_t* id, size_t id_len);
 
 /* Removes all pending and delivered notifications for the current app bundle. */
 int32_t nv_notifications_apple_cancel_all(NvNotificationsAppleHost* host);
+
+/* Synchronously enumerates pending scheduled requests (bounded by `NV_MAX_NOTIFICATION_PENDING_LIST`). */
+int32_t nv_notifications_apple_list_pending(
+    NvNotificationsAppleHost* host,
+    nv_notifications_apple_pending_cb on_item,
+    void* ctx);
+
+/* Synchronously enumerates delivered notification ids (bounded by `NV_MAX_NOTIFICATION_PENDING_LIST`). */
+int32_t nv_notifications_apple_list_delivered(
+    NvNotificationsAppleHost* host,
+    nv_notifications_apple_delivered_cb on_item,
+    void* ctx);
+
+/* Sets (`has_count != 0 && count > 0`) or clears the app icon badge. */
+int32_t nv_notifications_apple_set_badge_count(
+    NvNotificationsAppleHost* host,
+    uint8_t has_count,
+    uint32_t count);
+
+/* Sets the process-wide foreground presentation policy (`NV_NOTIFICATIONS_FG_*` bits). */
+int32_t nv_notifications_apple_set_foreground_presentation(NvNotificationsAppleHost* host, uint8_t flags);
+
+/* Requests authorization (`UNAuthorizationOptionProvisional` when `provisional != 0`), then calls
+ * `registerForRemoteNotifications`. `on_done` fires exactly once when the app delegate forwards
+ * `didRegisterForRemoteNotificationsWithDeviceToken` / `didFailToRegister…` via
+ * `nv_notifications_apple_push_did_*`, or synchronously with `UNSUPPORTED` when unbundled or when
+ * the application delegate cannot receive the token. */
+void nv_notifications_apple_register_push(
+    NvNotificationsAppleHost* host,
+    uint8_t provisional,
+    nv_notifications_apple_register_cb on_done,
+    void* ctx);
+
+/* Calls `unregisterForRemoteNotifications` and clears the cached token. */
+int32_t nv_notifications_apple_unregister_push(NvNotificationsAppleHost* host);
+
+/* App-delegate bridge: forward `didRegisterForRemoteNotificationsWithDeviceToken` bytes. Hex-encodes
+ * the token, completes pending registrations, and emits `push_token_changed` when it rotated. */
+void nv_notifications_apple_push_did_register(const uint8_t* token, size_t token_len);
+
+/* App-delegate bridge: forward `didFailToRegisterForRemoteNotificationsWithError`. */
+void nv_notifications_apple_push_did_fail(int32_t error_code);
+
+#ifdef __OBJC__
+@class NSDictionary;
+/* App-delegate bridge: forward `didReceiveRemoteNotification:fetchCompletionHandler:`. Emits
+ * `push_received` for `content-available: 1` payloads (`silent` when the payload has no alert).
+ * Returns 1 when the payload produced a `push_received` event (new data), 0 otherwise. */
+uint8_t nv_notifications_apple_push_did_receive(NSDictionary* user_info);
+#endif
 
 #ifdef __cplusplus
 }

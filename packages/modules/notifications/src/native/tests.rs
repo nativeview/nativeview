@@ -1,10 +1,11 @@
-use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Barrier, Mutex};
 use std::time::Duration;
 
-use nativeview_abi::HostServiceId;
+use nativeview_abi::{HostServiceId, SurfaceToken};
 
 use super::*;
+use crate::spec::NotificationEventKind;
 
 struct DrainTestCtx {
     entered: Barrier,
@@ -371,4 +372,75 @@ fn sink_and_poll_observe_identical_normalized_records() {
             .event;
         assert_eq!(&emitted, polled);
     }
+}
+
+#[test]
+fn events_before_sink_attach_are_replayed_once_on_attach() {
+    static SINK_CALLS: AtomicUsize = AtomicUsize::new(0);
+    unsafe extern "C" fn counting_emit(
+        _ctx: *mut std::ffi::c_void,
+        _target: SurfaceToken,
+        _svc: HostServiceId,
+        _ev_id: u32,
+        _flags: u32,
+        _ptr: *const u8,
+        _len: usize,
+    ) -> i32 {
+        SINK_CALLS.fetch_add(1, Ordering::AcqRel);
+        NvModStatus::Ok.as_i32()
+    }
+    let sink = NvDirectEventSink {
+        sink_ctx: std::ptr::null_mut(),
+        emit_fn: Some(counting_emit),
+    };
+
+    SINK_CALLS.store(0, Ordering::Release);
+    let notif = NativeNotifications::new();
+    notif
+        .inner
+        .on_os_event(NotificationEventKind::Clicked, "cold-tap", Some(0));
+    notif
+        .inner
+        .on_push_token_changed(crate::spec::PushRegistration {
+            transport: crate::spec::PushTransportKind::Apns,
+            token: "aa".into(),
+            web_push_p256dh: None,
+            web_push_auth: None,
+            sandbox: true,
+        });
+    notif
+        .inner
+        .on_push_token_changed(crate::spec::PushRegistration {
+            transport: crate::spec::PushTransportKind::Apns,
+            token: "bb".into(),
+            web_push_p256dh: None,
+            web_push_auth: None,
+            sandbox: true,
+        });
+    assert_eq!(SINK_CALLS.load(Ordering::Acquire), 0);
+
+    notif.inner.on_push_message(crate::spec::PushMessageRecord {
+        id: "cold-push".into(),
+        silent: true,
+        ..Default::default()
+    });
+    assert_eq!(SINK_CALLS.load(Ordering::Acquire), 0);
+
+    notif.set_event_sink(Some(sink));
+    // One click, one push, and only the latest (retained) token.
+    assert_eq!(SINK_CALLS.load(Ordering::Acquire), 3);
+    notif.set_event_sink(None);
+    notif.set_event_sink(Some(sink));
+    assert_eq!(
+        SINK_CALLS.load(Ordering::Acquire),
+        3,
+        "backlog replays only once"
+    );
+    assert_eq!(notif.poll_push_messages().unwrap().len(), 1);
+    assert_eq!(
+        notif.current_push_registration().unwrap().map(|r| r.token),
+        Some("bb".to_owned())
+    );
+    assert_eq!(notif.poll_events().unwrap().len(), 1);
+    notif.set_event_sink(None);
 }

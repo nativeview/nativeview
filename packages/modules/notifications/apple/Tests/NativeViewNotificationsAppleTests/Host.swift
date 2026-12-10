@@ -380,50 +380,117 @@ final class AppleNotificationsHostTests: XCTestCase {
         XCTAssertEqual(rctx.calls, 1)
     }
 
-    func testV2SurfaceReportsCapabilitiesAndUnsupportedOperations() throws {
+    func testV2CapabilitiesAndUnbundledOperationsReportUnsupported() throws {
         let host = AppleNotificationsHost()
         let caps = try host.capabilities(surface: surface)
+        XCTAssertTrue(caps.supportsScheduling)
+        XCTAssertTrue(caps.supportsRepeatingSchedule)
         XCTAssertTrue(caps.supportsActionButtons)
-        XCTAssertEqual(caps.maxActions, UInt8(NV_MAX_NOTIFICATION_ACTIONS))
+        XCTAssertTrue(caps.supportsInlineReply)
+        XCTAssertTrue(caps.supportsAttachments)
+        XCTAssertTrue(caps.supportsAppBadge)
+        XCTAssertTrue(caps.supportsRemotePush)
+        XCTAssertTrue(caps.supportsSilentPush)
+        XCTAssertTrue(caps.supportsForegroundPolicy)
+        XCTAssertFalse(caps.supportsChannels)
+        XCTAssertFalse(caps.supportsSandboxedPortal)
+        XCTAssertEqual(caps.maxActions, 4)
+        XCTAssertEqual(caps.maxAttachments, 4)
         XCTAssertEqual(caps.pushTransport, .apns)
-        XCTAssertFalse(caps.supportsRemotePush)
 
-        func assertUnsupported(_ block: () throws -> Void) {
-            XCTAssertThrowsError(try block()) { err in
-                guard case DirectError.status(let code) = err else {
-                    XCTFail("Expected DirectError.status, got \(err)")
-                    return
-                }
-                XCTAssertEqual(code, ModStatus.unsupported.rawValue)
-            }
-        }
-        assertUnsupported { _ = try host.listPending(surface: surface) }
-        assertUnsupported { _ = try host.listDelivered(surface: surface) }
-        assertUnsupported {
-            try host.upsertChannel(surface: surface, channel: NotificationChannelSpec(id: "c", name: "C"))
-        }
-        assertUnsupported { try host.deleteChannel(surface: surface, channelId: "c") }
-        assertUnsupported { try host.setBadgeCount(surface: surface, count: 3) }
-        assertUnsupported {
+        // `swift test` runs unbundled: every OS-backed v2 operation is cleanly unsupported.
+        assertStatus(.unsupported) { _ = try host.listPending(surface: surface) }
+        assertStatus(.unsupported) { _ = try host.listDelivered(surface: surface) }
+        assertStatus(.unsupported) { try host.setBadgeCount(surface: surface, count: 3) }
+        assertStatus(.unsupported) { try host.setBadgeCount(surface: surface, count: nil) }
+        assertStatus(.unsupported) {
             try host.setForegroundPresentation(surface: surface, policy: ForegroundPresentation(showBanner: true))
         }
-        XCTAssertNil(try host.currentPushRegistration(surface: surface))
-        XCTAssertTrue(try host.pollPushMessages(surface: surface).isEmpty)
+        // Apple has no user-configurable channels.
+        assertStatus(.unsupported) {
+            try host.upsertChannel(surface: surface, channel: NotificationChannelSpec(id: "c", name: "C"))
+        }
+        assertStatus(.unsupported) { try host.deleteChannel(surface: surface, channelId: "c") }
 
         final class Box: @unchecked Sendable {
             var register: Result<PushRegistration, DirectError>?
             var unregister: Result<Void, DirectError>?
         }
         let box = Box()
-        host.registerPush(surface: surface, requestId: 1, config: PushRegisterConfig()) { box.register = $0 }
+        host.registerPush(surface: surface, requestId: 1, config: PushRegisterConfig(requestProvisional: true)) {
+            box.register = $0
+        }
         host.unregisterPush(surface: surface, requestId: 2) { box.unregister = $0 }
         guard case .failure(.status(let regCode)) = box.register,
               case .failure(.status(let unregCode)) = box.unregister else {
-            XCTFail("push registration must complete synchronously with a failure")
+            XCTFail("unbundled push registration must complete synchronously with a failure")
             return
         }
         XCTAssertEqual(regCode, ModStatus.unsupported.rawValue)
         XCTAssertEqual(unregCode, ModStatus.unsupported.rawValue)
+        XCTAssertTrue(try host.pollPushMessages(surface: surface).isEmpty)
+    }
+
+    func testV2RequestFieldsAreValidatedByTheSharedCore() {
+        let host = AppleNotificationsHost()
+        func request(
+            trigger: NotificationTrigger? = nil,
+            url: String? = nil,
+            channelId: String? = nil,
+            actions: [NotificationAction] = [],
+            attachments: [NotificationAttachment] = [],
+            data: [NotificationDataEntry] = []
+        ) -> NotificationRequest {
+            NotificationRequest(
+                id: "v2", title: "Title", body: "Body", channelId: channelId, url: url, trigger: trigger,
+                actions: actions, attachments: attachments, data: data
+            )
+        }
+        let invalid: [NotificationRequest] = [
+            request(trigger: NotificationTrigger(kind: .delaySeconds, valueI64: 0)),
+            request(trigger: NotificationTrigger(kind: .delaySeconds, valueI64: 30, repeats: true)),
+            request(trigger: NotificationTrigger(kind: .unixTimestampMs, valueI64: 1_000, repeats: true)),
+            request(trigger: NotificationTrigger(kind: .calendarDaily, hour: 24)),
+            request(trigger: NotificationTrigger(kind: .calendarDaily, minute: 60)),
+            request(trigger: NotificationTrigger(kind: .calendarWeekly, hour: 9, weekday: 0)),
+            request(trigger: NotificationTrigger(kind: .calendarWeekly, hour: 9, weekday: 8)),
+            request(url: ""),
+            request(url: "javascript:alert(1)"),
+            request(url: "DATA:text/html,x"),
+            request(url: "myapp://open\u{202E}x"),
+            request(channelId: "has space"),
+            request(actions: [NotificationAction(id: "dup", label: "A"), NotificationAction(id: "dup", label: "B")]),
+            request(actions: [NotificationAction(id: "b", label: "Btn", inputPlaceholder: "type")]),
+            request(actions: [NotificationAction(id: "b", label: "Btn", submitLabel: "Send")]),
+            request(attachments: [NotificationAttachment(uri: "http://insecure.example/a.png")]),
+            request(attachments: [NotificationAttachment(uri: "ftp://x/a.png")]),
+            request(attachments: [NotificationAttachment(uri: "file:///tmp/a.png", mimeType: "")]),
+            request(attachments: (0...4).map { NotificationAttachment(uri: "file:///tmp/\($0).png") }),
+            request(data: [NotificationDataEntry(key: "bad key", value: "v")]),
+            request(data: [NotificationDataEntry(key: "k", value: "nul\u{0}")]),
+            request(data: (0...16).map { NotificationDataEntry(key: "k\($0)", value: "v") }),
+        ]
+        for (i, req) in invalid.enumerated() {
+            XCTAssertThrowsError(try host.scheduleOrShow(surface: surface, request: req), "case \(i)") { err in
+                XCTAssertEqual(err as? DirectError, .status(ModStatus.invalidArg.rawValue), "case \(i)")
+            }
+        }
+
+        // A fully populated valid v2 request passes validation and reaches the (unbundled) OS check.
+        let valid = request(
+            trigger: NotificationTrigger(kind: .calendarWeekly, hour: 9, minute: 30, weekday: 7, repeats: true),
+            url: "myapp://inbox/42",
+            channelId: "messages",
+            actions: [
+                NotificationAction(
+                    id: "reply", label: "Reply", kind: .textInput, inputPlaceholder: "Message", submitLabel: "Send"
+                ),
+                NotificationAction(id: "archive", label: "Archive", destructive: true),
+            ],
+            attachments: [NotificationAttachment(uri: "file:///tmp/photo.png", kind: .image, mimeType: "image/png")],
+            data: [NotificationDataEntry(key: "thread", value: "42")]
+        )
+        assertStatus(.unsupported) { try host.scheduleOrShow(surface: surface, request: valid) }
     }
 
     func testDuplicateRequestIdCancelsSupersededToken() {

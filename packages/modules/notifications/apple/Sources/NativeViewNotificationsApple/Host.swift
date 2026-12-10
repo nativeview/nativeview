@@ -1,231 +1,53 @@
 import CNvAbi
-import Darwin
 import Foundation
 import NativeViewHost
 import NativeViewNotificationsAppleCore
 import NotificationsHybridAbi
 import NotificationsPolicy
 
-private final class EmitTlsState {
-    var owner: UInt = 0
-    var depth: Int = 0
-}
+private typealias PermBox = NvCancellableRequestBox<NotificationPermission>
+private typealias RegisterBox = NvCancellableRequestBox<PushRegistration>
 
-private enum EmitTls {
-    private static let key: pthread_key_t = {
-        var k: pthread_key_t = 0
-        pthread_key_create(&k) { raw in
-            Unmanaged<EmitTlsState>.fromOpaque(raw).release()
-        }
-        return k
-    }()
-
-    private static func currentState() -> EmitTlsState {
-        if let raw = pthread_getspecific(key) {
-            return Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
-        }
-        let state = EmitTlsState()
-        pthread_setspecific(key, Unmanaged.passRetained(state).toOpaque())
-        return state
-    }
-
-    static func depth(for owner: UInt) -> Int {
-        guard let raw = pthread_getspecific(key) else { return 0 }
-        let state = Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
-        return state.owner == owner ? state.depth : 0
-    }
-
-    static func push(owner: UInt) -> (UInt, Int) {
-        let state = currentState()
-        let prev = (state.owner, state.depth)
-        state.owner = owner
-        state.depth = (prev.0 == owner) ? (prev.1 + 1) : 1
-        return prev
-    }
-
-    static func pop(_ prev: (UInt, Int)) {
-        let state = currentState()
-        state.owner = prev.0
-        state.depth = prev.1
+private func checked(_ rc: Int32) throws {
+    if rc != NV_NOTIFICATIONS_APPLE_OK {
+        throw DirectError.status(rc)
     }
 }
 
-private final class AppleNotificationsEventQueue: @unchecked Sendable {
-    private let mutex: UnsafeMutablePointer<pthread_mutex_t>
-    private let cond: UnsafeMutablePointer<pthread_cond_t>
-    private var events: [NotificationEventRecord] = []
-    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
-    private var inFlightEmits: Int = 0
-    private let maxPending: Int
-
-    init(maxPending: Int = Int(NV_MAX_NOTIFICATION_PENDING_EVENTS)) {
-        self.maxPending = max(1, maxPending)
-        self.mutex = .allocate(capacity: 1)
-        self.cond = .allocate(capacity: 1)
-        pthread_mutex_init(self.mutex, nil)
-        pthread_cond_init(self.cond, nil)
-    }
-
-    deinit {
-        pthread_cond_destroy(cond)
-        pthread_mutex_destroy(mutex)
-        cond.deallocate()
-        mutex.deallocate()
-    }
-
-    private var ownerAddr: UInt {
-        UInt(bitPattern: ObjectIdentifier(self))
-    }
-
-    func setEventSink(_ sink: NvDirectEventSink) {
-        let selfDepth = EmitTls.depth(for: ownerAddr)
-        pthread_mutex_lock(mutex)
-        let hadPrev = eventSink.emit_fn != nil
-        eventSink = sink
-        if hadPrev {
-            while inFlightEmits > selfDepth {
-                pthread_cond_wait(cond, mutex)
-            }
-        }
-        pthread_mutex_unlock(mutex)
-    }
-
-    func push(kindRaw: UInt8, idBytes: UnsafePointer<UInt8>, idLen: Int, actionIndexRaw: UInt32) {
-        guard nv_notif_validate_id(idBytes, idLen) != 0 else { return }
-        guard let kind = NotificationEventKind(rawValue: kindRaw) else { return }
-        let id = String(decoding: UnsafeBufferPointer(start: idBytes, count: idLen), as: UTF8.self)
-        let actionIndex: UInt32? = (
-            kind != .dismissed &&
-            actionIndexRaw != NV_NOTIFICATIONS_NO_ACTION_INDEX &&
-            actionIndexRaw < UInt32(NV_MAX_NOTIFICATION_ACTIONS)
-        ) ? actionIndexRaw : nil
-        let record = NotificationEventRecord(kind: kind, id: id, actionIndex: actionIndex)
-
-        pthread_mutex_lock(mutex)
-        if events.count >= maxPending {
-            events.removeFirst(events.count - maxPending + 1)
-        }
-        events.append(record)
-        let sink = eventSink
-        if sink.emit_fn != nil {
-            inFlightEmits += 1
-        }
-        pthread_mutex_unlock(mutex)
-
-        if sink.emit_fn != nil {
-            let prevTls = EmitTls.push(owner: ownerAddr)
-            defer {
-                EmitTls.pop(prevTls)
-                pthread_mutex_lock(mutex)
-                inFlightEmits -= 1
-                pthread_cond_broadcast(cond)
-                pthread_mutex_unlock(mutex)
-            }
-            let broadcast = NvSurfaceToken(surface_id: 0, reload_gen: 0)
-            switch kind {
-            case .clicked, .replied:
-                _ = NotificationsHostRegistration.emitClicked(
-                    sink: sink, target: broadcast, event: record)
-            case .dismissed:
-                _ = NotificationsHostRegistration.emitDismissed(
-                    sink: sink, target: broadcast, id: id)
-            }
-        }
-    }
-
-    func drain() -> [NotificationEventRecord] {
-        pthread_mutex_lock(mutex)
-        let out = events
-        events.removeAll(keepingCapacity: true)
-        pthread_mutex_unlock(mutex)
-        return out
-    }
+private func appleNotificationPermCallback(ctx: UnsafeMutableRawPointer?, status: Int32, permRaw: UInt8) {
+    guard let ctx else { return }
+    let box = Unmanaged<PermBox>.fromOpaque(ctx).takeRetainedValue()
+    box.deliver(status == NV_NOTIFICATIONS_APPLE_OK
+        ? .success(NotificationPermission(rawValue: permRaw) ?? .notDetermined)
+        : .failure(.status(status)))
 }
 
-private let unsupported = DirectError.status(ModStatus.unsupported.rawValue)
-
-private typealias ApplePermCallbackBox = NvCancellableRequestBox<NotificationPermission>
-
-private func appleNotificationEventCallback(
-    ctx: UnsafeMutableRawPointer?,
-    kind: UInt8,
-    idPtr: UnsafePointer<UInt8>?,
-    idLen: Int,
-    actionIndex: UInt32
-) {
-    guard let ctx, let idPtr, idLen > 0 else { return }
-    let queue = Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).takeUnretainedValue()
-    queue.push(kindRaw: kind, idBytes: idPtr, idLen: idLen, actionIndexRaw: actionIndex)
-}
-
-private func appleNotificationPermCallback(
+private func appleRegisterCallback(
     ctx: UnsafeMutableRawPointer?,
     status: Int32,
-    permRaw: UInt8
+    token: NvNotificationsAppleStr,
+    sandbox: UInt8
 ) {
     guard let ctx else { return }
-    let box = Unmanaged<ApplePermCallbackBox>.fromOpaque(ctx).takeRetainedValue()
-    if box.finish() {
+    let box = Unmanaged<RegisterBox>.fromOpaque(ctx).takeRetainedValue()
+    guard status == NV_NOTIFICATIONS_APPLE_OK, let hex = token.string else {
+        box.deliver(.failure(.status(status == NV_NOTIFICATIONS_APPLE_OK ? ModStatus.ioError.rawValue : status)))
         return
     }
-    if status == NV_NOTIFICATIONS_APPLE_OK {
-        let perm = NotificationPermission(rawValue: permRaw) ?? .notDetermined
-        box.completion(.success(perm))
-    } else {
-        box.completion(.failure(.status(status)))
-    }
-}
-
-private func validateIdentifierBytes(_ bytes: [UInt8], maxBytes: Int) -> Bool {
-    bytes.withUnsafeBufferPointer { buf in
-        nv_notif_validate_identifier(buf.baseAddress, buf.count, maxBytes) != 0
-    }
-}
-
-private func validateAndSanitizeUtf8(
-    _ bytes: [UInt8],
-    maxBytes: Int,
-    requireVisible: Bool,
-    allowBodyBreaks: Bool
-) throws -> [UInt8] {
-    let valid = bytes.withUnsafeBufferPointer { buf in
-        nv_notif_validate_text(buf.baseAddress, buf.count, maxBytes, requireVisible ? 1 : 0) != 0
-    }
-    guard valid else {
-        throw DirectError.status(ModStatus.invalidArg.rawValue)
-    }
-    if bytes.isEmpty { return [] }
-    var out = [UInt8](repeating: 0, count: bytes.count)
-    var outLen: Int = 0
-    let ok = bytes.withUnsafeBufferPointer { srcBuf in
-        out.withUnsafeMutableBufferPointer { dstBuf in
-            if allowBodyBreaks {
-                return nv_notif_sanitize_body(
-                    srcBuf.baseAddress, srcBuf.count, dstBuf.baseAddress, dstBuf.count, &outLen
-                ) != 0
-            } else {
-                return nv_notif_sanitize_single_line(
-                    srcBuf.baseAddress, srcBuf.count, dstBuf.baseAddress, dstBuf.count, &outLen
-                ) != 0
-            }
-        }
-    }
-    guard ok else {
-        throw DirectError.status(ModStatus.invalidArg.rawValue)
-    }
-    if outLen < out.count {
-        out.removeLast(out.count - outLen)
-    }
-    return out
+    box.deliver(.success(PushRegistration(transport: .apns, token: hex, sandbox: sandbox != 0)))
 }
 
 /// Apple (macOS / iOS / tvOS / watchOS / visionOS `UNUserNotificationCenter`) Swift 6 Direct-FFI
 /// Notifications leaf, backed by the canonical `NativeViewNotificationsAppleCore` C/ObjC core.
+///
+/// Remote push needs the application delegate to forward its callbacks through
+/// ``NvApplePushDelegateBridge``.
 public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     private let rawHandle: NvOpaqueHandle
     private let eventQueue: AppleNotificationsEventQueue
     private let eventQueueCtx: NvOpaqueHandle
-    private let cancelState = NvCancellableRequestTracker<NotificationPermission>()
+    private let permRequests = NvCancellableRequestTracker<NotificationPermission>()
+    private let pushRequests = NvCancellableRequestTracker<PushRegistration>()
     private var raw: OpaquePointer { rawHandle.raw }
 
     /// Returns `true` when the running process has a valid `NSBundle.mainBundle.bundleIdentifier`.
@@ -236,7 +58,8 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     public init() {
         let queue = AppleNotificationsEventQueue()
         let ctx = Unmanaged.passRetained(queue).toOpaque()
-        guard let handle = nv_notifications_apple_create(appleNotificationEventCallback, ctx) else {
+        var callbacks = AppleNotificationsCallbacks.make(ctx)
+        guard let handle = nv_notifications_apple_create(&callbacks) else {
             Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).release()
             preconditionFailure("nv_notifications_apple_create returned null")
         }
@@ -247,55 +70,56 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
 
     deinit {
         eventQueue.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
-        cancelState.markDestroyed()
-        // Blocks until all in-flight delegate callbacks finish before releasing `eventQueueCtx`.
+        permRequests.markDestroyed()
+        pushRequests.markDestroyed()
+        // Blocks until in-flight core callbacks finish before releasing `eventQueueCtx`.
         nv_notifications_apple_destroy(rawHandle.raw)
         Unmanaged<AppleNotificationsEventQueue>.fromOpaque(UnsafeRawPointer(eventQueueCtx.raw)).release()
     }
 
-    /// Attaches or detaches the Direct-FFI push event sink notified on click/reply/dismiss events.
-    /// Blocks until any in-flight emits on other threads complete before returning.
+    /// Attaches or detaches the Direct-FFI push event sink. Attaching replays events that arrived
+    /// while no sink was bound (cold-launch taps, early pushes, the current push token); detaching
+    /// blocks until in-flight emits on other threads complete.
     public func setEventSink(_ sink: NvDirectEventSink) {
         eventQueue.setEventSink(sink)
     }
 
-    /// Internal test hook driving the exact ingress event callback path without OS notifications.
-    internal func pushEventForTesting(
-        kindRaw: UInt8,
-        id: String,
-        actionIndexRaw: UInt32 = NV_NOTIFICATIONS_NO_ACTION_INDEX
-    ) {
-        let bytes = Array(id.utf8)
-        bytes.withUnsafeBufferPointer { buf in
-            guard let base = buf.baseAddress else { return }
-            eventQueue.push(kindRaw: kindRaw, idBytes: base, idLen: buf.count, actionIndexRaw: actionIndexRaw)
-        }
+    /// Internal test hook driving the exact OS ingress path without UserNotifications.
+    internal func ingestEventForTesting(_ event: NvNotificationsAppleEvent) {
+        eventQueue.ingest(event)
     }
 
-    /// Internal test hook verifying `ApplePermCancelState` duplicate-requestId superseding.
     internal func registerPermissionForTesting(
         requestId: UInt64,
         completion: @escaping @Sendable (Result<NotificationPermission, DirectError>) -> Void
     ) -> UnsafeMutableRawPointer? {
-        guard let box = cancelState.registerOrSuppress(requestId: requestId, completion: completion) else {
-            return nil
-        }
-        return Unmanaged.passRetained(box).toOpaque()
+        permRequests.registerOrSuppress(requestId: requestId, completion: completion)
+            .map { Unmanaged.passRetained($0).toOpaque() }
     }
 
-    internal static func completePermissionForTesting(
-        ctx: UnsafeMutableRawPointer?,
-        status: Int32,
-        permRaw: UInt8
-    ) {
+    internal static func completePermissionForTesting(ctx: UnsafeMutableRawPointer?, status: Int32, permRaw: UInt8) {
         appleNotificationPermCallback(ctx: ctx, status: status, permRaw: permRaw)
     }
 
     public func capabilities(surface: NvSurfaceToken) throws -> NotificationsCapabilities {
         _ = surface
+        #if os(watchOS) || os(tvOS)
+        let remotePush = false
+        #else
+        let remotePush = true
+        #endif
         return NotificationsCapabilities(
+            supportsScheduling: true,
+            supportsRepeatingSchedule: true,
             supportsActionButtons: true,
+            supportsInlineReply: true,
+            supportsAttachments: true,
+            supportsAppBadge: true,
+            supportsRemotePush: remotePush,
+            supportsSilentPush: remotePush,
+            supportsForegroundPolicy: true,
             maxActions: UInt8(NV_MAX_NOTIFICATION_ACTIONS),
+            maxAttachments: UInt8(NV_MAX_NOTIFICATION_ATTACHMENTS),
             pushTransport: .apns
         )
     }
@@ -303,10 +127,7 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
     public func checkPermission(surface: NvSurfaceToken) throws -> NotificationPermission {
         _ = surface
         var permRaw: UInt8 = 0
-        let rc = nv_notifications_apple_check_permission(raw, &permRaw)
-        if rc != NV_NOTIFICATIONS_APPLE_OK {
-            throw DirectError.status(rc)
-        }
+        try checked(nv_notifications_apple_check_permission(raw, &permRaw))
         return NotificationPermission(rawValue: permRaw) ?? .notDetermined
     }
 
@@ -316,179 +137,81 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         completion: @escaping @Sendable (Result<NotificationPermission, DirectError>) -> Void
     ) {
         _ = surface
-        guard let box = cancelState.registerOrSuppress(requestId: requestId, completion: completion) else {
+        guard let box = permRequests.registerOrSuppress(requestId: requestId, completion: completion) else {
             return
         }
-        let ctx = Unmanaged.passRetained(box).toOpaque()
-        nv_notifications_apple_request_permission(raw, appleNotificationPermCallback, ctx)
+        nv_notifications_apple_request_permission(raw, appleNotificationPermCallback, Unmanaged.passRetained(box).toOpaque())
     }
 
     public func scheduleOrShow(surface: NvSurfaceToken, request: NotificationRequest) throws {
         _ = surface
-        let idBytes = Array(request.id.utf8)
-        guard validateIdentifierBytes(idBytes, maxBytes: Int(NV_MAX_NOTIFICATION_ID_BYTES)) else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        let titleBytes = try validateAndSanitizeUtf8(
-            Array(request.title.utf8),
-            maxBytes: Int(NV_MAX_NOTIFICATION_TITLE_BYTES),
-            requireVisible: true,
-            allowBodyBreaks: false
-        )
-        let bodyBytes = try validateAndSanitizeUtf8(
-            Array(request.body.utf8),
-            maxBytes: Int(NV_MAX_NOTIFICATION_BODY_BYTES),
-            requireVisible: false,
-            allowBodyBreaks: true
-        )
-        var subtitleBytes: [UInt8] = []
-        if let rawSub = request.subtitle {
-            let cleanSub = try validateAndSanitizeUtf8(
-                Array(rawSub.utf8),
-                maxBytes: Int(NV_MAX_NOTIFICATION_SUBTITLE_BYTES),
-                requireVisible: false,
-                allowBodyBreaks: false
-            )
-            let visible = cleanSub.withUnsafeBufferPointer { buf in
-                nv_notif_has_visible_content(buf.baseAddress, buf.count) != 0
-            }
-            if visible {
-                subtitleBytes = cleanSub
-            }
-        }
-        var tagBytes: [UInt8] = []
-        if let rawTag = request.tag {
-            let candidate = Array(rawTag.utf8)
-            guard validateIdentifierBytes(candidate, maxBytes: Int(NV_MAX_NOTIFICATION_TAG_BYTES)) else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-            tagBytes = candidate
-        }
-        if request.actions.count > Int(NV_MAX_NOTIFICATION_ACTIONS) {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-
-        // Pack all validated & sanitized action label UTF-8 slices into one contiguous buffer.
-        var flatActions: [UInt8] = []
-        var actionOffsets: [Int] = []
-        var actionLens: [Int] = []
-        actionOffsets.reserveCapacity(request.actions.count)
-        actionLens.reserveCapacity(request.actions.count)
-        for action in request.actions {
-            guard validateIdentifierBytes(
-                Array(action.id.utf8), maxBytes: Int(NV_MAX_NOTIFICATION_ACTION_ID_BYTES)
-            ) else {
-                throw DirectError.status(ModStatus.invalidArg.rawValue)
-            }
-            let clean = try validateAndSanitizeUtf8(
-                Array(action.label.utf8),
-                maxBytes: Int(NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES),
-                requireVisible: true,
-                allowBodyBreaks: false
-            )
-            actionOffsets.append(flatActions.count)
-            actionLens.append(clean.count)
-            flatActions.append(contentsOf: clean)
-        }
-
-        let rc: Int32 = idBytes.withUnsafeBufferPointer { idBuf in
-            titleBytes.withUnsafeBufferPointer { titleBuf in
-                bodyBytes.withUnsafeBufferPointer { bodyBuf in
-                    subtitleBytes.withUnsafeBufferPointer { subBuf in
-                        tagBytes.withUnsafeBufferPointer { tagBuf in
-                            flatActions.withUnsafeBufferPointer { flatBuf in
-                                var ptrs: [UnsafePointer<UInt8>?] = []
-                                ptrs.reserveCapacity(actionOffsets.count)
-                                for i in 0..<actionOffsets.count {
-                                    if actionLens[i] > 0, let base = flatBuf.baseAddress {
-                                        ptrs.append(base.advanced(by: actionOffsets[i]))
-                                    } else {
-                                        ptrs.append(nil)
-                                    }
-                                }
-                                return ptrs.withUnsafeBufferPointer { ptrsBuf in
-                                    actionLens.withUnsafeBufferPointer { lensBuf in
-                                        var cReq = NvNotificationsAppleShowRequest(
-                                            id: idBuf.baseAddress,
-                                            id_len: idBuf.count,
-                                            title: titleBuf.isEmpty ? nil : titleBuf.baseAddress,
-                                            title_len: titleBuf.count,
-                                            body: bodyBuf.isEmpty ? nil : bodyBuf.baseAddress,
-                                            body_len: bodyBuf.count,
-                                            subtitle: subBuf.isEmpty ? nil : subBuf.baseAddress,
-                                            subtitle_len: subBuf.count,
-                                            tag: tagBuf.isEmpty ? nil : tagBuf.baseAddress,
-                                            tag_len: tagBuf.count,
-                                            urgency: request.urgency.rawValue,
-                                            silent: request.silent ? 1 : 0,
-                                            action_ptrs: ptrsBuf.isEmpty ? nil : ptrsBuf.baseAddress,
-                                            action_lens: lensBuf.isEmpty ? nil : lensBuf.baseAddress,
-                                            action_count: lensBuf.count
-                                        )
-                                        return nv_notifications_apple_show(raw, &cReq)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if rc != NV_NOTIFICATIONS_APPLE_OK {
-            throw DirectError.status(rc)
-        }
+        try checked(withAppleShowRequest(request) { nv_notifications_apple_show(raw, $0) })
     }
 
     public func cancelNotification(surface: NvSurfaceToken, id: String) throws {
         _ = surface
-        let idBytes = Array(id.utf8)
-        guard validateIdentifierBytes(idBytes, maxBytes: Int(NV_MAX_NOTIFICATION_ID_BYTES)) else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-        let rc = idBytes.withUnsafeBufferPointer { buf in
-            nv_notifications_apple_cancel(raw, buf.baseAddress, buf.count)
-        }
-        if rc != NV_NOTIFICATIONS_APPLE_OK {
-            throw DirectError.status(rc)
-        }
+        let bytes = Array(id.utf8)
+        try checked(bytes.withUnsafeBufferPointer { nv_notifications_apple_cancel(raw, $0.baseAddress, $0.count) })
     }
 
     public func cancelAll(surface: NvSurfaceToken) throws {
         _ = surface
-        let rc = nv_notifications_apple_cancel_all(raw)
-        if rc != NV_NOTIFICATIONS_APPLE_OK {
-            throw DirectError.status(rc)
-        }
+        try checked(nv_notifications_apple_cancel_all(raw))
     }
 
     public func listPending(surface: NvSurfaceToken) throws -> [PendingNotificationInfo] {
         _ = surface
-        throw unsupported
+        var out: [PendingNotificationInfo] = []
+        try withUnsafeMutablePointer(to: &out) { ptr in
+            try checked(nv_notifications_apple_list_pending(raw, { ctx, item in
+                guard let ctx, let p = item?.pointee, let id = p.id.string else { return }
+                ctx.assumingMemoryBound(to: [PendingNotificationInfo].self).pointee.append(PendingNotificationInfo(
+                    id: id,
+                    title: p.title.string ?? "",
+                    channelId: p.channel_id.string,
+                    nextFireUnixMs: p.next_fire_unix_ms >= 0 ? p.next_fire_unix_ms : nil,
+                    repeats: p.repeats != 0
+                ))
+            }, ptr))
+        }
+        return out
     }
 
     public func listDelivered(surface: NvSurfaceToken) throws -> [String] {
         _ = surface
-        throw unsupported
+        var out: [String] = []
+        try withUnsafeMutablePointer(to: &out) { ptr in
+            try checked(nv_notifications_apple_list_delivered(raw, { ctx, id in
+                guard let ctx, let s = id.string else { return }
+                ctx.assumingMemoryBound(to: [String].self).pointee.append(s)
+            }, ptr))
+        }
+        return out
     }
 
     public func upsertChannel(surface: NvSurfaceToken, channel: NotificationChannelSpec) throws {
         _ = (surface, channel)
-        throw unsupported
+        throw DirectError.status(ModStatus.unsupported.rawValue)
     }
 
     public func deleteChannel(surface: NvSurfaceToken, channelId: String) throws {
         _ = (surface, channelId)
-        throw unsupported
+        throw DirectError.status(ModStatus.unsupported.rawValue)
     }
 
     public func setBadgeCount(surface: NvSurfaceToken, count: UInt32?) throws {
-        _ = (surface, count)
-        throw unsupported
+        _ = surface
+        try checked(nv_notifications_apple_set_badge_count(raw, count != nil ? 1 : 0, count ?? 0))
     }
 
     public func setForegroundPresentation(surface: NvSurfaceToken, policy: ForegroundPresentation) throws {
-        _ = (surface, policy)
-        throw unsupported
+        _ = surface
+        var flags: UInt8 = 0
+        if policy.showBanner { flags |= UInt8(NV_NOTIFICATIONS_FG_BANNER) }
+        if policy.playSound { flags |= UInt8(NV_NOTIFICATIONS_FG_SOUND) }
+        if policy.updateBadge { flags |= UInt8(NV_NOTIFICATIONS_FG_BADGE) }
+        if policy.addToList { flags |= UInt8(NV_NOTIFICATIONS_FG_LIST) }
+        try checked(nv_notifications_apple_set_foreground_presentation(raw, flags))
     }
 
     public func registerPush(
@@ -497,8 +220,12 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         config: PushRegisterConfig,
         completion: @escaping @Sendable (Result<PushRegistration, DirectError>) -> Void
     ) {
-        _ = (surface, requestId, config)
-        completion(.failure(unsupported))
+        _ = surface
+        guard let box = pushRequests.registerOrSuppress(requestId: requestId, completion: completion) else {
+            return
+        }
+        nv_notifications_apple_register_push(
+            raw, config.requestProvisional ? 1 : 0, appleRegisterCallback, Unmanaged.passRetained(box).toOpaque())
     }
 
     public func unregisterPush(
@@ -507,26 +234,33 @@ public final class AppleNotificationsHost: HybridNotificationsHost, Sendable {
         completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
     ) {
         _ = (surface, requestId)
-        completion(.failure(unsupported))
+        let rc = nv_notifications_apple_unregister_push(raw)
+        if rc == NV_NOTIFICATIONS_APPLE_OK {
+            eventQueue.clearRegistration()
+            completion(.success(()))
+        } else {
+            completion(.failure(.status(rc)))
+        }
     }
 
     public func currentPushRegistration(surface: NvSurfaceToken) throws -> PushRegistration? {
         _ = surface
-        return nil
+        return eventQueue.currentRegistration
     }
 
     public func pollEvents(surface: NvSurfaceToken) throws -> [NotificationEventRecord] {
         _ = surface
-        return eventQueue.drain()
+        return eventQueue.drainEvents()
     }
 
     public func pollPushMessages(surface: NvSurfaceToken) throws -> [PushMessageRecord] {
         _ = surface
-        return []
+        return eventQueue.drainPushes()
     }
 
     public func cancel(surface: NvSurfaceToken, requestId: UInt64) {
         _ = surface
-        cancelState.cancel(requestId: requestId)
+        permRequests.cancel(requestId: requestId)
+        pushRequests.cancel(requestId: requestId)
     }
 }

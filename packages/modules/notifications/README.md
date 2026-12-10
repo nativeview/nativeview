@@ -6,7 +6,7 @@ Cross-platform native OS notifications capability module for Native View Engine.
 
 | Platform | Implementation |
 | :--- | :--- |
-| macOS 10.14+ / iOS 10+ | `UNUserNotificationCenter` (`UserNotifications.framework`) with automatic unbundled-process detection |
+| macOS 13+ / iOS 16+ | `UNUserNotificationCenter` (`UserNotifications.framework`): scheduling, actions and inline replies, attachments, badge, foreground policy, APNs push, and a Notification Service Extension library (see [Apple](#apple-ios--macos)) |
 | Linux | Pure C11 GIO D-Bus core (no `libnotify`, no GTK): `org.freedesktop.Notifications` on desktops, the XDG notification portal inside Flatpak/Snap, in-process schedules, launcher badges, and UnifiedPush |
 | Windows 10/11 | Pure C11 core. After `configure_windows_toasts`: WinRT toasts through `ToastNotificationManager` (raw ABI, `combase.dll` loaded at runtime, no Windows App SDK) with action buttons, an inline reply box, a hero image, one-shot schedules, Action Center history, and a COM activator for click/reply events; badges and WNS for packaged (MSIX) apps. Before that, or if WinRT is unavailable: `Shell_NotifyIconW` balloons (one at a time, no actions, no schedules) |
 | Android | `NotificationManager` / `NotificationChannel` / `Notification.Builder` host with `RemoteInput` replies, `AlarmManager` scheduling, and a pluggable push transport (no AndroidX or Firebase dependency; FCM in the optional `android-fcm` library) |
@@ -126,6 +126,107 @@ Windows-specific behavior:
   app. Messages are received while the app runs and has called `register_push` (call it at every
   startup). Without a distributor, push calls return `Unsupported`.
 - Channels and foreground presentation policies do not exist on Linux (`Unsupported`).
+
+## Apple (iOS / macOS)
+
+`AppleNotificationsHost` (SwiftPM product `NativeViewNotificationsApple`) and the Rust
+`NativeNotifications` backend share one Objective-C core over `UNUserNotificationCenter`:
+
+- Triggers: `DelaySeconds` maps to `UNTimeIntervalNotificationTrigger` (repeating needs at least 60 s);
+  `UnixTimestampMs`, `CalendarDaily`, and `CalendarWeekly` map to `UNCalendarNotificationTrigger`. A
+  timestamp that is already due is delivered immediately. `list_pending` / `list_delivered` read the
+  notification center.
+- Actions: `Button` and `TextInput` (`UNTextInputNotificationAction`) with `destructive` and
+  `foreground`. Inline replies arrive as `Replied` events with `reply_text`; every interaction
+  carries `action_id`, `action_index`, `url`, `data`, and `is_remote`.
+- Attachments: local `file://` URIs only. The core copies each file to a private staging file, so
+  the caller's file is never moved. Remote media belongs in the Notification Service Extension below.
+- `set_badge_count` and `NotificationRequest::badge` set the app icon badge.
+- `set_foreground_presentation` controls banner, sound, badge, and list presentation while the app is
+  in the foreground. Sound plays only for notifications that have one (`silent == false`).
+- Without an app bundle (CLI tools, `cargo test`, `swift test`), OS operations return `Unsupported`
+  instead of crashing.
+
+### Remote push
+
+APNs delivers the device token and background pushes to the application delegate, so forward
+those callbacks to `NvApplePushDelegateBridge`:
+
+```swift
+import NativeViewNotificationsApple
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        // Installs the notification center delegate early so a tap that launched the app is
+        // buffered and delivered once a host and event sink exist.
+        NvApplePushDelegateBridge.install()
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NvApplePushDelegateBridge.didRegisterForRemoteNotifications(deviceToken: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NvApplePushDelegateBridge.didFailToRegisterForRemoteNotifications(error: error)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        completionHandler(NvApplePushDelegateBridge.didReceiveRemoteNotification(userInfo) ? .newData : .noData)
+    }
+}
+```
+
+`register_push` (with `request_provisional` for quiet provisional authorization) resolves with the
+lowercase hex token. `push_token_changed` fires when the token first arrives or rotates, and a host
+created later receives the current token right away. Payloads with `"content-available": 1` produce
+`push_received` (`silent` when the payload has no alert); alert pushes received in the foreground
+produce `push_received` from the notification center delegate. Push `data` comes from `nv_data` or,
+if absent, from the payload's other top-level string and number values (`aps`, `id`, `url`, and
+`nv_*` keys excluded); `url` comes from `nv_url` or `url`. When the app has no delegate that can receive the token, `register_push` fails with
+`Unsupported` instead of waiting.
+
+### Notification Service Extension
+
+The `NativeViewNotificationsExtensionApple` product is for the `.appex` target. It depends only on
+Foundation and UserNotifications (no NativeView runtime, no UIKit/SwiftUI), which keeps the extension
+well inside iOS's memory limit for service extensions:
+
+```swift
+import NativeViewNotificationsExtensionApple
+
+final class NotificationService: NvNotificationServiceHandler, @unchecked Sendable {
+    override var appGroupIdentifier: String? { "group.com.example.app" }
+    override var incrementsUnreadBadge: Bool { true }
+}
+```
+
+For each push with `"mutable-content": 1`, the handler:
+
+1. runs the optional `mutator` (`NvNotificationPayloadMutator`), e.g. to decrypt or localize the
+   content; if it throws, the original content is delivered,
+2. records an `NvNotificationReceipt` in the App Group (`NvNotificationAppGroupStore`, newest 64
+   kept) and optionally sets the badge from the shared unread counter,
+3. downloads the media named by `nv_attachment_url`, `attachment_url`, or `image_url` (top level or
+   in `nv_data`). Only `https://` is accepted, including redirects. The declared `Content-Type`
+   must be `image/jpeg`, `image/png`, `image/gif`, `audio/*`, or `video/*` and match the file's
+   signature. The body streams to a temporary file and is aborted once it exceeds
+   `maxAttachmentBytes` (10 MB by default; Apple's per-type limits also apply).
+
+When iOS calls `serviceExtensionTimeWillExpire()`, the download is cancelled and the content as of
+the last completed step is delivered. The main app reads the handoff with
+`NvNotificationAppGroupStore(suiteName:)`: `drainReceipts()`, `unreadCount`, `setUnreadCount(_:)`.
+
+`example/ios/build-simulator.sh` builds the showcase app with an embedded
+`PlugIns/NvNotificationsServiceExtension.appex`.
 
 ## Feature Flags
 

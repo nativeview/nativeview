@@ -1,0 +1,288 @@
+import CNvAbi
+import Darwin
+import Foundation
+import NativeViewHost
+import NativeViewNotificationsAppleCore
+import NotificationsHybridAbi
+import NotificationsPolicy
+
+private final class EmitTlsState {
+    var owner: UInt = 0
+    var depth: Int = 0
+}
+
+/// Per-thread re-entrancy depth so `setEventSink` called from inside `emit_fn` never waits on its
+/// own frame.
+private enum EmitTls {
+    private static let key: pthread_key_t = {
+        var k: pthread_key_t = 0
+        pthread_key_create(&k) { raw in
+            Unmanaged<EmitTlsState>.fromOpaque(raw).release()
+        }
+        return k
+    }()
+
+    private static func currentState() -> EmitTlsState {
+        if let raw = pthread_getspecific(key) {
+            return Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
+        }
+        let state = EmitTlsState()
+        pthread_setspecific(key, Unmanaged.passRetained(state).toOpaque())
+        return state
+    }
+
+    static func depth(for owner: UInt) -> Int {
+        guard let raw = pthread_getspecific(key) else { return 0 }
+        let state = Unmanaged<EmitTlsState>.fromOpaque(raw).takeUnretainedValue()
+        return state.owner == owner ? state.depth : 0
+    }
+
+    static func push(owner: UInt) -> (UInt, Int) {
+        let state = currentState()
+        let prev = (state.owner, state.depth)
+        state.owner = owner
+        state.depth = (prev.0 == owner) ? (prev.1 + 1) : 1
+        return prev
+    }
+
+    static func pop(_ prev: (UInt, Int)) {
+        let state = currentState()
+        state.owner = prev.0
+        state.depth = prev.1
+    }
+}
+
+/// One Direct-FFI push event awaiting delivery to the event sink.
+private enum Emission {
+    case event(NotificationEventRecord)
+    case push(PushMessageRecord)
+    case token(PushRegistration)
+}
+
+extension NvNotificationsAppleStr {
+    /// Decoded UTF-8 string, or `nil` when the slice is absent.
+    var string: String? {
+        guard let ptr else { return nil }
+        return String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+    }
+
+    var isValidNotificationId: Bool {
+        nv_notif_validate_id(ptr, len) != 0
+    }
+}
+
+private func decodeData(_ entries: UnsafePointer<NvNotificationsAppleDataEntry>?, _ count: Int) -> [NotificationDataEntry] {
+    guard let entries, count > 0 else { return [] }
+    return UnsafeBufferPointer(start: entries, count: min(count, Int(NV_MAX_NOTIFICATION_DATA_ENTRIES))).compactMap {
+        guard nv_notif_validate_data_entry($0.key.ptr, $0.key.len, $0.value.ptr, $0.value.len) != 0,
+              let key = $0.key.string else { return nil }
+        return NotificationDataEntry(key: key, value: $0.value.string ?? "")
+    }
+}
+
+/// Bounded FIFO of interaction events and push messages drained by `poll*`, plus Direct-FFI sink
+/// fan-out. Emissions that arrive while no sink is attached (cold-launch taps, early pushes) are
+/// replayed once a sink attaches.
+final class AppleNotificationsEventQueue: @unchecked Sendable {
+    private let mutex: UnsafeMutablePointer<pthread_mutex_t>
+    private let cond: UnsafeMutablePointer<pthread_cond_t>
+    private var events: [NotificationEventRecord] = []
+    private var pushes: [PushMessageRecord] = []
+    private var backlog: [Emission] = []
+    private var registration: PushRegistration?
+    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
+    private var inFlightEmits: Int = 0
+    private let maxPending: Int
+
+    init(maxPending: Int = Int(NV_MAX_NOTIFICATION_PENDING_EVENTS)) {
+        self.maxPending = max(1, maxPending)
+        self.mutex = .allocate(capacity: 1)
+        self.cond = .allocate(capacity: 1)
+        pthread_mutex_init(self.mutex, nil)
+        pthread_cond_init(self.cond, nil)
+    }
+
+    deinit {
+        pthread_cond_destroy(cond)
+        pthread_mutex_destroy(mutex)
+        cond.deallocate()
+        mutex.deallocate()
+    }
+
+    private var ownerAddr: UInt {
+        UInt(bitPattern: ObjectIdentifier(self))
+    }
+
+    /// Swaps the sink. Clearing or replacing blocks until in-flight emits on other threads return;
+    /// attaching replays the backlog collected while no sink was bound.
+    func setEventSink(_ sink: NvDirectEventSink) {
+        let selfDepth = EmitTls.depth(for: ownerAddr)
+        pthread_mutex_lock(mutex)
+        let hadPrev = eventSink.emit_fn != nil
+        eventSink = sink
+        if hadPrev {
+            while inFlightEmits > selfDepth {
+                pthread_cond_wait(cond, mutex)
+            }
+        }
+        let replay = sink.emit_fn != nil ? backlog : []
+        if sink.emit_fn != nil { backlog.removeAll() }
+        pthread_mutex_unlock(mutex)
+        for emission in replay {
+            emit(emission)
+        }
+    }
+
+    private func bounded<T>(_ list: inout [T], _ item: T) {
+        if list.count >= maxPending {
+            list.removeFirst(list.count - maxPending + 1)
+        }
+        list.append(item)
+    }
+
+    func pushEvent(_ record: NotificationEventRecord) {
+        pthread_mutex_lock(mutex)
+        bounded(&events, record)
+        pthread_mutex_unlock(mutex)
+        emit(.event(record))
+    }
+
+    func pushMessage(_ message: PushMessageRecord) {
+        pthread_mutex_lock(mutex)
+        bounded(&pushes, message)
+        pthread_mutex_unlock(mutex)
+        emit(.push(message))
+    }
+
+    func pushToken(_ reg: PushRegistration) {
+        pthread_mutex_lock(mutex)
+        registration = reg
+        backlog.removeAll { if case .token = $0 { return true } else { return false } }
+        pthread_mutex_unlock(mutex)
+        emit(.token(reg))
+    }
+
+    func clearRegistration() {
+        pthread_mutex_lock(mutex)
+        registration = nil
+        pthread_mutex_unlock(mutex)
+    }
+
+    var currentRegistration: PushRegistration? {
+        pthread_mutex_lock(mutex)
+        defer { pthread_mutex_unlock(mutex) }
+        return registration
+    }
+
+    private func emit(_ emission: Emission) {
+        pthread_mutex_lock(mutex)
+        let sink = eventSink
+        if sink.emit_fn == nil {
+            bounded(&backlog, emission)
+            pthread_mutex_unlock(mutex)
+            return
+        }
+        inFlightEmits += 1
+        pthread_mutex_unlock(mutex)
+
+        let prevTls = EmitTls.push(owner: ownerAddr)
+        defer {
+            EmitTls.pop(prevTls)
+            pthread_mutex_lock(mutex)
+            inFlightEmits -= 1
+            pthread_cond_broadcast(cond)
+            pthread_mutex_unlock(mutex)
+        }
+        let broadcast = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+        switch emission {
+        case .event(let record) where record.kind == .dismissed:
+            _ = NotificationsHostRegistration.emitDismissed(sink: sink, target: broadcast, id: record.id)
+        case .event(let record):
+            _ = NotificationsHostRegistration.emitClicked(sink: sink, target: broadcast, event: record)
+        case .push(let message):
+            _ = NotificationsHostRegistration.emitPushReceived(sink: sink, target: broadcast, message: message)
+        case .token(let reg):
+            _ = NotificationsHostRegistration.emitPushTokenChanged(sink: sink, target: broadcast, registration: reg)
+        }
+    }
+
+    func drainEvents() -> [NotificationEventRecord] {
+        pthread_mutex_lock(mutex)
+        defer { pthread_mutex_unlock(mutex) }
+        let out = events
+        events.removeAll(keepingCapacity: true)
+        return out
+    }
+
+    func drainPushes() -> [PushMessageRecord] {
+        pthread_mutex_lock(mutex)
+        defer { pthread_mutex_unlock(mutex) }
+        let out = pushes
+        pushes.removeAll(keepingCapacity: true)
+        return out
+    }
+
+    /// Ingress filter shared by the OS callback and tests: drops invalid ids/kinds and clamps
+    /// out-of-range action indices.
+    func ingest(_ ev: NvNotificationsAppleEvent) {
+        guard ev.id.isValidNotificationId, let id = ev.id.string,
+              let kind = NotificationEventKind(rawValue: ev.kind) else { return }
+        let dismissed = kind == .dismissed
+        let actionIndex: UInt32? = (!dismissed && ev.action_index < UInt32(NV_MAX_NOTIFICATION_ACTIONS))
+            ? ev.action_index : nil
+        let actionId = dismissed ? nil : ev.action_id.string.flatMap {
+            nv_notif_validate_action_id(ev.action_id.ptr, ev.action_id.len) != 0 ? $0 : nil
+        }
+        let url = ev.url.string.flatMap { nv_notif_validate_url(ev.url.ptr, ev.url.len) != 0 ? $0 : nil }
+        pushEvent(NotificationEventRecord(
+            kind: kind,
+            id: id,
+            actionId: actionId,
+            actionIndex: actionIndex,
+            replyText: kind == .replied ? (ev.reply_text.string ?? "") : nil,
+            url: dismissed ? nil : url,
+            data: dismissed ? [] : decodeData(ev.data, ev.data_count),
+            isRemote: ev.is_remote != 0
+        ))
+    }
+
+    func ingest(_ msg: NvNotificationsApplePushMessage) {
+        guard msg.id.isValidNotificationId, let id = msg.id.string else { return }
+        pushMessage(PushMessageRecord(
+            id: id,
+            title: msg.title.string,
+            body: msg.body.string,
+            url: msg.url.string.flatMap { nv_notif_validate_url(msg.url.ptr, msg.url.len) != 0 ? $0 : nil },
+            silent: msg.silent != 0,
+            data: decodeData(msg.data, msg.data_count),
+            receivedUnixMs: msg.received_unix_ms
+        ))
+    }
+
+    func ingestToken(_ hex: NvNotificationsAppleStr, sandbox: UInt8) {
+        guard let token = hex.string, !token.isEmpty else { return }
+        pushToken(PushRegistration(transport: .apns, token: token, sandbox: sandbox != 0))
+    }
+}
+
+/// C trampolines handed to `nv_notifications_apple_create`; `ctx` is the retained queue.
+enum AppleNotificationsCallbacks {
+    static func make(_ ctx: UnsafeMutableRawPointer) -> NvNotificationsAppleCallbacks {
+        NvNotificationsAppleCallbacks(
+            ctx: ctx,
+            on_event: { ctx, ev in
+                guard let ctx, let ev else { return }
+                Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).takeUnretainedValue().ingest(ev.pointee)
+            },
+            on_push_token: { ctx, hex, sandbox in
+                guard let ctx else { return }
+                Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).takeUnretainedValue()
+                    .ingestToken(hex, sandbox: sandbox)
+            },
+            on_push_message: { ctx, msg in
+                guard let ctx, let msg else { return }
+                Unmanaged<AppleNotificationsEventQueue>.fromOpaque(ctx).takeUnretainedValue().ingest(msg.pointee)
+            }
+        )
+    }
+}

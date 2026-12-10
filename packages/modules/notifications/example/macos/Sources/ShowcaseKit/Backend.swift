@@ -103,8 +103,46 @@ public struct NotificationsPreset: Identifiable, Sendable {
             ),
             delaySeconds: 3
         ),
+        NotificationsPreset(
+            id: "preset-reply",
+            buttonLabel: "Inline Reply",
+            request: NotificationRequest(
+                id: "notif-reply",
+                title: "Message from Ada",
+                body: "Are we still on for 3pm?",
+                subtitle: "Chat",
+                tag: "chat",
+                urgency: .normal,
+                silent: false,
+                url: "nvshowcase://chat/ada",
+                actions: [
+                    NotificationAction(
+                        id: "reply", label: "Reply", kind: .textInput,
+                        inputPlaceholder: "Type a reply", submitLabel: "Send"
+                    ),
+                    NotificationAction(id: "mark-read", label: "Mark as Read"),
+                ],
+                data: [NotificationDataEntry(key: "thread", value: "ada")]
+            )
+        ),
+        NotificationsPreset(
+            id: "preset-os-trigger",
+            buttonLabel: "OS Timer (5s)",
+            request: NotificationRequest(
+                id: "notif-os-trigger",
+                title: "Scheduled by the OS",
+                body: "Delivered by UNTimeIntervalNotificationTrigger after 5 seconds.",
+                subtitle: "Timer",
+                tag: "reminders",
+                urgency: .normal,
+                silent: false,
+                badge: 1,
+                trigger: NotificationTrigger(kind: .delaySeconds, valueI64: 5)
+            )
+        ),
     ]
 }
+
 
 /// Invalid payload cases exercising the real C11 `nv_notifications_policy.generated.h` validator.
 public enum InvalidPayloadCase: String, CaseIterable, Identifiable, Sendable {

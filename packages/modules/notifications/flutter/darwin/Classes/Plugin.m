@@ -36,7 +36,10 @@ static void nvRunOnMain(void (^work)(void)) {
     os_unfair_lock _lock;
     NSMutableArray<NSDictionary<NSString *, id> *> *_events;
 }
-- (void)pushKind:(uint8_t)kind id:(NSString *)notificationId actionIndex:(uint32_t)actionIndex;
+- (void)pushKind:(uint8_t)kind
+              id:(NSString *)notificationId
+     actionIndex:(uint32_t)actionIndex
+        actionId:(nullable NSString *)actionId;
 - (NSArray<NSDictionary<NSString *, id> *> *)drain;
 @end
 
@@ -51,9 +54,15 @@ static void nvRunOnMain(void (^work)(void)) {
     return self;
 }
 
-- (void)pushKind:(uint8_t)kind id:(NSString *)notificationId actionIndex:(uint32_t)actionIndex {
+- (void)pushKind:(uint8_t)kind
+              id:(NSString *)notificationId
+     actionIndex:(uint32_t)actionIndex
+        actionId:(nullable NSString *)actionId {
     if (!nvIsValidIdentifier(notificationId, (size_t)NV_MAX_NOTIFICATION_ID_BYTES)) return;
+    /* Inline replies surface as clicks on their action until the Flutter leaf models replies. */
+    if (kind == NV_NOTIFICATIONS_EVENT_REPLIED) kind = NV_NOTIFICATIONS_EVENT_CLICKED;
     if (kind != NV_NOTIFICATIONS_EVENT_CLICKED && kind != NV_NOTIFICATIONS_EVENT_DISMISSED) return;
+    id actionIdVal = (kind == NV_NOTIFICATIONS_EVENT_CLICKED && actionId != nil) ? [actionId copy] : [NSNull null];
     id actionVal = (kind == NV_NOTIFICATIONS_EVENT_CLICKED &&
                     actionIndex != NV_NOTIFICATIONS_NO_ACTION_INDEX &&
                     actionIndex < (uint32_t)NV_MAX_NOTIFICATION_ACTIONS)
@@ -63,6 +72,7 @@ static void nvRunOnMain(void (^work)(void)) {
         @"kind": @(kind),
         @"id": [notificationId copy],
         @"actionIndex": actionVal,
+        @"actionId": actionIdVal,
     };
     os_unfair_lock_lock(&_lock);
     NSUInteger cap = (NSUInteger)NV_MAX_NOTIFICATION_PENDING_EVENTS;
@@ -120,22 +130,33 @@ static void nvRunOnMain(void (^work)(void)) {
                     permission:(uint8_t)permission;
 @end
 
-static void nvFlutterNotificationsOnEvent(
-    void *ctx,
-    uint8_t kind,
-    const uint8_t *idPtr,
-    size_t idLen,
-    uint32_t actionIndex) {
-    if (ctx == NULL || !nv_notif_validate_id(idPtr, idLen)) return;
+static NSString *nvFlutterString(NvNotificationsAppleStr s) {
+    if (s.ptr == NULL || s.len == 0u) return nil;
+    return [[NSString alloc] initWithBytes:s.ptr length:s.len encoding:NSUTF8StringEncoding];
+}
+
+static void nvFlutterNotificationsOnEvent(void *ctx, const NvNotificationsAppleEvent *ev) {
+    if (ctx == NULL || ev == NULL || !nv_notif_validate_id(ev->id.ptr, ev->id.len)) return;
     @autoreleasepool {
         NvNotificationsEventBox *box = (__bridge NvNotificationsEventBox *)ctx;
-        NSString *notifId = [[NSString alloc] initWithBytes:idPtr
-                                                     length:idLen
-                                                   encoding:NSUTF8StringEncoding];
+        NSString *notifId = nvFlutterString(ev->id);
+        NSString *actionId = nvFlutterString(ev->action_id);
+        if (actionId != nil &&
+            !nvIsValidIdentifier(actionId, (size_t)NV_MAX_NOTIFICATION_ACTION_ID_BYTES)) {
+            actionId = nil;
+        }
         if (notifId != nil && notifId.length > 0u) {
-            [box pushKind:kind id:notifId actionIndex:actionIndex];
+            [box pushKind:ev->kind id:notifId actionIndex:ev->action_index actionId:actionId];
         }
     }
+}
+
+static NvNotificationsAppleStr nvFlutterSlice(id value) {
+    NvNotificationsAppleStr out = {NULL, 0u};
+    if (![value isKindOfClass:[NSString class]]) return out;
+    out.ptr = (const uint8_t *)[(NSString *)value UTF8String];
+    out.len = (size_t)[(NSString *)value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    return out;
 }
 
 static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t permission) {
@@ -187,8 +208,9 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
         _pendingPerms = [NSMutableSet set];
         _inFlightCalls = 0u;
         _detached = NO;
-        _core = nv_notifications_apple_create(nvFlutterNotificationsOnEvent,
-                                              (__bridge void *)_eventBox);
+        NvNotificationsAppleCallbacks callbacks = {
+            (__bridge void *)_eventBox, nvFlutterNotificationsOnEvent, NULL, NULL};
+        _core = nv_notifications_apple_create(&callbacks);
     }
     return self;
 }
@@ -485,7 +507,7 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
         silent = [(NSNumber *)rawSilent boolValue] ? 1u : 0u;
     }
 
-    NSMutableArray<NSData *> *actionUtf8 = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *actionDicts = [NSMutableArray array];
     if (rawActions != nil && ![rawActions isKindOfClass:[NSNull class]]) {
         if (![rawActions isKindOfClass:[NSArray class]]) {
             result(nvMakeError(kNvStatusInvalidArg, @"notification actions must be a list"));
@@ -498,42 +520,44 @@ static void nvFlutterNotificationsPermDone(void *ctx, int32_t status, uint8_t pe
         }
         NSMutableSet<NSString *> *seenIds = [NSMutableSet setWithCapacity:list.count];
         for (id entry in list) {
-            NSData *labelData = nvParseActionLabel(entry, seenIds);
-            if (labelData == nil) {
+            if (nvParseActionLabel(entry, seenIds) == nil) {
                 result(nvMakeError(kNvStatusInvalidArg, @"invalid notification action"));
                 return;
             }
-            [actionUtf8 addObject:labelData];
+            [actionDicts addObject:(NSDictionary *)entry];
         }
     }
 
-    const uint8_t *actionPtrs[NV_MAX_NOTIFICATION_ACTIONS];
-    size_t actionLens[NV_MAX_NOTIFICATION_ACTIONS];
-    size_t actionCount = (size_t)actionUtf8.count;
+    /* The shared core re-validates and sanitizes every field. */
+    NvNotificationsAppleAction actions[NV_MAX_NOTIFICATION_ACTIONS];
+    memset(actions, 0, sizeof(actions));
+    size_t actionCount = (size_t)actionDicts.count;
     for (size_t i = 0u; i < actionCount; ++i) {
-        NSData *d = actionUtf8[i];
-        actionPtrs[i] = (const uint8_t *)d.bytes;
-        actionLens[i] = (size_t)d.length;
+        NSDictionary *a = actionDicts[i];
+        actions[i].id = nvFlutterSlice(a[@"id"]);
+        actions[i].label = nvFlutterSlice(a[@"label"]);
+        actions[i].input_placeholder = nvFlutterSlice(a[@"inputPlaceholder"]);
+        actions[i].submit_label = nvFlutterSlice(a[@"submitLabel"]);
+        id kind = a[@"kind"];
+        actions[i].kind = [kind isKindOfClass:[NSNumber class]] ? (uint8_t)[kind integerValue] : 0u;
+        actions[i].destructive = [a[@"destructive"] isKindOfClass:[NSNumber class]] && [a[@"destructive"] boolValue];
+        actions[i].foreground = [a[@"foreground"] isKindOfClass:[NSNumber class]] && [a[@"foreground"] boolValue];
     }
 
     NvNotificationsAppleShowRequest req;
     memset(&req, 0, sizeof(req));
-    req.id = (const uint8_t *)idData.bytes;
-    req.id_len = (size_t)idData.length;
-    req.title = (const uint8_t *)titleData.bytes;
-    req.title_len = (size_t)titleData.length;
-    req.body = bodyData.length > 0u ? (const uint8_t *)bodyData.bytes : NULL;
-    req.body_len = (size_t)bodyData.length;
-    req.subtitle = (subtitleData != nil && subtitleData.length > 0u)
-                       ? (const uint8_t *)subtitleData.bytes
-                       : NULL;
-    req.subtitle_len = subtitleData != nil ? (size_t)subtitleData.length : 0u;
-    req.tag = (tagData != nil && tagData.length > 0u) ? (const uint8_t *)tagData.bytes : NULL;
-    req.tag_len = tagData != nil ? (size_t)tagData.length : 0u;
+    req.id = (NvNotificationsAppleStr){(const uint8_t *)idData.bytes, (size_t)idData.length};
+    req.title = (NvNotificationsAppleStr){(const uint8_t *)titleData.bytes, (size_t)titleData.length};
+    req.body = (NvNotificationsAppleStr){(const uint8_t *)bodyData.bytes, (size_t)bodyData.length};
+    if (subtitleData != nil && subtitleData.length > 0u) {
+        req.subtitle = (NvNotificationsAppleStr){(const uint8_t *)subtitleData.bytes, (size_t)subtitleData.length};
+    }
+    if (tagData != nil && tagData.length > 0u) {
+        req.tag = (NvNotificationsAppleStr){(const uint8_t *)tagData.bytes, (size_t)tagData.length};
+    }
     req.urgency = urgency;
     req.silent = silent;
-    req.action_ptrs = actionCount > 0u ? actionPtrs : NULL;
-    req.action_lens = actionCount > 0u ? actionLens : NULL;
+    req.actions = actionCount > 0u ? actions : NULL;
     req.action_count = actionCount;
 
     int32_t rc = nv_notifications_apple_show(core, &req);

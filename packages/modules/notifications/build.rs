@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "../../core/host-cxx/include/nv/generated/nv_abi.generated.h",
         "../../core/host-cxx/include/nv/generated/nv_wire_c11.generated.h",
         "cxx/include/nv/notifications/validation.h",
+        "apple/Sources/NativeViewNotificationsAppleCore/shared.h",
     ];
     rerun_if_changed(&required);
     if let Some(missing) = required.iter().find(|h| !Path::new(h).is_file()) {
@@ -38,7 +39,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         source: "apple/Sources/NativeViewNotificationsAppleCore/core.m",
         header: "apple/Sources/NativeViewNotificationsAppleCore/include/nv/notifications/apple/core.h",
         include_dir: "apple/Sources/NativeViewNotificationsAppleCore/include",
-        extra_files: &[],
+        extra_files: &[
+            "apple/Sources/NativeViewNotificationsAppleCore/content.m",
+            "apple/Sources/NativeViewNotificationsAppleCore/push.m",
+        ],
         extra_includes: &extra_inc,
         defines: &[("NV_NOTIFICATIONS_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_notifications_apple_core",

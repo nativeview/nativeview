@@ -427,6 +427,42 @@ static inline int nv_notif_validate_show_fields(
   return 1;
 }
 
+/* `NotificationActionKind` wire values (single-sourced in `src/spec.rs`). */
+enum {
+  NV_NOTIF_ACTION_BUTTON = 0,
+  NV_NOTIF_ACTION_TEXT_INPUT = 1
+};
+
+/* Mirrors Rust `validate_notification_action` (`placeholder` / `submit` NULL when absent). */
+static inline int nv_notif_validate_action(
+    uint8_t kind,
+    const uint8_t* id,
+    size_t id_len,
+    const uint8_t* label,
+    size_t label_len,
+    const uint8_t* placeholder,
+    size_t placeholder_len,
+    const uint8_t* submit,
+    size_t submit_len) {
+  const size_t cap = (size_t)NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES;
+  if (kind != NV_NOTIF_ACTION_BUTTON && kind != NV_NOTIF_ACTION_TEXT_INPUT) return 0;
+  if (!nv_notif_validate_action_id(id, id_len)) return 0;
+  if (!nv_notif_validate_text(label, label_len, cap, 1)) return 0;
+  if (placeholder != NULL && !nv_notif_validate_text(placeholder, placeholder_len, cap, 0)) return 0;
+  if (submit != NULL && !nv_notif_validate_text(submit, submit_len, cap, 0)) return 0;
+  if (kind == NV_NOTIF_ACTION_BUTTON && (placeholder != NULL || submit != NULL)) return 0;
+  return 1;
+}
+
+/* Largest prefix of `ptr[0..len)` that is <= `max_bytes` and ends on a UTF-8 boundary. Bounds
+ * OS-provided text (e.g. inline replies) to `NV_MAX_NOTIFICATION_REPLY_BYTES`. */
+static inline size_t nv_notif_utf8_floor(const uint8_t* ptr, size_t len, size_t max_bytes) {
+  if (len <= max_bytes) return len;
+  size_t n = max_bytes;
+  while (n > 0u && (ptr[n] & 0xC0u) == 0x80u) --n;
+  return n;
+}
+
 #ifdef __cplusplus
 }
 #endif

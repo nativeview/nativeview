@@ -12,7 +12,9 @@ nv_define_os_module(
                 linux/unified_push.c linux/connector.c linux/request.c linux/tracker.c
                 linux/scheduler.c linux/Core.cpp
   LINUX_GIO_DEFINE NV_NOTIFICATIONS_LINUX_HAS_GIO
-  APPLE_SOURCES apple/Sources/NativeViewNotificationsAppleCore/core.m apple/Core.mm
+  APPLE_SOURCES apple/Sources/NativeViewNotificationsAppleCore/core.m
+                apple/Sources/NativeViewNotificationsAppleCore/content.m
+                apple/Sources/NativeViewNotificationsAppleCore/push.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewNotificationsAppleCore/include
   APPLE_FRAMEWORKS UserNotifications
 )
