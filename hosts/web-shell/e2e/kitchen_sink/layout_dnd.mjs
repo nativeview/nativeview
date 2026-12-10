@@ -267,6 +267,9 @@ export async function runLayoutAndDndSection({
     );
   }
 
+  // 5a. Per-node LayoutEvent::Layout via lazy ResizeObserver (mount, dynamic growth, unmount cleanup)
+  await runLayoutObserverCheck({ cdp, evalJs, waitForCondition, clickElement });
+
   // 5b. Drag & Drop: lazy listeners, internal reorder, nested-child dragleave, external OS multi-file drop
   const layoutDragAttached = await evalJs(
     cdp,
@@ -436,5 +439,97 @@ export async function runLayoutAndDndSection({
   );
   if (!droppedRead.ok || droppedRead.text0 !== "hello" || droppedRead.text1 !== "{}" || droppedRead.count < 2) {
     throw new Error(`Sandboxed read_dropped_file check failed: ${JSON.stringify(droppedRead)}`);
+  }
+}
+
+/**
+ * Verifies per-node `LayoutEvent::Layout` delivery via `WebBackend`'s lazy shared `ResizeObserver`:
+ * initial mount measurement (`use_node_rect` + `on_layout`), dynamic text/content growth, and
+ * immediate observer disconnect & silence after unmount.
+ */
+export async function runLayoutObserverCheck({ cdp, evalJs, waitForCondition, clickElement }) {
+  const parseReadout = `(() => {
+    const el = document.querySelector('[data-testid="ks-lo-readout"]');
+    const target = document.querySelector('[data-testid="ks-lo-target"]');
+    const text = el?.textContent || '';
+    const rectM = text.match(/rect=([0-9.]+)x([0-9.]+)/);
+    const cbM = text.match(/on_layout=([0-9.]+)x([0-9.]+)/);
+    const evM = text.match(/events=(\\d+)/);
+    const domRect = target ? target.getBoundingClientRect() : null;
+    return {
+      text,
+      hasObserver: window.__nvController?.has_layout_observer(),
+      observerCount: window.__nvController?.layout_observer_count(),
+      rectW: rectM ? Number(rectM[1]) : null,
+      rectH: rectM ? Number(rectM[2]) : null,
+      cbW: cbM ? Number(cbM[1]) : null,
+      cbH: cbM ? Number(cbM[2]) : null,
+      events: evM ? Number(evM[1]) : 0,
+      domW: domRect ? domRect.width : null,
+      domH: domRect ? domRect.height : null,
+    };
+  })()`;
+
+  await waitForCondition(
+    cdp,
+    "LayoutObserver fired initial use_node_rect and on_layout on mount",
+    () => {
+      const text = document.querySelector('[data-testid="ks-lo-readout"]')?.textContent || "";
+      return text.includes("rect=240.") && text.includes("on_layout=240.") && !text.includes("events=0");
+    }
+  );
+  const initial = await evalJs(cdp, parseReadout);
+  if (
+    !initial.hasObserver ||
+    initial.observerCount < 1 ||
+    Math.abs(initial.rectW - initial.domW) > 1.5 ||
+    Math.abs(initial.rectH - initial.domH) > 1.5 ||
+    Math.abs(initial.cbW - initial.domW) > 1.5 ||
+    Math.abs(initial.cbH - initial.domH) > 1.5
+  ) {
+    throw new Error(`LayoutObserver initial mount mismatch: ${JSON.stringify(initial)}`);
+  }
+
+  // Dynamic text/content growth expands height and fires updated rect + on_layout.
+  await clickElement(cdp, findByTestId("ks-lo-toggle-grow"), "Grow LayoutObserver box content");
+  await waitForCondition(
+    cdp,
+    "LayoutObserver fired updated height after dynamic content growth",
+    `() => {
+      const text = document.querySelector('[data-testid="ks-lo-readout"]')?.textContent || '';
+      const m = text.match(/rect=[0-9.]+x([0-9.]+)/);
+      return Boolean(m && Number(m[1]) > ${initial.rectH + 20});
+    }`
+  );
+  const grown = await evalJs(cdp, parseReadout);
+  if (
+    grown.events <= initial.events ||
+    Math.abs(grown.rectH - grown.domH) > 1.5 ||
+    Math.abs(grown.cbH - grown.domH) > 1.5
+  ) {
+    throw new Error(`LayoutObserver dynamic growth mismatch: initial=${JSON.stringify(initial)} grown=${JSON.stringify(grown)}`);
+  }
+
+  // Unmounting the observed node clears use_node_rect, disconnects the lazy ResizeObserver, and stops events.
+  await clickElement(cdp, findByTestId("ks-lo-toggle-mount"), "Unmount LayoutObserver target box");
+  await waitForCondition(
+    cdp,
+    "LayoutObserver unmounted target and reset use_node_rect to none",
+    () => {
+      const text = document.querySelector('[data-testid="ks-lo-readout"]')?.textContent || "";
+      return !document.querySelector('[data-testid="ks-lo-target"]') && text.includes("rect=none");
+    }
+  );
+  await new Promise((r) => setTimeout(r, 60));
+  const unmounted = await evalJs(cdp, parseReadout);
+  if (unmounted.hasObserver !== false || unmounted.observerCount !== 0) {
+    throw new Error(`Expected lazy ResizeObserver disconnected on unmount, got ${JSON.stringify(unmounted)}`);
+  }
+  const eventsAfterUnmount = unmounted.events;
+  await clickElement(cdp, findByTestId("ks-lo-toggle-grow"), "Toggle grow while unmounted");
+  await new Promise((r) => setTimeout(r, 60));
+  const stillQuiet = await evalJs(cdp, parseReadout);
+  if (stillQuiet.events !== eventsAfterUnmount || stillQuiet.hasObserver !== false) {
+    throw new Error(`LayoutObserver must stay silent after unmount: before=${eventsAfterUnmount} after=${JSON.stringify(stillQuiet)}`);
   }
 }

@@ -335,6 +335,21 @@ impl WebEventState {
             .has_active_of::<Scroll>(nativeview_abi::ScrollEvent::Snap)
     }
 
+    /// Whether any live non-root node subscribes to `LayoutEvent::Layout` (lazy `ResizeObserver`).
+    ///
+    /// `NodeId::ROOT` layout events are owned by the host viewport resize path (`WebAppSession`),
+    /// so root-only responsive listeners keep the per-node `ResizeObserver` completely idle.
+    #[inline]
+    pub fn want_layout_observer(&self) -> bool {
+        let total = self
+            .tracker
+            .active_count_of::<Layout>(nativeview_abi::LayoutEvent::Layout);
+        let root_sub = u32::from(
+            self.listens::<Layout>(NodeId::ROOT, nativeview_abi::LayoutEvent::Layout),
+        );
+        total > root_sub
+    }
+
     /// Clears all tracked subscriptions, node-kind flags, drag payloads, and counters.
     pub fn reset(&mut self) {
         self.tracker.reset();

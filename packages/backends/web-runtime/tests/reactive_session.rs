@@ -447,3 +447,117 @@ fn reactive_web_app_applies_hot_patch_through_web_app_session() {
     ));
     assert!(session.render_html().contains("after-patch"));
 }
+
+#[test]
+fn root_viewport_layout_and_child_node_layout_do_not_fight_or_duplicate() {
+    use nativeview_abi::{LayoutEventInput, TimestampUs};
+    use nativeview_tables::tables::{Layout, LayoutEvent};
+    use nativeview_view::{
+        use_node_rect, use_node_ref, ChildTarget, Modifier, MountCx, TypedEventModifier, View,
+    };
+
+    struct RootLayoutCounter {
+        count: Rc<std::cell::Cell<u32>>,
+        last_w: Rc<std::cell::Cell<f32>>,
+    }
+
+    impl View for RootLayoutCounter {
+        fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+            let root = target.parent();
+            let count = self.count;
+            let last_w = self.last_w;
+            TypedEventModifier::<Layout> {
+                event: LayoutEvent::Layout,
+                listener: Rc::new(move |ev| {
+                    count.set(count.get() + 1);
+                    last_w.set(ev.event().width());
+                }),
+            }
+            .apply(cx, root);
+        }
+    }
+
+    let root_fires = Rc::new(std::cell::Cell::new(0u32));
+    let root_last_w = Rc::new(std::cell::Cell::new(0.0f32));
+    let child_fires = Rc::new(std::cell::Cell::new(0u32));
+    let child_node_id = Rc::new(std::cell::Cell::new(None));
+
+    let root_fires_v = Rc::clone(&root_fires);
+    let root_last_w_v = Rc::clone(&root_last_w);
+    let child_fires_v = Rc::clone(&child_fires);
+    let child_id_v = Rc::clone(&child_node_id);
+
+    let mut session = WebAppSession::new_reactive(
+        SurfaceId::ROOT,
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+            let nref = use_node_ref();
+            let rect = use_node_rect(nref);
+            let cid = Rc::clone(&child_id_v);
+            let cf = Rc::clone(&child_fires_v);
+            (
+                RootLayoutCounter {
+                    count: Rc::clone(&root_fires_v),
+                    last_w: Rc::clone(&root_last_w_v),
+                },
+                Node::new()
+                    .node_ref(nref)
+                    .on_layout(move |ev| {
+                        cid.set(Some(ev.target()));
+                        cf.set(cf.get() + 1);
+                    })
+                    .child(Text(move || match rect.get() {
+                        Some(r) => format!("child={:.0}x{:.0}", r.width, r.height),
+                        None => "child=none".to_owned(),
+                    })),
+            )
+        }),
+        |_| {},
+        WebBackend::new(),
+        Viewport { width: 1024.0, height: 768.0, scale_factor: 1.0 },
+    );
+
+    session.render_initial().expect("frame 0");
+    assert_eq!(root_fires.get(), 1, "ROOT_NODE_ID must receive initial viewport once");
+    assert_eq!(root_last_w.get(), 1024.0);
+    assert_eq!(child_fires.get(), 0, "viewport layout must not fire child on_layout");
+    assert!(session.render_html().contains("child=none"));
+
+    // Locate the non-root child node subscribed to LayoutEvent::Layout.
+    let child = session
+        .store()
+        .live_nodes()
+        .find(|&id| {
+            id != nativeview_store::NodeId::ROOT
+                && session
+                    .store()
+                    .try_row::<Layout>(id)
+                    .is_some_and(|l| l.listeners().contains(LayoutEvent::Layout))
+        })
+        .expect("child layout subscriber");
+
+    // Simulate a per-node ResizeObserver LayoutEvent::Layout queued on WebBackend.
+    session.backend_mut().with_pending_events(|q| {
+        q.push_layout(LayoutEventInput {
+            surface: SurfaceId::ROOT,
+            node: child,
+            timestamp: TimestampUs(100),
+            x: 16.0,
+            y: 24.0,
+            width: 320.0,
+            height: 88.0,
+        });
+    });
+    assert!(session.pump_events().expect("pump child layout").is_some());
+    assert_eq!(child_fires.get(), 1);
+    assert_eq!(child_node_id.get(), Some(child));
+    assert_eq!(root_fires.get(), 1, "child layout event must not duplicate ROOT_NODE_ID");
+    assert!(session.render_html().contains("child=320x88"));
+
+    // Viewport resize delivers only to ROOT_NODE_ID without duplicating child events.
+    session
+        .resize_viewport(Viewport { width: 640.0, height: 480.0, scale_factor: 1.0 })
+        .expect("resize viewport");
+    assert_eq!(root_fires.get(), 2);
+    assert_eq!(root_last_w.get(), 640.0);
+    assert_eq!(child_fires.get(), 1);
+}

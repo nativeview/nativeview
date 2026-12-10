@@ -43,6 +43,7 @@ web-sys = { workspace = true, features = [
     "DataTransferItem",
     "DataTransferItemList",
     "DomRect",
+    "DomRectReadOnly",
     "DomTokenList",
     "DragEvent",
     "File",
@@ -63,6 +64,11 @@ web-sys = { workspace = true, features = [
     "NodeList",
     "Performance",
     "PointerEvent",
+    "ResizeObserver",
+    "ResizeObserverBoxOptions",
+    "ResizeObserverEntry",
+    "ResizeObserverOptions",
+    "ResizeObserverSize",
     "ShadowRoot",
     "ShadowRootInit",
     "ShadowRootMode",
@@ -77,6 +83,7 @@ nativeview-rpc = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-futures = "0.4.80"
 wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

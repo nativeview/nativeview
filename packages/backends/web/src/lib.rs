@@ -265,6 +265,8 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) layout_observer: wasm::layout_observer::LayoutObserver,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
@@ -387,6 +389,8 @@ impl WebBackend {
             doc: None,
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
+            #[cfg(target_arch = "wasm32")]
+            layout_observer: wasm::layout_observer::LayoutObserver::default(),
             #[cfg(target_arch = "wasm32")]
             dropped_files: Rc::new(RefCell::new(nativeview_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")]

@@ -7,6 +7,7 @@ mod arrow_owner;
 pub mod keys;
 pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(test)] mod keys_tests;
+#[cfg(any(target_arch = "wasm32", test))] pub(crate) mod layout_tracker;
 #[cfg(target_arch = "wasm32")] pub mod native;
 #[cfg(all(not(target_arch = "wasm32"), test))] pub(crate) mod native;
 #[cfg(any(target_arch = "wasm32", test))] pub(crate) mod capture_slots;

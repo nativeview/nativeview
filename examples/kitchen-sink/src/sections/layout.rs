@@ -20,6 +20,7 @@ use nativeview_view::{component, view, AnyView, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::drag_drop::DragDropShowcase;
+use crate::sections::layout_observer::LayoutObserverShowcase;
 use crate::sections::{
     caption_muted_style, title_text_style, ui_bold_style, ui_muted_style, ui_secondary_style,
     ui_text_style, SectionHeader,
@@ -602,6 +603,9 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                     }
                 }
             }
+
+            // Layout Observer Showcase (`use_node_rect` + `on_layout` via lazy `ResizeObserver`)
+            LayoutObserverShowcase(pseudo: pseudo)
 
             // Drag & Drop Showcase (internal reorder + multi-file OS drop)
             DragDropShowcase(pseudo: pseudo)

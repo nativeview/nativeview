@@ -7,6 +7,7 @@ pub(crate) mod dom_move;
 pub(crate) mod element;
 pub(crate) mod focus_recovery;
 pub(crate) mod inline;
+pub(crate) mod layout_observer;
 pub mod microtask;
 pub(crate) mod scroll_dom;
 

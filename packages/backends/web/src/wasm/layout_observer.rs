@@ -1,0 +1,313 @@
+//! Lazy single-instance `wasm32` [`web_sys::ResizeObserver`] delivering batched per-node
+//! `LayoutEvent::Layout` geometry through [`WebBackend`]'s event sink.
+//!
+//! Strictly obeys `[INV:web-no-dom-readback]`: maps `ResizeObserverEntry.target` back to its
+//! [`NodeId`] via a Rust-owned `js_sys::WeakMap` (zero DOM attribute/dataset reads), extracts
+//! border-box `(width, height)` from `entry.border_box_size()` with `entry.content_rect()`
+//! fallback, and reads clean post-layout surface-relative `(x, y)` before any DOM writes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nativeview_abi::hash::HashMap;
+use nativeview_abi::{LayoutEvent, LayoutEventInput, NodeId};
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_tables::tables::Layout;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+
+use crate::events::layout_tracker::{
+    sanitize_layout_origin, LayoutObservationMap, LayoutObserverOps,
+};
+use crate::events::{EventSinks, WebEventState};
+
+struct SharedObserverState {
+    map: LayoutObservationMap<web_sys::Element>,
+    element_to_id: Option<js_sys::WeakMap>,
+}
+
+impl Default for SharedObserverState {
+    fn default() -> Self {
+        Self {
+            map: LayoutObservationMap::default(),
+            element_to_id: None,
+        }
+    }
+}
+
+struct ActiveResizeObserver {
+    observer: web_sys::ResizeObserver,
+    _cb: Closure<dyn Fn(js_sys::Array)>,
+}
+
+impl Drop for ActiveResizeObserver {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
+}
+
+/// Owns a single lazy [`web_sys::ResizeObserver`] allocated strictly while at least one live
+/// non-root DOM element subscribes to `LayoutEvent::Layout`.
+#[derive(Default)]
+pub(crate) struct LayoutObserver {
+    mount_root: Option<web_sys::Element>,
+    sinks: Option<EventSinks>,
+    shared: Rc<RefCell<SharedObserverState>>,
+    active: Option<ActiveResizeObserver>,
+}
+
+impl LayoutObserver {
+    /// Binds the live mount container and event sink (allocates zero browser observers).
+    pub(crate) fn attach(&mut self, mount_root: web_sys::Element, sinks: EventSinks) {
+        self.mount_root = Some(mount_root);
+        self.sinks = Some(sinks);
+    }
+
+    /// Returns `true` when the lazy `ResizeObserver` is currently allocated and active.
+    #[inline]
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Returns the number of live non-root DOM elements currently observed.
+    #[inline]
+    pub(crate) fn observed_count(&self) -> usize {
+        self.shared.borrow().map.len()
+    }
+
+    /// Reconciles observed elements against `store`, `changes`, `state`, and `retagged` nodes.
+    pub(crate) fn sync(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        state: &WebEventState,
+        live_elements: &HashMap<NodeId, web_sys::Element>,
+        retagged: &[NodeId],
+    ) {
+        if !state.want_layout_observer() && self.active.is_none() {
+            return;
+        }
+        let Ok(mut shared) = self.shared.try_borrow_mut() else {
+            return;
+        };
+        let SharedObserverState { map, element_to_id } = &mut *shared;
+        let mut ops = DomResizeOps {
+            mount_root: self.mount_root.as_ref(),
+            sinks: self.sinks.as_ref(),
+            shared: &self.shared,
+            active: &mut self.active,
+            element_to_id,
+        };
+        map.sync(
+            &mut ops,
+            store,
+            changes,
+            state,
+            retagged,
+            |id| live_elements.get(&id).cloned(),
+            |visit| {
+                for (&id, el) in live_elements {
+                    visit(id, el.clone());
+                }
+            },
+        );
+    }
+
+    /// Immediately disconnects and drops the `ResizeObserver` and clears all tracked entries.
+    pub(crate) fn clear(&mut self) {
+        if let Ok(mut shared) = self.shared.try_borrow_mut() {
+            let SharedObserverState { map, element_to_id } = &mut *shared;
+            let mut ops = DomResizeOps {
+                mount_root: self.mount_root.as_ref(),
+                sinks: self.sinks.as_ref(),
+                shared: &self.shared,
+                active: &mut self.active,
+                element_to_id,
+            };
+            map.clear(&mut ops);
+        } else {
+            self.active = None;
+        }
+    }
+
+    /// Clears all tracked observations and drops the bound mount container on surface unmount.
+    pub(crate) fn detach(&mut self) {
+        self.clear();
+        self.mount_root = None;
+        self.sinks = None;
+    }
+}
+
+struct DomResizeOps<'a> {
+    mount_root: Option<&'a web_sys::Element>,
+    sinks: Option<&'a EventSinks>,
+    shared: &'a Rc<RefCell<SharedObserverState>>,
+    active: &'a mut Option<ActiveResizeObserver>,
+    element_to_id: &'a mut Option<js_sys::WeakMap>,
+}
+
+impl LayoutObserverOps for DomResizeOps<'_> {
+    type Element = web_sys::Element;
+
+    #[inline]
+    fn same_element(&self, a: &web_sys::Element, b: &web_sys::Element) -> bool {
+        a.is_same_node(Some(b))
+    }
+
+    fn ensure_observer(&mut self) -> bool {
+        if self.active.is_some() {
+            return true;
+        }
+        let (Some(root), Some(sinks)) = (self.mount_root, self.sinks) else {
+            return false;
+        };
+        let root_el = root.clone();
+        let sinks = sinks.clone();
+        let shared = Rc::clone(self.shared);
+        let cb = Closure::<dyn Fn(js_sys::Array)>::new(move |entries: js_sys::Array| {
+            handle_resize_entries(&root_el, &sinks, &shared, &entries);
+        });
+        match web_sys::ResizeObserver::new(cb.as_ref().unchecked_ref()) {
+            Ok(observer) => {
+                if self.element_to_id.is_none() {
+                    *self.element_to_id = Some(js_sys::WeakMap::new());
+                }
+                *self.active = Some(ActiveResizeObserver { observer, _cb: cb });
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn disconnect_observer(&mut self) {
+        *self.active = None;
+        *self.element_to_id = None;
+    }
+
+    fn observe(&mut self, id: NodeId, el: &web_sys::Element) {
+        let Some(active) = self.active.as_ref() else {
+            return;
+        };
+        if let Some(map) = self.element_to_id.as_ref() {
+            let _ = map.set(el.as_ref(), &JsValue::from_f64(id.raw() as f64));
+        }
+        let opts = web_sys::ResizeObserverOptions::new();
+        opts.set_box(web_sys::ResizeObserverBoxOptions::BorderBox);
+        active.observer.observe_with_options(el, &opts);
+    }
+
+    fn unobserve(&mut self, _id: NodeId, el: &web_sys::Element) {
+        if let Some(map) = self.element_to_id.as_ref() {
+            let _ = map.delete(el.as_ref());
+        }
+        if let Some(active) = self.active.as_ref() {
+            active.observer.unobserve(el);
+        }
+    }
+}
+
+/// Extracts border-box `(width, height)` from `entry.border_box_size()` (`inlineSize`/`blockSize`
+/// with horizontal default), falling back to `entry.content_rect()` when `borderBoxSize` is absent.
+fn extract_entry_size(entry: &web_sys::ResizeObserverEntry) -> (f32, f32) {
+    let raw_boxes = entry.border_box_size();
+    let raw_val: &JsValue = raw_boxes.as_ref();
+    if !raw_val.is_undefined() && !raw_val.is_null() {
+        if js_sys::Array::is_array(raw_val) {
+            if raw_boxes.length() > 0
+                && let Ok(sz) = raw_boxes.get(0).dyn_into::<web_sys::ResizeObserverSize>()
+            {
+                return (sz.inline_size() as f32, sz.block_size() as f32);
+            }
+        } else if let Some(sz) = raw_val.dyn_ref::<web_sys::ResizeObserverSize>() {
+            return (sz.inline_size() as f32, sz.block_size() as f32);
+        }
+    }
+    let cr = entry.content_rect();
+    (cr.width() as f32, cr.height() as f32)
+}
+
+/// Processes a single browser `ResizeObserver` batch into one `EventBatchBuf` emission.
+///
+/// Drops the `SharedObserverState` borrow before calling `sinks.emit(...)` so synchronous
+/// re-entrant commits triggered by `on_layout` / `use_node_rect` never conflict on `RefCell`.
+fn handle_resize_entries(
+    mount_root: &web_sys::Element,
+    sinks: &EventSinks,
+    shared: &Rc<RefCell<SharedObserverState>>,
+    entries: &js_sys::Array,
+) {
+    let len = entries.length();
+    if len == 0 {
+        return;
+    }
+
+    let mut changed: Vec<(NodeId, web_sys::Element, f32, f32)> = Vec::new();
+    {
+        let Ok(mut guard) = shared.try_borrow_mut() else {
+            return;
+        };
+        let state = sinks.state.borrow();
+        if !state.want_layout_observer() {
+            return;
+        }
+        let SharedObserverState { map, element_to_id } = &mut *guard;
+        let Some(id_map) = element_to_id.as_ref() else {
+            return;
+        };
+        for i in 0..len {
+            let Ok(entry) = entries.get(i).dyn_into::<web_sys::ResizeObserverEntry>() else {
+                continue;
+            };
+            let target = entry.target();
+            if !target.is_connected() {
+                continue;
+            }
+            let Some(id) = id_map
+                .get(target.as_ref())
+                .as_f64()
+                .and_then(|raw| NodeId::from_raw(raw as u32))
+            else {
+                continue;
+            };
+            if id == NodeId::ROOT || !state.listens::<Layout>(id, LayoutEvent::Layout) {
+                continue;
+            }
+            if !map.get(id).is_some_and(|obs| obs.el.is_same_node(Some(&target))) {
+                continue;
+            }
+            let (raw_w, raw_h) = extract_entry_size(&entry);
+            if let Some((w, h)) = map.record_measurement(id, raw_w, raw_h) {
+                changed.push((id, target, w, h));
+            }
+        }
+    }
+
+    if changed.is_empty() {
+        return;
+    }
+
+    // Read-only phase on the browser's freshly laid-out tree (zero DOM writes -> zero reflow):
+    // resolve surface-relative `(x, y)` once per changed entry before delivering the batch.
+    let root_rect = mount_root.get_bounding_client_rect();
+    let (root_x, root_y) = sanitize_layout_origin(root_rect.left() as f32, root_rect.top() as f32);
+    let mut batch_items: Vec<(NodeId, f32, f32, f32, f32)> = Vec::with_capacity(changed.len());
+    for (id, target, w, h) in changed {
+        let r = target.get_bounding_client_rect();
+        let (x, y) = sanitize_layout_origin(r.left() as f32 - root_x, r.top() as f32 - root_y);
+        batch_items.push((id, x, y, w, h));
+    }
+
+    sinks.emit(|q, surface, timestamp| {
+        for (node, x, y, width, height) in batch_items {
+            q.push_layout(LayoutEventInput {
+                surface,
+                node,
+                timestamp,
+                x,
+                y,
+                width,
+                height,
+            });
+        }
+    });
+}

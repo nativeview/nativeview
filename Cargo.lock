@@ -3491,6 +3491,7 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

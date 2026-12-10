@@ -11,6 +11,7 @@ import { runClipboardWebSuite } from "./platform/clipboard.mjs";
 import { runCloseRequestSuite } from "./kitchen_sink/close_request.mjs";
 import { runHostConformanceWebSuite, runPackConformanceWebSuite } from "./conformance.mjs";
 import { runContainerQuerySuite } from "./kitchen_sink/container_query.mjs";
+import { runLayoutObserverCheck } from "./kitchen_sink/layout_dnd.mjs";
 import { runCoreControlsSuite } from "./controls/core.mjs";
 import { runForcedColorsBehavioralSuite } from "./kitchen_sink/forced_colors.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink/behavioral.mjs";
@@ -75,6 +76,17 @@ const ONLY_SUITES = {
     async run(ctx) {
       await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
       await runContainerQuerySuite(ctx);
+    },
+  },
+  "layout-observer": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      const idle = await ctx.evalJs(ctx.cdp, `({ active: window.__nvController?.has_layout_observer(), count: window.__nvController?.layout_observer_count() })`);
+      if (idle.active !== false || idle.count !== 0) {
+        throw new Error(`Expected zero ResizeObserver on Overview before Layout mounts, got ${JSON.stringify(idle)}`);
+      }
+      await navigate(ctx, "ks-nav-layout", "Navigate to Layout");
+      await runLayoutObserverCheck(ctx);
     },
   },
   "canvas-dpr": {

@@ -33,15 +33,31 @@ impl WebBackend {
         }
         let delegator = RootEventDelegator::attach(container.clone(), &backend);
         backend.delegated_events = Some(delegator);
+        backend
+            .layout_observer
+            .attach(container.clone(), backend.event_sinks());
         backend.mount_root = Some(container);
         backend.attach_visual_viewport_listener();
         backend
+    }
+
+    /// Returns `true` when the lazy per-node `ResizeObserver` is currently active (`wasm32` only).
+    #[inline]
+    pub fn has_layout_observer(&self) -> bool {
+        self.layout_observer.is_active()
+    }
+
+    /// Returns the number of live non-root DOM elements currently observed for `LayoutEvent::Layout` (`wasm32` only).
+    #[inline]
+    pub fn layout_observer_count(&self) -> usize {
+        self.layout_observer.observed_count()
     }
 
     /// Immediately tears down all root DOM listeners, key surface registration, native event
     /// bridges, visual-viewport listeners, and overlay fallback observers for surface unmount.
     pub fn detach_dom(&mut self) {
         self.delegated_events = None;
+        self.layout_observer.detach();
         self.native_event_bridges = crate::native_events::NativeEventBridges::default();
         self.visual_viewport_tracker = None;
         self.overlay_anchors.clear();
@@ -92,6 +108,7 @@ impl WebBackend {
         self.programmatic_snap_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.layout_observer.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
@@ -322,6 +339,7 @@ impl WebBackend {
             if !inline_retagged.is_empty() {
                 self.renderer
                     .replay_retagged_nodes(store, &self.live_elements, &inline_retagged);
+                self.retagged_scratch.extend_from_slice(&inline_retagged);
             }
             for id in inline_retagged {
                 self.renderer.queue_connected_sync_node(store, id);
@@ -335,6 +353,15 @@ impl WebBackend {
             self.stylesheet.sync_token_palettes(store);
         }
         self.stylesheet.flush_to_dom(&doc);
+
+        // 6b. Reconcile lazy per-node `ResizeObserver` after children attach and CSS rules flush.
+        self.layout_observer.sync(
+            store,
+            changes,
+            &self.event_state.borrow(),
+            &self.live_elements,
+            &self.retagged_scratch,
+        );
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
         //    on detach/remove/retarget), re-flushing only if anchor re-sync generated new rules.

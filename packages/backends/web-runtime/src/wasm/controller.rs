@@ -182,6 +182,16 @@ impl WebSurfaceController {
         self.session.borrow().backend().keyboard_insets().visible()
     }
 
+    /// Returns `true` when the lazy per-node `ResizeObserver` is currently active on this surface.
+    pub fn has_layout_observer(&self) -> bool {
+        self.session.borrow().backend().has_layout_observer()
+    }
+
+    /// Returns the number of live non-root DOM elements currently observed for `LayoutEvent::Layout`.
+    pub fn layout_observer_count(&self) -> usize {
+        self.session.borrow().backend().layout_observer_count()
+    }
+
     pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<bool, JsValue> {
         let scale_factor = web_sys::window()
             .map(|w| w.device_pixel_ratio() as f32)

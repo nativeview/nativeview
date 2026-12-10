@@ -1,0 +1,290 @@
+//! Real headless-Chrome `wasm32` integration tests for `WebBackend`'s lazy shared
+//! `ResizeObserver` (`LayoutEvent::Layout`): zero-idle-observer, root exclusion, border-box sizing,
+//! dynamic content/dimension growth, element retagging, and immediate disconnect on unsubscribe,
+//! unmount, and `reset()`.
+//!
+//! Run in headless Google Chrome via:
+//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web --target wasm32-unknown-unknown --test wasm_layout_observer`
+
+#![cfg(target_arch = "wasm32")]
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::{EventBatchBuf, EventSet, LayoutEvent, NodeId};
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, Length, NodeStore};
+use nativeview_tables::tables::{
+    register_core_tables, Accessibility, AriaRole, Layout, TextContent, Visual,
+};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
+
+wasm_bindgen_test_configure!(run_in_browser);
+
+fn make_mount_container(id: &str) -> web_sys::Element {
+    register_core_tables();
+    let doc = web_sys::window()
+        .expect("window")
+        .document()
+        .expect("document");
+    if let Some(existing) = doc.get_element_by_id(id) {
+        existing.remove();
+    }
+    let root = doc.create_element("div").expect("create div");
+    root.set_id(id);
+    doc.body()
+        .expect("body")
+        .append_child(&root)
+        .expect("append mount root");
+    root
+}
+
+async fn next_animation_frame() {
+    let promise = js_sys::Promise::new(&mut |resolve, _| {
+        let win = web_sys::window().expect("window");
+        let cb = Closure::once_into_js(move || {
+            let _ = resolve.call0(&wasm_bindgen::JsValue::NULL);
+        });
+        let _ = win.request_animation_frame(cb.unchecked_ref());
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+async fn wait_frames(n: usize) {
+    for _ in 0..n {
+        next_animation_frame().await;
+    }
+}
+
+fn drain_layout_events(backend: &mut WebBackend) -> Vec<(NodeId, f32, f32, f32, f32)> {
+    let mut batch = EventBatchBuf::new();
+    backend.drain_events(&mut batch);
+    batch
+        .as_validated()
+        .iter()
+        .filter(|e| e.layout_event() == Some(LayoutEvent::Layout))
+        .map(|e| (e.node(), e.x(), e.y(), e.width(), e.height()))
+        .collect()
+}
+
+#[wasm_bindgen_test]
+async fn layout_observer_stays_idle_without_non_root_subscribers() {
+    let container = make_mount_container("nv-wasm-lo-idle");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = WebBackend::mount_into(container.clone());
+
+    assert!(!backend.has_layout_observer());
+    assert_eq!(backend.layout_observer_count(), 0);
+
+    // Non-listening child + ROOT-only LayoutEvent::Layout must NOT wake per-node ResizeObserver.
+    let child = {
+        let mut tx = store.tx();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[c]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.edit::<Layout>(c)
+            .width(Length::points(180.0))
+            .height(Length::points(40.0));
+        tx.commit_into(&mut changes);
+        c
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+    assert!(!backend.has_layout_observer(), "ROOT-only listener must keep observer idle");
+    assert_eq!(backend.layout_observer_count(), 0);
+
+    wait_frames(3).await;
+    let events = drain_layout_events(&mut backend);
+    assert!(events.is_empty(), "idle observer must emit zero events: {events:?}");
+
+    // Subscribe on child -> observer wakes strictly for child (count == 1).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(child)
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("subscribe child");
+    assert!(backend.has_layout_observer());
+    assert_eq!(backend.layout_observer_count(), 1);
+
+    wait_frames(3).await;
+    let events = drain_layout_events(&mut backend);
+    assert!(
+        events.iter().any(|&(id, _, _, w, h)| id == child && (w - 180.0).abs() <= 1.0 && (h - 40.0).abs() <= 1.0),
+        "child must receive initial border-box LayoutEvent::Layout: {events:?}"
+    );
+    assert!(
+        events.iter().all(|&(id, ..)| id != NodeId::ROOT),
+        "per-node ResizeObserver must never duplicate ROOT_NODE_ID layout events: {events:?}"
+    );
+
+    drop(backend);
+    container.remove();
+}
+
+#[wasm_bindgen_test]
+async fn layout_observer_mount_growth_retag_unsubscribe_and_reset() {
+    let container = make_mount_container("nv-wasm-lo-lifecycle");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = WebBackend::mount_into(container.clone());
+
+    let notify_count = Rc::new(Cell::new(0u32));
+    let notify_for_cb = Rc::clone(&notify_count);
+    backend.set_on_event(move || {
+        notify_for_cb.set(notify_for_cb.get() + 1);
+    });
+
+    // 1. Mount a <div> node with border-box padding so borderBoxSize (200x52) != contentBoxSize.
+    let measured = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Layout>(n)
+            .width(Length::points(200.0))
+            .height(Length::points(52.0))
+            .padding_left(Length::points(12.0))
+            .padding_right(Length::points(12.0))
+            .padding_top(Length::points(8.0))
+            .padding_bottom(Length::points(8.0))
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("mount measured");
+    let orig_el = container
+        .query_selector(&format!("[data-nv-id=\"{}\"]", measured.raw()))
+        .expect("query")
+        .expect("orig el");
+    assert_eq!(orig_el.tag_name().to_ascii_lowercase(), "div");
+    assert!(backend.has_layout_observer());
+    assert_eq!(backend.layout_observer_count(), 1);
+
+    wait_frames(3).await;
+    let initial = drain_layout_events(&mut backend);
+    assert_eq!(initial.len(), 1, "expected 1 initial layout event, got {initial:?}");
+    assert!(notify_count.get() >= 1, "on_event sink must fire when layout events queue");
+    let (id, _x, _y, w0, h0) = initial[0];
+    assert_eq!(id, measured);
+    assert!((w0 - 200.0).abs() <= 1.0, "expected border-box width ~200, got {w0}");
+    assert!((h0 - 52.0).abs() <= 1.0, "expected border-box height ~52, got {h0}");
+
+    // 2. Unrelated composite change must NOT trigger spurious layout events.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(measured).opacity(0.6);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("composite opacity");
+    wait_frames(3).await;
+    let quiet = drain_layout_events(&mut backend);
+    assert!(quiet.is_empty(), "composite-only change must not emit layout event: {quiet:?}");
+
+    // 3. Dynamic size growth fires updated LayoutEvent::Layout.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(measured).height(Length::points(116.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("grow height");
+    wait_frames(3).await;
+    let grown = drain_layout_events(&mut backend);
+    assert!(
+        grown.iter().any(|&(nid, _, _, w, h)| nid == measured && (w - 200.0).abs() <= 1.0 && (h - 116.0).abs() <= 1.0),
+        "growth must emit updated border-box height ~116: {grown:?}"
+    );
+
+    // 4. Retag (`div` -> `article` via Accessibility::role, then `article` -> `span` via TextContent)
+    //    cleanly unobserves the replaced element and observes the fresh DOM element.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(measured).role(Some(AriaRole::Article));
+        tx.edit::<Layout>(measured)
+            .width(Length::points(260.0))
+            .height(Length::points(70.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("retag div -> article");
+    let article_el = container
+        .query_selector(&format!("[data-nv-id=\"{}\"]", measured.raw()))
+        .expect("query")
+        .expect("article el");
+    assert_eq!(article_el.tag_name().to_ascii_lowercase(), "article");
+    assert!(!article_el.is_same_node(Some(&orig_el)));
+    assert_eq!(backend.layout_observer_count(), 1);
+    wait_frames(3).await;
+    let after_article = drain_layout_events(&mut backend);
+    assert!(
+        after_article.iter().any(|&(nid, _, _, w, h)| nid == measured && (w - 260.0).abs() <= 1.0 && (h - 70.0).abs() <= 1.0),
+        "retagged <article> must deliver updated LayoutEvent::Layout ~260x70: {after_article:?}"
+    );
+
+    {
+        let mut tx = store.tx();
+        tx.detach::<Accessibility>(measured);
+        tx.edit::<TextContent>(measured).text("Flex span after retag");
+        tx.edit::<Layout>(measured)
+            .width(Length::points(220.0))
+            .height(Length::points(64.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("retag article -> span");
+    let span_el = container
+        .query_selector(&format!("[data-nv-id=\"{}\"]", measured.raw()))
+        .expect("query")
+        .expect("span el");
+    assert_eq!(span_el.tag_name().to_ascii_lowercase(), "span");
+    assert!(!span_el.is_same_node(Some(&article_el)));
+    assert_eq!(backend.layout_observer_count(), 1);
+    wait_frames(3).await;
+    let after_span = drain_layout_events(&mut backend);
+    assert!(
+        after_span.iter().any(|&(nid, _, _, w, h)| nid == measured && (w - 220.0).abs() <= 1.0 && (h - 64.0).abs() <= 1.0),
+        "retagged flex <span> must deliver updated LayoutEvent::Layout ~220x64: {after_span:?}"
+    );
+
+    // 5. Removing Layout::LISTENERS immediately disconnects the lazy ResizeObserver and stops events.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(measured).listeners(EventSet::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("unsubscribe");
+    assert!(!backend.has_layout_observer(), "0 subscribers must immediately drop ResizeObserver");
+    assert_eq!(backend.layout_observer_count(), 0);
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextContent>(measured).text("Resized while unsubscribed");
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("resize while unsubscribed");
+    wait_frames(3).await;
+    assert!(
+        drain_layout_events(&mut backend).is_empty(),
+        "unsubscribed node must receive zero layout events"
+    );
+
+    // 6. Re-subscribing activates the observer again; `reset()` immediately disconnects it.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(measured)
+            .listeners(EventSet::one(LayoutEvent::Layout));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("resubscribe");
+    assert!(backend.has_layout_observer());
+    assert_eq!(backend.layout_observer_count(), 1);
+
+    backend.reset();
+    assert!(!backend.has_layout_observer(), "reset() must disconnect and drop ResizeObserver");
+    assert_eq!(backend.layout_observer_count(), 0);
+
+    drop(backend);
+    container.remove();
+}

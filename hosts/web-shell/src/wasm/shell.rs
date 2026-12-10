@@ -140,6 +140,8 @@ delegate_wasm!(WebAppController, inner, {
     has_drag_source_listeners() -> bool;
     has_drop_target_listeners() -> bool;
     has_any_drag_listeners() -> bool;
+    has_layout_observer() -> bool;
+    layout_observer_count() -> usize;
 });
 
 #[wasm_bindgen]
