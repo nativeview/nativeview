@@ -8,12 +8,10 @@
 use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, ValidatedEvent};
 use nativeview_engine::ext::gesture::TrackpadSample;
 use nativeview_engine::ext::input::has_ancestor_listener;
-use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;
-use nativeview_tables::transform::Transform2D;
 
 use super::engine::GestureEngineCx;
-use super::{PointerHitTest, PointerOutcomeFlags, PointerResolution, SceneOverridesHit};
+use super::{HitOverrides, PointerHitTest, PointerOutcomeFlags, PointerResolution, SceneOverridesHit};
 use crate::scene::LaidOutScene;
 use crate::StoreLayoutEngine;
 
@@ -63,21 +61,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         Some(self.apply_trackpad(store, ev, &probe, extra_emit, out))
     }
 
-    /// [`Self::resolve_trackpad`] hit-testing through live animated transforms and layout rect
-    /// overrides (`SurfaceRuntime`'s `nv.motion` / `anchor-fill` overrides).
-    #[allow(clippy::too_many_arguments)]
+    /// [`Self::resolve_trackpad`] hit-testing through live animated transforms, layout rect
+    /// overrides and top-layer promotion ([`HitOverrides`], `SurfaceRuntime`'s publish overrides).
     pub fn resolve_trackpad_with_overrides(
         &mut self,
         store: &NodeStore,
         ev: &ValidatedEvent<'_>,
         extra_emit: EventSet<InteractionEvent>,
-        has_rect_overrides: bool,
-        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        ov: impl HitOverrides,
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
-        let hit = SceneOverridesHit { scene: &*self, has_rect_overrides, resolve_transform, resolve_rect };
-        let probe = TrackpadProbe::new(self, store, ev, &hit)?;
+        let probe = TrackpadProbe::new(self, store, ev, &SceneOverridesHit { scene: &*self, ov: &ov })?;
         Some(self.apply_trackpad(store, ev, &probe, extra_emit, out))
     }
 

@@ -59,19 +59,9 @@ impl RuntimeInner {
             for ev in events.iter() {
                 if ev.is_raw_trackpad() {
                     if let Some(scene) = state.scene.as_mut() {
-                        let r = if has_overrides {
-                            let (overrides, buf) = (&state.publish_overrides, &state.override_buffers);
-                            scene.resolve_trackpad_with_overrides(
-                                store,
-                                &ev,
-                                extra_emit,
-                                has_rect_overrides,
-                                |id, base| overrides.resolve_transform(id, base),
-                                |id, base| buf.resolve_rect(id, base),
-                                &mut out,
-                            )
-                        } else {
-                            scene.resolve_trackpad(store, &ev, extra_emit, &mut out)
+                        let r = match &hit_overrides {
+                            Some(ov) => scene.resolve_trackpad_with_overrides(store, &ev, extra_emit, ov, &mut out),
+                            None => scene.resolve_trackpad(store, &ev, extra_emit, &mut out),
                         };
                         if let Some(r) = r {
                             prepared.outcome.insert(r.outcome);
