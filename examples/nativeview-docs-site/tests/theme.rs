@@ -319,6 +319,8 @@ fn static_ssr_ships_overrides_for_every_appearance() {
             assert!(rules.len() > 10, "{route} {appearance:?}: {} overrides", rules.len());
             let scope = format!("html[data-nv-appearance=\"{}\"]", appearance_token(appearance));
             assert!(ssr.head.contains(&scope), "{route}: overrides scoped on {scope}");
+            // `var(--nv-*)` colors (inline code, separators) restyle before hydration too.
+            assert!(ssr.head.contains(&format!("{scope}:root{{--nv-")), "{route}: token palette for {scope}");
         }
         // Overrides carry only changed properties: a fraction of the page's own SSR CSS.
         let output = ssr.output();

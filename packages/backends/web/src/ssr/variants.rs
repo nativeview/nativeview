@@ -7,6 +7,9 @@
 //! `@layer nv-s` rules) inside the matching `@media` condition. Hydration is unaffected: the
 //! overrides only restyle, and tags and node ids stay identical.
 //!
+//! Semantic token palettes (`:root` and `[data-nv-theme]` `--nv-*` custom properties) are diffed
+//! the same way, so `var(--nv-*)` colors also match the variant before hydration.
+//!
 //! Hover/focus state rules and responsive patches keep their base colors until hydration.
 
 use std::collections::BTreeMap;
@@ -15,6 +18,7 @@ use nativeview_abi::hash::HashMap;
 use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::CssClassNaming;
+use crate::css::tokens::format_token_palette_rules;
 use crate::stylesheet::resolve_store_node_style_with_naming;
 use crate::table_system::WebTableRegistry;
 
@@ -39,7 +43,11 @@ pub struct SsrVariantMismatch {
 
 impl std::fmt::Display for SsrVariantMismatch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SSR appearance variant diverges structurally at node {}", self.node.raw())
+        write!(
+            f,
+            "SSR appearance variant diverges structurally at node {}",
+            self.node.raw()
+        )
     }
 }
 
@@ -69,13 +77,20 @@ fn parse_decl_spans(decls: &str, out: &mut Vec<DeclSpan>) {
     };
     for (i, &b) in bytes.iter().enumerate() {
         if quote != 0 {
-            if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') { quote = 0; }
+            if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                quote = 0;
+            }
             continue;
         }
         match b {
             b'"' | b'\'' => quote = b,
             b'{' => depth += 1,
-            b'}' if depth > 0 => { depth -= 1; if depth == 0 { start = i + 1; } }
+            b'}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    start = i + 1;
+                }
+            }
             b';' if depth == 0 => {
                 push_slice(out, start, i);
                 start = i + 1;
@@ -144,7 +159,8 @@ fn node_style_rules(
     systems: &WebTableRegistry,
     naming: CssClassNaming,
 ) -> (Vec<String>, String) {
-    let resolved = resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
+    let resolved =
+        resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
     let mut classes = Vec::new();
     let mut decls = String::new();
     let base_rules = resolved
@@ -174,7 +190,8 @@ fn node_style_decls(
     systems: &WebTableRegistry,
     naming: CssClassNaming,
 ) -> String {
-    let resolved = resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
+    let resolved =
+        resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
     let mut decls = String::new();
     let mut append = |d: &str| {
         if !d.is_empty() {
@@ -194,6 +211,43 @@ fn node_style_decls(
         append(d.as_str());
     }
     decls
+}
+
+/// Token palette overrides (`:root` / `[data-nv-theme="…"]` `--nv-*` declarations) restyling
+/// `base`'s palettes into `variant`'s, per selector.
+fn palette_overrides(
+    base: &[(String, String)],
+    variant: &NodeStore,
+    out: &mut Vec<SsrStyleOverride>,
+) {
+    let variant = format_token_palette_rules(variant);
+    let (mut base_spans, mut var_spans, mut seen) = (Vec::new(), Vec::new(), Vec::new());
+    let lookup = |rules: &[(String, String)], sel: &str| {
+        rules
+            .iter()
+            .find(|(s, _)| s == sel)
+            .map_or(String::new(), |(_, d)| d.clone())
+    };
+    let selectors = variant.iter().map(|(s, _)| s).chain(
+        base.iter()
+            .map(|(s, _)| s)
+            .filter(|s| !variant.iter().any(|(v, _)| v == *s)),
+    );
+    for selector in selectors {
+        let declarations = override_declarations_with_scratch(
+            &lookup(base, selector),
+            &lookup(&variant, selector),
+            &mut base_spans,
+            &mut var_spans,
+            &mut seen,
+        );
+        if !declarations.is_empty() {
+            out.push(SsrStyleOverride {
+                selector: selector.clone(),
+                declarations,
+            });
+        }
+    }
 }
 
 fn finalize_overrides(
@@ -249,10 +303,14 @@ fn finalize_overrides(
         }
     }
     by_node.sort_by_key(|(id, _)| id.raw());
-    out.extend(by_node.into_iter().map(|(id, declarations)| SsrStyleOverride {
-        selector: format!("[data-nv-id=\"{}\"]", id.raw()),
-        declarations,
-    }));
+    out.extend(
+        by_node
+            .into_iter()
+            .map(|(id, declarations)| SsrStyleOverride {
+                selector: format!("[data-nv-id=\"{}\"]", id.raw()),
+                declarations,
+            }),
+    );
     out
 }
 
@@ -263,15 +321,12 @@ pub struct SsrBaseStyleSnapshot<'a> {
     systems: &'a WebTableRegistry,
     naming: CssClassNaming,
     nodes: Vec<(NodeId, Vec<String>, String)>,
+    palettes: Vec<(String, String)>,
 }
 
 impl<'a> SsrBaseStyleSnapshot<'a> {
     /// Resolves and caches every node's base classes and declarations in DFS traversal order.
-    pub fn new(
-        base: &'a NodeStore,
-        systems: &'a WebTableRegistry,
-        naming: CssClassNaming,
-    ) -> Self {
+    pub fn new(base: &'a NodeStore, systems: &'a WebTableRegistry, naming: CssClassNaming) -> Self {
         let mut nodes = Vec::new();
         let mut stack = vec![NodeId::ROOT];
         while let Some(id) = stack.pop() {
@@ -284,6 +339,7 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
             systems,
             naming,
             nodes,
+            palettes: format_token_palette_rules(base),
         }
     }
 
@@ -321,7 +377,9 @@ impl<'a> SsrBaseStyleSnapshot<'a> {
             }
         }
 
-        Ok(finalize_overrides(by_classes, by_node))
+        let mut out = finalize_overrides(by_classes, by_node);
+        palette_overrides(&self.palettes, variant, &mut out);
+        Ok(out)
     }
 }
 
@@ -370,23 +428,31 @@ pub fn ssr_style_overrides_with_naming(
         }
     }
 
-    Ok(finalize_overrides(by_classes, by_node))
+    let mut out = finalize_overrides(by_classes, by_node);
+    palette_overrides(&format_token_palette_rules(base), variant, &mut out);
+    Ok(out)
 }
 
 /// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
 /// merging identical declarations while emitting `[data-nv-id]` fallbacks strictly after class rules.
+/// A `:root` palette rule binds to the scope element itself (`<scope>:root`), so `scope` must
+/// match the document element for it to apply.
 pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut String) {
     let mut by_decls: BTreeMap<(bool, &str), Vec<&str>> = BTreeMap::new();
     for rule in rules {
         let is_id = rule.selector.starts_with("[data-nv-id=");
-        by_decls.entry((is_id, &rule.declarations)).or_default().push(&rule.selector);
+        by_decls
+            .entry((is_id, &rule.declarations))
+            .or_default()
+            .push(&rule.selector);
     }
     for ((_, decls), selectors) in by_decls {
         for (i, sel) in selectors.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            out.extend([scope, " ", sel]);
+            let combinator = if *sel == ":root" { "" } else { " " };
+            out.extend([scope, combinator, sel]);
         }
         out.extend(["{", decls, "}"]);
     }
@@ -394,7 +460,9 @@ pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut
 
 #[cfg(test)]
 mod snapshot_tests {
+    use nativeview_abi::ColorRgba;
     use nativeview_store::{ChangeSet, Rgba};
+    use nativeview_tables::style::semantic::SemanticColor;
     use nativeview_tables::tables::{Typography, Visual};
 
     use super::*;
@@ -445,5 +513,61 @@ mod snapshot_tests {
             let cached = snap.overrides_for(variant);
             assert_eq!(cached, direct);
         }
+    }
+
+    fn palette_store(bg: ColorRgba, border: ColorRgba) -> NodeStore {
+        let mut store = NodeStore::new();
+        let mut colors = [ColorRgba::TRANSPARENT; nativeview_store::SEMANTIC_COLOR_COUNT];
+        colors[0] = bg;
+        colors[2] = border;
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.set_root_token_palette(colors);
+        tx.commit_into(&mut changes);
+        store
+    }
+
+    #[test]
+    fn root_palette_changes_become_scoped_root_overrides() {
+        let systems = WebTableRegistry::new();
+        let dark = palette_store(ColorRgba::rgb(9, 9, 11), ColorRgba::rgb(40, 40, 44));
+        let light = palette_store(ColorRgba::rgb(255, 255, 255), ColorRgba::rgb(40, 40, 44));
+        let snap = SsrBaseStyleSnapshot::new(&dark, &systems, CssClassNaming::default());
+
+        assert_eq!(
+            snap.overrides_for(&dark),
+            Ok(Vec::new()),
+            "same palette needs no override"
+        );
+        let rules = snap.overrides_for(&light).expect("same tree");
+        assert_eq!(
+            rules,
+            ssr_style_overrides_with_naming(&dark, &light, &systems, CssClassNaming::default())
+                .unwrap()
+        );
+        let [rule] = rules.as_slice() else {
+            panic!("one palette rule: {rules:?}")
+        };
+        assert_eq!(rule.selector, ":root");
+        // Only the changed role (the first, background) is overridden; the unchanged border is not.
+        assert_eq!(
+            rule.declarations.matches("--nv-").count(),
+            1,
+            "{}",
+            rule.declarations
+        );
+        assert!(
+            rule.declarations
+                .starts_with(&format!("--nv-{}:", SemanticColor::NAMES[0])),
+            "{}",
+            rule.declarations
+        );
+
+        let mut css = String::new();
+        write_scoped_overrides(&rules, "html[data-nv-appearance=\"light\"]", &mut css);
+        assert!(
+            css.starts_with("html[data-nv-appearance=\"light\"]:root{--nv-"),
+            "{css}"
+        );
     }
 }
