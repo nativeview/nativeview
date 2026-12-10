@@ -217,9 +217,17 @@ impl MotionValueArena {
         }
     }
 
+    /// Calls `f` for every binding released since the last drain.
+    pub fn drain_released_with(&mut self, mut f: impl FnMut(NodeId, MotionChannel)) {
+        for &(node, channel) in &self.released {
+            f(node, channel);
+        }
+        self.released.clear();
+    }
+
     /// Drains released bindings into `out`'s settled lists so hosts restore authored values.
     pub fn drain_released(&mut self, out: &mut ScenePublishOverrides) {
-        for &(node, channel) in &self.released {
+        self.drain_released_with(|node, channel| {
             let list = if channel.is_transform() {
                 &mut out.settled_transform
             } else if channel == MotionChannel::TextColor {
@@ -230,14 +238,19 @@ impl MotionValueArena {
             if !list.contains(&node) {
                 list.push(node);
             }
-        }
-        self.released.clear();
+        });
     }
 
     /// Whether a publish must include this arena's overrides or released bindings.
     #[inline]
     pub fn has_publish_overrides(&self) -> bool {
         !self.bindings.is_empty() || !self.released.is_empty()
+    }
+
+    /// Whether bound values or bindings changed since the last drain (a repaint is pending).
+    #[inline]
+    pub fn has_pending_publish(&self) -> bool {
+        self.publish_dirty || !self.released.is_empty()
     }
 }
 

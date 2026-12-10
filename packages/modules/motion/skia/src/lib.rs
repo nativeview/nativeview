@@ -20,6 +20,7 @@ use nativeview_tables::transform::Transform2D;
 mod keyframes;
 mod layout_rect;
 mod scroll_anim;
+mod value;
 #[cfg(test)]
 mod anchor_glide_tests;
 #[cfg(test)]
@@ -32,6 +33,8 @@ mod tests;
 use keyframes::KeyframeStore;
 use layout_rect::RectGlideStore;
 use scroll_anim::ScrollAnimStore;
+
+pub use value::MotionValueSkiaHook;
 
 /// The animatable channels of a resolved Skia paint target.
 #[inline]
