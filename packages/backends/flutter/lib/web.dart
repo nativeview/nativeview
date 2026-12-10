@@ -6,7 +6,7 @@ library;
 export 'package:nativeview_host/nativeview_host.dart';
 
 export 'platform_errors.dart';
-export 'src/scene_effects.dart' show NvAffine2D, nvBoxPath;
+export 'src/scene_effects.dart' show NvAffine2D, nvBoxPath, nvBoxShapePath;
 export 'src/scene_painter.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';

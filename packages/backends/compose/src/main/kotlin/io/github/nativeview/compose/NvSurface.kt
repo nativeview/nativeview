@@ -406,7 +406,7 @@ internal fun NvNodeContent(
             val ownChrome = comp.ownsBoxAndClick
             base = base
                 .nvLayer(node.box)
-                .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box, density.density))
+                .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
                 .nvSemantics(node, visible, disabled)
                 .then(if (!ownChrome) Modifier.nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
@@ -441,8 +441,25 @@ private fun Modifier.nvLayer(box: NvBox): Modifier {
 }
 
 /** Layout-neutral CSS outline drawn above content and outside any corner clip. */
-private fun Modifier.nvOutline(box: NvBox): Modifier {
+private fun Modifier.nvOutline(box: NvBox, density: Float = 1f): Modifier {
     if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
+    val shapeBytes = box.borderShape?.bytes
+    if (shapeBytes != null) {
+        val outlinePath = androidx.compose.ui.graphics.Path()
+        return drawWithContent {
+            drawContent()
+            val wPx = box.outlineWidth * density
+            val offPx = box.outlineOffset * density
+            val midPx = offPx + 0.5f * wPx
+            if (nvBuildBoxShapePath(outlinePath, shapeBytes, 0f, 0f, size.width, size.height, -midPx, density)) {
+                drawPath(
+                    path = outlinePath,
+                    color = argb(box.outlineColor),
+                    style = Stroke(width = wPx, join = androidx.compose.ui.graphics.StrokeJoin.Round),
+                )
+            }
+        }
+    }
     val shape = SceneSemantics.OutlineShape()
     return drawWithContent {
         drawContent()
@@ -469,17 +486,22 @@ private fun Modifier.nvOutline(box: NvBox): Modifier {
     }
 }
 
-/** Background, border, outline, overflow/corner clip, and `clip-path`; plain unstyled box adds nothing. */
+/** Background, border, outline, overflow/corner clip, `border_shape`, and `clip-path`; plain unstyled box adds nothing. */
 private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
+    val hasClip = box.clipPath?.isActive() == true
+    if (box.borderShape != null) {
+        var m = this
+        if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
+        return m.nvBorderShapeBox(box, density)
+    }
     val fillColor = nvResolveBoxFill(box)
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val hasOutline = box.outlineWidth > 0f && (box.outlineColor ushr 24) != 0
-    val hasClip = box.clipPath?.isActive() == true
     if (fillColor == null && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
     if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
-    if (hasOutline) m = m.nvOutline(box)
+    if (hasOutline) m = m.nvOutline(box, density)
     if (fillColor != null) m = m.background(fillColor, shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
@@ -493,11 +515,15 @@ private fun Modifier.nvPaintBox(
     layer: NvComposePaintLayer,
     draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
 ): Modifier {
+    if (box.borderShape != null) {
+        var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath, density)) else this
+        return m.nvBorderShapeBox(box, density, layer, draw)
+    }
     val fillColor = nvResolveBoxFill(box)
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath, density)) else this
-    m = m.nvOutline(box)
+    m = m.nvOutline(box, density)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fillColor != null) m = m.background(fillColor, shape)
     m = if (layer == NvComposePaintLayer.BEFORE_BORDERS) {

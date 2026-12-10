@@ -112,7 +112,11 @@ final class RuntimeSession {
   final NativeBlock _bytes = NativeBlock();
   final NativeBlock _events = NativeBlock();
   final NativeBlock _leafTextBuf = NativeBlock();
+  BoxShapeFfiResolver? _boxShapes;
   bool _inScene = false;
+
+  /// Reusable native-scratch `nv_box_shape_*` resolver owned by this session (freed on [dispose]).
+  BoxShapeFfiResolver get boxShapes => _boxShapes ??= BoxShapeFfiResolver(api);
 
   /// Validated reader of the last acquired view and the view bytes it was built from: an
   /// unchanged publication (same frame id, slab pointers, and counts) reuses it, so repeated
@@ -639,8 +643,7 @@ final class RuntimeSession {
     _intrinsicSize = null;
     _appLibrary = null;
     NativeHeap.free(_scratch);
-    _bytes.free();
-    _events.free();
-    _leafTextBuf.free();
+    _bytes.free(); _events.free(); _leafTextBuf.free();
+    _boxShapes?.dispose(); _boxShapes = null;
   }
 }

@@ -534,7 +534,8 @@ class NvCanvasController extends ChangeNotifier {
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));
 
   /// Runs [read] over the current published frame (not re-entrant; never across a tick).
-  T withTree<T>(T Function(NvSceneTree tree) read) => session.withScene((s) => read(NvSceneTree(s, resources: resources)));
+  T withTree<T>(T Function(NvSceneTree tree) read) =>
+      session.withScene((s) => read(NvSceneTree(s, resources: resources, boxShapes: session.boxShapes)));
 
   void _cancelDeferredTick() { _deferredTickTimer?.cancel(); _deferredTickTimer = null; }
 

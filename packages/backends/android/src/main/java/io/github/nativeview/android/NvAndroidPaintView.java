@@ -8,8 +8,12 @@ import android.content.Context;
 import android.view.MotionEvent;
 import android.widget.FrameLayout;
 
+import io.github.nativeview.android.internal.NvBoxShapeDrawable;
 import io.github.nativeview.android.internal.NvBoxViews;
+import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.ClipGeometry;
+
+import java.util.Arrays;
 
 /**
  * Shared, container-capable Android View hosting any {@link NvAndroidPaintComponent}.
@@ -36,6 +40,8 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     private float borderWidthPx;
     private float borderRadiusPx;
     private boolean borderContinuous;
+    private byte[] borderShapeBytes;
+    private float borderShapeDensity = 1f;
 
     public NvAndroidPaintView(Context context) {
         super(context);
@@ -58,6 +64,10 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
         if (!clipHelper.containsTouch(this, ev)) return false;
+        if (borderShapeBytes != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && !BoxShapeNative.containsPointScaled(borderShapeBytes, ev.getX(), ev.getY(), getWidth(), getHeight(), borderShapeDensity)) {
+            return false;
+        }
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
     @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
@@ -81,6 +91,18 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
         invalidate();
     }
 
+    @Override
+    public void setBoxBorderShape(byte[] shapeBytes, float density) {
+        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        if (Arrays.equals(this.borderShapeBytes, shapeBytes)
+                && Float.floatToRawIntBits(this.borderShapeDensity) == Float.floatToRawIntBits(d)) {
+            return;
+        }
+        this.borderShapeBytes = shapeBytes;
+        this.borderShapeDensity = d;
+        invalidate();
+    }
+
     private void drawLayer(Canvas canvas, NvPaintLayer layer) {
         final NvAndroidPaintComponent c = component;
         if (c == null || c.paintLayer() != layer) return;
@@ -98,6 +120,12 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
         drawLayer(canvas, NvPaintLayer.BEFORE_BORDERS);
         final int w = getWidth(), h = getHeight();
         if (borderWidthPx <= 0f || (borderArgb >>> 24) == 0 || w <= 0 || h <= 0) return;
+        if (borderShapeBytes != null) {
+            if (NvBoxShapeDrawable.buildPath(borderPath, borderShapeBytes, 0f, 0f, w, h, 0f, borderShapeDensity)) {
+                NvBoxShapeDrawable.drawInnerBorder(canvas, borderPath, borderPaint, borderArgb, borderWidthPx);
+            }
+            return;
+        }
         final float inset = borderWidthPx * 0.5f;
         borderRect.set(inset, inset, Math.max(inset, w - inset), Math.max(inset, h - inset));
         borderPaint.setColor(borderArgb);

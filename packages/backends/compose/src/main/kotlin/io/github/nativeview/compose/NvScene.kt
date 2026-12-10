@@ -1,5 +1,6 @@
 package io.github.nativeview.compose
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -8,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxShadows
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.Key64
@@ -21,6 +23,13 @@ import java.nio.ByteBuffer
 /** How a node is realized, from the tables it carries (shared with every Java / Kotlin host). */
 typealias NvNodeKind = SceneSemantics.Kind
 
+/** Structural-equality immutable wrapper for validated `nv.res.box_shape` bytes. */
+@Immutable
+class NvBoxShape(val bytes: ByteArray) {
+    override fun equals(other: Any?): Boolean = this === other || (other is NvBoxShape && bytes.contentEquals(other.bytes))
+    override fun hashCode(): Int = bytes.contentHashCode()
+}
+
 /** `nv.visual` box paint (`RGBA8888` colors, dp lengths). */
 data class NvBox(
     val background: Int = 0,
@@ -33,6 +42,10 @@ data class NvBox(
     val clipsOverflow: Boolean = false,
     val clipPath: ClipGeometry.ClipShape? = null,
     val clipPathResId: Int = 0,
+    val borderShape: NvBoxShape? = null,
+    val borderShapeResId: Int = 0,
+    val boxShadows: BoxShadows? = null,
+    val boxShadowsResId: Int = 0,
     val outlineColor: Int = 0,
     val outlineWidth: Float = 0f,
     val outlineOffset: Float = 0f,
@@ -304,6 +317,8 @@ class NvSceneState {
         n.component?.secondaryResourceId?.takeIf { it != 0 }?.let { set.add(it) }
         if (n.box.clipPathResId != 0) set.add(n.box.clipPathResId)
         if (n.box.backgroundFillResId != 0) set.add(n.box.backgroundFillResId)
+        if (n.box.borderShapeResId != 0) set.add(n.box.borderShapeResId)
+        if (n.box.boxShadowsResId != 0) set.add(n.box.boxShadowsResId)
         if (n.textStyle.fontVariationsResId != 0) set.add(n.textStyle.fontVariationsResId)
         for (r in n.runs) if (r.fontVariationsResId != 0) set.add(r.fontVariationsResId)
         return set

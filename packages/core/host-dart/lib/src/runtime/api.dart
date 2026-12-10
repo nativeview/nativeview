@@ -5,12 +5,64 @@ library;
 import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 import 'dart:io' show Platform;
+import 'dart:typed_data' show Float32List, Uint8List;
 
 import '../generated/nv_abi_const.generated.dart';
 import '../generated/nv_abi_ffi.generated.dart';
 import '../generated/nv_runtime_abi.generated.dart';
 import '../codec/key64.dart';
 import '../ffi/native_heap.dart';
+import '../scene/box_shape.dart';
+
+typedef NvBoxShapeResolveNative = ffi.Uint8 Function(
+  ffi.Pointer<ffi.Uint8> shapeBytes,
+  ffi.Uint32 shapeLen,
+  ffi.Float x,
+  ffi.Float y,
+  ffi.Float width,
+  ffi.Float height,
+  ffi.Float insetPx,
+  ffi.Pointer<ffi.Uint8> outVerbs,
+  ffi.Uint32 verbCap,
+  ffi.Pointer<ffi.Float> outCoords,
+  ffi.Uint32 coordCap,
+  ffi.Pointer<ffi.Uint32> outVerbCount,
+  ffi.Pointer<ffi.Uint32> outCoordCount,
+);
+
+typedef NvBoxShapeResolveDart = int Function(
+  ffi.Pointer<ffi.Uint8> shapeBytes,
+  int shapeLen,
+  double x,
+  double y,
+  double width,
+  double height,
+  double insetPx,
+  ffi.Pointer<ffi.Uint8> outVerbs,
+  int verbCap,
+  ffi.Pointer<ffi.Float> outCoords,
+  int coordCap,
+  ffi.Pointer<ffi.Uint32> outVerbCount,
+  ffi.Pointer<ffi.Uint32> outCoordCount,
+);
+
+typedef NvBoxShapeContainsPointNative = ffi.Uint8 Function(
+  ffi.Pointer<ffi.Uint8> shapeBytes,
+  ffi.Uint32 shapeLen,
+  ffi.Float px,
+  ffi.Float py,
+  ffi.Float width,
+  ffi.Float height,
+);
+
+typedef NvBoxShapeContainsPointDart = int Function(
+  ffi.Pointer<ffi.Uint8> shapeBytes,
+  int shapeLen,
+  double px,
+  double py,
+  double width,
+  double height,
+);
 
 /// Status-carrying failure of one `NvRuntimeApi` call (`message` includes `last_error`).
 final class RuntimeException implements Exception {
@@ -81,7 +133,13 @@ final class RuntimeApi {
         setReducedMotion = vtable.ref.setReducedMotion.asFunction(),
         addTickHook = vtable.ref.addTickHook.asFunction(),
         removeTickHook = vtable.ref.removeTickHook.asFunction(),
-        setLeafMeasurer = vtable.ref.setLeafMeasurer.asFunction();
+        setLeafMeasurer = vtable.ref.setLeafMeasurer.asFunction(),
+        boxShapeResolve = library.lookupFunction<NvBoxShapeResolveNative, NvBoxShapeResolveDart>(
+          'nv_box_shape_resolve',
+        ),
+        boxShapeContainsPoint = library.lookupFunction<NvBoxShapeContainsPointNative, NvBoxShapeContainsPointDart>(
+          'nv_box_shape_contains_point',
+        );
 
   /// Resolves `nv_runtime_get_interface` from [library] and validates the returned vtable.
   ///
@@ -184,6 +242,8 @@ final class RuntimeApi {
   final NvRuntimeAddTickHookDart addTickHook;
   final NvRuntimeRemoveTickHookDart removeTickHook;
   final NvRuntimeSetLeafMeasurerDart setLeafMeasurer;
+  final NvBoxShapeResolveDart boxShapeResolve;
+  final NvBoxShapeContainsPointDart boxShapeContainsPoint;
 
   /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
   NvDirectEventSink get directEventSink => ffi.Struct.create<NvDirectEventSink>()
@@ -224,3 +284,152 @@ ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> lookupAppInterface(
   String symbol = 'nv_get_interface',
 }) =>
     module.lookup<ffi.NativeFunction<NvGetInterfaceNative>>(symbol);
+
+/// Reusable native-scratch resolver over `nv_box_shape_resolve` / `nv_box_shape_contains_point`.
+///
+/// Allocates its native input/output scratch buffers once (growing on demand for complex paths),
+/// performs zero allocations on steady frames, and frees all native memory in [dispose].
+final class BoxShapeFfiResolver implements NvBoxShapeResolver {
+  BoxShapeFfiResolver(this._api);
+
+  static const int _initialShapeBytes = 256;
+  static const int _initialVerbs = 128;
+  static const int _initialCoords = 512;
+  static const int _maxShapeBytes = 65536 * 4;
+
+  final RuntimeApi _api;
+
+  ffi.Pointer<ffi.Uint8> _shapeBuf = NativeHeap.zeroed<ffi.Uint8>(_initialShapeBytes);
+  int _shapeCap = _initialShapeBytes;
+  late Uint8List _shapeView = _shapeBuf.asTypedList(_shapeCap);
+
+  ffi.Pointer<ffi.Uint8> _verbs = NativeHeap.zeroed<ffi.Uint8>(_initialVerbs);
+  int _verbCap = _initialVerbs;
+  late Uint8List _verbView = _verbs.asTypedList(_verbCap);
+
+  ffi.Pointer<ffi.Float> _coords = NativeHeap.zeroed<ffi.Float>(_initialCoords * 4);
+  int _coordCap = _initialCoords;
+  late Float32List _coordView = _coords.asTypedList(_coordCap);
+
+  ffi.Pointer<ffi.Uint32> _counts = NativeHeap.zeroed<ffi.Uint32>(8);
+  bool _disposed = false;
+
+  bool get isDisposed => _disposed;
+
+  bool _stageShape(Uint8List bytes) {
+    if (_disposed || !nvBoxShapeBytesActive(bytes) || bytes.length > _maxShapeBytes) {
+      return false;
+    }
+    if (bytes.length > _shapeCap) {
+      final nextCap = bytes.length > _shapeCap * 2 ? bytes.length : _shapeCap * 2;
+      final next = NativeHeap.zeroed<ffi.Uint8>(nextCap);
+      NativeHeap.free(_shapeBuf);
+      _shapeBuf = next;
+      _shapeCap = nextCap;
+      _shapeView = _shapeBuf.asTypedList(_shapeCap);
+    }
+    _shapeView.setRange(0, bytes.length, bytes);
+    return true;
+  }
+
+  void _growOutput(int needVerbs, int needCoords) {
+    if (needVerbs > _verbCap) {
+      final nextCap = needVerbs > _verbCap * 2 ? needVerbs : _verbCap * 2;
+      final next = NativeHeap.zeroed<ffi.Uint8>(nextCap);
+      NativeHeap.free(_verbs);
+      _verbs = next;
+      _verbCap = nextCap;
+      _verbView = _verbs.asTypedList(_verbCap);
+    }
+    if (needCoords > _coordCap) {
+      final nextCap = needCoords > _coordCap * 2 ? needCoords : _coordCap * 2;
+      final next = NativeHeap.zeroed<ffi.Float>(nextCap * 4);
+      NativeHeap.free(_coords);
+      _coords = next;
+      _coordCap = nextCap;
+      _coordView = _coords.asTypedList(_coordCap);
+    }
+  }
+
+  @override
+  bool resolve(
+    Uint8List shapeBytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    double insetPx, {
+    required void Function(double x, double y) moveTo,
+    required void Function(double x, double y) lineTo,
+    required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
+    required void Function() close,
+  }) {
+    if (!_stageShape(shapeBytes)) return false;
+    var status = _api.boxShapeResolve(
+      _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
+      _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,
+    );
+    if (status == 2) {
+      final needV = _counts[0];
+      final needC = _counts[1];
+      _growOutput(needV, needC);
+      status = _api.boxShapeResolve(
+        _shapeBuf, shapeBytes.length, x, y, width, height, insetPx,
+        _verbs, _verbCap, _coords, _coordCap, _counts, _counts + 1,
+      );
+    }
+    if (status != 1) return false;
+    final vCount = _counts[0];
+    final cCount = _counts[1];
+    if (vCount <= 0 || vCount > _verbCap || cCount > _coordCap) return false;
+    var ci = 0;
+    for (var vi = 0; vi < vCount; vi++) {
+      switch (_verbView[vi]) {
+        case nvPathVerbMoveTo:
+          if (ci + 2 > cCount) return false;
+          moveTo(_coordView[ci], _coordView[ci + 1]);
+          ci += 2;
+        case nvPathVerbLineTo:
+          if (ci + 2 > cCount) return false;
+          lineTo(_coordView[ci], _coordView[ci + 1]);
+          ci += 2;
+        case nvPathVerbCubicTo:
+          if (ci + 6 > cCount) return false;
+          cubicTo(
+            _coordView[ci], _coordView[ci + 1],
+            _coordView[ci + 2], _coordView[ci + 3],
+            _coordView[ci + 4], _coordView[ci + 5],
+          );
+          ci += 6;
+        case nvPathVerbClose:
+          close();
+        default:
+          return false;
+      }
+    }
+    return true;
+  }
+
+  @override
+  bool containsPoint(Uint8List shapeBytes, double px, double py, double width, double height) {
+    if (!_stageShape(shapeBytes)) return false;
+    return _api.boxShapeContainsPoint(_shapeBuf, shapeBytes.length, px, py, width, height) != 0;
+  }
+
+  /// Frees all native scratch buffers (idempotent).
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    NativeHeap.free(_shapeBuf);
+    _shapeBuf = ffi.nullptr;
+    _shapeCap = 0;
+    NativeHeap.free(_verbs);
+    _verbs = ffi.nullptr;
+    _verbCap = 0;
+    NativeHeap.free(_coords);
+    _coords = ffi.nullptr;
+    _coordCap = 0;
+    NativeHeap.free(_counts);
+    _counts = ffi.nullptr;
+  }
+}

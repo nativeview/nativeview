@@ -5,6 +5,7 @@
 library;
 
 export 'src/codec/bin.dart';
+export 'src/scene/box_shape.dart';
 export 'src/scene/close_key_press.dart';
 export 'src/scene/font_family.dart';
 export 'src/scene/font_variations.dart';

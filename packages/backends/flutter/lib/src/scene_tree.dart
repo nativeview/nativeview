@@ -57,7 +57,7 @@ final class NvTreeWalk {
 }
 
 final class NvSceneTree {
-  NvSceneTree(this.s, {this.resources})
+  NvSceneTree(this.s, {this.resources, this.boxShapes})
       : visual = s.findTable(VisualTable.key),
         layout = s.findTable(LayoutTable.key),
         scroll = s.findTable(ScrollTable.key),
@@ -66,6 +66,7 @@ final class NvSceneTree {
 
   final SceneReader s;
   final NvSceneResources? resources;
+  final NvBoxShapeResolver? boxShapes;
   final TableReader? visual;
   final TableReader? layout;
   final TableReader? scroll;
@@ -250,6 +251,19 @@ final class NvSceneTree {
     return shape.containsPoint(localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
   }
 
+  bool _borderShapeContains(int index, Rect rect, Offset localPoint) {
+    final res = resources;
+    final resolver = boxShapes;
+    if (res == null || resolver == null) return true;
+    final vr = s.rowOf(visual, index);
+    if (vr < 0) return true;
+    final id = visual!.resource(vr, VisualTable.borderShape);
+    if (id == 0) return true;
+    final bytes = res.payload(id, expectedKind: VisualTable.borderShapeResourceKind);
+    if (bytes == null || !nvBoxShapeBytesActive(bytes)) return true;
+    return resolver.containsPoint(bytes, localPoint.dx - rect.left, localPoint.dy - rect.top, rect.width, rect.height);
+  }
+
   int? _deepestAt(NvTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {
     if (!w.enter(index) || isDisplayNone(index)) {
       return null;
@@ -260,7 +274,7 @@ final class NvSceneTree {
     if (localPoint == null || !_clipPathContains(index, rect, localPoint)) {
       return null;
     }
-    final inside = rect.contains(localPoint);
+    final inside = rect.contains(localPoint) && _borderShapeContains(index, rect, localPoint);
     if (!inside && clipsChildren(index)) {
       return null;
     }

@@ -27,6 +27,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.Rgba
 
@@ -88,16 +89,22 @@ internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Sha
     }
 }
 
-/** Click handler that gates native taps against an active `clip-path` shape without consuming outside hits. */
+/** Click handler that gates native taps against active `clip-path` and `border_shape` without consuming outside hits. */
 internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float, onClick: () -> Unit): Modifier {
     if (!visible || node.pointerEventsNone || !node.pressable) return this
-    val clip = node.box.clipPath
-    if (clip == null || !clip.isActive()) return clickable(onClick = onClick)
-    return pointerInput(node.id, clip, density) {
+    val clip = node.box.clipPath?.takeIf { it.isActive() }
+    val borderShape = node.box.borderShape
+    if (clip == null && borderShape == null) return clickable(onClick = onClick)
+    fun hits(x: Float, y: Float, w: Float, h: Float): Boolean {
+        if (clip != null && !clip.containsPoint(x, y, w, h, density)) return false
+        if (borderShape != null && !BoxShapeNative.containsPointScaled(borderShape.bytes, x, y, w, h, density)) return false
+        return true
+    }
+    return pointerInput(node.id, clip, borderShape, density) {
         awaitPointerEventScope {
             while (true) {
                 val down = awaitPointerEvent(PointerEventPass.Main).primaryPressDown() ?: continue
-                if (!clip.containsPoint(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat(), density)) continue
+                if (!hits(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat())) continue
                 down.consume()
                 while (true) {
                     val ev = awaitPointerEvent(PointerEventPass.Main)
@@ -105,7 +112,7 @@ internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float
                     if (!cur.pressed) {
                         if (!cur.isConsumed && cur.position.x >= 0f && cur.position.y >= 0f &&
                             cur.position.x <= size.width && cur.position.y <= size.height &&
-                            clip.containsPoint(cur.position.x, cur.position.y, size.width.toFloat(), size.height.toFloat(), density)
+                            hits(cur.position.x, cur.position.y, size.width.toFloat(), size.height.toFloat())
                         ) {
                             cur.consume()
                             onClick()
@@ -198,6 +205,9 @@ internal fun nvBackgroundColor(fill: BackgroundFill): Color {
 
 internal fun nvResolveBoxFill(box: NvBox): Color? {
     val bf = box.backgroundFill
-    if (bf != null) return if (bf.hasVisibleAlpha()) nvBackgroundColor(bf) else null
+    if (bf != null) {
+        if (bf.isGradient) return null
+        return if (bf.hasVisibleAlpha()) nvBackgroundColor(bf) else null
+    }
     return if ((box.background ushr 24) != 0) argb(box.background) else null
 }

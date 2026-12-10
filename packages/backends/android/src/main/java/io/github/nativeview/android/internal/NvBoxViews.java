@@ -16,8 +16,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
@@ -26,9 +24,11 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 
+import io.github.nativeview.host.BoxShapeNative;
 import io.github.nativeview.host.ClipGeometry;
 
 import java.lang.ref.WeakReference;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -36,7 +36,7 @@ import java.util.function.Consumer;
 
 /**
  * Viewport-clipping container and scroll views used by {@link NvSceneRenderer}. Clipping inside
- * {@link View#dispatchDraw} leaves {@link View#getOverlay()} ({@link NvViewStyle.OutlineDrawable}
+ * {@link View#dispatchDraw} leaves {@link View#getOverlay()} ({@link NvOutlineDrawable}
  * focus rings) unclipped and avoids per-frame {@code getClipBounds} allocations.
  */
 public final class NvBoxViews {
@@ -47,61 +47,16 @@ public final class NvBoxViews {
 
     public interface PointerEventsTarget { void setPointerEventsNone(boolean none); boolean isPointerEventsNone(); }
     public interface ClipShapeTarget { void setClipShape(ClipGeometry.ClipShape shape); }
-    public interface BorderStrokeTarget { void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous); }
+    public interface BorderShapeTarget { void setBorderShape(byte[] shapeBytes, float density); }
+    public interface BorderStrokeTarget {
+        void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous);
+        default void setBoxBorderShape(byte[] shapeBytes, float density) {}
+    }
 
     public interface ScrollSettleTarget {
         void setOnUserScrollSettled(Runnable onSettled);
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
-    }
-
-    private static final class ScrollSettleHelper {
-        private static final long SETTLE_DELAY_MS = 60L;
-        private static final Handler MAIN = new Handler(Looper.getMainLooper());
-        private final View host;
-        private Runnable onSettled;
-        private boolean dragging;
-        private boolean movedSinceDown;
-        private boolean pending;
-        private int lastX;
-        private int lastY;
-        private final Runnable check = new Runnable() {
-            @Override public void run() {
-                if (dragging || !pending) return;
-                final int sx = host.getScrollX(), sy = host.getScrollY();
-                if (sx != lastX || sy != lastY) {
-                    lastX = sx; lastY = sy;
-                    MAIN.postDelayed(this, SETTLE_DELAY_MS);
-                    return;
-                }
-                pending = false;
-                if (onSettled != null) onSettled.run();
-            }
-        };
-
-        ScrollSettleHelper(View host) { this.host = host; }
-        void setListener(Runnable listener) { onSettled = listener; }
-        void onTouchEvent(MotionEvent ev) {
-            final int action = ev.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                dragging = true; movedSinceDown = false; pending = false; MAIN.removeCallbacks(check);
-            } else if (action == MotionEvent.ACTION_MOVE) {
-                dragging = true; pending = false; MAIN.removeCallbacks(check);
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                dragging = false;
-                if (!movedSinceDown) { pending = false; MAIN.removeCallbacks(check); return; }
-                movedSinceDown = false; pending = true;
-                lastX = host.getScrollX(); lastY = host.getScrollY();
-                MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
-            }
-        }
-        void onUserScrollChanged() {
-            if (dragging) { movedSinceDown = true; return; }
-            pending = true;
-            lastX = host.getScrollX(); lastY = host.getScrollY();
-            MAIN.removeCallbacks(check); MAIN.postDelayed(check, SETTLE_DELAY_MS);
-        }
-        void cancel() { dragging = false; movedSinceDown = false; pending = false; MAIN.removeCallbacks(check); }
     }
 
     public static void cancelScrollSettle(View view) {
@@ -299,7 +254,7 @@ public final class NvBoxViews {
         }
     }
 
-    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget {
+    public static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private Path clipPath;
@@ -307,6 +262,8 @@ public final class NvBoxViews {
         private boolean clipOverflow;
         private boolean continuousCorners;
         private boolean pointerEventsNone;
+        private byte[] borderShapeBytes;
+        private float borderShapeDensity = 1f;
         private float clipRadiusPx;
         private float clipBorderPx;
         private boolean clipPathValid;
@@ -341,6 +298,21 @@ public final class NvBoxViews {
         @Override
         public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
 
+        @Override
+        public void setBorderShape(byte[] shapeBytes, float density) {
+            final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+            if (Arrays.equals(borderShapeBytes, shapeBytes)
+                    && Float.floatToRawIntBits(borderShapeDensity) == Float.floatToRawIntBits(d)) {
+                return;
+            }
+            borderShapeBytes = shapeBytes;
+            borderShapeDensity = d;
+            clipPathValid = false;
+            invalidate();
+        }
+
+        public byte[] borderShapeBytes() { return borderShapeBytes; }
+
         public boolean clipsOverflow() { return clipOverflow || clipHelper.isActive(); }
 
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
@@ -362,7 +334,10 @@ public final class NvBoxViews {
                 if (getVisibility() == View.GONE) return false;
                 final float x = ev.getX();
                 final float y = ev.getY();
-                final boolean inSelf = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
+                final boolean inBounds = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
+                final boolean inSelf = inBounds
+                        && (borderShapeBytes == null || BoxShapeNative.containsPointScaled(
+                                borderShapeBytes, x, y, getWidth(), getHeight(), borderShapeDensity));
                 if (clipOverflow && !inSelf) return false;
                 if (!clipHelper.containsTouch(this, ev)) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
@@ -466,6 +441,20 @@ public final class NvBoxViews {
             final float w = getWidth();
             final float h = getHeight();
             final float inset = Math.min(clipBorderPx, Math.min(w, h) * 0.5f);
+            if (borderShapeBytes != null) {
+                if (!clipPathValid || clipPath == null
+                        || cachedSx != sx || cachedSy != sy || cachedW != w || cachedH != h
+                        || cachedBorder != inset) {
+                    if (clipPath == null) clipPath = new Path();
+                    NvBoxShapeDrawable.buildPath(clipPath, borderShapeBytes, sx, sy, w, h, inset, borderShapeDensity);
+                    cachedSx = sx; cachedSy = sy; cachedW = w; cachedH = h; cachedBorder = inset;
+                    clipPathValid = true;
+                }
+                final int s = c.save();
+                c.clipPath(clipPath);
+                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
+                return;
+            }
             final float left = sx + inset;
             final float top = sy + inset;
             final float right = sx + w - inset;
@@ -497,46 +486,61 @@ public final class NvBoxViews {
 
     public static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget, ScrollSettleTarget {
+    private static boolean allowsBorderShapeTouch(View view, byte[] shapeBytes, float density, MotionEvent ev) {
+        return shapeBytes == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN
+                || BoxShapeNative.containsPointScaled(shapeBytes, ev.getX(), ev.getY(), view.getWidth(), view.getHeight(), density);
+    }
+
+    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
-        private final ScrollSettleHelper settle = new ScrollSettleHelper(this);
+        private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
+        private byte[] borderShapeBytes;
+        private float borderShapeDensity = 1f;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setBorderShape(byte[] shapeBytes, float density) {
+            borderShapeBytes = shapeBytes; borderShapeDensity = Float.isFinite(density) && density > 0f ? density : 1f;
+        }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (!clipHelper.containsTouch(this, ev)) return false;
+            if (!clipHelper.containsTouch(this, ev) || !allowsBorderShapeTouch(this, borderShapeBytes, borderShapeDensity, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
         @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 
-    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget, ScrollSettleTarget {
+    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
-        private final ScrollSettleHelper settle = new ScrollSettleHelper(this);
+        private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
+        private byte[] borderShapeBytes;
+        private float borderShapeDensity = 1f;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
         @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+        @Override public void setBorderShape(byte[] shapeBytes, float density) {
+            borderShapeBytes = shapeBytes; borderShapeDensity = Float.isFinite(density) && density > 0f ? density : 1f;
+        }
         @Override public void setOnUserScrollSettled(Runnable onSettled) { settle.setListener(onSettled); }
         @Override public void cancelUserScrollSettle() { settle.cancel(); }
         @Override public void notifyUserScrollChanged() { settle.onUserScrollChanged(); }
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (!clipHelper.containsTouch(this, ev)) return false;
+            if (!clipHelper.containsTouch(this, ev) || !allowsBorderShapeTouch(this, borderShapeBytes, borderShapeDensity, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }

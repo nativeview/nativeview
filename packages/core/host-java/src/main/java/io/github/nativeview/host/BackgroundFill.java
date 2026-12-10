@@ -4,10 +4,11 @@ import io.github.nativeview.host.generated.NvTables;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
 
 /**
  * Shared pure-JVM wire codec and CSS Color 4 converter for {@code nv.res.background_fill}
- * {@code Solid} (tag {@code 0}) and {@code WideSolid} (tag {@code 3}), bit-identical to
+ * ({@code Solid}, {@code Linear}, {@code Radial}, and {@code WideSolid}), bit-identical to
  * {@code nativeview_tables::BackgroundFillRes} and {@code nativeview_tables::wide_color}.
  */
 public final class BackgroundFill {
@@ -17,6 +18,7 @@ public final class BackgroundFill {
     public static final int TAG_RADIAL = 2;
     public static final int TAG_WIDE_SOLID = 3;
 
+    private static final int MAX_STOPS = 4096;
     private static final int NEG_ZERO_BITS = 0x80000000;
 
     // Exact CSS Color 4 D65 matrices (matching packages/core/tables/src/wide_color/mod.rs).
@@ -71,8 +73,16 @@ public final class BackgroundFill {
     public final float g;
     public final float b;
     public final float a;
+    public final float angleDeg;
+    public final float centerX;
+    public final float centerY;
+    public final float radius;
+    private final float[] stopOffsets;
+    private final int[] stopRgbas;
 
-    private BackgroundFill(int tag, int solidRgba, ColorSpace colorSpace, float r, float g, float b, float a) {
+    private BackgroundFill(
+            int tag, int solidRgba, ColorSpace colorSpace, float r, float g, float b, float a,
+            float angleDeg, float centerX, float centerY, float radius, float[] stopOffsets, int[] stopRgbas) {
         this.tag = tag;
         this.solidRgba = solidRgba;
         this.colorSpace = colorSpace;
@@ -80,13 +90,20 @@ public final class BackgroundFill {
         this.g = g;
         this.b = b;
         this.a = a;
+        this.angleDeg = angleDeg;
+        this.centerX = centerX;
+        this.centerY = centerY;
+        this.radius = radius;
+        this.stopOffsets = stopOffsets;
+        this.stopRgbas = stopRgbas;
     }
 
     /** Constructs a {@code Solid} sRGB RGBA8888 background fill (tag {@code 0}). */
     public static BackgroundFill solid(int rgba) {
         return new BackgroundFill(
                 TAG_SOLID, rgba, ColorSpace.SRGB,
-                Rgba.r(rgba) / 255f, Rgba.g(rgba) / 255f, Rgba.b(rgba) / 255f, Rgba.a(rgba) / 255f);
+                Rgba.r(rgba) / 255f, Rgba.g(rgba) / 255f, Rgba.b(rgba) / 255f, Rgba.a(rgba) / 255f,
+                180f, 0.5f, 0.5f, 1f, null, null);
     }
 
     /** Constructs a canonical {@code WideSolid} fill (tag {@code 3}), canonicalizing {@code -0.0} to {@code +0.0}. */
@@ -97,26 +114,164 @@ public final class BackgroundFill {
         }
         return new BackgroundFill(
                 TAG_WIDE_SOLID, 0, space,
-                r == 0f ? 0f : r, g == 0f ? 0f : g, b == 0f ? 0f : b, a == 0f ? 0f : a);
+                r == 0f ? 0f : r, g == 0f ? 0f : g, b == 0f ? 0f : b, a == 0f ? 0f : a,
+                180f, 0.5f, 0.5f, 1f, null, null);
+    }
+
+    /** Constructs a {@code Linear} gradient fill (tag {@code 1}). */
+    public static BackgroundFill linear(float angleDeg, float[] offsets, int[] rgbas) {
+        if (!Float.isFinite(angleDeg) || offsets == null || rgbas == null || offsets.length != rgbas.length
+                || offsets.length > MAX_STOPS) {
+            throw new IllegalArgumentException("invalid linear gradient");
+        }
+        final float[] off = offsets.clone();
+        final int[] col = rgbas.clone();
+        normalizeStops(off, col);
+        return new BackgroundFill(TAG_LINEAR, 0, ColorSpace.SRGB, 0f, 0f, 0f, 0f, angleDeg, 0.5f, 0.5f, 1f, off, col);
+    }
+
+    /** Constructs a {@code Radial} gradient fill (tag {@code 2}). */
+    public static BackgroundFill radial(float centerX, float centerY, float radius, float[] offsets, int[] rgbas) {
+        if (!Float.isFinite(centerX) || !Float.isFinite(centerY) || !Float.isFinite(radius) || radius < 0f
+                || offsets == null || rgbas == null || offsets.length != rgbas.length || offsets.length > MAX_STOPS) {
+            throw new IllegalArgumentException("invalid radial gradient");
+        }
+        final float[] off = offsets.clone();
+        final int[] col = rgbas.clone();
+        normalizeStops(off, col);
+        return new BackgroundFill(TAG_RADIAL, 0, ColorSpace.SRGB, 0f, 0f, 0f, 0f, 180f, centerX, centerY, radius, off, col);
     }
 
     public boolean isSolid() { return tag == TAG_SOLID; }
+    public boolean isLinear() { return tag == TAG_LINEAR; }
+    public boolean isRadial() { return tag == TAG_RADIAL; }
+    public boolean isGradient() { return tag == TAG_LINEAR || tag == TAG_RADIAL; }
     public boolean isWideSolid() { return tag == TAG_WIDE_SOLID; }
-    public boolean hasVisibleAlpha() { return tag == TAG_SOLID ? Rgba.a(solidRgba) != 0 : a > 0f; }
+    public int stopCount() { return stopOffsets == null ? 0 : stopOffsets.length; }
+    public float stopOffset(int index) { return stopOffsets[index]; }
+    public int stopRgba(int index) { return stopRgbas[index]; }
+
+    public float[] stopOffsetsCopy() {
+        return stopOffsets == null ? new float[0] : stopOffsets.clone();
+    }
+
+    public int[] stopArgbsCopy() {
+        if (stopRgbas == null) return new int[0];
+        final int[] out = new int[stopRgbas.length];
+        for (int i = 0; i < stopRgbas.length; i++) out[i] = Rgba.toArgb(stopRgbas[i]);
+        return out;
+    }
+
+    public boolean hasVisibleAlpha() {
+        if (tag == TAG_SOLID) return Rgba.a(solidRgba) != 0;
+        if (tag == TAG_WIDE_SOLID) return a > 0f;
+        if (stopRgbas == null || stopRgbas.length == 0) return false;
+        for (int c : stopRgbas) if (Rgba.a(c) != 0) return true;
+        return false;
+    }
+
+    /** CSS Images 3/4 linear gradient line endpoints {@code [x0, y0, x1, y1]} for {@code (x, y, w, h)}. */
+    public void linearEndpoints(float x, float y, float width, float height, float[] out4) {
+        final double rad = (Float.isFinite(angleDeg) ? angleDeg : 180.0) * Math.PI / 180.0;
+        final double sinA = Math.sin(rad);
+        final double cosA = Math.cos(rad);
+        final double ux = sinA;
+        final double uy = -cosA;
+        final double w = Math.max(0.0, width);
+        final double h = Math.max(0.0, height);
+        final double half = 0.5 * (Math.abs(w * sinA) + Math.abs(h * cosA));
+        final double cx = x + w * 0.5;
+        final double cy = y + h * 0.5;
+        out4[0] = (float) (cx - ux * half);
+        out4[1] = (float) (cy - uy * half);
+        out4[2] = (float) (cx + ux * half);
+        out4[3] = (float) (cy + uy * half);
+    }
+
+    /** Radial gradient geometry {@code [cx, cy, rx, ry]} for {@code (x, y, w, h)}. */
+    public void radialGeometry(float x, float y, float width, float height, float[] out4) {
+        final float w = Math.max(0f, width);
+        final float h = Math.max(0f, height);
+        final float r = Float.isFinite(radius) ? Math.max(0f, radius) : 1f;
+        out4[0] = x + (Float.isFinite(centerX) ? centerX : 0.5f) * w;
+        out4[1] = y + (Float.isFinite(centerY) ? centerY : 0.5f) * h;
+        out4[2] = r * w * 0.5f;
+        out4[3] = r * h * 0.5f;
+    }
+
+    private static void normalizeStops(float[] off, int[] col) {
+        final int n = off.length;
+        boolean sorted = true;
+        float prev = 0f;
+        for (int i = 0; i < n; i++) {
+            final float o = Float.isFinite(off[i]) ? Math.max(0f, Math.min(1f, off[i])) : 0f;
+            off[i] = o;
+            if (o < prev) sorted = false;
+            prev = o;
+        }
+        if (sorted) return;
+        // Stable insertion sort preserves duplicate stop ordering.
+        for (int i = 1; i < n; i++) {
+            final float ko = off[i];
+            final int kc = col[i];
+            int j = i - 1;
+            while (j >= 0 && off[j] > ko) {
+                off[j + 1] = off[j];
+                col[j + 1] = col[j];
+                j--;
+            }
+            off[j + 1] = ko;
+            col[j + 1] = kc;
+        }
+    }
 
     /**
-     * Strictly decodes {@code Solid} (tag {@code 0}) or {@code WideSolid} (tag {@code 3}) from
-     * {@code nv.res.background_fill} little-endian words; returns {@code null} if malformed or
-     * another fill variant.
+     * Strictly decodes {@code nv.res.background_fill} little-endian words ({@code Solid},
+     * {@code Linear}, {@code Radial}, or {@code WideSolid}); returns {@code null} if malformed.
      */
     public static BackgroundFill decode(ByteBuffer raw) {
         if (raw == null) return null;
         final ByteBuffer buf = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int rem = buf.remaining();
-        if ((rem & 3) != 0 || rem < 4) return null;
+        if ((rem & 3) != 0 || rem < 8) return null;
         final int tag = buf.getInt();
         if (tag == TAG_SOLID) {
             return rem == 8 ? solid(buf.getInt()) : null;
+        }
+        if (tag == TAG_LINEAR) {
+            if (rem < 12) return null;
+            final float angle = buf.getFloat();
+            final int count = buf.getInt();
+            if (!Float.isFinite(angle) || count < 0 || count > MAX_STOPS || rem != (3 + count * 2) * 4) return null;
+            final float[] off = new float[count];
+            final int[] col = new int[count];
+            for (int i = 0; i < count; i++) {
+                final float o = buf.getFloat();
+                if (!Float.isFinite(o)) return null;
+                off[i] = o;
+                col[i] = buf.getInt();
+            }
+            normalizeStops(off, col);
+            return new BackgroundFill(TAG_LINEAR, 0, ColorSpace.SRGB, 0f, 0f, 0f, 0f, angle, 0.5f, 0.5f, 1f, off, col);
+        }
+        if (tag == TAG_RADIAL) {
+            if (rem < 20) return null;
+            final float cx = buf.getFloat();
+            final float cy = buf.getFloat();
+            final float rad = buf.getFloat();
+            final int count = buf.getInt();
+            if (!Float.isFinite(cx) || !Float.isFinite(cy) || !Float.isFinite(rad) || rad < 0f
+                    || count < 0 || count > MAX_STOPS || rem != (5 + count * 2) * 4) return null;
+            final float[] off = new float[count];
+            final int[] col = new int[count];
+            for (int i = 0; i < count; i++) {
+                final float o = buf.getFloat();
+                if (!Float.isFinite(o)) return null;
+                off[i] = o;
+                col[i] = buf.getInt();
+            }
+            normalizeStops(off, col);
+            return new BackgroundFill(TAG_RADIAL, 0, ColorSpace.SRGB, 0f, 0f, 0f, 0f, 180f, cx, cy, rad, off, col);
         }
         if (tag == TAG_WIDE_SOLID) {
             if (rem != 24) return null;
@@ -137,7 +292,7 @@ public final class BackgroundFill {
                     || !Float.isFinite(af) || af < 0f || af > 1f) {
                 return null;
             }
-            return new BackgroundFill(TAG_WIDE_SOLID, 0, cs, rf, gf, bf, af);
+            return new BackgroundFill(TAG_WIDE_SOLID, 0, cs, rf, gf, bf, af, 180f, 0.5f, 0.5f, 1f, null, null);
         }
         return null;
     }
@@ -147,6 +302,20 @@ public final class BackgroundFill {
         if (tag == TAG_SOLID) {
             final ByteBuffer buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
             buf.putInt(TAG_SOLID).putInt(solidRgba);
+            return buf.array();
+        }
+        if (tag == TAG_LINEAR) {
+            final int n = stopCount();
+            final ByteBuffer buf = ByteBuffer.allocate((3 + n * 2) * 4).order(ByteOrder.LITTLE_ENDIAN);
+            buf.putInt(TAG_LINEAR).putFloat(angleDeg).putInt(n);
+            for (int i = 0; i < n; i++) buf.putFloat(stopOffsets[i]).putInt(stopRgbas[i]);
+            return buf.array();
+        }
+        if (tag == TAG_RADIAL) {
+            final int n = stopCount();
+            final ByteBuffer buf = ByteBuffer.allocate((5 + n * 2) * 4).order(ByteOrder.LITTLE_ENDIAN);
+            buf.putInt(TAG_RADIAL).putFloat(centerX).putFloat(centerY).putFloat(radius).putInt(n);
+            for (int i = 0; i < n; i++) buf.putFloat(stopOffsets[i]).putInt(stopRgbas[i]);
             return buf.array();
         }
         final ByteBuffer buf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
@@ -291,6 +460,18 @@ public final class BackgroundFill {
         final BackgroundFill that = (BackgroundFill) o;
         if (tag != that.tag) return false;
         if (tag == TAG_SOLID) return solidRgba == that.solidRgba;
+        if (tag == TAG_LINEAR) {
+            return Float.floatToRawIntBits(angleDeg) == Float.floatToRawIntBits(that.angleDeg)
+                    && Arrays.equals(stopOffsets, that.stopOffsets)
+                    && Arrays.equals(stopRgbas, that.stopRgbas);
+        }
+        if (tag == TAG_RADIAL) {
+            return Float.floatToRawIntBits(centerX) == Float.floatToRawIntBits(that.centerX)
+                    && Float.floatToRawIntBits(centerY) == Float.floatToRawIntBits(that.centerY)
+                    && Float.floatToRawIntBits(radius) == Float.floatToRawIntBits(that.radius)
+                    && Arrays.equals(stopOffsets, that.stopOffsets)
+                    && Arrays.equals(stopRgbas, that.stopRgbas);
+        }
         return colorSpace == that.colorSpace
                 && Float.floatToRawIntBits(r) == Float.floatToRawIntBits(that.r)
                 && Float.floatToRawIntBits(g) == Float.floatToRawIntBits(that.g)
@@ -301,6 +482,18 @@ public final class BackgroundFill {
     @Override
     public int hashCode() {
         if (tag == TAG_SOLID) return 31 * tag + solidRgba;
+        if (tag == TAG_LINEAR) {
+            int h = 31 * tag + Float.floatToRawIntBits(angleDeg);
+            h = 31 * h + Arrays.hashCode(stopOffsets);
+            return 31 * h + Arrays.hashCode(stopRgbas);
+        }
+        if (tag == TAG_RADIAL) {
+            int h = 31 * tag + Float.floatToRawIntBits(centerX);
+            h = 31 * h + Float.floatToRawIntBits(centerY);
+            h = 31 * h + Float.floatToRawIntBits(radius);
+            h = 31 * h + Arrays.hashCode(stopOffsets);
+            return 31 * h + Arrays.hashCode(stopRgbas);
+        }
         int h = tag;
         h = 31 * h + colorSpace.id;
         h = 31 * h + Float.floatToRawIntBits(r);

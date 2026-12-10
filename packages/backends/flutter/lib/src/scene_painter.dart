@@ -136,6 +136,7 @@ final class NvScenePainter {
   late NvPaintContext _ctx;
   bool _painting = false;
   NvSceneResources? _resources;
+  NvBoxShapeResolver? _boxShapes;
   String? _defaultFontFamily;
   Set<int>? _suppressedNodes, _chromeOwnedNodes;
   TableReader? _typo, _textTable, _transform;
@@ -162,18 +163,18 @@ final class NvScenePainter {
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NvSceneTree tree, Offset origin,
-          {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) =>
-      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes, chromeOwnedNodes, devicePixelRatio);
+          {NvSceneResources? resources, NvBoxShapeResolver? boxShapes, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) =>
+      _runPaint(canvas, null, tree, origin, resources, boxShapes, defaultFontFamily, suppressedNodes, chromeOwnedNodes, devicePixelRatio);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
   /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NvSceneTree tree, Offset origin,
-      {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) {
+      {NvSceneResources? resources, NvBoxShapeResolver? boxShapes, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio = 1.0}) {
     final s = tree.s;
     _ensureSlots(s);
     final active = _layerDispatch.hasAnyLiveRows(s);
-    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily,
+    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, boxShapes, defaultFontFamily,
         suppressedNodes, chromeOwnedNodes, devicePixelRatio);
   }
 
@@ -184,7 +185,7 @@ final class NvScenePainter {
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NvSceneTree tree, Offset origin,
-      NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio) {
+      NvSceneResources? resources, NvBoxShapeResolver? boxShapes, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes, double devicePixelRatio) {
     final root = tree.root;
     if (root < 0 || _painting) return;
     final saveCount = canvas?.getSaveCount();
@@ -192,7 +193,7 @@ final class NvScenePainter {
     try {
       final s = tree.s;
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
-      _resources = resources; _defaultFontFamily = defaultFontFamily;
+      _resources = resources; _boxShapes = boxShapes ?? tree.boxShapes; _defaultFontFamily = defaultFontFamily;
       _suppressedNodes = suppressedNodes; _chromeOwnedNodes = chromeOwnedNodes;
       _ctx = NvPaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily, devicePixelRatio: devicePixelRatio);
       tree.walk(_walk);
@@ -221,7 +222,7 @@ final class NvScenePainter {
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
       _rawCanvas = _paintingContext = null; _typo = _textTable = _transform = null;
-      _resources = null; _defaultFontFamily = null; _suppressedNodes = _chromeOwnedNodes = null; _painting = false;
+      _resources = null; _boxShapes = null; _defaultFontFamily = null; _suppressedNodes = _chromeOwnedNodes = null; _painting = false;
     }
   }
 
@@ -254,31 +255,43 @@ final class NvScenePainter {
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);
     final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
-    final continuous = vr >= 0 && v!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous && radius > 0.0;
+    final borderShapeBytes = vr >= 0 ? _borderShapeBytes(v!, vr) : null;
+    final borderShapePath = (borderShapeBytes != null && _boxShapes != null && rect.width > 0 && rect.height > 0)
+        ? nvBoxShapePath(_boxShapes, borderShapeBytes, rect) : null;
+    final continuous = borderShapePath == null && vr >= 0 && v!.enumValue(vr, VisualTable.cornerCurve) == NvCornerCurve.continuous && radius > 0.0;
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    final continuousPath = continuous ? nvBoxPath(rect, radius, true) : null;
+    final shapePath = borderShapePath ?? (continuous ? nvBoxPath(rect, radius, true) : null);
     final clipShape = vr >= 0 ? _clipPath(v!, vr) : null;
     final clipShapePath = (clipShape != null && clipShape.isActive && rect.width > 0 && rect.height > 0)
         ? nvClipShapePath(rect, clipShape) : null;
     final style = inherited.resolve(s, _typo, index);
 
+    Path? innerShapePath;
+    Path? resolveInnerShapePath() {
+      if (borderShapePath == null || borderShapeBytes == null) return shapePath;
+      if (innerShapePath != null) return innerShapePath;
+      final bw = v!.f32(vr, VisualTable.borderWidth);
+      return innerShapePath = (bw.isFinite && bw > 0.0)
+          ? (nvBoxShapePath(_boxShapes, borderShapeBytes, rect, insetPx: bw) ?? borderShapePath)
+          : borderShapePath;
+    }
+
     void paintContent() {
       if (!hidden && rect.width > 0 && rect.height > 0) {
         final shadows = vr >= 0 ? _boxShadows(v!, vr) : null;
         if (shadows != null) {
-          _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows);
+          _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows,
+              shapePath: borderShapePath, shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
-        if (vr >= 0 && !skipBoxChrome) {
-          _paintBackground(v!, vr, rect, rrect, continuousPath);
-        }
+        if (vr >= 0 && !skipBoxChrome) _paintBackground(v!, vr, rect, rrect, shapePath);
         if (shadows != null) {
-          _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows);
+          _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows,
+              innerShapePath: borderShapePath != null ? resolveInnerShapePath() : null,
+              shapeBytes: borderShapeBytes, boxShapes: _boxShapes);
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0 && !skipBoxChrome) {
-          _boxBorder(v!, vr, rect, radius, continuous);
-        }
+        if (vr >= 0 && !skipBoxChrome) _boxBorder(v!, vr, rect, radius, continuous, borderShapePath);
       }
       final kids = t.paintOrder(index);
       if (kids.isNotEmpty) {
@@ -352,14 +365,16 @@ final class NvScenePainter {
         if (!t.clipsChildren(index)) {
           paintKidsWithFade();
         } else if (_paintingContext case final pc?) {
-          if (continuousPath != null) {
-            pc.pushClipPath(true, Offset.zero, rect, continuousPath, (c, _) => _withContext(c, paintKidsWithFade));
+          final childClip = resolveInnerShapePath();
+          if (childClip != null) {
+            pc.pushClipPath(true, Offset.zero, rect, childClip, (c, _) => _withContext(c, paintKidsWithFade));
           } else {
             pc.pushClipRRect(true, Offset.zero, rect, rrect, (c, _) => _withContext(c, paintKidsWithFade));
           }
         } else {
+          final childClip = resolveInnerShapePath();
           _canvas.save();
-          if (continuousPath != null) { _canvas.clipPath(continuousPath); } else { _canvas.clipRRect(rrect); }
+          if (childClip != null) { _canvas.clipPath(childClip); } else { _canvas.clipRRect(rrect); }
           paintKidsWithFade();
           _canvas.restore();
         }
@@ -367,7 +382,7 @@ final class NvScenePainter {
       // Paint CSS outline after children (and outside child clip) so inset outlines remain
       // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
       if (!hidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
-        _boxOutline(v!, vr, rect, radius, continuous);
+        _boxOutline(v!, vr, rect, radius, continuous, borderShapeBytes);
       }
     }
 
@@ -420,6 +435,15 @@ final class NvScenePainter {
     return bytes == null ? null : NvClipShapeView.tryDecode(bytes);
   }
 
+  Uint8List? _borderShapeBytes(TableReader v, int row) {
+    final res = _resources;
+    if (res == null) return null;
+    final id = v.resource(row, VisualTable.borderShape);
+    if (id == 0) return null;
+    final bytes = res.payload(id, expectedKind: VisualTable.borderShapeResourceKind);
+    return bytes != null && nvBoxShapeBytesActive(bytes) ? bytes : null;
+  }
+
   void _paintBackground(TableReader v, int row, Rect rect, RRect rrect, Path? continuousPath) {
     final fillId = v.resource(row, VisualTable.backgroundFill);
     if (fillId != 0 && _resources != null) {
@@ -437,44 +461,25 @@ final class NvScenePainter {
     }
   }
 
-  void _boxBorder(TableReader v, int row, Rect rect, double radius, bool continuous) {
+  void _boxBorder(TableReader v, int row, Rect rect, double radius, bool continuous, Path? borderShapePath) {
     final bw = v.f32(row, VisualTable.borderWidth), bc = v.color(row, VisualTable.borderColor).packed;
     if (bw > 0 && (bc >>> 24) != 0) {
+      if (borderShapePath != null) { _effects.paintBorderShapeInnerBorder(_canvas, borderShapePath, _border, bw, bc); return; }
       final inset = rect.width > bw && rect.height > bw ? bw / 2 : 0.0;
       final r = math.max(0.0, radius - inset);
-      final paint = _border..strokeWidth = bw..color = nvColor(bc);
+      final paint = _border..strokeWidth = bw..strokeJoin = StrokeJoin.miter..strokeCap = StrokeCap.butt..color = nvColor(bc);
       if (continuous && r > 0.0) { _canvas.drawPath(nvBoxPath(rect.deflate(inset), r, true), paint); }
       else { _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(r)), paint); }
     }
   }
 
-  void _boxOutline(TableReader v, int row, Rect rect, double radius, bool continuous) {
-    final ow = v.f32(row, VisualTable.outlineWidth), oc = v.color(row, VisualTable.outlineColor).packed;
-    if (!rect.left.isFinite || !rect.top.isFinite || !rect.width.isFinite || !rect.height.isFinite ||
-        rect.width <= 0 || rect.height <= 0 || !ow.isFinite || ow <= 0 || (oc >>> 24) == 0) {
-      return;
-    }
-    final rawOff = v.f32(row, VisualTable.outlineOffset);
-    final off = rawOff.isFinite ? rawOff : 0.0;
-    final outset = off + ow;
-    final mid = off + ow * 0.5;
-    final ox = rect.left - mid;
-    final oy = rect.top - mid;
-    final sw = rect.width + 2.0 * mid;
-    final sh = rect.height + 2.0 * mid;
-    if (!outset.isFinite || !(rect.left - outset).isFinite || !(rect.top - outset).isFinite ||
-        !(rect.width + 2.0 * outset).isFinite || !(rect.height + 2.0 * outset).isFinite ||
-        !mid.isFinite || !ox.isFinite || !oy.isFinite || !sw.isFinite || !sh.isFinite || sw <= 0 || sh <= 0) {
-      return;
-    }
-    final br = radius.isFinite && radius > 0.0 ? math.min(radius, math.min(rect.width, rect.height) * 0.5) : 0.0;
-    final oRad = br > 0.0 ? math.min(math.max(0.0, br + mid), math.min(sw, sh) * 0.5) : 0.0;
-    if (!oRad.isFinite) return;
-    final oRect = Rect.fromLTWH(ox, oy, sw, sh);
-    final paint = _outline..strokeWidth = ow..color = nvColor(oc);
-    if (continuous && oRad > 0.0) { _canvas.drawPath(nvBoxPath(oRect, oRad, true), paint); }
-    else { _canvas.drawRRect(RRect.fromRectAndRadius(oRect, Radius.circular(oRad)), paint); }
-  }
+  void _boxOutline(TableReader v, int row, Rect rect, double radius, bool continuous, Uint8List? borderShapeBytes) =>
+      _effects.paintBoxOutline(
+        _canvas, rect, radius, continuous, _outline,
+        v.f32(row, VisualTable.outlineWidth), v.f32(row, VisualTable.outlineOffset),
+        v.color(row, VisualTable.outlineColor).packed,
+        borderShapeBytes: borderShapeBytes, boxShapes: _boxShapes,
+      );
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {
     final s = _tree.s;

@@ -1,0 +1,159 @@
+// JNI bridge for the single-source `nv_box_shape_resolve` / `nv_box_shape_contains_point` C ABI
+// exported by `libnv_runtime` (`packages/core/runtime/src/box_shape_c_api.rs`).
+#include <jni.h>
+
+#include <nv/host/box_shape.hpp>
+
+#include <algorithm>
+#include <climits>
+#include <cstdint>
+#include <vector>
+
+namespace {
+
+constexpr uint32_t kMaxShapeBytes = 65536u * 4u;
+constexpr uint32_t kStackShapeBytes = 256u;
+constexpr uint32_t kStackVerbs = 128u;
+constexpr uint32_t kStackCoords = 512u;
+constexpr uint32_t kMaxOutVerbs = 1u << 20;
+constexpr uint32_t kMaxOutCoords = 1u << 22;
+
+bool write_counts(JNIEnv* env, jintArray out_counts, uint32_t verbs, uint32_t coords) noexcept {
+  if (out_counts == nullptr || env->GetArrayLength(out_counts) < 2) return false;
+  if (verbs > static_cast<uint32_t>(INT_MAX) || coords > static_cast<uint32_t>(INT_MAX)) return false;
+  const jint pair[2] = {static_cast<jint>(verbs), static_cast<jint>(coords)};
+  env->SetIntArrayRegion(out_counts, 0, 2, pair);
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return false;
+  }
+  return true;
+}
+
+bool read_shape_bytes(JNIEnv* env, jbyteArray arr, uint8_t* stack_buf, std::vector<uint8_t>& heap_buf,
+                      const uint8_t*& out_ptr, uint32_t& out_len) noexcept {
+  if (arr == nullptr) return false;
+  const jsize len = env->GetArrayLength(arr);
+  if (len <= 0 || static_cast<uint32_t>(len) > kMaxShapeBytes) return false;
+  const uint32_t ulen = static_cast<uint32_t>(len);
+  uint8_t* dst = stack_buf;
+  if (ulen > kStackShapeBytes) {
+    heap_buf.resize(ulen);
+    dst = heap_buf.data();
+  }
+  env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(dst));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return false;
+  }
+  out_ptr = dst;
+  out_len = ulen;
+  return true;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_BoxShapeNative_resolveBoxShape(
+    JNIEnv* env, jclass, jbyteArray shape_bytes, jfloat x, jfloat y, jfloat w, jfloat h, jfloat inset_px,
+    jbyteArray out_verbs, jfloatArray out_coords, jintArray out_counts) {
+  if (out_counts == nullptr || env->GetArrayLength(out_counts) < 2) return 0;
+
+  uint8_t stack_shape[kStackShapeBytes];
+  std::vector<uint8_t> heap_shape;
+  const uint8_t* bytes_ptr = nullptr;
+  uint32_t bytes_len = 0u;
+  if (!read_shape_bytes(env, shape_bytes, stack_shape, heap_shape, bytes_ptr, bytes_len)) {
+    write_counts(env, out_counts, 0u, 0u);
+    return 0;
+  }
+
+  const jsize verb_cap_raw = out_verbs != nullptr ? env->GetArrayLength(out_verbs) : 0;
+  const jsize coord_cap_raw = out_coords != nullptr ? env->GetArrayLength(out_coords) : 0;
+  const uint32_t verb_cap = verb_cap_raw > 0 ? static_cast<uint32_t>(verb_cap_raw) : 0u;
+  const uint32_t coord_cap = coord_cap_raw > 0 ? static_cast<uint32_t>(coord_cap_raw) : 0u;
+
+  uint8_t stack_verbs[kStackVerbs];
+  float stack_coords[kStackCoords];
+  const uint32_t first_v_cap = std::min(verb_cap, kStackVerbs);
+  const uint32_t first_c_cap = std::min(coord_cap, kStackCoords);
+  uint32_t verb_count = 0u;
+  uint32_t coord_count = 0u;
+
+  const uint8_t status = nv_box_shape_resolve(
+      bytes_ptr, bytes_len, x, y, w, h, inset_px, first_v_cap > 0u ? stack_verbs : nullptr, first_v_cap,
+      first_c_cap > 0u ? stack_coords : nullptr, first_c_cap, &verb_count, &coord_count);
+  if (status == 0u) {
+    write_counts(env, out_counts, 0u, 0u);
+    return 0;
+  }
+
+  if (status == 1u) {
+    if (verb_count > 0u && out_verbs != nullptr) {
+      env->SetByteArrayRegion(out_verbs, 0, static_cast<jsize>(verb_count),
+                              reinterpret_cast<const jbyte*>(stack_verbs));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return 0;
+      }
+    }
+    if (coord_count > 0u && out_coords != nullptr) {
+      env->SetFloatArrayRegion(out_coords, 0, static_cast<jsize>(coord_count), stack_coords);
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return 0;
+      }
+    }
+    return write_counts(env, out_counts, verb_count, coord_count) ? 1 : 0;
+  }
+
+  // `status == 2`: truncated against stack buffers. If the caller's Java arrays are already large
+  // enough, resolve once more into exact-sized heap buffers so the caller avoids an extra JNI hop.
+  if (out_verbs != nullptr && out_coords != nullptr && verb_count <= verb_cap && coord_count <= coord_cap &&
+      verb_count <= kMaxOutVerbs && coord_count <= kMaxOutCoords) {
+    std::vector<uint8_t> verbs(verb_count);
+    std::vector<float> coords(coord_count);
+    uint32_t final_v = 0u;
+    uint32_t final_c = 0u;
+    const uint8_t retry = nv_box_shape_resolve(
+        bytes_ptr, bytes_len, x, y, w, h, inset_px, verbs.empty() ? nullptr : verbs.data(), verb_count,
+        coords.empty() ? nullptr : coords.data(), coord_count, &final_v, &final_c);
+    if (retry != 1u) {
+      write_counts(env, out_counts, final_v, final_c);
+      return static_cast<jint>(retry);
+    }
+    if (final_v > 0u) {
+      env->SetByteArrayRegion(out_verbs, 0, static_cast<jsize>(final_v),
+                              reinterpret_cast<const jbyte*>(verbs.data()));
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return 0;
+      }
+    }
+    if (final_c > 0u) {
+      env->SetFloatArrayRegion(out_coords, 0, static_cast<jsize>(final_c), coords.data());
+      if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return 0;
+      }
+    }
+    return write_counts(env, out_counts, final_v, final_c) ? 1 : 0;
+  }
+
+  return write_counts(env, out_counts, verb_count, coord_count) ? 2 : 0;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_nativeview_host_BoxShapeNative_boxShapeContainsPoint(
+    JNIEnv* env, jclass, jbyteArray shape_bytes, jfloat px, jfloat py, jfloat w, jfloat h) {
+  uint8_t stack_shape[kStackShapeBytes];
+  std::vector<uint8_t> heap_shape;
+  const uint8_t* bytes_ptr = nullptr;
+  uint32_t bytes_len = 0u;
+  if (!read_shape_bytes(env, shape_bytes, stack_shape, heap_shape, bytes_ptr, bytes_len)) {
+    return JNI_FALSE;
+  }
+  return nv_box_shape_contains_point(bytes_ptr, bytes_len, px, py, w, h) != 0u ? JNI_TRUE : JNI_FALSE;
+}
+
+}  // extern "C"

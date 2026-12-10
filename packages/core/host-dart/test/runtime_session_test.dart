@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
+import 'src/box_shape_ffi_suite.dart';
 import 'src/check.dart';
 import 'src/leaf_measure_ffi_suite.dart';
 import 'src/paragraph_measure_ffi_suite.dart';
@@ -553,6 +554,7 @@ void main() {
   _fixtureAppEvents(c, api);
   runLeafMeasureFfi(c, api, kitchenSinkPath);
   runParagraphMeasureFfi(c, api, kitchenSinkPath);
+  runBoxShapeFfi(c, api, session);
 
   session.setViewport(800, 600, 1);
   session.tick(1 / 60);

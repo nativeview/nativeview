@@ -97,6 +97,20 @@ Path nvBoxPath(Rect rect, double radius, bool continuous) {
   return p;
 }
 
+/// Builds a [Path] from flat `nv.res.box_shape` bytes via the single-source [NvBoxShapeResolver],
+/// or returns `null` when inactive/invalid or empty.
+Path? nvBoxShapePath(NvBoxShapeResolver? resolver, Uint8List bytes, Rect rect, {double insetPx = 0.0}) {
+  if (resolver == null || !nvBoxShapeBytesActive(bytes) || !(rect.width > 0.0) || !(rect.height > 0.0)) {
+    return null;
+  }
+  final p = Path()..fillType = PathFillType.evenOdd;
+  final ok = resolver.resolve(
+    bytes, rect.left, rect.top, rect.width, rect.height, insetPx,
+    moveTo: p.moveTo, lineTo: p.lineTo, cubicTo: p.cubicTo, close: p.close,
+  );
+  return ok ? p : null;
+}
+
 /// Builds a [Path] for decoded [NvClipShapeView] inside [rect].
 Path nvClipShapePath(Rect rect, NvClipShapeView s) {
   final p = Path();
@@ -168,7 +182,47 @@ final class NvSceneEffectsPainter {
     _fadeMask.shader = null;
   }
 
-  void paintOuterShadows(Canvas canvas, Rect rect, RRect rrect, double radius, NvBoxShadowsView shadows) {
+  void paintOuterShadows(
+    Canvas canvas,
+    Rect rect,
+    RRect rrect,
+    double radius,
+    NvBoxShadowsView shadows, {
+    Path? shapePath,
+    Uint8List? shapeBytes,
+    NvBoxShapeResolver? boxShapes,
+  }) {
+    if (shapePath != null && shapeBytes != null && boxShapes != null) {
+      for (var i = shadows.length - 1; i >= 0; i--) {
+        if (shadows.inset(i)) continue;
+        final rgba = shadows.color(i);
+        if ((rgba >>> 24) == 0) continue;
+        final blur = shadows.blurRadius(i);
+        final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
+        final shadowPath = nvBoxShapePath(
+          boxShapes,
+          shapeBytes,
+          rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
+          insetPx: -shadows.spreadRadius(i),
+        );
+        if (shadowPath == null) continue;
+        final reach = sigma * 3.0 + 2.0;
+        final outerClip = shadowPath.getBounds().inflate(reach).expandToInclude(rect);
+        final outside = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(outerClip)
+          ..addPath(shapePath, Offset.zero);
+        canvas.save();
+        canvas.clipPath(outside);
+        _shadow
+          ..color = nvColor(rgba)
+          ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
+        canvas.drawPath(shadowPath, _shadow);
+        _shadow.maskFilter = null;
+        canvas.restore();
+      }
+      return;
+    }
     for (var i = shadows.length - 1; i >= 0; i--) {
       if (shadows.inset(i)) continue;
       final rgba = shadows.color(i);
@@ -274,8 +328,54 @@ final class NvSceneEffectsPainter {
     }
   }
 
-  void paintInsetShadows(Canvas canvas, Rect rect, double radius, double borderWidth, NvBoxShadowsView shadows) {
+  void paintInsetShadows(
+    Canvas canvas,
+    Rect rect,
+    double radius,
+    double borderWidth,
+    NvBoxShadowsView shadows, {
+    Path? innerShapePath,
+    Uint8List? shapeBytes,
+    NvBoxShapeResolver? boxShapes,
+  }) {
     final bw = borderWidth.isFinite ? math.max(0.0, borderWidth) : 0.0;
+    if (innerShapePath != null && shapeBytes != null && boxShapes != null) {
+      for (var i = shadows.length - 1; i >= 0; i--) {
+        if (!shadows.inset(i)) continue;
+        final rgba = shadows.color(i);
+        if ((rgba >>> 24) == 0) continue;
+        final blur = shadows.blurRadius(i);
+        final sigma = blur > 0.5 ? blur * nvBoxShadowSigmaPerBlur : 0.0;
+        final holePath = nvBoxShapePath(
+          boxShapes,
+          shapeBytes,
+          rect.shift(Offset(shadows.offsetX(i), shadows.offsetY(i))),
+          insetPx: bw + shadows.spreadRadius(i),
+        );
+        canvas.save();
+        canvas.clipPath(innerShapePath);
+        if (holePath == null) {
+          _shadow
+            ..color = nvColor(rgba)
+            ..maskFilter = null;
+          canvas.drawPath(innerShapePath, _shadow);
+        } else {
+          final outset = sigma * 4.0 + 4.0;
+          final outerRect = rect.expandToInclude(holePath.getBounds()).inflate(outset);
+          final ring = Path()
+            ..fillType = PathFillType.evenOdd
+            ..addRect(outerRect)
+            ..addPath(holePath, Offset.zero);
+          _shadow
+            ..color = nvColor(rgba)
+            ..maskFilter = sigma > 0 ? MaskFilter.blur(BlurStyle.normal, sigma) : null;
+          canvas.drawPath(ring, _shadow);
+          _shadow.maskFilter = null;
+        }
+        canvas.restore();
+      }
+      return;
+    }
     final innerW = rect.width - 2.0 * bw, innerH = rect.height - 2.0 * bw;
     if (innerW <= 0 || innerH <= 0) return;
     final innerRect = Rect.fromLTWH(rect.left + bw, rect.top + bw, innerW, innerH);
@@ -338,5 +438,68 @@ final class NvSceneEffectsPainter {
       _shadow.maskFilter = null;
       canvas.restore();
     }
+  }
+
+  /// Concave-safe inner border: clip to [outerPath] and stroke at `2 * borderWidth` with round join.
+  void paintBorderShapeInnerBorder(Canvas canvas, Path outerPath, Paint borderPaint, double bw, int bc) {
+    if (!bw.isFinite || bw <= 0.0 || (bc >>> 24) == 0) return;
+    canvas.save();
+    canvas.clipPath(outerPath);
+    borderPaint
+      ..strokeWidth = bw * 2.0
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = nvColor(bc);
+    canvas.drawPath(outerPath, borderPaint);
+    canvas.restore();
+  }
+
+  /// Concentric focus outline around a box (either `Visual::border_shape` or rounded-rect).
+  void paintBoxOutline(
+    Canvas canvas,
+    Rect rect,
+    double radius,
+    bool continuous,
+    Paint outlinePaint,
+    double ow,
+    double rawOff,
+    int oc, {
+    Uint8List? borderShapeBytes,
+    NvBoxShapeResolver? boxShapes,
+  }) {
+    if (!rect.left.isFinite || !rect.top.isFinite || !rect.width.isFinite || !rect.height.isFinite ||
+        rect.width <= 0 || rect.height <= 0 || !ow.isFinite || ow <= 0 || (oc >>> 24) == 0) {
+      return;
+    }
+    final off = rawOff.isFinite ? rawOff : 0.0;
+    final mid = off + ow * 0.5;
+    if (borderShapeBytes != null && boxShapes != null) {
+      final path = nvBoxShapePath(boxShapes, borderShapeBytes, rect, insetPx: -mid);
+      if (path == null) return;
+      outlinePaint
+        ..strokeWidth = ow
+        ..strokeJoin = StrokeJoin.round
+        ..color = nvColor(oc);
+      canvas.drawPath(path, outlinePaint);
+      return;
+    }
+    final outset = off + ow;
+    final ox = rect.left - mid, oy = rect.top - mid;
+    final sw = rect.width + 2.0 * mid, sh = rect.height + 2.0 * mid;
+    if (!outset.isFinite || !(rect.left - outset).isFinite || !(rect.top - outset).isFinite ||
+        !(rect.width + 2.0 * outset).isFinite || !(rect.height + 2.0 * outset).isFinite ||
+        !mid.isFinite || !ox.isFinite || !oy.isFinite || !sw.isFinite || !sh.isFinite || sw <= 0 || sh <= 0) {
+      return;
+    }
+    final br = radius.isFinite && radius > 0.0 ? math.min(radius, math.min(rect.width, rect.height) * 0.5) : 0.0;
+    final oRad = br > 0.0 ? math.min(math.max(0.0, br + mid), math.min(sw, sh) * 0.5) : 0.0;
+    if (!oRad.isFinite) return;
+    final oRect = Rect.fromLTWH(ox, oy, sw, sh);
+    outlinePaint
+      ..strokeWidth = ow
+      ..strokeJoin = StrokeJoin.miter
+      ..color = nvColor(oc);
+    if (continuous && oRad > 0.0) { canvas.drawPath(nvBoxPath(oRect, oRad, true), outlinePaint); }
+    else { canvas.drawRRect(RRect.fromRectAndRadius(oRect, Radius.circular(oRad)), outlinePaint); }
   }
 }

@@ -20,6 +20,7 @@ include("${NV_REPO_ROOT}/cxx/cmake/NvAndroidDirectJni.generated.cmake")
 add_library(nv_android_shell SHARED
   Runtime.cpp
   Scene.cpp
+  BoxShape.cpp
   Events.cpp
   LeafMeasurer.cpp
   Direct.cpp
@@ -136,8 +137,10 @@ if(NOT ANDROID)
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.PairJniTest "${NV_FIXTURES}")
     add_test(NAME android_image_cache_jni_test
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.modules.image.ImageCacheJniTest)
+    add_test(NAME android_box_shape_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nv_java} io.github.nativeview.android.jni.BoxShapeJniTest)
     set_tests_properties(
-      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test
+      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test android_box_shape_jni_test
       PROPERTIES TIMEOUT 60)
 
     # Direct-FFI Kotlin JNI suite against live `libnv_runtime` v8 (`-Xcheck:jni`).

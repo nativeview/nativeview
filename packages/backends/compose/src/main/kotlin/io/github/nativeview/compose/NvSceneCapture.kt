@@ -2,6 +2,8 @@ package io.github.nativeview.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.BoxShadows
+import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.ClipGeometry
 import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.SceneReader
@@ -173,7 +175,10 @@ object NvSceneCapture {
             // A resource rewritten in place leaves its users' rows clean: rebuild them from the index.
             for (k in 0 until s.dirtyResourceCount()) {
                 val resId = s.dirtyResource(k)
-                if (resId != 0 && (resId == into.rootBox.clipPathResId || resId == into.rootBox.backgroundFillResId)) {
+                if (resId != 0 && (resId == into.rootBox.clipPathResId
+                        || resId == into.rootBox.backgroundFillResId
+                        || resId == into.rootBox.borderShapeResId
+                        || resId == into.rootBox.boxShadowsResId)) {
                     rootDirty = true
                 }
                 for (id in into.usersOf(resId).toList()) {
@@ -432,6 +437,23 @@ object NvSceneCapture {
                 ?.takeIf { it.kind == BackgroundFill.KIND }
                 ?.let { BackgroundFill.decode(it.bytes) }
         }
+        val borderShapeResId = v.u32(r, NvTables.Visual.BORDER_SHAPE)
+        val borderShape = when {
+            borderShapeResId == 0 -> null
+            prevBox != null && prevBox.borderShapeResId == borderShapeResId && reusable(borderShapeResId) -> prevBox.borderShape
+            else -> resources.resource(borderShapeResId)
+                ?.takeIf { it.kind == BoxShapeNative.RESOURCE_KIND }
+                ?.let { BoxShapeNative.copyActiveBytes(it.bytes) }
+                ?.let(::NvBoxShape)
+        }
+        val boxShadowsResId = v.u32(r, NvTables.Visual.BOX_SHADOWS)
+        val boxShadows = when {
+            boxShadowsResId == 0 -> null
+            prevBox != null && prevBox.boxShadowsResId == boxShadowsResId && reusable(boxShadowsResId) -> prevBox.boxShadows
+            else -> resources.resource(boxShadowsResId)
+                ?.takeIf { it.kind == BoxShadows.KIND }
+                ?.let { BoxShadows.decode(it.bytes) }
+        }
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
@@ -445,6 +467,10 @@ object NvSceneCapture {
             clipsOverflow = clipsOverflow,
             clipPath = clipPath,
             clipPathResId = clipResId,
+            borderShape = borderShape,
+            borderShapeResId = borderShapeResId,
+            boxShadows = boxShadows,
+            boxShadowsResId = boxShadowsResId,
             outlineColor = v.color(r, NvTables.Visual.OUTLINE_COLOR),
             outlineWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_WIDTH), 0f)),
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),
