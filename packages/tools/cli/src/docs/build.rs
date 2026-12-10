@@ -123,6 +123,14 @@ pub(crate) fn resolve_site_package_bin(
     }))
 }
 
+fn skip_abi_codegen_flag(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
+fn skip_abi_codegen_from_env() -> bool {
+    skip_abi_codegen_flag(std::env::var("NV_SKIP_CODEGEN").ok().as_deref())
+}
+
 /// Executes a static docs build using an already-built [`SitePackageBin`] (zero Cargo calls when
 /// `opts.skip_wasm` is set).
 pub(crate) fn run_build_with_bin(
@@ -130,6 +138,7 @@ pub(crate) fn run_build_with_bin(
     opts: &BuildOptions,
 ) -> Result<(), String> {
     if !opts.skip_wasm
+        && !skip_abi_codegen_from_env()
         && let Some(abi_root) = &site_bin.abi_codegen_root
     {
         crate::codegen::ensure_sdk_abi_headers(&NvSdkRoot(abi_root.clone()))?;
@@ -262,5 +271,14 @@ mod tests {
         assert_eq!(monorepo_abi_root(&standalone_meta), None);
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn skip_abi_codegen_flag_only_skips_when_explicitly_set_to_one() {
+        assert!(skip_abi_codegen_flag(Some("1")));
+        assert!(!skip_abi_codegen_flag(Some("0")));
+        assert!(!skip_abi_codegen_flag(Some("")));
+        assert!(!skip_abi_codegen_flag(Some("true")));
+        assert!(!skip_abi_codegen_flag(None));
     }
 }

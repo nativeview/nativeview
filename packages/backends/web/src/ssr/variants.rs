@@ -45,11 +45,28 @@ impl std::fmt::Display for SsrVariantMismatch {
 
 impl std::error::Error for SsrVariantMismatch {}
 
-/// Yields top-level `(property, value)` declarations, skipping nested `{ ... }` blocks so CSS
-/// Nesting rules (`& .child{...}`) are never split on inner `;` or turned into broken `:unset;`.
-fn declarations(decls: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
-    let mut out = Vec::new();
+/// Byte-offset span `(prop_start, prop_end, val_start, val_end)` into a declaration string,
+/// allowing reusable `Vec` scratch buffers with zero per-node allocations or lifetime issues.
+type DeclSpan = (usize, usize, usize, usize);
+
+/// Parses top-level `(property, value)` declaration spans into `out`, skipping nested `{ ... }`
+/// blocks so CSS Nesting rules (`& .child{...}`) are never split on inner `;` or turned into `:unset;`.
+fn parse_decl_spans(decls: &str, out: &mut Vec<DeclSpan>) {
+    out.clear();
     let (bytes, mut depth, mut start, mut quote) = (decls.as_bytes(), 0usize, 0usize, 0u8);
+    let push_slice = |out: &mut Vec<DeclSpan>, from: usize, to: usize| {
+        if let Some(rel_colon) = decls[from..to].find(':') {
+            let colon = from + rel_colon;
+            let raw_p = &decls[from..colon];
+            let trimmed = raw_p.trim();
+            if !trimmed.is_empty() {
+                let lead = raw_p.len() - raw_p.trim_start().len();
+                let p_start = from + lead;
+                let p_end = p_start + trimmed.len();
+                out.push((p_start, p_end, colon + 1, to));
+            }
+        }
+    };
     for (i, &b) in bytes.iter().enumerate() {
         if quote != 0 {
             if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') { quote = 0; }
@@ -60,49 +77,61 @@ fn declarations(decls: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
             b'{' => depth += 1,
             b'}' if depth > 0 => { depth -= 1; if depth == 0 { start = i + 1; } }
             b';' if depth == 0 => {
-                if let Some((p, v)) = decls[start..i].split_once(':') {
-                    let p = p.trim();
-                    if !p.is_empty() { out.push((p, v)); }
-                }
+                push_slice(out, start, i);
                 start = i + 1;
             }
             _ => {}
         }
     }
-    if depth == 0 && start < bytes.len()
-        && let Some((p, v)) = decls[start..].split_once(':')
-    {
-        let p = p.trim();
-        if !p.is_empty() { out.push((p, v)); }
+    if depth == 0 && start < bytes.len() {
+        push_slice(out, start, bytes.len());
     }
-    out.into_iter()
 }
 
-fn last_decl<'a>(decls: &'a str, prop: &str) -> Option<&'a str> {
-    declarations(decls).rev().find(|(p, _)| *p == prop).map(|(_, v)| v)
+#[inline]
+fn last_decl_in<'a>(src: &'a str, spans: &[DeclSpan], prop: &str) -> Option<&'a str> {
+    spans
+        .iter()
+        .rev()
+        .find(|&&(ps, pe, _, _)| &src[ps..pe] == prop)
+        .map(|&(_, _, vs, ve)| &src[vs..ve])
 }
 
 /// Only what the variant changes: its effective properties differing from `base` (last-wins when
 /// a plugin class rule overrides a structural declaration), plus `prop:unset` for properties only
 /// `base` declares.
-fn override_declarations(base: &str, variant: &str) -> String {
+fn override_declarations_with_scratch(
+    base: &str,
+    variant: &str,
+    base_spans: &mut Vec<DeclSpan>,
+    var_spans: &mut Vec<DeclSpan>,
+    seen: &mut Vec<(usize, usize)>,
+) -> String {
     if base == variant {
         return String::new();
     }
+    parse_decl_spans(base, base_spans);
+    parse_decl_spans(variant, var_spans);
     let mut out = String::new();
-    let mut seen: Vec<&str> = Vec::new();
-    for (prop, _) in declarations(variant) {
-        if !seen.contains(&prop) {
-            seen.push(prop);
-            if let Some(value) = last_decl(variant, prop) && last_decl(base, prop) != Some(value) {
+    seen.clear();
+    for &(ps, pe, _, _) in var_spans.iter() {
+        let prop = &variant[ps..pe];
+        if !seen.iter().any(|&(s, e)| &variant[s..e] == prop) {
+            seen.push((ps, pe));
+            if let Some(value) = last_decl_in(variant, var_spans, prop)
+                && last_decl_in(base, base_spans, prop) != Some(value)
+            {
                 out.extend([prop, ":", value, ";"]);
             }
         }
     }
     seen.clear();
-    for (prop, _) in declarations(base) {
-        if !seen.contains(&prop) && last_decl(variant, prop).is_none() {
-            seen.push(prop);
+    for &(ps, pe, _, _) in base_spans.iter() {
+        let prop = &base[ps..pe];
+        if !seen.iter().any(|&(s, e)| &base[s..e] == prop)
+            && last_decl_in(variant, var_spans, prop).is_none()
+        {
+            seen.push((ps, pe));
             out.extend([prop, ":unset;"]);
         }
     }
@@ -139,6 +168,163 @@ fn node_style_rules(
     (classes, decls)
 }
 
+fn node_style_decls(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    naming: CssClassNaming,
+) -> String {
+    let resolved = resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
+    let mut decls = String::new();
+    let mut append = |d: &str| {
+        if !d.is_empty() {
+            if !decls.is_empty() && !decls.ends_with(';') && !decls.ends_with('}') {
+                decls.push(';');
+            }
+            decls.push_str(d);
+        }
+    };
+    for (_, d) in &resolved.base_class_rules {
+        append(d.as_ref());
+    }
+    if let Some((_, d)) = &resolved.structural_rule {
+        append(d.as_str());
+    }
+    for (_, d) in &resolved.class_rules {
+        append(d.as_str());
+    }
+    decls
+}
+
+fn finalize_overrides(
+    by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>>,
+    mut by_node: Vec<(NodeId, String)>,
+) -> Vec<SsrStyleOverride> {
+    let buckets: Vec<_> = by_classes.into_iter().collect();
+    let mut class_to_buckets: HashMap<&str, Vec<usize>> = HashMap::default();
+    for (idx, (classes, _)) in buckets.iter().enumerate() {
+        for cls in classes {
+            class_to_buckets.entry(cls.as_str()).or_default().push(idx);
+        }
+    }
+
+    let mut first_parsed = Vec::new();
+    let mut other_parsed = Vec::new();
+    let mut out = Vec::new();
+    for (idx, (classes, nodes)) in buckets.iter().enumerate() {
+        if !nodes.iter().any(|(_, d)| !d.is_empty()) {
+            continue;
+        }
+        let first = &nodes[0].1;
+        let same = !first.is_empty() && nodes.iter().all(|(_, d)| d == first);
+        let safe = if same {
+            parse_decl_spans(first, &mut first_parsed);
+            class_to_buckets
+                .get(classes[0].as_str())
+                .into_iter()
+                .flatten()
+                .all(|&other| {
+                    let (oc, on) = &buckets[other];
+                    other == idx
+                        || oc.len() < classes.len()
+                        || !classes.iter().all(|c| oc.contains(c))
+                        || on.iter().all(|(_, nd)| {
+                            parse_decl_spans(nd, &mut other_parsed);
+                            first_parsed.iter().all(|&(ps, pe, vs, ve)| {
+                                last_decl_in(nd, &other_parsed, &first[ps..pe])
+                                    == Some(&first[vs..ve])
+                            })
+                        })
+                })
+        } else {
+            false
+        };
+        if safe {
+            out.push(SsrStyleOverride {
+                selector: format!(".{}", classes.join(".")),
+                declarations: first.clone(),
+            });
+        } else {
+            by_node.extend(nodes.iter().filter(|(_, d)| !d.is_empty()).cloned());
+        }
+    }
+    by_node.sort_by_key(|(id, _)| id.raw());
+    out.extend(by_node.into_iter().map(|(id, declarations)| SsrStyleOverride {
+        selector: format!("[data-nv-id=\"{}\"]", id.raw()),
+        declarations,
+    }));
+    out
+}
+
+/// Pre-resolved base-appearance node styles for diffing one `base` [`NodeStore`] against multiple
+/// variant appearances without recomputing `base`'s style rules on every variant.
+pub struct SsrBaseStyleSnapshot<'a> {
+    base: &'a NodeStore,
+    systems: &'a WebTableRegistry,
+    naming: CssClassNaming,
+    nodes: Vec<(NodeId, Vec<String>, String)>,
+}
+
+impl<'a> SsrBaseStyleSnapshot<'a> {
+    /// Resolves and caches every node's base classes and declarations in DFS traversal order.
+    pub fn new(
+        base: &'a NodeStore,
+        systems: &'a WebTableRegistry,
+        naming: CssClassNaming,
+    ) -> Self {
+        let mut nodes = Vec::new();
+        let mut stack = vec![NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            stack.extend_from_slice(base.children(id));
+            let (classes, base_decls) = node_style_rules(base, id, systems, naming);
+            nodes.push((id, classes, base_decls));
+        }
+        Self {
+            base,
+            systems,
+            naming,
+            nodes,
+        }
+    }
+
+    /// Computes override rules that restyle `base` into `variant` using the cached base rules.
+    pub fn overrides_for(
+        &self,
+        variant: &NodeStore,
+    ) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
+        let mut by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>> = BTreeMap::new();
+        let mut by_node: Vec<(NodeId, String)> = Vec::new();
+        let mut base_scratch = Vec::new();
+        let mut var_scratch = Vec::new();
+        let mut seen_scratch = Vec::new();
+
+        for (id, classes, base_decls) in &self.nodes {
+            if !variant.is_live(*id) || self.base.children(*id) != variant.children(*id) {
+                return Err(SsrVariantMismatch { node: *id });
+            }
+            let variant_decls = node_style_decls(variant, *id, self.systems, self.naming);
+            let diff = override_declarations_with_scratch(
+                base_decls,
+                &variant_decls,
+                &mut base_scratch,
+                &mut var_scratch,
+                &mut seen_scratch,
+            );
+            if !classes.is_empty() {
+                if let Some(bucket) = by_classes.get_mut(classes) {
+                    bucket.push((*id, diff));
+                } else {
+                    by_classes.insert(classes.clone(), vec![(*id, diff)]);
+                }
+            } else if !diff.is_empty() {
+                by_node.push((*id, diff));
+            }
+        }
+
+        Ok(finalize_overrides(by_classes, by_node))
+    }
+}
+
 /// Override rules that restyle `base`'s SSR output into `variant`'s appearance across both core
 /// structural rules and `WebTableSystem::resolve_style` class rules, using [`CssClassNaming::default`].
 pub fn ssr_style_overrides(
@@ -159,6 +345,9 @@ pub fn ssr_style_overrides_with_naming(
 ) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
     let mut by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>> = BTreeMap::new();
     let mut by_node: Vec<(NodeId, String)> = Vec::new();
+    let mut base_scratch = Vec::new();
+    let mut var_scratch = Vec::new();
+    let mut seen_scratch = Vec::new();
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
         if !variant.is_live(id) || base.children(id) != variant.children(id) {
@@ -166,8 +355,14 @@ pub fn ssr_style_overrides_with_naming(
         }
         stack.extend_from_slice(base.children(id));
         let (classes, base_decls) = node_style_rules(base, id, systems, naming);
-        let (_, variant_decls) = node_style_rules(variant, id, systems, naming);
-        let diff = override_declarations(&base_decls, &variant_decls);
+        let variant_decls = node_style_decls(variant, id, systems, naming);
+        let diff = override_declarations_with_scratch(
+            &base_decls,
+            &variant_decls,
+            &mut base_scratch,
+            &mut var_scratch,
+            &mut seen_scratch,
+        );
         if !classes.is_empty() {
             by_classes.entry(classes).or_default().push((id, diff));
         } else if !diff.is_empty() {
@@ -175,46 +370,7 @@ pub fn ssr_style_overrides_with_naming(
         }
     }
 
-    let buckets: Vec<_> = by_classes.into_iter().collect();
-    let mut class_to_buckets: HashMap<&str, Vec<usize>> = HashMap::default();
-    for (idx, (classes, _)) in buckets.iter().enumerate() {
-        for cls in classes {
-            class_to_buckets.entry(cls.as_str()).or_default().push(idx);
-        }
-    }
-
-    let mut out = Vec::new();
-    for (idx, (classes, nodes)) in buckets.iter().enumerate() {
-        if !nodes.iter().any(|(_, d)| !d.is_empty()) {
-            continue;
-        }
-        let first = &nodes[0].1;
-        let same = !first.is_empty() && nodes.iter().all(|(_, d)| d == first);
-        let safe = same
-            && class_to_buckets.get(classes[0].as_str()).into_iter().flatten().all(|&other| {
-                let (oc, on) = &buckets[other];
-                other == idx
-                    || oc.len() < classes.len()
-                    || !classes.iter().all(|c| oc.contains(c))
-                    || on.iter().all(|(_, nd)| {
-                        declarations(first).all(|(p, v)| last_decl(nd, p) == Some(v))
-                    })
-            });
-        if safe {
-            out.push(SsrStyleOverride {
-                selector: format!(".{}", classes.join(".")),
-                declarations: first.clone(),
-            });
-        } else {
-            by_node.extend(nodes.iter().filter(|(_, d)| !d.is_empty()).cloned());
-        }
-    }
-    by_node.sort_by_key(|(id, _)| id.raw());
-    out.extend(by_node.into_iter().map(|(id, declarations)| SsrStyleOverride {
-        selector: format!("[data-nv-id=\"{}\"]", id.raw()),
-        declarations,
-    }));
-    Ok(out)
+    Ok(finalize_overrides(by_classes, by_node))
 }
 
 /// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
@@ -233,5 +389,61 @@ pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut
             out.extend([scope, " ", sel]);
         }
         out.extend(["{", decls, "}"]);
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use nativeview_store::{ChangeSet, Rgba};
+    use nativeview_tables::tables::{Typography, Visual};
+
+    use super::*;
+
+    fn build_store(bg: Rgba, fg: Rgba, second_fg: Rgba) -> NodeStore {
+        let mut store = NodeStore::new();
+        {
+            let mut changes = ChangeSet::default();
+            let mut tx = store.tx();
+            tx.edit::<Visual>(NodeId::ROOT).background(bg);
+            let c1 = tx.create();
+            let c2 = tx.create();
+            tx.set_children(NodeId::ROOT, &[c1, c2]);
+            tx.edit::<Typography>(c1).color(fg);
+            tx.edit::<Typography>(c2).color(second_fg);
+            tx.commit_into(&mut changes);
+        }
+        store
+    }
+
+    #[test]
+    fn base_style_snapshot_matches_direct_overrides_for_multiple_variants() {
+        let systems = WebTableRegistry::new();
+        let base = build_store(
+            Rgba::rgb(10, 10, 12),
+            Rgba::rgb(240, 240, 240),
+            Rgba::rgb(240, 240, 240),
+        );
+        let light = build_store(
+            Rgba::rgb(255, 255, 255),
+            Rgba::rgb(20, 20, 22),
+            Rgba::rgb(20, 20, 22),
+        );
+        let diverged = build_store(
+            Rgba::rgb(250, 250, 250),
+            Rgba::rgb(15, 15, 15),
+            Rgba::rgb(80, 80, 90),
+        );
+
+        let snap = SsrBaseStyleSnapshot::new(&base, &systems, CssClassNaming::default());
+        for variant in [&light, &diverged] {
+            let direct = ssr_style_overrides_with_naming(
+                &base,
+                variant,
+                &systems,
+                CssClassNaming::default(),
+            );
+            let cached = snap.overrides_for(variant);
+            assert_eq!(cached, direct);
+        }
     }
 }

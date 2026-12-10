@@ -1,0 +1,122 @@
+//! Static HTML document chrome, hydration bootstrap script, and `sitemap.xml` formatting for
+//! `nativeview-docs-site build`.
+
+use std::fmt::Write as _;
+
+use nativeview_docs::DocsSiteConfig;
+use nativeview_mdx::CompiledSite;
+use nativeview_ui::{AppBrand, Polarity, Theme};
+
+use crate::wasm_bundle::BUNDLE_STEM;
+
+/// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
+/// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
+/// `nativeview_docs_site::ssr` keyed on `html[data-nv-appearance]` and OS media queries.
+pub(crate) fn docs_head_chrome() -> String {
+    let code_font = Theme::preset(Polarity::Dark, AppBrand::Docs)
+        .typography
+        .code
+        .family
+        .css();
+    format!(
+        concat!(
+            "<style data-nv-docs-chrome>",
+            "*,*::before,*::after{{box-sizing:border-box;}}",
+            "html,body{{margin:0;padding:0;width:100%;height:100%;",
+            "font-family:Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;",
+            "-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}}",
+            "#app{{width:100%;height:100%;}}",
+            "#app>[data-nv-id=\"1\"]{{width:100%;height:100%;}}",
+            "[data-testid=\"docs-root\"]{{width:100%;height:100vh;overflow:hidden;}}",
+            "[data-testid=\"docs-body\"]{{min-height:0;overflow:hidden;flex:1 1 0%;}}",
+            "[data-testid=\"docs-sidebar-desktop\"]{{min-height:0;height:100%;}}",
+            "[data-testid=\"docs-sidebar-scroll\"]{{min-height:0;overflow-y:auto;scrollbar-width:thin;}}",
+            "[data-testid=\"docs-toc\"]{{min-height:0;height:100%;overflow-y:auto;}}",
+            "[data-testid=\"docs-main-scroll\"]{{min-height:0;height:100%;overflow-y:auto;align-items:center;scrollbar-width:thin;}}",
+            "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
+            "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
+            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"]{{flex-shrink:0;}}",
+            "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
+            "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
+            "[data-testid=\"docs-api-sig-link\"] span{{text-decoration-style:dotted;text-underline-offset:3px;}}",
+            "[data-testid=\"docs-api-sig-link\"]:hover span,[data-testid=\"docs-api-sig-std-link\"]:hover span{{text-decoration:underline;text-decoration-style:solid;text-underline-offset:3px;}}",
+            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap;}}",
+            "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
+            "a{{color:inherit;text-decoration:none;}}",
+            "code,pre{{font-family:{code_font};}}",
+            "</style>"
+        ),
+        code_font = code_font,
+    )
+}
+
+pub(crate) fn canonical_url_for(site_url: &str, route: &str) -> String {
+    let trimmed = route.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        format!("{site_url}/")
+    } else {
+        format!("{site_url}/{trimmed}/")
+    }
+}
+
+pub(crate) fn build_sitemap_xml(
+    site: &CompiledSite,
+    api_routes: &[(String, String, Option<String>)],
+    site_cfg: &DocsSiteConfig,
+    site_url: &str,
+) -> String {
+    let mut xml = String::with_capacity(
+        (site.pages.len() + api_routes.len() + nativeview_docs_site::CUSTOM_ROUTES.len()) * 96 + 160,
+    );
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+    for meta in nativeview_docs_site::CUSTOM_ROUTES {
+        let loc = canonical_url_for(site_url, meta.route);
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+    }
+    for page in &site.pages {
+        let public_route = site_cfg.docs_route_for_content(&page.route);
+        let loc = canonical_url_for(site_url, public_route.as_str());
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+    }
+    for (public_route, _, _) in api_routes {
+        let loc = canonical_url_for(site_url, public_route);
+        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
+    }
+    xml.push_str("</urlset>\n");
+    xml
+}
+
+fn escape_xml(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+pub(crate) fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &str) -> String {
+    let assets_prefix = if base_path.is_empty() {
+        "/assets".to_string()
+    } else {
+        format!("{base_path}/assets")
+    };
+    let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "<script type=\"module\">\n\
+         import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
+         (async () => {{\n\
+           try {{\n\
+             await init();\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\");\n\
+             window.__NV_DOCS__ = controller;\n\
+             window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
+           }} catch (err) {{\n\
+             console.error(\"[nativeview-docs] WASM hydration failed:\", err);\n\
+             window.__NV_DOCS_ERROR__ = String(err);\n\
+           }}\n\
+         }})();\n\
+         </script>"
+    )
+}

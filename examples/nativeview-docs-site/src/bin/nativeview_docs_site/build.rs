@@ -4,30 +4,30 @@
 
 use std::env;
 use std::ffi::OsStr;
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-use crate::wasm_bundle::BUNDLE_STEM;
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "island-frame0")]
 use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
 #[cfg(feature = "island-frame0")]
-use nativeview_backend_web::{ReplayScope, WebBackend, pre_hydration_replay_script_tag};
-use nativeview_backend_web::SsrDocumentOptions;
+use nativeview_backend_web::{ReplayScope, pre_hydration_replay_script_tag};
+use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
 use nativeview_docs::DocsViewport;
 #[cfg(feature = "island-frame0")]
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex, CompiledSite, SEARCH_INDEX_FILE_NAME};
-use nativeview_ui::{AppBrand, Polarity, Theme};
 
 use crate::api_pages::{
     api_pages_up_to_date, collect_api_ssr_routes, emit_api_routes_parallel,
     load_optional_api_index,
 };
 use crate::check::validate_content_dir;
+use crate::document::{
+    build_sitemap_xml, canonical_url_for, docs_head_chrome, hydration_bootstrap_script,
+};
 use crate::examples::{ExamplesStageSummary, stage_example_apps};
 use crate::readme_svgs::emit_readme_svgs;
 use crate::wasm_bundle::build_wasm_hydration_bundle;
@@ -58,49 +58,9 @@ pub(crate) struct BuildSummary {
     pub examples: ExamplesStageSummary,
 }
 
-/// Document layout chrome derived strictly from `nativeview_ui::Theme` docs tokens.
-/// Appearance-varying colors (canvas, ink, focus ring, landing hero glow) live in
-/// `nativeview_docs_site::ssr` keyed on `html[data-nv-appearance]` and OS media queries.
-fn docs_head_chrome() -> String {
-    let code_font = Theme::preset(Polarity::Dark, AppBrand::Docs)
-        .typography
-        .code
-        .family
-        .css();
-    format!(
-        concat!(
-            "<style data-nv-docs-chrome>",
-            "*,*::before,*::after{{box-sizing:border-box;}}",
-            "html,body{{margin:0;padding:0;width:100%;height:100%;",
-            "font-family:Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;",
-            "-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}}",
-            "#app{{width:100%;height:100%;}}",
-            "#app>[data-nv-id=\"1\"]{{width:100%;height:100%;}}",
-            "[data-testid=\"docs-root\"]{{width:100%;height:100vh;overflow:hidden;}}",
-            "[data-testid=\"docs-body\"]{{min-height:0;overflow:hidden;flex:1 1 0%;}}",
-            "[data-testid=\"docs-sidebar-desktop\"]{{min-height:0;height:100%;}}",
-            "[data-testid=\"docs-sidebar-scroll\"]{{min-height:0;overflow-y:auto;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-toc\"]{{min-height:0;height:100%;overflow-y:auto;}}",
-            "[data-testid=\"docs-main-scroll\"]{{min-height:0;height:100%;overflow-y:auto;align-items:center;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
-            "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
-            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"]{{flex-shrink:0;}}",
-            "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
-            "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
-            "[data-testid=\"docs-api-sig-link\"] span{{text-decoration-style:dotted;text-underline-offset:3px;}}",
-            "[data-testid=\"docs-api-sig-link\"]:hover span,[data-testid=\"docs-api-sig-std-link\"]:hover span{{text-decoration:underline;text-decoration-style:solid;text-underline-offset:3px;}}",
-            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"hero-tab-ir\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"],[data-testid^=\"hero-host-\"]{{white-space:nowrap;}}",
-            "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
-            "a{{color:inherit;text-decoration:none;}}",
-            "code,pre{{font-family:{code_font};}}",
-            "</style>"
-        ),
-        code_font = code_font,
-    )
-}
-
 /// Execute the full static documentation site build pipeline.
 pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
+    let build_started = Instant::now();
     let report = validate_content_dir(&opts.content)?;
     if !report.diagnostics.is_empty() {
         for diag in &report.diagnostics {
@@ -137,7 +97,9 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let (wasm_raw_bytes, wasm_gzip_bytes) = if opts.skip_wasm {
         (None, None)
     } else {
+        let t_wasm = Instant::now();
         let (raw, gz) = build_wasm_hydration_bundle(&repo_root, &target_dir, &opts.out)?;
+        println!("  Phase [wasm bundle]: {:.1}s", t_wasm.elapsed().as_secs_f64());
         (Some(raw), gz)
     };
 
@@ -179,7 +141,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         .map_err(|e| format!("failed to write .nojekyll: {e}"))?;
 
     // 3. Emit sitemap.xml (Landing, Examples Gallery, Live WASM Examples, /docs/**, and /docs/api/**).
-    let sitemap = build_sitemap_xml(&site, api_ref.map(Arc::as_ref), &site_cfg, &site_url);
+    let sitemap = build_sitemap_xml(&site, &api_routes, &site_cfg, &site_url);
     fs::write(opts.out.join("sitemap.xml"), &sitemap)
         .map_err(|e| format!("failed to write sitemap.xml: {e}"))?;
 
@@ -189,8 +151,11 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut pages_emitted = 0usize;
     let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs));
 
+    let t_docs = Instant::now();
+    let custom_backend = nativeview_docs_site::ssr::new_docs_web_backend(Some(island_frame0));
     for meta in nativeview_docs_site::CUSTOM_ROUTES {
         let (html_len, css_len) = emit_ssr_page(
+            &custom_backend,
             &site,
             api_ref,
             &opts.out,
@@ -201,18 +166,19 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             Some(meta.description),
             &head_chrome,
             body_scripts.as_deref(),
-            Some(Arc::clone(&island_frame0)),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
         pages_emitted += 1;
     }
 
+    let docs_backend = nativeview_docs_site::ssr::new_docs_web_backend(None);
     for page in &site.pages {
         let public_route = site_cfg.docs_route_for_content(&page.route);
         let page_title = format!("{} — Native View Engine", page.title);
         let desc = (!page.description.is_empty()).then_some(page.description.as_str());
         let (html_len, css_len) = emit_ssr_page(
+            &docs_backend,
             &site,
             api_ref,
             &opts.out,
@@ -223,17 +189,25 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             desc,
             &head_chrome,
             body_scripts.as_deref(),
-            None,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
         pages_emitted += 1;
     }
+    println!(
+        "  Phase [custom+docs SSR]: {} pages ({:.1}s)",
+        pages_emitted,
+        t_docs.elapsed().as_secs_f64()
+    );
 
     if !api_cached {
-        let (api_count, api_html, api_css) =
-            emit_api_routes_parallel(&api_routes, |public_route, title, desc| {
+        let t_api = Instant::now();
+        let (api_count, api_html, api_css) = emit_api_routes_parallel(
+            &api_routes,
+            || nativeview_docs_site::ssr::new_docs_web_backend(None),
+            |worker_backend, public_route, title, desc| {
                 emit_ssr_page(
+                    worker_backend,
                     &site,
                     api_ref,
                     &opts.out,
@@ -244,17 +218,22 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
                     desc,
                     &head_chrome,
                     body_scripts.as_deref(),
-                    None,
                 )
-            })?;
+            },
+        )?;
         total_html_bytes += api_html;
         total_css_bytes += api_css;
         pages_emitted += api_count;
+        println!(
+            "  Phase [API SSR]: {} pages ({:.1}s)",
+            api_count,
+            t_api.elapsed().as_secs_f64()
+        );
     }
 
     // 5. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
     let not_found_html =
-        render_404_page(&site, &base_path, &site_url, &head_chrome, body_scripts.as_deref())?;
+        render_404_page(&docs_backend, &site, &base_path, &site_url, &head_chrome, body_scripts.as_deref())?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
 
@@ -263,6 +242,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
 
     // 7. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/` and branded
     // documentation visuals into `<out>/assets/docs/`.
+    let t_svgs = Instant::now();
     let svgs = emit_readme_svgs(&opts.out)?;
     for (name, bytes) in &svgs {
         println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
@@ -271,10 +251,21 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     for (name, bytes) in &doc_svgs {
         println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
     }
+    println!(
+        "  Phase [SVGs]: {} files ({:.1}s)",
+        svgs.len() + doc_svgs.len(),
+        t_svgs.elapsed().as_secs_f64()
+    );
+    let t_bento = Instant::now();
     let bento_pngs = crate::bento_export::emit_bento_pngs(&opts.out, None)?;
     for (name, bytes) in &bento_pngs {
         println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
     }
+    println!(
+        "  Phase [bento PNGs]: {} files ({:.1}s)",
+        bento_pngs.len(),
+        t_bento.elapsed().as_secs_f64()
+    );
 
     let summary = BuildSummary {
         pages_emitted,
@@ -286,7 +277,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         examples,
     };
 
-    print_build_summary(&opts.out, &summary);
+    print_build_summary(&opts.out, &summary, build_started.elapsed());
     Ok(summary)
 }
 
@@ -344,6 +335,7 @@ fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
 
 #[allow(clippy::too_many_arguments)]
 fn emit_ssr_page(
+    backend: &WebBackend,
     site: &Arc<CompiledSite>,
     api_index: Option<&Arc<ApiIndex>>,
     out_dir: &Path,
@@ -354,30 +346,28 @@ fn emit_ssr_page(
     description: Option<&str>,
     head_chrome: &str,
     body_scripts: Option<&str>,
-    island_frame0: Option<IslandFrame0>,
 ) -> Result<(usize, usize), String> {
-    let ssr = nativeview_docs_site::render_docs_ssr_with_api(
+    let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
+        backend,
         site,
         api_index,
         public_route,
         base_path,
         DocsViewport::desktop_default(),
-        island_frame0,
     )?;
-    let ssr_preview = ssr.output();
-    let css_bytes = ssr_preview.base_css.len() + ssr_preview.style_css.len() + ssr.head.len();
+    let css_bytes = ssr_out.base_css.len() + ssr_out.style_css.len() + head.len();
 
     let canonical = canonical_url_for(site_url, public_route);
     let og_image = module_bento_og_url(site_url, base_path, public_route);
-    let doc_html = ssr.backend.render_ssr_document(
-        ssr.surface.store(),
+    let doc_html = WebBackend::format_ssr_document(
+        &ssr_out,
         &SsrDocumentOptions {
             title: title.to_string(),
             description: description.map(str::to_string),
             canonical_url: Some(canonical),
             og_image,
             lang: Some("en".to_string()),
-            head_extra: Some(format!("{}{head_chrome}", ssr.head)),
+            head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),
             style_nonce: None,
@@ -405,9 +395,10 @@ fn module_bento_og_url(site_url: &str, base_path: &str, public_route: &str) -> O
     ))
 }
 
-fn print_build_summary(out: &Path, s: &BuildSummary) {
+fn print_build_summary(out: &Path, s: &BuildSummary, elapsed: Duration) {
     println!(
-        "✓ docs build complete -> {} ({} pages | examples: studio={}, kitchen-sink={})",
+        "✓ docs build complete in {:.1}s -> {} ({} pages | examples: studio={}, kitchen-sink={})",
+        elapsed.as_secs_f64(),
         out.display(),
         s.pages_emitted,
         s.examples.studio_mode,
@@ -441,15 +432,6 @@ fn route_output_path(out_dir: &Path, route: &str) -> PathBuf {
     }
 }
 
-fn canonical_url_for(site_url: &str, route: &str) -> String {
-    let trimmed = route.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        format!("{site_url}/")
-    } else {
-        format!("{site_url}/{trimmed}/")
-    }
-}
-
 fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
     let data_dir = out_dir.join("data");
     fs::create_dir_all(&data_dir)
@@ -469,86 +451,31 @@ fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn build_sitemap_xml(
-    site: &CompiledSite,
-    api_index: Option<&ApiIndex>,
-    site_cfg: &nativeview_docs::DocsSiteConfig,
-    site_url: &str,
-) -> String {
-    let api_routes = collect_api_ssr_routes(api_index, site_cfg);
-    let mut xml = String::with_capacity(
-        (site.pages.len() + api_routes.len() + nativeview_docs_site::CUSTOM_ROUTES.len()) * 96 + 160,
-    );
-    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-    xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
-    for meta in nativeview_docs_site::CUSTOM_ROUTES {
-        let loc = canonical_url_for(site_url, meta.route);
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
-    }
-    for page in &site.pages {
-        let public_route = site_cfg.docs_route_for_content(&page.route);
-        let loc = canonical_url_for(site_url, public_route.as_str());
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
-    }
-    for (public_route, _, _) in &api_routes {
-        let loc = canonical_url_for(site_url, public_route);
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
-    }
-    xml.push_str("</urlset>\n");
-    xml
-}
-
-fn escape_xml(raw: &str) -> String {
-    raw.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &str) -> String {
-    let assets_prefix = if base_path.is_empty() {
-        "/assets".to_string()
-    } else {
-        format!("{base_path}/assets")
-    };
-    let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
-    let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
-    format!(
-        "<script type=\"module\">\n\
-         import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
-         (async () => {{\n\
-           try {{\n\
-             await init();\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\");\n\
-             window.__NV_DOCS__ = controller;\n\
-             window.dispatchEvent(new CustomEvent(\"nv:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
-           }} catch (err) {{\n\
-             console.error(\"[nativeview-docs] WASM hydration failed:\", err);\n\
-             window.__NV_DOCS_ERROR__ = String(err);\n\
-           }}\n\
-         }})();\n\
-         </script>"
-    )
-}
-
 fn render_404_page(
+    backend: &WebBackend,
     site: &Arc<CompiledSite>,
     base_path: &str,
     site_url: &str,
     head_chrome: &str,
     body_scripts: Option<&str>,
 ) -> Result<String, String> {
-    let ssr = nativeview_docs_site::render_docs_ssr(site, "/", base_path, DocsViewport::desktop_default())?;
-    Ok(ssr.backend.render_ssr_document(
-        ssr.surface.store(),
+    let (ssr_out, head) = nativeview_docs_site::ssr::render_docs_ssr_with_backend(
+        backend,
+        site,
+        None,
+        "/",
+        base_path,
+        DocsViewport::desktop_default(),
+    )?;
+    Ok(WebBackend::format_ssr_document(
+        &ssr_out,
         &SsrDocumentOptions {
             title: "Native View Engine — Documentation".to_string(),
             description: Some("Native View Engine documentation".to_string()),
             canonical_url: Some(format!("{site_url}/")),
             og_image: None,
             lang: Some("en".to_string()),
-            head_extra: Some(format!("{}{head_chrome}", ssr.head)),
+            head_extra: Some(format!("{head}{head_chrome}")),
             body_scripts: body_scripts.map(str::to_string),
             enable_event_replay: body_scripts.is_some(),
             style_nonce: None,

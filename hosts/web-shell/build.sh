@@ -177,8 +177,12 @@ publish_bundle() {
 }
 
 # Materialize gitignored `*.generated.js` policy modules before `wasm32` compilation.
-if [[ -f "${REPO_ROOT}/packages/tools/xtask/Cargo.toml" ]]; then
-  (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo run --locked -q -p nativeview-xtask -- codegen abi)
+if [[ "${NV_SKIP_CODEGEN:-0}" != "1" ]]; then
+  if [[ -f "${REPO_ROOT}/packages/tools/abi-codegen/Cargo.toml" ]]; then
+    (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo run --locked -q -p nativeview-abi-codegen -- --quiet)
+  elif [[ -f "${REPO_ROOT}/packages/tools/xtask/Cargo.toml" ]]; then
+    (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo run --locked -q -p nativeview-xtask -- codegen abi)
+  fi
 fi
 
 if [[ "${PROFILE}" == "debug" ]]; then
@@ -244,13 +248,18 @@ build_release_bundle() {
   "${WASM_OPT_BIN}" "${WASM_OPT_PASSES[@]}" "${WASM_OUT}" -o "${WASM_OUT}.opt"
   mv "${WASM_OUT}.opt" "${WASM_OUT}"
 
-  if command -v npx >/dev/null 2>&1; then
+  if command -v terser >/dev/null 2>&1; then
+    while IFS= read -r js; do
+      terser "${js}" --module --compress passes=3 --mangle --toplevel -o "${js}.min"
+      mv "${js}.min" "${js}"
+    done < <(find "${stage_dir}" -name '*.js')
+  elif command -v npx >/dev/null 2>&1; then
     while IFS= read -r js; do
       npx -y terser@5 "${js}" --module --compress passes=3 --mangle --toplevel -o "${js}.min"
       mv "${js}.min" "${js}"
     done < <(find "${stage_dir}" -name '*.js')
   else
-    echo "==> Info: npx not found; shipping unminified JS glue (~2.7 KB brotli more)"
+    echo "==> Info: terser/npx not found; shipping unminified JS glue (~2.7 KB brotli more)"
   fi
   while IFS= read -r f; do
     brotli -q 11 -f -k "${f}"

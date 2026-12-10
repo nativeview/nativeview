@@ -4,15 +4,18 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Instant;
 
 use nativeview_docs::DocsSiteConfig;
 use nativeview_mdx::{API_INDEX_FILE_NAME, ApiIndex};
 
+pub(crate) type LoadedApiIndex = (Arc<ApiIndex>, Vec<u8>);
+
 pub(crate) fn load_optional_api_index(
     target_dir: &Path,
     explicit: Option<&Path>,
-) -> Result<Option<(Arc<ApiIndex>, Vec<u8>)>, String> {
+) -> Result<Option<LoadedApiIndex>, String> {
     let path = match explicit {
         Some(p) => p.to_path_buf(),
         None => target_dir.join("nv-docs-api").join(API_INDEX_FILE_NAME),
@@ -99,48 +102,87 @@ pub(crate) fn api_pages_up_to_date(
     first_html.contains("hydrate_docs_app") == has_wasm
 }
 
-/// Run `emit_one` across all `routes` in parallel using bounded worker threads.
-pub(crate) fn emit_api_routes_parallel<F>(
+const API_PROGRESS_INTERVAL: usize = 250;
+
+/// Run `emit_one` across all `routes` in parallel using bounded worker threads, initializing one
+/// reusable per-worker state via `init_worker` (e.g. a `WebBackend` with all web table systems
+/// registered once per worker thread) and reporting live progress every 250 pages.
+pub(crate) fn emit_api_routes_parallel<W, I, F>(
     routes: &[(String, String, Option<String>)],
+    init_worker: I,
     emit_one: F,
 ) -> Result<(usize, usize, usize), String>
 where
-    F: Fn(&str, &str, Option<&str>) -> Result<(usize, usize), String> + Sync,
+    I: Fn() -> W + Sync,
+    F: Fn(&W, &str, &str, Option<&str>) -> Result<(usize, usize), String> + Sync,
 {
+    let total = routes.len();
+    let started = Instant::now();
     let workers = std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 8))
         .unwrap_or(4)
-        .min(routes.len().max(1));
-    if workers <= 1 || routes.len() <= 4 {
+        .min(total.max(1));
+    if workers <= 1 || total <= 4 {
+        let state = init_worker();
         let mut html_bytes = 0usize;
         let mut css_bytes = 0usize;
-        for (route, title, desc) in routes {
-            let (h, c) = emit_one(route, title, desc.as_deref())?;
+        for (i, (route, title, desc)) in routes.iter().enumerate() {
+            let (h, c) = emit_one(&state, route, title, desc.as_deref())?;
             html_bytes += h;
             css_bytes += c;
+            let done = i + 1;
+            if done.is_multiple_of(API_PROGRESS_INTERVAL) || done == total {
+                println!(
+                    "  API SSR: {done}/{total} pages ({:.1}s)",
+                    started.elapsed().as_secs_f64()
+                );
+            }
         }
-        return Ok((routes.len(), html_bytes, css_bytes));
+        return Ok((total, html_bytes, css_bytes));
     }
 
     let next_idx = AtomicUsize::new(0);
+    let completed = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
     let results: Vec<Result<(usize, usize, usize), String>> = std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(workers);
         for _ in 0..workers {
             let next_ref = &next_idx;
+            let done_ref = &completed;
+            let failed_ref = &failed;
+            let init_ref = &init_worker;
             let emit_ref = &emit_one;
             handles.push(s.spawn(move || -> Result<(usize, usize, usize), String> {
+                let state = init_ref();
                 let mut count = 0usize;
                 let mut html_bytes = 0usize;
                 let mut css_bytes = 0usize;
                 loop {
+                    if failed_ref.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let idx = next_ref.fetch_add(1, Ordering::Relaxed);
                     let Some((route, title, desc)) = routes.get(idx) else {
                         break;
                     };
-                    let (h, c) = emit_ref(route, title, desc.as_deref())?;
-                    count += 1;
-                    html_bytes += h;
-                    css_bytes += c;
+                    match emit_ref(&state, route, title, desc.as_deref()) {
+                        Ok((h, c)) => {
+                            count += 1;
+                            html_bytes += h;
+                            css_bytes += c;
+                            let done = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                            if done.is_multiple_of(API_PROGRESS_INTERVAL) || done == total {
+                                println!(
+                                    "  API SSR: {done}/{total} pages ({:.1}s)",
+                                    started.elapsed().as_secs_f64()
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            failed_ref.store(true, Ordering::Relaxed);
+                            return Err(err);
+                        }
+                    }
                 }
                 Ok((count, html_bytes, css_bytes))
             }));

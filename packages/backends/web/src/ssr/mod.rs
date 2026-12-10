@@ -172,10 +172,10 @@ impl WebBackend {
         }
     }
 
-    /// Emits a complete standalone HTML5 document (`<!doctype html>`) for `store` with opt-in
-    /// CSP `nonce="..."` on every `<style>` tag and `</style` breakout escaping.
-    pub fn render_ssr_document(&self, store: &NodeStore, opts: &SsrDocumentOptions) -> String {
-        let ssr = self.render_ssr(store);
+    /// Formats an already-rendered [`SsrOutput`] into a complete standalone HTML5 document
+    /// (`<!doctype html>`) with opt-in CSP `nonce="..."` on every `<style>` tag and `</style`
+    /// breakout escaping.
+    pub fn format_ssr_document(ssr: &SsrOutput, opts: &SsrDocumentOptions) -> String {
         let lang = opts
             .lang
             .as_deref()
@@ -201,8 +201,8 @@ impl WebBackend {
                 doc.push_str("\">");
             }
         }
-        push_base_style_tag(&ssr, nonce, &mut doc);
-        push_ssr_style_tag(&ssr, nonce, &mut doc);
+        push_base_style_tag(ssr, nonce, &mut doc);
+        push_ssr_style_tag(ssr, nonce, &mut doc);
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
         }
@@ -222,6 +222,13 @@ impl WebBackend {
         }
         doc.push_str("</body></html>");
         doc
+    }
+
+    /// Emits a complete standalone HTML5 document (`<!doctype html>`) for `store` with opt-in
+    /// CSP `nonce="..."` on every `<style>` tag and `</style` breakout escaping.
+    pub fn render_ssr_document(&self, store: &NodeStore, opts: &SsrDocumentOptions) -> String {
+        let ssr = self.render_ssr(store);
+        Self::format_ssr_document(&ssr, opts)
     }
 
     /// Emits `id`'s element subtree. With `stream`, every `data-nv-stream-slot` root is wrapped in
@@ -324,5 +331,39 @@ impl WebBackend {
             state.close_slot(out);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod format_doc_tests {
+    use super::*;
+
+    #[test]
+    fn format_ssr_document_matches_render_ssr_document_byte_for_byte() {
+        let mut store = NodeStore::new();
+        {
+            let mut changes = nativeview_store::ChangeSet::default();
+            let mut tx = store.tx();
+            let child = tx.create();
+            tx.set_children(NodeId::ROOT, &[child]);
+            tx.edit::<TextContent>(child).text("Hello <SSR>");
+            tx.commit_into(&mut changes);
+        }
+        let web = WebBackend::new();
+        let opts = SsrDocumentOptions {
+            title: "Docs & Test".to_owned(),
+            description: Some("A \"quoted\" description".to_owned()),
+            canonical_url: Some("https://nativeview.org/docs/".to_owned()),
+            og_image: Some("https://nativeview.org/og.png".to_owned()),
+            lang: Some("en".to_owned()),
+            head_extra: Some("<style data-extra>body{margin:0}</style>".to_owned()),
+            body_scripts: Some("<script>console.log(1)</script>".to_owned()),
+            enable_event_replay: true,
+            style_nonce: Some("abc123".to_owned()),
+        };
+        let via_render = web.render_ssr_document(&store, &opts);
+        let ssr = web.render_ssr(&store);
+        let via_format = WebBackend::format_ssr_document(&ssr, &opts);
+        assert_eq!(via_format, via_render);
     }
 }
