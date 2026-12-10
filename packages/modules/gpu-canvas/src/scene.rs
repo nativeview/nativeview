@@ -343,8 +343,7 @@ impl GpuScene2D {
         true
     }
 
-    /// Inserts a [`CircleInstance`] in painter order (see [`insert_painter_ordered`]) and returns
-    /// its buffer index.
+    /// Inserts a [`CircleInstance`] in painter (`z_order`) order and returns its buffer index.
     #[inline]
     pub fn push_circle(&mut self, circle: CircleInstance) -> usize {
         let z = circle.z_order;
@@ -353,8 +352,7 @@ impl GpuScene2D {
         idx
     }
 
-    /// Inserts a [`RoundedRectInstance`] in painter order (see [`insert_painter_ordered`]) and
-    /// returns its buffer index.
+    /// Inserts a [`RoundedRectInstance`] in painter (`z_order`) order and returns its buffer index.
     #[inline]
     pub fn push_rounded_rect(&mut self, rect: RoundedRectInstance) -> usize {
         let z = rect.z_order;
@@ -363,8 +361,7 @@ impl GpuScene2D {
         idx
     }
 
-    /// Inserts an [`EdgeInstance`] in painter order (see [`insert_painter_ordered`]) and returns
-    /// its buffer index.
+    /// Inserts an [`EdgeInstance`] in painter (`z_order`) order and returns its buffer index.
     #[inline]
     pub fn push_edge(&mut self, edge: EdgeInstance) -> usize {
         let z = edge.z_order;

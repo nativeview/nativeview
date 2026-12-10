@@ -1,68 +1,60 @@
-//! Generic retained instanced 2D GPU canvas for **Native View Engine**.
+//! Retained instanced 2D GPU canvas for **Native View Engine**: anti-aliased SDF primitives
+//! ([`CircleInstance`], [`RoundedRectInstance`], [`EdgeInstance`]), O(1) pan/zoom [`Camera2D`],
+//! deterministic CSR [`SpatialGrid2D`] picking and frustum culling, [`LodPolicy`], on-demand
+//! R8/SDF [`GlyphAtlas`] with non-overlapping label placement, and declarative [`GpuSurface`]
+//! external-texture publishing via [`GpuSurfaceFrameHub`].
 //!
-//! `nativeview-gpu-canvas` provides the renderer-agnostic scene graph, 64-byte `bytemuck` GPU
-//! instance structs, portable WGSL SDF shaders, O(1) pan/zoom [`Camera2D`], deterministic CSR
-//! [`SpatialGrid2D`] picking/culling, LOD helpers, and an on-demand R8/SDF [`GlyphAtlas`] with
-//! greedy non-overlapping label placement — designed for 10k–100k interactive primitives at
-//! 60–120 FPS with zero Skia dependency.
-//!
-//! Pair this crate with [`nativeview-gpu-canvas-wgpu`](https://docs.rs/nativeview-gpu-canvas-wgpu)
-//! to render across Metal, Vulkan, D3D12, OpenGL ES, and WebGPU/WebGL2 inside
-//! [`nativeview`](https://crates.io/crates/nativeview) apps.
-//!
-//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//! Full guides live in `packages/modules/gpu-canvas/docs/` (getting started, `wgpu` surfaces and
+//! lifecycle, and headless testing / platform leaves). Pair this crate with
+//! [`nativeview-gpu-canvas-wgpu`](https://docs.rs/nativeview-gpu-canvas-wgpu) for hardware
+//! rendering and `nativeview-gpu-canvas-skia` or `nativeview-gpu-canvas-web` for host compositing.
 //!
 //! ## Quick Start
-//!
-//! Populate a retained [`GpuScene2D`], pan/zoom the O(1) camera without rebuilding geometry, and
-//! hit-test primitives via the deterministic [`SpatialGrid2D`]:
 //!
 //! ```rust
 //! use nativeview_gpu_canvas::{
 //!     Camera2D, CircleInstance, ColorRgba32, GpuScene2D, LabelInstance, PrimitiveId,
 //! };
 //!
-//! let mut scene = GpuScene2D::new(Camera2D::new([800.0, 600.0]));
-//! let id = PrimitiveId(1);
-//! scene.push_circle(CircleInstance::new(
-//!     id,
-//!     [0.0, 0.0],
-//!     24.0,
-//!     ColorRgba32::from_hex(0x4F8EF7, 1.0),
-//!     ColorRgba32::WHITE,
-//!     2.0,
-//! ));
-//! scene.push_label(LabelInstance::new(id, [0.0, 0.0], "Root", 14.0, ColorRgba32::WHITE));
+//! fn main() -> Result<(), String> {
+//!     let mut scene = GpuScene2D::new(Camera2D::new([800.0, 600.0]));
+//!     let id = PrimitiveId(1);
+//!     scene.push_circle(CircleInstance::new(
+//!         id,
+//!         [0.0, 0.0],
+//!         24.0,
+//!         ColorRgba32::from_hex(0x4F8EF7, 1.0),
+//!         ColorRgba32::WHITE,
+//!         2.0,
+//!     ));
+//!     scene.push_label(LabelInstance::new(id, [0.0, 0.0], "Root", 14.0, ColorRgba32::WHITE));
 //!
-//! let geo_before = scene.geometry_generation();
-//! scene.pan_by_screen([40.0, -20.0]);
-//! assert_eq!(scene.geometry_generation(), geo_before); // O(1) camera-only update
+//!     let geo_before = scene.geometry_generation();
+//!     scene.pan_by_screen([40.0, -20.0]);
+//!     assert_eq!(scene.geometry_generation(), geo_before); // O(1) camera-only update
 //!
-//! let hit = scene.pick_world([4.0, 4.0], 2.0).expect("circle hit");
-//! assert_eq!(hit.id, id);
-//! assert_eq!(scene.layout_labels(), 1);
+//!     let hit = scene
+//!         .pick_world([4.0, 4.0], 2.0)
+//!         .ok_or_else(|| "expected circle hit".to_owned())?;
+//!     assert_eq!(hit.id, id);
+//!     assert_eq!(scene.layout_labels(), 1);
+//!     Ok(())
+//! }
 //! ```
+//!
+//! ## Platform Summary
+//!
+//! - **Pure Rust core** (`nativeview-gpu-canvas`): runs on every target including `wasm32` and headless CI.
+//! - **Hardware renderer** (`nativeview-gpu-canvas-wgpu`): up to 4 instanced SDF draw calls per frame across Metal, Vulkan, D3D12, GLES, and WebGPU/WebGL2, with optional zero-copy pools (`IOSurface`, Linux Vulkan DMA-BUF, Windows DX12 shared NT handles).
+//! - **Host leaves**: Skia (`CVMetalTextureCache` / CPU), Apple AppKit/UIKit (`CALayer.contents`), Windows D3D11/D2D1, Linux GTK4 (`GdkDmabufTextureBuilder` on GTK 4.14+ / CPU), Qt6 (CPU), Android Views & Jetpack Compose (`AHardwareBuffer` API 29+ / `Bitmap`), and Web (`Canvas2D` CPU).
 //!
 //! ## Feature Flags
 //!
 //! | Feature | Default | Enables |
 //! | :--- | :---: | :--- |
-//! | `view` | Yes | Declarative [`GpuSurfaceModifier`] (`Modifier` impl) and [`gpu_surface_view`] helper over `nativeview-view` |
+//! | `view` | Yes | Declarative [`GpuSurfaceModifier`] and [`gpu_surface_view`] over `nativeview-view` |
 //! | `cosmic-text` | Yes | [`CosmicGlyphRasterizer`], [`FontSystemProvider`], [`install_shared_font_provider`], [`decode_swash_pixels`], and [`preferred_ui_mono_family`] |
-//! | `graph-layout` | No | `bridge::graph_layout` one-pass uploader from `nativeview-graph-layout` `OverviewLayout` and `FocusLayout` |
-//!
-//! ## Modules & Key Types
-//!
-//! - [`scene`] — Retained [`GpuScene2D`] and frustum [`VisibleCounts`].
-//! - [`camera`] — O(1) [`Camera2D`] and 32-byte [`CameraUniform`].
-//! - [`primitives`] — 64-byte GPU structs ([`CircleInstance`], [`RoundedRectInstance`], [`EdgeInstance`]) and analytical 2D SDF math.
-//! - [`spatial`] — Deterministic CSR [`SpatialGrid2D`] picking ([`PickHit`], [`PickRef`]) and frustum culling.
-//! - [`lod`] — Screen-space [`LodPolicy`] and [`smoothstep`].
-//! - [`atlas`] / [`font`] / [`labels`] — On-demand R8/SDF [`GlyphAtlas`], [`BuiltinSdfFont`], [`GlyphRasterizer`], and [`place_labels`].
-//! - [`glyph_rasterizer`] — Optional `cosmic-text` system-font [`CosmicGlyphRasterizer`] and injectable [`FontSystemProvider`].
-//! - [`surface`] / [`spec`] — Declarative [`GpuSurface`] (`nv.gpu_surface`) `NvTable`, dual-publishing [`GpuSurfaceFrameHub`], [`cpu_rgba_lease`], and Direct-FFI [`GpuSurfaceSpec`] (`NvModGpuSurfaceHostOps` / [`DirectGpuSurfaceClient`]).
-//! - [`shaders`] — Portable WGSL shaders for circles, rounded rects, quadratic Bézier edges, and glyph labels.
-//! - [`bridge`] — Domain-agnostic [`Scene2DTarget`] upload trait (and optional `graph-layout` bridge).
+//! | `graph-layout` | No | `bridge::graph_layout` uploaders from `nativeview-graph-layout` |
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -118,3 +110,15 @@ pub use surface::{
 };
 #[cfg(feature = "view")]
 pub use surface::{gpu_surface_view, GpuSurfaceModifier};
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/surfaces-and-rendering.mdx")]
+    mod surfaces_and_rendering {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}

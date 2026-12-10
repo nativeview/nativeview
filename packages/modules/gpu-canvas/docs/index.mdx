@@ -1,0 +1,102 @@
+---
+title: "GPU Canvas (nativeview-gpu-canvas)"
+description: "Retained instanced 2D GPU canvas for Native View Engine: anti-aliased SDF primitives, O(1) Camera2D pan/zoom, spatial picking, glyph labels, and declarative GpuSurface external textures."
+order: 0
+---
+
+# GPU Canvas (`nativeview-gpu-canvas`)
+
+`nativeview-gpu-canvas` provides a renderer-agnostic retained 2D scene graph (`GpuScene2D`), 64-byte `bytemuck` GPU instance buffers, portable WGSL signed-distance-field (SDF) shaders, O(1) pan/zoom `Camera2D` transforms, deterministic CSR `SpatialGrid2D` picking and frustum culling, `LodPolicy` detail filtering, an on-demand R8/SDF `GlyphAtlas` with non-overlapping label placement, and declarative `GpuSurface` external-texture publishing.
+
+Use `nativeview-gpu-canvas` when your UI renders thousands to tens of thousands of interactive 2D primitives (node graphs, diagrams, timelines, maps, or data plots) at interactive frame rates. For lightweight immediate-mode 2D drawing (`DrawList`), use `nativeview-canvas`. For graph layout algorithms that upload directly into `GpuScene2D` via the optional `graph-layout` feature, pair with `nativeview-graph-layout`.
+
+## Quickstart
+
+Populate a retained `GpuScene2D`, pan the camera without rebuilding geometry, hit-test a primitive, and lay out non-overlapping labels:
+
+```rust
+use nativeview_gpu_canvas::{
+    Camera2D, CircleInstance, ColorRgba32, GpuScene2D, LabelInstance, PrimitiveId,
+};
+
+fn main() -> Result<(), String> {
+    let mut scene = GpuScene2D::new(Camera2D::new([800.0, 600.0]));
+    let node_id = PrimitiveId(1);
+
+    scene.push_circle(CircleInstance::new(
+        node_id,
+        [0.0, 0.0],
+        24.0,
+        ColorRgba32::from_hex(0x4F8EF7, 1.0),
+        ColorRgba32::WHITE,
+        2.0,
+    ));
+    scene.push_label(LabelInstance::new(
+        node_id,
+        [0.0, 0.0],
+        "Root",
+        14.0,
+        ColorRgba32::WHITE,
+    ));
+
+    // Camera updates leave geometry_generation unchanged so GPU buffers are not re-uploaded.
+    let geo_before = scene.geometry_generation();
+    scene.pan_by_screen([40.0, -20.0]);
+    assert_eq!(scene.geometry_generation(), geo_before);
+
+    let hit = scene
+        .pick_world([4.0, 4.0], 2.0)
+        .ok_or_else(|| "expected circle hit".to_owned())?;
+    assert_eq!(hit.id, node_id);
+    assert_eq!(scene.layout_labels(), 1);
+    Ok(())
+}
+```
+
+## Capabilities
+
+- **Retained 64-byte GPU instances**: `CircleInstance`, `RoundedRectInstance`, and `EdgeInstance` (straight segments and quadratic Bézier curves) kept sorted by `z_order` for painter-order rendering and picking.
+- **O(1) camera pan and zoom**: `Camera2D` writes a 32-byte `CameraUniform`; moving the camera bumps `camera_generation()` without touching `geometry_generation()`.
+- **Deterministic spatial index**: `SpatialGrid2D` builds a flat CSR grid lazily on `pick_world`, `pick_screen`, or `cull_visible` using analytical SDF distance checks.
+- **Level-of-detail and non-overlapping labels**: `LodPolicy` filters sub-pixel primitives and fades thin edges; `GlyphAtlas` + `place_labels` packs glyphs on demand with either `BuiltinSdfFont` or system fonts via `CosmicGlyphRasterizer`.
+- **Declarative `GpuSurface` presentation**: attach `GpuSurfaceModifier` (or `gpu_surface_view`) to a `view!` node and publish GPU or CPU frames through `GpuSurfaceFrameHub` with automatic CPU fallback when zero-copy GPU import is unavailable.
+
+## Supported Platforms
+
+`nativeview-gpu-canvas` itself is pure Rust and runs on every target, including `wasm32` and headless CI. Hardware rendering and host presentation are provided by companion leaf crates and native host components:
+
+| Platform / Host | Leaf Crate or Target | GPU Zero-Copy Path | CPU Fallback | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **wgpu renderer** (macOS, iOS, Windows, Linux, Android, Web) | `nativeview-gpu-canvas-wgpu` | Metal `IOSurface`, Linux Vulkan DMA-BUF, Windows DX12 shared NT handle | `wgpu` readback or CPU rasterizer | Up to 4 instanced SDF draw calls per frame |
+| **Skia desktop** | `nativeview-gpu-canvas-skia` | Metal `CVMetalTextureCache` via `IOSurface` | Direct CPU map (`cpu_rgba_lease`) | Registers `GpuSurfaceSkiaSystem` on `SkiaBackend` |
+| **Apple (AppKit / UIKit)** | `nv_gpu_canvas_apple` | `IOSurface` assigned to `CALayer.contents` | `CGImage` on `CALayer.contents` | View mutations marshalled onto main thread |
+| **Windows (Win32 / D2D1)** | `nv_gpu_canvas_windows` | DX12 shared NT handle via `ID3D11Device1::OpenSharedResource1` + `ID2D1DeviceContext` | D3D11 staging read + premultiplied BGRA | Includes WARP device fallback and device-lost recovery |
+| **Linux (GTK4)** | `nv_gpu_canvas_gtk` | `GdkDmabufTextureBuilder` (Linux, GTK 4.14+) | `gdk_memory_texture_new` | Widget updates posted via `g_idle_add_full` |
+| **Desktop (Qt6)** | `nv_gpu_canvas_qt` | None (CPU-only leaf) | `QImage` (`RGBA8888`/`ARGB32`) + `QPainter` | Frame delivery queued via `QMetaObject::invokeMethod` |
+| **Android (Views & Compose)** | `android` / `compose` Gradle modules | `AHardwareBuffer` (Android API 29+) | `Bitmap` (`Canvas.drawBitmap` / `drawImage`) | Compose invalidates on main `Looper` |
+| **Web (`wasm32`)** | `nativeview-gpu-canvas-web` | None in DOM leaf (CPU-only) | Canvas 2D `putImageData` (or project via `nativeview-canvas`) | Deterministic SSR `<canvas>` attributes |
+| **Headless / Unit Tests** | `nativeview-gpu-canvas` | Mock `GpuSurfaceBackend` via `box_gpu_surface_host_ops` | `GpuSurfaceFrameHub` + `cpu_rgba_lease` | No GPU adapter or window required |
+
+<Callout kind="info" title="Host Binding Boundaries">
+Remote `nv pair` sessions always force CPU frame delivery rather than sharing local GPU handles. Qt6 and the Web DOM leaf (`nativeview-gpu-canvas-web`) are CPU-only today, and there is no Dart/Flutter leaf for `gpu-canvas`.
+</Callout>
+
+## Next Steps
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started"
+    href="./getting-started"
+    description="Install the crate, choose feature flags, build retained scenes, pick primitives, and configure labels and fonts."
+  />
+  <Card
+    title="Surfaces, Shaders & Lifecycle"
+    href="./surfaces-and-rendering"
+    description="Bind GpuSurface in view!, drive wgpu pipelines, manage zero-copy frame pools, and clean up surfaces on unmount."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="./testing-and-platforms"
+    description="Test scenes and Direct-FFI fallback headlessly, audit platform leaf behavior, and troubleshoot common issues."
+  />
+</Cards>

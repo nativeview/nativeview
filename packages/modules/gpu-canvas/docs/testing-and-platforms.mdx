@@ -1,0 +1,144 @@
+---
+title: "Testing & Platforms"
+description: "Test GpuScene2D and Direct-FFI host fallback headlessly without a GPU, inspect platform leaf details, and troubleshoot common issues."
+order: 3
+---
+
+# Testing & Platforms
+
+## Headless Scene Testing
+
+`GpuScene2D`, `Camera2D`, `SpatialGrid2D`, `LodPolicy`, and `GlyphAtlas` have zero GPU or window dependencies. You can verify geometry determinism, camera invariance, picking accuracy, and label placement in standard `cargo test` unit tests:
+
+```rust
+use nativeview_gpu_canvas::{
+    Camera2D, CircleInstance, ColorRgba32, GpuScene2D, PrimitiveId,
+};
+
+let mut scene = GpuScene2D::new(Camera2D::new([640.0, 480.0]));
+scene.push_circle(CircleInstance::new(
+    PrimitiveId(42),
+    [10.0, -15.0],
+    12.0,
+    ColorRgba32::from_hex(0x22C55E, 1.0),
+    ColorRgba32::WHITE,
+    1.5,
+));
+
+let digest_before = scene.geometry_digest();
+let geo_before = scene.geometry_generation();
+
+scene.pan_by_screen([120.0, -45.0]);
+scene.zoom_at([320.0, 240.0], 2.0);
+
+// Pure camera moves preserve both geometry_generation and geometry_digest.
+assert_eq!(scene.geometry_generation(), geo_before);
+assert_eq!(scene.geometry_digest(), digest_before);
+
+// Picking remains exact after pan and zoom.
+let hit = scene.pick_world([10.0, -15.0], 1.0).expect("hit circle");
+assert_eq!(hit.id, PrimitiveId(42));
+```
+
+## Testing Direct-FFI Forwarding & Error Handling
+
+Use `GpuSurfaceBackend`, `box_gpu_surface_host_ops`, and `DirectGpuSurfaceClient::from_owned_ops` to test frame forwarding, capability probing, `NvModStatus` error paths, and `remove_surface` cleanup without a native host window:
+
+```rust
+use std::sync::{Arc, Mutex};
+use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_gpu_canvas::{
+    box_gpu_surface_host_ops, cpu_rgba_lease, CpuFrameDescriptor, DirectGpuSurfaceClient,
+    GpuFrameDescriptor, GpuSurfaceBackend, GpuSurfaceBackingKind, GpuSurfaceCapabilities,
+    GpuSurfaceFrameHub,
+};
+
+struct RecordingHost {
+    cpu_frames: Mutex<Vec<CpuFrameDescriptor>>,
+    removed: Mutex<Vec<u32>>,
+}
+
+impl GpuSurfaceBackend for RecordingHost {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<GpuSurfaceCapabilities, NvModStatus> {
+        Ok(GpuSurfaceCapabilities {
+            supported: true,
+            supports_iosurface: false,
+            supports_d3d11_shared_handle: false,
+            supports_dmabuf: false,
+            supports_ahardware_buffer: false,
+            supports_cpu_fallback: true,
+            preferred_backing: GpuSurfaceBackingKind::CpuBuffer,
+            reserved0: 0,
+        })
+    }
+
+    fn publish_gpu_frame(
+        &self,
+        _surface: SurfaceToken,
+        _frame: GpuFrameDescriptor,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    fn publish_cpu_frame(
+        &self,
+        _surface: SurfaceToken,
+        frame: CpuFrameDescriptor,
+        _pixels: &[u8],
+    ) -> Result<(), NvModStatus> {
+        self.cpu_frames.lock().unwrap().push(frame);
+        Ok(())
+    }
+
+    fn remove_surface(&self, _surface: SurfaceToken, surface_id: u32) -> Result<(), NvModStatus> {
+        self.removed.lock().unwrap().push(surface_id);
+        Ok(())
+    }
+}
+
+let host = Arc::new(RecordingHost {
+    cpu_frames: Mutex::new(Vec::new()),
+    removed: Mutex::new(Vec::new()),
+});
+let owned = box_gpu_surface_host_ops(Arc::clone(&host));
+let surface = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+let client = DirectGpuSurfaceClient::from_owned_ops(&owned, surface).expect("valid client");
+let hub = GpuSurfaceFrameHub::with_direct_client(client);
+
+let caps = hub.host_capabilities().expect("host capabilities");
+assert!(caps.supports_cpu_fallback);
+
+let lease = cpu_rgba_lease(5, 2, 2, 1, vec![255u8; 16]).expect("valid lease");
+assert!(hub.publish_surface(5, lease));
+assert_eq!(host.cpu_frames.lock().unwrap().len(), 1);
+
+assert!(hub.remove_surface(5));
+assert_eq!(*host.removed.lock().unwrap(), vec![5]);
+```
+
+The crate's own `tests/zero_alloc.rs` also verifies that `publish_gpu_frame`, `capabilities`, and `remove_surface` perform zero heap allocations on the hot path using `nativeview_test_support::CountingAlloc`.
+
+## Platform Leaf Reference
+
+Each host leaf consumes frames from `GpuSurfaceFrameHub` (Rust) or the C++ / JNI `FrameStore` (native hosts) and composites them with `ImageFit::Contain` aspect-fit:
+
+| Leaf Directory | Package / Target | Presentation API | Threading & Runtime Notes |
+| :--- | :--- | :--- | :--- |
+| `wgpu/` | `nativeview-gpu-canvas-wgpu` | `wgpu` (Metal, Vulkan, D3D12, GLES, WebGPU/WebGL2) | Optional zero-copy pools (`iosurface`, `dmabuf`, `dxgi-shared`); `try_new` returns `None` when the required OS extension is missing |
+| `skia/` | `nativeview-gpu-canvas-skia` | `SkiaTableSystem::external_texture` | Metal imports `IOSurface` via `CVMetalTextureCache`; headless uses CPU map |
+| `web/` | `nativeview-gpu-canvas-web` | `WebTableSystem` + HTML5 `<canvas>` | CPU RGBA8/BGRA8 via `putImageData`; emits SSR attributes on non-`wasm32` |
+| `cxx/` | `nv_gpu_canvas_host` (CMake) | Shared C++ `FrameStore` + `OwnedFrame` | Retains IOSurface, DMA-BUF FD, DXGI handle, AHardwareBuffer, or CPU bytes (256 MiB max CPU frame); forces CPU fallback for remote `nv pair` clients |
+| `apple/` | `nv_gpu_canvas_apple` (CMake) | AppKit / UIKit `CALayer.contents` | Assigns `IOSurfaceRef` directly or `CGImageRef` for CPU frames; dispatches UI updates onto `dispatch_get_main_queue` |
+| `gtk/` | `nv_gpu_canvas_gtk` (CMake) | GTK4 `GtkPicture` | `GdkDmabufTextureBuilder` on Linux with GTK 4.14+, otherwise `gdk_memory_texture_new`; marshals updates via `g_idle_add_full` |
+| `qt/` | `nv_gpu_canvas_qt` (CMake) | Qt6 Widgets & Qt Quick `QImage` / `QPainter` | CPU-only (`RGBA8888`/`ARGB32`); queues updates via `QMetaObject::invokeMethod` (`QueuedConnection`) |
+| `windows/` | `nv_gpu_canvas_windows` (CMake) | D3D11 + Direct2D (`ID2D1Bitmap1`) | Imports DX12 shared handle via `OpenSharedResource1`; falls back to D3D11 staging copy and WARP device; recovers from device-removed `HRESULT`s |
+| `android/` | `io.github.nativeview.modules.gpu_canvas` | Android Views `Canvas.drawBitmap` + JNI `AHardwareBuffer` | `HardwareBuffer` zero-copy on API 29+ (`Build.VERSION_CODES.Q`), CPU `Bitmap` fallback on older API levels |
+| `compose/` | `io.github.nativeview.modules.gpu_canvas.compose` | Jetpack Compose `DrawScope.drawImage` | Subscribes to `GpuSurfaceFrameStore` and invalidates draw state on `Looper.getMainLooper()` |
+
+## Troubleshooting
+
+- **`publish_surface` returns `false`**: `surface_id` is `0`. Surface IDs must be non-zero (`1..=u32::MAX`).
+- **Host receives CPU frames instead of GPU handles**: Check `hub.host_capabilities()`. The hub falls back to `publish_cpu_frame` whenever the host reports `false` for that `GpuSurfaceBackingKind`, returns `NvModStatus::Unsupported`, or runs over a remote `nv pair` connection.
+- **CPU frame rejected on C++ hosts**: `nv::gpu_canvas::FrameStore` caps single CPU frame uploads at 256 MiB (`stride_bytes * height`) to guard against malformed descriptors.
+- **Missing labels when zoomed out**: `LodPolicy::label_zoom_threshold` hides labels below that zoom level unless the label's `priority >= LabelPlacementConfig::always_show_priority`.
+- **Stale picking after geometry edits**: `pick_world`, `pick_screen`, and `cull_visible` rebuild `SpatialGrid2D` automatically, but if you read `scene.placed_labels()` or `scene.glyph_quads()` after moving the camera or editing labels, call `scene.ensure_label_layout()` (or `scene.layout_labels_with(&rasterizer)`) first.
