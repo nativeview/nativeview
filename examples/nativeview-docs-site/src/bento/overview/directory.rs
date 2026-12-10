@@ -14,7 +14,9 @@ use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaLive, AriaRole, AriaTriState, Display, FlexWrap, Layout};
+use nativeview_tables::tables::{
+    AlignSelf, AriaLive, AriaRole, AriaTriState, Display, FlexWrap, Layout,
+};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{TextInput, link_href_modifier, use_theme};
 use nativeview_view::{
@@ -356,6 +358,7 @@ fn module_card(catalog: Rc<ModuleCatalog>, index: usize, filter: Filter) -> AnyV
                     let theme = use_theme();
                     let p = BentoPalette::resolve(&theme, ACCENT);
                     TypedStyle::new()
+                        .align_self(AlignSelf::FlexStart)
                         .flex_row()
                         .padding_xy(7.0, 2.0)
                         .radius(6.0)

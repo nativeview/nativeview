@@ -141,7 +141,6 @@ pub(super) fn overview_tile(
             TypedStyle::new()
                 .width_pct(100.0)
                 .flex_1()
-                .min_height_px(0.0)
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center),
