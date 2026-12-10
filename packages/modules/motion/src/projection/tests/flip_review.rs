@@ -121,3 +121,32 @@ fn handle_drop_shared_ends_the_flight() {
     assert!(handle.apply_to(&mut t.eng));
     assert!(!t.eng.has_shared_flight(key) && t.eng.pose(b).is_none());
 }
+
+#[test]
+fn changing_a_layout_id_mid_cross_fade_drops_the_flight_and_the_partner() {
+    use crate::projection::SharedTransitionMode;
+    let fade = SharedElementConfig::new().transition(SharedTransitionMode::CrossFade);
+    let start = |t: &mut Harness| {
+        let a = t.commit(|tx| node(tx, NodeId::ROOT, shared("card", fade)));
+        t.rects.insert(a, THUMB);
+        t.layout();
+        let b = t.commit(|tx| node(tx, NodeId::ROOT, shared("card", fade)));
+        t.rects.insert(b, HERO);
+        t.layout();
+        t.tick(5);
+        assert!(t.eng.pose(a).is_some_and(|p| p.opacity.is_some_and(|o| o > 0.0)), "A cross-fades along");
+        (a, b)
+    };
+    // The source leaves the key: it stops following, and the lead flies on without fading it.
+    let mut t = Harness::new();
+    let (a, b) = start(&mut t);
+    t.commit(|tx| write_layout_projection(tx, a, shared("other", fade)));
+    assert!(t.eng.pose(a).is_none_or(|p| p.opacity.is_none()), "no stale follow pose");
+    assert!(t.eng.pose(b).is_some_and(|p| p.opacity.is_none() && p.promote), "the lead keeps flying, unfaded");
+    // The lead leaves the key: its shared flight ends and the source is released.
+    let mut t = Harness::new();
+    let (a, b) = start(&mut t);
+    t.commit(|tx| write_layout_projection(tx, b, layout(LayoutAnimMode::Bounds)));
+    assert!(!t.eng.is_flying(b) && t.eng.pose(b).is_none(), "the shared flight ended");
+    assert!(t.eng.pose(a).is_none_or(|p| p.opacity.is_none()), "the source no longer follows a dead flight");
+}

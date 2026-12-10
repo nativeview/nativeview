@@ -18,7 +18,7 @@ use nativeview_motion::projection::ProjectionCommand;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Animation, Element};
+use web_sys::{Animation, AnimationPlayState, Element};
 
 use crate::waapi_dom::{call0, element_animate, element_hold, prefers_reduced_motion, set};
 
@@ -47,10 +47,13 @@ impl Entry {
     }
 
     /// `currentTime` while the animation is still playing (holds and finished animations carry
-    /// no flight time).
+    /// no flight time, whatever their quantized `currentTime` says).
     fn playing_ms(&self) -> Option<f64> {
+        if self.duration_ms <= 0.0 || self.anim.play_state() != AnimationPlayState::Running {
+            return None;
+        }
         let t = self.anim.current_time()?;
-        (self.duration_ms > 0.0 && t.is_finite() && t >= 0.0 && t < self.duration_ms).then_some(t)
+        (t.is_finite() && t >= 0.0 && t < self.duration_ms).then_some(t)
     }
 }
 
@@ -104,14 +107,31 @@ thread_local! {
     static INSTANCES: RefCell<HashMap<u64, Running>> = RefCell::default();
 }
 
+fn take(id: u64) -> Option<Running> {
+    INSTANCES.with(|m| m.borrow_mut().remove(&id))
+}
+
+/// Stores `r` as instance `id`'s state; state a re-entrant call stored meanwhile is cancelled.
+fn put(id: u64, r: Running) {
+    if let Some(mut nested) = INSTANCES.with(|m| m.borrow_mut().insert(id, r)) {
+        nested.cancel_animations();
+        nested.restore_all();
+    }
+}
+
+/// Runs `f` on instance `id`'s state, taken out of the registry meanwhile: DOM calls that
+/// dispatch events synchronously (`showPopover()` fires `beforetoggle`) may re-enter the
+/// projection while no borrow is held.
 fn with<R>(id: u64, f: impl FnOnce(&mut Running) -> R) -> R {
-    INSTANCES.with(|m| f(m.borrow_mut().entry(id).or_default()))
+    let mut r = take(id).unwrap_or_default();
+    let out = f(&mut r);
+    put(id, r);
+    out
 }
 
 /// Cancels instance `id`'s animations, restores its elements, and drops its state.
 pub(super) fn forget(id: u64) {
-    let running = INSTANCES.with(|m| m.try_borrow_mut().ok().and_then(|mut m| m.remove(&id)));
-    if let Some(mut r) = running {
+    if let Some(mut r) = take(id) {
         r.cancel_animations();
         r.restore_all();
     }
@@ -177,33 +197,33 @@ fn keyframes(a: &ProjectionAnimation) -> Array {
 
 /// `finish` of instance `inst`'s animation of `node` launched with `serial`.
 fn finished(inst: u64, node: NodeId, serial: u64) {
-    INSTANCES.with(|m| {
-        let Ok(mut m) = m.try_borrow_mut() else {
-            return;
-        };
-        let Some(r) = m.get_mut(&inst) else {
-            return;
-        };
-        let Some(pos) = r.entries.iter().position(|e| e.node == node && e.serial == serial) else {
-            return;
-        };
-        let (hold, hold_promote) = (r.entries[pos].hold, r.entries[pos].hold_promote);
-        if !hold_promote && let Some(l) = r.lifted.remove(&node) {
-            l.unlift();
+    let Some(mut r) = take(inst) else {
+        return;
+    };
+    settle_entry(&mut r, node, serial);
+    put(inst, r);
+}
+
+/// Restores what `node`'s animation launched with `serial` held while it ran.
+fn settle_entry(r: &mut Running, node: NodeId, serial: u64) {
+    let Some(pos) = r.entries.iter().position(|e| e.node == node && e.serial == serial) else {
+        return;
+    };
+    let (hold, hold_promote) = (r.entries[pos].hold, r.entries[pos].hold_promote);
+    if !hold_promote && let Some(l) = r.lifted.remove(&node) {
+        l.unlift();
+    }
+    if hold {
+        // The held pose (and a ghost's `inert`) stays until the next commit.
+        let e = &mut r.entries[pos];
+        e.anim.set_onfinish(None);
+        e.on_finish = None;
+    } else {
+        if let Some(g) = r.ghosts.remove(&node) {
+            unmark_ghost(&g);
         }
-        if hold {
-            // The held pose (and a ghost's `inert`) stays until the next commit.
-            let e = &mut r.entries[pos];
-            e.anim.set_onfinish(None);
-            e.on_finish = None;
-        } else {
-            if let Some(g) = r.ghosts.remove(&node) {
-                unmark_ghost(&g);
-            }
-            let e = r.entries.swap_remove(pos);
-            e.anim.set_onfinish(None);
-        }
-    });
+        r.entries.swap_remove(pos).anim.set_onfinish(None);
+    }
 }
 
 fn launch(inst: u64, serial: u64, r: &mut Running, el: &Element, a: &ProjectionAnimation) {

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use nativeview_abi::num::finite_or_zero;
 use nativeview_abi::{Key64, NvGesturePhase};
 use nativeview_gestures::{CustomConfig, CustomEvent, EdgeSwipeRecognizer, ScreenEdge};
 
@@ -196,14 +197,14 @@ impl EdgeSwipeScrubController {
                         f();
                     }
                 }
-                self.progress = (finite(ev.payload.f32(1)) / self.config.travel()).clamp(0.0, 1.0);
+                self.progress = (finite_or_zero(ev.payload.f32(1)) / self.config.travel()).clamp(0.0, 1.0);
                 let edge = ScreenEdge::from_bits_truncate(ev.payload.0[0] as u8);
-                let (dx, dy) = (finite(c.x - self.start[0]), finite(c.y - self.start[1]));
+                let (dx, dy) = (finite_or_zero(c.x - self.start[0]), finite_or_zero(c.y - self.start[1]));
                 let drag_offset = if edge.intersects(ScreenEdge::LEFT | ScreenEdge::RIGHT) { (0.0, dy) } else { (dx, 0.0) };
                 sink(ProjectionCommand::Scrub { layout_id: self.config.layout_id, progress: self.progress, drag_offset });
             }
             NvGesturePhase::End => {
-                let velocity = finite(ev.payload.f32(2));
+                let velocity = finite_or_zero(ev.payload.f32(2));
                 let commit = self.config.commits(self.progress, velocity);
                 self.release(velocity / self.config.travel(), commit, &mut sink);
             }
@@ -234,7 +235,3 @@ impl EdgeSwipeScrubController {
     }
 }
 
-#[inline]
-fn finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}

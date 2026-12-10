@@ -164,9 +164,11 @@ fn stop_times(spec: &SpringSpec, duration_s: f32, out: &mut Vec<f32>) {
     }
     let last = out.last().copied().unwrap_or(0.0);
     let tail = ((duration_s - last) / (duration_s.max(1e-3) / 24.0)).ceil().max(1.0) as usize;
-    for k in 1..=tail {
+    for k in 1..tail {
         out.push(last + (duration_s - last) * k as f32 / tail as f32);
     }
+    // Exactly the end (the planner settles every flight there).
+    out.push(duration_s);
 }
 
 /// Samples `engine` forward in time into one animation per posed node (the engine itself is
@@ -188,9 +190,13 @@ pub fn plan_projection(engine: &ProjectionEngine) -> Vec<ProjectionAnimation> {
     let mut frames: Vec<Vec<(f32, ProjectedPose)>> = posed.iter().map(|&(_, p)| vec![(0.0, p)]).collect();
     let mut sim = engine.clone();
     let mut t_prev = 0.0;
-    for &t in &times {
+    for (k, &t) in times.iter().enumerate() {
         sim.tick(t - t_prev);
         t_prev = t;
+        // Springs capped at their settle duration may still move: the animation ends settled.
+        if k + 1 == times.len() {
+            sim.settle_running();
+        }
         for (i, &(id, first)) in posed.iter().enumerate() {
             let pose = sim.pose(id).copied().unwrap_or_else(|| first.at_rest());
             frames[i].push((t, pose));

@@ -41,7 +41,11 @@ fn doc() -> web_sys::Document {
 }
 
 fn div(style: &str) -> web_sys::Element {
-    let el = doc().create_element("div").expect("div");
+    div_in(&doc(), style)
+}
+
+fn div_in(d: &web_sys::Document, style: &str) -> web_sys::Element {
+    let el = d.create_element("div").expect("div");
     el.set_attribute("style", style).expect("style");
     el
 }
@@ -190,12 +194,17 @@ struct Flight {
 
 impl Flight {
     fn start(cfg: SharedElementConfig, keep_thumb: bool) -> Self {
+        Self::start_in(&doc(), cfg, keep_thumb)
+    }
+
+    /// [`Self::start`] on elements of document `d`.
+    fn start_in(d: &web_sys::Document, cfg: SharedElementConfig, keep_thumb: bool) -> Self {
         register_core_tables();
         install_raf_counter();
         let sys = MotionWebSystem::new();
-        let thumb_el = div("position:absolute;left:20px;top:20px;width:60px;height:60px;background:red");
-        let clip_el = div("position:absolute;left:300px;top:200px;width:100px;height:100px;overflow:hidden");
-        let body = doc().body().expect("body");
+        let thumb_el = div_in(d, "position:absolute;left:20px;top:20px;width:60px;height:60px;background:red");
+        let clip_el = div_in(d, "position:absolute;left:300px;top:200px;width:100px;height:100px;overflow:hidden");
+        let body = d.body().expect("body");
         body.append_child(&thumb_el).expect("dom");
         body.append_child(&clip_el).expect("dom");
         let spec = Some(LayoutProjection { layout_id: Key64::of("photo"), shared: cfg, ..LayoutProjection::new(LayoutAnimMode::None) });
@@ -228,7 +237,7 @@ impl Flight {
             thumb_el.remove();
             live.remove(&thumb);
         }
-        let hero_el = div("width:160px;height:90px;background:blue");
+        let hero_el = div_in(d, "width:160px;height:90px;background:blue");
         clip_el.append_child(&hero_el).expect("dom");
         live.insert(hero, hero_el.clone());
         sys.after_live_commit(&store, &live);
@@ -456,4 +465,40 @@ async fn surfaces_keep_their_own_flights_and_reset_cancels_without_frames() {
     sleep_ms(1500).await;
     assert_eq!(projection_animations(&e2), 0);
     assert_eq!(eval("window.__nvRaf").as_f64(), Some(0.0), "[INV:motion-web-zero-raf]");
+}
+
+#[wasm_bindgen_test]
+async fn a_prevented_beforetoggle_falls_back_to_a_fixed_lift() {
+    eval("window.__nvDeny = (e) => e.preventDefault(); document.addEventListener('beforetoggle', window.__nvDeny, true);");
+    let f = Flight::start(SharedElementConfig::new(), false);
+    eval("document.removeEventListener('beforetoggle', window.__nvDeny, true);");
+    assert!(!lifted(&f.hero_el), "the popover was refused");
+    assert!(!f.hero_el.has_attribute("popover"), "and its attribute removed again");
+    assert!(f.hero_el.has_attribute("data-nv-proj-lift") && f.placeholders() == 1, "still lifted (fixed + z-index)");
+    near(rect(&f.hero_el), f.from, 0.6);
+    sleep_ms(1500).await;
+    assert!(!f.hero_el.has_attribute("data-nv-proj-lift") && f.placeholders() == 0);
+    near(rect(&f.hero_el), [300.0, 200.0, 160.0, 90.0], 0.5);
+}
+
+#[wasm_bindgen_test]
+async fn projection_stylesheets_carry_the_page_csp_nonce() {
+    // A fresh document (the nonce is read once per document).
+    let iframe = doc().create_element("iframe").expect("iframe");
+    iframe.set_attribute("style", "position:absolute;left:0;top:0;width:800px;height:600px;border:0").expect("style");
+    doc().body().expect("body").append_child(&iframe).expect("dom");
+    let d: web_sys::Document = js_sys::Reflect::get(&iframe, &"contentDocument".into()).expect("contentDocument").unchecked_into();
+    let base = d.create_element("style").expect("style");
+    base.set_attribute("data-nv-base", "").expect("attr");
+    base.set_attribute("nonce", "n0nce").expect("nonce");
+    d.head().expect("head").append_child(&base).expect("dom");
+    let f = Flight::start_in(&d, SharedElementConfig::new(), false);
+    let nonce = |el: Option<web_sys::Element>| {
+        js_sys::Reflect::get(&el.expect("style element"), &"nonce".into()).ok().and_then(|v| v.as_string())
+    };
+    assert!(f.hero_el.matches(":popover-open").unwrap_or(false), "lifted in the frame's top layer");
+    assert_eq!(nonce(d.get_element_by_id("nv-projection")).as_deref(), Some("n0nce"), "module sheet");
+    assert_eq!(nonce(d.query_selector("[data-nv-proj-ph] style").expect("query")).as_deref(), Some("n0nce"), "placeholder rule");
+    drop(f);
+    iframe.remove();
 }

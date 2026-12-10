@@ -495,6 +495,18 @@ impl ProjectionEngine {
             n.owner_seq = 0;
             n.pending_match = false;
         }
+        if old.layout_id != spec.layout_id {
+            // A shared flight or cross-fade of the old key does not continue under the new one.
+            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            let (follow, shared) = (core::mem::replace(&mut n.follow, NO_SLOT), n.flight.is_some_and(|f| f.shared));
+            if follow != NO_SLOT {
+                self.clear_partner(follow, id);
+            }
+            if shared {
+                self.end_flight(slot);
+            }
+            self.resolve();
+        }
     }
 
     /// Makes the visible `slot` the newest owner of its `layout_id` (it will look for a source).

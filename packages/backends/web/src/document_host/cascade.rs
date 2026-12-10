@@ -151,8 +151,9 @@ fn create_style_el(doc: &web_sys::Document, host: &DocumentHost) -> Option<web_s
             .query_selector("style[data-nv-base][nonce]")
             .ok()
             .flatten()
-            .and_then(|s| s.dyn_into::<web_sys::HtmlElement>().ok())
-            .map(|s| s.nonce())
+            // A `style` match is an `HTMLElement`; `dyn_into` would test it against this
+            // realm's constructor and miss the documents of other frames.
+            .map(|s| s.unchecked_into::<web_sys::HtmlElement>().nonce())
             .unwrap_or_default();
         host.set_style_nonce(&found);
         found
@@ -161,6 +162,12 @@ fn create_style_el(doc: &web_sys::Document, host: &DocumentHost) -> Option<web_s
         let _ = el.set_attribute("nonce", &nonce);
     }
     Some(el)
+}
+
+/// A new `<style>` element carrying the page's CSP `nonce` (from the server-emitted
+/// `<style data-nv-base nonce>`, cached per document), for module stylesheets.
+pub fn create_style_element(doc: &web_sys::Document) -> Option<web_sys::Element> {
+    create_style_el(doc, &document_host(doc))
 }
 
 /// Appends `rules` to the tier's `<style>` as one new `Text` node: O(batch), never a rewrite of the

@@ -11,11 +11,14 @@
 //!   measured size, in a `<style>` child scoped to its own [`PLACEHOLDER_ATTR`] key.
 //! - A ghost (a cross-fading or covered source) is `inert`: no hit testing, focus, or
 //!   accessibility tree.
+//!
+//! Its `<style>` elements carry the page's CSP `nonce` like the backend's own sheets.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use js_sys::{Object, Reflect};
+use nativeview_backend_web::document_host::create_style_element;
 use nativeview_engine::LayoutRect;
 use wasm_bindgen::JsValue;
 use web_sys::{Animation, Element};
@@ -59,7 +62,9 @@ impl Lifted {
         let _ = el.set_attribute(LIFT_ATTR, "");
         let popover = Reflect::has(el, &JsValue::from_str("showPopover")).unwrap_or(false)
             && el.set_attribute("popover", "manual").is_ok()
-            && call0(el, "showPopover");
+            && call0(el, "showPopover")
+            // A cancelled `beforetoggle` leaves it closed.
+            && el.matches(":popover-open").unwrap_or(false);
         if !popover {
             let _ = el.remove_attribute("popover");
         }
@@ -96,7 +101,7 @@ fn install_sheet(doc: &web_sys::Document) {
     if doc.get_element_by_id(SHEET_ID).is_some() {
         return;
     }
-    if let (Ok(style), Some(head)) = (doc.create_element("style"), doc.head()) {
+    if let (Some(style), Some(head)) = (create_style_element(doc), doc.head()) {
         style.set_id(SHEET_ID);
         style.set_text_content(Some(SHEET_CSS));
         let _ = head.append_child(&style);
@@ -139,7 +144,7 @@ fn placeholder(doc: &web_sys::Document, rect: LayoutRect, placement: &str) -> Op
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let key = NEXT.fetch_add(1, Ordering::Relaxed);
     let ph = doc.create_element("div").ok()?;
-    let sheet = doc.create_element("style").ok()?;
+    let sheet = create_style_element(doc)?;
     let mut css = String::with_capacity(placement.len() + 320);
     let _ = write!(css, "[{PLACEHOLDER_ATTR}=\"{key}\"]{{{placement};width:");
     nativeview_abi::num::write_f32(&mut css, rect.width);

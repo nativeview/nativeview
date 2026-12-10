@@ -191,6 +191,28 @@ impl ProjectionEngine {
             .map(|(_, spec)| spec)
     }
 
+    /// Ends every running flight and fade as if it settled now: forward flights and fades end on
+    /// the laid-out box, flights released back to their source hold where they are. Adapters that
+    /// pre-sample flights apply it at their last stop, where a very soft spring may still be
+    /// moving at its capped settle duration. Scrubbed flights are left alone.
+    pub fn settle_running(&mut self) {
+        for i in 0..self.tracked.len() {
+            let slot = self.tracked[i];
+            let Some(f) = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut()) else {
+                continue;
+            };
+            if f.hold || f.f.is_scrubbing() {
+                continue;
+            }
+            if f.fade.is_some() || f.f.is_forward() {
+                self.end_flight(slot);
+            } else {
+                f.hold = true;
+            }
+        }
+        self.resolve();
+    }
+
     /// Live flight of `id` (viewport coordinates), for adapters that compile it elsewhere.
     pub fn flight_of(&self, id: NodeId) -> Option<&FlipFlight4D> {
         self.node(self.slot_of(id)?)?.flight.as_ref().map(|f| &f.f)

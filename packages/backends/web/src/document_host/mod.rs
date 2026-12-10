@@ -91,6 +91,8 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use cascade::flush_document_styles;
 #[cfg(target_arch = "wasm32")]
+pub use cascade::create_style_element;
+#[cfg(target_arch = "wasm32")]
 pub(crate) use keys::{register_key_surface, KeySurfaceRegistration};
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{

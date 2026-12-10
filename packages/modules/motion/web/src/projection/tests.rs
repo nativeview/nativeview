@@ -308,3 +308,26 @@ fn stops_follow_the_spring_of_the_running_flight() {
         assert!((f.offset * duration_s - t).abs() < 1e-3, "stop at {t}s, planned {}", f.offset * duration_s);
     }
 }
+
+#[test]
+fn a_very_soft_spring_capped_at_its_settle_limit_still_ends_settled_and_unlifted() {
+    let soft = SpringSpec { stiffness: 1.0, damping: 0.02, ..SpringSpec::snappy() };
+    let spec = Some(LayoutProjection { layout_id: Key64::of("photo"), spring: Some(soft), ..LayoutProjection::new(LayoutAnimMode::None) });
+    let mut p = Page::new();
+    let (thumb, _) = p.commit(None, |tx| child(tx, spec), |p, &t| p.set(t, rect(16.0, 40.0, 80.0, 80.0)));
+    let (hero, plan) = p.commit(
+        None,
+        |tx| {
+            tx.set_children(NodeId::ROOT, &[]);
+            tx.remove(thumb);
+            child(tx, spec)
+        },
+        |p, &h| p.set(h, rect(0.0, 0.0, 390.0, 260.0)),
+    );
+    let an = anim(&plan, hero);
+    assert!((an.duration_ms - 10_000.0).abs() < 1.0, "capped at the settle limit: {}", an.duration_ms);
+    assert!(an.promote && !an.hold_promote && !an.hold, "ends on its box, so the finish listener unlifts it");
+    let last = an.frames.last().unwrap();
+    assert_eq!(last.offset, 1.0);
+    assert_eq!(parse(&last.transform), [0.0, 0.0, 1.0, 1.0]);
+}

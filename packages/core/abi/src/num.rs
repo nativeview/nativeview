@@ -246,6 +246,12 @@ pub fn write_f64(out: &mut String, v: f64) {
     out.push_str(format_f64(&mut buf, v));
 }
 
+/// `v`, or `0.0` when it is NaN or infinite.
+#[inline]
+pub fn finite_or_zero(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 /// [`write_f64`] for an `f32` (widened exactly).
 #[inline]
 pub fn write_f32(out: &mut String, v: f32) {

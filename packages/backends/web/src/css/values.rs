@@ -1,7 +1,7 @@
 //! CSS/HTML serialization of core value types. Core crates stay format-free; every keyword,
 //! track list, color, gradient, shadow, and transform string is produced here.
 
-use nativeview_abi::num::{write_f32, write_i64, write_u64};
+use nativeview_abi::num::{finite_or_zero, write_f32, write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::{
@@ -64,10 +64,6 @@ pub trait WriteCss {
     fn write_css(&self, out: &mut String);
 }
 
-#[inline]
-fn finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
 
 /// `<v>px`, or bare `0` (non-finite and `-0` canonicalize to `0`).
 pub fn write_px(v: f32, out: &mut String) {
@@ -94,7 +90,7 @@ pub(crate) fn write_pct(v: f32, out: &mut String) {
 }
 
 fn write_fr(v: f32, out: &mut String) {
-    write_f32(out, finite(v).max(0.0));
+    write_f32(out, finite_or_zero(v).max(0.0));
     out.push_str("fr");
 }
 

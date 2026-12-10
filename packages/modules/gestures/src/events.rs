@@ -7,6 +7,7 @@
 //! `pointer_count` counts the contacts the recognizer tracks (a releasing contact included). A
 //! pinch or rotation with `0` contacts is a trackpad gesture.
 
+use nativeview_abi::num::finite_or_zero;
 use nativeview_abi::{
     EventBatchBuf, EventFlags, EventValidationError, GestureEventInput, GestureEventKind,
     NV_GESTURE_TOUCH_SHIFT, NodeId, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
@@ -62,8 +63,8 @@ impl GestureCommon {
             slot: t.slot,
             phase: self.phase,
             pointer_count: self.pointer_count,
-            x: finite(self.x),
-            y: finite(self.y),
+            x: finite_or_zero(self.x),
+            y: finite_or_zero(self.y),
             words,
             flags: self.modifiers,
         }
@@ -82,15 +83,10 @@ impl GestureCommon {
     }
 }
 
-/// `v`, or `0` when it is not finite (wire floats are always finite).
-#[inline]
-fn finite(v: f32) -> f32 {
-    if v.is_finite() { v } else { 0.0 }
-}
 
 #[inline]
 fn bits(v: f32) -> u32 {
-    finite(v).to_bits()
+    finite_or_zero(v).to_bits()
 }
 
 /// A tap / multi tap (`Tap`: `[tap_count, pointer_type | button << 8, 0]`).
@@ -338,10 +334,10 @@ impl GestureEvent {
             ),
             Self::Pan(e) => {
                 let ext = NvPanExt {
-                    dx: finite(e.delta_x),
-                    dy: finite(e.delta_y),
-                    vx: finite(e.velocity_x),
-                    vy: finite(e.velocity_y),
+                    dx: finite_or_zero(e.delta_x),
+                    dy: finite_or_zero(e.delta_y),
+                    vx: finite_or_zero(e.velocity_x),
+                    vy: finite_or_zero(e.velocity_y),
                 };
                 (
                     e.common
