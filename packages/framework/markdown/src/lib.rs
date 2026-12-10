@@ -39,10 +39,11 @@ pub use code_block::{
 pub use components::{ComponentBlockView, InlineComponentView};
 pub use directives::{CalloutView, CardsGridView, DirectiveBlockView, StepsView, TabsDirectiveView};
 pub use editor::{
-    active_mention_query, apply_markdown_format, apply_mention_completion,
-    highlight_markdown_spans, MarkdownEditorHistory, MarkdownFormatAction, MarkdownHistorySnapshot,
-    MarkdownInput, MarkdownInputMode, MarkdownMentionProvider, MarkdownSelection,
-    DEFAULT_MAX_HISTORY,
+    active_markdown_formats, active_mention_query, apply_indent, apply_markdown_format,
+    apply_mention_completion, apply_smart_enter, highlight_markdown_spans, locate_insertion,
+    toggle_task_checkbox, ActiveMarkdownFormats, MarkdownEdit, MarkdownEditKind,
+    MarkdownEditorHistory, MarkdownFormatAction, MarkdownInput, MarkdownInputMode,
+    MarkdownMentionProvider, TextSelection, DEFAULT_MAX_HISTORY,
 };
 pub use host::{
     provide_markdown_host_context, try_use_markdown_host_context, MarkdownHost,

@@ -73,6 +73,7 @@ nativeview-style = { workspace = true }
 nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["hot-reload"] }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true, features = ["reactive"] }
+nativeview-markdown = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-ui = { workspace = true }
 nativeview-system-env = { workspace = true }

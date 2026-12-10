@@ -75,7 +75,7 @@ pub use state::{
     MAX_TELEMETRY_SAMPLES, MOBILE_BREAKPOINT_PT, Priority, Stream100kState, StudioConfig,
     SyncTelemetryState, SyncTransportMode, TaskItem, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
     WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkbenchState, WorkspaceDoc, WorkspaceSnapshot,
-    WorkspaceState, default_seed_docs,
+    WorkspaceState, default_seed_docs, parse_markdown_blocks,
 };
 pub use traits::{
     ResolvedStudioLayout, StudioAccentTrait, StudioCompactModeTrait, StudioTraitBox,

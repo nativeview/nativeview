@@ -42,6 +42,7 @@ nativeview-backend-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
+nativeview-test-support = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

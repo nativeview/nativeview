@@ -3,24 +3,26 @@
 //!
 //! Supports document switching, typed blocks (`H1`, `H2`, `Paragraph`, `Checklist`, `Code`,
 //! `Callout`), interactive checklist toggles, inline `Input` block editing, block creation,
-//! kind cycling, up/down reordering, deletion, and live Markdown export.
+//! kind cycling, up/down reordering, deletion, and a Markdown panel
+//! ([`markdown_panel::DocMarkdownPanel`]: export, `nativeview-markdown` source editing that
+//! rebuilds the blocks, rendered preview).
 //!
 //! [`DocsView`] subscribes to the `docs` domain (plus `route` for the clipboard notice); each
 //! [`block_card::DocBlockCard`] binds fine-grained reactive closures to its block `ReadSignal`.
 
 mod block_card;
+mod markdown_panel;
 
 use nativeview_app::use_direct_host;
-use nativeview_docs::{MarkdownCallbacks, MarkdownView};
 #[cfg(feature = "filesystem")]
 use nativeview_reactive::on_cleanup;
-use nativeview_reactive::{LocalSignal, untrack};
+use nativeview_reactive::untrack;
 use nativeview_style::{cn, tw, StyleSpec, TypedStyle};
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator, TabList, TabTrigger,
     TabsRoot,
 };
-use nativeview_view::{AnyView, For, Match, Prop, Show, View, component, view};
+use nativeview_view::{For, Prop, Show, View, component, view};
 
 use crate::direct_host;
 #[cfg(feature = "filesystem")]
@@ -29,6 +31,7 @@ use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
 use crate::ui::style::{scroll_mod, studio_control_class, use_studio_style};
 use block_card::DocBlockCard;
+use markdown_panel::DocMarkdownPanel;
 
 fn short_title(title: &str, compact: bool) -> String {
     let max = if compact { 20 } else { 26 };
@@ -56,8 +59,6 @@ fn doc_pill_style(label: &str) -> TypedStyle {
 pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let host_preview = host.clone();
-    let rendered_preview = LocalSignal::new(false);
     let compact = compact.into_copy();
     let is_mobile = is_mobile.into_copy();
 
@@ -223,128 +224,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
         },
         Show::new(
             move || store.docs.with(|d| d.doc_markdown_preview_open),
-            move || {
-                let host_md = host_preview.clone();
-                view! {
-                    Card(
-                        variant: CardVariant::Outlined,
-                        test_id: "doc-markdown-preview",
-                        class: "w-full shrink-0 p-2 gap-1.5 bg-sunken rounded-md border border-accent-foreground",
-                        nv_style: move || use_studio_style().xray_control(),
-                    ) {
-                        Node(class: "w-full flex-row justify-between items-center gap-1.5") {
-                            Text(
-                                move || {
-                                    if rendered_preview.get() {
-                                        "MARKDOWN PREVIEW"
-                                    } else {
-                                        "MARKDOWN EXPORT"
-                                    }
-                                },
-                                class: "text-[9px] text-accent-foreground uppercase",
-                            )
-                            Node(class: "flex-row items-center gap-1") {
-                                Button(
-                                    variant: ButtonVariant::Secondary,
-                                    size: ButtonSize::Sm,
-                                    test_id: "doc-md-mode-raw",
-                                    class: move || doc_pill_class(!rendered_preview.get()),
-                                    nv_style: move || doc_pill_style("Raw"),
-                                    on_press: move |()| rendered_preview.set(false),
-                                ) {
-                                    "Raw"
-                                }
-                                Button(
-                                    variant: ButtonVariant::Secondary,
-                                    size: ButtonSize::Sm,
-                                    test_id: "doc-md-mode-rendered",
-                                    class: move || doc_pill_class(rendered_preview.get()),
-                                    nv_style: move || doc_pill_style("Rendered"),
-                                    on_press: move |()| rendered_preview.set(true),
-                                ) {
-                                    "Rendered"
-                                }
-                            }
-                        }
-                        {Match::new(
-                            move || rendered_preview.get(),
-                            move |is_rendered: &bool| {
-                                if *is_rendered {
-                                    let host_copy = host_md.clone();
-                                    let host_link = host_md.clone();
-                                    let cbs = MarkdownCallbacks::new()
-                                        .with_on_copy_code(move |code| {
-                                            let services = store.services();
-                                            let _ = direct_host::copy_text(
-                                                Some(&host_copy),
-                                                Some(services.slots()),
-                                                code,
-                                            );
-                                            direct_host::haptic_selection(
-                                                Some(&host_copy),
-                                                Some(services.slots()),
-                                            );
-                                            let bytes = code.len();
-                                            store.update(|st| {
-                                                st.set_status_notice(format!(
-                                                    "Code snippet copied ({bytes}B)"
-                                                ));
-                                            });
-                                        })
-                                        .with_on_link(move |href| {
-                                            let services = store.services();
-                                            let _ = direct_host::open_external_url(
-                                                Some(&host_link),
-                                                Some(services.slots()),
-                                                href,
-                                            );
-                                            let msg = format!("Link activated: {href}");
-                                            store.update(|st| st.set_status_notice(msg));
-                                        })
-                                        .with_on_link_context_menu(move |ctx| {
-                                            let msg = format!(
-                                                "Link menu: {} ({})",
-                                                ctx.label, ctx.href
-                                            );
-                                            store.update(|st| st.set_status_notice(msg));
-                                        });
-                                    AnyView::new(
-                                        MarkdownView::new(move || {
-                                            store.docs.with(|d| {
-                                                d.docs
-                                                    .iter()
-                                                    .find(|doc| doc.id == d.active_doc_id)
-                                                    .or_else(|| d.docs.first())
-                                                    .map(|doc| doc.to_markdown())
-                                                    .unwrap_or_default()
-                                            })
-                                        })
-                                        .callbacks(Some(cbs))
-                                        .scope_prefix("studio-doc-md".to_owned())
-                                        .test_id(Some("doc-markdown-rendered".to_owned())),
-                                    )
-                                } else {
-                                    AnyView::new(view! {
-                                        Text(
-                                            move || {
-                                                store.docs.with(|d| {
-                                                    d.docs
-                                                        .iter()
-                                                        .find(|doc| doc.id == d.active_doc_id)
-                                                        .or_else(|| d.docs.first())
-                                                        .map(|doc| doc.to_markdown())
-                                                        .unwrap_or_default()
-                                                })
-                                            },
-                                            class: "text-[10px] text-muted-foreground",
-                                        )
-                                    })
-                                }
-                            },
-                        )}
-                    }
-                }
-            },
+            move || view! { DocMarkdownPanel(compact: move || compact.get()) },
         ),
         view! {
             Node(

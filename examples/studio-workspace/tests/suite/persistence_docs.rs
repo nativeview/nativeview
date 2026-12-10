@@ -472,7 +472,7 @@ fn docs_view_interactive_blocks_textinput_markdown_export_and_time_travel() {
     assert!(rendered_md.contains("Verify crash-safe .nvwal compaction"));
     assert!(rendered_md.contains("Copy"));
     h.assert_no_horizontal_overflow("docs-1280x800-with-markdown-rendered");
-    h.press("doc-md-mode-raw");
+    h.press("doc-md-mode-export");
     assert!(h.find_by_test_id("doc-markdown-rendered").is_none());
 
     let default_state = WorkspaceState::default();

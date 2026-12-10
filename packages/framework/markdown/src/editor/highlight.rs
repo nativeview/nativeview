@@ -17,7 +17,7 @@ fn is_mention_body(b: u8) -> bool {
 
 /// Checks whether `line` opens or closes a Markdown code fence (```` ``` ```` or `~~~` with up to
 /// 3 leading spaces), returning `(fence_byte, fence_len, rest_after_fence)`.
-fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
+pub(crate) fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
     let bytes = line.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() && i < 3 && bytes[i] == b' ' {

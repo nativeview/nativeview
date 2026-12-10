@@ -3,6 +3,7 @@
 mod common;
 mod dogfood;
 mod host;
+mod markdown_section;
 mod native_controls;
 mod native_controls_render;
 mod native_controls_time_stepper;

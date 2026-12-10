@@ -42,6 +42,7 @@ pub enum GallerySection {
     Layout = 4,
     Motion = 5,
     Vector = 6,
+    Markdown = 7,
 }
 
 impl GallerySection {
@@ -55,6 +56,7 @@ impl GallerySection {
             Self::Layout => "layout",
             Self::Motion => "motion",
             Self::Vector => "vector",
+            Self::Markdown => "markdown",
         }
     }
 
@@ -74,6 +76,7 @@ impl GallerySection {
             Self::Layout => "Layout & Virtualization",
             Self::Motion => "Motion, Graphics & Resilience",
             Self::Vector => "Vector Graphics (SVG)",
+            Self::Markdown => "Markdown & Rich Text",
         }
     }
 
@@ -87,6 +90,7 @@ impl GallerySection {
             Self::Layout => "Layout",
             Self::Motion => "Motion",
             Self::Vector => "SVG",
+            Self::Markdown => "Markdown",
         }
     }
 
@@ -100,6 +104,7 @@ impl GallerySection {
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
             Self::Motion => "motion graphics resilience camera preview photo video recording spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
             Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",
+            Self::Markdown => "markdown rich text commonmark gfm mdx prose table code fence syntax highlight task list checklist blockquote editor markdowninput toolbar mention split preview stats words recipe theme",
         }
     }
 
@@ -113,6 +118,7 @@ impl GallerySection {
             Self::Layout => "4",
             Self::Motion => "4",
             Self::Vector => "5",
+            Self::Markdown => "2",
         }
     }
 

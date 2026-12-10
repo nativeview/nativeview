@@ -35,6 +35,7 @@ mod direct_keychain;
     not(target_arch = "wasm32")
 ))]
 mod direct_linking;
+mod docs_markdown;
 mod host_env;
 mod layout;
 mod palette_input;

@@ -16,7 +16,7 @@ use nativeview_reactive::{LocalSignal, ScopeId, try_use_context};
 
 use crate::direct_host::{copy_text, haptic_confirm_batch, haptic_selection};
 use crate::sdk::StudioHostServices;
-use crate::state::DocBlockKind;
+use crate::state::parse_markdown_blocks;
 use crate::ui::store::StudioStore;
 
 /// Hard upper bound (512 KiB) for imported Markdown files to prevent unbounded allocations.
@@ -33,80 +33,6 @@ fn direct_fs_client(host: Option<&DirectHostHandle>) -> Option<DirectFilesystemC
 pub fn filesystem_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
     direct_fs_client(host).is_some()
         || slots.and_then(|s| s.get::<FilesystemService>()).is_some()
-}
-
-/// Parses GitHub-Flavored Markdown into `(optional_h1_title, blocks)`.
-pub fn parse_markdown_blocks(markdown: &str) -> (Option<String>, Vec<(DocBlockKind, String)>) {
-    let (mut title, mut blocks) = (None, Vec::new());
-    let (mut para, mut code, mut in_code) = (String::new(), String::new(), false);
-    let flush = |buf: &mut String, out: &mut Vec<(DocBlockKind, String)>| {
-        if !buf.trim().is_empty() {
-            out.push((DocBlockKind::Paragraph, buf.trim().to_owned()));
-        }
-        buf.clear();
-    };
-    for raw in markdown.lines() {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
-        let t = line.trim();
-        if t.starts_with("```") {
-            flush(&mut para, &mut blocks);
-            if in_code {
-                blocks.push((DocBlockKind::Code, code.trim_end().to_owned()));
-                code.clear();
-            }
-            in_code = !in_code;
-            continue;
-        }
-        if in_code {
-            if !code.is_empty() {
-                code.push('\n');
-            }
-            code.push_str(line);
-            continue;
-        }
-        if t.is_empty() {
-            flush(&mut para, &mut blocks);
-        } else if let Some(h1) = t.strip_prefix("# ").map(str::trim).filter(|s| !s.is_empty()) {
-            flush(&mut para, &mut blocks);
-            title.get_or_insert_with(|| h1.to_owned());
-            blocks.push((DocBlockKind::Heading1, h1.to_owned()));
-        } else if t.starts_with("## ") || t.starts_with("### ") || t.starts_with("#### ") {
-            flush(&mut para, &mut blocks);
-            let txt = t.trim_start_matches('#').trim();
-            if !txt.is_empty() {
-                blocks.push((DocBlockKind::Heading2, txt.to_owned()));
-            }
-        } else if let Some(r) = ["- [x] ", "- [X] ", "* [x] ", "* [X] "]
-            .iter()
-            .find_map(|p| t.strip_prefix(p))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            flush(&mut para, &mut blocks);
-            blocks.push((DocBlockKind::Checklist { checked: true }, r.to_owned()));
-        } else if let Some(r) = ["- [ ] ", "* [ ] "]
-            .iter()
-            .find_map(|p| t.strip_prefix(p))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            flush(&mut para, &mut blocks);
-            blocks.push((DocBlockKind::Checklist { checked: false }, r.to_owned()));
-        } else if let Some(r) = t.strip_prefix('>').map(str::trim).filter(|s| !s.is_empty()) {
-            flush(&mut para, &mut blocks);
-            blocks.push((DocBlockKind::Callout, r.to_owned()));
-        } else {
-            if !para.is_empty() {
-                para.push(' ');
-            }
-            para.push_str(t);
-        }
-    }
-    if in_code && !code.trim().is_empty() {
-        blocks.push((DocBlockKind::Code, code.trim_end().to_owned()));
-    }
-    flush(&mut para, &mut blocks);
-    (title, blocks)
 }
 
 fn slug_from_title(title: &str) -> String {

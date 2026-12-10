@@ -469,6 +469,9 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
                                 GallerySection::Vector => {
                                     sections::vector::VectorSection(handle: handle)
                                 }
+                                GallerySection::Markdown => {
+                                    sections::markdown::MarkdownSection(handle: handle)
+                                }
                             }
                         }
                     }

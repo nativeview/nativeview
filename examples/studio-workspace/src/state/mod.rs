@@ -7,6 +7,8 @@ mod codec_io;
 mod docs;
 mod history;
 pub use history::filter_tasks;
+mod markdown;
+pub use markdown::parse_markdown_blocks;
 mod models;
 mod navigation;
 mod shared;

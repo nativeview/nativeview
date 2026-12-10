@@ -13,12 +13,6 @@ pub use nativeview_markdown::{
 /// Re-export of standalone Markdown views and editor components from `nativeview-markdown`.
 pub mod markdown {
     pub use nativeview_markdown::editor;
-    pub use nativeview_markdown::editor::{
-        active_mention_query, apply_markdown_format, apply_mention_completion,
-        highlight_markdown_spans, MarkdownEditorHistory, MarkdownFormatAction,
-        MarkdownHistorySnapshot, MarkdownInput, MarkdownInputMode, MarkdownMentionProvider,
-        MarkdownSelection, DEFAULT_MAX_HISTORY,
-    };
     pub use nativeview_markdown::view::{
         try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
         MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
@@ -29,12 +23,9 @@ pub mod markdown {
 pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
 pub use live_demo::LiveDemoView;
 pub use markdown::{
-    active_mention_query, apply_markdown_format, apply_mention_completion,
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
-    MarkdownEditorHistory, MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownInput,
-    MarkdownInputMode, MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback,
-    MarkdownMentionProvider, MarkdownSelection, MarkdownView, StreamingMarkdownHandle,
-    StreamingMarkdownView,
+    MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
+    StreamingMarkdownHandle, StreamingMarkdownView,
 };
 pub(crate) use nativeview_markdown::html::{
     focusable_mod, html_data_attrs, html_data_attrs_reactive, html_hard_nav_mod, scroll_y,

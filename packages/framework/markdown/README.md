@@ -8,7 +8,7 @@ Re-exported from `nativeview` as `nativeview::markdown` (behind the `markdown` f
 
 - `MarkdownView`: parses and renders static or reactive CommonMark/GFM/MDX strings.
 - `StreamingMarkdownView` + `StreamingMarkdownHandle`: incremental streaming renderer that updates only the active tail without rebuilding committed blocks.
-- `MarkdownInput`: native `TextInput`-based Markdown editor with formatting toolbar, keyboard shortcuts, bounded undo/redo history, `@mention` completions, live span highlighting, and Write/Split/Preview modes.
+- `MarkdownInput`: native `TextInput`-based Markdown editor with Write/Split/Preview modes, live span highlighting, and a formatting toolbar whose buttons report the formats active at the caret (`aria-pressed`). Works uncontrolled (`initial_value`) or controlled (`value` + `on_change`). See [Editor](#editor).
 - `BlocksView`, `InlinesView`, `CodeBlockView`, `HighlightedCodeView`, `MathBlockView`, `InlineMathView`, `DirectiveBlockView`, `CalloutView`, `TabsDirectiveView`, `StepsView`, `CardsGridView`, `ComponentBlockView`, `InlineComponentView`: composable AST renderers.
 - `MarkdownThemeProvider` + `MarkdownRecipeTheme`: compile-time `recipe!` slot styling (`MarkdownProseRecipe`, `CodeBlockRecipe`, `CalloutRecipe`, `MarkdownInputRecipe`).
 - `MarkdownHostContext` (`provide_markdown_host_context`): optional ambient extension seam for host shells (link resolution, scroll-spy layout reporting, themed image resolution, API inline-code popovers, clipboard state, tab persistence, and live demo blocks).
@@ -56,3 +56,44 @@ let _view = MarkdownView::new("- [ ] write tests\n- [x] ship".to_owned())
     .callbacks(Some(callbacks))
     .selectable(true);
 ```
+
+## Editor
+
+```rust
+use std::rc::Rc;
+
+use nativeview_markdown::{MarkdownInput, MarkdownInputMode};
+use nativeview_reactive::LocalSignal;
+use nativeview_view::{View, component};
+
+#[component]
+fn Composer() -> impl View {
+    let draft = LocalSignal::new(String::from("- [ ] first item"));
+    MarkdownInput::new()
+        .value(move || Some(draft.get()))
+        .on_change(move |text: String| draft.set(text))
+        .on_submit(move |text: String| {
+            let _ = text; // Cmd/Ctrl+Enter
+        })
+        .initial_mode(MarkdownInputMode::Split)
+        .show_stats(true)
+        .mention_provider(Some(Rc::new(|query: &str| {
+            ["alice", "bob"]
+                .into_iter()
+                .filter(|name| name.starts_with(query))
+                .map(str::to_owned)
+                .collect()
+        })))
+}
+```
+
+Editing behavior:
+
+- Formatting acts on the host-reported selection and restores the resulting selection on the host. Bold, italic, strikethrough, inline code, and links toggle off when the caret or selection is inside an existing span.
+- `Enter` on a list, task, or blockquote line continues it (ordered numbers increment, task boxes reset); `Enter` on an empty item removes the marker. Inside fenced code, `Enter` keeps the line's indentation. A host-inserted tab indents the selected lines by two spaces; `Shift+Tab` outdents. These rules run on the text change the host reports, so they also apply to soft keyboards that send no key events.
+- Shortcuts (`Cmd` on Apple platforms, `Ctrl` elsewhere): `B` bold, `I` italic, `E` inline code, `K` link, `Shift+X` strikethrough, `Shift+C` code block, `Z` undo, `Shift+Z` / `Y` redo, `Enter` submit. Shortcuts are ignored during IME composition and for `Alt`/`AltGr` chords.
+- With a `mention_provider`, typing `@query` opens a suggestion list (`role="listbox"`); `ArrowUp` / `ArrowDown` move the active option, `Enter` or `Tab` inserts it, `Escape` closes the list until the query changes.
+- Typing coalesces into one undo step per word; every command is its own step.
+- In Split and Preview modes, task checkboxes in the preview edit the source (`toggle_task_checkbox`) as an undoable step, then call `callbacks.on_toggle_task` if set.
+
+The same operations are available as functions on UTF-8 byte offsets (`TextSelection`): `apply_markdown_format`, `apply_smart_enter`, `apply_indent`, `active_markdown_formats`, `apply_mention_completion`, and `toggle_task_checkbox` (task indices skip fenced code blocks, matching the rendered checkboxes).

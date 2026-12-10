@@ -7,6 +7,7 @@ pub mod focus_shortcuts_card;
 pub mod forms;
 pub mod layout;
 pub mod layout_observer;
+pub mod markdown;
 pub mod motion;
 pub mod overview;
 pub mod overlays;
@@ -107,7 +108,7 @@ pub(crate) fn tv_focus_group(name: &'static str) -> impl Modifier + 'static {
     tv_data_attrs(vec![("data-nv-focus-group", name.to_owned())])
 }
 
-/// Reusable section heading banner shared across all 7 gallery sections.
+/// Reusable section heading banner shared across all gallery sections.
 #[component]
 pub fn SectionHeader(title: TextProp, subtitle: TextProp, tag: TextProp) -> impl View {
     view! {

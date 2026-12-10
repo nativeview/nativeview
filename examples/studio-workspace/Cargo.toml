@@ -45,7 +45,7 @@ nativeview-store = { workspace = true }
 nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-router = { version = "0.1.0", path = "../../packages/framework/router" }
-nativeview-docs = { workspace = true }
+nativeview-markdown = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-desktop-menu = { workspace = true }

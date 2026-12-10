@@ -1,5 +1,5 @@
-//! Notion-class block document domain model, Markdown exporter, and deterministic
-//! time-travel actions for `ActiveView::Docs`.
+//! Notion-class block document domain model and deterministic time-travel actions for
+//! `ActiveView::Docs` (the Markdown codec lives in `state/markdown.rs`).
 
 use super::WorkspaceState;
 
@@ -65,64 +65,6 @@ pub struct WorkspaceDoc {
 }
 
 impl WorkspaceDoc {
-    /// Exports this document to clean GitHub-Flavored Markdown.
-    pub fn to_markdown(&self) -> String {
-        let mut out = String::with_capacity(self.blocks.len() * 64 + 64);
-        let has_leading_h1 = self
-            .blocks
-            .first()
-            .is_some_and(|b| matches!(b.kind, DocBlockKind::Heading1));
-        if !has_leading_h1 && !self.title.is_empty() {
-            out.push_str("# ");
-            out.push_str(&self.title);
-            if !self.blocks.is_empty() {
-                out.push_str("\n\n");
-            }
-        }
-        for (idx, block) in self.blocks.iter().enumerate() {
-            if idx > 0 {
-                let prev_is_check = self.blocks[idx - 1].kind.is_checklist();
-                let cur_is_check = block.kind.is_checklist();
-                if prev_is_check && cur_is_check {
-                    out.push('\n');
-                } else {
-                    out.push_str("\n\n");
-                }
-            }
-            match block.kind {
-                DocBlockKind::Heading1 => {
-                    out.push_str("# ");
-                    out.push_str(&block.text);
-                }
-                DocBlockKind::Heading2 => {
-                    out.push_str("## ");
-                    out.push_str(&block.text);
-                }
-                DocBlockKind::Paragraph => {
-                    out.push_str(&block.text);
-                }
-                DocBlockKind::Checklist { checked } => {
-                    if checked {
-                        out.push_str("- [x] ");
-                    } else {
-                        out.push_str("- [ ] ");
-                    }
-                    out.push_str(&block.text);
-                }
-                DocBlockKind::Code => {
-                    out.push_str("```\n");
-                    out.push_str(&block.text);
-                    out.push_str("\n```");
-                }
-                DocBlockKind::Callout => {
-                    out.push_str("> ");
-                    out.push_str(&block.text);
-                }
-            }
-        }
-        out
-    }
-
     /// Returns `(completed, total)` checklist item counts in this document.
     pub fn checklist_progress(&self) -> (usize, usize) {
         let mut done = 0usize;

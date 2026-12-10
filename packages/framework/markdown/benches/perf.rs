@@ -1,6 +1,6 @@
-//! Criterion micro-benchmarks for `nativeview-markdown`: live editor span highlighting,
-//! formatting operations, `@mention` detection, syntax/callout tone lookups, and slot recipe
-//! resolution.
+//! Criterion micro-benchmarks for `nativeview-markdown`: live editor span highlighting (1 KB /
+//! 10 KB), active-format detection on caret moves (short line / 10 KB document), formatting
+//! operations, `@mention` detection, syntax/callout tone lookups, and slot recipe resolution.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,12 +9,13 @@ fn main() {}
 mod native {
     use std::hint::black_box;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{Criterion, criterion_group};
     use nativeview_markdown::{
-        active_mention_query, apply_markdown_format, callout_tone, highlight_markdown_spans,
-        syntax_color, CalloutRecipe, CalloutRecipeProps, CodeBlockRecipe, CodeBlockRecipeProps,
+        CalloutRecipe, CalloutRecipeProps, CodeBlockRecipe, CodeBlockRecipeProps,
         MarkdownFormatAction, MarkdownInputMode, MarkdownInputRecipe, MarkdownInputRecipeProps,
-        MarkdownProseRecipe, MarkdownProseRecipeProps, MarkdownSelection,
+        MarkdownProseRecipe, MarkdownProseRecipeProps, TextSelection, active_markdown_formats,
+        active_mention_query, apply_markdown_format, callout_tone, highlight_markdown_spans,
+        syntax_color,
     };
     use nativeview_mdx::{CalloutKind, MdxTokenKind};
     use nativeview_style::SlotRecipe;
@@ -34,23 +35,52 @@ mod native {
         "```\n",
     );
 
+    /// `SAMPLE_DOC` repeated to at least `bytes` bytes.
+    fn doc(bytes: usize) -> String {
+        let mut out = String::with_capacity(bytes + SAMPLE_DOC.len());
+        while out.len() < bytes {
+            out.push_str(SAMPLE_DOC);
+        }
+        out
+    }
+
     fn bench_markdown_hot_paths(c: &mut Criterion) {
-        c.bench_function("markdown_highlight_spans", |b| {
-            b.iter(|| {
-                let spans = highlight_markdown_spans(black_box(SAMPLE_DOC), black_box(&Theme::DARK));
-                black_box(spans.len())
+        let doc_1k = doc(1_024);
+        let doc_10k = doc(10 * 1_024);
+        for (name, text) in [
+            ("markdown_highlight_spans_1kb", &doc_1k),
+            ("markdown_highlight_spans_10kb", &doc_10k),
+        ] {
+            c.bench_function(name, |b| {
+                b.iter(|| black_box(highlight_markdown_spans(black_box(text), &Theme::DARK)).len());
             });
+        }
+
+        let line = "Some **bold *and italic* text** with `code` and [a link](https://nv.org)";
+        let short_caret = TextSelection::collapsed(line.find("italic").unwrap_or(0) as u32);
+        c.bench_function("markdown_active_formats_short_line", |b| {
+            b.iter(|| black_box(active_markdown_formats(black_box(line), short_caret)));
+        });
+        // Caret near the end of a 10 KB document: worst case for the fenced-code scan.
+        let end = doc_10k.len() - SAMPLE_DOC.len() + SAMPLE_DOC.find("emphasis").unwrap_or(0);
+        let doc_caret = TextSelection::collapsed(end as u32);
+        c.bench_function("markdown_active_formats_10kb_doc", |b| {
+            b.iter(|| black_box(active_markdown_formats(black_box(&doc_10k), doc_caret)));
         });
 
         c.bench_function("markdown_format_and_mention_ops", |b| {
             b.iter(|| {
-                let (formatted, sel) = apply_markdown_format(
+                let edit = apply_markdown_format(
                     black_box("Hello world from NativeView"),
-                    MarkdownSelection::new(6, 11),
+                    TextSelection::new(6, 11),
                     MarkdownFormatAction::Bold,
                 );
                 let mention = active_mention_query(black_box("Ping @ali"), 9);
-                black_box((formatted.len(), sel.end, mention.map(|(i, q)| (i, q.len()))))
+                black_box((
+                    edit.text.len(),
+                    edit.selection,
+                    mention.map(|(i, q)| (i, q.len())),
+                ))
             });
         });
 
@@ -75,6 +105,7 @@ mod native {
                 let code = CodeBlockRecipe.resolve_slots(&CodeBlockRecipeProps::default());
                 let input = MarkdownInputRecipe.resolve_slots(&MarkdownInputRecipeProps {
                     mode: MarkdownInputMode::Split,
+                    option_active: false,
                 });
                 let mut acc = 0usize;
                 for &k in &kinds {
@@ -86,7 +117,12 @@ mod native {
                     let col = syntax_color(&Theme::DARK.syntax, tk);
                     acc = acc.wrapping_add(usize::from(col.r));
                 }
-                black_box((acc, prose.root.is_empty(), code.root.is_empty(), input.root.is_empty()))
+                black_box((
+                    acc,
+                    prose.root.is_empty(),
+                    code.root.is_empty(),
+                    input.root.is_empty(),
+                ))
             });
         });
     }

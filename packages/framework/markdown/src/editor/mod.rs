@@ -1,31 +1,55 @@
-//! Native zero-WebView [`MarkdownInput`] editor built on `nativeview-ui`'s native `TextInput`,
-//! formatting toolbar, keyboard shortcuts, live `@mention` suggestions, and
-//! [`crate::MarkdownView`].
+//! Native [`MarkdownInput`] editor built on `nativeview-ui`'s native `TextInput`: real
+//! selection tracking, a formatting toolbar reflecting [`ActiveMarkdownFormats`], keyboard
+//! shortcuts, smart list continuation, indentation, keyboard-navigable `@mention` suggestions,
+//! bounded Undo/Redo, and a live [`crate::MarkdownView`] preview.
+//!
+//! The pure editing operations ([`apply_markdown_format`], [`apply_smart_enter`],
+//! [`apply_indent`], [`toggle_task_checkbox`], [`active_markdown_formats`], ...) work on UTF-8
+//! byte offsets with [`TextSelection`] and are usable without the component.
 
+mod actions;
+mod edit;
+mod formats;
 pub mod highlight;
-pub mod ops;
+mod history;
+mod inline;
+mod keys;
+mod lines;
+mod mention;
+mod mentions;
+mod smart;
+mod state;
+mod tasks;
+mod toolbar;
 
 use std::rc::Rc;
 
-use nativeview_abi::EventFlags;
-use nativeview_reactive::{Callback, LocalSignal};
+use nativeview_reactive::{Callback, LocalSignal, Memo};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
-use nativeview_tables::tables::AriaRole;
-use nativeview_ui::{use_theme, Button, ButtonSize, ButtonVariant, Separator, TextInput};
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, Show, Text, View};
+use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState};
+pub use nativeview_text_input::TextSelection;
+use nativeview_ui::{Separator, TextInput, use_theme};
+use nativeview_view::{AnyView, Node, OptProp, OptTextProp, Prop, Show, Text, View, component};
 
+pub use actions::{MarkdownFormatAction, apply_markdown_format};
+pub use edit::MarkdownEdit;
+pub use formats::{ActiveMarkdownFormats, active_markdown_formats};
 pub use highlight::highlight_markdown_spans;
-pub use ops::{
-    active_mention_query, apply_markdown_format, apply_mention_completion, MarkdownEditorHistory,
-    MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownSelection, DEFAULT_MAX_HISTORY,
-};
+pub use history::{DEFAULT_MAX_HISTORY, MarkdownEditKind, MarkdownEditorHistory};
+pub use lines::apply_indent;
+pub use mention::{active_mention_query, apply_mention_completion};
+pub use smart::{apply_smart_enter, locate_insertion};
+pub use tasks::toggle_task_checkbox;
 
 use crate::recipes::{
-    merge_slot_and_class, try_use_markdown_recipe_theme, MarkdownInputRecipe,
-    MarkdownInputRecipeProps, MarkdownInputSlots,
+    MarkdownInputRecipe, MarkdownInputRecipeProps, MarkdownInputRecipeSlots, MarkdownInputSlots,
+    merge_slot_and_class, try_use_markdown_recipe_theme,
 };
 use crate::view::{MarkdownCallbacks, MarkdownView};
+use mentions::{Mentions, active_descendant, mention_listbox};
+use state::EditorState;
+use toolbar::{ToolbarClasses, toolbar};
 
 /// Display layout mode for [`MarkdownInput`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,82 +66,27 @@ pub enum MarkdownInputMode {
 /// Suggestion provider invoked with the active `@mention` query (without leading `@`).
 pub type MarkdownMentionProvider = Rc<dyn Fn(&str) -> Vec<String>>;
 
-fn emit_change(cb: Option<Callback<String>>, text: String) {
-    if let Some(cb) = cb {
-        cb.call(text);
-    }
+/// `(words, characters)` of `text` (Unicode scalar values, whitespace-separated words).
+fn text_stats(text: &str) -> (usize, usize) {
+    (text.split_whitespace().count(), text.chars().count())
 }
 
-fn push_edit(
-    text_sig: LocalSignal<String>,
-    sel_sig: LocalSignal<MarkdownSelection>,
-    gen_sig: LocalSignal<u32>,
-    history_sig: LocalSignal<MarkdownEditorHistory>,
-    on_change: Option<Callback<String>>,
-    next_text: String,
-    next_sel: MarkdownSelection,
-) {
-    history_sig.with_mut(|h| h.push(next_text.clone(), next_sel));
-    text_sig.set(next_text.clone());
-    sel_sig.set(next_sel);
-    gen_sig.set(gen_sig.with_untracked(|g| g.wrapping_add(1)));
-    emit_change(on_change, next_text);
-}
-
-fn run_format_action(
-    text_sig: LocalSignal<String>,
-    sel_sig: LocalSignal<MarkdownSelection>,
-    gen_sig: LocalSignal<u32>,
-    history_sig: LocalSignal<MarkdownEditorHistory>,
-    on_change: Option<Callback<String>>,
-    action: MarkdownFormatAction,
-) {
-    let cur_text = text_sig.with_untracked(Clone::clone);
-    let cur_sel = sel_sig.with_untracked(|s| *s);
-    let (next_text, next_sel) = apply_markdown_format(&cur_text, cur_sel, action);
-    push_edit(
-        text_sig,
-        sel_sig,
-        gen_sig,
-        history_sig,
-        on_change,
-        next_text,
-        next_sel,
-    );
-}
-
-fn run_undo_redo(
-    text_sig: LocalSignal<String>,
-    sel_sig: LocalSignal<MarkdownSelection>,
-    gen_sig: LocalSignal<u32>,
-    history_sig: LocalSignal<MarkdownEditorHistory>,
-    on_change: Option<Callback<String>>,
-    is_redo: bool,
-) {
-    let restored = history_sig.with_mut(|h| {
-        if is_redo {
-            h.redo().cloned()
-        } else {
-            h.undo().cloned()
-        }
-    });
-    if let Some(snap) = restored {
-        text_sig.set(snap.text.clone());
-        sel_sig.set(snap.selection);
-        gen_sig.set(gen_sig.with_untracked(|g| g.wrapping_add(1)));
-        emit_change(on_change, snap.text);
-    }
-}
-
-/// Native, zero-WebView Markdown editor built on `nativeview-ui::TextInput`, UTF-8-safe
-/// formatting shortcuts, bounded Undo/Redo history, `@mention` completions, and live
-/// [`MarkdownView`] preview.
+/// Native Markdown editor built on `nativeview-ui::TextInput`.
+///
+/// Uncontrolled with `initial_value`, or controlled with `value` + `on_change` (an edit the
+/// parent does not apply is reverted). Formatting, smart `Enter` / `Tab`, mention completion, and
+/// Undo/Redo operate at the host-reported selection and restore the resulting caret/selection
+/// on the host.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn MarkdownInput(
-    /// Initial Markdown document content.
+    /// Initial Markdown document content (uncontrolled mode).
     #[prop(default)]
     initial_value: String,
+    /// Controlled Markdown content. While `Some`, the editor shows this value and reports edits
+    /// through `on_change`.
+    #[prop(default)]
+    value: OptProp<String>,
     /// Optional placeholder shown when the editor is empty.
     #[prop(default = Some("Write Markdown (**bold**, `code`, - [ ] task, @mention)...".to_owned()))]
     placeholder: Option<String>,
@@ -127,7 +96,11 @@ pub fn MarkdownInput(
     /// Whether to render the formatting + mode toolbar.
     #[prop(default = true)]
     show_toolbar: bool,
-    /// Optional callbacks forwarded to the live [`MarkdownView`] preview.
+    /// Whether to render the word / character count footer.
+    #[prop(default = false)]
+    show_stats: Prop<bool>,
+    /// Optional callbacks forwarded to the live [`MarkdownView`] preview. Preview task
+    /// checkboxes always edit the source (an undoable command) before `on_toggle_task` runs.
     #[prop(default)]
     callbacks: Option<MarkdownCallbacks>,
     /// Optional `@mention` completion provider returning handle suggestions for a query.
@@ -145,226 +118,82 @@ pub fn MarkdownInput(
     /// Optional per-slot recipe overrides.
     #[prop(default)]
     slots: MarkdownInputSlots,
-    /// Invoked whenever the Markdown output changes (typing, formatting, mention, or undo/redo).
+    /// Invoked whenever the Markdown text changes (typing, formatting, mention, undo/redo).
     #[prop(optional, strip_option, into)]
     on_change: Option<Callback<String>>,
+    /// Invoked with the current text on `Cmd/Ctrl+Enter`.
+    #[prop(optional, strip_option, into)]
+    on_submit: Option<Callback<String>>,
 ) -> impl View {
-    let initial_caret = initial_value.len();
-    let text_sig = LocalSignal::new(initial_value.clone());
-    let sel_sig = LocalSignal::new(MarkdownSelection::collapsed(initial_caret));
-    let gen_sig = LocalSignal::new(0u32);
-    let history_sig = LocalSignal::new(MarkdownEditorHistory::new(initial_value));
+    let external = match value {
+        OptProp::Static(None) => None,
+        other => Some(other.into_copy()),
+    };
+    let state = EditorState::new(initial_value, external, on_change);
     let mode_sig = LocalSignal::new(initial_mode);
     let direction = direction.into_copy();
+    let show_stats = show_stats.into_copy();
     let class_copy = class.into_copy();
     let recipe_theme = try_use_markdown_recipe_theme();
-    let prefix = Rc::new(id_prefix);
-    let MarkdownInputSlots {
-        root: slot_root,
-        toolbar: slot_toolbar,
-        toolbar_group: slot_toolbar_group,
-        mode_group: slot_mode_group,
-        editor_pane: slot_editor_pane,
-        preview_pane: slot_preview_pane,
-        mentions_bar: slot_mentions_bar,
-    } = slots;
+    let prefix: Rc<str> = Rc::from(id_prefix);
+    let mentions = mention_provider.map(|p| Mentions::new(p, state));
+    let active = Memo::new(move || {
+        let sel = state.selection.get();
+        state.text.with(|t| active_markdown_formats(t, sel))
+    });
+    let slots = Rc::new(slots);
 
-    let resolve_input = move || {
+    let resolve = move |option_active: bool| -> MarkdownInputRecipeSlots {
         let props = MarkdownInputRecipeProps {
             mode: mode_sig.get(),
+            option_active,
         };
         match recipe_theme {
             Some(sig) => sig.with(|rt| (rt.input)(&props)),
             None => MarkdownInputRecipe.resolve_slots(&props),
         }
     };
+    let slot_class = {
+        let slots = Rc::clone(&slots);
+        move |pick: fn(&MarkdownInputSlots) -> &StyleSpec,
+              resolved: fn(MarkdownInputRecipeSlots) -> StyleSpec| {
+            let slots = Rc::clone(&slots);
+            move || resolved(resolve(false)).merge(pick(&slots).clone())
+        }
+    };
 
     let toolbar_view = show_toolbar.then(|| {
-        let pfx = Rc::clone(&prefix);
-        let fmt_buttons: [(&'static str, &'static str, &'static str, MarkdownFormatAction); 9] = [
-            ("B", "bold", "Bold (Cmd/Ctrl+B)", MarkdownFormatAction::Bold),
-            ("I", "italic", "Italic (Cmd/Ctrl+I)", MarkdownFormatAction::Italic),
-            ("S", "strike", "Strikethrough", MarkdownFormatAction::Strikethrough),
-            ("`", "code", "Inline code (Cmd/Ctrl+E)", MarkdownFormatAction::InlineCode),
-            ("H2", "h2", "Heading 2", MarkdownFormatAction::Heading(2)),
-            (">", "quote", "Blockquote", MarkdownFormatAction::Blockquote),
-            ("•", "list", "Bullet list", MarkdownFormatAction::BulletList),
-            ("☐", "task", "Task list", MarkdownFormatAction::TaskList),
-            ("Link", "link", "Insert link (Cmd/Ctrl+K)", MarkdownFormatAction::Link),
-        ];
-
-        let mut actions: Vec<AnyView> = fmt_buttons
-            .into_iter()
-            .map(|(label, slug, a11y, action)| {
-                let tid = format!("{}-fmt-{slug}", pfx);
-                AnyView::new(
-                    Button::new()
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Sm)
-                        .test_id(tid)
-                        .accessibility_label(a11y)
-                        .on_press(move |()| {
-                            run_format_action(
-                                text_sig,
-                                sel_sig,
-                                gen_sig,
-                                history_sig,
-                                on_change,
-                                action,
-                            );
-                        })
-                        .children(Text(label)),
-                )
-            })
-            .collect();
-
-        let undo_tid = format!("{}-undo", pfx);
-        actions.push(AnyView::new(
-            Button::new()
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .test_id(undo_tid)
-                .accessibility_label("Undo (Cmd/Ctrl+Z)")
-                .disabled(move || !history_sig.with(MarkdownEditorHistory::can_undo))
-                .on_press(move |()| {
-                    run_undo_redo(text_sig, sel_sig, gen_sig, history_sig, on_change, false);
-                })
-                .children(Text("Undo")),
-        ));
-
-        let redo_tid = format!("{}-redo", pfx);
-        actions.push(AnyView::new(
-            Button::new()
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Sm)
-                .test_id(redo_tid)
-                .accessibility_label("Redo (Cmd/Ctrl+Shift+Z)")
-                .disabled(move || !history_sig.with(MarkdownEditorHistory::can_redo))
-                .on_press(move |()| {
-                    run_undo_redo(text_sig, sel_sig, gen_sig, history_sig, on_change, true);
-                })
-                .children(Text("Redo")),
-        ));
-
-        let mode_buttons: [(&'static str, &'static str, MarkdownInputMode); 3] = [
-            ("Write", "write", MarkdownInputMode::Write),
-            ("Split", "split", MarkdownInputMode::Split),
-            ("Preview", "preview", MarkdownInputMode::Preview),
-        ];
-        let mode_views: Vec<AnyView> = mode_buttons
-            .into_iter()
-            .map(|(label, slug, m)| {
-                let tid = format!("{}-mode-{slug}", pfx);
-                AnyView::new(
-                    Button::new()
-                        .variant(move || {
-                            if mode_sig.get() == m {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Ghost
-                            }
-                        })
-                        .size(ButtonSize::Sm)
-                        .test_id(tid)
-                        .on_press(move |()| mode_sig.set(m))
-                        .children(Text(label)),
-                )
-            })
-            .collect();
-
-        Node::new()
-            .test_id(format!("{}-toolbar", pfx))
-            .data_slot("md-input-toolbar")
-            .aria(AriaProps::new().role(AriaRole::Group).label("Markdown formatting"))
-            .class(move || resolve_input().toolbar.merge(slot_toolbar.clone()))
-            .child(
-                Node::new()
-                    .data_slot("md-input-toolbar-group")
-                    .class(move || {
-                        resolve_input()
-                            .toolbar_group
-                            .merge(slot_toolbar_group.clone())
-                    })
-                    .children(actions),
-            )
-            .child(
-                Node::new()
-                    .data_slot("md-input-mode-group")
-                    .class(move || resolve_input().mode_group.merge(slot_mode_group.clone()))
-                    .children(mode_views),
-            )
-    });
-
-    let mentions_view = mention_provider.map(|provider| {
-        let pfx = Rc::clone(&prefix);
-        Match::new(
-            move || {
-                let text = text_sig.get();
-                let cursor = sel_sig.get().end;
-                active_mention_query(&text, cursor).map(|(at_idx, q)| {
-                    let items = provider(q);
-                    (at_idx, cursor, items)
-                })
-            },
-            move |active: &Option<(usize, usize, Vec<String>)>| {
-                let Some((at_idx, cursor, items)) = active else {
-                    return AnyView::empty();
-                };
-                if items.is_empty() {
-                    return AnyView::empty();
-                }
-                let at_idx = *at_idx;
-                let cursor = *cursor;
-                let sl_mentions = slot_mentions_bar.clone();
-                let pills: Vec<AnyView> = items
-                    .iter()
-                    .map(|handle| {
-                        let h_clean = handle.clone();
-                        let tid = format!("{}-mention-{handle}", pfx);
-                        let label = format!("@{handle}");
-                        AnyView::new(
-                            Button::new()
-                                .variant(ButtonVariant::Secondary)
-                                .size(ButtonSize::Sm)
-                                .test_id(tid)
-                                .on_press(move |()| {
-                                    let cur = text_sig.with_untracked(Clone::clone);
-                                    let (next_text, next_sel) =
-                                        apply_mention_completion(&cur, at_idx, cursor, &h_clean);
-                                    push_edit(
-                                        text_sig,
-                                        sel_sig,
-                                        gen_sig,
-                                        history_sig,
-                                        on_change,
-                                        next_text,
-                                        next_sel,
-                                    );
-                                })
-                                .children(Text(label)),
-                        )
-                    })
-                    .collect();
-                AnyView::new(
-                    Node::new()
-                        .test_id(format!("{}-mentions", pfx))
-                        .data_slot("md-input-mentions")
-                        .aria(
-                            AriaProps::new()
-                                .role(AriaRole::ListBox)
-                                .label("Mention suggestions"),
-                        )
-                        .class(move || resolve_input().mentions_bar.merge(sl_mentions.clone()))
-                        .children(pills),
-                )
+        toolbar(
+            state,
+            active,
+            mode_sig,
+            Rc::clone(&prefix),
+            ToolbarClasses {
+                toolbar: slot_class(|s| &s.toolbar, |r| r.toolbar),
+                group: slot_class(|s| &s.toolbar_group, |r| r.toolbar_group),
+                mode_group: slot_class(|s| &s.mode_group, |r| r.mode_group),
             },
         )
     });
 
-    let pfx_editor = Rc::clone(&prefix);
-    let pfx_preview = Rc::clone(&prefix);
-    let cbs_preview = callbacks;
+    let mentions_view = mentions.clone().map(|m| {
+        let slots_opt = Rc::clone(&slots);
+        mention_listbox(
+            m,
+            state,
+            Rc::clone(&prefix),
+            slot_class(|s| &s.mentions_bar, |r| r.mentions_bar),
+            move |on| {
+                resolve(on)
+                    .mention_option
+                    .merge(slots_opt.mention_option.clone())
+            },
+        )
+    });
 
+    let editor_class = slot_class(|s| &s.editor_pane, |r| r.editor_pane);
+    let pfx_editor = Rc::clone(&prefix);
+    let mentions_editor = mentions.clone();
     let editor_pane = Show::new(
         move || {
             matches!(
@@ -373,25 +202,57 @@ pub fn MarkdownInput(
             )
         },
         move || {
-            let input_tid = format!("{}-textarea", pfx_editor);
-            let ph = placeholder.clone();
-            let sl_editor = slot_editor_pane.clone();
+            let pfx = Rc::clone(&pfx_editor);
+            let (m_open, m_desc, m_sel, m_change, m_key, m_ptr) = (
+                mentions_editor.clone(),
+                mentions_editor.clone(),
+                mentions_editor.clone(),
+                mentions_editor.clone(),
+                mentions_editor.clone(),
+                mentions_editor.clone(),
+            );
+            let has_mentions = mentions_editor.is_some();
+            let is_open = move || m_open.as_ref().is_some_and(|m| m.matched().is_some());
+            let is_open2 = is_open.clone();
             Node::new()
                 .data_slot("md-input-editor-pane")
-                .class(move || resolve_input().editor_pane.merge(sl_editor.clone()))
+                .class(editor_class.clone())
                 .child(
                     TextInput::new()
-                        .test_id(input_tid)
+                        .test_id(format!("{pfx}-textarea"))
                         .multiline(true)
-                        .value(move || text_sig.get())
-                        .value_gen(move || gen_sig.get())
+                        .value(move || state.text.get())
+                        .value_gen(move || state.value_gen.get())
+                        .selection(move || {
+                            state.selection_gen.get();
+                            Some(state.selection.peek())
+                        })
+                        .selection_gen(move || state.selection_gen.get())
                         .spans(move || {
                             let theme = use_theme();
-                            let spans = text_sig.with(|t| highlight_markdown_spans(t, &theme));
+                            let spans = state.text.with(|t| highlight_markdown_spans(t, &theme));
                             (!spans.is_empty()).then_some(spans)
                         })
-                        .placeholder(ph)
+                        .placeholder(placeholder.clone())
                         .accessibility_label("Markdown editor")
+                        .accessibility_role(move || is_open().then_some(AriaRole::ComboBox))
+                        .aria_haspopup(has_mentions.then_some(AriaHasPopup::Listbox))
+                        .aria_expanded(move || {
+                            has_mentions.then(|| {
+                                if is_open2() {
+                                    AriaTriState::True
+                                } else {
+                                    AriaTriState::False
+                                }
+                            })
+                        })
+                        .aria_controls(has_mentions.then(|| format!("{pfx}-mentions")))
+                        .aria_activedescendant(OptTextProp::Derived(Box::new(move || {
+                            m_desc
+                                .as_ref()
+                                .and_then(|m| active_descendant(m, &pfx))
+                                .map(Into::into)
+                        })))
                         .nv_style(move || {
                             let theme = use_theme();
                             let mut st = TypedStyle::new()
@@ -407,79 +268,76 @@ pub fn MarkdownInput(
                             }
                             st
                         })
-                        .on_change(move |next: String| {
-                            let caret = next.len();
-                            history_sig.with_mut(|h| {
-                                h.push(next.clone(), MarkdownSelection::collapsed(caret));
-                            });
-                            text_sig.set(next.clone());
-                            sel_sig.set(MarkdownSelection::collapsed(caret));
-                            emit_change(on_change, next);
-                        })
-                        .on_key_down(Rc::new(move |cx| {
-                            let flags = cx.event().flags();
-                            let primary = flags.contains(EventFlags::MOD_META)
-                                || flags.contains(EventFlags::MOD_CTRL);
-                            if !primary {
+                        .on_selection_change(move |sel: TextSelection| {
+                            if m_sel
+                                .as_ref()
+                                .is_some_and(|m| m.absorb_selection(state, sel))
+                            {
                                 return;
                             }
-                            let shift = flags.contains(EventFlags::MOD_SHIFT);
-                            match cx.event().key() {
-                                "b" | "B" => run_format_action(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    MarkdownFormatAction::Bold,
-                                ),
-                                "i" | "I" => run_format_action(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    MarkdownFormatAction::Italic,
-                                ),
-                                "e" | "E" => run_format_action(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    MarkdownFormatAction::InlineCode,
-                                ),
-                                "k" | "K" => run_format_action(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    MarkdownFormatAction::Link,
-                                ),
-                                "z" | "Z" => run_undo_redo(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    shift,
-                                ),
-                                "y" | "Y" => run_undo_redo(
-                                    text_sig,
-                                    sel_sig,
-                                    gen_sig,
-                                    history_sig,
-                                    on_change,
-                                    true,
-                                ),
-                                _ => {}
+                            state.native_selection(sel);
+                        })
+                        .on_change(move |next: String| {
+                            if let Some(m) = &m_change {
+                                m.unpin();
+                            }
+                            let m_rule = m_change.clone();
+                            state.native_change(next, move |prev, inserted, s, e| {
+                                if let Some(done) = m_rule
+                                    .as_ref()
+                                    .and_then(|m| m.complete_inserted(prev, s, e))
+                                {
+                                    return Some(done);
+                                }
+                                let sel = TextSelection::new(edit::to_u32(s), edit::to_u32(e));
+                                if inserted == "\t" {
+                                    Some(apply_indent(prev, sel, false))
+                                } else {
+                                    apply_smart_enter(prev, sel)
+                                }
+                            });
+                        })
+                        .on_composition_start(move |_: String| state.composing.set(true))
+                        .on_composition_end(move |_: String| state.composing.set(false))
+                        .on_pointer_down(Rc::new(move |_| {
+                            if let Some(m) = &m_ptr {
+                                m.unpin();
+                            }
+                        }))
+                        .on_key_down(Rc::new(move |cx| {
+                            if let Some(m) = &m_key {
+                                m.unpin();
+                            }
+                            let (key, flags) = (cx.event().key(), cx.event().flags());
+                            if keys::handle_key_down(state, m_key.as_ref(), key, flags, on_submit) {
+                                cx.prevent_default();
+                                cx.stop_propagation();
                             }
                         })),
                 )
         },
     );
 
+    let preview_callbacks = {
+        let mut cbs = callbacks.unwrap_or_default();
+        let app_toggle = cbs.on_toggle_task.take();
+        cbs.on_toggle_task = Some(Rc::new(move |index: usize, checked: bool| {
+            let toggled = state
+                .text
+                .with_untracked(|t| toggle_task_checkbox(t, index, checked));
+            if let Some(text) = toggled {
+                // Same-length edit: the selection stays valid.
+                let selection = state.selection.peek().clamp(&text);
+                state.commit(MarkdownEdit::new(text, selection));
+            }
+            if let Some(cb) = &app_toggle {
+                cb(index, checked);
+            }
+        }));
+        cbs
+    };
+    let preview_class = slot_class(|s| &s.preview_pane, |r| r.preview_pane);
+    let pfx_preview = Rc::clone(&prefix);
     let preview_pane = Show::new(
         move || {
             matches!(
@@ -488,46 +346,59 @@ pub fn MarkdownInput(
             )
         },
         move || {
-            let prev_tid = format!("{}-preview", pfx_preview);
-            let prev_scope = format!("{}-preview", pfx_preview);
-            let sl_preview = slot_preview_pane.clone();
             Node::new()
                 .data_slot("md-input-preview-pane")
-                .class(move || resolve_input().preview_pane.merge(sl_preview.clone()))
+                .class(preview_class.clone())
                 .child(
-                    MarkdownView::new(move || text_sig.get())
-                        .callbacks(cbs_preview.clone())
-                        .scope_prefix(prev_scope)
-                        .test_id(Some(prev_tid))
+                    MarkdownView::new(move || state.text.get())
+                        .callbacks(Some(preview_callbacks.clone()))
+                        .scope_prefix(format!("{pfx_preview}-preview"))
+                        .test_id(Some(format!("{pfx_preview}-preview")))
                         .direction(move || direction.get()),
                 )
         },
     );
 
+    let status_class = slot_class(|s| &s.status_bar, |r| r.status_bar);
+    let pfx_stats = Rc::clone(&prefix);
+    let stats_view = Show::new(
+        move || show_stats.get(),
+        move || {
+            let stats = Memo::new(move || state.text.with(|t| text_stats(t)));
+            Node::new()
+                .test_id(format!("{pfx_stats}-stats"))
+                .data_slot("md-input-status-bar")
+                .class(status_class.clone())
+                .child(Text(move || format!("{} words", stats.get().0)))
+                .child(Text(move || format!("{} characters", stats.get().1)))
+        },
+    );
+
+    let slot_root = slots.root.clone();
     Node::new()
-        .test_id(format!("{}-root", prefix))
+        .test_id(format!("{prefix}-root"))
         .data_slot("md-input")
         .class(move || {
-            merge_slot_and_class(resolve_input().root, slot_root.clone(), class_copy.get())
+            merge_slot_and_class(resolve(false).root, slot_root.clone(), class_copy.get())
         })
         .child(toolbar_view)
         .child(show_toolbar.then(Separator::new))
-        .child(mentions_view)
+        .child(mentions_view.map(AnyView::new))
         .child(
             Node::new()
                 .style(move || {
-                    let mut st = TypedStyle::new()
+                    let st = TypedStyle::new()
                         .width_pct(100.0)
                         .min_width_px(0.0)
                         .gap(1.0);
                     if mode_sig.get() == MarkdownInputMode::Split {
-                        st = st.flex_row();
+                        st.flex_row()
                     } else {
-                        st = st.flex_col();
+                        st.flex_col()
                     }
-                    st
                 })
                 .child(editor_pane)
                 .child(preview_pane),
         )
+        .child(stats_view)
 }

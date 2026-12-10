@@ -154,6 +154,8 @@ recipe! {
             editor_pane,
             preview_pane,
             mentions_bar,
+            mention_option,
+            status_bar,
         },
         base: {
             root: "flex flex-col w-full min-w-0 rounded-md border border-border bg-surface",
@@ -162,7 +164,9 @@ recipe! {
             mode_group: "flex flex-row items-center gap-1",
             editor_pane: "flex flex-col flex-1 w-full min-w-0",
             preview_pane: "flex-1 w-full min-w-0 p-2.5 bg-surface",
-            mentions_bar: "flex flex-row flex-wrap w-full gap-1 px-2 py-1 bg-card",
+            mentions_bar: "flex flex-col w-full gap-0.5 p-1 bg-popover border border-border rounded-sm",
+            mention_option: "flex flex-row items-center min-w-0 px-2 py-1 rounded-sm border border-transparent text-sm text-foreground cursor-pointer hover:bg-accent",
+            status_bar: "flex flex-row items-center justify-end w-full gap-3 px-2 py-1 bg-subtle text-xs text-muted-foreground",
         },
         variants: {
             mode: crate::editor::MarkdownInputMode {
@@ -173,9 +177,15 @@ recipe! {
                     preview_pane: "min-w-0",
                 },
             },
+            option_active: bool {
+                true => {
+                    mention_option: "bg-accent border-ring text-accent-foreground",
+                },
+            },
         },
         default_variants: {
             mode: Write,
+            option_active: false,
         },
     }
 }
