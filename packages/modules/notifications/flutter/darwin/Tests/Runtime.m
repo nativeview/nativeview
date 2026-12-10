@@ -137,6 +137,73 @@ static void testDetachFailsPendingReplies(void) {
            @"tracking after detach replies NV_-10 immediately");
 }
 
+/* `NvNotificationsFlutterPlugin` APNs class methods (what a macOS `FlutterAppDelegate` calls) reach
+ * every live plugin host through the shared core; the token is process-global, so this runs last. */
+static void testApnsForwarding(void) {
+    NvNotificationsFlutterPlugin *plugin = [[NvNotificationsFlutterPlugin alloc] initWithChannel:nil eventChannel:nil];
+    NSMutableArray *streamed = [NSMutableArray array];
+    EXPECT([plugin.eventBox onListenWithArguments:nil
+                                        eventSink:^(id event) {
+                                            [streamed addObject:event];
+                                        }] == nil,
+           @"listen for APNs events");
+
+    /* Absent, empty, oversized, and failed registrations are tolerated and emit nothing. */
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:nil];
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:[NSData data]];
+    NSMutableData *oversized = [NSMutableData dataWithLength:NV_MAX_NOTIFICATION_PUSH_TOKEN_BYTES / 2u + 1u];
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:oversized];
+    [NvNotificationsFlutterPlugin didFailToRegisterForRemoteNotificationsWithError:nil];
+    [NvNotificationsFlutterPlugin
+        didFailToRegisterForRemoteNotificationsWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:3000 userInfo:nil]];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    EXPECT(streamed.count == 0u, @"invalid tokens and failures stream nothing");
+    EXPECT(invokeSync(plugin, @"currentPushRegistration", nil) == nil, @"invalid tokens are not retained");
+
+    const uint8_t raw[4] = {0x0Au, 0xBCu, 0x00u, 0xFFu};
+    NSData *token = [NSData dataWithBytes:raw length:sizeof(raw)];
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:token];
+    spinMainUntil(^BOOL { return streamed.count >= 1u; });
+    EXPECT(streamed.count == 1u && [streamed[0][0] isEqual:@"pushTokenChanged"], @"token streams pushTokenChanged");
+    if (streamed.count == 1u) {
+        NvHybridPushRegistrationView reg;
+        FlutterStandardTypedData *wire = streamed[0][1];
+        EXPECT(nv_hybrid_notifications_decode_push_registration_exact(wire.data.bytes, wire.data.length, &reg) &&
+                   reg.transport == NV_HYBRID_PUSH_TRANSPORT_KIND_APNS && reg.token.len == 8u &&
+                   memcmp(reg.token.ptr, "0abc00ff", 8u) == 0,
+               @"token is lowercase hex APNs registration");
+    }
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:token];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    EXPECT(streamed.count == 1u, @"same token does not stream again");
+
+    EXPECT(![NvNotificationsFlutterPlugin didReceiveRemoteNotification:nil], @"nil payload is not claimed");
+    EXPECT(![NvNotificationsFlutterPlugin didReceiveRemoteNotification:@{@"aps" : @{@"alert" : @"Hi"}}],
+           @"alert-only payload is left to the notification center delegate");
+    EXPECT(![NvNotificationsFlutterPlugin didReceiveRemoteNotification:@{@"aps" : @"content-available"}],
+           @"malformed aps is not claimed");
+    EXPECT(![NvNotificationsFlutterPlugin didReceiveRemoteNotification:(NSDictionary *)@"not a dictionary"],
+           @"non-dictionary payload is not claimed");
+    NSDictionary *silent = @{@"aps" : @{@"content-available" : @1}, @"nv_id" : @"apns-1", @"k" : @"v"};
+    EXPECT([NvNotificationsFlutterPlugin didReceiveRemoteNotification:silent], @"content-available payload is claimed");
+    spinMainUntil(^BOOL { return streamed.count >= 2u; });
+    EXPECT(streamed.count == 2u && [streamed[1][0] isEqual:@"pushReceived"], @"silent push streams pushReceived");
+    if (streamed.count == 2u) {
+        NvHybridPushMessageRecordDecodeView push;
+        FlutterStandardTypedData *wire = streamed[1][1];
+        EXPECT(nv_hybrid_notifications_decode_push_message_record_exact(wire.data.bytes, wire.data.length, &push) &&
+                   push.id.len == 6u && memcmp(push.id.ptr, "apns-1", 6u) == 0 && push.silent,
+               @"silent push wire carries the payload id");
+    }
+    EXPECT([invokeSync(plugin, @"pollPushMessages", nil) count] == 1u, @"forwarded push is also queued for polling");
+
+    [plugin detach];
+    NSDictionary *late = @{@"aps" : @{@"content-available" : @1}, @"nv_id" : @"late"};
+    [NvNotificationsFlutterPlugin didReceiveRemoteNotification:late];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    EXPECT(streamed.count == 2u, @"a detached plugin streams nothing");
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc;
     (void)argv;
@@ -155,6 +222,7 @@ int main(int argc, const char *argv[]) {
         runEventTests(plugin.eventBox, plugin);
         [plugin detach];
         testDetachFailsPendingReplies();
+        testApnsForwarding();
     }
     if (gFailures > 0) {
         fprintf(stderr, "notifications Darwin runtime tests: %d failure(s)\n", gFailures);

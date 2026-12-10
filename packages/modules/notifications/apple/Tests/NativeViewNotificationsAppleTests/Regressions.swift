@@ -5,12 +5,32 @@ import NativeViewHost
 import NativeViewNotificationsAppleCore
 import NotificationsHybridAbi
 import NotificationsPolicy
+import UserNotifications
 import XCTest
 
 @_silgen_name("nvn_stage_file_for_testing")
 private func stageFileForTesting(
     _ uri: UnsafePointer<CChar>, _ kind: UInt8, _ outPath: UnsafeMutablePointer<CChar>?, _ outCap: Int
 ) -> Int32
+
+@_silgen_name("nvn_authorization_outcome")
+private func authorizationOutcome(_ granted: UInt8, _ provisional: UInt8, _ status: Int64) -> UInt8
+
+@_silgen_name("nvn_center_error_status_for_testing")
+private func centerErrorStatus(_ domain: UnsafePointer<CChar>?, _ code: Int64) -> Int32
+
+@_silgen_name("nvn_tracked_action_for_testing")
+private func trackedActionForTesting(
+    _ userInfoJson: UnsafePointer<CChar>, _ action: UnsafePointer<CChar>, _ foreground: UnsafeMutablePointer<UInt8>
+) -> UInt32
+
+/// `(action_index, foreground)` the core reports for `action` of a notification whose userInfo is
+/// `json`; `foreground` starts at the body-tap default (`true`).
+private func trackedAction(_ json: String, _ action: String) -> (UInt32?, Bool) {
+    var fg: UInt8 = 1
+    let idx = trackedActionForTesting(json, action, &fg)
+    return (idx == NV_NOTIFICATIONS_NO_ACTION_INDEX ? nil : idx, fg != 0)
+}
 
 /// Sink whose `emit_fn` runs an arbitrary closure (re-entrancy and teardown scenarios).
 private final class ClosureSink: @unchecked Sendable {
@@ -57,6 +77,79 @@ private func silentPush(_ id: String) {
 }
 
 final class AppleNotificationsRegressionTests: XCTestCase {
+    /// iOS 27 answers two overlapping prompts with `granted == true` for one caller and
+    /// `granted == false` (no error) for the other; both must settle on the recorded status.
+    func testAuthorizationOutcomeFollowsTheRecordedStatus() {
+        let notDetermined = Int64(UNAuthorizationStatus.notDetermined.rawValue)
+        let denied = Int64(UNAuthorizationStatus.denied.rawValue)
+        let authorized = Int64(UNAuthorizationStatus.authorized.rawValue)
+        let provisional = Int64(UNAuthorizationStatus.provisional.rawValue)
+        let granted = UInt8(NV_NOTIFICATIONS_PERM_GRANTED)
+        let prov = UInt8(NV_NOTIFICATIONS_PERM_PROVISIONAL)
+        let deniedPerm = UInt8(NV_NOTIFICATIONS_PERM_DENIED)
+
+        // The losing overlapped caller sees the grant the winning caller's tap recorded.
+        XCTAssertEqual(authorizationOutcome(0, 0, authorized), granted)
+        XCTAssertEqual(authorizationOutcome(1, 0, authorized), granted)
+        XCTAssertEqual(authorizationOutcome(0, 0, provisional), prov)
+        // A real denial stays denied; an unanswered prompt stays not determined.
+        XCTAssertEqual(authorizationOutcome(0, 0, denied), deniedPerm)
+        XCTAssertEqual(authorizationOutcome(0, 0, notDetermined), UInt8(NV_NOTIFICATIONS_PERM_NOT_DETERMINED))
+        // A grant the settings snapshot does not reflect yet (or no snapshot) still counts.
+        XCTAssertEqual(authorizationOutcome(1, 0, notDetermined), granted)
+        XCTAssertEqual(authorizationOutcome(1, 1, -1), prov)
+        XCTAssertEqual(authorizationOutcome(1, 0, -1), granted)
+        XCTAssertEqual(authorizationOutcome(0, 0, -1), deniedPerm)
+        // A provisional request by an already fully authorized app reports the full grant.
+        XCTAssertEqual(authorizationOutcome(1, 1, authorized), granted)
+        // Unknown future statuses never turn a grant into a denial.
+        XCTAssertEqual(authorizationOutcome(1, 0, 99), granted)
+    }
+
+    func testTrackedActionIndexAndForegroundFlag() {
+        let tracked = #"{"nv_action_ids":["open","archive","reply"],"nv_action_fg":[true,false,0]}"#
+        XCTAssertTrue(trackedAction(tracked, "open") == (0, true), "foreground button")
+        XCTAssertTrue(trackedAction(tracked, "archive") == (1, false), "background button")
+        XCTAssertTrue(trackedAction(tracked, "reply") == (2, false), "numeric flag")
+        XCTAssertTrue(trackedAction(tracked, "missing") == (nil, true), "untracked action keeps the default")
+
+        // No (or malformed) per-action flags: tracked index, default foreground.
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":["open","later"]}"#, "later") == (1, true))
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":["a","b"],"nv_action_fg":[false]}"#, "b") == (1, true),
+                      "flag array shorter than ids")
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":["a"],"nv_action_fg":["false"]}"#, "a") == (0, true),
+                      "non-numeric flag")
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":["a"],"nv_action_fg":false}"#, "a") == (0, true),
+                      "flags not an array")
+
+        // Malformed or out-of-range ids never yield an index.
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":"open","nv_action_fg":[false]}"#, "open") == (nil, true))
+        XCTAssertTrue(trackedAction(#"{"nv_action_ids":[1,"x"],"nv_action_fg":[false,false]}"#, "1") == (nil, true))
+        let ids = (0...NV_MAX_NOTIFICATION_ACTIONS).map { "\"a\($0)\"" }.joined(separator: ",")
+        let flags = Array(repeating: "false", count: Int(NV_MAX_NOTIFICATION_ACTIONS) + 1).joined(separator: ",")
+        let crowded = "{\"nv_action_ids\":[\(ids)],\"nv_action_fg\":[\(flags)]}"
+        XCTAssertTrue(trackedAction(crowded, "a\(NV_MAX_NOTIFICATION_ACTIONS - 1)") ==
+                          (UInt32(NV_MAX_NOTIFICATION_ACTIONS - 1), false), "last in-range action")
+        XCTAssertTrue(trackedAction(crowded, "a\(NV_MAX_NOTIFICATION_ACTIONS)") == (nil, true),
+                      "beyond the action cap")
+        XCTAssertTrue(trackedAction("[]", "a") == (nil, true), "userInfo not a dictionary")
+        XCTAssertTrue(trackedAction("not json", "a") == (nil, true), "unparseable userInfo")
+    }
+
+    func testUnauthorizedCenterErrorsMapToPermissionDenied() {
+        let domain = UNErrorDomain
+        XCTAssertEqual(centerErrorStatus(domain, Int64(UNError.Code.notificationsNotAllowed.rawValue)),
+                       NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED)
+        // iOS 27 "Source is not authorized".
+        XCTAssertEqual(centerErrorStatus(domain, 2003), NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED)
+        XCTAssertEqual(centerErrorStatus(domain, Int64(UNError.Code.attachmentInvalidURL.rawValue)),
+                       NV_NOTIFICATIONS_APPLE_IO_ERROR)
+        XCTAssertEqual(centerErrorStatus(domain, 2004), NV_NOTIFICATIONS_APPLE_IO_ERROR)
+        XCTAssertEqual(centerErrorStatus(NSCocoaErrorDomain, 2003), NV_NOTIFICATIONS_APPLE_IO_ERROR)
+        XCTAssertEqual(centerErrorStatus(NSCocoaErrorDomain, 1), NV_NOTIFICATIONS_APPLE_IO_ERROR)
+        XCTAssertEqual(centerErrorStatus(nil, 2003), NV_NOTIFICATIONS_APPLE_INVALID_ARG)
+    }
+
     func testHostDestroyedInsideItsOwnCoreCallbackIsFreedSafely() throws {
         // The last reference is dropped from inside the host's own push callback: `deinit` runs
         // `nv_notifications_apple_destroy` while the core is still inside that host's frame.

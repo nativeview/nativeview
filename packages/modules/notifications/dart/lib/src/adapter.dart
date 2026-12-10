@@ -66,6 +66,21 @@ abstract interface class NotificationsPlatformAdapter {
 
   /// Atomically drains queued inbound remote push messages in FIFO order.
   List<PushMessageRecord> pollPushMessagesSync();
+
+  // Live events, delivered in addition to (never instead of) the poll queues. Backends without
+  // live delivery return empty streams.
+
+  /// Notification body clicks, action taps, and inline replies.
+  Stream<NotificationsClickedEvent> get clicked;
+
+  /// Notification dismissals.
+  Stream<NotificationsDismissedEvent> get dismissed;
+
+  /// Push token registrations and rotations.
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged;
+
+  /// Remote push payloads received in the foreground or woken in the background.
+  Stream<NotificationsPushReceivedEvent> get pushReceived;
 }
 
 /// Honest default adapter when no OS/Flutter notifications backend is bound: reports no
@@ -130,4 +145,19 @@ final class UnsupportedNotificationsAdapter implements NotificationsPlatformAdap
 
   @override
   List<PushMessageRecord> pollPushMessagesSync() => _unsupported();
+
+  @override
+  Stream<NotificationsClickedEvent> get clicked => const Stream<NotificationsClickedEvent>.empty();
+
+  @override
+  Stream<NotificationsDismissedEvent> get dismissed =>
+      const Stream<NotificationsDismissedEvent>.empty();
+
+  @override
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
+      const Stream<NotificationsPushTokenChangedEvent>.empty();
+
+  @override
+  Stream<NotificationsPushReceivedEvent> get pushReceived =>
+      const Stream<NotificationsPushReceivedEvent>.empty();
 }

@@ -302,13 +302,14 @@ pub(crate) fn emit_dart_module_event(
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
-    emit_dart_module_event_class(out, pascal, ev, spec);
-    emit_dart_module_event_emitter(out, m, pascal, event_id, ev);
+    emit_dart_module_event_class(out, pascal, event_id, ev, spec);
+    emit_dart_module_event_emitter(out, m, pascal, ev);
 }
 
 pub(crate) fn emit_dart_module_event_class(
     out: &mut CodeWriter,
     pascal: &str,
+    event_id: usize,
     ev: &HybridEventSpec,
     spec: &HybridFileSpec,
 ) {
@@ -317,6 +318,9 @@ pub(crate) fn emit_dart_module_event_class(
     let shape = classify_wire_params(&ev.params, spec);
 
     writeln!(out, "final class {ev_class} {{");
+    writeln!(out, "  /// Direct-FFI `event_id` of this push event within its service.");
+    writeln!(out, "  static const int eventId = {event_id};");
+    writeln!(out);
     for p in &ev.params {
         writeln!(out, "  final {} {};", dart_type(&p.ty), dart_ident(&p.name));
     }
@@ -436,7 +440,6 @@ pub(crate) fn emit_dart_module_event_emitter(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
     pascal: &str,
-    event_id: usize,
     ev: &HybridEventSpec,
 ) {
     let ev_pascal = to_pascal_case(&ev.name);
@@ -448,7 +451,7 @@ pub(crate) fn emit_dart_module_event_emitter(
     );
     writeln!(
         out,
-        "    directEmitEventBytes(sink, target, 0x{:08X}, {event_id}, {retained}, event.encodeWire());",
+        "    directEmitEventBytes(sink, target, 0x{:08X}, {ev_class}.eventId, {retained}, event.encodeWire());",
         m.interface_id()
     );
     writeln!(out);

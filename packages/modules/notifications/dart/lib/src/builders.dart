@@ -135,6 +135,14 @@ PushRegisterConfig pushRegisterConfig({
       requestProvisional: requestProvisional,
     );
 
+/// Whether [a] and [b] describe the same push registration (generated records compare by identity).
+bool samePushRegistration(PushRegistration a, PushRegistration b) =>
+    a.transport == b.transport &&
+    a.token == b.token &&
+    a.webPushP256dh == b.webPushP256dh &&
+    a.webPushAuth == b.webPushAuth &&
+    a.sandbox == b.sandbox;
+
 /// Capability advertisement with every feature off (hosts that render nothing beyond basic alerts).
 NotificationsCapabilities notificationsCapabilities({
   bool supportsScheduling = false,

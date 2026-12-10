@@ -2,6 +2,7 @@
 /// `MemoryNotifications` backend (scheduling, channels, badge, foreground policy, push, events).
 library;
 
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:nativeview_host/nativeview_host.dart';
@@ -64,6 +65,14 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   final Queue<NotificationEventRecord> _events = Queue<NotificationEventRecord>();
   final Queue<PushMessageRecord> _pushMessages = Queue<PushMessageRecord>();
   PushRegistration? _pushRegistration;
+  final StreamController<NotificationsClickedEvent> _clicked =
+      StreamController<NotificationsClickedEvent>.broadcast();
+  final StreamController<NotificationsDismissedEvent> _dismissed =
+      StreamController<NotificationsDismissedEvent>.broadcast();
+  final StreamController<NotificationsPushTokenChangedEvent> _tokens =
+      StreamController<NotificationsPushTokenChangedEvent>.broadcast();
+  final StreamController<NotificationsPushReceivedEvent> _pushes =
+      StreamController<NotificationsPushReceivedEvent>.broadcast();
 
   /// Capabilities reported by [capabilitiesSync] (every feature on by default).
   NotificationsCapabilities capabilities = notificationsCapabilities(
@@ -149,21 +158,19 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
     final request = _takeActive(id);
     final actions = request?.actions ?? const <NotificationAction>[];
     final action = actionIndex != null && actionIndex < actions.length ? actions[actionIndex] : null;
-    _pushBounded(
-      _events,
-      notificationEvent(
-        kind,
-        id,
-        actionId: action?.id,
-        actionIndex: actionIndex,
-        replyText: replyText,
-        url: request?.url,
-        data: request?.data ?? const <NotificationDataEntry>[],
-        // Body clicks open the app; untracked actions default to foreground like OS hosts.
-        foreground: action?.foreground ?? true,
-      ),
-      NvNotificationsPolicy.maxNotificationPendingEvents,
+    final event = notificationEvent(
+      kind,
+      id,
+      actionId: action?.id,
+      actionIndex: actionIndex,
+      replyText: replyText,
+      url: request?.url,
+      data: request?.data ?? const <NotificationDataEntry>[],
+      // Body clicks open the app; untracked actions default to foreground like OS hosts.
+      foreground: action?.foreground ?? true,
     );
+    _pushBounded(_events, event, NvNotificationsPolicy.maxNotificationPendingEvents);
+    _clicked.add(NotificationsClickedEvent(event: event));
   }
 
   static void _validateActionIndex(int actionIndex) {
@@ -208,6 +215,7 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
       notificationEvent(NotificationEventKind.dismissed, id),
       NvNotificationsPolicy.maxNotificationPendingEvents,
     );
+    _dismissed.add(NotificationsDismissedEvent(id: id));
   }
 
   /// Delivers scheduled notification [id] now; returns `false` when no such pending entry exists.
@@ -227,12 +235,22 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   void simulatePushReceived(PushMessageRecord message) {
     validatePushMessage(message);
     _pushBounded(_pushMessages, message, NvNotificationsPolicy.maxNotificationPendingEvents);
+    _pushes.add(NotificationsPushReceivedEvent(message: message));
   }
 
   /// Simulates a remote push token rotation.
   void simulatePushTokenRotation(PushRegistration registration) {
     validatePushRegistration(registration);
+    _setRegistration(registration);
+  }
+
+  /// Stores [registration] and reports it on [pushTokenChanged] when it differs from the current
+  /// one, like the OS hosts do on registration and rotation.
+  void _setRegistration(PushRegistration registration) {
+    final current = _pushRegistration;
+    final changed = current == null || !samePushRegistration(current, registration);
     _pushRegistration = registration;
+    if (changed) _tokens.add(NotificationsPushTokenChangedEvent(registration: registration));
   }
 
   @override
@@ -338,7 +356,8 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
   @override
   Future<PushRegistration> registerPushAsync(PushRegisterConfig config) async {
     validatePushRegisterConfig(config);
-    return _pushRegistration = nextPushRegistration;
+    _setRegistration(nextPushRegistration);
+    return nextPushRegistration;
   }
 
   @override
@@ -354,4 +373,16 @@ final class InMemoryNotificationsAdapter implements NotificationsPlatformAdapter
 
   @override
   List<PushMessageRecord> pollPushMessagesSync() => _drain(_pushMessages);
+
+  @override
+  Stream<NotificationsClickedEvent> get clicked => _clicked.stream;
+
+  @override
+  Stream<NotificationsDismissedEvent> get dismissed => _dismissed.stream;
+
+  @override
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _tokens.stream;
+
+  @override
+  Stream<NotificationsPushReceivedEvent> get pushReceived => _pushes.stream;
 }

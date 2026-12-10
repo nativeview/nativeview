@@ -130,7 +130,7 @@ static void nvn_cache_perm(uint8_t perm) {
   atomic_store_explicit(&g_perm_valid, 1u, memory_order_release);
 }
 
-static void nvn_refresh_perm_async(UNUserNotificationCenter* center) {
+void nvn_refresh_permission(UNUserNotificationCenter* center) {
   if (center == nil) return;
   void (^handler)(UNNotificationSettings*) = ^(UNNotificationSettings* settings) {
     if (settings != nil) nvn_cache_perm(nvn_map_auth_status(settings.authorizationStatus));
@@ -145,6 +145,32 @@ static BOOL nvn_is_content_available(NSDictionary* user_info) {
   if (![aps isKindOfClass:[NSDictionary class]]) return NO;
   id flag = ((NSDictionary*)aps)[@"content-available"];
   return [flag isKindOfClass:[NSNumber class]] && [(NSNumber*)flag integerValue] == 1;
+}
+
+uint32_t nvn_tracked_action(NSDictionary* user_info, NSString* action, BOOL* foreground) {
+  if (![user_info isKindOfClass:[NSDictionary class]] || action == nil) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
+  id ids = user_info[NVN_KEY_ACTION_IDS];
+  if (![ids isKindOfClass:[NSArray class]]) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
+  NSUInteger idx = [(NSArray*)ids indexOfObject:action];
+  if (idx == NSNotFound || idx >= (NSUInteger)NV_MAX_NOTIFICATION_ACTIONS) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
+  id flags = user_info[NVN_KEY_ACTION_FOREGROUND];
+  if ([flags isKindOfClass:[NSArray class]] && idx < [(NSArray*)flags count]) {
+    id flag = ((NSArray*)flags)[idx];
+    if ([flag isKindOfClass:[NSNumber class]]) *foreground = [(NSNumber*)flag boolValue];
+  }
+  return (uint32_t)idx;
+}
+
+uint32_t nvn_tracked_action_for_testing(const char* user_info_json, const char* action, uint8_t* foreground) {
+  if (user_info_json == NULL || action == NULL || foreground == NULL) return NV_NOTIFICATIONS_NO_ACTION_INDEX;
+  @autoreleasepool {
+    NSData* json = [NSData dataWithBytes:user_info_json length:strlen(user_info_json)];
+    id user_info = [NSJSONSerialization JSONObjectWithData:json options:0 error:NULL];
+    BOOL fg = *foreground != 0u;
+    uint32_t idx = nvn_tracked_action(user_info, [NSString stringWithUTF8String:action], &fg);
+    *foreground = fg ? 1u : 0u;
+    return idx;
+  }
 }
 
 static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
@@ -178,18 +204,9 @@ static NvnEvent* nvn_event_from_response(UNNotificationResponse* response) {
     if (nv_notif_validate_action_id(a.ptr, a.len)) {
       ev.actionId = action;
     }
-    id ids = user_info[NVN_KEY_ACTION_IDS];
-    if ([ids isKindOfClass:[NSArray class]]) {
-      NSUInteger idx = [(NSArray*)ids indexOfObject:action];
-      if (idx != NSNotFound && idx < (NSUInteger)NV_MAX_NOTIFICATION_ACTIONS) {
-        ev.actionIndex = (uint32_t)idx;
-        id fg = user_info[NVN_KEY_ACTION_FOREGROUND];
-        if ([fg isKindOfClass:[NSArray class]] && idx < [(NSArray*)fg count]) {
-          id flag = ((NSArray*)fg)[idx];
-          if ([flag isKindOfClass:[NSNumber class]]) ev.foreground = [(NSNumber*)flag boolValue];
-        }
-      }
-    }
+    BOOL foreground = ev.foreground;
+    ev.actionIndex = nvn_tracked_action(user_info, action, &foreground);
+    ev.foreground = foreground;
   }
   if ([response isKindOfClass:[UNTextInputNotificationResponse class]]) {
     ev.kind = NV_NOTIFICATIONS_EVENT_REPLIED;
@@ -303,7 +320,7 @@ void nv_notifications_apple_install(void) {
     g_delegate = del;
     pthread_mutex_unlock(&g_install_mu);
     (void)nvn_try(^{ center.delegate = del; });
-    nvn_refresh_perm_async(center);
+    nvn_refresh_permission(center);
   }
 }
 
@@ -320,7 +337,7 @@ int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, 
       if (atomic_load_explicit(&g_perm_valid, memory_order_acquire) != 0u) {
         *out_perm = (uint8_t)atomic_load_explicit(&g_cached_perm, memory_order_acquire);
       }
-      nvn_refresh_perm_async(center);
+      nvn_refresh_permission(center);
       return NV_NOTIFICATIONS_APPLE_OK;
     }
     __block uint8_t perm = NV_NOTIFICATIONS_PERM_NOT_DETERMINED;
@@ -343,6 +360,14 @@ int32_t nv_notifications_apple_check_permission(NvNotificationsAppleHost* host, 
   }
 }
 
+uint8_t nvn_authorization_outcome(uint8_t granted, uint8_t provisional, int64_t status) {
+  uint8_t recorded = status >= 0 ? nvn_map_auth_status((UNAuthorizationStatus)status) : NV_NOTIFICATIONS_PERM_DENIED;
+  if (granted == 0u) return recorded;
+  /* A grant the settings snapshot does not reflect yet still counts. */
+  if (recorded == NV_NOTIFICATIONS_PERM_GRANTED || recorded == NV_NOTIFICATIONS_PERM_PROVISIONAL) return recorded;
+  return provisional != 0u ? NV_NOTIFICATIONS_PERM_PROVISIONAL : NV_NOTIFICATIONS_PERM_GRANTED;
+}
+
 void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, uint8_t perm)) {
   UNUserNotificationCenter* center = nvn_center();
   if (center == nil) {
@@ -361,11 +386,15 @@ void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, ui
       done(NV_NOTIFICATIONS_APPLE_IO_ERROR, NV_NOTIFICATIONS_PERM_DENIED);
       return;
     }
-    uint8_t perm = granted ? (provisional ? NV_NOTIFICATIONS_PERM_PROVISIONAL : NV_NOTIFICATIONS_PERM_GRANTED)
-                           : NV_NOTIFICATIONS_PERM_DENIED;
-    nvn_cache_perm(perm);
-    nvn_refresh_perm_async(center);
-    done(NV_NOTIFICATIONS_APPLE_OK, perm);
+    /* Overlapping requests answered by one prompt (iOS 27) report `granted == NO` without an error
+     * to every caller but one; settle each caller on the status the OS actually recorded. */
+    void (^settle)(UNNotificationSettings*) = ^(UNNotificationSettings* settings) {
+      uint8_t perm = nvn_authorization_outcome(granted ? 1u : 0u, provisional ? 1u : 0u,
+                                               settings != nil ? (int64_t)settings.authorizationStatus : -1);
+      nvn_cache_perm(perm);
+      done(NV_NOTIFICATIONS_APPLE_OK, perm);
+    };
+    if (!nvn_try(^{ [center getNotificationSettingsWithCompletionHandler:settle]; })) settle(nil);
   };
   if (!nvn_try(^{ [center requestAuthorizationWithOptions:opts completionHandler:handler]; })) {
     done(NV_NOTIFICATIONS_APPLE_UNSUPPORTED, NV_NOTIFICATIONS_PERM_NOT_DETERMINED);

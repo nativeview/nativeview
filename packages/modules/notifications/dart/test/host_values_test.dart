@@ -40,6 +40,12 @@ void main() {
       ));
       validateNotificationEvent(
           notificationEvent(NotificationEventKind.clicked, 'chat-1', actionId: 'open'));
+      // Background action buttons (by id, by index, or both) are not body clicks.
+      validateNotificationEvent(notificationEvent(
+          NotificationEventKind.clicked, 'chat-1', actionId: 'archive', foreground: false));
+      validateNotificationEvent(
+          notificationEvent(NotificationEventKind.clicked, 'chat-1', actionIndex: 2, foreground: false));
+      validateNotificationEvent(notificationEvent(NotificationEventKind.clicked, 'chat-1', foreground: true));
     });
 
     test('rejects malformed fields and fields the kind never carries', () {
@@ -67,6 +73,9 @@ void main() {
         notificationEvent(NotificationEventKind.dismissed, 'ok', url: 'myapp://x'),
         notificationEvent(NotificationEventKind.dismissed, 'ok', data: data),
         notificationEvent(NotificationEventKind.dismissed, 'ok', foreground: true),
+        // A body click (no action id or index) always opens the app.
+        notificationEvent(NotificationEventKind.clicked, 'ok', foreground: false),
+        notificationEvent(NotificationEventKind.clicked, 'ok', url: 'myapp://x', foreground: false),
         notificationEvent(
           NotificationEventKind.clicked,
           'ok',

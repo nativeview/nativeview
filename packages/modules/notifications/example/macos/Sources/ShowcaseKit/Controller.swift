@@ -36,22 +36,24 @@ public struct EventLogEntry: Identifiable, Equatable, Sendable {
         self.record = record
     }
 
+    /// One line with every field of the record, e.g.
+    /// `Clicked deploy-1 · action_id=btn-2 · action_index=1 · foreground=false · url=app://deploys/1 · data={env=prod}`.
     public var summary: String {
-        let background = record.foreground ? "" : " in background"
+        var parts: [String]
         switch record.kind {
-        case .clicked:
-            if let actionId = record.actionId {
-                return "Clicked \(record.id) (action \(actionId))\(background)"
-            }
-            if let actionIndex = record.actionIndex {
-                return "Clicked \(record.id) (action #\(actionIndex))\(background)"
-            }
-            return "Clicked \(record.id)"
-        case .replied:
-            return "Replied to \(record.id)\(background): \(record.replyText ?? "")"
-        case .dismissed:
-            return "Dismissed \(record.id)"
+        case .clicked: parts = ["Clicked \(record.id)"]
+        case .replied: parts = ["Replied to \(record.id): \(record.replyText ?? "")"]
+        case .dismissed: parts = ["Dismissed \(record.id)"]
         }
+        if let actionId = record.actionId { parts.append("action_id=\(actionId)") }
+        if let actionIndex = record.actionIndex { parts.append("action_index=\(actionIndex)") }
+        parts.append("foreground=\(record.foreground)")
+        if record.isRemote { parts.append("remote") }
+        if let url = record.url { parts.append("url=\(url)") }
+        if !record.data.isEmpty {
+            parts.append("data={" + record.data.map { "\($0.key)=\($0.value)" }.joined(separator: ", ") + "}")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

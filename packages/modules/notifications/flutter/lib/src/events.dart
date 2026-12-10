@@ -79,13 +79,6 @@ final class _RoutedError {
   final StackTrace stackTrace;
 }
 
-bool _sameRegistration(PushRegistration a, PushRegistration b) =>
-    a.transport == b.transport &&
-    a.token == b.token &&
-    a.webPushP256dh == b.webPushP256dh &&
-    a.webPushAuth == b.webPushAuth &&
-    a.sandbox == b.sandbox;
-
 /// Decoded native push events over one shared native subscription.
 ///
 /// The native side is subscribed while any typed stream has a listener; every raw event is decoded
@@ -179,7 +172,7 @@ final class NotificationsEventStream {
       Stream<NotificationsPushTokenChangedEvent>.multi((listener) {
         PushRegistration? last;
         void deliver(NotificationsPushTokenChangedEvent event) {
-          if (last != null && _sameRegistration(last!, event.registration)) return;
+          if (last != null && samePushRegistration(last!, event.registration)) return;
           last = event.registration;
           listener.add(event);
         }

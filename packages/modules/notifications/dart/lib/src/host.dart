@@ -3,7 +3,7 @@ library;
 
 import 'dart:async';
 
-import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvDirectEventSink, NvSurfaceToken, nvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'adapter.dart';
@@ -14,7 +14,9 @@ export 'adapter.dart';
 /// Dart Direct-FFI [HybridNotificationsHost] with `requestId`-tracked async cancellation.
 ///
 /// Validates and sanitizes every argument against [NvNotificationsPolicy] before delegating to
-/// the bound [NotificationsPlatformAdapter].
+/// the bound [NotificationsPlatformAdapter]. Once [attachEventSink] binds the runtime's
+/// [NvDirectEventSink], the adapter's live events reach the runtime as `clicked`, `dismissed`,
+/// `pushTokenChanged`, and `pushReceived` push events, so Rust UI does not have to poll.
 class DartNotificationsHost extends HybridNotificationsHost {
   DartNotificationsHost({NotificationsPlatformAdapter? adapter})
       : _adapter = adapter ?? const UnsupportedNotificationsAdapter();
@@ -24,12 +26,88 @@ class DartNotificationsHost extends HybridNotificationsHost {
   NotificationsPlatformAdapter _adapter;
   final Map<int, void Function(DirectException)> _pending = <int, void Function(DirectException)>{};
   final Set<int> _cancelledTombstones = <int>{};
+  NvDirectEventSink? _sink;
+  void Function(Object error, StackTrace stackTrace)? _onEventError;
+  List<StreamSubscription<Object>> _forwarding = const <StreamSubscription<Object>>[];
+  bool _disposed = false;
 
   NotificationsPlatformAdapter get adapter => _adapter;
 
-  /// Replaces the underlying platform adapter (e.g. when binding or detaching a host).
+  /// Replaces the underlying platform adapter (e.g. when binding or detaching a host). An attached
+  /// event sink moves to the new adapter's live events.
   set adapter(NotificationsPlatformAdapter value) {
+    if (identical(value, _adapter)) return;
     _adapter = value;
+    if (_sink != null) _forward();
+  }
+
+  /// Whether a runtime event sink is attached.
+  bool get hasEventSink => _sink != null;
+
+  /// Forwards the adapter's live events to [sink] (e.g. `RuntimeApi.directEventSink`), broadcast to
+  /// every surface, until [detachEventSink] or [dispose]. Attaching again replaces the previous
+  /// sink. Live events that fail to decode and emits the sink rejects go to [onError] (dropped when
+  /// `null`); the poll queues hold every event either way.
+  void attachEventSink(
+    NvDirectEventSink sink, {
+    void Function(Object error, StackTrace stackTrace)? onError,
+  }) {
+    if (_disposed) throw StateError('DartNotificationsHost has been disposed');
+    _sink = sink;
+    _onEventError = onError;
+    _forward();
+  }
+
+  /// Stops forwarding live events; nothing reaches the previous sink afterwards.
+  void detachEventSink() {
+    _sink = null;
+    _onEventError = null;
+    _cancelForwarding();
+  }
+
+  /// Detaches the event sink for good; [attachEventSink] throws afterwards.
+  void dispose() {
+    _disposed = true;
+    detachEventSink();
+  }
+
+  void _cancelForwarding() {
+    final subs = _forwarding;
+    _forwarding = const <StreamSubscription<Object>>[];
+    for (final sub in subs) {
+      unawaited(sub.cancel());
+    }
+  }
+
+  /// (Re)subscribes to the current adapter's live events; one subscription per stream, so an event
+  /// is emitted once however often the sink or adapter is swapped.
+  void _forward() {
+    _cancelForwarding();
+    StreamSubscription<Object> pipe<E extends Object>(
+      Stream<E> stream,
+      int Function(NvDirectEventSink sink, NvSurfaceToken target, E event) emit,
+    ) =>
+        stream.listen(
+          (event) {
+            final sink = _sink;
+            if (sink == null) return;
+            final rc = emit(sink, nvSurfaceToken(), event);
+            if (rc < 0) {
+              _onEventError?.call(
+                DirectException(rc, 'event sink rejected ${event.runtimeType}'),
+                StackTrace.current,
+              );
+            }
+          },
+          onError: (Object error, StackTrace st) => _onEventError?.call(error, st),
+        );
+    final adapter = _adapter;
+    _forwarding = <StreamSubscription<Object>>[
+      pipe(adapter.clicked, emitNotificationsClicked),
+      pipe(adapter.dismissed, emitNotificationsDismissed),
+      pipe(adapter.pushTokenChanged, emitNotificationsPushTokenChanged),
+      pipe(adapter.pushReceived, emitNotificationsPushReceived),
+    ];
   }
 
   /// Number of currently in-flight async requests tracked by `requestId`.
@@ -234,6 +312,9 @@ final class MemoryNotificationsHost extends DartNotificationsHost {
   bool simulateFirePending(String id) => memory.simulateFirePending(id);
 
   void simulatePushReceived(PushMessageRecord message) => memory.simulatePushReceived(message);
+
+  void simulatePushTokenRotation(PushRegistration registration) =>
+      memory.simulatePushTokenRotation(registration);
 
   void simulateDismiss(String id) => memory.simulateDismiss(id);
 }

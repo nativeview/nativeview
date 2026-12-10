@@ -148,6 +148,18 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
     return nv_notifications_apple_is_bundled() != 0u;
 }
 
++ (void)didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
+    nv_notifications_apple_push_did_register((const uint8_t *)deviceToken.bytes, (size_t)deviceToken.length);
+}
+
++ (void)didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+    nv_notifications_apple_push_did_fail((int32_t)error.code);
+}
+
++ (BOOL)didReceiveRemoteNotification:(NSDictionary *)userInfo {
+    return nv_notifications_apple_push_did_receive(userInfo) != 0u;
+}
+
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
 #if TARGET_OS_IPHONE
     id<FlutterBinaryMessenger> messenger = [registrar messenger];
@@ -181,14 +193,14 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
     didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken {
     (void)application;
     if ([self isDetached]) return;
-    nv_notifications_apple_push_did_register((const uint8_t *)deviceToken.bytes, (size_t)deviceToken.length);
+    [NvNotificationsFlutterPlugin didRegisterForRemoteNotificationsWithDeviceToken:deviceToken];
 }
 
 - (void)application:(UIApplication *)application
     didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
     (void)application;
     if ([self isDetached]) return;
-    nv_notifications_apple_push_did_fail((int32_t)error.code);
+    [NvNotificationsFlutterPlugin didFailToRegisterForRemoteNotificationsWithError:error];
 }
 
 - (BOOL)application:(UIApplication *)application
@@ -196,8 +208,7 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
           fetchCompletionHandler:(void (^)(UIBackgroundFetchResult result))completionHandler {
     (void)application;
     /* Claim (and complete) only payloads the core turned into a `pushReceived` event. */
-    if ([self isDetached]) return NO;
-    if (nv_notifications_apple_push_did_receive(userInfo) == 0u) return NO;
+    if ([self isDetached] || ![NvNotificationsFlutterPlugin didReceiveRemoteNotification:userInfo]) return NO;
     completionHandler(UIBackgroundFetchResultNewData);
     return YES;
 }

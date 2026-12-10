@@ -114,6 +114,10 @@ void main() {
         nvNotificationsEventClicked,
         wire(notificationEvent(NotificationEventKind.dismissed, 'x', foreground: true).encodeWire),
       ],
+      <Object?>[
+        nvNotificationsEventClicked,
+        wire(notificationEvent(NotificationEventKind.clicked, 'x', foreground: false).encodeWire),
+      ],
       <Object?>[nvNotificationsEventDismissed, 'bad id'],
       <Object?>[nvNotificationsEventPushTokenChanged, wire(const PushRegistration(
         transport: PushTransportKind.apns,
@@ -131,7 +135,7 @@ void main() {
 
     int codec(List<DirectException> errors) =>
         errors.where((e) => e.statusCode == ModStatus.codec.code).length;
-    expect(codec(clickedErrors), 4);
+    expect(codec(clickedErrors), 5);
     expect(codec(dismissedErrors), 1);
     expect(codec(tokenErrors), 1);
     expect(unroutable, hasLength(3), reason: 'events without a known name go to onAsyncError');
@@ -180,13 +184,18 @@ void main() {
     await sub4.cancel();
   });
 
-  test('a missing plugin empties the event streams', () async {
+  test('a missing plugin switches the event streams to the fallback live events', () async {
     uninstallFakes();
     final memory = InMemoryNotificationsAdapter();
     adapter = FlutterNotificationsAdapter(platformOverride: TargetPlatform.macOS, fallback: memory);
     expect(await adapter.checkPermissionAsync(), NotificationPermission.notDetermined);
-    expect(await adapter.clicked.isEmpty, isTrue);
-    expect(await adapter.pushTokenChanged.isEmpty, isTrue);
+    final dismissed = <String>[];
+    final sub = adapter.dismissed.listen((e) => dismissed.add(e.id));
+    memory.simulateDismiss('fallback-1');
+    await pumpEventQueue();
+    expect(dismissed, <String>['fallback-1']);
+    expect(source.listens, 0);
+    await sub.cancel();
   });
 
   test('event streams are empty off the native platforms', () async {

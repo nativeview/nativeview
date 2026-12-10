@@ -158,8 +158,11 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
                 data: data
             )
         )
-        XCTAssertEqual(controller.eventLog[1].summary, "Clicked deploy-1 (action btn-2) in background")
-        XCTAssertEqual(controller.eventLog[0].summary, "Dismissed delayed-1")
+        XCTAssertEqual(
+            controller.eventLog[1].summary,
+            "Clicked deploy-1 · action_id=btn-2 · action_index=1 · foreground=false · url=app://deploys/1 · data={release=v1.2}"
+        )
+        XCTAssertEqual(controller.eventLog[0].summary, "Dismissed delayed-1 · foreground=false")
 
         // 5. Cancel by ID and Cancel All.
         controller.send(request: NotificationRequest(id: "c-1", title: "One", body: "Body 1"))
@@ -173,6 +176,36 @@ final class NotificationsShowcaseControllerTests: XCTestCase {
         controller.cancelAll()
         XCTAssertTrue(controller.activeNotifications.isEmpty)
         XCTAssertEqual(driver.cancelAllCount, 1)
+    }
+
+    func testEventLogSummaryShowsEveryRecordField() {
+        let bodyTap = NotificationEventRecord(
+            kind: .clicked,
+            id: "chat-1",
+            actionIndex: nil,
+            url: "myapp://chat/1",
+            data: [
+                NotificationDataEntry(key: "thread", value: "42"),
+                NotificationDataEntry(key: "from", value: "ana"),
+            ],
+            foreground: true
+        )
+        XCTAssertEqual(
+            EventLogEntry(id: 1, record: bodyTap).summary,
+            "Clicked chat-1 · foreground=true · url=myapp://chat/1 · data={thread=42, from=ana}"
+        )
+        let reply = NotificationEventRecord(
+            kind: .replied,
+            id: "chat-2",
+            actionId: "reply",
+            actionIndex: 0,
+            replyText: "On my way",
+            isRemote: true
+        )
+        XCTAssertEqual(
+            EventLogEntry(id: 2, record: reply).summary,
+            "Replied to chat-2: On my way · action_id=reply · action_index=0 · foreground=false · remote"
+        )
     }
 
     func testDelayedNotificationCanBeCancelledBeforeDelivery() async {

@@ -55,7 +55,8 @@ void _ignore(Object? _) {}
 /// - `pollEvents` / `pollPushMessages` calls are serialized so records are delivered exactly once
 ///   in FIFO order across sync and async callers.
 /// - [clicked], [dismissed], [pushTokenChanged], and [pushReceived] stream push events from the
-///   native plugin's [EventChannel].
+///   native plugin's [EventChannel] (the fallback's streams without the plugin).
+///   `DartNotificationsHost.attachEventSink` forwards them to the NativeView runtime.
 final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter {
   FlutterNotificationsAdapter({
     MethodChannel channel = const MethodChannel(nvNotificationsFlutterChannelName),
@@ -105,26 +106,29 @@ final class FlutterNotificationsAdapter implements NotificationsPlatformAdapter 
 
   // ---- Push event streams -------------------------------------------------------------------
 
-  // Empty off the native platforms and once a missing native plugin has been detected.
+  // The fallback's live events off the native platforms and once a missing native plugin has been
+  // detected.
 
   /// Notification body clicks, action taps, and inline replies.
-  Stream<NotificationsClickedEvent> get clicked =>
-      _canUseChannel ? _events.clicked : const Stream<NotificationsClickedEvent>.empty();
+  @override
+  Stream<NotificationsClickedEvent> get clicked => _canUseChannel ? _events.clicked : _fallback.clicked;
 
   /// Notification dismissals.
+  @override
   Stream<NotificationsDismissedEvent> get dismissed =>
-      _canUseChannel ? _events.dismissed : const Stream<NotificationsDismissedEvent>.empty();
+      _canUseChannel ? _events.dismissed : _fallback.dismissed;
 
   /// Push token registrations and rotations. Every new listener first receives the latest
   /// registration (retained until [unregisterPushAsync]). Also refreshes the registration returned
   /// by [currentPushRegistrationSync].
-  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged => _canUseChannel
-      ? _events.pushTokenChanged
-      : const Stream<NotificationsPushTokenChangedEvent>.empty();
+  @override
+  Stream<NotificationsPushTokenChangedEvent> get pushTokenChanged =>
+      _canUseChannel ? _events.pushTokenChanged : _fallback.pushTokenChanged;
 
   /// Remote push payloads received in the foreground or woken in the background.
+  @override
   Stream<NotificationsPushReceivedEvent> get pushReceived =>
-      _canUseChannel ? _events.pushReceived : const Stream<NotificationsPushReceivedEvent>.empty();
+      _canUseChannel ? _events.pushReceived : _fallback.pushReceived;
 
   // ---- Channel plumbing ---------------------------------------------------------------------
 

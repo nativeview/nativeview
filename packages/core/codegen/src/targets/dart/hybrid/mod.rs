@@ -70,8 +70,8 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         }
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
-            for ev in &m.events {
-                emit_dart_module_event_class(&mut types_body, &pascal, ev, spec);
+            for (idx, ev) in m.events.iter().enumerate() {
+                emit_dart_module_event_class(&mut types_body, &pascal, idx + 1, ev, spec);
             }
         }
         let types_str = types_body.into_string();
@@ -112,8 +112,8 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
         let mut used_opt_pods = BTreeSet::new();
         for m in &spec.modules {
             let pascal = to_pascal_case(&m.name);
-            for (idx, ev) in m.events.iter().enumerate() {
-                emit_dart_module_event_emitter(&mut ffi_modules, m, &pascal, idx + 1, ev);
+            for ev in &m.events {
+                emit_dart_module_event_emitter(&mut ffi_modules, m, &pascal, ev);
             }
             emit_dart_direct_host_ffi_only(&mut ffi_modules, m, spec, &mut used_opt_pods);
         }

@@ -46,6 +46,12 @@
 #define nvn_push_message_from_payload nvn_rs_push_message_from_payload
 #define nvn_prune_category nvn_rs_prune_category
 #define nvn_request_authorization nvn_rs_request_authorization
+#define nvn_authorization_outcome nvn_rs_authorization_outcome
+#define nvn_tracked_action nvn_rs_tracked_action
+#define nvn_tracked_action_for_testing nvn_rs_tracked_action_for_testing
+#define nvn_refresh_permission nvn_rs_refresh_permission
+#define nvn_center_error_status nvn_rs_center_error_status
+#define nvn_center_error_status_for_testing nvn_rs_center_error_status_for_testing
 #define nvn_work_queue nvn_rs_work_queue
 #endif
 
@@ -110,6 +116,13 @@ NvnPushMessage* nvn_push_message_from_payload(
     NSString* fallback_id,
     BOOL silent);
 
+/* Index of `action` among the tracked actions in `user_info` (`nv_action_ids`), or
+ * `NV_NOTIFICATIONS_NO_ACTION_INDEX`. Overwrites `*foreground` with the action's `nv_action_fg`
+ * flag when one is recorded. */
+uint32_t nvn_tracked_action(NSDictionary* user_info, NSString* action, BOOL* foreground);
+/* `nvn_tracked_action` over a JSON `user_info` (tests). */
+uint32_t nvn_tracked_action_for_testing(const char* user_info_json, const char* action, uint8_t* foreground);
+
 /* Fan-out to every live host, or buffer (bounded) while no host exists. */
 void nvn_dispatch_event(NvnEvent* event);
 void nvn_dispatch_push(NvnPushMessage* message);
@@ -162,8 +175,19 @@ void nvn_bridge_listen(void);
 /* Recomputes `nv_notifications_apple_push_capable()` on the main thread. */
 void nvn_refresh_push_capable(void);
 
-/* Requests `alert | sound | badge` (+ `provisional`) authorization; `done(status, perm)` runs once. */
+/* Requests `alert | sound | badge` (+ `provisional`) authorization; `done(status, perm)` runs once
+ * with the authorization status the OS recorded after the answer. */
 void nvn_request_authorization(BOOL provisional, void (^done)(int32_t status, uint8_t perm));
+/* `NV_NOTIFICATIONS_PERM_*` a successful authorization request reports, given its `granted` answer
+ * and the `UNAuthorizationStatus` read right after it (`status < 0`: settings unavailable). */
+uint8_t nvn_authorization_outcome(uint8_t granted, uint8_t provisional, int64_t status);
+/* Refreshes the cached permission behind `nv_notifications_apple_check_permission` in the background. */
+void nvn_refresh_permission(UNUserNotificationCenter* center);
+
+/* `NV_NOTIFICATIONS_APPLE_*` status for a failed center request (`PERMISSION_DENIED` refreshes the
+ * cached permission). */
+int32_t nvn_center_error_status(NSError* err);
+int32_t nvn_center_error_status_for_testing(const char* domain, int64_t code);
 
 /* Serial queue used for category read-modify-write and main-thread-originated center calls. */
 dispatch_queue_t nvn_work_queue(void);

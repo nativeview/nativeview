@@ -218,6 +218,28 @@ static int32_t nvn_make_trigger(const NvNotificationsAppleTrigger* t, UNNotifica
 
 static const void* const kNvnWorkQueueKey = &kNvnWorkQueueKey;
 
+/* iOS 27 rejects `addNotificationRequest:` / `setBadgeCount:` from an app without authorization
+ * with this undocumented `UNErrorDomain` code ("Source is not authorized"), not
+ * `UNErrorCodeNotificationsNotAllowed`. */
+static const NSInteger kNvnErrorSourceNotAuthorized = 2003;
+
+int32_t nvn_center_error_status(NSError* err) {
+  if (err == nil) return NV_NOTIFICATIONS_APPLE_OK;
+  if (![err.domain isEqualToString:UNErrorDomain] ||
+      (err.code != UNErrorCodeNotificationsNotAllowed && err.code != kNvnErrorSourceNotAuthorized)) {
+    return NV_NOTIFICATIONS_APPLE_IO_ERROR;
+  }
+  /* The OS revoked or never granted authorization: the cached answer is stale. */
+  nvn_refresh_permission(nvn_center());
+  return NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED;
+}
+
+int32_t nvn_center_error_status_for_testing(const char* domain, int64_t code) {
+  NSString* name = domain != NULL ? [NSString stringWithUTF8String:domain] : nil;
+  if (name == nil) return NV_NOTIFICATIONS_APPLE_INVALID_ARG;
+  return nvn_center_error_status([NSError errorWithDomain:name code:(NSInteger)code userInfo:nil]);
+}
+
 /* Every center mutation runs on the serial work queue, so calls from the main thread (fire and
  * forget) and from other threads (waited for, bounded) keep their submission order. */
 static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
@@ -226,18 +248,14 @@ static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
   dispatch_once(&once, ^{ dispatch_queue_set_specific(q, kNvnWorkQueueKey, (void*)kNvnWorkQueueKey, NULL); });
   if ([NSThread isMainThread]) {
     dispatch_async(q, ^{
-      (void)nvn_try(^{ op(^(NSError* err) { (void)err; }); });
+      (void)nvn_try(^{ op(^(NSError* err) { (void)nvn_center_error_status(err); }); });
     });
     return NV_NOTIFICATIONS_APPLE_OK;
   }
   __block int32_t rc = NV_NOTIFICATIONS_APPLE_OK;
   dispatch_semaphore_t sem = dispatch_semaphore_create(0);
   void (^done)(NSError*) = ^(NSError* err) {
-    if (err != nil) {
-      rc = ([err.domain isEqualToString:UNErrorDomain] && err.code == UNErrorCodeNotificationsNotAllowed)
-               ? NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED
-               : NV_NOTIFICATIONS_APPLE_IO_ERROR;
-    }
+    rc = nvn_center_error_status(err);
     dispatch_semaphore_signal(sem);
   };
   __block int ok = 0;

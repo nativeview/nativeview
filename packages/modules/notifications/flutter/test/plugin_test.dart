@@ -247,7 +247,12 @@ void main() {
     expect(client.capabilities().supportsChannels, isTrue);
     expect(await client.registerPush(pushRegisterConfig()), isA<PushRegistration>());
     expect(native.calls, isEmpty);
-    await expectLater(linux.clicked.isEmpty, completion(isTrue));
+    final dismissed = <String>[];
+    final sub = linux.dismissed.listen((e) => dismissed.add(e.id));
+    memory.simulateDismiss('l-1');
+    await pumpEventQueue();
+    expect(dismissed, <String>['l-1'], reason: 'live events come from the fallback');
+    await sub.cancel();
 
     messenger.setMockMethodCallHandler(hostChannel, null);
     final missing = createFlutterNotificationsHost(fallback: memory, platformOverride: TargetPlatform.android);
