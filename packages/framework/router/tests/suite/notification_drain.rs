@@ -256,14 +256,15 @@ unsafe extern "C" fn capture(
     len: usize,
 ) -> i32 {
     assert_eq!(service_id, NV_MOD_NOTIFICATIONS_SERVICE_ID);
-    // SAFETY: `ctx` is a live `MockHost`; `payload..len` is valid for this synchronous call.
+    // SAFETY: `ctx` is a live `MockHost` for the test duration.
     let host = unsafe { &*(ctx as *const MockHost) };
     let bytes = if len == 0 {
         Vec::new()
     } else {
+        // SAFETY: `payload..len` is valid for this synchronous emit call.
         unsafe { std::slice::from_raw_parts(payload, len) }.to_vec()
     };
-    host.pushed.lock().unwrap().push((event_id, bytes));
+    host.pushed.lock().expect("pushed").push((event_id, bytes));
     NvModStatus::Ok.as_i32()
 }
 
@@ -304,14 +305,23 @@ impl MockHost {
         }
     }
 
+    /// Takes every `(event_id, payload)` the host pushed since the last call.
+    fn take_pushed(&self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut *self.pushed.lock().expect("pushed"))
+    }
+
     /// Replays every payload the host pushed since the last call onto `app`'s event bus, as the
     /// runtime's event sink would.
     fn deliver(&self, app: &mut ReactiveRuntimeApp) -> usize {
-        let pushed = std::mem::take(&mut *self.pushed.lock().unwrap());
-        for (event_id, bytes) in &pushed {
-            app.dispatch_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, *event_id, 0, bytes);
-        }
+        let pushed = self.take_pushed();
+        replay(app, &pushed);
         pushed.len()
+    }
+}
+
+fn replay(app: &mut ReactiveRuntimeApp, pushed: &[(u32, Vec<u8>)]) {
+    for (event_id, bytes) in pushed {
+        app.dispatch_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, *event_id, 0, bytes);
     }
 }
 
@@ -344,36 +354,39 @@ fn router_provider_routes_cold_launch_and_live_notification_taps_exactly_once() 
     let host = MockHost::new(true);
     // Cold launch: the tap is queued (and pushed into the void) before any runtime binds.
     show_and_click(&host.mem, "cold", "myapp://app/chats/3?focus=unread");
-    host.pushed.lock().unwrap().clear();
+    let _ = host.take_pushed();
 
     let nav_out = Rc::new(Cell::new(None));
     let seen: Seen = Rc::default();
     let mut app = router_app(Rc::clone(&nav_out), Rc::clone(&seen));
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(1));
-    let nav = || nav_out.get().expect("navigator");
+    let nav = |app: &ReactiveRuntimeApp| {
+        app.surface().run_in_runtime(|| {
+            let n = nav_out.get().expect("navigator");
+            (n.current_route(), n.depth(), n.previous_route())
+        })
+    };
     assert_eq!(
-        nav().current_route(),
+        nav(&app).0,
         NotifRoute::Chat {
             id: 3,
             focus: Some("unread".into())
         }
     );
-    assert_eq!(nav().depth(), 2, "cold-launch tap navigates exactly once");
+    assert_eq!(nav(&app).1, 2, "cold-launch tap navigates exactly once");
 
     // Live tap: queue + `clicked` push. Delivering the push (twice: duplicated/coalesced
     // wake-ups) still navigates once, because the first wake-up drains the queue.
     show_and_click(&host.mem, "live", "myapp://app/orders/12");
-    let pushed = host.pushed.lock().unwrap().clone();
+    let pushed = host.take_pushed();
     assert_eq!(pushed.len(), 1);
-    assert_eq!(host.deliver(&mut app), 1);
-    for (event_id, bytes) in &pushed {
-        app.dispatch_direct_event(NV_MOD_NOTIFICATIONS_SERVICE_ID, *event_id, 0, bytes);
-    }
+    replay(&mut app, &pushed);
+    replay(&mut app, &pushed);
     let _ = app.surface_mut().reconcile(FrameId(2));
-    assert_eq!(nav().current_route(), NotifRoute::Order { id: 12 });
+    assert_eq!(nav(&app).0, NotifRoute::Order { id: 12 });
     assert_eq!(
-        nav().depth(),
+        nav(&app).1,
         3,
         "live tap with duplicate wake-ups navigates exactly once"
     );
@@ -391,10 +404,10 @@ fn router_provider_routes_cold_launch_and_live_notification_taps_exactly_once() 
     host.mem.simulate_dismiss("a").unwrap();
     assert_eq!(host.deliver(&mut app), 5);
     let _ = app.surface_mut().reconcile(FrameId(3));
-    assert_eq!(nav().current_route(), NotifRoute::Order { id: 21 });
-    assert_eq!(nav().depth(), 5, "only the two matched clicks navigated");
+    assert_eq!(nav(&app).0, NotifRoute::Order { id: 21 });
+    assert_eq!(nav(&app).1, 5, "only the two matched clicks navigated");
     assert_eq!(
-        nav().previous_route(),
+        nav(&app).2,
         Some(NotifRoute::Chat {
             id: 20,
             focus: None
@@ -447,17 +460,17 @@ fn router_provider_routes_cold_launch_and_live_notification_taps_exactly_once() 
     app.bind_direct_host_sync(None);
     let _ = app.surface_mut().reconcile(FrameId(4));
     show_and_click(&host.mem, "unbound", "myapp://app/chats/30");
-    host.pushed.lock().unwrap().clear();
+    let _ = host.take_pushed();
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(5));
     assert_eq!(
-        nav().current_route(),
+        nav(&app).0,
         NotifRoute::Chat {
             id: 30,
             focus: None
         }
     );
-    assert_eq!(nav().depth(), 6);
+    assert_eq!(nav(&app).1, 6);
     app.dispatch_direct_event(
         NV_MOD_NOTIFICATIONS_SERVICE_ID,
         EVENT_NOTIFICATION_CLICKED,
@@ -465,7 +478,7 @@ fn router_provider_routes_cold_launch_and_live_notification_taps_exactly_once() 
         &[],
     );
     let _ = app.surface_mut().reconcile(FrameId(6));
-    assert_eq!(nav().depth(), 6);
+    assert_eq!(nav(&app).1, 6);
     assert_eq!(seen.borrow().len(), 8);
 }
 
@@ -528,7 +541,11 @@ fn absent_notifications_host_and_disabled_taps_are_clean_no_ops() {
     app.bind_direct_host_sync(None);
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(2));
-    assert_eq!(nav_out.get().unwrap().depth(), 1);
+    assert_eq!(
+        app.surface()
+            .run_in_runtime(|| nav_out.get().unwrap().depth()),
+        1
+    );
     assert!(seen.borrow().is_empty());
 
     // `notification_deep_links(false)` leaves the queue to the app.
@@ -591,7 +608,7 @@ fn service_slots_router_and_tabs_drain_notification_taps() {
     let host = MockHost::new(true);
     host.linking.enqueue_url("myapp://app/chats/76").unwrap();
     show_and_click(&host.mem, "t1", "myapp://app/orders/77");
-    host.pushed.lock().unwrap().clear();
+    let _ = host.take_pushed();
     let tab_nav: Rc<Cell<Option<TabNavigator<Tab, NotifRoute>>>> = Rc::default();
     let tab_nav_out = Rc::clone(&tab_nav);
     let nav_out: Rc<Cell<Option<Navigator<NotifRoute>>>> = Rc::default();
@@ -614,21 +631,30 @@ fn service_slots_router_and_tabs_drain_notification_taps() {
     }));
     app.bind_direct_host_sync(Some(host.env()));
     let _ = app.surface_mut().reconcile(FrameId(1));
-    let nav = || nav_out.get().expect("navigator");
+    let nav = |app: &ReactiveRuntimeApp| {
+        app.surface().run_in_runtime(|| {
+            let n = nav_out.get().expect("navigator");
+            (n.current_route(), n.depth(), n.previous_route())
+        })
+    };
     assert_eq!(
-        nav().previous_route(),
+        nav(&app).2,
         Some(NotifRoute::Chat {
             id: 76,
             focus: None
         })
     );
-    assert_eq!(nav().current_route(), NotifRoute::Order { id: 77 });
+    assert_eq!(nav(&app).0, NotifRoute::Order { id: 77 });
     assert_eq!(
-        nav().depth(),
+        nav(&app).1,
         3,
         "pending URL then notification tap, each exactly once"
     );
-    assert_eq!(tab_nav.get().unwrap().active_tab(), Tab::Inbox);
+    assert_eq!(
+        app.surface()
+            .run_in_runtime(|| tab_nav.get().unwrap().active_tab()),
+        Tab::Inbox
+    );
 
     show_and_click(&host.mem, "t2", "myapp://app/chats/78");
     assert_eq!(host.deliver(&mut app), 1);
@@ -640,11 +666,11 @@ fn service_slots_router_and_tabs_drain_notification_taps() {
     );
     let _ = app.surface_mut().reconcile(FrameId(2));
     assert_eq!(
-        nav().current_route(),
+        nav(&app).0,
         NotifRoute::Chat {
             id: 78,
             focus: None
         }
     );
-    assert_eq!(nav().depth(), 4);
+    assert_eq!(nav(&app).1, 4);
 }

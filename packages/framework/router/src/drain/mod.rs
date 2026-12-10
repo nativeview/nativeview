@@ -81,6 +81,9 @@ fn log_drain_error(op: &str, err: &ServiceError) {
     eprintln!("[nativeview-router] {op} failed: {err}");
 }
 
+/// Drains one host queue from Direct-FFI (when bound) or `ServiceSlots`.
+type HostDrainFn = dyn Fn(Option<&DirectHostHandle>, Option<&ServiceSlots>);
+
 /// Installs reactive draining of host queue `K` inside the active scope: once on mount (from
 /// `ServiceSlots` when no Direct-FFI host exists), once per new Direct-FFI binding revision
 /// (deduplicated per surface by [`LaunchSync<K>`]), and on every `wake_events` push event of
@@ -91,7 +94,7 @@ fn install_host_drain<K: 'static>(
     explicit_slots: Option<Arc<ServiceSlots>>,
     drain: impl Fn(Option<&DirectHostHandle>, Option<&ServiceSlots>) + 'static,
 ) {
-    let drain: Rc<dyn Fn(Option<&DirectHostHandle>, Option<&ServiceSlots>)> = Rc::new(drain);
+    let drain: Rc<HostDrainFn> = Rc::new(drain);
     let host = try_use_direct_host();
     let slots = explicit_slots.or_else(try_use_context::<Arc<ServiceSlots>>);
 

@@ -29,9 +29,8 @@ pub fn take_pending_url(
         && let Some(env) = h.peek_env()
     {
         // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-        if let Some(client) =
-            unsafe { DirectLinkingClient::from_env(env, Arc::clone(h.local_async())) }
-        {
+        let client = unsafe { DirectLinkingClient::from_env(env, Arc::clone(h.local_async())) };
+        if let Some(client) = client {
             return client.take_pending_url().map_err(ServiceError::from);
         }
     }
