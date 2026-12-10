@@ -72,8 +72,8 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.take_close_request()
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.app.take_unconsumed_key()
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.app.take_key_outcome()
     }
 
     fn drain_pointer_capture_requests(
@@ -163,7 +163,7 @@ pub struct CAbiAppAdapter {
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
     /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
-    unconsumed_key: bool,
+    key_outcome: nativeview_abi::KeyOutcome,
     /// Raw `Arc<WakeBridge>` pointer passed as `ctx` to `surface_api.set_wake_callback`, cleared
     /// synchronously via `set_wake_callback(handle, None, NULL)` before `destroy` / `Arc::from_raw`.
     wake_ctx: Option<*const WakeBridge>,
@@ -242,7 +242,7 @@ impl CAbiAppAdapter {
             pointer_api,
             patch_scratch: Vec::new(),
             close_request: false,
-            unconsumed_key: false,
+            key_outcome: nativeview_abi::KeyOutcome::Consumed,
             wake_ctx: None,
             module: None,
         })
@@ -307,7 +307,7 @@ impl RuntimeApp for CAbiAppAdapter {
         let raw = unsafe { (self.surface_api.dispatch_events)(self.handle, events.as_raw_batch()) };
         let result = DispatchResult::from_bits_truncate(raw);
         self.close_request = result.is_close_request();
-        self.unconsumed_key = result.is_unconsumed_key();
+        self.key_outcome = result.key_outcome();
         result.is_dirty()
     }
 
@@ -315,8 +315,8 @@ impl RuntimeApp for CAbiAppAdapter {
         std::mem::take(&mut self.close_request)
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        std::mem::take(&mut self.unconsumed_key)
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {

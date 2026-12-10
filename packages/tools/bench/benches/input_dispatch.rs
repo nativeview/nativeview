@@ -232,7 +232,7 @@ mod native {
             store: NodeStore,
             changes: ChangeSet,
             dirty: bool,
-            unconsumed: bool,
+            key_outcome: nativeview_abi::KeyOutcome,
         }
         impl RuntimeApp for DirectBenchApp {
             fn render_frame(&mut self, _: FrameId) -> AppFrame<'_> {
@@ -242,12 +242,12 @@ mod native {
                 AppFrame::Direct { changes: &self.changes }
             }
             fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-                self.unconsumed = !events.is_empty();
+                self.key_outcome = if events.is_empty() { nativeview_abi::KeyOutcome::Consumed } else { nativeview_abi::KeyOutcome::Unconsumed };
                 black_box(events.len());
                 false
             }
-            fn take_unconsumed_key(&mut self) -> bool {
-                std::mem::take(&mut self.unconsumed)
+            fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+                std::mem::take(&mut self.key_outcome)
             }
             fn direct_store(&self) -> Option<&NodeStore> {
                 Some(&self.store)
@@ -262,7 +262,7 @@ mod native {
                 store: sc_store,
                 changes: sc_changes,
                 dirty: true,
-                unconsumed: false,
+                key_outcome: nativeview_abi::KeyOutcome::Consumed,
             }))
             .build();
         let _ = install_shortcuts_runtime(&mut rt_sc, PlatformKeyStyle::Apple)
@@ -321,7 +321,7 @@ mod native {
                     store,
                     changes,
                     dirty: true,
-                    unconsumed: false,
+                    key_outcome: nativeview_abi::KeyOutcome::Consumed,
                 }));
             if spatial {
                 builder = builder.focus_traversal_policy(Box::new(SpatialFocusPolicy::new()));

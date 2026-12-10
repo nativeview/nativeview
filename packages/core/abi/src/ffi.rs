@@ -38,6 +38,10 @@ nativeview_abi_macros::abi_consts! {
     /// `NvSurfaceApi::dispatch_events` result bit: the batch carried a `KeyDown` no app listener
     /// consumed, making it eligible for post-dispatch runtime `DefaultAction`s.
     pub const NV_DISPATCH_RESULT_UNCONSUMED_KEY: u32 = 1 << 2;
+    /// `NvSurfaceApi::dispatch_events` result bit: an app `KeyDown` listener called
+    /// `prevent_default()` on the batch's last key down; the host suppresses the key's platform
+    /// default action (browser focus move / text edit / shortcut, engine focus traversal).
+    pub const NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED: u32 = 1 << 3;
 }
 
 crate::define_bitflags! {
@@ -50,6 +54,36 @@ crate::define_bitflags! {
         const CLOSE_REQUEST = NV_DISPATCH_RESULT_CLOSE_REQUEST;
         /// Unconsumed `KeyDown` eligible for post-dispatch `DefaultAction`s.
         const UNCONSUMED_KEY = NV_DISPATCH_RESULT_UNCONSUMED_KEY;
+        /// An app `KeyDown` listener called `prevent_default()`.
+        const KEY_DEFAULT_PREVENTED = NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED;
+    }
+}
+
+/// How the app handled the last `KeyDown` of one dispatched batch (W3C `keydown` outcome).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum KeyOutcome {
+    /// A listener consumed it (`stop_propagation()` on the bubbling key) without
+    /// `prevent_default()`, or the batch carried no key down: the platform default still runs.
+    #[default]
+    Consumed,
+    /// No listener consumed it: runtime `DefaultAction`s and close requests may claim it.
+    Unconsumed,
+    /// A listener called `prevent_default()`: consumed, and the platform default action (browser
+    /// focus move, text edit or shortcut; engine focus traversal or text edit) must not run.
+    DefaultPrevented,
+}
+
+impl KeyOutcome {
+    /// Returns `true` for [`Self::Unconsumed`].
+    #[inline]
+    pub const fn is_unconsumed(self) -> bool {
+        matches!(self, Self::Unconsumed)
+    }
+
+    /// Returns `true` for [`Self::DefaultPrevented`].
+    #[inline]
+    pub const fn prevents_default(self) -> bool {
+        matches!(self, Self::DefaultPrevented)
     }
 }
 
@@ -57,16 +91,17 @@ impl DispatchResult {
     /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome (`dirty`, `close_request`).
     #[inline]
     pub const fn new(dirty: bool, close_request: bool) -> Self {
-        Self::from_parts(dirty, close_request, false)
+        Self::from_parts(dirty, close_request, KeyOutcome::Consumed)
     }
 
-    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome including `unconsumed_key`.
+    /// Encodes one `NvApp` / `RuntimeApp` dispatch outcome including its [`KeyOutcome`].
     #[inline]
-    pub const fn from_parts(dirty: bool, close_request: bool, unconsumed_key: bool) -> Self {
+    pub const fn from_parts(dirty: bool, close_request: bool, key: KeyOutcome) -> Self {
         Self(
             ((dirty as u32) * NV_DISPATCH_RESULT_DIRTY)
                 | ((close_request as u32) * NV_DISPATCH_RESULT_CLOSE_REQUEST)
-                | ((unconsumed_key as u32) * NV_DISPATCH_RESULT_UNCONSUMED_KEY),
+                | ((key.is_unconsumed() as u32) * NV_DISPATCH_RESULT_UNCONSUMED_KEY)
+                | ((key.prevents_default() as u32) * NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED),
         )
     }
 
@@ -82,10 +117,16 @@ impl DispatchResult {
         self.contains(Self::CLOSE_REQUEST)
     }
 
-    /// Returns `true` when [`Self::UNCONSUMED_KEY`] is set.
+    /// The [`KeyOutcome`] the bits encode ([`Self::KEY_DEFAULT_PREVENTED`] wins).
     #[inline]
-    pub const fn is_unconsumed_key(self) -> bool {
-        self.contains(Self::UNCONSUMED_KEY)
+    pub const fn key_outcome(self) -> KeyOutcome {
+        if self.contains(Self::KEY_DEFAULT_PREVENTED) {
+            KeyOutcome::DefaultPrevented
+        } else if self.contains(Self::UNCONSUMED_KEY) {
+            KeyOutcome::Unconsumed
+        } else {
+            KeyOutcome::Consumed
+        }
     }
 }
 

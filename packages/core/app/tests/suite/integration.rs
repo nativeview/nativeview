@@ -741,7 +741,7 @@ fn state_file_roundtrip_and_corrupt_rejection() {
 }
 
 #[test]
-fn take_unconsumed_key_round_trips_through_reactive_runtime_and_surface_app() {
+fn take_key_outcome_round_trips_through_reactive_runtime_and_surface_app() {
     struct KeySpec;
     impl ReactiveAppSpec for KeySpec {
         fn create_surface(surface_id: SurfaceId) -> ReactiveSurface {
@@ -756,25 +756,25 @@ fn take_unconsumed_key_round_trips_through_reactive_runtime_and_surface_app() {
     key_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::ROOT, timestamp: TimestampUs(1), key: "x", code: "KeyX", flags: EventFlags::EMPTY, key_code: 88 });
     assert!(!rt_app.dispatch_events(key_batch.as_validated()));
     assert!(
-        rt_app.take_unconsumed_key(),
-        "ReactiveRuntimeApp must forward take_unconsumed_key from ReactiveSurface"
+        rt_app.take_key_outcome().is_unconsumed(),
+        "ReactiveRuntimeApp must forward take_key_outcome from ReactiveSurface"
     );
     assert!(
-        !rt_app.take_unconsumed_key(),
-        "take_unconsumed_key must clear after reading"
+        !rt_app.take_key_outcome().is_unconsumed(),
+        "take_key_outcome must clear after reading"
     );
 
     let mut press_batch = EventBatchBuf::new();
     press_batch.push_press(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), 1.0, 1.0);
     let _ = rt_app.dispatch_events(press_batch.as_validated());
-    assert!(!rt_app.take_unconsumed_key());
+    assert!(!rt_app.take_key_outcome().is_unconsumed());
 
     let mut surface_app = ReactiveSurfaceApp::<KeySpec>::create(SurfaceId::ROOT);
     let _ = surface_app.render(FrameId(1));
     assert!(!surface_app.dispatch_events(key_batch.as_validated()));
     assert!(
-        surface_app.take_unconsumed_key(),
-        "ReactiveSurfaceApp must forward take_unconsumed_key from ReactiveRuntimeApp"
+        surface_app.take_key_outcome().is_unconsumed(),
+        "ReactiveSurfaceApp must forward take_key_outcome from ReactiveRuntimeApp"
     );
-    assert!(!surface_app.take_unconsumed_key());
+    assert!(!surface_app.take_key_outcome().is_unconsumed());
 }

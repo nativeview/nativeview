@@ -488,8 +488,8 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn take_close_request(&mut self) -> bool {
             self.inner.take_close_request()
         }
-        fn take_unconsumed_key(&mut self) -> bool {
-            self.inner.take_unconsumed_key()
+        fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+            self.inner.take_key_outcome()
         }
         fn drain_pointer_capture_requests(
             &mut self,

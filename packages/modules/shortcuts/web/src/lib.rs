@@ -263,22 +263,22 @@ mod tests {
         let mut cyrillic_cmd_k = WebKeyDown::new("л", "KeyK", 75);
         cyrillic_cmd_k.modifiers = EventFlags::MOD_META;
         cyrillic_cmd_k.in_text_input = true;
-        let disp = backend.run_key_down(&cyrillic_cmd_k, || Some(false));
+        let disp = backend.run_key_down(&cyrillic_cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed));
         assert!(disp.prevents_default());
 
         // Bare `/` prevented outside text input, NOT inside text input.
         let mut slash_out = WebKeyDown::new("/", "Slash", 191);
         slash_out.in_text_input = false;
-        assert!(backend.run_key_down(&slash_out, || Some(false)).prevents_default());
+        assert!(backend.run_key_down(&slash_out, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         let mut slash_in = WebKeyDown::new("/", "Slash", 191);
         slash_in.in_text_input = true;
-        assert!(!backend.run_key_down(&slash_in, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&slash_in, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // Rule with prevent_default(false) does NOT prevent default.
         let mut cmd_p = WebKeyDown::new("p", "KeyP", 80);
         cmd_p.modifiers = EventFlags::MOD_META;
-        assert!(!backend.run_key_down(&cmd_p, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cmd_p, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // Removing the Shortcuts provider clears cached rules immediately.
         {
@@ -288,7 +288,7 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("commit removal");
-        assert!(!backend.run_key_down(&cyrillic_cmd_k, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cyrillic_cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod tests {
         let mut cmd_k = WebKeyDown::new("k", "KeyK", 75);
         cmd_k.modifiers = EventFlags::MOD_META;
         assert!(
-            !backend.run_key_down(&cmd_k, || Some(false)).prevents_default(),
+            !backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default(),
             "higher-priority prevent_default(false) rule must shadow lower prevent_default(true)"
         );
 
@@ -340,7 +340,7 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("commit update");
-        assert!(backend.run_key_down(&cmd_k, || Some(false)).prevents_default());
+        assert!(backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
     }
 
     #[test]
@@ -383,8 +383,8 @@ mod tests {
         cmd_k_ime.is_composing = true;
 
         // 0-rule fast path (lock-free AtomicBool short-circuit) is 0-alloc.
-        let _ = backend.run_key_down(&cmd_k, || Some(true));
-        let (disp_empty, allocs_empty) = count_allocs(|| backend.run_key_down(&cmd_k, || Some(true)));
+        let _ = backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Unconsumed));
+        let (disp_empty, allocs_empty) = count_allocs(|| backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Unconsumed)));
         assert!(!disp_empty.prevents_default());
         assert_eq!(allocs_empty, 0, "0-rule fast-path run_key_down must perform 0 heap allocs");
 
@@ -403,21 +403,21 @@ mod tests {
         };
         backend.commit(&store, &changes).expect("commit two owners");
         assert!(probe_interceptor.is_active());
-        assert!(backend.run_key_down(&cmd_k, || Some(false)).prevents_default());
-        assert!(backend.run_key_down(&cmd_j, || Some(false)).prevents_default());
+        assert!(backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
+        assert!(backend.run_key_down(&cmd_j, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // IME composition suppression (`is_composing = true`) must NOT prevent default.
         assert!(
-            !backend.run_key_down(&cmd_k_ime, || Some(true)).prevents_default(),
+            !backend.run_key_down(&cmd_k_ime, || Some(nativeview_abi::KeyOutcome::Unconsumed)).prevents_default(),
             "IME composing keydown must never match shortcuts"
         );
 
         // Steady-state warm `run_key_down` with active rules performs 0 heap allocations.
         let (hit_disp, hit_allocs) = count_allocs(|| {
-            let mut d = backend.run_key_down(&cmd_k, || Some(false));
+            let mut d = backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed));
             for _ in 0..64 {
-                d = backend.run_key_down(black_box(&cmd_k), || Some(false));
-                let _ = black_box(backend.run_key_down(black_box(&cmd_l), || Some(true)));
+                d = backend.run_key_down(black_box(&cmd_k), || Some(nativeview_abi::KeyOutcome::Consumed));
+                let _ = black_box(backend.run_key_down(black_box(&cmd_l), || Some(nativeview_abi::KeyOutcome::Unconsumed)));
             }
             d
         });
@@ -432,9 +432,9 @@ mod tests {
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("update p1");
-        assert!(!backend.run_key_down(&cmd_k, || Some(false)).prevents_default());
-        assert!(backend.run_key_down(&cmd_l, || Some(false)).prevents_default());
-        assert!(backend.run_key_down(&cmd_j, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
+        assert!(backend.run_key_down(&cmd_l, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
+        assert!(backend.run_key_down(&cmd_j, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // `tx.detach::<Shortcuts>(p1)` clears p1's rules while keeping p2 active.
         {
@@ -444,8 +444,8 @@ mod tests {
         }
         backend.commit(&store, &changes).expect("detach p1");
         assert!(probe_interceptor.is_active(), "p2 still owns Cmd+J");
-        assert!(!backend.run_key_down(&cmd_l, || Some(false)).prevents_default());
-        assert!(backend.run_key_down(&cmd_j, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cmd_l, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
+        assert!(backend.run_key_down(&cmd_j, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // `tx.detach::<Shortcuts>(p2)` clears the last owner and flips `is_active()` false.
         {
@@ -455,7 +455,7 @@ mod tests {
         }
         backend.commit(&store, &changes).expect("detach p2");
         assert!(!probe_interceptor.is_active());
-        assert!(!backend.run_key_down(&cmd_j, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cmd_j, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         // Re-attach on `p1`, then `backend.reset()` must clear cached rules and flip `is_active()` false.
         {
@@ -466,10 +466,10 @@ mod tests {
         }
         backend.commit(&store, &changes).expect("re-attach p1");
         assert!(probe_interceptor.is_active());
-        assert!(backend.run_key_down(&cmd_k, || Some(false)).prevents_default());
+        assert!(backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
 
         backend.reset();
         assert!(!probe_interceptor.is_active(), "backend.reset() must clear has_rules");
-        assert!(!backend.run_key_down(&cmd_k, || Some(false)).prevents_default());
+        assert!(!backend.run_key_down(&cmd_k, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default());
     }
 }

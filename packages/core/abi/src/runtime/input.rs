@@ -9,11 +9,12 @@ nativeview_abi_macros::abi_consts! {
     /// handled only by the app) also report `PASS_THROUGH`.
     pub const NV_INPUT_DISPOSITION_PASS_THROUGH: u32 = 0;
     /// `NvRuntimeApi::dispatch_events_ex` disposition: consumed without `preventDefault()` by an
-    /// interceptor, an app `KeyDown` listener (`dirty && !unconsumed_key && !close_req`), static
-    /// `#0 CloseRequestAction`, or a dynamic default action.
+    /// interceptor, an app `KeyDown` listener (`stop_propagation()` without
+    /// `prevent_default()`), static `#0 CloseRequestAction`, or a dynamic default action.
     pub const NV_INPUT_DISPOSITION_CONSUMED: u32 = 1;
-    /// `NvRuntimeApi::dispatch_events_ex` disposition: any hook returned `ConsumedPreventDefault`
-    /// or set `prevent_default` (including pass-through interceptors such as shortcut matchers);
+    /// `NvRuntimeApi::dispatch_events_ex` disposition: an app `KeyDown` listener called
+    /// `prevent_default()`, or any hook returned `ConsumedPreventDefault` or set
+    /// `prevent_default` (including pass-through interceptors such as shortcut matchers);
     /// native hosts should suppress OS default handling (system beep, history/back navigation).
     pub const NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT: u32 = 2;
     /// Bits of the `dispatch_events_ex` disposition word holding the `NV_INPUT_DISPOSITION_*`

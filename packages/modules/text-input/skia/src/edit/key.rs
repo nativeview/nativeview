@@ -46,8 +46,9 @@ pub(crate) fn handle_key_inner(
     let read_only = is_read_only_node(ctx.store, node);
     let is_secure = is_secure_node(ctx.store, node);
     let (font_size, font_weight) = resolved_typography(ctx.store, node);
+    let multiline = is_multiline_node(ctx.store, node);
 
-    match classify_edit_key(key) {
+    match classify_edit_key(key, multiline) {
         FocusedKeyAction::Insert(inserted) => {
             if read_only {
                 return EditKeyOutcome::Ignored;
@@ -323,7 +324,7 @@ pub(crate) fn handle_key_inner(
             let Some(raw_clip) = clipboard.get_text() else {
                 return EditKeyOutcome::Ignored;
             };
-            let sanitized = if is_multiline_node(ctx.store, node) {
+            let sanitized = if multiline {
                 sanitize_pasted_multiline(&raw_clip)
             } else {
                 sanitize_pasted_single_line(&raw_clip)

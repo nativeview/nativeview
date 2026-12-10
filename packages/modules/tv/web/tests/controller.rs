@@ -67,17 +67,17 @@ fn record(tv: &WebTvController, handled: &'static [RemoteAction]) -> Calls {
 #[test]
 fn directional_keys_move_focus_and_prevent_default_even_when_blocked() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(1)), "first move initializes focus");
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(3)));
     assert_eq!(
-        backend.run_key_down(&key("ArrowRight", 39), || Some(true)),
+        backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "edge still eats the key"
     );
-    assert_eq!(backend.run_key_down(&key("ArrowUp", 38), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowUp", 38), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(3)));
 }
 
@@ -85,9 +85,9 @@ fn directional_keys_move_focus_and_prevent_default_even_when_blocked() {
 fn pages_without_focusables_keep_native_arrow_scrolling_and_its_repeats() {
     let mut backend = WebBackend::new();
     let _tv = WebTvController::install(&mut backend, WebTvConfig::detect());
-    assert_eq!(backend.run_key_down(&key("ArrowDown", 40), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("ArrowDown", 40), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     assert_eq!(
-        backend.run_key_down(&held("ArrowDown", 40, 10), || Some(true)),
+        backend.run_key_down(&held("ArrowDown", 40, 10), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "throttled repeat too"
     );
@@ -100,7 +100,7 @@ fn dom_focus_target_resyncs_engine_focus_before_moving() {
         target_node: Some(n(3)),
         ..key("ArrowLeft", 37)
     };
-    assert_eq!(backend.run_key_down(&info, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&info, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(
         focused(&tv),
         Some(n(2)),
@@ -112,7 +112,7 @@ fn dom_focus_target_resyncs_engine_focus_before_moving() {
 fn vendor_legacy_codes_are_resolved_per_platform() {
     let (backend, tv) = setup(WebTvPlatform::AndroidTv);
     assert_eq!(
-        backend.run_key_down(&key("Unidentified", 22), || Some(true)),
+        backend.run_key_down(&key("Unidentified", 22), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "DPAD_RIGHT"
     );
@@ -156,7 +156,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         ("Unidentified", 457),
         ("Unidentified", 10182),
     ] {
-        assert_eq!(backend.run_key_down(&key(k, code), || Some(true)), CONSUMED, "Tizen {code}");
+        assert_eq!(backend.run_key_down(&key(k, code), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED, "Tizen {code}");
     }
     assert_eq!(
         calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
@@ -184,7 +184,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         in_text_input: true,
         ..key("Unidentified", 10009)
     };
-    assert_eq!(backend.run_key_down(&tizen_back_in_input, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&tizen_back_in_input, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(calls.borrow().len(), before);
     assert_eq!(tv.platform(), WebTvPlatform::Tizen);
 
@@ -222,7 +222,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         ("PageDown", 34),
         ("Unidentified", 457),
     ] {
-        assert_eq!(backend.run_key_down(&key(k, code), || Some(true)), CONSUMED, "webOS {code}");
+        assert_eq!(backend.run_key_down(&key(k, code), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED, "webOS {code}");
     }
     assert_eq!(
         calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
@@ -248,7 +248,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         in_text_input: true,
         ..key("Unidentified", 461)
     };
-    assert_eq!(backend.run_key_down(&webos_back_in_input, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&webos_back_in_input, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(calls.borrow().len(), before);
     assert_eq!(
         backend.run_key_down(
@@ -256,7 +256,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
                 in_text_input: true,
                 ..key("a", 65)
             },
-            || Some(true)
+            || Some(nativeview_abi::KeyOutcome::Unconsumed)
         ),
         PASS
     );
@@ -271,19 +271,19 @@ fn text_inputs_ime_and_shortcuts_pass_through_and_back_releases_the_input() {
         in_text_input: true,
         ..key("ArrowLeft", 37)
     };
-    assert_eq!(backend.run_key_down(&caret, || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&caret, || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     let mut escape_up = WebKeyDown {
         in_text_input: true,
         ..key("ArrowDown", 40)
     };
     assert_eq!(
-        backend.run_key_down(&escape_up, || Some(true)),
+        backend.run_key_down(&escape_up, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "single-line vertical escape"
     );
     escape_up.cx.is_multiline_input = true;
     assert_eq!(
-        backend.run_key_down(&escape_up, || Some(true)),
+        backend.run_key_down(&escape_up, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "textarea keeps every arrow"
     );
@@ -291,42 +291,42 @@ fn text_inputs_ime_and_shortcuts_pass_through_and_back_releases_the_input() {
         is_composing: true,
         ..key("ArrowDown", 229)
     };
-    assert_eq!(backend.run_key_down(&composing, || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&composing, || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     let shortcut = WebKeyDown {
         modifiers: nativeview_abi::EventFlags::MOD_CTRL,
         ..key("ArrowRight", 39)
     };
-    assert_eq!(backend.run_key_down(&shortcut, || Some(true)), PASS);
-    assert_eq!(backend.run_key_down(&key("a", 65), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&shortcut, || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
+    assert_eq!(backend.run_key_down(&key("a", 65), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     assert_eq!(focused(&tv), Some(n(1)), "only the escape key moved focus");
     // Back inside a text control blurs it first; the app only sees the next Back.
     let back_in_input = WebKeyDown {
         in_text_input: true,
         ..key("Escape", 27)
     };
-    assert_eq!(backend.run_key_down(&back_in_input, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&back_in_input, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert!(
         calls.borrow().is_empty(),
         "the blur press never reaches the app"
     );
     assert_eq!(
-        backend.run_key_down(&held("Escape", 27, 50_000), || Some(true)),
+        backend.run_key_down(&held("Escape", 27, 50_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "its repeat too"
     );
-    assert_eq!(backend.run_key_down(&key("Escape", 27), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Escape", 27), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(*calls.borrow(), [(RemoteAction::Back, Some(n(1)))]);
 }
 
 #[test]
 fn keys_the_page_already_prevented_never_move_focus() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     let taken = WebKeyDown {
         cx: WebKeyContext { page_prevented: true, ..WebKeyContext::default() },
         ..key("ArrowRight", 39)
     };
-    assert_eq!(backend.run_key_down(&taken, || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&taken, || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     assert_eq!(focused(&tv), Some(n(1)), "focus stays where the page left it");
 }
 
@@ -339,24 +339,24 @@ fn back_blur_remembers_the_field_so_the_next_move_starts_there() {
         target_node: Some(n(3)),
         ..key("Escape", 27)
     };
-    assert_eq!(backend.run_key_down(&back_in_field, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&back_in_field, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(3)), "engine synced to the blurred field");
     // DOM focus is now `<body>` (no target node): the move continues from the field.
-    assert_eq!(backend.run_key_down(&key("ArrowLeft", 37), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowLeft", 37), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(2)));
 }
 
 #[test]
 fn widgets_that_own_arrows_receive_them_on_their_axes() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     let in_tablist = |k, code| WebKeyDown {
         cx: WebKeyContext { owned_arrows: ArrowAxes::HORIZONTAL, ..WebKeyContext::default() },
         target_node: Some(n(1)),
         ..key(k, code)
     };
     assert_eq!(
-        backend.run_key_down(&in_tablist("ArrowRight", 39), || Some(true)),
+        backend.run_key_down(&in_tablist("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "tab switching"
     );
@@ -366,13 +366,13 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
         ..in_tablist("ArrowRight", 39)
     };
     assert_eq!(
-        backend.run_key_down(&repeat, || Some(true)),
+        backend.run_key_down(&repeat, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "held arrow keeps reaching the widget"
     );
     assert_eq!(focused(&tv), Some(n(1)));
     assert_eq!(
-        backend.run_key_down(&in_tablist("ArrowDown", 40), || Some(true)),
+        backend.run_key_down(&in_tablist("ArrowDown", 40), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "leave vertically"
     );
@@ -381,7 +381,7 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
         ..key("ArrowUp", 38)
     };
     assert_eq!(
-        backend.run_key_down(&opted_out, || Some(true)),
+        backend.run_key_down(&opted_out, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "data-nv-spatial-nav=off"
     );
@@ -391,7 +391,7 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
         ..key("MediaPlayPause", 179)
     };
     let calls = record(&tv, &[RemoteAction::PlayPause]);
-    assert_eq!(backend.run_key_down(&enter, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&enter, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
 }
 
@@ -399,7 +399,7 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
 fn unhandled_actions_pass_through_and_handlers_reenter_the_controller() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
     assert_eq!(
-        backend.run_key_down(&key("MediaPlayPause", 179), || Some(true)),
+        backend.run_key_down(&key("MediaPlayPause", 179), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "no handler"
     );
@@ -421,11 +421,11 @@ fn unhandled_actions_pass_through_and_handlers_reenter_the_controller() {
         log.borrow_mut().push((action, node, engine_focus, nested));
         action == RemoteAction::ColorRed
     });
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
-    assert_eq!(backend.run_key_down(&key("ColorF0Red", 403), || Some(true)), CONSUMED);
-    assert_eq!(backend.run_key_down(&key("ColorF1Green", 404), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ColorF0Red", 403), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ColorF1Green", 404), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     // Natively there is no DOM element to activate: Select passes through.
-    assert_eq!(backend.run_key_down(&key("Enter", 13), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("Enter", 13), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     assert_eq!(
         *calls.borrow(),
         [
@@ -457,8 +457,8 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
         }
         true
     });
-    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(true)), CONSUMED);
-    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(
         *calls.borrow(),
         [
@@ -473,9 +473,9 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
             .inspect(WebTvController::clear_action_handler)
             .is_some()
     });
-    assert_eq!(backend.run_key_down(&key("Guide", 458), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Guide", 458), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(
-        backend.run_key_down(&key("Guide", 458), || Some(true)),
+        backend.run_key_down(&key("Guide", 458), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "cleared from inside itself"
     );
@@ -486,29 +486,29 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
 #[test]
 fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(
-        backend.run_key_down(&held("ArrowRight", 39, 40_000), || Some(true)),
+        backend.run_key_down(&held("ArrowRight", 39, 40_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED,
         "throttled, eaten"
     );
     assert_eq!(focused(&tv), Some(n(1)));
     assert_eq!(
-        backend.run_key_down(&held("ArrowRight", 39, 140_000), || Some(true)),
+        backend.run_key_down(&held("ArrowRight", 39, 140_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED
     );
     assert_eq!(focused(&tv), Some(n(2)));
 
     let calls = record(&tv, &[RemoteAction::Back, RemoteAction::ChannelUp]);
     // Handled Back: one dispatch, its OS repeats consumed but never re-dispatched.
-    assert_eq!(backend.run_key_down(&key("GoBack", 0), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("GoBack", 0), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     for t in [200_000, 400_000, 600_000] {
-        assert_eq!(backend.run_key_down(&held("GoBack", 0, t), || Some(true)), CONSUMED);
+        assert_eq!(backend.run_key_down(&held("GoBack", 0, t), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     }
     // Unhandled Enter / PlayPause: the first press passes, so do its repeats (native behavior).
-    assert_eq!(backend.run_key_down(&key("MediaPlayPause", 179), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("MediaPlayPause", 179), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     assert_eq!(
-        backend.run_key_down(&held("MediaPlayPause", 179, 700_000), || Some(true)),
+        backend.run_key_down(&held("MediaPlayPause", 179, 700_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS
     );
     // Channel zapping auto-repeats through the handler at the throttle rate.
@@ -516,13 +516,13 @@ fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press
         timestamp_us: 800_000,
         ..key("ChannelUp", 427)
     };
-    assert_eq!(backend.run_key_down(&zap_press, || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&zap_press, || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(
-        backend.run_key_down(&held("ChannelUp", 427, 810_000), || Some(true)),
+        backend.run_key_down(&held("ChannelUp", 427, 810_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED
     );
     assert_eq!(
-        backend.run_key_down(&held("ChannelUp", 427, 950_000), || Some(true)),
+        backend.run_key_down(&held("ChannelUp", 427, 950_000), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED
     );
     let back = (RemoteAction::Back, Some(n(2)));
@@ -536,10 +536,10 @@ fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press
     // RemoteAction::Exit must not auto-repeat either.
     let (tizen_backend, tizen_tv) = setup(WebTvPlatform::Tizen);
     let exit_calls = record(&tizen_tv, &[RemoteAction::Exit]);
-    assert_eq!(tizen_backend.run_key_down(&key("Unidentified", 10182), || Some(true)), CONSUMED);
+    assert_eq!(tizen_backend.run_key_down(&key("Unidentified", 10182), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     for t in [200_000, 400_000, 600_000] {
         assert_eq!(
-            tizen_backend.run_key_down(&held("Unidentified", 10182, t), || Some(true)),
+            tizen_backend.run_key_down(&held("Unidentified", 10182, t), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
             CONSUMED,
             "held Exit repeat is suppressed and mirrors the handled press"
         );
@@ -569,12 +569,12 @@ fn earlier_interceptors_win_and_later_ones_see_pass_through_keys() {
         ));
     });
     assert_eq!(
-        backend.run_key_down(&key("ArrowLeft", 37), || Some(true)),
+        backend.run_key_down(&key("ArrowLeft", 37), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         Disposition::Consumed
     );
     assert_eq!(focused(&tv), None, "the TV controller never saw ArrowLeft");
     assert_eq!(
-        backend.run_key_down(&key("GamepadDPadDown", 204), || Some(true)),
+        backend.run_key_down(&key("GamepadDPadDown", 204), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         CONSUMED
     );
     assert_eq!(focused(&tv), Some(n(7)));
@@ -607,7 +607,7 @@ fn controllers_never_leak_through_their_handler_and_uninstall_releases_everythin
     let probe = tv.downgrade();
     tv.uninstall(&mut backend);
     assert_eq!(
-        backend.run_key_down(&key("ArrowRight", 39), || Some(true)),
+        backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         PASS,
         "interceptor removed"
     );
@@ -692,26 +692,26 @@ fn back_runs_after_the_app_keydown_and_only_when_the_app_left_it_unconsumed() {
         key("XF86Back", 0),
         key("BrowserBack", 166),
     ] {
-        assert_eq!(backend.run_key_down(&back, || Some(false)), CONSUMED, "{}", back.key);
+        assert_eq!(backend.run_key_down(&back, || Some(nativeview_abi::KeyOutcome::Consumed)), CONSUMED, "{}", back.key);
     }
     let (xbox, _xbox_tv) = setup(WebTvPlatform::Xbox);
-    assert_eq!(xbox.run_key_down(&key("GamepadB", 196), || Some(false)), CONSUMED);
+    assert_eq!(xbox.run_key_down(&key("GamepadB", 196), || Some(nativeview_abi::KeyOutcome::Consumed)), CONSUMED);
     assert!(calls.borrow().is_empty());
     // A consumed non-Back key keeps its default; an unconsumed Back nobody handles keeps the
     // browser's (history navigation for a vendor Back).
-    assert_eq!(backend.run_key_down(&key("a", 65), || Some(false)), Disposition::Consumed);
+    assert_eq!(backend.run_key_down(&key("a", 65), || Some(nativeview_abi::KeyOutcome::Consumed)), Disposition::Consumed);
     tv.clear_action_handler();
-    assert_eq!(backend.run_key_down(&key("XF86Back", 0), || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("XF86Back", 0), || Some(nativeview_abi::KeyOutcome::Unconsumed)), PASS);
     let calls = record(&tv, &[RemoteAction::Back]);
     // Unconsumed: the default action routes it to the handler.
-    assert_eq!(backend.run_key_down(&key("Unidentified", 10009), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Unidentified", 10009), || Some(nativeview_abi::KeyOutcome::Unconsumed)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
     // Releasing a focused text control stays a pre-dispatch interception: the app never sees it.
     let back_in_input = WebKeyDown { in_text_input: true, ..key("Unidentified", 10009) };
-    assert_eq!(backend.run_key_down(&back_in_input, || Some(false)), CONSUMED);
+    assert_eq!(backend.run_key_down(&back_in_input, || Some(nativeview_abi::KeyOutcome::Consumed)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
     // Non-Back actions still run before the app's `KeyDown`, whatever the app would do.
-    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(false)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(nativeview_abi::KeyOutcome::Consumed)), CONSUMED);
 }
 
 /// Gamepad `B` (no `keydown`) takes the keyboard Back's path as a synthetic `KeyDown("GoBack")`:
@@ -736,7 +736,11 @@ fn gamepad_back_reaches_the_app_first_like_a_remote_back() {
             keys
         });
         log.borrow_mut().extend(keys);
-        backend.borrow().report_key_unconsumed(!consumes.get());
+        backend.borrow().report_key_outcome(if consumes.get() {
+            nativeview_abi::KeyOutcome::Consumed
+        } else {
+            nativeview_abi::KeyOutcome::Unconsumed
+        });
     });
     let log = Rc::clone(&order);
     tv.set_action_handler(move |action, _| {

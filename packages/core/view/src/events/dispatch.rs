@@ -77,7 +77,7 @@ impl EventRegistry {
 
         self.dispatching = true;
         self.close_request = false;
-        self.unconsumed_key = false;
+        self.key_outcome = nativeview_abi::KeyOutcome::Consumed;
 
         let mut guard = DispatchGuard {
             registry: self,
@@ -274,9 +274,14 @@ impl EventRegistry {
                 self.pointer_captures.observe_end(&ev);
             }
             if is_key_down {
-                let consumed = invoked && ((bubbles && propagation_stopped) || default_prevented);
-                self.unconsumed_key = !consumed;
-                self.close_request |= is_close_key && !consumed;
+                // `prevent_default()` both consumes the key and suppresses the platform default;
+                // `stop_propagation()` alone consumes it and keeps the default (W3C `keydown`).
+                self.key_outcome = match (invoked && default_prevented, invoked && bubbles && propagation_stopped) {
+                    (true, _) => nativeview_abi::KeyOutcome::DefaultPrevented,
+                    (false, true) => nativeview_abi::KeyOutcome::Consumed,
+                    (false, false) => nativeview_abi::KeyOutcome::Unconsumed,
+                };
+                self.close_request |= is_close_key && self.key_outcome.is_unconsumed();
             }
         }
 

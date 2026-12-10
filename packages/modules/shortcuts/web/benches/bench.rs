@@ -45,7 +45,7 @@ mod native {
         key.modifiers = EventFlags::MOD_META;
 
         c.bench_function("shortcuts_web_run_keydown_hit", |b| {
-            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(false))));
+            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(nativeview_abi::KeyOutcome::Consumed))));
         });
     }
 

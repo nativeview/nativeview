@@ -1,5 +1,6 @@
 //! `key_events` internals: raw node ids and text-like input types.
 
+use nativeview_abi::KeyOutcome;
 use nativeview_engine::ext::input::Disposition;
 use nativeview_store::NodeId;
 
@@ -144,12 +145,12 @@ fn app_consumed_native_button_enter_and_space_prevent_default_without_breaking_u
     for key in ["Enter", " "] {
         let down = WebKeyDown { cx: button_cx.clone(), ..WebKeyDown::new(key, "", 0) };
         assert_eq!(
-            hooks.run(SurfaceId::ROOT, &down, || Some(false)),
+            hooks.run(SurfaceId::ROOT, &down, || Some(KeyOutcome::Consumed)),
             Disposition::ConsumedPreventDefault,
             "consumed {key:?} on <button> must preventDefault to stop duplicate click synthesis"
         );
         assert_eq!(
-            hooks.run(SurfaceId::ROOT, &down, || Some(true)),
+            hooks.run(SurfaceId::ROOT, &down, || Some(KeyOutcome::Unconsumed)),
             Disposition::PassThrough,
             "unconsumed {key:?} on <button> must stay PassThrough so native button click still fires"
         );
@@ -162,13 +163,56 @@ fn app_consumed_native_button_enter_and_space_prevent_default_without_breaking_u
         ..WebKeyDown::new(" ", "Space", 32)
     };
     assert_eq!(
-        hooks.run(SurfaceId::ROOT, &shift_space, || Some(false)),
+        hooks.run(SurfaceId::ROOT, &shift_space, || Some(KeyOutcome::Consumed)),
         Disposition::Consumed
     );
     let non_button = WebKeyDown::new("Enter", "Enter", 13);
     assert_eq!(
-        hooks.run(SurfaceId::ROOT, &non_button, || Some(false)),
+        hooks.run(SurfaceId::ROOT, &non_button, || Some(KeyOutcome::Consumed)),
         Disposition::Consumed
     );
 }
 
+
+/// The app's `cx.prevent_default()` on a key down inside a text control (`<textarea>`,
+/// `<input>`) suppresses the browser default (Tab focus move, native undo, browser shortcuts);
+/// `stop_propagation()` alone, or no listener, keeps it so typing stays native.
+#[test]
+fn app_prevent_default_suppresses_text_control_defaults_and_stop_propagation_keeps_them() {
+    use nativeview_abi::{EventFlags, SurfaceId};
+
+    let hooks = WebKeyHooks::default();
+    let textarea = WebKeyContext { is_multiline_input: true, ..WebKeyContext::default() };
+    let keys = [
+        ("Tab", "Tab", EventFlags::EMPTY),
+        ("Tab", "Tab", EventFlags::MOD_SHIFT),
+        ("z", "KeyZ", EventFlags::MOD_META),
+        ("z", "KeyZ", EventFlags::MOD_CTRL),
+        ("k", "KeyK", EventFlags::MOD_META),
+        ("Enter", "Enter", EventFlags::MOD_CTRL),
+        ("Enter", "Enter", EventFlags::EMPTY),
+        ("a", "KeyA", EventFlags::EMPTY),
+    ];
+    for (key, code, modifiers) in keys {
+        for cx in [textarea.clone(), WebKeyContext::default()] {
+            let down = WebKeyDown {
+                modifiers,
+                in_text_input: true,
+                cx,
+                ..WebKeyDown::new(key, code, 0)
+            };
+            for (outcome, expected) in [
+                (Some(KeyOutcome::DefaultPrevented), Disposition::ConsumedPreventDefault),
+                (Some(KeyOutcome::Consumed), Disposition::Consumed),
+                (Some(KeyOutcome::Unconsumed), Disposition::PassThrough),
+                (None, Disposition::PassThrough),
+            ] {
+                assert_eq!(
+                    hooks.run(SurfaceId::ROOT, &down, || outcome),
+                    expected,
+                    "{modifiers:?}+{key} with app {outcome:?}"
+                );
+            }
+        }
+    }
+}

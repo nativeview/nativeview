@@ -42,7 +42,7 @@ struct PipelineApp {
     dirty: bool,
     log: Arc<AppLog>,
     close_request: bool,
-    unconsumed_key: bool,
+    key_outcome: nativeview_abi::KeyOutcome,
     record_strings: bool,
 }
 
@@ -54,7 +54,7 @@ impl PipelineApp {
             dirty: true,
             log,
             close_request: false,
-            unconsumed_key: false,
+            key_outcome: nativeview_abi::KeyOutcome::Consumed,
             record_strings: true,
         }
     }
@@ -73,7 +73,7 @@ impl RuntimeApp for PipelineApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut changed = false;
         self.close_request = false;
-        self.unconsumed_key = false;
+        self.key_outcome = nativeview_abi::KeyOutcome::Consumed;
         let leave_unconsumed = self.log.leave_keys_unconsumed.load(Ordering::Relaxed);
         let dirty_on_key = self.log.dirty_on_key.load(Ordering::Relaxed);
         let close_overlays = self.log.close_overlays.load(Ordering::Relaxed);
@@ -107,7 +107,7 @@ impl RuntimeApp for PipelineApp {
                                 .push(format!("app:key:{}", ev.key()));
                         }
                         if leave_unconsumed {
-                            self.unconsumed_key = true;
+                            self.key_outcome = nativeview_abi::KeyOutcome::Unconsumed;
                             self.close_request |= ev.is_close_request_key_down();
                         } else if dirty_on_key {
                             changed = true;
@@ -148,8 +148,8 @@ impl RuntimeApp for PipelineApp {
         std::mem::take(&mut self.close_request)
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        std::mem::take(&mut self.unconsumed_key)
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     fn direct_store(&self) -> Option<&NodeStore> {

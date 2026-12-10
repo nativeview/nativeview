@@ -208,8 +208,8 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         self.inner.take_close_request()
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.inner.take_unconsumed_key()
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.inner.take_key_outcome()
     }
 
     fn drain_pointer_capture_requests(

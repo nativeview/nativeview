@@ -9,7 +9,8 @@ use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::tables::Scroll;
 
 use super::{
-    merge_disposition, sync_incoming_focus_event, InputDispatchOutcome, RuntimeInputCtx,
+    app_key_disposition, merge_disposition, sync_incoming_focus_event, InputDispatchOutcome,
+    RuntimeInputCtx,
 };
 use crate::state::RuntimeInner;
 
@@ -241,7 +242,7 @@ impl RuntimeInner {
             if let Some(app) = self.app.as_mut() {
                 dirty |= app.dispatch_events(synthetic.as_validated());
                 let _ = app.take_close_request();
-                let _ = app.take_unconsumed_key();
+                let _ = app.take_key_outcome();
             }
             synthetic.clear();
             self.state.input_synthetic_scratch = synthetic;
@@ -273,19 +274,8 @@ impl RuntimeInner {
             };
             let dirty = app.dispatch_events(events);
             let close_req = app.take_close_request();
-            let unconsumed_key = app.take_unconsumed_key();
-            let disp = if dirty
-                && !unconsumed_key
-                && !close_req
-                && events
-                    .iter()
-                    .any(|ev| ev.interaction() == Some(InteractionEvent::KeyDown))
-            {
-                Disposition::Consumed
-            } else {
-                Disposition::PassThrough
-            };
-            return (dirty, disp);
+            let key = app.take_key_outcome();
+            return (dirty, app_key_disposition(events, dirty, close_req, key));
         }
 
         let mut dirty = false;
@@ -299,23 +289,19 @@ impl RuntimeInner {
                 .position(|ev| ev.is_close_request_key_down() || ev.is_context_menu_key_down())
                 .map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
-            let (part_dirty, close_req, unconsumed_key) = {
+            let (part_dirty, close_req, key_outcome) = {
                 let Some(app) = self.app.as_mut() else {
                     break;
                 };
                 let d = app.dispatch_events(part);
-                (d, app.take_close_request(), app.take_unconsumed_key())
+                (d, app.take_close_request(), app.take_key_outcome())
             };
             dirty |= part_dirty;
-            if part_dirty
-                && !unconsumed_key
-                && !close_req
-                && part
-                    .iter()
-                    .any(|e| e.interaction() == Some(InteractionEvent::KeyDown))
-            {
-                disposition = merge_disposition(disposition, Disposition::Consumed);
-            }
+            let unconsumed_key = key_outcome.is_unconsumed();
+            disposition = merge_disposition(
+                disposition,
+                app_key_disposition(part, part_dirty, close_req, key_outcome),
+            );
             if let Some(key) = end.checked_sub(1).and_then(|last| part.get(last)) {
                 if close_req && key.is_close_request_key_down() {
                     trigger = Some(key);
@@ -342,7 +328,7 @@ impl RuntimeInner {
                 if let Some(app) = self.app.as_mut() {
                     dirty |= app.dispatch_events(close_batch.as_validated());
                     let _ = app.take_close_request();
-                    let _ = app.take_unconsumed_key();
+                    let _ = app.take_key_outcome();
                 }
                 self.state.close_request_batch = close_batch;
             }
@@ -360,7 +346,7 @@ impl RuntimeInner {
                 if let Some(app) = self.app.as_mut() {
                     dirty |= app.dispatch_events(ctx_batch.as_validated());
                     let _ = app.take_close_request();
-                    let _ = app.take_unconsumed_key();
+                    let _ = app.take_key_outcome();
                 }
                 self.state.close_request_batch = ctx_batch;
             }
@@ -399,14 +385,15 @@ impl RuntimeInner {
                 .map_or(rest.len(), |i| i + 1);
             let (part, tail) = rest.split_at(end);
 
-            let (part_dirty, close_req, unconsumed_key) = {
+            let (part_dirty, close_req, key_outcome) = {
                 let Some(app) = self.app.as_mut() else {
                     break;
                 };
                 let d = app.dispatch_events(part);
-                (d, app.take_close_request(), app.take_unconsumed_key())
+                (d, app.take_close_request(), app.take_key_outcome())
             };
             dirty |= part_dirty;
+            let unconsumed_key = key_outcome.is_unconsumed();
 
             let boundary_ev = end.checked_sub(1).and_then(|last| part.get(last));
             let is_close_key = boundary_ev.is_some_and(|ev| ev.is_close_request_key_down());
@@ -417,16 +404,10 @@ impl RuntimeInner {
                     || ev.scroll_event().is_some_and(|k| da_scroll_mask.contains(k))
             });
 
-            if part_dirty
-                && !unconsumed_key
-                && !close_req
-                && (is_key_down
-                    || part
-                        .iter()
-                        .any(|ev| ev.interaction() == Some(InteractionEvent::KeyDown)))
-            {
-                disposition = merge_disposition(disposition, Disposition::Consumed);
-            }
+            disposition = merge_disposition(
+                disposition,
+                app_key_disposition(part, part_dirty, close_req, key_outcome),
+            );
 
             // Static #0 CloseRequestAction FIRST ([INV:close-request-single-path]): at most once
             // per batch because the scene is not re-laid out mid-batch; subsequent close keys in
@@ -448,7 +429,7 @@ impl RuntimeInner {
                         if let Some(app) = self.app.as_mut() {
                             dirty |= app.dispatch_events(close_batch.as_validated());
                             let _ = app.take_close_request();
-                            let _ = app.take_unconsumed_key();
+                            let _ = app.take_key_outcome();
                         }
                         self.state.close_request_batch = close_batch;
                     }
@@ -474,7 +455,7 @@ impl RuntimeInner {
                     if let Some(app) = self.app.as_mut() {
                         dirty |= app.dispatch_events(ctx_batch.as_validated());
                         let _ = app.take_close_request();
-                        let _ = app.take_unconsumed_key();
+                        let _ = app.take_key_outcome();
                     }
                     self.state.close_request_batch = ctx_batch;
                 }

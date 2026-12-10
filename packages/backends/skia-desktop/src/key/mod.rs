@@ -216,9 +216,10 @@ impl<A: DesktopApp> DesktopSession<A> {
         )
     }
 
-    /// Handles a `winit` keyboard press with full logical + physical W3C key forwarding,
-    /// `Tab`/`Shift+Tab` keyboard-modality focus traversal, and focused editable-node dispatch
-    /// through registered `SkiaEditHandler` leaves.
+    /// Handles a `winit` keyboard press in W3C `keydown` order: key interceptors, the app's
+    /// `KeyDown` (full logical + physical W3C key), then, unless a listener called
+    /// `prevent_default()`, the default action: focused editable-node editing through registered
+    /// `SkiaEditHandler` leaves, else `Tab` / `Shift+Tab` keyboard-modality focus traversal.
     pub fn handle_keyboard_input_ex(
         &mut self,
         key: &Key,
@@ -269,8 +270,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         if in_text_input {
             flags |= EventFlags::IN_TEXT_INPUT;
         }
-        // One key down: the interceptors read it, and the app gets it when they pass it on and
-        // no editable control is focused (one encode, one clock read, as without interceptors).
+        // One key down: the interceptors read it, then the app gets it (one encode, one clock
+        // read, as without interceptors).
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         self.write_key(&mut batch, false, key_str, code, flags);
         let routed = batch.as_validated().get(0).and_then(|ev| self.intercept_key_down(&ev));
@@ -278,15 +279,49 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.event_batch_scratch = batch;
             return routed;
         }
-        // Re-read focus/editability after pass-through interceptors so any focus mutation inside
-        // an interceptor is never shadowed by pre-interceptor locals.
-        let focused_id = self.replica.backend().focused_node();
-        let in_text_input = focused_id
-            .is_some_and(|fid| self.replica.backend().is_editable_node(self.replica.store(), fid));
-        if !in_text_input {
-            return self.dispatch_key_down(batch);
+        let key = FocusedKey { key: key_str, code, text, flags, meta, ctrl, shift, alt, is_repeat };
+        // An IME composition owns its keys (browsers flag them `isComposing` and the web host
+        // never dispatches them): the focused editor sees them before the app.
+        if ime_composing && self.focused_editable().is_some() {
+            self.event_batch_scratch = batch;
+            return self.run_key_default(&key, false);
         }
-        flags |= EventFlags::IN_TEXT_INPUT;
+        // W3C `keydown` order: the app's `KeyDown` first, then the engine default (text edit,
+        // `Tab` focus traversal) unless a listener called `prevent_default()`.
+        let app_handled = self.dispatch_key_down(batch)?;
+        if self.app_key_outcome.prevents_default() {
+            return Ok(true);
+        }
+        Ok(self.run_key_default(&key, true)? || app_handled)
+    }
+
+    /// The focused node when it is an editable control (`SkiaEditHandler`).
+    fn focused_editable(&self) -> Option<NodeId> {
+        let backend = self.replica.backend();
+        backend.focused_node().filter(|&id| backend.is_editable_node(self.replica.store(), id))
+    }
+
+    /// The engine default action of a key down: the focused editable control's edit (insert,
+    /// delete, caret / selection, clipboard, `Submit`, IME cancel), else unmodified `Tab` /
+    /// `Shift+Tab` focus traversal. `app_saw_key`: the app already got the `KeyDown`, so a key
+    /// the control forwards is not dispatched again. Returns whether anything changed.
+    fn run_key_default(&mut self, key: &FocusedKey<'_>, app_saw_key: bool) -> Result<bool, DesktopHostError> {
+        if let Some(focused) = self.focused_editable()
+            && let Some(changed) = self.edit_focused(focused, key, app_saw_key)?
+        {
+            return Ok(changed);
+        }
+        if key.key == "Tab" && !(key.meta || key.ctrl || key.alt) {
+            return self.handle_tab_focus(key.shift);
+        }
+        Ok(false)
+    }
+
+    /// Runs `key` through the focused editable control (`SkiaEditHandler::handle_key`): `Some`
+    /// with whether anything changed when the control handled or ignored it, `None` when it
+    /// forwards the key (to the app, unless `app_saw_key`, and to `Tab` traversal).
+    fn edit_focused(&mut self, focused: NodeId, key: &FocusedKey<'_>, app_saw_key: bool) -> Result<Option<bool>, DesktopHostError> {
+        let FocusedKey { key: key_str, code, text, flags, meta, ctrl, shift, alt, is_repeat } = *key;
         let ts = TimestampUs(now_us());
         let surface_id = self.surface_id;
         let mut edit_events = EventBatchBuf::new();
@@ -296,47 +331,64 @@ impl<A: DesktopApp> DesktopSession<A> {
                 store,
                 surface_id,
                 ts,
-                EditKeyInput {
-                    key: key_str,
-                    code,
-                    text,
-                    flags,
-                },
+                EditKeyInput { key: key_str, code, text, flags: flags | EventFlags::IN_TEXT_INPUT },
                 &mut self.text_exchange,
                 &mut edit_events,
             )
         };
         let Some(outcome) = edit_outcome else {
-            return self.dispatch_key_down(batch);
+            return Ok(None);
         };
-        self.event_batch_scratch = batch;
+        let composing = flags.is_composing();
         match outcome {
             EditKeyOutcome::Consumed { visual_changed } => {
-                if visual_changed && let Some(fid) = focused_id { self.mark_a11y_dirty(fid); }
+                if visual_changed {
+                    self.mark_a11y_dirty(focused);
+                }
                 if !edit_events.is_empty() {
                     self.dispatch_and_redraw(&edit_events)?;
                 } else if visual_changed {
                     self.rasterize_current();
                 }
-                Ok(true)
+                Ok(Some(true))
             }
             EditKeyOutcome::EmitOrFallbackKeydown { key: fallback_key, visual_changed } => {
-                if visual_changed && let Some(fid) = focused_id { self.mark_a11y_dirty(fid); }
+                if visual_changed {
+                    self.mark_a11y_dirty(focused);
+                }
                 if self.dispatch_app_events(edit_events.as_validated()) {
                     self.render_and_rasterize()?;
-                    Ok(true)
-                } else {
-                    let fb = if code.is_empty() { fallback_key } else { code };
-                    let handled = self.handle_keydown_ex(fallback_key, fb, meta, ctrl, shift, alt, is_repeat, false, true)?;
-                    if !handled && visual_changed { self.rasterize_current(); }
-                    Ok(handled || visual_changed)
+                    return Ok(Some(true));
                 }
+                let handled = !app_saw_key && {
+                    let fb = if code.is_empty() { fallback_key } else { code };
+                    self.handle_keydown_ex(fallback_key, fb, meta, ctrl, shift, alt, is_repeat, false, true)?
+                };
+                if !handled && visual_changed {
+                    self.rasterize_current();
+                }
+                Ok(Some(handled || visual_changed))
             }
+            EditKeyOutcome::ForwardKeydown if app_saw_key => Ok(None),
             EditKeyOutcome::ForwardKeydown => {
                 let fb = if code.is_empty() && key_str == nativeview_abi::CLOSE_KEY_ESCAPE { nativeview_abi::CLOSE_KEY_ESCAPE } else { code };
-                self.handle_keydown_ex(key_str, fb, meta, ctrl, shift, alt, is_repeat, ime_composing, true)
+                self.handle_keydown_ex(key_str, fb, meta, ctrl, shift, alt, is_repeat, composing, true).map(Some)
             }
-            EditKeyOutcome::Ignored => Ok(false),
+            EditKeyOutcome::Ignored => Ok(Some(false)),
         }
     }
+}
+
+/// One `winit` key press as the default actions read it.
+#[derive(Clone, Copy)]
+struct FocusedKey<'a> {
+    key: &'a str,
+    code: &'a str,
+    text: Option<&'a str>,
+    flags: EventFlags,
+    meta: bool,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    is_repeat: bool,
 }

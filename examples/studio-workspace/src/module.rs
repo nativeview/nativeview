@@ -477,8 +477,8 @@ impl NvApp for StudioWorkspaceModule {
         RuntimeApp::take_close_request(&mut self.app)
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        RuntimeApp::take_unconsumed_key(&mut self.app)
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        RuntimeApp::take_key_outcome(&mut self.app)
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {

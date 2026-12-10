@@ -144,11 +144,12 @@ pub use external_frame::{
     NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE, NV_VIDEO_FRAME_VERSION,
 };
 pub use ffi::{
-    query_interface, query_interface_prefix, slab_ptr, DecodeError, DispatchResult, NvAppHandle,
+    query_interface, query_interface_prefix, slab_ptr, DecodeError, DispatchResult, KeyOutcome, NvAppHandle,
     NvBufferSlice, NvComponentApi, NvDevApi, NvGestureDisposition, NvGetInterfaceFn,
     NvIntrinsicSize, NvLayoutApi, NvPointerApi, NvPointerCaptureRequest, NvSizeConstraints,
     NvSurfaceApi, NvSurfaceWakeFn, NV_ABI_MAGIC, NV_ABI_VERSION, NV_CORE_ABI_SCHEMA_HASH,
-    NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_DISPATCH_RESULT_UNCONSUMED_KEY,
+    NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED,
+    NV_DISPATCH_RESULT_UNCONSUMED_KEY,
     NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER,
     NV_IFACE_SURFACE,
 };

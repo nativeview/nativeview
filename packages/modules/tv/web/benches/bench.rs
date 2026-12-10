@@ -113,10 +113,10 @@ mod native {
 
         c.bench_function("tv_web_controller_4_step_nav_200_nodes", |b| {
             b.iter(|| {
-                let d1 = backend.run_key_down(black_box(&right), || Some(true));
-                let d2 = backend.run_key_down(black_box(&down), || Some(true));
-                let d3 = backend.run_key_down(black_box(&left), || Some(true));
-                let d4 = backend.run_key_down(black_box(&up), || Some(true));
+                let d1 = backend.run_key_down(black_box(&right), || Some(nativeview_abi::KeyOutcome::Unconsumed));
+                let d2 = backend.run_key_down(black_box(&down), || Some(nativeview_abi::KeyOutcome::Unconsumed));
+                let d3 = backend.run_key_down(black_box(&left), || Some(nativeview_abi::KeyOutcome::Unconsumed));
+                let d4 = backend.run_key_down(black_box(&up), || Some(nativeview_abi::KeyOutcome::Unconsumed));
                 black_box((d1, d2, d3, d4))
             });
         });
@@ -137,7 +137,7 @@ mod native {
             b.iter(|| {
                 let mut consumed = 0usize;
                 for info in &tizen_keys {
-                    if tizen_backend.run_key_down(black_box(info), || Some(true))
+                    if tizen_backend.run_key_down(black_box(info), || Some(nativeview_abi::KeyOutcome::Unconsumed))
                         == nativeview_engine::ext::input::Disposition::ConsumedPreventDefault
                     {
                         consumed += 1;

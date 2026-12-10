@@ -124,6 +124,9 @@ pub struct DesktopSession<A: DesktopApp> {
     /// Pre-dispatch key interceptors (`crate::key_routing`) and the consuming one's result.
     pub(crate) key_interceptors: crate::key_routing::ShellKeyInterceptors<A>,
     pub(crate) key_route: crate::key_routing::KeyRouteResult,
+    /// The app's outcome for the last `KeyDown` [`Self::dispatch_app_events`] delivered: its
+    /// `prevent_default()` suppresses the engine default (text edit, `Tab` focus traversal).
+    pub(crate) app_key_outcome: nativeview_abi::KeyOutcome,
     pub(crate) gpu_surface: Option<GpuSurface>,
     pub(crate) last_font_scale_x1000: Option<u16>,
 }
@@ -282,6 +285,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),
+            app_key_outcome: nativeview_abi::KeyOutcome::Consumed,
             gpu_surface: None,
             last_font_scale_x1000: None,
         }

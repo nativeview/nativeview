@@ -501,10 +501,10 @@ impl ReactiveSurface {
         self.events.take_close_request()
     }
 
-    /// Takes the unconsumed-key flag from the last [`Self::dispatch_events`].
+    /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of [`Self::dispatch_events`].
     #[inline]
-    pub fn take_unconsumed_key(&mut self) -> bool {
-        self.events.take_unconsumed_key()
+    pub fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.events.take_key_outcome()
     }
 
     /// Drains the W3C pointer capture requests listeners made during the last

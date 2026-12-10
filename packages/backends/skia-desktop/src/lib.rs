@@ -369,8 +369,8 @@ pub trait DesktopApp {
     /// Takes the close request of the last [`Self::dispatch_events`] (an unconsumed `Escape` /
     /// `GoBack` key down); [`DesktopSession`] routes it (`[INV:close-request-single-path]`).
     fn take_close_request(&mut self) -> bool { false }
-    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed.
-    fn take_unconsumed_key(&mut self) -> bool { false }
+    /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of [`Self::dispatch_events`].
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { nativeview_abi::KeyOutcome::Consumed }
     /// Drains the W3C pointer capture requests of the last [`Self::dispatch_events`]
     /// (`RuntimeApp::drain_pointer_capture_requests`).
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) {}

@@ -87,7 +87,7 @@ mod reactive_shortcut_tests {
 
         let slash = WebKeyDown::new("/", "Slash", 191);
         assert!(
-            session.backend_mut().run_key_down(&slash, || Some(false)).prevents_default(),
+            session.backend_mut().run_key_down(&slash, || Some(nativeview_abi::KeyOutcome::Consumed)).prevents_default(),
             "shortcuts_web must re-install inside register_web_systems across replace_backend_with_viewport"
         );
     }

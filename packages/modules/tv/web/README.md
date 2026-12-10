@@ -35,7 +35,7 @@ tv.with_engine(|engine| {
 });
 
 // Replays a key the app's `KeyDown` did not consume.
-let press = |key, key_code| backend.run_key_down(&WebKeyDown::new(key, "", key_code), || Some(true));
+let press = |key, key_code| backend.run_key_down(&WebKeyDown::new(key, "", key_code), || Some(nativeview_abi::KeyOutcome::Unconsumed));
 assert_eq!(press("ArrowRight", 39), Disposition::ConsumedPreventDefault);
 assert_eq!(tv.with_engine(|e| e.focused()).flatten(), Some(NodeId::new(1, 0)));
 // Tizen Back arrives as legacy keyCode 10009; the app's `KeyDown` left it to the action handler.

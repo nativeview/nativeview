@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Key `prevent_default()` Reaches Every Host Key Path & Skia Multiline `Enter` (`packages/core/{abi,view,runtime,engine,app}`, `packages/backends/{web,web-runtime,skia-desktop}`, `packages/modules/text-input/{web,skia}`)
+
+- **Distinct key outcome**: `ReactiveSurface` reports the last `KeyDown` of a batch as `nativeview_abi::KeyOutcome { Consumed, Unconsumed, DefaultPrevented }` (`take_key_outcome`, replacing the `take_unconsumed_key` bool) instead of folding `prevent_default()` and `stop_propagation()` into one "consumed" bit. Every app adapter forwards it, the C ABI carries it as `DispatchResult::UNCONSUMED_KEY | KEY_DEFAULT_PREVENTED` (`NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED`), and the runtime maps `DefaultPrevented` to `Disposition::ConsumedPreventDefault`.
+- **Web**: `WebBackend::report_key_outcome` replaces `report_key_unconsumed`; `WebKeyHooks` returns `ConsumedPreventDefault` whenever the app called `prevent_default()`, text controls included, so `MarkdownInput`'s `Tab` / `Shift+Tab` indent no longer moves focus, `Cmd/Ctrl+Z` no longer also runs the textarea's native undo, and `Cmd/Ctrl+K` / `E` no longer trigger browser shortcuts. `stop_propagation()` alone keeps the browser default (typing stays native).
+- **Skia desktop (W3C `keydown` order)**: the app's `KeyDown` runs first; the engine default (focused text edit, `Tab` / `Shift+Tab` focus traversal — no longer a pre-app interceptor) runs after it unless the app called `prevent_default()`. IME-composing keys still go to the editor first.
+- **Skia multiline `Enter`**: unmodified / `Shift+Enter` inserts `\n` into a multiline `TextInput` (replacing the selection, one `Change` with the post-edit selection) instead of submitting; single-line inputs still `Submit`; `Cmd/Ctrl+Enter` is forwarded to the app's `KeyDown` (so `MarkdownInput`'s `Cmd/Ctrl+Enter` → `on_submit` works).
+- **Verification**: `nativeview-view` outcome matrix (`prevent_default` / `stop_propagation` / neither / close key), Web hook matrix over `Tab`, `Shift+Tab`, `Cmd/Ctrl+Z`, `Cmd+K`, `Ctrl+Enter` in `<textarea>` / `<input>`, real headless-Chrome `wasm_key_default` (`KeyboardEvent.defaultPrevented` through `WebAppSession`), Skia `desktop_key_order` suite (multiline `Enter`, `Cmd/Ctrl+Enter`, single-line `Submit`, prevented `Enter` / typing / `Tab` / `Shift+Tab`), and the zero-allocation Web key-hook guard extended to `DefaultPrevented`.
+
+---
+
 ## Animation System Pillar 2 Slice 2A Review Fixes — Presence Exit Delivery, Settle Timing & Web Timers (`packages/modules/motion{,/skia,/web}`)
 
 - **Cross-image settle**: a hook installed with `nv_motion_install_declarative_hook` (native hosts load it from `libnv_motion`, not the app's image) reports settled exits as a broadcast Direct-FFI push event through the runtime's `direct_event_emit` (`EXIT_SETTLED_SERVICE` / `EXIT_SETTLED_EVENT`, little-endian token) instead of its own image's registry; `Presence` subscribes on the surface's `DirectEventBus` (`nativeview-app`, `view` feature) and forwards to `settle_exit_event`. `DeclarativeMotionTickHook::report_exits_to(NvDirectEventSink)` sets the sink. `ExitToken`s carry a per-image salt, so broadcasts never match another image's tokens. No ABI change.

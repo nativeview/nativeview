@@ -61,7 +61,7 @@ pub trait WebSessionApp: 'static {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
     /// Takes and clears the flag indicating whether the last key event went unconsumed by the app.
-    fn take_unconsumed_key(&mut self) -> bool;
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome;
 
     /// Drains the app's W3C pointer capture requests of the last dispatch into `sink`.
     fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
@@ -208,7 +208,7 @@ impl WebSessionApp for ReactiveWebApp {
     #[cfg(feature = "dev")] fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.app.apply_hot_patch(patch).unwrap_or(false) }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
-    fn take_unconsumed_key(&mut self) -> bool { self.app.surface_mut().take_unconsumed_key() }
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.surface_mut().take_key_outcome() }
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.app.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.dispatch_host_events(batch) }

@@ -23,7 +23,7 @@ struct ShortcutApp {
     changes: ChangeSet,
     dirty: bool,
     key_count: Arc<AtomicUsize>,
-    unconsumed_key: bool,
+    key_outcome: nativeview_abi::KeyOutcome,
 }
 
 impl RuntimeApp for ShortcutApp {
@@ -38,12 +38,12 @@ impl RuntimeApp for ShortcutApp {
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         self.key_count.fetch_add(events.len(), Ordering::Relaxed);
-        self.unconsumed_key = !events.is_empty();
+        self.key_outcome = if events.is_empty() { nativeview_abi::KeyOutcome::Consumed } else { nativeview_abi::KeyOutcome::Unconsumed };
         false
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        std::mem::take(&mut self.unconsumed_key)
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     fn direct_store(&self) -> Option<&NodeStore> {
@@ -83,7 +83,7 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
         changes,
         dirty: true,
         key_count: Arc::clone(&key_count),
-        unconsumed_key: false,
+        key_outcome: nativeview_abi::KeyOutcome::Consumed,
     };
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport {

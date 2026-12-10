@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 use std::rc::Weak;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, KeyOutcome, SurfaceId, TimestampUs};
 use nativeview_engine::ext::input::{
     DefaultAction, DefaultActionChain, Disposition, InputChain, InputHookId, InputInterceptor,
     InterceptorChain, KEY_DOWN,
@@ -81,21 +81,27 @@ pub fn should_prevent_default_widget_key(
 /// `Combobox` / `Tooltip`), so Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an
 /// enclosing `<dialog closedby="any">`, and a TV remote's Back does not ALSO navigate browser
 /// history. A close key is `Escape` / `GoBack`, or one a key hook marked
-/// ([`WebKeyContext::close_request`]). An unconsumed one (`Some(true)`), an undispatched one
-/// (`None`) and an IME-composing one keep their native default action.
+/// ([`WebKeyContext::close_request`]). An unconsumed one, an undispatched one (`None`) and an
+/// IME-composing one keep their native default action.
 #[inline]
 pub fn should_prevent_default_close_key(
     key: &str,
     marked_close_request: bool,
     modifiers: EventFlags,
-    app_key_unconsumed: Option<bool>,
+    app_key: Option<KeyOutcome>,
 ) -> bool {
     (marked_close_request || nativeview_abi::is_close_request_key(key))
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()
         && !modifiers.is_composing()
-        && app_key_unconsumed == Some(false)
+        && app_consumed_key(app_key)
+}
+
+/// Whether the app dispatched the key down and a listener consumed it.
+#[inline]
+fn app_consumed_key(app_key: Option<KeyOutcome>) -> bool {
+    app_key.is_some_and(|k| !k.is_unconsumed())
 }
 
 /// Returns `true` when an app-consumed `KeyDown` on `<button>` must prevent browser `click` synthesis.
@@ -104,10 +110,10 @@ pub fn should_prevent_default_consumed_button_key(
     key: &str,
     modifiers: EventFlags,
     is_native_button: bool,
-    app_key_unconsumed: Option<bool>,
+    app_key: Option<KeyOutcome>,
 ) -> bool {
     is_native_button
-        && app_key_unconsumed == Some(false)
+        && app_consumed_key(app_key)
         && !(modifiers.meta() || modifiers.ctrl() || modifiers.alt() || modifiers.is_composing())
         && (key == "Enter" || (key == " " && !modifiers.shift()))
 }
@@ -237,11 +243,11 @@ impl WebKeyHooks {
     }
 
     /// The one order of every key down: interceptors; unless one consumed it, `app` (dispatches
-    /// it to the app: `Some(unconsumed)`, `None` when nothing was reported); then the app's
+    /// it to the app: its [`KeyOutcome`], `None` when nothing was reported); then the app's
     /// outcome ([`Self::app_consumed`]) when it consumed the key, else default actions. No
     /// borrow is held while a hook or `app` runs; zero allocations once warm, one branch when no
     /// hook is registered.
-    pub(crate) fn run(&self, surface: SurfaceId, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
+    pub(crate) fn run(&self, surface: SurfaceId, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<KeyOutcome>) -> Disposition {
         if self.is_empty() {
             let outcome = Self::app_consumed(key, &key.cx, app());
             return if key.cx.prevent_default && !outcome.prevents_default() {
@@ -257,8 +263,10 @@ impl WebKeyHooks {
         let mut outcome = InterceptorChain::intercept_shared(&self.interceptors, &ev, &mut cx);
         if !outcome.is_consumed() {
             outcome = match app() {
-                consumed @ Some(false) => Self::app_consumed(key, &cx, consumed),
-                _ => DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx),
+                Some(KeyOutcome::Unconsumed) | None => {
+                    DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx)
+                }
+                consumed => Self::app_consumed(key, &cx, consumed),
             };
         }
         if cx.prevent_default && !outcome.prevents_default() {
@@ -268,16 +276,19 @@ impl WebKeyHooks {
         outcome
     }
 
-    /// The outcome of a key down the app consumed: [`Disposition::ConsumedPreventDefault`] for a
-    /// close key ([`should_prevent_default_close_key`]) or when a pass-through interceptor marked
-    /// [`WebKeyContext::prevent_default`], else [`Disposition::Consumed`];
-    /// [`Disposition::PassThrough`] when it did not (`unconsumed != Some(false)`).
-    fn app_consumed(key: &WebKeyDown<'_>, cx: &WebKeyContext, unconsumed: Option<bool>) -> Disposition {
-        if unconsumed != Some(false) {
+    /// The outcome of a key down the app consumed: [`Disposition::ConsumedPreventDefault`] when a
+    /// `KeyDown` listener called `prevent_default()` ([`KeyOutcome::DefaultPrevented`], text
+    /// controls included: no focus move, native edit / undo or browser shortcut), for a close key
+    /// ([`should_prevent_default_close_key`]), or when a pass-through interceptor marked
+    /// [`WebKeyContext::prevent_default`], else [`Disposition::Consumed`] (the browser default
+    /// still runs); [`Disposition::PassThrough`] when it did not consume it.
+    fn app_consumed(key: &WebKeyDown<'_>, cx: &WebKeyContext, app_key: Option<KeyOutcome>) -> Disposition {
+        if !app_consumed_key(app_key) {
             Disposition::PassThrough
         } else if cx.prevent_default
-            || should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed)
-            || should_prevent_default_consumed_button_key(key.key, key.flags(), cx.is_native_button, unconsumed)
+            || app_key == Some(KeyOutcome::DefaultPrevented)
+            || should_prevent_default_close_key(key.key, cx.close_request, key.flags(), app_key)
+            || should_prevent_default_consumed_button_key(key.key, key.flags(), cx.is_native_button, app_key)
         {
             Disposition::ConsumedPreventDefault
         } else {
@@ -356,7 +367,7 @@ mod wasm {
     use std::rc::Rc;
     use std::sync::Arc;
 
-    use nativeview_abi::{EventFlags, InteractionEvent, NodeId, TimestampUs};
+    use nativeview_abi::{EventFlags, InteractionEvent, KeyOutcome, NodeId, TimestampUs};
     use nativeview_tables::tables::Interaction;
     use wasm_bindgen::JsCast;
 
@@ -499,7 +510,7 @@ mod wasm {
     }
 
     /// The app's part of a live key down: pre-app control hooks, widget `preventDefault()` rules,
-    /// and the app's `KeyDown`. Returns whether the app left it unconsumed (`None`: not reported).
+    /// and the app's `KeyDown`. Returns the app's [`KeyOutcome`] (`None`: not reported).
     fn app_key_down(
         ev: &web_sys::Event,
         el: Option<&web_sys::Element>,
@@ -508,7 +519,7 @@ mod wasm {
         sinks: &EventSinks,
         controls: &Rc<RefCell<Vec<Arc<dyn WebTableSystem>>>>,
         down: &WebKeyDown<'_>,
-    ) -> Option<bool> {
+    ) -> Option<KeyOutcome> {
         let flags = down.flags();
         let plugins: Vec<Arc<dyn WebTableSystem>> = controls.borrow().clone();
         if !plugins.is_empty() {
@@ -523,7 +534,7 @@ mod wasm {
             };
             for sys in &plugins {
                 if sys.handle_key_before_app(&mut ctx) {
-                    return Some(false);
+                    return Some(KeyOutcome::Consumed);
                 }
             }
         }
@@ -561,13 +572,14 @@ mod wasm {
 }
 
 impl crate::WebBackend {
-    /// Reports whether the app left the key down of the batch just dispatched unconsumed
-    /// (`ReactiveSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
+    /// Reports the app's [`KeyOutcome`] for the key down of the batch just dispatched
+    /// (`ReactiveSurface::take_key_outcome`). Hosts call it right after dispatching the events
     /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
-    /// listener decides `Escape`'s `preventDefault()` and runs the key default actions from it;
-    /// the browser itself raises the native close request.
-    pub fn report_key_unconsumed(&self, unconsumed: bool) {
-        self.event_state.borrow_mut().app_key_unconsumed = Some(unconsumed);
+    /// listener decides `preventDefault()` (the app's `prevent_default()`, a consumed `Escape`)
+    /// and runs the key default actions from it; the browser itself raises the native close
+    /// request.
+    pub fn report_key_outcome(&self, outcome: KeyOutcome) {
+        self.event_state.borrow_mut().app_key_outcome = Some(outcome);
     }
 
     /// Registers a `keydown` interceptor. Interceptors run in registration order after IME
@@ -608,10 +620,10 @@ impl crate::WebBackend {
     }
 
     /// Runs one key down through the key hooks in the live listener's order (the same code):
-    /// interceptors, then `app` unless one consumed it (`Some(unconsumed)`, `None`: unreported),
-    /// then default actions unless the app consumed it (a consumed close key prevents the
-    /// default). Zero allocations once warm.
-    pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
+    /// interceptors, then `app` unless one consumed it (its [`KeyOutcome`], `None`: unreported),
+    /// then default actions unless the app consumed it (`prevent_default()` or a consumed close
+    /// key prevents the default). Zero allocations once warm.
+    pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<KeyOutcome>) -> Disposition {
         self.key_hooks.run(self.surface_id.get(), key, app)
     }
 

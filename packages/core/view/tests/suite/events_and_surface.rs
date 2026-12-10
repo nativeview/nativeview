@@ -4,7 +4,7 @@ use std::task::{Context, Poll, Waker};
 
 use nativeview_abi::{
     DragDropEvent, DragEventInput, DragEventMeta, DragPayload, EventBatchBuf, EventFlags, FrameId,
-    InteractionEvent, SurfaceId, TimestampUs, NV_TABLE_INTERACTION,
+    InteractionEvent, KeyOutcome, SurfaceId, TimestampUs, NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{on_cleanup, try_use_context, Signal, SuspendGuard, SuspenseContext};
 use nativeview_store::NodeId;
@@ -112,6 +112,48 @@ fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
     assert_eq!(*log.borrow(), vec!["drop:text/plain:hello-drop"]);
 }
 
+/// `prevent_default()` and `stop_propagation()` reach the host as distinct key outcomes: only
+/// `prevent_default()` suppresses the platform default (browser focus move / native text edit,
+/// engine `Tab` traversal); `stop_propagation()` alone consumes the key and keeps the default.
+#[test]
+fn key_down_outcome_keeps_prevent_default_distinct_from_stop_propagation() {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new().global_key_target(true).on_key(InteractionEvent::KeyDown, move |cx| {
+            let key = cx.event().key();
+            if matches!(key, "p" | "ps") {
+                cx.prevent_default();
+            }
+            if matches!(key, "s" | "ps") {
+                cx.stop_propagation();
+            }
+        })
+    });
+    surface.reconcile(FrameId(1));
+
+    let mut batch = EventBatchBuf::new();
+    for (ts, key, expected) in [
+        (1, "p", KeyOutcome::DefaultPrevented),
+        (2, "ps", KeyOutcome::DefaultPrevented),
+        (3, "s", KeyOutcome::Consumed),
+        (4, "n", KeyOutcome::Unconsumed),
+        (5, "Escape", KeyOutcome::Unconsumed),
+    ] {
+        batch.clear();
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(ts), key, code: "", flags: EventFlags::IN_TEXT_INPUT, key_code: 0 });
+        assert!(surface.dispatch_events(batch.as_validated()), "{key}");
+        assert_eq!(surface.take_key_outcome(), expected, "{key}");
+        // Only an unconsumed close key is a close request.
+        assert_eq!(surface.take_close_request(), key == "Escape", "{key}");
+    }
+    // The last key down of a batch decides its outcome.
+    batch.clear();
+    for (ts, key) in [(6, "p"), (7, "n")] {
+        batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(ts), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
+    }
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::Unconsumed);
+}
+
 #[test]
 fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     let hits = Rc::new(RefCell::new(0u32));
@@ -141,21 +183,22 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     surface.reconcile(FrameId(1));
 
     // Send unhandled Escape key down targeting NULL -> reaches connected global_key_target,
-    // which does NOT prevent_default -> `close_request == true` and `unconsumed_key == true`!
+    // which does NOT prevent_default -> `close_request == true` and `KeyOutcome::Unconsumed`!
     let mut batch = EventBatchBuf::new();
     batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(1), key: "Escape", code: "Escape", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 1);
     assert!(surface.take_close_request());
-    assert!(surface.take_unconsumed_key());
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::Unconsumed);
 
-    // Send "k" key down -> handler calls `prevent_default()` -> consumed (`unconsumed_key == false`).
+    // Send "k" key down -> handler calls `prevent_default()` -> consumed, default prevented.
     batch.clear();
     batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: NodeId::NULL, timestamp: TimestampUs(2), key: "k", code: "KeyK", flags: EventFlags::EMPTY, key_code: 0 });
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 2);
     assert!(!surface.take_close_request());
-    assert!(!surface.take_unconsumed_key());
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::Consumed, "taking resets it");
 
     // Suspend the branch -> global_key_target is now DISCONNECTED -> must be SKIPPED!
     surface.run_in_runtime(|| {
@@ -169,7 +212,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
     assert!(!surface.dispatch_events(batch.as_validated()));
     assert_eq!(*hits.borrow(), 2); // skipped because disconnected!
     assert!(surface.take_close_request());
-    assert!(surface.take_unconsumed_key());
+    assert_eq!(surface.take_key_outcome(), KeyOutcome::Unconsumed);
 }
 
 #[test]

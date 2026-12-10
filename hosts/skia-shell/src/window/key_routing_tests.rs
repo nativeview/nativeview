@@ -60,7 +60,7 @@ fn interceptors_may_register_and_dispatch_while_they_run() {
     session.handle_keyboard_input(&Key::Character("x".into()), None, ModifiersState::empty()).expect("x");
     assert_eq!(session.inspector_flags(), InspectorFlags::ALL, "the nested F12 ran the built-in toggle");
     assert_eq!(*log.borrow(), ["reentrant x", "late x"], "an interceptor added meanwhile runs after it");
-    assert_eq!(session.key_interceptor_count(), 6, "4 built-ins + 2 registered, none lost");
+    assert_eq!(session.key_interceptor_count(), 5, "3 built-ins + 2 registered, none lost");
 
     session.handle_keyboard_input(&Key::Character("y".into()), None, ModifiersState::empty()).expect("y");
     assert_eq!(log.borrow().last().map(String::as_str), Some("late y"));

@@ -50,10 +50,10 @@ fn removed_interceptors_stop_running_and_ids_are_single_use() {
     let ids = ["first", "second"].map(|name| backend.add_key_interceptor(hook(name, Disposition::PassThrough, &seen)));
     assert_ne!(ids[0], ids[1]);
     let key = WebKeyDown::new("ArrowDown", "ArrowDown", 40);
-    assert_eq!(backend.run_key_down(&key, || Some(false)), Disposition::Consumed, "the app consumed it");
+    assert_eq!(backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Consumed)), Disposition::Consumed, "the app consumed it");
     assert!(backend.remove_key_interceptor(ids[0]));
     assert!(!backend.remove_key_interceptor(ids[0]));
-    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::PassThrough);
+    assert_eq!(backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)), Disposition::PassThrough);
     let names: Vec<_> = seen.borrow().iter().map(|(n, k, _)| (*n, k.clone())).collect();
     assert_eq!(
         names,
@@ -75,12 +75,12 @@ fn default_actions_run_only_on_keys_nobody_consumed() {
     };
 
     assert_eq!(
-        backend.run_key_down(&key, || Some(false)),
+        backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Consumed)),
         Disposition::ConsumedPreventDefault,
         "the app consumed a close key: no browser default"
     );
     assert_eq!(seen.borrow().len(), 1);
-    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::ConsumedPreventDefault);
+    assert_eq!(backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)), Disposition::ConsumedPreventDefault);
     assert_eq!(
         *seen.borrow(),
         [
@@ -95,7 +95,7 @@ fn default_actions_run_only_on_keys_nobody_consumed() {
     seen.borrow_mut().clear();
     backend.remove_key_interceptor(interceptor);
     backend.add_key_interceptor(hook("swallow", Disposition::Consumed, &seen));
-    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::Consumed, "intercepted keys never reach default actions");
+    assert_eq!(backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)), Disposition::Consumed, "intercepted keys never reach default actions");
     assert!(backend.remove_key_default_action(first));
     assert!(!backend.remove_key_default_action(first));
     assert_eq!(seen.borrow().len(), 1, "only the swallowing interceptor ran");
@@ -127,12 +127,12 @@ fn replay_events_carry_every_listener_fact() {
         timestamp_us: 42,
         ..WebKeyDown::new("Enter", "NumpadEnter", 13)
     };
-    assert!(backend.run_key_down(&key, || Some(true)).is_consumed());
+    assert!(backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)).is_consumed());
     assert_eq!(
         facts.borrow_mut().take(),
         Some(("Enter".into(), "NumpadEnter".into(), 13, true, true, true, true, NodeId::new(7, 1), 42))
     );
-    backend.run_key_down(&WebKeyDown::new("a", "", 65), || Some(true));
+    backend.run_key_down(&WebKeyDown::new("a", "", 65), || Some(nativeview_abi::KeyOutcome::Unconsumed));
     let untargeted = facts.borrow_mut().take().expect("ran");
     assert_eq!((untargeted.3, untargeted.4, untargeted.7), (false, false, NodeId::NULL));
     assert_eq!(WebKeyDown::new("a", "", 65).cx.owned_arrows, ArrowAxes::NONE);
@@ -156,7 +156,7 @@ fn prevent_default_flag_is_preserved_across_consumed_interceptor_and_default_act
     let swallower = backend.add_key_interceptor(hook("swallow", Disposition::Consumed, &seen));
     let key = WebKeyDown::new("k", "KeyK", 75);
     assert_eq!(
-        backend.run_key_down(&key, || Some(true)),
+        backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         Disposition::ConsumedPreventDefault,
         "downstream Consumed interceptor must preserve cx.prevent_default"
     );
@@ -166,7 +166,7 @@ fn prevent_default_flag_is_preserved_across_consumed_interceptor_and_default_act
     backend.remove_key_interceptor(swallower);
     let def_id = backend.add_key_default_action(hook("default-consumed", Disposition::Consumed, &seen));
     assert_eq!(
-        backend.run_key_down(&key, || Some(true)),
+        backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         Disposition::ConsumedPreventDefault,
         "Consumed default action must preserve cx.prevent_default"
     );
@@ -175,7 +175,7 @@ fn prevent_default_flag_is_preserved_across_consumed_interceptor_and_default_act
     //    -> outcome upgrades to `ConsumedPreventDefault`.
     backend.remove_key_default_action(def_id);
     assert_eq!(
-        backend.run_key_down(&key, || Some(true)),
+        backend.run_key_down(&key, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
         Disposition::ConsumedPreventDefault,
         "PassThrough default action must preserve cx.prevent_default"
     );

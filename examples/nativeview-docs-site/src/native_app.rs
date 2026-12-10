@@ -88,8 +88,8 @@ impl NvApp for DocsSiteModule {
         self.app.take_close_request()
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.app.take_unconsumed_key()
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.app.take_key_outcome()
     }
 
     fn drain_pointer_capture_requests(

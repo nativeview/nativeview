@@ -5,6 +5,7 @@ nativeview_test_support::install_counting_allocator!();
 mod common;
 
 mod desktop;
+mod desktop_key_order;
 mod desktop_selection;
 mod desktop_selection_gen;
 mod desktop_text_maturity;

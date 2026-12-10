@@ -212,7 +212,7 @@ impl DocsWebSession {
             return Ok(());
         }
         let changed = self.surface.dispatch_events(drained.as_validated());
-        self.backend.report_key_unconsumed(self.surface.take_unconsumed_key());
+        self.backend.report_key_outcome(self.surface.take_key_outcome());
         let async_ready = self.pump_async_work();
         if changed || async_ready {
             self.render_next_frame()?;

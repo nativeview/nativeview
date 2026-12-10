@@ -319,8 +319,8 @@ impl NvApp for KitchenSinkModule {
         self.app.surface_mut().take_close_request()
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.app.surface_mut().take_unconsumed_key()
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        self.app.surface_mut().take_key_outcome()
     }
 
     fn drain_pointer_capture_requests(

@@ -233,10 +233,10 @@ impl DesktopApp for HotAppSlot {
             .is_some_and(HotAppInstance::take_close_request)
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
         self.instance
             .as_mut()
-            .is_some_and(HotAppInstance::take_unconsumed_key)
+            .map_or(nativeview_abi::KeyOutcome::Consumed, HotAppInstance::take_key_outcome)
     }
 
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {

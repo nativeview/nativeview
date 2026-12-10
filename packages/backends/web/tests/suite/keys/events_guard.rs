@@ -1,4 +1,4 @@
-use nativeview_abi::EventFlags;
+use nativeview_abi::{EventFlags, KeyOutcome};
 use nativeview_backend_web::events::{
     is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href, resolve_anchor_click,
     should_intercept_anchor_click, AnchorClickDisposition,
@@ -276,7 +276,8 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     // request: a nested popup closed) stops Chromium's CloseWatcher from closing an enclosing
     // <dialog>; an unconsumed (close request), undispatched or IME-composing one keeps its
     // native default.
-    let (consumed, unconsumed, undispatched) = (Some(false), Some(true), None);
+    let (consumed, unconsumed, undispatched) =
+        (Some(KeyOutcome::Consumed), Some(KeyOutcome::Unconsumed), None);
     assert!(should_prevent_default_close_key("Escape", false, none, consumed));
     assert!(should_prevent_default_close_key("GoBack", false, none, consumed));
     assert!(!should_prevent_default_close_key("Esc", false, none, consumed));

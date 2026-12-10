@@ -3,7 +3,8 @@
 //! ([INV:close-request-single-path]) to `LaidOutScene::close_request_target`.
 
 use nativeview_abi::{
-    DispatchResult, EventBatchBuf, EventFlags, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+    DispatchResult, EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, TimestampUs,
+    ValidatedEvents, ROOT_NODE_ID,
 };
 
 use crate::session::{now_us, DesktopSession};
@@ -12,17 +13,26 @@ use crate::DesktopApp;
 impl<A: DesktopApp> DesktopSession<A> {
     /// Dispatches `events` into the app, then sends one target-only `close` to the topmost open
     /// overlay owning an unconsumed `Escape` / `GoBack` key down. Returns `true` when either
-    /// dispatch dirtied app state. Zero steady-state allocations.
+    /// dispatch dirtied app state; the app's outcome for the last `KeyDown` lands in
+    /// `app_key_outcome`. Zero steady-state allocations.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let app = &mut self.app;
+        let mut key_outcome = KeyOutcome::Consumed;
         let mut handled = self
             .replica
             .backend()
             .layout_tree()
             .scene()
             .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
-                DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
+                let dirty = app.dispatch_events(ev);
+                let close_request = app.take_close_request();
+                let key = app.take_key_outcome();
+                if ev.iter().any(|e| e.interaction() == Some(InteractionEvent::KeyDown)) {
+                    key_outcome = key;
+                }
+                DispatchResult::new(dirty, close_request)
             });
+        self.app_key_outcome = key_outcome;
         if !handled
             && let Some(key) = events.iter().filter(|ev| ev.is_context_menu_key_down()).last()
             && self
@@ -40,6 +50,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 .app
                 .dispatch_events(self.close_request_batch.as_validated());
             let _ = self.app.take_close_request();
+            let _ = self.app.take_key_outcome();
         }
         self.apply_pointer_capture_requests();
         handled

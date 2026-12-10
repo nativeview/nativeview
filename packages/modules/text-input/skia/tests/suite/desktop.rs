@@ -403,7 +403,9 @@ impl nativeview_backend_skia_desktop::DesktopApp for CustomInputsApp {
                 self.text_changes.push((ev.node(), ev.text().to_owned()));
             }
         }
+        // No node listens for `KeyDown`: the app consumes only control events.
         self.consume_events
+            && events.iter().any(|ev| ev.interaction() != Some(nativeview_abi::InteractionEvent::KeyDown))
     }
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false

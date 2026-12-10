@@ -90,7 +90,7 @@ pub struct HotAppInstance {
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
     /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
-    unconsumed_key: bool,
+    key_outcome: nativeview_abi::KeyOutcome,
     /// Tracks whether a non-null wake callback is currently installed via `set_wake_callback`.
     has_wake_callback: bool,
 }
@@ -164,7 +164,7 @@ impl HotAppInstance {
             surface_id,
             generation: module.generation(),
             close_request: false,
-            unconsumed_key: false,
+            key_outcome: nativeview_abi::KeyOutcome::Consumed,
             has_wake_callback: false,
         })
     }
@@ -210,7 +210,7 @@ impl HotAppInstance {
         let raw = unsafe { (self.surface.dispatch_events)(self.handle, events.as_raw_batch()) };
         let result = DispatchResult::from_bits_truncate(raw);
         self.close_request = result.is_close_request();
-        self.unconsumed_key = result.is_unconsumed_key();
+        self.key_outcome = result.key_outcome();
         result.is_dirty()
     }
 
@@ -219,9 +219,9 @@ impl HotAppInstance {
         std::mem::take(&mut self.close_request)
     }
 
-    /// Takes whether the last [`Self::dispatch_events`] left a `KeyDown` unconsumed.
-    pub fn take_unconsumed_key(&mut self) -> bool {
-        std::mem::take(&mut self.unconsumed_key)
+    /// Takes the [`nativeview_abi::KeyOutcome`] of the last [`Self::dispatch_events`].
+    pub fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     /// Polls pending async work via optional `NvSurfaceApi::poll_work`. Returns `true` when work

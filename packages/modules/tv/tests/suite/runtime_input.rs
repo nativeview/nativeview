@@ -32,7 +32,7 @@ struct TvApp {
     dirty: bool,
     log: Arc<TvLog>,
     close_request: bool,
-    unconsumed_key: bool,
+    key_outcome: nativeview_abi::KeyOutcome,
 }
 
 impl RuntimeApp for TvApp {
@@ -48,7 +48,7 @@ impl RuntimeApp for TvApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut changed = false;
         self.close_request = false;
-        self.unconsumed_key = false;
+        self.key_outcome = nativeview_abi::KeyOutcome::Consumed;
         let record = self.log.record.load(Ordering::Relaxed);
         for ev in events.iter() {
             if ev.is_custom() && ev.custom_name() == "close" {
@@ -72,7 +72,7 @@ impl RuntimeApp for TvApp {
                 }
                 match kind {
                     InteractionEvent::KeyDown => {
-                        self.unconsumed_key = true;
+                        self.key_outcome = nativeview_abi::KeyOutcome::Unconsumed;
                         self.close_request |= ev.is_close_request_key_down();
                     }
                     InteractionEvent::Press => {
@@ -93,8 +93,8 @@ impl RuntimeApp for TvApp {
         std::mem::take(&mut self.close_request)
     }
 
-    fn take_unconsumed_key(&mut self) -> bool {
-        std::mem::take(&mut self.unconsumed_key)
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     fn direct_store(&self) -> Option<&NodeStore> {
@@ -158,7 +158,7 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
             dirty: true,
             log: Arc::clone(&log),
             close_request: false,
-            unconsumed_key: false,
+            key_outcome: nativeview_abi::KeyOutcome::Consumed,
         }))
         .build();
     let _hooks = TvRuntimeInput::install(&mut rt, move |_focused| {
@@ -332,7 +332,7 @@ fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text
             dirty: true,
             log: Arc::clone(&log),
             close_request: false,
-            unconsumed_key: false,
+            key_outcome: nativeview_abi::KeyOutcome::Consumed,
         }))
         .build();
     let _hooks = TvRuntimeInput::new()

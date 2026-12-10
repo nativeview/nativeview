@@ -296,7 +296,7 @@ fn tooltip_describes_the_focusable_control_and_handles_disabled_triggers() {
         let _ = h.surface.dispatch_events(batch.as_validated());
         let _ = h.surface.take_close_request();
         assert!(
-            h.surface.take_unconsumed_key(),
+            h.surface.take_key_outcome().is_unconsumed(),
             "guarded Escape ({flags:?}) must not call stop_propagation"
         );
         h.render();

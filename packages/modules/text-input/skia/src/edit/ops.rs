@@ -165,7 +165,7 @@ pub enum FocusedKeyAction {
     Cut,
     /// Paste sanitized clipboard text at the caret.
     Paste,
-    /// Submit the focused text input (`Enter`).
+    /// Submit the focused single-line text input (`Enter`).
     Submit,
     /// Dismiss or blur on `Escape`.
     Escape,
@@ -175,8 +175,10 @@ pub enum FocusedKeyAction {
     None,
 }
 
-/// Classifies a W3C key press inside a focused `TextInput`.
-pub fn classify_edit_key(input: EditKeyInput<'_>) -> FocusedKeyAction {
+/// Classifies a W3C key press inside a focused `TextInput`: unmodified `Enter` submits a
+/// single-line input and inserts a line break into a `multiline` one, like `<input>` /
+/// `<textarea>`; `Cmd` / `Ctrl+Enter` is forwarded to the app's `KeyDown`.
+pub fn classify_edit_key(input: EditKeyInput<'_>, multiline: bool) -> FocusedKeyAction {
     let meta = input.flags.contains(EventFlags::MOD_META);
     let ctrl = input.flags.contains(EventFlags::MOD_CTRL);
     let shift = input.flags.contains(EventFlags::MOD_SHIFT);
@@ -212,13 +214,9 @@ pub fn classify_edit_key(input: EditKeyInput<'_>) -> FocusedKeyAction {
                 FocusedKeyAction::MoveEnd
             }
         }
-        "Enter" => {
-            if primary {
-                FocusedKeyAction::ForwardKeydown
-            } else {
-                FocusedKeyAction::Submit
-            }
-        }
+        "Enter" if primary => FocusedKeyAction::ForwardKeydown,
+        "Enter" if multiline => FocusedKeyAction::Insert("\n".to_string()),
+        "Enter" => FocusedKeyAction::Submit,
         "Escape" => FocusedKeyAction::Escape,
         "Tab" | "ArrowUp" | "ArrowDown" => FocusedKeyAction::ForwardKeydown,
         " " => {

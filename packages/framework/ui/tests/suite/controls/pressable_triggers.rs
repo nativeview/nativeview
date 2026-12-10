@@ -549,7 +549,7 @@ fn dropdown_trigger_uncontrolled_context_menu_shift_space_switch_haptic_and_disa
             unctrl_batch.push_key_down(nativeview_abi::KeyEventInput { surface: SurfaceId::ROOT, node: h.find("unctrl-dd-trigger"), timestamp: TimestampUs(h.next_ts()), key, code: "", flags: EventFlags::EMPTY, key_code: 0 });
             let _ = h.surface.dispatch_events(unctrl_batch.as_validated());
             assert!(
-                h.surface.take_unconsumed_key(),
+                h.surface.take_key_outcome().is_unconsumed(),
                 "uncontrolled DropdownMenu trigger must leave {key:?} unconsumed for native popover invoker"
             );
         }

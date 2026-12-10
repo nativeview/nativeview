@@ -155,7 +155,7 @@ pub struct EventRegistry {
     pub(crate) pointer_captures: capture::CaptureMirror,
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
-    pub(crate) unconsumed_key: bool,
+    pub(crate) key_outcome: nativeview_abi::KeyOutcome,
     pub(crate) reentrant_overflow_count: u64,
 }
 
@@ -589,10 +589,11 @@ impl EventRegistry {
         core::mem::take(&mut self.close_request)
     }
 
-    /// Takes the unconsumed-key flag from the last `dispatch_events` call.
+    /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of the last
+    /// `dispatch_events` call.
     #[inline]
-    pub fn take_unconsumed_key(&mut self) -> bool {
-        core::mem::take(&mut self.unconsumed_key)
+    pub fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        core::mem::take(&mut self.key_outcome)
     }
 
     /// Number of times re-entrant event draining exceeded `MAX_REENTRANT_ROUNDS`.

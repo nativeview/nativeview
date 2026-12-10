@@ -1,7 +1,8 @@
 //! Pre-dispatch key routing as registered [`InputInterceptor`]s (X1, `nativeview_engine::ext::input`),
-//! in priority order: debug overlay shortcut, a close key cancelling an active drag, a close key
-//! leaving the debug overlay pick/pin mode, and `Tab` / `Shift+Tab` focus traversal. A consumed
-//! key never reaches the app.
+//! in priority order: debug overlay shortcut, a close key cancelling an active drag, and a close
+//! key leaving the debug overlay pick/pin mode. A consumed key never reaches the app. `Tab` /
+//! `Shift+Tab` focus traversal is not an interceptor: it is the key's default action, run after
+//! the app's `KeyDown` unless a listener called `prevent_default()` (W3C order).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,7 +26,6 @@ pub(crate) type KeyRouteResult = Result<bool, DesktopHostError>;
 struct DebugOverlayShortcut;
 struct CloseKeyCancelsDrag;
 struct CloseKeyLeavesDebugOverlay;
-struct TabMovesFocus;
 
 /// A session operation's result as a disposition: `Ok(false)` passes the key on, anything else
 /// consumes it (an error is kept for the caller).
@@ -73,16 +73,6 @@ impl<A: DesktopApp> InputInterceptor<DesktopSession<A>> for CloseKeyLeavesDebugO
     }
 }
 
-impl<A: DesktopApp> InputInterceptor<DesktopSession<A>> for TabMovesFocus {
-    fn intercept(&mut self, ev: &ValidatedEvent<'_>, session: &mut DesktopSession<A>) -> Disposition {
-        if ev.key() != "Tab" || ev.meta() || ev.ctrl() || ev.alt() {
-            return Disposition::PassThrough;
-        }
-        let moved = session.handle_tab_focus(ev.shift());
-        consume_on(session, moved)
-    }
-}
-
 /// Priority band for canceling an active drag on close keys (after [`InputPriority::HIGH`]).
 pub const PRIORITY_CLOSE_CANCELS_DRAG: InputPriority = InputPriority(50);
 /// Priority band for leaving debug-overlay pick/pin mode on close keys.
@@ -91,7 +81,7 @@ pub const PRIORITY_CLOSE_LEAVES_DEBUG: InputPriority = InputPriority(25);
 impl<A: DesktopApp> DesktopSession<A> {
     /// The built-in shell interceptors in explicit [`InputPriority`] bands:
     /// `DebugOverlayShortcut` (`HIGH`) > `CloseKeyCancelsDrag` (`50`) >
-    /// `CloseKeyLeavesDebugOverlay` (`25`) > user `NORMAL` hooks > `TabMovesFocus` (`LOW`).
+    /// `CloseKeyLeavesDebugOverlay` (`25`) > user `NORMAL` hooks.
     pub(crate) fn shell_key_interceptors() -> ShellKeyInterceptors<A> {
         let mut chain = InterceptorChain::<Self>::new();
         chain.push_with_priority(KEY_DOWN, InputPriority::HIGH, Box::new(DebugOverlayShortcut));
@@ -105,7 +95,6 @@ impl<A: DesktopApp> DesktopSession<A> {
             PRIORITY_CLOSE_LEAVES_DEBUG,
             Box::new(CloseKeyLeavesDebugOverlay),
         );
-        chain.push_with_priority(KEY_DOWN, InputPriority::LOW, Box::new(TabMovesFocus));
         Rc::new(RefCell::new(chain))
     }
 

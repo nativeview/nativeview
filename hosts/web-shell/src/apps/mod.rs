@@ -42,7 +42,7 @@ macro_rules! impl_module_web_app {
             fn apply_hot_patch(&mut self, p: &nativeview_engine::HotPatchMsg) -> bool { self.0.apply_hot_patch(p) }
             fn poll_work(&mut self, w: &core::task::Waker) -> bool { self.0.poll_work(w) }
             fn dispatch_events(&mut self, e: nativeview_abi::ValidatedEvents<'_>) -> bool { self.0.dispatch_events(e) }
-            fn take_unconsumed_key(&mut self) -> bool { self.0.surface_mut().take_unconsumed_key() }
+            fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.0.surface_mut().take_key_outcome() }
             fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) { self.0.surface_mut().drain_pointer_capture_requests(s) }
             fn bind_host(&mut self, $cbs: Option<nativeview_abi::NvHostCallbacks>) -> bool { let $s_bh = self; $bh }
             fn dispatch_host_events(&mut self, b: &[u8]) -> bool { self.0.dispatch_host_events(b) }

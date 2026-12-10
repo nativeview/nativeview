@@ -181,13 +181,13 @@ mod native {
         let mut backend = WebBackend::new();
         let key = WebKeyDown::new("ArrowDown", "ArrowDown", 40);
         c.bench_function("web_key_interceptors_empty", |b| {
-            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(false))));
+            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(nativeview_abi::KeyOutcome::Consumed))));
         });
         for _ in 0..2 {
             backend.add_key_interceptor(PassThrough);
         }
         c.bench_function("web_key_interceptors_2_pass_through", |b| {
-            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(false))));
+            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(nativeview_abi::KeyOutcome::Consumed))));
         });
     }
 

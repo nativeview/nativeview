@@ -37,7 +37,7 @@ struct App {
     log: Log,
     /// Requested once, on the first `PointerDown` delivered to `PLAIN`.
     capture_on_plain_down: bool,
-    /// When true, `KeyDown` returns `dirty = true` with `unconsumed_key = false` (key consumed).
+    /// When true, `KeyDown` returns `dirty = true` with a consumed `KeyOutcome`.
     consume_keys: bool,
     requests: Vec<PointerCaptureRequest>,
 }

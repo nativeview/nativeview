@@ -43,11 +43,16 @@ nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+nativeview-app = { workspace = true }
+nativeview-backend-web-runtime = { workspace = true }
+nativeview-view = { workspace = true }
 wasm-bindgen-test = { workspace = true }
 web-sys = { workspace = true, features = [
   "CompositionEventInit",
   "EventInit",
   "EventTarget",
+  "KeyboardEvent",
+  "KeyboardEventInit",
   "ShadowRoot",
   "ShadowRootInit",
   "ShadowRootMode",

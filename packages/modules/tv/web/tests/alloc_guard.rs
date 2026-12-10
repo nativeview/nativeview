@@ -48,7 +48,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
         WebKeyDown::new("ArrowDown", "ArrowDown", 40),
     ] {
         assert_eq!(
-            tizen_backend.run_key_down(&info, || Some(true)),
+            tizen_backend.run_key_down(&info, || Some(nativeview_abi::KeyOutcome::Unconsumed)),
             Disposition::ConsumedPreventDefault
         );
     }
@@ -86,7 +86,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
         let mut last_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
         for _ in 0..200 {
             for info in &tizen_keys {
-                if tizen_backend.run_key_down(info, || Some(true)) == Disposition::ConsumedPreventDefault {
+                if tizen_backend.run_key_down(info, || Some(nativeview_abi::KeyOutcome::Unconsumed)) == Disposition::ConsumedPreventDefault {
                     count += 1;
                 }
                 let next_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
@@ -96,7 +96,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
                 }
             }
             for info in &webos_keys {
-                if webos_backend.run_key_down(info, || Some(true)) == Disposition::ConsumedPreventDefault {
+                if webos_backend.run_key_down(info, || Some(nativeview_abi::KeyOutcome::Unconsumed)) == Disposition::ConsumedPreventDefault {
                     count += 1;
                 }
             }

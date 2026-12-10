@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, KeyOutcome, NodeId, SurfaceId, ValidatedEvents};
 use nativeview_backend_skia_desktop::text_exchange::InMemoryTextExchange;
 use nativeview_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
 use nativeview_engine::Viewport;
@@ -47,6 +47,9 @@ pub struct MockTextInputApp {
     pub selection_changes: Vec<(NodeId, TextSelection)>,
     pub submits: Vec<(NodeId, String)>,
     pub keydowns: Vec<(NodeId, String)>,
+    /// `KeyDown` shorthands (`format_keydown_shorthand`) whose listener calls `prevent_default()`.
+    pub prevent_default_keys: Vec<&'static str>,
+    key_outcome: KeyOutcome,
     pub title_value_gen: u32,
     pub title_selection: TextSelection,
     pub title_selection_gen: u32,
@@ -69,6 +72,8 @@ impl MockTextInputApp {
             selection_changes: Vec::new(),
             submits: Vec::new(),
             keydowns: Vec::new(),
+            prevent_default_keys: Vec::new(),
+            key_outcome: KeyOutcome::Consumed,
             title_value_gen: 0,
             title_selection: TextSelection::default(),
             title_selection_gen: 0,
@@ -78,6 +83,15 @@ impl MockTextInputApp {
             initialized: false,
             frame_buf: Vec::new(),
         }
+    }
+}
+
+impl MockTextInputApp {
+    /// Nodes 10 and 12 (and the column with `has_custom_listener`) listen for `KeyDown`.
+    fn listens_key_down(&self, node: NodeId) -> bool {
+        node == NodeId::new(10, 0)
+            || node == NodeId::new(12, 0)
+            || (self.has_custom_listener && node == NodeId::new(2, 0))
     }
 }
 
@@ -152,6 +166,13 @@ impl DesktopApp for MockTextInputApp {
             tx.edit::<TextInput>(NodeId::new(11, 0))
                 .listeners(EventSet::one(TextInputEvent::Change));
 
+            // Node 12: an uncontrolled multiline input (`<textarea>`) with a `KeyDown` listener.
+            tx.edit::<TextInput>(NodeId::new(12, 0)).multiline(true).listeners(
+                EventSet::one(TextInputEvent::Change).with(TextInputEvent::Submit),
+            );
+            tx.edit::<Interaction>(NodeId::new(12, 0))
+                .listeners(EventSet::one(InteractionEvent::KeyDown));
+
             tx.set_children(
                 NodeId::new(2, 0),
                 &[NodeId::new(10, 0), NodeId::new(11, 0), NodeId::new(12, 0)],
@@ -205,8 +226,16 @@ impl DesktopApp for MockTextInputApp {
                             ev.shift(),
                             ev.alt(),
                         );
+                        let listened = self.listens_key_down(ev.node());
+                        self.key_outcome = if !listened {
+                            KeyOutcome::Unconsumed
+                        } else if self.prevent_default_keys.contains(&shorthand.as_str()) {
+                            KeyOutcome::DefaultPrevented
+                        } else {
+                            KeyOutcome::Consumed
+                        };
                         self.keydowns.push((ev.node(), shorthand));
-                        handled = true;
+                        handled |= listened;
                     }
                     _ => {}
                 }
@@ -241,6 +270,10 @@ impl DesktopApp for MockTextInputApp {
             }
         }
         handled
+    }
+
+    fn take_key_outcome(&mut self) -> KeyOutcome {
+        std::mem::take(&mut self.key_outcome)
     }
 
     fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {

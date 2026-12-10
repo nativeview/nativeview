@@ -141,7 +141,7 @@ pub fn scan_close_request_forwarding(rel: &str, raw: &str, ast: &syn::File, out:
                         ));
                     }
                     for (name, dropped) in [
-                        ("take_unconsumed_key", "unconsumed key flags"),
+                        ("take_key_outcome", "app key outcomes (unconsumed / `prevent_default()`)"),
                         ("drain_pointer_capture_requests", "app pointer-capture requests"),
                     ] {
                         if !fns().any(|f| f.sig.ident == name) {
@@ -421,7 +421,7 @@ mod tests {
             impl nv_runtime::RuntimeApp for Forwarding {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.app.take_close_request() }
-                fn take_unconsumed_key(&mut self) -> bool { self.app.take_unconsumed_key() }
+                fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome { self.app.take_key_outcome() }
                 fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(PointerCaptureRequest)) { self.app.drain_pointer_capture_requests(s) }
             }
             impl NvApp for DroppingUnconsumedKey {
@@ -442,8 +442,8 @@ mod tests {
         assert_eq!(out.len(), 4, "{out:?}");
         assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("drain_pointer_capture_requests")), "{out:?}");
         assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_close_request")), "{out:?}");
-        assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_unconsumed_key")), "{out:?}");
-        assert!(out.iter().any(|v| v.snippet.contains("DroppingUnconsumedKey") && v.reason.contains("take_unconsumed_key")), "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_key_outcome")), "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("DroppingUnconsumedKey") && v.reason.contains("take_key_outcome")), "{out:?}");
     }
 
     fn scan(src: &str) -> Vec<Violation> {

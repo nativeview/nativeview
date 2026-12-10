@@ -23,8 +23,8 @@ mod dispatch;
 mod pointer;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
-    ValidatedEvents, NV_INPUT_DISPOSITION_CONSUMED,
+    EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, NodeId, SurfaceId, TimestampUs,
+    ValidatedEvent, ValidatedEvents, NV_INPUT_DISPOSITION_CONSUMED,
     NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
 };
 use nativeview_engine::ext::input::{
@@ -71,6 +71,29 @@ pub(crate) const fn merge_disposition(a: Disposition, b: Disposition) -> Disposi
     }
 }
 
+/// The disposition of the app's part of a batch: [`Disposition::ConsumedPreventDefault`] when
+/// a `KeyDown` listener called `prevent_default()` ([`KeyOutcome::DefaultPrevented`]),
+/// [`Disposition::Consumed`] when a listener consumed a key down without it (`dirty`, not
+/// unconsumed, not a close request), else [`Disposition::PassThrough`].
+pub(crate) fn app_key_disposition(
+    part: ValidatedEvents<'_>,
+    dirty: bool,
+    close_request: bool,
+    key: KeyOutcome,
+) -> Disposition {
+    if key.prevents_default() {
+        Disposition::ConsumedPreventDefault
+    } else if dirty
+        && !key.is_unconsumed()
+        && !close_request
+        && part.iter().any(|ev| ev.interaction() == Some(InteractionEvent::KeyDown))
+    {
+        Disposition::Consumed
+    } else {
+        Disposition::PassThrough
+    }
+}
+
 /// Outcome of one [`SurfaceRuntime::dispatch_events_with_outcome`] pass.
 ///
 /// Disposition semantics (matching `NV_INPUT_DISPOSITION_*` in `nativeview-abi`):
@@ -79,9 +102,10 @@ pub(crate) const fn merge_disposition(a: Disposition, b: Disposition) -> Disposi
 ///   requested `prevent_default`. Passive non-`KeyDown` dispatches handled only by the app (e.g.
 ///   `Press`, `Focus`) also report `PassThrough`.
 /// - [`Disposition::Consumed`]: consumed without `prevent_default` by an interceptor, an app
-///   `KeyDown` listener (`dirty && !unconsumed_key && !close_req`), static `#0 CloseRequestAction`,
-///   or a dynamic default action.
-/// - [`Disposition::ConsumedPreventDefault`]: any hook returned
+///   `KeyDown` listener (`dirty`, not [`KeyOutcome::Unconsumed`], no close request), static
+///   `#0 CloseRequestAction`, or a dynamic default action.
+/// - [`Disposition::ConsumedPreventDefault`]: an app `KeyDown` listener called
+///   `prevent_default()` ([`KeyOutcome::DefaultPrevented`]), any hook returned
 ///   [`Disposition::ConsumedPreventDefault`] OR set [`RuntimeInputCtx::prevent_default`] (even on
 ///   pass-through, e.g. a shortcut matcher forwarding `KeyDown` to the app while suppressing host
 ///   defaults). Native hosts should suppress OS default handling (system beep, history/back nav).

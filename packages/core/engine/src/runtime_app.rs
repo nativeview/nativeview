@@ -54,10 +54,10 @@ pub trait RuntimeApp {
         false
     }
 
-    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed by app
-    /// listeners (eligible for post-dispatch runtime `DefaultAction`s).
-    fn take_unconsumed_key(&mut self) -> bool {
-        false
+    /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of [`Self::dispatch_events`]
+    /// (`Unconsumed` makes it eligible for post-dispatch runtime `DefaultAction`s).
+    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
+        nativeview_abi::KeyOutcome::Consumed
     }
 
     /// Drains the W3C pointer capture requests (`setPointerCapture` / `releasePointerCapture`)

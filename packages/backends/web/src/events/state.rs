@@ -33,13 +33,13 @@ pub(crate) struct EventSinks {
 
 impl EventSinks {
     /// Queues one key down for the app and notifies the host, which dispatches it synchronously
-    /// and reports back ([`crate::WebBackend::report_key_unconsumed`]): `Some(true)` when the app
-    /// left it unconsumed, `None` when the host reported nothing.
-    pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<bool> {
-        self.state.borrow_mut().app_key_unconsumed = None;
+    /// and reports back ([`crate::WebBackend::report_key_outcome`]): the app's
+    /// [`nativeview_abi::KeyOutcome`], `None` when the host reported nothing.
+    pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<nativeview_abi::KeyOutcome> {
+        self.state.borrow_mut().app_key_outcome = None;
         self.events.borrow_mut().push_key_down(nativeview_abi::KeyEventInput { surface: self.surface_id.get(), node: target, timestamp: ts, key, code, flags, key_code });
         notify_event(&self.on_event);
-        self.state.borrow_mut().app_key_unconsumed.take()
+        self.state.borrow_mut().app_key_outcome.take()
     }
 }
 
@@ -79,10 +79,10 @@ pub struct WebEventState {
     pub draggable_count: u32,
     /// Number of live drop-target nodes.
     pub drop_target_count: u32,
-    /// Whether the app left the keydown being delivered unconsumed, reported by the host right
-    /// after its synchronous dispatch ([`crate::WebBackend::report_key_unconsumed`]) and read
+    /// The app's outcome for the keydown being delivered, reported by the host right
+    /// after its synchronous dispatch ([`crate::WebBackend::report_key_outcome`]) and read
     /// back inside the same DOM `keydown` callback (`None`: not dispatched).
-    pub app_key_unconsumed: Option<bool>,
+    pub app_key_outcome: Option<nativeview_abi::KeyOutcome>,
 }
 
 impl Default for WebEventState {
@@ -111,7 +111,7 @@ impl WebEventState {
             keep_focus_count: 0,
             draggable_count: 0,
             drop_target_count: 0,
-            app_key_unconsumed: None,
+            app_key_outcome: None,
         }
     }
 
