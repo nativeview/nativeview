@@ -324,7 +324,7 @@ class PendingEventRing final {
       cv_.wait(lock, [this, own_emits]() noexcept { return in_flight_emits_ <= own_emits; });
       if (sink_.emit_fn != nullptr) replay.swap(backlog_);
     }
-    for (auto& emission : replay) emit(std::move(emission));
+    for (auto& emission : replay) deliver(std::move(emission));
   }
 
   /// Validates and queues a primitive OS event (Linux / Windows cores).
@@ -381,7 +381,7 @@ class PendingEventRing final {
         std::lock_guard<std::mutex> lock(mu_);
         bounded_push(queue_, rec);
       }
-      emit(Emission{std::move(rec)});
+      deliver(Emission{std::move(rec)});
     } catch (...) {
     }
   }
@@ -401,7 +401,7 @@ class PendingEventRing final {
         std::lock_guard<std::mutex> lock(mu_);
         bounded_push(push_queue_, msg);
       }
-      emit(Emission{std::move(msg)});
+      deliver(Emission{std::move(msg)});
     } catch (...) {
     }
   }
@@ -416,7 +416,7 @@ class PendingEventRing final {
           return std::holds_alternative<nv::hybrid::PushRegistration>(e);
         });
       }
-      emit(Emission{std::move(reg)});
+      deliver(Emission{std::move(reg)});
     } catch (...) {
     }
   }
@@ -459,7 +459,7 @@ class PendingEventRing final {
   }
 
   /// May throw only before `in_flight_emits_` grows (stack reservation / backlog append).
-  void emit(Emission emission) {
+  void deliver(Emission emission) {
     // Reserve the stack slot first so `EmitGuard` can never throw after `in_flight_emits_` grows.
     active_emits().reserve(active_emits().size() + 1u);
     NvDirectEventSink sink{nullptr, nullptr};

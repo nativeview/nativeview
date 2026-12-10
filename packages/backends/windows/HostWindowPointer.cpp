@@ -49,8 +49,10 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
     case WM_MBUTTONDOWN: {
       const uint8_t button = msg == WM_LBUTTONDOWN ? 0u : (msg == WM_RBUTTONDOWN ? 2u : 1u);
       const auto alive = alive_;
-      ::SetFocus(hwnd_);  // clicking the surface blurs a focused text input (may destroy `this`)
-      if (!alive->load(std::memory_order_acquire)) return 0;
+      if (host_->focus_target(x, y).has_value()) {
+        ::SetFocus(hwnd_);  // clicking the surface blurs a focused text input (may destroy `this`)
+        if (!alive->load(std::memory_order_acquire)) return 0;
+      }
       ::SetCapture(hwnd_);  // the release arrives here even outside the window
       const uint32_t outcome = host_->pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, 1u, NV_POINTER_TYPE_MOUSE,
                                               button, buttons, nullptr, ts_us);
@@ -152,8 +154,10 @@ void NvWinHostWindow::cancel_mouse_pointer() {
 }
 
 void NvWinHostWindow::press_focus(float x, float y) {
+  const std::optional<uint32_t> target = host_->focus_target(x, y);
+  if (!target) return;  // a `keep_focus_on_press` node: focus stays where it is
   const auto alive = alive_;
-  const bool focus_changed = host_->set_focused_node(host_->focus_target(x, y));
+  const bool focus_changed = host_->set_focused_node(*target);
   if (alive->load(std::memory_order_acquire) && focus_changed) sync_a11y_now();
 }
 

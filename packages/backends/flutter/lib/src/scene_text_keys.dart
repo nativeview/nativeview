@@ -19,6 +19,17 @@ double nvWrapWidth(double boxWidth, double devicePixelRatio) {
   return boxWidth.isFinite ? (boxWidth + slack).clamp(0.0, double.infinity) : double.infinity;
 }
 
+/// Lays [painter] out in a content box [boxWidth] wide exactly as the paint pass places it: lines
+/// wrap at [nvWrapWidth] (never under `white-space: nowrap` / `pre`, [whiteSpace]) and align across
+/// the whole box (`minWidth`), so `center` / `right` / `end` lines sit where the box puts them
+/// instead of collapsing onto the longest line at the box origin.
+TextPainter nvLayoutInBox(TextPainter painter, double boxWidth, double devicePixelRatio,
+    {int whiteSpace = NvWhiteSpace.normal}) {
+  final wrap = nvWrapWidth(boxWidth, devicePixelRatio);
+  final noWrap = whiteSpace == NvWhiteSpace.noWrap || whiteSpace == NvWhiteSpace.pre;
+  return painter..layout(minWidth: wrap.isFinite ? wrap : 0, maxWidth: noWrap ? double.infinity : wrap);
+}
+
 /// Run key of [run] showing [text] in [family] (empty: [fallbackFamily]); an unset font size falls
 /// back to [fallbackSize]. [fvVersion] identifies the run's font-variation axes for caching.
 NvRunKey nvRunKey(String text, TextRun run, String family,
@@ -53,7 +64,8 @@ TextPainter nvParagraphPainter(
       textWidthBasis: widthBasis,
     );
 
-typedef NvTextKey = (String, NvTextStyle, double, int?, int?, int);
+/// `(text, style, box width, max lines, white-space, font-variations version)`.
+typedef NvTextKey = (String, NvTextStyle, double, int?, int, int);
 
 extension NvRunKeySpan on NvRunKey {
   /// This run as a [TextSpan] with its decoded font-variation axes [fontVariations].
@@ -96,8 +108,9 @@ final class NvParagraphKey {
     this.maxLines,
     this.width,
     this.fontVariationsResId,
-    this.fontVariationsVersion,
-  );
+    this.fontVariationsVersion, {
+    this.whiteSpace = NvWhiteSpace.normal,
+  });
   final List<NvRunKey> runs;
   final TextAlign align;
   final TextDirection textDirection;
@@ -106,10 +119,13 @@ final class NvParagraphKey {
   final int fontVariationsResId;
   final int fontVariationsVersion;
 
+  /// Paragraph `white-space` (`nowrap` / `pre` never wrap at [width]).
+  final int whiteSpace;
+
   @override
   bool operator ==(Object other) {
     if (other is! NvParagraphKey || other.align != align || other.textDirection != textDirection ||
-        other.maxLines != maxLines || other.width != width ||
+        other.maxLines != maxLines || other.width != width || other.whiteSpace != whiteSpace ||
         other.fontVariationsResId != fontVariationsResId || other.fontVariationsVersion != fontVariationsVersion ||
         other.runs.length != runs.length) {
       return false;
@@ -124,5 +140,5 @@ final class NvParagraphKey {
 
   @override
   int get hashCode => Object.hash(
-      Object.hashAll(runs), align, textDirection, maxLines, width, fontVariationsResId, fontVariationsVersion);
+      Object.hashAll(runs), align, textDirection, maxLines, width, fontVariationsResId, fontVariationsVersion, whiteSpace);
 }

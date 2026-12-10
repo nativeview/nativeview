@@ -162,6 +162,13 @@ public final class SceneSemantics {
         return r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED);
     }
 
+    /** True when {@code index} sets {@code nv.interaction.keep_focus_on_press} (a press never moves focus). */
+    public static boolean keepFocusOnPress(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.interaction == null || index <= 0) return false;
+        final int r = s.rowOf(t.interaction, index);
+        return r >= 0 && t.interaction.bool(r, NvTables.Interaction.KEEP_FOCUS_ON_PRESS);
+    }
+
     /** True when {@code index} or any ancestor sets {@code nv.interaction.disabled}. */
     public static boolean disabled(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;

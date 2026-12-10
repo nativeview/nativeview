@@ -70,6 +70,7 @@ struct QuickNodeView {
   bool wants_press = false;
   bool focusable = false;
   bool captures_text_keys = false;
+  bool keep_focus_on_press = false;  // `Interaction.keep_focus_on_press`: a press never moves focus
   bool disabled = false;
   std::optional<int16_t> tab_index;
   uint8_t cursor = NV_CURSOR_KIND_AUTO;

@@ -561,7 +561,7 @@ final class NvScenePainter {
     if (runs.isEmpty) {
       final text = s.paragraphText(pSlot);
       if (text.isNotEmpty && style.fontSize > 0 && (style.color >>> 24) != 0) {
-        _layout(text, style, rect.width, maxLines).paint(_canvas, rect.topLeft);
+        _layout(text, style, rect.width, maxLines, whiteSpace: span.whiteSpace).paint(_canvas, rect.topLeft);
       }
       return;
     }
@@ -581,7 +581,8 @@ final class NvScenePainter {
     }
     final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
     final fvVer = nvFontVariationsVersion(style.fontVariations, _resources);
-    final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, style.fontVariations, fvVer);
+    final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, style.fontVariations, fvVer,
+        whiteSpace: span.whiteSpace);
     _usedParagraphs.add(key);
     final painter = _paragraphs[key] ??= nvParagraphPainter(
       runKeys,
@@ -589,22 +590,22 @@ final class NvScenePainter {
       align: align,
       textDirection: dir,
       maxLines: maxLines,
-    )..layout(maxWidth: _wrapWidth(rect.width));
-    painter.paint(_canvas, rect.topLeft);
+    );
+    nvLayoutInBox(painter, rect.width, _ctx.devicePixelRatio, whiteSpace: span.whiteSpace).paint(_canvas, rect.topLeft);
   }
 
-  double _wrapWidth(double boxWidth) => nvWrapWidth(boxWidth, _ctx.devicePixelRatio);
-
-  TextPainter _layout(String text, NvTextStyle style, double width, int? maxLines, {int? colorOverride}) {
-    final key = (text, style, width, maxLines, colorOverride, nvFontVariationsVersion(style.fontVariations, _resources));
+  TextPainter _layout(String text, NvTextStyle style, double width, int? maxLines,
+      {int whiteSpace = NvWhiteSpace.normal}) {
+    final key = (text, style, width, maxLines, whiteSpace, nvFontVariationsVersion(style.fontVariations, _resources));
     _usedText.add(key);
-    return _text[key] ??= TextPainter(
-      text: TextSpan(text: text, style: style.toTextStyle(colorOverride: colorOverride, resources: _resources)),
+    final painter = _text[key] ??= TextPainter(
+      text: TextSpan(text: text, style: style.toTextStyle(resources: _resources)),
       textAlign: style.flutterAlign,
       textDirection: TextDirection.ltr,
       maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
       ellipsis: maxLines == null || maxLines == 0 ? null : '…',
-    )..layout(maxWidth: _wrapWidth(width));
+    );
+    return nvLayoutInBox(painter, width, _ctx.devicePixelRatio, whiteSpace: whiteSpace);
   }
 
   /// Forwards OS memory pressure to registered table painters and clears text caches on

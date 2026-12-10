@@ -10,6 +10,7 @@
 #include <functional>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -138,8 +139,10 @@ class NvWinHost {
   uint32_t pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 1u,
                    uint8_t pointer_type = NV_POINTER_TYPE_MOUSE, uint8_t button = 0u, uint16_t buttons = 0u,
                    const NvPointerExt* ext = nullptr, uint64_t timestamp_us = 0u);
-  /// Focus target at `(x, y)`: the nearest non-disabled focusable ancestor-or-self, or 0.
-  [[nodiscard]] uint32_t focus_target(float x, float y) const;
+  /// Node a primary press at `(x, y)` focuses: the nearest non-disabled focusable
+  /// ancestor-or-self, 0 to blur, or `nullopt` when an `Interaction.keep_focus_on_press` node is met
+  /// first (focus, a native edit control's included, stays where it is).
+  [[nodiscard]] std::optional<uint32_t> focus_target(float x, float y) const;
   /// True when `node_id` or any of its ancestors is disabled.
   [[nodiscard]] bool is_node_disabled(uint32_t node_id) const noexcept;
   /// Scrolls ancestor scroll container(s) minimally so `node_id` is inside each viewport.

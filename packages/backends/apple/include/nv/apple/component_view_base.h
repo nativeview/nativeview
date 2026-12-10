@@ -49,6 +49,9 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 /// The node takes keyboard focus (an enabled focusable, tab stop or press target): on macOS the
 /// view accepts first responder and joins the key-view loop, so its keys reach the runtime.
 @property (nonatomic, assign) BOOL nvFocusable;
+/// `Interaction.keep_focus_on_press`: on macOS a mouse press never makes the view first
+/// responder (focus stays where it is, e.g. in an editor), while Tab and programmatic focus still can.
+@property (nonatomic, assign) BOOL nvKeepFocusOnPress;
 @property (nonatomic, assign) BOOL nvVisibilityHidden;
 @property (nonatomic, assign) BOOL nvPointerEventsNone;
 @end

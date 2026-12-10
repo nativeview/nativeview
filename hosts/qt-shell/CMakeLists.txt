@@ -36,6 +36,7 @@ add_executable(nv_qt_shell_test
   tests/basic.cpp
   tests/lifecycle.cpp
   tests/rendering/input_scroll.cpp
+  tests/rendering/keep_focus.cpp
   tests/controls/text_input_spans.cpp
   tests/controls/text_input_selection.cpp
   tests/rendering/widget_top_layer.cpp
@@ -167,6 +168,7 @@ if(TARGET nv::backend_qt_quick)
   add_executable(nv_qt_quick_test
     tests/quick/core.cpp
     tests/quick/input.cpp
+    tests/quick/keep_focus.cpp
     tests/quick/text_input_spans.cpp
     tests/quick/top_layer.cpp
     tests/quick/media_canvas.cpp

@@ -69,6 +69,10 @@ class NvCanvasController extends ChangeNotifier {
   late final NvFlutterParagraphMeasurer _paragraphs =
       NvFlutterParagraphMeasurer(defaultFontFamily: defaultFontFamily, devicePixelRatio: () => _scale);
 
+  /// Paragraphs the installed runtime measurer / hit-tester holds shaped (trimmed on memory pressure).
+  @visibleForTesting
+  int get cachedParagraphCount => _paragraphs.cachedParagraphs;
+
   /// Font family for text without an explicit `Typography.font_family`.
   final String? defaultFontFamily;
 
@@ -566,9 +570,11 @@ class NvCanvasController extends ChangeNotifier {
     SchedulerBinding.instance.scheduleFrame();
   }
 
-  /// Broadcasts OS memory pressure to the runtime's `MemoryPressureHub` (`null` when disposed).
+  /// Broadcasts OS memory pressure to the runtime's `MemoryPressureHub` (`null` when disposed) and
+  /// drops the cached measurer painters on [NvMemoryPressureLevel.background] and above.
   MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) {
     if (isDisposed) return null;
+    if (level.code >= NvMemoryPressureLevel.background.code) _paragraphs.trim();
     try {
       return session.notifyMemoryPressure(level);
     } on RuntimeException catch (e, st) {

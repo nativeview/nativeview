@@ -319,6 +319,7 @@ void test_live_kitchen_sink_if_configured() {
 }  // namespace
 
 void nv_test_qt_quick_input();
+void nv_test_qt_quick_keep_focus_on_press();
 void nv_test_qt_quick_top_layer();
 void nv_test_qt_quick_media_canvas_a11y();
 void nv_test_qt_quick_svg();
@@ -623,6 +624,7 @@ int main(int argc, char** argv) {
   test_queued_wakes_never_outlive_the_item();
   test_live_kitchen_sink_if_configured();
   nv_test_qt_quick_input();
+  nv_test_qt_quick_keep_focus_on_press();
   nv_test_qt_quick_text_input_spans();
   nv_test_qt_quick_top_layer();
   nv_test_qt_quick_media_canvas_a11y();

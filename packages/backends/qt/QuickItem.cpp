@@ -401,6 +401,7 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   v.disabled = node.interaction.disabled;
   v.tab_index = node.interaction.tab_index;
   v.captures_text_keys = node.interaction.captures_text_keys;
+  v.keep_focus_on_press = node.interaction.keep_focus_on_press;
   const bool native_text = v.native_item != nullptr && native_components_.captures_text_keys(v.primary_slot, v.native_item);
   const bool scene_focus = native_text || (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u);
   v.focusable = !v.disabled && (scene_focus || node.interaction.focusable ||

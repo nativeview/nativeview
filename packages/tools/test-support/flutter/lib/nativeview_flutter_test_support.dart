@@ -107,6 +107,8 @@ final class FakeNvCanvasController extends ChangeNotifier implements NvCanvasCon
   @override
   String? get defaultFontFamily => null;
   @override
+  int get cachedParagraphCount => 0;
+  @override
   NvSceneResources get resources => _resources;
   @override
   void attachApp(ffi.DynamicLibrary app, {String symbol = 'nv_get_interface'}) {}

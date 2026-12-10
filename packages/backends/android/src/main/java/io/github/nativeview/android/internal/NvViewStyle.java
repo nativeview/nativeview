@@ -66,6 +66,8 @@ public final class NvViewStyle {
         public boolean hasA11yLabel;
         /** True when {@code NvSceneRenderer#bindFocus} has installed an {@link View.OnFocusChangeListener}. */
         public boolean focusBound;
+        /** {@code nv.interaction.keep_focus_on_press}: focusable by D-pad / keyboard, never by touch. */
+        public boolean keepFocusOnPress;
         public boolean boxStyled, hasBoxDrawable, lastClipToOutline, hasRipple, lastContinuous;
         public int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits, lastRippleRadiusBits;
         public int lastClipPathRes, lastBgFillRes;
@@ -582,10 +584,15 @@ public final class NvViewStyle {
         if (st.textSelectable != selectable) { tv.setTextIsSelectable(selectable); st.textSelectable = selectable; }
     }
 
+    /**
+     * Focusability of {@code view}: a {@link ViewState#keepFocusOnPress} view keeps D-pad / keyboard
+     * focus but drops touch-mode focus, so tapping it (a toolbar button) never takes focus or the IME
+     * from an editing {@code EditText}.
+     */
     public static void applyFocusable(View view, ViewState st, boolean focusable) {
         if (focusable) {
             if (!view.isFocusable()) view.setFocusable(true);
-            if (!view.isFocusableInTouchMode()) view.setFocusableInTouchMode(true);
+            if (view.isFocusableInTouchMode() == st.keepFocusOnPress) view.setFocusableInTouchMode(!st.keepFocusOnPress);
         } else if (!st.textSelectable) {
             if (view.isFocusable()) view.setFocusable(false);
             if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);

@@ -107,7 +107,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         overlayLayer.clearVirtualFocus(surface);
         if (n.component instanceof NvAndroidNativeViewComponent) return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         NvViewStyle.applyFocusable(n.view, n.style, true);
-        return n.view.requestFocus();
+        // A keep-focus view is not focusable in touch mode: programmatic focus leaves touch mode.
+        return n.view.requestFocus() || (n.style.keepFocusOnPress && n.view.requestFocusFromTouch());
     }
     int focusedNodeId(View focusView) { final int v = overlayLayer.virtualFocusedNodeId(); return v != 0 ? v : nodeIdOf(focusView); }
     void clearVirtualFocus(FrameHost surface) { overlayLayer.clearVirtualFocus(surface); }
@@ -366,7 +367,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes, density);
         }
         bindPress(n, pressable && !SceneSemantics.disabled(s, tables, i), surface);
-        bindFocus(n, focusable, surface);
+        bindFocus(n, focusable, SceneSemantics.keepFocusOnPress(s, tables, i), surface);
         if (kind == Kind.TEXT) {
             NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale, surface);
         } else {
@@ -406,8 +407,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         });
     }
 
-    void bindFocus(NvViewNode n, boolean focusable, FrameHost surface) {
+    void bindFocus(NvViewNode n, boolean focusable, boolean keepFocusOnPress, FrameHost surface) {
         if (n.component instanceof NvAndroidNativeViewComponent) return;
+        n.style.keepFocusOnPress = keepFocusOnPress;
         if (!focusable) {
             if (n.style.focusBound) {
                 if (n.view.hasFocus()) { n.view.clearFocus(); if (reconciling) surface.send(r -> r.blur(n.id, now())); }

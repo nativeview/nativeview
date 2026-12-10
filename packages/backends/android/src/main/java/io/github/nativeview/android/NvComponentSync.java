@@ -55,7 +55,7 @@ final class NvComponentSync {
         final boolean focusable = !isNative && s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, r.tables(), s, i, id, surface, pressable, focusable, isNative);
         if (!ownsClick) r.bindPress(n, pressable && !SceneSemantics.disabled(s, r.tables(), i), surface);
-        if (!isNative) r.bindFocus(n, focusable, surface);
+        if (!isNative) r.bindFocus(n, focusable, SceneSemantics.keepFocusOnPress(s, r.tables(), i), surface);
         if (nvComp != null) {
             if (!created || skipBgAlpha || nvComp.handlesPress()) nvComp.sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
             n.boundPass = r.pass();

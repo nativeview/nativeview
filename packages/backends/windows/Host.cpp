@@ -283,9 +283,10 @@ bool NvWinHost::simulate_press(uint32_t node_id, float x, float y) {
   return dispatch(session_->events().press(node_id, x, y));
 }
 
-uint32_t NvWinHost::focus_target(float x, float y) const {
+std::optional<uint32_t> NvWinHost::focus_target(float x, float y) const {
   uint32_t target = 0u;
   for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
+    if (target == 0u && v->interaction.keep_focus_on_press) return std::nullopt;
     if (v->interaction.disabled || v->native_semantics.disabled) return 0u;
     if (target == 0u && is_click_focusable(tree_, *v)) target = v->id;
   }

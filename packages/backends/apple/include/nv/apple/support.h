@@ -82,6 +82,7 @@ struct NodeSemantics {
   std::optional<float> value_max;
   bool disabled{false};
   bool focusable{false};
+  bool keep_focus_on_press{false};
   bool hidden{false};
   bool modal{false};
   std::optional<uint8_t> current;

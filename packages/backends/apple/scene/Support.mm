@@ -431,7 +431,10 @@ static bool uikit_has_interactive_descendant(UIView *view) {
 void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSemantics &sem) {
   (void)kind;
   if (view == nil) return;
-  if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusable = sem.focusable;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) {
+    ((NvAppleContainerView *)view).nvFocusable = sem.focusable;
+    ((NvAppleContainerView *)view).nvKeepFocusOnPress = sem.keep_focus_on_press;
+  }
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
       (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role || sem.current.has_value() || sem.selected.has_value());
   const bool isSelected = isElement && ((sem.selected.has_value() && *sem.selected == NV_ARIA_TRI_STATE_TRUE) || sem.current.has_value());

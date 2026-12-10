@@ -143,6 +143,7 @@ struct InteractionData {
   bool focusable = false;
   std::optional<int16_t> tab_index;
   bool captures_text_keys = false;
+  bool keep_focus_on_press = false;  // a pointer press on it leaves focus where it is (Tab still lands)
 };
 
 struct DragDropData {
@@ -516,7 +517,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     r.boolean(NV_TABLE_INTERACTION_DISABLED),
                                     r.boolean(NV_TABLE_INTERACTION_FOCUSABLE),
                                     tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt,
-                                    r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS)};
+                                    r.boolean(NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS),
+                                    r.boolean(NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS)};
   }
   if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
     n.drag_drop = DragDropData{r.events(NV_TABLE_DRAG_DROP_EVENTS_WORD),

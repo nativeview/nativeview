@@ -18,7 +18,7 @@ final class NvFlutterParagraphMeasurer {
   /// Font family of runs that name none (the host's UI font).
   final String? defaultFontFamily;
 
-  /// Current surface device pixel ratio (hit-testing wraps exactly like painting, [nvWrapWidth]).
+  /// Current surface device pixel ratio (hit-testing lays out exactly like painting, [nvLayoutInBox]).
   final double Function() devicePixelRatio;
 
   static const int _maxCached = 512;
@@ -34,11 +34,12 @@ final class NvFlutterParagraphMeasurer {
   }
 
   /// Raw `NodeId` of the visible run whose glyph boxes contain paragraph-local ([x], [y]) when
-  /// [paragraph] is laid out at [boxWidth], or `0` (trailing whitespace, padding, hidden run).
+  /// [paragraph] is laid out in a [boxWidth]-wide box the way [NvScenePainter] paints it (aligned
+  /// across the box, unwrapped under `nowrap` / `pre`), or `0` (trailing whitespace, padding, hidden run).
   int hitTest(NvMeasuredParagraph paragraph, double boxWidth, double x, double y) {
     final shaped = _shape(paragraph);
     if (shaped == null) return 0;
-    final p = shaped.painter..layout(maxWidth: nvWrapWidth(boxWidth, devicePixelRatio()));
+    final p = nvLayoutInBox(shaped.painter, boxWidth, devicePixelRatio(), whiteSpace: paragraph.whiteSpace);
     if (y < 0 || y > p.height) return 0;
     final point = Offset(x, y);
     for (var i = 0; i < shaped.nodeIds.length; i++) {
@@ -49,6 +50,9 @@ final class NvFlutterParagraphMeasurer {
     }
     return 0;
   }
+
+  /// Number of cached paragraph painters.
+  int get cachedParagraphs => _cache.length;
 
   /// Drops every cached painter (memory pressure, disposal).
   void trim() {

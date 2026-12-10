@@ -166,7 +166,9 @@ uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint
 }
 
 void NvQtQuickItem::Impl::press_focus(QPointF pos) {
-  QuickNodeView* focus = nearest(pick(pos), [this](const QuickNodeView& v) { return is_node_focusable(v); });
+  QuickNodeView* focus =
+      nearest(pick(pos), [this](const QuickNodeView& v) { return v.keep_focus_on_press || is_node_focusable(v); });
+  if (focus != nullptr && focus->keep_focus_on_press) return;  // focus (an active editor's) stays put
   set_focus(focus != nullptr ? focus->id : 0u);
 }
 

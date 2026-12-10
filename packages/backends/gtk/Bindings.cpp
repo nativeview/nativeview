@@ -77,6 +77,8 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
                  (v.tab_index.has_value() && *v.tab_index >= 0) ||
                  v.wants_press);
   gtk_widget_set_focusable(v.widget, v.focusable ? TRUE : FALSE);
+  // `Interaction.keep_focus_on_press`: Tab focus only, so pressing it leaves an editor focused.
+  gtk_widget_set_focus_on_click(v.widget, node.interaction.keep_focus_on_press ? FALSE : TRUE);
   if (v.focusable && v.focus == nullptr) {
     v.focus = gtk_event_controller_focus_new();
     g_signal_connect(v.focus, "enter", host::to_gcallback(&gtk_internal::on_focus_enter), &v);

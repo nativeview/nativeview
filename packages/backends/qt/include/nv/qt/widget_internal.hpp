@@ -163,6 +163,7 @@ struct QtNodeView {
   uint32_t drag_session_id = 0u;
   bool wants_press = false;
   bool pointer_events_none = false;
+  bool keep_focus_on_press = false;  // `Interaction.keep_focus_on_press`: Tab focus only, never click focus
   bool hovered = false;
   BoxVisual visual;
   bool clips = false;  // `overflow` != visible (rounded frames mask their children)

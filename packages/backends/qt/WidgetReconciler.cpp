@@ -538,6 +538,7 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
   v.drop_effect = node.drag_drop.drop_effect;
   v.wants_press = node.wants(NV_INTERACTION_EVENT_PRESS);
   v.pointer_events_none = node.pointer_events_none;
+  v.keep_focus_on_press = node.interaction.keep_focus_on_press;
   v.widget->setAttribute(Qt::WA_TransparentForMouseEvents, v.pointer_events_none && node.children.empty());
   const bool activatable = !node.interaction.disabled && !v.pointer_events_none && v.wants_press;
   if (!v.pointer_events_none && node.interaction.cursor != NV_CURSOR_KIND_AUTO) {
@@ -550,7 +551,8 @@ void NvQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& n
   if (v.frame != nullptr) {
     const bool can_focus = !node.interaction.disabled && (node.interaction.focusable ||
         (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u));
-    v.frame->setFocusPolicy(can_focus ? Qt::StrongFocus : Qt::NoFocus);
+    // A keep-focus node takes Tab focus but never click focus: pressing it leaves an editor focused.
+    v.frame->setFocusPolicy(!can_focus ? Qt::NoFocus : (v.keep_focus_on_press ? Qt::TabFocus : Qt::StrongFocus));
     v.frame->setMouseTracking(!v.pointer_events_none && node.wants(NV_INTERACTION_EVENT_POINTER_MOVE));
     const bool wants_drop = !node.interaction.disabled && !v.pointer_events_none && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);

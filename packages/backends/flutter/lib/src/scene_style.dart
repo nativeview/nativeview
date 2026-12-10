@@ -23,7 +23,10 @@ List<FontVariation>? nvDecodeFontVariations(int resourceId, NvSceneResources? re
   return List<FontVariation>.generate(view.length, (i) => FontVariation(view.tag(i), view.value(i)), growable: false);
 }
 
-final Map<String, (String?, List<String>?)> _fontFamilies = <String, (String?, List<String>?)>{};
+/// Resolved families per `(target platform, css)`: generic keywords map per platform, so switching
+/// `debugDefaultTargetPlatformOverride` never serves another platform's list.
+final Map<(TargetPlatform, String), (String?, List<String>?)> _fontFamilies =
+    <(TargetPlatform, String), (String?, List<String>?)>{};
 
 /// Flutter `(fontFamily, fontFamilyFallback)` of the CSS `font-family` list [css]
 /// ([nvSplitFontFamilies]): names in authored order, so the first installed one shapes the text.
@@ -32,10 +35,12 @@ final Map<String, (String?, List<String>?)> _fontFamilies = <String, (String?, L
 /// `sans-serif` / `system-ui` / `fantasy` mean Flutter's default UI font.
 (String?, List<String>?) nvFlutterFontFamilies(String? css) {
   if (css == null || css.isEmpty) return (null, null);
-  final cached = _fontFamilies[css];
+  final platform = defaultTargetPlatform;
+  final cacheKey = (platform, css);
+  final cached = _fontFamilies[cacheKey];
   if (cached != null) return cached;
-  final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
-  final windows = defaultTargetPlatform == TargetPlatform.windows;
+  final apple = platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
+  final windows = platform == TargetPlatform.windows;
   final names = <String>[];
   for (final (name, quoted) in nvSplitFontFamilies(css)) {
     final generic = quoted ? NvGenericFontFamily.none : nvGenericFontFamily(name);
@@ -54,7 +59,7 @@ final Map<String, (String?, List<String>?)> _fontFamilies = <String, (String?, L
   }
   final resolved = names.isEmpty ? (null, null) : (names.first, names.length > 1 ? names.sublist(1) : null);
   if (_fontFamilies.length >= 256) _fontFamilies.clear();
-  return _fontFamilies[css] = resolved;
+  return _fontFamilies[cacheKey] = resolved;
 }
 
 /// Opaque black: the default text color of every backend.

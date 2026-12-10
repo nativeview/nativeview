@@ -160,7 +160,7 @@ void NvQtNodeWidget::mousePressEvent(QMouseEvent* event) {
   }
   pressed_ = true;
   if (view_->host != nullptr) view_->host->set_pressed_node(this);
-  if (view_->sem.focusable) setFocus(Qt::MouseFocusReason);
+  if (view_->sem.focusable && !view_->keep_focus_on_press) setFocus(Qt::MouseFocusReason);
   event->accept();
 }
 

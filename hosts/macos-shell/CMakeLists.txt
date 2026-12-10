@@ -95,6 +95,7 @@ foreach(_entry
   external_drag:input/external_drag
   text_fit:rendering/text_fit
   shortcuts:input/shortcuts
+  press_focus:input/press_focus
   markdown_editor:platform/markdown_editor
   blur:rendering/blur
   conformance:conformance
@@ -117,6 +118,7 @@ target_link_libraries(nv_macos_canvas_parity_test PRIVATE nv::canvas_apple nv::c
 target_link_libraries(nv_macos_svg_test PRIVATE nv::svg_apple nv::svg_cxx_fixture)
 target_link_libraries(nv_macos_top_layer_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_shortcuts_test PRIVATE nv::text_input_apple)
+target_link_libraries(nv_macos_press_focus_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_markdown_editor_test PRIVATE nv::text_input_apple nv::svg_apple nv::image_apple)
 target_link_libraries(nv_macos_blur_test PRIVATE nv::blur_apple)
 target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)

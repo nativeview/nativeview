@@ -128,6 +128,7 @@ NodeView node_view(const NodeData &n) {
   a.disabled = a.disabled || n.interaction.disabled;
   a.focusable = !a.disabled && (n.interaction.focusable || v.interactive ||
                                 (n.interaction.tab_index.has_value() && *n.interaction.tab_index >= 0));
+  a.keep_focus_on_press = n.interaction.keep_focus_on_press;
 
   if (n.a11y.present) {
     if (!n.a11y.label.empty()) {

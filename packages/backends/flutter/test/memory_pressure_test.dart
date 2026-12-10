@@ -76,4 +76,29 @@ void main() {
     controller.dispose();
     expect(controller.notifyMemoryPressure(NvMemoryPressureLevel.critical), isNull);
   });
+
+  testWidgets('NvCanvasController drops shaped measurer paragraphs on background / critical pressure only',
+      (tester) async {
+    final controller = openKitchenSink();
+    addTearDown(controller.dispose);
+    Future<int> laidOut(double width) async {
+      // A new width re-runs runtime layout, which re-measures every paragraph through the measurer.
+      await tester.pumpWidget(Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(child: SizedBox(width: width, height: 300, child: NvCanvasView(controller: controller)))));
+      await settle(tester, controller);
+      return controller.cachedParagraphCount;
+    }
+
+    final cached = await laidOut(400);
+    expect(cached, greaterThan(0), reason: 'kitchen-sink text is shaped by the Flutter measurer');
+    expect(controller.notifyMemoryPressure(NvMemoryPressureLevel.moderate), isNotNull);
+    expect(controller.cachedParagraphCount, cached, reason: 'moderate pressure keeps shaped paragraphs');
+    expect(controller.notifyMemoryPressure(NvMemoryPressureLevel.background), isNotNull);
+    expect(controller.cachedParagraphCount, 0);
+    expect(await laidOut(360), greaterThan(0), reason: 'layout after a trim reshapes into a fresh cache');
+    expect(controller.notifyMemoryPressure(NvMemoryPressureLevel.critical), isNotNull);
+    expect(controller.cachedParagraphCount, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

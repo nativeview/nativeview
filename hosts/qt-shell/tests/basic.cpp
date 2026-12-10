@@ -473,7 +473,7 @@ void test_queued_wakes_never_outlive_the_host() {
 }  // namespace
 
 void nv_test_qt_lifecycle();
-void nv_test_qt_input_and_scroll(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows();
+void nv_test_qt_input_and_scroll(); void nv_test_qt_keep_focus_on_press(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows();
 void nv_test_qt_a11y_and_media(); void nv_test_qt_canvas_and_pair(); void nv_test_qt_svg();
 void nv_test_qt_window_manager(); void nv_test_qt_desktop_menu();
 void nv_test_qt_direct_modules();
@@ -509,7 +509,7 @@ int main(int argc, char** argv) {
   test_modules_hot_reload_and_state();
   test_queued_wakes_never_outlive_the_host();
   nv_test_qt_lifecycle();
-  nv_test_qt_input_and_scroll(); nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
+  nv_test_qt_input_and_scroll(); nv_test_qt_keep_focus_on_press(); nv_test_qt_text_input_spans(); nv_test_qt_text_input_selection(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
   nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();
   nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_segmented_color_picker(); nv_test_qt_time_picker_stepper(); nv_test_qt_leaf_measure_pointer_parity(); nv_test_qt_window_manager(); nv_test_qt_direct_modules(); nv_test_qt_webview_video();
   nv_test_qt_desktop_menu(); nv_test_qt_conformance();

@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `keep_focus_on_press` on Every Native Host & Flutter Paragraph Hit-Test Parity (`packages/backends/{apple,windows,qt,gtk,android,flutter}`, `packages/core/{host-cxx,host-java}`)
+
+- **`keep_focus_on_press`**: pressing a keep-focus node (a toolbar button) leaves the focused editor focused on every native host, while Tab and programmatic focus still reach it. The shared C++ `InteractionData` decodes the flag once. On macOS AppKit, `NvAppleContainerView` declines first responder only for a mouse-down (`NSApp.currentEvent`). On Windows, `NvWinHost::focus_target` returns `nullopt` at a keeper, so the click neither calls `SetFocus(hwnd_)` nor runs `press_focus`. Qt Quick's `press_focus` stops at the keeper; in Qt Widgets the keeper's frame gets `Qt::TabFocus` and no explicit `setFocus`. GTK sets `focus-on-click` to `FALSE`. Android keeps the view D-pad / keyboard focusable but not focusable in touch mode, so the `EditText` keeps focus and the IME.
+- **Flutter paragraphs**: `nvLayoutInBox` lays text out across the whole content box (`minWidth`) and never wraps `white-space: nowrap` / `pre`. Painting and `NvFlutterParagraphMeasurer.hitTest` both use it, so center / right / end-aligned lines are hit where they are painted (a short centered line used to paint at the box origin), and an overflowing `nowrap` / `pre` line stays on one line in both paint and hit-test. Background / critical memory pressure trims the measurer's painter cache. CSS font-family resolution is cached per `(target platform, css)`.
+- **Verification**: `nv_macos_press_focus_test` (real queued clicks against a text field's field editor), Robolectric `KeepFocusOnPressTest`, Qt `keep_focus.cpp` (Widgets + Quick), and Flutter `paragraph_measure_test` / `memory_pressure_test` (the hit-test and trim tests fail against the old code).
+
+---
+
 ## Markdown & `nv.text_input` Selection: Wave 4 Live Multi-OS Fixes & Review Closeout (`packages/framework/markdown`, `packages/modules/text-input/skia`, `packages/backends/web`, `examples/{kitchen-sink,studio-workspace}`, `hosts/{skia-shell,macos-shell}`)
 
 Closes the milestone of Markdown Slices 1–5, `nv.text_input` selection tracking on every leaf, and the engine `KeyOutcome` (entries below) with the fixes found by running the Kitchen Sink Markdown section live on each host, and by the review of those fixes.
