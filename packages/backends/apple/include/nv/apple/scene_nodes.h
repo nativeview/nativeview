@@ -35,10 +35,6 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
                           const nv::host::SceneTables &tables,
                           uint32_t index) noexcept;
 
-/// Reads Apple-owned `Visual` extension fields (e.g. `NV_TABLE_VISUAL_BORDER_SHAPE`) directly
-/// from `tables.visual` onto `style`.
-void read_extra_visual_fields(const nv::host::SceneTables &tables, uint32_t index, NodeStyle &style) noexcept;
-
 /// Resolves `clip_path`, `border_shape`, `box_shadows`, `background_fill` (`Solid` / `WideSolid`),
 /// and `font_variations` core resources onto `v.style` (rebuilding `v.attributed_text` when `para`
 /// has variation axes).

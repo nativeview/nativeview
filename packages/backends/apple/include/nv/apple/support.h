@@ -95,6 +95,7 @@ struct NodeStyle {
   uint32_t background_rgba{0u};
   uint32_t background_fill_res{0u};
   std::optional<nv::host::WideColor> background_wide_color;
+  std::optional<nv::host::BackgroundFill> background_gradient;  // Linear / Radial fills
   uint32_t border_rgba{0u};
   float border_width{0.0f};
   float border_radius{0.0f};
@@ -305,8 +306,10 @@ void apply_rectangular_layer_background(CALayer *_Nullable layer, uint32_t rgba,
 void apply_clip_path_mask(CALayer *_Nullable layer, const std::optional<nv::host::ClipShape> &clip, CGSize box);
 
 /// Applies or clears `border_shape` overflow clipping mask and hit-test bytes on `layer`, composing
-/// cleanly with any active `clip-path` and scroll fading-edge masks.
-void apply_box_shape_mask(CALayer *_Nullable layer, std::span<const uint8_t> bytes, bool clips_children, CGSize box);
+/// cleanly with any active `clip-path` and scroll fading-edge masks. Children clip to the padding
+/// shape (`border_width` inset); an inset that collapses the shape clips them to nothing.
+void apply_box_shape_mask(CALayer *_Nullable layer, std::span<const uint8_t> bytes, bool clips_children,
+                          float border_width, CGSize box);
 
 /// Re-computes an attached `clip-path` / `border_shape` `CAShapeLayer` mask after a geometry-only resize.
 void sync_clip_path_mask(CALayer *_Nullable layer, CGSize box);

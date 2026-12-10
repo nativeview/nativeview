@@ -59,6 +59,7 @@ NodeView node_view(const NodeData &n) {
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.corner_curve = n.visual.corner_curve;
   s.clip_path_res = n.visual.clip_path;
+  s.border_shape_res = n.visual.border_shape;
   s.box_shadows_res = n.visual.box_shadows;
   s.outline_rgba = n.visual.outline_color;
   s.outline_width = std::max(0.0f, n.visual.outline_width);
@@ -174,17 +175,11 @@ uint8_t resolved_user_select(const nv::host::SceneReader &scene,
 
 }  // namespace
 
-void read_extra_visual_fields(const nv::host::SceneTables &tables, uint32_t index, NodeStyle &style) noexcept {
-  const nv::host::RowRef vr = tables.visual.at(index);
-  style.border_shape_res = vr.present() ? vr.bits(NV_TABLE_VISUAL_BORDER_SHAPE) : 0u;
-}
-
 NodeChrome read_node_chrome(const nv::host::SceneReader &scene, const nv::host::SceneTables &tables,
                             uint32_t index, bool resolve_typography) {
   nv::host::NodeData d = nv::host::read_node_chrome(scene, tables, index);
   if (resolve_typography) d.text_style = nv::host::resolve_inherited_text_style(scene, tables, index);
   NodeView v = node_view(d);
-  read_extra_visual_fields(tables, index, v.style);
   return NodeChrome{std::move(d), std::move(v)};
 }
 
@@ -245,6 +240,8 @@ void resolve_node_style_resources(NodeView &v,
           v.style.background_wide_color = fill->wide_solid;
         } else if (fill->kind == nv::host::BackgroundFill::Kind::Solid) {
           v.style.background_rgba = fill->solid_rgba;
+        } else {
+          v.style.background_gradient = std::move(*fill);
         }
       }
     }

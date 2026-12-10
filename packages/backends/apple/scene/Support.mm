@@ -23,6 +23,7 @@
  @public
   uint32_t backgroundRgba;
   std::optional<nv::host::WideColor> backgroundWideColor;
+  std::optional<nv::host::BackgroundFill> backgroundGradient;
   uint32_t borderRgba;
   uint32_t outlineRgba;
   float borderWidth;
@@ -286,20 +287,26 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool shapeChanged = !init || cached->hasBorderShape != hasShape || cached->borderShapeBytes != style.border_shape_bytes;
   const bool shadowsChanged = !init || cached->boxShadows != style.box_shadows;
   const bool bgChanged = !init || cached->backgroundRgba != style.background_rgba ||
-                         cached->backgroundWideColor != style.background_wide_color;
+                         cached->backgroundWideColor != style.background_wide_color ||
+                         cached->backgroundGradient != style.background_gradient;
   const bool borderVisible = (style.border_rgba >> 24u) != 0u;
   const float borderWidth = borderVisible ? style.border_width : 0.0f;
   const bool borderChanged = !init || cached->borderWidth != borderWidth || cached->borderRgba != style.border_rgba;
   const bool clipsChanged = !init || cached->clipsChildren != style.clips_children;
 
-  if (boxChanged || cached->clipPath != style.clip_path) {
+  const bool clipPathChanged = !init || cached->clipPath != style.clip_path;
+  if (boxChanged || clipPathChanged) {
     cached->clipPath = style.clip_path;
     apply_clip_path_mask(layer, style.clip_path, box);
   }
-  if (boxChanged || shapeChanged || clipsChanged) {
-    apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, box);
+  // `clip-path` clips the node's own paint too, so with one the shaped paint stays inside the
+  // mask (children then clip to the border box, the border painted under them); without one the
+  // paint moves below the masked node and children clip to the padding shape.
+  const bool hasClipPath = style.clip_path.has_value() && style.clip_path->active();
+  if (boxChanged || shapeChanged || clipsChanged || borderChanged || clipPathChanged) {
+    apply_box_shape_mask(layer, style.border_shape_bytes, style.clips_children, hasClipPath ? 0.0f : borderWidth, box);
   }
-  const bool hasActiveMask = (layer.mask != nil);
+  const bool hasActiveMask = layer.mask != nil && !hasClipPath;  // paint as an unmasked sibling
   const bool maskChanged = !init || cached->hasActiveMask != hasActiveMask;
 
   // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
@@ -329,6 +336,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   }
   cached->backgroundRgba = style.background_rgba;
   cached->backgroundWideColor = style.background_wide_color;
+  cached->backgroundGradient = style.background_gradient;
   cached->borderWidth = borderWidth;
   cached->borderRgba = style.border_rgba;
   cached->clipsChildren = style.clips_children;
@@ -388,7 +396,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
       objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
-    outline.name = ((style.clips_children || hasActiveMask) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
+    outline.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
   };
   if (hasShape && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f) {
     ensure_outline();

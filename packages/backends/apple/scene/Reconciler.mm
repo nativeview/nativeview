@@ -382,7 +382,6 @@ struct NvAppleAdapter {
 
   void update(Handle &h, const NodeData &n) {
     NodeView v = apple::node_view(n);
-    if (tables != nullptr) apple::read_extra_visual_fields(*tables, n.index, v.style);
     resolve_style_resources(v, n.paragraph ? &*n.paragraph : nullptr);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
@@ -415,7 +414,6 @@ struct NvAppleAdapter {
     root.wantsLayer = YES;
 #endif
     NodeView v = nv::apple::node_view(n);
-    if (tables != nullptr) apple::read_extra_visual_fields(*tables, n.index, v.style);
     resolve_style_resources(v);
     nv::apple::apply_common_layer_style(root.layer, v.style, root.bounds.size);
   }

@@ -17,6 +17,7 @@
   CGSize clipBox;
   std::vector<uint8_t> borderShapeBytes;
   bool borderShapeClips;
+  float borderShapeInset;
   CGSize borderShapeBox;
   CGPoint fadeOffset;
   CGSize fadeViewport;
@@ -151,7 +152,8 @@ void nv_reconcile_layer_mask(CALayer *layer, NvLayerMaskState *state) {
     state->borderShapeMaskLayer.frame =
         CGRectMake(state->fadeOffset.x, state->fadeOffset.y, state->borderShapeBox.width, state->borderShapeBox.height);
     CGPathRef p = create_box_shape_path(
-        state->borderShapeBytes, CGRectMake(0.0, 0.0, state->borderShapeBox.width, state->borderShapeBox.height), 0.0f);
+        state->borderShapeBytes, CGRectMake(0.0, 0.0, state->borderShapeBox.width, state->borderShapeBox.height),
+        state->borderShapeInset);
     state->borderShapeMaskLayer.path = p;
     if (p != nullptr) CGPathRelease(p);
     push_mask(state->borderShapeMaskLayer);
@@ -187,13 +189,15 @@ void apply_clip_path_mask(CALayer *layer, const std::optional<nv::host::ClipShap
   nv_reconcile_layer_mask(layer, state);
 }
 
-void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children, CGSize box) {
+void apply_box_shape_mask(CALayer *layer, std::span<const uint8_t> bytes, bool clips_children, float border_width,
+                          CGSize box) {
   if (layer == nil) return;
   const bool active = !bytes.empty();
   NvLayerMaskState *state = nv_mask_state(layer, active);
   if (state == nil) return;
   state->borderShapeBytes.assign(bytes.begin(), bytes.end());
   state->borderShapeClips = active && clips_children;
+  state->borderShapeInset = std::isfinite(border_width) ? std::max(0.0f, border_width) : 0.0f;
   state->borderShapeBox = box;
   nv_reconcile_layer_mask(layer, state);
 }
