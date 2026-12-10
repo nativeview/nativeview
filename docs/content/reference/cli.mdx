@@ -133,6 +133,27 @@ cargo nv build packages/modules/app-scene/example -t android --shell compose
 cargo nv build packages/modules/app-scene/example -t web
 ```
 
+### Declarative Splash Screen (`[app.splash]` in `nativeview.toml`)
+
+When `nativeview.toml` declares an `[app.splash]` section, `cargo nv build` validates the configuration and generates native OS launch screen artifacts automatically (see the [Splash Screen module docs](/modules/splash) for runtime hold and handoff APIs):
+
+```toml
+[app.splash]
+background = "#1D42FF"          # required #RRGGBB light/default background
+dark_background = "#1128A8"     # optional #RRGGBB dark-mode background (defaults to background)
+image = "assets/logo.svg"       # optional relative .svg or .png artwork (light/default)
+dark_image = "assets/dark.svg"  # optional relative .svg or .png artwork (dark appearance)
+image_width = 120               # logical width in dp/pt/px (24..=512, default 120)
+hold = "first-frame"            # "first-frame" (default) or "manual"
+```
+
+| Target | Generated Artifacts |
+| :--- | :--- |
+| **iOS (`-t ios`, `-t ios-sim`)** | Compiles `Assets.xcassets` (`NvSplashBackground` color set + `@1x`/`@2x`/`@3x` `NvSplashImage`) via `xcrun actool` into `Assets.car` and emits `UILaunchScreen` + `NvSplash*` keys in `Info.plist`. |
+| **Android (`-t android`)** | Emits `Theme.NvSplash`, `values`/`values-night` colors, `values-v31/styles.xml`, `drawable/nv_splash_layer.xml`, `nv.splash.*` `<meta-data>`, and `mdpi`–`xxxhdpi` adaptive splash PNGs packaged with `aapt2` (View shell) or Gradle/AGP (Compose shell). |
+| **Web (`-t web`)** | Stages splash images under `assets/`, emits `manifest.webmanifest` (`background_color` and `theme_color`) with `<link rel="manifest">`, and injects `#nv-splash` (`data-nv-splash-hold`) + `#nv-splash-style` into `index.html`. |
+| **macOS (`-t macos`)** | Rasterizes `@1x`/`@2x` PNGs (`NvSplashImage`, optional `NvSplashImageDark`) into `Contents/Resources/` and writes `NvSplash*` keys into `Contents/Info.plist`. |
+
 ## `cargo nv run`
 
 Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `xcrun devicectl device install app` + `process launch` on `--target ios`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.

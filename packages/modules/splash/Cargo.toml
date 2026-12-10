@@ -78,8 +78,10 @@ nativeview-view = { workspace = true, optional = true }
 nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
+nativeview-motion = { workspace = true, features = ["style", "view"] }
 nativeview-reactive = { workspace = true }
 nativeview-splash = { path = ".", features = ["view"] }
+nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-view = { workspace = true }

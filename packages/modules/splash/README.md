@@ -10,54 +10,64 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs/modules/splash) · [API Reference](https://docs.rs/nativeview-splash) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/splash)
 
-Native OS launch screen hold, geometry metrics, and handoff transitions.
+Native OS launch screen configuration, hold/dismissal control, live icon geometry metrics,
+and reactive handoff transitions for Native View Engine.
 
-Declare your splash background and artwork in `nativeview.toml` under `[app.splash]`, hold
-dismissal until initialization completes, inspect the OS icon bounding rectangle via
-[`SplashMetrics`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashMetrics), and dismiss with a native fade, scale-and-fade, or in-app `SplashHandoff`.
+Declare a static launch screen once under `[app.splash]` in `nativeview.toml` so `cargo nv build`
+generates the matching OS assets across iOS, Android, Web, and macOS. At runtime, hold the
+launch screen until your app is ready, read the live OS icon bounds via [`SplashMetrics`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashMetrics), and
+either dismiss with a native [`SplashExit`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashExit) (`Instant`, `Fade`, or `ScaleFade`) or hand off to
+an in-app reactive view via `SplashHandoff` (`feature = "view"`).
 
-# Quickstart
+## Quickstart
 
 ```rust
 use std::sync::Arc;
-use nativeview_splash::{
-    MemorySplash, SplashError, SplashExit, SplashHandle, SplashMetrics, SplashState,
-};
+use nativeview_splash::{MemorySplash, SplashExit, SplashHandle, SplashState};
 
-fn main() -> Result<(), SplashError> {
-    let backend = Arc::new(MemorySplash::with_metrics(SplashMetrics {
-        visible: true,
-        has_icon_rect: true,
-        icon_x: 150.0,
-        icon_y: 366.0,
-        icon_width: 112.0,
-        icon_height: 112.0,
-        viewport_width: 412.0,
-        viewport_height: 844.0,
-    }));
-    let splash = SplashHandle::new(backend);
+let mem = Arc::new(MemorySplash::new());
+let splash = SplashHandle::new(mem.clone());
 
-    splash.prevent_auto_hide()?;
-    assert_eq!(splash.state()?, SplashState::Visible);
-    assert!(splash.metrics()?.has_icon_rect);
+splash.prevent_auto_hide()?;
+assert_eq!(splash.state()?, SplashState::Visible);
 
-    splash.hide(SplashExit::scale_fade(240, 1.08))?;
-    assert_eq!(splash.state()?, SplashState::Hidden);
-    Ok(())
-}
+splash.hide(SplashExit::fade(240))?;
+assert_eq!(splash.state()?, SplashState::Hidden);
+assert_eq!(mem.last_exit(), Some(SplashExit::fade(240)));
 ```
 
-# Platforms & Features
+Inside `nativeview-view` components (`features = ["view"]`), use `SplashHandoff::fade`,
+`SplashHandoff::scale_fade`, or `SplashHandoff::new` to coordinate readiness and post-paint
+dismissal, or call `use_splash` for imperative control.
 
-- **Platforms**: iOS (UIKit), macOS (AppKit), Android (API 31+ `SplashScreen` & API 24–30
-  overlay, zero AndroidX), Web (`#nv-splash` + Web Animations API), Skia desktop
-  (`SkiaSplashHost` + `SkiaSplashPaintLayer`), Linux (GTK4 / Qt 6), Windows (`WS_EX_LAYERED`),
-  Dart/Flutter (`NvSplashOverlay`), and headless tests ([`MemorySplash`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=MemorySplash)).
-- **Features**: `spec` (default core types & [`MemorySplash`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=MemorySplash)), `view` (`SplashHandoff`,
-  `use_splash`, `provide_splash`), and `native` (opt-in OS host leaf integration).
+## Supported Platforms
 
-See `packages/modules/splash/docs/index.mdx` for configuration, reactive handoff recipes,
-platform setup, and troubleshooting, and `packages/modules/splash/example/` for a runnable demo.
+| Platform | Launch Screen & Runtime Host |
+| :--- | :--- |
+| **iOS** | `UILaunchScreen` + `Assets.car` + UIKit `UIWindow` overlay |
+| **Android** | `Theme.NvSplash` + API 31+ `android.window.SplashScreen` / API 24–30 `SplashLegacyOverlay` |
+| **Web / PWA** | `#nv-splash` + `manifest.webmanifest` + `nativeview-splash-web` (`WebSplash`) |
+| **macOS** | `Info.plist` + `@1x`/`@2x` PNGs + AppKit `NSView` overlay |
+| **Skia Desktop** | `nativeview-splash-skia` (`SkiaSplashHost` + `SkiaSplashPaintLayer`) |
+| **Linux (GTK4 / Qt 6)** | `GtkOverlay` / `QWidget` + `QPropertyAnimation` |
+| **Windows** | Win32 `WS_EX_LAYERED` + `AlphaBlend` overlay with per-monitor DPI |
+| **Dart & Flutter** | `DartSplashHost` + `NvSplashOverlay` |
+| **Headless / Tests** | [`MemorySplash`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=MemorySplash) |
+
+## Feature Flags
+
+- `spec` *(default)*: [`SplashState`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashState), [`SplashExit`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashExit), [`SplashExitKind`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashExitKind), [`SplashMetrics`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashMetrics),
+  [`SplashError`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashError), [`SplashHandle`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashHandle), [`SplashBackend`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashBackend), [`SplashRules`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SplashRules), [`SPLASH_POLICY`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=SPLASH_POLICY), and
+  [`MemorySplash`](https://docs.rs/nativeview-splash/latest/nativeview_splash/?search=MemorySplash).
+- `view`: `SplashHandoff`, `use_splash`, `try_use_splash`, `provide_splash`, and
+  `provide_splash_backend`.
+- `native`: Native OS host core integration.
+
+## Documentation
+
+Full guides covering `[app.splash]` configuration, `SplashHandoff`, `nativeview-motion`
+shared-element handoff, headless testing, and platform details live in
+[`packages/modules/splash/docs/`](https://nativeview.org/docs/modules/splash).
 
 ## License
 

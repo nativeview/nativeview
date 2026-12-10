@@ -1,3 +1,4 @@
 camera = { title = "Camera" }
 media-picker = { title = "Media Picker" }
 notifications = { title = "Notifications" }
+splash = { title = "Splash Screen" }
