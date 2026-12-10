@@ -1,0 +1,248 @@
+---
+title: "Color Picker (nativeview-color-picker)"
+description: "Native color picker node table (nv.color_picker), packed RGBA8888 color representation, alpha support, hex codec, and layout measure hook across Web, Apple, Android, Windows, Linux, Qt, Flutter, and Skia."
+order: 0
+---
+
+# Color Picker (`nativeview-color-picker`)
+
+`nativeview-color-picker` defines the semantic `ColorPicker` (`nv.color_picker`) node table, the `ColorPickerEvent` (`Change` and `Commit`) event ABI, stack-allocated hex color formatting and parsing, shared light/dark geometry defaults (`policy::COLOR_PICKER_POLICY`), and an opt-in intrinsic layout hook (`ColorPickerMeasureHook`).
+
+Use `nativeview-color-picker` when you want a platform-native color swatch and picker dialog backed by `NodeStore`, or when building a custom composite color control that keeps `nv.color_picker` semantics while rendering its own child nodes. For higher-level `view!` apps, `nativeview-components` exposes `NativeColorPicker` on top of this table.
+
+## Quickstart
+
+Add `nativeview-color-picker` (and `nativeview-store`) to `Cargo.toml`, write a `ColorPickerValue` row to a `NodeStore` node, and format or parse its hex representation:
+
+```rust
+use nativeview_color_picker::{ColorPicker, ColorPickerValue, format_hex_rgb, parse_hex_color};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    ColorPickerValue {
+        value: Rgba::rgb(0x25, 0x63, 0xEB),
+        supports_alpha: false,
+        disabled: false,
+        label: "Accent color".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<ColorPicker>(node).expect("color picker row");
+    let mut buf = [0u8; 7];
+    assert_eq!(format_hex_rgb(row.value(), &mut buf), "#2563eb");
+    assert_eq!(parse_hex_color("#2563EB"), Some(Rgba::rgb(0x25, 0x63, 0xEB)));
+}
+```
+
+## Installation and Features
+
+```toml
+[dependencies]
+nativeview-color-picker = { version = "0.1", features = ["layout"] }
+nativeview-store = "0.1"
+```
+
+| Feature / Crate | Purpose |
+| :--- | :--- |
+| `nativeview-color-picker` (default) | `ColorPicker` table, `ColorPickerEvent`, `ColorPickerEventBufExt`, hex/HSV helpers, and `policy::COLOR_PICKER_POLICY`. |
+| `layout` feature | Enables `ColorPickerMeasureHook` (`LeafMeasureHook`) for `LaidOutScene` intrinsic `44x32` swatch sizing. |
+| `nativeview-color-picker-web` | Registers `ColorPickerWebSystem` on `WebTableRegistry` for DOM/SSR/WASM `<input type="color">`. |
+| `nativeview-color-picker-skia` | Registers `ColorPickerSkiaSystem` on `SkiaTableRegistry` for Skia swatch painting and key/pointer hue stepping. |
+
+## Using in `view!` with `NativeColorPicker`
+
+In `view!` applications using `nativeview-components`, mount `NativeColorPicker` with reactive signals for live updates (`on_change`) and final confirmation (`on_commit`):
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_components::{NativeColorPicker, Text};
+use nativeview_view::{view, FlexAlign, FlexWrap, Node, TypedStyle};
+
+let color = use_signal(|| ColorRgba::rgb(0x25, 0x63, 0xEB));
+let commits = use_signal(|| 0u32);
+
+view! {
+    Node(
+        style: TypedStyle::new()
+            .flex_row()
+            .flex_wrap(FlexWrap::Wrap)
+            .align_items(FlexAlign::Center)
+            .gap(10.0),
+    ) {
+        NativeColorPicker(
+            value: color,
+            accessibility_label: move || Some("Accent color".to_owned()),
+            on_change: move |c: ColorRgba| color.set(c),
+            on_commit: move |c: ColorRgba| {
+                color.set(c);
+                commits.set(commits.peek().saturating_add(1));
+            },
+            nv_style: TypedStyle::new().flex_shrink(0.0),
+        )
+    }
+}
+```
+
+Register the corresponding platform adapter during host startup (for example `nativeview_color_picker_web::register(registry)` on Web/WASM or `nativeview_color_picker_skia::register(skia.table_registry_mut())` on Skia).
+
+## Color Representation, Alpha, and Hex Codec
+
+`ColorPicker::value` stores colors as packed little-endian RGBA8888 `Rgba` words (`r | (g << 8) | (b << 16) | (a << 24)`).
+
+- When `supports_alpha` is `false` (default), hosts and `normalize_color_alpha` force alpha to `0xFF` (opaque).
+- When `supports_alpha` is `true`, alpha is preserved in the node row and in `ColorPickerEvent` payloads (`encode_color_payload` / `decode_color_payload`).
+- `format_hex_rgb` (`#rrggbb`) and `format_hex_rgba` (`#rrggbbaa`) format directly into stack buffers with zero heap allocations.
+- `parse_hex_color` parses `#rgb`, `#rgba`, `#rrggbb`, and `#rrggbbaa` (case-insensitive, trimming surrounding whitespace).
+- `hsv_to_rgba` and `nudge_color_hue` convert HSV colors and shift hue in degrees (seeding a visible chromatic swatch when nudging black, gray, or white).
+
+```rust
+use nativeview_color_picker::{
+    decode_color_payload, encode_color_payload, format_hex_rgb, format_hex_rgba,
+    normalize_color_alpha, nudge_color_hue, parse_hex_color,
+};
+use nativeview_store::Rgba;
+
+fn main() {
+    let translucent = Rgba::new(0x0A, 0xBC, 0xEF, 0x80);
+
+    // Alpha normalization and payload round-trip
+    assert_eq!(normalize_color_alpha(translucent, false), Rgba::rgb(0x0A, 0xBC, 0xEF));
+    assert_eq!(normalize_color_alpha(translucent, true), translucent);
+    assert_eq!(decode_color_payload(encode_color_payload(translucent, true)), translucent);
+
+    // Stack-allocated hex formatting and parsing
+    let mut rgb = [0u8; 7];
+    let mut rgba = [0u8; 9];
+    assert_eq!(format_hex_rgb(translucent, &mut rgb), "#0abcef");
+    assert_eq!(format_hex_rgba(translucent, &mut rgba), "#0abcef80");
+    assert_eq!(parse_hex_color(" #0ABCEF80 "), Some(translucent));
+    assert_eq!(parse_hex_color("#f0a"), Some(Rgba::rgb(0xFF, 0x00, 0xAA)));
+    assert_eq!(parse_hex_color("not-a-color"), None);
+
+    // Hue stepping (preserving alpha when supports_alpha is true)
+    let shifted = nudge_color_hue(Rgba::new(0xFF, 0x00, 0x00, 0x80), 120.0, true);
+    assert_eq!(shifted, Rgba::new(0x00, 0xFF, 0x00, 0x80));
+}
+```
+
+## Handling `Change` and `Commit` Events
+
+`ColorPickerEvent` separates continuous edits from final confirmation:
+
+- `ColorPickerEvent::Change`: emitted while the user drags a color wheel, slider, or native picker (`input` on Web, live `NSColorPanel` updates on macOS, slider drags on Android/Compose/Flutter).
+- `ColorPickerEvent::Commit`: emitted when the user finishes picking (`change` on Web, `NSColorWell` deactivation on macOS, dialog confirmation on Android/Compose/Windows/Qt/Flutter).
+
+Use `ColorPickerEventBufExt` to enqueue events in tests or custom hosts, and `color_picker_event` to decode them from a `ValidatedEvent`:
+
+```rust
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nativeview_color_picker::{ColorPickerEvent, ColorPickerEventBufExt, color_picker_event};
+use nativeview_store::Rgba;
+
+fn main() {
+    let node = NodeId::from_raw(1).expect("non-zero node id");
+    let preview = Rgba::new(0x10, 0xB9, 0x81, 0xC0);
+    let final_color = Rgba::rgb(0x10, 0xB9, 0x81);
+
+    let mut batch = EventBatchBuf::new();
+    batch.push_color_picker_change(SurfaceId::ROOT, node, TimestampUs(100), preview);
+    batch.push_color_picker_commit(SurfaceId::ROOT, node, TimestampUs(250), final_color);
+
+    let validated = batch.as_validated();
+    for i in 0..validated.len() {
+        let ev = validated.get(i).expect("event in range");
+        if let Some((kind, color)) = color_picker_event(&ev) {
+            match kind {
+                ColorPickerEvent::Change => assert_eq!(color, preview),
+                ColorPickerEvent::Commit => assert_eq!(color, final_color),
+            }
+        }
+    }
+}
+```
+
+## Intrinsic Layout and Policy (`feature = "layout"`)
+
+Enable the `layout` feature and register `ColorPickerMeasureHook` on `LaidOutScene` so standalone `ColorPicker` nodes measure to the shared `44x32` logical-pixel default from `policy::COLOR_PICKER_POLICY` without explicit `width` or `height`:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_color_picker::policy::{color_picker_default_height, color_picker_default_width};
+use nativeview_color_picker::{ColorPicker, ColorPickerMeasureHook};
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Rgba};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let picker = {
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(320.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        tx.edit::<ColorPicker>(node).value(Rgba::rgb(0x25, 0x63, 0xEB));
+        tx.commit_into(&mut changes);
+        node
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 });
+    scene.register_measure_hook(ColorPicker::slot(), Arc::new(ColorPickerMeasureHook));
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(picker).expect("measured layout");
+    assert_eq!(rect.width, color_picker_default_width());
+    assert_eq!(rect.height, color_picker_default_height());
+}
+```
+
+`ColorPickerMeasureHook` subtracts explicit `Layout` padding and `Visual` border width so standalone controls do not double-pad, clamps width to definite available space, and returns `None` whenever the node owns visual children (ignoring `Display::None` children) so composite controls size to their child subtree.
+
+## Supported Platforms
+
+| Platform / Host | Native Control | Alpha Support | Notes |
+| :--- | :--- | :--- | :--- |
+| **Web (DOM / SSR / WASM)** | `<input type="color">` (`ColorPickerWebSystem`) | Preserves existing alpha; browser UI edits RGB only | Controlled microtask/change snapback on `wasm32`; `@layer nv-base` CSS below `TypedStyle`; composite children render as `role="group"`. |
+| **macOS (AppKit)** | `NSColorWell` + `NSColorPanel` | Full (`NSColorPanel.showsAlpha`) | Syncs `showsAlpha` per well on activation; flushes `Commit` on deactivation. |
+| **iOS (UIKit)** | `UIColorWell` | Full (`supportsAlpha`) | Preserves custom VoiceOver `accessibilityLabel`; anchored inside container so flex stretch keeps swatch size. |
+| **SwiftUI** | `ColorPicker` (`NvColorPickerDisplayView`) | Full (`supportsOpacity`) | Native `ColorPicker` on macOS, iOS, and visionOS; rounded swatch fallback on other Apple targets. |
+| **Android (Views)** | Swatch `Button` + `AlertDialog` | Full (RGB + A sliders & checkerboard) | Zero-AndroidX; defers to `FrameLayout` when visual children are present. |
+| **Android (Compose)** | Material 3 swatch + `AlertDialog` | Full (preset swatches + RGB/A `Slider`s) | Uses `ColorPicker` table state and light/dark policy defaults. |
+| **Windows (Win32 / D2D)** | Owner-drawn `WC_BUTTONW` + `ChooseColorW` | Preserves existing alpha; `ChooseColorW` edits RGB only | Paints swatch + checkerboard in `WM_DRAWITEM` with DPI font scaling. |
+| **Linux (GTK4)** | `GtkColorDialogButton` (GTK >= 4.10) / `GtkColorButton` | Full (`with-alpha`) | Defers to `GtkFixed` container when visual children are present. |
+| **Qt (Widgets / Quick)** | `QPushButton` + `QColorDialog` / `ColorPickerQuickItem` | Full (`QColorDialog::ShowAlphaChannel`) | Quick paints swatch + checkerboard via `QQuickPaintedItem`. |
+| **Flutter / Dart** | `NvTableOverlay` swatch + Material `AlertDialog` | Full (preset swatches + RGB/A `Slider`s) | Emits `Change` on slider edits and `Commit` on dialog confirmation. |
+| **Skia** | `ColorPickerSkiaSystem` rounded swatch | Full (checkerboard underlay when `alpha < 255`) | Draws monospace hex readout when width `>= 100px`; keyboard/pointer hue stepping helpers. |
+| **Headless / Tests** | `NodeStore` + `EventBatchBuf` + `ColorPickerMeasureHook` | Full | Deterministic and allocation-free on steady-state reads and hex codecs. |
+
+## Testing and Troubleshooting
+
+### Headless Testing
+
+Because `ColorPicker` is a plain `NodeStore` table and `ColorPickerEvent` uses `EventBatchBuf`, you can test state updates, alpha normalization, layout measurement, and event handling without launching a window or browser. Pair `ColorPickerValue::write` with `ColorPickerEventBufExt::push_color_picker_change` / `push_color_picker_commit` and assert on `store.try_row::<ColorPicker>(node)`.
+
+### Common Issues
+
+<Callout type="note" title="Web and Win32 dialogs edit RGB only">
+  HTML <code>&lt;input type="color"&gt;</code> and Win32 <code>ChooseColorW</code> do not expose an opacity slider. When <code>supports_alpha</code> is <code>true</code>, both adapters preserve the node's current alpha channel across RGB edits. If users must adjust opacity directly on Web or Win32, pair the picker with an opacity slider or build a composite child control.
+</Callout>
+
+- **Standalone picker renders at `0x0`**: Enable `features = ["layout"]` and register `ColorPickerMeasureHook` on `LaidOutScene`, or set explicit `Layout` `width` and `height`.
+- **Native control disappears when children are added**: Adding any visible child (anything not `Display::None`) switches the node to composite mode across Web, Skia, Apple, Android, GTK, Qt, and Windows so your custom child subtree owns rendering and sizing.
+- **Controlled Web picker snaps back during drag**: `ColorPickerWebSystem` intentionally snaps `<input type="color">` back to the Rust-committed value if your `on_change` handler does not update `ColorPicker::value`. If you only listen to `Commit`, the browser dialog tracks live edits until `change` fires.
+- **Disabled state precedence**: A picker is effectively disabled if either `ColorPicker::disabled` or core `Interaction::disabled` is `true`.

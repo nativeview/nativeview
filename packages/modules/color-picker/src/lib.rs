@@ -1,12 +1,41 @@
-//! Semantic native color picker schema (`nv.color_picker`), hex color codec, and
-//! [`ColorPickerEvent`] ABI for [Native View Engine](https://docs.rs/nativeview).
+//! Semantic native color picker primitive (`nv.color_picker`), packed RGBA8888 hex codec,
+//! [`ColorPickerEvent`] ABI, shared policy, and optional layout hook for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! `nativeview-color-picker` is a pure-spec capability module with zero backend or UI-kit
-//! dependencies. It defines the [`ColorPicker`] word table (`#[derive(NvTable)]`),
-//! [`ColorPickerEvent`] (`Change`, `Commit`), [`ColorPickerEventBufExt`],
-//! [`policy::COLOR_PICKER_POLICY`], and opt-in `ColorPickerMeasureHook` (`feature = "layout"`).
+//! Write a [`ColorPickerValue`] row to any [`nativeview_store::NodeStore`] node to render a
+//! platform-native color swatch and picker dialog across Web (`<input type="color">`), macOS
+//! (`NSColorWell`), iOS (`UIColorWell`), SwiftUI, Android Views & Compose, Windows (`ChooseColorW`),
+//! Linux GTK4, Qt, Flutter, and Skia. Enable `feature = "layout"` for `ColorPickerMeasureHook`.
+//!
+//! # Quickstart
+//!
+//! ```rust
+//! use nativeview_color_picker::{ColorPicker, ColorPickerValue, format_hex_rgb, parse_hex_color};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let node = tx.create();
+//! tx.set_children(NodeId::ROOT, &[node]);
+//! ColorPickerValue {
+//!     value: Rgba::rgb(0x25, 0x63, 0xEB),
+//!     supports_alpha: false,
+//!     disabled: false,
+//!     label: "Accent color".to_owned(),
+//!     tint: None,
+//! }
+//! .write(&mut tx, node);
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let row = store.try_row::<ColorPicker>(node).expect("color picker row");
+//! let mut buf = [0u8; 7];
+//! assert_eq!(format_hex_rgb(row.value(), &mut buf), "#2563eb");
+//! assert_eq!(parse_hex_color("#2563EB"), Some(Rgba::rgb(0x25, 0x63, 0xEB)));
+//! ```
+//!
+//! See `docs/index.mdx` for full guides on alpha handling, `Change` vs. `Commit` events,
+//! `ColorPickerMeasureHook`, and platform behavior.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
@@ -115,6 +144,12 @@ impl ColorPickerEventBufExt for EventBatchBuf {
 const _: () = assert!(ColorPicker::DESC.key.0 == Key64::of("nv.color_picker").0);
 const _: () = assert!(ColorPicker::DESC.fields.len() == 5);
 const _: () = assert!(core::mem::size_of::<ColorPickerEvent>() == 1);
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+}
 
 #[cfg(test)]
 mod tests {
