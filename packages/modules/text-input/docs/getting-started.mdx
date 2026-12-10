@@ -1,0 +1,185 @@
+---
+title: "Getting Started & Fields"
+description: "Add nativeview-text-input, wire reactive TextInput components in view!, enforce password and multiline rules, and configure keyboard, autofill, validation, and accessibility."
+order: 1
+---
+
+# Getting Started & Fields
+
+## Installation
+
+Add `nativeview-text-input` to your `Cargo.toml` when working directly with the `TextInput` table, hints, selection, or spans. Most UI apps also depend on `nativeview-ui` (or the `nativeview` umbrella crate) for the reactive `TextInput` component.
+
+```toml
+[dependencies]
+nativeview-text-input = "0.1"
+```
+
+## Using `TextInput` in `view!`
+
+In reactive application code, bind `nativeview_ui::TextInput` to signals inside `view!` and style it with `TypedStyle`. Bump `value_gen` whenever you programmatically reset or overwrite the field so native hosts synchronize even if the new string matches the previous committed value.
+
+```rust,ignore
+use nativeview_style::TypedStyle;
+use nativeview_text_input::{AutofillHint, InputKind, InputMode};
+use nativeview_ui::{use_theme, Text, TextInput};
+use nativeview_view::{component, view, LocalSignal, View};
+
+#[component]
+pub fn LoginEmailField() -> impl View {
+    let email = LocalSignal::new(String::new());
+    let value_gen = LocalSignal::new(0u32);
+    let submitted = LocalSignal::new(String::new());
+
+    view! {
+        TextInput(
+            test_id: "login-email",
+            accessibility_label: "Work email address",
+            value: move || email.get(),
+            value_gen: move || value_gen.get(),
+            placeholder: "you@company.com",
+            input_kind: InputKind::Email,
+            input_mode: InputMode::Email,
+            autocomplete: Some(AutofillHint::Email),
+            nv_style: move || {
+                let t = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .height_px(44.0)
+                    .padding_xy(12.0, 10.0)
+                    .radius(8.0)
+                    .font_size(15.0)
+                    .bg(t.surface.raised)
+                    .color(t.text.primary)
+                    .border(1.5, t.border.default)
+            },
+            on_change: move |next: String| email.set(next),
+            on_submit: move |value: String| submitted.set(value),
+        )
+        Text(move || format!("Submitted: {}", submitted.get()))
+    }
+}
+```
+
+## Password & Multiline Rules
+
+Two canonical predicates keep security and layout behavior identical across every backend:
+
+- **`is_password_input(row)`** returns `true` when `row.secure()` is `true` **or** `row.input_kind() == InputKind::Password`.
+- **`effective_multiline(row)`** returns `true` only when `row.multiline()` is `true` **and** `!is_password_input(row)`.
+
+Password fields never degrade to plaintext multiline editors, reject pasted newlines on native leaves, and suppress inline `TextInputSpans`.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{effective_multiline, is_password_input, InputKind, TextInput};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let notes = tx.create();
+    let secret = tx.create();
+    tx.set_children(NodeId::ROOT, &[notes, secret]);
+
+    tx.edit::<TextInput>(notes).multiline(true);
+    tx.edit::<TextInput>(secret)
+        .multiline(true)
+        .input_kind(InputKind::Password);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let notes_row = store.try_row::<TextInput>(notes).expect("notes row");
+    let secret_row = store.try_row::<TextInput>(secret).expect("secret row");
+
+    assert!(!is_password_input(notes_row));
+    assert!(effective_multiline(notes_row));
+
+    assert!(is_password_input(secret_row));
+    assert!(!effective_multiline(secret_row));
+}
+```
+
+## Keyboard & Autofill Hints
+
+`InputKind`, `InputMode`, and `AutofillHint` are compact `#[repr(u8)]` enums with zero-allocation mappings to HTML5, Apple, and Android identifiers.
+
+| Type | Variants | Native Targets |
+| --- | --- | --- |
+| `InputKind` | `Text`, `Email`, `Password`, `Tel`, `Url`, `Number`, `Search`, `Date`, `Time`, `Hidden` | HTML `<input type>`, native masking/purpose |
+| `InputMode` | `Text`, `Email`, `Tel`, `Url`, `Numeric`, `Decimal`, `Search` | HTML `inputmode`, Apple `UIKeyboardType`, Android `InputType` |
+| `AutofillHint` | `Off`, `Name`, `GivenName`, `FamilyName`, `Email`, `Username`, `CurrentPassword`, `NewPassword`, `OneTimeCode`, `Tel`, `StreetAddress`, `PostalCode`, `Country`, `CcNumber`, `CcExp`, `CcCsc` | HTML `autocomplete`, Apple `UITextContentType`, Android `View.AUTOFILL_HINT_*` |
+
+```rust
+use nativeview_text_input::{AutofillHint, InputKind, InputMode};
+
+fn main() {
+    // SMS / authenticator one-time code field
+    let otp = AutofillHint::OneTimeCode;
+    assert_eq!(otp.whatwg_token(), "one-time-code");
+    assert_eq!(otp.as_apple_content_type(), Some("oneTimeCode"));
+    assert_eq!(otp.as_android_autofill_hint(), Some("smsOTPCode"));
+
+    // Decimal keypad for currency/quantity input
+    let mode = InputMode::Decimal;
+    assert_eq!(mode.whatwg_token(), "decimal");
+    assert_eq!(mode.as_apple_keyboard_type(), "decimalPad");
+    assert_eq!(
+        mode.as_android_input_type(),
+        "TYPE_CLASS_NUMBER|TYPE_NUMBER_FLAG_DECIMAL"
+    );
+
+    // Case-insensitive token parsing for deserialized configs
+    assert_eq!(InputKind::parse("EMAIL"), Some(InputKind::Email));
+    assert_eq!(
+        AutofillHint::from_whatwg_token("current-password"),
+        Some(AutofillHint::CurrentPassword)
+    );
+    assert_eq!(AutofillHint::Off.as_apple_content_type(), None);
+}
+```
+
+## Validation, Read-Only & Controlled Resets
+
+`TextInput` stores `required`, `read_only`, `min_length`, `max_length`, `pattern`, and `value_gen` directly in the table row:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{InputKind, TextInput};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<TextInput>(node)
+        .value("NV-2026")
+        .placeholder("Order code")
+        .pattern(r"^NV-[0-9]{4}$")
+        .required(true)
+        .min_length(Some(7))
+        .max_length(Some(12))
+        .read_only(false)
+        .input_kind(InputKind::Text)
+        .value_gen(1);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TextInput>(node).expect("row");
+    assert_eq!(row.min_length(), Some(7));
+    assert_eq!(row.max_length(), Some(12));
+    assert_eq!(row.pattern(), r"^NV-[0-9]{4}$");
+    assert!(row.required());
+    assert_eq!(row.value_gen(), 1);
+}
+```
+
+<Callout kind="warning" title="When to Bump value_gen">
+Leave `value_gen` at `0` (or unchanged) during normal typing so the host keeps the user's cursor and IME composition intact. Increment `value_gen` only when your app explicitly replaces or resets the text (for example, clicking a "Clear" button or rejecting invalid input in a controlled handler).
+</Callout>
+
+## Accessibility
+
+Always pair `TextInput` with a descriptive `accessibility_label` in `view!` (or a sibling `Semantics` row in `NodeStore`) rather than relying on `placeholder` alone:
+
+- **Web**: renders semantic `<input>` / `<textarea>` with `readonly`, `required`, and `aria-label` from the accessibility layer.
+- **Apple / SwiftUI**: forwards `accessibilityLabel` and `accessibilityHelp` to the underlying `NSTextField`/`UITextField`.
+- **GTK4**: maps `InputKind::Search` to `GTK_ACCESSIBLE_ROLE_SEARCH_BOX` and other inputs to `GTK_ACCESSIBLE_ROLE_TEXT_BOX`.
+- **Skia**: exposes text editing operations through `A11yEditOp` on `TextInputSkiaSystem`.

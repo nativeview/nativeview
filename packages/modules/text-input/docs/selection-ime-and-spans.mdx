@@ -1,0 +1,183 @@
+---
+title: "Selection, IME & Spans"
+description: "Track and command UTF-8 text selection, convert UTF-16 host offsets safely around emoji, handle IME composition events, and apply inline TextInputSpans."
+order: 2
+---
+
+# Selection, IME & Spans
+
+## Directional Selection & Programmatic Caret Control
+
+`TextSelection` represents a directional range in **UTF-8 byte offsets**:
+
+- `anchor`: fixed end where the selection started.
+- `focus`: active caret end (can be before `anchor` for right-to-left drag selections).
+
+To command a native host to move the caret or highlight a range, write `selection_start`, `selection_end`, and increment `selection_gen` to a new non-zero value. Hosts apply the selection after any `value`/`value_gen` sync.
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{TextInput, TextInputEvent, TextSelection};
+
+fn main() {
+    let text = "hello world";
+    let sel = TextSelection::new(11, 6).clamp(text);
+    assert!(!sel.is_collapsed());
+    assert_eq!(sel.caret(), 6);
+    assert_eq!(sel.ordered(), (6, 11));
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<TextInput>(node)
+        .value(text)
+        .selection_start(sel.anchor)
+        .selection_end(sel.focus)
+        .selection_gen(1)
+        .listen(TextInputEvent::SelectionChange);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TextInput>(node).expect("row");
+    assert_eq!((row.selection_start(), row.selection_end()), (11, 6));
+    assert_eq!(row.selection_gen(), 1);
+}
+```
+
+### UTF-8 ↔ UTF-16 Offset Conversion
+
+DOM, Apple (`NSString`/`NSRange`), Android (`CharSequence`), Windows (`wchar_t`), Qt (`QString`), and Dart (`String`) index text in UTF-16 code units. Use `utf8_byte_to_utf16_offset` and `utf16_offset_to_utf8_byte` to translate offsets without allocating; both clamp out-of-range and mid-surrogate-pair offsets down to valid UTF-8 scalar boundaries.
+
+```rust
+use nativeview_text_input::{utf16_offset_to_utf8_byte, utf8_byte_to_utf16_offset};
+
+fn main() {
+    // 'a' (1B, 1 u16), '🚀' (4B, 2 u16), '你' (3B, 1 u16), 'b' (1B, 1 u16)
+    let text = "a🚀你b";
+
+    assert_eq!(utf8_byte_to_utf16_offset(text, 5), 3); // start of '你'
+    assert_eq!(utf8_byte_to_utf16_offset(text, 2), 1); // mid-emoji clamps down
+
+    assert_eq!(utf16_offset_to_utf8_byte(text, 3), 5); // start of '你'
+    assert_eq!(utf16_offset_to_utf8_byte(text, 2), 1); // mid-surrogate clamps down
+    assert_eq!(utf16_offset_to_utf8_byte(text, 99), text.len());
+}
+```
+
+## Events & IME Composition Lifecycle
+
+`TextInputEvent` covers editing, submission, selection, and CJK/dead-key IME sessions:
+
+| Variant | Payload | When Emitted |
+| --- | --- | --- |
+| `Change` | Updated text (+ optional inline `TextSelection`) | After user editing or committed IME input |
+| `Submit` | Current text | User presses Return/Enter on a single-line field |
+| `CompositionStart` | Pre-edit text | IME composition session begins |
+| `CompositionUpdate` | Updated pre-edit string | IME pre-edit candidate changes |
+| `CompositionEnd` | Committed text | IME composition finishes and commits |
+| `SelectionChange` | Inline `TextSelection` | Caret or highlighted range changes |
+
+Use `TextInputEventBufExt` to encode events and `text_input_event` / `text_input_selection` to decode them from a `ValidatedEvents` batch. `push_text_change_with_selection` attaches the post-edit caret atomically to a `Change` event using `TEXT_INPUT_EVENT_SELECTION_PRESENT`.
+
+```rust
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_text_input::{
+    text_input_event, text_input_selection, TextInputEvent, TextInputEventBufExt, TextSelection,
+};
+
+fn main() {
+    let node = NodeId::ROOT;
+    let mut buf = EventBatchBuf::new();
+    buf.push_composition(
+        SurfaceId::ROOT,
+        node,
+        TimestampUs(10),
+        TextInputEvent::CompositionStart,
+        "ni",
+    );
+    buf.push_composition(
+        SurfaceId::ROOT,
+        node,
+        TimestampUs(20),
+        TextInputEvent::CompositionEnd,
+        "你好",
+    );
+    buf.push_text_change_with_selection(
+        SurfaceId::ROOT,
+        node,
+        TimestampUs(30),
+        "你好",
+        TextSelection::collapsed("你好".len() as u32),
+    );
+
+    let wire = buf.to_wire_bytes();
+    let decoded = EventBatchBuf::decode_wire(&wire).expect("wire decode");
+    // SAFETY: `decoded` stays alive for the lifetime of `view`.
+    let view = unsafe { ValidatedEvents::try_from_raw(decoded.as_raw_batch()) }.expect("validate");
+
+    let ev0 = view.get(0).expect("composition start");
+    assert_eq!(text_input_event(&ev0), Some(TextInputEvent::CompositionStart));
+    assert_eq!(ev0.text(), "ni");
+
+    let ev2 = view.get(2).expect("change with selection");
+    assert_eq!(text_input_event(&ev2), Some(TextInputEvent::Change));
+    assert_eq!(ev2.text(), "你好");
+    assert_eq!(
+        text_input_selection(&ev2),
+        Some(TextSelection::collapsed(6))
+    );
+}
+```
+
+<Callout kind="info" title="Do Not Rewrite Value Mid-Composition">
+While a field is between `CompositionStart` and `CompositionEnd`, avoid mutating `value` or bumping `value_gen` in response to `CompositionUpdate`. Rewriting the buffer mid-composition cancels the OS candidate window on Web, Apple, Android, Windows, and GTK.
+</Callout>
+
+## Inline Styled Spans (`TextInputSpans`)
+
+`TextInputSpans` attaches inline syntax highlighting, `@mention` chips, or search-match highlights to a `TextInput` without switching to a rich-text document editor.
+
+Each `TextInputSpan` covers a UTF-8 byte range `[start_byte, end_byte)` and can set:
+
+- Foreground color (`with_color`, alpha `0` inherits the field's text color).
+- Background highlight (`with_background`, alpha `0` means no highlight).
+- Explicit CSS font weight (`with_font_weight`, `1..=1000`, `0` = inherit).
+- Style flags (`TextInputSpanFlags`: `ITALIC`, `UNDERLINE`, `STRIKETHROUGH`, `MONOSPACE`).
+
+`TextInputSpans` canonicalizes spans into strictly sorted, non-overlapping order (capped at `MAX_TEXT_INPUT_SPANS = 2_048`) and validates integrity with `xxh64`. Use `clamp_span_to_text` when projecting spans against a string whose length may have changed.
+
+```rust
+use nativeview_abi::ColorRgba;
+use nativeview_store::FlatResource;
+use nativeview_text_input::{
+    clamp_span_to_text, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansView,
+};
+
+fn main() {
+    let text = "Ship @alex #urgent";
+    let mention = TextInputSpan::new(5, 10)
+        .with_color(ColorRgba::rgb(56, 189, 248))
+        .with_font_weight(600);
+    let tag = TextInputSpan::new(11, 18)
+        .with_color(ColorRgba::rgb(251, 191, 36))
+        .with_background(ColorRgba::rgba(251, 191, 36, 40))
+        .monospace()
+        .underline();
+
+    let spans = TextInputSpans::from_spans([tag, mention]); // sorted automatically
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans.as_slice()[0].start_byte, 5);
+    assert!(spans.as_slice()[1].flags.contains(TextInputSpanFlags::MONOSPACE));
+
+    // Encode and decode as a flat resource word slice with zero allocations.
+    let mut words = Vec::new();
+    assert!(spans.write_words(&mut words));
+    let view = TextInputSpansView::decode(&words).expect("valid spans");
+    assert_eq!(view.len(), 2);
+
+    let first = view.get(0).expect("first span");
+    assert_eq!(clamp_span_to_text(first, text), Some((5, 10)));
+}
+```
+
+Spans are automatically ignored on password inputs (`is_password_input`), so sensitive fields never reveal character groupings or highlight boundaries.

@@ -1,0 +1,107 @@
+---
+title: "Text Input (nativeview-text-input)"
+description: "Cross-platform single-line and multi-line text input schema, password masking rules, keyboard and autofill hints, IME composition events, selection coordinates, and inline styled spans."
+order: 0
+---
+
+# Text Input (`nativeview-text-input`)
+
+`nativeview-text-input` defines the `nv.text_input` schema, typed events, keyboard and autofill vocabularies, UTF-8 selection helpers, and inline styled spans shared by every Native View Engine host. Use it whenever an app collects single-line or multi-line text, passwords, search queries, OTP codes, or rich-highlighted input with consistent IME and security rules across platforms.
+
+For specialized pickers or adjacent capabilities, see the sibling modules:
+
+- **`nativeview-date-picker` / `nativeview-time-picker` / `nativeview-date-text`** for native calendar, clock, and formatted date entry.
+- **`nativeview-select`** for option dropdowns and native pickers.
+- **`nativeview-clipboard`** for programmatic copy/paste outside a focused field.
+- **`nativeview-shortcuts`** for global keyboard shortcuts and key chords.
+- **`nativeview-accessibility`** for custom semantic roles, labels, and live regions.
+
+## Quickstart
+
+Add `nativeview-text-input` to your crate (or use `nativeview_ui::TextInput` through the `nativeview` umbrella crate), populate a `TextInput` row in a `NodeStore`, and verify password/multiline rules and event records:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{
+    effective_multiline, is_password_input, AutofillHint, InputKind, InputMode, TextInput,
+    TextInputEvent, TextInputEventBufExt,
+};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<TextInput>(node)
+        .placeholder("Passphrase")
+        .secure(true)
+        .multiline(true) // Suppressed because password fields stay single-line.
+        .input_kind(InputKind::Password)
+        .input_mode(InputMode::Text)
+        .autofill(Some(AutofillHint::CurrentPassword))
+        .max_length(Some(128))
+        .listen(TextInputEvent::Change)
+        .listen(TextInputEvent::Submit);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<TextInput>(node).expect("text input row");
+    assert!(is_password_input(row));
+    assert!(!effective_multiline(row));
+
+    let mut events = EventBatchBuf::new();
+    events.push_text_change(SurfaceId::ROOT, node, TimestampUs(100), "correct horse");
+    events.push_submit(SurfaceId::ROOT, node, TimestampUs(200), "correct horse");
+    assert_eq!(events.len(), 2);
+}
+```
+
+## Capabilities
+
+- **Single-line & multi-line editing** with one canonical rule (`effective_multiline`) across all hosts.
+- **Password & secure entry** via `secure` or `InputKind::Password` (`is_password_input`), which forces single-line mode and suppresses inline styled spans.
+- **Keyboard & autofill hints** through `InputKind`, `InputMode`, and `AutofillHint`, mapped directly to WHATWG HTML, Apple UIKit/AppKit, and Android identifiers.
+- **Controlled text & selection** using `value_gen` and `selection_gen` counters alongside directional UTF-8 `TextSelection` and UTF-8 ↔ UTF-16 helpers.
+- **IME composition lifecycle** via `CompositionStart`, `CompositionUpdate`, and `CompositionEnd` events.
+- **Inline styled spans** (`TextInputSpans`) for foreground color, background highlight, font weight (`1..=1000`), italic, underline, strikethrough, and monospace ranges.
+- **Validation & accessibility fields** (`required`, `read_only`, `min_length`, `max_length`, `pattern`, and semantic roles/labels).
+
+## Supported Platforms
+
+| Platform / Host | Native Control / Renderer | Leaf Crate / Package | Host Binding Notes |
+| --- | --- | --- | --- |
+| **Web (WASM / SSR)** | HTML `<input>` / `<textarea>` | `nativeview-text-input-web` | Full DOM attributes (`type`, `inputmode`, `autocomplete`, `pattern`, `required`, `minlength`, `maxlength`, `readonly`), IME guard, backdrop/inline spans. |
+| **Desktop (Skia)** | Custom-painted + `cosmic-text` | `nativeview-text-input-skia` | Single/multiline, bullet masking (skips picture cache for secure fields), IME preedit underline, `max_length`, selection, spans, `A11yEditOp`. |
+| **macOS & iOS (AppKit / UIKit)** | `NSTextField` / `NSSecureTextField` / `NSTextView`, `UITextField` / `UITextView` | `nv::text_input_apple` / `NativeViewTextInputApple` | `markedTextRange` IME, `UITextContentType`/`UIKeyboardType`, `NSAttributedString` spans; `NSRange` reports ordered selection (`anchor <= focus`). |
+| **macOS & iOS (SwiftUI)** | `NSViewRepresentable` / `UIViewRepresentable` | `NativeViewTextInputSwiftUI` | Wraps native AppKit/UIKit fields with accessibility labels/help and attributed spans. |
+| **Android (Views)** | `NvEditText` (`android.widget.EditText`) | `io.github.nativeview.modules.textinput` | `InputConnection` composition tracking, `GraphemeLengthFilter`, `AUTOFILL_HINT_*`, `InputType`, `Spannable` spans. |
+| **Android (Compose)** | `BasicTextField` | `packages/modules/text-input/compose` | `PasswordVisualTransformation`, Compose 1.8 autofill hints, composition-safe value reconciliation, `SpansVisualTransformation`. |
+| **Windows (Win32)** | `EDIT` / `RICHEDIT50W` | `nv::text_input_windows` | `ES_PASSWORD` / `ES_MULTILINE`, `WM_IME_*` composition, `EM_GETSEL`/`EM_EXGETSEL`; upgrades to `RICHEDIT50W` (`CHARFORMAT2W`) when spans are active. |
+| **Linux (GTK4)** | `GtkEntry` / `GtkTextView` | `nv::text_input_gtk` | `GtkIMContext` preedit/commit, `GtkInputPurpose`, accessible role (`TEXT_BOX`/`SEARCH_BOX`), Pango/`GtkTextTag` spans. |
+| **Qt (Widgets & Quick)** | `QLineEdit` / custom `QQuickItem` | `nv::text_input_qt` | `QInputMethodEvent`, echo mode masking, `QTextLayout` spans; Quick leaf uses a custom `QQuickItem` editor. |
+| **Flutter** | `EditableText` + `NvTextInputTablePainter` | `nativeview_text_input_flutter` / `nativeview_text_input_dart` | `obscureText`, `autofillHints`, `keyboardType`, `NvRichTextEditingController` spans. |
+| **Headless Testing** | In-memory `NodeStore` + `EventBatchBuf` (+ CPU Skia) | `nativeview-text-input` | Pure Rust unit/integration tests and deterministic CPU-Skia pixel verification with no OS window required. |
+
+<Callout kind="info" title="Validation Attributes Across Hosts">
+`max_length` and `read_only` are enforced by native host leaves. `pattern`, `required`, and `min_length` are serialized to HTML5 attributes on Web and stored on `TextInput` for app-level validation across native desktop and mobile hosts.
+</Callout>
+
+## Guides
+
+<Cards cols={2}>
+  <Card
+    title="Getting Started & Fields"
+    href="/modules/text-input/getting-started"
+    description="Wire TextInput in view! with TypedStyle, configure password masking, keyboard and autofill hints, validation rules, and value_gen resets."
+  />
+  <Card
+    title="Selection, IME & Spans"
+    href="/modules/text-input/selection-ime-and-spans"
+    description="Work with directional UTF-8 selection, UTF-16 offset conversion, IME composition events, and inline TextInputSpans."
+  />
+  <Card
+    title="Testing & Platforms"
+    href="/modules/text-input/testing-and-platforms"
+    description="Write headless Rust tests with EventBatchBuf and CountingAlloc, register Web and Skia host systems, and review per-platform behavior."
+  />
+</Cards>

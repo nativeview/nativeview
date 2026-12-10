@@ -1,17 +1,19 @@
-//! Cross-platform text input schema (`nv.text_input`) and keyboard/autofill hints for
+//! Cross-platform text input schema (`nv.text_input`), keyboard and autofill hints, UTF-8
+//! selection coordinates, IME events, and inline styled spans for
 //! [Native View Engine](https://docs.rs/nativeview).
 //!
 //! `nativeview-text-input` defines the published [`TextInput`] table, [`TextInputEvent`] ABI enum,
-//! and zero-allocation [`InputKind`], [`InputMode`], and [`AutofillHint`] vocabularies consumed by
-//! the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter text-input leaves. Centralizing
-//! the single password rule ([`is_password_input`]) and multiline rule ([`effective_multiline`])
-//! keeps security and IME semantics identical across every backend.
+//! [`InputKind`], [`InputMode`], and [`AutofillHint`] vocabularies, [`TextSelection`] helpers, and
+//! [`TextInputSpans`] flat resources consumed by the Web, Skia, Apple (AppKit/UIKit/SwiftUI),
+//! Android (Views/Compose), Windows, GTK4, Qt, and Flutter leaves. Centralizing
+//! [`is_password_input`] and [`effective_multiline`] keeps masking, multiline layout, and IME
+//! semantics identical across every backend.
 //!
 //! ![nativeview-text-input Editing, IME, and Password Masking](https://nativeview.org/assets/docs/module-text-input.svg)
 //!
 //! ## Quick Start
 //!
-//! Populate a [`TextInput`] row inside a `NodeStore`, enforce password/multiline rules, and emit
+//! Populate a [`TextInput`] row inside a `NodeStore`, verify password/multiline rules, and emit
 //! [`TextInputEvent`] records into an [`EventBatchBuf`]:
 //!
 //! ```rust
@@ -22,38 +24,45 @@
 //!     TextInputEvent, TextInputEventBufExt,
 //! };
 //!
-//! let mut store = NodeStore::new();
-//! let mut tx = store.tx();
-//! let node = tx.create();
-//! tx.set_children(NodeId::ROOT, &[node]);
-//! tx.edit::<TextInput>(node)
-//!     .placeholder("Passphrase")
-//!     .secure(true)
-//!     .multiline(true) // Ignored because secure password inputs stay single-line.
-//!     .input_kind(InputKind::Password)
-//!     .input_mode(InputMode::Text)
-//!     .autofill(Some(AutofillHint::CurrentPassword))
-//!     .listen(TextInputEvent::Change)
-//!     .listen(TextInputEvent::Submit);
-//! tx.commit_into(&mut ChangeSet::default());
+//! fn main() {
+//!     let mut store = NodeStore::new();
+//!     let mut tx = store.tx();
+//!     let node = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[node]);
+//!     tx.edit::<TextInput>(node)
+//!         .placeholder("Passphrase")
+//!         .secure(true)
+//!         .multiline(true) // Ignored because secure password inputs stay single-line.
+//!         .input_kind(InputKind::Password)
+//!         .input_mode(InputMode::Text)
+//!         .autofill(Some(AutofillHint::CurrentPassword))
+//!         .listen(TextInputEvent::Change)
+//!         .listen(TextInputEvent::Submit);
+//!     tx.commit_into(&mut ChangeSet::default());
 //!
-//! let row = store.try_row::<TextInput>(node).expect("text input row");
-//! assert!(is_password_input(row));
-//! assert!(!effective_multiline(row));
+//!     let row = store.try_row::<TextInput>(node).expect("text input row");
+//!     assert!(is_password_input(row));
+//!     assert!(!effective_multiline(row));
 //!
-//! let mut events = EventBatchBuf::new();
-//! events.push_text_change(SurfaceId::ROOT, node, TimestampUs(100), "secret");
-//! assert!(!events.is_empty());
+//!     let mut events = EventBatchBuf::new();
+//!     events.push_text_change(SurfaceId::ROOT, node, TimestampUs(100), "secret");
+//!     assert!(!events.is_empty());
+//! }
 //! ```
 //!
-//! ## Key Types & Functions
+//! ## Supported Platforms
 //!
-//! - [`TextInput`] & [`TextInputValue`] — published sparse `nv.text_input` table inheriting typography.
-//! - [`TextInputEvent`], [`TextInputEventBufExt`], & [`text_input_event`] — typed change, submit,
-//!   and IME composition events.
-//! - [`hints`] ([`InputKind`], [`InputMode`], [`AutofillHint`]) — zero-allocation mappings to
-//!   WHATWG HTML, Apple UIKit/AppKit, and Android keyboard/autofill identifiers.
-//! - [`is_password_input`] & [`effective_multiline`] — canonical cross-backend security/layout predicates.
+//! Backed by native controls and custom renderers across Web (`<input>`/`<textarea>`), Skia
+//! (`cosmic-text`), Apple (`NSTextField`/`UITextField`/SwiftUI), Android (`EditText`/Compose),
+//! Windows (`EDIT`/`RICHEDIT50W`), Linux GTK4 (`GtkEntry`/`GtkTextView`), Qt (`QLineEdit`/`QQuickItem`),
+//! Flutter (`EditableText`), and headless Rust/`NodeStore` tests.
+//!
+//! ## Guides
+//!
+//! See the full app-developer guides at
+//! [nativeview.org/docs/modules/text-input](https://nativeview.org/docs/modules/text-input)
+//! (field configuration, password rules, UTF-8/UTF-16 selection, IME composition, styled spans,
+//! and headless testing).
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -416,3 +425,15 @@ const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(doctest)]
+mod mdx_doctests {
+    #[doc = include_str!("../docs/index.mdx")]
+    mod index {}
+    #[doc = include_str!("../docs/getting-started.mdx")]
+    mod getting_started {}
+    #[doc = include_str!("../docs/selection-ime-and-spans.mdx")]
+    mod selection_ime_and_spans {}
+    #[doc = include_str!("../docs/testing-and-platforms.mdx")]
+    mod testing_and_platforms {}
+}
