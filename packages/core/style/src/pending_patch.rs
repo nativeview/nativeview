@@ -11,6 +11,9 @@ use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::layout_ext::GridTrack;
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::shape::{
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+};
 use nativeview_tables::wide_color::WideColor;
 use nativeview_tables::StylePatchExt;
 
@@ -27,6 +30,8 @@ pub struct PendingStylePatch {
     pub background_fill: Option<BackgroundFill>,
     /// Optional uninterned CSS `clip-path` shape interned on apply.
     pub clip_path: Option<ClipShape>,
+    /// Optional uninterned unified `border-shape` interned on apply.
+    pub border_shape: Option<BoxShape>,
     /// Optional uninterned OpenType variable-font axis settings interned on apply.
     pub font_variations: Option<FontVariations>,
     /// Optional uninterned CSS Grid column tracks interned on apply.
@@ -43,17 +48,19 @@ impl PendingStylePatch {
             patch: RowPatch::new(),
             background_fill: None,
             clip_path: None,
+            border_shape: None,
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
         }
     }
 
-    /// Returns `true` if any uninterned fill, clip-path, or grid track resources are staged.
+    /// Returns `true` if any uninterned fill, clip-path, border-shape, or grid track resources are staged.
     #[inline]
     pub fn has_pending_resources(&self) -> bool {
         self.background_fill.is_some()
             || self.clip_path.is_some()
+            || self.border_shape.is_some()
             || self.font_variations.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
@@ -120,6 +127,110 @@ impl PendingStylePatch {
         self
     }
 
+    /// Stages uniform `Visual::border_radius`, also updating any staged [`BoxShape::Rect`] corners.
+    #[inline]
+    pub fn radius(mut self, r: f32) -> Self {
+        let clean = crate::TypedStyle::sanitize(r).max(0.0);
+        self.patch.set(nativeview_tables::tables::Visual::BORDER_RADIUS, clean);
+        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+            for c in corners.iter_mut() { c.radius = DimCoord::px(clean); }
+        }
+        self
+    }
+
+    /// Stages `Visual::corner_curve`, also updating any staged [`BoxShape::Rect`] corner kinds.
+    #[inline]
+    pub fn corner_curve(mut self, curve: nativeview_tables::tables::CornerCurve) -> Self {
+        self.patch.set(nativeview_tables::tables::Visual::CORNER_CURVE, curve);
+        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+            let kind = crate::paint::corner_kind_for_curve(curve);
+            for c in corners.iter_mut() { c.kind = kind; }
+        }
+        self
+    }
+
+    /// Shorthand for [`Self::corner_curve`] with `CornerCurve::Continuous`.
+    #[inline]
+    pub fn squircle(self) -> Self {
+        self.corner_curve(nativeview_tables::tables::CornerCurve::Continuous)
+    }
+
+    /// Stages a unified [`BoxShape`] override on this patch.
+    #[inline]
+    pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        self.border_shape = Some(shape);
+        self
+    }
+
+    /// Stages uniform [`CornerKind`] on `border_shape`, preserving any staged `border_radius`.
+    #[inline]
+    pub fn corner_shape(mut self, kind: CornerKind) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.corner_shape(kind));
+        self
+    }
+    /// Stages explicit per-corner specs `[TL, TR, BR, BL]` on `border_shape`.
+    #[inline]
+    pub fn corners(mut self, tl: CornerSpec, tr: CornerSpec, br: CornerSpec, bl: CornerSpec) -> Self {
+        self.border_shape = Some(BoxShape::corners(tl, tr, br, bl));
+        self
+    }
+    /// Stages a single corner's radius (logical px) on `border_shape`.
+    #[inline]
+    pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
+        let r = crate::TypedStyle::sanitize(radius).max(0.0);
+        let mut shape = self.take_or_promote_border_shape();
+        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
+            corners[corner as usize].radius = DimCoord::px(r);
+        }
+        self.border_shape = Some(shape);
+        self
+    }
+    /// Stages a single corner's [`CornerKind`] on `border_shape`.
+    #[inline]
+    pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
+        let mut shape = self.take_or_promote_border_shape();
+        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape {
+            corners[corner as usize].kind = kind;
+        }
+        self.border_shape = Some(shape);
+        self
+    }
+    /// Stages a corner [`Cutout`] on `border_shape`.
+    #[inline]
+    pub fn cutout(mut self, corner: Corner, cutout: Cutout) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.cutout(corner, cutout));
+        self
+    }
+    /// Stages an [`EdgeNotch`] on `border_shape`.
+    #[inline]
+    pub fn edge_notch(mut self, edge: Edge, notch: EdgeNotch) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.edge_notch(edge, notch));
+        self
+    }
+    /// Stages a [`Callout`] on `border_shape`.
+    #[inline]
+    pub fn callout(mut self, edge: Edge, callout: Callout) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.callout(edge, callout));
+        self
+    }
+
+    fn take_or_promote_border_shape(&mut self) -> BoxShape {
+        match self.border_shape.take() {
+            Some(s) if !s.is_none() => s,
+            _ => {
+                let mut vis = nativeview_tables::VisualSnapshot::default();
+                nativeview_tables::apply_patch_to_visual(&self.patch, &mut vis);
+                let r = vis.border_radius.max(0.0);
+                let kind = crate::paint::corner_kind_for_curve(vis.corner_curve);
+                BoxShape::Rect { corners: [CornerSpec::new(r, kind); 4] }
+            }
+        }
+    }
+
     /// Stages OpenType variable-font axis settings (`font-variation-settings`) on this patch.
     #[inline]
     pub fn font_variations(mut self, variations: FontVariations) -> Self {
@@ -169,107 +280,40 @@ impl PendingStylePatch {
 
     /// Stages top padding in logical points.
     #[inline]
-    pub fn padding_top(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::PADDING_TOP,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
-        );
-        self
-    }
-
+    pub fn padding_top(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::PADDING_TOP, nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0))); self }
     /// Stages right padding in logical points.
     #[inline]
-    pub fn padding_right(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::PADDING_RIGHT,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
-        );
-        self
-    }
-
+    pub fn padding_right(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::PADDING_RIGHT, nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0))); self }
     /// Stages bottom padding in logical points.
     #[inline]
-    pub fn padding_bottom(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::PADDING_BOTTOM,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
-        );
-        self
-    }
-
+    pub fn padding_bottom(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::PADDING_BOTTOM, nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0))); self }
     /// Stages left padding in logical points.
     #[inline]
-    pub fn padding_left(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::PADDING_LEFT,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0)),
-        );
-        self
-    }
-
+    pub fn padding_left(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::PADDING_LEFT, nativeview_store::Length::points(crate::TypedStyle::sanitize(v).max(0.0))); self }
     /// Stages horizontal padding (`left` and `right`) in logical points.
     #[inline]
-    pub fn padding_x(self, v: f32) -> Self {
-        self.padding_left(v).padding_right(v)
-    }
-
+    pub fn padding_x(self, v: f32) -> Self { self.padding_left(v).padding_right(v) }
     /// Stages vertical padding (`top` and `bottom`) in logical points.
     #[inline]
-    pub fn padding_y(self, v: f32) -> Self {
-        self.padding_top(v).padding_bottom(v)
-    }
-
+    pub fn padding_y(self, v: f32) -> Self { self.padding_top(v).padding_bottom(v) }
     /// Stages top margin in logical points.
     #[inline]
-    pub fn margin_top(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::MARGIN_TOP,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
-        );
-        self
-    }
-
+    pub fn margin_top(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::MARGIN_TOP, nativeview_store::Length::points(crate::TypedStyle::sanitize(v))); self }
     /// Stages right margin in logical points.
     #[inline]
-    pub fn margin_right(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::MARGIN_RIGHT,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
-        );
-        self
-    }
-
+    pub fn margin_right(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::MARGIN_RIGHT, nativeview_store::Length::points(crate::TypedStyle::sanitize(v))); self }
     /// Stages bottom margin in logical points.
     #[inline]
-    pub fn margin_bottom(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::MARGIN_BOTTOM,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
-        );
-        self
-    }
-
+    pub fn margin_bottom(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::MARGIN_BOTTOM, nativeview_store::Length::points(crate::TypedStyle::sanitize(v))); self }
     /// Stages left margin in logical points.
     #[inline]
-    pub fn margin_left(mut self, v: f32) -> Self {
-        self.patch.set(
-            nativeview_tables::tables::Layout::MARGIN_LEFT,
-            nativeview_store::Length::points(crate::TypedStyle::sanitize(v)),
-        );
-        self
-    }
-
+    pub fn margin_left(mut self, v: f32) -> Self { self.patch.set(nativeview_tables::tables::Layout::MARGIN_LEFT, nativeview_store::Length::points(crate::TypedStyle::sanitize(v))); self }
     /// Stages horizontal margin (`left` and `right`) in logical points.
     #[inline]
-    pub fn margin_x(self, v: f32) -> Self {
-        self.margin_left(v).margin_right(v)
-    }
-
+    pub fn margin_x(self, v: f32) -> Self { self.margin_left(v).margin_right(v) }
     /// Stages vertical margin (`top` and `bottom`) in logical points.
     #[inline]
-    pub fn margin_y(self, v: f32) -> Self {
-        self.margin_top(v).margin_bottom(v)
-    }
+    pub fn margin_y(self, v: f32) -> Self { self.margin_top(v).margin_bottom(v) }
 
     /// Stages `Layout::align_self`.
     #[inline]
@@ -468,6 +512,14 @@ impl PendingStylePatch {
             };
             patch.set_res_id(Visual::CLIP_PATH, id);
         }
+        if let Some(ref shape) = self.border_shape {
+            let id = if shape.is_none() {
+                nativeview_store::ResourceId::NONE
+            } else {
+                scope.intern(&nativeview_tables::shape::BoxShapeRes(shape.clone()))
+            };
+            patch.set_res_id(Visual::BORDER_SHAPE, id);
+        }
         if let Some(ref vars) = self.font_variations {
             let id = if vars.is_empty() {
                 nativeview_store::ResourceId::NONE
@@ -493,6 +545,7 @@ impl From<RowPatch> for PendingStylePatch {
             patch,
             background_fill: None,
             clip_path: None,
+            border_shape: None,
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,

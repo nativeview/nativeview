@@ -4,6 +4,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
 use crate::chunks::LocalPaintOp;
@@ -148,6 +149,12 @@ pub trait ReplaySink {
     /// Pops the most recently pushed `clip-path` clip.
     #[inline]
     fn pop_clip_path(&mut self) {}
+    /// Pushes a `Visual::border_shape` overflow clip anchored to `rect` inset by `border_width`.
+    #[inline]
+    fn push_border_shape_clip(&mut self, _rect: LayoutRect, _shape: &BoxShape, _border_width: f32) {}
+    /// Pops the most recently pushed `border_shape` overflow clip.
+    #[inline]
+    fn pop_border_shape_clip(&mut self) {}
     /// Begins a scroll fading-edge alpha-mask layer over `rect`.
     #[inline]
     fn push_fading_edge(&mut self, _rect: LayoutRect, _edges: FadingEdgeExtents) {}

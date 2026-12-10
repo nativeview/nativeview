@@ -407,6 +407,7 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::RowEnd(_)
         | UtilityDecl::AspectRatio(_)
         | UtilityDecl::CornerCurve(_)
+        | UtilityDecl::CornerShape { .. }
         | UtilityDecl::FontWeight(_)
         | UtilityDecl::Italic(_)
         | UtilityDecl::TextAlign(_)
@@ -451,7 +452,8 @@ fn utility_is_static(u: &UtilityDecl) -> bool {
         UtilityDecl::BorderWidth(w)
         | UtilityDecl::OutlineWidth(w)
         | UtilityDecl::RingWidth(w) => stroke_is_static(w),
-        UtilityDecl::BorderRadius(r) => radius_is_static(r),
+        UtilityDecl::BorderRadius(r)
+        | UtilityDecl::CornerBorderRadius { value: r, .. } => radius_is_static(r),
         UtilityDecl::OutlineOffset(len) | UtilityDecl::RingOffsetWidth(len) => {
             css_length_is_static(len)
         }

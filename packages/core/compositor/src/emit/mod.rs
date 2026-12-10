@@ -1,22 +1,22 @@
 //! Node-local paint-chunk emission and property-node population for [`super::CompositorScene`].
 
-use nativeview_abi::{xxh64, ColorRgba, NodeId};
+use nativeview_abi::{xxh64, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
     paragraph_runs, paragraph_text_str, LaidOutScene,
     StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
-use nativeview_tables::clip::ClipShape;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, CornerCurve, OutlineOuterBox, Position, Scroll, TextContent,
+    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent,
 };
 use nativeview_tables::transform::Transform2D;
 
 pub(crate) mod helpers;
 mod promote;
 
+use self::helpers::{push_outline_op, push_shadow_op};
 use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use crate::hooks::{
     canonical_f32, normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
@@ -24,8 +24,9 @@ use crate::hooks::{
 };
 use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use crate::property_tree::{
-    outline_outset_px_of, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode,
-    TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
+    outline_outset_px_of, ClipNode, ClipSlot, EffectNode, PropertyTrees, ScrollPropIdx,
+    ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER,
+    TF_SHOW_SCROLLBARS,
 };
 use crate::sync::CompositorStackingStyleSource;
 
@@ -219,8 +220,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         clip_node: &mut ClipNode,
         effect_node: &mut EffectNode,
         scrolls: &mut Vec<ScrollPropertyNode>,
-        clip_paths: &mut Vec<ClipShape>,
-        free_clip_paths: &mut Vec<u16>,
+        clip_slots: &mut Vec<ClipSlot>,
+        free_clip_slots: &mut Vec<u16>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let top_layer_box = self.top_layer_box(id);
@@ -274,7 +275,15 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         clip_node.radius = style.border_radius.max(0.0);
         clip_node.corner_curve = style.corner_curve;
         let clip_shape = self.resolve_clip_shape(id, is_contents, eff_w, eff_h);
-        PropertyTrees::set_clip_path(clip_paths, free_clip_paths, clip_node, clip_shape);
+        let border_shape = self.resolve_border_shape(id, is_contents);
+        PropertyTrees::set_clip_slot(
+            clip_slots,
+            free_clip_slots,
+            clip_node,
+            clip_shape,
+            border_shape,
+            style.border_width.max(0.0),
+        );
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
@@ -325,6 +334,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             .layout_scene
             .effective_box_shadows_res(self.store, id)
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
+        let border_shape = self.resolve_border_shape(id, false);
 
         // Emit into `ops_scratch` by swapping with `ops`, then overwrite the chunk's prior slot
         // in-place when `new_total <= prev_total` so `:hover`/`:active`/`:focus`/`:drag-over`
@@ -336,17 +346,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         let shadow_start = arenas.ops.len() as u32;
         if let Some(shadows) = shadow_view {
             for sh in shadows.iter().filter(|sh| !sh.inset) {
-                arenas.ops.push(LocalPaintOp::DrawShadow {
-                    radius,
-                    offset_x: sh.offset_x,
-                    offset_y: sh.offset_y,
-                    blur_radius: sh.blur_radius,
-                    spread_radius: sh.spread_radius,
-                    color: ColorRgba::from(sh.color),
-                    border_width: 0.0,
-                    inset: false,
-                    corner_curve,
-                });
+                push_shadow_op(arenas, border_shape.as_ref(), sh, radius, 0.0, false, corner_curve);
             }
         }
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
@@ -376,21 +376,39 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
         {
             let gradient_idx = arenas.push_gradient(fill.to_owned());
-            arenas.ops.push(LocalPaintOp::FillRoundedRectGradient {
-                local_rect,
-                radius,
-                gradient_idx,
-                corner_curve,
-            });
+            if let Some(ref shape) = border_shape {
+                let shape_idx = arenas.push_shape(shape.clone());
+                arenas.ops.push(LocalPaintOp::FillShapeGradient {
+                    local_rect,
+                    shape_idx,
+                    gradient_idx,
+                });
+            } else {
+                arenas.ops.push(LocalPaintOp::FillRoundedRectGradient {
+                    local_rect,
+                    radius,
+                    gradient_idx,
+                    corner_curve,
+                });
+            }
             painted_gradient = true;
         }
         if !painted_gradient && style.background.a > 0 {
-            arenas.ops.push(LocalPaintOp::FillRoundedRect {
-                local_rect,
-                radius,
-                color: style.background,
-                corner_curve,
-            });
+            if let Some(ref shape) = border_shape {
+                let shape_idx = arenas.push_shape(shape.clone());
+                arenas.ops.push(LocalPaintOp::FillShape {
+                    local_rect,
+                    shape_idx,
+                    color: style.background,
+                });
+            } else {
+                arenas.ops.push(LocalPaintOp::FillRoundedRect {
+                    local_rect,
+                    radius,
+                    color: style.background,
+                    corner_curve,
+                });
+            }
         }
 
         if (active_plugins & self.plugins.before_borders_mask()) != 0 {
@@ -408,28 +426,37 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
 
         if let Some(shadows) = shadow_view {
             for sh in shadows.iter().filter(|sh| sh.inset) {
-                arenas.ops.push(LocalPaintOp::DrawShadow {
+                push_shadow_op(
+                    arenas,
+                    border_shape.as_ref(),
+                    sh,
                     radius,
-                    offset_x: sh.offset_x,
-                    offset_y: sh.offset_y,
-                    blur_radius: sh.blur_radius,
-                    spread_radius: sh.spread_radius,
-                    color: ColorRgba::from(sh.color),
-                    border_width: style.border_width.max(0.0),
-                    inset: true,
+                    style.border_width.max(0.0),
+                    true,
                     corner_curve,
-                });
+                );
             }
         }
 
         if style.border_width > 0.0 && style.border_color.a > 0 {
-            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
-                local_rect,
-                radius,
-                width: style.border_width,
-                color: style.border_color,
-                corner_curve,
-            });
+            if let Some(ref shape) = border_shape {
+                let shape_idx = arenas.push_shape(shape.clone());
+                arenas.ops.push(LocalPaintOp::StrokeShape {
+                    local_rect,
+                    shape_idx,
+                    width: style.border_width,
+                    inset_px: 0.0,
+                    color: style.border_color,
+                });
+            } else {
+                arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+                    local_rect,
+                    radius,
+                    width: style.border_width,
+                    color: style.border_color,
+                    corner_curve,
+                });
+            }
         }
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
@@ -527,32 +554,14 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             });
         }
 
-        let mut has_outline = false;
-        if style.outline_color.a > 0
-            && let Some(ob) = OutlineOuterBox::compute(
-                local_rect.x,
-                local_rect.y,
-                local_rect.width,
-                local_rect.height,
-                radius,
-                style.outline_width,
-                style.outline_offset,
-            )
-        {
-            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
-                local_rect: LayoutRect {
-                    x: ob.x,
-                    y: ob.y,
-                    width: ob.width,
-                    height: ob.height,
-                },
-                radius: ob.outer_radius,
-                width: ob.stroke_width,
-                color: style.outline_color,
-                corner_curve: if ob.outer_radius > 0.0 { corner_curve } else { CornerCurve::Circular },
-            });
-            has_outline = true;
-        }
+        let has_outline = push_outline_op(
+            arenas,
+            border_shape.as_ref(),
+            local_rect,
+            radius,
+            corner_curve,
+            style,
+        );
         meta.set_has_outline(has_outline);
 
         let op_len = (arenas.ops.len() as u32) - op_start;

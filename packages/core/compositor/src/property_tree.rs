@@ -10,6 +10,7 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 use nativeview_tables::transform::Transform2D;
 
@@ -187,15 +188,35 @@ pub struct ScrollPropertyNode {
     pub allow_axes: u8,
 }
 
-/// Sentinel [`ClipNode::clip_path_idx`] value indicating no `clip-path` is attached.
+/// Sentinel [`ClipNode::clip_path_idx`] value indicating no sparse [`ClipSlot`] is attached.
 pub const CLIP_PATH_NONE: u16 = u16::MAX;
 
-/// Overflow clipping & `clip-path` property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
+/// Sparse clip-shape payload stored in [`PropertyTrees::clip_slots`] without growing [`ClipNode`]
+/// past 8 bytes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClipSlot {
+    /// Optional CSS `clip-path` basic shape.
+    pub clip_path: ClipShape,
+    /// Optional unified `Visual::border_shape` box shape.
+    pub border_shape: BoxShape,
+    /// Effective border width in logical pixels (insets overflow clip to inner border edge).
+    pub border_width: f32,
+}
+
+impl ClipSlot {
+    /// Returns `true` when neither `clip_path` nor `border_shape` is active.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.clip_path.is_none() && self.border_shape.is_none()
+    }
+}
+
+/// Overflow clipping & sparse clip-slot property node (strictly `Copy` POD, <= 8 B, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy)]
 pub struct ClipNode {
     /// Corner radius of the clip rectangle in logical pixels.
     pub radius: f32,
-    /// Sparse index into [`PropertyTrees::clip_paths`] (`CLIP_PATH_NONE` when unset).
+    /// Sparse index into [`PropertyTrees::clip_slots`] (`CLIP_PATH_NONE` when unset).
     pub clip_path_idx: u16,
     /// Corner curve geometry (`Circular` arc vs `Continuous` G2 squircle).
     pub corner_curve: CornerCurve,
@@ -215,10 +236,16 @@ impl Default for ClipNode {
 }
 
 impl ClipNode {
-    /// Returns `true` when this node carries an active CSS `clip-path` shape.
+    /// Returns `true` when this node references a sparse [`ClipSlot`] (`clip-path` and/or `border-shape`).
+    #[inline]
+    pub const fn has_clip_slot(&self) -> bool {
+        self.clip_path_idx != CLIP_PATH_NONE
+    }
+
+    /// Alias for [`Self::has_clip_slot`].
     #[inline]
     pub const fn has_clip_path(&self) -> bool {
-        self.clip_path_idx != CLIP_PATH_NONE
+        self.has_clip_slot()
     }
 }
 
@@ -274,10 +301,10 @@ pub struct PropertyTrees {
     pub effects: Vec<EffectNode>,
     /// Sparse scroll state referenced by `TransformNode::scroll_idx`.
     pub scrolls: Vec<ScrollPropertyNode>,
-    /// Sparse `clip-path` shapes referenced by `ClipNode::clip_path_idx`.
-    pub clip_paths: Vec<ClipShape>,
-    /// Recycled `clip_paths` slot indices freed when a `clip-path` is cleared or a chunk resets.
-    pub free_clip_paths: Vec<u16>,
+    /// Sparse `clip-path` / `border-shape` slots referenced by `ClipNode::clip_path_idx`.
+    pub clip_slots: Vec<ClipSlot>,
+    /// Recycled `clip_slots` indices freed when both shapes clear or a chunk resets.
+    pub free_clip_slots: Vec<u16>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(NodeId, ChunkIdx)>,
     /// Live open top-layer `Overlay` chunk roots in document paint order (replayed after root).
@@ -291,8 +318,8 @@ impl PropertyTrees {
         self.clips.clear();
         self.effects.clear();
         self.scrolls.clear();
-        self.clip_paths.clear();
-        self.free_clip_paths.clear();
+        self.clip_slots.clear();
+        self.free_clip_slots.clear();
         self.sticky_chunks.clear();
         self.top_layer_chunks.clear();
     }
@@ -303,46 +330,114 @@ impl PropertyTrees {
         if idx == CLIP_PATH_NONE {
             None
         } else {
-            self.clip_paths.get(idx as usize).filter(|s| !s.is_none())
+            self.clip_slots
+                .get(idx as usize)
+                .map(|s| &s.clip_path)
+                .filter(|s| !s.is_none())
         }
     }
 
-    /// Stores or clears `shape` for `clip_node`, updating in-place when a slot is already assigned
-    /// and recycling freed slots through `free_clip_paths` so polygon `Arc`s drop immediately.
+    /// Looks up the sparse `border_shape` and `border_width` for `idx`, returning `None` when unset.
     #[inline]
-    pub fn set_clip_path(
-        clip_paths: &mut Vec<ClipShape>,
-        free_clip_paths: &mut Vec<u16>,
-        clip_node: &mut ClipNode,
-        shape: Option<ClipShape>,
-    ) {
-        match shape.filter(|s| !s.is_none()) {
-            Some(s) => {
-                if clip_node.clip_path_idx != CLIP_PATH_NONE
-                    && let Some(slot) = clip_paths.get_mut(clip_node.clip_path_idx as usize)
-                {
-                    *slot = s;
-                } else if let Some(reused) = free_clip_paths.pop()
-                    && let Some(slot) = clip_paths.get_mut(reused as usize)
-                {
-                    *slot = s;
-                    clip_node.clip_path_idx = reused;
-                } else if clip_paths.len() < usize::from(CLIP_PATH_NONE) {
-                    clip_node.clip_path_idx = clip_paths.len() as u16;
-                    clip_paths.push(s);
-                }
-            }
-            None => {
-                let old = clip_node.clip_path_idx;
-                if old != CLIP_PATH_NONE {
-                    if let Some(slot) = clip_paths.get_mut(old as usize) {
-                        *slot = ClipShape::None;
-                        free_clip_paths.push(old);
-                    }
-                    clip_node.clip_path_idx = CLIP_PATH_NONE;
-                }
-            }
+    pub fn border_shape(&self, idx: u16) -> Option<(&BoxShape, f32)> {
+        if idx == CLIP_PATH_NONE {
+            None
+        } else {
+            self.clip_slots
+                .get(idx as usize)
+                .filter(|s| !s.border_shape.is_none())
+                .map(|s| (&s.border_shape, s.border_width))
         }
+    }
+
+    /// Returns `(has_clip_path, has_border_shape)` for sparse slot `idx` without borrowing all of `Self`.
+    #[inline]
+    pub fn slot_flags(clip_slots: &[ClipSlot], idx: u16) -> (bool, bool) {
+        if idx == CLIP_PATH_NONE {
+            return (false, false);
+        }
+        clip_slots
+            .get(idx as usize)
+            .map_or((false, false), |s| (!s.clip_path.is_none(), !s.border_shape.is_none()))
+    }
+
+    /// Stores or clears `clip_path` and `border_shape` (+ `border_width`) for `clip_node`,
+    /// updating in-place when a slot is already assigned and recycling freed slots immediately so
+    /// polygon/path `Arc`s drop without leaking.
+    #[inline]
+    pub fn set_clip_slot(
+        clip_slots: &mut Vec<ClipSlot>,
+        free_clip_slots: &mut Vec<u16>,
+        clip_node: &mut ClipNode,
+        clip_path: Option<ClipShape>,
+        border_shape: Option<BoxShape>,
+        border_width: f32,
+    ) {
+        let cp = clip_path.filter(|s| !s.is_none()).unwrap_or(ClipShape::None);
+        let bs = border_shape.filter(|s| !s.is_none()).unwrap_or(BoxShape::None);
+        let bw = if border_width.is_finite() && border_width > 0.0 {
+            border_width
+        } else {
+            0.0
+        };
+        if cp.is_none() && bs.is_none() {
+            let old = clip_node.clip_path_idx;
+            if old != CLIP_PATH_NONE {
+                if let Some(slot) = clip_slots.get_mut(old as usize) {
+                    *slot = ClipSlot::default();
+                    free_clip_slots.push(old);
+                }
+                clip_node.clip_path_idx = CLIP_PATH_NONE;
+            }
+            return;
+        }
+        let next = ClipSlot {
+            clip_path: cp,
+            border_shape: bs,
+            border_width: bw,
+        };
+        if clip_node.clip_path_idx != CLIP_PATH_NONE
+            && let Some(slot) = clip_slots.get_mut(clip_node.clip_path_idx as usize)
+        {
+            *slot = next;
+        } else if let Some(reused) = free_clip_slots.pop()
+            && let Some(slot) = clip_slots.get_mut(reused as usize)
+        {
+            *slot = next;
+            clip_node.clip_path_idx = reused;
+        } else if clip_slots.len() < usize::from(CLIP_PATH_NONE) {
+            clip_node.clip_path_idx = clip_slots.len() as u16;
+            clip_slots.push(next);
+        }
+    }
+
+    /// Replaces only the `clip_path` component of `clip_node`'s [`ClipSlot`], preserving any
+    /// existing `border_shape` and `border_width`.
+    #[inline]
+    pub fn update_clip_path(
+        clip_slots: &mut Vec<ClipSlot>,
+        free_clip_slots: &mut Vec<u16>,
+        clip_node: &mut ClipNode,
+        clip_path: Option<ClipShape>,
+    ) {
+        let (border_shape, border_width) = if clip_node.clip_path_idx != CLIP_PATH_NONE
+            && let Some(slot) = clip_slots.get(clip_node.clip_path_idx as usize)
+        {
+            (
+                (!slot.border_shape.is_none()).then(|| slot.border_shape.clone()),
+                slot.border_width,
+            )
+        } else {
+            (None, 0.0)
+        };
+        Self::set_clip_slot(
+            clip_slots,
+            free_clip_slots,
+            clip_node,
+            clip_path,
+            border_shape,
+            border_width,
+        );
     }
 
     /// Appends one parallel slot across transform, clip, and effect trees (1:1 with `ChunkIdx`).
@@ -354,16 +449,16 @@ impl PropertyTrees {
     }
 
     /// Resets the transform, clip, and effect slots at `cidx` back to defaults, releasing any
-    /// retained `clip_paths` slot immediately.
+    /// retained `clip_slots` entry immediately.
     #[inline]
     pub fn reset_slot(&mut self, cidx: ChunkIdx) {
         let i = cidx.index();
         let old_clip = self.clips[i].clip_path_idx;
         if old_clip != CLIP_PATH_NONE
-            && let Some(slot) = self.clip_paths.get_mut(old_clip as usize)
+            && let Some(slot) = self.clip_slots.get_mut(old_clip as usize)
         {
-            *slot = ClipShape::None;
-            self.free_clip_paths.push(old_clip);
+            *slot = ClipSlot::default();
+            self.free_clip_slots.push(old_clip);
         }
         self.transforms[i] = TransformNode::default();
         self.clips[i] = ClipNode::default();

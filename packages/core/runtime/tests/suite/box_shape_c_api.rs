@@ -1,0 +1,331 @@
+//! Tests for the stateless single-source `nv_box_shape_*` C ABI (`nv_box_shape_resolve` and
+//! `nv_box_shape_contains_point`): malformed input rejection, truncation sizing query, zero-alloc
+//! stack resolution, unaligned byte slices, and 180° check-badge cutout hit-testing.
+
+use core::f32::consts::SQRT_2;
+
+use nativeview_store::FlatResource;
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout, PolyVertex, px};
+use nativeview_test_support::count_allocs;
+use nv_runtime::box_shape_c_api::{
+    NV_PATH_VERB_CLOSE, NV_PATH_VERB_CUBIC_TO, NV_PATH_VERB_LINE_TO, NV_PATH_VERB_MOVE_TO,
+    nv_box_shape_contains_point, nv_box_shape_resolve,
+};
+
+fn encode_shape_words(shape: BoxShape) -> Vec<u32> {
+    let mut words = Vec::new();
+    assert!(BoxShapeRes(shape).write_words(&mut words));
+    words
+}
+
+fn words_as_le_bytes(words: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(words.len() * 4);
+    for &w in words {
+        bytes.extend_from_slice(&w.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn resolve_and_contains_reject_malformed_and_non_finite_inputs() {
+    let valid_words = encode_shape_words(BoxShape::rect(12.0));
+    let valid_ptr = valid_words.as_ptr().cast::<u8>();
+    let valid_len = (valid_words.len() * 4) as u32;
+
+    let mut verbs = [0u8; 64];
+    let mut coords = [0.0f32; 256];
+    let mut vc = 99u32;
+    let mut cc = 99u32;
+
+    // Null pointer, zero length, non-multiple-of-4 length, bogus tag, truncated words.
+    let bad_tag = [999u32];
+    let trunc_rect = [1u32, 0, 0];
+    let cases: &[(*const u8, u32)] = &[
+        (core::ptr::null(), 16),
+        (valid_ptr, 0),
+        (valid_ptr, 3),
+        (bad_tag.as_ptr().cast::<u8>(), 4),
+        (trunc_rect.as_ptr().cast::<u8>(), 12),
+    ];
+    for &(ptr, len) in cases {
+        vc = 99;
+        cc = 99;
+        // SAFETY: pointers in `cases` are either null or valid slices of `len` bytes.
+        let status = unsafe {
+            nv_box_shape_resolve(
+                ptr,
+                len,
+                0.0,
+                0.0,
+                100.0,
+                100.0,
+                0.0,
+                verbs.as_mut_ptr(),
+                verbs.len() as u32,
+                coords.as_mut_ptr(),
+                coords.len() as u32,
+                &raw mut vc,
+                &raw mut cc,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!((vc, cc), (0, 0));
+        // SAFETY: same as above.
+        assert_eq!(unsafe { nv_box_shape_contains_point(ptr, len, 50.0, 50.0, 100.0, 100.0) }, 0);
+    }
+
+    // Non-finite or non-positive box/inset parameters must return 0.
+    for (x, y, w, h, inset) in [
+        (f32::NAN, 0.0, 100.0, 100.0, 0.0),
+        (0.0, f32::INFINITY, 100.0, 100.0, 0.0),
+        (0.0, 0.0, 0.0, 100.0, 0.0),
+        (0.0, 0.0, 100.0, -5.0, 0.0),
+        (0.0, 0.0, 100.0, 100.0, f32::NAN),
+    ] {
+        // SAFETY: `valid_ptr[..valid_len]` and local buffers are valid.
+        let status = unsafe {
+            nv_box_shape_resolve(
+                valid_ptr,
+                valid_len,
+                x,
+                y,
+                w,
+                h,
+                inset,
+                verbs.as_mut_ptr(),
+                verbs.len() as u32,
+                coords.as_mut_ptr(),
+                coords.len() as u32,
+                &raw mut vc,
+                &raw mut cc,
+            )
+        };
+        assert_eq!(status, 0);
+    }
+    // SAFETY: `valid_ptr[..valid_len]` is valid.
+    assert_eq!(unsafe { nv_box_shape_contains_point(valid_ptr, valid_len, f32::NAN, 50.0, 100.0, 100.0) }, 0);
+    // SAFETY: `valid_ptr[..valid_len]` is valid.
+    assert_eq!(unsafe { nv_box_shape_contains_point(valid_ptr, valid_len, 50.0, 50.0, 0.0, 100.0) }, 0);
+}
+
+#[test]
+fn resolve_truncation_query_and_zero_alloc_stack_resolution() {
+    let shape = BoxShape::rect(20.0).cutout(
+        Corner::TopLeft,
+        Cutout::circle(40.0).gap(6.0).hug_deg(180.0),
+    );
+    let words = encode_shape_words(shape);
+    let ptr = words.as_ptr().cast::<u8>();
+    let len = (words.len() * 4) as u32;
+
+    // 1. Sizing query with null buffers and 0 cap returns status 2 + exact required counts.
+    let mut need_v = 0u32;
+    let mut need_c = 0u32;
+    // SAFETY: null output buffers with cap 0 are allowed for sizing queries.
+    let status_query = unsafe {
+        nv_box_shape_resolve(
+            ptr,
+            len,
+            10.0,
+            20.0,
+            200.0,
+            160.0,
+            0.0,
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null_mut(),
+            0,
+            &raw mut need_v,
+            &raw mut need_c,
+        )
+    };
+    assert_eq!(status_query, 2, "0-cap query on non-empty shape must report truncation (2)");
+    assert!((6..=128).contains(&need_v), "unexpected verb count {need_v}");
+    assert!((12..=512).contains(&need_c), "unexpected coord count {need_c}");
+
+    // 2. Partial capacity (need_v - 1) also reports status 2 with full required counts.
+    let mut small_v = [0u8; 64];
+    let mut small_c = [0.0f32; 256];
+    let mut qv = 0u32;
+    let mut qc = 0u32;
+    // SAFETY: local stack arrays have lengths >= `need_v - 1` and `need_c`.
+    let status_partial = unsafe {
+        nv_box_shape_resolve(
+            ptr,
+            len,
+            10.0,
+            20.0,
+            200.0,
+            160.0,
+            0.0,
+            small_v.as_mut_ptr(),
+            need_v - 1,
+            small_c.as_mut_ptr(),
+            small_c.len() as u32,
+            &raw mut qv,
+            &raw mut qc,
+        )
+    };
+    assert_eq!(status_partial, 2);
+    assert_eq!((qv, qc), (need_v, need_c));
+
+    // 3. Full stack-buffer resolution allocates 0 bytes and produces valid verb/coord stream.
+    let mut verbs = [0u8; 128];
+    let mut coords = [0.0f32; 512];
+    let mut got_v = 0u32;
+    let mut got_c = 0u32;
+    let (status_ok, allocs) = count_allocs(|| {
+        // SAFETY: local buffers and aligned `words` slice are valid.
+        unsafe {
+            nv_box_shape_resolve(
+                ptr,
+                len,
+                10.0,
+                20.0,
+                200.0,
+                160.0,
+                0.0,
+                verbs.as_mut_ptr(),
+                verbs.len() as u32,
+                coords.as_mut_ptr(),
+                coords.len() as u32,
+                &raw mut got_v,
+                &raw mut got_c,
+            )
+        }
+    });
+    assert_eq!(allocs, 0, "aligned stack-buffered nv_box_shape_resolve must allocate 0 bytes");
+    assert_eq!(status_ok, 1);
+    assert_eq!((got_v, got_c), (need_v, need_c));
+    assert_eq!(verbs[0], NV_PATH_VERB_MOVE_TO);
+    assert_eq!(verbs[(got_v - 1) as usize], NV_PATH_VERB_CLOSE);
+
+    // Verify exact coordinate count accounting across verbs.
+    let mut consumed = 0u32;
+    for &v in &verbs[..got_v as usize] {
+        consumed += match v {
+            NV_PATH_VERB_MOVE_TO | NV_PATH_VERB_LINE_TO => 2,
+            NV_PATH_VERB_CUBIC_TO => 6,
+            NV_PATH_VERB_CLOSE => 0,
+            other => panic!("unexpected path verb tag {other}"),
+        };
+    }
+    assert_eq!(consumed, got_c);
+
+    // 4. Unaligned byte slice (offset +1 byte) also resolves identically with 0 allocations.
+    let le = words_as_le_bytes(&words);
+    let mut unaligned = Vec::with_capacity(le.len() + 1);
+    unaligned.push(0xAA);
+    unaligned.extend_from_slice(&le);
+    let mut u_verbs = [0u8; 128];
+    let mut u_coords = [0.0f32; 512];
+    let mut uv = 0u32;
+    let mut uc = 0u32;
+    let (u_status, u_allocs) = count_allocs(|| {
+        // SAFETY: `&unaligned[1..]` has length `le.len()` bytes.
+        unsafe {
+            nv_box_shape_resolve(
+                unaligned[1..].as_ptr(),
+                le.len() as u32,
+                10.0,
+                20.0,
+                200.0,
+                160.0,
+                0.0,
+                u_verbs.as_mut_ptr(),
+                u_verbs.len() as u32,
+                u_coords.as_mut_ptr(),
+                u_coords.len() as u32,
+                &raw mut uv,
+                &raw mut uc,
+            )
+        }
+    });
+    assert_eq!(u_allocs, 0, "small unaligned decode must use stack buffer with 0 allocs");
+    assert_eq!(u_status, 1);
+    assert_eq!((uv, uc), (got_v, got_c));
+    assert_eq!(&u_verbs[..uv as usize], &verbs[..got_v as usize]);
+    assert_eq!(&u_coords[..uc as usize], &coords[..got_c as usize]);
+}
+
+#[test]
+fn contains_point_180deg_check_badge_cutout_is_exact_and_zero_alloc() {
+    let d = 40.0f32;
+    let gap = 6.0f32;
+    let r = d * 0.5 + gap;
+    let c = r * SQRT_2;
+
+    let shape = BoxShape::rect(20.0).cutout(
+        Corner::TopLeft,
+        Cutout::circle(d).gap(gap).hug_deg(180.0),
+    );
+    let words = encode_shape_words(shape);
+    let ptr = words.as_ptr().cast::<u8>();
+    let len = (words.len() * 4) as u32;
+
+    let ((center_hit, body_hit, just_inside_arc, just_outside_arc), allocs) = count_allocs(|| {
+        // SAFETY: `words` is a valid flat `BoxShapeRes` buffer.
+        unsafe {
+            (
+                nv_box_shape_contains_point(ptr, len, c, c, 200.0, 160.0),
+                nv_box_shape_contains_point(ptr, len, 120.0, 90.0, 200.0, 160.0),
+                // Move radially inward toward card interior by r + 1.0 along +45° diagonal.
+                nv_box_shape_contains_point(
+                    ptr,
+                    len,
+                    c + (r + 1.0) / SQRT_2,
+                    c + (r + 1.0) / SQRT_2,
+                    200.0,
+                    160.0,
+                ),
+                // Move radially toward cutout center by r - 1.0 along +45° diagonal (still inside cutout hole).
+                nv_box_shape_contains_point(
+                    ptr,
+                    len,
+                    c + (r - 1.0) / SQRT_2,
+                    c + (r - 1.0) / SQRT_2,
+                    200.0,
+                    160.0,
+                ),
+            )
+        }
+    });
+    assert_eq!(allocs, 0, "nv_box_shape_contains_point must allocate 0 bytes");
+    assert_eq!(center_hit, 0, "badge center ({c}, {c}) must be outside the card cutout");
+    assert_eq!(body_hit, 1, "card interior must be inside");
+    assert_eq!(just_inside_arc, 1, "1px past cutout arc into card must be inside");
+    assert_eq!(just_outside_arc, 0, "1px inside cutout hole must be outside card");
+
+    // Also verify a polygon with > 4 vertices resolves cleanly with positive and negative inset.
+    let poly = BoxShape::polygon([
+        PolyVertex::new(px(0.0), px(0.0)),
+        PolyVertex::new(px(100.0), px(0.0)),
+        PolyVertex::new(px(100.0), px(100.0)),
+        PolyVertex::new(px(0.0), px(100.0)),
+    ]);
+    let pwords = encode_shape_words(poly);
+    let mut verbs = [0u8; 32];
+    let mut coords = [0.0f32; 128];
+    let mut vc = 0u32;
+    let mut cc = 0u32;
+    // SAFETY: local buffers and `pwords` are valid.
+    let s_out = unsafe {
+        nv_box_shape_resolve(
+            pwords.as_ptr().cast::<u8>(),
+            (pwords.len() * 4) as u32,
+            0.0,
+            0.0,
+            100.0,
+            100.0,
+            -4.0,
+            verbs.as_mut_ptr(),
+            verbs.len() as u32,
+            coords.as_mut_ptr(),
+            coords.len() as u32,
+            &raw mut vc,
+            &raw mut cc,
+        )
+    };
+    assert_eq!(s_out, 1);
+    assert!(vc >= 5);
+}

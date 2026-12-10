@@ -390,6 +390,7 @@ fn bake_row_patch(style: &TypedStyle) -> (RowPatch, bool) {
         || style.box_shadows.is_some()
         || style.background_fill.is_some()
         || style.clip_path.is_some()
+        || style.border_shape.is_some()
         || style.overscroll_behavior_x.is_some()
         || style.overscroll_behavior_y.is_some()
         || style.overflow_anchor.is_some()

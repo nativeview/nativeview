@@ -28,6 +28,7 @@ pub fn eval_calc_expr(
         env,
         is_dark,
         depth,
+        nest: 0,
         visiting,
     };
     let val = p.parse_add_sub()?;
@@ -54,6 +55,7 @@ struct CalcParser<'a> {
     env: &'a DeclMap,
     is_dark: bool,
     depth: usize,
+    nest: usize,
     visiting: &'a mut Vec<String>,
 }
 
@@ -131,10 +133,18 @@ impl<'a> CalcParser<'a> {
 
     fn parse_primary(&mut self) -> Result<f32, EvalError> {
         self.skip_ws();
+        if self.nest > 64 {
+            return Err(EvalError::new(
+                self.span,
+                "CSS `calc()` expression exceeds maximum nesting depth",
+            ));
+        }
         let rest = &self.src[self.pos..];
         if rest.starts_with('(') {
             self.pos += 1;
+            self.nest += 1;
             let v = self.parse_add_sub()?;
+            self.nest -= 1;
             self.skip_ws();
             if self.peek() != Some(b')') {
                 return Err(EvalError::new(self.span, "unclosed `(` in CSS `calc()`"));
@@ -144,7 +154,9 @@ impl<'a> CalcParser<'a> {
         }
         if starts_with_ignore_ascii_case(rest, "calc(") {
             self.pos += 5;
+            self.nest += 1;
             let v = self.parse_add_sub()?;
+            self.nest -= 1;
             self.skip_ws();
             if self.peek() != Some(b')') {
                 return Err(EvalError::new(self.span, "unclosed `calc(` in CSS `calc()`"));
@@ -152,10 +164,87 @@ impl<'a> CalcParser<'a> {
             self.pos += 1;
             return Ok(v);
         }
+        if starts_with_ignore_ascii_case(rest, "sqrt(") {
+            self.pos += 5;
+            let args = self.parse_call_args("sqrt")?;
+            if args.len() != 1 {
+                return Err(EvalError::new(
+                    self.span,
+                    format!("CSS `sqrt()` expects 1 argument, got {}", args.len()),
+                ));
+            }
+            let x = args[0];
+            if x < 0.0 {
+                return Err(EvalError::new(
+                    self.span,
+                    format!("CSS `sqrt()` domain error: negative input `{x}`"),
+                ));
+            }
+            return Ok(x.sqrt());
+        }
+        if starts_with_ignore_ascii_case(rest, "min(") {
+            self.pos += 4;
+            let args = self.parse_call_args("min")?;
+            return Ok(args.into_iter().fold(f32::INFINITY, f32::min));
+        }
+        if starts_with_ignore_ascii_case(rest, "max(") {
+            self.pos += 4;
+            let args = self.parse_call_args("max")?;
+            return Ok(args.into_iter().fold(f32::NEG_INFINITY, f32::max));
+        }
+        if starts_with_ignore_ascii_case(rest, "clamp(") {
+            self.pos += 6;
+            let args = self.parse_call_args("clamp")?;
+            if args.len() != 3 {
+                return Err(EvalError::new(
+                    self.span,
+                    format!("CSS `clamp()` expects 3 arguments, got {}", args.len()),
+                ));
+            }
+            // CSS Values 4: `clamp(MIN, VAL, MAX)` resolves as `max(MIN, min(VAL, MAX))`.
+            return Ok(args[0].max(args[1].min(args[2])));
+        }
         if starts_with_ignore_ascii_case(rest, "var(") {
             return self.parse_var();
         }
         self.parse_number_unit(rest)
+    }
+
+    fn parse_call_args(&mut self, name: &str) -> Result<Vec<f32>, EvalError> {
+        self.nest += 1;
+        let res = self.parse_call_args_inner(name);
+        self.nest -= 1;
+        res
+    }
+
+    fn parse_call_args_inner(&mut self, name: &str) -> Result<Vec<f32>, EvalError> {
+        self.skip_ws();
+        if self.peek() == Some(b')') {
+            return Err(EvalError::new(
+                self.span,
+                format!("CSS `{name}()` requires at least 1 argument"),
+            ));
+        }
+        let mut args = Vec::with_capacity(3);
+        loop {
+            args.push(self.parse_add_sub()?);
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                }
+                Some(b')') => {
+                    self.pos += 1;
+                    return Ok(args);
+                }
+                _ => {
+                    return Err(EvalError::new(
+                        self.span,
+                        format!("unclosed `{name}(` in CSS `calc()`"),
+                    ));
+                }
+            }
+        }
     }
 
     fn parse_var(&mut self) -> Result<f32, EvalError> {
@@ -253,5 +342,47 @@ impl<'a> CalcParser<'a> {
                 format!("unsupported unit `{unit}` in CSS `calc()`"),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eval(expr: &str) -> Result<f32, EvalError> {
+        let env = DeclMap::new();
+        let mut visiting = Vec::new();
+        eval_calc_expr(expr, ByteSpan::new(0, expr.len()), &env, false, 0, &mut visiting)
+    }
+
+    #[test]
+    fn calc_supports_sqrt_min_max_and_clamp() {
+        assert!((eval("calc(sqrt(2) * 10px)").unwrap() - 10.0 * core::f32::consts::SQRT_2).abs() < 1e-4);
+        assert!((eval("sqrt(16)").unwrap() - 4.0).abs() < 1e-5);
+        assert!((eval("min(12px, 1rem, 8px)").unwrap() - 8.0).abs() < 1e-5);
+        assert!((eval("max(12px, 1rem, 8px)").unwrap() - 16.0).abs() < 1e-5);
+        assert!((eval("clamp(8px, 1rem, 24px)").unwrap() - 16.0).abs() < 1e-5);
+        assert!((eval("clamp(8px, 2px, 24px)").unwrap() - 8.0).abs() < 1e-5);
+        assert!((eval("clamp(8px, 40px, 24px)").unwrap() - 24.0).abs() < 1e-5);
+        // CSS Values 4: when MIN > MAX, MIN wins (`max(MIN, min(VAL, MAX))`).
+        assert!((eval("clamp(24px, 16px, 8px)").unwrap() - 24.0).abs() < 1e-5);
+        // Nested math expressions + case insensitivity.
+        assert!(
+            (eval("calc(clamp(4px, max(6px, sqrt(25) * 2px), min(20px, 1rem)))").unwrap() - 10.0)
+                .abs()
+                < 1e-4
+        );
+        assert!((eval("SQRT(9)").unwrap() - 3.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn calc_rejects_invalid_math_function_calls() {
+        assert!(eval("sqrt(-4)").is_err());
+        assert!(eval("sqrt()").is_err());
+        assert!(eval("sqrt(4, 9)").is_err());
+        assert!(eval("min()").is_err());
+        assert!(eval("max()").is_err());
+        assert!(eval("clamp(1px, 2px)").is_err());
+        assert!(eval("clamp(1px, 2px, 3px, 4px)").is_err());
     }
 }

@@ -184,7 +184,10 @@ impl CompositorScene {
                 || tf.has_transform() != role.has_transform
                 || (role.is_real_sc && self.stacking.sc_item_z_changed(id, role.sc_z))
                 || role.clips_children != clip.clips_children
-                || role.has_clip_path != clip.has_clip_path()
+                || role.has_clip_path != self.props.clip_path(clip.clip_path_idx).is_some()
+                || (role.clips_children
+                    && role.has_border_shape
+                        != self.props.border_shape(clip.clip_path_idx).is_some())
                 || role.is_scrollable != tf.scroll_idx.is_some()
                 || role.shows_scrollbars != ((tf.flags & TF_SHOW_SCROLLBARS) != 0)
                 || role.effective_hidden != eff.effective_hidden

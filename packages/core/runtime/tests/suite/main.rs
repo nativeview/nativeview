@@ -4,6 +4,7 @@ nativeview_test_support::install_counting_allocator!();
 
 mod common;
 
+mod box_shape_c_api;
 mod c_abi_contracts;
 mod dispatch;
 mod lifecycle;

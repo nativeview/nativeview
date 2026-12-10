@@ -1,8 +1,9 @@
 //! Lowers parsed [`UtilityDecl`] nodes onto a `TypedStyle` or `PendingStylePatch` builder chain.
 
 use nativeview_style_syntax::{
-    AspectValue, Axis2D, ContainerKind, CornerCurveKind, FlexDir, FlexShorthand, FontFamilyKind,
-    InsetEdge, ShadowKind, SizeProperty, SpacingEdge, SpacingValue, UtilityDecl, ZIndexValue,
+    AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
+    FontFamilyKind, InsetEdge, ShadowKind, SizeProperty, SpacingEdge, SpacingValue, UtilityDecl,
+    ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -217,66 +218,18 @@ pub(crate) fn lower_utility(
         },
         UtilityDecl::Padding { edge, value } => lower_padding(target, *edge, value, themed),
         UtilityDecl::Margin { edge, value } => lower_margin(target, *edge, value, themed),
-        UtilityDecl::BgColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if !is_patch
-                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-            {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                quote! { #target.bg(#col).bind_bg_semantic(#role, #alpha) }
-            } else {
-                quote! { #target.bg(#col) }
-            }
-        }
-        UtilityDecl::TextColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if !is_patch
-                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-            {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                quote! { #target.color(#col).bind_color_semantic(#role, #alpha) }
-            } else {
-                quote! { #target.color(#col) }
-            }
-        }
-        UtilityDecl::BorderColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if !is_patch
-                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-            {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                quote! { #target.border_color(#col).bind_border_color_semantic(#role, #alpha) }
-            } else {
-                quote! { #target.border_color(#col) }
-            }
-        }
-        UtilityDecl::OutlineColor(c) => {
-            let col = lower_color(c, themed, span)?;
-            if !is_patch
-                && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
-            {
-                let role = semantic_color_tokens(sem);
-                let alpha = match c.alpha.map(|a| a.as_fraction()) {
-                    Some(f) => quote! { ::core::option::Option::Some(#f) },
-                    None => quote! { ::core::option::Option::None },
-                };
-                quote! { #target.outline_color(#col).bind_outline_color_semantic(#role, #alpha) }
-            } else {
-                quote! { #target.outline_color(#col) }
-            }
-        }
+        UtilityDecl::BgColor(c) => lower_semantic_color_setter(
+            target, c, themed, span, is_patch, quote! { bg }, quote! { bind_bg_semantic },
+        )?,
+        UtilityDecl::TextColor(c) => lower_semantic_color_setter(
+            target, c, themed, span, is_patch, quote! { color }, quote! { bind_color_semantic },
+        )?,
+        UtilityDecl::BorderColor(c) => lower_semantic_color_setter(
+            target, c, themed, span, is_patch, quote! { border_color }, quote! { bind_border_color_semantic },
+        )?,
+        UtilityDecl::OutlineColor(c) => lower_semantic_color_setter(
+            target, c, themed, span, is_patch, quote! { outline_color }, quote! { bind_outline_color_semantic },
+        )?,
         UtilityDecl::RingColor(c) => {
             let col = lower_color(c, themed, span)?;
             if is_patch {
@@ -301,12 +254,25 @@ pub(crate) fn lower_utility(
             let px = lower_radius_px(*r, themed);
             quote! { #target.radius(#px) }
         }
+        UtilityDecl::CornerBorderRadius { corner, value } => {
+            let c = corner_tokens(*corner);
+            let px = lower_radius_px(*value, themed);
+            quote! { #target.corner_radius(#c, #px) }
+        }
         UtilityDecl::CornerCurve(c) => match c {
             CornerCurveKind::Squircle => quote! { #target.squircle() },
             CornerCurveKind::Round => {
                 quote! { #target.corner_curve(#ms::CornerCurve::Circular) }
             }
+            CornerCurveKind::Bevel => quote! { #target.corner_shape(#ms::CornerKind::Bevel) },
+            CornerCurveKind::Scoop => quote! { #target.corner_shape(#ms::CornerKind::Scoop) },
+            CornerCurveKind::Notch => quote! { #target.corner_shape(#ms::CornerKind::Notch) },
         },
+        UtilityDecl::CornerShape { corner, kind } => {
+            let c = corner_tokens(*corner);
+            let k = corner_kind_tokens(*kind);
+            quote! { #target.corner_kind(#c, #k) }
+        }
         UtilityDecl::OutlineWidth(w) => {
             let px = lower_stroke_px(*w, themed);
             quote! { #target.outline_width(#px) }
@@ -614,5 +580,50 @@ fn lower_margin(
         SpacingEdge::Left => quote! { #target.margin_left(#px) },
         SpacingEdge::Start => quote! { #target.margin_inline_start(#px) },
         SpacingEdge::End => quote! { #target.margin_inline_end(#px) },
+    }
+}
+
+fn lower_semantic_color_setter(
+    target: TokenStream,
+    c: &nativeview_style_syntax::ColorSpec,
+    themed: bool,
+    span: Span,
+    is_patch: bool,
+    setter: TokenStream,
+    binder: TokenStream,
+) -> Result<TokenStream, syn::Error> {
+    let col = lower_color(c, themed, span)?;
+    if !is_patch
+        && let nativeview_style_syntax::ColorValue::Semantic(sem) = c.color
+    {
+        let role = semantic_color_tokens(sem);
+        let alpha = match c.alpha.map(|a| a.as_fraction()) {
+            Some(f) => quote! { ::core::option::Option::Some(#f) },
+            None => quote! { ::core::option::Option::None },
+        };
+        Ok(quote! { #target.#setter(#col).#binder(#role, #alpha) })
+    } else {
+        Ok(quote! { #target.#setter(#col) })
+    }
+}
+
+fn corner_tokens(corner: Corner) -> TokenStream {
+    let ms = quote! { ::nativeview_style::__macro_support::Corner };
+    match corner {
+        Corner::TopLeft => quote! { #ms::TopLeft },
+        Corner::TopRight => quote! { #ms::TopRight },
+        Corner::BottomRight => quote! { #ms::BottomRight },
+        Corner::BottomLeft => quote! { #ms::BottomLeft },
+    }
+}
+
+fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
+    let ms = quote! { ::nativeview_style::__macro_support::CornerKind };
+    match kind {
+        CornerCurveKind::Round => quote! { #ms::Round },
+        CornerCurveKind::Squircle => quote! { #ms::Squircle },
+        CornerCurveKind::Bevel => quote! { #ms::Bevel },
+        CornerCurveKind::Scoop => quote! { #ms::Scoop },
+        CornerCurveKind::Notch => quote! { #ms::Notch },
     }
 }

@@ -173,6 +173,8 @@ pub const CS_IS_TOP_LAYER: u8 = 1 << 3;
 pub const CS_IS_TRANSFORM: u8 = 1 << 4;
 /// [`ClipScrollNode::flags`] bit: node applies a CSS `clip-path` shape clip.
 pub const CS_HAS_CLIP_PATH: u8 = 1 << 5;
+/// [`ClipScrollNode::flags`] bit: overflow-clipping node also clips descendants to `Visual::border_shape`.
+pub const CS_HAS_BORDER_SHAPE: u8 = 1 << 6;
 
 /// One containing-block clip / scroll / sticky / top-layer / transform ancestor node (12 B POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,6 +224,12 @@ impl ClipScrollNode {
     #[inline]
     pub const fn has_clip_path(self) -> bool {
         (self.flags & CS_HAS_CLIP_PATH) != 0
+    }
+
+    /// Returns `true` if [`CS_HAS_BORDER_SHAPE`] is set.
+    #[inline]
+    pub const fn has_border_shape(self) -> bool {
+        (self.flags & CS_HAS_BORDER_SHAPE) != 0
     }
 }
 

@@ -40,13 +40,23 @@ pub enum RadiusValue {
     Length(CssLength),
 }
 
-/// Corner curve geometry (`corner-squircle`, `corner-round`).
+/// Target box corner for per-corner radius/shape utilities (`rounded-tl-*`, `corner-tr-*`, ...).
+pub use nativeview_tables::shape::Corner;
+
+/// Corner curve / shape geometry (`corner-squircle`, `corner-round`, `corner-bevel`,
+/// `corner-scoop`, `corner-notch`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CornerCurveKind {
     /// `corner-squircle` (continuous superellipse corner).
     Squircle,
     /// `corner-round` (standard circular arc corner).
     Round,
+    /// `corner-bevel` (straight chamfered corner).
+    Bevel,
+    /// `corner-scoop` (concave circular arc corner).
+    Scoop,
+    /// `corner-notch` (concave 90° rectangular step corner).
+    Notch,
 }
 
 /// Font size scale or arbitrary length (`text-xs`..`text-9xl`, `text-[14px]`).

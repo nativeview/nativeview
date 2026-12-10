@@ -86,6 +86,13 @@ fn paint_chunk_ops<S: ReplaySink>(
                 blur_radius,
                 spread_radius,
                 ..
+            }
+            | LocalPaintOp::DrawShapeShadow {
+                offset_x,
+                offset_y,
+                blur_radius,
+                spread_radius,
+                ..
             } = sh_op
             {
                 let sb = LayoutRect {

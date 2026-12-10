@@ -456,8 +456,8 @@ impl CompositorScene {
                 &mut clip_node,
                 &mut effect_node,
                 &mut self.props.scrolls,
-                &mut self.props.clip_paths,
-                &mut self.props.free_clip_paths,
+                &mut self.props.clip_slots,
+                &mut self.props.free_clip_slots,
             );
             let prev_size_eq = was_live
                 && prev_tf.width.to_bits() == tf_node.width.to_bits()

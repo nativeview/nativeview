@@ -3,9 +3,9 @@
 use crate::classes::color::{looks_like_arbitrary_color, split_color_alpha, try_parse_color_spec};
 use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
-    CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue, StrokeWidth,
-    TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue, UserSelectKind,
-    UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    Corner, CornerCurveKind, FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue,
+    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TrackingValue,
+    UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
 };
 use crate::css::value::parse_css_length;
 use crate::css::{CssLength, LengthUnit};
@@ -39,9 +39,14 @@ pub(crate) fn try_parse_visual(
         return try_parse_border(rest, span);
     }
 
-    // Border radius (`rounded-*`)
+    // Border radius (`rounded-*`, `rounded-{tl,tr,br,bl}-*`)
     if let Some(rest) = raw.strip_prefix("rounded-") {
         return try_parse_rounded(rest, span);
+    }
+
+    // Per-corner shape (`corner-{tl,tr,br,bl}-{round,squircle,bevel,scoop,notch}`)
+    if let Some(rest) = raw.strip_prefix("corner-") {
+        return Ok(try_parse_corner_shape(rest));
     }
 
     // Outline (`outline-*`, `outline-offset-*`, `-outline-offset-*`)
@@ -109,8 +114,15 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         // Border & radius defaults
         "border" => UtilityDecl::BorderWidth(StrokeWidth::Px(1.0)),
         "rounded" => UtilityDecl::BorderRadius(RadiusValue::Md),
+        "rounded-tl" => UtilityDecl::CornerBorderRadius { corner: Corner::TopLeft, value: RadiusValue::Md },
+        "rounded-tr" => UtilityDecl::CornerBorderRadius { corner: Corner::TopRight, value: RadiusValue::Md },
+        "rounded-br" => UtilityDecl::CornerBorderRadius { corner: Corner::BottomRight, value: RadiusValue::Md },
+        "rounded-bl" => UtilityDecl::CornerBorderRadius { corner: Corner::BottomLeft, value: RadiusValue::Md },
         "corner-squircle" => UtilityDecl::CornerCurve(CornerCurveKind::Squircle),
         "corner-round" => UtilityDecl::CornerCurve(CornerCurveKind::Round),
+        "corner-bevel" => UtilityDecl::CornerCurve(CornerCurveKind::Bevel),
+        "corner-scoop" => UtilityDecl::CornerCurve(CornerCurveKind::Scoop),
+        "corner-notch" => UtilityDecl::CornerCurve(CornerCurveKind::Notch),
         // Outline & ring defaults
         "outline" => UtilityDecl::OutlineWidth(StrokeWidth::Px(1.0)),
         "outline-none" => UtilityDecl::OutlineWidth(StrokeWidth::None),
@@ -251,7 +263,7 @@ fn try_parse_border(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, S
     Ok(None)
 }
 
-fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+fn parse_radius_value(rest: &str, full_prefix: &str, span: ByteSpan) -> Result<Option<RadiusValue>, StyleSyntaxError> {
     let val = match rest {
         "none" => RadiusValue::None,
         "xs" => RadiusValue::Xs,
@@ -267,7 +279,7 @@ fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, 
                 let len = parse_css_length(inner).filter(|l| l.value >= 0.0).ok_or_else(|| {
                     StyleSyntaxError::new(
                         span,
-                        format!("invalid border radius `rounded-[{inner}]`"),
+                        format!("invalid border radius `{full_prefix}-[{inner}]`"),
                     )
                 })?;
                 RadiusValue::Length(len)
@@ -276,7 +288,43 @@ fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, 
             }
         }
     };
-    Ok(Some(UtilityDecl::BorderRadius(val)))
+    Ok(Some(val))
+}
+
+fn strip_corner_prefix(rest: &str) -> Option<(Corner, &'static str, &str)> {
+    const PREFIXES: [(&str, Corner, &str); 4] = [
+        ("tl-", Corner::TopLeft, "rounded-tl"),
+        ("tr-", Corner::TopRight, "rounded-tr"),
+        ("br-", Corner::BottomRight, "rounded-br"),
+        ("bl-", Corner::BottomLeft, "rounded-bl"),
+    ];
+    for (p, corner, label) in PREFIXES {
+        if let Some(tail) = rest.strip_prefix(p) {
+            return Some((corner, label, tail));
+        }
+    }
+    None
+}
+
+fn try_parse_rounded(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    if let Some((corner, prefix, val_str)) = strip_corner_prefix(rest) {
+        return Ok(parse_radius_value(val_str, prefix, span)?
+            .map(|value| UtilityDecl::CornerBorderRadius { corner, value }));
+    }
+    Ok(parse_radius_value(rest, "rounded", span)?.map(UtilityDecl::BorderRadius))
+}
+
+fn try_parse_corner_shape(rest: &str) -> Option<UtilityDecl> {
+    let (corner, _, kind_str) = strip_corner_prefix(rest)?;
+    let kind = match kind_str {
+        "round" => CornerCurveKind::Round,
+        "squircle" => CornerCurveKind::Squircle,
+        "bevel" => CornerCurveKind::Bevel,
+        "scoop" => CornerCurveKind::Scoop,
+        "notch" => CornerCurveKind::Notch,
+        _ => return None,
+    };
+    Some(UtilityDecl::CornerShape { corner, kind })
 }
 
 fn try_parse_outline(rest: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {

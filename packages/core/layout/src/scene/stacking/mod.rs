@@ -21,11 +21,11 @@ pub use style::{
 };
 pub(crate) use types::ScopeSortFlags;
 pub use types::{
-    CS_CLIPS, CS_HAS_CLIP_PATH, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM,
-    ClipScrollIdx, ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS,
-    SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY,
-    SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingScope,
-    TopLayerScope, ZOrder,
+    CS_CLIPS, CS_HAS_BORDER_SHAPE, CS_HAS_CLIP_PATH, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,
+    CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemPaintPhase,
+    SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind, StackingBucket,
+    StackingItem, StackingScope, TopLayerScope, ZOrder,
 };
 
 #[derive(Debug, Clone, Copy)]

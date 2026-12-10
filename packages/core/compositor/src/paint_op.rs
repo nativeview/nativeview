@@ -8,6 +8,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, TextAlign};
 
 use crate::paragraph_arena::SceneParagraph;
@@ -44,6 +45,17 @@ pub enum PaintOp {
     },
     /// Pops the most recently pushed `clip-path` clip.
     PopClipPath,
+    /// Pushes a `Visual::border_shape` overflow clip anchored to `rect` inset by `border_width`.
+    PushBorderShapeClip {
+        /// World-space reference border box.
+        rect: LayoutRect,
+        /// Resolved unified box shape.
+        shape: BoxShape,
+        /// Border width in logical pixels (insets overflow clip to inner border edge).
+        border_width: f32,
+    },
+    /// Pops the most recently pushed `border_shape` overflow clip.
+    PopBorderShapeClip,
     /// Begins a scroll fading-edge alpha-mask layer over `rect`.
     PushFadingEdge {
         /// World-space scroll viewport rectangle.
@@ -135,6 +147,58 @@ pub enum PaintOp {
         width: f32,
         /// Stroke RGBA color.
         color: ColorRgba,
+    },
+    /// Fills a solid-color [`BoxShape`].
+    FillShape {
+        /// World-space box bounds.
+        rect: LayoutRect,
+        /// Resolved unified box shape.
+        shape: BoxShape,
+        /// Fill RGBA color.
+        color: ColorRgba,
+    },
+    /// Fills a [`BoxShape`] with a CSS gradient fill.
+    FillShapeGradient {
+        /// World-space box bounds.
+        rect: LayoutRect,
+        /// Resolved unified box shape.
+        shape: BoxShape,
+        /// Resolved gradient fill description.
+        gradient: BackgroundFill,
+    },
+    /// Strokes a [`BoxShape`] inner border (`inset_px = 0.0`) or concentric outline.
+    StrokeShape {
+        /// World-space box bounds.
+        rect: LayoutRect,
+        /// Resolved unified box shape.
+        shape: BoxShape,
+        /// Stroke width in logical pixels.
+        width: f32,
+        /// Signed concentric offset of the stroke's outer edge (`0.0` = border, `< 0.0` = outset outline).
+        inset_px: f32,
+        /// Stroke RGBA color.
+        color: ColorRgba,
+    },
+    /// Draws an outset or inset CSS box shadow matching a [`BoxShape`].
+    DrawShapeShadow {
+        /// World-space box rectangle casting the shadow.
+        rect: LayoutRect,
+        /// Resolved unified box shape.
+        shape: BoxShape,
+        /// Horizontal shadow offset in logical pixels.
+        offset_x: f32,
+        /// Vertical shadow offset in logical pixels.
+        offset_y: f32,
+        /// Gaussian blur radius in logical pixels.
+        blur_radius: f32,
+        /// Spread expansion radius in logical pixels.
+        spread_radius: f32,
+        /// Shadow RGBA color.
+        color: ColorRgba,
+        /// Border width (offsets inset shadows inside the inner border edge).
+        border_width: f32,
+        /// `true` for CSS `inset` shadows, `false` for drop shadows.
+        inset: bool,
     },
     /// Draws a plain single-run UTF-8 text label.
     DrawText {

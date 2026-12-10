@@ -89,6 +89,7 @@ pub(crate) struct StackingStyle {
     pub(crate) overflow_x: Option<Overflow>,
     pub(crate) overflow_y: Option<Overflow>,
     pub(crate) has_clip_path: bool,
+    pub(crate) has_border_shape: bool,
 }
 
 /// Cascaded box-sizing and viewport-inset fields for unanchored top-layer overlays.

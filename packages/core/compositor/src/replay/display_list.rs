@@ -3,6 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::clip::ClipShape;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
@@ -82,6 +83,25 @@ impl ReplaySink for DisplayListSink<'_> {
                 self.ops.pop();
             } else {
                 self.ops.push(PaintOp::PopClipPath);
+            }
+        }
+    }
+
+    fn push_border_shape_clip(&mut self, rect: LayoutRect, shape: &BoxShape, border_width: f32) {
+        self.depth_markers.push(self.ops.len());
+        self.ops.push(PaintOp::PushBorderShapeClip {
+            rect,
+            shape: shape.clone(),
+            border_width,
+        });
+    }
+
+    fn pop_border_shape_clip(&mut self) {
+        if let Some(marker) = self.depth_markers.pop() {
+            if self.ops.len() == marker + 1 {
+                self.ops.pop();
+            } else {
+                self.ops.push(PaintOp::PopBorderShapeClip);
             }
         }
     }
@@ -211,6 +231,62 @@ impl ReplaySink for DisplayListSink<'_> {
                         radius,
                         width: stroke_w,
                         color,
+                    });
+                }
+            }
+            LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
+                if let Some(shape) = scene.arenas.shape(shape_idx) {
+                    self.ops.push(PaintOp::FillShape {
+                        rect: translate_rect(local_rect, wx, wy),
+                        shape: shape.clone(),
+                        color,
+                    });
+                }
+            }
+            LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
+                if let (Some(shape), Some(gradient)) = (
+                    scene.arenas.shape(shape_idx),
+                    scene.arenas.gradient(gradient_idx),
+                ) {
+                    self.ops.push(PaintOp::FillShapeGradient {
+                        rect: translate_rect(local_rect, wx, wy),
+                        shape: shape.clone(),
+                        gradient: gradient.clone(),
+                    });
+                }
+            }
+            LocalPaintOp::StrokeShape { local_rect, shape_idx, width: stroke_w, inset_px, color } => {
+                if let Some(shape) = scene.arenas.shape(shape_idx) {
+                    self.ops.push(PaintOp::StrokeShape {
+                        rect: translate_rect(local_rect, wx, wy),
+                        shape: shape.clone(),
+                        width: stroke_w,
+                        inset_px,
+                        color,
+                    });
+                }
+            }
+            LocalPaintOp::DrawShapeShadow {
+                shape_idx,
+                offset_x,
+                offset_y,
+                blur_radius,
+                spread_radius,
+                color,
+                border_width,
+                inset,
+            } => {
+                if let Some(shape) = scene.arenas.shape(shape_idx) {
+                    self.ops.push(PaintOp::DrawShapeShadow {
+                        rect: LayoutRect { x: wx, y: wy, width, height },
+                        shape: shape.clone(),
+                        offset_x,
+                        offset_y,
+                        blur_radius,
+                        spread_radius,
+                        color,
+                        border_width,
+                        inset,
                     });
                 }
             }

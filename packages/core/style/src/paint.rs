@@ -6,13 +6,17 @@ use nativeview_store::{NodeId, SemanticColorBindings, SemanticColorSlot, Transac
 use nativeview_tables::clip::ClipShape;
 use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
+use nativeview_tables::shape::{
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+};
 use crate::tokens::SemanticColor;
 use nativeview_tables::tables::{ColorSchemeHint, CornerCurve, Overflow};
 use nativeview_tables::wide_color::WideColor;
 
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
-    S_BG, S_BORDER_COLOR, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR, S_TEXT_COLOR,
+    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_COLOR_SCHEME, S_CORNER_CURVE, S_OUTLINE_COLOR,
+    S_TEXT_COLOR,
 };
 use crate::override_mask::StyleOverrideMask;
 use crate::TypedStyle;
@@ -96,6 +100,12 @@ impl TypedStyle {
     pub fn corner_curve(mut self, curve: CornerCurve) -> Self {
         self.style.corner_curve = curve;
         self.style_mask |= S_CORNER_CURVE;
+        if let Some(BoxShape::Rect { ref mut corners }) = self.border_shape {
+            let kind = corner_kind_for_curve(curve);
+            for c in corners.iter_mut() {
+                c.kind = kind;
+            }
+        }
         self
     }
 
@@ -124,6 +134,109 @@ impl TypedStyle {
     pub fn clip_path(mut self, shape: ClipShape) -> Self {
         self.clip_path = Some(shape);
         self
+    }
+
+    /// Sets a unified [`BoxShape`] redefining fill, inner border, shadow, outline, overflow clip,
+    /// and hit-testing geometry.
+    #[inline]
+    pub fn border_shape(mut self, shape: BoxShape) -> Self {
+        self.border_shape = Some(shape);
+        self
+    }
+
+    /// Sets the [`CornerKind`] for all four corners, promoting `border_shape` to a
+    /// [`BoxShape::Rect`] while preserving any previously configured `border_radius`.
+    #[inline]
+    pub fn corner_shape(mut self, kind: CornerKind) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.corner_shape(kind));
+        self
+    }
+
+    /// Sets explicit per-corner specifications `[TL, TR, BR, BL]` on `border_shape`.
+    #[inline]
+    pub fn corners(
+        mut self,
+        tl: CornerSpec,
+        tr: CornerSpec,
+        br: CornerSpec,
+        bl: CornerSpec,
+    ) -> Self {
+        self.border_shape = Some(BoxShape::corners(tl, tr, br, bl));
+        self
+    }
+
+    /// Overrides the corner radius (logical px) of a single [`Corner`], promoting `border_shape`
+    /// to a [`BoxShape::Rect`] while preserving existing radii and corner kinds.
+    #[inline]
+    pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
+        let r = Self::sanitize(radius).max(0.0);
+        let mut shape = self.take_or_promote_border_shape();
+        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape
+        {
+            corners[corner as usize].radius = DimCoord::px(r);
+        }
+        self.border_shape = Some(shape);
+        self
+    }
+
+    /// Overrides the [`CornerKind`] of a single [`Corner`], promoting `border_shape` to a
+    /// [`BoxShape::Rect`] while preserving existing radii and other corners' kinds.
+    #[inline]
+    pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
+        let mut shape = self.take_or_promote_border_shape();
+        if let BoxShape::Rect { ref mut corners } | BoxShape::Inset { ref mut corners, .. } = shape
+        {
+            corners[corner as usize].kind = kind;
+        }
+        self.border_shape = Some(shape);
+        self
+    }
+
+    /// Carves a concave [`Cutout`] out of one box [`Corner`], preserving existing corner radii.
+    #[inline]
+    pub fn cutout(mut self, corner: Corner, cutout: Cutout) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.cutout(corner, cutout));
+        self
+    }
+
+    /// Carves a concave [`EdgeNotch`] along one box [`Edge`], preserving existing corner radii.
+    #[inline]
+    pub fn edge_notch(mut self, edge: Edge, notch: EdgeNotch) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.edge_notch(edge, notch));
+        self
+    }
+
+    /// Adds a triangular [`Callout`] arrow along one box [`Edge`], preserving existing corner radii.
+    #[inline]
+    pub fn callout(mut self, edge: Edge, callout: Callout) -> Self {
+        let base = self.take_or_promote_border_shape();
+        self.border_shape = Some(base.callout(edge, callout));
+        self
+    }
+
+    #[inline]
+    fn take_or_promote_border_shape(&mut self) -> BoxShape {
+        match self.border_shape.take() {
+            Some(s) if !s.is_none() => s,
+            _ => {
+                let r = if (self.style_mask.bits() & S_BORDER_RADIUS) != 0 {
+                    self.style.border_radius.max(0.0)
+                } else {
+                    0.0
+                };
+                let kind = if (self.style_mask.bits() & S_CORNER_CURVE) != 0 {
+                    corner_kind_for_curve(self.style.corner_curve)
+                } else {
+                    CornerKind::Round
+                };
+                BoxShape::Rect {
+                    corners: [CornerSpec::new(r, kind); 4],
+                }
+            }
+        }
     }
 
     /// Sets scroll container `fadingEdgeLength` in logical pixels (`0.0` disables fading edges).
@@ -300,6 +413,14 @@ impl TypedStyle {
             next.outline_color = self.semantic_colors.outline_color;
         }
         tx.set_semantic_colors(node, next);
+    }
+}
+
+#[inline]
+pub(crate) const fn corner_kind_for_curve(curve: CornerCurve) -> CornerKind {
+    match curve {
+        CornerCurve::Circular => CornerKind::Round,
+        CornerCurve::Continuous => CornerKind::Squircle,
     }
 }
 

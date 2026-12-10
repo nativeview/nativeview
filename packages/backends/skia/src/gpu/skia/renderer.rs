@@ -291,10 +291,18 @@ impl SkiaCanvasRenderer {
                 | PaintOp::PopClip
                 | PaintOp::PushClipPath { .. }
                 | PaintOp::PopClipPath
+                | PaintOp::PushBorderShapeClip { .. }
+                | PaintOp::PopBorderShapeClip
                 | PaintOp::PushFadingEdge { .. }
                 | PaintOp::PopFadingEdge
                 | PaintOp::PushTransform { .. }
-                | PaintOp::PopTransform => {}
+                | PaintOp::PopTransform
+                | PaintOp::FillShape { .. }
+                | PaintOp::FillShapeGradient { .. }
+                | PaintOp::StrokeShape { .. }
+                | PaintOp::DrawShapeShadow { .. } => {
+                    // Full Skia path rendering & golden pixel tests land in Slice 3.
+                }
                 PaintOp::DrawShadow {
                     rect,
                     radius,

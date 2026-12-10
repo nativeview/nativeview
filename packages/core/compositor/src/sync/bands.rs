@@ -66,6 +66,13 @@ fn chunk_outset_raw(
             blur_radius,
             spread_radius,
             ..
+        }
+        | LocalPaintOp::DrawShapeShadow {
+            offset_x,
+            offset_y,
+            blur_radius,
+            spread_radius,
+            ..
         } = sh_op
         {
             let extra = blur_radius * 1.5 + 1.0;

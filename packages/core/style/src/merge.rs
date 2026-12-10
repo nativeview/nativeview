@@ -33,6 +33,7 @@ impl TypedStyle {
             || self.overflow_axes != 0
             || self.background_fill.is_some()
             || self.clip_path.is_some()
+            || self.border_shape.is_some()
     }
 
     #[inline]
@@ -181,6 +182,7 @@ impl TypedStyle {
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
         if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
+        if let Some(ref v) = other.border_shape { self.border_shape = Some(v.clone()); }
         if let Some(v) = other.show_on { self.show_on = Some(v); }
         if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
         if let Some(ref oa) = other.anchor {

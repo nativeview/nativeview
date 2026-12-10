@@ -1,8 +1,13 @@
 //! Generation-checked chunk allocation helpers for [`super::emit`] and [`super::sync`].
 
+use nativeview_abi::ColorRgba;
+use nativeview_engine::LayoutRect;
 use nativeview_store::NodeId;
+use nativeview_tables::shape::BoxShape;
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::{BoxShadow, CornerCurve, OutlineOuterBox};
 
-use crate::chunks::{ChunkArenas, NodeChunkMeta};
+use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
 use crate::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
 
 /// Ensures `node_to_chunk` is sized for `id` and returns or allocates a [`ChunkIdx`].
@@ -64,4 +69,115 @@ pub(crate) fn get_or_alloc_chunk(
     };
     node_to_chunk[idx] = cidx;
     (cidx, true)
+}
+
+/// Emits one box shadow op (`DrawShapeShadow` when `border_shape` is active, else `DrawShadow`).
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn push_shadow_op(
+    arenas: &mut ChunkArenas,
+    border_shape: Option<&BoxShape>,
+    sh: BoxShadow,
+    radius: f32,
+    border_width: f32,
+    inset: bool,
+    corner_curve: CornerCurve,
+) {
+    if let Some(shape) = border_shape {
+        let shape_idx = arenas.push_shape(shape.clone());
+        arenas.ops.push(LocalPaintOp::DrawShapeShadow {
+            shape_idx,
+            offset_x: sh.offset_x,
+            offset_y: sh.offset_y,
+            blur_radius: sh.blur_radius,
+            spread_radius: sh.spread_radius,
+            color: ColorRgba::from(sh.color),
+            border_width,
+            inset,
+        });
+    } else {
+        arenas.ops.push(LocalPaintOp::DrawShadow {
+            radius,
+            offset_x: sh.offset_x,
+            offset_y: sh.offset_y,
+            blur_radius: sh.blur_radius,
+            spread_radius: sh.spread_radius,
+            color: ColorRgba::from(sh.color),
+            border_width,
+            inset,
+            corner_curve,
+        });
+    }
+}
+
+/// Emits the trailing post-children CSS outline op (`StrokeShape` when `border_shape` is active,
+/// else `StrokeRoundedRect`), returning `true` when an outline op was emitted.
+#[inline]
+pub(crate) fn push_outline_op(
+    arenas: &mut ChunkArenas,
+    border_shape: Option<&BoxShape>,
+    local_rect: LayoutRect,
+    radius: f32,
+    corner_curve: CornerCurve,
+    style: &VisualSnapshot,
+) -> bool {
+    if style.outline_color.a == 0 {
+        return false;
+    }
+    if let Some(shape) = border_shape {
+        if !style.outline_width.is_finite()
+            || style.outline_width <= 0.0
+            || local_rect.width <= 0.0
+            || local_rect.height <= 0.0
+        {
+            return false;
+        }
+        let off = if style.outline_offset.is_finite() { style.outline_offset } else { 0.0 };
+        let inset_px = -(off + style.outline_width);
+        let mid_inset = -(off + 0.5 * style.outline_width);
+        let ow = local_rect.width - 2.0 * inset_px;
+        let oh = local_rect.height - 2.0 * inset_px;
+        let sw = local_rect.width - 2.0 * mid_inset;
+        let sh = local_rect.height - 2.0 * mid_inset;
+        if !inset_px.is_finite() || ow <= 0.0 || oh <= 0.0 || sw <= 0.0 || sh <= 0.0 {
+            return false;
+        }
+        let shape_idx = arenas.push_shape(shape.clone());
+        arenas.ops.push(LocalPaintOp::StrokeShape {
+            local_rect,
+            shape_idx,
+            width: style.outline_width,
+            inset_px,
+            color: style.outline_color,
+        });
+        return true;
+    }
+    if let Some(ob) = OutlineOuterBox::compute(
+        local_rect.x,
+        local_rect.y,
+        local_rect.width,
+        local_rect.height,
+        radius,
+        style.outline_width,
+        style.outline_offset,
+    ) {
+        arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+            local_rect: LayoutRect {
+                x: ob.x,
+                y: ob.y,
+                width: ob.width,
+                height: ob.height,
+            },
+            radius: ob.outer_radius,
+            width: ob.stroke_width,
+            color: style.outline_color,
+            corner_curve: if ob.outer_radius > 0.0 {
+                corner_curve
+            } else {
+                CornerCurve::Circular
+            },
+        });
+        return true;
+    }
+    false
 }

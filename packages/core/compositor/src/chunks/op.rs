@@ -110,6 +110,57 @@ pub enum LocalPaintOp {
         /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
         corner_curve: CornerCurve,
     },
+    /// Fills a solid-color [`nativeview_tables::shape::BoxShape`] stored in [`super::ChunkArenas::shape_arena`].
+    FillShape {
+        /// Node-local box bounds.
+        local_rect: LayoutRect,
+        /// Index into [`super::ChunkArenas::shape_arena`].
+        shape_idx: u32,
+        /// Fill RGBA color.
+        color: ColorRgba,
+    },
+    /// Fills a [`nativeview_tables::shape::BoxShape`] using a gradient in [`super::ChunkArenas::grad_arena`].
+    FillShapeGradient {
+        /// Node-local box bounds.
+        local_rect: LayoutRect,
+        /// Index into [`super::ChunkArenas::shape_arena`].
+        shape_idx: u32,
+        /// Index into [`super::ChunkArenas::grad_arena`].
+        gradient_idx: u32,
+    },
+    /// Strokes a [`nativeview_tables::shape::BoxShape`] inner border (`inset_px = 0.0`) or
+    /// concentric outline (`inset_px = -(outline_offset + outline_width)`).
+    StrokeShape {
+        /// Node-local box bounds.
+        local_rect: LayoutRect,
+        /// Index into [`super::ChunkArenas::shape_arena`].
+        shape_idx: u32,
+        /// Stroke thickness in logical pixels (inward from `inset_px` to `inset_px + width`).
+        width: f32,
+        /// Signed concentric offset of the stroke's outer edge (`0.0` = border, `< 0.0` = outset outline).
+        inset_px: f32,
+        /// Stroke RGBA color.
+        color: ColorRgba,
+    },
+    /// Draws an outset or inset CSS box shadow matching a [`nativeview_tables::shape::BoxShape`].
+    DrawShapeShadow {
+        /// Index into [`super::ChunkArenas::shape_arena`].
+        shape_idx: u32,
+        /// Horizontal shadow offset in logical pixels.
+        offset_x: f32,
+        /// Vertical shadow offset in logical pixels.
+        offset_y: f32,
+        /// Gaussian blur radius in logical pixels.
+        blur_radius: f32,
+        /// Spread expansion radius in logical pixels.
+        spread_radius: f32,
+        /// Shadow RGBA color.
+        color: ColorRgba,
+        /// Border width (offsets inset shadows inside the inner border edge).
+        border_width: f32,
+        /// `true` for CSS `inset` shadows, `false` for drop shadows.
+        inset: bool,
+    },
     /// Pushes a node-local rounded clip rectangle (e.g. for inner text clipping).
     PushLocalClip {
         /// Node-local clip rectangle bounds.

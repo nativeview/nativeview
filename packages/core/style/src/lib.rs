@@ -127,18 +127,21 @@ pub use mask::{
 pub use override_mask::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
     OVERRIDE_ANCHOR, OVERRIDE_ANCHOR_DECL, OVERRIDE_ANCHOR_POS, OVERRIDE_BACKGROUND_FILL,
-    OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES,
-    OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
-    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
-    OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP,
-    OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT,
-    OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
-    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
-    OVERRIDE_RESPONSIVE, OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS,
-    OVERRIDE_SHOW_ON, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
-    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS,
-    OVERRIDE_USER_SELECT,
+    OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH,
+    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP,
+    OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT,
+    OVERRIDE_INTERACTION_EXTRA_BITS, OVERRIDE_IS_GROUP, OVERRIDE_LAYOUT_EXTRA_BITS,
+    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_BOTH,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE,
+    OVERRIDE_RESPONSIVE_EXTRA_BITS, OVERRIDE_SCROLL_EXTRA_BITS, OVERRIDE_SHOW_ON,
+    OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM,
+    OVERRIDE_TOUCH_ACTION, OVERRIDE_TRANSFORM, OVERRIDE_TYPO_EXTRA_BITS, OVERRIDE_USER_SELECT,
     OVERRIDE_VISUAL_EXTRA_BITS, OVERRIDE_WHITE_SPACE,
+};
+pub use nativeview_tables::shape::{
+    BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+    PolyVertex, ShapeCmd, pct, px,
 };
 
 use std::borrow::Cow;
@@ -257,6 +260,8 @@ pub struct TypedStyle {
     pub background_fill: Option<BackgroundFill>,
     /// Typed CSS `clip-path` basic shape (`Inset`, `Circle`, `Ellipse`, `Polygon`).
     pub clip_path: Option<ClipShape>,
+    /// Typed unified box shape (`border-shape` / per-corner `corner-shape` / cutouts).
+    pub border_shape: Option<BoxShape>,
     /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
@@ -329,6 +334,7 @@ impl TypedStyle {
             transform: None,
             background_fill: None,
             clip_path: None,
+            border_shape: None,
             show_on: None,
             container_name: None,
             anchor: None,
@@ -499,6 +505,10 @@ pub mod __macro_support {
         PositionMode,
     };
     pub use nativeview_tables::media::{MediaPointer, MediaQuery};
+    pub use nativeview_tables::shape::{
+        BoxShape, Callout, Corner, CornerKind, CornerSpec, Cutout, DimCoord, Edge, EdgeNotch,
+        PolyVertex, ShapeCmd, pct, px,
+    };
     pub use nativeview_tables::tables::{
         AlignSelf, BoxShadow, ContainerType, CornerCurve, Display, FlexWrap, FontStyle, Isolation,
         Overflow, OverflowWrap, OverscrollBehavior, PointerEvents, TextAlign, TextDecoration,

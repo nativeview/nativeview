@@ -10,10 +10,11 @@ use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
 pub use crate::classes::effects::{
-    AnimationPreset, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue,
-    OverflowKind, OverscrollKind, RadiusValue, ShadowKind, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TextTransformKind, TouchActionKind, TrackingValue, TransformOrigin,
-    TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    AnimationPreset, Corner, CornerCurveKind, CursorValue, EasingKind, FontFamilyKind,
+    FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue, ShadowKind,
+    StrokeWidth, TextAlignKind, TextDecorationKind, TextTransformKind, TouchActionKind,
+    TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind,
+    WhiteSpaceKind, WordBreakKind,
 };
 pub use crate::classes::types::{
     AlignItemsKind, AlignSelfKind, AspectValue, Axis2D, ContainerKind, DisplayKind, FlexDir,
@@ -126,8 +127,23 @@ pub enum UtilityDecl {
     BorderWidth(StrokeWidth),
     /// Corner radius (`rounded`, `rounded-none`, `rounded-xs`..`rounded-full`, `rounded-[Npx]`).
     BorderRadius(RadiusValue),
-    /// Corner curve geometry (`corner-squircle`, `corner-round`).
+    /// Per-corner border radius (`rounded-tl-*`, `rounded-tr-*`, `rounded-br-*`, `rounded-bl-*`).
+    CornerBorderRadius {
+        /// Target corner (`TopLeft`, `TopRight`, `BottomRight`, `BottomLeft`).
+        corner: Corner,
+        /// Corner radius value.
+        value: RadiusValue,
+    },
+    /// Uniform corner curve/shape geometry (`corner-round`, `corner-squircle`, `corner-bevel`,
+    /// `corner-scoop`, `corner-notch`).
     CornerCurve(CornerCurveKind),
+    /// Per-corner shape geometry (`corner-tl-{round,squircle,bevel,scoop,notch}`, etc.).
+    CornerShape {
+        /// Target corner (`TopLeft`, `TopRight`, `BottomRight`, `BottomLeft`).
+        corner: Corner,
+        /// Corner shape kind.
+        kind: CornerCurveKind,
+    },
     /// Outline width (`outline`, `outline-none`, `outline-0`, `outline-1`, `outline-2`, `outline-[Npx]`).
     OutlineWidth(StrokeWidth),
     /// Outline offset (`outline-offset-*`, `-outline-offset-*`).

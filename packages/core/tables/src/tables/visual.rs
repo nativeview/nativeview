@@ -7,6 +7,7 @@ use super::resources::{BackgroundFillRes, BoxShadows};
 use super::ColorSchemeHint;
 use crate::clip::ClipShapeRes;
 use crate::font_variation::FontVariations;
+use crate::shape::BoxShapeRes;
 
 /// Content clipping and scrolling behavior along a single axis (CSS `overflow-x` / `overflow-y`).
 #[repr(u8)]
@@ -155,6 +156,10 @@ pub struct Visual {
     /// Optional CSS `clip-path` basic shape (`nv.res.clip_path`).
     #[effect(paint)]
     pub clip_path: Res<ClipShapeRes>,
+    /// Optional unified box shape (`nv.res.box_shape`) redefining fill, border, shadow, outline,
+    /// overflow clip, and hit-testing geometry.
+    #[effect(paint)]
+    pub border_shape: Res<BoxShapeRes>,
     /// Layout-neutral outline color (never affects layout sizing).
     #[effect(paint)]
     pub outline_color: Rgba,
@@ -486,6 +491,7 @@ pub struct Typography {
 }
 
 const _: () = {
+    assert!(<Visual as nativeview_store::NvTable>::DESC.words() <= 32);
     assert!(<Typography as nativeview_store::NvTable>::DESC.words() == 11);
 };
 

@@ -13,6 +13,7 @@ use crate::CompositorScene;
 pub(super) struct ActiveClipEntry {
     pub(super) cs_idx: ClipScrollIdx,
     pub(super) pushed_clip: bool,
+    pub(super) pushed_border_shape_clip: bool,
     pub(super) pushed_fading_edge: bool,
     pub(super) offset_after: (f32, f32),
     pub(super) clip_after: LayoutRect,
@@ -148,6 +149,9 @@ impl ActiveClipStack {
                 if entry.pushed_fading_edge {
                     sink.pop_fading_edge();
                 }
+                if entry.pushed_border_shape_clip {
+                    sink.pop_border_shape_clip();
+                }
                 if entry.pushed_clip {
                     sink.pop_clip();
                 }
@@ -178,6 +182,7 @@ impl ActiveClipStack {
             let prev_empty = self.is_empty_clip();
 
             let mut pushed_clip = false;
+            let mut pushed_border_shape_clip = false;
             let mut pushed_fading_edge = false;
             let mut clip_after = prev_clip;
             let mut empty_clip = prev_empty;
@@ -197,8 +202,13 @@ impl ActiveClipStack {
                     height: tf.height,
                 };
                 if cs.clips() {
-                    sink.push_clip_curved(world_rect, clip.radius, clip.corner_curve);
-                    pushed_clip = true;
+                    if let Some((shape, bw)) = scene.props.border_shape(clip.clip_path_idx) {
+                        sink.push_border_shape_clip(world_rect, shape, bw);
+                        pushed_border_shape_clip = true;
+                    } else {
+                        sink.push_clip_curved(world_rect, clip.radius, clip.corner_curve);
+                        pushed_clip = true;
+                    }
                     if !any_tf && !prev_empty {
                         if let Some(inter) = intersect_rects(prev_clip, world_rect) {
                             clip_after = inter;
@@ -245,6 +255,7 @@ impl ActiveClipStack {
             self.push(ActiveClipEntry {
                 cs_idx,
                 pushed_clip,
+                pushed_border_shape_clip,
                 pushed_fading_edge,
                 offset_after: (
                     prev_off.0 + delta.0 - scroll_shift.0,

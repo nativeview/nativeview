@@ -10,6 +10,7 @@ use nativeview_tables::dim_to_length;
 use nativeview_tables::interaction::StateStyleRule;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::media::ResponsiveRule;
+use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Interaction,
     Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes, StateRules, Transform,
@@ -32,15 +33,14 @@ use crate::mask::{
     S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
-    OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FADING_EDGE_LENGTH,
-    OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE, OVERRIDE_FONT_VARIATIONS,
-    OVERRIDE_FONT_WEIGHT, OVERRIDE_IS_GROUP,
-    OVERRIDE_LETTER_SPACING, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP,
-    OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y,
-    OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN,
-    OVERRIDE_TEXT_DECORATION, OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT,
-    OVERRIDE_WHITE_SPACE,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BORDER_SHAPE, OVERRIDE_BOX_SHADOWS,
+    OVERRIDE_CAPTURE_MODE, OVERRIDE_CLIP_PATH, OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR,
+    OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY, OVERRIDE_FONT_STYLE,
+    OVERRIDE_FONT_VARIATIONS, OVERRIDE_FONT_WEIGHT, OVERRIDE_IS_GROUP, OVERRIDE_LETTER_SPACING,
+    OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X,
+    OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS,
+    OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES, OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION,
+    OVERRIDE_TEXT_TRANSFORM, OVERRIDE_TOUCH_ACTION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::{pack_media_query, TypedStyle};
 
@@ -267,6 +267,14 @@ impl TypedStyle {
             let res = (!shape.is_none()).then(|| ClipShapeRes(shape.clone()));
             tx.edit::<Visual>(node).clip_path(res.as_ref());
         }
+        if (ov_extra & OVERRIDE_BORDER_SHAPE == 0)
+            && let Some(ref shape) = self.border_shape
+            && ((prev_ov_extra & OVERRIDE_BORDER_SHAPE != 0)
+                || !prev.is_some_and(|p| p.border_shape.as_ref() == Some(shape)))
+        {
+            let res = (!shape.is_none()).then(|| BoxShapeRes(shape.clone()));
+            tx.edit::<Visual>(node).border_shape(res.as_ref());
+        }
         if let Some(v) = self.visibility { tx.edit::<Visual>(node).visibility(v); }
         if let Some(iso) = self.isolation { tx.edit::<Visual>(node).isolation(iso); }
     }
@@ -291,9 +299,7 @@ impl TypedStyle {
                     || !prev.is_some_and(|p| p.font_family.as_ref() == Some(*ff))
             });
         let write_lh = self.line_height.filter(|_| ov_extra & OVERRIDE_LINE_HEIGHT == 0);
-        let write_ls = self
-            .letter_spacing
-            .filter(|_| ov_extra & OVERRIDE_LETTER_SPACING == 0);
+        let write_ls = self.letter_spacing.filter(|_| ov_extra & OVERRIDE_LETTER_SPACING == 0);
         let write_fw = self.font_weight.filter(|_| ov_extra & OVERRIDE_FONT_WEIGHT == 0);
         let write_fs = self.font_style.filter(|_| ov_extra & OVERRIDE_FONT_STYLE == 0);
         let write_ta = self.text_align.filter(|_| ov_extra & OVERRIDE_TEXT_ALIGN == 0);
@@ -310,9 +316,7 @@ impl TypedStyle {
             && write_fw.is_none() && write_fs.is_none() && write_ta.is_none()
             && write_ws.is_none() && write_ow.is_none() && write_td.is_none()
             && write_tt.is_none() && write_us.is_none() && write_fv.is_none()
-        {
-            return;
-        }
+        { return; }
         let mut typo = tx.edit::<Typography>(node);
         if tm & S_TEXT_COLOR != 0 { typo = typo.color(Rgba::from(self.style.text_color)); }
         if tm & S_FONT_SIZE != 0 { typo = typo.font_size(self.style.font_size); }
@@ -568,14 +572,10 @@ impl TypedStyle {
                     (AnchorFlags::SHIFT, allow_pos.then_some(a.anchor_shift).flatten()),
                 ];
                 let existing = flag_updates.iter().any(|(_, v)| v.is_some()).then(|| {
-                    tx.store()
-                        .try_row::<Responsive>(node)
-                        .map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
+                    tx.store().try_row::<Responsive>(node).map_or(AnchorFlags::EMPTY, |r| r.anchor_flags())
                 });
                 let mut row = tx.edit::<Responsive>(node);
-                if allow_decl && let Some(ref name) = a.anchor_name {
-                    row = row.anchor_name(name.as_ref());
-                }
+                if allow_decl && let Some(ref name) = a.anchor_name { row = row.anchor_name(name.as_ref()); }
                 if allow_pos {
                     if let Some(ref target) = a.anchor_target { row = row.anchor_target(target.as_ref()); }
                     if let Some(off) = a.anchor_offset_px { row = row.anchor_offset_px(off); }
@@ -583,9 +583,7 @@ impl TypedStyle {
                     if let Some(sm) = a.anchor_size_match { row = row.anchor_size_match(sm); }
                 }
                 if let Some(mut flags) = existing {
-                    for (bit, val) in flag_updates {
-                        if let Some(on) = val { flags.set(bit, on); }
-                    }
+                    for (bit, val) in flag_updates { if let Some(on) = val { flags.set(bit, on); } }
                     let _ = row.anchor_flags(flags);
                 }
             }

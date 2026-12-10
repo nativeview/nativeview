@@ -73,6 +73,7 @@
 
 pub mod app;
 mod app_files;
+pub mod box_shape_c_api;
 pub mod builder;
 pub mod c_api;
 mod delta;

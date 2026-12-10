@@ -31,40 +31,46 @@ fn property_trees_clip_paths_recycles_over_70k_toggles_and_drops_arcs() {
 
     let pts: Arc<[(f32, f32)]> = Arc::from([(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]);
     for _ in 0..70_000u32 {
-        PropertyTrees::set_clip_path(
-            &mut props.clip_paths,
-            &mut props.free_clip_paths,
+        PropertyTrees::set_clip_slot(
+            &mut props.clip_slots,
+            &mut props.free_clip_slots,
             &mut props.clips[0],
             Some(ClipShape::Polygon(Arc::clone(&pts))),
+            None,
+            0.0,
         );
-        assert!(props.clips[0].has_clip_path());
+        assert!(props.clips[0].has_clip_slot());
         assert!(props.clip_path(props.clips[0].clip_path_idx).is_some());
         assert_eq!(Arc::strong_count(&pts), 2);
 
-        PropertyTrees::set_clip_path(
-            &mut props.clip_paths,
-            &mut props.free_clip_paths,
+        PropertyTrees::set_clip_slot(
+            &mut props.clip_slots,
+            &mut props.free_clip_slots,
             &mut props.clips[0],
             None,
+            None,
+            0.0,
         );
-        assert!(!props.clips[0].has_clip_path());
+        assert!(!props.clips[0].has_clip_slot());
         assert_eq!(Arc::strong_count(&pts), 1, "polygon Arc must drop immediately on clear");
     }
-    assert_eq!(props.clip_paths.len(), 1, "clip_paths slab must recycle without growing");
-    assert_eq!(props.free_clip_paths.len(), 1);
+    assert_eq!(props.clip_slots.len(), 1, "clip_slots slab must recycle without growing");
+    assert_eq!(props.free_clip_slots.len(), 1);
 
     // `reset_slot` also releases the slot and drops the Arc immediately.
-    PropertyTrees::set_clip_path(
-        &mut props.clip_paths,
-        &mut props.free_clip_paths,
+    PropertyTrees::set_clip_slot(
+        &mut props.clip_slots,
+        &mut props.free_clip_slots,
         &mut props.clips[0],
         Some(ClipShape::Polygon(Arc::clone(&pts))),
+        None,
+        0.0,
     );
     assert_eq!(Arc::strong_count(&pts), 2);
     props.reset_slot(ChunkIdx(0));
-    assert!(!props.clips[0].has_clip_path());
+    assert!(!props.clips[0].has_clip_slot());
     assert_eq!(Arc::strong_count(&pts), 1, "reset_slot must drop polygon Arc immediately");
-    assert_eq!(props.free_clip_paths.len(), 1);
+    assert_eq!(props.free_clip_slots.len(), 1);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,4 +260,107 @@ fn display_list_propagates_continuous_corner_curve_on_shadow_and_gradient() {
         )),
         "expected FillRoundedRectGradient with CornerCurve::Continuous in DisplayList"
     );
+}
+
+#[test]
+fn border_shape_emits_shape_ops_clip_outline_and_invalidates_dirty_cleanly() {
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let shape = BoxShape::rect(16.0).cutout(Corner::TopLeft, Cutout::circle(36.0).gap(4.0));
+    let card = {
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(180.0))
+            .height(Length::points(120.0));
+        tx.edit::<Visual>(card)
+            .background(Rgba::rgb(30, 41, 59))
+            .border_width(2.0)
+            .border_color(Rgba::rgb(148, 163, 184))
+            .outline_width(3.0)
+            .outline_offset(2.0)
+            .outline_color(Rgba::rgb(59, 130, 246))
+            .overflow_x(Overflow::Clip)
+            .overflow_y(Overflow::Clip)
+            .border_shape(Some(&BoxShapeRes(shape.clone())))
+            .box_shadows(Some(&BoxShadows::new(vec![
+                BoxShadow::new(0.0, 4.0, 12.0, Rgba::new(0, 0, 0, 96)),
+                BoxShadow {
+                    offset_x: 0.0,
+                    offset_y: 2.0,
+                    blur_radius: 6.0,
+                    spread_radius: 0.0,
+                    color: Rgba::new(255, 255, 255, 64),
+                    inset: true,
+                },
+            ])));
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .width(Length::points(80.0))
+            .height(Length::points(40.0));
+        tx.edit::<Visual>(child).background(Rgba::rgb(16, 185, 129));
+        tx.set_children(card, &[child]);
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.commit_into(&mut changes);
+        card
+    };
+
+    let viewport = Viewport { width: 240.0, height: 200.0, scale_factor: 1.0 };
+    let mut layout_scene = LaidOutScene::new(TaffyStoreLayout::new());
+    layout_scene.set_viewport(viewport);
+    let outcome = layout_scene.commit_frame(&store, &changes);
+
+    let mut comp = CompositorScene::new();
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: true,
+            layout_ran: outcome.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+
+    let mut dl = DisplayList::default();
+    materialize_scene_display_list(&comp, 1.0, &mut dl);
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::DrawShapeShadow { inset: false, .. })));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::FillShape { .. })));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::DrawShapeShadow { inset: true, .. })));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::StrokeShape { inset_px, .. } if *inset_px == 0.0)));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::StrokeShape { inset_px, .. } if (*inset_px + 5.0).abs() < 1e-4)));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::PushBorderShapeClip { border_width, .. } if (*border_width - 2.0).abs() < 1e-4)));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::PopBorderShapeClip)));
+
+    // Clearing `Visual::border_shape` via dirty paint sync must revert to RoundedRect ops and clip.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Visual>(card).border_shape(None);
+        tx.commit_into(&mut changes);
+    }
+    let outcome = layout_scene.commit_frame(&store, &changes);
+    assert!(!outcome.layout_ran);
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: false,
+            layout_ran: false,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+    materialize_scene_display_list(&comp, 1.0, &mut dl);
+    assert!(!dl.ops.iter().any(|op| matches!(op, PaintOp::FillShape { .. } | PaintOp::PushBorderShapeClip { .. })));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::FillRoundedRect { .. })));
+    assert!(dl.ops.iter().any(|op| matches!(op, PaintOp::PushClip { .. })));
 }

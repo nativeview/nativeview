@@ -394,9 +394,9 @@ impl CompositorScene {
                 if !prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some() {
                     let is_contents = style_src.is_display_contents(env.store, id);
                     let shape = env.resolve_clip_shape(id, is_contents, w, h);
-                    PropertyTrees::set_clip_path(
-                        &mut self.props.clip_paths,
-                        &mut self.props.free_clip_paths,
+                    PropertyTrees::update_clip_path(
+                        &mut self.props.clip_slots,
+                        &mut self.props.free_clip_slots,
                         &mut self.props.clips[cidx.index()],
                         shape,
                     );
@@ -452,7 +452,8 @@ impl CompositorScene {
 
             let clip = &mut self.props.clips[cidx.index()];
             let prev_clips = clip.clips_children;
-            let prev_has_clip_path = clip.has_clip_path();
+            let (prev_has_clip_path, prev_has_border_shape) =
+                PropertyTrees::slot_flags(&self.props.clip_slots, clip.clip_path_idx);
             clip.radius = style.border_radius.max(0.0);
             clip.corner_curve = style.corner_curve;
             let is_contents = style_src.is_display_contents(env.store, id);
@@ -460,21 +461,32 @@ impl CompositorScene {
                 clip.clips_children = !is_contents && style_src.clips_overflow(env.store, id);
             }
             // A clip override is a rect in the border box: a resize re-derives its insets.
-            if !is_layout || (!prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some()) {
-                let shape = env.resolve_clip_shape(id, is_contents, width, height);
-                PropertyTrees::set_clip_path(
-                    &mut self.props.clip_paths,
-                    &mut self.props.free_clip_paths,
+            if !is_layout
+                || was_touched
+                || (!prev_size_eq && env.frame_hooks.resolve_clip_rect(id).is_some())
+            {
+                let clip_shape = env.resolve_clip_shape(id, is_contents, width, height);
+                let border_shape = env.resolve_border_shape(id, is_contents);
+                PropertyTrees::set_clip_slot(
+                    &mut self.props.clip_slots,
+                    &mut self.props.free_clip_slots,
                     clip,
-                    shape,
+                    clip_shape,
+                    border_shape,
+                    style.border_width.max(0.0),
                 );
             }
+            let now_clips = clip.clips_children;
+            let now_clip_idx = clip.clip_path_idx;
             if tf.scroll_idx.is_some()
                 && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
             {
                 sc.fading_edge_length = env.layout_scene.effective_fading_edge_length(env.store, id);
             }
-            let clip_path_toggled = prev_has_clip_path != clip.has_clip_path();
+            let (now_has_clip_path, now_has_border_shape) =
+                PropertyTrees::slot_flags(&self.props.clip_slots, now_clip_idx);
+            let clip_path_toggled = prev_has_clip_path != now_has_clip_path
+                || (now_clips && prev_has_border_shape != now_has_border_shape);
 
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
             let eff = &mut self.props.effects[cidx.index()];
@@ -514,7 +526,7 @@ impl CompositorScene {
                     resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
                 if was_real_sc != is_real_sc
                     || was_has_tf != has_tf
-                    || prev_clips != clip.clips_children
+                    || prev_clips != now_clips
                     || clip_path_toggled
                     || prev_hidden != effective_hidden
                     || pos_disp_changed

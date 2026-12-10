@@ -127,10 +127,20 @@ impl TypedStyle {
     }
 
     /// Sets uniform `border-radius` in logical points.
+    ///
+    /// If `border_shape` is already a [`crate::BoxShape::Rect`] (for example set via
+    /// [`Self::corner_shape`] before `.radius(...)`), updates all four corners' radii while
+    /// preserving their [`crate::CornerKind`].
     #[inline]
     pub fn radius(mut self, radius: f32) -> Self {
-        self.style.border_radius = Self::sanitize(radius).max(0.0);
+        let r = Self::sanitize(radius).max(0.0);
+        self.style.border_radius = r;
         self.style_mask |= S_BORDER_RADIUS;
+        if let Some(crate::BoxShape::Rect { ref mut corners }) = self.border_shape {
+            for c in corners.iter_mut() {
+                c.radius = crate::DimCoord::px(r);
+            }
+        }
         self
     }
 

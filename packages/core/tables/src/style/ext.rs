@@ -310,16 +310,13 @@ pub trait StylePatchExt: Sized {
     }
     /// Sets `Visual::clip_path` to a pre-interned [`crate::ClipShapeRes`] [`ResourceId`].
     #[inline]
-    fn clip_path_id(mut self, id: ResourceId) -> Self {
-        self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id);
-        self
-    }
+    fn clip_path_id(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id(Visual::CLIP_PATH, id); self }
+    /// Sets `Visual::border_shape` to a pre-interned [`crate::BoxShapeRes`] [`ResourceId`].
+    #[inline]
+    fn border_shape_id(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id(Visual::BORDER_SHAPE, id); self }
     /// Sets `Typography::font_variations` to a pre-interned [`crate::FontVariations`] [`ResourceId`].
     #[inline]
-    fn font_variations_id(mut self, id: ResourceId) -> Self {
-        self.row_patch_mut().set_res_id(Typography::FONT_VARIATIONS, id);
-        self
-    }
+    fn font_variations_id(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id(Typography::FONT_VARIATIONS, id); self }
     /// Sets `Visual::opacity` clamped to `0.0..=1.0`.
     #[inline]
     fn opacity(mut self, o: f32) -> Self {

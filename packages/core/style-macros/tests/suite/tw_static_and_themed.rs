@@ -93,6 +93,42 @@ fn static_fast_path_emits_non_themed_style_spec() {
 }
 
 #[test]
+fn corner_shapes_and_per_corner_radii_compose_order_independently() {
+    use nativeview_style::{BoxShape, CornerKind, CornerSpec, DimCoord};
+
+    let a = tw!("rounded-xl corner-scoop").resolve(&ThemeValues::light(), &StyleEnv::default());
+    let b = tw!("corner-scoop rounded-xl").resolve(&ThemeValues::light(), &StyleEnv::default());
+    assert_eq!(a.border_shape, b.border_shape);
+    assert_eq!(
+        a.border_shape,
+        Some(BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
+    );
+
+    let c = tw!("rounded-[20px] corner-bevel").resolve(&ThemeValues::light(), &StyleEnv::default());
+    assert_eq!(c.border_shape, Some(BoxShape::bevel(20.0)));
+
+    let d = tw!("corner-notch rounded-[16px]").resolve(&ThemeValues::light(), &StyleEnv::default());
+    assert_eq!(d.border_shape, Some(BoxShape::notch(16.0)));
+
+    let per = tw!(
+        "rounded-tl-[18px] rounded-tr-[8px] rounded-br-none rounded-bl-[24px] \
+         corner-tl-scoop corner-tr-bevel corner-br-notch corner-bl-squircle"
+    )
+    .resolve(&ThemeValues::light(), &StyleEnv::default());
+    assert_eq!(
+        per.border_shape,
+        Some(BoxShape::Rect {
+            corners: [
+                CornerSpec { radius: DimCoord::px(18.0), kind: CornerKind::Scoop },
+                CornerSpec { radius: DimCoord::px(8.0), kind: CornerKind::Bevel },
+                CornerSpec { radius: DimCoord::px(0.0), kind: CornerKind::Notch },
+                CornerSpec { radius: DimCoord::px(24.0), kind: CornerKind::Squircle },
+            ],
+        })
+    );
+}
+
+#[test]
 fn grid_and_arbitrary_tracks_lower_cleanly() {
     let spec = tw!("grid grid-cols-[200px_1fr_auto] col-start-2 col-end-5 row-span-2");
     assert!(!spec.is_theme_dependent());

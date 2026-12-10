@@ -467,7 +467,14 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     corner_curve,
                 );
             }
-            LocalPaintOp::PushLocalClip { .. } | LocalPaintOp::PopLocalClip => {}
+            LocalPaintOp::PushLocalClip { .. }
+            | LocalPaintOp::PopLocalClip
+            | LocalPaintOp::FillShape { .. }
+            | LocalPaintOp::FillShapeGradient { .. }
+            | LocalPaintOp::StrokeShape { .. }
+            | LocalPaintOp::DrawShapeShadow { .. } => {
+                // Full Skia path rendering & golden pixel tests land in Slice 3.
+            }
             LocalPaintOp::DrawText {
                 local_rect,
                 str_off,

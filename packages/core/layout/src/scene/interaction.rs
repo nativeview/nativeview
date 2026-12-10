@@ -201,33 +201,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .effective_interaction_state(store, node_id)
     }
 
-    /// Returns `true` when `id` or any ancestor up to root is disabled (via `Interaction::disabled`
-    /// or [`InteractionTracker::is_disabled`]).
-    #[inline]
-    pub fn is_subtree_disabled(&self, store: &NodeStore, id: NodeId) -> bool {
-        let mut cur = Some(id);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(nid) = cur else {
-                break;
-            };
-            if self.interaction.is_disabled(nid)
-                || store
-                    .try_row::<Interaction>(nid)
-                    .is_some_and(|i| i.disabled())
-            {
-                return true;
-            }
-            cur = store.parent(nid).filter(|&p| p != nid);
-        }
-        false
-    }
-
     /// Marks `id` disabled or enabled in the [`InteractionTracker`] (dropping `:active`, focus
     /// and every pointer capture on it), returning the dirty `NodeId`s.
     pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.bump_interaction_epoch();
         self.scroll_bounds_cache.get_mut().invalidate_all();
         self.interaction.set_disabled_slice(id, disabled)
+    }
+
+    /// Returns `true` when `id` or any ancestor up to root is disabled (via `Interaction::disabled`
+    /// or [`InteractionTracker::is_disabled`]).
+    #[inline]
+    pub fn is_subtree_disabled(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else { break };
+            if self.interaction.is_disabled(nid)
+                || store.try_row::<Interaction>(nid).is_some_and(|i| i.disabled())
+            {
+                return true;
+            }
+            cur = store.parent(nid).filter(|&p| p != nid);
+        }
+        false
     }
 
     /// Returns `true` when `id` participates in pointer hover/active/cursor hit-testing.
@@ -368,16 +364,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         (!rid.is_none()).then_some(rid)
     }
 
+    /// Resolves the effective `BoxShapeRes` resource id for `id` (`Visual::border_shape`),
+    /// respecting responsive and state-rule patches.
+    #[inline]
+    pub fn effective_border_shape_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        let mut patched: Option<ResourceId> = None;
+        self.style_cascade().visit(store, id, |_, pv| {
+            if let Some(rid) = pv.get_res_id(Visual::BORDER_SHAPE) { patched = Some(rid); }
+        });
+        let rid = patched.unwrap_or_else(|| {
+            if store.is_live(id) { store.row::<Visual>(id).border_shape() } else { ResourceId::NONE }
+        });
+        (!rid.is_none()).then_some(rid)
+    }
+
     /// Resolves the effective `Scroll::fading_edge_length` in logical pixels (`>= 0.0`).
     #[inline]
     pub fn effective_fading_edge_length(&self, store: &NodeStore, id: NodeId) -> f32 {
-        let mut len = store
-            .try_row::<nativeview_tables::tables::Scroll>(id)
-            .map_or(0.0, |s| s.fading_edge_length());
+        let mut len = store.try_row::<nativeview_tables::tables::Scroll>(id).map_or(0.0, |s| s.fading_edge_length());
         self.style_cascade().visit(store, id, |_, pv| {
-            if let Some(v) = pv.get_prop(nativeview_tables::tables::Scroll::FADING_EDGE_LENGTH) {
-                len = v;
-            }
+            if let Some(v) = pv.get_prop(nativeview_tables::tables::Scroll::FADING_EDGE_LENGTH) { len = v; }
         });
         if len.is_finite() && len > 0.0 { len } else { 0.0 }
     }
@@ -385,21 +391,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Zero-allocation hit-test check against `id`'s cascaded `Visual::clip_path` (`true` if no
     /// clip-path is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
     #[inline]
-    pub fn point_in_clip_path(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        lx: f32,
-        ly: f32,
-        w: f32,
-        h: f32,
-    ) -> bool {
-        let Some(rid) = self.effective_clip_path_res(store, id) else {
-            return true;
-        };
-        store
-            .resource::<nativeview_tables::ClipShapeRes>(rid)
-            .is_none_or(|shape| shape.contains_point(lx, ly, w, h))
+    pub fn point_in_clip_path(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        let Some(rid) = self.effective_clip_path_res(store, id) else { return true };
+        store.resource::<nativeview_tables::ClipShapeRes>(rid).is_none_or(|s| s.contains_point(lx, ly, w, h))
+    }
+
+    /// Zero-allocation hit-test check against `id`'s cascaded `Visual::border_shape` (`true` if no
+    /// border-shape is attached or local `(lx, ly)` lies inside the shape for `(w, h)`).
+    #[inline]
+    pub fn point_in_border_shape(&self, store: &NodeStore, id: NodeId, lx: f32, ly: f32, w: f32, h: f32) -> bool {
+        let Some(rid) = self.effective_border_shape_res(store, id) else { return true };
+        store.resource::<nativeview_tables::BoxShapeRes>(rid).is_none_or(|s| s.contains_point(lx, ly, w, h))
     }
 
     /// Resolves the effective `(left, top, right, bottom)` paragraph content insets
@@ -518,33 +520,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Resolves the effective [`CursorKind`] for `id` in a single `O(depth)` leaf-to-root walk,
     /// converting `Pointer` to `NotAllowed` whenever `id` or any ancestor is disabled.
     pub fn effective_cursor(&self, store: &NodeStore, id: NodeId) -> CursorKind {
-        if !self.is_displayed(store, id) {
-            return CursorKind::Auto;
-        }
+        if !self.is_displayed(store, id) { return CursorKind::Auto; }
         let mut cur = Some(id);
         let mut found: Option<CursorKind> = None;
         let mut disabled_seen = false;
         for _ in 0..MAX_TREE_DEPTH {
-            let Some(nid) = cur else {
-                break;
-            };
+            let Some(nid) = cur else { break };
             if self.interaction.is_disabled(nid)
                 || store.try_row::<Interaction>(nid).is_some_and(|i| i.disabled())
             {
                 disabled_seen = true;
-                if found == Some(CursorKind::Pointer) {
-                    return CursorKind::NotAllowed;
-                }
+                if found == Some(CursorKind::Pointer) { return CursorKind::NotAllowed; }
             }
             if found.is_none() {
                 let resolved = self.local_cursor_of(store, nid);
                 if resolved != CursorKind::Auto {
-                    if resolved != CursorKind::Pointer {
-                        return resolved;
-                    }
-                    if disabled_seen {
-                        return CursorKind::NotAllowed;
-                    }
+                    if resolved != CursorKind::Pointer { return resolved; }
+                    if disabled_seen { return CursorKind::NotAllowed; }
                     found = Some(resolved);
                 }
             }

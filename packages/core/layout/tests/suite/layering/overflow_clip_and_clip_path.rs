@@ -234,3 +234,108 @@ fn clip_path_clips_escaping_fixed_descendant_and_root_clip_path_clips_hits() {
     assert_eq!(rscene.hit_test(&root_store, 50.0, 50.0), Some(rchild));
     assert_eq!(rscene.hit_test(&root_store, 4.0, 4.0), None, "root clip-path must clip corner hits");
 }
+
+#[test]
+fn border_shape_180deg_badge_cutout_misses_card_and_hits_badge_sibling_zero_alloc() {
+    use core::f32::consts::SQRT_2;
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes, Corner, Cutout};
+    use nativeview_tables::tables::Position;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    // Badge diameter = 40px, clearance gap = 6px -> cutout radius r = 26px, center c = r * sqrt(2).
+    let d = 40.0f32;
+    let gap = 6.0f32;
+    let r = d * 0.5 + gap;
+    let c = r * SQRT_2;
+
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(240.0))
+        .height(Length::points(200.0));
+
+    // Sibling circular badge placed BEFORE the card in DOM order (so the card paints on top of it,
+    // and only the concave cutout lets clicks at `(c, c)` pass through to the badge).
+    let badge = tx.create();
+    tx.edit::<Layout>(badge)
+        .position(Position::Absolute)
+        .inset_left(Length::points(c - d * 0.5))
+        .inset_top(Length::points(c - d * 0.5))
+        .width(Length::points(d))
+        .height(Length::points(d));
+    tx.edit::<Visual>(badge).border_shape(Some(&BoxShapeRes(BoxShape::circle(
+        nativeview_tables::shape::pct(50.0),
+        nativeview_tables::shape::pct(50.0),
+        nativeview_tables::shape::pct(50.0),
+    ))));
+    tx.edit::<Interaction>(badge).listen(InteractionEvent::Press);
+
+    // Card with 180° top-left concave cutout and `overflow: clip` + full-bleed child.
+    let card = tx.create();
+    tx.edit::<Layout>(card)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(200.0))
+        .height(Length::points(160.0));
+    let card_shape = BoxShape::rect(20.0).cutout(
+        Corner::TopLeft,
+        Cutout::circle(d).gap(gap).hug_deg(180.0),
+    );
+    tx.edit::<Visual>(card)
+        .overflow_x(Overflow::Clip)
+        .overflow_y(Overflow::Clip)
+        .border_shape(Some(&BoxShapeRes(card_shape)));
+    tx.edit::<Interaction>(card).listen(InteractionEvent::Press);
+
+    // Full-bleed child inside the overflow-clipping card: must also be clipped out of `(c, c)`!
+    let card_child = tx.create();
+    tx.edit::<Layout>(card_child)
+        .width(Length::points(200.0))
+        .height(Length::points(160.0));
+    tx.edit::<Interaction>(card_child).listen(InteractionEvent::Press);
+    tx.set_children(card, &[card_child]);
+
+    tx.set_children(NodeId::ROOT, &[badge, card]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 240.0, height: 200.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+
+    // Warm caches.
+    assert_eq!(
+        scene.hit_test(&store, c, c),
+        Some(badge),
+        "click at cutout center ({c}, {c}) must miss card & card_child and hit sibling badge"
+    );
+    assert_eq!(
+        scene.hit_test(&store, 120.0, 90.0),
+        Some(card_child),
+        "click inside card body must hit card_child"
+    );
+    // Point inside the clearance gap ring (distance d/2 + gap/2 = 23px from `(c, c)` toward `(0, 0)`):
+    // outside badge (radius 20) and outside card cutout (radius 26) -> hits neither!
+    let gap_x = c - 23.0 / SQRT_2;
+    let gap_y = c - 23.0 / SQRT_2;
+    assert_eq!(
+        scene.hit_test(&store, gap_x, gap_y),
+        None,
+        "click inside clearance gap between badge and card cutout must miss both"
+    );
+
+    // Steady-state hit-testing through `border_shape` must allocate 0 bytes.
+    let ((at_badge, at_body, at_gap), allocs) = count_allocs(|| {
+        (
+            scene.hit_test(&store, c, c),
+            scene.hit_test(&store, 120.0, 90.0),
+            scene.hit_test(&store, gap_x, gap_y),
+        )
+    });
+    assert_eq!(allocs, 0, "border_shape hit_test must be zero-alloc");
+    assert_eq!(at_badge, Some(badge));
+    assert_eq!(at_body, Some(card_child));
+    assert_eq!(at_gap, None);
+}

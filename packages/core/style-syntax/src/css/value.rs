@@ -37,11 +37,17 @@ pub(crate) fn parse_value(
         return Ok(CssValue::Var { name, fallback });
     }
 
-    if let Some(inner) = strip_call_ci(trimmed, "calc") {
-        if inner.trim().is_empty() {
-            return Err(make_err(full_src, span, "empty `calc()` expression"));
+    for math_fn in ["calc", "min", "max", "clamp", "sqrt"] {
+        if let Some(inner) = strip_call_ci(trimmed, math_fn) {
+            if inner.trim().is_empty() {
+                return Err(make_err(
+                    full_src,
+                    span,
+                    format!("empty `{math_fn}()` expression"),
+                ));
+            }
+            return Ok(CssValue::Calc(trimmed.to_owned()));
         }
-        return Ok(CssValue::Calc(trimmed.to_owned()));
     }
 
     if let Some(len) = parse_css_length(trimmed) {

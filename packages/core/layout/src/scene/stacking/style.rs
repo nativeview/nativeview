@@ -45,6 +45,11 @@ pub trait StackingStyleSource {
     fn has_clip_path(&self, _store: &NodeStore, _id: NodeId) -> bool {
         false
     }
+    /// Returns `true` if `id` carries an active unified box shape (`Visual::border_shape`).
+    #[inline]
+    fn has_border_shape(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
+    }
 }
 
 /// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
@@ -183,6 +188,11 @@ impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
     fn has_clip_path(&self, store: &NodeStore, id: NodeId) -> bool {
         self.style(store, id).has_clip_path || self.overrides.has_clip_override(id)
     }
+
+    #[inline]
+    fn has_border_shape(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.style(store, id).has_border_shape
+    }
 }
 
 /// Maps a real stacking context's effective `z_index` to its CSS 2.1 Appendix E bucket.
@@ -291,6 +301,8 @@ pub struct StackingNodeRole {
     pub clips_children: bool,
     /// `true` if the node carries an active CSS `clip-path` shape.
     pub has_clip_path: bool,
+    /// `true` if the node carries an active unified `Visual::border_shape`.
+    pub has_border_shape: bool,
     /// `true` if the node carries a `Scroll` table row.
     pub has_scroll_table: bool,
     /// `true` if the node renders overlay scrollbars.
@@ -334,6 +346,7 @@ impl StackingNodeRole {
             has_transform,
             clips_children: !is_contents && style.clips_overflow(store, id),
             has_clip_path: !is_contents && style.has_clip_path(store, id),
+            has_border_shape: !is_contents && style.has_border_shape(store, id),
             has_scroll_table,
             shows_scrollbars,
             is_scrollable: has_scroll_table || style.is_scrollable(store, id),

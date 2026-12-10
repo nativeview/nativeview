@@ -132,6 +132,19 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             {
                 return None;
             }
+            if cs.clips()
+                && cs.has_border_shape()
+                && !self.scene.point_in_border_shape(
+                    self.store,
+                    cs.owner,
+                    point.0 - wx,
+                    point.1 - wy,
+                    rect.width,
+                    rect.height,
+                )
+            {
+                return None;
+            }
             let (sx, sy) = if cs.has_scroll() {
                 self.scene.compositor_scroll_shift(self.store, cs.owner)
             } else {
@@ -216,6 +229,14 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
             && point.1 >= wy
             && point.1 <= wy + rect.height
             && self.point_in_clip(
+                id,
+                point.0 - wx,
+                point.1 - wy,
+                rect.width,
+                rect.height,
+            )
+            && self.scene.point_in_border_shape(
+                self.store,
                 id,
                 point.0 - wx,
                 point.1 - wy,
@@ -412,7 +433,21 @@ impl<L: StoreLayoutEngine, O: HitOverrides> PlanHitWalk<'_, L, O> {
         let wx = rect.x + off.0 + delta.0;
         let wy = rect.y + off.1 + delta.1;
         let pt = frame.scope_point;
-        if rect.width <= 0.0 || rect.height <= 0.0 || pt.0 < wx || pt.0 > wx + rect.width || pt.1 < wy || pt.1 > wy + rect.height {
+        if rect.width <= 0.0
+            || rect.height <= 0.0
+            || pt.0 < wx
+            || pt.0 > wx + rect.width
+            || pt.1 < wy
+            || pt.1 > wy + rect.height
+            || !self.scene.point_in_border_shape(
+                self.store,
+                id,
+                pt.0 - wx,
+                pt.1 - wy,
+                rect.width,
+                rect.height,
+            )
+        {
             return None;
         }
         let cascade = self.scene.style_cascade();

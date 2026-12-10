@@ -10,6 +10,7 @@ pub use op::{LocalPaintOp, OpCount, ResolvedChunkText};
 
 use nativeview_store::NodeId;
 use nativeview_tables::paint::BackgroundFill;
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{Display, Position};
 
 use crate::paragraph_arena::SceneParagraph;
@@ -208,6 +209,9 @@ pub struct ChunkArenas {
     pub str_arena: String,
     /// Arena of optional gradient fills referenced by [`LocalPaintOp::FillRoundedRectGradient`].
     pub grad_arena: Vec<Option<BackgroundFill>>,
+    /// Arena of optional box shapes referenced by [`LocalPaintOp::FillShape`], `FillShapeGradient`,
+    /// `StrokeShape`, and `DrawShapeShadow`.
+    pub shape_arena: Vec<Option<BoxShape>>,
     /// Pooled multi-run [`SceneParagraph`] snapshots referenced by [`LocalPaintOp::DrawParagraph`].
     pub paragraphs: Vec<SceneParagraph>,
     /// Free list of recyclable indices into `self.paragraphs`.
@@ -218,6 +222,8 @@ pub struct ChunkArenas {
     pub dead_str_bytes: usize,
     /// Count of retired gradient slots in `grad_arena` awaiting compaction.
     pub dead_grads: usize,
+    /// Count of retired shape slots in `shape_arena` awaiting compaction.
+    pub dead_shapes: usize,
     /// Current count of live ops referenced by live chunks.
     pub live_op_count: usize,
     /// Cumulative number of arena compactions performed.
@@ -231,11 +237,13 @@ impl ChunkArenas {
         self.ops_scratch.clear();
         self.str_arena.clear();
         self.grad_arena.clear();
+        self.shape_arena.clear();
         self.paragraphs.clear();
         self.paragraph_free.clear();
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
+        self.dead_shapes = 0;
         self.live_op_count = 0;
     }
 
@@ -285,6 +293,20 @@ impl ChunkArenas {
     #[inline]
     pub fn gradient(&self, idx: u32) -> Option<&BackgroundFill> {
         self.grad_arena.get(idx as usize).and_then(Option::as_ref)
+    }
+
+    /// Appends a [`BoxShape`] to [`Self::shape_arena`] and returns its index.
+    #[inline]
+    pub fn push_shape(&mut self, shape: BoxShape) -> u32 {
+        let idx = self.shape_arena.len() as u32;
+        self.shape_arena.push(Some(shape));
+        idx
+    }
+
+    /// Returns the [`BoxShape`] at `idx`, or `None` if absent or retired.
+    #[inline]
+    pub fn shape(&self, idx: u32) -> Option<&BoxShape> {
+        self.shape_arena.get(idx as usize).and_then(Option::as_ref)
     }
 
     /// Returns the shadow op slice belonging to `meta`.
@@ -347,30 +369,52 @@ impl ChunkArenas {
         self.ops.get(idx).copied()
     }
 
-    /// Accounts for the ops, strings, and gradients freed when replacing or deleting a chunk's ops.
+    /// Accounts for the ops, strings, gradients, and shapes freed when replacing or deleting a chunk's ops.
     pub fn retire_chunk_ops(&mut self, meta: &mut NodeChunkMeta) {
+        let sh_range = meta.shadow_start as usize
+            ..(meta.shadow_start as usize).saturating_add(meta.shadow_len.as_usize());
         let op_range = meta.op_start as usize
             ..(meta.op_start as usize).saturating_add(meta.op_len.as_usize());
         let total_ops = meta.shadow_len.as_usize() + meta.op_len.as_usize();
         if total_ops > 0 {
-            if let Some(slice) = self.ops.get(op_range) {
-                for op in slice {
-                    match *op {
-                        LocalPaintOp::DrawText { str_len, .. } => {
-                            self.dead_str_bytes += str_len as usize;
-                        }
-                        LocalPaintOp::DrawParagraph { para_slot, .. } => {
-                            if (para_slot as usize) < self.paragraphs.len() {
-                                self.paragraph_free.push(para_slot);
+            for range in [sh_range, op_range] {
+                if let Some(slice) = self.ops.get(range) {
+                    for op in slice {
+                        match *op {
+                            LocalPaintOp::DrawText { str_len, .. } => {
+                                self.dead_str_bytes += str_len as usize;
                             }
-                        }
-                        LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. } => {
-                            if let Some(slot) = self.grad_arena.get_mut(gradient_idx as usize) {
-                                *slot = None;
+                            LocalPaintOp::DrawParagraph { para_slot, .. } => {
+                                if (para_slot as usize) < self.paragraphs.len() {
+                                    self.paragraph_free.push(para_slot);
+                                }
                             }
-                            self.dead_grads += 1;
+                            LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. } => {
+                                if let Some(slot) = self.grad_arena.get_mut(gradient_idx as usize) {
+                                    *slot = None;
+                                }
+                                self.dead_grads += 1;
+                            }
+                            LocalPaintOp::FillShapeGradient { shape_idx, gradient_idx, .. } => {
+                                if let Some(slot) = self.grad_arena.get_mut(gradient_idx as usize) {
+                                    *slot = None;
+                                }
+                                self.dead_grads += 1;
+                                if let Some(slot) = self.shape_arena.get_mut(shape_idx as usize) {
+                                    *slot = None;
+                                }
+                                self.dead_shapes += 1;
+                            }
+                            LocalPaintOp::FillShape { shape_idx, .. }
+                            | LocalPaintOp::StrokeShape { shape_idx, .. }
+                            | LocalPaintOp::DrawShapeShadow { shape_idx, .. } => {
+                                if let Some(slot) = self.shape_arena.get_mut(shape_idx as usize) {
+                                    *slot = None;
+                                }
+                                self.dead_shapes += 1;
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
             }
@@ -381,15 +425,16 @@ impl ChunkArenas {
     }
 
     /// Compacts dead spans in-place once dead usage exceeds 50% and a minimum floor, keeping
-    /// arena memory strictly bounded under sustained paint/text churn. Moves gradients via
-    /// `Option::take` so stop `Vec`s are never cloned during compaction.
+    /// arena memory strictly bounded under sustained paint/text churn. Moves gradients and shapes
+    /// via `Option::take` so stop/vertex allocations are never cloned during compaction.
     pub fn maybe_compact(&mut self, chunks: &mut [NodeChunkMeta]) {
         let compact_ops = self.dead_ops >= 256 && self.dead_ops * 2 >= self.ops.len();
         let compact_str =
             self.dead_str_bytes >= 4096 && self.dead_str_bytes * 2 >= self.str_arena.len();
         let compact_grad = self.dead_grads >= 64 && self.dead_grads * 2 >= self.grad_arena.len();
+        let compact_shape = self.dead_shapes >= 64 && self.dead_shapes * 2 >= self.shape_arena.len();
 
-        if !(compact_ops || compact_str || compact_grad) {
+        if !(compact_ops || compact_str || compact_grad || compact_shape) {
             return;
         }
         self.compactions = self.compactions.wrapping_add(1);
@@ -399,6 +444,37 @@ impl ChunkArenas {
             String::with_capacity(self.str_arena.len().saturating_sub(self.dead_str_bytes));
         let mut new_grads =
             Vec::with_capacity(self.grad_arena.len().saturating_sub(self.dead_grads));
+        let mut new_shapes =
+            Vec::with_capacity(self.shape_arena.len().saturating_sub(self.dead_shapes));
+
+        let move_grad = |grad_arena: &mut Vec<Option<BackgroundFill>>,
+                         new_grads: &mut Vec<Option<BackgroundFill>>,
+                         idx: u32|
+         -> u32 {
+            if let Some(slot) = grad_arena.get_mut(idx as usize)
+                && let Some(g) = slot.take()
+            {
+                let next = new_grads.len() as u32;
+                new_grads.push(Some(g));
+                next
+            } else {
+                u32::MAX
+            }
+        };
+        let move_shape = |shape_arena: &mut Vec<Option<BoxShape>>,
+                          new_shapes: &mut Vec<Option<BoxShape>>,
+                          idx: u32|
+         -> u32 {
+            if let Some(slot) = shape_arena.get_mut(idx as usize)
+                && let Some(s) = slot.take()
+            {
+                let next = new_shapes.len() as u32;
+                new_shapes.push(Some(s));
+                next
+            } else {
+                u32::MAX
+            }
+        };
 
         for meta in chunks.iter_mut() {
             if !meta.is_live() {
@@ -409,7 +485,31 @@ impl ChunkArenas {
             let old_sh_s = meta.shadow_start as usize;
             let old_sh_e = old_sh_s.saturating_add(meta.shadow_len.as_usize());
             if let Some(slice) = self.ops.get(old_sh_s..old_sh_e) {
-                new_ops.extend_from_slice(slice);
+                for &op in slice {
+                    let rewritten = match op {
+                        LocalPaintOp::DrawShapeShadow {
+                            shape_idx,
+                            offset_x,
+                            offset_y,
+                            blur_radius,
+                            spread_radius,
+                            color,
+                            border_width,
+                            inset,
+                        } => LocalPaintOp::DrawShapeShadow {
+                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                            offset_x,
+                            offset_y,
+                            blur_radius,
+                            spread_radius,
+                            color,
+                            border_width,
+                            inset,
+                        },
+                        other => other,
+                    };
+                    new_ops.push(rewritten);
+                }
             }
             meta.shadow_start = sh_start;
 
@@ -446,24 +546,54 @@ impl ChunkArenas {
                             radius,
                             gradient_idx,
                             corner_curve,
-                        } => {
-                            let next_idx = if let Some(slot) =
-                                self.grad_arena.get_mut(gradient_idx as usize)
-                                && let Some(g) = slot.take()
-                            {
-                                let idx = new_grads.len() as u32;
-                                new_grads.push(Some(g));
-                                idx
-                            } else {
-                                u32::MAX
-                            };
-                            LocalPaintOp::FillRoundedRectGradient {
+                        } => LocalPaintOp::FillRoundedRectGradient {
+                            local_rect,
+                            radius,
+                            gradient_idx: move_grad(&mut self.grad_arena, &mut new_grads, gradient_idx),
+                            corner_curve,
+                        },
+                        LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
+                            LocalPaintOp::FillShape {
                                 local_rect,
-                                radius,
-                                gradient_idx: next_idx,
-                                corner_curve,
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                color,
                             }
                         }
+                        LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
+                            LocalPaintOp::FillShapeGradient {
+                                local_rect,
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                gradient_idx: move_grad(&mut self.grad_arena, &mut new_grads, gradient_idx),
+                            }
+                        }
+                        LocalPaintOp::StrokeShape { local_rect, shape_idx, width, inset_px, color } => {
+                            LocalPaintOp::StrokeShape {
+                                local_rect,
+                                shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                                width,
+                                inset_px,
+                                color,
+                            }
+                        }
+                        LocalPaintOp::DrawShapeShadow {
+                            shape_idx,
+                            offset_x,
+                            offset_y,
+                            blur_radius,
+                            spread_radius,
+                            color,
+                            border_width,
+                            inset,
+                        } => LocalPaintOp::DrawShapeShadow {
+                            shape_idx: move_shape(&mut self.shape_arena, &mut new_shapes, shape_idx),
+                            offset_x,
+                            offset_y,
+                            blur_radius,
+                            spread_radius,
+                            color,
+                            border_width,
+                            inset,
+                        },
                         other => other,
                     };
                     new_ops.push(rewritten);
@@ -477,9 +607,11 @@ impl ChunkArenas {
         self.ops = new_ops;
         self.str_arena = new_str;
         self.grad_arena = new_grads;
+        self.shape_arena = new_shapes;
         self.dead_ops = 0;
         self.dead_str_bytes = 0;
         self.dead_grads = 0;
+        self.dead_shapes = 0;
         self.live_op_count = self.ops.len();
     }
 }

@@ -5,6 +5,7 @@ use nativeview_abi::NodeId;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_tables::clip::{ClipShape, ClipShapeRes};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes};
 
 use super::SceneSyncEnv;
 use crate::hooks::{CompositorFrameHooks, CompositorPlugins};
@@ -64,6 +65,18 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins> SceneS
         self.layout_scene
             .effective_clip_path_res(self.store, id)
             .and_then(|rid| self.store.resource::<ClipShapeRes>(rid))
+            .map(|v| v.to_owned())
+    }
+
+    /// Effective `border-shape` of `id` (`None` for `display: contents` or `BoxShape::None`).
+    pub(crate) fn resolve_border_shape(&self, id: NodeId, is_contents: bool) -> Option<BoxShape> {
+        if is_contents {
+            return None;
+        }
+        self.layout_scene
+            .effective_border_shape_res(self.store, id)
+            .and_then(|rid| self.store.resource::<BoxShapeRes>(rid))
+            .filter(|v| !v.is_none())
             .map(|v| v.to_owned())
     }
 }

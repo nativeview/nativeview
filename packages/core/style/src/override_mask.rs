@@ -78,6 +78,8 @@ pub const OVERRIDE_FONT_VARIATIONS: u64 = 1 << 31;
 pub const OVERRIDE_IS_GROUP: u64 = 1 << 32;
 /// Standalone modifier override bit for `Typography::text_transform`.
 pub const OVERRIDE_TEXT_TRANSFORM: u64 = 1 << 33;
+/// Standalone modifier override bit for `Visual::border_shape`.
+pub const OVERRIDE_BORDER_SHAPE: u64 = 1 << 34;
 
 /// Combined override bits for both overflow axes (`X | Y`).
 pub const OVERRIDE_OVERFLOW_BOTH: u64 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
@@ -88,7 +90,8 @@ pub const OVERRIDE_VISUAL_EXTRA_BITS: u64 = OVERRIDE_OVERFLOW_X
     | OVERRIDE_OVERFLOW_Y
     | OVERRIDE_BOX_SHADOWS
     | OVERRIDE_BACKGROUND_FILL
-    | OVERRIDE_CLIP_PATH;
+    | OVERRIDE_CLIP_PATH
+    | OVERRIDE_BORDER_SHAPE;
 /// Combined extra override bits affecting the `Typography` table.
 pub const OVERRIDE_TYPO_EXTRA_BITS: u64 = OVERRIDE_FONT_FAMILY
     | OVERRIDE_LINE_HEIGHT
@@ -325,6 +328,12 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_background_fill(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_BACKGROUND_FILL)
+    }
+
+    /// Marks `border_shape` as overridden.
+    #[inline]
+    pub fn mark_border_shape(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_BORDER_SHAPE)
     }
 
     /// Marks `font_variations` as overridden.

@@ -97,7 +97,7 @@ pub use nativeview_layout::SceneDirtyKind;
 pub use paint_op::{DisplayList, PaintOp};
 pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
-    outline_outset_px_of, ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx,
+    outline_outset_px_of, ChunkIdx, ClipNode, ClipSlot, EffectNode, PropertyTrees, ScrollPropIdx,
     ScrollPropertyNode, TransformNode,
 };
 pub use replay::display_list::materialize_scene_display_list;
