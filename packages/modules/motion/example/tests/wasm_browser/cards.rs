@@ -92,7 +92,8 @@ fn knob_offset() -> f64 {
 #[wasm_bindgen_test]
 async fn presence_shared_elements_drag_and_timeline_run_live_without_raf() {
     eval(
-        "window.__nvRaf = 0; const raf = window.requestAnimationFrame.bind(window);\
+        "window.__nvRaf = 0; window.__nvRafOriginal = window.requestAnimationFrame;\
+         const raf = window.__nvRafOriginal.bind(window);\
          window.requestAnimationFrame = (cb) => { window.__nvRaf++; return raf(cb); };",
     );
     let doc = web_sys::window().and_then(|w| w.document()).expect("document");
@@ -209,4 +210,6 @@ async fn presence_shared_elements_drag_and_timeline_run_live_without_raf() {
 
     drop(handle);
     mount.remove();
+    // Sibling browser tests see the real `requestAnimationFrame` again.
+    eval("window.requestAnimationFrame = window.__nvRafOriginal; delete window.__nvRafOriginal;");
 }

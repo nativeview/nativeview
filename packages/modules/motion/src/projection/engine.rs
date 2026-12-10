@@ -578,7 +578,10 @@ impl ProjectionEngine {
                 f.hold = true;
             }
         }
-        any |= self.match_revealed();
+        // `match_revealed` resolves the poses of the flights it starts.
+        if self.match_revealed() {
+            return true;
+        }
         if any {
             self.resolve();
         }
@@ -586,13 +589,14 @@ impl ProjectionEngine {
     }
 
     /// Starts the flights of laid-out owners waiting for their match (revealed since the last
-    /// layout); `true` when any waited. Poses are resolved again by the caller.
-    pub(crate) fn match_revealed(&mut self) -> bool {
+    /// layout) and resolves every pose; `true` when any waited.
+    pub fn match_revealed(&mut self) -> bool {
         if !self.has_pending_match() {
             return false;
         }
         self.resolve();
         self.match_pending();
+        self.resolve();
         true
     }
 
@@ -609,44 +613,4 @@ impl ProjectionEngine {
         self.changed.clear();
         self.promotions_changed = false;
     }
-}
-
-impl ProjectionSource for nativeview_store::NodeStore {
-    #[inline]
-    fn is_live(&self, id: NodeId) -> bool {
-        nativeview_store::NodeStore::is_live(self, id)
-    }
-
-    #[inline]
-    fn projection(&self, id: NodeId) -> Option<LayoutProjection> {
-        super::read_layout_projection(self, id).filter(|p| !p.is_empty())
-    }
-
-    #[inline]
-    fn border_radius(&self, id: NodeId) -> f32 {
-        self.try_row::<nativeview_tables::tables::Visual>(id).map_or(0.0, |v| v.border_radius())
-    }
-
-    #[inline]
-    fn opacity(&self, id: NodeId) -> f32 {
-        self.try_row::<nativeview_tables::tables::Visual>(id).map_or(1.0, |v| v.opacity())
-    }
-
-    #[inline]
-    fn transform(&self, id: NodeId) -> Option<Transform2D> {
-        authored_transform(self, id)
-    }
-}
-
-/// `id`'s authored `Transform` row as a [`Transform2D`].
-pub fn authored_transform(store: &nativeview_store::NodeStore, id: NodeId) -> Option<Transform2D> {
-    store.try_row::<nativeview_tables::tables::Transform>(id).map(|t| Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    })
 }

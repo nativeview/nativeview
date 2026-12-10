@@ -18,13 +18,11 @@ mod toolbar;
 pub mod tv_web;
 
 /// The Kitchen Sink's web table plugins (HTML, accessibility, linking, media, text input, motion,
-/// and all 11 native OS controls), shared by every web host and prerenderer. In the browser it
-/// also plays the app's motion values (`MotionValues::global()`) through Web Animations.
+/// and all 11 native OS controls), shared by every web host and prerenderer. Side-effect free:
+/// a live browser mount also calls [`play_motion_values_under`].
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegistry) {
     registry.register(nativeview_motion_web::MotionWebSystem::new());
-    #[cfg(target_arch = "wasm32")]
-    nativeview_motion_web::waapi_value::install_motion_value_driver(nativeview_motion::MotionValues::global(), None);
     nativeview_web_html_web::register_web_html_systems(registry);
     nativeview_accessibility_web::register_accessibility_web_tables(registry);
     nativeview_linking_web::register_linking_web_tables(registry);
@@ -44,6 +42,13 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     registry.register(nativeview_canvas_web::CanvasWebSystem::new());
     registry.register(nativeview_svg_web::SvgWebSystem);
     registry.register(nativeview_text_input_web::TextInputWebSystem::new());
+}
+
+/// Plays the app's motion values (`MotionValues::global()`) through Web Animations on the
+/// elements under `root`, the live browser mount of the Kitchen Sink.
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub fn play_motion_values_under(root: &web_sys::Element) {
+    nativeview_motion_web::waapi_value::install_motion_value_driver(nativeview_motion::MotionValues::global(), Some(root.clone()));
 }
 
 use std::sync::{Arc, Mutex};

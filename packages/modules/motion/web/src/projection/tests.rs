@@ -426,3 +426,27 @@ fn deferred_commands_keep_only_the_live_gesture_of_each_element() {
     p.web.defer(scrub(0.6), super::PENDING_COMMAND_TTL_MS + 1.0);
     assert_eq!(p.web.state().pending.len(), 1, "expired entries are pruned on push");
 }
+
+/// A re-grab supersedes the earlier gesture's committing release, and duplicate releases keep
+/// one: the queue never replays a stale release after the scrub that follows it.
+#[test]
+fn a_regrab_drops_the_previous_release_and_duplicate_releases_keep_one() {
+    let key = Key64::of("photo");
+    let scrub = |progress| ProjectionCommand::Scrub { layout_id: key, progress, drag_offset: (0.0, 0.0) };
+    let release = ProjectionCommand::Release { layout_id: key, velocity: (0.0, 0.0), commit: true };
+    let kinds = |p: &Page| {
+        p.web.state().pending.iter().map(|(c, _)| matches!(c, ProjectionCommand::Scrub { .. })).collect::<Vec<_>>()
+    };
+    let p = Page::new();
+    p.web.defer(scrub(0.4), 0.0);
+    p.web.defer(release, 4.0);
+    p.web.defer(scrub(0.2), 8.0);
+    assert_eq!(kinds(&p), [true], "the re-grab drops the earlier release");
+    p.web.defer(release, 12.0);
+    p.web.defer(release, 16.0);
+    assert_eq!(kinds(&p), [true, false], "one scrub, one release");
+    let other = ProjectionCommand::Scrub { layout_id: Key64::of("other"), progress: 0.5, drag_offset: (0.0, 0.0) };
+    p.web.defer(other, 20.0);
+    p.web.defer(scrub(0.3), 24.0);
+    assert_eq!(p.web.state().pending.len(), 2, "other elements keep their gestures");
+}

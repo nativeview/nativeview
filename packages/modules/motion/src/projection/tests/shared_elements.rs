@@ -244,13 +244,14 @@ fn clip_morph_scales_uniformly_and_animates_the_clip() {
     }
 }
 
-#[test]
-fn live_transfer_flies_a_reparented_node_in_the_top_layer() {
+/// Reparents a `LiveTransfer` element laid out with `layer`; returns whether its flight is
+/// promoted to the top layer and that it flies from its old box.
+fn live_transfer(layer: SharedLayer) -> bool {
     let mut t = Harness::new();
     let (x, y, v) = t.commit(|tx| {
         let x = node(tx, NodeId::ROOT, None);
         let y = node(tx, NodeId::ROOT, None);
-        let v = node(tx, x, shared("video", cfg().content(SharedContentMode::LiveTransfer)));
+        let v = node(tx, x, shared("video", cfg().content(SharedContentMode::LiveTransfer).layer(layer)));
         (x, y, v)
     });
     t.rects.insert(x, rect(0.0, 0.0, 200.0, 200.0));
@@ -263,10 +264,17 @@ fn live_transfer_flies_a_reparented_node_in_the_top_layer() {
     });
     t.rects.insert(v, rect(0.0, 300.0, 400.0, 225.0));
     t.layout();
-    assert!(t.eng.pose(v).is_some_and(|p| p.promote));
+    let promoted = t.eng.pose(v).expect("flying").promote;
     assert_hero(t.visual(v), h(rect(10.0, 10.0, 160.0, 90.0)), 1e-3);
     t.settle();
     assert!(t.eng.pose(v).is_none());
+    promoted
+}
+
+#[test]
+fn live_transfer_flies_a_reparented_node_in_its_configured_layer() {
+    assert!(live_transfer(SharedLayer::TopLayer), "top-layer transfer is promoted");
+    assert!(!live_transfer(SharedLayer::InPlace), "in-place transfer keeps the stacking order");
 }
 
 #[test]

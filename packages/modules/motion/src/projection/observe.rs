@@ -8,7 +8,7 @@ use nativeview_physics::{FlipFlight4D, HeroRect};
 
 use super::engine::{Flight, ProjectionEngine, ProjectionLayout, NO_SLOT};
 use super::scale_correct::{hero, IDENTITY};
-use super::table::LayoutAnimMode;
+use super::table::{LayoutAnimMode, SharedLayer};
 
 const RECT_EPS: f32 = 0.01;
 /// Deepest ancestor chain walked per node.
@@ -345,9 +345,11 @@ impl ProjectionEngine {
             return;
         };
         let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        // A live transfer paints in the top layer only when the element asks for it.
+        let promote = transfer && n.spec.shared.layer == SharedLayer::TopLayer;
         if let Some(f) = n.flight.as_mut().filter(|f| f.fade.is_none()) {
             f.hold = false;
-            f.promote |= transfer;
+            f.promote |= promote;
             f.f.retarget_to(to);
             return;
         }
@@ -369,7 +371,7 @@ impl ProjectionEngine {
         let spring = n.spec.spring_or_default();
         n.flight = Some(Flight {
             f: FlipFlight4D::new(from, to, spring),
-            promote: transfer,
+            promote,
             shared: transfer,
             partner: NodeId::NULL,
             fade: None,

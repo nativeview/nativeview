@@ -39,6 +39,6 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
             });
             WebAppSession::new_reactive(sid, app, crate::register_issues_web_systems, backend, vp)
         },
-        mount_hook, None,
+        mount_hook, None, None,
     )
 }

@@ -294,11 +294,15 @@ impl State {
         let scrubbing = self.pending.iter().any(|(c, _)| matches!(c, ProjectionCommand::Scrub { layout_id, .. } if *layout_id == key));
         match cmd {
             ProjectionCommand::Scrub { .. } => {
-                self.pending.retain(|(c, _)| !matches!(c, ProjectionCommand::Scrub { layout_id, .. } if *layout_id == key));
+                // A new gesture: whatever the element queued before (an older scrub, a release
+                // of an earlier grab) is superseded.
+                self.pending.retain(|(c, _)| c.layout_id() != key);
                 self.pending.push((cmd, now_ms));
             }
             ProjectionCommand::Release { commit: true, .. } | ProjectionCommand::ReleaseProgress { commit: true, .. } => {
                 if scrubbing {
+                    // At most one release follows the pending scrub.
+                    self.pending.retain(|(c, _)| c.layout_id() != key || matches!(c, ProjectionCommand::Scrub { .. }));
                     self.pending.push((cmd, now_ms));
                 }
             }

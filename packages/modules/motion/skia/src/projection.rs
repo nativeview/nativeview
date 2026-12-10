@@ -99,7 +99,10 @@ impl Projection {
 
     /// Steps flights, pushing changed nodes; returns whether anything changed.
     pub(crate) fn advance(&mut self, dt_s: f32, composite_dirty: Option<&mut Vec<NodeId>>, paint_dirty: Option<&mut Vec<NodeId>>) -> bool {
-        let mut changed = self.handle.apply_to(&mut self.engine);
+        // Owners revealed since the last layout match first, so a command addresses the flight
+        // their match starts (the native hook does the same in `projection_tick`).
+        let mut changed = !self.engine.needs_layout() && self.engine.match_revealed();
+        changed |= self.handle.apply_to(&mut self.engine);
         changed |= self.engine.tick(dt_s);
         let (mut c, mut p) = (composite_dirty, paint_dirty);
         let mut any = false;

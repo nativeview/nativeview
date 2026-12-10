@@ -46,6 +46,7 @@ pub fn descriptor() -> WebAppDescriptor {
         title: "Aether Workspace · Native View Engine Web WASM", brand_title: "Aether Workspace + NV Studio · Web WASM",
         schema_version: STUDIO_SNAPSHOT_SCHEMA_VERSION, supports_tv_mode: false,
         build_session_with_state: new_session_with_state, #[cfg(target_arch = "wasm32")] attach_tv: None,
+        #[cfg(target_arch = "wasm32")] on_live_mount: None,
     }
 }
 

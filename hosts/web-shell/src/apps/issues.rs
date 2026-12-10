@@ -20,6 +20,6 @@ pub fn descriptor() -> WebAppDescriptor {
     WebAppDescriptor {
         slug: "issues", app_name: "IssuesApp", label: "Issues", title: "NV Issues · Fullstack Demo",
         brand_title: "NV Issues · Fullstack Web WASM", schema_version: 1, supports_tv_mode: false,
-        build_session_with_state: new_session_with_state, attach_tv: None,
+        build_session_with_state: new_session_with_state, attach_tv: None, on_live_mount: None,
     }
 }

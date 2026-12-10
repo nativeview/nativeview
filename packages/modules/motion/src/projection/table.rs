@@ -7,6 +7,9 @@ use nativeview_physics::SpringSpec;
 use nativeview_store::{FlatResource, NodeId, TxCore, ValidatedWords, WordEnum};
 
 use crate::table::{write_motion_field, Motion, MotionField};
+use nativeview_tables::transform::Transform2D;
+
+use super::engine::ProjectionSource;
 
 /// How a node animates its own layout box when it moves or resizes between two layouts.
 #[repr(u8)]
@@ -333,4 +336,44 @@ pub fn write_layout_projection(tx: &mut TxCore<'_>, node: NodeId, projection: Op
 pub fn read_layout_projection(store: &nativeview_store::NodeStore, node: NodeId) -> Option<LayoutProjection> {
     let row = store.try_row::<Motion>(node)?;
     store.resource::<LayoutProjection>(row.projection()).map(LayoutProjectionView::get)
+}
+
+impl ProjectionSource for nativeview_store::NodeStore {
+    #[inline]
+    fn is_live(&self, id: NodeId) -> bool {
+        nativeview_store::NodeStore::is_live(self, id)
+    }
+
+    #[inline]
+    fn projection(&self, id: NodeId) -> Option<LayoutProjection> {
+        read_layout_projection(self, id).filter(|p| !p.is_empty())
+    }
+
+    #[inline]
+    fn border_radius(&self, id: NodeId) -> f32 {
+        self.try_row::<nativeview_tables::tables::Visual>(id).map_or(0.0, |v| v.border_radius())
+    }
+
+    #[inline]
+    fn opacity(&self, id: NodeId) -> f32 {
+        self.try_row::<nativeview_tables::tables::Visual>(id).map_or(1.0, |v| v.opacity())
+    }
+
+    #[inline]
+    fn transform(&self, id: NodeId) -> Option<Transform2D> {
+        authored_transform(self, id)
+    }
+}
+
+/// `id`'s authored `Transform` row as a [`Transform2D`].
+pub fn authored_transform(store: &nativeview_store::NodeStore, id: NodeId) -> Option<Transform2D> {
+    store.try_row::<nativeview_tables::tables::Transform>(id).map(|t| Transform2D {
+        translate_x: t.translate_x(),
+        translate_y: t.translate_y(),
+        scale_x: t.scale_x(),
+        scale_y: t.scale_y(),
+        rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(),
+        origin_y: t.origin_y(),
+    })
 }

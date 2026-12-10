@@ -179,7 +179,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                 ) {
                     {tab_views}
                 }
-                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: label_style())
+                Text(t("The pill is one shared element (layout_id) moving between tabs."), style: move || label_style())
             }
 
             Node(style: row()) {

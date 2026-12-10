@@ -177,6 +177,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     build_session: F,
     mount_hook: Option<MountHook>,
     attach_tv: Option<AttachTvExtensionFn>,
+    on_live_mount: Option<crate::registry::LiveMountFn>,
 ) -> Result<WebAppController, JsValue> {
     let host_theme_override: HostThemeOverride = Rc::new(Cell::new(None));
     #[cfg(feature = "web-host-services")]
@@ -227,6 +228,9 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     let tv_slot_attach = Rc::clone(&tv_slot);
     let on_attach_guards = Box::new(move |window: &web_sys::Window, container: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>, trigger: Option<nativeview_backend_web_runtime::SnapshotTrigger>| {
         let mut guards: Vec<Box<dyn Any>> = Vec::new();
+        if let Some(on_live_mount) = on_live_mount {
+            on_live_mount(container);
+        }
         if let Some(g) = install_inspector_hooks(window, container, session, suspended) { guards.push(Box::new(g)); }
         if let Some(sub) = subscribe_host_theme_channel(window, Rc::downgrade(session), Rc::clone(&host_theme_override), std::sync::Arc::clone(&system_env)) {
             guards.push(Box::new(sub));
@@ -268,7 +272,7 @@ fn resolve_app(slug: &str) -> Result<crate::registry::WebAppDescriptor, JsValue>
 
 fn boot_web_app(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>, hydrate: bool) -> Result<WebAppController, JsValue> {
     let app = resolve_app(slug)?;
-    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
+    start_shell_surface(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, hydrate, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount)
 }
 
 fn render_ssr_session(slug: &str, kind: &str) -> Result<WebAppSession, JsValue> {

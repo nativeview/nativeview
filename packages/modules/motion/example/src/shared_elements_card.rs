@@ -116,12 +116,13 @@ fn detail(selected: LocalSignal<Option<usize>>, cross_fade: bool) -> AnyView {
             test_id: "shared-detail-slot",
             style: TypedStyle::row().align(FlexAlign::Center).justify(FlexJustify::Center).width_px(320.0).height_px(150.0),
         ) {
-            {Show::new(move || selected.get().is_none(), || view! {
-                Text("Tap a photo to open it", style: move || TypedStyle::new().color(use_theme().text.secondary).font_size(12.0))
-            })}
-            {Show::new(move || selected.get().is_some(), move || {
-                let i = selected.peek().unwrap_or(0);
-                view! {
+            // Keyed on the selection: tapping another photo while one is open remounts the
+            // detail with the new photo (and its `layout_id`), so it flies from that tile.
+            {KeyedRemount::new(move || selected.get(), move |sel: &Option<usize>| match *sel {
+                None => AnyView::new(view! {
+                    Text("Tap a photo to open it", style: move || TypedStyle::new().color(use_theme().text.secondary).font_size(12.0))
+                }),
+                Some(i) => AnyView::new(view! {
                     Node(
                         test_id: "shared-detail",
                         aria: AriaProps::new().role(AriaRole::Button).label("Close photo"),
@@ -139,7 +140,7 @@ fn detail(selected: LocalSignal<Option<usize>>, cross_fade: bool) -> AnyView {
                         {badge()}
                         Text(format!("Photo {}", i + 1), style: move || TypedStyle::new().color(use_theme().text.on_accent).font_size(14.0))
                     }
-                }
+                }),
             })}
         }
     })

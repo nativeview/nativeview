@@ -28,6 +28,11 @@ pub type AttachTvExtensionFn = fn(
     Option<nativeview_backend_web_runtime::SnapshotTrigger>,
 ) -> Box<dyn WebTvExtension>;
 
+/// Called with the mount element once the app runs live in a browser (never for SSR or
+/// prerendering), e.g. to play its motion values under that element.
+#[cfg(target_arch = "wasm32")]
+pub type LiveMountFn = fn(&web_sys::Element);
+
 pub type SessionWithStateBuilderFn = fn(SurfaceId, WebBackend, Viewport, Option<&[u8]>) -> (WebAppSession, bool);
 
 /// Declarative registration entry for one web-hosted NativeView application.
@@ -43,6 +48,8 @@ pub struct WebAppDescriptor {
     pub build_session_with_state: SessionWithStateBuilderFn,
     #[cfg(target_arch = "wasm32")]
     pub attach_tv: Option<AttachTvExtensionFn>,
+    #[cfg(target_arch = "wasm32")]
+    pub on_live_mount: Option<LiveMountFn>,
 }
 
 impl WebAppDescriptor {
@@ -118,6 +125,7 @@ mod tests {
             title: "Custom App", brand_title: "Custom Brand", schema_version: 7, supports_tv_mode: false,
             build_session_with_state: build_custom_with_state,
             #[cfg(target_arch = "wasm32")] attach_tv: None,
+            #[cfg(target_arch = "wasm32")] on_live_mount: None,
         });
         let found = find_app("CUSTOM-UNIT-TEST").expect("case-insensitive lookup");
         assert_eq!(found.app_name, "CustomUnitTestApp");

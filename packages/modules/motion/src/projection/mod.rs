@@ -31,11 +31,12 @@ mod tests;
 #[cfg(feature = "view")]
 mod view;
 
-pub use engine::{authored_transform, ProjectionEngine, ProjectionLayout, ProjectionSource};
+pub use engine::{ProjectionEngine, ProjectionLayout, ProjectionSource};
 pub use flight::{ProjectionCommand, ProjectionHandle};
 pub use resolve::ProjectedPose;
 pub use shared::MAX_DEPARTED;
 pub use table::{
+    authored_transform,
     read_layout_projection, write_layout_projection, LayoutAnimMode, LayoutProjection,
     LayoutProjectionView, ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedLayer,
     SharedTransitionMode, DEFAULT_DEPARTED_TTL_MS, DEFAULT_PROJECTION_SPRING, REDUCED_MOTION_FADE_MS,

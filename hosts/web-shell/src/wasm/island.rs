@@ -45,7 +45,7 @@ fn mount_for_slug(
     };
     let ctrl = start_shell_surface(
         app.app_name, sid, mount_id, ws_url, hydrate, mode,
-        move |s, b, v| app.build_session(s, b, v), None, app.attach_tv,
+        move |s, b, v| app.build_session(s, b, v), None, app.attach_tv, app.on_live_mount,
     )?;
     Ok(Box::new(ctrl))
 }

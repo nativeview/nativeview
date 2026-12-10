@@ -165,3 +165,47 @@ fn drop_ends_a_flight_held_at_its_source() {
     assert!(t.eng.drop_shared(key));
     assert!(t.eng.pose(b).is_none() && !t.eng.has_promotions());
 }
+
+/// Removing the lead reveals the laid-out source with no layout pass to follow (the commit's
+/// layout runs nothing for it); matching it on the next tick resolves its return flight's pose
+/// right away, so a command applied on that tick (or a `dt == 0` tick) sees a resolved pose.
+#[test]
+fn matching_a_revealed_owner_resolves_its_pose_without_a_layout_pass() {
+    let mut t = Harness::new();
+    let a = mount(&mut t, SharedElementConfig::new(), Some(THUMB));
+    let lead = mount(&mut t, SharedElementConfig::new(), Some(HERO));
+    t.settle();
+    assert_eq!(t.opacity(a), 0.0, "covered");
+    t.commit(|tx| {
+        tx.set_children(NodeId::ROOT, &[a]);
+        tx.remove(lead);
+    });
+    assert!(t.eng.has_pending_match(), "the revealed source waits for its match");
+    assert!(t.eng.match_revealed());
+    assert!(t.eng.pose(a).is_some_and(|p| p.promote), "return flight resolved by the match itself");
+    assert_eq!(t.opacity(a), 1.0);
+    assert!(!t.eng.tick(0.0), "nothing left for a zero-length tick");
+    assert!(t.eng.pose(a).is_some(), "and the pose stays resolved");
+}
+
+/// A payload with an unknown `SharedLayer` (`2`) or a reserved header bit (`1 << 17`) is
+/// rejected, never decoded into a default layer.
+#[test]
+fn layout_projection_payloads_reject_unknown_layers_and_reserved_bits() {
+    use nativeview_abi::Key64;
+    use nativeview_store::FlatResource;
+    let spec = LayoutProjection {
+        layout_id: Key64::of("card"),
+        shared: SharedElementConfig::new().layer(crate::projection::SharedLayer::InPlace),
+        ..LayoutProjection::new(LayoutAnimMode::Bounds)
+    };
+    let mut words = Vec::new();
+    assert!(spec.write_words(&mut words));
+    let bytes = |w: &[u32]| w.iter().flat_map(|x| x.to_ne_bytes()).collect::<Vec<u8>>();
+    assert_eq!(LayoutProjection::decode_bytes(&bytes(&words)), Some(spec), "round trip");
+    for (bits, what) in [(2u32 << 20, "unknown layer"), (1 << 17, "reserved bit")] {
+        let mut bad = words.clone();
+        bad[0] = (bad[0] & !(0xF << 20)) | bits;
+        assert_eq!(LayoutProjection::decode_bytes(&bytes(&bad)), None, "{what}");
+    }
+}

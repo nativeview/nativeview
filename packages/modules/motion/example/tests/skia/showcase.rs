@@ -243,11 +243,15 @@ fn tab_pill_retargets_mid_flight_under_the_labels() {
         assert!(x >= last - 6.0 && x - last < 40.0, "continuous motion toward C: {last} -> {x}");
         if frames == 3 {
             fx.png("tabs-mid");
-            // The label of the tab the pill passes stays readable (painted above it).
+            // The label of the tab the pill passes stays readable (painted above it): the pill
+            // covers the tab's center, and its span there mixes pill and label pixels.
             let label = fx.full();
             let (lx, ly) = center(fx.rect("shared-tab-1"));
-            let around = label.run(ly, lx - 20.0, lx + 20.0, PILL);
-            assert!(around.is_none_or(|(a, b)| b - a < 39.0), "the label cuts through the pill: {around:?}");
+            let (a, b) = label.run(ly, tabs[0].x, tabs[2].x + tabs[2].width, PILL).expect("pill on the label row");
+            assert!(a <= lx && lx <= b, "the pill covers tab B's center: {a}..{b} vs {lx}");
+            let near_pill = |x: u32| near(label.px(x as f32, ly), PILL);
+            let (pill_px, other_px) = (a as u32..=b as u32).fold((0u32, 0u32), |(p, o), x| if near_pill(x) { (p + 1, o) } else { (p, o + 1) });
+            assert!(pill_px > 0 && other_px > 0, "label pixels over the pill: {pill_px} pill / {other_px} label");
         }
         last = x;
         frames += 1;

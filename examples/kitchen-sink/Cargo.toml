@@ -13,6 +13,7 @@ name = "nativeview_example_kitchen_sink_app"
 [features]
 # The Kitchen Sink's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = [
+    "dep:web-sys",
     "dep:nativeview-accessibility-web",
     "dep:nativeview-backend-web",
     "dep:nativeview-button-web",
