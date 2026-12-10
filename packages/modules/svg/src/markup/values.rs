@@ -139,8 +139,8 @@ pub(super) fn dash_array(
         return Err(SvgMarkupError::TooLarge);
     }
     let mut pairs = Vec::with_capacity(pair_count);
-    for chunk in raw.chunks_exact(2) {
-        pairs.push((chunk[0], chunk[1]));
+    for &[a, b] in raw.as_chunks::<2>().0 {
+        pairs.push((a, b));
     }
     Ok(Some(pairs))
 }
@@ -285,14 +285,16 @@ pub(super) fn transform(attribute: &str, value: &str) -> Result<Affine2D, SvgMar
             ("scale", &[s]) => Affine2D::new(s, 0.0, 0.0, s, 0.0, 0.0),
             ("scale", &[sx, sy]) => Affine2D::new(sx, 0.0, 0.0, sy, 0.0, 0.0),
             ("rotate", &[deg]) => rotation(deg),
-            ("rotate", &[deg, cx, cy]) => Affine2D::new(1.0, 0.0, 0.0, 1.0, cx, cy)
-                .mul(rotation(deg))
-                .mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, -cx, -cy)),
+            ("rotate", &[deg, cx, cy]) => {
+                Affine2D::new(1.0, 0.0, 0.0, 1.0, cx, cy)
+                    * rotation(deg)
+                    * Affine2D::new(1.0, 0.0, 0.0, 1.0, -cx, -cy)
+            }
             ("skewX", &[deg]) => Affine2D::new(1.0, 0.0, deg.to_radians().tan(), 1.0, 0.0, 0.0),
             ("skewY", &[deg]) => Affine2D::new(1.0, deg.to_radians().tan(), 0.0, 1.0, 0.0, 0.0),
             _ => return Err(err()),
         };
-        out = out.mul(step);
+        out = out * step;
         if !out.is_finite() {
             return Err(err());
         }

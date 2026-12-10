@@ -344,7 +344,8 @@ fn build_hero_emblem(id: &'static str) -> AnyView {
                 })),
         ),
         _ => bento_svg_reactive((None, Some(120.0)), 22.0, |theme| {
-            (minimal_exposure_ruler(theme.polarity.is_dark(), 0.50), None)
+            let p = BentoPalette::resolve(theme, ACCENT);
+            (minimal_exposure_ruler(&p, 0.50), None)
         }),
     }
 }

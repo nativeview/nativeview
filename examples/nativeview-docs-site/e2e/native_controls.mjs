@@ -99,7 +99,7 @@ export async function runNativeControlsScenarios({
   assert(elements.segmented?.role === "radiogroup" && elements.segmented.radios === 4 && elements.segmented.box.w > 0 && elements.segmented.box.h > 0, `NativeSegmentedControl: ${JSON.stringify(elements.segmented)}`);
   assert(elements.date?.tag === "INPUT" && elements.date.type === "date" && elements.date.val === "2026-06-15" && elements.date.box.w > 0 && elements.date.box.h > 0, `NativeDatePicker: ${JSON.stringify(elements.date)}`);
   assert(elements.time?.tag === "INPUT" && elements.time.type === "time" && elements.time.val === "09:30" && elements.time.box.w > 0 && elements.time.box.h > 0, `NativeTimePicker: ${JSON.stringify(elements.time)}`);
-  assert(elements.color?.tag === "INPUT" && elements.color.type === "color" && elements.color.val === "#2563eb" && elements.color.box.w > 0 && elements.color.box.h > 0, `NativeColorPicker: ${JSON.stringify(elements.color)}`);
+  assert(elements.color?.tag === "INPUT" && elements.color.type === "color" && elements.color.val === "#294dc2" && elements.color.box.w > 0 && elements.color.box.h > 0, `NativeColorPicker: ${JSON.stringify(elements.color)}`);
 
   // Capture Desktop Dark screenshots (top, playground top & bottom, both platform tables).
   await cdp.capturePng(path.join(shotsDir, "nv-slice41b-desktop-dark.png"));
@@ -212,7 +212,7 @@ export async function runNativeControlsScenarios({
   // Reset restores defaults cleanly.
   await realClick(cdp, '[data-testid="pg-nc-reset"]');
   await cdp.waitFor(
-    `${textOf("pg-nc-button-readout")}.includes("Presses: 0") && ${textOf("pg-nc-color-readout")}.includes("#2563eb · 0 commits") && ${textOf("pg-nc-mode-badge")} === "State: Interactive" && ${textOf("pg-nc-stepper-readout")}.includes("wraps=off")`,
+    `${textOf("pg-nc-button-readout")}.includes("Presses: 0") && ${textOf("pg-nc-color-readout")}.includes("#294dc2 · 0 commits") && ${textOf("pg-nc-mode-badge")} === "State: Interactive" && ${textOf("pg-nc-stepper-readout")}.includes("wraps=off")`,
     3000,
     "Reset button restores defaults"
   );

@@ -108,9 +108,13 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
     }
 
     // Initial state baseline.
+    let init_color = nativeview_ui::Theme::LIGHT.status.accent.text;
+    let init_hex = nativeview_ui::ColorHex::hex(init_color);
+    let emerald_color = nativeview_ui::Theme::LIGHT.status.success.text;
+    let emerald_hex = nativeview_ui::ColorHex::hex(emerald_color);
     assert_eq!(
         status_text(&app),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0"
+        format!("presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color={init_hex} color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0")
     );
 
     // 1. Button: NativeButton press syncs styled Button; styled Button press syncs NativeButton.
@@ -535,7 +539,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
     }
     press_test_id(&mut app, &mut headless, "ks-pseudo-toggle", 277);
 
-    // 9. ColorPicker: initial #2563eb, Change + Commit -> styled hex readout, and styled swatch -> NativeColorPicker.
+    // 9. ColorPicker: initial Theme::LIGHT accent, Change + Commit -> styled hex readout, and styled swatch -> NativeColorPicker.
     let cp_id = app
         .surface()
         .store()
@@ -547,7 +551,7 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
             .try_row::<ColorPickerTable>(cp_id)
             .unwrap()
             .value(),
-        Rgba::rgb(0x25, 0x63, 0xEB)
+        Rgba::new(init_color.r, init_color.g, init_color.b, init_color.a)
     );
     {
         let mut batch = EventBatchBuf::new();
@@ -591,17 +595,17 @@ fn native_controls_headless_reactive_sync_across_all_eleven_controls() {
         assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#e11d48");
         assert!(status_text(&app).contains("color=#e11d48 color_commits=1"));
     }
-    // Styled preset swatch (Emerald #10b981) -> NativeColorPicker.
+    // Styled preset swatch (Emerald -> Theme::LIGHT.status.success.text) -> NativeColorPicker.
     press_test_id(&mut app, &mut headless, "ks-styled-color-preset-emerald", 30);
     {
         let store = app.surface().store();
         assert_eq!(
             store.try_row::<ColorPickerTable>(cp_id).unwrap().value(),
-            Rgba::rgb(0x10, 0xB9, 0x81),
-            "clicking styled Emerald swatch must update NativeColorPicker to #10b981"
+            Rgba::new(emerald_color.r, emerald_color.g, emerald_color.b, emerald_color.a),
+            "clicking styled Emerald swatch must update NativeColorPicker to {emerald_hex}"
         );
-        assert_eq!(subtree_text(&app, "ks-native-color-hex"), "#10b981");
-        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), "#10b981");
-        assert!(status_text(&app).contains("color=#10b981 "));
+        assert_eq!(subtree_text(&app, "ks-native-color-hex"), emerald_hex.to_string());
+        assert_eq!(subtree_text(&app, "ks-styled-color-hex"), emerald_hex.to_string());
+        assert!(status_text(&app).contains(&format!("color={emerald_hex} ")));
     }
 }

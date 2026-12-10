@@ -167,11 +167,12 @@ fn native_controls_web_ssr_emits_all_eleven_semantic_html_elements() {
         "expected disabled Year radio button: {seg_inner}"
     );
 
-    // 9. NativeColorPicker -> <input ... type="color" value="#2563eb" ...>
+    // 9. NativeColorPicker -> <input ... type="color" value="<Theme::LIGHT accent>" ...>
     let cp_tag = find_input_attrs(&ssr.html, "ks-native-color-picker")
         .expect("ks-native-color-picker <input>");
     assert!(cp_tag.contains("type=\"color\""), "{cp_tag}");
-    assert!(cp_tag.contains("value=\"#2563eb\""), "{cp_tag}");
+    let init_hex = nativeview_ui::ColorHex::hex(nativeview_ui::Theme::LIGHT.status.accent.text);
+    assert!(cp_tag.contains(&format!("value=\"{init_hex}\"")), "{cp_tag}");
     assert!(cp_tag.contains("data-nv-color-picker"), "{cp_tag}");
 
     // 10. NativeTimePicker -> <input ... type="time" value="09:30" min="08:00" max="18:00" step="60" ...>

@@ -434,12 +434,12 @@ void run_live_kitchen_sink_native_controls_qa(const char *dylib_path) {
   CHECK([st containsString:@"segment=month"]);
   CHECK(segmented.selectedSegment == 2);
 
-  // 9. NativeColorPicker action -> verify initial #2563eb color, then pick Emerald (#10b981)
+  // 9. NativeColorPicker action -> verify initial Theme::LIGHT accent (#294dc2), then pick Emerald (#10b981)
   NSColor *initColor = [colorWell.color colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
   CHECK(initColor != nil);
-  CHECK(std::fabs(initColor.redComponent - (0x25 / 255.0)) < (2.0 / 255.0));
-  CHECK(std::fabs(initColor.greenComponent - (0x63 / 255.0)) < (2.0 / 255.0));
-  CHECK(std::fabs(initColor.blueComponent - (0xEB / 255.0)) < (2.0 / 255.0));
+  CHECK(std::fabs(initColor.redComponent - (0x29 / 255.0)) < (2.0 / 255.0));
+  CHECK(std::fabs(initColor.greenComponent - (0x4D / 255.0)) < (2.0 / 255.0));
+  CHECK(std::fabs(initColor.blueComponent - (0xC2 / 255.0)) < (2.0 / 255.0));
   colorWell.color = [NSColor colorWithSRGBRed:(16.0 / 255.0)
                                         green:(185.0 / 255.0)
                                          blue:(129.0 / 255.0)

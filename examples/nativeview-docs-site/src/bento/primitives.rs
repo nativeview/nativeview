@@ -33,22 +33,6 @@ pub enum TileGlow {
     Emerald,
 }
 
-impl TileGlow {
-    fn color(self, is_dark: bool) -> Option<(ColorRgba, u8)> {
-        match (self, is_dark) {
-            (Self::None, _) => None,
-            (Self::Amber, true) => Some((ColorRgba::rgb(245, 158, 11), 34)),
-            (Self::Amber, false) => Some((ColorRgba::rgb(245, 158, 11), 24)),
-            (Self::Cyan, true) => Some((ColorRgba::rgb(56, 189, 248), 32)),
-            (Self::Cyan, false) => Some((ColorRgba::rgb(14, 165, 233), 22)),
-            (Self::Violet, true) => Some((ColorRgba::rgb(139, 92, 246), 38)),
-            (Self::Violet, false) => Some((ColorRgba::rgb(139, 92, 246), 24)),
-            (Self::Emerald, true) => Some((ColorRgba::rgb(34, 197, 94), 30)),
-            (Self::Emerald, false) => Some((ColorRgba::rgb(34, 197, 94), 22)),
-        }
-    }
-}
-
 /// Builds an explicit 12-column × N-row Apple Keynote mosaic grid container.
 ///
 /// On narrow viewports (`< 720pt`), collapses cleanly into a vertical stack so mobile docs remain
@@ -89,7 +73,7 @@ pub fn apply_tile_surface(
     theme: &Theme,
 ) -> TypedStyle {
     let p = BentoPalette::resolve(theme, accent);
-    let st = match glow.color(p.is_dark) {
+    let st = match p.glow_color(glow) {
         Some((glow_col, glow_a)) => {
             let tinted_center = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 255.0);
             let mid = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 510.0);
@@ -115,18 +99,18 @@ pub fn apply_tile_surface(
 
     if p.is_dark {
         st.border(1.0, p.border).box_shadows([
-            BoxShadow::new(0.0, 1.0, 0.0, Rgba::new(255, 255, 255, 18)).inset(),
+            BoxShadow::new(0.0, 1.0, 0.0, BentoPalette::shadow(p.highlight_white, 18)).inset(),
         ])
     } else {
         // Sculpted recessed pocket shadow (Apple iPhone 16e molded tray aesthetic).
         st.border(1.0, p.border).box_shadows([
-            BoxShadow::new(0.0, 10.0, 22.0, Rgba::new(15, 23, 42, 22))
+            BoxShadow::new(0.0, 10.0, 22.0, BentoPalette::shadow(p.pocket_shadow, 22))
                 .spread(-10.0)
                 .inset(),
-            BoxShadow::new(0.0, -4.0, 12.0, Rgba::new(255, 255, 255, 235))
+            BoxShadow::new(0.0, -4.0, 12.0, BentoPalette::shadow(p.highlight_white, 235))
                 .spread(-4.0)
                 .inset(),
-            BoxShadow::new(0.0, 1.0, 2.0, Rgba::new(15, 23, 42, 10)),
+            BoxShadow::new(0.0, 1.0, 2.0, BentoPalette::shadow(p.pocket_shadow, 10)),
         ])
     }
 }
@@ -270,7 +254,7 @@ pub fn bento_chip(
                 let (bg, border) = if highlighted {
                     (p.accent_soft, p.accent_border)
                 } else if on_dark_stage {
-                    (ColorRgba::rgba(255, 255, 255, 18), ColorRgba::rgba(255, 255, 255, 30))
+                    (p.stage_chip_bg, p.stage_chip_border)
                 } else {
                     (p.chip_bg, p.border_subtle)
                 };
@@ -288,7 +272,7 @@ pub fn bento_chip(
                 let fg = if highlighted {
                     if on_dark_stage { p.stage_accent } else { p.accent }
                 } else if on_dark_stage {
-                    ColorRgba::rgb(245, 245, 247)
+                    p.stage_ink
                 } else {
                     p.ink
                 };
@@ -300,18 +284,7 @@ pub fn bento_chip(
     )
 }
 
-/// Linearly blends `tint` into `base` by `amount` (`0.0..=1.0`).
-#[inline]
-pub fn blend_tint(base: ColorRgba, tint: ColorRgba, amount: f32) -> ColorRgba {
-    let t = amount.clamp(0.0, 1.0);
-    let mix = |a: u8, b: u8| -> u8 { ((a as f32) * (1.0 - t) + (b as f32) * t).round() as u8 };
-    ColorRgba::rgba(
-        mix(base.r, tint.r),
-        mix(base.g, tint.g),
-        mix(base.b, tint.b),
-        base.a,
-    )
-}
+pub use crate::bento::blend_tint;
 
 /// Helper building a closed circle path approximated with 4 cubic Bézier curves.
 pub fn circle_cmds(cx: f32, cy: f32, r: f32) -> Vec<VectorPathCmd> {

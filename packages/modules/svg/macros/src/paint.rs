@@ -223,7 +223,7 @@ fn lower_paint(
                 0 => Ok(LoweredPaint::None),
                 1 => Ok(LoweredPaint::Solid(Paint::Color(stops[0].color))),
                 _ => {
-                    let transform = norm_affine(abs_affine.mul(to_affine(g.transform())));
+                    let transform = norm_affine(abs_affine * to_affine(g.transform()));
                     let (x1, y1, x2, y2) = (
                         norm_zero(g.x1()),
                         norm_zero(g.y1()),
@@ -260,7 +260,7 @@ fn lower_paint(
                 0 => Ok(LoweredPaint::None),
                 1 => Ok(LoweredPaint::Solid(Paint::Color(stops[0].color))),
                 _ => {
-                    let transform = norm_affine(abs_affine.mul(to_affine(g.transform())));
+                    let transform = norm_affine(abs_affine * to_affine(g.transform()));
                     let (cx, cy, r, fx, fy, fr) = (
                         norm_zero(g.cx()),
                         norm_zero(g.cy()),

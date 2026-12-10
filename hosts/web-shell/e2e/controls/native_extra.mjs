@@ -69,7 +69,7 @@ export async function verifySegmentedAndColorInitialDom(cdp, evalJs, q) {
   if (
     dom.cp.tag !== "INPUT" ||
     dom.cp.type !== "color" ||
-    dom.cp.value !== "#2563eb" ||
+    dom.cp.value !== "#294dc2" ||
     !(dom.cp.w > 0 && dom.cp.h > 0)
   ) {
     throw new Error(`NativeColorPicker initial DOM wrong: ${JSON.stringify(dom.cp)}`);
@@ -203,12 +203,12 @@ export async function verifySegmentedAndColorForwardAndReverse({
 
   // 4h. Reverse sync: Styled Preset Swatch -> NativeColorPicker
   await clickElement(cdp, q("ks-styled-color-preset-emerald"), "Click Styled Emerald swatch (reverse sync)");
-  await waitStatus("color=#10b981 ");
+  await waitStatus("color=#006e35 ");
   await waitForCondition(
     cdp,
-    "NativeColorPicker IDL .value synced to #10b981",
-    `() => ${q("ks-native-color-picker")}?.value === "#10b981"
-      && (${q("ks-native-color-hex")}?.textContent || "").trim() === "#10b981"`
+    "NativeColorPicker IDL .value synced to #006e35",
+    `() => ${q("ks-native-color-picker")}?.value === "#006e35"
+      && (${q("ks-native-color-hex")}?.textContent || "").trim() === "#006e35"`
   );
   console.log("    PASS Reverse sync: Styled Segmented + Color Swatch updated Native DOM IDL properties");
 }

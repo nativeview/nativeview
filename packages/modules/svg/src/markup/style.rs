@@ -159,7 +159,7 @@ impl<'a> Style<'a> {
             "color" => self.color = Some(color(value).ok_or_else(|| invalid(name, value))?),
             "clip-path" => self.clip_path = optional_url_ref(name, value)?,
             "filter" => self.filter = optional_url_ref(name, value)?,
-            "transform" if !in_css => self.transform = self.transform.mul(transform(name, value)?),
+            "transform" if !in_css => self.transform = self.transform * transform(name, value)?,
             "display" if v == "none" => self.hidden = true,
             "display" if v == "inline" => {}
             "preserveAspectRatio"

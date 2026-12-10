@@ -349,7 +349,7 @@ fn lower_clip_chain(
                 "chained <clipPath> nesting exceeds {MAX_SVG_SCOPE_DEPTH}"
             ));
         }
-        let base_tr = group_abs.mul(to_affine(cp.transform()));
+        let base_tr = group_abs * to_affine(cp.transform());
         let mut cmds = Vec::new();
         let mut fill_rule: Option<FillRule> = None;
         collect_clip_group(cp.root(), base_tr, &mut cmds, &mut fill_rule)?;
@@ -387,7 +387,7 @@ fn collect_clip_group(
                 if !p.is_visible() {
                     continue;
                 }
-                let tr = base_tr.mul(to_affine(p.abs_transform()));
+                let tr = base_tr * to_affine(p.abs_transform());
                 let cmds = transform_ts_path(p.data(), tr)?;
                 if cmds.is_empty() {
                     continue;

@@ -281,7 +281,7 @@ impl DocumentBlock {
             font: PdfFont::Sans,
             font_size: 10.5,
             line_height: 1.45,
-            color: ColorRgba::rgb(24, 24, 27),
+            color: crate::Theme::LIGHT.text.primary,
             space_after: 8.0,
         }
     }
@@ -293,7 +293,7 @@ impl DocumentBlock {
             font: PdfFont::Mono,
             font_size: 9.0,
             line_height: 1.4,
-            color: ColorRgba::rgb(39, 39, 42),
+            color: crate::Theme::LIGHT.text.secondary,
             space_after: 8.0,
         }
     }
@@ -302,7 +302,7 @@ impl DocumentBlock {
     pub fn rule() -> Self {
         Self::Rule {
             thickness: 0.75,
-            color: ColorRgba::rgb(212, 212, 216),
+            color: crate::Theme::LIGHT.border.strong,
             space_after: 10.0,
         }
     }

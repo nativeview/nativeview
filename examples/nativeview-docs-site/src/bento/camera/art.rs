@@ -5,6 +5,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_svg::{SvgPicture, VectorPathCmd, VectorShape};
 use nativeview_svg_macros::svg_picture;
 
+use crate::bento::BentoPalette;
 use crate::bento::primitives::{alpha, circle_cmds, line_cmds, rounded_rect_cmds};
 
 /// Center Stage framing icon baked at compile time from `assets/bento/camera/center-stage.svg`.
@@ -50,24 +51,12 @@ fn filled(cmds: Vec<VectorPathCmd>, color: ColorRgba) -> VectorShape {
 /// Ultra-clean floating Apple Camera aperture / exposure tick ruler (`460 × 30`, zero box rail).
 ///
 /// Parametric so the golden needle tracks the live active focal/exposure preset cleanly.
-pub fn minimal_exposure_ruler(is_dark: bool, active_ratio: f32) -> SvgPicture {
+pub fn minimal_exposure_ruler(palette: &BentoPalette, active_ratio: f32) -> SvgPicture {
     let w = 460.0_f32;
     let h = 30.0_f32;
-    let amber = if is_dark {
-        ColorRgba::rgb(251, 191, 36)
-    } else {
-        ColorRgba::rgb(194, 88, 10)
-    };
-    let tick_minor = if is_dark {
-        ColorRgba::rgba(255, 255, 255, 58)
-    } else {
-        ColorRgba::rgba(29, 29, 31, 56)
-    };
-    let tick_major = if is_dark {
-        ColorRgba::rgba(255, 255, 255, 165)
-    } else {
-        ColorRgba::rgba(29, 29, 31, 165)
-    };
+    let amber = palette.accent;
+    let tick_minor = alpha(palette.ink, 58);
+    let tick_major = alpha(palette.ink, 165);
 
     let mut s = Vec::with_capacity(56);
     let pad_x = 14.0;

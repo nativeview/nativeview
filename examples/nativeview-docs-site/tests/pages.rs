@@ -670,7 +670,9 @@ fn playground_6_native_controls_renders_all_11_semantic_elements_and_updates() {
     assert!(h.text_of("pg-nc-segmented-readout").contains("week"));
     assert!(h.text_of("pg-nc-date-readout").contains("2026-06-15"));
     assert!(h.text_of("pg-nc-time-readout").contains("09:30 (12h)"));
-    assert!(h.text_of("pg-nc-color-readout").contains("#2563eb"));
+    assert!(h
+        .text_of("pg-nc-color-readout")
+        .contains(&nativeview_ui::ColorHex::hex(nativeview_ui::Theme::LIGHT.status.accent.text).to_string()));
 
     h.press("pg-nc-button");
     assert!(h.text_of("pg-nc-button-readout").contains("Presses: 1"));

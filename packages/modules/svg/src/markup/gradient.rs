@@ -366,7 +366,7 @@ fn resolve_linear(
         None => 0.0,
     };
     let (x1, y1, x2, y2, tr) = if user_space {
-        (x1, y1, x2, y2, element_transform.mul(grad_transform))
+        (x1, y1, x2, y2, element_transform * grad_transform)
     } else {
         let (bx, by, bw, bh) = local_bbox.unwrap_or((0.0, 0.0, 0.0, 0.0));
         if element_transform.is_identity()
@@ -382,7 +382,7 @@ fn resolve_linear(
             )
         } else {
             let bbox_mat = Affine2D::new(bw, 0.0, 0.0, bh, bx, by);
-            (x1, y1, x2, y2, element_transform.mul(bbox_mat).mul(grad_transform))
+            (x1, y1, x2, y2, element_transform * bbox_mat * grad_transform)
         }
     };
     if ![x1, y1, x2, y2, tr.a, tr.b, tr.c, tr.d, tr.e, tr.f]
@@ -452,7 +452,7 @@ fn resolve_radial(
         None => 0.0,
     };
     let (cx, cy, r, fx, fy, fr, tr) = if user_space {
-        (cx, cy, r, fx, fy, fr, element_transform.mul(grad_transform))
+        (cx, cy, r, fx, fy, fr, element_transform * grad_transform)
     } else {
         let (bx, by, bw, bh) = local_bbox.unwrap_or((0.0, 0.0, 0.0, 0.0));
         if element_transform.is_identity()
@@ -478,7 +478,7 @@ fn resolve_radial(
                 fx,
                 fy,
                 fr,
-                element_transform.mul(bbox_mat).mul(grad_transform),
+                element_transform * bbox_mat * grad_transform,
             )
         }
     };

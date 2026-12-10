@@ -27,11 +27,13 @@ pub const THEMED_SOURCE_DIRS: &[&str] = &[
     "packages/tools/cli/src/docs",
 ];
 
-/// Files that legitimately hold color literals: the theme token generator itself, and the
-/// standalone GitHub README dark/light SVG exporter (which matches GitHub's fixed Markdown canvas).
+/// Files that legitimately hold color literals: the theme token generator itself, the standalone
+/// GitHub README dark/light SVG exporter (which matches GitHub's fixed Markdown canvas), and the
+/// Apple Keynote marketing bento palette (used for static 2x Retina dark/light/OG PNG exports).
 const LITERAL_EXEMPT: &[&str] = &[
     "packages/framework/ui/src/theme/",
     "examples/nativeview-docs-site/src/bin/nativeview_docs_site/readme_svgs.rs",
+    "examples/nativeview-docs-site/src/bento/mod.rs",
 ];
 
 /// Files allowed to pair `solid` freely: the theme generator and the role table that defines

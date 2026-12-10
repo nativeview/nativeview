@@ -15,8 +15,11 @@ use nativeview_docs::{
     MODULE_BENTO_REGISTRY_PREFIX, MODULE_GUIDE_HERO_REGISTRY_PREFIX, PlaygroundMeta,
     PlaygroundRegistry,
 };
+use nativeview_store::Rgba;
 use nativeview_ui::{Theme, with_alpha};
 use nativeview_view::AnyView;
+
+use crate::bento::primitives::TileGlow;
 
 /// Presentation context controlling framing and aspect ratio of a module bento mosaic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,14 +75,74 @@ pub struct BentoPalette {
     /// Secondary optical highlight (sapphire/cyan).
     pub secondary: ColorRgba,
     pub secondary_soft: ColorRgba,
+    /// Supporting studio accents (indigo/violet & rose) for multi-engine badges.
+    pub violet: ColorRgba,
+    pub rose: ColorRgba,
     /// Semantic live recording crimson & ready emerald.
     pub live_red: ColorRgba,
     pub ready_green: ColorRgba,
     /// Dark-stage accent highlight derived from [`BentoAccent`].
     pub stage_accent: ColorRgba,
+    /// Studio shadow & specular edge bases.
+    pub shadow_black: ColorRgba,
+    pub highlight_white: ColorRgba,
+    pub pocket_shadow: ColorRgba,
+    /// Sculpted hardware zoom capsule track and active button fill.
+    pub capsule_track: ColorRgba,
+    pub capsule_active: ColorRgba,
+    /// Machined silicon die gradient & optical glow tokens (`ProRAW` tile).
+    pub die_top: ColorRgba,
+    pub die_mid: ColorRgba,
+    pub die_bottom: ColorRgba,
+    pub die_border: ColorRgba,
+    pub die_glow: ColorRgba,
+    /// Zero-copy `FrameLease` cascading GPU plane tokens.
+    pub cascade_front_top: ColorRgba,
+    pub cascade_front_mid: ColorRgba,
+    pub cascade_front_bottom: ColorRgba,
+    pub cascade_front_border: ColorRgba,
+    pub cascade_back_top: ColorRgba,
+    pub cascade_back_bottom: ColorRgba,
+    pub cascade_back_border: ColorRgba,
+    /// Active True Tone LED torch halo tokens layered over the SVG camera plateau.
+    pub torch_core: ColorRgba,
+    pub torch_mid: ColorRgba,
+    pub torch_outer: ColorRgba,
+    /// Obsidian dark-stage studio tokens for OpenGraph / social launch cards.
+    pub stage_bg_center: ColorRgba,
+    pub stage_bg_mid: ColorRgba,
+    pub stage_bg_edge: ColorRgba,
+    pub stage_pocket_center: ColorRgba,
+    pub stage_pocket_mid: ColorRgba,
+    pub stage_ink: ColorRgba,
+    pub stage_ink_muted: ColorRgba,
+    pub stage_border: ColorRgba,
+    pub stage_chip_bg: ColorRgba,
+    pub stage_chip_border: ColorRgba,
 }
 
 impl BentoPalette {
+    /// Converts a palette [`ColorRgba`] with a custom alpha channel into a `BoxShadow` [`Rgba`].
+    #[inline]
+    pub const fn shadow(color: ColorRgba, alpha: u8) -> Rgba {
+        Rgba::new(color.r, color.g, color.b, alpha)
+    }
+
+    /// Resolves the per-tile internal atmospheric wash color and strength for [`TileGlow`].
+    pub const fn glow_color(&self, glow: TileGlow) -> Option<(ColorRgba, u8)> {
+        match (glow, self.is_dark) {
+            (TileGlow::None, _) => None,
+            (TileGlow::Amber, true) => Some((ColorRgba::rgb(245, 158, 11), 34)),
+            (TileGlow::Amber, false) => Some((ColorRgba::rgb(245, 158, 11), 24)),
+            (TileGlow::Cyan, true) => Some((ColorRgba::rgb(56, 189, 248), 32)),
+            (TileGlow::Cyan, false) => Some((ColorRgba::rgb(14, 165, 233), 22)),
+            (TileGlow::Violet, true) => Some((ColorRgba::rgb(139, 92, 246), 38)),
+            (TileGlow::Violet, false) => Some((ColorRgba::rgb(139, 92, 246), 24)),
+            (TileGlow::Emerald, true) => Some((ColorRgba::rgb(34, 197, 94), 30)),
+            (TileGlow::Emerald, false) => Some((ColorRgba::rgb(34, 197, 94), 22)),
+        }
+    }
+
     /// Resolves Apple keynote bento tokens from the active `nativeview-ui` theme polarity + accent.
     pub fn resolve(theme: &Theme, accent_kind: BentoAccent) -> Self {
         let is_dark = theme.polarity.is_dark();
@@ -141,6 +204,33 @@ impl BentoPalette {
             ),
         };
 
+        let shared_die_top = ColorRgba::rgb(46, 48, 58);
+        let shared_die_mid = ColorRgba::rgb(20, 21, 27);
+        let shared_die_bottom = ColorRgba::rgb(12, 13, 17);
+        let shared_die_border = ColorRgba::rgba(251, 191, 36, 130);
+        let shared_die_glow = ColorRgba::rgb(245, 158, 11);
+
+        let shared_cascade_front_top = ColorRgba::rgba(56, 189, 248, 220);
+        let shared_cascade_front_mid = ColorRgba::rgb(20, 48, 84);
+        let shared_cascade_front_bottom = ColorRgba::rgb(12, 18, 34);
+        let shared_cascade_front_border = ColorRgba::rgba(186, 230, 253, 210);
+        let shared_cascade_back_border = ColorRgba::rgb(148, 210, 255);
+
+        let shared_torch_core = ColorRgba::rgba(255, 253, 240, 242);
+        let shared_torch_mid = ColorRgba::rgba(253, 224, 132, 175);
+        let shared_torch_outer = ColorRgba::rgba(245, 158, 11, 0);
+
+        let stage_bg_center = ColorRgba::rgb(26, 29, 44);
+        let stage_bg_mid = ColorRgba::rgb(10, 11, 15);
+        let stage_bg_edge = ColorRgba::rgb(2, 2, 4);
+        let stage_pocket_center = ColorRgba::rgb(22, 25, 36);
+        let stage_pocket_mid = ColorRgba::rgb(8, 9, 13);
+        let stage_ink = ColorRgba::rgb(248, 250, 252);
+        let stage_ink_muted = ColorRgba::rgb(161, 167, 179);
+        let stage_border = ColorRgba::rgba(255, 255, 255, 26);
+        let stage_chip_bg = ColorRgba::rgba(255, 255, 255, 18);
+        let stage_chip_border = ColorRgba::rgba(255, 255, 255, 30);
+
         if is_dark {
             // Apple AirPods Pro 2 / iPhone 15 Pro dark mosaic: pitch-black tiles on #141416 grid.
             Self {
@@ -161,9 +251,41 @@ impl BentoPalette {
                 accent_border: with_alpha(accent, 92),
                 secondary,
                 secondary_soft: with_alpha(secondary, 28),
+                violet: ColorRgba::rgb(129, 140, 248),
+                rose: ColorRgba::rgb(244, 114, 182),
                 live_red: ColorRgba::rgb(255, 69, 58),
                 ready_green: ColorRgba::rgb(48, 209, 88),
                 stage_accent,
+                shadow_black: ColorRgba::BLACK,
+                highlight_white: ColorRgba::WHITE,
+                pocket_shadow: ColorRgba::rgb(15, 23, 42),
+                capsule_track: ColorRgba::rgb(24, 25, 30),
+                capsule_active: ColorRgba::rgb(46, 48, 56),
+                die_top: shared_die_top,
+                die_mid: shared_die_mid,
+                die_bottom: shared_die_bottom,
+                die_border: shared_die_border,
+                die_glow: shared_die_glow,
+                cascade_front_top: shared_cascade_front_top,
+                cascade_front_mid: shared_cascade_front_mid,
+                cascade_front_bottom: shared_cascade_front_bottom,
+                cascade_front_border: shared_cascade_front_border,
+                cascade_back_top: ColorRgba::rgb(72, 102, 144),
+                cascade_back_bottom: ColorRgba::rgb(32, 46, 72),
+                cascade_back_border: shared_cascade_back_border,
+                torch_core: shared_torch_core,
+                torch_mid: shared_torch_mid,
+                torch_outer: shared_torch_outer,
+                stage_bg_center,
+                stage_bg_mid,
+                stage_bg_edge,
+                stage_pocket_center,
+                stage_pocket_mid,
+                stage_ink,
+                stage_ink_muted,
+                stage_border,
+                stage_chip_bg,
+                stage_chip_border,
             }
         } else {
             // Apple iPhone 16e / iPhone Camera light mosaic: molded sculpted pockets on pure white.
@@ -185,12 +307,57 @@ impl BentoPalette {
                 accent_border: with_alpha(accent_solid, 70),
                 secondary,
                 secondary_soft: with_alpha(secondary, 20),
+                violet: ColorRgba::rgb(99, 102, 241),
+                rose: ColorRgba::rgb(219, 39, 119),
                 live_red: ColorRgba::rgb(220, 38, 38),
                 ready_green: ColorRgba::rgb(22, 163, 74),
                 stage_accent,
+                shadow_black: ColorRgba::BLACK,
+                highlight_white: ColorRgba::WHITE,
+                pocket_shadow: ColorRgba::rgb(15, 23, 42),
+                capsule_track: ColorRgba::rgba(15, 23, 42, 20),
+                capsule_active: ColorRgba::rgb(96, 98, 106),
+                die_top: shared_die_top,
+                die_mid: shared_die_mid,
+                die_bottom: shared_die_bottom,
+                die_border: shared_die_border,
+                die_glow: shared_die_glow,
+                cascade_front_top: shared_cascade_front_top,
+                cascade_front_mid: shared_cascade_front_mid,
+                cascade_front_bottom: shared_cascade_front_bottom,
+                cascade_front_border: shared_cascade_front_border,
+                cascade_back_top: ColorRgba::rgb(76, 112, 154),
+                cascade_back_bottom: ColorRgba::rgb(28, 48, 82),
+                cascade_back_border: shared_cascade_back_border,
+                torch_core: shared_torch_core,
+                torch_mid: shared_torch_mid,
+                torch_outer: shared_torch_outer,
+                stage_bg_center,
+                stage_bg_mid,
+                stage_bg_edge,
+                stage_pocket_center,
+                stage_pocket_mid,
+                stage_ink,
+                stage_ink_muted,
+                stage_border,
+                stage_chip_bg,
+                stage_chip_border,
             }
         }
     }
+}
+
+/// Linearly blends `tint` into `base` by `amount` (`0.0..=1.0`).
+#[inline]
+pub fn blend_tint(base: ColorRgba, tint: ColorRgba, amount: f32) -> ColorRgba {
+    let t = amount.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| -> u8 { ((a as f32) * (1.0 - t) + (b as f32) * t).round() as u8 };
+    ColorRgba::rgba(
+        mix(base.r, tint.r),
+        mix(base.g, tint.g),
+        mix(base.b, tint.b),
+        base.a,
+    )
 }
 
 /// Static descriptor for a registered module bento showcase.

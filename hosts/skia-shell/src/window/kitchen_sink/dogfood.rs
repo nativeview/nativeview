@@ -290,9 +290,13 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         let id = s.store().find_by_test_id("ks-native-controls-status").unwrap();
         s.store().try_row::<TextContent>(id).unwrap().text().to_owned()
     };
+    let init_color = nativeview_ui::Theme::LIGHT.status.accent.text;
+    let init_hex = nativeview_ui::ColorHex::hex(init_color);
+    let emerald_color = nativeview_ui::Theme::LIGHT.status.success.text;
+    let emerald_hex = nativeview_ui::ColorHex::hex(emerald_color);
     assert_eq!(
         status(&session),
-        "presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color=#2563eb color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0"
+        format!("presses=0 switch=on checkbox=indeterminate slider=40 commits=0 progress=40% select=none date=2026-11-25 segment=day color={init_hex} color_commits=0 time=09:30 time_24h=0 stepper=3 stepper_commits=0")
     );
 
     // 1. Live click NativeButton
@@ -409,7 +413,7 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
     click_test_id(&mut session, "ks-native-color-picker");
     let st_after_cp_click = status(&session);
     assert!(
-        !st_after_cp_click.contains("color=#2563eb")
+        !st_after_cp_click.contains(&format!("color={init_hex}"))
             && st_after_cp_click.contains("color_commits=1"),
         "clicking NativeColorPicker must nudge hue & commit: {st_after_cp_click}"
     );
@@ -421,10 +425,10 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
         st_after_cp_key != st_after_cp_click && st_after_cp_key.contains("color_commits=2"),
         "ArrowRight on NativeColorPicker must nudge hue & increment commits: {st_after_cp_key}"
     );
-    // Reverse sync: click styled Emerald preset swatch -> sets #10b981 on NativeColorPicker row & status.
+    // Reverse sync: click styled Emerald preset swatch -> sets Theme::LIGHT.status.success.text on NativeColorPicker row & status.
     click_test_id(&mut session, "ks-styled-color-preset-emerald");
     assert!(
-        status(&session).contains("color=#10b981 "),
+        status(&session).contains(&format!("color={emerald_hex} ")),
         "clicking styled Emerald swatch must sync NativeColorPicker: {}",
         status(&session)
     );
@@ -435,8 +439,8 @@ fn kitchen_sink_skia_native_controls_live_interaction_and_qa_screenshots() {
             .try_row::<nativeview_color_picker::ColorPicker>(cp_id)
             .unwrap()
             .value(),
-        nativeview_store::Rgba::rgb(0x10, 0xB9, 0x81),
-        "reverse sync must update NativeColorPicker store row value to #10b981"
+        nativeview_store::Rgba::new(emerald_color.r, emerald_color.g, emerald_color.b, emerald_color.a),
+        "reverse sync must update NativeColorPicker store row value to {emerald_hex}"
     );
 
     // 10. Live focus click + ArrowUp / PageUp + styled preset & 24h toggle on NativeTimePicker

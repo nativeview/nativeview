@@ -4,6 +4,8 @@
 
 use nativeview_abi::ColorRgba;
 
+use crate::Theme;
+
 use super::table::min_table_start_height;
 use super::types::{
     finite_non_neg, finite_pos, DocumentBlock, DocumentSpec, PagePrimitive, PageSpec,
@@ -11,10 +13,10 @@ use super::types::{
 };
 use super::wrap::wrap_text_lines;
 
-pub(crate) const HEADING_COLOR: ColorRgba = ColorRgba::rgb(15, 23, 42);
-pub(crate) const MUTED_COLOR: ColorRgba = ColorRgba::rgb(100, 116, 139);
-pub(crate) const TABLE_HEADER_BG: ColorRgba = ColorRgba::rgb(241, 245, 249);
-pub(crate) const TABLE_BORDER_COLOR: ColorRgba = ColorRgba::rgb(203, 213, 225);
+pub(crate) const HEADING_COLOR: ColorRgba = Theme::LIGHT.text.primary;
+pub(crate) const MUTED_COLOR: ColorRgba = Theme::LIGHT.text.secondary;
+pub(crate) const TABLE_HEADER_BG: ColorRgba = Theme::LIGHT.surface.subtle;
+pub(crate) const TABLE_BORDER_COLOR: ColorRgba = Theme::LIGHT.border.strong;
 
 const CALLOUT_PAD: f32 = 10.0;
 const CALLOUT_TITLE_LH: f32 = 14.5;

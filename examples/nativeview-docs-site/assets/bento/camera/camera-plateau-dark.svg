@@ -1,0 +1,306 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 264" fill="none">
+  <defs>
+    <!-- Grounding studio shadow under machined titanium plateau -->
+    <filter id="chassisShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="12" stdDeviation="10" flood-color="#000000" flood-opacity="0.72"/>
+    </filter>
+    <!-- Soft grounding shadow under elevated anodized titanium lens bezels -->
+    <filter id="lensShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="6" stdDeviation="5.5" flood-color="#000000" flood-opacity="0.78"/>
+    </filter>
+    <!-- Subtle shadow under True Tone flash & LiDAR bezels -->
+    <filter id="opticShadow" x="0" y="0" width="320" height="264" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.65"/>
+    </filter>
+
+    <!-- Clip paths for recessed optical glass deck and sapphire lens elements -->
+    <clipPath id="deckClip" clipPathUnits="userSpaceOnUse">
+      <rect x="38" y="28" width="244" height="192" rx="34"/>
+    </clipPath>
+    <clipPath id="wideGlassClip" clipPathUnits="userSpaceOnUse">
+      <circle cx="98" cy="86" r="34.5"/>
+    </clipPath>
+    <clipPath id="teleGlassClip" clipPathUnits="userSpaceOnUse">
+      <circle cx="222" cy="162" r="34.5"/>
+    </clipPath>
+    <clipPath id="flashClip" clipPathUnits="userSpaceOnUse">
+      <circle cx="228" cy="68" r="15.5"/>
+    </clipPath>
+    <clipPath id="lidarClip" clipPathUnits="userSpaceOnUse">
+      <circle cx="92" cy="180" r="15.2"/>
+    </clipPath>
+
+    <!-- Machined Black Titanium outer chassis gradient -->
+    <linearGradient id="chassisBody" x1="36" y1="18" x2="284" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#585C68"/>
+      <stop offset="0.18" stop-color="#3B3E48"/>
+      <stop offset="0.52" stop-color="#24262D"/>
+      <stop offset="0.84" stop-color="#17181D"/>
+      <stop offset="1" stop-color="#292C34"/>
+    </linearGradient>
+
+    <!-- Top-left machined titanium chamfer rim -->
+    <linearGradient id="chassisRim" x1="40" y1="18" x2="278" y2="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.44"/>
+      <stop offset="0.28" stop-color="#A8AEBE" stop-opacity="0.22"/>
+      <stop offset="0.65" stop-color="#2C2F38" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7C8294" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <!-- Inner recessed machined step groove -->
+    <linearGradient id="chassisGroove" x1="35" y1="25" x2="285" y2="223" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#090A0E" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#14161C" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#4A4E5C" stop-opacity="0.42"/>
+    </linearGradient>
+
+    <!-- Smoked obsidian optical glass plateau deck -->
+    <linearGradient id="glassDeck" x1="60" y1="28" x2="260" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22252E"/>
+      <stop offset="0.42" stop-color="#14161C"/>
+      <stop offset="1" stop-color="#0A0B0F"/>
+    </linearGradient>
+
+    <!-- Diagonal studio softbox sheen across the dark glass plateau -->
+    <radialGradient id="deckSheen" cx="105" cy="52" r="140" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(105 52) rotate(-18) scale(1.45 0.58) translate(-105 -52)">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.14"/>
+      <stop offset="0.52" stop-color="#94A3B8" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Deck edge hairline -->
+    <linearGradient id="deckBorder" x1="50" y1="28" x2="266" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="0.4" stop-color="#94A3B8" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <!-- Machined Anodized Titanium Lens Bezel — Wide (98, 86) -->
+    <linearGradient id="wideBezel" x1="56" y1="44" x2="140" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9EA4B4"/>
+      <stop offset="0.18" stop-color="#606574"/>
+      <stop offset="0.48" stop-color="#272A32"/>
+      <stop offset="0.76" stop-color="#1A1C22"/>
+      <stop offset="1" stop-color="#6D7384"/>
+    </linearGradient>
+    <linearGradient id="wideBezelRim" x1="58" y1="44" x2="138" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.58"/>
+      <stop offset="0.32" stop-color="#CBD5E1" stop-opacity="0.16"/>
+      <stop offset="0.72" stop-color="#0F1116" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#94A3B8" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <!-- Machined Anodized Titanium Lens Bezel — Telephoto (222, 162) -->
+    <linearGradient id="teleBezel" x1="180" y1="120" x2="264" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9EA4B4"/>
+      <stop offset="0.18" stop-color="#5D6270"/>
+      <stop offset="0.48" stop-color="#252830"/>
+      <stop offset="0.76" stop-color="#181A20"/>
+      <stop offset="1" stop-color="#6A7080"/>
+    </linearGradient>
+    <linearGradient id="teleBezelRim" x1="182" y1="120" x2="262" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.54"/>
+      <stop offset="0.32" stop-color="#CBD5E1" stop-opacity="0.15"/>
+      <stop offset="0.72" stop-color="#0F1116" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#94A3B8" stop-opacity="0.32"/>
+    </linearGradient>
+
+    <!-- Stepped matte-black threaded optical barrel cavity -->
+    <radialGradient id="wideBarrel" cx="98" cy="86" r="44.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#050608"/>
+      <stop offset="0.74" stop-color="#0D0F14"/>
+      <stop offset="0.92" stop-color="#1A1D24"/>
+      <stop offset="1" stop-color="#0B0C10"/>
+    </radialGradient>
+    <radialGradient id="teleBarrel" cx="222" cy="162" r="44.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#050608"/>
+      <stop offset="0.74" stop-color="#0D0F14"/>
+      <stop offset="0.92" stop-color="#1A1D24"/>
+      <stop offset="1" stop-color="#0B0C10"/>
+    </radialGradient>
+
+    <!-- Wide Lens: deep sapphire-emerald + cobalt anti-reflective optical glass -->
+    <radialGradient id="wideGlassBase" cx="98" cy="86" r="35" fx="86" fy="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0F2A42"/>
+      <stop offset="0.46" stop-color="#081326"/>
+      <stop offset="0.82" stop-color="#0A1B32"/>
+      <stop offset="1" stop-color="#030509"/>
+    </radialGradient>
+    <radialGradient id="wideCoatEmerald" cx="84" cy="73" r="26" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(84 73) rotate(-30) scale(1.38 0.72) translate(-84 -73)">
+      <stop offset="0" stop-color="#34D399" stop-opacity="0.68"/>
+      <stop offset="0.44" stop-color="#0EA5E9" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#0EA5E9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="wideCoatIndigo" cx="113" cy="101" r="24" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(113 101) rotate(-26) scale(1.25 0.76) translate(-113 -101)">
+      <stop offset="0" stop-color="#6366F1" stop-opacity="0.62"/>
+      <stop offset="0.5" stop-color="#2563EB" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#312E81" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="widePupil" cx="98" cy="86" r="16" fx="94" fy="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E3A5F"/>
+      <stop offset="0.38" stop-color="#050912"/>
+      <stop offset="1" stop-color="#010204"/>
+    </radialGradient>
+    <radialGradient id="wideGlare" cx="85" cy="71" r="11" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(85 71) rotate(-34) scale(1.42 0.62) translate(-85 -71)">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.94"/>
+      <stop offset="0.46" stop-color="#BAE6FD" stop-opacity="0.48"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Telephoto Lens: deep indigo-violet + warm optical amber anti-reflective glass -->
+    <radialGradient id="teleGlassBase" cx="222" cy="162" r="35" fx="210" fy="150" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E1842"/>
+      <stop offset="0.46" stop-color="#0B0E20"/>
+      <stop offset="0.82" stop-color="#1A1530"/>
+      <stop offset="1" stop-color="#030408"/>
+    </radialGradient>
+    <radialGradient id="teleCoatViolet" cx="208" cy="149" r="26" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(208 149) rotate(-30) scale(1.36 0.72) translate(-208 -149)">
+      <stop offset="0" stop-color="#A78BFA" stop-opacity="0.64"/>
+      <stop offset="0.45" stop-color="#6366F1" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#4F46E5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="teleCoatAmber" cx="236" cy="177" r="23" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(236 177) rotate(-25) scale(1.24 0.78) translate(-236 -177)">
+      <stop offset="0" stop-color="#F59E0B" stop-opacity="0.54"/>
+      <stop offset="0.52" stop-color="#0EA5E9" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="telePupil" cx="222" cy="162" r="16" fx="218" fy="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#312E81"/>
+      <stop offset="0.38" stop-color="#060711"/>
+      <stop offset="1" stop-color="#010204"/>
+    </radialGradient>
+    <radialGradient id="teleGlare" cx="209" cy="147" r="11" gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(209 147) rotate(-34) scale(1.42 0.62) translate(-209 -147)">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="0.48" stop-color="#DDD6FE" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- True Tone LED Flash Bezel & Diffuser -->
+    <linearGradient id="flashBezel" x1="212" y1="52" x2="244" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B91A1"/>
+      <stop offset="0.5" stop-color="#353842"/>
+      <stop offset="1" stop-color="#5B606E"/>
+    </linearGradient>
+    <radialGradient id="flashDiffuser" cx="228" cy="68" r="15.5" fx="224" fy="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFDF5"/>
+      <stop offset="0.38" stop-color="#F7EBD0"/>
+      <stop offset="0.72" stop-color="#DEC69A"/>
+      <stop offset="1" stop-color="#A88E63"/>
+    </radialGradient>
+
+    <!-- LiDAR Scanner Bezel & Dark IR Optic -->
+    <linearGradient id="lidarBezel" x1="76" y1="164" x2="108" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7E8494"/>
+      <stop offset="0.5" stop-color="#282B33"/>
+      <stop offset="1" stop-color="#525764"/>
+    </linearGradient>
+    <radialGradient id="lidarGlass" cx="92" cy="180" r="15.5" fx="87" fy="175" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#253147"/>
+      <stop offset="0.48" stop-color="#0E1118"/>
+      <stop offset="1" stop-color="#040508"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 1. Grounded Machined Dark Titanium Chassis -->
+  <g filter="url(#chassisShadow)">
+    <rect x="28" y="18" width="264" height="212" rx="44" fill="url(#chassisBody)" stroke="url(#chassisRim)" stroke-width="1.35"/>
+  </g>
+  <rect x="34.5" y="24.5" width="251" height="199" rx="37.5" stroke="url(#chassisGroove)" stroke-width="1.5"/>
+
+  <!-- 2. Recessed Smoked Optical Glass Plateau Deck -->
+  <g clip-path="url(#deckClip)">
+    <rect x="38" y="28" width="244" height="192" rx="34" fill="url(#glassDeck)"/>
+    <rect x="38" y="28" width="244" height="192" rx="34" fill="url(#deckSheen)"/>
+  </g>
+  <rect x="38" y="28" width="244" height="192" rx="34" stroke="url(#deckBorder)" stroke-width="1"/>
+
+  <!-- 3. Primary Main Wide Lens (Upper-Left: 24mm f/1.78) -->
+  <g filter="url(#lensShadow)">
+    <circle cx="98" cy="86" r="51" fill="url(#wideBezel)"/>
+  </g>
+  <circle cx="98" cy="86" r="50.3" stroke="url(#wideBezelRim)" stroke-width="1.4"/>
+  <circle cx="98" cy="86" r="46.2" stroke="#090A0D" stroke-width="1.2" stroke-opacity="0.8"/>
+  <circle cx="98" cy="86" r="44.5" fill="url(#wideBarrel)"/>
+  <!-- Anodized micro-threaded barrel rings -->
+  <circle cx="98" cy="86" r="42" stroke="#FFFFFF" stroke-width="0.7" stroke-opacity="0.13"/>
+  <circle cx="98" cy="86" r="39.2" stroke="#FFFFFF" stroke-width="0.65" stroke-opacity="0.09"/>
+  <circle cx="98" cy="86" r="36.6" stroke="#38BDF8" stroke-width="0.75" stroke-opacity="0.22"/>
+  <!-- Deep multi-element sapphire glass -->
+  <g clip-path="url(#wideGlassClip)">
+    <circle cx="98" cy="86" r="34.5" fill="url(#wideGlassBase)"/>
+    <circle cx="98" cy="86" r="34.5" fill="url(#wideCoatEmerald)"/>
+    <circle cx="98" cy="86" r="34.5" fill="url(#wideCoatIndigo)"/>
+    <circle cx="98" cy="86" r="24.5" stroke="#7DD3FC" stroke-width="0.8" stroke-opacity="0.24"/>
+    <circle cx="98" cy="86" r="16" fill="url(#widePupil)" stroke="#FFFFFF" stroke-width="0.85" stroke-opacity="0.22"/>
+    <circle cx="98" cy="86" r="7.5" fill="#030712" stroke="#38BDF8" stroke-width="0.7" stroke-opacity="0.28"/>
+    <!-- Studio softbox specular catchlight & opposite bounce pinpoint -->
+    <circle cx="85" cy="71" r="16" fill="url(#wideGlare)"/>
+    <circle cx="111.5" cy="100.5" r="3.2" fill="#818CF8" fill-opacity="0.72"/>
+    <circle cx="110.5" cy="99.5" r="1.4" fill="#E0F2FE" fill-opacity="0.85"/>
+  </g>
+  <circle cx="98" cy="86" r="34.5" stroke="#38BDF8" stroke-width="0.95" stroke-opacity="0.34"/>
+
+  <!-- 4. Secondary Telephoto Lens (Lower-Right: 120mm f/2.8) -->
+  <g filter="url(#lensShadow)">
+    <circle cx="222" cy="162" r="51" fill="url(#teleBezel)"/>
+  </g>
+  <circle cx="222" cy="162" r="50.3" stroke="url(#teleBezelRim)" stroke-width="1.4"/>
+  <circle cx="222" cy="162" r="46.2" stroke="#090A0D" stroke-width="1.2" stroke-opacity="0.8"/>
+  <circle cx="222" cy="162" r="44.5" fill="url(#teleBarrel)"/>
+  <!-- Anodized micro-threaded barrel rings -->
+  <circle cx="222" cy="162" r="42" stroke="#FFFFFF" stroke-width="0.7" stroke-opacity="0.13"/>
+  <circle cx="222" cy="162" r="39.2" stroke="#FFFFFF" stroke-width="0.65" stroke-opacity="0.09"/>
+  <circle cx="222" cy="162" r="36.6" stroke="#A78BFA" stroke-width="0.75" stroke-opacity="0.22"/>
+  <!-- Deep multi-element telephoto glass -->
+  <g clip-path="url(#teleGlassClip)">
+    <circle cx="222" cy="162" r="34.5" fill="url(#teleGlassBase)"/>
+    <circle cx="222" cy="162" r="34.5" fill="url(#teleCoatViolet)"/>
+    <circle cx="222" cy="162" r="34.5" fill="url(#teleCoatAmber)"/>
+    <circle cx="222" cy="162" r="24.5" stroke="#C4B5FD" stroke-width="0.8" stroke-opacity="0.22"/>
+    <circle cx="222" cy="162" r="16" fill="url(#telePupil)" stroke="#FFFFFF" stroke-width="0.85" stroke-opacity="0.22"/>
+    <circle cx="222" cy="162" r="7.5" fill="#04040C" stroke="#A78BFA" stroke-width="0.7" stroke-opacity="0.28"/>
+    <!-- Studio softbox specular catchlight & opposite amber bounce pinpoint -->
+    <circle cx="209" cy="147" r="16" fill="url(#teleGlare)"/>
+    <circle cx="235.5" cy="176.5" r="3.2" fill="#FBBF24" fill-opacity="0.68"/>
+    <circle cx="234.5" cy="175.5" r="1.4" fill="#FEF3C7" fill-opacity="0.86"/>
+  </g>
+  <circle cx="222" cy="162" r="34.5" stroke="#A78BFA" stroke-width="0.95" stroke-opacity="0.32"/>
+
+  <!-- 5. Adaptive True Tone LED Flash (Upper-Right) -->
+  <g filter="url(#opticShadow)">
+    <circle cx="228" cy="68" r="19.5" fill="url(#flashBezel)"/>
+  </g>
+  <circle cx="228" cy="68" r="18.8" stroke="#FFFFFF" stroke-width="0.85" stroke-opacity="0.28"/>
+  <g clip-path="url(#flashClip)">
+    <circle cx="228" cy="68" r="15.5" fill="url(#flashDiffuser)"/>
+    <!-- Concentric Fresnel diffuser micro-rings -->
+    <circle cx="228" cy="68" r="12.2" stroke="#9A7E4F" stroke-width="0.75" stroke-opacity="0.38"/>
+    <circle cx="228" cy="68" r="8.8" stroke="#9A7E4F" stroke-width="0.7" stroke-opacity="0.32" stroke-dasharray="2.5 1.8"/>
+    <circle cx="228" cy="68" r="5.2" stroke="#B69864" stroke-width="0.7" stroke-opacity="0.34"/>
+    <circle cx="223.5" cy="63" r="3.6" fill="#FFFFFF" fill-opacity="0.58"/>
+  </g>
+  <circle cx="228" cy="68" r="15.5" stroke="#000000" stroke-width="0.9" stroke-opacity="0.36"/>
+
+  <!-- 6. LiDAR Optical Depth Scanner (Lower-Left) -->
+  <g filter="url(#opticShadow)">
+    <circle cx="92" cy="180" r="18.5" fill="url(#lidarBezel)"/>
+  </g>
+  <circle cx="92" cy="180" r="17.8" stroke="#FFFFFF" stroke-width="0.85" stroke-opacity="0.24"/>
+  <g clip-path="url(#lidarClip)">
+    <circle cx="92" cy="180" r="15.2" fill="url(#lidarGlass)"/>
+    <circle cx="92" cy="180" r="10.2" stroke="#64748B" stroke-width="0.65" stroke-opacity="0.22"/>
+    <circle cx="87.5" cy="175" r="3.2" fill="#E0F2FE" fill-opacity="0.38"/>
+  </g>
+  <circle cx="92" cy="180" r="15.2" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.16"/>
+
+  <!-- 7. Precision Acoustic Microphone Pin-Hole -->
+  <circle cx="132" cy="186" r="4.6" fill="#1C1E25" stroke="#FFFFFF" stroke-width="0.8" stroke-opacity="0.22"/>
+  <circle cx="132" cy="186" r="2.7" fill="#050608"/>
+</svg>

@@ -312,7 +312,7 @@ impl<'a> Builder<'a> {
             let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
             let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
             if tx != 0.0 || ty != 0.0 {
-                s.transform = s.transform.mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty));
+                s.transform = s.transform * Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty);
             }
             let (clip, layer, added) = self.resolve_scope_wrappers(&s, scope_depth)?;
             let mut use_items = Vec::new();

@@ -48,7 +48,7 @@ const MAX_TIME: CalendarTime = CalendarTime {
     second: 0,
 };
 
-const INITIAL_COLOR: ColorRgba = ColorRgba::rgb(0x25, 0x63, 0xEB);
+const INITIAL_COLOR: ColorRgba = nativeview_ui::Theme::LIGHT.status.accent.text;
 const INITIAL_SLIDER: f64 = 60.0;
 const INITIAL_STEPPER: f64 = 3.0;
 

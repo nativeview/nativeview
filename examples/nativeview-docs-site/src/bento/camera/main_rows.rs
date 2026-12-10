@@ -3,7 +3,6 @@
 //! Portrait & Studio Light, P010 pixel formats, floating aperture ruler, and AF reticle.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, BoxShadow, TextAlign};
 use nativeview_ui::{use_theme, with_alpha};
@@ -121,7 +120,7 @@ pub(super) fn build_centerpiece_lens_tile(
     pad: f32,
     radius: f32,
 ) -> Node {
-    let scale = if is_marketing { 1.04 } else { 0.72 };
+    let scale = if is_marketing { 0.98 } else { 0.72 };
     let tile = mosaic_tile(
         "camera-bento-hero",
         ACCENT,
@@ -146,7 +145,7 @@ pub(super) fn build_centerpiece_lens_tile(
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center),
                     )
-                    .child(camera_plateau_hardware(scale, false)),
+                    .child(camera_plateau_hardware(scale, Some(sig.torch_on), false)),
             ),
             AnyView::new(
                 Node::new()
@@ -226,16 +225,17 @@ pub(super) fn build_zoom_capsule_tile(
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center)
                             .bg(if active {
-                                if p.is_dark {
-                                    ColorRgba::rgb(46, 48, 56)
-                                } else {
-                                    ColorRgba::rgb(96, 98, 106)
-                                }
+                                p.capsule_active
                             } else {
                                 ColorRgba::TRANSPARENT
                             })
                             .box_shadows(if active {
-                                vec![BoxShadow::new(0.0, 4.0, 10.0, Rgba::new(0, 0, 0, 70))]
+                                vec![BoxShadow::new(
+                                    0.0,
+                                    4.0,
+                                    10.0,
+                                    BentoPalette::shadow(p.shadow_black, 70),
+                                )]
                             } else {
                                 Vec::new()
                             })
@@ -254,7 +254,7 @@ pub(super) fn build_zoom_capsule_tile(
                             })
                             .font_weight(700)
                             .color(if active {
-                                ColorRgba::rgb(251, 191, 36)
+                                p.stage_accent
                             } else {
                                 p.ink_muted
                             })
@@ -284,16 +284,12 @@ pub(super) fn build_zoom_capsule_tile(
                             .gap(if is_marketing { 12.0 } else { 6.0 })
                             .padding_xy(if is_marketing { 10.0 } else { 6.0 }, 5.0)
                             .radius(999.0)
-                            .bg(if p.is_dark {
-                                ColorRgba::rgb(24, 25, 30)
-                            } else {
-                                ColorRgba::rgba(15, 23, 42, 20)
-                            })
+                            .bg(p.capsule_track)
                             .box_shadows([BoxShadow::new(
                                 0.0,
                                 2.0,
                                 6.0,
-                                Rgba::new(0, 0, 0, if p.is_dark { 120 } else { 24 }),
+                                BentoPalette::shadow(p.shadow_black, if p.is_dark { 120 } else { 24 }),
                             )
                             .inset()])
                     })
@@ -339,6 +335,8 @@ pub(super) fn build_center_stage_tile(
                         sig.center_stage.set(!sig.center_stage.get());
                     })
                     .style(move || {
+                        let theme = use_theme();
+                        let p = BentoPalette::resolve(&theme, ACCENT);
                         let on = sig.center_stage.get();
                         TypedStyle::new()
                             .width_px(badge_d)
@@ -348,16 +346,16 @@ pub(super) fn build_center_stage_tile(
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center)
                             .bg(if on {
-                                ColorRgba::rgba(56, 189, 248, 38)
+                                with_alpha(p.secondary, 38)
                             } else {
-                                ColorRgba::rgba(148, 163, 184, 24)
+                                with_alpha(p.ink_muted, 24)
                             })
                             .border(
                                 1.5,
                                 if on {
-                                    ColorRgba::rgba(56, 189, 248, 160)
+                                    with_alpha(p.secondary, 160)
                                 } else {
-                                    ColorRgba::rgba(148, 163, 184, 70)
+                                    with_alpha(p.ink_muted, 70)
                                 },
                             )
                     })
@@ -408,6 +406,8 @@ pub(super) fn build_portrait_tile(
                         sig.portrait_on.set(!sig.portrait_on.get());
                     })
                     .style(move || {
+                        let theme = use_theme();
+                        let p = BentoPalette::resolve(&theme, ACCENT);
                         let on = sig.portrait_on.get();
                         TypedStyle::new()
                             .width_px(badge_d)
@@ -417,16 +417,16 @@ pub(super) fn build_portrait_tile(
                             .align_items(FlexAlign::Center)
                             .justify_content(FlexJustify::Center)
                             .bg(if on {
-                                with_alpha(ColorRgba::rgb(245, 158, 11), 36)
+                                with_alpha(p.accent_solid, 36)
                             } else {
-                                ColorRgba::rgba(148, 163, 184, 24)
+                                with_alpha(p.ink_muted, 24)
                             })
                             .border(
                                 1.5,
                                 if on {
-                                    ColorRgba::rgba(251, 191, 36, 160)
+                                    with_alpha(p.accent, 160)
                                 } else {
-                                    ColorRgba::rgba(148, 163, 184, 70)
+                                    with_alpha(p.ink_muted, 70)
                                 },
                             )
                     })
@@ -528,8 +528,9 @@ pub(super) fn build_exposure_ruler_tile(
                 (Some(100.0), None),
                 if is_marketing { 30.0 } else { 24.0 },
                 move |theme| {
+                    let p = BentoPalette::resolve(theme, ACCENT);
                     let (_, _, _, _, ratio) = ZOOM_PRESETS[sig.zoom_idx.get()];
-                    (minimal_exposure_ruler(theme.polarity.is_dark(), ratio), None)
+                    (minimal_exposure_ruler(&p, ratio), None)
                 },
             ),
             mosaic_sublabel(

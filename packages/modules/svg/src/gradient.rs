@@ -106,19 +106,6 @@ impl Affine2D {
             && self.f == 0.0
     }
 
-    /// Matrix composition `self * rhs`: `rhs` transforms points first, then `self`.
-    #[inline]
-    pub fn mul(self, rhs: Self) -> Self {
-        Self {
-            a: self.a * rhs.a + self.c * rhs.b,
-            b: self.b * rhs.a + self.d * rhs.b,
-            c: self.a * rhs.c + self.c * rhs.d,
-            d: self.b * rhs.c + self.d * rhs.d,
-            e: self.a * rhs.e + self.c * rhs.f + self.e,
-            f: self.b * rhs.e + self.d * rhs.f + self.f,
-        }
-    }
-
     /// Transforms a 2D point `(x, y)` through this matrix.
     #[inline]
     pub fn transform_point(self, x: f32, y: f32) -> (f32, f32) {
@@ -148,6 +135,23 @@ impl Affine2D {
             && self.d.is_finite()
             && self.e.is_finite()
             && self.f.is_finite()
+    }
+}
+
+impl core::ops::Mul for Affine2D {
+    type Output = Self;
+
+    /// Matrix composition `self * rhs`: `rhs` transforms points first, then `self`.
+    #[inline]
+    fn mul(self, rhs: Self) -> Self {
+        Self {
+            a: self.a * rhs.a + self.c * rhs.b,
+            b: self.b * rhs.a + self.d * rhs.b,
+            c: self.a * rhs.c + self.c * rhs.d,
+            d: self.b * rhs.c + self.d * rhs.d,
+            e: self.a * rhs.e + self.c * rhs.f + self.e,
+            f: self.b * rhs.e + self.d * rhs.f + self.f,
+        }
     }
 }
 

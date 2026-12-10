@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nativeview-svg` Figma Illustration Subset & Apple Keynote Module Bento System (`packages/modules/svg`, `examples/nativeview-docs-site`, `packages/framework/docs`, `packages/framework/ui`, `packages/tools/arch-invariants`)
+
+- **`nativeview-svg` Figma Illustration Subset (Slices S1–S5)**: extended `nv.res.svg_picture` (`SVG_PICTURE_CODEC_DESC`) to a 15-op flat word stream supporting multi-stop `<linearGradient>` and `<radialGradient>` (with focal circles, spread modes, and `Affine2D` transforms), dashed strokes (`StrokeDash`), `<clipPath>` scopes (`nonzero` / `evenodd`), and isolated `PushLayer` / `PopLayer` effects (group opacity, `<feGaussianBlur>`, and `<feDropShadow>`), plus compile-time `usvg` lowering and Figma filter-DAG recognition in `nativeview_svg_macros::svg_picture!`. Implemented full op-stream replay across Skia, Web (SSR + DOM with per-node `<defs>` ID scoping), Apple/SwiftUI, C++/GTK4/Qt6/Windows D2D, Android/Compose, and Dart/Flutter. Implemented `core::ops::Mul` for `Affine2D` and resolved Rust 1.98 clippy lints across `packages/modules/svg`.
+- **Per-Module Apple Keynote Bento System & `nativeview-camera` Dogfooding**: added `<ModuleBento>` and `<ModuleGuideHero>` in `nativeview-docs` + `examples/nativeview-docs-site/src/bento/`, wired `nativeview-motion` shared-element `ClipMorph` FLIP transitions between bento tiles and guide heroes, and added the headless `2x` Retina Skia PNG/OG exporter (`nativeview-docs-site bento`). Replaced the hand-coded camera plateau nodes in `bento/camera/lens.rs` with two compile-time baked Figma `.svg` illustrations (`camera-plateau-dark.svg` and `camera-plateau-light.svg` via `svg_picture!`) layered with a live reactive True Tone torch halo and optical readouts, routed all bento, PDF document, and native-control demo colors through `BentoPalette` / `Theme` tokens (0 theme-hygiene arch-invariant violations across the workspace), and verified parity visually across `2x` Skia PNGs and live Chrome CDP (dark & light themes).
+
+---
+
 ## `DataGrid` Unification onto `Grid2DLayout` & `VirtualGrid2D` with Frozen Data Rows and Auto-Measured Variable Row Heights (`packages/framework/{virtual-list,ui}`, `examples/kitchen-sink`, `hosts/{web-shell,skia-shell}`)
 
 - **`Grid2DLayout::compute_window` & `VirtualGrid2D` composition hooks** (`nativeview-virtual-list`):

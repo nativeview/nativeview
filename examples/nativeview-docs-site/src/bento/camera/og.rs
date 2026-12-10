@@ -1,25 +1,27 @@
 //! Dedicated `1200×630` widescreen OpenGraph & social launch card for `nativeview-camera`,
 //! featuring the sculptural machined multi-lens camera plateau on a pure obsidian studio stage.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_store::Rgba;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{BoxShadow, FlexWrap};
 use nativeview_ui::use_theme;
 use nativeview_view::{AnyView, Node, Text, View, component};
 
+use crate::bento::BentoPalette;
 use crate::bento::camera::ACCENT;
 use crate::bento::camera::art::icon_camera_lens;
 use crate::bento::camera::lens::camera_plateau_hardware;
-use crate::bento::primitives::{bento_chip, bento_svg};
+use crate::bento::primitives::{bento_chip, bento_svg_reactive};
 
 /// `1200×630` widescreen editorial social/OpenGraph card rendered at `2x` (`2400×1260`).
 #[component]
 pub(super) fn CameraOgSocialCard() -> impl View {
     Node::new()
         .test_id("camera-bento-og")
-        .style(
+        .style(move || {
+            let theme = use_theme();
+            let p = BentoPalette::resolve(&theme, ACCENT);
             TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
@@ -32,12 +34,12 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                     0.50,
                     0.75,
                     vec![
-                        GradientStop::new(0.0, ColorRgba::rgb(26, 29, 44)),
-                        GradientStop::new(0.45, ColorRgba::rgb(10, 11, 15)),
-                        GradientStop::new(1.0, ColorRgba::rgb(2, 2, 4)),
+                        GradientStop::new(0.0, p.stage_bg_center),
+                        GradientStop::new(0.45, p.stage_bg_mid),
+                        GradientStop::new(1.0, p.stage_bg_edge),
                     ],
-                ),
-        )
+                )
+        })
         .child(
             // Top minimal wordmark bar
             Node::new()
@@ -56,27 +58,28 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                                 .align_items(FlexAlign::Center)
                                 .gap(9.0),
                         )
-                        .child(bento_svg(
-                            icon_camera_lens(),
-                            22.0,
-                            22.0,
-                            Some(ColorRgba::rgb(251, 191, 36)),
-                        ))
-                        .child(Text("NATIVEVIEW-CAMERA").style(
+                        .child(bento_svg_reactive((None, Some(22.0)), 22.0, |theme| {
+                            let p = BentoPalette::resolve(theme, ACCENT);
+                            (icon_camera_lens(), Some(p.stage_accent))
+                        }))
+                        .child(Text("NATIVEVIEW-CAMERA").style(move || {
+                            let theme = use_theme();
+                            let p = BentoPalette::resolve(&theme, ACCENT);
                             TypedStyle::new()
                                 .font_size(12.5)
                                 .font_weight(700)
                                 .letter_spacing(1.6)
-                                .color(ColorRgba::rgb(251, 191, 36)),
-                        )),
+                                .color(p.stage_accent)
+                        })),
                 )
                 .child(
                     Text("nativeview.org/docs/modules/camera").style(move || {
                         let theme = use_theme();
+                        let p = BentoPalette::resolve(&theme, ACCENT);
                         TypedStyle::new()
                             .font_size(12.0)
                             .font_family(theme.typography.code.family.css())
-                            .color(ColorRgba::rgb(148, 163, 184))
+                            .color(p.stage_ink_muted)
                     }),
                 ),
         )
@@ -104,24 +107,26 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                         .child(
                             Node::new()
                                 .style(TypedStyle::new().flex_col().gap(12.0))
-                                .child(
-                                    Text("Pro camera capture.\nOne Rust API.").style(
-                                        TypedStyle::new()
-                                            .font_size(50.0)
-                                            .font_weight(800)
-                                            .letter_spacing(-1.2)
-                                            .line_height_ratio(1.04)
-                                            .color(ColorRgba::rgb(248, 250, 252)),
-                                    ),
-                                )
+                                .child(Text("Pro camera capture.\nOne Rust API.").style(move || {
+                                    let theme = use_theme();
+                                    let p = BentoPalette::resolve(&theme, ACCENT);
+                                    TypedStyle::new()
+                                        .font_size(50.0)
+                                        .font_weight(800)
+                                        .letter_spacing(-1.2)
+                                        .line_height_ratio(1.04)
+                                        .color(p.stage_ink)
+                                }))
                                 .child(
                                     Text("4K 60fps video, Apple ProRAW, manual 3A controls, Center Stage, and zero-copy FrameLease across native OS & Web stacks.")
-                                        .style(
+                                        .style(move || {
+                                            let theme = use_theme();
+                                            let p = BentoPalette::resolve(&theme, ACCENT);
                                             TypedStyle::new()
                                                 .font_size(16.0)
                                                 .line_height_ratio(1.48)
-                                                .color(ColorRgba::rgb(161, 167, 179)),
-                                        ),
+                                                .color(p.stage_ink_muted)
+                                        }),
                                 ),
                         )
                         .child(
@@ -143,7 +148,9 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                 .child(
                     // Sculptural multi-lens centerpiece sitting in a sleek obsidian keynote pocket
                     Node::new()
-                        .style(
+                        .style(move || {
+                            let theme = use_theme();
+                            let p = BentoPalette::resolve(&theme, ACCENT);
                             TypedStyle::new()
                                 .flex_grow(0.95)
                                 .flex_basis_pct(0.0)
@@ -151,7 +158,7 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                                 .flex_col()
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::Center)
-                                .gap(22.0)
+                                .gap(16.0)
                                 .radius(32.0)
                                 .squircle()
                                 .radial_gradient(
@@ -159,29 +166,40 @@ pub(super) fn CameraOgSocialCard() -> impl View {
                                     0.44,
                                     0.85,
                                     vec![
-                                        GradientStop::new(0.0, ColorRgba::rgb(22, 25, 36)),
-                                        GradientStop::new(0.60, ColorRgba::rgb(8, 9, 13)),
-                                        GradientStop::new(1.0, ColorRgba::rgb(2, 2, 4)),
+                                        GradientStop::new(0.0, p.stage_pocket_center),
+                                        GradientStop::new(0.60, p.stage_pocket_mid),
+                                        GradientStop::new(1.0, p.stage_bg_edge),
                                     ],
                                 )
-                                .border(1.0, ColorRgba::rgba(255, 255, 255, 26))
+                                .border(1.0, p.stage_border)
                                 .box_shadows([
-                                    BoxShadow::new(0.0, 24.0, 52.0, Rgba::new(0, 0, 0, 180)),
-                                    BoxShadow::new(0.0, 1.0, 0.0, Rgba::new(255, 255, 255, 34)).inset(),
-                                ]),
-                        )
-                        .child(camera_plateau_hardware(1.18, false))
-                        .child(
-                            AnyView::new(
-                                Text("4K 60 · ProRAW · P010 · FrameLease").style(
-                                    TypedStyle::new()
-                                        .font_size(12.5)
-                                        .font_weight(600)
-                                        .letter_spacing(0.4)
-                                        .color(ColorRgba::rgb(161, 167, 179)),
-                                ),
-                            ),
-                        ),
+                                    BoxShadow::new(
+                                        0.0,
+                                        24.0,
+                                        52.0,
+                                        BentoPalette::shadow(p.shadow_black, 180),
+                                    ),
+                                    BoxShadow::new(
+                                        0.0,
+                                        1.0,
+                                        0.0,
+                                        BentoPalette::shadow(p.highlight_white, 34),
+                                    )
+                                    .inset(),
+                                ])
+                        })
+                        .child(camera_plateau_hardware(1.12, None, true))
+                        .child(AnyView::new(
+                            Text("4K 60 · ProRAW · P010 · FrameLease").style(move || {
+                                let theme = use_theme();
+                                let p = BentoPalette::resolve(&theme, ACCENT);
+                                TypedStyle::new()
+                                    .font_size(12.5)
+                                    .font_weight(600)
+                                    .letter_spacing(0.4)
+                                    .color(p.stage_ink_muted)
+                            }),
+                        )),
                 ),
         )
 }

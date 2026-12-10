@@ -34,7 +34,7 @@ pub(super) fn resolve_clip_path<'a>(
         Some(other) => return Err(invalid("clipPathUnits", other)),
     }
     let clip_tr = match target.attribute("transform") {
-        Some(v) => element_transform.mul(transform("transform", v)?),
+        Some(v) => element_transform * transform("transform", v)?,
         None => element_transform,
     };
     let mut fill_rule = parse_clip_rule(target)?;
@@ -98,7 +98,7 @@ fn collect_clip_children<'a>(
             continue;
         }
         let child_tr = match child.attribute("transform") {
-            Some(v) => base_transform.mul(transform("transform", v)?),
+            Some(v) => base_transform * transform("transform", v)?,
             None => base_transform,
         };
         if parse_clip_rule(child)? == FillRule::EvenOdd {
@@ -116,7 +116,7 @@ fn collect_clip_children<'a>(
             let tx = child.attribute("x").map_or(Ok(0.0), |v| length("x", v))?;
             let ty = child.attribute("y").map_or(Ok(0.0), |v| length("y", v))?;
             let tr = if tx != 0.0 || ty != 0.0 {
-                child_tr.mul(Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty))
+                child_tr * Affine2D::new(1.0, 0.0, 0.0, 1.0, tx, ty)
             } else {
                 child_tr
             };
@@ -267,9 +267,9 @@ fn parse_std_deviation(raw: Option<&str>, default: f32) -> Result<f32, SvgMarkup
         return Ok(default);
     };
     let nums = number_list("stdDeviation", v)?;
-    match nums.as_slice() {
-        &[s] if s >= 0.0 => Ok(s),
-        &[sx, sy] if sx >= 0.0 && sy >= 0.0 && (sx - sy).abs() <= 1e-4 => Ok(sx),
+    match *nums.as_slice() {
+        [s] if s >= 0.0 => Ok(s),
+        [sx, sy] if sx >= 0.0 && sy >= 0.0 && (sx - sy).abs() <= 1e-4 => Ok(sx),
         _ => Err(invalid("stdDeviation", v)),
     }
 }

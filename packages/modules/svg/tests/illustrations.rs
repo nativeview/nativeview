@@ -331,18 +331,14 @@ fn adversarial_validation_rejects_every_malformed_extended_stream() {
         for _ in 0..=MAX_SVG_SCOPE_DEPTH {
             deep.extend_from_slice(&push_op);
         }
-        for _ in 0..=MAX_SVG_SCOPE_DEPTH {
-            deep.push(OP_POP_LAYER);
-        }
+        deep.extend(std::iter::repeat_n(OP_POP_LAYER, MAX_SVG_SCOPE_DEPTH + 1));
         assert!(!SvgPicture::validate(&build_raw(((MAX_SVG_SCOPE_DEPTH + 1) * 2) as u32, &deep)));
         // Exact depth == MAX_SVG_SCOPE_DEPTH succeeds!
         let mut exact_deep = Vec::new();
         for _ in 0..MAX_SVG_SCOPE_DEPTH {
             exact_deep.extend_from_slice(&push_op);
         }
-        for _ in 0..MAX_SVG_SCOPE_DEPTH {
-            exact_deep.push(OP_POP_LAYER);
-        }
+        exact_deep.extend(std::iter::repeat_n(OP_POP_LAYER, MAX_SVG_SCOPE_DEPTH));
         assert!(SvgPicture::validate(&build_raw((MAX_SVG_SCOPE_DEPTH * 2) as u32, &exact_deep)));
 
         // No-op PushLayer (opacity=1, blur=0, shadow=0).

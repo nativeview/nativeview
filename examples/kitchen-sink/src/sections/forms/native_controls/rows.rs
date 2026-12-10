@@ -10,7 +10,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, Overflow, TextAlign, Typography};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, ListOption, NativeColorPicker, NativeSegmentedControl, Pressable,
+    use_theme, ColorHex, ListOption, NativeColorPicker, NativeSegmentedControl, Pressable, Theme,
 };
 use nativeview_view::{
     component, table_fn, view, AnyView, AriaProps, ModifierList, Node, Prop, Text, TextProp,
@@ -22,7 +22,7 @@ use crate::sections::{
     caption_muted_style, responsive_two_col, responsive_two_col_cell, ui_bold_style, ui_text_style,
 };
 
-pub(super) const INITIAL_PICKED_COLOR: ColorRgba = ColorRgba::rgb(0x25, 0x63, 0xEB);
+pub(super) const INITIAL_PICKED_COLOR: ColorRgba = Theme::LIGHT.status.accent.text;
 
 const RANGE_SEGMENTS: &[(&str, &str, bool)] = &[
     ("day", "Day", false),
@@ -32,10 +32,10 @@ const RANGE_SEGMENTS: &[(&str, &str, bool)] = &[
 ];
 
 pub(super) const COLOR_PRESETS: &[(&str, &str, ColorRgba)] = &[
-    ("blue", "Royal Blue (#2563eb)", ColorRgba::rgb(0x25, 0x63, 0xEB)),
-    ("emerald", "Emerald (#10b981)", ColorRgba::rgb(0x10, 0xB9, 0x81)),
-    ("amber", "Amber (#f59e0b)", ColorRgba::rgb(0xF5, 0x9E, 0x0B)),
-    ("rose", "Rose (#e11d48)", ColorRgba::rgb(0xE1, 0x1D, 0x48)),
+    ("blue", "Royal Blue", Theme::LIGHT.status.accent.text),
+    ("emerald", "Emerald", Theme::LIGHT.status.success.text),
+    ("amber", "Amber", Theme::LIGHT.status.warning.text),
+    ("rose", "Rose", Theme::LIGHT.status.danger.text),
 ];
 
 pub(super) fn format_color_hex(c: ColorRgba) -> String {
@@ -322,7 +322,7 @@ pub(super) fn ColorPickerRow(
         styled_row = styled_row.child(view! {
             Pressable(
                 test_id: tid,
-                accessibility_label: move || Some(copy(label, pseudo.get())),
+                accessibility_label: move || Some(format!("{} ({})", copy(label, pseudo.get()), preset.hex())),
                 aria_pressed: move || {
                     Some(if color.get() == preset {
                         AriaTriState::True

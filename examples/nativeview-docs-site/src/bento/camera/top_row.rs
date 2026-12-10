@@ -1,23 +1,22 @@
 //! Top row Apple Keynote tiles (Tiles 1–4): `4K 60` video, machined `ProRAW` die,
 //! cascading `FrameLease` planes, and `5 OS & Web Engines + CI`.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::{
     DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
 };
 use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
-use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{AriaRole, BoxShadow};
-use nativeview_ui::{link_href_modifier, use_theme};
+use nativeview_ui::{link_href_modifier, use_theme, with_alpha};
 use nativeview_view::{AnyView, AriaProps, Node, Text};
 
 use crate::bento::BentoPalette;
 use crate::bento::camera::ACCENT;
 use crate::bento::camera::art::icon_camera_lens;
 use crate::bento::primitives::{
-    TileGlow, bento_svg_reactive, mosaic_label, mosaic_sublabel, mosaic_tile,
+    TileGlow, bento_svg_reactive, blend_tint, mosaic_label, mosaic_sublabel, mosaic_tile,
 };
 
 /// Attaches docs SPA navigation, semantic `<a href>`, and `nativeview-motion` shared-element
@@ -160,35 +159,46 @@ pub(super) fn build_proraw_chip_tile(is_marketing: bool, pad: f32, radius: f32) 
                     .linear_gradient(
                         135.0,
                         vec![
-                            GradientStop::new(0.0, ColorRgba::rgb(46, 48, 58)),
-                            GradientStop::new(0.45, ColorRgba::rgb(20, 21, 27)),
-                            GradientStop::new(1.0, ColorRgba::rgb(12, 13, 17)),
+                            GradientStop::new(0.0, p.die_top),
+                            GradientStop::new(0.45, p.die_mid),
+                            GradientStop::new(1.0, p.die_bottom),
                         ],
                     )
-                    .border(1.2, ColorRgba::rgba(251, 191, 36, 130))
+                    .border(1.2, p.die_border)
                     .box_shadows([
                         BoxShadow::new(
                             0.0,
                             0.0,
                             if is_marketing { 30.0 } else { 18.0 },
-                            Rgba::new(245, 158, 11, if p.is_dark { 85 } else { 65 }),
+                            BentoPalette::shadow(p.die_glow, if p.is_dark { 85 } else { 65 }),
                         ),
-                        BoxShadow::new(0.0, 10.0, 20.0, Rgba::new(0, 0, 0, 110)),
-                        BoxShadow::new(0.0, 1.5, 2.0, Rgba::new(255, 255, 255, 70)).inset(),
+                        BoxShadow::new(0.0, 10.0, 20.0, BentoPalette::shadow(p.shadow_black, 110)),
+                        BoxShadow::new(
+                            0.0,
+                            1.5,
+                            2.0,
+                            BentoPalette::shadow(p.highlight_white, 70),
+                        )
+                        .inset(),
                     ])
             })
             .child(bento_svg_reactive(
                 (None, Some(if is_marketing { 22.0 } else { 16.0 })),
                 if is_marketing { 22.0 } else { 16.0 },
-                |_| (icon_camera_lens(), Some(ColorRgba::rgb(251, 191, 36))),
+                |theme| {
+                    let p = BentoPalette::resolve(theme, ACCENT);
+                    (icon_camera_lens(), Some(p.stage_accent))
+                },
             ))
-            .child(Text("ProRAW").style(
+            .child(Text("ProRAW").style(move || {
+                let theme = use_theme();
+                let p = BentoPalette::resolve(&theme, ACCENT);
                 TypedStyle::new()
                     .font_size(if is_marketing { 17.5 } else { 13.0 })
                     .font_weight(800)
                     .letter_spacing(-0.4)
-                    .color(ColorRgba::rgb(248, 250, 252)),
-            )),
+                    .color(p.stage_ink)
+            })),
     );
 
     let tile = mosaic_tile(
@@ -249,42 +259,34 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
                             .linear_gradient(
                                 135.0,
                                 vec![
-                                    GradientStop::new(0.0, ColorRgba::rgba(56, 189, 248, 220)),
-                                    GradientStop::new(0.55, ColorRgba::rgb(20, 48, 84)),
-                                    GradientStop::new(1.0, ColorRgba::rgb(12, 18, 34)),
+                                    GradientStop::new(0.0, p.cascade_front_top),
+                                    GradientStop::new(0.55, p.cascade_front_mid),
+                                    GradientStop::new(1.0, p.cascade_front_bottom),
                                 ],
                             )
-                            .border(1.4, ColorRgba::rgba(186, 230, 253, 210))
+                            .border(1.4, p.cascade_front_border)
                             .box_shadows([BoxShadow::new(
                                 0.0,
                                 8.0 * sc,
                                 18.0 * sc,
-                                Rgba::new(0, 0, 0, 120),
+                                BentoPalette::shadow(p.shadow_black, 120),
                             )]);
                     } else {
-                        let depth_a = (44 + i * 24) as u8;
+                        let depth_t = (i as f32) / 3.0;
+                        let depth_a = (if p.is_dark { 134 } else { 114 } + i * 24) as u8;
+                        let fill =
+                            with_alpha(blend_tint(p.cascade_back_bottom, p.cascade_back_top, depth_t), depth_a);
                         st = st
-                            .bg(if p.is_dark {
-                                ColorRgba::rgba(
-                                    32 + (i as u8) * 10,
-                                    46 + (i as u8) * 14,
-                                    72 + (i as u8) * 18,
-                                    depth_a + 90,
-                                )
-                            } else {
-                                ColorRgba::rgba(
-                                    28 + (i as u8) * 12,
-                                    48 + (i as u8) * 16,
-                                    82 + (i as u8) * 18,
-                                    depth_a + 70,
-                                )
-                            })
-                            .border(1.0, ColorRgba::rgba(148, 210, 255, 65 + (i as u8) * 20))
+                            .bg(fill)
+                            .border(
+                                1.0,
+                                with_alpha(p.cascade_back_border, 65 + (i as u8) * 20),
+                            )
                             .box_shadows([BoxShadow::new(
                                 0.0,
                                 4.0 * sc,
                                 10.0 * sc,
-                                Rgba::new(0, 0, 0, 65),
+                                BentoPalette::shadow(p.shadow_black, 65),
                             )]);
                     }
                     st
@@ -338,17 +340,18 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
 
 /// Tile 4 (`col 10..13, row 1..3`): 5 OS & Web Camera Engines + `MemoryCameraBackend` CI.
 pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> Node {
-    let engines: [(&str, ColorRgba); 5] = [
-        ("AVFoundation", ColorRgba::rgb(251, 191, 36)),
-        ("CameraX / 2", ColorRgba::rgb(52, 211, 153)),
-        ("PipeWire · V4L2", ColorRgba::rgb(56, 189, 248)),
-        ("Media Foundation", ColorRgba::rgb(129, 140, 248)),
-        ("getUserMedia", ColorRgba::rgb(244, 114, 182)),
+    let engines: [&str; 5] = [
+        "AVFoundation",
+        "CameraX / 2",
+        "PipeWire · V4L2",
+        "Media Foundation",
+        "getUserMedia",
     ];
 
     let rows: Vec<AnyView> = engines
         .into_iter()
-        .map(|(name, dot)| {
+        .enumerate()
+        .map(|(idx, name)| {
             AnyView::new(
                 Node::new()
                     .style(move || {
@@ -363,13 +366,22 @@ pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> N
                             .radius(8.0)
                             .bg(p.chip_bg)
                     })
-                    .child(Node::new().style(
+                    .child(Node::new().style(move || {
+                        let theme = use_theme();
+                        let p = BentoPalette::resolve(&theme, ACCENT);
+                        let dot = match idx {
+                            0 => p.stage_accent,
+                            1 => p.ready_green,
+                            2 => p.secondary,
+                            3 => p.violet,
+                            _ => p.rose,
+                        };
                         TypedStyle::new()
                             .width_px(6.0)
                             .height_px(6.0)
                             .radius(999.0)
-                            .bg(dot),
-                    ))
+                            .bg(dot)
+                    }))
                     .child(Text(name).style(move || {
                         let theme = use_theme();
                         let p = BentoPalette::resolve(&theme, ACCENT);
