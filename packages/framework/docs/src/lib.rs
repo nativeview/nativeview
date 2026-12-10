@@ -100,12 +100,15 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use render::{
-    try_use_markdown_callbacks, BlocksView, CodeBlockView, ComponentBlockView, DirectiveBlockView,
-    DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView,
-    InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
+    try_use_markdown_callbacks, try_use_module_bento_transition, try_use_module_guide_hero_context,
+    BlocksView, CodeBlockView, ComponentBlockView, DirectiveBlockView, DocsMarkdownHost,
+    DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView, InlineMathView,
+    InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    MathBlockView, ModuleBentoView, StreamingMarkdownHandle, StreamingMarkdownView,
-    MODULE_BENTO_REGISTRY_PREFIX,
+    MathBlockView, ModuleBentoTransition, ModuleBentoView, ModuleGuideHeroContext,
+    ModuleGuideHeroView, StreamingMarkdownHandle, StreamingMarkdownView,
+    DOCS_MODULE_BENTO_LAYOUT_GROUP, MODULE_BENTO_REGISTRY_PREFIX,
+    MODULE_GUIDE_HERO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
 pub use scroll_spy::{
@@ -167,6 +170,8 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
 
     let (docs_state, shared_sig) = DocsState::mount_from(initial);
     provide_context(docs_state);
+    nativeview_motion::projection::LayoutGroup::provide(DOCS_MODULE_BENTO_LAYOUT_GROUP);
+    provide_context(ModuleBentoTransition::new());
     nativeview_markdown::provide_markdown_host_context(DocsMarkdownHost::context(docs_state));
     let bind_token = state_handle.bind(shared_sig);
     on_cleanup(move || {

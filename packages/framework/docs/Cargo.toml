@@ -25,6 +25,7 @@ nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-f
 nativeview-island = { workspace = true }
 nativeview-markdown = { workspace = true, features = ["highlight-full"] }
 nativeview-mdx = { workspace = true, features = ["highlight-full"] }
+nativeview-motion = { workspace = true, features = ["view", "style"] }
 nativeview-reactive = { workspace = true }
 nativeview-router = { version = "0.1.0", path = "../router" }
 nativeview-host-services = { workspace = true }

@@ -5,7 +5,7 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::Block;
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, provide_context, try_use_context};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_ui::{use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot};
@@ -13,6 +13,7 @@ use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Text, Vi
 
 use crate::hooks::try_use_docs_state;
 use crate::render::code_block::{highlight_with_ambient_highlighter, HighlightedCodeView};
+use crate::route::DocsRoute;
 
 /// Interactive playground frame rendered for `:::demo{id="..."}` and `<LiveDemo id="..." />`.
 #[component]
@@ -220,8 +221,77 @@ pub fn LiveDemoView(
         )
 }
 
+/// Shared `nativeview-motion` [`nativeview_motion::projection::LayoutGroup`] namespace provided
+/// at the [`crate::DocsApp`] router root so `<ModuleBento>` tiles and `<ModuleGuideHero>` headers
+/// share a projection group across SPA route transitions.
+pub const DOCS_MODULE_BENTO_LAYOUT_GROUP: &str = "docs-module-bento";
+
 /// Prefix used in [`crate::PlaygroundRegistry`] for frameless `<ModuleBento id="..." />` showcases.
 pub const MODULE_BENTO_REGISTRY_PREFIX: &str = "bento-";
+
+/// Prefix used in [`crate::PlaygroundRegistry`] for `<ModuleGuideHero id="..." />` guide headers.
+pub const MODULE_GUIDE_HERO_REGISTRY_PREFIX: &str = "bento-hero-";
+
+/// Ambient SPA handoff recording which `<ModuleBento>` tile `layout_id` triggered navigation into
+/// a `<ModuleGuideHero>` (when multiple bento tiles link to the same guide page, each tile owns a
+/// distinct `layout_id` and the destination hero adopts the clicked tile's `layout_id`).
+#[derive(Clone, Copy)]
+pub struct ModuleBentoTransition {
+    active: LocalSignal<Option<(String, String)>>,
+}
+
+impl Default for ModuleBentoTransition {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ModuleBentoTransition {
+    /// Creates an empty transition handoff signal in the current reactive scope.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            active: LocalSignal::new(None),
+        }
+    }
+
+    /// Records that tile `tile_layout_id` is transitioning into guide hero `hero_id`.
+    pub fn record_click(&self, hero_id: impl Into<String>, tile_layout_id: impl Into<String>) {
+        self.active
+            .set(Some((hero_id.into(), tile_layout_id.into())));
+    }
+
+    /// Returns the recorded tile `layout_id` if the most recent tile click targeted `hero_id`.
+    #[must_use]
+    pub fn active_layout_id_for(&self, hero_id: &str) -> Option<String> {
+        self.active.with_untracked(|slot| {
+            slot.as_ref()
+                .filter(|(target, _)| target == hero_id)
+                .map(|(_, tile_id)| tile_id.clone())
+        })
+    }
+}
+
+/// Reads the enclosing [`ModuleBentoTransition`] provided by [`crate::DocsApp`], if any.
+#[must_use]
+pub fn try_use_module_bento_transition() -> Option<ModuleBentoTransition> {
+    try_use_context::<ModuleBentoTransition>()
+}
+
+/// Ambient props provided by [`ModuleGuideHeroView`] to registered `bento-hero-<id>` renderers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleGuideHeroContext {
+    /// Guide hero identifier (without the `bento-hero-` registry prefix).
+    pub id: String,
+    /// Optional resolved back-navigation route supplied via `<ModuleGuideHero back="..." />`.
+    pub back_route: Option<DocsRoute>,
+}
+
+/// Reads the enclosing [`ModuleGuideHeroContext`] inside a registered `bento-hero-<id>` renderer.
+#[must_use]
+pub fn try_use_module_guide_hero_context() -> Option<ModuleGuideHeroContext> {
+    try_use_context::<ModuleGuideHeroContext>()
+}
 
 /// Frameless interactive module bento showcase rendered for `<ModuleBento id="..." />`.
 ///
@@ -256,6 +326,69 @@ pub fn ModuleBentoView(id: String, hydrate: IslandTrigger) -> impl View {
 
     Node::new()
         .test_id(format!("docs-module-bento-{id}"))
+        .aria(AriaProps::new().role(AriaRole::Region).label(label))
+        .with(table_value::<IslandRegionValue, _>(move || {
+            IslandRegionValue {
+                id: id_for_island.clone(),
+                trigger: hydrate,
+            }
+        }))
+        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
+        .child(content)
+}
+
+/// Compact module guide hero rendered for `<ModuleGuideHero id="..." back="..." />`.
+///
+/// Looks up `bento-hero-{id}` in [`crate::PlaygroundRegistry`], provides
+/// [`ModuleGuideHeroContext`] with the resolved `back` route, and wraps it in a frameless
+/// [`nativeview_island::IslandRegion`] so the hero card can FLIP-morph smoothly from and back
+/// into its corresponding `<ModuleBento>` tile via `nativeview-motion`.
+#[component]
+pub fn ModuleGuideHeroView(
+    /// Hero identifier registered under `bento-hero-{id}` in [`crate::PlaygroundRegistry`].
+    id: String,
+    /// Optional content or docs route for the hero's back link (e.g. `"/modules/camera"`).
+    back: Option<String>,
+    /// Hydration trigger for the hero island region.
+    hydrate: IslandTrigger,
+) -> impl View {
+    let state = try_use_docs_state();
+    let back_route = back.map(|raw| {
+        state.map_or_else(
+            || DocsRoute::new(&raw),
+            |s| s.config().docs_route_for_content(&raw),
+        )
+    });
+    provide_context(ModuleGuideHeroContext {
+        id: id.clone(),
+        back_route,
+    });
+
+    let registry_key = format!("{MODULE_GUIDE_HERO_REGISTRY_PREFIX}{id}");
+    let entry = state.and_then(|s| s.playground(&registry_key));
+    let label = entry
+        .as_ref()
+        .map(|e| e.meta.title.clone())
+        .unwrap_or_else(|| format!("{id} guide hero"));
+    let id_for_island = registry_key.clone();
+    let missing_id = id.clone();
+
+    let content = if let Some(ref registered) = entry {
+        (registered.render)()
+    } else {
+        let msg = format!(
+            "Module guide hero '{missing_id}' ('{registry_key}') is not registered in PlaygroundRegistry."
+        );
+        AnyView::new(Text(msg).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.ui.size)
+                .color(theme.text.secondary)
+        }))
+    };
+
+    Node::new()
+        .test_id(format!("docs-module-guide-hero-{id}"))
         .aria(AriaProps::new().role(AriaRole::Region).label(label))
         .with(table_value::<IslandRegionValue, _>(move || {
             IslandRegionValue {

@@ -38,7 +38,10 @@ pub(super) fn build_focal_tower_tile(
                 Node::new()
                     .test_id(format!("camera-bento-focal-{i}"))
                     .aria(AriaProps::new().role(AriaRole::Button).label(format!("{mm}mm lens")))
-                    .on_press(move |_| sig.zoom_idx.set(i))
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
+                        sig.zoom_idx.set(i);
+                    })
                     .style(move || {
                         let theme = use_theme();
                         let p = BentoPalette::resolve(&theme, ACCENT);
@@ -76,7 +79,7 @@ pub(super) fn build_focal_tower_tile(
         })
         .collect();
 
-    mosaic_tile(
+    let tile = mosaic_tile(
         "camera-bento-focal-tower",
         ACCENT,
         TileGlow::None,
@@ -100,6 +103,14 @@ pub(super) fn build_focal_tower_tile(
             mosaic_label("Multi-cam", if is_marketing { 12.5 } else { 10.5 }, ACCENT),
             mosaic_sublabel("mm lenses", if is_marketing { 10.5 } else { 9.0 }, ACCENT),
         ],
+    );
+    with_docs_nav(
+        tile,
+        is_marketing,
+        "/docs/modules/camera/devices-and-formats",
+        "Devices and Formats guide",
+        "camera-devices",
+        "bento-camera-devices",
     )
 }
 
@@ -124,7 +135,10 @@ pub(super) fn build_centerpiece_lens_tile(
                 Node::new()
                     .test_id("camera-bento-torch")
                     .aria(AriaProps::new().role(AriaRole::Button).label("Toggle camera flash torch"))
-                    .on_press(move |_| sig.torch_on.set(!sig.torch_on.get()))
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
+                        sig.torch_on.set(!sig.torch_on.get());
+                    })
                     .style(
                         TypedStyle::new()
                             .flex_1()
@@ -171,8 +185,11 @@ pub(super) fn build_centerpiece_lens_tile(
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/preview-and-coordinates",
         "Camera Preview and Coordinates guide",
+        "camera-preview",
+        "bento-camera-preview",
     )
 }
 
@@ -193,7 +210,10 @@ pub(super) fn build_zoom_capsule_tile(
                 Node::new()
                     .test_id(format!("camera-bento-zoom-{i}"))
                     .aria(AriaProps::new().role(AriaRole::Button).label(label))
-                    .on_press(move |_| sig.zoom_idx.set(i))
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
+                        sig.zoom_idx.set(i);
+                    })
                     .style(move || {
                         let theme = use_theme();
                         let p = BentoPalette::resolve(&theme, ACCENT);
@@ -243,7 +263,7 @@ pub(super) fn build_zoom_capsule_tile(
         })
         .collect();
 
-    mosaic_tile(
+    let tile = mosaic_tile(
         "camera-bento-zoom",
         ACCENT,
         TileGlow::None,
@@ -281,6 +301,14 @@ pub(super) fn build_zoom_capsule_tile(
             ),
             mosaic_label("Smooth ramp_zoom", if is_marketing { 12.5 } else { 10.5 }, ACCENT),
         ],
+    );
+    with_docs_nav(
+        tile,
+        is_marketing,
+        "/docs/modules/camera/controls-and-effects",
+        "Smooth ramp_zoom controls guide",
+        "camera-controls",
+        "bento-camera-zoom",
     )
 }
 
@@ -306,7 +334,10 @@ pub(super) fn build_center_stage_tile(
                 Node::new()
                     .test_id("camera-bento-fx-center")
                     .aria(AriaProps::new().role(AriaRole::Button).label("Center Stage"))
-                    .on_press(move |_| sig.center_stage.set(!sig.center_stage.get()))
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
+                        sig.center_stage.set(!sig.center_stage.get());
+                    })
                     .style(move || {
                         let on = sig.center_stage.get();
                         TypedStyle::new()
@@ -342,8 +373,11 @@ pub(super) fn build_center_stage_tile(
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/controls-and-effects",
         "OS Video Effects guide",
+        "camera-controls",
+        "bento-camera-center-stage",
     )
 }
 
@@ -369,7 +403,10 @@ pub(super) fn build_portrait_tile(
                 Node::new()
                     .test_id("camera-bento-fx-portrait")
                     .aria(AriaProps::new().role(AriaRole::Button).label("Portrait effect"))
-                    .on_press(move |_| sig.portrait_on.set(!sig.portrait_on.get()))
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
+                        sig.portrait_on.set(!sig.portrait_on.get());
+                    })
                     .style(move || {
                         let on = sig.portrait_on.get();
                         TypedStyle::new()
@@ -409,8 +446,11 @@ pub(super) fn build_portrait_tile(
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/controls-and-effects",
         "Portrait, Studio Light and Reactions guide",
+        "camera-controls",
+        "bento-camera-portrait",
     )
 }
 
@@ -444,8 +484,11 @@ pub(super) fn build_p010_tile(is_marketing: bool, pad: f32, radius: f32) -> Node
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/frame-processors",
         "Frame pixel formats guide",
+        "camera-frames",
+        "bento-camera-p010",
     )
 }
 
@@ -498,8 +541,11 @@ pub(super) fn build_exposure_ruler_tile(
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/controls-and-effects",
         "Manual exposure, white balance and 3A locks guide",
+        "camera-controls",
+        "bento-camera-controls",
     )
 }
 
@@ -527,9 +573,10 @@ pub(super) fn build_focus_reticle_tile(
                             .role(AriaRole::Button)
                             .label("Cycle tap-to-focus coordinate"),
                     )
-                    .on_press(move |_| {
+                    .on_press(move |cx| {
+                        cx.stop_propagation();
                         sig.focus_idx
-                            .set((sig.focus_idx.get() + 1) % FOCUS_PRESETS.len())
+                            .set((sig.focus_idx.get() + 1) % FOCUS_PRESETS.len());
                     })
                     .child(bento_svg_reactive(
                         (None, Some(if is_marketing { 64.0 } else { 48.0 })),
@@ -560,7 +607,10 @@ pub(super) fn build_focus_reticle_tile(
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/preview-and-coordinates",
         "View to Sensor coordinate transform guide",
+        "camera-preview",
+        "bento-camera-focus",
     )
 }

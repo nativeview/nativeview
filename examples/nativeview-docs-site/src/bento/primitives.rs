@@ -80,6 +80,57 @@ pub fn mosaic_grid(
         .children(children)
 }
 
+/// Applies the Apple keynote bento tile surface (gradient/glow wash, crisp hairline border, and
+/// dark specular edge or light sculpted recessed pocket shadows) onto `st`.
+pub fn apply_tile_surface(
+    st: TypedStyle,
+    accent: BentoAccent,
+    glow: TileGlow,
+    theme: &Theme,
+) -> TypedStyle {
+    let p = BentoPalette::resolve(theme, accent);
+    let st = match glow.color(p.is_dark) {
+        Some((glow_col, glow_a)) => {
+            let tinted_center = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 255.0);
+            let mid = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 510.0);
+            st.radial_gradient(
+                0.5,
+                0.46,
+                0.95,
+                vec![
+                    GradientStop::new(0.0, tinted_center),
+                    GradientStop::new(0.55, mid),
+                    GradientStop::new(1.0, p.tile_bottom),
+                ],
+            )
+        }
+        None => st.linear_gradient(
+            180.0,
+            vec![
+                GradientStop::new(0.0, p.tile_top),
+                GradientStop::new(1.0, p.tile_bottom),
+            ],
+        ),
+    };
+
+    if p.is_dark {
+        st.border(1.0, p.border).box_shadows([
+            BoxShadow::new(0.0, 1.0, 0.0, Rgba::new(255, 255, 255, 18)).inset(),
+        ])
+    } else {
+        // Sculpted recessed pocket shadow (Apple iPhone 16e molded tray aesthetic).
+        st.border(1.0, p.border).box_shadows([
+            BoxShadow::new(0.0, 10.0, 22.0, Rgba::new(15, 23, 42, 22))
+                .spread(-10.0)
+                .inset(),
+            BoxShadow::new(0.0, -4.0, 12.0, Rgba::new(255, 255, 255, 235))
+                .spread(-4.0)
+                .inset(),
+            BoxShadow::new(0.0, 1.0, 2.0, Rgba::new(15, 23, 42, 10)),
+        ])
+    }
+}
+
 /// Builds one explicitly placed Apple keynote mosaic tile spanning `col_start..col_end` and
 /// `row_start..row_end` (1-based CSS Grid lines).
 ///
@@ -100,9 +151,7 @@ pub fn mosaic_tile(
 ) -> Node {
     let tile_style = move || {
         let theme = use_theme();
-        let p = BentoPalette::resolve(&theme, accent);
-
-        let mut st = TypedStyle::new()
+        let st = TypedStyle::new()
             .width_pct(100.0)
             .height_pct(100.0)
             .min_width_px(0.0)
@@ -118,47 +167,7 @@ pub fn mosaic_tile(
             .squircle()
             .overflow_clip()
             .position_relative();
-
-        st = match glow.color(p.is_dark) {
-            Some((glow_col, glow_a)) => {
-                let tinted_center = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 255.0);
-                let mid = blend_tint(p.tile_top, glow_col, (glow_a as f32) / 510.0);
-                st.radial_gradient(
-                    0.5,
-                    0.46,
-                    0.95,
-                    vec![
-                        GradientStop::new(0.0, tinted_center),
-                        GradientStop::new(0.55, mid),
-                        GradientStop::new(1.0, p.tile_bottom),
-                    ],
-                )
-            }
-            None => st.linear_gradient(
-                180.0,
-                vec![
-                    GradientStop::new(0.0, p.tile_top),
-                    GradientStop::new(1.0, p.tile_bottom),
-                ],
-            ),
-        };
-
-        if p.is_dark {
-            st.border(1.0, p.border).box_shadows([
-                BoxShadow::new(0.0, 1.0, 0.0, Rgba::new(255, 255, 255, 18)).inset(),
-            ])
-        } else {
-            // Sculpted recessed pocket shadow (Apple iPhone 16e molded tray aesthetic).
-            st.border(1.0, p.border).box_shadows([
-                BoxShadow::new(0.0, 10.0, 22.0, Rgba::new(15, 23, 42, 22))
-                    .spread(-10.0)
-                    .inset(),
-                BoxShadow::new(0.0, -4.0, 12.0, Rgba::new(255, 255, 255, 235))
-                    .spread(-4.0)
-                    .inset(),
-                BoxShadow::new(0.0, 1.0, 2.0, Rgba::new(15, 23, 42, 10)),
-            ])
-        }
+        apply_tile_surface(st, accent, glow, &theme)
     };
 
     Node::new()

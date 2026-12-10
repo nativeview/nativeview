@@ -1001,3 +1001,152 @@ fn module_camera_bento_renders_ssr_and_responds_to_interactive_controls() {
         "expected Torch On after pressing torch button"
     );
 }
+
+#[test]
+fn module_camera_bento_shared_element_projection_navigates_to_guide_hero_and_back() {
+    use std::collections::BTreeSet;
+    use nativeview_abi::Key64;
+    use nativeview_docs::DOCS_MODULE_BENTO_LAYOUT_GROUP;
+    use nativeview_linking::Link;
+    use nativeview_motion::projection::read_layout_projection;
+    use nativeview_motion::SharedContentMode;
+
+    let group_key = Key64::of(DOCS_MODULE_BENTO_LAYOUT_GROUP);
+    let expected_key = |local: &str| group_key.combine(Key64::of(local));
+
+    let expected_tiles: &[(&str, &str, &str, &str)] = &[
+        ("camera-bento-4k", "bento-camera-capture", "/docs/modules/camera/capture-photo-and-video", "camera-guide-hero-camera-capture"),
+        ("camera-bento-proraw", "bento-camera-proraw", "/docs/modules/camera/capture-photo-and-video", "camera-guide-hero-camera-capture"),
+        ("camera-bento-frames", "bento-camera-frames", "/docs/modules/camera/frame-processors", "camera-guide-hero-camera-frames"),
+        ("camera-bento-p010", "bento-camera-p010", "/docs/modules/camera/frame-processors", "camera-guide-hero-camera-frames"),
+        ("camera-bento-backends", "bento-camera-backends", "/docs/modules/camera/getting-started", "camera-guide-hero-camera-backends"),
+        ("camera-bento-focal-tower", "bento-camera-devices", "/docs/modules/camera/devices-and-formats", "camera-guide-hero-camera-devices"),
+        ("camera-bento-hero", "bento-camera-preview", "/docs/modules/camera/preview-and-coordinates", "camera-guide-hero-camera-preview"),
+        ("camera-bento-focus", "bento-camera-focus", "/docs/modules/camera/preview-and-coordinates", "camera-guide-hero-camera-preview"),
+        ("camera-bento-controls", "bento-camera-controls", "/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls"),
+        ("camera-bento-zoom", "bento-camera-zoom", "/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls"),
+        ("camera-bento-center-stage", "bento-camera-center-stage", "/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls"),
+        ("camera-bento-portrait", "bento-camera-portrait", "/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls"),
+    ];
+
+    // 1. Every camera bento tile emits a unique scoped layout_id (ClipMorph) and target href.
+    let mut h = InteractiveHarness::mount("/docs/modules/camera");
+    let mut seen_keys = BTreeSet::new();
+    for &(tile_tid, local_id, expected_href, _) in expected_tiles {
+        let node = h.find(tile_tid);
+        let store = h.surface.store();
+        let proj = read_layout_projection(store, node)
+            .unwrap_or_else(|| panic!("expected LayoutProjection on tile '{tile_tid}'"));
+        assert_eq!(
+            proj.layout_id,
+            expected_key(local_id),
+            "tile '{tile_tid}' should emit scoped layout_id '{local_id}'"
+        );
+        assert_eq!(
+            proj.shared.content,
+            SharedContentMode::ClipMorph,
+            "tile '{tile_tid}' should use SharedContentMode::ClipMorph"
+        );
+        assert!(
+            seen_keys.insert(proj.layout_id.0),
+            "duplicate layout_id on tile '{tile_tid}' would cover another mounted tile"
+        );
+        let href = store
+            .try_row::<Link>(node)
+            .map(|l| l.href().to_owned())
+            .unwrap_or_default();
+        assert_eq!(
+            href, expected_href,
+            "tile '{tile_tid}' should link to '{expected_href}'"
+        );
+    }
+
+    // 2. Pressing primary and secondary tiles mounts the destination <ModuleGuideHero> with the
+    //    exact matching layout_id, and pressing the hero back link returns to /docs/modules/camera.
+    for &(tile_tid, local_id, _, hero_tid) in &[
+        ("camera-bento-4k", "bento-camera-capture", "/docs/modules/camera/capture-photo-and-video", "camera-guide-hero-camera-capture"),
+        ("camera-bento-proraw", "bento-camera-proraw", "/docs/modules/camera/capture-photo-and-video", "camera-guide-hero-camera-capture"),
+        ("camera-bento-frames", "bento-camera-frames", "/docs/modules/camera/frame-processors", "camera-guide-hero-camera-frames"),
+        ("camera-bento-backends", "bento-camera-backends", "/docs/modules/camera/getting-started", "camera-guide-hero-camera-backends"),
+        ("camera-bento-focal-tower", "bento-camera-devices", "/docs/modules/camera/devices-and-formats", "camera-guide-hero-camera-devices"),
+        ("camera-bento-hero", "bento-camera-preview", "/docs/modules/camera/preview-and-coordinates", "camera-guide-hero-camera-preview"),
+        ("camera-bento-controls", "bento-camera-controls", "/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls"),
+    ] {
+        h.press(tile_tid);
+        assert!(
+            h.maybe_find("camera-bento-grid").is_none(),
+            "navigating from '{tile_tid}' should unmount the overview bento grid"
+        );
+        let hero_node = h.find(hero_tid);
+        let hero_proj = read_layout_projection(h.surface.store(), hero_node)
+            .unwrap_or_else(|| panic!("expected LayoutProjection on '{hero_tid}'"));
+        assert_eq!(
+            hero_proj.layout_id,
+            expected_key(local_id),
+            "hero '{hero_tid}' must match source tile '{tile_tid}' layout_id '{local_id}'"
+        );
+        assert_eq!(hero_proj.shared.content, SharedContentMode::ClipMorph);
+
+        h.press("camera-guide-hero-back");
+        assert!(
+            h.maybe_find("camera-bento-grid").is_some(),
+            "pressing back from '{hero_tid}' should return to /docs/modules/camera"
+        );
+        let returned_tile = h.find(tile_tid);
+        let returned_proj = read_layout_projection(h.surface.store(), returned_tile)
+            .expect("source tile should keep LayoutProjection on return");
+        assert_eq!(returned_proj.layout_id, expected_key(local_id));
+    }
+
+    // 3. Direct guide mounts emit the canonical default layout_id and hydrate cleanly from SSR.
+    for (route, hero_tid, canonical_id) in [
+        ("/docs/modules/camera/capture-photo-and-video", "camera-guide-hero-camera-capture", "bento-camera-capture"),
+        ("/docs/modules/camera/frame-processors", "camera-guide-hero-camera-frames", "bento-camera-frames"),
+        ("/docs/modules/camera/getting-started", "camera-guide-hero-camera-backends", "bento-camera-backends"),
+        ("/docs/modules/camera/devices-and-formats", "camera-guide-hero-camera-devices", "bento-camera-devices"),
+        ("/docs/modules/camera/preview-and-coordinates", "camera-guide-hero-camera-preview", "bento-camera-preview"),
+        ("/docs/modules/camera/controls-and-effects", "camera-guide-hero-camera-controls", "bento-camera-controls"),
+    ] {
+        let direct = InteractiveHarness::mount(route);
+        let hero_node = direct.find(hero_tid);
+        let proj = read_layout_projection(direct.surface.store(), hero_node)
+            .unwrap_or_else(|| panic!("direct mount of {route} missing LayoutProjection"));
+        assert_eq!(proj.layout_id, expected_key(canonical_id));
+        assert_eq!(proj.shared.content, SharedContentMode::ClipMorph);
+
+        let ssr = render_nv_docs_ssr(route, "", DocsViewport::desktop_default())
+            .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
+        let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
+        register_web_systems(hydrated.table_registry_mut());
+        let mut surface = create_nv_docs_surface(route, "", DocsViewport::desktop_default());
+        surface
+            .commit_to(FrameId(1), &mut hydrated)
+            .expect("hydrate commit_to");
+        assert!(
+            hydrated.hydration_report().is_clean(),
+            "route {route} should hydrate cleanly with MotionWebSystem, got {:?}",
+            hydrated.hydration_report().mismatches
+        );
+    }
+
+    // 4. Static MarketingCard Skia export stays free of LayoutProjection tables.
+    let static_store = nativeview_view::ReactiveSurface::render_to_store(|| {
+        nativeview_ui::ThemeProvider::new()
+            .theme(nativeview_ui::Theme::preset(
+                nativeview_ui::Polarity::Dark,
+                nativeview_ui::AppBrand::Docs,
+            ))
+            .children(nativeview_docs_site::bento::camera::CameraBento::new(
+                nativeview_docs_site::bento::BentoMode::MarketingCard,
+            ))
+    });
+    for &(tile_tid, _, _, _) in expected_tiles {
+        let node = static_store
+            .find_by_test_id(tile_tid)
+            .unwrap_or_else(|| panic!("static MarketingCard missing tile '{tile_tid}'"));
+        assert!(
+            read_layout_projection(&static_store, node).is_none(),
+            "static MarketingCard tile '{tile_tid}' must not emit LayoutProjection"
+        );
+    }
+}

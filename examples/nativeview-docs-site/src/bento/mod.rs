@@ -11,7 +11,10 @@ pub mod camera;
 pub mod primitives;
 
 use nativeview_abi::ColorRgba;
-use nativeview_docs::{MODULE_BENTO_REGISTRY_PREFIX, PlaygroundMeta, PlaygroundRegistry};
+use nativeview_docs::{
+    MODULE_BENTO_REGISTRY_PREFIX, MODULE_GUIDE_HERO_REGISTRY_PREFIX, PlaygroundMeta,
+    PlaygroundRegistry,
+};
 use nativeview_ui::{Theme, with_alpha};
 use nativeview_view::AnyView;
 
@@ -227,8 +230,9 @@ pub fn render_module_bento(id: &str, mode: BentoMode) -> Option<AnyView> {
     }
 }
 
-/// Registers every module bento in [`PlaygroundRegistry`] under `bento-<id>` so `<ModuleBento>`
-/// hydrates and validates identically to `<LiveDemo>`.
+/// Registers every module bento (`bento-<id>`) and guide hero (`bento-hero-<id>`) in
+/// [`PlaygroundRegistry`] so `<ModuleBento>` and `<ModuleGuideHero>` hydrate and validate
+/// identically to `<LiveDemo>`.
 pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
     for spec in MODULE_BENTOS {
         let id = spec.id;
@@ -243,6 +247,19 @@ pub fn register_bento_playgrounds(reg: &mut PlaygroundRegistry) {
                 render_module_bento(id, BentoMode::DocsEmbedded)
                     .unwrap_or_else(|| AnyView::new(nativeview_view::Node::new()))
             },
+        );
+    }
+
+    for hero in camera::heroes::CAMERA_GUIDE_HEROES {
+        let hero_id = hero.id;
+        reg.register(
+            PlaygroundMeta::new(
+                format!("{MODULE_GUIDE_HERO_REGISTRY_PREFIX}{hero_id}"),
+                hero.title,
+                "",
+            )
+            .with_description(hero.headline),
+            move || AnyView::new(camera::heroes::CameraGuideHero::new(hero_id)),
         );
     }
 }

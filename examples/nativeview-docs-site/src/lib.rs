@@ -50,6 +50,7 @@ pub fn register_web_systems_with_island(
         .register(nativeview_canvas_web::CanvasWebSystem::new())
         .register(nativeview_charts_web::ChartWebSystem)
         .register(nativeview_gauge_web::GaugeWebSystem)
+        .register(nativeview_motion_web::MotionWebSystem::new())
         .register(nativeview_svg_web::SvgWebSystem)
         .register(nativeview_text_input_web::TextInputWebSystem::new());
     nativeview_island_web::register_island_systems(registry, island);

@@ -13,7 +13,7 @@ use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{component, AnyView, Prop, View};
 
 use crate::api_view::ApiInlineCodeLink;
-use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
+use crate::render::live_demo::{LiveDemoView, ModuleBentoView, ModuleGuideHeroView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
 use crate::state::{navigate_to_target, DocsState};
@@ -203,6 +203,22 @@ impl MarkdownHost for DocsMarkdownHost {
                 }
                 .unwrap_or(IslandTrigger::Visible);
                 Some(AnyView::new(ModuleBentoView::new(id, hydrate)))
+            }
+            "ModuleGuideHero" => {
+                let id = match comp.prop("id") {
+                    Some(PropValue::String(s)) => s.clone(),
+                    _ => "guide".to_owned(),
+                };
+                let back = match comp.prop("back") {
+                    Some(PropValue::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let hydrate = match comp.prop("hydrate") {
+                    Some(PropValue::String(s)) => IslandTrigger::parse(s),
+                    _ => None,
+                }
+                .unwrap_or(IslandTrigger::Load);
+                Some(AnyView::new(ModuleGuideHeroView::new(id, back, hydrate)))
             }
             _ => None,
         }

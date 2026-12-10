@@ -229,7 +229,7 @@ impl CustomPageRegistry {
 ///
 /// Registered components:
 /// `Callout`, `Tabs`, `Tab`, `Steps`, `Step`, `Cards`, `Card`, `LiveDemo` (plus `Demo` alias),
-/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, and `ModuleBento`.
+/// `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, `ModuleBento`, and `ModuleGuideHero`.
 pub fn default_component_registry() -> ComponentRegistry {
     let mut reg = ComponentRegistry::new();
 
@@ -334,6 +334,14 @@ pub fn default_component_registry() -> ComponentRegistry {
     reg.register(
         ComponentSchema::new("ModuleBento")
             .with_prop(PropSchema::required("id", MdxPropType::String))
+            .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
+            .allow_children(false),
+    );
+
+    reg.register(
+        ComponentSchema::new("ModuleGuideHero")
+            .with_prop(PropSchema::required("id", MdxPropType::String))
+            .with_prop(PropSchema::optional("back", MdxPropType::String))
             .with_prop(PropSchema::optional("hydrate", MdxPropType::String))
             .allow_children(false),
     );

@@ -2,7 +2,10 @@
 //! cascading `FrameLease` planes, and `5 OS & Web Engines + CI`.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_docs::{DocsRoute, navigate_to, try_use_docs_state};
+use nativeview_docs::{
+    DocsRoute, navigate_to, try_use_docs_state, try_use_module_bento_transition,
+};
+use nativeview_motion::{NodeMotionExt, SharedContentMode, SharedElementConfig};
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
@@ -17,13 +20,37 @@ use crate::bento::primitives::{
     TileGlow, bento_svg_reactive, mosaic_label, mosaic_sublabel, mosaic_tile,
 };
 
-/// Attaches docs SPA navigation + semantic `<a href>` onto a bento tile when mounted in docs.
-pub(super) fn with_docs_nav(node: Node, route: &'static str, label: &'static str) -> Node {
+/// Attaches docs SPA navigation, semantic `<a href>`, and `nativeview-motion` shared-element
+/// projection (`SharedContentMode::ClipMorph`) onto a bento tile when mounted in docs.
+///
+/// Static Skia PNG exports (`is_marketing == true` or no enclosing `DocsState`) stay pure and
+/// deterministic without links or motion projection rows.
+pub(super) fn with_docs_nav(
+    node: Node,
+    is_marketing: bool,
+    route: &'static str,
+    label: &'static str,
+    hero_id: &'static str,
+    shared_layout_id: &'static str,
+) -> Node {
+    if is_marketing {
+        return node;
+    }
     if let Some(state) = try_use_docs_state() {
+        let transition = try_use_module_bento_transition();
         let href = state.config().resolve_href(route);
         node.aria(AriaProps::new().role(AriaRole::Link).label(label))
             .with(link_href_modifier(href))
-            .on_press(move |_| navigate_to(state, DocsRoute::new(route)))
+            .layout_id_with(
+                shared_layout_id,
+                SharedElementConfig::new().content(SharedContentMode::ClipMorph),
+            )
+            .on_press(move |_| {
+                if let Some(tr) = transition {
+                    tr.record_click(hero_id, shared_layout_id);
+                }
+                navigate_to(state, DocsRoute::new(route));
+            })
     } else {
         node
     }
@@ -105,8 +132,11 @@ pub(super) fn build_video_4k_tile(is_marketing: bool, pad: f32, radius: f32) -> 
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/capture-photo-and-video",
         "Photo, Snapshot and Video Capture guide",
+        "camera-capture",
+        "bento-camera-capture",
     )
 }
 
@@ -180,8 +210,11 @@ pub(super) fn build_proraw_chip_tile(is_marketing: bool, pad: f32, radius: f32) 
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/capture-photo-and-video",
         "Apple ProRAW, DNG and HEIF capture guide",
+        "camera-capture",
+        "bento-camera-proraw",
     )
 }
 
@@ -295,8 +328,11 @@ pub(super) fn build_frame_cascade_tile(is_marketing: bool, pad: f32, radius: f32
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/frame-processors",
         "Zero-copy Frame Processors guide",
+        "camera-frames",
+        "bento-camera-frames",
     )
 }
 
@@ -369,7 +405,10 @@ pub(super) fn build_engines_tile(is_marketing: bool, pad: f32, radius: f32) -> N
     );
     with_docs_nav(
         tile,
+        is_marketing,
         "/docs/modules/camera/getting-started",
         "Installation, Permissions and Platforms guide",
+        "camera-backends",
+        "bento-camera-backends",
     )
 }

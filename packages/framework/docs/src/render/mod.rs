@@ -20,7 +20,12 @@ pub mod markdown {
 }
 
 pub use host::{DocsMarkdownHost, DocsMarkdownHostProvider};
-pub use live_demo::{LiveDemoView, ModuleBentoView, MODULE_BENTO_REGISTRY_PREFIX};
+pub use live_demo::{
+    try_use_module_bento_transition, try_use_module_guide_hero_context, LiveDemoView,
+    ModuleBentoTransition, ModuleBentoView, ModuleGuideHeroContext, ModuleGuideHeroView,
+    DOCS_MODULE_BENTO_LAYOUT_GROUP, MODULE_BENTO_REGISTRY_PREFIX,
+    MODULE_GUIDE_HERO_REGISTRY_PREFIX,
+};
 pub use markdown::{
     try_use_markdown_callbacks, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,

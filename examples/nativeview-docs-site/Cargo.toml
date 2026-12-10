@@ -37,6 +37,8 @@ nativeview-gauge-web = { workspace = true }
 nativeview-image-web = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-linking-web = { workspace = true }
+nativeview-motion = { workspace = true, features = ["view", "style"] }
+nativeview-motion-web = { workspace = true }
 nativeview-progress-web = { workspace = true }
 nativeview-segmented-control-web = { workspace = true }
 nativeview-select-web = { workspace = true }
