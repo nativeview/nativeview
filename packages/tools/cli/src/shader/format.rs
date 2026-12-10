@@ -1,0 +1,135 @@
+//! Human-readable report and Makefile depfile formatting for `nv shader`.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use super::{ShaderCheckReport, ShaderCompileReport};
+
+/// Formats a Makefile-style dependency file listing all emitted output targets and resolved WESL
+/// source dependencies.
+pub fn format_depfile(targets: &[PathBuf], dependencies: &[PathBuf]) -> String {
+    let lhs = targets
+        .iter()
+        .map(|p| escape_depfile_path(p))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let rhs = dependencies
+        .iter()
+        .map(|p| escape_depfile_path(p))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{lhs}: {rhs}\n")
+}
+
+/// Formats a human-readable summary of [`ShaderCheckReport`].
+pub fn format_check_report(report: &ShaderCheckReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "entry:        {}", report.entry);
+    let _ = writeln!(out, "entry_point:  {}", report.entry_point);
+    let _ = writeln!(out, "dependencies: {}", report.dependencies_count);
+    let _ = writeln!(out, "std140_size:  {} bytes", report.std140_size_bytes);
+    let _ = writeln!(
+        out,
+        "content_hash: {} ({} bundle bytes)",
+        report.content_hash, report.bundle_bytes
+    );
+
+    out.push_str("\nuniforms:\n");
+    if report.uniforms.is_empty() {
+        out.push_str("  (none)\n");
+    } else {
+        let name_w = report
+            .uniforms
+            .iter()
+            .map(|u| u.name.len())
+            .max()
+            .unwrap_or(4)
+            .max(4);
+        let kind_w = report
+            .uniforms
+            .iter()
+            .map(|u| u.kind.len())
+            .max()
+            .unwrap_or(4)
+            .max(4);
+        let _ = writeln!(
+            out,
+            "  {:<name_w$}  {:<kind_w$}  {:>6}  {:>4}  builtin",
+            "name", "kind", "offset", "size"
+        );
+        for u in &report.uniforms {
+            let _ = writeln!(
+                out,
+                "  {:<name_w$}  {:<kind_w$}  {:>6}  {:>4}  {}",
+                u.name,
+                u.kind,
+                u.offset,
+                u.size,
+                if u.builtin { "yes" } else { "no" }
+            );
+        }
+    }
+
+    out.push_str("\ntargets:\n");
+    for t in &report.targets {
+        if let Some(words) = t.words {
+            let _ = writeln!(
+                out,
+                "  {:<10}  {:>6} bytes ({} words)",
+                t.language, t.bytes, words
+            );
+        } else {
+            let _ = writeln!(out, "  {:<10}  {:>6} bytes", t.language, t.bytes);
+        }
+    }
+    out
+}
+
+pub(super) fn format_compile_report(report: &ShaderCompileReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "compiled {} (entry_point: {}, deps: {}, hash: {})",
+        report.check.entry,
+        report.check.entry_point,
+        report.check.dependencies_count,
+        report.check.content_hash
+    );
+    for path in &report.emitted_files {
+        let _ = writeln!(out, "  wrote {}", path.display());
+    }
+    if let Some(ref bundle) = report.bundle_path {
+        let _ = writeln!(
+            out,
+            "  wrote {} ({} bytes)",
+            bundle.display(),
+            report.check.bundle_bytes
+        );
+    }
+    if let Some(ref depfile) = report.depfile_path {
+        let _ = writeln!(
+            out,
+            "  wrote {} ({} dep(s))",
+            depfile.display(),
+            report.check.dependencies_count
+        );
+    }
+    out
+}
+
+fn escape_depfile_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    let mut out = String::with_capacity(raw.len());
+    for (idx, ch) in raw.chars().enumerate() {
+        match ch {
+            ' ' => out.push_str("\\ "),
+            '#' => out.push_str("\\#"),
+            '$' => out.push_str("$$"),
+            ':' if !(idx == 1 && raw.as_bytes()[0].is_ascii_alphabetic()) => {
+                out.push_str("\\:");
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}

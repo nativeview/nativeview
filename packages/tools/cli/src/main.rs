@@ -14,6 +14,7 @@
 //! - `nv icons`     — compiles Iconify JSON sets / SVG directories into zero-cost binary `.nvpack`s.
 //! - `nv add`       — copies editable `recipe!`-styled UI component sources into `src/ui`.
 //! - `nv theme`     — imports Tailwind v4 / shadcn / Uniwind CSS themes into Rust with WCAG contrast checks.
+//! - `nv shader`    — validates and compiles portable WGSL/WESL fragment shaders to 6 targets and `.nvshader` bundles.
 //! - `nv cache`     — inspects, configures, and pulls from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
@@ -29,7 +30,7 @@ mod sdk;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, theme};
+pub(crate) use nativeview_cli::{add, cargo_env, codegen, hot_diff, manifest, shader, theme};
 
 use std::path::PathBuf;
 
@@ -46,6 +47,7 @@ use crate::icons::IconsAction;
 use crate::new::{NewAction, ScaffoldCacheOptions};
 use crate::pair::PairOptions;
 use crate::sdk::SdkAction;
+use crate::shader::ShaderAction;
 use crate::theme::ThemeAction;
 
 #[derive(Parser)]
@@ -355,6 +357,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: ThemeAction,
     },
+    /// Validate and compile portable WGSL/WESL fragment shaders across 6 backend targets and `.nvshader` bundles.
+    Shader {
+        #[command(subcommand)]
+        action: ShaderAction,
+    },
     /// Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` build cache.
     Cache {
         #[command(subcommand)]
@@ -564,6 +571,7 @@ fn main() {
         Commands::Icons { action } => icons::cmd_icons(action),
         Commands::Add(args) => add::cmd_add(args),
         Commands::Theme { action } => theme::cmd_theme(action),
+        Commands::Shader { action } => shader::cmd_shader(action),
         Commands::Cache { action } => cache::cmd_cache(action),
     }
 }

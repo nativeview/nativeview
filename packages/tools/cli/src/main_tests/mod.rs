@@ -347,4 +347,66 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Pair custom flags"),
     }
 
+    match Cli::try_parse_from([
+        "nv",
+        "shader",
+        "check",
+        "shaders/aurora.wesl",
+        "--root",
+        "shaders",
+        "--targets",
+        "sksl,spirv",
+        "--feature",
+        "warm=true",
+        "--feature",
+        "hq=false",
+        "--json",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Shader {
+            action: crate::shader::ShaderAction::Check(args),
+        } => {
+            assert_eq!(args.entry, PathBuf::from("shaders/aurora.wesl"));
+            assert_eq!(args.root, Some(PathBuf::from("shaders")));
+            assert_eq!(args.targets, "sksl,spirv");
+            assert_eq!(args.features, vec!["warm=true", "hq=false"]);
+            assert!(args.json);
+        }
+        _ => panic!("expected Shader Check"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "shader",
+        "compile",
+        "shaders/aurora.wesl",
+        "--out-dir",
+        "dist/shaders",
+        "--name",
+        "hero_fx",
+        "--targets",
+        "all",
+        "--bundle",
+        "dist/hero_fx.nvshader",
+        "--depfile",
+        "dist/hero_fx.d",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Shader {
+            action: crate::shader::ShaderAction::Compile(args),
+        } => {
+            assert_eq!(args.entry, PathBuf::from("shaders/aurora.wesl"));
+            assert_eq!(args.out_dir, Some(PathBuf::from("dist/shaders")));
+            assert_eq!(args.name.as_deref(), Some("hero_fx"));
+            assert_eq!(args.targets, "all");
+            assert_eq!(args.bundle, Some(PathBuf::from("dist/hero_fx.nvshader")));
+            assert!(!args.emit_bundle);
+            assert_eq!(args.depfile, Some(PathBuf::from("dist/hero_fx.d")));
+        }
+        _ => panic!("expected Shader Compile"),
+    }
 }
