@@ -310,12 +310,16 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     cached->clipPath = style.clip_path;
     apply_clip_path_mask(layer, style.clip_path, box);
   }
-  if (!init || cached->borderWidth != style.border_width) {
-    layer.borderWidth = static_cast<CGFloat>(style.border_width);
-    cached->borderWidth = style.border_width;
+  // Core Animation strokes a `nil` `borderColor` as opaque black, so a transparent border (e.g. a
+  // reserved focus-ring slot) takes zero width instead of a `nil` color.
+  const bool borderVisible = (style.border_rgba >> 24u) != 0u;
+  const float borderWidth = borderVisible ? style.border_width : 0.0f;
+  if (!init || cached->borderWidth != borderWidth) {
+    layer.borderWidth = static_cast<CGFloat>(borderWidth);
+    cached->borderWidth = borderWidth;
   }
   if (!init || cached->borderRgba != style.border_rgba) {
-    layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
+    if (borderVisible) layer.borderColor = color_from_rgba(style.border_rgba).CGColor;
     cached->borderRgba = style.border_rgba;
   }
   const float nextOpacity = style.visible ? style.opacity : 0.0f;

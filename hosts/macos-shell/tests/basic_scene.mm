@@ -1,6 +1,6 @@
 // Core-table scene, scroll/image caching, z-order, CSS Text 3 min-content / CoreText hit-testing,
 // typography cascade, Foundation value bridge, uniform NvEvent bridge, FlatResource kind validation,
-// rounded root radius, and pairing error tests for `nv_macos_shell_test`.
+// rounded root radius, transparent borders, and pairing error tests for `nv_macos_shell_test`.
 #include <nv/macos_shell/testing/harness.hpp>
 #include "image_scene_support.hpp"
 #import <nv/image/apple/plugin.h>
@@ -460,6 +460,22 @@ void run_basic_scene_tests(RCTNvMacComponentView *view) {
     [pill setFrameSize:NSMakeSize(600, 500)];
     CHECK(near(pill.layer.cornerRadius, 250.0));
     CHECK(oversized_corner_radii(pill) == 0u);
+  }
+  {
+    // A transparent border (e.g. a reserved focus-ring slot) draws nothing: Core Animation strokes
+    // a `nil` `borderColor` as opaque black, so it takes zero width instead.
+    CALayer *layer = [CALayer layer];
+    nv::apple::NodeStyle style;
+    style.border_width = 1.0f;
+    style.border_rgba = 0x00FF0000u;
+    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    CHECK(near(layer.borderWidth, 0.0));
+    style.border_rgba = 0xFF102030u;
+    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    CHECK(near(layer.borderWidth, 1.0) && layer.borderColor != nil && CGColorGetAlpha(layer.borderColor) > 0.99);
+    style.border_rgba = 0u;
+    nv::apple::apply_common_layer_style(layer, style, CGSizeMake(40, 20));
+    CHECK(near(layer.borderWidth, 0.0));
   }
 
   // 8. Pairing errors surface the runtime's diagnostics.
