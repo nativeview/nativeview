@@ -47,8 +47,12 @@ class QtShaderPaintComponent final : public nv::qt::QtPaintComponent {
   /// Explicitly trims cached `QImage` surfaces according to OS memory pressure.
   void trim_memory(NvMemoryPressureLevel level) noexcept;
 
-  /// Installs an optional SPIR-V custom shader renderer hook (e.g. Qt 6 RHI / `QShader`).
-  void set_spirv_render_hook(SpirvRenderHook hook) noexcept { spirv_hook_ = std::move(hook); }
+  /// Installs an optional SPIR-V custom shader renderer hook (e.g. Qt 6 RHI / `QShader`) and
+  /// invalidates cached surfaces so subsequent paints reflect the updated renderer immediately.
+  void set_spirv_render_hook(SpirvRenderHook hook) noexcept {
+    spirv_hook_ = std::move(hook);
+    cache_.clear();
+  }
 
   /// Returns the cached `ShaderSourceView::content_hash()` tracked for `node_id` (0 if absent/preset).
   [[nodiscard]] uint64_t tracked_source_hash(uint32_t node_id) const noexcept {

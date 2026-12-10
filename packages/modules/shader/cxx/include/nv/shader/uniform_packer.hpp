@@ -41,6 +41,12 @@ inline constexpr host::Key64 kBuiltinResolution = host::Key64::of("iResolution")
 inline constexpr host::Key64 kBuiltinTime = host::Key64::of("iTime");
 inline constexpr host::Key64 kBuiltinScale = host::Key64::of("iScale");
 
+/// Returns `true` when `name` is one of the engine-managed built-in fragment shader uniforms
+/// (`iResolution`, `iTime`, `iScale`) that user uniform buffers must never overwrite.
+[[nodiscard]] inline bool is_builtin_shader_uniform(std::string_view name) noexcept {
+  return name == "iResolution" || name == "iTime" || name == "iScale";
+}
+
 /// Reflected uniform slot type for custom GPU constant buffers (HLSL `cbuffer`, std140 UBOs).
 enum class ReflectedUniformKind : uint8_t {
   Resolution = 0u,
@@ -347,7 +353,7 @@ class ShaderProgramCache {
     return ProgramCacheLookup::Hit;
   }
 
-  [[nodiscard]] ProgramT* insert_compiled(uint64_t source_hash, ProgramT program) {
+  [[nodiscard]] ProgramT* insert_compiled(uint64_t source_hash, ProgramT program) noexcept {
     if (const auto it = index_.find(source_hash); it != index_.end()) {
       if (!it->second->failed) destroy_(it->second->program);
       it->second->program = std::move(program);
@@ -356,18 +362,21 @@ class ShaderProgramCache {
       return &it->second->program;
     }
     evict_to(max_entries_ - 1u);
-    lru_.push_front(Node{source_hash, std::move(program), false});
+    bool pushed = false;
     try {
+      lru_.push_front(Node{source_hash, ProgramT{}, false});
+      pushed = true;
       index_.emplace(source_hash, lru_.begin());
     } catch (...) {
-      destroy_(lru_.front().program);
-      lru_.pop_front();
+      if (pushed) lru_.pop_front();
+      destroy_(program);
       return nullptr;
     }
+    lru_.front().program = std::move(program);
     return &lru_.front().program;
   }
 
-  void insert_failed(uint64_t source_hash) {
+  void insert_failed(uint64_t source_hash) noexcept {
     if (const auto it = index_.find(source_hash); it != index_.end()) {
       if (!it->second->failed) destroy_(it->second->program);
       it->second->program = ProgramT{};
@@ -376,11 +385,13 @@ class ShaderProgramCache {
       return;
     }
     evict_to(max_entries_ - 1u);
-    lru_.push_front(Node{source_hash, ProgramT{}, true});
+    bool pushed = false;
     try {
+      lru_.push_front(Node{source_hash, ProgramT{}, true});
+      pushed = true;
       index_.emplace(source_hash, lru_.begin());
     } catch (...) {
-      lru_.pop_front();
+      if (pushed) lru_.pop_front();
     }
   }
 
@@ -443,9 +454,9 @@ inline constexpr const char* kFullscreenTriangleVertGlsl330Core =
     "}\n";
 
 /// Adapts a `#version 300 es` fragment shader for desktop OpenGL 3.3 Core Profile contexts by
-/// rewriting the leading version directive to `#version 330 core` and stripping top-level
-/// `precision <qual> <type>;` lines (which fail under hosts such as Qt `QOpenGLShader` that
-/// `#define highp` to empty on Desktop GL).
+/// rewriting (or prepending) `#version 330 core` and stripping top-level `precision <qual> <type>;`
+/// directives (which fail under hosts such as Qt `QOpenGLShader` that `#define highp` to empty on
+/// Desktop GL).
 [[nodiscard]] inline std::string adapt_glsl_es300_for_desktop_core(std::string_view glsl_es300) {
   constexpr std::string_view kEsVersion = "#version 300 es";
   size_t start = 0u;
@@ -455,28 +466,43 @@ inline constexpr const char* kFullscreenTriangleVertGlsl330Core =
   }
   std::string_view body = glsl_es300.substr(start);
   std::string out;
-  out.reserve(glsl_es300.size() + 8u);
+  out.reserve(glsl_es300.size() + 24u);
   if (body.starts_with(kEsVersion)) {
     out.append("#version 330 core");
     body.remove_prefix(kEsVersion.size());
+  } else if (!body.starts_with("#version")) {
+    out.append("#version 330 core\n");
   }
   size_t pos = 0u;
   while (pos < body.size()) {
     const size_t nl = body.find('\n', pos);
     const size_t line_end = (nl == std::string_view::npos) ? body.size() : (nl + 1u);
     const std::string_view line = body.substr(pos, line_end - pos);
-    size_t lead = 0u;
-    while (lead < line.size() && (line[lead] == ' ' || line[lead] == '\t')) ++lead;
-    const std::string_view trimmed = line.substr(lead);
-    const bool is_precision_decl =
-        trimmed.starts_with("precision ") && trimmed.find(';') != std::string_view::npos;
-    if (!is_precision_decl) {
+    std::string_view rem = line;
+    bool stripped_any = false;
+    while (true) {
+      size_t lead = 0u;
+      while (lead < rem.size() && (rem[lead] == ' ' || rem[lead] == '\t')) ++lead;
+      const std::string_view trimmed = rem.substr(lead);
+      if (trimmed.starts_with("precision") && trimmed.size() > 9u &&
+          (trimmed[9u] == ' ' || trimmed[9u] == '\t')) {
+        const size_t semi = trimmed.find(';');
+        if (semi != std::string_view::npos) {
+          rem = trimmed.substr(semi + 1u);
+          stripped_any = true;
+          continue;
+        }
+      }
+      break;
+    }
+    if (!stripped_any) {
       out.append(line);
     } else {
-      const size_t semi = trimmed.find(';');
-      const std::string_view rest = trimmed.substr(semi + 1u);
-      if (!rest.empty()) {
-        out.append(rest);
+      size_t ws = 0u;
+      while (ws < rem.size() && (rem[ws] == ' ' || rem[ws] == '\t')) ++ws;
+      const std::string_view tail = rem.substr(ws);
+      if (!tail.empty()) {
+        out.append(tail);
       } else if (nl != std::string_view::npos) {
         out.push_back('\n');
       }

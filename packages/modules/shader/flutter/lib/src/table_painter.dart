@@ -245,6 +245,13 @@ final class NvShaderTablePainter extends NvTablePainter {
   @visibleForTesting
   double dequantizeTime(int bucket) => sanitizeShaderF32(bucket / timeQuantizeHz);
 
+  /// Quantizes device pixel scale (`iScale`) into deterministic 1/1000th buckets matching C++ `quantize_scale`.
+  @visibleForTesting
+  int quantizeScale(double scale) {
+    final s = (scale.isFinite && scale > 0.0) ? sanitizeShaderF32(scale) : 1.0;
+    return (s * 1000.0).clamp(1.0, 1e9).round();
+  }
+
   /// Computes DPR-scaled bounded integer raster dimensions `(w, h)` preserving aspect ratio in
   /// `double` before integer conversion.
   @visibleForTesting
@@ -319,6 +326,59 @@ final class NvShaderTablePainter extends NvTablePainter {
     return resolved;
   }
 
+  /// Resolves a `(program, bindingEntry)` pair once per paint so a program returned by
+  /// [resolver] is never paired with an unrelated [binding] slot layout.
+  @visibleForTesting
+  static (P?, NvFlutterShaderProgram?) resolveFragmentTarget<P>({
+    required int preset,
+    required NvShaderSourceView? source,
+    required P? Function(int preset, NvShaderSourceView? source)? resolver,
+    required NvFragmentShaderBinding? binding,
+    required P? Function(NvFlutterShaderProgram entry) programOf,
+  }) {
+    final fromResolver = resolver?.call(preset, source);
+    if (fromResolver != null) {
+      return (fromResolver, null);
+    }
+    final entry = binding?.resolveEntry(preset, source);
+    if (entry != null) {
+      final boundProgram = programOf(entry);
+      if (boundProgram != null) {
+        return (boundProgram, entry);
+      }
+    }
+    return (null, null);
+  }
+
+  /// Dispatches uniform binding for a resolved `(program, bindingEntry)`:
+  /// - When [bindingEntry] is non-null (program came from [fragmentBinding]), packs its exact
+  ///   declared slot layout — including 0-uniform programs (zero `setFloat` calls).
+  /// - Otherwise (program came from [fragmentProgramResolver] without [fragmentShaderBinder]),
+  ///   writes the default `(width, height, timeS)` built-ins at slots `0..2`.
+  @visibleForTesting
+  static void bindResolvedFragmentUniforms(
+    NvFloatUniformSetter setFloat, {
+    required NvFlutterShaderProgram? bindingEntry,
+    required Size size,
+    required double timeS,
+    required double scale,
+    required NvShaderUniformsView? uniforms,
+  }) {
+    if (bindingEntry != null) {
+      bindingEntry.packUniformFloats(
+        setFloat,
+        size: size,
+        timeS: timeS,
+        scale: scale,
+        uniforms: uniforms,
+      );
+    } else {
+      setFloat(0, size.width);
+      setFloat(1, size.height);
+      setFloat(2, timeS);
+    }
+  }
+
   @override
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     if (_disposed || !rect.width.isFinite || !rect.height.isFinite || rect.width <= 0.0 || rect.height <= 0.0) {
@@ -366,10 +426,26 @@ final class NvShaderTablePainter extends NvTablePainter {
 
     try {
       final effectiveDpr = devicePixelRatio ?? ctx.devicePixelRatio;
-      final program =
-          fragmentProgramResolver?.call(preset, source) ?? fragmentBinding?.resolveProgram(preset, source);
+      final (program, bindingEntry) = resolveFragmentTarget<ui.FragmentProgram>(
+        preset: preset,
+        source: source,
+        resolver: fragmentProgramResolver,
+        binding: fragmentBinding,
+        programOf: (NvFlutterShaderProgram entry) => entry.program,
+      );
       if (program != null) {
-        _paintFragmentProgram(canvas, rect, nodeId, program, preset, timeS, effectiveDpr, uniforms, source);
+        _paintFragmentProgram(
+          canvas,
+          rect,
+          nodeId,
+          program,
+          bindingEntry,
+          preset,
+          timeS,
+          effectiveDpr,
+          uniforms,
+          source,
+        );
         return;
       }
 
@@ -379,7 +455,8 @@ final class NvShaderTablePainter extends NvTablePainter {
       final quantizedTime = quantizeTime(timeS);
       final renderTimeS = dequantizeTime(quantizedTime);
       final sourceHash = source?.contentHash ?? const Key64(0, 0);
-      final imgKey = (preset, uniformVersion, quantizedTime, w, h, sourceHash);
+      final quantizedScale = quantizeScale(effectiveDpr);
+      final imgKey = (preset, uniformVersion, quantizedTime, w, h, sourceHash, quantizedScale);
       final img = imageCache.resolveOrRequest(
         imgKey,
         timeS: renderTimeS,
@@ -431,6 +508,7 @@ final class NvShaderTablePainter extends NvTablePainter {
     Rect rect,
     int nodeId,
     ui.FragmentProgram program,
+    NvFlutterShaderProgram? bindingEntry,
     int preset,
     double timeS,
     double scale,
@@ -441,14 +519,15 @@ final class NvShaderTablePainter extends NvTablePainter {
     final binder = fragmentShaderBinder;
     if (binder != null) {
       binder(shader, rect.size, timeS, preset, uniforms, source);
-    } else if (fragmentBinding != null &&
-        fragmentBinding!.bindShader(shader, rect.size, timeS, preset, uniforms, source, scale: scale) > 0) {
-      // Bound via registered NvFlutterShaderProgram slot layout.
     } else {
-      shader
-        ..setFloat(0, rect.width)
-        ..setFloat(1, rect.height)
-        ..setFloat(2, timeS);
+      bindResolvedFragmentUniforms(
+        shader.setFloat,
+        bindingEntry: bindingEntry,
+        size: rect.size,
+        timeS: timeS,
+        scale: scale,
+        uniforms: uniforms,
+      );
     }
     // Translate to `(rect.left, rect.top)` and draw at `Offset.zero & rect.size` with white paint
     // color so `FlutterFragCoord()` starts at `(0, 0)` and no prior fallback tint modulates output.

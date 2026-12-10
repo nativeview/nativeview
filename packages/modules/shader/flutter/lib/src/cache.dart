@@ -12,8 +12,8 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_shader_dart/nativeview_shader_dart.dart';
 
-/// Cache key identifying one rasterized shader frame (includes `sourceHash` so switching custom
-/// shaders always invalidates cached surfaces cleanly).
+/// Cache key identifying one rasterized shader frame (includes `sourceHash` and `quantizedScale`
+/// so switching custom shaders or DPR never aliases cached surfaces).
 typedef NvShaderImageKey = (
   int preset,
   int uniformVersion,
@@ -21,6 +21,7 @@ typedef NvShaderImageKey = (
   int width,
   int height,
   Key64 sourceHash,
+  int quantizedScale,
 );
 
 /// Bounded-LRU async `ui.Image` cache for `nv.shader` preset rendering.
@@ -120,7 +121,7 @@ final class NvShaderImageCache {
     final existing = _inFlight[key];
     if (existing != null) return existing.future;
 
-    final (preset, _, _, width, height, _) = key;
+    final (preset, _, _, width, height, _, _) = key;
     final pixels = renderShaderPresetRgba(preset, width, height, timeS, uniforms: uniforms);
     if (pixels == null) {
       return Future<ui.Image?>.value(null);

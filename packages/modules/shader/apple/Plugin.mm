@@ -153,7 +153,7 @@ class AppleShaderPaintComponent final : public nv::apple::PaintComponent {
     const int64_t qtime = nv::shader_cxx::quantize_time_s(raw_time_s);
     const nv::shader_cxx::ShaderSurfaceKey key{
         static_cast<uint8_t>(entry->row.preset), entry->uniforms_hash, qtime, rw, rh,
-        entry->source_hash};
+        entry->source_hash, nv::shader_cxx::quantize_scale(scale)};
 
     CGImageRef retained = nullptr;
     {

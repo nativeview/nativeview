@@ -277,7 +277,7 @@ void main() {
     final cache = NvShaderImageCache();
     var readyA = 0;
     var readyB = 0;
-    const key = (NvShaderPreset.meshGradient, 0, 0, 16, 16, Key64(0, 0));
+    const key = (NvShaderPreset.meshGradient, 0, 0, 16, 16, Key64(0, 0), 1000);
     expect(cache.resolveOrRequest(key, timeS: 0.0, onReady: () => readyA++), isNull);
     expect(cache.inFlightCount, 1);
     expect(cache.resolveOrRequest(key, timeS: 0.0, onReady: () => readyB++), isNull);
@@ -480,6 +480,9 @@ void main() {
     expect(binding.hashEntryCount, 2);
     expect(binding.resolveEntry(NvShaderPreset.custom, viewA), same(programA));
     expect(binding.resolveEntry(NvShaderPreset.custom, viewC), same(programC));
+    // P2 #10: Non-custom presets never resolve custom fragment shader bindings even when a source is present.
+    expect(binding.resolveEntry(NvShaderPreset.meshGradient, viewA), isNull);
+    expect(binding.resolveEntry(NvShaderPreset.auroraGlow, viewC), isNull);
 
     // Registering viewC by hash evicts LRU (viewB, since viewA was just accessed).
     binding.registerForSource(viewC, programC);
@@ -490,5 +493,125 @@ void main() {
     binding.clear();
     expect(binding.hashEntryCount, 0);
     expect(binding.nameEntryCount, 0);
+  });
+
+  test('0-uniform NvFlutterShaderProgram binds cleanly and fragmentProgramResolver is isolated from fragmentBinding',
+      () {
+    final srcBytes = encodeShaderSource(
+      glslEs300: '#version 300 es\nvoid main(){ /* zero_uniform */ }',
+    )!;
+    final srcView = NvShaderSourceView.tryDecode(srcBytes)!;
+
+    // 1. 0-uniform binding entry resolves with its entry and makes ZERO setFloat calls (no fallback to 0..2).
+    final zeroEntry = NvFlutterShaderProgram(
+      includeResolution: false,
+      includeTime: false,
+      includeScale: false,
+    );
+    expect(zeroEntry.totalFloatCount, 0);
+    final zeroBinding = NvFragmentShaderBinding()..registerForSource(srcView, zeroEntry);
+    final (zeroProg, resolvedZeroEntry) = NvShaderTablePainter.resolveFragmentTarget<String>(
+      preset: NvShaderPreset.custom,
+      source: srcView,
+      resolver: null,
+      binding: zeroBinding,
+      programOf: (NvFlutterShaderProgram e) => identical(e, zeroEntry) ? 'zero_prog' : null,
+    );
+    expect(zeroProg, 'zero_prog');
+    expect(resolvedZeroEntry, same(zeroEntry));
+
+    final zeroCalls = <(int, double)>[];
+    NvShaderTablePainter.bindResolvedFragmentUniforms(
+      (int i, double v) => zeroCalls.add((i, v)),
+      bindingEntry: resolvedZeroEntry,
+      size: const Size(40.0, 20.0),
+      timeS: 1.5,
+      scale: 2.0,
+      uniforms: null,
+    );
+    expect(zeroCalls, isEmpty, reason: '0-uniform binding must make zero setFloat calls');
+
+    // 2. When fragmentProgramResolver returns a program, it must NEVER inherit fragmentBinding's layout!
+    final multiFloatEntry = NvFlutterShaderProgram(
+      includeResolution: true,
+      includeTime: true,
+      includeScale: true,
+      uniformSlots: const <NvFlutterUniformSlot>[
+        NvFlutterUniformSlot.float('uGain', defaultValue: 9.0),
+        NvFlutterUniformSlot.float('uExtra', defaultValue: 3.0),
+      ],
+    );
+    final conflictingBinding = NvFragmentShaderBinding()..registerForSource(srcView, multiFloatEntry);
+    var bindingProgramLookups = 0;
+    final (resolverProg, resolverEntry) = NvShaderTablePainter.resolveFragmentTarget<String>(
+      preset: NvShaderPreset.custom,
+      source: srcView,
+      resolver: (int preset, NvShaderSourceView? s) =>
+          preset == NvShaderPreset.custom ? 'resolver_prog' : null,
+      binding: conflictingBinding,
+      programOf: (NvFlutterShaderProgram e) {
+        bindingProgramLookups++;
+        return 'binding_prog';
+      },
+    );
+    expect(resolverProg, 'resolver_prog');
+    expect(resolverEntry, isNull, reason: 'resolver program must not be paired with fragmentBinding entry');
+    expect(bindingProgramLookups, 0);
+
+    final resolverCalls = <(int, double)>[];
+    NvShaderTablePainter.bindResolvedFragmentUniforms(
+      (int i, double v) => resolverCalls.add((i, v)),
+      bindingEntry: resolverEntry,
+      size: const Size(40.0, 20.0),
+      timeS: 1.5,
+      scale: 2.0,
+      uniforms: null,
+    );
+    expect(
+      resolverCalls,
+      const <(int, double)>[(0, 40.0), (1, 20.0), (2, 1.5)],
+      reason: 'resolver program must use default 3-float binding, never unrelated fragmentBinding slots',
+    );
+
+    // 3. Built-in presets never resolve custom fragmentBinding entries.
+    final (presetProg, presetEntry) = NvShaderTablePainter.resolveFragmentTarget<String>(
+      preset: NvShaderPreset.meshGradient,
+      source: srcView,
+      resolver: null,
+      binding: conflictingBinding,
+      programOf: (NvFlutterShaderProgram e) => 'binding_prog',
+    );
+    expect(presetProg, isNull);
+    expect(presetEntry, isNull);
+  });
+
+  test('NvShaderImageKey distinguishes identical raster dimensions at different devicePixelRatio scales', () async {
+    final shaderPainter = NvShaderTablePainter(liveTickerEnabled: false);
+    final painter = NvScenePainter(tablePainters: <NvTablePainter>[shaderPainter]);
+
+    // 64x48 @ 1.0x -> 64x48 raster pixels.
+    await rasterize(64, 48, (c) {
+      painter.paint(
+        c,
+        _shaderScene(preset: NvShaderPreset.meshGradient, shaderRect: const Rect.fromLTWH(0, 0, 64, 48)),
+        Offset.zero,
+        devicePixelRatio: 1.0,
+      );
+    });
+    await shaderPainter.imageCache.drainPending();
+    expect(shaderPainter.imageCacheLength, 1);
+
+    // 32x24 @ 2.0x -> also 64x48 raster pixels, but distinct quantized scale (2000 != 1000)!
+    await rasterize(64, 48, (c) {
+      painter.paint(
+        c,
+        _shaderScene(preset: NvShaderPreset.meshGradient, shaderRect: const Rect.fromLTWH(0, 0, 32, 24)),
+        Offset.zero,
+        devicePixelRatio: 2.0,
+      );
+    });
+    await shaderPainter.imageCache.drainPending();
+    expect(shaderPainter.imageCacheLength, 2);
+    painter.dispose();
   });
 }

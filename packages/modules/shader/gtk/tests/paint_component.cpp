@@ -9,6 +9,7 @@
 #include <gtk/gtk.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -244,6 +245,31 @@ std::vector<uint8_t> make_single_color_uniform(std::string_view name, nv::shader
   return out;
 }
 
+std::vector<uint8_t> make_single_float_uniform(std::string_view name, float value) {
+  auto push_u32 = [](std::vector<uint8_t>& out, uint32_t v) {
+    const size_t off = out.size();
+    out.resize(off + 4u);
+    nv_store_u32_le(out.data() + off, v);
+  };
+  std::vector<uint8_t> out;
+  push_u32(out, 0u);
+  push_u32(out, 0u);
+  push_u32(out, 1u);
+  const auto h = nv::shader_cxx::uniform_name_hash(name);
+  push_u32(out, h.lo());
+  push_u32(out, h.hi());
+  push_u32(out, static_cast<uint32_t>(nv::shader_cxx::UniformType::Float));
+  push_u32(out, std::bit_cast<uint32_t>(value));
+  push_u32(out, static_cast<uint32_t>(name.size()));
+  out.insert(out.end(), name.begin(), name.end());
+  while ((out.size() & 3u) != 0u) out.push_back(0u);
+  const uint64_t digest =
+      nv::host::xxh64(std::span<const uint8_t>(out).subspan(8u), nv::shader_cxx::kUniformsKind.value);
+  nv_store_u32_le(out.data() + 0u, static_cast<uint32_t>(digest & 0xFFFFFFFFu));
+  nv_store_u32_le(out.data() + 4u, static_cast<uint32_t>(digest >> 32u));
+  return out;
+}
+
 void test_live_gtk_opengl_custom_glsl_if_available() {
   using namespace nv::shader_cxx;
 #if !defined(__APPLE__) && !defined(_WIN32)
@@ -278,10 +304,12 @@ void test_live_gtk_opengl_custom_glsl_if_available() {
       "  }\n"
       "}\n");
   const auto ubytes = make_single_color_uniform("uTint", ColorRgba::rgb(240u, 80u, 20u));
+  const auto clobber_time_ubytes = make_single_float_uniform("iTime", 1.0f);
 
   nv::shader_test::ShaderSceneFixture fx;
   fx.set_resource(1u, kSourceKind, glsl_src);
   fx.set_resource(2u, kUniformsKind, ubytes);
+  fx.set_resource(3u, kUniformsKind, clobber_time_ubytes);
   const uint32_t nid = fx.add_shader_node({
       .preset = ShaderPreset::Custom,
       .source_id = 1u,
@@ -289,9 +317,18 @@ void test_live_gtk_opengl_custom_glsl_if_available() {
       .time_s = 0.5f,
       .flags = kShaderFlagClipToBounds,
   });
+  // Shares `source_id = 1u`, omits `uTint`, and passes user `iTime = 1.0` to verify
+  // stale uniforms are zeroed AND built-in `iTime` (0.25f) cannot be clobbered!
+  const uint32_t zeroed_id = fx.add_shader_node({
+      .preset = ShaderPreset::Custom,
+      .source_id = 1u,
+      .uniforms_id = 3u,
+      .time_s = 0.25f,
+      .flags = kShaderFlagClipToBounds,
+  });
 
   nv::shader_gtk::GtkShaderPaintComponent comp;
-  const std::array<uint32_t, 1> dirty = {nid};
+  const std::array<uint32_t, 2> dirty = {nid, zeroed_id};
   sync_component(comp, fx, dirty, true);
 
   cairo_surface_t* target = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 32, 32);
@@ -312,6 +349,22 @@ void test_live_gtk_opengl_custom_glsl_if_available() {
   const int ba = static_cast<int>((bot >> 24u) & 0xFFu);
   CHECK(std::abs(tr - 240) <= 2 && std::abs(tg - 80) <= 2 && std::abs(tb - 20) <= 2 && ta == 255);
   CHECK(br <= 2 && std::abs(bg - 128) <= 3 && bb >= 253 && ba == 255);
+
+  // P1 #3 regression: second node sharing `source_hash` with omitted `uTint` must render (0,0,0) on top
+  // (zeroed, NOT stale 240,80,20) and `iTime = 0.25` (~64 green) on bottom (user `iTime=1.0` ignored).
+  CHECK(comp.paint(ctx, zeroed_id, NvLayoutRect{0.0f, 0.0f, 32.0f, 32.0f}));
+  const uint32_t ztop = pixel_at(target, 16, 4);
+  const uint32_t zbot = pixel_at(target, 16, 28);
+  CHECK(static_cast<int>((ztop >> 16u) & 0xFFu) <= 1 && static_cast<int>((ztop >> 8u) & 0xFFu) <= 1 &&
+        static_cast<int>(ztop & 0xFFu) <= 1 && static_cast<int>((ztop >> 24u) & 0xFFu) == 255);
+  CHECK(static_cast<int>((zbot >> 16u) & 0xFFu) <= 2 &&
+        std::abs(static_cast<int>((zbot >> 8u) & 0xFFu) - 64) <= 3 &&
+        static_cast<int>(zbot & 0xFFu) >= 253 && static_cast<int>((zbot >> 24u) & 0xFFu) == 255);
+
+  // Critical pressure & prune release offscreen targets cleanly.
+  comp.on_memory_pressure(NV_MEMORY_PRESSURE_CRITICAL);
+  comp.prune_resources();
+  CHECK(comp.cached_surface_count() == 0u);
 
   cairo_destroy(cr);
   cairo_surface_destroy(target);

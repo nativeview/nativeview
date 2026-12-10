@@ -310,7 +310,11 @@ final class NvFragmentShaderBinding {
   }
 
   /// Resolves the matching [NvFlutterShaderProgram] for `(preset, source)` and promotes LRU hits.
+  /// Built-in presets always return `null` so preset nodes never accidentally bind custom shaders.
   NvFlutterShaderProgram? resolveEntry(int preset, NvShaderSourceView? source) {
+    if (preset != NvShaderPreset.custom) {
+      return null;
+    }
     if (source != null) {
       final hash = source.contentHash;
       final byHash = _byHash.remove(hash);
@@ -327,7 +331,7 @@ final class NvFragmentShaderBinding {
         }
       }
     }
-    return preset == NvShaderPreset.custom ? _defaultCustom : null;
+    return _defaultCustom;
   }
 
   /// Resolves the underlying [ui.FragmentProgram] for `(preset, source)` (or `null` on miss).

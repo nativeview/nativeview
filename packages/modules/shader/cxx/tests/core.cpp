@@ -726,11 +726,16 @@ void test_paint_state_lifecycle_and_clock() {
 }
 
 void test_source_hash_uniform_packer_and_program_cache() {
-  // 1. ShaderSurfaceKey distinguishes identical presets/uniforms with different source_hash.
-  const ShaderSurfaceKey ka{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x1111u};
-  const ShaderSurfaceKey kb{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x2222u};
+  // 1. ShaderSurfaceKey distinguishes identical presets/uniforms with different source_hash or scale.
+  const ShaderSurfaceKey ka{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x1111u, quantize_scale(1.0f)};
+  const ShaderSurfaceKey kb{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x2222u, quantize_scale(1.0f)};
+  const ShaderSurfaceKey kc{static_cast<uint8_t>(ShaderPreset::Custom), 7u, 0, 32u, 32u, 0x1111u, quantize_scale(2.0f)};
   CHECK(ka != kb);
   CHECK(ShaderSurfaceKeyHash{}(ka) != ShaderSurfaceKeyHash{}(kb));
+  CHECK(ka != kc);
+  CHECK(ShaderSurfaceKeyHash{}(ka) != ShaderSurfaceKeyHash{}(kc));
+  CHECK(quantize_scale(1.0f) == 1000u && quantize_scale(2.5f) == 2500u &&
+        quantize_scale(-1.0f) == 1000u && quantize_scale(std::numeric_limits<float>::quiet_NaN()) == 1000u);
 
   // 2. Reflection-driven std140 packing matches Rust `ShaderReflection::pack_std140`.
   const auto ubytes = words_to_bytes(kRustUniformWords);
@@ -809,11 +814,37 @@ void test_source_hash_uniform_packer_and_program_cache() {
   }
   CHECK(destroyed == 3);  // 300u and 400u destroyed on scope exit.
 
-  // 4. GLSL ES 3.00 -> Desktop Core 3.30 header adapter strips standalone precision lines.
+  // 4. GLSL ES 3.00 -> Desktop Core 3.30 header adapter edge cases:
+  //    - standard #version 300 es + standalone precision line
+  //    - multiple precision directives on the same line + tab-separated precision\thighp
+  //    - missing #version 300 es prepends #version 330 core\n
+  //    - identifiers starting with "precision_" are preserved verbatim
   const std::string adapted = adapt_glsl_es300_for_desktop_core("#version 300 es\nprecision highp float;\nvoid main(){}");
   CHECK(adapted.starts_with("#version 330 core\n"));
   CHECK(adapted.find("precision highp float") == std::string::npos);
   CHECK(adapted.find("void main(){}") != std::string::npos);
+
+  const std::string multi_prec = adapt_glsl_es300_for_desktop_core(
+      "#version 300 es\n  precision\thighp float; precision mediump int; out vec4 fragColor;\n"
+      "void main(){ float precision_val = 1.0; fragColor = vec4(precision_val); }");
+  CHECK(multi_prec.starts_with("#version 330 core\n"));
+  CHECK(multi_prec.find("highp") == std::string::npos);
+  CHECK(multi_prec.find("mediump") == std::string::npos);
+  CHECK(multi_prec.find("out vec4 fragColor;") != std::string::npos);
+  CHECK(multi_prec.find("precision_val") != std::string::npos);
+
+  const std::string no_ver = adapt_glsl_es300_for_desktop_core("precision\thighp float;\nvoid main(){}");
+  CHECK(no_ver.starts_with("#version 330 core\n"));
+  CHECK(no_ver.find("highp") == std::string::npos);
+  CHECK(no_ver.find("void main(){}") != std::string::npos);
+
+  // Built-in shader uniform guard helper.
+  CHECK(is_builtin_shader_uniform("iResolution"));
+  CHECK(is_builtin_shader_uniform("iTime"));
+  CHECK(is_builtin_shader_uniform("iScale"));
+  CHECK(!is_builtin_shader_uniform("uTint"));
+  static_assert(noexcept(std::declval<ShaderProgramCache<int, decltype(deleter)>&>().insert_compiled(1u, 2)));
+  static_assert(noexcept(std::declval<ShaderProgramCache<int, decltype(deleter)>&>().insert_failed(1u)));
 
   // 5. SPIR-V header inspection against Rust 6-target fixture.
   const auto src_bytes = words_to_bytes(kRustSourceWords);

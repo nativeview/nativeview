@@ -49,6 +49,13 @@ inline constexpr double kTimeQuantizeHz = 60.0;
   return sanitize_f32(static_cast<float>(static_cast<double>(bucket) / kTimeQuantizeHz));
 }
 
+/// Quantizes device pixel scale (`iScale`) into deterministic 1/1000th buckets for cache keys.
+[[nodiscard]] inline uint32_t quantize_scale(float scale) noexcept {
+  const float s = (std::isfinite(scale) && scale > 0.0f) ? sanitize_f32(scale) : 1.0f;
+  const double scaled = std::clamp(static_cast<double>(s) * 1000.0, 1.0, 1e9);
+  return static_cast<uint32_t>(std::llround(scaled));
+}
+
 /// Computes bounded integer raster dimensions `(w, h)` preserving aspect ratio when capped.
 [[nodiscard]] inline std::pair<uint32_t, uint32_t> resolve_raster_dimensions(float logical_w, float logical_h,
                                                                              float scale = 1.0f) noexcept {
@@ -77,6 +84,7 @@ struct ShaderSurfaceKey {
   uint32_t width = 0u;
   uint32_t height = 0u;
   uint64_t source_hash = 0u;
+  uint32_t quantized_scale = 1000u;
 
   friend constexpr bool operator==(const ShaderSurfaceKey&, const ShaderSurfaceKey&) noexcept = default;
 };
@@ -90,6 +98,7 @@ struct ShaderSurfaceKeyHash {
     h.update_u32(k.width);
     h.update_u32(k.height);
     h.update_u64(k.source_hash);
+    h.update_u32(k.quantized_scale);
     return static_cast<size_t>(h.digest());
   }
 };

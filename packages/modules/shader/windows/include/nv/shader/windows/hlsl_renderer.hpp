@@ -69,9 +69,9 @@ using PfnD3DReflect = HRESULT(WINAPI*)(LPCVOID, SIZE_T, REFIID, void**);
 template <class FnT>
 [[nodiscard]] inline FnT load_proc(HMODULE mod, const char* name) noexcept {
   if (mod == nullptr) return nullptr;
-  // Cast through `void*` so GCC/MinGW `-Wcast-function-type` stays clean under `-Werror`.
+  // Cast via `uintptr_t` so GCC/MinGW `-Wcast-function-type` and `-Wpedantic` stay clean under `-Werror`.
   const FARPROC raw = ::GetProcAddress(mod, name);
-  return reinterpret_cast<FnT>(reinterpret_cast<void*>(raw));
+  return reinterpret_cast<FnT>(reinterpret_cast<uintptr_t>(raw));
 }
 
 /// Process-lifetime dynamic loader for `d3d11.dll` and `d3dcompiler_47.dll`.
@@ -123,6 +123,7 @@ inline void append_reflected_type_slots(ID3D11ShaderReflectionType* type, std::s
   if (type == nullptr) return;
   D3D11_SHADER_TYPE_DESC tdesc{};
   if (FAILED(type->GetDesc(&tdesc))) return;
+  if (tdesc.Elements != 0u) return;
 
   if (tdesc.Class == D3D_SVC_STRUCT && tdesc.Members > 0u) {
     for (UINT m = 0u; m < tdesc.Members; ++m) {
@@ -200,12 +201,16 @@ class D3D11HlslRenderer {
     const auto state = programs_.lookup(source_hash, &prog);
     if (state == shader_cxx::ProgramCacheLookup::Failed) return false;
     if (state == shader_cxx::ProgramCacheLookup::Miss) {
-      auto compiled = compile_and_reflect(hlsl_src);
-      if (!compiled) {
+      auto res = compile_and_reflect(hlsl_src);
+      if (res.status == CompileStatus::DeviceLost) {
+        reset();
+        return false;
+      }
+      if (res.status != CompileStatus::Ok) {
         programs_.insert_failed(source_hash);
         return false;
       }
-      prog = programs_.insert_compiled(source_hash, std::move(*compiled));
+      prog = programs_.insert_compiled(source_hash, std::move(res.program));
       if (prog == nullptr) return false;
     }
 
@@ -224,6 +229,11 @@ class D3D11HlslRenderer {
       if (packed == 0u || !upload_cbuffer(cbuffer_scratch_)) return false;
       bound_cb = cbuffer_;
     }
+
+    const size_t dst_stride = static_cast<size_t>(w) * 4u;
+    const size_t total_bytes = dst_stride * static_cast<size_t>(h);
+    if (dst_stride / 4u != w || total_bytes / dst_stride != h) return false;
+    out_bgra.resize(total_bytes);
 
     const FLOAT clear_rgba[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     context_->ClearRenderTargetView(rtv_, clear_rgba);
@@ -253,40 +263,63 @@ class D3D11HlslRenderer {
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
     const HRESULT map_hr = context_->Map(staging_tex_, 0u, D3D11_MAP_READ, 0u, &mapped);
-    if (FAILED(map_hr) || mapped.pData == nullptr) {
-      if (map_hr == DXGI_ERROR_DEVICE_REMOVED || map_hr == DXGI_ERROR_DEVICE_RESET) {
-        reset();
-      }
+    if (FAILED(map_hr)) {
+      if (is_device_lost(map_hr)) reset();
       return false;
     }
+    struct UnmapGuard {
+      ID3D11DeviceContext* ctx;
+      ID3D11Resource* res;
+      ~UnmapGuard() noexcept {
+        if (ctx != nullptr && res != nullptr) ctx->Unmap(res, 0u);
+      }
+    } unmap_guard{context_, staging_tex_};
+    if (mapped.pData == nullptr) return false;
 
-    const size_t dst_stride = static_cast<size_t>(w) * 4u;
-    out_bgra.resize(dst_stride * static_cast<size_t>(h));
     shader_cxx::premultiply_bgra_strided(static_cast<const uint8_t*>(mapped.pData),
                                          static_cast<size_t>(mapped.RowPitch), w, h, out_bgra.data(), dst_stride);
-    context_->Unmap(staging_tex_, 0u);
     return true;
   }
 
   void trim_programs() noexcept { programs_.clear(); }
 
-  void reset() noexcept {
-    programs_.clear();
+  void release_offscreen() noexcept {
     release_targets();
     detail::safe_release(cbuffer_);
     cbuffer_capacity_ = 0u;
+    cbuffer_scratch_.clear();
+    cbuffer_scratch_.shrink_to_fit();
+  }
+
+  void reset() noexcept {
+    programs_.clear();
+    release_offscreen();
     detail::safe_release(rasterizer_state_);
     detail::safe_release(fullscreen_vs_);
     detail::safe_release(context_);
     detail::safe_release(device_);
-    cbuffer_scratch_.clear();
-    cbuffer_scratch_.shrink_to_fit();
     init_failed_ = false;
   }
 
   [[nodiscard]] size_t cached_program_count() const noexcept { return programs_.size(); }
 
  private:
+  enum class CompileStatus : uint8_t {
+    Ok = 0u,
+    CompileFailed = 1u,
+    DeviceLost = 2u,
+  };
+
+  struct CompileResult {
+    CompileStatus status = CompileStatus::CompileFailed;
+    CompiledHlslProgram program{};
+  };
+
+  [[nodiscard]] bool is_device_lost(HRESULT hr) const noexcept {
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return true;
+    return device_ != nullptr && device_->GetDeviceRemovedReason() != S_OK;
+  }
+
   [[nodiscard]] bool ensure_device() noexcept {
     if (device_ != nullptr && context_ != nullptr && fullscreen_vs_ != nullptr) return true;
     if (init_failed_) return false;
@@ -297,14 +330,14 @@ class D3D11HlslRenderer {
       return false;
     }
 
-    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_SINGLETHREADED;
-    HRESULT hr = api.create_device(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, 2u, D3D11_SDK_VERSION,
+    HRESULT hr = api.create_device(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, levels, 1u, D3D11_SDK_VERSION,
                                    &device_, nullptr, &context_);
     if (FAILED(hr) || device_ == nullptr || context_ == nullptr) {
       detail::safe_release(context_);
       detail::safe_release(device_);
-      hr = api.create_device(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, 2u, D3D11_SDK_VERSION, &device_,
+      hr = api.create_device(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, levels, 1u, D3D11_SDK_VERSION, &device_,
                              nullptr, &context_);
     }
     if (FAILED(hr) || device_ == nullptr || context_ == nullptr) {
@@ -347,9 +380,9 @@ class D3D11HlslRenderer {
     return true;
   }
 
-  [[nodiscard]] std::optional<CompiledHlslProgram> compile_and_reflect(std::string_view hlsl_src) {
+  [[nodiscard]] CompileResult compile_and_reflect(std::string_view hlsl_src) {
     const auto& api = detail::D3D11DynamicApi::get();
-    if (!api.available() || device_ == nullptr) return std::nullopt;
+    if (!api.available() || device_ == nullptr) return {CompileStatus::DeviceLost, {}};
 
     ID3DBlob* ps_blob = nullptr;
     ID3DBlob* err_blob = nullptr;
@@ -365,67 +398,79 @@ class D3D11HlslRenderer {
     }
     if (FAILED(hr) || ps_blob == nullptr) {
       detail::safe_release(ps_blob);
-      return std::nullopt;
+      return {CompileStatus::CompileFailed, {}};
     }
 
     ID3D11PixelShader* ps = nullptr;
     hr = device_->CreatePixelShader(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), nullptr, &ps);
     if (FAILED(hr) || ps == nullptr) {
+      const bool lost = is_device_lost(hr);
       detail::safe_release(ps);
       detail::safe_release(ps_blob);
-      return std::nullopt;
+      return {lost ? CompileStatus::DeviceLost : CompileStatus::CompileFailed, {}};
     }
 
     HlslCbufferLayout layout{};
     ID3D11ShaderReflection* refl = nullptr;
-    if (SUCCEEDED(api.reflect(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), detail::kIidId3d11ShaderReflection,
-                              reinterpret_cast<void**>(&refl))) &&
-        refl != nullptr) {
-      D3D11_SHADER_DESC sdesc{};
-      if (SUCCEEDED(refl->GetDesc(&sdesc))) {
-        ID3D11ShaderReflectionConstantBuffer* cb = nullptr;
-        for (UINT r = 0u; r < sdesc.BoundResources; ++r) {
-          D3D11_SHADER_INPUT_BIND_DESC bdesc{};
-          if (SUCCEEDED(refl->GetResourceBindingDesc(r, &bdesc)) && bdesc.Type == D3D_SIT_CBUFFER &&
-              bdesc.BindPoint == 0u && bdesc.Name != nullptr) {
-            cb = refl->GetConstantBufferByName(bdesc.Name);
-            break;
-          }
-        }
-        if (cb == nullptr && sdesc.ConstantBuffers > 0u) {
-          cb = refl->GetConstantBufferByIndex(0u);
-        }
-        if (cb != nullptr) {
-          D3D11_SHADER_BUFFER_DESC cbdesc{};
-          if (SUCCEEDED(cb->GetDesc(&cbdesc)) && cbdesc.Size > 0u) {
-            if (cbdesc.Size > shader_cxx::kMaxReflectedUniformBufferBytes) {
-              refl->Release();
-              detail::safe_release(ps);
-              detail::safe_release(ps_blob);
-              return std::nullopt;
-            }
-            layout.aligned_byte_width = align_hlsl_cbuffer_bytes(cbdesc.Size);
-            for (UINT v = 0u; v < cbdesc.Variables; ++v) {
-              ID3D11ShaderReflectionVariable* var = cb->GetVariableByIndex(v);
-              if (var == nullptr) continue;
-              D3D11_SHADER_VARIABLE_DESC vdesc{};
-              if (FAILED(var->GetDesc(&vdesc))) continue;
-              ID3D11ShaderReflectionType* vtype = var->GetType();
-              const std::string_view vname = vdesc.Name != nullptr ? std::string_view(vdesc.Name) : std::string_view{};
-              detail::append_reflected_type_slots(vtype, vname, vdesc.StartOffset, layout.aligned_byte_width,
-                                                  layout.slots);
-            }
-          }
+    if (FAILED(api.reflect(ps_blob->GetBufferPointer(), ps_blob->GetBufferSize(), detail::kIidId3d11ShaderReflection,
+                           reinterpret_cast<void**>(&refl))) ||
+        refl == nullptr) {
+      detail::safe_release(ps);
+      detail::safe_release(ps_blob);
+      return {CompileStatus::CompileFailed, {}};
+    }
+
+    D3D11_SHADER_DESC sdesc{};
+    if (FAILED(refl->GetDesc(&sdesc))) {
+      refl->Release();
+      detail::safe_release(ps);
+      detail::safe_release(ps_blob);
+      return {CompileStatus::CompileFailed, {}};
+    }
+
+    if (sdesc.ConstantBuffers > 0u) {
+      ID3D11ShaderReflectionConstantBuffer* cb = nullptr;
+      for (UINT r = 0u; r < sdesc.BoundResources; ++r) {
+        D3D11_SHADER_INPUT_BIND_DESC bdesc{};
+        if (SUCCEEDED(refl->GetResourceBindingDesc(r, &bdesc)) && bdesc.Type == D3D_SIT_CBUFFER &&
+            bdesc.BindPoint == 0u && bdesc.Name != nullptr) {
+          cb = refl->GetConstantBufferByName(bdesc.Name);
+          break;
         }
       }
-      refl->Release();
+      if (cb == nullptr) {
+        refl->Release();
+        detail::safe_release(ps);
+        detail::safe_release(ps_blob);
+        return {CompileStatus::CompileFailed, {}};
+      }
+      D3D11_SHADER_BUFFER_DESC cbdesc{};
+      if (FAILED(cb->GetDesc(&cbdesc)) || cbdesc.Size > shader_cxx::kMaxReflectedUniformBufferBytes) {
+        refl->Release();
+        detail::safe_release(ps);
+        detail::safe_release(ps_blob);
+        return {CompileStatus::CompileFailed, {}};
+      }
+      if (cbdesc.Size > 0u) {
+        layout.aligned_byte_width = align_hlsl_cbuffer_bytes(cbdesc.Size);
+        for (UINT v = 0u; v < cbdesc.Variables; ++v) {
+          ID3D11ShaderReflectionVariable* var = cb->GetVariableByIndex(v);
+          if (var == nullptr) continue;
+          D3D11_SHADER_VARIABLE_DESC vdesc{};
+          if (FAILED(var->GetDesc(&vdesc))) continue;
+          ID3D11ShaderReflectionType* vtype = var->GetType();
+          const std::string_view vname = vdesc.Name != nullptr ? std::string_view(vdesc.Name) : std::string_view{};
+          detail::append_reflected_type_slots(vtype, vname, vdesc.StartOffset, layout.aligned_byte_width, layout.slots);
+        }
+      }
     }
+    refl->Release();
     detail::safe_release(ps_blob);
 
     CompiledHlslProgram out{};
     out.pixel_shader = ps;
     out.cbuffer = std::move(layout);
-    return out;
+    return {CompileStatus::Ok, std::move(out)};
   }
 
   void release_targets() noexcept {
@@ -452,12 +497,16 @@ class D3D11HlslRenderer {
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET;
 
-    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &rt_tex_)) || rt_tex_ == nullptr) {
-      release_targets();
+    HRESULT hr = device_->CreateTexture2D(&desc, nullptr, &rt_tex_);
+    if (FAILED(hr) || rt_tex_ == nullptr) {
+      if (is_device_lost(hr)) reset();
+      else release_targets();
       return false;
     }
-    if (FAILED(device_->CreateRenderTargetView(rt_tex_, nullptr, &rtv_)) || rtv_ == nullptr) {
-      release_targets();
+    hr = device_->CreateRenderTargetView(rt_tex_, nullptr, &rtv_);
+    if (FAILED(hr) || rtv_ == nullptr) {
+      if (is_device_lost(hr)) reset();
+      else release_targets();
       return false;
     }
 
@@ -465,8 +514,10 @@ class D3D11HlslRenderer {
     sdesc.Usage = D3D11_USAGE_STAGING;
     sdesc.BindFlags = 0u;
     sdesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    if (FAILED(device_->CreateTexture2D(&sdesc, nullptr, &staging_tex_)) || staging_tex_ == nullptr) {
-      release_targets();
+    hr = device_->CreateTexture2D(&sdesc, nullptr, &staging_tex_);
+    if (FAILED(hr) || staging_tex_ == nullptr) {
+      if (is_device_lost(hr)) reset();
+      else release_targets();
       return false;
     }
 
@@ -486,17 +537,28 @@ class D3D11HlslRenderer {
       bdesc.Usage = D3D11_USAGE_DYNAMIC;
       bdesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
       bdesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-      if (FAILED(device_->CreateBuffer(&bdesc, nullptr, &cbuffer_)) || cbuffer_ == nullptr) {
+      const HRESULT hr = device_->CreateBuffer(&bdesc, nullptr, &cbuffer_);
+      if (FAILED(hr) || cbuffer_ == nullptr) {
+        if (is_device_lost(hr)) reset();
         return false;
       }
       cbuffer_capacity_ = needed;
     }
     D3D11_MAPPED_SUBRESOURCE mapped{};
-    if (FAILED(context_->Map(cbuffer_, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped)) || mapped.pData == nullptr) {
+    const HRESULT map_hr = context_->Map(cbuffer_, 0u, D3D11_MAP_WRITE_DISCARD, 0u, &mapped);
+    if (FAILED(map_hr)) {
+      if (is_device_lost(map_hr)) reset();
       return false;
     }
+    struct UnmapGuard {
+      ID3D11DeviceContext* ctx;
+      ID3D11Resource* res;
+      ~UnmapGuard() noexcept {
+        if (ctx != nullptr && res != nullptr) ctx->Unmap(res, 0u);
+      }
+    } unmap_guard{context_, cbuffer_};
+    if (mapped.pData == nullptr) return false;
     std::memcpy(mapped.pData, bytes.data(), bytes.size());
-    context_->Unmap(cbuffer_, 0u);
     return true;
   }
 

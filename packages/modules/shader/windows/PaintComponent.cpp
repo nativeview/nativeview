@@ -157,6 +157,7 @@ bool WinShaderPaintComponent::paint(nv::win::WinPaintContext& ctx, uint32_t node
       rw,
       rh,
       entry->source_hash,
+      shader_cxx::quantize_scale(scale),
   };
 
   ID2D1Bitmap* bmp = nullptr;
@@ -236,6 +237,7 @@ void WinShaderPaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
   release_target();
   hlsl_renderer_.trim_programs();
+  hlsl_renderer_.release_offscreen();
   scratch_bgra_.clear();
   scratch_bgra_.shrink_to_fit();
 #endif
@@ -248,6 +250,9 @@ void WinShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept 
     hlsl_renderer_.trim_programs();
     scratch_bgra_.clear();
     scratch_bgra_.shrink_to_fit();
+  }
+  if (level >= NV_MEMORY_PRESSURE_CRITICAL) {
+    hlsl_renderer_.release_offscreen();
   }
 #else
   (void)level;

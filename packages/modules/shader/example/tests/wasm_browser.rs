@@ -18,11 +18,58 @@ use nativeview_shader_showcase::{
     build_custom_shader_source, state::build_uniforms, web_mount::start_shader_showcase,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, prelude::wasm_bindgen};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 use web_sys::{CanvasRenderingContext2d, Document, HtmlCanvasElement, HtmlElement};
 
 wasm_bindgen_test_configure!(run_in_browser);
+
+#[wasm_bindgen(inline_js = "
+let __nvConsoleErrors = [];
+let __nvOrigConsoleError = null;
+export function nv_install_console_error_spy() {
+    __nvConsoleErrors = [];
+    if (!__nvOrigConsoleError) {
+        __nvOrigConsoleError = console.error;
+        console.error = (...args) => {
+            __nvConsoleErrors.push(args.map((a) => String(a)).join(' '));
+            __nvOrigConsoleError.apply(console, args);
+        };
+    }
+}
+export function nv_take_console_errors() {
+    const joined = __nvConsoleErrors.join(' | ');
+    __nvConsoleErrors = [];
+    return joined;
+}
+export function nv_restore_console_error_spy() {
+    if (__nvOrigConsoleError) {
+        console.error = __nvOrigConsoleError;
+        __nvOrigConsoleError = null;
+    }
+    __nvConsoleErrors = [];
+}
+")]
+extern "C" {
+    fn nv_install_console_error_spy();
+    fn nv_take_console_errors() -> String;
+    fn nv_restore_console_error_spy();
+}
+
+struct ConsoleErrorSpyGuard;
+
+impl ConsoleErrorSpyGuard {
+    fn install() -> Self {
+        nv_install_console_error_spy();
+        Self
+    }
+}
+
+impl Drop for ConsoleErrorSpyGuard {
+    fn drop(&mut self) {
+        nv_restore_console_error_spy();
+    }
+}
 
 struct BrowserMountGuard {
     mount: web_sys::Element,
@@ -139,6 +186,7 @@ fn webgl2_context_is_available_in_headless_chrome() {
 
 #[wasm_bindgen_test]
 fn shader_showcase_webgl2_presets_custom_glsl_and_uniforms_render_live() {
+    let _console_spy = ConsoleErrorSpyGuard::install();
     let doc = document();
     let _guard = BrowserMountGuard::new(&doc, "nv-shader-webgl2-mount");
     let handle = start_shader_showcase("nv-shader-webgl2-mount").expect("mount shader showcase");
@@ -293,7 +341,55 @@ fn shader_showcase_webgl2_presets_custom_glsl_and_uniforms_render_live() {
         Some("true")
     );
 
-    // 7. Clean Drop unmount removes mounted DOM nodes.
+    // 7. WESL-compiled 6-target `ShaderMode::WeslPrism` (`mode-wesl`) compiles and renders
+    //    non-uniform GPU pixels on live WebGL2 with zero console errors!
+    let pre_wesl_errors = nv_take_console_errors();
+    assert!(
+        pre_wesl_errors.is_empty(),
+        "unexpected console errors prior to WeslPrism: {pre_wesl_errors}"
+    );
+    query_html(&doc, ShaderMode::WeslPrism.test_id()).click();
+    handle.flush();
+    assert_eq!(canvas.get_attribute("data-nv-shader").as_deref(), Some("custom"));
+    assert_eq!(canvas.get_attribute("data-nv-shader-preset").as_deref(), Some("custom"));
+    let wesl_samples = sample_canvas_grid(&canvas);
+    assert!(
+        wesl_samples.iter().all(|p| p[3] >= 250),
+        "WeslPrism WESL->Naga->GLSL ES 3.00 must render opaque GPU pixels via WebGL2 (got {wesl_samples:?})"
+    );
+    let wesl_spread = (0..3)
+        .map(|ch| {
+            let lo = wesl_samples.iter().map(|p| p[ch]).min().unwrap_or(0);
+            let hi = wesl_samples.iter().map(|p| p[ch]).max().unwrap_or(0);
+            hi.saturating_sub(lo)
+        })
+        .max()
+        .unwrap_or(0);
+    assert!(
+        wesl_spread >= 15,
+        "WeslPrism must render spatially non-uniform prism bands across the canvas (max channel spread {wesl_spread}, samples={wesl_samples:?})"
+    );
+    let wesl_vs_custom = max_channel_diff(&custom_stepped, &wesl_samples);
+    assert!(
+        wesl_vs_custom >= 15,
+        "switching CustomPlasma -> WeslPrism must visibly change GPU output (diff {wesl_vs_custom})"
+    );
+    // Cycling palette on WeslPrism updates WESL uniforms (`uColorA`, `uColorB`, `uAccent`) live.
+    query_html(&doc, "btn-palette").click();
+    handle.flush();
+    let wesl_emerald = sample_canvas_grid(&canvas);
+    let wesl_palette_diff = max_channel_diff(&wesl_samples, &wesl_emerald);
+    assert!(
+        wesl_palette_diff >= 20,
+        "cycling palette on WeslPrism must visibly update GPU pixels (diff {wesl_palette_diff})"
+    );
+    let wesl_errors = nv_take_console_errors();
+    assert!(
+        wesl_errors.is_empty(),
+        "WeslPrism WebGL2 render emitted console errors: {wesl_errors}"
+    );
+
+    // 8. Clean Drop unmount removes mounted DOM nodes.
     drop(handle);
     assert!(
         doc.query_selector("[data-testid=\"showcase-shader\"]")

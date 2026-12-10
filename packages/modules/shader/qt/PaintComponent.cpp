@@ -119,6 +119,7 @@ bool QtShaderPaintComponent::paint(nv::qt::QtPaintContext& ctx, uint32_t node_id
       rw,
       rh,
       entry->source_hash,
+      shader_cxx::quantize_scale(dpr),
   };
 
   QImage transient;
@@ -165,16 +166,26 @@ void QtShaderPaintComponent::clear() noexcept {
 
 void QtShaderPaintComponent::prune_resources() noexcept {
   cache_.clear();
+  spirv_scratch_.clear();
+  spirv_scratch_.shrink_to_fit();
 #if defined(QT_OPENGL_LIB)
   gl_renderer_.trim_programs();
+  gl_renderer_.release_offscreen();
 #endif
 }
 
 void QtShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept {
   cache_.trim_memory(level);
+  if (level >= NV_MEMORY_PRESSURE_CRITICAL) {
+    spirv_scratch_.clear();
+    spirv_scratch_.shrink_to_fit();
+  }
 #if defined(QT_OPENGL_LIB)
   if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
     gl_renderer_.trim_programs();
+  }
+  if (level >= NV_MEMORY_PRESSURE_CRITICAL) {
+    gl_renderer_.release_offscreen();
   }
 #endif
 }

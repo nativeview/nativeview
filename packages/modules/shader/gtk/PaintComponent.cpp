@@ -141,6 +141,7 @@ bool GtkShaderPaintComponent::paint(nv::gtk::GtkPaintContext& ctx, uint32_t node
       rw,
       rh,
       entry->source_hash,
+      shader_cxx::quantize_scale(scale),
   };
 
   cairo_surface_t* surface = nullptr;
@@ -201,13 +202,21 @@ void GtkShaderPaintComponent::clear() noexcept {
 
 void GtkShaderPaintComponent::prune_resources() noexcept {
   cache_.clear();
-  if (gl_renderer_) gl_renderer_->trim_programs();
+  if (gl_renderer_) {
+    gl_renderer_->trim_programs();
+    gl_renderer_->release_offscreen();
+  }
 }
 
 void GtkShaderPaintComponent::trim_memory(NvMemoryPressureLevel level) noexcept {
   cache_.trim_memory(level);
-  if (level >= NV_MEMORY_PRESSURE_BACKGROUND && gl_renderer_) {
-    gl_renderer_->trim_programs();
+  if (gl_renderer_) {
+    if (level >= NV_MEMORY_PRESSURE_BACKGROUND) {
+      gl_renderer_->trim_programs();
+    }
+    if (level >= NV_MEMORY_PRESSURE_CRITICAL) {
+      gl_renderer_->release_offscreen();
+    }
   }
 }
 
