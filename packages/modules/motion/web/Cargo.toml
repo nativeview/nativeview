@@ -18,10 +18,8 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Animation",
-    "CssStyleDeclaration",
     "Document",
     "Element",
-    "HtmlElement",
     "HtmlHeadElement",
     "MediaQueryList",
     "Performance",

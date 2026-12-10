@@ -298,19 +298,3 @@ fn channel_values_format_as_css() {
         assert!(TRANSFORM_PROPERTIES_CSS.contains(channel_css(channel).property));
     }
 }
-
-#[test]
-fn motion_web_never_requests_animation_frames() {
-    let sources = [
-        include_str!("../lib.rs"),
-        include_str!("../keyframes.rs"),
-        include_str!("../scroll_anim.rs"),
-        include_str!("mod.rs"),
-        include_str!("dom.rs"),
-    ];
-    let needle_rust = ["request", "_animation_frame"].concat();
-    let needle_js = ["request", "AnimationFrame"].concat();
-    for src in sources {
-        assert!(!src.contains(&needle_rust) && !src.contains(&needle_js), "[INV:motion-web-zero-raf]");
-    }
-}

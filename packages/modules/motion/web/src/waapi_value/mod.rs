@@ -187,7 +187,7 @@ pub fn interrupt_at(active: &ActiveAnimation, elapsed_s: f32) -> (f32, f32) {
 /// CSS property and value formatting of a bound channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelCss {
-    /// Property name as written in inline style.
+    /// CSS property name.
     pub property: &'static str,
     /// Property key of WAAPI keyframe objects (camelCase; custom properties unchanged).
     pub keyframe_key: &'static str,
@@ -222,7 +222,8 @@ pub const TRANSFORM_PROPERTIES_CSS: &str = "@property --nv-mv-tx{syntax:'<length
 @property --nv-mv-sy{syntax:'<number>';inherits:false;initial-value:1}\
 @property --nv-mv-r{syntax:'<angle>';inherits:false;initial-value:0deg}";
 
-/// Inline declarations composing the transform custom properties on a bound element.
+/// Declarations composing the transform custom properties on a bound element (held by a
+/// zero-duration animation, never written inline).
 pub const TRANSFORM_STYLE: [(&str, &str); 3] = [
     ("translate", "var(--nv-mv-tx) var(--nv-mv-ty)"),
     ("scale", "var(--nv-mv-sx) var(--nv-mv-sy)"),

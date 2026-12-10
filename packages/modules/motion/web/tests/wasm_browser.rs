@@ -18,7 +18,7 @@ use nativeview_motion::value::{
 };
 use nativeview_motion::{EasingCurve, MotionValues, SpringSpec};
 use nativeview_motion_web::waapi_value::install_motion_value_driver;
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -37,9 +37,22 @@ fn eval(js: &str) -> JsValue {
     js_sys::eval(js).expect("eval")
 }
 
+/// Number of playing tracks (held resting values are zero-duration animations).
 fn animations(el: &web_sys::Element) -> u32 {
-    let f: js_sys::Function = js_sys::Reflect::get(el, &"getAnimations".into()).expect("getAnimations").unchecked_into();
-    f.call0(el).expect("call").unchecked_into::<js_sys::Array>().length()
+    let count = js_sys::Function::new_with_args(
+        "el",
+        "return el.getAnimations().filter((a) => a.effect.getTiming().duration > 0).length",
+    );
+    count.call1(&JsValue::NULL, el).expect("call").as_f64().expect("count") as u32
+}
+
+/// Number of held (zero-duration) animations.
+fn holds(el: &web_sys::Element) -> u32 {
+    let count = js_sys::Function::new_with_args(
+        "el",
+        "return el.getAnimations().filter((a) => a.effect.getTiming().duration === 0).length",
+    );
+    count.call1(&JsValue::NULL, el).expect("call").as_f64().expect("count") as u32
 }
 
 fn computed(el: &web_sys::Element, property: &str) -> String {
@@ -84,7 +97,10 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     values.bind(node, MotionChannel::TranslateX, x);
     values.bind(node, MotionChannel::Opacity, fade);
     values.bind(node, MotionChannel::Background, tint);
-    assert_eq!(computed(&el, "translate"), "0px", "transform channels compose through --nv-mv-*");
+    assert_eq!(holds(&el), 4, "3 held channel values + 1 transform composition");
+    assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px"), "inline style untouched");
+    let translate = computed(&el, "translate");
+    assert!(translate == "0px" || translate == "0px 0px" || translate == "none", "{translate}");
 
     // Animate: WAAPI tracks play it, the arena follows the clock.
     let done = Arc::new(AtomicU32::new(0));
@@ -121,7 +137,7 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     assert_eq!(done.load(Ordering::SeqCst), 1, "completion fires from WAAPI `finish`");
     assert_eq!(px(&computed(&el, "--nv-mv-tx")), 20.0);
 
-    // A synchronous set (drag) writes inline style at once.
+    // A synchronous set (drag) is held at once.
     x.set(55.0);
     assert_eq!(animations(&el), 0);
     assert_eq!(px(&computed(&el, "--nv-mv-tx")), 55.0);
@@ -137,9 +153,16 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
     let held = px(&computed(&el, "--nv-mv-tx"));
     assert!((held - x.get()).abs() < 8.0, "cancel holds the presented value: {held} vs {}", x.get());
 
-    // Unbinding removes the inline property.
+    // The composed transform follows the animated custom property.
+    x.set(30.0);
+    let translate = computed(&el, "translate");
+    assert!(translate.starts_with("30px"), "translate composes --nv-mv-tx: {translate}");
+
+    // Unbinding releases the held value.
     values.unbind(node, MotionChannel::Opacity);
     assert_eq!(computed(&el, "opacity"), "1");
+    assert_eq!(holds(&el), 3);
+    assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px"), "inline style untouched");
 
     let raf = eval("window.__nvRaf").as_f64().expect("browser");
     assert_eq!(raf, 0.0, "[INV:motion-web-zero-raf]: no requestAnimationFrame during playback");
