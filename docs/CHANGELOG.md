@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Linux Notifications v2 — Portal, Schedules, v2 Records, Launcher Badge & UnifiedPush (`packages/modules/notifications/{linux,example/linux}`)
+
+- **Backends**: the pure-C11 GIO core delivers through `org.freedesktop.Notifications` on classic desktops and through the XDG portal (`org.freedesktop.portal.Notification`, v1 and v2) inside Flatpak/Snap, each falling back to the other; `NV_NOTIFICATIONS_BACKEND` forces one. Still no `libnotify` or GTK in the core.
+- **v2 records**: clicks carry `action_id`, `action_index`, `url`, and `data` on both backends. A freedesktop close that follows an action click is no longer reported as `Dismissed`, expiry is not a dismissal, and bodies are markup-escaped only for servers that advertise `body-markup`.
+- **Schedules**: every trigger kind, one-shot and repeating, runs on the core's GLib thread with a single timer armed at most 60 s ahead, so clock changes and suspend are re-checked; calendar triggers keep local wall time across DST, using `cxx/include/nv/notifications/calendar.h`, which the Windows toast scheduler now shares. `list_pending`, `list_delivered`, `cancel`, and `cancel_all` cover schedules and delivered notifications.
+- **Attachments, badge, push**: the first `file://` image becomes the `image-path` hint or an inline portal icon; `set_badge_count` emits `com.canonical.Unity.LauncherEntry.Update` for the discovered desktop entry; `register_push` / `unregister_push` / `current_push_registration` / `poll_push_messages` speak UnifiedPush `Distributor2` / `Connector2` and persist the token. `capabilities()` is probed from the live session.
+- **ABI**: `src/c_abi.rs` (`#[derive(NvAbi)]`) generates `nv_notifications_core_abi.generated.h` (`NvNotifCShowRequest`, `NvNotifCEvent`, `NvNotifCPushMessage`, callbacks), replacing the hand-mirrored Linux request struct. `cxx/include/nv/notifications/c_abi.hpp` marshals it for C++ hosts, and `PendingEventRing` gains push-message and push-token events. `PlatformHost::register_push` now receives the `PushRegisterConfig` and `unregister_push` completes through a callback.
+- **Showcase**: `example/linux` adds schedule, listing, badge, capability, and push controls; `--self-test` also checks that the v2 surface reports `Unsupported` without a session bus.
+- **Verification**: `linux/tests` (state model, GVariant shapes, and an end-to-end run against mock freedesktop / portal / UnifiedPush services on a private `dbus-daemon`) under ASan/UBSan on macOS (Homebrew GLib 2.90) and Ubuntu 24.04 (GCC 13, GLib 2.80); `example/linux` `--self-test` on both. Live desktop dogfood is tracked in BACKLOG.
+
+---
+
 ## Windows Notifications v2 — WinRT Toasts, Schedules, COM Activator & Win32 Showcase (`packages/modules/notifications/{windows,example/windows}`)
 
 - **Toast mode**: `configure_windows_toasts` (Rust) / `WindowsNotificationsHost::configureToasts` (C++) switches the pure-C11 core from `Shell_NotifyIconW` balloons to WinRT `ToastNotificationManager`. The core uses hand-declared ABI vtables and resolves `combase.dll` at runtime, with no Windows App SDK or C++/WinRT dependency. Unpackaged apps are registered under `HKCU\Software\Classes\AppUserModelId\<aumid>` (`DisplayName`, `IconUri`, `CustomActivator`) plus `CLSID\<clsid>\LocalServer32`, with no Start Menu shortcut. Packaged apps use their package identity.

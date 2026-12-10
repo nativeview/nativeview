@@ -81,21 +81,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 /// Linux core: GIO translation units only when `gio-2.0` is available, plus the pure-C11 state
 /// model (`request.c`, `tracker.c`, `scheduler.c`) on every build.
-fn compile_linux(extra_inc: &[&Path]) -> Result<(), Box<dyn Error>> {
+fn compile_linux(includes: &[&Path]) -> Result<(), Box<dyn Error>> {
     const CORE_ABI_H: &str = "cxx/include/nv/notifications/nv_notifications_core_abi.generated.h";
-    const HYBRID_ABI_H: &str = "cxx/include/nv/notifications/NotificationsHybridAbi.generated.h";
-    const CORE_ABI_ROOT_H: &str = "../../core/host-cxx/include/nv/generated/nv_abi.generated.h";
-    for hdr in [CORE_ABI_H, HYBRID_ABI_H, CORE_ABI_ROOT_H] {
-        if !Path::new(hdr).is_file() {
-            return Err(format!(
-                "nativeview-notifications: missing generated C ABI header '{hdr}'. Run `cargo xtask codegen abi` first."
-            )
-            .into());
-        }
+    if !Path::new(CORE_ABI_H).is_file() {
+        return Err(format!(
+            "missing generated C header `{CORE_ABI_H}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first"
+        )
+        .into());
     }
-    rerun_if_changed(&[CORE_ABI_H, HYBRID_ABI_H, "linux/internal.h"]);
-    let mut includes: Vec<&Path> = extra_inc.to_vec();
-    includes.push(Path::new("../../core/host-cxx/include"));
+    rerun_if_changed(&[CORE_ABI_H, "linux/internal.h"]);
     const PURE: &[&str] = &["linux/request.c", "linux/tracker.c", "linux/scheduler.c"];
     const GIO: &[&str] = &[
         "linux/request.c",
@@ -115,7 +109,7 @@ fn compile_linux(extra_inc: &[&Path]) -> Result<(), Box<dyn Error>> {
         header: "linux/include/nv/notifications/linux/core.h",
         include_dir: "linux/include",
         extra_files: GIO,
-        extra_includes: &includes,
+        extra_includes: includes,
         defines: &[
             ("NV_NOTIFICATIONS_LINUX_HAS_GIO", "1"),
             ("NV_NOTIFICATIONS_LINUX_RUST_BUILD", "1"),
@@ -128,7 +122,7 @@ fn compile_linux(extra_inc: &[&Path]) -> Result<(), Box<dyn Error>> {
             header: "linux/include/nv/notifications/linux/core.h",
             include_dir: "linux/include",
             extra_files: PURE,
-            extra_includes: &includes,
+            extra_includes: includes,
             defines: &[("NV_NOTIFICATIONS_LINUX_RUST_BUILD", "1")],
             lib_name: "nv_notifications_linux_core",
         });

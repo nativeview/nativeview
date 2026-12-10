@@ -7,7 +7,7 @@ Cross-platform native OS notifications capability module for Native View Engine.
 | Platform | Implementation |
 | :--- | :--- |
 | macOS 10.14+ / iOS 10+ | `UNUserNotificationCenter` (`UserNotifications.framework`) with automatic unbundled-process detection |
-| Linux | Pure C11 `org.freedesktop.Notifications` D-Bus client over `GIO` on a dedicated `GMainLoop` thread (zero `libnotify`, zero GTK3) |
+| Linux | Pure C11 GIO D-Bus core (no `libnotify`, no GTK): `org.freedesktop.Notifications` on desktops, the XDG notification portal inside Flatpak/Snap, in-process schedules, launcher badges, and UnifiedPush |
 | Windows 10/11 | Pure C11 core. After `configure_windows_toasts`: WinRT toasts through `ToastNotificationManager` (raw ABI, `combase.dll` loaded at runtime, no Windows App SDK) with action buttons, an inline reply box, a hero image, one-shot schedules, Action Center history, and a COM activator for click/reply events; badges and WNS for packaged (MSIX) apps. Before that, or if WinRT is unavailable: `Shell_NotifyIconW` balloons (one at a time, no actions, no schedules) |
 | Android | `NotificationManager` / `NotificationChannel` / `Notification.Builder` host with `RemoteInput` replies, `AlarmManager` scheduling, and a pluggable push transport (no AndroidX or Firebase dependency; FCM in the optional `android-fcm` library) |
 | Web | Browser `Notification` Web API leaf (`nativeview-notifications-web`) |
@@ -91,6 +91,41 @@ Windows-specific behavior:
 - `url` and `data` are carried in the activation arguments, so they come back with every click,
   including after a relaunch.
 - Channels and foreground presentation policies do not exist on Windows (`Unsupported`).
+
+## Linux
+
+`NativeNotifications` talks to the session bus directly; no `libnotify` or GTK is linked.
+
+- **Backend.** Classic desktops use `org.freedesktop.Notifications`. Inside Flatpak or Snap the XDG
+  portal (`org.freedesktop.portal.Notification`) is used. Each falls back to the other when the
+  preferred service is missing; set `NV_NOTIFICATIONS_BACKEND=portal` or `=freedesktop` to force
+  one. `capabilities().supports_sandboxed_portal` reports which one is active.
+- **Clicks.** Body clicks and action buttons arrive as `Clicked` with `action_id`, `action_index`,
+  `url`, and `data`. `Dismissed` is reported only when the user closes a notification on a
+  `org.freedesktop.Notifications` server; expiry and `cancel_notification` are not dismissals, and
+  the portal has no close signal. `TextInput` actions are shown as plain buttons
+  (`supports_inline_reply` is `false`).
+- **Schedules.** All trigger kinds, one-shot and repeating, are kept in memory by the running
+  process and fire on its notification thread. They do not survive a restart: re-schedule at
+  startup. `list_pending` returns each schedule's next fire time. Calendar triggers follow local
+  wall time across DST changes.
+- **Attachments.** The first `file://` image attachment is shown (freedesktop `image-path` hint, or
+  an inline portal icon up to 4 MiB). `asset://` and `https://` attachments are ignored.
+- **Badges and desktop entry.** `set_badge_count` and `badge` emit
+  `com.canonical.Unity.LauncherEntry` (Dash to Dock, KDE Plasma, Unity). They need a desktop entry,
+  found from `$FLATPAK_ID`, `$GIO_LAUNCHED_DESKTOP_FILE`, the default `GApplication` id, or the
+  program name (`g_set_prgname`) when a matching `.desktop` file exists. The same id is sent as the
+  `desktop-entry` hint.
+- **Remote push (UnifiedPush).** When a distributor (`org.unifiedpush.Distributor.*`, for example
+  ntfy or KUnifiedPush) is on the session bus, `register_push` returns its endpoint URL in
+  `PushRegistration::token` (`PushTransportKind::UnifiedPush`). `vapid_public_key` is forwarded to
+  the distributor. The registration is stored under
+  `$XDG_DATA_HOME/nativeview/unifiedpush/<app-id>.state` and the same token is reused after a
+  restart. Messages arrive as `push_received`: UTF-8 payloads as `body`, binary (for example RFC 8291
+  encrypted) payloads base64-encoded with `data` entry `encoding=base64`; decryption is up to the
+  app. Messages are received while the app runs and has called `register_push` (call it at every
+  startup). Without a distributor, push calls return `Unsupported`.
+- Channels and foreground presentation policies do not exist on Linux (`Unsupported`).
 
 ## Feature Flags
 

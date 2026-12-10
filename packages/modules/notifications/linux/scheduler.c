@@ -1,45 +1,15 @@
-/* In-process trigger scheduler: calendar next-fire math (local time via `localtime_r` / `mktime`)
+/* In-process trigger scheduler: next-fire math (calendar kinds via the shared `calendar.h`)
  * and the bounded pending table driven by one re-armed timer on the core's worker loop (pure C11
  * plus POSIX time functions). */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <nv/notifications/calendar.h>
 #include <nv/notifications/linux/model.h>
 
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-
-static int64_t nv_linux_floor_div(int64_t a, int64_t b) {
-  int64_t q = a / b;
-  return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q;
-}
-
-/* First local `hour:minute` (on ISO `weekday` when non-zero) strictly after `after_ms`. */
-static int64_t nv_linux_calendar_after(uint8_t hour, uint8_t minute, uint8_t weekday,
-                                       int64_t after_ms) {
-  const time_t secs = (time_t)nv_linux_floor_div(after_ms, 1000);
-  struct tm base;
-  if (localtime_r(&secs, &base) == NULL) return -1;
-  for (int day = 0; day <= 8; ++day) {
-    struct tm c = base;
-    c.tm_mday += day;
-    c.tm_hour = hour;
-    c.tm_min = minute;
-    c.tm_sec = 0;
-    c.tm_isdst = -1;
-    const time_t at = mktime(&c);
-    if (at == (time_t)-1) continue;
-    if (weekday != 0u) {
-      const int iso = (c.tm_wday == 0) ? 7 : c.tm_wday;
-      if (iso != (int)weekday) continue;
-    }
-    const int64_t at_ms = (int64_t)at * 1000;
-    if (at_ms > after_ms) return at_ms;
-  }
-  return -1;
-}
 
 static int64_t nv_linux_add_ms(int64_t base, int64_t delta) {
   if (delta > 0 && base > INT64_MAX - delta) return -1;
@@ -57,9 +27,9 @@ int64_t nv_linux_schedule_first_fire(const NvNotifCTrigger* t, int64_t now_ms) {
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_UNIX_TIMESTAMP_MS:
       return t->value_i64 > now_ms ? t->value_i64 : now_ms;
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_CALENDAR_DAILY:
-      return nv_linux_calendar_after(t->hour, t->minute, 0u, now_ms);
+      return nv_notif_calendar_after(t->hour, t->minute, 0u, now_ms);
     default:
-      return nv_linux_calendar_after(t->hour, t->minute, t->weekday, now_ms);
+      return nv_notif_calendar_after(t->hour, t->minute, t->weekday, now_ms);
   }
 }
 
@@ -75,10 +45,10 @@ int64_t nv_linux_schedule_next_fire(const NvNotifCTrigger* t, int64_t fired_ms, 
       return nv_linux_add_ms(fired_ms, steps * interval);
     }
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_CALENDAR_DAILY:
-      return nv_linux_calendar_after(t->hour, t->minute, 0u,
+      return nv_notif_calendar_after(t->hour, t->minute, 0u,
                                      fired_ms > now_ms ? fired_ms : now_ms);
     case NV_HYBRID_NOTIFICATION_TRIGGER_KIND_CALENDAR_WEEKLY:
-      return nv_linux_calendar_after(t->hour, t->minute, t->weekday,
+      return nv_notif_calendar_after(t->hour, t->minute, t->weekday,
                                      fired_ms > now_ms ? fired_ms : now_ms);
     default:
       return -1;

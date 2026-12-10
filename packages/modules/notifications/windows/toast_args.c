@@ -11,8 +11,9 @@
 
 #include "toast_xml.h"
 
+#include <nv/notifications/calendar.h>
+
 #include <string.h>
-#include <time.h>
 
 static int is_unreserved(uint8_t c) {
   return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
@@ -199,26 +200,6 @@ int nv_toast_args_decode(const uint8_t* args, size_t len, NvToastArgs* out) {
   return seen_id;
 }
 
-static int local_tm(time_t t, struct tm* out) {
-#if defined(_WIN32)
-  return localtime_s(out, &t) == 0;
-#else
-  return localtime_r(&t, out) != NULL;
-#endif
-}
-
-/* Local wall-clock `base_day + day_offset` at `hour:minute`, DST-normalized by `mktime`. */
-static int64_t local_at(const struct tm* base, int day_offset, int hour, int minute) {
-  struct tm tm = *base;
-  tm.tm_mday += day_offset;
-  tm.tm_hour = hour;
-  tm.tm_min = minute;
-  tm.tm_sec = 0;
-  tm.tm_isdst = -1;
-  time_t t = mktime(&tm);
-  return t == (time_t)-1 ? -1 : (int64_t)t * 1000;
-}
-
 int nv_toast_trigger_resolve(const NvHybridNotificationTrigger* trigger, int64_t now_ms,
                              int64_t* out_fire_ms) {
   if (trigger == NULL || out_fire_ms == NULL) return NV_TOAST_TRIGGER_INVALID;
@@ -245,14 +226,8 @@ int nv_toast_trigger_resolve(const NvHybridNotificationTrigger* trigger, int64_t
         return NV_TOAST_TRIGGER_INVALID;
       }
       if (trigger->repeats) return NV_TOAST_TRIGGER_UNSUPPORTED;
-      struct tm base;
-      if (!local_tm((time_t)(now_ms / 1000), &base)) return NV_TOAST_TRIGGER_INVALID;
-      /* ISO weekday 1..7 (Mon..Sun) -> `tm_wday` 0..6 (Sun..Sat). */
-      int days = weekly ? ((int)(trigger->weekday % 7u) - base.tm_wday + 7) % 7 : 0;
-      int64_t fire = local_at(&base, days, trigger->hour, trigger->minute);
-      if (fire >= 0 && fire <= now_ms) {
-        fire = local_at(&base, days + (weekly ? 7 : 1), trigger->hour, trigger->minute);
-      }
+      const uint8_t weekday = weekly ? trigger->weekday : (uint8_t)0u;
+      const int64_t fire = nv_notif_calendar_after(trigger->hour, trigger->minute, weekday, now_ms);
       if (fire < 0) return NV_TOAST_TRIGGER_INVALID;
       *out_fire_ms = fire;
       return NV_TOAST_TRIGGER_SCHEDULED;
