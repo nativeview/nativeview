@@ -971,3 +971,33 @@ fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
         broken.join("\n")
     );
 }
+
+#[test]
+fn module_camera_bento_renders_ssr_and_responds_to_interactive_controls() {
+    let ssr = render_nv_docs_ssr("/docs/modules/camera", "", DocsViewport::desktop_default())
+        .expect("SSR /docs/modules/camera");
+    assert!(
+        ssr.html.contains("docs-module-bento-camera"),
+        "expected <ModuleBento id=\"camera\" /> region in /docs/modules/camera SSR"
+    );
+    assert!(
+        ssr.html.contains("camera-bento-hero") && ssr.html.contains("ProRAW"),
+        "expected Apple keynote camera bento tiles in /docs/modules/camera SSR"
+    );
+
+    let mut h = InteractiveHarness::mount("/docs/modules/camera");
+    assert!(
+        h.text_of("camera-bento-hero").contains("24mm"),
+        "expected initial 1x (24mm) lens readout"
+    );
+    h.press("camera-bento-zoom-3");
+    assert!(
+        h.text_of("camera-bento-hero").contains("120mm"),
+        "expected 5x (120mm) lens readout after pressing 5x zoom button"
+    );
+    h.press("camera-bento-torch");
+    assert!(
+        h.text_of("camera-bento-hero").contains("Torch On"),
+        "expected Torch On after pressing torch button"
+    );
+}

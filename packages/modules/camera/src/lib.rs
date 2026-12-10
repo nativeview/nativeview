@@ -1,6 +1,6 @@
 //! Cross-platform camera module for **Native View Engine**.
 //!
-//! ![nativeview-camera overview](https://nativeview.org/assets/docs/module-camera.svg)
+//! ![nativeview-camera feature bento](https://nativeview.org/assets/docs/bento/camera.png)
 //!
 //! ## Capabilities
 //!

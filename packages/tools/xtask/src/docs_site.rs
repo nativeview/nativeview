@@ -41,6 +41,13 @@ pub(crate) enum DocsSiteAction {
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,
     },
+    /// Export `2x` Retina dark/light/OG bento PNGs via `nativeview-backend-skia`.
+    Bento {
+        #[arg(long, default_value = "dist/docs")]
+        out: PathBuf,
+        #[arg(long)]
+        module: Option<String>,
+    },
 }
 
 pub(crate) fn cmd_docs_site(action: DocsSiteAction) {
@@ -130,6 +137,22 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
                 Ok(())
             } else {
                 Err(format!("`nv docs dev` exited with {status}"))
+            }
+        }
+        DocsSiteAction::Bento { out, module } => {
+            let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG)?;
+            let mut cmd = Command::new(&bin);
+            cmd.arg("bento").arg("--out").arg(&out);
+            if let Some(m) = module {
+                cmd.arg("--module").arg(m);
+            }
+            let status = cmd
+                .status()
+                .map_err(|e| format!("failed to run '{}': {e}", bin.display()))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err(format!("`{DOCS_SITE_PKG} bento` exited with {status}"))
             }
         }
     }

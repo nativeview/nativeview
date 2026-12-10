@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod benchmarks;
+pub mod bento;
 pub mod host;
 pub mod landing;
 pub mod native_app;

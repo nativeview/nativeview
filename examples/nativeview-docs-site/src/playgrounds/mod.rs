@@ -100,6 +100,8 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         CrdtSimulatorDemo::new,
     );
 
+    crate::bento::register_bento_playgrounds(&mut reg);
+
     reg
 }
 

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_island::IslandTrigger;
-use nativeview_mdx::{Block, CodeHighlighter, is_safe_url};
+use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, is_safe_url};
 use nativeview_reactive::{provide_context, try_use_context};
 use nativeview_view::{AnyView, Prop};
 
@@ -157,6 +157,12 @@ pub trait MarkdownHost: 'static {
     fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
         None
     }
+
+    /// Optional renderer for host-defined block MDX components not handled natively by
+    /// `nativeview-markdown` (e.g. `<ModuleBento />`).
+    fn render_component(&self, _comp: &ComponentNode, _scope_key: &str) -> Option<AnyView> {
+        None
+    }
 }
 
 /// Cloneable ambient handle wrapping a [`MarkdownHost`] implementation, provided via
@@ -281,6 +287,12 @@ impl MarkdownHostContext {
     #[inline]
     pub fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
         self.inner.code_highlighter()
+    }
+
+    /// Optional host renderer for custom block MDX components.
+    #[inline]
+    pub fn render_component(&self, comp: &ComponentNode, scope_key: &str) -> Option<AnyView> {
+        self.inner.render_component(comp, scope_key)
     }
 }
 

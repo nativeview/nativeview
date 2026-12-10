@@ -9,11 +9,11 @@ use nativeview_markdown::{
     provide_markdown_host_context, MarkdownHost, MarkdownHostContext, ResolvedMarkdownImage,
     ResolvedMarkdownLink,
 };
-use nativeview_mdx::{Block, CodeHighlighter};
+use nativeview_mdx::{Block, CodeHighlighter, ComponentNode, PropValue};
 use nativeview_view::{component, AnyView, Prop, View};
 
 use crate::api_view::ApiInlineCodeLink;
-use crate::render::live_demo::LiveDemoView;
+use crate::render::live_demo::{LiveDemoView, ModuleBentoView};
 use crate::route::DocsRoute;
 use crate::shell::route_test_id_slug;
 use crate::state::{navigate_to_target, DocsState};
@@ -188,6 +188,24 @@ impl MarkdownHost for DocsMarkdownHost {
     fn code_highlighter(&self) -> Option<Arc<dyn CodeHighlighter>> {
         self.state
             .with_untracked(|st| st.config.code_highlighter.clone())
+    }
+
+    fn render_component(&self, comp: &ComponentNode, _scope_key: &str) -> Option<AnyView> {
+        match comp.name.as_str() {
+            "ModuleBento" => {
+                let id = match comp.prop("id") {
+                    Some(PropValue::String(s)) => s.clone(),
+                    _ => "module".to_owned(),
+                };
+                let hydrate = match comp.prop("hydrate") {
+                    Some(PropValue::String(s)) => IslandTrigger::parse(s),
+                    _ => None,
+                }
+                .unwrap_or(IslandTrigger::Visible);
+                Some(AnyView::new(ModuleBentoView::new(id, hydrate)))
+            }
+            _ => None,
+        }
     }
 }
 

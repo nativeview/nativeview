@@ -6,7 +6,7 @@ const DOCS_ASSET_PREFIX: &str = "https://nativeview.org/assets/docs/";
 
 /// Converts rustdoc markdown into GitHub / crates.io markdown:
 /// - Strips hidden `# ` lines inside Rust code fences and normalizes fence tags (`rust,no_run` → `rust`).
-/// - Expands themed `https://nativeview.org/assets/docs/<name>.svg` images into dark + light `<picture>` sets.
+/// - Expands themed `https://nativeview.org/assets/docs/<name>.{svg,png}` images into dark + light `<picture>` sets.
 /// - Rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/?search=<item>`
 ///   (or sibling crate / `doc.rust-lang.org` URLs for cross-crate and stdlib paths).
 ///
@@ -74,8 +74,8 @@ pub fn transform_rustdoc_to_markdown_with_publish(
     out.join("\n")
 }
 
-/// Expands a standalone `![Alt](https://nativeview.org/assets/docs/<base>.svg)` line into a
-/// GitHub/crates.io/VS Code-compatible dark + light `<picture>` image set.
+/// Expands a standalone `![Alt](https://nativeview.org/assets/docs/<base>.{svg,png})` line into
+/// a GitHub/crates.io/VS Code-compatible dark + light `<picture>` image set.
 fn expand_themed_docs_picture(trimmed: &str) -> Option<String> {
     let rest = trimmed.strip_prefix("![")?;
     let (alt, url_part) = rest.split_once("](")?;
@@ -84,21 +84,28 @@ fn expand_themed_docs_picture(trimmed: &str) -> Option<String> {
         return None;
     }
     let asset = url.strip_prefix(DOCS_ASSET_PREFIX)?;
-    let base = asset.strip_suffix(".svg")?;
+    let (base, ext) = if let Some(stem) = asset.strip_suffix(".svg") {
+        (stem, "svg")
+    } else if let Some(stem) = asset.strip_suffix(".png") {
+        (stem, "png")
+    } else {
+        return None;
+    };
     if base.is_empty()
         || base == "logo"
         || base == "favicon"
         || base.ends_with("-dark")
         || base.ends_with("-light")
+        || base.ends_with("-og")
     {
         return None;
     }
     let escaped_alt = escape_html_attr(alt);
     Some(format!(
         "<picture>\n  \
-         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{DOCS_ASSET_PREFIX}{base}-dark.svg\">\n  \
-         <source media=\"(prefers-color-scheme: light)\" srcset=\"{DOCS_ASSET_PREFIX}{base}-light.svg\">\n  \
-         <img alt=\"{escaped_alt}\" src=\"{DOCS_ASSET_PREFIX}{base}-light.svg\">\n\
+         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{DOCS_ASSET_PREFIX}{base}-dark.{ext}\">\n  \
+         <source media=\"(prefers-color-scheme: light)\" srcset=\"{DOCS_ASSET_PREFIX}{base}-light.{ext}\">\n  \
+         <img alt=\"{escaped_alt}\" src=\"{DOCS_ASSET_PREFIX}{base}-light.{ext}\">\n\
          </picture>"
     ))
 }
@@ -412,6 +419,16 @@ mod tests {
         assert!(md.contains("media=\"(prefers-color-scheme: dark)\" srcset=\"https://nativeview.org/assets/docs/module-gauge-dark.svg\""), "{md}");
         assert!(md.contains("media=\"(prefers-color-scheme: light)\" srcset=\"https://nativeview.org/assets/docs/module-gauge-light.svg\""), "{md}");
         assert!(md.contains("alt=\"Gauge &amp; &quot;Linear&quot;\""), "{md}");
+    }
+
+    #[test]
+    fn expands_themed_docs_png_bento_into_dark_and_light_picture() {
+        let doc = "![Camera bento](https://nativeview.org/assets/docs/bento/camera.png)";
+        let md = transform_rustdoc_to_markdown(doc, "nativeview-camera", "nativeview_camera", &HashMap::new());
+        assert!(md.contains("<picture>"), "{md}");
+        assert!(md.contains("media=\"(prefers-color-scheme: dark)\" srcset=\"https://nativeview.org/assets/docs/bento/camera-dark.png\""), "{md}");
+        assert!(md.contains("media=\"(prefers-color-scheme: light)\" srcset=\"https://nativeview.org/assets/docs/bento/camera-light.png\""), "{md}");
+        assert!(md.contains("src=\"https://nativeview.org/assets/docs/bento/camera-light.png\""), "{md}");
     }
 
     #[test]

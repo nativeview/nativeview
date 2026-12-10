@@ -12,9 +12,9 @@ Standalone opt-in capability module for **[Native View Engine](https://nativevie
 Cross-platform camera module for **Native View Engine**.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-camera-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-camera-light.svg">
-  <img alt="nativeview-camera overview" src="https://nativeview.org/assets/docs/module-camera-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/bento/camera-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/bento/camera-light.png">
+  <img alt="nativeview-camera feature bento" src="https://nativeview.org/assets/docs/bento/camera-light.png">
 </picture>
 
 ## Capabilities

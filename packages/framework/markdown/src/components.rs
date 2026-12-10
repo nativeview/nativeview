@@ -1,5 +1,5 @@
 //! Declarative MDX `<Component ... />` block and inline renderers (`Callout`, `Tabs`, `Steps`,
-//! `Cards`, `Card`, `LiveDemo`, `Badge`, `Kbd`, `ApiTable`, `CodeGroup`).
+//! `Cards`, `Card`, `LiveDemo`, `Badge`, `Kbd`, `ApiTable`, `CodeGroup`, and host-defined blocks).
 
 use nativeview_abi::FlexAlign;
 use nativeview_mdx::{
@@ -15,7 +15,7 @@ use crate::blocks::BlocksView;
 use crate::directives::{
     render_demo_block, CalloutView, CardsGridView, StepsView, TabsDirectiveView,
 };
-use crate::host::test_id_prefix;
+use crate::host::{test_id_prefix, try_use_markdown_host_context};
 use crate::html::html_semantic;
 
 const TAB: &str = "Tab";
@@ -237,6 +237,11 @@ pub fn ComponentBlockView(
         }
         "Badge" | "Kbd" => AnyView::new(InlineComponentView::new(comp)),
         _ => {
+            if let Some(view) =
+                try_use_markdown_host_context().and_then(|h| h.render_component(&comp, &scope_key))
+            {
+                return view;
+            }
             let tag_label = format!("<{}>", comp.name);
             AnyView::new(
                 Node::new()

@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use nativeview_docs::{PlaygroundRegistry, default_component_registry};
+use nativeview_docs::{
+    MODULE_BENTO_REGISTRY_PREFIX, PlaygroundRegistry, default_component_registry,
+};
 use nativeview_mdx::{
     Block, CompileOptions, CompiledPage, CompiledSite, DiagnosticSeverity, DirectiveBlock,
     DocsDiagnostic, Inline, PropValue, SiteSource, compile_site_with_validation,
@@ -168,6 +170,21 @@ fn walk_blocks_for_demos(
                         seen_ids,
                         out,
                     );
+                } else if comp.name == "ModuleBento"
+                    && let Some(PropValue::String(id)) = comp.prop("id")
+                {
+                    let key = format!("{MODULE_BENTO_REGISTRY_PREFIX}{id}");
+                    seen_ids.insert(key.clone());
+                    if playgrounds.get(&key).is_none() {
+                        out.push(DocsDiagnostic {
+                            file: file.to_owned(),
+                            line: comp.pos.line,
+                            column: comp.pos.column,
+                            message: format!(
+                                "Unknown ModuleBento id '{id}' (not registered under '{key}' in PlaygroundRegistry)"
+                            ),
+                        });
+                    }
                 }
                 walk_blocks_for_demos(&comp.children, file, playgrounds, seen_ids, out);
             }

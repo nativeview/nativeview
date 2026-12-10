@@ -8,6 +8,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod api_pages;
 #[cfg(not(target_arch = "wasm32"))]
+mod bento_export;
+#[cfg(not(target_arch = "wasm32"))]
 mod build;
 #[cfg(not(target_arch = "wasm32"))]
 mod check;
@@ -35,8 +37,14 @@ fn main() {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
 enum ParsedCommand {
-    Check { content: std::path::PathBuf },
+    Check {
+        content: std::path::PathBuf,
+    },
     Build(build::BuildOptions),
+    Bento {
+        out: std::path::PathBuf,
+        module: Option<String>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -150,8 +158,33 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
             }
             Ok(ParsedCommand::Build(opts))
         }
+        "bento" => {
+            let mut out = PathBuf::from("dist/docs");
+            let mut module = None;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].to_str() {
+                    Some("--out") => {
+                        i += 1;
+                        out = PathBuf::from(require_os_arg(args, i, "--out")?);
+                    }
+                    Some("--module") => {
+                        i += 1;
+                        module = Some(require_utf8_arg(args, i, "--module")?);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "unknown flag for `bento`: {}",
+                            args[i].to_string_lossy()
+                        ));
+                    }
+                }
+                i += 1;
+            }
+            Ok(ParsedCommand::Bento { out, module })
+        }
         other => Err(format!(
-            "unknown subcommand '{other}' (expected `check` or `build`)"
+            "unknown subcommand '{other}' (expected `check`, `build`, or `bento`)"
         )),
     }
 }
@@ -161,6 +194,13 @@ fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
     match parse_args(args)? {
         ParsedCommand::Check { content } => check::run_check(&content),
         ParsedCommand::Build(opts) => build::run_build(&opts).map(|_| ()),
+        ParsedCommand::Bento { out, module } => {
+            let pngs = bento_export::emit_bento_pngs(&out, module.as_deref())?;
+            for (name, bytes) in &pngs {
+                println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+            }
+            Ok(())
+        }
     }
 }
 

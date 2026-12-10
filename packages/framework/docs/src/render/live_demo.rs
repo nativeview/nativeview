@@ -219,3 +219,50 @@ pub fn LiveDemoView(
                 .children((header, Separator::new(), preview_panel, code_panel)),
         )
 }
+
+/// Prefix used in [`crate::PlaygroundRegistry`] for frameless `<ModuleBento id="..." />` showcases.
+pub const MODULE_BENTO_REGISTRY_PREFIX: &str = "bento-";
+
+/// Frameless interactive module bento showcase rendered for `<ModuleBento id="..." />`.
+///
+/// Looks up `bento-{id}` in [`crate::PlaygroundRegistry`] and wraps it in a
+/// [`nativeview_island::IslandRegion`] without the `Preview | Code` tab chrome so product bento
+/// grids render edge-to-edge inside module docs pages.
+#[component]
+pub fn ModuleBentoView(id: String, hydrate: IslandTrigger) -> impl View {
+    let state = try_use_docs_state();
+    let registry_key = format!("{MODULE_BENTO_REGISTRY_PREFIX}{id}");
+    let entry = state.and_then(|s| s.playground(&registry_key));
+    let label = entry
+        .as_ref()
+        .map(|e| e.meta.title.clone())
+        .unwrap_or_else(|| format!("{id} module showcase"));
+    let id_for_island = registry_key.clone();
+    let missing_id = id.clone();
+
+    let content = if let Some(ref registered) = entry {
+        (registered.render)()
+    } else {
+        let msg = format!(
+            "Module bento '{missing_id}' ('{registry_key}') is not registered in PlaygroundRegistry."
+        );
+        AnyView::new(Text(msg).style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .font_size(theme.typography.ui.size)
+                .color(theme.text.secondary)
+        }))
+    };
+
+    Node::new()
+        .test_id(format!("docs-module-bento-{id}"))
+        .aria(AriaProps::new().role(AriaRole::Region).label(label))
+        .with(table_value::<IslandRegionValue, _>(move || {
+            IslandRegionValue {
+                id: id_for_island.clone(),
+                trigger: hydrate,
+            }
+        }))
+        .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0).flex_col())
+        .child(content)
+}

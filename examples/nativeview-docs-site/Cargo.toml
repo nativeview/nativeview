@@ -43,6 +43,8 @@ nativeview-select-web = { workspace = true }
 nativeview-shortcuts-web = { workspace = true }
 nativeview-slider-web = { workspace = true }
 nativeview-stepper-web = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-svg-macros = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
 nativeview-time-picker-web = { workspace = true }
@@ -65,8 +67,12 @@ nativeview-system-env = { workspace = true }
 nativeview-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["virtual-list"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-canvas-skia = { workspace = true }
 nativeview-example-kitchen-sink-app = { workspace = true, features = ["web"], optional = true }
+nativeview-golden = { workspace = true }
 nativeview-studio-workspace-app = { workspace = true, features = ["web"], optional = true }
+nativeview-svg-skia = { workspace = true }
 serde_json = { workspace = true }
 
 [build-dependencies]

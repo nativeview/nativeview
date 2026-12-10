@@ -104,7 +104,8 @@ pub use render::{
     DocsMarkdownHost, DocsMarkdownHostProvider, HighlightedCodeView, InlineComponentView,
     InlineMathView, InlinesView, MarkdownCallbacks, MarkdownCopyCallback, MarkdownCustomBlockFn,
     MarkdownLinkCallback, MarkdownLinkContext, MarkdownLinkContextCallback, MarkdownView,
-    MathBlockView, StreamingMarkdownHandle, StreamingMarkdownView,
+    MathBlockView, ModuleBentoView, StreamingMarkdownHandle, StreamingMarkdownView,
+    MODULE_BENTO_REGISTRY_PREFIX,
 };
 pub use route::DocsRoute;
 pub use scroll_spy::{

@@ -271,6 +271,10 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     for (name, bytes) in &doc_svgs {
         println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
     }
+    let bento_pngs = crate::bento_export::emit_bento_pngs(&opts.out, None)?;
+    for (name, bytes) in &bento_pngs {
+        println!("  PNG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+    }
 
     let summary = BuildSummary {
         pages_emitted,
@@ -364,13 +368,14 @@ fn emit_ssr_page(
     let css_bytes = ssr_preview.base_css.len() + ssr_preview.style_css.len() + ssr.head.len();
 
     let canonical = canonical_url_for(site_url, public_route);
+    let og_image = module_bento_og_url(site_url, base_path, public_route);
     let doc_html = ssr.backend.render_ssr_document(
         ssr.surface.store(),
         &SsrDocumentOptions {
             title: title.to_string(),
             description: description.map(str::to_string),
             canonical_url: Some(canonical),
-            og_image: None,
+            og_image,
             lang: Some("en".to_string()),
             head_extra: Some(format!("{}{head_chrome}", ssr.head)),
             body_scripts: body_scripts.map(str::to_string),
@@ -387,6 +392,17 @@ fn emit_ssr_page(
     fs::write(&out_file, &doc_html)
         .map_err(|e| format!("failed to write {}: {e}", out_file.display()))?;
     Ok((doc_html.len(), css_bytes))
+}
+
+fn module_bento_og_url(site_url: &str, base_path: &str, public_route: &str) -> Option<String> {
+    let trimmed = public_route.trim_end_matches('/');
+    let rest = trimmed.strip_prefix("/docs/modules/")?;
+    let slug = rest.split('/').next()?;
+    let spec = nativeview_docs_site::bento::find_module_bento(slug)?;
+    Some(format!(
+        "{site_url}{base_path}/assets/docs/bento/{}-og.png",
+        spec.id
+    ))
 }
 
 fn print_build_summary(out: &Path, s: &BuildSummary) {
