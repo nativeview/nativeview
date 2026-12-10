@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs,
+    EventBatchBuf, EventFlags, FrameId, InteractionEvent, KeyEventInput, NV_POINTER_TYPE_MOUSE,
+    NodeId, PointerEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_markdown::{MARKDOWN_SHORTCUT_MODIFIER, MarkdownInput, TextSelection};
@@ -92,6 +93,28 @@ impl Harness {
                 key_code: 0,
             });
         });
+    }
+
+    /// A mouse pointer entering `test_id`.
+    pub(super) fn pointer_enter(&mut self, test_id: &str) {
+        let node = self.id(test_id);
+        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        batch.push_pointer(PointerEventInput {
+            surface: SurfaceId::ROOT,
+            node,
+            timestamp: TimestampUs::ZERO,
+            event: InteractionEvent::PointerEnter,
+            x: 2.0,
+            y: 2.0,
+            pointer_id: 1,
+            buttons: 0,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            primary: true,
+            flags: EventFlags::EMPTY,
+            norm: None,
+        });
+        self.surface.dispatch_events(batch.as_validated());
+        self.commit();
     }
 
     pub(super) fn press(&mut self, test_id: &str) {

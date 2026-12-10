@@ -197,7 +197,7 @@ recipe! {
             editor_pane: "flex flex-col flex-1 w-full min-w-0",
             preview_pane: "flex-1 w-full min-w-0 p-2.5 bg-surface",
             mentions_bar: "flex flex-col w-full gap-0.5 p-1 bg-popover border border-border rounded-sm",
-            mention_option: "flex flex-row items-center min-w-0 px-2 py-1 rounded-sm border border-transparent text-sm text-foreground cursor-pointer hover:bg-accent",
+            mention_option: "flex flex-row items-center min-w-0 px-2 py-1 rounded-sm border border-transparent text-sm text-foreground cursor-pointer",
             status_bar: "flex flex-row items-center justify-end w-full gap-3 px-2 py-1 bg-subtle text-xs text-muted-foreground",
         },
         variants: {

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use nativeview_hash::xxh64;
 use nativeview_reactive::{LocalSignal, Memo, create_effect};
 use nativeview_style::StyleSpec;
+use nativeview_abi::InteractionEvent;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction};
 use nativeview_text_input::TextSelection;
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, table_fn};
@@ -216,6 +217,18 @@ impl Mentions {
         true
     }
 
+    /// Makes `index` of the open list `m` the active option: the pointer and the arrow keys
+    /// move one highlight (and `aria-activedescendant`), never two.
+    fn set_active(&self, m: &MentionMatch, index: usize) {
+        if m.active != index {
+            self.nav.set(MentionNav {
+                key: Some(m.key),
+                index,
+                dismissed: false,
+            });
+        }
+    }
+
     fn pick(state: EditorState, m: &MentionMatch, handle: &str) {
         let edit = state
             .text
@@ -252,6 +265,7 @@ pub(crate) fn mention_listbox(
                 .map(|(i, handle)| {
                     let active = i == m.active;
                     let (m_row, handle_row) = (Rc::clone(&m), handle.clone());
+                    let (m_hover, mentions_hover) = (Rc::clone(&m), mentions.clone());
                     let option_class = option_class.clone();
                     AnyView::new(
                         Node::new()
@@ -269,6 +283,9 @@ pub(crate) fn mention_listbox(
                                 tx.edit::<Interaction>(n).keep_focus_on_press(true);
                             }))
                             .class(move || option_class(active))
+                            .on_pointer(InteractionEvent::PointerEnter, move |_| {
+                                mentions_hover.set_active(&m_hover, i);
+                            })
                             .on_press(move |_| Mentions::pick(state, &m_row, &handle_row))
                             .child(Text(format!("@{handle}"))),
                     )

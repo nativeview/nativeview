@@ -10,6 +10,7 @@ use nativeview_abi::{EventFlags, SurfaceId};
 use nativeview_markdown::{MarkdownCallbacks, MarkdownInput, MarkdownInputMode};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::AriaTriState;
 use nativeview_text_input::TextInputEventBufExt;
 
 use super::harness::{Harness, Log, editor, last};
@@ -320,4 +321,23 @@ fn preview_checkboxes_toggle_their_own_source_line_on_every_gfm_form() {
     assert!(h.store().get_by_test_id("md-task-checkbox-7").is_err());
     assert_eq!(h.row().0, expected);
     assert!(expected.contains("    - [ ] code") && expected.contains("> - [ ] fake"));
+}
+
+#[test]
+fn hovering_a_mention_option_makes_it_the_single_active_option() {
+    let log = Log::default();
+    let l = Rc::clone(&log);
+    let mut h = Harness::new(move || mention_editor(&l));
+    h.type_text("@", caret(1));
+    let selected = |h: &Harness, handle: &str| h.a11y(&format!("ed-mention-{handle}")).selected();
+    assert_eq!(selected(&h, "alice"), Some(AriaTriState::True));
+    // The pointer moves the one highlight (no separate hover fill next to the keyboard one).
+    h.pointer_enter("ed-mention-carol");
+    assert_eq!(selected(&h, "alice"), Some(AriaTriState::False));
+    assert_eq!(selected(&h, "carol"), Some(AriaTriState::True));
+    // Keyboard navigation continues from the hovered option, and Enter completes it.
+    h.key("ArrowUp", PLAIN);
+    assert_eq!(selected(&h, "bob"), Some(AriaTriState::True));
+    h.key("Enter", PLAIN);
+    assert_eq!(last(&log), "@bob ");
 }
