@@ -127,12 +127,24 @@ export function validateGestureEvent(
   const word = (i: number): number => evView.getUint32(base + EV.payload + 4 * i, true);
   const f32 = (i: number): number => f32FromBits(word(i));
   if (tableLo === NV_TABLE_GESTURE.lo && tableHi === NV_TABLE_GESTURE.hi) {
-    const bytesOk = eventId === NV_GESTURE_EVENT.CUSTOM ? (flags & GESTURE_FRAMING_MASK) === 0
-      : eventId === NV_GESTURE_EVENT.PAN ? len === 0 || panExtValid(arena, off, len)
-        : len === 0;
+    const finite = (from: number, to: number): boolean => {
+      for (let i = from; i < to; i++) if (!Number.isFinite(f32(i))) return false;
+      return true;
+    };
+    const phaseWord = (i: number): boolean => word(i) <= NV_GESTURE_PHASE.CANCELLED;
+    let kindOk: boolean;
+    switch (eventId) {
+      case NV_GESTURE_EVENT.TAP: case NV_GESTURE_EVENT.LONG_PRESS: kindOk = word(5) === 0 && len === 0; break;
+      case NV_GESTURE_EVENT.PAN: kindOk = finite(3, 5) && (len === 0 || panExtValid(arena, off, len)); break;
+      case NV_GESTURE_EVENT.SWIPE: kindOk = finite(4, 6) && len === 0; break;
+      case NV_GESTURE_EVENT.PINCH: case NV_GESTURE_EVENT.ROTATE: kindOk = finite(3, 6) && len === 0; break;
+      case NV_GESTURE_EVENT.STATE_CHANGE: kindOk = phaseWord(3) && phaseWord(4) && len === 0; break;
+      case NV_GESTURE_EVENT.CUSTOM: kindOk = true; break;
+      default: kindOk = false;
+    }
     const phase = (word(0) >>> NV_GESTURE_PHASE_SHIFT) & 0xff;
-    if (eventId > NV_GESTURE_EVENT.CUSTOM || phase > NV_GESTURE_PHASE.CANCELLED || !Number.isFinite(f32(1))
-      || !Number.isFinite(f32(2)) || (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0 || !bytesOk) {
+    if (!kindOk || phase > NV_GESTURE_PHASE.CANCELLED || !finite(1, 3)
+      || (flags & (GESTURE_FRAMING_MASK | NV_EVENT_FLAG_RAW_POINTER)) !== 0) {
       throw new EventError('invalidGesture', `event ${index} malformed nv.gesture event`);
     }
     return;

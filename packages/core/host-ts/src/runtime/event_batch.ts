@@ -499,7 +499,7 @@ export class EventBatchBuilder {
     // Checked after rounding to `f32`, the width ingress sees (`1e39` is infinite there, `1e-50` zero).
     const [fx, fy, fd] = [Math.fround(x), Math.fround(y), Math.fround(delta)];
     if (!isTrackpadKind(event) || !Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(fd)
-      || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !(phase >= 0 && phase <= NV_TRACKPAD_PHASE.CANCELLED)) {
+      || (event === NV_INTERACTION_EVENT.MAGNIFY && !(fd > 0)) || !isIntIn(phase, 0, NV_TRACKPAD_PHASE.CANCELLED)) {
       return false;
     }
     const f = ((flags & NV_EVENT_FLAG_MOD_MASK) | NV_EVENT_FLAG_RAW_POINTER) >>> 0;

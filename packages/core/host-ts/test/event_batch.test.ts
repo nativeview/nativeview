@@ -500,6 +500,8 @@ test('raw trackpad samples round-trip and ingress parity with Rust', () => {
     ['f32-infinite y', b.pushRotateRaw(1, ts, 0, 1e39, 0.1, NV_TRACKPAD_PHASE.BEGAN)],
     ['infinite delta', b.pushRotateRaw(1, ts, 0, 0, Number.POSITIVE_INFINITY, NV_TRACKPAD_PHASE.BEGAN)],
     ['phase 4', b.pushRotateRaw(1, ts, 0, 0, 0.1, 4 as never)],
+    ['fractional phase', b.pushRotateRaw(1, ts, 0, 0, 0.1, 1.5 as never)],
+    ['negative phase', b.pushRotateRaw(1, ts, 0, 0, 0.1, -1 as never)],
     ['wheel kind', b.pushTrackpadRaw(1, ts, NV_INTERACTION_EVENT.WHEEL, 0, 0, 1, NV_TRACKPAD_PHASE.BEGAN)],
   ] as const) {
     assert.equal(pushed, false, what);
@@ -553,4 +555,29 @@ test('raw trackpad samples round-trip and ingress parity with Rust', () => {
     [NV_GESTURE_PHASE.ACTIVE << NV_GESTURE_PHASE_SHIFT, 0, 0, 0, 0, 0], pan)).length, 1);
   assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_GESTURE, NV_GESTURE_EVENT.CUSTOM, 3, 0, [0, 0, 0, 0, 0, 0], new Uint8Array(3))).length, 1);
   assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_INTERACTION, MAG, 5, 0, [0, 0, one, 1, 0, 0])).length, 1, 'targeted sample');
+
+  // Framing flags are refused on every gesture kind, not only `Custom`.
+  const active = NV_GESTURE_PHASE.ACTIVE << NV_GESTURE_PHASE_SHIFT;
+  for (const kind of Object.values(NV_GESTURE_EVENT)) {
+    assert.equal(EventBatchReader.decodeWire(wire(NV_TABLE_GESTURE, kind, 3, NV_EVENT_FLAG_MOD_ALT, [active, 0, 0, 0, 0, 0])).length, 1, `kind ${kind}`);
+    for (const f of [NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES]) {
+      rejects(wire(NV_TABLE_GESTURE, kind, 3, f, [active, 0, 0, 0, 0, 0]), 'invalidGesture');
+    }
+  }
+  // Per-kind payload words (Rust `validate_emitted`).
+  const nan = bits(Number.NaN), inf = bits(Number.NEGATIVE_INFINITY);
+  const G = NV_GESTURE_EVENT;
+  for (const [kind, w, ok] of [
+    [G.TAP, [2, 1, 0], true], [G.TAP, [2, 1, 5], false],
+    [G.LONG_PRESS, [500, 1, 0], true], [G.LONG_PRESS, [500, 1, 1], false],
+    [G.PAN, [one, one, 3], true], [G.PAN, [nan, one, 0], false], [G.PAN, [one, inf, 0], false],
+    [G.SWIPE, [nan, one, one], true], [G.SWIPE, [0, inf, one], false], [G.SWIPE, [0, one, nan], false],
+    [G.PINCH, [one, one, one], true], [G.PINCH, [one, one, nan], false], [G.ROTATE, [inf, one, one], false],
+    [G.STATE_CHANGE, [1, 2, 9], true], [G.STATE_CHANGE, [7, 2, 0], false], [G.STATE_CHANGE, [1, 2 | 1 << 8, 0], false],
+    [G.CUSTOM, [nan, inf, 0xffff_ffff], true],
+  ] as const) {
+    const bytes = wire(NV_TABLE_GESTURE, kind, 3, 0, [active, 0, 0, ...w]);
+    if (ok) assert.equal(EventBatchReader.decodeWire(bytes).length, 1, `kind ${kind} ${w}`);
+    else rejects(bytes, 'invalidGesture');
+  }
 });

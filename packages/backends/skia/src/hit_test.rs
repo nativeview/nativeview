@@ -143,6 +143,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.interaction_tracker().captured_node()
     }
 
+    /// Brings the backend up to a pointer-stage resolution: scrolled containers re-sync their
+    /// painted offsets, pseudo-state changes reach the frame hooks.
+    fn settle_resolution(&mut self, store: &NodeStore, r: &PointerResolution) {
+        if r.scrolled {
+            self.sync_scroll_physics_nodes(store, false);
+        }
+        if r.changed {
+            let _ = self.apply_interaction_change(store, r.relayout);
+        }
+    }
+
     fn apply_interaction_change(&mut self, store: &NodeStore, relayout: bool) -> bool {
         let dirty_len = self.layout_tree.interaction_tracker().last_dirty().len();
         if dirty_len == 0 {
@@ -188,8 +199,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let probe = PointerProbe::new(self.layout_tree.scene(), store, ev, &*self, out)?;
         let fh = &self.frame_hooks;
         let r = self.layout_tree.scene_mut().apply_pointer_with_overrides(store, ev, &probe, EventSet::EMPTY, |id, b| fh.resolve_transform(id, b), |_, b| b, out);
-        if r.scrolled { self.sync_scroll_physics_nodes(store, false); }
-        if r.changed { let _ = self.apply_interaction_change(store, r.relayout); }
+        self.settle_resolution(store, &r);
         Some(r)
     }
 
@@ -204,8 +214,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> Option<PointerResolution> {
         let probe = TrackpadProbe::new(self.layout_tree.scene(), store, ev, &*self)?;
         let r = self.layout_tree.scene_mut().apply_trackpad(store, ev, &probe, EventSet::EMPTY, out);
-        if r.scrolled { self.sync_scroll_physics_nodes(store, false); }
-        if r.changed { let _ = self.apply_interaction_change(store, r.relayout); }
+        self.settle_resolution(store, &r);
         Some(r)
     }
 
@@ -262,9 +271,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let r = self.layout_tree.scene_mut().take_over_pointer(store, key, surface, timestamp, out);
-        if r.changed {
-            let _ = self.apply_interaction_change(store, r.relayout);
-        }
+        self.settle_resolution(store, &r);
         r
     }
 
@@ -278,9 +285,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let r = self.layout_tree.scene_mut().tick_gestures(store, surface, now_ms, out);
-        if r.changed {
-            let _ = self.apply_interaction_change(store, r.relayout);
-        }
+        self.settle_resolution(store, &r);
         r
     }
 

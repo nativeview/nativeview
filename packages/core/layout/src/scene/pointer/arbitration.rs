@@ -1,7 +1,8 @@
 //! Arbitration between an installed [`GestureEngine`] and the core gesture arenas (see the
-//! `engine` module docs): the engine sees every raw sample first, its cancel requests apply
-//! before the core resolves the sample (and again to the arena a `Down` opens), its takeovers
-//! after; core takeovers are reported back to it.
+//! `engine` module docs): the engine sees every raw sample first and its requests apply before
+//! the core resolves the sample, so an engine takeover on a `Move` or `Up` beats the core's own
+//! slop and release. Only a `Down`'s requests for the contact it opens wait until the core has
+//! opened its slot and arena. Core takeovers are reported back to the engine.
 
 use core::cell::Cell;
 
@@ -67,8 +68,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Feeds raw pointer sample `ev` (probed as `p`) to the installed engine and applies its
-    /// cancel requests before the core resolves the sample. A press the top-layer modal barrier
-    /// swallows never reaches the engine.
+    /// requests before the core resolves the sample. Returns the requests a `Down` leaves for
+    /// [`Self::finish_engine_requests`]. A contact the top-layer modal barrier blocked never
+    /// reaches the engine.
     pub(super) fn engine_on_pointer(
         &mut self,
         store: &NodeStore,
@@ -78,11 +80,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         r: &mut PointerResolution,
     ) -> Option<EngineRequests> {
         let engine = self.gesture_engine.as_mut()?;
-        if p.press.is_some_and(|t| t.modal_barrier) {
+        let pointers = self.interaction.pointers();
+        let slot = pointers.get(p.key);
+        let barred = if p.phase == InteractionEvent::PointerDown {
+            p.press.is_some_and(|t| t.modal_barrier)
+        } else {
+            slot.is_some_and(|s| s.blocked && !s.consumed)
+        };
+        if barred {
             return None;
         }
-        let pointers = self.interaction.pointers();
-        let primary = pointers.get(p.key).map_or_else(|| pointers.would_be_primary(p.key), |s| s.primary);
+        let primary = slot.map_or_else(|| pointers.would_be_primary(p.key), |s| s.primary);
         let sample = PointerSample::from_event(ev, primary)?;
         let mut cx = GestureEngineCx::new(store, ev.surface(), self.gesture, &self.gestures);
         cx.hit = p.hit;
@@ -92,12 +100,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if requests.is_empty() {
             return None;
         }
-        self.apply_engine_cancels(store, p.timestamp, &requests, r);
-        Some(requests)
+        let opening = (p.phase == InteractionEvent::PointerDown).then_some(p.key);
+        self.apply_engine_cancels(store, ev.surface(), p.timestamp, &requests, out, r);
+        self.apply_engine_take_overs(store, ev.surface(), &requests, |k| Some(k) != opening, out, r);
+        opening.map(|_| requests)
     }
 
-    /// The engine requests left after the core resolved the sample: the cancels again (a `Down`
-    /// opened its arena meanwhile), then the takeovers.
+    /// The requests of a `Down` once the core opened its slot and arena: the cancels again (they
+    /// reach the new arena), then the takeover of the new contact.
     pub(super) fn finish_engine_requests(
         &mut self,
         store: &NodeStore,
@@ -107,13 +117,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
     ) {
-        let Some(requests) = requests else {
-            return;
-        };
-        if p.phase == InteractionEvent::PointerDown {
-            self.apply_engine_cancels(store, p.timestamp, &requests, r);
+        if let Some(requests) = requests {
+            self.apply_engine_cancels(store, surface, p.timestamp, &requests, out, r);
+            self.apply_engine_take_overs(store, surface, &requests, |k| k == p.key, out, r);
         }
-        self.apply_engine_take_overs(store, surface, &requests, out, r);
     }
 
     /// Runs the installed engine's due deadlines on the frame clock and applies its requests.
@@ -145,8 +152,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         r: &mut PointerResolution,
     ) {
         if !requests.is_empty() {
-            self.apply_engine_cancels(store, ts, requests, r);
-            self.apply_engine_take_overs(store, surface, requests, out, r);
+            self.apply_engine_cancels(store, surface, ts, requests, out, r);
+            self.apply_engine_take_overs(store, surface, requests, |_| true, out, r);
         }
     }
 
@@ -164,7 +171,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Scroll drags yield (pending ones reject, running ones end without momentum) and the named
     /// pointers' pending long-press menus reject.
-    fn apply_engine_cancels(&mut self, store: &NodeStore, ts: TimestampUs, req: &EngineRequests, r: &mut PointerResolution) {
+    fn apply_engine_cancels(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        ts: TimestampUs,
+        req: &EngineRequests,
+        out: &mut EventBatchBuf,
+        r: &mut PointerResolution,
+    ) {
         let mut ended_scroll = false;
         let (keys, n) = self.gestures.keys();
         for &key in &keys[..n] {
@@ -188,30 +203,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         if ended_scroll {
-            let end = ScrollGestureEnd { cancelled: true, release_velocity: None };
-            let o = self.end_scroll_gesture(store, ts.0 / 1_000, end);
-            r.scrolled |= o.any_visual_changed;
-            r.animating = o.active_physics;
+            self.end_cancelled_scroll(store, surface, ts, out, r);
         }
     }
 
-    /// The engine owns the requested pointers: their core arenas drop (a running scroll drag
-    /// ends without momentum) and the app gets `pointercancel`.
+    /// The engine owns the requested pointers `take` selects: their core arenas drop (a running
+    /// scroll drag ends without momentum) and the app gets `pointercancel`, then the core swallows
+    /// their samples until they end.
     fn apply_engine_take_overs(
         &mut self,
         store: &NodeStore,
         surface: SurfaceId,
         req: &EngineRequests,
+        take: impl Fn(PointerKey) -> bool,
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
     ) {
         let truncated = Cell::new(false);
-        for &(key, timestamp) in req.take_overs() {
+        for &(key, timestamp) in req.take_overs().iter().filter(|(k, _)| take(*k)) {
             if self.gestures.end(key).is_some_and(|a| a.scrolling()) {
-                let end = ScrollGestureEnd { cancelled: true, release_velocity: None };
-                let o = self.end_scroll_gesture(store, timestamp.0 / 1_000, end);
-                r.scrolled |= o.any_visual_changed;
-                r.animating = o.active_physics;
+                self.end_cancelled_scroll(store, surface, timestamp, out, r);
             }
             let Some(s) = self.interaction.pointers().get(key).copied() else {
                 continue;
@@ -223,6 +234,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let _ = self.cancel_for_takeover(store, &em, out, r, TakenBy::Engine);
         }
         r.truncated |= truncated.get();
+    }
+
+    /// Ends the running scroll drag without momentum (its arena already dropped), reporting the
+    /// containers whose clamped offset it moved.
+    pub(super) fn end_cancelled_scroll(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        ts: TimestampUs,
+        out: &mut EventBatchBuf,
+        r: &mut PointerResolution,
+    ) {
+        let end = ScrollGestureEnd { cancelled: true, release_velocity: None };
+        let o = self.end_scroll_gesture(store, ts.0 / 1_000, end);
+        r.scrolled |= o.any_visual_changed;
+        r.animating |= o.active_physics;
+        self.push_scroll_events(store, surface, ts, self.last_scroll_chain_clamped_changed(), out);
     }
 
     /// The core half of [`Self::apply_pointer_with_overrides`]: a pointer a core gesture took

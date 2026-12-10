@@ -50,6 +50,10 @@ pub trait GestureEngine: Send {
     /// The core took pointer `key` over: `Some(ScrollDrag | ContextMenu)` won the core arena, or
     /// `None` for a host gesture (drag and drop). The engine cancels what that pointer drives.
     fn on_core_takeover(&mut self, key: PointerKey, by: Option<CoreRecognizer>);
+    /// The scene dropped every pointer, arena and deadline
+    /// ([`LaidOutScene::reset`](crate::LaidOutScene::reset)): forget every tracked contact and
+    /// pending deadline without emitting events (nobody is listening to the old tree).
+    fn reset(&mut self);
 }
 
 /// What an installed engine sees of one pointer's core arena.

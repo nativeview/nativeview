@@ -16,7 +16,8 @@ use nativeview_layout::{LaidOutScene, PointerResolution, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::tables::{
-    core_realization_order, Interaction, Layout, PointerCaptureMode, Position, Scroll, ScrollAxes, TouchAction,
+    core_realization_order, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, PointerCaptureMode,
+    Position, Scroll, ScrollAxes, TouchAction,
 };
 
 use InteractionEvent::{
@@ -154,6 +155,21 @@ impl Fx {
 
     pub(super) fn offset(&self, id: NodeId) -> (f32, f32) {
         self.scene.scroll_offset(id)
+    }
+
+    /// Opens a modal at (600, 400) 100×100 (over empty space): every other node becomes inert.
+    pub(super) fn open_modal(&mut self) -> NodeId {
+        let mut changes = ChangeSet::default();
+        let mut tx = self.store.tx();
+        let modal = boxed(&mut tx, 600.0, 400.0, 100.0, 100.0);
+        tx.edit::<Layout>(modal).display(Display::Flex);
+        tx.edit::<Interaction>(modal).listeners(listeners());
+        tx.edit::<Overlay>(modal).layer(OverlayLayer::Modal).options(OverlayFlags::OPEN);
+        tx.set_children(NodeId::ROOT, &[self.list, self.outside, modal]);
+        tx.commit_into(&mut changes);
+        self.scene.commit_frame(&self.store, &changes);
+        assert_eq!(self.scene.topmost_modal(), Some(modal));
+        modal
     }
 
     pub(super) fn active(&self, id: NodeId) -> bool {

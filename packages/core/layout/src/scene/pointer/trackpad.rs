@@ -1,7 +1,8 @@
 //! The trackpad stage: an untargeted OS `Magnify` / `Rotate` sample (`RAW_POINTER`, see
 //! `nativeview_abi::EventBatchBuf::push_magnify_raw`) is hit-tested at its focal point, fed to
 //! the installed gesture engine, and delivered to the hit as a targeted interaction event when it
-//! or an ancestor listens. A sample outside the topmost modal reaches nothing. Like pointer
+//! or an ancestor listens. A sample outside the topmost modal reaches nothing, not even the
+//! engine ([`PointerOutcomeFlags::MODAL_BARRIER`]). Like pointer
 //! resolution it is split into a read-only [`TrackpadProbe`] and the mutating
 //! [`LaidOutScene::apply_trackpad`]; zero heap allocations.
 
@@ -22,6 +23,8 @@ pub struct TrackpadProbe {
     pub hit: Option<NodeId>,
     /// The deepest painted node under the focal point (`None` behind a modal).
     pub painted: Option<NodeId>,
+    /// The focal point lies outside the topmost modal: the sample reaches nothing.
+    pub modal_barrier: bool,
 }
 
 impl TrackpadProbe {
@@ -40,9 +43,9 @@ impl TrackpadProbe {
         if scene.topmost_modal().is_some()
             && scene.top_layer_press_at(store, painted, |ro| hit.overlay_contains(store, ro, x, y)).modal_barrier
         {
-            return Some(Self::default());
+            return Some(Self { modal_barrier: true, ..Self::default() });
         }
-        Some(Self { hit: hit.hit_interaction(store, x, y), painted })
+        Some(Self { hit: hit.hit_interaction(store, x, y), painted, modal_barrier: false })
     }
 }
 
@@ -76,7 +79,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Applies probed raw trackpad sample `ev`: the installed engine sees it (and may arbitrate),
-    /// then the hit receives the targeted event when it or an ancestor listens.
+    /// then the hit receives the targeted event when it or an ancestor listens. A sample the
+    /// modal barrier blocked does neither.
     pub fn apply_trackpad(
         &mut self,
         store: &NodeStore,
@@ -86,6 +90,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let mut r = PointerResolution { painted: probe.painted, ..PointerResolution::default() };
+        if probe.modal_barrier {
+            r.outcome = PointerOutcomeFlags::MODAL_BARRIER;
+            return r;
+        }
         if let Some(engine) = self.gesture_engine.as_mut()
             && let Some(sample) = TrackpadSample::from_event(ev)
         {

@@ -207,21 +207,23 @@ pub(super) fn validate_gesture_event(index: usize, ev: &NvEvent, slice: &[u8]) -
 }
 
 fn validate_emitted(index: usize, ev: &NvEvent, slice: &[u8]) -> Result<(), EventValidationError> {
-    let kind = GestureEventKind::from_event_id(ev.event);
-    let phase = NvGesturePhase::try_from_u8((ev.payload[0] >> NV_GESTURE_PHASE_SHIFT) as u8);
-    let bytes_ok = match kind {
-        Some(GestureEventKind::Custom) => ev.flags.0 & FRAMING == 0,
+    let finite = |words: core::ops::Range<usize>| words.into_iter().all(|i| ev.payload_f32(i).is_finite());
+    let phase_word = |i: usize| ev.payload[i] >> 8 == 0 && NvGesturePhase::try_from_u8(ev.payload[i] as u8).is_some();
+    let kind_ok = match GestureEventKind::from_event_id(ev.event) {
+        None => false,
+        Some(GestureEventKind::Tap | GestureEventKind::LongPress) => ev.payload[5] == 0 && slice.is_empty(),
         Some(GestureEventKind::Pan) => {
-            slice.is_empty() || NvPanExt::from_le_bytes(slice).is_some_and(|p| p.is_valid())
+            finite(3..5) && (slice.is_empty() || NvPanExt::from_le_bytes(slice).is_some_and(|p| p.is_valid()))
         }
-        _ => slice.is_empty(),
+        Some(GestureEventKind::Swipe) => finite(4..6) && slice.is_empty(),
+        Some(GestureEventKind::Pinch | GestureEventKind::Rotate) => finite(3..6) && slice.is_empty(),
+        Some(GestureEventKind::StateChange) => phase_word(3) && phase_word(4) && slice.is_empty(),
+        Some(GestureEventKind::Custom) => true,
     };
-    let ok = kind.is_some()
-        && phase.is_some()
-        && ev.payload_f32(1).is_finite()
-        && ev.payload_f32(2).is_finite()
-        && !ev.flags.contains(EventFlags::RAW_POINTER)
-        && bytes_ok;
+    let ok = kind_ok
+        && NvGesturePhase::try_from_u8((ev.payload[0] >> NV_GESTURE_PHASE_SHIFT) as u8).is_some()
+        && finite(1..3)
+        && ev.flags.0 & (FRAMING | EventFlags::RAW_POINTER.0) == 0;
     if ok { Ok(()) } else { Err(EventValidationError::InvalidGesture { index }) }
 }
 
@@ -372,8 +374,11 @@ impl EventBatchBuf {
         target: NodeId,
         extra: EventFlags,
     ) -> Result<(), EventValidationError> {
+        if !raw.is_raw_trackpad() {
+            return Err(EventValidationError::InvalidTrackpad { index: self.len() });
+        }
         let r = raw.raw();
-        let flags = EventFlags((r.flags.0 & !EventFlags::RAW_POINTER.0) | (extra.0 & !FRAMING));
+        let flags = EventFlags((r.flags.0 | extra.0) & !(FRAMING | EventFlags::RAW_POINTER.0));
         let ev = NvEvent::new(NV_TABLE_INTERACTION, raw.surface(), target, r.timestamp, r.event)
             .with_payload(r.payload)
             .with_flags(flags);
@@ -383,6 +388,22 @@ impl EventBatchBuf {
     /// Pushes one recognized gesture event, with an [`NvPanExt`] record in `bytes` when `pan` is
     /// set (`Pan` events only).
     pub fn try_push_gesture(&mut self, input: GestureEventInput, pan: Option<NvPanExt>) -> Result<(), EventValidationError> {
+        match pan {
+            Some(p) => self.push_gesture_bytes(input, &p.to_le_bytes()),
+            None => self.push_gesture_bytes(input, &[]),
+        }
+    }
+
+    /// Pushes one `Custom` recognizer event carrying `bytes` (`input.kind` must be
+    /// [`GestureEventKind::Custom`]).
+    pub fn try_push_gesture_custom(&mut self, input: GestureEventInput, bytes: &[u8]) -> Result<(), EventValidationError> {
+        if input.kind != GestureEventKind::Custom {
+            return Err(EventValidationError::InvalidGesture { index: self.len() });
+        }
+        self.push_gesture_bytes(input, bytes)
+    }
+
+    fn push_gesture_bytes(&mut self, input: GestureEventInput, bytes: &[u8]) -> Result<(), EventValidationError> {
         let [w3, w4, w5] = input.words;
         let ev = NvEvent::new(NV_TABLE_GESTURE, input.surface, input.node, input.timestamp, input.kind.event_id())
             .with_payload([
@@ -394,9 +415,6 @@ impl EventBatchBuf {
                 w5,
             ])
             .with_flags(EventFlags(input.flags.0 & EventFlags::MOD_MASK.0));
-        match pan {
-            Some(p) => self.try_push_raw(ev, &p.to_le_bytes()),
-            None => self.try_push_raw(ev, &[]),
-        }
+        self.try_push_raw(ev, bytes)
     }
 }

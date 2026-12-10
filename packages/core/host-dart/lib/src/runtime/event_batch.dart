@@ -183,6 +183,8 @@ final class EventBatch {
             p1 = f32ToBits(e.y);
             p2 = f32ToBits(e.delta);
             p3 = e.trackpadPhase?.code ?? 0;
+            // Trackpad samples carry no norm or extension record (Rust `validate_gesture_event`).
+            flags &= ~(nvEventFlagTargetLocalNorm | nvEventFlagPointerExt);
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:

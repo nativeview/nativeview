@@ -142,6 +142,24 @@ fn resolved_trackpad_targets_the_node_and_drops_raw_flag() {
     assert_eq!(got.trackpad_rotation_delta(), Some(0.75));
     assert_eq!(got.trackpad_phase(), Some(NvTrackpadPhase::Changed));
     assert_eq!(got.flags().0 & EventFlags::UTF8_BYTES.0, 0, "framing bits never leak into a resolved sample");
+    out.try_push_resolved_trackpad(&ev, target, EventFlags::RAW_POINTER.union(EventFlags::TARGET_LOCAL_NORM)).expect("masked");
+    let masked = out.as_validated().get(1).expect("masked");
+    assert!(!masked.is_raw_pointer() && masked.flags().0 & EventFlags::TARGET_LOCAL_NORM.0 == 0);
+}
+
+#[test]
+fn resolved_trackpad_refuses_a_non_trackpad_source() {
+    let mut src = EventBatchBuf::new();
+    src.push_pointer(super::PointerEventInput::at(S, NodeId::new(4, 1), TimestampUs(1), InteractionEvent::PointerDown, 0.0, 0.0));
+    let mut magnify = EventBatchBuf::new();
+    magnify.push_magnify_raw(raw(1.5, NvTrackpadPhase::Began));
+    let mut resolved = EventBatchBuf::new();
+    resolved.try_push_resolved_trackpad(&magnify.as_validated().get(0).expect("raw"), NodeId::new(4, 1), EventFlags::EMPTY).expect("resolved");
+    let mut out = EventBatchBuf::new();
+    for ev in [src.as_validated().get(0).expect("down"), resolved.as_validated().get(0).expect("targeted")] {
+        assert_eq!(out.try_push_resolved_trackpad(&ev, NodeId::new(4, 1), EventFlags::EMPTY), Err(EventValidationError::InvalidTrackpad { index: 0 }));
+    }
+    assert!(out.is_empty());
 }
 
 fn gesture(kind: GestureEventKind, phase: NvGesturePhase) -> GestureEventInput {
@@ -155,7 +173,7 @@ fn gesture(kind: GestureEventKind, phase: NvGesturePhase) -> GestureEventInput {
         pointer_count: 2,
         x: 1.0,
         y: 2.0,
-        words: [7, 8, 9],
+        words: [7, 8, 0],
         flags: EventFlags::MOD_ALT.union(EventFlags::RAW_POINTER),
     }
 }
@@ -174,7 +192,7 @@ fn gesture_events_pack_slot_phase_and_pointer_count() {
     assert_eq!((p.gesture_slot(), p.gesture_phase(), p.gesture_pointer_count()), (Some(3), Some(NvGesturePhase::Update), Some(2)));
     assert_eq!(p.pan_ext(), Some(pan));
     assert_eq!((p.payload_f32(1), p.payload_f32(2)), (1.0, 2.0));
-    assert_eq!(&p.payload()[3..], &[7, 8, 9]);
+    assert_eq!(&p.payload()[3..], &[7, 8, 0]);
     assert!(p.alt() && !p.is_raw_pointer(), "only modifiers are kept");
     let t = v.get(1).expect("tap");
     assert_eq!((t.gesture_event(), t.pan_ext()), (Some(GestureEventKind::Tap), None));
@@ -209,6 +227,76 @@ fn gesture_ingress_rejects_unknown_kinds_phases_and_stray_bytes() {
     nan.payload[2] = f32::NAN.to_bits();
     assert_eq!(validate_one(nan, &[]), BAD_GESTURE);
     assert_eq!(validate_one(ok.with_flags(EventFlags::RAW_POINTER), &[]), Err(EventValidationError::InvalidPointer { index: 0 }));
+}
+
+#[test]
+fn gesture_ingress_rejects_framing_flags_on_every_kind() {
+    let framing = [
+        EventFlags::UTF8_BYTES,
+        EventFlags::INLINE_KEY_UTF8,
+        EventFlags::CUSTOM_NAMED,
+        EventFlags::KEY_SPLIT_BYTES,
+        EventFlags::TARGET_LOCAL_NORM,
+        EventFlags::POINTER_EXT,
+    ];
+    for kind in GestureEventKind::ALL {
+        let ev = NvEvent::new(NV_TABLE_GESTURE, S, NodeId::new(1, 1), TimestampUs(1), kind.event_id())
+            .with_payload([gesture_word0(0, NvGesturePhase::Active, 1), 0, 0, 0, 0, 0]);
+        assert_eq!(validate_one(ev, &[]), Ok(()), "{kind:?}");
+        assert_eq!(validate_one(ev.with_flags(EventFlags::MOD_SHIFT), &[]), Ok(()), "{kind:?}: modifiers are fine");
+        for f in framing {
+            // `POINTER_EXT` is refused earlier, by the generic pointer-extension check.
+            assert!(validate_one(ev.with_flags(f), &[]).is_err(), "{kind:?} with {f:?}");
+        }
+    }
+}
+
+#[test]
+fn gesture_ingress_checks_each_kinds_payload_words() {
+    let ev = |kind: GestureEventKind, words: [u32; 3]| {
+        let [w3, w4, w5] = words;
+        NvEvent::new(NV_TABLE_GESTURE, S, NodeId::new(1, 1), TimestampUs(1), kind.event_id())
+            .with_payload([gesture_word0(0, NvGesturePhase::Update, 1), 0, 0, w3, w4, w5])
+    };
+    let (nan, inf, one) = (f32::NAN.to_bits(), f32::NEG_INFINITY.to_bits(), 1f32.to_bits());
+    let cases: [(GestureEventKind, [u32; 3], bool); 18] = [
+        (GestureEventKind::Tap, [2, 1, 0], true),
+        (GestureEventKind::Tap, [2, 1, 5], false),
+        (GestureEventKind::LongPress, [500, 1, 0], true),
+        (GestureEventKind::LongPress, [500, 1, 1], false),
+        (GestureEventKind::Pan, [one, one, 0b11], true),
+        (GestureEventKind::Pan, [nan, one, 0], false),
+        (GestureEventKind::Pan, [one, inf, 0], false),
+        (GestureEventKind::Swipe, [0b1000, one, one], true),
+        (GestureEventKind::Swipe, [nan, one, one], true),
+        (GestureEventKind::Swipe, [0, inf, one], false),
+        (GestureEventKind::Swipe, [0, one, nan], false),
+        (GestureEventKind::Pinch, [one, one, one], true),
+        (GestureEventKind::Pinch, [one, one, nan], false),
+        (GestureEventKind::Rotate, [inf, one, one], false),
+        (GestureEventKind::StateChange, [NvGesturePhase::Began as u32, NvGesturePhase::Active as u32, 9], true),
+        (GestureEventKind::StateChange, [7, 2, 0], false),
+        (GestureEventKind::StateChange, [1, 2 | 1 << 8, 0], false),
+        (GestureEventKind::Custom, [nan, inf, u32::MAX], true),
+    ];
+    for (kind, words, valid) in cases {
+        let want = if valid { Ok(()) } else { BAD_GESTURE };
+        assert_eq!(validate_one(ev(kind, words), &[]), want, "{kind:?} {words:x?}");
+    }
+}
+
+#[test]
+fn custom_gesture_builder_carries_bytes_and_refuses_other_kinds() {
+    let mut b = EventBatchBuf::new();
+    let custom = GestureEventInput { words: [u32::MAX, 0, 1], ..gesture(GestureEventKind::Custom, NvGesturePhase::Active) };
+    b.try_push_gesture_custom(custom, b"circle").expect("custom");
+    let v = b.as_validated();
+    let c = v.get(0).expect("custom");
+    assert_eq!((c.gesture_event(), c.bytes()), (Some(GestureEventKind::Custom), &b"circle"[..]));
+    assert!(c.alt() && !c.is_raw_pointer() && c.flags().0 & EventFlags::UTF8_BYTES.0 == 0);
+    let tap = gesture(GestureEventKind::Tap, NvGesturePhase::End);
+    assert_eq!(b.try_push_gesture_custom(tap, b"x"), Err(EventValidationError::InvalidGesture { index: 1 }));
+    assert_eq!(b.len(), 1);
 }
 
 #[test]

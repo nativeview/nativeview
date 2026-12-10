@@ -22,18 +22,23 @@ internal enum GestureValidation {
         }
         func f32(_ i: Int) -> Float { Float(bitPattern: word(i)) }
         if table == nvTableGesture {
-            let bytesOk: Bool
+            func finite(_ words: Range<Int>) -> Bool { words.allSatisfy { f32($0).isFinite } }
+            func phaseWord(_ i: Int) -> Bool { word(i) <= nvGesturePhaseCancelled }
+            let kindOk: Bool
             switch event {
-            case nvGestureEventCustom: bytesOk = (flags & framing) == 0
+            case nvGestureEventTap, nvGestureEventLongPress: kindOk = word(5) == 0 && slice.isEmpty
             case nvGestureEventPan:
-                bytesOk = slice.isEmpty || (slice.count == Int(nvPanExtSize) && (0..<4).allSatisfy {
+                kindOk = finite(3..<5) && (slice.isEmpty || (slice.count == Int(nvPanExtSize) && (0..<4).allSatisfy {
                     Float(bitPattern: UInt32(littleEndian: slice.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self))).isFinite
-                })
-            default: bytesOk = slice.isEmpty
+                }))
+            case nvGestureEventSwipe: kindOk = finite(4..<6) && slice.isEmpty
+            case nvGestureEventPinch, nvGestureEventRotate: kindOk = finite(3..<6) && slice.isEmpty
+            case nvGestureEventStateChange: kindOk = phaseWord(3) && phaseWord(4) && slice.isEmpty
+            case nvGestureEventCustom: kindOk = true
+            default: kindOk = false
             }
             let phase = (word(0) >> nvGesturePhaseShift) & 0xFF
-            guard event <= nvGestureEventCustom, phase <= nvGesturePhaseCancelled, f32(1).isFinite, f32(2).isFinite,
-                  (flags & nvEventFlagRawPointer) == 0, bytesOk
+            guard kindOk, phase <= nvGesturePhaseCancelled, finite(1..<3), (flags & (framing | nvEventFlagRawPointer)) == 0
             else { throw .invalidGesture(index: index) }
             return
         }

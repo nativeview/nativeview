@@ -180,9 +180,9 @@ final class EventCodecTests: XCTestCase {
         }
         // Records the trackpad builders never produce are rejected exactly like Rust ingress.
         func push(_ b: inout EventBatchBuilder, table: UInt64, node: UInt32, event: UInt32, flags: EventFlags,
-                  p0: UInt32 = 0, p2: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0) {
+                  p0: UInt32 = 0, p2: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0, p5: UInt32 = 0) {
             b.pushTableEvent(table: Key64(table), surface: 1, node: node, timestamp: 1, event: event, flags: flags,
-                             p0: p0, p2: p2, p3: p3, p4: p4)
+                             p0: p0, p2: p2, p3: p3, p4: p4, p5: p5)
         }
         func reject(_ want: EventValidationError, _ build: (inout EventBatchBuilder) -> Void) {
             var bad = EventBatchBuilder()
@@ -201,10 +201,38 @@ final class EventCodecTests: XCTestCase {
         reject(.invalidGesture(index: 0)) { push(&$0, table: nvTableGesture, node: 3, event: 8, flags: []) }
         reject(.invalidGesture(index: 0)) { push(&$0, table: nvTableGesture, node: 3, event: nvGestureEventTap, flags: [], p0: 7 << nvGesturePhaseShift) }
         reject(.invalidPointer(index: 0)) { push(&$0, table: nvTableGesture, node: 3, event: nvGestureEventTap, flags: .rawPointer) }
+        // Framing flags are refused on every gesture kind; each kind's payload words are checked.
+        let active = nvGesturePhaseActive << nvGesturePhaseShift
+        for kind in nvGestureEventTap...nvGestureEventCustom {
+            var one = EventBatchBuilder()
+            push(&one, table: nvTableGesture, node: 3, event: kind, flags: .modAlt, p0: active)
+            XCTAssertEqual(try EventBatchBuilder.decodeWire(one.toWireBytes()).count, 1)
+            // The builder strips framing bits, so they are patched into the frame's `flags` word.
+            for f: EventFlags in [.utf8Bytes, .targetLocalNorm, .customNamed, .inlineKeyUtf8, .keySplitBytes] {
+                var wire = one.toWireBytes()
+                withUnsafeBytes(of: (EventFlags.modAlt.rawValue | f.rawValue).littleEndian) { wire.replaceSubrange(14 + 28..<14 + 32, with: $0) }
+                XCTAssertThrowsError(try EventBatchBuilder.decodeWire(wire)) {
+                    XCTAssertEqual($0 as? EventValidationError, .invalidGesture(index: 0), "kind \(kind) flags \(f)")
+                }
+            }
+        }
+        let nan = Float.nan.bitPattern, inf = (-Float.infinity).bitPattern
+        let badWords: [(UInt32, UInt32, UInt32, UInt32)] = [
+            (nvGestureEventTap, 2, 1, 5), (nvGestureEventLongPress, 500, 1, 1), (nvGestureEventPan, nan, one, 0),
+            (nvGestureEventPan, one, inf, 0), (nvGestureEventSwipe, 0, inf, one), (nvGestureEventSwipe, 0, one, nan),
+            (nvGestureEventPinch, one, one, nan), (nvGestureEventRotate, inf, one, one),
+            (nvGestureEventStateChange, 7, 2, 0), (nvGestureEventStateChange, 1, 2 | 1 << 8, 0),
+        ]
+        for (kind, w3, w4, w5) in badWords {
+            reject(.invalidGesture(index: 0)) { push(&$0, table: nvTableGesture, node: 3, event: kind, flags: [], p0: active, p3: w3, p4: w4, p5: w5) }
+        }
         var ok = EventBatchBuilder()
         push(&ok, table: nvTableInteraction, node: 5, event: magnify, flags: [], p2: one, p3: nvTrackpadPhaseChanged)
-        push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventPan, flags: .modAlt, p0: nvGesturePhaseActive << nvGesturePhaseShift)
-        XCTAssertEqual(try EventBatchBuilder.decodeWire(ok.toWireBytes()).count, 2)
+        push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventPan, flags: .modAlt, p0: active)
+        push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventSwipe, flags: [], p0: active, p3: nan, p4: one, p5: one)
+        push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventStateChange, flags: [], p0: active, p3: 1, p4: 2, p5: 9)
+        push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventCustom, flags: [], p0: active, p3: nan, p4: inf, p5: .max)
+        XCTAssertEqual(try EventBatchBuilder.decodeWire(ok.toWireBytes()).count, 5)
     }
 
     func testCAbiEventBatchBridgeMatchesCFieldOffsets() throws {

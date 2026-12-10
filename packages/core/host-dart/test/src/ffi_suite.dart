@@ -29,6 +29,7 @@ void runFfi(Check c) {
     'NvPointerExt': ffi.sizeOf<NvPointerExt>(),
     'NvPointerSample': ffi.sizeOf<NvPointerSample>(),
     'NvPointerCaptureRequest': ffi.sizeOf<NvPointerCaptureRequest>(),
+    'NvPanExt': ffi.sizeOf<NvPanExt>(),
     'NvSizeConstraints': ffi.sizeOf<NvSizeConstraints>(),
     'NvIntrinsicSize': ffi.sizeOf<NvIntrinsicSize>(),
     'NvHostCallbacks': ffi.sizeOf<NvHostCallbacks>(),

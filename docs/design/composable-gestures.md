@@ -230,13 +230,14 @@ pub trait GestureEngine: Send {
     fn tick(&mut self, cx: &mut GestureEngineCx<'_>, now_ms: u64, out: &mut EventBatchBuf);
     fn demand(&self, now_ms: u64) -> TickDemand;
     fn on_core_takeover(&mut self, key: PointerKey, by: Option<CoreRecognizer>);
+    fn reset(&mut self);
 }
 ```
 
-- The engine sees every raw sample before the core resolves it (a press swallowed by the top-layer modal barrier excepted), with `cx.hit` / `cx.painted`, the live settings and `cx.core_arena(key)` (scroll axes, pending scroll drag / long press, takeover).
-- It arbitrates through requests on the context: `request_cancel_scroll()` (pending scroll drags reject, running ones end without momentum), `request_cancel_context_menu(key)` and `request_take_over(key, ts)` (the core arena is dropped, the app gets `pointercancel`). Cancels apply before the core resolves the sample and again to the arena a `Down` opens; takeovers apply after it. Requests are fixed-capacity (zero allocations) and also work from `tick` and `on_trackpad`.
+- The engine sees every raw sample before the core resolves it (a contact the top-layer modal barrier blocked, and a trackpad sample outside the topmost modal, excepted), with `cx.hit` / `cx.painted`, the live settings and `cx.core_arena(key)` (scroll axes, pending scroll drag / long press, takeover).
+- It arbitrates through requests on the context: `request_cancel_scroll()` (pending scroll drags reject, running ones end without momentum), `request_cancel_context_menu(key)` and `request_take_over(key, ts)` (the core arena is dropped, the app gets `pointercancel`). Requests apply before the core resolves the sample, so a takeover on a `Move` past the slop beats the core scroll drag and one on an `Up` suppresses the `Press`; only a `Down`'s requests for the contact it opens wait until the core opened its slot and arena (its cancels apply both before and after). Requests are fixed-capacity (zero allocations) and also work from `tick` and `on_trackpad`.
 - `on_core_takeover` reports `Some(ScrollDrag | ContextMenu)` core wins and `None` for host takeovers (drag and drop); a window blur arrives as a `Cancel` sample of `NV_POINTER_ID_ALL`.
-- `demand` merges into `LaidOutScene::gesture_demand`; `tick` runs inside `tick_gestures`.
+- `demand` merges into `LaidOutScene::gesture_demand`; `tick` runs inside `tick_gestures` before the core long-press deadlines, so an engine deadline due in the same frame wins. `LaidOutScene::reset` calls `reset` (every contact and deadline forgotten, no events); a host takeover drops the core arena too, so a pending core long press cannot fire mid-drag.
 
 ---
 

@@ -60,15 +60,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.engine_demand(now_ms, self.gestures.demand(now_ms))
     }
 
-    /// Arms new long-press countdowns on the frame clock and fires the due ones, appending the
-    /// takeover events (`pointercancel`, `ContextMenu`) to `out`, then ticks the installed
-    /// gesture engine.
+    /// Arms new long-press countdowns on the frame clock, ticks the installed gesture engine, then
+    /// fires the due core deadlines, appending the takeover events (`pointercancel`,
+    /// `ContextMenu`) to `out`. The engine goes first, like on every sample: an engine deadline
+    /// due in the same frame as a core long press may cancel that menu or take the pointer.
     pub fn tick_gestures(&mut self, store: &NodeStore, surface: SurfaceId, now_ms: u64, out: &mut EventBatchBuf) -> PointerResolution {
         let mut r = PointerResolution::default();
         if self.gestures.is_empty() && self.gesture_engine.is_none() {
             return r;
         }
         self.gestures.arm(now_ms);
+        self.tick_engine(store, surface, now_ms, out, &mut r);
         let truncated = Cell::new(false);
         while let Some((key, d, timestamp)) = self.gestures.fire_due(now_ms) {
             let (at, primary) = match (self.gestures.get(key), self.interaction.pointers().get(key)) {
@@ -78,14 +80,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let em = Emit { store, ev: None, surface, timestamp, at, key, primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
             self.apply_arena_decision(store, &em, out, d, &mut r);
         }
-        self.tick_engine(store, surface, now_ms, out, &mut r);
         r.truncated |= truncated.get();
         r
     }
 
-    /// A host gesture (drag and drop) takes active pointer `key` over: W3C `pointercancel` (+
-    /// `lostpointercapture`) to its capture / down target, its press loses `:active`, and its
-    /// later samples are swallowed ([`PointerOutcomeFlags::CONSUMED`]) until it ends.
+    /// A host gesture (drag and drop) takes active pointer `key` over: its core arena drops (a
+    /// pending long press can no longer fire, a running scroll drag ends without momentum), W3C
+    /// `pointercancel` (+ `lostpointercapture`) goes to its capture / down target, its press
+    /// loses `:active`, and its later samples are swallowed ([`PointerOutcomeFlags::CONSUMED`])
+    /// until it ends.
     pub fn take_over_pointer(
         &mut self,
         store: &NodeStore,
@@ -95,6 +98,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let mut r = PointerResolution::default();
+        if self.gestures.end(key).is_some_and(|a| a.scrolling()) {
+            self.end_cancelled_scroll(store, surface, timestamp, out, &mut r);
+        }
         let truncated = Cell::new(false);
         if let Some(s) = self.interaction.pointers().get(key).copied() {
             let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };

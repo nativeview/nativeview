@@ -33,6 +33,7 @@ enum Call {
     Trackpad(TrackpadSample, Option<NodeId>),
     Tick(u64),
     Takeover(PointerKey, Option<CoreRecognizer>),
+    Reset,
 }
 
 /// What the mock engine does; shared with the test through an `Arc<Mutex<_>>`.
@@ -141,6 +142,12 @@ impl GestureEngine for Mock {
     fn on_core_takeover(&mut self, key: PointerKey, by: Option<CoreRecognizer>) {
         self.plan.lock().unwrap().log.push(Call::Takeover(key, by));
     }
+
+    fn reset(&mut self) {
+        self.plan.lock().unwrap().log.push(Call::Reset);
+        self.deadlines = MultiDeadline::new();
+        self.last = None;
+    }
 }
 
 fn drain(plan: &Arc<Mutex<Plan>>) -> Vec<Call> {
@@ -235,7 +242,7 @@ fn take_over_cancels_the_app_pointer_and_drops_the_core_arena() {
     assert!(f.active(f.button));
     let r = f.touch(Move, 16, 50.0, 78.0);
     assert!(r.outcome.contains(O::CONSUMED), "{r:?}");
-    assert_eq!(f.kinds(), [(Some(Move), f.button), (Some(Cancel), f.button), (Some(Lost), f.button)]);
+    assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)], "the engine owns the move that took it");
     assert!(!f.active(f.button));
     plan.lock().unwrap().take_over_on = None;
     drain(&plan);
@@ -283,6 +290,102 @@ fn core_and_host_takeovers_are_reported_to_the_engine() {
     let r = f.scene.take_over_pointer(&f.store, FINGER, S, TimestampUs(1_010_000), &mut f.out);
     assert!(r.outcome.contains(O::CONSUMED));
     assert_eq!(drain(&plan), [Call::Takeover(FINGER, None)], "a host drag and drop");
+    f.touch(Up, 1_020, 50.0, 50.0);
+    // A host drag started on a long-press target drops the pending menu with the core arena.
+    f.touch(Down, 2_000, 50.0, 250.0);
+    f.tick(2_000);
+    f.out.clear();
+    f.scene.take_over_pointer(&f.store, FINGER, S, TimestampUs(2_100_000), &mut f.out);
+    assert!(f.scene.gesture_demand(2_100).is_idle(), "no pending long press");
+    f.tick(3_000);
+    assert!(!f.kinds().iter().any(|k| k.0 == Some(ContextMenu)), "{:?}", f.kinds());
+}
+
+#[test]
+fn a_take_over_on_the_slop_move_beats_the_core_scroll_drag() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    f.touch(Down, 0, 50.0, 80.0);
+    drain(&plan);
+    plan.lock().unwrap().take_over_on = Some(PointerPhase::Move);
+    // 20 dp past an 8 dp slop inside the vertical list: the core scroll drag would win here.
+    let r = f.touch(Move, 16, 50.0, 60.0);
+    assert!(r.outcome.contains(O::CONSUMED) && !r.scrolled && !r.animating, "{r:?}");
+    assert_eq!(f.offset(f.list), (0.0, 0.0), "not even one frame of scroll");
+    assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)]);
+    assert!(f.scrolls().is_empty());
+    plan.lock().unwrap().take_over_on = None;
+    f.touch(Move, 32, 50.0, 20.0);
+    assert_eq!(f.offset(f.list), (0.0, 0.0));
+    f.touch(Up, 48, 50.0, 20.0);
+    assert!(f.kinds().is_empty(), "{:?}", f.kinds());
+    assert!(!drain(&plan).iter().any(|c| matches!(c, Call::Takeover(..))), "the core never won: nothing to report");
+}
+
+#[test]
+fn a_take_over_on_the_release_suppresses_the_press() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    plan.lock().unwrap().take_over_on = Some(PointerPhase::Up);
+    f.touch(Down, 0, 50.0, 50.0);
+    assert!(f.active(f.button));
+    let r = f.touch(Up, 10, 50.0, 50.0);
+    assert!(r.outcome.contains(O::CONSUMED), "{r:?}");
+    assert_eq!(f.kinds(), [(Some(Cancel), f.button), (Some(Lost), f.button)], "no Up, no Press");
+    assert!(!f.active(f.button));
+    // The release ended the contact: the next one is the app's again.
+    plan.lock().unwrap().take_over_on = None;
+    f.touch(Down, 500, 50.0, 50.0);
+    f.touch(Up, 510, 50.0, 50.0);
+    assert!(f.kinds().contains(&(Some(Press), f.button)), "{:?}", f.kinds());
+}
+
+#[test]
+fn the_engine_never_sees_a_contact_the_modal_barrier_blocked() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    f.open_modal();
+    drain(&plan);
+    assert_eq!(f.touch(Down, 0, 50.0, 50.0).outcome, O::MODAL_BARRIER);
+    assert_eq!(f.touch(Move, 16, 50.0, 30.0).outcome, O::MODAL_BARRIER);
+    assert_eq!(f.touch(Up, 32, 50.0, 30.0).outcome, O::MODAL_BARRIER);
+    assert!(drain(&plan).is_empty(), "the blocked contact's samples stay away from the engine");
+    f.touch(Down, 100, 650.0, 450.0);
+    f.touch(Up, 110, 650.0, 450.0);
+    assert_eq!(pointer_phases(&drain(&plan)), [PointerPhase::Down, PointerPhase::Up], "inside the modal it does");
+}
+
+#[test]
+fn reset_clears_the_engine_with_the_scene() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    plan.lock().unwrap().deadline_ms = Some(300);
+    f.touch(Down, 0, 50.0, 50.0);
+    f.tick(0);
+    assert!(!f.scene.gesture_demand(100).is_idle());
+    drain(&plan);
+    f.scene.reset();
+    assert_eq!(drain(&plan), [Call::Reset]);
+    assert!(f.scene.gesture_demand(1_000).is_idle(), "no deadline survives the reset");
+    f.tick(1_000);
+    assert!(f.out.is_empty(), "nothing fires after the reset");
+}
+
+#[test]
+fn an_engine_deadline_due_with_the_core_long_press_goes_first() {
+    let mut f = Fx::new();
+    let plan = Mock::install(&mut f);
+    let long_press = u64::from(f.scene.gesture_settings().long_press_ms.0);
+    plan.lock().unwrap().deadline_ms = Some(long_press as u32);
+    f.touch(Down, 0, 50.0, 250.0);
+    f.tick(1_000);
+    drain(&plan);
+    let r = f.tick(1_000 + long_press);
+    assert!(r.outcome.contains(O::CONSUMED), "{r:?}");
+    let v = f.out.as_validated();
+    assert!(v.iter().any(|e| e.gesture_event() == Some(GestureEventKind::LongPress)));
+    assert!(!f.kinds().iter().any(|k| k.0 == Some(ContextMenu)), "the core menu lost: {:?}", f.kinds());
+    assert!(!drain(&plan).iter().any(|c| matches!(c, Call::Takeover(..))), "no core takeover to report");
 }
 
 #[test]

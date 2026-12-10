@@ -199,6 +199,8 @@ void test_raw_trackpad_samples() {
   CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, 0.0f, 0.0f, nan, NV_TRACKPAD_PHASE_BEGAN));
   CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_WHEEL, 0.0f, 0.0f, 1.0f, NV_TRACKPAD_PHASE_BEGAN));
   CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, 0.0f, 0.0f, 1.0f, static_cast<NvTrackpadPhase>(4)));
+  volatile int negative = -1;  // a negative phase from a C caller (MSVC's `int` enums)
+  CHECK(!src.push_trackpad_raw(2u, 8u, NV_INTERACTION_EVENT_ROTATE, 0.0f, 0.0f, 1.0f, static_cast<NvTrackpadPhase>(negative)));
   const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(src.to_wire_bytes());
   CHECK(dec.has_value() && dec->size() == 3u);
   if (!dec) return;

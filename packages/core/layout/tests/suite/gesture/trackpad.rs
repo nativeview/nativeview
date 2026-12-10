@@ -87,6 +87,18 @@ fn a_trackpad_gesture_leaves_running_touch_contacts_alone() {
 }
 
 #[test]
+fn a_sample_outside_the_topmost_modal_reaches_nothing() {
+    let mut f = Fx::new();
+    let modal = f.open_modal();
+    let r = f.trackpad(Magnify, 1, 50.0, 250.0, 1.25, NvTrackpadPhase::Began).expect("raw trackpad sample");
+    assert_eq!(r.outcome, O::MODAL_BARRIER, "{r:?}");
+    assert!(f.out.is_empty() && r.painted.is_none());
+    let r = f.trackpad(Rotate, 2, 650.0, 450.0, 0.5, NvTrackpadPhase::Began).expect("raw trackpad sample");
+    assert!(r.outcome.contains(O::TARGETED), "inside the modal: {r:?}");
+    assert_eq!(f.out.as_validated().get(0).map(|e| e.node()), Some(modal));
+}
+
+#[test]
 fn warm_trackpad_samples_do_not_allocate() {
     let mut f = Fx::new();
     let cycle = |f: &mut Fx, t: u64| {

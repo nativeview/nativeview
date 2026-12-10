@@ -416,4 +416,18 @@ void _runTrackpadRecords(Check c) {
   c.that(RuntimeEvent.rotateRaw(double.nan, 0, 0.1, NvTrackpadPhase.began) == null, 'non-finite x rejected');
   c.that(RuntimeEvent.rotateRaw(0, 0, double.infinity, NvTrackpadPhase.began) == null, 'non-finite delta rejected');
   c.that(RuntimeEvent.trackpadRaw(NvInteractionEvent.wheel, 0, 0, 1, NvTrackpadPhase.began) == null, 'non-trackpad kind rejected');
+  // A hand-built targeted sample never carries a norm or extension flag onto the wire.
+  final targeted = EventBatch.encode([
+    RuntimeEvent(
+      table: nvTableInteraction,
+      event: NvInteractionEvent.rotate.code,
+      surfaceId: 1,
+      nodeId: 5,
+      delta: 0.25,
+      trackpadPhase: NvTrackpadPhase.changed,
+      flags: nvEventFlagModShift | nvEventFlagTargetLocalNorm | nvEventFlagPointerExt,
+    ),
+  ]);
+  c.eq(ByteData.sublistView(targeted.records).getUint32(28, Endian.little), nvEventFlagModShift, 'norm / ext stripped');
+  c.eq(EventBatch.fromWireBytes(targeted.toWireBytes()).decodeEvents().length, 1, 'targeted sample passes ingress');
 }
