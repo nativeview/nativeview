@@ -27,6 +27,17 @@ pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys
     }
 }
 
+/// Focused element of the tree hosting `root`: the enclosing `ShadowRoot`'s active element when
+/// `root` is mounted in Shadow DOM, else the owner document's (where `document.activeElement`
+/// would only report the shadow host).
+pub fn root_active_element(root: &web_sys::Element) -> Option<web_sys::Element> {
+    let tree = root.get_root_node();
+    match tree.dyn_ref::<web_sys::ShadowRoot>() {
+        Some(shadow) => shadow.active_element(),
+        None => root.owner_document()?.active_element(),
+    }
+}
+
 /// `data-nv-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
 /// `start` lies inside a nested surface (the walk meets another mount root first) or outside
 /// `root`: every root listener resolves targets through here, so a surface never attributes a

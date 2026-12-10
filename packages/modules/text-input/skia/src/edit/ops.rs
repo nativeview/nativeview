@@ -1,7 +1,7 @@
 //! Pure UAX #29 grapheme-safe UTF-8 editing, paste line-ending normalization, W3C key
 //! classification, and geometry/value helpers for [`crate::TextInputSkiaSystem`].
 
-use nativeview_abi::{EventFlags, NodeId};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
 use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
 use nativeview_engine::editing::{
@@ -315,6 +315,7 @@ pub(crate) fn apply_text_change(
     composition_end: Option<&str>,
 ) {
     let clamped = clamp_grapheme_boundary(&new_value, new_caret);
+    state.consume_pending_selection();
     state.focus.ime_preedit = None;
     state.focus.ime_preedit_cursor = None;
     state.focus.uncontrolled_value = Some(new_value.clone());
@@ -337,6 +338,23 @@ pub(crate) fn apply_text_change(
         &new_value,
         TextSelection::collapsed(clamped as u32),
     );
+}
+
+/// Ends the active preedit without inserting text (replaying any controlled selection deferred
+/// while composing) and emits an empty `CompositionEnd`. Returns `false` when not composing.
+pub(crate) fn cancel_preedit_and_emit(
+    state: &mut TextInputSkiaState,
+    events: &mut EventBatchBuf,
+    surface_id: SurfaceId,
+    node: NodeId,
+    timestamp: TimestampUs,
+) -> bool {
+    if state.focus.ime_preedit.is_none() {
+        return false;
+    }
+    state.cancel_preedit();
+    events.push_composition(surface_id, node, timestamp, TextInputEvent::CompositionEnd, "");
+    true
 }
 
 pub(crate) fn cursor_index_at_x_inner(

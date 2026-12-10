@@ -61,7 +61,9 @@ pub(crate) fn match_bridge_entry<M: Copy, T>(
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BridgedEvent {
+    /// Custom event name delivered to the app.
     pub name: std::borrow::Cow<'static, str>,
+    /// Encoded payload bytes.
     pub data: Vec<u8>,
 }
 
@@ -102,12 +104,14 @@ pub(crate) struct NativeEventSweeps {
 #[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy)]
 pub struct NativeEventBridge {
+    /// DOM event type to listen for.
     pub event: &'static str,
     /// Listen in the capture phase (needed for non-bubbling events such as `close`).
     pub capture: bool,
     /// Mirrors the DOM event's `bubbles`: `false` sets [`EventFlags::NO_BUBBLE`] so dispatch
     /// targets the node only (a nested overlay's `close` never closes an enclosing one).
     pub bubbles: bool,
+    /// Maps the DOM event on its owning element to the bridged event (`None` skips it).
     pub map: NativeEventMap,
 }
 

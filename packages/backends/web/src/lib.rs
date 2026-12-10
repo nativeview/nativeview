@@ -161,7 +161,8 @@ pub use events::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use events::{
-    collect_ancestors, find_owned_by_id, now_us, owned_target, target_to_element, DomListenerGuard,
+    collect_ancestors, find_owned_by_id, now_us, owned_target, root_active_element,
+    target_to_element, DomListenerGuard,
 };
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{read_dom_control_value, write_dom_control_value};

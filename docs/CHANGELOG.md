@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Text Input Selection Sync Review Fixes — Skia & Web (`packages/modules/text-input/{skia,web}`, `packages/backends/{web,skia-desktop}`)
+
+- **`selection_gen` re-arming**: a request withdrawn to `selection_gen == 0` resets the applied baseline on Web (`InputSyncTracker`) and Skia, so `1 -> 0 -> 1` applies again (previously stuck after the first `1`).
+- **Per-node Skia baselines**: `TextInputSkiaSystem` keeps the last applied `selection_gen` per node (evicted on node removal, reset by `prepare_batch` when an unfocused row returns to `0`), so blurring and refocusing an input no longer re-applies an old request over the user's caret.
+- **IME deferral**: a controlled selection requested while an IME preedit is active is held instead of being written under the composition. Committing text consumes it (the caret stays where the user typed); every cancel path replays it — Skia: empty preedit/commit, `Ime::Disabled`, Escape, Backspace, Submit, `cancel_composition`; Web: `compositionend` with an unchanged value and `focusout` (`WebTableSystem::on_focusout_cancel` now receives the blurred element on `wasm32`).
+- **Web DOM ordering**: `commit_node` writes attributes (including `type`) before `.value` and the selection; a `.value` write without a selection request re-baselines echo suppression on the browser's actual caret; `<input>` ↔ `<textarea>` retags restore the last selection.
+- **Web events**: `compositionend` emits one `Change` carrying the selection (no extra ungated `SelectionChange`); `selectionchange` listens on the document (`WebRootEventsCtx::on_document`) and resolves the focused control of the surface tree (`root_active_element`, Shadow DOM aware), covering WebKit, which never targets the control; an `input` event with an unchanged value no longer swallows the following selection change.
+- **Skia editing**: Home/End/Shift+Home/Shift+End/Select All are ignored during composition; repeated Select All, an unchanged AccessKit `SetTextSelection`, and pointer drags clamping onto the current caret no longer emit duplicate `SelectionChange`; the desktop host now dispatches the events AccessKit `SetTextSelection` produces.
+- **Verification**: native `tests/selection.rs` (Web), `tests/suite/desktop_selection_gen.rs` (Skia), and headless-Chrome `tests/wasm_dom.rs` (`wasm32`, real DOM).
+
+---
+
 ## Apple Text-Input Focus & Selection Fixes (`packages/modules/text-input/{apple,swiftui}`)
 
 - **macOS focus without a keystroke**: `NvInputTextField` / `NvSecureInputTextField` (AppKit plugin) and the new `NvPlatformNSTextField` / `NvPlatformNSSecureTextField` (SwiftUI) report field-editor attach from `becomeFirstResponder` and detach after `textDidEndEditing:`. Click, Tab, and `makeFirstResponder:` now emit `Focus`, start `SelectionChange` tracking, report the live selection, and apply a controlled `selection_gen` published while unfocused. Previously all of this waited for `controlTextDidBeginEditing:`, which AppKit sends only on the first text mutation.

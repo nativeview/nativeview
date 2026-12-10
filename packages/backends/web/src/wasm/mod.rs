@@ -25,14 +25,22 @@ pub fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
 }
 
 /// Writes `.value` on a live `<input>`, `<textarea>`, or `<select>` only when it differs, so an
-/// unchanged value never resets the caret or selection.
-pub fn write_dom_control_value(el: &web_sys::Element, val: &str) {
+/// unchanged value never resets the caret or selection. Returns `true` when `.value` was written
+/// (the browser then moved the caret/selection programmatically).
+pub fn write_dom_control_value(el: &web_sys::Element, val: &str) -> bool {
     use wasm_bindgen::JsCast;
     if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val { inp.set_value(val); }
+        let differs = inp.value() != val;
+        if differs { inp.set_value(val); }
+        differs
     } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        if ta.value() != val { ta.set_value(val); }
+        let differs = ta.value() != val;
+        if differs { ta.set_value(val); }
+        differs
     } else if let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>() && sel.value() != val {
         sel.set_value(val);
+        true
+    } else {
+        false
     }
 }

@@ -142,6 +142,7 @@ pub struct WebSystemCommitCtx<'a> {
     pub(crate) id_scope: Option<&'a str>,
     pub(crate) slot_data: &'a mut DenseNodeSlotStore,
     pub(crate) write_seq: &'a mut u64,
+    /// Live DOM element of the node being committed (`None` during SSR or before mount).
     #[cfg(target_arch = "wasm32")]
     pub live_element: Option<&'a web_sys::Element>,
     /// The core sync's record of `live_element`; plugin writes invalidate what they overwrite.

@@ -37,11 +37,13 @@ pub struct WebRootEventSinks {
 }
 
 impl WebRootEventSinks {
+    /// Pushes events into the surface queue via `push(buf, surface_id, now)`.
     #[inline]
     pub fn emit(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
         self.inner.emit(push);
     }
 
+    /// Innermost `(id, element)` of an ancestor `chain` (from `collect_ancestors`) matching `pred`.
     #[inline]
     pub fn find<'c>(
         &self,
@@ -51,6 +53,7 @@ impl WebRootEventSinks {
         self.inner.find(chain, pred)
     }
 
+    /// Shared listener-subscription state of the surface.
     #[inline]
     pub fn state(&self) -> &Rc<RefCell<WebEventState>> {
         &self.inner.state
@@ -60,8 +63,11 @@ impl WebRootEventSinks {
 /// Context passed into [`WebTableSystem::sync_root_listeners`] so capability plugins attach and
 /// detach lazy root DOM listeners on `0 -> 1` / `1 -> 0` subscriber transitions.
 pub struct WebRootEventsCtx<'a> {
+    /// Surface mount root the listeners attach to.
     pub root: &'a web_sys::Element,
+    /// Event emission handle captured by listener closures.
     pub sinks: WebRootEventSinks,
+    /// Current listener-subscription state (decides whether listeners are wanted at all).
     pub state: &'a WebEventState,
     /// `true` while the surface is suspended (e.g. inactive Island), so keyboard listeners must
     /// stay detached to route keys cleanly to enclosing hosts.
@@ -70,16 +76,19 @@ pub struct WebRootEventsCtx<'a> {
 }
 
 impl<'a> WebRootEventsCtx<'a> {
+    /// Whether this plugin's listeners are currently attached.
     #[inline]
     pub fn is_attached(&self) -> bool {
         !self.guards.is_empty()
     }
 
+    /// Removes every listener this plugin attached.
     #[inline]
     pub fn detach(&mut self) {
         self.guards.clear();
     }
 
+    /// Attaches `cb` for `name` on the mount root until [`Self::detach`] or surface drop.
     pub fn on_root(
         &mut self,
         name: &'static str,
@@ -90,15 +99,29 @@ impl<'a> WebRootEventsCtx<'a> {
         self.guards
             .push(DomListenerGuard::attach(self.root.clone().into(), name, capture, cb));
     }
+
+    /// [`Self::on_root`] on the root's owner `Document`, for events that never reach the root
+    /// (WebKit fires text-control `selectionchange` only at the document).
+    pub fn on_document(&mut self, name: &'static str, capture: bool, cb: impl Fn(web_sys::Event) + 'static) {
+        let Some(doc) = self.root.owner_document() else { return };
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+        self.guards
+            .push(DomListenerGuard::attach(doc.into(), name, capture, cb));
+    }
 }
 
 /// Context passed into [`WebTableSystem::handle_key_before_app`] for pre-`KeyDown` control actions
 /// (such as single-line Enter submit).
 pub struct WebKeyBeforeAppCtx<'a> {
+    /// The live `keydown` DOM event.
     pub ev: &'a web_sys::Event,
+    /// Innermost owned element the key targets.
     pub target: Option<&'a web_sys::Element>,
+    /// `(id, element)` ancestor chain of `target`, innermost first.
     pub chain: &'a [(NodeId, web_sys::Element)],
+    /// Event emission handle.
     pub sinks: WebRootEventSinks,
+    /// Decoded key, modifiers, and composition state.
     pub down: &'a WebKeyDown<'a>,
 }
 
@@ -600,14 +623,14 @@ impl RootEventDelegator {
                 InteractionEvent::Blur,
             );
             let any_composing = controls.borrow().iter().any(|s| s.is_composing());
-            let composing = chain.first().map(|&(id, _)| id).filter(|_| any_composing);
+            let composing = chain.first().filter(|_| any_composing);
             if composing.is_none() && blur_id.is_none() {
                 return;
             }
             sinks.emit(|q, sid, ts| {
-                if let Some(id) = composing {
+                if let Some((id, target)) = composing {
                     for sys in controls.borrow().iter() {
-                        sys.on_focusout_cancel(id, sid, ts, q);
+                        sys.on_focusout_cancel(*id, target, sid, ts, q);
                     }
                 }
                 if let Some(id) = blur_id {

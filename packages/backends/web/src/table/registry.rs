@@ -168,8 +168,19 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn is_composing(&self) -> bool { false }
 
     /// Cancels any active IME composition on `node` during `focusout`, pushing a cancellation
-    /// event into `out`. Returns `true` if a composition was cancelled.
-    fn on_focusout_cancel(&self, _node: NodeId, _surface_id: SurfaceId, _ts: TimestampUs, _out: &mut EventBatchBuf) -> bool { false }
+    /// event into `out`. On `wasm32`, `el` is the blurred live element so plugin-owned DOM state
+    /// deferred during the composition (e.g. a controlled selection) can be restored. Returns
+    /// `true` if a composition was cancelled.
+    fn on_focusout_cancel(
+        &self,
+        _node: NodeId,
+        #[cfg(target_arch = "wasm32")] _el: &web_sys::Element,
+        _surface_id: SurfaceId,
+        _ts: TimestampUs,
+        _out: &mut EventBatchBuf,
+    ) -> bool {
+        false
+    }
 
     /// Synchronizes lazy root DOM event listeners owned by this plugin on `wasm32`.
     #[cfg(target_arch = "wasm32")]

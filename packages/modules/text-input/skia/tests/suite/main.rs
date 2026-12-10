@@ -6,6 +6,7 @@ mod common;
 
 mod desktop;
 mod desktop_selection;
+mod desktop_selection_gen;
 mod desktop_text_maturity;
 mod paint;
 mod paint_invalidation;

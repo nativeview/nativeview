@@ -6417,6 +6417,7 @@ dependencies = [
  "nativeview-text-input",
  "nativeview-workspace-hack",
  "wasm-bindgen",
+ "wasm-bindgen-test",
  "web-sys",
 ]
 

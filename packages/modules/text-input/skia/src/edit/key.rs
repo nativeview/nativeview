@@ -5,10 +5,10 @@ use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, EditTextExchange, Sk
 use nativeview_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, prev_grapheme_boundary,
 };
-use nativeview_text_input::{TextInputEvent, TextInputEventBufExt, TextSelection};
+use nativeview_text_input::{TextInputEventBufExt, TextSelection};
 
 use super::ops::{
-    apply_text_change, classify_edit_key, delete_backward, delete_forward, effective_value,
+    apply_text_change, cancel_preedit_and_emit, classify_edit_key, delete_backward, delete_forward, effective_value,
     insert_text_at, move_caret_visual, sanitize_pasted_multiline, sanitize_pasted_single_line,
     FocusedKeyAction,
 };
@@ -62,17 +62,7 @@ pub(crate) fn handle_key_inner(
             if read_only {
                 return EditKeyOutcome::Ignored;
             }
-            if composing {
-                st.focus.ime_preedit = None;
-                st.focus.ime_preedit_cursor = None;
-                st.bump_focus_gen();
-                ctx.events.push_composition(
-                    ctx.surface_id,
-                    node,
-                    ctx.timestamp,
-                    TextInputEvent::CompositionEnd,
-                    "",
-                );
+            if cancel_preedit_and_emit(st, ctx.events, ctx.surface_id, node, ctx.timestamp) {
                 return EditKeyOutcome::Consumed {
                     visual_changed: true,
                 };
@@ -162,6 +152,9 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::MoveHome => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
             let changed = caret != 0 || selection.is_some();
             st.focus.caret_byte_index = 0;
             st.focus.selection_anchor = 0;
@@ -176,6 +169,9 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::MoveEnd => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
             let end = current.len();
             let changed = caret != end || selection.is_some();
             st.focus.caret_byte_index = end;
@@ -245,7 +241,7 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::SelectHome => {
-            if caret == 0 {
+            if composing || caret == 0 {
                 return EditKeyOutcome::Ignored;
             }
             st.focus.caret_byte_index = 0;
@@ -258,7 +254,7 @@ pub(crate) fn handle_key_inner(
         }
         FocusedKeyAction::SelectEnd => {
             let end = current.len();
-            if caret == end {
+            if composing || caret == end {
                 return EditKeyOutcome::Ignored;
             }
             st.focus.caret_byte_index = end;
@@ -270,7 +266,15 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::SelectAll => {
+            if composing {
+                return EditKeyOutcome::Ignored;
+            }
             let end = current.len();
+            if (anchor, caret) == (0, end) {
+                return EditKeyOutcome::Consumed {
+                    visual_changed: false,
+                };
+            }
             st.focus.caret_byte_index = end;
             st.focus.selection_anchor = 0;
             st.bump_focus_gen();
@@ -334,18 +338,7 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Submit => {
-            st.focus.ime_preedit = None;
-            st.focus.ime_preedit_cursor = None;
-            if composing {
-                st.bump_focus_gen();
-                ctx.events.push_composition(
-                    ctx.surface_id,
-                    node,
-                    ctx.timestamp,
-                    TextInputEvent::CompositionEnd,
-                    "",
-                );
-            }
+            cancel_preedit_and_emit(st, ctx.events, ctx.surface_id, node, ctx.timestamp);
             ctx.events
                 .push_submit(ctx.surface_id, node, ctx.timestamp, &current);
             EditKeyOutcome::EmitOrFallbackKeydown {
@@ -354,17 +347,7 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Escape => {
-            if composing {
-                st.focus.ime_preedit = None;
-                st.focus.ime_preedit_cursor = None;
-                st.bump_focus_gen();
-                ctx.events.push_composition(
-                    ctx.surface_id,
-                    node,
-                    ctx.timestamp,
-                    TextInputEvent::CompositionEnd,
-                    "",
-                );
+            if cancel_preedit_and_emit(st, ctx.events, ctx.surface_id, node, ctx.timestamp) {
                 return EditKeyOutcome::Consumed {
                     visual_changed: true,
                 };

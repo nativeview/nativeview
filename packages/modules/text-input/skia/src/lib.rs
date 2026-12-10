@@ -51,6 +51,7 @@ mod spans_paint;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use nativeview_abi::hash::HashMap;
 use nativeview_backend_skia::{
     CosmicTextEngine, DirectPaintCtx, PluginCanvas, SkiaEditHandler, SkiaPaintPhase,
     SkiaTableSystem,
@@ -68,12 +69,28 @@ use crate::geometry::{
     raw_text_input_value, resolved_typography, selection_rects_for_range,
 };
 
+/// Controlled `selection_gen` request that arrived while an IME preedit was active. Applying it
+/// under the preedit would corrupt the composition, so it is held until the composition ends:
+/// a commit (text inserted) consumes it, a cancel replays it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingSelection {
+    pub(crate) node: NodeId,
+    /// Grapheme-clamped anchor byte (the value cannot change while the preedit stays active).
+    pub(crate) anchor: usize,
+    /// Grapheme-clamped caret byte.
+    pub(crate) caret: usize,
+    pub(crate) selection_gen: u32,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct TextInputSkiaState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
     pub(crate) last_value_gen: u32,
-    pub(crate) last_selection_gen: u32,
+    /// Last applied non-zero `selection_gen` per node, kept across blur/refocus so an already
+    /// applied request is never replayed over later user caret movement.
+    pub(crate) last_selection_gens: HashMap<NodeId, u32>,
+    pub(crate) pending_selection: Option<PendingSelection>,
     pub(crate) dragging_node: Option<NodeId>,
 }
 
@@ -81,6 +98,55 @@ impl TextInputSkiaState {
     #[inline]
     pub(crate) fn bump_focus_gen(&mut self) {
         self.focus_gen = self.focus_gen.wrapping_add(1).max(1);
+    }
+
+    #[inline]
+    pub(crate) fn applied_selection_gen(&self, node: NodeId) -> u32 {
+        self.last_selection_gens.get(&node).copied().unwrap_or(0)
+    }
+
+    /// Records `selection_gen` as applied on `node`; `0` (no request) resets the baseline so a
+    /// later `0 -> n` transition applies again.
+    #[inline]
+    pub(crate) fn record_selection_gen(&mut self, node: NodeId, selection_gen: u32) {
+        if selection_gen == 0 {
+            self.last_selection_gens.remove(&node);
+        } else {
+            self.last_selection_gens.insert(node, selection_gen);
+        }
+    }
+
+    /// Composition committed text: the deferred request targeted the pre-commit text, so mark it
+    /// applied without moving the caret the user just typed at.
+    #[inline]
+    pub(crate) fn consume_pending_selection(&mut self) {
+        if let Some(p) = self.pending_selection.take() {
+            self.record_selection_gen(p.node, p.selection_gen);
+        }
+    }
+
+    /// Ends the active preedit without inserting text and replays any deferred controlled
+    /// selection. Returns `true` when a preedit was active.
+    pub(crate) fn cancel_preedit(&mut self) -> bool {
+        let had = self.focus.ime_preedit.take().is_some();
+        self.focus.ime_preedit_cursor = None;
+        if let Some(p) = self.pending_selection.take() {
+            if self.focus.focused_node == Some(p.node) {
+                self.focus.selection_anchor = p.anchor;
+                self.focus.caret_byte_index = p.caret;
+            }
+            self.record_selection_gen(p.node, p.selection_gen);
+        }
+        self.bump_focus_gen();
+        had
+    }
+
+    #[inline]
+    pub(crate) fn forget_node(&mut self, node: NodeId) {
+        self.last_selection_gens.remove(&node);
+        if self.pending_selection.is_some_and(|p| p.node == node) {
+            self.pending_selection = None;
+        }
     }
 }
 
@@ -256,9 +322,16 @@ impl TextInputSkiaSystem {
     /// Programmatically updates the active IME preedit string and cursor range.
     pub fn set_ime_preedit(&self, preedit: Option<String>, cursor: Option<(usize, usize)>) {
         let mut st = self.lock_state();
-        st.focus.ime_preedit = preedit.filter(|s| !s.is_empty());
-        st.focus.ime_preedit_cursor = cursor;
-        st.bump_focus_gen();
+        match preedit.filter(|s| !s.is_empty()) {
+            Some(text) => {
+                st.focus.ime_preedit = Some(text);
+                st.focus.ime_preedit_cursor = cursor;
+                st.bump_focus_gen();
+            }
+            None => {
+                st.cancel_preedit();
+            }
+        }
     }
 
     /// Programmatically sets or clears the focused node's uncontrolled value and caret.
@@ -328,6 +401,29 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     #[inline]
     fn edit_handler(&self) -> Option<&dyn SkiaEditHandler> {
         Some(self)
+    }
+
+    /// Resets the stored `selection_gen` baseline of rows whose request went back to `0`, so a
+    /// `n -> 0 -> n` sequence on an unfocused node applies again on its next focus.
+    fn prepare_batch(&self, store: &NodeStore, dirty: &[NodeId], _detached: &[NodeId]) {
+        let mut st = self.lock_state();
+        if st.last_selection_gens.is_empty() {
+            return;
+        }
+        for &id in dirty {
+            if store.try_row::<TextInput>(id).is_some_and(|r| r.selection_gen() == 0) {
+                st.last_selection_gens.remove(&id);
+            }
+        }
+    }
+
+    #[inline]
+    fn may_handle_remove_node(&self) -> bool {
+        true
+    }
+
+    fn remove_node(&self, node: NodeId) {
+        self.lock_state().forget_node(node);
     }
 
     fn reset(&self) {

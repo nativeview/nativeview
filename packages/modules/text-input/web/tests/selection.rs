@@ -1,0 +1,296 @@
+//! Controlled selection sync tests for `nativeview-text-input-web` (`InputSyncTracker` +
+//! `TextInputWebSystem` commits): `selection_gen` application and `n -> 0 -> n` re-arming, echo
+//! suppression, IME deferral (commit consumes / cancel replays), and the atomic `compositionend`
+//! `Change` selection payload.
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_backend_web::{WebBackend, WebTableSystem};
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_text_input::{
+    text_input_event, text_input_selection, TextInput, TextInputEvent, TextSelection,
+};
+use nativeview_text_input_web::{
+    web_composition_end, web_composition_start, ImeCompositionGuard, InputSyncTracker,
+    TextInputWebSystem,
+};
+
+const NODE: NodeId = NodeId::new(7, 0);
+
+fn new_web() -> (WebBackend, TextInputWebSystem) {
+    let mut web = WebBackend::new();
+    let sys = TextInputWebSystem::new();
+    web.register_table_system(sys.clone());
+    (web, sys)
+}
+
+/// Single controlled `<input>` whose value / selection request each commit rewrites.
+struct Harness {
+    store: NodeStore,
+    web: WebBackend,
+    sys: TextInputWebSystem,
+    inp: NodeId,
+}
+
+impl Harness {
+    fn new(value: &str) -> Self {
+        let (web, sys) = new_web();
+        let mut h = Self {
+            store: NodeStore::new(),
+            web,
+            sys,
+            inp: NodeId::ROOT,
+        };
+        let mut changes = ChangeSet::default();
+        let mut tx = h.store.tx();
+        h.inp = tx.create();
+        tx.set_children(NodeId::ROOT, &[h.inp]);
+        tx.edit::<TextInput>(h.inp).value(value);
+        tx.commit_into(&mut changes);
+        h.web.commit(&h.store, &changes).expect("commit");
+        h
+    }
+
+    fn request(&mut self, value: &str, sel: TextSelection, selection_gen: u32) {
+        let mut changes = ChangeSet::default();
+        let mut tx = self.store.tx();
+        tx.edit::<TextInput>(self.inp)
+            .value(value)
+            .selection_start(sel.anchor)
+            .selection_end(sel.focus)
+            .selection_gen(selection_gen);
+        tx.commit_into(&mut changes);
+        self.web.commit(&self.store, &changes).expect("commit");
+    }
+
+    fn applied_gen(&self) -> u32 {
+        self.sys.lock_sync_tracker().applied_selection_gen(self.inp)
+    }
+
+    fn user_selects(&self, sel: TextSelection) -> Option<TextSelection> {
+        self.sys.lock_sync_tracker().on_selection_event(self.inp, sel, false)
+    }
+}
+
+fn events_of(buf: &EventBatchBuf) -> Vec<(TextInputEvent, String, Option<TextSelection>)> {
+    buf.as_validated()
+        .iter()
+        .filter_map(|ev| {
+            Some((text_input_event(&ev)?, ev.text().to_owned(), text_input_selection(&ev)))
+        })
+        .collect()
+}
+
+#[test]
+fn selection_gen_applies_suppresses_echo_and_only_bumps_reapply() {
+    let mut h = Harness::new("a🚀你b");
+    // Mid-emoji anchor clamps to the grapheme start.
+    h.request("a🚀你b", TextSelection::new(2, 8), 1);
+    assert_eq!(h.applied_gen(), 1);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::new(1, 8)));
+    assert_eq!(h.user_selects(TextSelection::new(1, 8)), None, "echo of the applied selection");
+    assert_eq!(h.user_selects(TextSelection::collapsed(5)), Some(TextSelection::collapsed(5)));
+    assert_eq!(
+        h.sys.lock_sync_tracker().on_selection_event(h.inp, TextSelection::collapsed(9), true),
+        None,
+        "suppressed while composing"
+    );
+
+    let mut t = h.sys.lock_sync_tracker();
+    assert!(!t.on_backend_selection_commit(h.inp, TextSelection::collapsed(0), 1, false, false));
+    assert!(!t.on_backend_selection_commit(h.inp, TextSelection::new(8, 1), 2, true, false),
+        "hydration-deferred controls never take a selection");
+    assert!(t.on_backend_selection_commit(h.inp, TextSelection::new(8, 1), 2, false, false));
+    assert_eq!(t.on_selection_event(h.inp, TextSelection::new(8, 1), false), None);
+    drop(t);
+
+    // Removing the node forgets every baseline.
+    let mut t = h.sys.lock_sync_tracker();
+    t.remove(h.inp);
+    assert_eq!(t.applied_selection_gen(h.inp), 0);
+    assert_eq!(t.last_selection(h.inp), None);
+}
+
+#[test]
+fn selection_gen_one_zero_one_reapplies_after_user_moved_caret() {
+    let mut h = Harness::new("hello world");
+    h.request("hello world", TextSelection::new(0, 5), 1);
+    assert_eq!(h.applied_gen(), 1);
+    assert_eq!(h.user_selects(TextSelection::collapsed(11)), Some(TextSelection::collapsed(11)));
+
+    // Request withdrawn: the applied baseline resets instead of sticking at 1.
+    h.request("hello world", TextSelection::default(), 0);
+    assert_eq!(h.applied_gen(), 0);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::collapsed(11)));
+
+    // Same gen 1 again is a new request and must be applied over the user's caret.
+    h.request("hello world", TextSelection::new(6, 11), 1);
+    assert_eq!(h.applied_gen(), 1);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::new(6, 11)));
+    assert_eq!(h.user_selects(TextSelection::new(6, 11)), None);
+
+    // Repeating gen 1 does not re-apply (user caret stays authoritative).
+    assert_eq!(h.user_selects(TextSelection::collapsed(3)), Some(TextSelection::collapsed(3)));
+    h.request("hello world", TextSelection::new(6, 11), 1);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::collapsed(3)));
+
+    // A withdrawn request also drops anything deferred while composing.
+    let mut t = h.sys.lock_sync_tracker();
+    assert!(!t.on_backend_selection_commit(h.inp, TextSelection::collapsed(1), 2, false, true));
+    assert!(t.pending_selection(h.inp).is_some());
+    assert!(!t.on_backend_selection_commit(h.inp, TextSelection::default(), 0, false, true));
+    assert_eq!(t.pending_selection(h.inp), None);
+    assert_eq!(t.applied_selection_gen(h.inp), 0);
+}
+
+#[test]
+fn request_during_composition_is_deferred_then_replayed_on_cancel() {
+    let mut h = Harness::new("hello");
+    let mut buf = EventBatchBuf::new();
+    web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.inp, TimestampUs(1), &mut buf);
+
+    // Applying under the active preedit would corrupt it: deferred, not applied.
+    h.request("hello", TextSelection::new(1, 3), 4);
+    assert_eq!(h.applied_gen(), 0);
+    assert_eq!(
+        h.sys.lock_sync_tracker().pending_selection(h.inp),
+        Some((TextSelection::new(1, 3), 4))
+    );
+    // A newer request while still composing replaces the deferred one.
+    h.request("hello", TextSelection::new(2, 4), 5);
+    assert_eq!(
+        h.sys.lock_sync_tracker().pending_selection(h.inp),
+        Some((TextSelection::new(2, 4), 5))
+    );
+
+    // `compositionend` with an unchanged value = cancelled preedit: replay + atomic Change.
+    let mut out = EventBatchBuf::new();
+    let replay = {
+        let mut t = h.sys.lock_sync_tracker();
+        web_composition_end(
+            h.sys.ime_guard(),
+            &mut t,
+            SurfaceId::ROOT,
+            h.inp,
+            TimestampUs(2),
+            "",
+            "hello",
+            Some(TextSelection::collapsed(5)),
+            &mut out,
+        )
+    };
+    assert_eq!(replay, Some(TextSelection::new(2, 4)));
+    assert!(!h.sys.ime_guard().is_composing());
+    assert_eq!(h.applied_gen(), 5);
+    assert_eq!(h.sys.lock_sync_tracker().pending_selection(h.inp), None);
+    assert_eq!(
+        events_of(&out),
+        vec![
+            (TextInputEvent::CompositionEnd, String::new(), None),
+            (TextInputEvent::Change, "hello".into(), Some(TextSelection::new(2, 4))),
+        ]
+    );
+    // The replayed selection is the echo baseline; re-committing gen 5 is a no-op.
+    assert_eq!(h.user_selects(TextSelection::new(2, 4)), None);
+    h.request("hello", TextSelection::new(2, 4), 5);
+    assert_eq!(h.applied_gen(), 5);
+}
+
+#[test]
+fn request_during_composition_is_consumed_when_text_commits() {
+    let mut h = Harness::new("ab");
+    let mut buf = EventBatchBuf::new();
+    web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.inp, TimestampUs(1), &mut buf);
+    h.request("ab", TextSelection::new(0, 2), 9);
+    assert_eq!(h.applied_gen(), 0);
+
+    let mut out = EventBatchBuf::new();
+    let committed_caret = TextSelection::collapsed("ab日本".len() as u32);
+    let replay = {
+        let mut t = h.sys.lock_sync_tracker();
+        web_composition_end(
+            h.sys.ime_guard(),
+            &mut t,
+            SurfaceId::ROOT,
+            h.inp,
+            TimestampUs(2),
+            "日本",
+            "ab日本",
+            Some(committed_caret),
+            &mut out,
+        )
+    };
+    assert_eq!(replay, None, "committed text keeps the user's caret");
+    assert_eq!(h.applied_gen(), 9, "the deferred gen is consumed, never replayed later");
+    assert_eq!(h.sys.lock_sync_tracker().pending_selection(h.inp), None);
+    assert_eq!(
+        events_of(&out),
+        vec![
+            (TextInputEvent::CompositionEnd, "日本".into(), None),
+            (TextInputEvent::Change, "ab日本".into(), Some(committed_caret)),
+        ],
+        "exactly one Change carrying the selection; no trailing ungated SelectionChange"
+    );
+    assert_eq!(h.user_selects(committed_caret), None);
+
+    // The controlled app echoes the committed value with the same gen: nothing re-applies.
+    h.request("ab日本", TextSelection::new(0, 2), 9);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(committed_caret));
+    // Without a live DOM selection the Change carries no selection payload.
+    let guard = ImeCompositionGuard::new();
+    let mut t = InputSyncTracker::new();
+    let mut out = EventBatchBuf::new();
+    assert_eq!(
+        web_composition_end(&guard, &mut t, SurfaceId::ROOT, NODE, TimestampUs(3), "x", "x", None, &mut out),
+        None
+    );
+    assert_eq!(
+        events_of(&out),
+        vec![
+            (TextInputEvent::CompositionEnd, "x".into(), None),
+            (TextInputEvent::Change, "x".into(), None),
+        ]
+    );
+}
+
+#[test]
+fn focusout_cancel_replays_deferred_request_and_idle_blur_is_inert() {
+    let mut h = Harness::new("hello");
+    let mut out = EventBatchBuf::new();
+    assert!(!h.sys.on_focusout_cancel(h.inp, SurfaceId::ROOT, TimestampUs(1), &mut out));
+    assert!(out.as_validated().is_empty());
+
+    web_composition_start(h.sys.ime_guard(), SurfaceId::ROOT, h.inp, TimestampUs(2), &mut out);
+    h.request("hello", TextSelection::new(5, 0), 3);
+    assert_eq!(h.applied_gen(), 0);
+
+    let mut out = EventBatchBuf::new();
+    assert!(h.sys.on_focusout_cancel(h.inp, SurfaceId::ROOT, TimestampUs(3), &mut out));
+    assert!(!h.sys.ime_guard().is_composing());
+    assert_eq!(h.applied_gen(), 3);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::new(5, 0)));
+    assert_eq!(
+        events_of(&out),
+        vec![(TextInputEvent::CompositionEnd, String::new(), None)]
+    );
+    // Not composing any more: a fresh request applies immediately.
+    h.request("hello", TextSelection::collapsed(2), 4);
+    assert_eq!(h.applied_gen(), 4);
+    assert_eq!(h.sys.lock_sync_tracker().last_selection(h.inp), Some(TextSelection::collapsed(2)));
+}
+
+#[test]
+fn settle_pending_selection_without_request_is_a_no_op() {
+    let mut t = InputSyncTracker::new();
+    assert_eq!(t.settle_pending_selection(NODE, false), None);
+    assert_eq!(t.settle_pending_selection(NODE, true), None);
+    assert_eq!(t.applied_selection_gen(NODE), 0);
+    assert!(t.value_differs(NODE, ""), "unknown node has no baseline");
+    t.on_backend_value_sync(NODE, "v");
+    assert!(!t.value_differs(NODE, "v"));
+    assert!(t.value_differs(NODE, "w"));
+    t.clear();
+    assert!(t.value_differs(NODE, "v"));
+}

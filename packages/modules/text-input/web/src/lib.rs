@@ -99,6 +99,34 @@ impl TextInputWebSystem {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+impl TextInputWebSystem {
+    /// Writes `apply` into the live control's selection. A freshly retagged element
+    /// (`<input>` <-> `<textarea>`) lost the previous one's selection, so without a request it
+    /// restores the last observed (or controlled) selection. Otherwise, when `.value` was just
+    /// rewritten, echo suppression re-baselines on the browser's actual post-write selection (else
+    /// a later user click back to the previous offset is swallowed as an echo).
+    fn sync_dom_selection(
+        &self,
+        node: NodeId,
+        el: &web_sys::Element,
+        val: &str,
+        apply: Option<TextSelection>,
+        retagged: bool,
+        value_written: bool,
+    ) {
+        let restore = || retagged.then(|| self.lock_sync_tracker().last_selection(node)).flatten();
+        if let Some(sel) = apply.or_else(restore).map(|s| s.clamp(val)) {
+            events::write_dom_control_selection(el, val, sel);
+            self.lock_sync_tracker().record_selection(node, sel);
+        } else if value_written
+            && let Some(actual) = events::read_dom_control_selection(el, val)
+        {
+            self.lock_sync_tracker().record_selection(node, actual);
+        }
+    }
+}
+
 fn sync_attr(ctx: &mut WebSystemCommitCtx<'_>, node: NodeId, name: &str, value: &str) {
     if value.is_empty() {
         ctx.remove_attr(node, name);
@@ -297,19 +325,32 @@ impl WebTableSystem for TextInputWebSystem {
     fn on_focusout_cancel(
         &self,
         node: NodeId,
+        #[cfg(target_arch = "wasm32")] el: &web_sys::Element,
         surface_id: SurfaceId,
         ts: TimestampUs,
         out: &mut EventBatchBuf,
     ) -> bool {
-        let cancelled = web_composition_cancel_on_blur(&self.ime, surface_id, node, ts, out);
+        if !web_composition_cancel_on_blur(&self.ime, surface_id, node, ts, out) {
+            return false;
+        }
         #[cfg(target_arch = "wasm32")]
-        if cancelled {
+        {
             self.backdrops
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .set_composing(node, None, false);
+                .set_composing(node, Some(el), false);
+            // Some browsers commit the preedit into `.value` on blur: then the user's text wins.
+            let live = read_dom_control_value(el).unwrap_or_default();
+            let mut tracker = self.lock_sync_tracker();
+            let committed = tracker.value_differs(node, &live);
+            if let Some(sel) = tracker.settle_pending_selection(node, committed) {
+                drop(tracker);
+                events::write_dom_control_selection(el, &live, sel);
+            }
         }
-        cancelled
+        #[cfg(not(target_arch = "wasm32"))]
+        self.lock_sync_tracker().settle_pending_selection(node, false);
+        true
     }
 
     fn commit_node(
@@ -323,36 +364,8 @@ impl WebTableSystem for TextInputWebSystem {
             return;
         };
         self.lock_mounted().insert(node);
-        let val = ti.value();
-        let write_value = self
-            .lock_sync_tracker()
-            .on_backend_value_commit(node, val, ctx.is_hydration_deferred());
-        #[cfg(target_arch = "wasm32")]
-        if write_value
-            && let Some(el) = ctx.live_element
-        {
-            write_dom_control_value(el, val);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = write_value;
-
-        let clamped_sel = TextSelection::new(ti.selection_start(), ti.selection_end()).clamp(val);
-        let write_sel = self.lock_sync_tracker().on_backend_selection_commit(
-            node,
-            clamped_sel,
-            ti.selection_gen(),
-            ctx.is_hydration_deferred(),
-        );
-        #[cfg(target_arch = "wasm32")]
-        if write_sel
-            && !self.ime.is_composing()
-            && let Some(el) = ctx.live_element
-        {
-            events::write_dom_control_selection(el, val, clamped_sel);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = write_sel;
-
+        // Attributes first: changing `type` re-sanitizes `.value` and can reset the DOM
+        // selection, so value and selection are written onto the final control type.
         if !effective_multiline(ti) {
             if is_password_input(ti) {
                 ctx.set_attr(node, "type", "password");
@@ -397,6 +410,33 @@ impl WebTableSystem for TextInputWebSystem {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove_with_element(node, ctx.live_element);
         }
+
+        let val = ti.value();
+        let deferred = ctx.is_hydration_deferred();
+        let write_value = self
+            .lock_sync_tracker()
+            .on_backend_value_commit(node, val, deferred);
+        #[cfg(target_arch = "wasm32")]
+        let value_written =
+            write_value && ctx.live_element.is_some_and(|el| write_dom_control_value(el, val));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = write_value;
+
+        let clamped_sel = TextSelection::new(ti.selection_start(), ti.selection_end()).clamp(val);
+        let write_sel = self.lock_sync_tracker().on_backend_selection_commit(
+            node,
+            clamped_sel,
+            ti.selection_gen(),
+            deferred,
+            self.ime.is_composing(),
+        );
+        #[cfg(target_arch = "wasm32")]
+        if let Some(el) = ctx.live_element {
+            let apply = write_sel.then_some(clamped_sel);
+            self.sync_dom_selection(node, el, val, apply, ctx.is_retagged(), value_written);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = write_sel;
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -424,9 +464,6 @@ impl WebTableSystem for TextInputWebSystem {
                 .remove_with_element(node, Some(el));
             return;
         };
-        let val = ti.value();
-        self.lock_sync_tracker().on_backend_value_sync(node, val);
-        write_dom_control_value(el, val);
         if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
             if is_password_input(ti) {
                 inp.set_type("password");
@@ -436,6 +473,10 @@ impl WebTableSystem for TextInputWebSystem {
                 inp.set_type(ti.input_kind().keyword());
             }
         }
+        let val = ti.value();
+        self.lock_sync_tracker().on_backend_value_sync(node, val);
+        let value_written = write_dom_control_value(el, val);
+        self.sync_dom_selection(node, el, val, None, true, value_written);
         self.backdrops
             .lock()
             .unwrap_or_else(|e| e.into_inner())

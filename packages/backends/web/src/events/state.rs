@@ -17,7 +17,7 @@ pub(crate) use crate::events_dom::RootEventDelegator;
 #[cfg(target_arch = "wasm32")]
 pub use super::wasm_helpers::{
     collect_ancestors, collect_ancestors_into, find_owned_by_id, for_each_owned_ancestor, now_us,
-    owned_target, target_to_element, DomListenerGuard,
+    owned_target, root_active_element, target_to_element, DomListenerGuard,
 };
 
 /// Shared event-queue handles a live DOM listener (or a synthetic key down) pushes into.

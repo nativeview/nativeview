@@ -375,6 +375,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                 };
                 if outcome.visual_changed {
                     self.mark_a11y_dirty(target);
+                }
+                if !events.is_empty() {
+                    self.dispatch_and_redraw(&events)?;
+                } else if outcome.visual_changed {
                     self.rasterize_current();
                 }
                 Ok(outcome.handled)

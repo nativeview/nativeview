@@ -30,7 +30,8 @@ pub(crate) fn read_dom_control_selection(el: &web_sys::Element, value: &str) -> 
             .flatten()
             .is_some_and(|d| d == "backward");
         (s, e, back)
-    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+    } else {
+        let ta = el.dyn_ref::<web_sys::HtmlTextAreaElement>()?;
         let s = ta.selection_start().ok().flatten()? as usize;
         let e = ta.selection_end().ok().flatten()? as usize;
         let back = ta
@@ -39,8 +40,6 @@ pub(crate) fn read_dom_control_selection(el: &web_sys::Element, value: &str) -> 
             .flatten()
             .is_some_and(|d| d == "backward");
         (s, e, back)
-    } else {
-        return None;
     };
     let s_u8 = utf16_offset_to_utf8_byte(value, start_u16) as u32;
     let e_u8 = utf16_offset_to_utf8_byte(value, end_u16) as u32;
@@ -115,7 +114,11 @@ pub(crate) fn attach_root_listeners(
             let live_sel = read_dom_control_selection(target_el, &value);
             let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
             let changed = tracker.on_input_event(*id, value, false);
-            if let Some(sel) = live_sel {
+            // Only a `Change` carries the selection; an unchanged value must leave the baseline
+            // alone so the following `selectionchange`/`keyup` still reports the caret move.
+            if changed.is_some()
+                && let Some(sel) = live_sel
+            {
                 tracker.record_selection(*id, sel);
             }
             drop(tracker);
@@ -235,23 +238,24 @@ pub(crate) fn attach_root_listeners(
                     .unwrap_or_default();
                 let full = read_dom_control_value(target_el).unwrap_or_default();
                 let live_sel = read_dom_control_selection(target_el, &full);
+                let mut replay = None;
                 sinks.emit(|q, sid, ts| {
                     let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
-                    web_composition_end(
+                    replay = web_composition_end(
                         &ime,
                         &mut tracker,
                         sid,
                         *id,
                         ts,
                         &committed,
-                        full,
+                        &full,
+                        live_sel,
                         q,
                     );
-                    if let Some(sel) = live_sel {
-                        tracker.record_selection(*id, sel);
-                        q.push_selection_change(sid, *id, ts, sel);
-                    }
                 });
+                if let Some(sel) = replay {
+                    write_dom_control_selection(target_el, &full, sel);
+                }
             }
         });
     }
@@ -282,8 +286,12 @@ pub(crate) fn attach_root_listeners(
         });
     }
 
-    // 6. Selection listeners (`select`, `keyup`, `mouseup`, and capture `selectionchange`)
-    for (ev_name, capture) in [
+    // 6. Selection listeners (`select`, `keyup`, `mouseup` on the root; `selectionchange` on the
+    // document). WebKit fires text-control `selectionchange` only at the document
+    // (`target === document`) and a document listener sees Shadow DOM targets retargeted to the
+    // host, so it resolves the focused control of the root's tree instead: user-driven selection
+    // changes only happen on the focused control.
+    for (ev_name, on_document) in [
         ("select", false),
         ("keyup", false),
         ("mouseup", false),
@@ -292,21 +300,23 @@ pub(crate) fn attach_root_listeners(
         let r = ctx.root.clone();
         let sinks = ctx.sinks.clone();
         let sync = Arc::clone(sync_tracker);
-        let mounted = Arc::clone(mounted_nodes);
         let ime = Arc::clone(ime_guard);
-        ctx.on_root(ev_name, capture, move |ev| {
+        let handler = move |ev: web_sys::Event| {
             if ime.is_composing() {
                 return;
             }
-            let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+            let el = if on_document {
+                nativeview_backend_web::root_active_element(&r)
+            } else {
+                nativeview_backend_web::target_to_element(ev.target())
+            };
+            let Some(el) = el else {
                 return;
             };
             let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-            let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                (mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                    || st.listens_slot(slot, id, sel_ev))
-                    && st.listens_slot(slot, id, sel_ev)
-            }) else {
+            let Some((id, target_el)) =
+                sinks.find(&chain, |st, id| st.listens_slot(slot, id, sel_ev))
+            else {
                 return;
             };
             let val = read_dom_control_value(target_el).unwrap_or_default();
@@ -320,7 +330,12 @@ pub(crate) fn attach_root_listeners(
             if let Some(sel) = emit_sel {
                 sinks.emit(|q, sid, ts| q.push_selection_change(sid, *id, ts, sel));
             }
-        });
+        };
+        if on_document {
+            ctx.on_document(ev_name, false, handler);
+        } else {
+            ctx.on_root(ev_name, false, handler);
+        }
     }
 }
 

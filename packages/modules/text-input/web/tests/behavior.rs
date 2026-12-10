@@ -4,6 +4,8 @@
 //! - `ImeCompositionGuard` & `web_composition_*` lifecycle (including blur cancellation & keyCode 229).
 //! - 3-way SSR hydration reconciliation with shifted `NodeId`s, echo baseline sync, and Submit replay.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_backend_web::{
     CapturedPreHydrationEvent, SsrDocumentOptions, WebBackend,
@@ -250,7 +252,8 @@ fn ime_composition_guard_and_lifecycle_helpers() {
         node,
         TimestampUs(3),
         "日本",
-        "日本".into(),
+        "日本",
+        None,
         &mut events,
     );
     assert!(!guard.is_composing());
@@ -499,65 +502,5 @@ fn commit_updates_and_removes_text_input_node_cleanly() {
         sys.lock_sync_tracker().on_input_event(inp, "updated".into(), false),
         Some("updated".into()),
         "removing node must forget its echo-suppression baseline"
-    );
-}
-
-#[test]
-fn selection_sync_tracker_applies_gen_suppresses_echo_and_clears_on_remove() {
-    use nativeview_text_input::TextSelection;
-
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let (mut web, sys) = new_web_with_text_input();
-
-    let inp = {
-        let mut tx = store.tx();
-        let inp = tx.create();
-        tx.set_children(NodeId::ROOT, &[inp]);
-        tx.edit::<TextInput>(inp)
-            .value("a🚀你b")
-            .selection_start(2) // mid-emoji -> clamps to 1
-            .selection_end(8)
-            .selection_gen(1);
-        tx.commit_into(&mut changes);
-        inp
-    };
-    web.commit(&store, &changes).unwrap();
-
-    // Same selection echoed back from DOM must be suppressed.
-    assert_eq!(
-        sys.lock_sync_tracker()
-            .on_selection_event(inp, TextSelection::new(1, 8), false),
-        None
-    );
-    // Genuine user caret move must emit.
-    assert_eq!(
-        sys.lock_sync_tracker()
-            .on_selection_event(inp, TextSelection::collapsed(5), false),
-        Some(TextSelection::collapsed(5))
-    );
-    // Suppressed during IME composition.
-    assert_eq!(
-        sys.lock_sync_tracker()
-            .on_selection_event(inp, TextSelection::collapsed(9), true),
-        None
-    );
-    // Same selection_gen does not re-apply; bumping selection_gen does.
-    assert!(!sys.lock_sync_tracker().on_backend_selection_commit(
-        inp,
-        TextSelection::collapsed(0),
-        1,
-        false
-    ));
-    assert!(sys.lock_sync_tracker().on_backend_selection_commit(
-        inp,
-        TextSelection::new(8, 1),
-        2,
-        false
-    ));
-    assert_eq!(
-        sys.lock_sync_tracker()
-            .on_selection_event(inp, TextSelection::new(8, 1), false),
-        None
     );
 }

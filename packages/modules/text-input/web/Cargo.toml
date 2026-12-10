@@ -42,6 +42,10 @@ nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
+web-sys = { workspace = true, features = ["CompositionEventInit", "EventInit", "EventTarget"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 nativeview-workspace-hack = { workspace = true }

@@ -19,13 +19,23 @@ use nativeview_tables::a11y_action::char_index_to_byte_offset;
 use crate::geometry::{
     is_multiline_node, is_read_only_node, is_text_input_node, raw_text_input_value,
 };
-use crate::{TextInputSkiaState, TextInputSkiaSystem};
+use crate::{PendingSelection, TextInputSkiaState, TextInputSkiaSystem};
 
 pub use ops::{
     classify_edit_key, delete_backward, delete_forward, insert_text_at, is_printable_text,
     sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
 };
-pub(crate) use ops::{apply_text_change, cursor_index_at_x_inner, effective_value};
+pub(crate) use ops::{
+    apply_text_change, cancel_preedit_and_emit, cursor_index_at_x_inner, effective_value,
+};
+
+#[inline]
+fn cancel_outcome(cancelled: bool) -> EditOutcome {
+    EditOutcome {
+        handled: cancelled,
+        visual_changed: cancelled,
+    }
+}
 
 impl SkiaEditHandler for TextInputSkiaSystem {
     #[inline]
@@ -40,21 +50,23 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         let mut st = self.lock_state();
         let row = next
             .filter(|&id| is_text_input_node(store, id))
-            .and_then(|id| store.try_row::<TextInput>(id));
-        let (anchor, caret, val_gen, sel_gen) = match row {
-            Some(r) => {
+            .and_then(|id| store.try_row::<TextInput>(id).map(|r| (id, r)));
+        let (anchor, caret, val_gen) = match row {
+            Some((id, r)) => {
                 let val = r.value();
                 let sg = r.selection_gen();
-                if sg != 0 {
+                let apply = sg != 0 && sg != st.applied_selection_gen(id);
+                st.record_selection_gen(id, sg);
+                if apply {
                     let a = clamp_grapheme_boundary(val, r.selection_start() as usize);
                     let f = clamp_grapheme_boundary(val, r.selection_end() as usize);
-                    (a, f, r.value_gen(), sg)
+                    (a, f, r.value_gen())
                 } else {
                     let end = val.len();
-                    (end, end, r.value_gen(), 0)
+                    (end, end, r.value_gen())
                 }
             }
-            None => (0, 0, 0, 0),
+            None => (0, 0, 0),
         };
         st.focus = TextFocusState {
             focused_node: next,
@@ -65,7 +77,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             uncontrolled_value: None,
         };
         st.last_value_gen = val_gen;
-        st.last_selection_gen = sel_gen;
+        st.pending_selection = None;
         st.dragging_node = None;
         st.bump_focus_gen();
     }
@@ -82,37 +94,59 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             let req_sel_start = row.map_or(0, |t| t.selection_start() as usize);
             let req_sel_end = row.map_or(0, |t| t.selection_end() as usize);
             let value_gen_changed = cur_value_gen != st.last_value_gen;
-            let sel_gen_changed = cur_sel_gen != st.last_selection_gen;
             st.last_value_gen = cur_value_gen;
-            st.last_selection_gen = cur_sel_gen;
+            // A value_gen change drops the preedit below, so only an otherwise-surviving
+            // composition defers the selection request.
+            let composing = st.focus.ime_preedit.is_some() && !value_gen_changed;
+            let apply_sel = cur_sel_gen != 0 && cur_sel_gen != st.applied_selection_gen(focused);
+            if !(apply_sel && composing) {
+                st.record_selection_gen(focused, cur_sel_gen);
+            }
             let cleared = if value_gen_changed || !raw_text_input_value(store, focused).is_empty() {
                 st.focus.uncontrolled_value.take().is_some()
             } else {
                 false
             };
-            let (next_caret, next_anchor) = {
+            let (next_caret, next_anchor, pending) = {
                 let current = st
                     .focus
                     .uncontrolled_value
                     .as_deref()
                     .unwrap_or_else(|| raw_text_input_value(store, focused));
-                if sel_gen_changed && cur_sel_gen != 0 {
+                if apply_sel && composing {
+                    let pending = PendingSelection {
+                        node: focused,
+                        anchor: clamp_grapheme_boundary(current, req_sel_start),
+                        caret: clamp_grapheme_boundary(current, req_sel_end),
+                        selection_gen: cur_sel_gen,
+                    };
+                    (
+                        clamp_grapheme_boundary(current, st.focus.caret_byte_index),
+                        clamp_grapheme_boundary(current, st.focus.selection_anchor),
+                        Some(pending),
+                    )
+                } else if apply_sel {
                     (
                         clamp_grapheme_boundary(current, req_sel_end),
                         clamp_grapheme_boundary(current, req_sel_start),
+                        None,
                     )
                 } else if value_gen_changed {
                     let end = current.len();
-                    (end, end)
+                    (end, end, None)
                 } else {
                     (
                         clamp_grapheme_boundary(current, st.focus.caret_byte_index),
                         clamp_grapheme_boundary(current, st.focus.selection_anchor),
+                        None,
                     )
                 }
             };
+            // Only the current, not-yet-applied request survives; a withdrawn (`0`) or
+            // already-applied gen makes an earlier deferred request obsolete.
+            st.pending_selection = pending;
             if value_gen_changed
-                || (sel_gen_changed && cur_sel_gen != 0)
+                || (apply_sel && !composing)
                 || cleared
                 || st.focus.caret_byte_index != next_caret
                 || st.focus.selection_anchor != next_anchor
@@ -127,7 +161,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             }
         } else {
             st.last_value_gen = 0;
-            st.last_selection_gen = 0;
+            st.forget_node(focused);
             st.focus.caret_byte_index = 0;
             st.focus.selection_anchor = 0;
             st.focus.ime_preedit = None;
@@ -178,20 +212,8 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         out: &mut EventBatchBuf,
     ) -> bool {
         let mut st = self.lock_state();
-        if st.focus.focused_node != Some(node) || st.focus.ime_preedit.is_none() {
-            return false;
-        }
-        st.focus.ime_preedit = None;
-        st.focus.ime_preedit_cursor = None;
-        st.bump_focus_gen();
-        out.push_composition(
-            surface_id,
-            node,
-            timestamp,
-            TextInputEvent::CompositionEnd,
-            "",
-        );
-        true
+        st.focus.focused_node == Some(node)
+            && cancel_preedit_and_emit(&mut st, out, surface_id, node, timestamp)
     }
 
     fn ime_cursor_rect(
@@ -224,23 +246,13 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 }
                 let was_composing = st.focus.ime_preedit.is_some();
                 if text.is_empty() {
-                    if !was_composing {
-                        return EditOutcome::default();
-                    }
-                    st.focus.ime_preedit = None;
-                    st.focus.ime_preedit_cursor = None;
-                    st.bump_focus_gen();
-                    ctx.events.push_composition(
+                    cancel_outcome(cancel_preedit_and_emit(
+                        &mut st,
+                        ctx.events,
                         ctx.surface_id,
                         node,
                         ctx.timestamp,
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                    EditOutcome {
-                        handled: true,
-                        visual_changed: true,
-                    }
+                    ))
                 } else {
                     st.focus.ime_preedit = Some(text.to_owned());
                     st.focus.ime_preedit_cursor = cursor;
@@ -264,23 +276,13 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 }
                 let had_preedit = st.focus.ime_preedit.is_some();
                 if committed.is_empty() {
-                    if !had_preedit {
-                        return EditOutcome::default();
-                    }
-                    st.focus.ime_preedit = None;
-                    st.focus.ime_preedit_cursor = None;
-                    st.bump_focus_gen();
-                    ctx.events.push_composition(
+                    return cancel_outcome(cancel_preedit_and_emit(
+                        &mut st,
+                        ctx.events,
                         ctx.surface_id,
                         node,
                         ctx.timestamp,
-                        TextInputEvent::CompositionEnd,
-                        "",
-                    );
-                    return EditOutcome {
-                        handled: true,
-                        visual_changed: true,
-                    };
+                    ));
                 }
                 let current = effective_value(&st, ctx.store, node).unwrap_or_default();
                 let caret = st.focus.caret_byte_index;
@@ -299,25 +301,13 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                     visual_changed: true,
                 }
             }
-            EditImeEvent::Disabled => {
-                let had = st.focus.ime_preedit.take().is_some();
-                st.focus.ime_preedit_cursor = None;
-                if !had {
-                    return EditOutcome::default();
-                }
-                st.bump_focus_gen();
-                ctx.events.push_composition(
-                    ctx.surface_id,
-                    node,
-                    ctx.timestamp,
-                    TextInputEvent::CompositionEnd,
-                    "",
-                );
-                EditOutcome {
-                    handled: true,
-                    visual_changed: true,
-                }
-            }
+            EditImeEvent::Disabled => cancel_outcome(cancel_preedit_and_emit(
+                &mut st,
+                ctx.events,
+                ctx.surface_id,
+                node,
+                ctx.timestamp,
+            )),
         }
     }
 
@@ -404,11 +394,12 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         }
         let visual_rect = visual_rect?;
         let next_caret = cursor_index_at_x_inner(&st, ctx.store, ctx.text_engine, node, visual_rect, x)?;
-        if next_caret == st.focus.caret_byte_index {
+        let val = effective_value(&st, ctx.store, node)?;
+        let clamped = clamp_grapheme_boundary(&val, next_caret);
+        if clamped == st.focus.caret_byte_index {
             return None;
         }
-        let val = effective_value(&st, ctx.store, node)?;
-        st.focus.caret_byte_index = clamp_grapheme_boundary(&val, next_caret);
+        st.focus.caret_byte_index = clamped;
         st.bump_focus_gen();
         ctx.events.push_selection_change(
             ctx.surface_id,
@@ -482,10 +473,22 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 focus_char,
             } => {
                 let current = effective_value(&st, ctx.store, node).unwrap_or_default();
-                let anchor_byte = char_index_to_byte_offset(&current, anchor_char);
-                let focus_byte = char_index_to_byte_offset(&current, focus_char);
-                st.focus.caret_byte_index = clamp_grapheme_boundary(&current, focus_byte);
-                st.focus.selection_anchor = clamp_grapheme_boundary(&current, anchor_byte);
+                let anchor = clamp_grapheme_boundary(
+                    &current,
+                    char_index_to_byte_offset(&current, anchor_char),
+                );
+                let caret = clamp_grapheme_boundary(
+                    &current,
+                    char_index_to_byte_offset(&current, focus_char),
+                );
+                if (anchor, caret) == (st.focus.selection_anchor, st.focus.caret_byte_index) {
+                    return Some(EditOutcome {
+                        handled: true,
+                        visual_changed: false,
+                    });
+                }
+                st.focus.caret_byte_index = caret;
+                st.focus.selection_anchor = anchor;
                 st.bump_focus_gen();
                 ctx.events.push_selection_change(
                     ctx.surface_id,
