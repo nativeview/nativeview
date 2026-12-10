@@ -149,6 +149,8 @@ export function showOptions(request, silent) {
       nvData: request.data,
       nvActions: request.actions.map((a) => a.id),
       nvBackground: request.actions.filter((a) => !a.foreground).map((a) => a.id),
+      // The worker tells replies from clicks by this list, not by the browser echoing `type: 'text'`.
+      nvTextActions: request.actions.filter((a) => a.kind === ACTION_TEXT_INPUT).map((a) => a.id),
     },
   };
   const image = imageOf(request);

@@ -290,7 +290,14 @@ test('worker event records normalize `foreground` per kind', () => {
   assert.equal(fg({ kind: 1, actionId: 'archive', actionIndex: 1, foreground: false }), false);
   assert.equal(fg({ kind: 3, actionId: 'reply', actionIndex: 2, replyText: 'ok', foreground: false }), false);
   assert.equal(fg({ kind: 3, actionId: 'reply', actionIndex: 2, replyText: 'ok', foreground: true }), true);
-  // Only a literal `true` counts; dismissals never are foreground.
+  // An older cached worker omits the flag: actions and replies default to foreground.
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0 }), true);
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: undefined }), true);
+  assert.equal(fg({ kind: 3, actionId: 'reply', actionIndex: 2, replyText: 'ok' }), true);
+  // Present but not a literal `true` is background; dismissals never are foreground.
   assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: 1 }), false);
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: 'true' }), false);
+  assert.equal(fg({ kind: 1, actionId: 'open', actionIndex: 0, foreground: null }), false);
   assert.equal(fg({ kind: 2, foreground: true }), false);
+  assert.equal(fg({ kind: 2 }), false);
 });

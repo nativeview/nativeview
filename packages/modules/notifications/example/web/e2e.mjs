@@ -137,12 +137,12 @@ async function connectWorker(chrome) {
 }
 
 /** Dispatches a `NotificationEvent` on the worker for the notification tagged `tag`. */
-function workerNotificationEvent(sw, type, tag, action = '') {
+function workerNotificationEvent(sw, type, tag, action = '', reply = null) {
   return evalJs(
     sw,
     `self.registration.getNotifications({ tag: ${JSON.stringify(tag)} }).then((ns) => {
       if (!ns[0]) return 'missing';
-      self.dispatchEvent(new NotificationEvent(${JSON.stringify(type)}, { notification: ns[0], action: ${JSON.stringify(action)} }));
+      self.dispatchEvent(new NotificationEvent(${JSON.stringify(type)}, { notification: ns[0], action: ${JSON.stringify(action)}, reply: ${JSON.stringify(reply)} }));
       return 'dispatched';
     })`,
   );
@@ -259,6 +259,25 @@ async function main() {
       assert.equal(ev[1].foreground, false);
       assert.deepEqual(await evalJs(page, `host.pollEvents().map((e) => [e.actionId, e.foreground])`), [['archive', false]]);
       return 'foreground=false';
+    });
+
+    await step('text-input action relays replied; a button click with an empty reply stays clicked', async () => {
+      const show = (id) =>
+        evalJs(page, `host.scheduleOrShow(${JSON.stringify(request(id, { actions: [action('reply', 'Reply', false, 1), action('like', 'Like', false)] }))}); true`);
+      await show('chat-1');
+      const shown = await shownNotification(page, 'chat-1');
+      assert.deepEqual(shown.data.nvTextActions, ['reply']);
+      assert.equal(await workerNotificationEvent(sw, 'notificationclick', 'chat-1', 'reply', 'on my way'), 'dispatched');
+      const reply = await waitFor(page, `nv.events.find(([k, v]) => k === 'clicked' && v.id === 'chat-1')`, 'reply event');
+      assert.deepEqual([reply[1].kind, reply[1].actionId, reply[1].replyText, reply[1].foreground], [3, 'reply', 'on my way', false]);
+      await show('chat-2');
+      assert.ok(await shownNotification(page, 'chat-2'));
+      // Chromium sends `reply: ''` with every button click.
+      assert.equal(await workerNotificationEvent(sw, 'notificationclick', 'chat-2', 'like', ''), 'dispatched');
+      const like = await waitFor(page, `nv.events.find(([k, v]) => k === 'clicked' && v.id === 'chat-2')`, 'button event');
+      assert.deepEqual([like[1].kind, like[1].actionId, like[1].replyText], [1, 'like', null]);
+      assert.deepEqual(await evalJs(page, `host.pollEvents().map((e) => [e.kind, e.actionId])`), [[3, 'reply'], [1, 'like']]);
+      return 'replied + clicked';
     });
 
     await step('close relays dismissed once', async () => {
@@ -392,8 +411,8 @@ function request(id, overrides = {}) {
   };
 }
 
-function action(id, label, foreground = true) {
-  return { id, label, kind: 0, destructive: false, foreground, inputPlaceholder: null, submitLabel: null };
+function action(id, label, foreground = true, kind = 0) {
+  return { id, label, kind, destructive: false, foreground, inputPlaceholder: null, submitLabel: null };
 }
 
 main().catch((err) => {

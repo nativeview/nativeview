@@ -7,7 +7,8 @@
  * `BroadcastChannel(CHANNEL)` and `navigator.serviceWorker` `message`; `(boot, seq)` names each
  * envelope uniquely per worker lifetime, so a bounded seen-set drops the second copy and any
  * replay from the cold-launch handoff:
- * - `event`: `{ record }` (notification click / action / dismiss), a click acknowledged with `ack`;
+ * - `event`: `{ record }` (notification click / action / reply / dismiss), a click or reply
+ *   acknowledged with `ack`;
  * - `push`: `{ message }` (inbound push payload);
  * - `subscription`: `{ subscription }` (rotated push subscription or `null`);
  * - `handoff`: `{ items }` (unacknowledged clicks, the reply to `claim`).
@@ -55,6 +56,8 @@ export function eventRecordOf(raw) {
   const replyText = kind === EVENT_REPLIED && actionId !== null ? replyTextOf(raw.replyText) : null;
   if (kind === EVENT_REPLIED && replyText === null) return null;
   const index = raw.actionIndex;
+  // An older cached worker omits `foreground`: default to the app-opening activation, as every host does.
+  const actionForeground = raw.foreground === undefined || raw.foreground === true;
   return {
     kind,
     id: raw.id,
@@ -65,7 +68,7 @@ export function eventRecordOf(raw) {
     data: clicked ? boundedData(raw.data) : [],
     isRemote: raw.isRemote === true,
     // Dismissals never open the app; body clicks always do; actions follow their own flag.
-    foreground: clicked && (raw.foreground === true || (kind === EVENT_CLICKED && actionId === null)),
+    foreground: clicked && (actionForeground || (kind === EVENT_CLICKED && actionId === null)),
   };
 }
 
@@ -189,7 +192,8 @@ export class SwBridge {
     if (msg.type === 'event') {
       const record = eventRecordOf(msg.record);
       if (!record) return;
-      if (record.kind === EVENT_CLICKED) this.post({ nv: CHANNEL, type: 'ack', boot: msg.boot, seq: msg.seq });
+      // The worker holds clicks and replies (not dismissals) in its handoff until acknowledged.
+      if (record.kind !== EVENT_DISMISSED) this.post({ nv: CHANNEL, type: 'ack', boot: msg.boot, seq: msg.seq });
       this.sink.event(record);
     } else if (msg.type === 'push') {
       const message = pushMessageOf(msg.message);

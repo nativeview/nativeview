@@ -339,8 +339,12 @@
     const actionIds = Array.isArray(d.nvActions) ? d.nvActions : [];
     const index = action ? actionIds.indexOf(action) : -1;
     // Chromium answers a `type: 'text'` action with the typed text (`NotificationEvent.reply`); it
-    // reports `reply: ''` for every other click, so only text actions count as replies.
-    const textAction = action !== '' && (notification.actions ?? []).some((a) => a.action === action && a.type === 'text');
+    // reports `reply: ''` for every other click, so only text actions count as replies. The page
+    // records its text actions in `data` (browsers need not echo the non-standard `type` back).
+    const textAction =
+      action !== '' &&
+      ((Array.isArray(d.nvTextActions) && d.nvTextActions.includes(action)) ||
+        (notification.actions ?? []).some((a) => a.action === action && a.type === 'text'));
     const reply = textAction && typeof event.reply === 'string' ? event.reply : null;
     const background = Array.isArray(d.nvBackground) && action !== '' && d.nvBackground.includes(action);
     const record = {

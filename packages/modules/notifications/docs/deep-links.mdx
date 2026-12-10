@@ -70,7 +70,9 @@ pub fn handle_notification(tap: &NotificationDeepLinkMatch<AppRoute>) -> bool {
             if let Some(text) = &event.reply_text {
                 send_reply(&event.id, text);
             }
-            false // replied from the notification: don't open the chat
+            // Background replies never navigate; `false` also keeps a
+            // `.foreground(true)` reply action from opening the chat.
+            false
         }
         (NotificationEventKind::Clicked, Some("mark-read")) => {
             mark_read(&event.id); // background button: never navigates anyway

@@ -81,7 +81,7 @@ test('an active worker delivers through showNotification with actions, image, an
   assert.equal(shown.silent, true);
   assert.equal(shown.image, 'https://cdn.example.test/p.png');
   assert.deepEqual(shown.actions, [{ action: 'open', title: 'Open' }, { action: 'archive', title: 'Archive' }]);
-  assert.deepEqual(shown.data, { nvId: 'order-42', nvUrl: '/orders/42', nvData: data, nvActions: ['open', 'archive', 'later'], nvBackground: ['archive'] });
+  assert.deepEqual(shown.data, { nvId: 'order-42', nvUrl: '/orders/42', nvData: data, nvActions: ['open', 'archive', 'later'], nvBackground: ['archive'], nvTextActions: [] });
   assert.deepEqual(host.listDelivered(), ['order-42']);
 
   const caps = host.capabilities();
@@ -227,6 +227,18 @@ test('text-input actions become inline reply fields and replies arrive sanitized
   assert.ok(new TextEncoder().encode(record.replyText).length <= NvNotificationsPolicy.maxNotificationReplyBytes);
   assert.ok(!record.replyText.endsWith('�'));
   assert.deepEqual(pushed, [['clicked', record]]);
+  // Replies are held in the worker handoff like clicks, so the page acknowledges them too.
+  const acks = env.pageMessagesToWorker.filter((m) => m.type === 'ack');
+  assert.equal(acks.length, 1, 'reply acknowledged so the handoff releases');
+
+  // Reply detection reads the page's `nvTextActions`, not only the browser's echo of `type: 'text'`.
+  host.scheduleOrShow(sampleReq('r-0', { actions: [reply, action('open', 'Open')] }));
+  await settle();
+  const echoless = visibleNotifications(env)[0];
+  assert.deepEqual(echoless.data.nvTextActions, ['reply']);
+  echoless.actions = echoless.actions.map(({ action: id, title }) => ({ action: id, title }));
+  await worker.dispatch('notificationclick', { notification: echoless, action: 'reply', reply: 'hi' });
+  assert.deepEqual(host.pollEvents(), [eventRecord(3, 'r-0', { actionId: 'reply', actionIndex: 0, replyText: 'hi' })]);
 
   // An empty submission stays a reply; a body click (no action) never is, even with `reply` set.
   host.scheduleOrShow(sampleReq('r-2', { actions: [reply] }));
@@ -377,8 +389,9 @@ test('the page bridge ignores foreign traffic and bounds hostile worker payloads
   });
   send({ nv: CHANNEL, boot: 'b', seq: 6, type: 'push', message: { id: 'dup' } });
   send({ nv: CHANNEL, boot: 'b', seq: 7, type: 'event', record: { kind: 1, id: 'e', actionId: 'a', actionIndex: 99 } });
+  send({ nv: CHANNEL, boot: 'b', seq: 8, type: 'event', record: { kind: 1, id: 'f', actionId: 'a', foreground: 1 } });
   await settle();
-  assert.equal(pushed.length, 2);
+  assert.equal(pushed.length, 3);
   const msg = pushed[0][1];
   assert.equal(msg.id, 'big');
   assert.equal(new TextEncoder().encode(msg.title).length <= P.maxNotificationTitleBytes, true);
@@ -387,8 +400,9 @@ test('the page bridge ignores foreign traffic and bounds hostile worker payloads
   assert.equal(msg.data.length, P.maxNotificationDataEntries);
   assert.equal(msg.data[0].value.length, P.maxNotificationDataValueBytes);
   assert.equal(msg.receivedUnixMs > 0n, true);
-  // An action click the worker did not mark `foreground` stays background.
-  assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null, foreground: false })]);
+  // An older worker that omits `foreground` reports an app-opening action; a non-boolean flag is background.
+  assert.deepEqual(pushed[1], ['clicked', eventRecord(1, 'e', { actionId: 'a', actionIndex: null })]);
+  assert.deepEqual(pushed[2], ['clicked', eventRecord(1, 'f', { actionId: 'a', foreground: false })]);
 });
 
 test('dispose closes the BroadcastChannel and detaches listeners; worker notifications stay', async () => {
