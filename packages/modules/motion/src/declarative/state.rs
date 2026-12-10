@@ -19,6 +19,7 @@ use crate::engine::{
     Channel, ChannelMask, ChannelValues, KeyframePlayer, NodeChannels, RectChannels, SettledGroups,
 };
 use crate::pose::MotionPose;
+use crate::presence::ExitToken;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum MotionCommand {
@@ -221,6 +222,14 @@ pub(super) struct NodeMotionState {
     pub(super) scroll_active: ScrollDrivenValues,
     pub(super) keyframes: KeyframePlayer,
     pub(super) in_keyframe_list: bool,
+    /// Presence exit in progress (`nv.res.presence` token).
+    pub(super) presence_exit: Option<ExitToken>,
+    /// Channels the presence exit pose holds (authored changes to them wait for re-entry).
+    pub(super) presence_exit_mask: ChannelMask,
+    /// The presence exit is a keyframe animation (settles once keyframes stop).
+    pub(super) presence_exit_keyframes: bool,
+    /// [`crate::settle_exit`] already ran for `presence_exit`.
+    pub(super) presence_exit_reported: bool,
 }
 
 impl NodeMotionState {
@@ -253,6 +262,10 @@ impl NodeMotionState {
             scroll_active: ScrollDrivenValues::default(),
             keyframes: KeyframePlayer::default(),
             in_keyframe_list: false,
+            presence_exit: None,
+            presence_exit_mask: ChannelMask::NONE,
+            presence_exit_keyframes: false,
+            presence_exit_reported: false,
         }
     }
 
@@ -266,6 +279,15 @@ impl NodeMotionState {
     #[inline]
     pub(super) fn transitions_active(&self) -> bool {
         self.channels.has_active() || self.rect.is_active()
+    }
+
+    /// The unreported presence exit token once its exit animation has settled.
+    pub(super) fn settled_presence_exit(&self) -> Option<ExitToken> {
+        let token = self.presence_exit?;
+        let moving = self.transitions_active()
+            || self.pending_exit_hold.is_some()
+            || (self.presence_exit_keyframes && self.keyframes.is_running());
+        (!self.presence_exit_reported && !moving).then_some(token)
     }
 
     /// Settle groups whose overrides this node currently publishes (animations or exit hold).

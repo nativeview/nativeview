@@ -41,6 +41,7 @@ impl DeclarativeMotionTickHook {
         } else {
             self.clear_active_slot(idx);
         }
+        self.report_presence_exit(idx);
     }
 
     /// Re-reads slot `idx`'s `nv.res.animations` words (0 allocations when unchanged).
@@ -96,7 +97,8 @@ impl DeclarativeMotionTickHook {
         };
         if let Some(pose) = src.read_starting_pose(id) {
             let pref = self.shared.preference();
-            self.start_enter_on_slot(src, idx, pose, pref);
+            let enter = src.read_presence(id).and_then(|p| p.enter);
+            self.start_enter_on_slot(src, idx, pose, |p| enter.or_else(|| src.resolve_spec(id, p)), pref);
         }
     }
 

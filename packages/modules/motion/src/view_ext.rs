@@ -1,7 +1,8 @@
 //! `nativeview-view` node modifiers ([`NodeMotionExt`], `feature = "view"`): `.transition(...)`,
 //! `.spring_transition(...)`, `.animate(...)`, `.starting_pose(...)`, and
 //! `.scroll_animation(...)` write the matching [`Motion`](crate::Motion) field directly, statically
-//! or reactively, and clear it when the modifier's scope is disposed.
+//! or reactively, and clear it when the modifier's scope is disposed. `.entering(...)` and
+//! `.exiting(...)` attach [`EnterExitPreset`]s for [`crate::Presence`].
 //!
 //! Every modifier owns one `nv.motion` field and replaces it as a whole: pass a list
 //! (`[spec_a, spec_b]` or a [`Transitions`] / [`Animations`] / [`ScrollAnimations`] value) to
@@ -18,8 +19,9 @@ use nativeview_view::{table_cleanup, table_effect, IntoProp, LeafNode, Modifier,
 use nativeview_abi::ColorRgba;
 
 use crate::value::{MotionChannel, MotionValue, MotionValueType};
+use crate::presence::{entering_modifier, exiting_modifier};
 use crate::{
-    write_animations, write_scroll_animations, write_starting_pose, write_transitions,
+    EnterExitPreset, write_animations, write_scroll_animations, write_starting_pose, write_transitions,
     AnimationSpec, Animations, MotionPose, ScrollAnimationSpec, ScrollAnimations, SpringSpec,
     TransitionProperty, TransitionSpec, Transitions,
 };
@@ -251,6 +253,16 @@ pub trait NodeMotionExt: Sized {
     fn motion_text_color(self, value: MotionValue<ColorRgba>) -> Self {
         self.motion_bind(value, MotionChannel::TextColor)
     }
+
+    /// Animates the node in when it is created: a pose preset sets its starting pose and the
+    /// spec of that entry (and of its return from an interrupted [`crate::Presence`] exit); a
+    /// keyframe preset plays on the node's `animations` field.
+    fn entering(self, preset: impl Into<EnterExitPreset>) -> Self;
+
+    /// Animates the node out when the nearest [`crate::Presence`] removes the child containing
+    /// it; the child unmounts once every such animation settles. A keyframe preset plays on the
+    /// node's `animations` field.
+    fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self;
 }
 
 macro_rules! impl_node_motion_ext {
@@ -279,6 +291,16 @@ macro_rules! impl_node_motion_ext {
             #[inline]
             fn motion_bind<T: MotionValueType>(self, value: MotionValue<T>, channel: MotionChannel) -> Self {
                 self.with(motion_bind_modifier(value, channel))
+            }
+
+            #[inline]
+            fn entering(self, preset: impl Into<EnterExitPreset>) -> Self {
+                self.with(entering_modifier(preset))
+            }
+
+            #[inline]
+            fn exiting(self, preset: impl Into<EnterExitPreset>) -> Self {
+                self.with(exiting_modifier(preset))
             }
         }
     )*};

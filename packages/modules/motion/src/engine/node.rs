@@ -2,6 +2,8 @@
 //! machine behind both `DeclarativeMotionTickHook` and the Skia `MotionDriver`.
 
 use nativeview_abi::ColorRgba;
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
 use crate::spring::MotionPreference;
@@ -36,6 +38,35 @@ impl Default for ChannelValues {
             text_color: ColorRgba::BLACK,
             transform: Transform2D::IDENTITY,
         }
+    }
+}
+
+impl ChannelValues {
+    /// `id`'s authored values in `store` (`Visual`, `Typography::color`, `Transform`), defaults
+    /// for missing rows.
+    pub fn authored(store: &NodeStore, id: NodeId) -> Self {
+        let mut out = Self::default();
+        if let Some(v) = store.try_row::<Visual>(id) {
+            out.background = ColorRgba::from(v.background());
+            out.border_color = ColorRgba::from(v.border_color());
+            out.border_radius = v.border_radius();
+            out.opacity = v.opacity();
+        }
+        if let Some(t) = store.try_row::<Typography>(id) {
+            out.text_color = ColorRgba::from(t.color());
+        }
+        if let Some(t) = store.try_row::<Transform>(id) {
+            out.transform = Transform2D {
+                translate_x: t.translate_x(),
+                translate_y: t.translate_y(),
+                scale_x: t.scale_x(),
+                scale_y: t.scale_y(),
+                rotate_deg: t.rotate_deg(),
+                origin_x: t.origin_x(),
+                origin_y: t.origin_y(),
+            };
+        }
+        out
     }
 }
 

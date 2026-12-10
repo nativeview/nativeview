@@ -20,9 +20,9 @@ default = []
 # Enables `MotionStyleSpec`, `TypedStyleMotionExt`, and `StyleExtension` integration on `nativeview_style::TypedStyle`.
 style = ["dep:nativeview-style"]
 # Enables `NodeMotionExt` (`.transition`, `.spring_transition`, `.animate`, `.starting_pose`,
-# `.scroll_animation`) on `nativeview_view::Node` / `LeafNode`.
-# `.motion_x(..)` / `.motion_opacity(..)` / `.motion_bg(..)` bindings and the `use_motion_value`
-# family of scope-owned hooks.
+# `.scroll_animation`, `.entering`, `.exiting`) on `nativeview_view::Node` / `LeafNode`, the
+# `.motion_x(..)` / `.motion_opacity(..)` / `.motion_bg(..)` bindings, the `use_motion_value`
+# family of scope-owned hooks, and the `Presence` enter/exit view.
 view = ["dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]

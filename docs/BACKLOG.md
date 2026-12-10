@@ -87,6 +87,13 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
   - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NV gains vertical writing modes.
 
+- [ ] **Animation System Pillar 2A follow-ups (`Presence`, presets, store-driven exits landed on hook / Skia / Web WAAPI)**
+  - Live dogfooding: add a `Presence` card (Sync / Wait / PopLayout, rapid toggle re-entry) to `packages/modules/motion/example` and verify on Web Chrome CDP, Skia desktop, macOS/iOS Simulator, Android Emulator, and Flutter (all hosts read `nv.res.presence` through the shared hook; covered today by `tests/suite/presence_view.rs`, Skia `presence_tests.rs`, and Web `presence_tests.rs`).
+  - The exit-settle registry is process-wide; a host loading `libnv_motion` as a separate dynamic library from the app's Rust view code gets a second registry, so its `settle_exit` calls never reach `Presence`. Route completion through a C-ABI callback (or one shared dylib) for such hosts.
+  - `PopLayout` pins from `LayoutEvent::Layout` rects relative to the parent's border box minus `Visual::border_width` and the child's point margins; percent/container-unit margins are ignored, and on Web the parent must be positioned.
+  - Keyframe exits play on the node's `animations` field (replacing `.animate(...)` while exiting) and re-entry from one snaps back (or replays the keyframe entry); Web waits for the element's CSS animations via `getAnimations()`.
+  - Web replays a `.entering(...)` WAAPI entry when SSR-hydrated nodes are first committed; skip it during hydration.
+
 - [ ] **Animation System Pillar 2B-core follow-ups (`OVERRIDE_TOP_LAYER_PROMOTE` / `OVERRIDE_CLIP_RECT` plumbing landed in core + compositor + Skia)**
   - `OVERRIDE_CLIP_RECT` reaches the compositor and Skia only: native hosts (Apple, Android Views/Compose, Flutter, GTK, Qt, Windows) need a published per-node clip channel (scene fact or shadowed table) and a mask on the promoted view.
   - Pointer norms (`TARGET_LOCAL_NORM`) still measure a promoted node at its in-flow visual box; hit-testing already uses its top-layer box.

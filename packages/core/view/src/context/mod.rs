@@ -157,9 +157,11 @@ impl PayloadCarrier {
     }
 }
 
-/// Extracts `&mut MountCx<'_>` from a type-erased `nativeview_reactive` payload.
+/// Extracts `&mut MountCx<'_>` from the type-erased payload passed to effects created with
+/// `nativeview_reactive::create_effect_with_payload_in_scope` (and node cleanups) during a
+/// surface flush. Returns `None` outside a surface transaction.
 #[inline]
-pub(crate) fn with_mount_cx<R>(
+pub fn with_mount_cx<R>(
     payload: &mut dyn Any,
     f: impl FnOnce(&mut MountCx<'_>) -> R,
 ) -> Option<R> {
@@ -227,6 +229,20 @@ impl<'a> MountCx<'a> {
         // `dispose_scope_with_payload`; `self` is exclusively borrowed by this method.
         let mut carrier = unsafe { PayloadCarrier::from_mut(self) };
         dispose_scope_with_payload(scope, &mut carrier);
+    }
+
+    /// Returns the surface's [`ChildGroupTree`] so control-flow views outside this crate can
+    /// allocate, reorder, and free child regions (zero wrapper nodes).
+    #[inline]
+    pub fn regions_mut(&mut self) -> &mut ChildGroupTree {
+        self.regions
+    }
+
+    /// Appends the live nodes `region` currently contributes to its parent (see
+    /// [`ChildGroupTree::collect_nodes`]) to `out`.
+    #[inline]
+    pub fn collect_region_nodes(&self, region: crate::region::RegionId, out: &mut Vec<NodeId>) {
+        self.regions.collect_nodes(self.tx.store(), region, out);
     }
 
     /// Reads the recorded [`StyleOverrideMask`] for `node`, if any standalone overrides exist.
@@ -438,7 +454,7 @@ impl<'a> MountCx<'a> {
     /// Registers a `LayoutRect` observer for `node` (used by [`crate::use_node_rect`]) and syncs
     /// `Layout::LISTENERS` without clobbering `EventRegistry` listeners.
     #[inline]
-    pub(crate) fn register_node_rect(
+    pub fn register_node_rect(
         &mut self,
         node: NodeId,
         writer: WriteSignal<Option<LayoutRect>>,
@@ -452,7 +468,7 @@ impl<'a> MountCx<'a> {
     /// Unregisters a `LayoutRect` observer for `node` and re-syncs `Layout::LISTENERS` when the
     /// last observer is removed.
     #[inline]
-    pub(crate) fn unregister_node_rect(
+    pub fn unregister_node_rect(
         &mut self,
         node: NodeId,
         writer: WriteSignal<Option<LayoutRect>>,

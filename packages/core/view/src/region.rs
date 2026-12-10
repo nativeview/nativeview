@@ -344,6 +344,12 @@ impl ChildGroupTree {
         }
     }
 
+    /// Appends the live `NodeId`s `region` currently contributes to its parent's child list (active
+    /// switch branches only, in order) to `out`.
+    pub fn collect_nodes(&self, store: &nativeview_store::NodeStore, region: RegionId, out: &mut Vec<NodeId>) {
+        flatten_region(&self.slots, store, region, out);
+    }
+
     /// Removes and recycles the root region bound to `parent` when `parent` is destroyed.
     pub fn remove_parent_root(&mut self, parent: NodeId) {
         let _ = self.dirty_flags.remove(parent);

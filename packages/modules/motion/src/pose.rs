@@ -106,7 +106,7 @@ impl MotionPose {
 
 /// Words of an encoded [`StartingPose`]:
 /// `[mask, background, border_color, border_radius, opacity, text_color, tx, ty, sx, sy, rot, ox, oy]`.
-const POSE_WORDS: usize = 13;
+pub(crate) const POSE_WORDS: usize = 13;
 
 /// A node's mount entry pose (`nv.res.starting_pose`, CSS `@starting-style`): when a node is
 /// created with this pose on [`crate::Motion`], its first frame shows the pose and every set
@@ -129,7 +129,7 @@ impl StartingPoseView<'_> {
     }
 }
 
-fn decode_pose(w: &[u32]) -> MotionPose {
+pub(crate) fn decode_pose(w: &[u32]) -> MotionPose {
     let has = |ch: Channel| w[0] & u32::from(ChannelMask::of(ch).0) != 0;
     let f = |i: usize| f32::from_bits(w[i]);
     MotionPose {
@@ -150,6 +150,37 @@ fn decode_pose(w: &[u32]) -> MotionPose {
     }
 }
 
+/// Encodes `pose` as `[mask, background, border_color, border_radius, opacity, text_color, tx, ty,
+/// sx, sy, rot, ox, oy]` (an empty pose has `mask == 0`).
+pub(crate) fn encode_pose(pose: &MotionPose) -> [u32; POSE_WORDS] {
+    let (mask, v) = pose.split(ChannelValues::default());
+    let tf = v.transform;
+    [
+        u32::from(mask.0),
+        v.background.to_u32(),
+        v.border_color.to_u32(),
+        v.border_radius.to_bits(),
+        v.opacity.to_bits(),
+        v.text_color.to_u32(),
+        tf.translate_x.to_bits(),
+        tf.translate_y.to_bits(),
+        tf.scale_x.to_bits(),
+        tf.scale_y.to_bits(),
+        tf.rotate_deg.to_bits(),
+        tf.origin_x.to_bits(),
+        tf.origin_y.to_bits(),
+    ]
+}
+
+/// Whether `words` encode a pose (possibly empty) with finite channel values.
+pub(crate) fn validate_pose_words(words: &[u32]) -> bool {
+    if words.len() != POSE_WORDS || words[0] >= (1 << Channel::ALL.len()) {
+        return false;
+    }
+    let finite = |i: usize| f32::from_bits(words[i]).is_finite();
+    (3..=4).chain(6..POSE_WORDS).all(finite)
+}
+
 impl StartingPose {
     /// Decodes a pose from native-endian resource payload `bytes` (C-ABI commit views), or `None`
     /// when they are not valid [`StartingPose`] words.
@@ -168,20 +199,8 @@ impl FlatResource for StartingPose {
     type View<'a> = StartingPoseView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        let (mask, v) = self.0.split(ChannelValues::default());
-        let tf = v.transform;
         let start = out.len();
-        let words = [
-            u32::from(mask.0),
-            v.background.to_u32(),
-            v.border_color.to_u32(),
-            v.border_radius.to_bits(),
-            v.opacity.to_bits(),
-            v.text_color.to_u32(),
-        ];
-        out.extend_from_slice(&words);
-        out.extend([tf.translate_x, tf.translate_y, tf.scale_x, tf.scale_y, tf.rotate_deg, tf.origin_x, tf.origin_y]
-            .map(f32::to_bits));
+        out.extend_from_slice(&encode_pose(&self.0));
         if !Self::validate(&out[start..]) {
             out.truncate(start);
             return false;
@@ -190,11 +209,7 @@ impl FlatResource for StartingPose {
     }
 
     fn validate(words: &[u32]) -> bool {
-        if words.len() != POSE_WORDS || words[0] == 0 || words[0] >= (1 << Channel::ALL.len()) {
-            return false;
-        }
-        let finite = |i: usize| f32::from_bits(words[i]).is_finite();
-        (3..=4).chain(6..POSE_WORDS).all(finite)
+        words.first().is_some_and(|&mask| mask != 0) && validate_pose_words(words)
     }
 
     #[inline(always)]

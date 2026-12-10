@@ -12,6 +12,7 @@ mod c_abi_bridge;
 mod commands;
 mod keyframes;
 mod layout;
+mod presence;
 mod publish;
 mod scroll;
 mod source;
@@ -290,14 +291,20 @@ impl DeclarativeMotionTickHook {
         };
         let id = state.id;
         let next = src.read_targets(id);
-        let mask = ChannelMask::differing(&state.target, &next);
+        // A presence exit keeps its pose channels until it settles or the node re-enters.
+        let exit_mask = state.presence_exit_mask;
+        let mask = ChannelMask::differing(&state.target, &next).without(exit_mask);
+        let cur = state.current_values();
+        state.target = next;
         if mask.is_empty() {
             return;
         }
-        let cur = state.current_values();
-        state.target = next;
 
-        let mut cancelled = hold_groups(self.take_exit_hold(idx));
+        let mut cancelled = if state.presence_exit.is_some() {
+            SettledGroups::default()
+        } else {
+            hold_groups(self.take_exit_hold(idx))
+        };
         let Some(state) = self.slots.get_mut(idx).and_then(Option::as_mut) else {
             return;
         };
@@ -344,8 +351,9 @@ impl DeclarativeMotionTickHook {
                     self.sync_anchor_metadata(src, idx);
                     self.sync_scroll_metadata(src, idx);
                     self.sync_keyframes(src, idx);
-                } else {
-                    let _ = self.ensure_tracked(src, id);
+                    self.sync_presence(src, idx);
+                } else if let Some(idx) = self.ensure_tracked(src, id) {
+                    self.sync_presence(src, idx);
                 }
             } else {
                 let idx = id.index();
@@ -392,6 +400,10 @@ impl DeclarativeMotionTickHook {
             let (moved, settled, rect_settled) = state.step(dt_s, pref);
             if moved {
                 self.publish_dirty = true;
+            }
+            if let Some(token) = state.settled_presence_exit() {
+                state.presence_exit_reported = true;
+                crate::presence::settle_exit(token);
             }
             let still_active = state.has_active();
             let now_holding_exit = state.exit_hold.is_some() && !state.in_exit_hold_list;

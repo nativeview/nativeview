@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Animation System Pillar 2 Slice 2A — `Presence`, Enter/Exit Presets & Store-Driven Exits (`packages/modules/motion{,/skia,/web}`, `packages/core/view`)
+
+- **`Presence`** (`feature = "view"`): `Presence::show(mode, when, view)` (+ `.fallback(...)`), `Presence::match_key(mode, key, render)`, and `Presence::for_keyed(mode, items, key_fn, render)` keep a removed child mounted until every `.exiting(...)` node inside it settles. `PresenceMode::Sync` runs exit and entry together, `Wait` mounts the next child after the exits, and `PopLayout` takes exiting roots out of the flow at their last laid-out rect. Exiting roots get `pointer-events: none` and `aria-hidden`; a child without exits unmounts at once.
+- **Re-entry**: a key that returns mid-exit (or after the exit settled but before removal) keeps the same child and reactive state, restores pointer events, accessibility, and layout, and animates back from the presented values with live spring velocity.
+- **Presets**: `FadeIn` / `FadeOut`, `SlideIn{Up,Down,Left,Right}` / `SlideOut{Up,Down,Left,Right}` (`::by(px)`), `ZoomIn` / `ZoomOut`, `ScaleIn` / `ScaleOut` (`::at(scale)`), custom `MotionPose` presets, and keyframe presets (`EnterExitPreset::keyframes(AnimationSpec)`), with `.duration_ms`, `.delay_ms`, `.easing`, `.spring`, `.reduced_motion_instant`, and `.opacity`. `NodeMotionExt::{entering, exiting}` attach them.
+- **One IR for every backend**: `nv.motion`'s new `presence` field (`PresenceMotion`, `nv.res.presence`) carries the enter spec, exit preset, and `ExitToken`. `DeclarativeMotionTickHook` (in-process and C-ABI), Skia `MotionDriver`, and `MotionWebSystem` animate the exit, hold the exit pose until removal, keep authored changes off the exiting channels, and report `settle_exit(token)`, at once under reduced motion. Steady exit ticks allocate nothing on the hook and Skia (`CountingAlloc` guards).
+- **Web (Web Animations API)**: entries, exits, and returns run as `element.animate(...)` (springs sampled with `sample_spring_waapi_stops`); exits settle on `animation.finished` with a `duration + delay + 50 ms` safety timer, and returns resume from the exit's `currentTime` with its velocity. A presence entry replaces the node's `@starting-style` rule. No `requestAnimationFrame`.
+- **`packages/core/view` seam**: public `with_mount_cx`, `ChildTarget::region`, `MountCx::{regions_mut, collect_region_nodes, register_node_rect, unregister_node_rect}`, and `ChildGroupTree::collect_nodes` let module crates build zero-wrapper control flow.
+- **Engine**: `ChannelValues::authored(store, id)` replaces the hook's private target reader and serves Web presence.
+
+---
+
 ## Portable Shader Pipeline — 6-Target `ShaderSource`, `naga 31` + `wesl 0.6` Compiler, Macros, CLI, Single-Source Presets & Custom GPU Leaves (`packages/modules/shader`, `packages/tools/cli`)
 
 - **Slice 1 — 6-target `ShaderSource` ABI (`d326675ac`, `c7619e953`)**: extended `nv.res.shader_source` and `ShaderLanguage` with `Hlsl` (`SM 5.0`) and 4-byte-aligned binary `Spirv` (`u32` word stream) alongside `Sksl`, `GlslEs300`, `Wgsl`, and `Msl` across Rust, C++ (`nv/shader/source.hpp`), Swift (`Source.swift`), Java (`ShaderSource.java`), and Dart (`source.dart`), with zero-allocation ingress validation and round-trip codec tests.

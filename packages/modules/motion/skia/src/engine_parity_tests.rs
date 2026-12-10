@@ -98,7 +98,7 @@ fn setup(specs: &[TransitionSpec]) -> (NodeStore, NodeId, ChangeSet) {
 }
 
 /// Skia's resolved paint targets, read straight from the store rows.
-fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ {
+pub(crate) fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ {
     |id| {
         let v = store.try_row::<Visual>(id);
         let t = store.try_row::<Transform>(id);
@@ -126,7 +126,7 @@ fn targets(store: &NodeStore) -> impl Fn(NodeId) -> NodeTargets + '_ {
     }
 }
 
-fn driver_values(driver: &MotionDriver, store: &NodeStore, node: NodeId) -> ChannelValues {
+pub(crate) fn driver_values(driver: &MotionDriver, store: &NodeStore, node: NodeId) -> ChannelValues {
     let t = targets(store)(node);
     let mut style = t.visual;
     driver.apply_visual(node, &mut style);

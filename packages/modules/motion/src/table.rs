@@ -11,6 +11,7 @@ use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 
 use crate::keyframes::{AnimationSpec, Animations};
 use crate::pose::{MotionPose, StartingPose};
+use crate::presence::PresenceMotion;
 use crate::scroll_anim::ScrollAnimations;
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
@@ -215,6 +216,7 @@ pub(crate) enum MotionField {
     ScrollAnimations,
     Animations,
     StartingPose,
+    Presence,
 }
 
 /// Sets one [`Motion`] field through `set`. When the new value is empty (`!present`) and no other
@@ -237,6 +239,7 @@ pub(crate) fn write_motion_field(
         (MotionField::ScrollAnimations, row.scroll_animations()),
         (MotionField::Animations, row.animations()),
         (MotionField::StartingPose, row.starting_pose()),
+        (MotionField::Presence, row.presence()),
     ]
     .into_iter()
     .any(|(f, r)| f != field && !r.is_none());
@@ -247,8 +250,8 @@ pub(crate) fn write_motion_field(
     }
 }
 
-/// Declarative transitions, scroll-driven animations, keyframe animations, and the mount entry
-/// pose attached to a node (`nv.motion`).
+/// Declarative transitions, scroll-driven animations, keyframe animations, the mount entry pose,
+/// and enter/exit presence motion attached to a node (`nv.motion`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
@@ -264,9 +267,13 @@ pub struct Motion {
     /// Flat resource handle containing the `@starting-style` mount entry pose.
     #[effect(composite, paint)]
     pub starting_pose: Res<StartingPose>,
+    /// Flat resource handle containing the enter spec, exit preset, and exit token
+    /// ([`crate::PresenceMotion`]).
+    #[effect(composite, paint)]
+    pub presence: Res<PresenceMotion>,
 }
 
-const TRANSITION_STRIDE: usize = 7;
+pub(crate) const TRANSITION_STRIDE: usize = 7;
 const MAX_TRANSITIONS: usize = 4096;
 const EASING_CUBIC: u32 = 5;
 const EASING_SPRING: u32 = 6;
@@ -370,8 +377,16 @@ pub(crate) fn validate_easing_words(tag: u32, payload: [u32; 4]) -> bool {
     decode_easing_words(tag, payload).is_some()
 }
 
+/// Encodes one [`TransitionSpec`] as `[hdr, duration_ms, delay_ms, c0..c3]`.
 #[inline]
-fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
+pub(crate) fn encode_transition_words(t: &TransitionSpec) -> [u32; TRANSITION_STRIDE] {
+    let (tag, payload) = encode_easing_words(t.easing);
+    let hdr = u32::from(t.property as u8) | (tag << 8) | (u32::from(t.reduced_motion_instant) << 16);
+    [hdr, t.duration_ms.0, t.delay_ms.0, payload[0], payload[1], payload[2], payload[3]]
+}
+
+#[inline]
+pub(crate) fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
     let hdr = w[0];
     if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
         return None;
@@ -460,12 +475,7 @@ impl FlatResource for Transitions {
         out.reserve(1 + self.0.len() * TRANSITION_STRIDE);
         out.push(self.0.len() as u32);
         for t in self.0.iter() {
-            let (tag, payload) = encode_easing_words(t.easing);
-            let hdr = u32::from(t.property as u8)
-                | (tag << 8)
-                | (u32::from(t.reduced_motion_instant) << 16);
-            out.extend_from_slice(&[hdr, t.duration_ms.0, t.delay_ms.0]);
-            out.extend_from_slice(&payload);
+            out.extend_from_slice(&encode_transition_words(t));
         }
         if !Self::validate(&out[start..]) {
             out.truncate(start);

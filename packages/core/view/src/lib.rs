@@ -96,7 +96,7 @@ pub mod view;
 
 #[cfg(any(test, feature = "probe"))]
 pub use context::RenderProbe;
-pub use context::{ChildTarget, MountCx};
+pub use context::{with_mount_cx, ChildTarget, MountCx};
 pub use control::{
     BranchUpdate, ErrorBoundary, For, ForKeyed, ForKeyedRange, KeyedRemount, Match, MatchSwitch,
     Show, SuspenseBoundary,

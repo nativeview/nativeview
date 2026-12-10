@@ -300,3 +300,61 @@ fn motion_driver_spring_channels_tick_retarget_and_idle_are_zero_alloc() {
     });
     assert_eq!((allocs, bytes), (0, 0), "idle ticks must not allocate");
 }
+
+#[test]
+fn presence_exit_ticks_are_zero_alloc() {
+    use nativeview_backend_skia::{NodeTargets, SkiaFrameHook};
+    use nativeview_motion::{update_presence_motion, ExitToken, FadeOut, SpringSpec};
+    use nativeview_tables::snapshots::VisualSnapshot;
+    use nativeview_tables::transform::Transform2D;
+
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let exit = FadeOut::new().spring(SpringSpec::gentle());
+    let (pose, spec) = (exit.as_pose().expect("pose"), exit.spec);
+    let nodes: Vec<NodeId> = {
+        let mut tx = store.tx();
+        let nodes: Vec<NodeId> = (0..8).map(|_| tx.create()).collect();
+        tx.set_children(NodeId::ROOT, &nodes);
+        for &n in &nodes {
+            tx.edit::<Visual>(n).opacity(1.0);
+            update_presence_motion(&mut tx, n, |p| p.exit = Some((pose, spec)));
+        }
+        tx.commit_into(&mut changes);
+        nodes
+    };
+    let targets = |id: NodeId| NodeTargets {
+        visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
+        transform: Transform2D::IDENTITY,
+    };
+    let mut driver = MotionDriver::new();
+    driver.after_commit(&store, &changes, &targets);
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        for &n in &nodes {
+            update_presence_motion(&mut tx, n, |p| p.exiting = Some(ExitToken::next()));
+        }
+        tx.commit_into(&mut changes);
+    }
+    let targets = |id: NodeId| NodeTargets {
+        visual: VisualSnapshot { opacity: store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()), ..VisualSnapshot::default() },
+        transform: Transform2D::IDENTITY,
+    };
+    driver.after_commit(&store, &changes, &targets);
+    let mut composite = Vec::with_capacity(64);
+    let mut paint = Vec::with_capacity(64);
+    driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint);
+    let ((), stats) = measure_allocs(|| {
+        for _ in 0..30 {
+            composite.clear();
+            paint.clear();
+            assert!(driver.advance_collecting(1.0 / 120.0, &mut composite, &mut paint));
+            let mut style = VisualSnapshot::default();
+            driver.apply_visual(black_box(nodes[3]), &mut style);
+            black_box(style.opacity);
+        }
+    });
+    assert_eq!(stats.allocs, 0, "exiting MotionDriver ticks allocate");
+}

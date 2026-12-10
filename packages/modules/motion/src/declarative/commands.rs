@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 
 use crate::engine::SettledGroups;
 use crate::spring::MotionPreference;
+use crate::table::{TransitionProperty, TransitionSpec};
 
 use super::source::MotionSource;
 use crate::pose::MotionPose;
@@ -26,12 +27,12 @@ impl DeclarativeMotionTickHook {
             match self.command_scratch[i] {
                 MotionCommand::Enter { node, from } => {
                     if let Some(idx) = self.ensure_tracked(src, node) {
-                        self.start_enter_on_slot(src, idx, from, pref);
+                        self.start_enter_on_slot(src, idx, from, |p| src.resolve_spec(node, p), pref);
                     }
                 }
                 MotionCommand::Exit { node, to } => {
                     if let Some(idx) = self.ensure_tracked(src, node) {
-                        self.start_exit_on_slot(src, idx, to, pref);
+                        self.start_exit_on_slot(idx, to, |p| src.resolve_spec(node, p), pref);
                     }
                 }
                 MotionCommand::CancelExit { node } => {
@@ -55,11 +56,13 @@ impl DeclarativeMotionTickHook {
         self.command_scratch.clear();
     }
 
+    /// Animates slot `idx` from `from` to its authored values under `resolve`.
     pub(super) fn start_enter_on_slot<S: MotionSource>(
         &mut self,
         src: &S,
         idx: usize,
         from: MotionPose,
+        resolve: impl Fn(TransitionProperty) -> Option<TransitionSpec>,
         pref: MotionPreference,
     ) {
         let Some(id) = self.slots.get(idx).and_then(Option::as_ref).map(|s| s.id) else {
@@ -72,7 +75,7 @@ impl DeclarativeMotionTickHook {
         let dst = src.read_targets(id);
         state.target = dst;
         let (mask, start) = from.split(dst);
-        let out = state.channels.retarget(mask, false, &start, &dst, |p| src.resolve_spec(id, p), pref);
+        let out = state.channels.retarget(mask, false, &start, &dst, resolve, pref);
         cancelled.merge(out.cancelled);
         let has_active = state.has_active();
         self.emit_settled(id, cancelled, false);
@@ -84,11 +87,12 @@ impl DeclarativeMotionTickHook {
         }
     }
 
-    fn start_exit_on_slot<S: MotionSource>(
+    /// Animates slot `idx` from its presented values to `to` under `resolve`, then holds `to`.
+    pub(super) fn start_exit_on_slot(
         &mut self,
-        src: &S,
         idx: usize,
         to: MotionPose,
+        resolve: impl Fn(TransitionProperty) -> Option<TransitionSpec>,
         pref: MotionPreference,
     ) {
         let Some((id, cur, had)) = self
@@ -104,7 +108,7 @@ impl DeclarativeMotionTickHook {
             return;
         };
         let (mask, end) = to.split(cur);
-        let _ = state.channels.retarget(mask, true, &cur, &end, |p| src.resolve_spec(id, p), pref);
+        let _ = state.channels.retarget(mask, true, &cur, &end, resolve, pref);
 
         let new_hold = if state.transitions_active() {
             state.pending_exit_hold = Some(to);

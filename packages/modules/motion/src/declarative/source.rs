@@ -11,6 +11,7 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::keyframes::{Animations, AnimationsView};
 use crate::pose::{MotionPose, StartingPose, StartingPoseView};
+use crate::presence::{read_presence_motion, PresenceMotion};
 use crate::scroll_anim::{ScrollAnimations, ScrollAnimationsView};
 use crate::table::{
     resolve_transition_for, resolve_transition_from_bytes, Motion, TransitionProperty,
@@ -31,6 +32,8 @@ pub(super) trait MotionSource {
     fn read_animations_into(&self, id: NodeId, out: &mut Vec<u32>);
     /// `id`'s `@starting-style` mount entry pose.
     fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose>;
+    /// `id`'s enter/exit presence motion.
+    fn read_presence(&self, id: NodeId) -> Option<PresenceMotion>;
 }
 
 impl MotionSource for NodeStore {
@@ -76,29 +79,9 @@ impl MotionSource for NodeStore {
             .is_some_and(|r| r.has_anchor_target())
     }
 
+    #[inline]
     fn read_targets(&self, id: NodeId) -> ChannelValues {
-        let mut out = ChannelValues::default();
-        if let Some(v) = self.try_row::<Visual>(id) {
-            out.background = ColorRgba::from(v.background());
-            out.border_color = ColorRgba::from(v.border_color());
-            out.border_radius = v.border_radius();
-            out.opacity = v.opacity();
-        }
-        if let Some(t) = self.try_row::<Typography>(id) {
-            out.text_color = ColorRgba::from(t.color());
-        }
-        if let Some(t) = self.try_row::<Transform>(id) {
-            out.transform = Transform2D {
-                translate_x: t.translate_x(),
-                translate_y: t.translate_y(),
-                scale_x: t.scale_x(),
-                scale_y: t.scale_y(),
-                rotate_deg: t.rotate_deg(),
-                origin_x: t.origin_x(),
-                origin_y: t.origin_y(),
-            };
-        }
-        out
+        ChannelValues::authored(self, id)
     }
 
     #[inline]
@@ -118,6 +101,11 @@ impl MotionSource for NodeStore {
     fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose> {
         let row = self.try_row::<Motion>(id)?;
         self.resource::<StartingPose>(row.starting_pose()).map(StartingPoseView::pose)
+    }
+
+    #[inline]
+    fn read_presence(&self, id: NodeId) -> Option<PresenceMotion> {
+        read_presence_motion(self, id)
     }
 }
 
@@ -464,5 +452,9 @@ impl MotionSource for CommitViewSource<'_> {
 
     fn read_starting_pose(&self, id: NodeId) -> Option<MotionPose> {
         StartingPose::decode_bytes(self.motion_resource_bytes(id, Motion::STARTING_POSE.word(), StartingPose::KIND)?)
+    }
+
+    fn read_presence(&self, id: NodeId) -> Option<PresenceMotion> {
+        PresenceMotion::decode_bytes(self.motion_resource_bytes(id, Motion::PRESENCE.word(), PresenceMotion::KIND)?)
     }
 }

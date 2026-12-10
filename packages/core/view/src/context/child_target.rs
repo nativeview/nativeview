@@ -40,9 +40,9 @@ impl<'a> ChildTarget<'a> {
         }
     }
 
-    /// Creates a target emitting directly into an existing [`RegionId`].
+    /// Creates a target emitting directly into an existing [`RegionId`] owned by `parent`.
     #[inline]
-    pub(crate) fn region(parent: NodeId, region_id: RegionId) -> Self {
+    pub fn region(parent: NodeId, region_id: RegionId) -> Self {
         Self {
             parent,
             mode: ChildTargetMode::Region(region_id),

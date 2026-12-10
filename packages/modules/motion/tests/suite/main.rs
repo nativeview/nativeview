@@ -14,6 +14,8 @@ mod keyframes_runtime;
 mod motion_value;
 #[cfg(feature = "view")]
 mod motion_value_runtime;
+#[cfg(feature = "view")]
+mod presence_view;
 mod runtime_waker;
 mod scroll_driven;
 mod scroll_driven_parity;

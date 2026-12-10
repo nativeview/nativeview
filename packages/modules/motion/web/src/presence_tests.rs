@@ -1,0 +1,190 @@
+//! WAAPI presence planning: enter / exit / return segments, spring keyframe stops, velocity kept
+//! across an interrupted spring exit, reduced motion, keyframe exits, and the `@starting-style`
+//! hand-off.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_motion::engine::{ChannelMask, ChannelValues};
+use nativeview_motion::{
+    on_exit_settled, update_presence_motion, write_starting_pose, EasingCurve, EnterExitPreset,
+    ExitToken, FadeIn, FadeOut, MotionPose, PresenceMotion, SlideInUp, SpringSpec,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::Visual;
+
+use crate::presence::{
+    plan_presence, PresenceAction, PresenceFill, PresenceInputs, PresenceRecord, SAFETY_MARGIN_MS,
+};
+use crate::MotionWebSystem;
+
+fn split(p: impl Into<EnterExitPreset>) -> (MotionPose, nativeview_motion::TransitionSpec) {
+    let p = p.into();
+    (p.as_pose().expect("pose"), p.spec)
+}
+
+fn inputs(presence: PresenceMotion) -> PresenceInputs {
+    PresenceInputs {
+        presence,
+        starting_pose: None,
+        authored: ChannelValues::default(),
+        elapsed_ms: None,
+        keyframes_ms: 0.0,
+        reduced: false,
+    }
+}
+
+fn animate(action: Option<PresenceAction>) -> (crate::PresenceSegment, PresenceFill, Option<ExitToken>) {
+    match action {
+        Some(PresenceAction::Animate { segment, fill, settle }) => (segment, fill, settle),
+        other => panic!("expected an animation, got {other:?}"),
+    }
+}
+
+#[test]
+fn first_sight_enters_from_the_starting_pose() {
+    let (pose, spec) = split(SlideInUp::by(20.0).opacity(0.0));
+    let mut inp = inputs(PresenceMotion { enter: Some(spec), ..PresenceMotion::default() });
+    inp.starting_pose = Some(pose);
+    let (action, record) = plan_presence(None, &inp);
+    let (seg, fill, settle) = animate(action);
+    assert_eq!((fill, settle), (PresenceFill::Backwards, None));
+    assert_eq!((seg.from.opacity, seg.from.transform.translate_y), (0.0, 20.0));
+    assert_eq!(seg.to, ChannelValues::default());
+    let (frames, easing) = seg.keyframes();
+    assert_eq!(easing, "ease-out");
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].props, vec![("opacity", "0".to_owned()), ("transform", "translate(0,20px) scale(1,1) rotate(0deg)".to_owned())]);
+    assert_eq!(frames[1].props[0], ("opacity", "1".to_owned()));
+    // A later commit of the same node never replays the entry.
+    assert_eq!(plan_presence(Some(record), &inp).0, None);
+}
+
+#[test]
+fn spring_exit_samples_waapi_stops_and_settles_its_token() {
+    let (pose, spec) = split(FadeOut::new().spring(SpringSpec::bouncy()));
+    let token = ExitToken::next();
+    let inp = inputs(PresenceMotion { exit: Some((pose, spec)), exiting: Some(token), ..PresenceMotion::default() });
+    let (seg, fill, settle) = animate(plan_presence(Some(PresenceRecord::default()), &inp).0);
+    assert_eq!((fill, settle), (PresenceFill::Forwards, Some(token)));
+    assert_eq!(seg.mask, ChannelMask::of(nativeview_motion::engine::Channel::Opacity));
+    let (frames, easing) = seg.keyframes();
+    assert_eq!(easing, "linear");
+    assert!(frames.len() >= 24, "spring sampled into stops: {}", frames.len());
+    assert!(frames.windows(2).all(|w| w[0].offset <= w[1].offset));
+    assert_eq!(frames.last().map(|f| f.offset), Some(1.0));
+    assert_eq!(frames.last().map(|f| f.props.clone()), Some(vec![("opacity", "0".to_owned())]));
+    assert!(seg.duration_ms() > 100.0);
+}
+
+#[test]
+fn return_mid_spring_exit_keeps_velocity() {
+    let (pose, spec) = split(FadeOut::new().spring(SpringSpec::gentle()));
+    let token = ExitToken::next();
+    let exiting = PresenceMotion { exit: Some((pose, spec)), exiting: Some(token), ..PresenceMotion::default() };
+    let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
+    let exit = record.segment.expect("exit segment");
+    let elapsed = 120.0;
+    let (progress, rate) = exit.progress_at(elapsed);
+    assert!(progress > 0.0 && rate > 0.0, "mid-exit: {progress} {rate}");
+    let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
+    back.elapsed_ms = Some(elapsed);
+    let (seg, fill, settle) = animate(plan_presence(Some(record), &back).0);
+    assert_eq!((fill, settle), (PresenceFill::Backwards, None));
+    assert!((seg.from.opacity - exit.values_at(elapsed).opacity).abs() < 1e-6, "starts where the exit is");
+    assert_eq!(seg.to, ChannelValues::default());
+    assert!((seg.velocity + rate / progress).abs() < 1e-4, "velocity {} vs {}", seg.velocity, -rate / progress);
+    // The fade keeps going for a moment before returning (momentum, not a reflection).
+    assert!(seg.values_at(16.0).opacity < seg.from.opacity);
+}
+
+#[test]
+fn timed_return_starts_at_the_exit_progress() {
+    let (pose, spec) = split(FadeOut::new().duration_ms(200).easing(EasingCurve::Linear));
+    let token = ExitToken::next();
+    let exiting = PresenceMotion { exit: Some((pose, spec)), exiting: Some(token), enter: Some(FadeIn::new().into_spec()) };
+    let (_, record) = plan_presence(Some(PresenceRecord::default()), &inputs(exiting));
+    let mut back = inputs(PresenceMotion { exiting: None, ..exiting });
+    back.elapsed_ms = Some(50.0);
+    let (seg, _, _) = animate(plan_presence(Some(record), &back).0);
+    assert!((seg.from.opacity - 0.75).abs() < 1e-5);
+    assert_eq!(seg.spec.duration_ms.0, 220, "returns with the enter spec");
+    assert_eq!(seg.velocity, 0.0);
+}
+
+#[test]
+fn reduced_motion_plays_zero_length_segments() {
+    let (pose, spec) = split(FadeOut::new().duration_ms(300).delay_ms(100));
+    let mut inp = inputs(PresenceMotion { exit: Some((pose, spec)), exiting: Some(ExitToken::next()), ..PresenceMotion::default() });
+    inp.reduced = true;
+    let (seg, _, _) = animate(plan_presence(None, &inp).0);
+    assert_eq!((seg.duration_ms(), seg.delay_ms()), (0.0, 0.0));
+    let keep = FadeOut::new().reduced_motion_instant(false);
+    let (pose, spec) = split(keep);
+    inp.presence.exit = Some((pose, spec));
+    inp.presence.exiting = Some(ExitToken::next());
+    let (seg, _, _) = animate(plan_presence(None, &inp).0);
+    assert_eq!(seg.duration_ms(), 180.0, "opted-out exits still animate");
+}
+
+#[test]
+fn keyframe_exit_waits_for_css_animations() {
+    let token = ExitToken::next();
+    let mut inp = inputs(PresenceMotion { exiting: Some(token), ..PresenceMotion::default() });
+    inp.keyframes_ms = 400.0;
+    match plan_presence(None, &inp).0 {
+        Some(PresenceAction::AwaitKeyframes { token: t, timeout_ms }) => {
+            assert_eq!((t, timeout_ms), (token, 400.0 + SAFETY_MARGIN_MS));
+        }
+        other => panic!("expected AwaitKeyframes, got {other:?}"),
+    }
+}
+
+#[test]
+fn ssr_commit_settles_exits_and_skips_starting_style_for_presence_entries() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (pose, spec) = split(FadeIn::new());
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Visual>(n).opacity(1.0);
+        write_starting_pose(&mut tx, n, Some(pose));
+        update_presence_motion(&mut tx, n, |p| p.enter = Some(spec));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let mut web = WebBackend::new();
+    web.register_table_system(MotionWebSystem::new());
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(!ssr.style_css.contains("@starting-style"), "the WAAPI entry replaces @starting-style: {}", ssr.style_css);
+
+    let token = ExitToken::next();
+    let settled = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&settled);
+    on_exit_settled(token, move || flag.store(true, Ordering::SeqCst));
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let (pose, spec) = split(FadeOut::new());
+    update_presence_motion(&mut tx, node, |p| {
+        p.exit = Some((pose, spec));
+        p.exiting = Some(token);
+    });
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("commit");
+    assert!(settled.load(Ordering::SeqCst), "without a DOM the exit is over at once");
+}
+
+trait IntoSpec {
+    fn into_spec(self) -> nativeview_motion::TransitionSpec;
+}
+
+impl IntoSpec for FadeIn {
+    fn into_spec(self) -> nativeview_motion::TransitionSpec {
+        EnterExitPreset::from(self).spec
+    }
+}

@@ -115,6 +115,7 @@ pub mod engine;
 mod interpolate;
 mod keyframes;
 mod pose;
+pub mod presence;
 mod scroll_anim;
 mod spring;
 #[cfg(feature = "style")]
@@ -161,6 +162,15 @@ pub use keyframes::{
     KeyframeChannel, KeyframeStep, ReducedMotionBehavior, TranslateUnit, TRANSFORM_CHANNEL_BITS,
 };
 pub use pose::{MotionPose, StartingPose, StartingPoseView};
+pub use presence::{
+    forget_exit, is_exit_pending, on_exit_settled, read_presence_motion, settle_exit,
+    update_presence_motion, write_presence_motion, EnterExitPreset, ExitToken, FadeIn, FadeOut,
+    PresenceMotion, PresenceMotionView, PresetMotion, ScaleIn, ScaleOut, SlideInDown, SlideInLeft,
+    SlideInRight, SlideInUp, SlideOutDown, SlideOutLeft, SlideOutRight, SlideOutUp, ZoomIn,
+    ZoomOut,
+};
+#[cfg(feature = "view")]
+pub use presence::{entering_modifier, exiting_modifier, Presence, PresenceMode};
 pub use table::{
     resolve_transition_for, resolve_transition_from_bytes, write_animations, write_starting_pose,
     write_transitions, Motion, MotionMut, MotionRef, TransitionProperty, TransitionSpec,

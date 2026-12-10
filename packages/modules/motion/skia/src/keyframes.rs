@@ -58,6 +58,11 @@ impl KeyframeStore {
         self.nodes.values().any(|e| e.player.is_running())
     }
 
+    /// Whether `id`'s keyframe animations are still running.
+    pub(crate) fn is_running_node(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|e| e.player.is_running())
+    }
+
     pub(crate) fn untrack(&mut self, id: NodeId) {
         self.nodes.remove(&id);
     }

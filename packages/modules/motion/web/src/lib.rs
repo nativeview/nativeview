@@ -14,9 +14,9 @@ use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_backend_web::overlay_anchor::write_adjacent_anchor_inset_css;
-use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_motion::{
-    resolve_transition_for, Animations, EasingCurve, KeyframeChannel, Motion, ScrollAnimations,
+    read_presence_motion, resolve_transition_for, Animations, EasingCurve, KeyframeChannel, Motion, ScrollAnimations,
     SpringSpec, StartingPose, StepPosition, TransitionProperty, TransitionSpec, Transitions,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
@@ -24,16 +24,20 @@ use nativeview_tables::tables::{Overlay, Responsive, Transform};
 use nativeview_tables::transform::Transform2D;
 
 mod keyframes;
+pub mod presence;
 mod scroll_anim;
 pub mod waapi_value;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod keyframes_tests;
+#[cfg(test)]
+mod presence_tests;
 
 pub use keyframes::{
     compile_animations, compile_starting_style, starting_style_decls, CompiledAnimationRule,
 };
+pub use presence::{plan_presence, PresenceAction, PresenceSegment, WebPresence};
 pub use scroll_anim::{
     compile_scroll_animations, compile_scroll_animations_for_transform,
     compile_scroll_animations_with_naming, timeline_eq, CompiledScrollAnimationRule,
@@ -371,7 +375,8 @@ fn memoized<K: std::hash::Hash + Eq, V: Clone>(
     value
 }
 
-/// `WebTableSystem` plugin for [`Motion`] (`nv.motion`).
+/// `WebTableSystem` plugin for [`Motion`] (`nv.motion`); presence enter/exit animations run
+/// through the Web Animations API ([`presence`]).
 ///
 /// Compiled rules are memoized by the `Transitions` / `ScrollAnimations` / `Animations` resource
 /// words (plus the authored transform where keyframes depend on it, and the active
@@ -382,6 +387,7 @@ pub struct MotionWebSystem {
     compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
     compiled_scroll: Mutex<HashMap<ScrollAnimCacheKey, Option<Arc<CompiledScrollAnimationRule>>>>,
     compiled_animations: Mutex<HashMap<AnimationCacheKey, Option<Arc<CompiledAnimationRule>>>>,
+    presence: WebPresence,
 }
 
 impl MotionWebSystem {
@@ -397,7 +403,24 @@ impl WebTableSystem for MotionWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::STYLE
+        WebTableCaps::STYLE.union(WebTableCaps::REMOVE_NODE)
+    }
+
+    fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _dirty_words: u32) {
+        self.presence.commit_node(ctx, store, node);
+    }
+
+    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        self.presence.remove_node(node);
+    }
+
+    fn reset(&self) {
+        self.presence.reset();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_connected(&self, _store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        self.presence.sync_connected(node, el);
     }
 
     fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
@@ -500,7 +523,9 @@ impl WebTableSystem for MotionWebSystem {
                 }
             }
         }
+        // A presence `enter` spec plays the entry as a WAAPI animation instead.
         if let Some(pose) = store.resource::<StartingPose>(row.starting_pose())
+            && read_presence_motion(store, node).is_none_or(|p| p.enter.is_none())
             && let Some((class, decls)) = compile_starting_style(&pose.pose(), naming)
         {
             out.push_starting_style_class_rule(class, decls);
