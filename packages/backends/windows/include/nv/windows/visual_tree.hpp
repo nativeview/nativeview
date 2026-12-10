@@ -126,6 +126,7 @@ struct WinNodeVisual {
   host::VisualStyle visual;
   std::optional<host::WideColor> background_wide_color;
   std::optional<uint32_t> background_solid_override;
+  std::optional<host::BackgroundFill> background_gradient;  // Linear / Radial `background_fill`
   std::vector<host::BoxShadow> shadows;
   std::optional<host::ClipShape> clip_path;
   std::vector<uint8_t> border_shape_bytes;

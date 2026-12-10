@@ -502,11 +502,13 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.background_fill_res = node.visual.background_fill;
     v.background_wide_color.reset();
     v.background_solid_override.reset();
+    v.background_gradient.reset();
     if (node.visual.background_fill != 0u) {
-      if (const auto fill = host::decode_background_fill(
+      if (auto fill = host::decode_background_fill(
               tree->resource(node.visual.background_fill, host::kBackgroundFillKind))) {
         if (fill->kind == host::BackgroundFill::Kind::WideSolid) v.background_wide_color = fill->wide_solid;
         else if (fill->kind == host::BackgroundFill::Kind::Solid) v.background_solid_override = fill->solid_rgba;
+        else v.background_gradient = std::move(*fill);
       }
     }
   }

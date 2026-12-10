@@ -72,25 +72,8 @@ class Painter {
     const bool continuous = !has_shape && n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
-      if (has_shape) {
-        if (n.background_wide_color.has_value()) {
-          if (n.background_wide_color->is_visible()) {
-            fill_box_shape(r, n.border_shape_bytes, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_));
-          }
-        } else if ((n.visual.background >> 24u) != 0u) {
-          fill_box_shape(r, n.border_shape_bytes, to_d2d(n.visual.background));
-        }
-      } else if (n.background_wide_color.has_value()) {
-        if (n.background_wide_color->is_visible()) {
-          fill_color(r, radius, d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_), continuous);
-        }
-      } else if ((n.visual.background >> 24u) != 0u) {
-        fill(r, radius, n.visual.background, 1.0f, continuous);
-      }
-      // CSS: inset shadows are cast into the padding box (the border box minus the border).
-      const float bw = std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height));
-      cache_.paint_shadows(rt_, dc_, n, Rect{r.x + bw, r.y + bw, r.width - 2.0f * bw, r.height - 2.0f * bw},
-                           std::max(0.0f, radius - bw), true);
+      paint_background(n, r, radius, continuous);
+      cache_.paint_shadows(rt_, dc_, n, r, radius, true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
@@ -354,23 +337,84 @@ class Painter {
     }
   }
 
-  void fill_color(const Rect& r, float radius, D2D1_COLOR_F color, bool continuous = false) {
-    brush_->SetColor(color);
-    if (radius > 0.0f && continuous) {
-      if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush_); g->Release(); }
+  /// Fills `r` with `brush` along `shape` (a `border_shape`) when given, else rounded by `radius`.
+  void fill_brush(const Rect& r, float radius, bool continuous, std::span<const uint8_t> shape, ID2D1Brush* brush) {
+    if (!shape.empty()) {
+      if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, shape, 0.0f)) {
+        rt_->FillGeometry(g, brush);
+        g->Release();
+      }
+    } else if (radius > 0.0f && continuous) {
+      if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush); g->Release(); }
     } else if (radius > 0.0f) {
-      rt_->FillRoundedRectangle(D2D1::RoundedRect(to_d2d(r), radius, radius), brush_);
+      rt_->FillRoundedRectangle(D2D1::RoundedRect(to_d2d(r), radius, radius), brush);
     } else {
-      rt_->FillRectangle(to_d2d(r), brush_);
+      rt_->FillRectangle(to_d2d(r), brush);
     }
   }
 
-  void fill_box_shape(const Rect& r, std::span<const uint8_t> bytes, D2D1_COLOR_F color) {
-    if (ID2D1PathGeometry* g = build_box_shape_geometry(factory_, r, bytes, 0.0f)) {
-      brush_->SetColor(color);
-      rt_->FillGeometry(g, brush_);
-      g->Release();
+  void fill_color(const Rect& r, float radius, D2D1_COLOR_F color, bool continuous = false) {
+    brush_->SetColor(color);
+    fill_brush(r, radius, continuous, {}, brush_);
+  }
+
+  /// CSS `linear-gradient` / `radial-gradient` brush over the border box `r` (null when it cannot
+  /// be created). Linear: the gradient line spans the box corners along `angle_deg` (0 = up).
+  /// Radial: an ellipse with radii `radius * w/2`, `radius * h/2` around the normalized center.
+  Microsoft::WRL::ComPtr<ID2D1Brush> gradient_brush(const host::BackgroundFill& f, const Rect& r) {
+    if (f.stops.empty()) return nullptr;
+    std::vector<D2D1_GRADIENT_STOP> stops;
+    stops.reserve(f.stops.size());
+    for (const auto& s : f.stops) stops.push_back(D2D1::GradientStop(std::clamp(s.offset, 0.0f, 1.0f), to_d2d(s.color)));
+    Microsoft::WRL::ComPtr<ID2D1GradientStopCollection> collection;
+    if (FAILED(rt_->CreateGradientStopCollection(stops.data(), static_cast<UINT32>(stops.size()), &collection))) {
+      return nullptr;
     }
+    Microsoft::WRL::ComPtr<ID2D1Brush> brush;
+    if (f.kind == host::BackgroundFill::Kind::Radial) {
+      const D2D1_POINT_2F center = D2D1::Point2F(r.x + f.center_x * r.width, r.y + f.center_y * r.height);
+      Microsoft::WRL::ComPtr<ID2D1RadialGradientBrush> radial;
+      if (SUCCEEDED(rt_->CreateRadialGradientBrush(
+              D2D1::RadialGradientBrushProperties(center, D2D1::Point2F(0.0f, 0.0f), f.radius * 0.5f * r.width,
+                                                  f.radius * 0.5f * r.height),
+              collection.Get(), &radial))) {
+        brush = radial;
+      }
+    } else {
+      constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
+      const float dx = std::sin(f.angle_deg * kDegToRad), dy = -std::cos(f.angle_deg * kDegToRad);
+      const float half = 0.5f * (std::fabs(r.width * dx) + std::fabs(r.height * dy));
+      const float cx = r.x + 0.5f * r.width, cy = r.y + 0.5f * r.height;
+      Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> linear;
+      if (SUCCEEDED(rt_->CreateLinearGradientBrush(
+              D2D1::LinearGradientBrushProperties(D2D1::Point2F(cx - dx * half, cy - dy * half),
+                                                  D2D1::Point2F(cx + dx * half, cy + dy * half)),
+              collection.Get(), &linear))) {
+        brush = linear;
+      }
+    }
+    return brush;
+  }
+
+  /// The box's background (gradient, wide-gamut or sRGB solid) in its border shape or rounded rect.
+  void paint_background(const WinNodeVisual& n, const Rect& r, float radius, bool continuous) {
+    const std::span<const uint8_t> shape =
+        n.has_border_shape() ? std::span<const uint8_t>(n.border_shape_bytes) : std::span<const uint8_t>{};
+    if (n.background_gradient.has_value()) {
+      if (const auto brush = gradient_brush(*n.background_gradient, r)) {
+        fill_brush(r, radius, continuous, shape, brush.Get());
+        return;
+      }
+    }
+    if (n.background_wide_color.has_value()) {
+      if (!n.background_wide_color->is_visible()) return;
+      brush_->SetColor(d2d_internal::to_d2d_wide(*n.background_wide_color, scrgb_linear_));
+    } else if ((n.visual.background >> 24u) != 0u) {
+      brush_->SetColor(to_d2d(n.visual.background));
+    } else {
+      return;
+    }
+    fill_brush(r, radius, continuous, shape, brush_);
   }
 
   ID2D1StrokeStyle* round_join_stroke() noexcept {
