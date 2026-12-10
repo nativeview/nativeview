@@ -1,6 +1,6 @@
 use nativeview_backend_web::css::box_shape::{
     BoxShapeWebTier, classify_box_shape_web, native_border_supports_condition,
-    needs_wasm_box_shape_overlay,
+    SUPPORTS_BORDER_SHAPE_ROUND, SUPPORTS_CORNER_SHAPE, needs_wasm_box_shape_overlay,
 };
 use nativeview_backend_web::css::patch::write_row_patch_view_decls;
 use nativeview_backend_web::{
@@ -41,9 +41,9 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
     assert!(svg_owned.starts_with('M') && svg_owned.contains('C') && svg_owned.ends_with('Z'));
 
     assert_eq!(classify_box_shape_web(check_view), BoxShapeWebTier::CustomHybrid);
-    assert!(needs_wasm_box_shape_overlay(check_view, false, false, false));
-    assert!(needs_wasm_box_shape_overlay(check_view, true, false, true));
-    assert!(!needs_wasm_box_shape_overlay(check_view, true, true, true));
+    assert!(needs_wasm_box_shape_overlay(check_view, |_| false));
+    assert!(needs_wasm_box_shape_overlay(check_view, |c| c != SUPPORTS_BORDER_SHAPE_ROUND));
+    assert!(!needs_wasm_box_shape_overlay(check_view, |_| true));
 
     // Heterogeneous vertex radii always need the WASM overlay even when `border-shape` is supported.
     let hetero = BoxShape::rect(8.0)
@@ -51,7 +51,7 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
     let hetero_words = as_view_words(hetero);
     let hetero_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&hetero_words).unwrap());
     assert_eq!(native_border_supports_condition(hetero_view), None);
-    assert!(needs_wasm_box_shape_overlay(hetero_view, true, true, true));
+    assert!(needs_wasm_box_shape_overlay(hetero_view, |_| true));
 
     let mut css_clip = String::new();
     assert!(write_css_clip_shape(check_view, &mut css_clip));
@@ -72,8 +72,8 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
     let mixed_view = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&mixed_words).unwrap());
     assert_eq!(classify_box_shape_web(mixed_view), BoxShapeWebTier::CustomHybrid);
     assert_eq!(native_border_supports_condition(mixed_view), Some("(corner-shape:scoop)"));
-    assert!(needs_wasm_box_shape_overlay(mixed_view, false, false, false));
-    assert!(!needs_wasm_box_shape_overlay(mixed_view, false, false, true));
+    assert!(needs_wasm_box_shape_overlay(mixed_view, |_| false));
+    assert!(!needs_wasm_box_shape_overlay(mixed_view, |c| c == SUPPORTS_CORNER_SHAPE));
 
     let mut mixed_clip = String::new();
     assert!(write_css_clip_shape(mixed_view, &mut mixed_clip));
@@ -105,7 +105,7 @@ fn css_and_svg_emitters_cover_all_box_shapes_and_tiers() {
         let w = as_view_words(shape);
         let v = BoxShapeRes::view(ValidatedWords::<BoxShapeRes>::try_new(&w).unwrap());
         assert_eq!(classify_box_shape_web(v), BoxShapeWebTier::NativeCssOnly);
-        assert!(!needs_wasm_box_shape_overlay(v, false, false, false));
+        assert!(!needs_wasm_box_shape_overlay(v, |_| false));
         assert_eq!(native_border_supports_condition(v), None);
         let mut out = String::new();
         write_css_border_shape(v, &mut out);
@@ -223,13 +223,15 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
     assert!(
         ssr.style_css.contains(
             "@supports (border-shape:polygon(round 1px, 0 0, 100% 0, 0 100%))"
-        ) && ssr.style_css.contains("border-color:#0f172a;clip-path:none;"),
+        ) && ssr.style_css.contains("--nv-bs-bc:#0f172a;")
+            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"),
         "expected @supports native border-shape upgrade rule:\n{}",
         ssr.style_css
     );
     assert!(
         ssr.style_css.contains("@supports (corner-shape:scoop)")
-            && ssr.style_css.contains("border-color:#dc2626;"),
+            && ssr.style_css.contains("--nv-bs-bc:#dc2626;")
+            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);}"),
         "expected @supports corner-shape upgrade rule for scoop:\n{}",
         ssr.style_css
     );
@@ -293,7 +295,7 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
     let ssr = web.render_ssr(&store);
     assert!(
         ssr.style_css.contains(":hover{")
-            && ssr.style_css.contains("border:2px solid transparent;")
+            && ssr.style_css.contains("border:2px solid #3b82f6;")
             && ssr.style_css.contains("clip-path:shape(from 16px 0px")
             && ssr.style_css.contains("corner-shape:scoop;"),
         "expected :hover state rule with custom border_shape:\n{}",
@@ -319,7 +321,7 @@ fn state_and_responsive_patches_emit_and_reset_border_shape() {
     assert!(clear_patch.write_words(&mut words));
     css.clear();
     write_row_patch_view_decls(RowPatchView::from_words(&words).unwrap(), Some(&store), &mut css);
-    assert_eq!(css, "border-shape:none;corner-shape:round;clip-path:none;");
+    assert_eq!(css, "border-shape:none;corner-shape:round;border-radius:0px;clip-path:none;");
 }
 
 #[cfg(feature = "hydrate")]

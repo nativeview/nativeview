@@ -84,7 +84,11 @@ impl WebBackend {
             return;
         }
         let text = store.try_row::<TextContent>(id).map_or("", |tc| tc.text());
-        let leaf = store.children(id).is_empty();
+        // Backend-owned children (vector border overlay, plugin decorations) make it a container:
+        // a leaf rewrite (`textContent`) would delete them.
+        let leaf = store.children(id).is_empty()
+            && !self.box_shapes.has_chrome_element(id)
+            && !self.renderer.has_plugin_decorations(id);
         let node = match (self.renderer.dom_shadow.text(id, text), self.own_text.get(id)) {
             (TextWrite::Keep, _) => return,
             (TextWrite::Insert, _) => Some(nv_own_text_insert(el, text)),

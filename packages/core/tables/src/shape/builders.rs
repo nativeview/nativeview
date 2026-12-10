@@ -435,20 +435,12 @@ impl BoxShape {
                 Corner::BottomLeft => (px(0.0), pct(100.0)),
             }
         };
-        let corner_smooth = |spec: CornerSpec| -> f32 {
-            if matches!(spec.kind, CornerKind::Squircle) { 1.0 } else { 0.0 }
-        };
-
         for (c, &spec) in Corner::ALL.into_iter().zip(base_corners.iter()) {
             if c == corner {
                 push_cutout_vertices(&mut verts, c, cutout);
             } else {
                 let (x, y) = corner_pt(c);
-                verts.push(
-                    PolyVertex::new(x, y)
-                        .with_radius(spec.radius.px)
-                        .with_smoothing(corner_smooth(spec)),
-                );
+                verts.push(corner_vertex(x, y, spec));
             }
         }
         Self::RoundedPolygon(verts.into())
@@ -468,14 +460,9 @@ impl BoxShape {
             return Self::Rect { corners: base_corners };
         }
         let pos = notch.position;
-        let r_corner = |idx: usize| base_corners[idx].radius.px;
-        let sm = |idx: usize| {
-            if matches!(base_corners[idx].kind, CornerKind::Squircle) { 1.0 } else { 0.0 }
-        };
-
         let mut verts = Vec::with_capacity(8);
         let push_corner = |out: &mut Vec<PolyVertex>, x: DimCoord, y: DimCoord, idx: usize| {
-            out.push(PolyVertex::new(x, y).with_radius(r_corner(idx)).with_smoothing(sm(idx)));
+            out.push(corner_vertex(x, y, base_corners[idx]));
         };
 
         push_corner(&mut verts, px(0.0), px(0.0), 0);
@@ -530,28 +517,27 @@ impl BoxShape {
             Side::Bottom => (px(0.0), pct(100.0), pct(100.0) - px(h), px(0.0)),
             Side::Left => (px(0.0), pct(100.0), pct(100.0), px(h)),
         };
-        let r_corner = |idx: usize| base_corners[idx].radius.px;
         let mut verts = Vec::with_capacity(7);
 
-        verts.push(PolyVertex::new(left_x, top_y).with_radius(r_corner(0)));
+        verts.push(corner_vertex(left_x, top_y, base_corners[0]));
         if side == Side::Top {
             verts.push(PolyVertex::new(pos - px(hw), top_y).with_radius(r));
             verts.push(PolyVertex::new(pos, px(0.0)).with_radius(r));
             verts.push(PolyVertex::new(pos + px(hw), top_y).with_radius(r));
         }
-        verts.push(PolyVertex::new(right_x, top_y).with_radius(r_corner(1)));
+        verts.push(corner_vertex(right_x, top_y, base_corners[1]));
         if side == Side::Right {
             verts.push(PolyVertex::new(right_x, pos - px(hw)).with_radius(r));
             verts.push(PolyVertex::new(pct(100.0), pos).with_radius(r));
             verts.push(PolyVertex::new(right_x, pos + px(hw)).with_radius(r));
         }
-        verts.push(PolyVertex::new(right_x, bot_y).with_radius(r_corner(2)));
+        verts.push(corner_vertex(right_x, bot_y, base_corners[2]));
         if side == Side::Bottom {
             verts.push(PolyVertex::new(pos + px(hw), bot_y).with_radius(r));
             verts.push(PolyVertex::new(pos, pct(100.0)).with_radius(r));
             verts.push(PolyVertex::new(pos - px(hw), bot_y).with_radius(r));
         }
-        verts.push(PolyVertex::new(left_x, bot_y).with_radius(r_corner(3)));
+        verts.push(corner_vertex(left_x, bot_y, base_corners[3]));
         if side == Side::Left {
             verts.push(PolyVertex::new(left_x, pos + px(hw)).with_radius(r));
             verts.push(PolyVertex::new(px(0.0), pos).with_radius(r));
@@ -559,6 +545,18 @@ impl BoxShape {
         }
         Self::RoundedPolygon(verts.into())
     }
+}
+
+/// `PolyVertex::smoothing` preserving a [`CornerKind::Squircle`] base corner on polygon lowering.
+#[inline]
+fn corner_smoothing(spec: CornerSpec) -> f32 {
+    if matches!(spec.kind, CornerKind::Squircle) { 1.0 } else { 0.0 }
+}
+
+/// Polygon vertex at `(x, y)` keeping a base rect corner's radius and squircle smoothing.
+#[inline]
+fn corner_vertex(x: DimCoord, y: DimCoord, spec: CornerSpec) -> PolyVertex {
+    PolyVertex::new(x, y).with_radius(spec.radius.px).with_smoothing(corner_smoothing(spec))
 }
 
 /// Maps a local top-left corner offset `(u, v)` (where `u` is along the incoming edge toward

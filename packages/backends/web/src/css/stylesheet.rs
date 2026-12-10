@@ -528,6 +528,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     let composed_hpad = node_needs_composed_hpad(store, id);
+    let patch_node = crate::patch_css::PatchNodeCtx::of(store, id, composed_hpad);
     let mut decls = String::new();
     write_store_node_css_scoped_opts(store, id, false, id_scope, composed_hpad, &mut decls);
     let struct_mask = active & systems.structural_css_mask();
@@ -568,7 +569,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
                 Some(store),
                 true,
                 naming,
-                composed_hpad,
+                patch_node,
                 &mut out.state_rules,
             );
             for compiled in &out.state_rules[start..] {
@@ -593,7 +594,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             rules_view,
             Some(store),
             naming,
-            composed_hpad,
+            patch_node,
             &mut out.media_rules,
         );
         if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
@@ -602,7 +603,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
                 Some(store),
                 !container_display_allowed(store, id),
                 naming,
-                composed_hpad,
+                patch_node,
                 &mut out.media_rules,
             );
         }

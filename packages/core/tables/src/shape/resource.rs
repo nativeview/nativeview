@@ -259,20 +259,37 @@ const SIMPLE_CORNER_KINDS: [CornerKind; 5] = [
 ];
 const CORNER_TAG_SUPERELLIPSE: u32 = 5;
 
+/// Wire tag of `kind`. Exhaustive, so a new [`CornerKind`] fails to compile until it gets a tag.
+const fn corner_tag(kind: CornerKind) -> u32 {
+    match kind {
+        CornerKind::Round => 0,
+        CornerKind::Squircle => 1,
+        CornerKind::Bevel => 2,
+        CornerKind::Scoop => 3,
+        CornerKind::Notch => 4,
+        CornerKind::Superellipse(_) => CORNER_TAG_SUPERELLIPSE,
+    }
+}
+
+// `SIMPLE_CORNER_KINDS[tag]` decodes exactly what `corner_tag` encodes.
+const _: () = {
+    let mut i = 0;
+    while i < SIMPLE_CORNER_KINDS.len() {
+        assert!(corner_tag(SIMPLE_CORNER_KINDS[i]) == i as u32);
+        i += 1;
+    }
+    assert!(CORNER_TAG_SUPERELLIPSE as usize == SIMPLE_CORNER_KINDS.len());
+};
+
 fn push_corner(out: &mut Vec<u32>, c: CornerSpec) -> bool {
     if !c.radius.is_finite() || c.radius.pct < 0.0 || c.radius.px < 0.0 {
         return false;
     }
-    let (tag, param) = match c.kind {
-        CornerKind::Superellipse(k) => (CORNER_TAG_SUPERELLIPSE, k),
-        simple => (
-            SIMPLE_CORNER_KINDS
-                .iter()
-                .position(|&k| k == simple)
-                .unwrap_or(0) as u32,
-            0.0,
-        ),
+    let param = match c.kind {
+        CornerKind::Superellipse(k) => k,
+        _ => 0.0,
     };
+    let tag = corner_tag(c.kind);
     if !param.is_finite() {
         return false;
     }

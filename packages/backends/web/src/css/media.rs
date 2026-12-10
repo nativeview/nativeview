@@ -13,7 +13,7 @@ use nativeview_tables::tables::ResponsiveRulesView;
 use nativeview_store::{NodeStore, RowPatchView};
 
 use crate::css::{format_content_class_with, CssClassNaming};
-use crate::patch_css::write_patch_decls_opts;
+use crate::patch_css::{PatchNodeCtx, write_patch_decls_opts};
 pub use crate::patch_css::{write_container_rule_decls, write_row_patch_view_decls};
 
 /// Formats [`ColorScheme`] as a CSS `prefers-color-scheme` keyword.
@@ -486,7 +486,7 @@ fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
     rules: impl Iterator<Item = (Q, RowPatchView<'a>)>,
     store: Option<&NodeStore>,
     omit_display: bool,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
@@ -499,7 +499,7 @@ fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
             continue;
         }
         let mut decls = String::new();
-        write_patch_decls_opts(patch, store, omit_display, composed_hpad, &mut decls);
+        write_patch_decls_opts(patch, store, omit_display, node, &mut decls);
         if decls.is_empty() {
             continue;
         }
@@ -519,7 +519,7 @@ pub fn compile_node_container_rules_view_with(
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    compile_node_container_rules_view_opts(rules, store, node_is_contents, naming, false, out);
+    compile_node_container_rules_view_opts(rules, store, node_is_contents, naming, PatchNodeCtx::default(), out);
 }
 
 pub(crate) fn compile_node_container_rules_view_opts(
@@ -527,7 +527,7 @@ pub(crate) fn compile_node_container_rules_view_opts(
     store: Option<&NodeStore>,
     node_is_contents: bool,
     naming: CssClassNaming,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     for rule in rules.iter_named() {
@@ -546,7 +546,7 @@ pub(crate) fn compile_node_container_rules_view_opts(
             let _ = write_named_container_size_condition(name, &rule.query, &mut fallback_size_condition);
         }
         let mut decls = String::new();
-        write_patch_decls_opts(rule.patch, store, node_is_contents, composed_hpad, &mut decls);
+        write_patch_decls_opts(rule.patch, store, node_is_contents, node, &mut decls);
         if decls.is_empty() {
             continue;
         }
@@ -590,7 +590,7 @@ pub fn compile_node_media_rules_view_with(
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    compile_node_media_rules_view_opts(show_on, rules, store, naming, false, out);
+    compile_node_media_rules_view_opts(show_on, rules, store, naming, PatchNodeCtx::default(), out);
 }
 
 pub(crate) fn compile_node_media_rules_view_opts(
@@ -598,11 +598,11 @@ pub(crate) fn compile_node_media_rules_view_opts(
     rules: ResponsiveRulesView<'_>,
     store: Option<&NodeStore>,
     naming: CssClassNaming,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     push_show_on_rules(show_on, naming, out);
-    compile_conditional_rules(rules.iter(), store, false, composed_hpad, naming, out);
+    compile_conditional_rules(rules.iter(), store, false, node, naming, out);
 }
 
 /// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules

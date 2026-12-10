@@ -7,7 +7,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Visual, VisualRef};
 use nativeview_tables::{
     BoxShape, BoxShapeRes, BoxShapeView, CornerKind, CornerSpec, DimCoord, PathVerb, PolyVertex,
-    ShapeCmd, ShapeCmdsView, emit_box_shape, emit_box_shape_view,
+    PolyVerticesView, ShapeCmd, ShapeCmdsView, emit_box_shape, emit_box_shape_view,
 };
 
 use super::resolved_style::ResolvedNodeStyle;
@@ -24,6 +24,12 @@ pub const SUPPORTS_BORDER_SHAPE: &str = "(border-shape:polygon(0 0))";
 /// CSS `@supports` condition for native `border-shape: polygon(round ...)`.
 pub const SUPPORTS_BORDER_SHAPE_ROUND: &str =
     "(border-shape:polygon(round 1px, 0 0, 100% 0, 0 100%))";
+/// CSS `@supports` condition for native `border-shape: shape(...)`.
+pub const SUPPORTS_BORDER_SHAPE_PATH: &str = "(border-shape:shape(from 0px 0px, line to 1px 1px, close))";
+/// Custom property carrying a [`BoxShapeWebTier::CustomHybrid`] node's border color: the
+/// rectangular CSS border stays transparent, and the native `border-shape` upgrade and the vector
+/// overlay stroke read the color from here, so state and conditional rules recolor it.
+pub const BORDER_COLOR_VAR: &str = "--nv-bs-bc";
 
 /// Web W2 progressive hybrid rendering tier for a [`BoxShapeView`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +50,7 @@ pub fn classify_box_shape_web(shape: BoxShapeView<'_>) -> BoxShapeWebTier {
         BoxShapeView::None => BoxShapeWebTier::None,
         BoxShapeView::Capsule => BoxShapeWebTier::NativeCssOnly,
         BoxShapeView::Rect { corners } => {
-            if corners.iter().all(|c| matches!(c.kind, CornerKind::Round))
+            if all_round(corners)
                 || corners.iter().all(|c| matches!(c.kind, CornerKind::Squircle) && c.radius == corners[0].radius)
             {
                 BoxShapeWebTier::NativeCssOnly
@@ -66,52 +72,54 @@ pub fn native_border_supports_condition(shape: BoxShapeView<'_>) -> Option<&'sta
     match shape {
         BoxShapeView::Rect { .. } => Some(SUPPORTS_CORNER_SHAPE),
         BoxShapeView::RoundedPolygon(verts) => {
-            let first_r = verts.get(0).map_or(0.0, |v| v.radius);
-            let uniform = (0..verts.len()).all(|i| verts.get(i).is_some_and(|v: PolyVertex| (v.radius - first_r).abs() < 1e-3 && v.smoothing <= 1e-4));
-            if !uniform { None } else if first_r <= 1e-3 { Some(SUPPORTS_BORDER_SHAPE) } else { Some(SUPPORTS_BORDER_SHAPE_ROUND) }
+            uniform_sharp_radius(verts).map(|r| if r <= 1e-3 { SUPPORTS_BORDER_SHAPE } else { SUPPORTS_BORDER_SHAPE_ROUND })
         }
-        BoxShapeView::Circle { .. } | BoxShapeView::Ellipse { .. } | BoxShapeView::Inset { .. } | BoxShapeView::Path(_) => Some(SUPPORTS_BORDER_SHAPE),
+        BoxShapeView::Inset { corners, .. } if !all_round(corners) => Some(SUPPORTS_BORDER_SHAPE_PATH),
+        BoxShapeView::Circle { .. } | BoxShapeView::Ellipse { .. } | BoxShapeView::Inset { .. } => Some(SUPPORTS_BORDER_SHAPE),
+        BoxShapeView::Path(_) => Some(SUPPORTS_BORDER_SHAPE_PATH),
         BoxShapeView::None | BoxShapeView::Capsule => None,
     }
 }
 
+/// The shared vertex radius of a polygon CSS `border-shape: polygon(round r, ...)` paints exactly:
+/// every vertex has the same radius and no squircle smoothing. `None` otherwise.
+fn uniform_sharp_radius(verts: PolyVerticesView<'_>) -> Option<f32> {
+    let first_r = verts.get(0).map_or(0.0, |v| v.radius);
+    (0..verts.len())
+        .all(|i| verts.get(i).is_some_and(|v: PolyVertex| (v.radius - first_r).abs() < 1e-3 && v.smoothing <= 1e-4))
+        .then_some(first_r)
+}
+
+#[inline]
+fn all_round(corners: [CornerSpec; 4]) -> bool {
+    corners.iter().all(|c| matches!(c.kind, CornerKind::Round) || c.radius.is_zero())
+}
+
 /// Returns `true` when `shape` requires the live `wasm32` `ResizeObserver` + pixel-exact
-/// `clip-path: path(...)` / vector border overlay given browser CSS feature support.
+/// `clip-path: path(...)` / vector border overlay, given whether the browser `supports` each
+/// `@supports` condition.
 ///
 /// Exact complement of [`native_border_supports_condition`].
 #[inline]
-pub fn needs_wasm_box_shape_overlay(
-    shape: BoxShapeView<'_>,
-    supports_border_shape: bool,
-    supports_border_shape_round: bool,
-    supports_corner_shape: bool,
-) -> bool {
-    if classify_box_shape_web(shape) != BoxShapeWebTier::CustomHybrid { return false; }
-    match native_border_supports_condition(shape) {
-        Some(SUPPORTS_CORNER_SHAPE) => !supports_corner_shape,
-        Some(SUPPORTS_BORDER_SHAPE) => !supports_border_shape,
-        Some(SUPPORTS_BORDER_SHAPE_ROUND) => !supports_border_shape_round,
-        _ => true,
-    }
+pub fn needs_wasm_box_shape_overlay(shape: BoxShapeView<'_>, supports: impl FnOnce(&'static str) -> bool) -> bool {
+    classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid
+        && native_border_supports_condition(shape).is_none_or(|cond| !supports(cond))
 }
 
 /// Writes the resolved CSS border color (`var(--nv-...)` when semantically bound, else `#rrggbb` /
-/// `rgba(...)`) into `out` when visible. Returns `false` when transparent.
-pub(crate) fn write_visible_border_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) -> bool {
+/// `rgba(...)`, `transparent` when unset) into `out`.
+pub(crate) fn write_border_color(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) {
     let bc_slot = store.tokens().has_any_palette().then(|| store.semantic_color_bindings(id)).flatten().map(|b| b.border_color).filter(|s| s.is_some());
-    if let Some(slot) = bc_slot {
-        write_semantic_color_var(slot, out);
-        true
-    } else if v.border_color().a() > 0 {
-        ColorRgba::from(v.border_color()).write_css(out);
-        true
-    } else {
-        false
+    match bc_slot {
+        Some(slot) => { write_semantic_color_var(slot, out); }
+        None => ColorRgba::from(v.border_color()).write_css(out),
     }
 }
 
-/// Pushes an `@supports` native border-color upgrade rule in `@layer nv-s` when `id` has a
-/// bordered [`BoxShapeWebTier::CustomHybrid`] shape.
+/// Pushes the `@supports` native upgrade rule in `@layer nv-s` for a
+/// [`BoxShapeWebTier::CustomHybrid`] node, bordered or not: browsers painting the shape natively
+/// show the border in [`BORDER_COLOR_VAR`] (also when a state rule adds the width) and drop the
+/// fallback `clip-path` the shape emitted (kept when it is an explicit `Visual::clip_path`).
 pub(crate) fn push_border_shape_supports_rule(
     store: &NodeStore,
     id: NodeId,
@@ -120,17 +128,28 @@ pub(crate) fn push_border_shape_supports_rule(
     has_rule: &impl Fn(&str) -> bool,
     out: &mut ResolvedNodeStyle,
 ) {
-    let Some(vis) = store.try_row::<Visual>(id).filter(|v| v.border_width() > 0.0 && !v.border_shape().is_none()) else { return };
+    let Some(vis) = store.try_row::<Visual>(id).filter(|v| !v.border_shape().is_none()) else { return };
     let Some(cond) = store.resource::<BoxShapeRes>(vis.border_shape()).and_then(native_border_supports_condition) else { return };
-    let mut bc = String::new();
-    if !write_visible_border_color(store, id, vis, &mut bc) { return; }
-    let mut sup_decls = String::with_capacity(bc.len() + 32);
-    sup_decls.push_str("border-color:");
-    sup_decls.push_str(&bc);
-    sup_decls.push(';');
-    if vis.clip_path().is_none() { sup_decls.push_str("clip-path:none;"); }
-    let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", sup_decls.as_bytes()]);
-    if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, cond, sup_decls); }
+    let decls = if vis.clip_path().is_none() {
+        "border-color:var(--nv-bs-bc);clip-path:none;"
+    } else {
+        "border-color:var(--nv-bs-bc);"
+    };
+    let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
+    if allow_new || has_rule(&cls) { out.push_supports_class_rule(cls, cond, decls.to_owned()); }
+}
+
+/// Writes `--nv-bs-bc:<color>;` and, for a bordered `position: static` node, the
+/// `position:relative;` the vector border overlay anchors to, for a
+/// [`BoxShapeWebTier::CustomHybrid`] node.
+pub(crate) fn write_custom_border_decls(store: &NodeStore, id: NodeId, v: VisualRef<'_>, out: &mut String) {
+    out.push_str(BORDER_COLOR_VAR);
+    out.push(':');
+    write_border_color(store, id, v, out);
+    out.push(';');
+    let is_static = store.try_row::<nativeview_tables::tables::Layout>(id)
+        .is_none_or(|l| l.position() == nativeview_tables::tables::Position::Static);
+    if v.border_width() > 0.0 && is_static { out.push_str("position:relative;"); }
 }
 
 #[inline]
@@ -216,12 +235,12 @@ pub fn write_css_clip_shape(shape: BoxShapeView<'_>, out: &mut String) -> bool {
         BoxShapeView::None => { out.push_str("none"); false }
         BoxShapeView::Capsule => { out.push_str("inset(0px round 9999px)"); true }
         BoxShapeView::Rect { corners } => {
-            if corners.iter().all(|c| matches!(c.kind, CornerKind::Round)) {
+            if all_round(corners) {
                 out.push_str("inset(0px round ");
                 write_css_corners_radii(corners, out);
                 out.push(')');
             } else {
-                write_css_rect_as_shape(corners, out);
+                write_css_rect_as_shape(corners, [DimCoord::ZERO; 4], out);
             }
             true
         }
@@ -239,6 +258,10 @@ pub fn write_css_clip_shape(shape: BoxShapeView<'_>, out: &mut String) -> bool {
             out.push_str(" at ");
             write_css_xy(cx, cy, out);
             out.push(')');
+            true
+        }
+        BoxShapeView::Inset { top, right, bottom, left, corners } if !all_round(corners) => {
+            write_css_rect_as_shape(corners, [top, right, bottom, left], out);
             true
         }
         BoxShapeView::Inset { top, right, bottom, left, corners } => {
@@ -296,13 +319,13 @@ pub fn write_css_border_shape(shape: BoxShapeView<'_>, out: &mut String) {
             }
         }
         BoxShapeView::RoundedPolygon(verts) => {
-            if verts.len() < 3 { return; }
-            let first_r = verts.get(0).map_or(0.0, |v| v.radius);
-            let uniform_r = (0..verts.len()).all(|i| verts.get(i).is_some_and(|v: PolyVertex| (v.radius - first_r).abs() < 1e-3));
+            // Heterogeneous radii or squircle smoothing: native `border-shape` would paint sharp
+            // or circular vertices over the exact fallback, so leave it to `clip-path` + overlay.
+            let Some(r) = uniform_sharp_radius(verts).filter(|_| verts.len() >= 3) else { return };
             out.push_str("border-shape:polygon(");
-            if uniform_r && first_r > 0.0 {
+            if r > 0.0 {
                 out.push_str("round ");
-                push_num(out, first_r);
+                push_num(out, r);
                 out.push_str("px");
             } else {
                 out.push_str("evenodd");
@@ -337,22 +360,52 @@ pub(crate) fn write_border_shape_node_decls(shape: BoxShapeView<'_>, emit_clip_p
     }
 }
 
-pub(crate) fn write_border_shape_patch_decls(shape: Option<BoxShapeView<'_>>, emit_clip_path: bool, out: &mut String) {
-    match shape.map(|s| (s, classify_box_shape_web(s))) {
-        None | Some((_, BoxShapeWebTier::None)) => {
-            out.push_str("border-shape:none;corner-shape:round;");
-            if emit_clip_path { out.push_str("clip-path:none;"); }
+/// What a state/conditional patch staging `Visual::border_shape` must leave to other decls.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ShapePatchCtx {
+    /// No `clip-path` is patched or set on the base: the shape owns `clip-path`.
+    pub(crate) owns_clip_path: bool,
+    /// The patch writes `Visual::border_radius` itself.
+    pub(crate) radius_patched: bool,
+    /// The base shape is [`BoxShapeWebTier::CustomHybrid`] and the patch leaves the border color:
+    /// a patched non-custom shape shows the base color from [`BORDER_COLOR_VAR`] again.
+    pub(crate) restore_border_color: bool,
+}
+
+impl ShapePatchCtx {
+    /// Context for a patch with Visual write mask `vm` on a node with base facts `node`.
+    pub(crate) fn new(vm: Option<&[u32]>, clip_patched: bool, node: crate::patch_css::PatchNodeCtx) -> Self {
+        let written = |f: fn(&[u32]) -> bool| vm.is_some_and(f);
+        Self {
+            owns_clip_path: !clip_patched && !node.clip_path,
+            radius_patched: written(|m| nativeview_store::prop_written(m, Visual::BORDER_RADIUS)),
+            restore_border_color: node.custom_border_shape
+                && !written(|m| nativeview_store::prop_written(m, Visual::BORDER_COLOR)),
         }
-        Some((s, BoxShapeWebTier::NativeCssOnly)) => {
+    }
+}
+
+pub(crate) fn write_border_shape_patch_decls(shape: Option<BoxShapeView<'_>>, ctx: ShapePatchCtx, out: &mut String) {
+    let tier = shape.map_or(BoxShapeWebTier::None, classify_box_shape_web);
+    match (shape, tier) {
+        (Some(s), BoxShapeWebTier::CustomHybrid) => {
+            write_border_shape_node_decls(s, ctx.owns_clip_path, out);
+            return;
+        }
+        (Some(s), BoxShapeWebTier::NativeCssOnly) => {
             write_css_border_shape(s, out);
             out.push_str("border-shape:none;");
             if !matches!(s, BoxShapeView::Rect { corners } if matches!(corners[0].kind, CornerKind::Squircle)) {
                 out.push_str("corner-shape:round;");
             }
-            if emit_clip_path { out.push_str("clip-path:none;"); }
         }
-        Some((s, BoxShapeWebTier::CustomHybrid)) => write_border_shape_node_decls(s, emit_clip_path, out),
+        _ => {
+            out.push_str("border-shape:none;corner-shape:round;");
+            if !ctx.radius_patched { out.push_str("border-radius:0px;"); }
+        }
     }
+    if ctx.owns_clip_path { out.push_str("clip-path:none;"); }
+    if ctx.restore_border_color { out.push_str("border-color:var(--nv-bs-bc);"); }
 }
 
 fn write_css_corners_radii(corners: [CornerSpec; 4], out: &mut String) {
@@ -366,25 +419,26 @@ fn write_css_corners_radii(corners: [CornerSpec; 4], out: &mut String) {
     }
 }
 
-fn write_css_rect_as_shape(corners: [CornerSpec; 4], out: &mut String) {
+/// Emits `shape(...)` for a per-corner rect inset by `[top, right, bottom, left]`.
+fn write_css_rect_as_shape(corners: [CornerSpec; 4], [top, right, bottom, left]: [DimCoord; 4], out: &mut String) {
     const KAPPA: f32 = 0.552_284_8;
     let r = [corners[0].radius, corners[1].radius, corners[2].radius, corners[3].radius];
-    let right = |d: DimCoord| DimCoord::FULL - d;
+    let (x0, y0, x1, y1) = (left, top, DimCoord::FULL - right, DimCoord::FULL - bottom);
 
     out.push_str("shape(from ");
-    write_css_xy(r[0], DimCoord::ZERO, out);
+    write_css_xy(x0 + r[0], y0, out);
     out.push_str(", line to ");
-    write_css_xy(right(r[1]), DimCoord::ZERO, out);
-    write_css_rect_corner_cmd(corners[1], |u, v| (right(u), v), KAPPA, out);
+    write_css_xy(x1 - r[1], y0, out);
+    write_css_rect_corner_cmd(corners[1], |u, v| (x1 - u, y0 + v), KAPPA, out);
     out.push_str(", line to ");
-    write_css_xy(DimCoord::FULL, right(r[2]), out);
-    write_css_rect_corner_cmd(corners[2], |u, v| (right(v), right(u)), KAPPA, out);
+    write_css_xy(x1, y1 - r[2], out);
+    write_css_rect_corner_cmd(corners[2], |u, v| (x1 - v, y1 - u), KAPPA, out);
     out.push_str(", line to ");
-    write_css_xy(r[3], DimCoord::FULL, out);
-    write_css_rect_corner_cmd(corners[3], |u, v| (u, right(v)), KAPPA, out);
+    write_css_xy(x0 + r[3], y1, out);
+    write_css_rect_corner_cmd(corners[3], |u, v| (x0 + u, y1 - v), KAPPA, out);
     out.push_str(", line to ");
-    write_css_xy(DimCoord::ZERO, r[0], out);
-    write_css_rect_corner_cmd(corners[0], |u, v| (v, u), KAPPA, out);
+    write_css_xy(x0, y0 + r[0], out);
+    write_css_rect_corner_cmd(corners[0], |u, v| (x0 + v, y0 + u), KAPPA, out);
     out.push_str(", close)");
 }
 

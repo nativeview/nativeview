@@ -198,6 +198,18 @@ fn is_ignored_dom_element(el: &web_sys::Element) -> bool {
         || el.has_attribute(crate::css::box_shape::SHAPE_CHROME_ATTR)
 }
 
+/// Removes vector border overlays a DOM snapshot of a running app carried over: the live
+/// `BoxShapeOverlayManager` creates its own, so an adopted one would paint twice.
+fn strip_shape_chrome(el: &web_sys::Element) {
+    let mut cur = el.first_element_child();
+    while let Some(child) = cur {
+        cur = child.next_element_sibling();
+        if child.has_attribute(crate::css::box_shape::SHAPE_CHROME_ATTR) {
+            child.remove();
+        }
+    }
+}
+
 fn parse_ssr_id(el: &web_sys::Element) -> Option<NodeId> {
     crate::key_events::parse_dom_node_id(&el.get_attribute("data-nv-id")?)
 }
@@ -390,6 +402,7 @@ impl WebBackend {
             let ns = el.namespace_uri().filter(|ns| ns != XHTML);
             let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &el.tag_name());
             self.renderer.dom_shadow.adopted(node, key, ssr_inner);
+            strip_shape_chrome(&el);
             self.live_elements.insert(node, el);
             if store
                 .try_row::<nativeview_tables::tables::Scroll>(node)

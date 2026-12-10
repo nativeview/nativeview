@@ -19,6 +19,7 @@ use crate::mask::{
     S_TEXT_COLOR,
 };
 use crate::override_mask::StyleOverrideMask;
+use crate::pending_patch::ShapeBase;
 use crate::TypedStyle;
 
 impl TypedStyle {
@@ -210,23 +211,18 @@ impl TypedStyle {
 
     #[inline]
     fn take_or_promote_border_shape(&mut self) -> BoxShape {
-        match self.border_shape.take() {
-            Some(s) if !s.is_none() => s,
-            _ => {
-                let r = if (self.style_mask.bits() & S_BORDER_RADIUS) != 0 {
-                    self.style.border_radius.max(0.0)
-                } else {
-                    0.0
-                };
-                let kind = if (self.style_mask.bits() & S_CORNER_CURVE) != 0 {
-                    corner_kind_for_curve(self.style.corner_curve)
-                } else {
-                    CornerKind::Round
-                };
-                BoxShape::Rect {
-                    corners: [CornerSpec::new(r, kind); 4],
-                }
-            }
+        let shape = self.border_shape.take();
+        ShapeBase { shape: shape.as_ref(), ..self.shape_base() }.to_shape()
+    }
+
+    /// The base shape state/conditional rule `border_shape` edits start from.
+    #[inline]
+    pub(crate) fn shape_base(&self) -> ShapeBase<'_> {
+        let mask = self.style_mask.bits();
+        ShapeBase {
+            shape: self.border_shape.as_ref(),
+            radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
+            curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
         }
     }
 

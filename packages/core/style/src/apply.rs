@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_store::{Length, NodeId, Rgba, RowPatch, Transaction, TxCore};
+use nativeview_store::{Length, NodeId, Rgba, Transaction};
 use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::container::{ContainerRule, ContainerRules};
 use nativeview_tables::dim_to_length;
@@ -17,7 +17,7 @@ use nativeview_tables::tables::{
     Typography, Visual,
 };
 
-use crate::pending_patch::PendingStylePatch;
+use crate::pending_patch::{commit_staged_rules, staged_rules_unchanged};
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
@@ -514,11 +514,14 @@ impl TypedStyle {
         if let Some(g) = write_group { tx.edit::<Interaction>(node).is_group(g); }
         if write_state
             && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
-                || !prev.is_some_and(|p| arc_rules_eq(&p.state_rules, &self.state_rules)))
+                || !prev.is_some_and(|p| {
+                    staged_rules_unchanged(p, self, &p.state_rules, &self.state_rules, |r| &r.patch)
+                }))
             && let Some(ref rules) = self.state_rules
         {
             commit_staged_rules(
                 tx,
+                self.shape_base(),
                 rules.iter().map(|r| (r.state, &r.patch)),
                 StateStyleRule::new,
                 |tx, lowered| {
@@ -540,10 +543,13 @@ impl TypedStyle {
             && let Some(ref rules) = self.responsive
             && !rules.is_empty()
             && ((prev_ov_extra & OVERRIDE_RESPONSIVE != 0)
-                || !prev.is_some_and(|p| arc_rules_eq(&p.responsive, &self.responsive)))
+                || !prev.is_some_and(|p| {
+                    staged_rules_unchanged(p, self, &p.responsive, &self.responsive, |r| &r.patch)
+                }))
         {
             commit_staged_rules(
                 tx,
+                self.shape_base(),
                 rules.iter().map(|r| (r.query, &r.patch)),
                 ResponsiveRule::new,
                 |tx, lowered| {
@@ -592,10 +598,13 @@ impl TypedStyle {
             && let Some(ref rules) = self.container_rules
             && !rules.is_empty()
             && ((prev_ov_extra & OVERRIDE_CONTAINER_RULES != 0)
-                || !prev.is_some_and(|p| arc_rules_eq(&p.container_rules, &self.container_rules)))
+                || !prev.is_some_and(|p| {
+                    staged_rules_unchanged(p, self, &p.container_rules, &self.container_rules, |r| &r.patch)
+                }))
         {
             commit_staged_rules(
                 tx,
+                self.shape_base(),
                 rules.iter().map(|r| ((r.query, r.name.as_ref()), &r.patch)),
                 |(query, name), patch| match name {
                     Some(n) => ContainerRule::named(Arc::clone(n), query, patch),
@@ -614,30 +623,4 @@ impl TypedStyle {
 #[inline]
 fn arc_slice_eq<T: PartialEq>(a: Option<&Arc<[T]>>, b: &Arc<[T]>) -> bool {
     a.is_some_and(|x| Arc::ptr_eq(x, b) || x == b)
-}
-
-/// O(1) pointer-identity fast-path equality check for `Arc`-shared rule vectors.
-#[inline]
-fn arc_rules_eq<T: PartialEq>(a: &Option<Arc<Vec<T>>>, b: &Option<Arc<Vec<T>>>) -> bool {
-    match (a, b) {
-        (Some(x), Some(y)) => Arc::ptr_eq(x, y) || x == y,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-fn commit_staged_rules<'p, Q: Copy + 'p, R>(
-    tx: &mut Transaction<'_>,
-    rules: impl Iterator<Item = (Q, &'p PendingStylePatch)> + Clone,
-    make: impl Fn(Q, RowPatch) -> R,
-    commit: impl FnOnce(&mut TxCore<'_>, Arc<[R]>),
-) {
-    if rules.clone().any(|(_, p)| p.has_pending_resources()) {
-        tx.with_temp_resources(|scope| {
-            let lowered = rules.map(|(q, p)| make(q, p.lower_into(scope))).collect();
-            commit(&mut scope.tx(), lowered);
-        });
-    } else {
-        commit(tx, rules.map(|(q, p)| make(q, p.patch.clone())).collect());
-    }
 }

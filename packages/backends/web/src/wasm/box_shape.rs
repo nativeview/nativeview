@@ -10,15 +10,15 @@ use std::rc::Rc;
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::num::write_f32;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, ResourceId};
-use nativeview_tables::tables::{Layout, Position, Visual};
+use nativeview_tables::tables::{Layout, Visual};
 use nativeview_tables::{BoxShape, BoxShapeRes, BoxShapeView};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::css::box_shape::{
-    SHAPE_CHROME_ATTR, needs_wasm_box_shape_overlay, write_path_data, write_path_data_view,
-    write_visible_border_color,
+    BORDER_COLOR_VAR, SHAPE_CHROME_ATTR, needs_wasm_box_shape_overlay, write_path_data,
+    write_path_data_view,
 };
 use crate::table_system::shadow::DomShadow;
 use crate::wasm::layout_observer::extract_entry_size;
@@ -26,30 +26,37 @@ use crate::wasm::layout_observer::extract_entry_size;
 const VECTOR_NS: &str = "http://www.w3.org/2000/svg";
 
 #[wasm_bindgen(inline_js = "
-export function nv_supports_css_border_shape() {
-  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('border-shape', 'polygon(0 0)');
-}
-export function nv_supports_css_border_shape_round() {
-  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('border-shape', 'polygon(round 1px, 0 0, 100% 0, 0 100%)');
-}
-export function nv_supports_css_corner_shape() {
-  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('corner-shape', 'scoop');
+export function nv_css_supports(cond) {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports(cond);
 }
 ")]
 extern "C" {
-    fn nv_supports_css_border_shape() -> bool;
-    fn nv_supports_css_border_shape_round() -> bool;
-    fn nv_supports_css_corner_shape() -> bool;
+    /// `CSS.supports(<supports-condition>)`.
+    fn nv_css_supports(cond: &str) -> bool;
 }
+
+/// Path stroke reading the node's border color custom property, so state and conditional rules
+/// recolor the overlay without a re-render.
+const STROKE_STYLE: &str = "stroke:var(--nv-bs-bc)";
+
+// `STROKE_STYLE` reads exactly `BORDER_COLOR_VAR`.
+const _: () = {
+    assert!(STROKE_STYLE.len() == 11 + BORDER_COLOR_VAR.len() + 1);
+    let (a, b) = (STROKE_STYLE.as_bytes(), BORDER_COLOR_VAR.as_bytes());
+    let mut i = 0;
+    while i < b.len() {
+        assert!(a[11 + i] == b[i]);
+        i += 1;
+    }
+};
 
 struct ShapeEntry {
     el: web_sys::Element,
     shape: BoxShape,
     shape_res_id: ResourceId,
     border_width: f32,
-    border_stroke: String,
-    outline_sig: (u32, u32, u32),
-    needs_rel_pos: bool,
+    /// An explicit `Visual::clip_path` owns `clip-path`; the overlay never sets it.
+    explicit_clip: bool,
     chrome_el: Option<web_sys::Element>,
     path_el: Option<web_sys::Element>,
     last_w: f32,
@@ -81,9 +88,8 @@ impl Drop for ActiveShapeObserver {
 pub(crate) struct BoxShapeOverlayManager {
     shared: Rc<RefCell<SharedBoxShapeState>>,
     observer: Option<ActiveShapeObserver>,
-    supports_border_shape: Option<bool>,
-    supports_border_shape_round: Option<bool>,
-    supports_corner_shape: Option<bool>,
+    /// Cached `CSS.supports` answers per `@supports` condition.
+    supports: Vec<(&'static str, bool)>,
 }
 
 impl BoxShapeOverlayManager {
@@ -104,15 +110,15 @@ impl BoxShapeOverlayManager {
         })
     }
 
-    /// Re-applies cached CSSOM `clip-path` (and `position: relative` when needed) right after
-    /// `sync_full_element` rewrites the element's `style` attribute.
+    /// Re-applies the cached CSSOM `clip-path` right after `sync_full_element` rewrites the
+    /// element's `style` attribute.
     pub(crate) fn reapply_cached_inline(&self, id: NodeId, el: &web_sys::Element) {
         let Ok(shared) = self.shared.try_borrow() else { return };
         let Some(entry) = shared.entries.get(&id).filter(|e| e.el.is_same_node(Some(el))) else { return };
-        if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
-            let style = html_el.style();
-            if !entry.last_clip_path.is_empty() { let _ = style.set_property("clip-path", &entry.last_clip_path); }
-            if entry.needs_rel_pos && entry.chrome_el.is_some() { let _ = style.set_property("position", "relative"); }
+        if let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>()
+            && !entry.last_clip_path.is_empty()
+        {
+            let _ = html_el.style().set_property("clip-path", &entry.last_clip_path);
         }
     }
 
@@ -170,12 +176,7 @@ impl BoxShapeOverlayManager {
         candidates.sort_unstable();
         candidates.dedup();
 
-        let supports = (
-            *self.supports_border_shape.get_or_insert_with(nv_supports_css_border_shape),
-            *self.supports_border_shape_round.get_or_insert_with(nv_supports_css_border_shape_round),
-            *self.supports_corner_shape.get_or_insert_with(nv_supports_css_corner_shape),
-        );
-        for id in candidates { self.sync_one(doc, store, id, live_elements.get(&id), supports, dom_shadow); }
+        for id in candidates { self.sync_one(doc, store, id, live_elements.get(&id), dom_shadow); }
         if self.shared.try_borrow().is_ok_and(|s| s.entries.is_empty()) { self.disconnect_observer(); }
     }
 
@@ -185,7 +186,6 @@ impl BoxShapeOverlayManager {
         store: &NodeStore,
         id: NodeId,
         el_opt: Option<&web_sys::Element>,
-        supports: (bool, bool, bool),
         dom_shadow: &mut DomShadow,
     ) {
         let Some(el) = el_opt.filter(|_| store.is_live(id)) else {
@@ -197,20 +197,18 @@ impl BoxShapeOverlayManager {
             return;
         };
         let shape_res_id = vis.border_shape();
+        let supports = &mut self.supports;
         let shape_view = (!shape_res_id.is_none())
             .then(|| store.resource::<BoxShapeRes>(shape_res_id))
             .flatten()
-            .filter(|&s| needs_wasm_box_shape_overlay(s, supports.0, supports.1, supports.2));
+            .filter(|&s| needs_wasm_box_shape_overlay(s, |cond| css_supports_cached(supports, cond)));
         let Some(shape_view) = shape_view else {
             if self.remove(id) { dom_shadow.invalidate_attr(id, "style"); }
             return;
         };
 
         let bw = if vis.border_width().is_finite() && vis.border_width() > 0.0 { vis.border_width() } else { 0.0 };
-        let mut border_stroke = String::new();
-        if bw > 0.0 { let _ = write_visible_border_color(store, id, vis, &mut border_stroke); }
-        let outline_sig = (vis.outline_width().to_bits(), vis.outline_color().0, vis.outline_offset().to_bits());
-        let needs_rel_pos = !border_stroke.is_empty() && store.try_row::<Layout>(id).map_or(true, |l| l.position() == Position::Static);
+        let explicit_clip = !vis.clip_path().is_none();
 
         if !self.ensure_observer() { return; }
         let Ok(mut shared) = self.shared.try_borrow_mut() else { return };
@@ -229,19 +227,13 @@ impl BoxShapeOverlayManager {
             }
             let shape_changed = entry.shape_res_id != shape_res_id;
             if shape_changed { entry.shape = shape_view.to_owned(); entry.shape_res_id = shape_res_id; }
-            let paint_changed = (entry.border_width - bw).abs() > 1e-4
-                || entry.border_stroke != border_stroke
-                || entry.outline_sig != outline_sig
-                || entry.needs_rel_pos != needs_rel_pos;
-            let was_rel = entry.needs_rel_pos && entry.chrome_el.is_some();
+            let paint_changed = (entry.border_width - bw).abs() > 1e-4 || entry.explicit_clip != explicit_clip;
             entry.border_width = bw;
-            entry.border_stroke = border_stroke;
-            entry.outline_sig = outline_sig;
-            entry.needs_rel_pos = needs_rel_pos;
-            if was_rel && !needs_rel_pos {
-                if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() { let _ = html_el.style().remove_property("position"); }
+            if explicit_clip && !entry.explicit_clip && !entry.last_clip_path.is_empty() {
+                entry.last_clip_path.clear();
                 dom_shadow.invalidate_attr(id, "style");
             }
+            entry.explicit_clip = explicit_clip;
             if (shape_changed || paint_changed) && entry.last_w > 0.0 && entry.last_h > 0.0 {
                 render_entry_at_size(doc, entry, Some(shape_view), entry.last_w, entry.last_h, path_scratch, clip_scratch, style_scratch);
             }
@@ -249,7 +241,7 @@ impl BoxShapeOverlayManager {
             observe_element(&self.observer, element_to_id, id, el);
             entries.insert(id, ShapeEntry {
                 el: el.clone(), shape: shape_view.to_owned(), shape_res_id, border_width: bw,
-                border_stroke, outline_sig, needs_rel_pos, chrome_el: None, path_el: None,
+                explicit_clip, chrome_el: None, path_el: None,
                 last_w: 0.0, last_h: 0.0, last_clip_path: String::new(),
             });
         }
@@ -277,6 +269,14 @@ impl BoxShapeOverlayManager {
     }
 }
 
+/// `CSS.supports(cond)`, asked once per condition.
+fn css_supports_cached(cache: &mut Vec<(&'static str, bool)>, cond: &'static str) -> bool {
+    if let Some(&(_, ok)) = cache.iter().find(|(c, _)| *c == cond) { return ok; }
+    let ok = nv_css_supports(cond);
+    cache.push((cond, ok));
+    ok
+}
+
 #[inline]
 fn has_border_shape_row(store: &NodeStore, id: NodeId) -> bool {
     store.is_live(id) && store.try_row::<Visual>(id).is_some_and(|v| !v.border_shape().is_none())
@@ -297,10 +297,10 @@ fn unobserve_entry(observer: &Option<ActiveShapeObserver>, element_to_id: &Optio
 
 fn teardown_entry_dom(entry: &ShapeEntry) {
     if let Some(ref chrome) = entry.chrome_el { chrome.remove(); }
-    if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
-        let style = html_el.style();
-        let _ = style.remove_property("clip-path");
-        if entry.needs_rel_pos { let _ = style.remove_property("position"); }
+    if !entry.last_clip_path.is_empty()
+        && let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>()
+    {
+        let _ = html_el.style().remove_property("clip-path");
     }
 }
 
@@ -345,20 +345,19 @@ fn render_entry_at_size(
         write_path_data(&entry.shape, 0.0, 0.0, w, h, 0.0, path_scratch);
     }
     if path_scratch.is_empty() { return; }
-    clip_scratch.clear();
-    clip_scratch.push_str("path('");
-    clip_scratch.push_str(path_scratch);
-    clip_scratch.push_str("')");
-    entry.last_clip_path.clear();
-    entry.last_clip_path.push_str(clip_scratch);
-
-    if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
-        let style = html_el.style();
-        let _ = style.set_property("clip-path", clip_scratch);
-        if entry.needs_rel_pos { let _ = style.set_property("position", "relative"); }
+    if !entry.explicit_clip {
+        clip_scratch.clear();
+        clip_scratch.push_str("path('");
+        clip_scratch.push_str(path_scratch);
+        clip_scratch.push_str("')");
+        entry.last_clip_path.clear();
+        entry.last_clip_path.push_str(clip_scratch);
+        if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
+            let _ = html_el.style().set_property("clip-path", clip_scratch);
+        }
     }
 
-    if entry.border_width > 0.0 && !entry.border_stroke.is_empty() {
+    if entry.border_width > 0.0 {
         let (chrome, path) = match (&entry.chrome_el, &entry.path_el) {
             (Some(c), Some(p)) => (c.clone(), p.clone()),
             _ => {
@@ -366,6 +365,7 @@ fn render_entry_at_size(
                 let _ = chrome.set_attribute(SHAPE_CHROME_ATTR, "1");
                 let _ = chrome.set_attribute("aria-hidden", "true");
                 let _ = path.set_attribute("fill", "none");
+                let _ = path.set_attribute("style", STROKE_STYLE);
                 let _ = path.set_attribute("stroke-linejoin", "round");
                 let _ = chrome.append_child(&path);
                 let _ = entry.el.append_child(&chrome);
@@ -394,7 +394,6 @@ fn render_entry_at_size(
         write_f32(style_scratch, h);
         let _ = chrome.set_attribute("viewBox", style_scratch);
         let _ = path.set_attribute("d", path_scratch);
-        let _ = path.set_attribute("stroke", &entry.border_stroke);
         style_scratch.clear();
         write_f32(style_scratch, entry.border_width * 2.0);
         let _ = path.set_attribute("stroke-width", style_scratch);

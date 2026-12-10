@@ -15,8 +15,8 @@ use nativeview_tables::tables::{
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use crate::css::box_shape::{
-    BoxShapeWebTier, classify_box_shape_web, write_border_shape_node_decls,
-    write_border_shape_patch_decls,
+    BoxShapeWebTier, ShapePatchCtx, classify_box_shape_web, write_border_color,
+    write_border_shape_node_decls, write_border_shape_patch_decls, write_custom_border_decls,
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
@@ -148,6 +148,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     clip_id: Option<nativeview_store::ResourceId>,
     border_shape_id: Option<nativeview_store::ResourceId>,
     store: Option<&NodeStore>,
+    node: crate::patch_css::PatchNodeCtx,
     out: &mut String,
 ) {
     let has_border_shape_patch = border_shape_id.is_some();
@@ -166,7 +167,7 @@ pub(super) fn write_patch_corner_and_clip_css(
     }
     if let (Some(store), Some(rid)) = (store, border_shape_id) {
         let shape = (!rid.is_none()).then(|| store.resource::<BoxShapeRes>(rid)).flatten();
-        write_border_shape_patch_decls(shape, clip_id.is_none(), out);
+        write_border_shape_patch_decls(shape, ShapePatchCtx::new(has_v.then_some(vm), clip_id.is_some(), node), out);
     }
     if let (Some(store), Some(rid)) = (store, clip_id) {
         if rid.is_none() {
@@ -212,16 +213,15 @@ pub(super) fn write_visual_and_typography_css(
         if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
-            out.push_str(" solid ");
             if tier == BoxShapeWebTier::CustomHybrid {
-                out.push_str("transparent");
-            } else if let Some(bc_slot) = sem.map(|b| b.border_color).filter(|s| s.is_some()) {
-                write_semantic_color_var(bc_slot, out);
+                out.push_str(" solid transparent;");
             } else {
-                ColorRgba::from(v.border_color()).write_css(out);
+                out.push_str(" solid ");
+                write_border_color(store, id, v, out);
+                out.push(';');
             }
-            out.push(';');
         }
+        if tier == BoxShapeWebTier::CustomHybrid { write_custom_border_decls(store, id, v, out); }
         if let Some(shape) = bs && tier != BoxShapeWebTier::None {
             write_border_shape_node_decls(shape, !has_clip, out);
         } else {

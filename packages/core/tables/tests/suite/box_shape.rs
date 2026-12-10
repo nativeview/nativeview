@@ -197,6 +197,39 @@ fn edge_notch_callout_regular_polygon_and_path_work() {
 }
 
 #[test]
+fn polygon_lowerings_keep_squircle_base_corners_smooth() {
+    let smoothing_of = |shape: BoxShape| -> Vec<(f32, f32)> {
+        let BoxShape::RoundedPolygon(verts) = shape else { panic!("expected polygon, got {shape:?}") };
+        verts.iter().map(|v| (v.radius, v.smoothing)).collect()
+    };
+    let squircle = || BoxShape::Rect { corners: [CornerSpec::squircle(12.0); 4] };
+
+    let callout = smoothing_of(squircle().callout(Side::Bottom, Callout::triangle(20.0, 12.0).at(pct(50.0))));
+    let corners: Vec<_> = callout.iter().filter(|&&(r, _)| r == 12.0).collect();
+    assert_eq!(corners.len(), 4, "all four box corners keep the 12px radius: {callout:?}");
+    assert!(corners.iter().all(|&&(_, s)| s == 1.0), "callout must keep squircle smoothing: {callout:?}");
+    assert!(callout.iter().filter(|&&(r, _)| r != 12.0).all(|&(_, s)| s == 0.0), "arrow vertices stay unsmoothed");
+
+    let mixed = BoxShape::corners(
+        CornerSpec::squircle(8.0),
+        CornerSpec::new(8.0, CornerKind::Round),
+        CornerSpec::squircle(8.0),
+        CornerSpec::new(8.0, CornerKind::Round),
+    );
+    let mixed_smoothing: Vec<f32> = smoothing_of(mixed.callout(Side::Top, Callout::triangle(16.0, 8.0).at(pct(50.0))))
+        .into_iter().filter(|&(r, _)| r == 8.0).map(|(_, s)| s).collect();
+    assert_eq!(mixed_smoothing, [1.0, 0.0, 1.0, 0.0]);
+
+    for (shape, kept_corners) in [
+        (squircle().cutout(Corner::TopLeft, Cutout::circle(24.0).hug_deg(180.0)), 3),
+        (squircle().edge_notch(Side::Bottom, EdgeNotch::circle(24.0).at(pct(50.0))), 4),
+    ] {
+        let s = smoothing_of(shape);
+        assert_eq!(s.iter().filter(|&&(r, sm)| r == 12.0 && sm == 1.0).count(), kept_corners, "{s:?}");
+    }
+}
+
+#[test]
 fn flat_resource_roundtrip_validation_and_zero_alloc_hot_paths() {
     let check_card = BoxShape::rect(16.0)
         .cutout(Corner::TopLeft, Cutout::circle(24.0).gap(4.0).hug_deg(180.0));

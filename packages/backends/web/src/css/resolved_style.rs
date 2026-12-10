@@ -60,10 +60,12 @@ impl ResolvedNodeStyle {
         self.keyframes_rules.push((Cow::Owned(name), Cow::Owned(css)));
     }
 
-    /// Applies `class` gated by `@supports <condition>{.<class>{<decls>}}` inside `@layer nv-s`.
+    /// Applies `class` gated by `@supports <condition>{.<class>.<class>{<decls>}}` inside
+    /// `@layer nv-s`. The doubled class outranks the node's same-layer structural rules regardless
+    /// of rule order, while higher layers (`nv-m`, `nv-cq`, state layers) still override it.
     pub fn push_supports_class_rule(&mut self, class: String, condition: &str, decls: String) {
         self.push_class(&class);
-        let wrapped = format!("@supports {condition}{{.{class}{{{decls}}}}}");
+        let wrapped = format!("@supports {condition}{{.{class}.{class}{{{decls}}}}}");
         self.class_rules.push((class, wrapped));
     }
 

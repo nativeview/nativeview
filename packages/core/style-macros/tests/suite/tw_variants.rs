@@ -191,3 +191,35 @@ fn font_size_line_height_shorthand_starting_variant_neg_var_and_viewport_units()
     assert_eq!(s.layout().width, nativeview_abi::Dimension::Points(520.0));
     assert_eq!(s.layout().height, nativeview_abi::Dimension::Percent(100.0));
 }
+
+#[test]
+fn state_variant_corner_shapes_inherit_base_radius_and_shape() {
+    use nativeview_style::{BoxShape, CornerSpec};
+
+    let resolve = |s: nativeview_style::TypedStyle| {
+        let rules = s.state_rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].state, InteractionState::HOVER);
+        rules[0].patch.resolved_border_shape(&s)
+    };
+    let env = StyleEnv::default();
+    let theme = ThemeValues::light();
+
+    assert_eq!(
+        resolve(tw!("rounded-xl hover:corner-scoop").resolve(&theme, &env)),
+        Some(BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
+    );
+    assert_eq!(
+        resolve(tw!("hover:corner-scoop rounded-xl").resolve(&theme, &env)),
+        Some(BoxShape::Rect { corners: [CornerSpec::scoop(12.0); 4] })
+    );
+    assert_eq!(
+        resolve(tw!("rounded-xl corner-scoop hover:rounded-2xl").resolve(&theme, &env)),
+        Some(BoxShape::Rect { corners: [CornerSpec::scoop(16.0); 4] })
+    );
+    assert_eq!(
+        resolve(tw!("rounded-xl corner-scoop hover:corner-bevel").resolve(&theme, &env)),
+        Some(BoxShape::Rect { corners: [CornerSpec::bevel(12.0); 4] })
+    );
+    assert_eq!(resolve(tw!("rounded-md hover:rounded-xl").resolve(&theme, &env)), None);
+}

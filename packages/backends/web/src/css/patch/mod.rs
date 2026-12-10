@@ -14,7 +14,9 @@ use nativeview_tables::tables::{
 };
 use nativeview_tables::transform::Transform2D;
 
+use crate::css::box_shape::{BORDER_COLOR_VAR, BoxShapeWebTier, classify_box_shape_web};
 use crate::css::{canonical_f32, write_compact_num};
+use nativeview_tables::BoxShapeRes;
 
 fn write_grid_line_css(g: GridLine, out: &mut String) {
     match g {
@@ -23,6 +25,32 @@ fn write_grid_line_css(g: GridLine, out: &mut String) {
         GridLine::Span(n) => {
             out.push_str("span ");
             write_u64(out, u64::from(n.max(1)));
+        }
+    }
+}
+
+/// Base-style facts of the node a state/conditional patch applies to.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PatchNodeCtx {
+    /// Horizontal padding composes with the inline-start inset (see `layout::emit_layout_decls`).
+    pub(crate) composed_hpad: bool,
+    /// The base `Visual::border_shape` is [`BoxShapeWebTier::CustomHybrid`]: its border color
+    /// lives in [`BORDER_COLOR_VAR`] behind a transparent rectangular border.
+    pub(crate) custom_border_shape: bool,
+    /// The base has an explicit `Visual::clip_path`, which a patched shape never clears.
+    pub(crate) clip_path: bool,
+}
+
+impl PatchNodeCtx {
+    pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool) -> Self {
+        let vis = store.try_row::<Visual>(id);
+        Self {
+            composed_hpad,
+            custom_border_shape: vis
+                .filter(|v| !v.border_shape().is_none())
+                .and_then(|v| store.resource::<BoxShapeRes>(v.border_shape()))
+                .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid),
+            clip_path: vis.is_some_and(|v| !v.clip_path().is_none()),
         }
     }
 }
@@ -56,43 +84,55 @@ struct PatchedTables<'a> {
     rows_id: Option<ResourceId>,
 }
 
+/// Emits patched border width/color. While the base's [`BoxShapeWebTier::CustomHybrid`] shape
+/// stays in effect (`var_color`), the rectangular border stays transparent and the color goes to
+/// [`BORDER_COLOR_VAR`], which the native `border-shape` upgrade and the vector overlay read. A
+/// custom shape only the patch stages has neither, so its border is a plain CSS border (painted
+/// along the shape by native `border-shape`, clipped by the fallback `clip-path`).
+fn emit_border_decls(vw: &[Word], vm: &[u32], var_color: bool, out: &mut String) {
+    let width = prop_written(vm, Visual::BORDER_WIDTH).then(|| canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0));
+    let color = prop_written(vm, Visual::BORDER_COLOR).then(|| ColorRgba::from(Visual::BORDER_COLOR.get(vw)));
+    if var_color {
+        if let Some(w) = width {
+            out.push_str("border-style:solid;border-width:");
+            crate::css::write_px(w, out);
+            out.push(';');
+        }
+        if let Some(c) = color {
+            out.push_str(BORDER_COLOR_VAR);
+            out.push(':');
+            c.write_css(out);
+            out.push(';');
+        }
+        return;
+    }
+    match (width, color) {
+        (Some(w), Some(c)) => {
+            out.push_str("border:");
+            crate::css::write_px(w, out);
+            out.push_str(" solid ");
+            c.write_css(out);
+            out.push(';');
+        }
+        (Some(w), None) => {
+            out.push_str("border-width:");
+            crate::css::write_px(w, out);
+            out.push(';');
+        }
+        (None, Some(c)) => {
+            out.push_str("border-color:");
+            c.write_css(out);
+            out.push(';');
+        }
+        (None, None) => {}
+    }
+}
+
 fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &mut String) {
     if prop_written(vm, Visual::BACKGROUND) {
         out.push_str("background-color:");
         ColorRgba::from(Visual::BACKGROUND.get(vw)).write_css(out);
         out.push(';');
-    }
-    let has_bw = prop_written(vm, Visual::BORDER_WIDTH);
-    let has_bc = prop_written(vm, Visual::BORDER_COLOR);
-    match (has_bw, has_bc) {
-        (true, true) => {
-            out.push_str("border:");
-            crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
-            out.push_str(" solid ");
-            if custom_border_shape {
-                out.push_str("transparent");
-            } else {
-                ColorRgba::from(Visual::BORDER_COLOR.get(vw)).write_css(out);
-            }
-            out.push(';');
-        }
-        (true, false) => {
-            if custom_border_shape {
-                out.push_str("border:");
-                crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
-                out.push_str(" solid transparent;");
-            } else {
-                out.push_str("border-width:");
-                crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0), out);
-                out.push(';');
-            }
-        }
-        (false, true) if !custom_border_shape => {
-            out.push_str("border-color:");
-            ColorRgba::from(Visual::BORDER_COLOR.get(vw)).write_css(out);
-            out.push(';');
-        }
-        _ => {}
     }
     if !custom_border_shape && prop_written(vm, Visual::BORDER_RADIUS) {
         out.push_str("border-radius:");
@@ -190,21 +230,22 @@ fn emit_visual_decls(vw: &[Word], vm: &[u32], custom_border_shape: bool, out: &m
 fn emit_row_patch_decls(
     t: PatchedTables<'_>,
     store: Option<&NodeStore>,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     out: &mut String,
 ) {
     if t.has_l {
-        layout::emit_layout_decls(t.lw, t.lm, composed_hpad, out);
+        layout::emit_layout_decls(t.lw, t.lm, node.composed_hpad, out);
     }
-    let custom_border_shape = store
-        .zip(t.border_shape_id)
-        .filter(|(_, rid)| !rid.is_none())
-        .and_then(|(s, rid)| s.resource::<nativeview_tables::BoxShapeRes>(rid))
-        .is_some_and(|shape| {
-            crate::css::box_shape::classify_box_shape_web(shape)
-                == crate::css::box_shape::BoxShapeWebTier::CustomHybrid
-        });
+    // The shape in effect while the patch applies: the patched one, else the base's.
+    let custom_border_shape = match t.border_shape_id {
+        Some(rid) => store
+            .filter(|_| !rid.is_none())
+            .and_then(|s| s.resource::<BoxShapeRes>(rid))
+            .is_some_and(|shape| classify_box_shape_web(shape) == BoxShapeWebTier::CustomHybrid),
+        None => node.custom_border_shape,
+    };
     if t.has_v {
+        emit_border_decls(t.vw, t.vm, custom_border_shape && node.custom_border_shape, out);
         emit_visual_decls(t.vw, t.vm, custom_border_shape, out);
     }
 
@@ -221,6 +262,7 @@ fn emit_row_patch_decls(
         t.clip_path_id,
         t.border_shape_id,
         store,
+        node,
         out,
     );
     super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
@@ -306,7 +348,7 @@ const _: () = {
 /// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
 /// resolving embedded child resources (`BackgroundFillRes`, `GridTracks`) from `store` when given.
 pub fn write_row_patch_view_decls(patch: RowPatchView<'_>, store: Option<&NodeStore>, out: &mut String) {
-    write_patch_decls_opts(patch, store, false, false, out);
+    write_patch_decls_opts(patch, store, false, PatchNodeCtx::default(), out);
 }
 
 /// [`write_row_patch_view_decls`] for an `@container` rule on a node whose own `display` is
@@ -318,14 +360,14 @@ pub fn write_container_rule_decls(
     node_is_contents: bool,
     out: &mut String,
 ) {
-    write_patch_decls_opts(patch, store, node_is_contents, false, out);
+    write_patch_decls_opts(patch, store, node_is_contents, PatchNodeCtx::default(), out);
 }
 
 pub(crate) fn write_patch_decls_opts(
     patch: RowPatchView<'_>,
     store: Option<&NodeStore>,
     omit_display: bool,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     out: &mut String,
 ) {
     let ln = Layout::DESC.words();
@@ -397,7 +439,7 @@ pub(crate) fn write_patch_decls_opts(
             rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
         },
         store,
-        composed_hpad,
+        node,
         out,
     );
 }

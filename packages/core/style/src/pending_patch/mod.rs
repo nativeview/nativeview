@@ -1,7 +1,14 @@
 //! Staged style patches and pending conditional rules (`@media`, `@container`, pseudo-state)
 //! attached to [`crate::TypedStyle`].
 
+mod commit;
+mod shape;
+
 use std::sync::Arc;
+
+pub(crate) use commit::{commit_staged_rules, staged_rules_unchanged};
+pub(crate) use shape::ShapeBase;
+use shape::ShapeEdit;
 
 use nativeview_store::RowPatch;
 use nativeview_tables::clip::ClipShape;
@@ -33,6 +40,9 @@ pub struct PendingStylePatch {
     pub clip_path: Option<ClipShape>,
     /// Optional uninterned unified `border-shape` interned on apply.
     pub border_shape: Option<BoxShape>,
+    /// Corner/cutout edits staged without an explicit `border_shape`, applied at apply time onto
+    /// the base style's shape.
+    shape_edits: Vec<ShapeEdit>,
     /// Optional uninterned OpenType variable-font axis settings interned on apply.
     pub font_variations: Option<FontVariations>,
     /// Optional uninterned CSS Grid column tracks interned on apply.
@@ -50,6 +60,7 @@ impl PendingStylePatch {
             background_fill: None,
             clip_path: None,
             border_shape: None,
+            shape_edits: Vec::new(),
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,
@@ -62,6 +73,7 @@ impl PendingStylePatch {
         self.background_fill.is_some()
             || self.clip_path.is_some()
             || self.border_shape.is_some()
+            || !self.shape_edits.is_empty()
             || self.font_variations.is_some()
             || self.grid_template_columns.is_some()
             || self.grid_template_rows.is_some()
@@ -160,69 +172,45 @@ impl PendingStylePatch {
     #[inline]
     pub fn border_shape(mut self, shape: BoxShape) -> Self {
         self.border_shape = Some(shape);
+        self.shape_edits.clear();
         self
     }
 
-    /// Stages uniform [`CornerKind`] on `border_shape`, preserving any staged `border_radius`.
+    /// Stages uniform [`CornerKind`] on `border_shape`, keeping the base style's (or this patch's)
+    /// radius.
     #[inline]
-    pub fn corner_shape(mut self, kind: CornerKind) -> Self {
-        let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.corner_shape(kind));
-        self
+    pub fn corner_shape(self, kind: CornerKind) -> Self {
+        self.edit_shape(ShapeEdit::CornerShape(kind))
     }
     /// Stages explicit per-corner specs `[TL, TR, BR, BL]` on `border_shape`.
     #[inline]
-    pub fn corners(mut self, tl: CornerSpec, tr: CornerSpec, br: CornerSpec, bl: CornerSpec) -> Self {
-        self.border_shape = Some(BoxShape::corners(tl, tr, br, bl));
-        self
+    pub fn corners(self, tl: CornerSpec, tr: CornerSpec, br: CornerSpec, bl: CornerSpec) -> Self {
+        self.border_shape(BoxShape::corners(tl, tr, br, bl))
     }
     /// Stages a single corner's radius (logical px) on `border_shape`.
     #[inline]
-    pub fn corner_radius(mut self, corner: Corner, radius: f32) -> Self {
-        let shape = self.take_or_promote_border_shape();
-        self.border_shape = Some(crate::paint::set_shape_corner_radius(shape, corner, radius));
-        self
+    pub fn corner_radius(self, corner: Corner, radius: f32) -> Self {
+        self.edit_shape(ShapeEdit::CornerRadius(corner, radius))
     }
     /// Stages a single corner's [`CornerKind`] on `border_shape`.
     #[inline]
-    pub fn corner_kind(mut self, corner: Corner, kind: CornerKind) -> Self {
-        let shape = self.take_or_promote_border_shape();
-        self.border_shape = Some(crate::paint::set_shape_corner_kind(shape, corner, kind));
-        self
+    pub fn corner_kind(self, corner: Corner, kind: CornerKind) -> Self {
+        self.edit_shape(ShapeEdit::CornerKind(corner, kind))
     }
     /// Stages a corner [`Cutout`] on `border_shape`.
     #[inline]
-    pub fn cutout(mut self, corner: Corner, cutout: Cutout) -> Self {
-        let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.cutout(corner, cutout));
-        self
+    pub fn cutout(self, corner: Corner, cutout: Cutout) -> Self {
+        self.edit_shape(ShapeEdit::Cutout(corner, cutout))
     }
     /// Stages an [`EdgeNotch`] on `border_shape`.
     #[inline]
-    pub fn edge_notch(mut self, side: Side, notch: EdgeNotch) -> Self {
-        let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.edge_notch(side, notch));
-        self
+    pub fn edge_notch(self, side: Side, notch: EdgeNotch) -> Self {
+        self.edit_shape(ShapeEdit::EdgeNotch(side, notch))
     }
     /// Stages a [`Callout`] on `border_shape`.
     #[inline]
-    pub fn callout(mut self, side: Side, callout: Callout) -> Self {
-        let base = self.take_or_promote_border_shape();
-        self.border_shape = Some(base.callout(side, callout));
-        self
-    }
-
-    fn take_or_promote_border_shape(&mut self) -> BoxShape {
-        match self.border_shape.take() {
-            Some(s) if !s.is_none() => s,
-            _ => {
-                let mut vis = nativeview_tables::VisualSnapshot::default();
-                nativeview_tables::apply_patch_to_visual(&self.patch, &mut vis);
-                let r = vis.border_radius.max(0.0);
-                let kind = crate::paint::corner_kind_for_curve(vis.corner_curve);
-                BoxShape::Rect { corners: [CornerSpec::new(r, kind); 4] }
-            }
-        }
+    pub fn callout(self, side: Side, callout: Callout) -> Self {
+        self.edit_shape(ShapeEdit::Callout(side, callout))
     }
 
     /// Stages OpenType variable-font axis settings (`font-variation-settings`) on this patch.
@@ -489,7 +477,11 @@ impl PendingStylePatch {
         self
     }
 
-    pub(crate) fn lower_into(&self, scope: &mut nativeview_store::TempResources<'_>) -> RowPatch {
+    pub(crate) fn lower_into(
+        &self,
+        base: ShapeBase<'_>,
+        scope: &mut nativeview_store::TempResources<'_>,
+    ) -> RowPatch {
         use nativeview_tables::clip::ClipShapeRes;
         use nativeview_tables::tables::{
             BackgroundFillRes, GridLayout, GridTracks, Typography, Visual,
@@ -506,11 +498,11 @@ impl PendingStylePatch {
             };
             patch.set_res_id(Visual::CLIP_PATH, id);
         }
-        if let Some(ref shape) = self.border_shape {
+        if let Some(shape) = self.resolve_border_shape(base) {
             let id = if shape.is_none() {
                 nativeview_store::ResourceId::NONE
             } else {
-                scope.intern(&nativeview_tables::shape::BoxShapeRes(shape.clone()))
+                scope.intern(&nativeview_tables::shape::BoxShapeRes(shape))
             };
             patch.set_res_id(Visual::BORDER_SHAPE, id);
         }
@@ -540,6 +532,7 @@ impl From<RowPatch> for PendingStylePatch {
             background_fill: None,
             clip_path: None,
             border_shape: None,
+            shape_edits: Vec::new(),
             font_variations: None,
             grid_template_columns: None,
             grid_template_rows: None,

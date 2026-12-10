@@ -10,7 +10,7 @@ use nativeview_tables::tables::StateRulesView;
 use nativeview_store::NodeStore;
 
 use crate::css::{format_content_class_with, CssClassNaming};
-use crate::patch_css::write_patch_decls_opts;
+use crate::patch_css::{PatchNodeCtx, write_patch_decls_opts};
 
 /// Returns the group-ancestor marker class token (`nv-grp` or `_g`) under `naming`.
 #[inline]
@@ -255,7 +255,7 @@ pub fn compile_node_state_rules_view_with(
     naming: CssClassNaming,
     out: &mut Vec<CompiledStateRule>,
 ) {
-    compile_node_state_rules_view_opts(rules, store, guard_hover_media, naming, false, out);
+    compile_node_state_rules_view_opts(rules, store, guard_hover_media, naming, PatchNodeCtx::default(), out);
 }
 
 pub(crate) fn compile_node_state_rules_view_opts(
@@ -263,7 +263,7 @@ pub(crate) fn compile_node_state_rules_view_opts(
     store: Option<&NodeStore>,
     guard_hover_media: bool,
     naming: CssClassNaming,
-    composed_hpad: bool,
+    node: PatchNodeCtx,
     out: &mut Vec<CompiledStateRule>,
 ) {
     if rules.is_empty() {
@@ -277,7 +277,7 @@ pub(crate) fn compile_node_state_rules_view_opts(
 
     for (state, patch) in ordered {
         let mut decls = String::new();
-        write_patch_decls_opts(patch, store, false, composed_hpad, &mut decls);
+        write_patch_decls_opts(patch, store, false, node, &mut decls);
         if decls.is_empty() {
             continue;
         }
