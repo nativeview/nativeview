@@ -47,6 +47,13 @@ fn save_png(session: &mut Session, name: &str) {
     let Some(dir) = std::env::var_os("NV_KS_QA_DIR").filter(|d| !d.is_empty()) else {
         return;
     };
+    // Let CSS-style transitions (nav highlight, theme colors) finish so the PNG shows the
+    // settled frame a live window would show.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while session.needs_next_frame() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        let _ = session.tick_animations();
+    }
     session.render_and_rasterize().expect("rasterize for QA");
     write_pixel_buffer_png(session.pixel_buffer(), &std::path::Path::new(&dir).join(name))
         .expect("write QA png");
