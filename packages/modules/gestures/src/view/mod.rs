@@ -9,8 +9,9 @@
 //!   on Skia desktop, the web host) emits `NV_TABLE_GESTURE` events; each gesture node's
 //!   listeners decode them (no allocation) and run the callbacks of the recognizer slot.
 //! - **Stage 3**: on a host scene without an engine, the surface recognizes itself from the
-//!   pointer and trackpad events its gesture nodes subscribe to. The first Stage 2 event turns
-//!   this off for the surface, so callbacks never fire twice. Stage 3 runs deadlines (long press,
+//!   pointer and trackpad events its gesture nodes subscribe to. It never runs while a host
+//!   engine lives on the thread ([`crate::host_engine_installed`]), and the first Stage 2 event
+//!   turns it off for the surface, so callbacks never fire twice. Stage 3 runs deadlines (long press,
 //!   the double-tap window) when the next sample arrives, does not arbitrate with the host's
 //!   scrolling, and reports the viewport of the surface's root trait store (the size the host
 //!   last laid the root out at) to custom recognizers.
@@ -39,7 +40,7 @@ use std::rc::Rc;
 use nativeview_abi::{GestureEventKind, InteractionEvent, NV_TABLE_GESTURE, xxh64};
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds, InputPriority};
 use nativeview_reactive::{ScopeId, current_scope_id, on_node_cleanup_in_scope};
-use nativeview_store::NodeId;
+use nativeview_store::{NodeId, Transaction};
 use nativeview_tables::tables::Interaction;
 use nativeview_abi::ValidatedEvent;
 use nativeview_view::{
@@ -51,6 +52,7 @@ pub use gesture::{Gesture, IntoGesture};
 pub use handlers::GestureEventType;
 
 use crate::compose::TreePriority;
+use crate::engine::host_engine_installed;
 use crate::config::{PanConfig, SwipeDirection};
 use crate::events::{LongPressEvent, PanEvent, PinchEvent, RotateEvent, SwipeEvent, TapEvent};
 use surface::ViewGestures;
@@ -119,7 +121,10 @@ impl Modifier for GestureModifier {
         };
         let scope: ScopeId = current_scope_id();
         state.bind_traits();
-        let (id, needs) = state.attach(cx.tx(), node, self.priority, self.gesture, scope);
+        let Some((id, needs)) = state.attach(cx.tx(), node, self.priority, self.gesture, scope)
+        else {
+            return;
+        };
 
         let st = Rc::clone(&state);
         let listener: EventListener = Rc::new(move |ecx: &mut EventCx<'_, ValidatedEvent<'_>>| {
@@ -140,28 +145,54 @@ impl Modifier for GestureModifier {
             .apply(cx, node);
         }
 
-        let trackpad = [InteractionEvent::Magnify, InteractionEvent::Rotate];
-        let trackpad = if needs.trackpad { &trackpad[..] } else { &[] };
-        for &kind in POINTER_KINDS.iter().chain(trackpad) {
-            cx.subscribe_event_passive::<Interaction>(node, kind, false);
-        }
-        let st = Rc::clone(&state);
-        cx.ensure_input_interceptor(
-            VIEW_GESTURES_KEY,
-            STAGE3_KINDS,
-            InputPriority::NORMAL,
-            move || Box::new(Stage3(st)),
-        );
-
-        on_node_cleanup_in_scope(scope, scope, move |payload, _| {
-            let detached = with_mount_cx(payload, |cx| {
-                let tx = cx.tx();
-                let live = tx.store().is_live(node);
-                state.detach(live.then_some(tx), node, id);
-            });
-            if detached.is_none() {
-                state.detach(None, node, id);
+        // Stage 3 needs the samples; with a host engine on this thread they would only cost
+        // hover traffic.
+        if !host_engine_installed() {
+            let trackpad = [InteractionEvent::Magnify, InteractionEvent::Rotate];
+            let trackpad = if needs.trackpad { &trackpad[..] } else { &[] };
+            for &kind in POINTER_KINDS.iter().chain(trackpad) {
+                cx.subscribe_event_passive::<Interaction>(node, kind, false);
             }
+            let st = Rc::clone(&state);
+            cx.ensure_input_interceptor(
+                VIEW_GESTURES_KEY,
+                STAGE3_KINDS,
+                InputPriority::NORMAL,
+                move || Box::new(Stage3(st)),
+            );
+        }
+
+        on_cleanup(scope, move |tx| state.detach(tx, node, id));
+    }
+}
+
+/// Runs `f` with the surface transaction (`None` outside one or once `node` is gone) when
+/// `scope` disposes.
+fn on_cleanup(scope: ScopeId, f: impl FnOnce(Option<&mut Transaction<'_>>) + 'static) {
+    on_node_cleanup_in_scope(scope, scope, move |payload, _| {
+        let mut f = Some(f);
+        let _ = with_mount_cx(payload, |cx| {
+            if let Some(f) = f.take() {
+                f(Some(cx.tx()));
+            }
+        });
+        if let Some(f) = f {
+            f(None);
+        }
+    });
+}
+
+/// The modifier behind [`NodeGestureExt::manual_touch_action`].
+pub struct ManualTouchAction;
+
+impl Modifier for ManualTouchAction {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let Some(state) = cx.surface_state(VIEW_GESTURES_KEY, ViewGestures::default) else {
+            return;
+        };
+        state.mark_manual_touch(Some(cx.tx()), node, true);
+        on_cleanup(current_scope_id(), move |tx| {
+            state.mark_manual_touch(tx, node, false);
         });
     }
 }
@@ -180,6 +211,10 @@ pub trait NodeGestureExt: Sized {
     /// Attaches `g`; descendants' gestures wait until it failed, and it cancels them when it
     /// activates.
     fn high_priority_gesture(self, g: impl IntoGesture) -> Self;
+
+    /// The app sets the node's `touch-action` itself: its gestures never write one (and the
+    /// web host derives none).
+    fn manual_touch_action(self) -> Self;
 
     /// `f` runs when a double tap completes.
     fn on_double_tap(self, f: impl Fn(&TapEvent) + 'static) -> Self {
@@ -256,6 +291,10 @@ macro_rules! node_gesture_ext {
 
             fn high_priority_gesture(self, g: impl IntoGesture) -> Self {
                 self.with(GestureModifier::new(TreePriority::High, g))
+            }
+
+            fn manual_touch_action(self) -> Self {
+                self.with(ManualTouchAction)
             }
         }
     )*};

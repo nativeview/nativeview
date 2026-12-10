@@ -127,7 +127,7 @@ fn pointer_type_code(pe: &web_sys::PointerEvent) -> u8 {
 
 /// Pen / touch properties (mouse pressure is synthetic in browsers, so mice carry none). Values
 /// are clamped into the ranges ingress validation accepts.
-fn pointer_ext(pe: &web_sys::PointerEvent, ptype: u8) -> Option<NvPointerExt> {
+pub fn pointer_ext(pe: &web_sys::PointerEvent, ptype: u8) -> Option<NvPointerExt> {
     if ptype == NV_POINTER_TYPE_MOUSE {
         return None;
     }

@@ -6,7 +6,8 @@
 import {
   NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES, NV_EVENT_FLAG_POINTER_EXT,
   NV_EVENT_FLAG_RAW_POINTER, NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_LAYOUT, NV_GESTURE_EVENT,
-  NV_GESTURE_PHASE, NV_GESTURE_PHASE_SHIFT, NV_INTERACTION_EVENT, NV_PAN_EXT_SIZE, NV_POINTER_EXT_SIZE,
+  NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_TOUCH_PHASE, NV_GESTURE_TOUCH_SHIFT,
+  NV_GESTURE_TOUCH_SIZE, NV_INTERACTION_EVENT, NV_PAN_EXT_SIZE, NV_POINTER_EXT_SIZE,
   NV_POINTER_MAX_COALESCED, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_SHIFT,
   NV_POINTER_TYPE_TOUCH, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TRACKPAD_PHASE,
 } from '../generated/nv_abi.generated.ts';
@@ -138,7 +139,14 @@ export function validateGestureEvent(
       case NV_GESTURE_EVENT.PAN: kindOk = finite(3, 5) && (len === 0 || panExtValid(arena, off, len)); break;
       case NV_GESTURE_EVENT.SWIPE: kindOk = finite(4, 6) && len === 0; break;
       case NV_GESTURE_EVENT.PINCH: case NV_GESTURE_EVENT.ROTATE: kindOk = finite(3, 6) && len === 0; break;
-      case NV_GESTURE_EVENT.STATE_CHANGE: kindOk = phaseWord(3) && phaseWord(4) && len === 0; break;
+      case NV_GESTURE_EVENT.STATE_CHANGE: {
+        // `[from | touch_phase << 8, to, handle]` + `NvGestureTouch` records.
+        const from = word(3) & ~(0xff << NV_GESTURE_TOUCH_SHIFT);
+        const touch = (word(3) >>> NV_GESTURE_TOUCH_SHIFT) & 0xff;
+        kindOk = from <= NV_GESTURE_PHASE.CANCELLED && touch <= NV_GESTURE_TOUCH_PHASE.CANCEL
+          && phaseWord(4) && touchesValid(arena, off, len);
+        break;
+      }
       case NV_GESTURE_EVENT.CUSTOM: kindOk = true; break;
       default: kindOk = false;
     }
@@ -165,5 +173,17 @@ function panExtValid(arena: Uint8Array, off: number, len: number): boolean {
   if (len !== NV_PAN_EXT_SIZE) return false;
   const v = new DataView(arena.buffer, arena.byteOffset + off, len);
   for (let i = 0; i < 4; i++) if (!Number.isFinite(v.getFloat32(i * 4, true))) return false;
+  return true;
+}
+
+/** `arena[off..off + len]` is at most `NV_GESTURE_MAX_TOUCHES` whole `NvGestureTouch` records with
+ * finite positions and known pointer types. */
+function touchesValid(arena: Uint8Array, off: number, len: number): boolean {
+  if (len % NV_GESTURE_TOUCH_SIZE !== 0 || len > NV_GESTURE_MAX_TOUCHES * NV_GESTURE_TOUCH_SIZE) return false;
+  const v = new DataView(arena.buffer, arena.byteOffset + off, len);
+  for (let o = 0; o < len; o += NV_GESTURE_TOUCH_SIZE) {
+    if (!Number.isFinite(v.getFloat32(o, true)) || !Number.isFinite(v.getFloat32(o + 4, true))
+      || v.getUint32(o + 12, true) > NV_POINTER_TYPE_TOUCH) return false;
+  }
   return true;
 }

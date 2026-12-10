@@ -133,3 +133,18 @@ fn a_removed_node_index_reused_by_a_new_node_mirrors_the_new_generation() {
     assert_eq!(core.scene().rows(), 3);
     assert!(core.scene().store().is_live(NodeId::ROOT));
 }
+
+#[test]
+fn removing_the_roots_row_keeps_its_gesture_descendants_linked() {
+    let mut f = Fx::new();
+    let (card, button) = (f.card, f.button);
+    f.commit(|tx| photo().compile().unwrap().write(tx, NodeId::ROOT));
+    f.touch(Down, 1, 0, [100.0, 100.0], button);
+    f.take();
+    assert_eq!(f.system.lock().scene().store().parent(card), Some(NodeId::ROOT));
+    f.commit(|tx| tx.detach::<GestureTable>(NodeId::ROOT));
+    let core = f.system.lock();
+    assert_eq!(core.scene().flags(NodeId::ROOT), None);
+    assert_eq!(core.scene().store().parent(card), Some(NodeId::ROOT), "still linked");
+    assert!(core.scene().flags(button).is_some() && !core.engine().is_idle());
+}

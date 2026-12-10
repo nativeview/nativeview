@@ -151,23 +151,27 @@ let knob = Node::new().gesture(
 ```
 
 Every gesture modifier of a node merges into the node's one `nv.gesture` row (an implicit race
-between them; `simultaneous_gesture` coexists). Unless the app set the node's `touch-action`
-itself, the node gets the minimal one its gestures need (`derived_touch_action`: a horizontal pan
-keeps vertical scrolling native, taps only disable double-tap zoom), restored to `auto` when its
-last gesture goes.
+between them; `simultaneous_gesture` coexists). A gesture added or removed while another one on
+the node is running (`.when(...)`) replaces the node's graph: the running one is cancelled and
+its `on_finalize(false)` runs. Unless the app set the node's `touch-action` itself (or called
+`.manual_touch_action()`), the node gets the minimal one its gestures need
+(`derived_touch_action`: a horizontal pan keeps vertical scrolling native, taps only disable
+double-tap zoom), restored to `auto` when its last gesture goes.
 
 Where the callbacks come from depends on the host:
 
 - A host scene with the engine (Skia desktop installs it in `skia-shell`; `install_gestures` on
-  any `LaidOutScene`) emits `NV_TABLE_GESTURE` events, which the surface dispatches to the
-  callbacks without allocating. Manual commands reach that engine through the command queue it
-  publishes for its surface.
+  any `LaidOutScene`; `install_gestures_web` on the web) emits `NV_TABLE_GESTURE` events, which
+  the surface dispatches to the callbacks without allocating. Manual commands reach that engine
+  through the command queue it publishes for its surface.
 - On a host scene without the engine, the surface recognizes the gestures itself from the
-  pointer and trackpad events its gesture nodes subscribe to. The first engine event switches
-  this off for the surface, so a callback never fires twice. In this mode, deadlines (the long
-  press, the double-tap window) run when the next sample reaches the surface and recognition does
-  not arbitrate with the host's scrolling. Custom recognizers see the size the host last laid
-  the root out at (the surface's root trait store; `[0, 0]` without one).
+  pointer and trackpad events its gesture nodes subscribe to. While a host engine lives on the
+  thread (`host_engine_installed`), the surface neither subscribes to those events nor
+  recognizes; an app in its own dynamic library, which cannot see that marker, switches this off
+  at the first engine event instead. Either way a callback never fires twice. In this mode,
+  deadlines (the long press, the double-tap window) run when the next sample reaches the surface
+  and recognition does not arbitrate with the host's scrolling. Custom recognizers see the size
+  the host last laid the root out at (the surface's root trait store; `[0, 0]` without one).
 
 ## Recognizers
 

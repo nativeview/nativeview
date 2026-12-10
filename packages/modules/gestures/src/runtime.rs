@@ -10,15 +10,17 @@ use nativeview_engine::tracker::PointerKey;
 use nativeview_layout::{GestureEngine, GestureEngineCx, LaidOutScene, StoreLayoutEngine};
 use nativeview_store::NodeStore;
 
-use crate::engine::{GestureCommandQueue, GestureEngineState, GestureHost};
+use crate::engine::{GestureCommandQueue, GestureEngineState, GestureHost, HostEngineMark};
 
-/// The gesture engine of one `LaidOutScene` surface. It publishes its command queue for its
-/// surface ([`GestureCommandQueue::publish`]) on its first callback, so manual gestures attached
-/// through the view layer drive it.
+/// The gesture engine of one `LaidOutScene` surface. It holds a [`HostEngineMark`] (the view
+/// layer on its thread leaves recognition to it) and publishes its command queue for its surface
+/// ([`GestureCommandQueue::publish`]) on its first callback, so manual gestures attached through
+/// the view layer drive it.
 #[derive(Debug, Default)]
 pub struct RuntimeGestureEngine {
     state: GestureEngineState,
     published: Option<SurfaceId>,
+    _mark: HostEngineMark,
 }
 
 impl Drop for RuntimeGestureEngine {
@@ -40,6 +42,7 @@ impl RuntimeGestureEngine {
         Self {
             state,
             published: None,
+            _mark: HostEngineMark::default(),
         }
     }
 

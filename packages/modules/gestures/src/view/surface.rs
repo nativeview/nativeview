@@ -6,15 +6,16 @@
 //!   `NV_TABLE_GESTURE` events reach each gesture node's raw listeners.
 //! - **Stage 3** (a host without one): [`ViewGestures::on_input`] feeds the targeted pointer and
 //!   trackpad events the gesture nodes subscribe to into a surface-local
-//!   [`GestureEngineState`]. The first Stage 2 event switches it off for good, so no callback
-//!   fires twice.
+//!   [`GestureEngineState`] — unless a host engine runs on this thread
+//!   ([`host_engine_installed`]); the first Stage 2 event also switches it off for good (an app
+//!   in its own dynamic library sees no host marker), so no callback fires twice.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, GestureEventKind, InteractionEvent, NodeId, SurfaceId,
-    TimestampUs, ValidatedEvent,
+    EventBatchBuf, EventFlags, GestureEventKind, InteractionEvent, NodeId, NvGesturePhase,
+    SurfaceId, TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
@@ -27,11 +28,15 @@ use nativeview_tables::tables::{Interaction, TouchAction};
 
 use super::gesture::{Gesture, Tree};
 use super::handlers::{Handlers, terminal};
-use crate::compose::{NodeGestures, TreePriority};
-use crate::engine::{GestureCommandQueue, GestureEngineState, GestureHost, GestureStateManager};
+use crate::compose::{GraphError, NodeGestures, TreePriority};
+use crate::engine::{
+    GestureCommandQueue, GestureEngineState, GestureHost, GestureStateManager,
+    host_engine_installed,
+};
+use crate::graph::GestureGraphRes;
 use crate::events::GestureEvent;
 use crate::recognizer::Recognizer;
-use crate::table::{GestureTable, derived_touch_action};
+use crate::table::{GestureTable, GestureTableValue, derived_touch_action};
 
 /// Commands a Stage 3 dispatch applies before it returns (callbacks queueing commands from
 /// callbacks of those commands' events stop here).
@@ -54,12 +59,16 @@ struct Slot {
     live: bool,
 }
 
+/// The gestures attached to one node and their callbacks (a per-surface side table, like the
+/// view's listener registry; the node's store row is the flat `nv.gesture` pair).
 #[derive(Default)]
-struct NodeRecord {
+struct AttachedGestures {
     entries: Vec<Entry>,
     slots: Vec<Slot>,
     /// The `touch-action` this registry wrote (cleared once the app set its own).
     auto_touch: Option<TouchAction>,
+    /// `manual_touch_action` markers: the app owns the node's `touch-action`.
+    manual_touch: u32,
 }
 
 /// What one attached gesture needs from the host.
@@ -73,13 +82,15 @@ pub(crate) struct Needs {
 
 #[derive(Default)]
 struct Inner {
-    nodes: NodeSlotTable<NodeRecord>,
+    nodes: NodeSlotTable<AttachedGestures>,
     /// The surface's root trait store: its `ContainerSize` is the viewport the host reported.
     traits: Option<ReactiveTraitStore>,
     next_entry: u32,
-    /// The host scene runs an engine (its events arrived).
+    /// The host scene's engine emitted events (a host whose engine holds no
+    /// `HostEngineMark` on this thread, such as an app built as a separate dynamic library).
     stage2: bool,
-    stage2_queue: Option<GestureCommandQueue>,
+    /// Commands for a host engine that published no queue go nowhere.
+    inert: GestureCommandQueue,
     local: GestureEngineState,
     out: EventBatchBuf,
 }
@@ -141,37 +152,58 @@ fn collect_slots(g: &Gesture, inherited: &Handlers, entry: &Entry, out: &mut Vec
     }
 }
 
-impl NodeRecord {
-    /// Compiles every attached gesture into the node's `nv.gesture` row and slot table, and
-    /// keeps the automatic `touch-action` in step.
-    fn sync(&mut self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.slots.clear();
-        let compiled = (!self.entries.is_empty())
-            .then(|| {
-                self.entries
-                    .iter()
-                    .fold(NodeGestures::new(), |g, e| {
-                        let spec = e.gesture.spec();
-                        match e.priority {
-                            TreePriority::Default => g.gesture(spec),
-                            TreePriority::High => g.high_priority_gesture(spec),
-                            TreePriority::Simultaneous => g.simultaneous_gesture(spec),
-                        }
-                    })
-                    .compile()
-                    .inspect_err(|e| {
-                        // An out-of-range configuration (`min_pointers(0)`, a NaN distance, ...)
-                        // is a programming error; release builds attach nothing.
-                        debug_assert!(false, "gestures of {node:?} do not compile: {e:?}");
-                    })
-                    .ok()
-            })
-            .flatten();
-        let derived = match &compiled {
+impl AttachedGestures {
+    /// The node's compiled `nv.gesture` row (`None` without gestures).
+    fn compile(&self) -> Result<Option<GestureTableValue>, GraphError> {
+        if self.entries.is_empty() {
+            return Ok(None);
+        }
+        let mut gestures = self.entries.iter().fold(NodeGestures::new(), |g, e| {
+            let spec = e.gesture.spec();
+            match e.priority {
+                TreePriority::Default => g.gesture(spec),
+                TreePriority::High => g.high_priority_gesture(spec),
+                TreePriority::Simultaneous => g.simultaneous_gesture(spec),
+            }
+        });
+        if self.manual_touch > 0 {
+            gestures = gestures.manual_touch_action();
+        }
+        gestures.compile().map(Some)
+    }
+
+    /// Writes `compiled` (the row, the slot table and the automatic `touch-action`). A new
+    /// graph cancels every recognizer of the old one in the engine, so the slots that were
+    /// mid-gesture go to `cut` (their `on_finalize(false)`) and the old graph's late terminal
+    /// events find no live slot.
+    fn install(
+        &mut self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        compiled: Option<GestureTableValue>,
+        cut: &mut Vec<Rc<Handlers>>,
+    ) {
+        let store = tx.store();
+        let same_graph = compiled.as_ref().and_then(GestureTableValue::view).is_some_and(|new| {
+            store
+                .try_row::<GestureTable>(node)
+                .and_then(|r| store.resource::<GestureGraphRes>(r.graph()))
+                .is_some_and(|old| old == new)
+        });
+        let old = core::mem::take(&mut self.slots);
+        if !same_graph {
+            cut.extend(old.iter().filter(|s| s.live).map(|s| Rc::clone(&s.handlers)));
+        }
+        let derived = match compiled {
             Some(value) => {
                 value.write(tx, node);
                 for e in &self.entries {
                     collect_slots(&e.gesture, &Handlers::default(), e, &mut self.slots);
+                }
+                if same_graph {
+                    for (new, old) in self.slots.iter_mut().zip(&old) {
+                        new.live = old.live;
+                    }
                 }
                 derived_touch_action(value.flags)
             }
@@ -186,15 +218,50 @@ impl NodeRecord {
             .store()
             .try_row::<Interaction>(node)
             .map_or(TouchAction::AUTO, |r| r.touch_action());
-        // The app's own `touch-action` (a style or class) wins; ours follows the gestures.
-        if current == TouchAction::AUTO || Some(current) == self.auto_touch {
-            if current != derived {
-                tx.set(node, Interaction::TOUCH_ACTION, derived);
+        // The app's own `touch-action` (a style, a class, `manual_touch_action`) wins; ours
+        // follows the gestures and is withdrawn once the app takes over.
+        let ours = Some(current) == self.auto_touch;
+        if ours || (current == TouchAction::AUTO && self.manual_touch == 0) {
+            let target = if self.manual_touch > 0 {
+                TouchAction::AUTO
+            } else {
+                derived
+            };
+            if current != target {
+                tx.set(node, Interaction::TOUCH_ACTION, target);
             }
-            self.auto_touch = (derived != TouchAction::AUTO).then_some(derived);
+            self.auto_touch = (target != TouchAction::AUTO).then_some(target);
         } else {
             self.auto_touch = None;
         }
+    }
+
+    /// Recompiles after a change, keeping the previous gestures when the change does not
+    /// compile (`false`).
+    fn resync(&mut self, tx: &mut Transaction<'_>, node: NodeId, cut: &mut Vec<Rc<Handlers>>) -> bool {
+        match self.compile() {
+            Ok(compiled) => {
+                self.install(tx, node, compiled, cut);
+                true
+            }
+            Err(e) => {
+                // An out-of-range configuration (`min_pointers(0)`, a NaN distance, ...) is a
+                // programming error; release builds keep the node's other gestures.
+                debug_assert!(false, "gestures of {node:?} do not compile: {e:?}");
+                false
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty() && self.manual_touch == 0
+    }
+}
+
+/// Runs the finalizers of gestures cut mid-gesture.
+fn finalize(cut: Vec<Rc<Handlers>>) {
+    for h in cut {
+        h.finalize_with(false);
     }
 }
 
@@ -279,7 +346,8 @@ impl ViewGestures {
         }
     }
 
-    /// Attaches `gesture` to `node`, returning its entry id and what it needs.
+    /// Attaches `gesture` to `node`, returning its entry id and what it needs (`None`: it does
+    /// not compile; the node keeps its other gestures).
     pub(crate) fn attach(
         &self,
         tx: &mut Transaction<'_>,
@@ -287,54 +355,88 @@ impl ViewGestures {
         priority: TreePriority,
         gesture: Gesture,
         scope: ScopeId,
-    ) -> (u32, Needs) {
+    ) -> Option<(u32, Needs)> {
         let mut needs = Needs::default();
         needs_of(&gesture, &mut needs);
-        let mut inner = self.inner.borrow_mut();
-        inner.next_entry = inner.next_entry.wrapping_add(1);
-        let id = inner.next_entry;
-        let Some(rec) = inner.nodes.get_or_insert_with(node, NodeRecord::default) else {
-            return (id, needs);
+        let mut cut = Vec::new();
+        let attached = {
+            let mut inner = self.inner.borrow_mut();
+            inner.next_entry = inner.next_entry.wrapping_add(1);
+            let id = inner.next_entry;
+            let rec = inner.nodes.get_or_insert_with(node, AttachedGestures::default)?;
+            rec.entries.push(Entry {
+                id,
+                priority,
+                gesture,
+                scope,
+            });
+            let ok = rec.resync(tx, node, &mut cut);
+            if !ok {
+                rec.entries.pop();
+                if rec.is_empty() {
+                    let _ = inner.nodes.remove(node);
+                }
+            }
+            ok.then_some((id, needs))
         };
-        rec.entries.push(Entry {
-            id,
-            priority,
-            gesture,
-            scope,
-        });
-        rec.sync(tx, node);
-        (id, needs)
+        finalize(cut);
+        attached
     }
 
-    /// Detaches entry `id` from `node` (`tx` is `None` while the node itself unmounts), running
-    /// `on_finalize(false)` for its recognizers caught mid-gesture.
+    /// Detaches entry `id` from `node` (`tx` is `None` outside a surface transaction or once the
+    /// node is gone), running `on_finalize(false)` for the recognizers caught mid-gesture: the
+    /// entry's own, and, as the node's graph changes, every other one.
     pub(crate) fn detach(&self, tx: Option<&mut Transaction<'_>>, node: NodeId, id: u32) {
-        let mut cut: Vec<Rc<Handlers>> = Vec::new();
+        let mut cut = Vec::new();
         {
             let mut inner = self.inner.borrow_mut();
             let Some(rec) = inner.nodes.get_mut(node) else {
                 return;
             };
-            cut.extend(
-                rec.slots
-                    .iter()
-                    .filter(|s| s.entry == id && s.live)
-                    .map(|s| Rc::clone(&s.handlers)),
-            );
             rec.entries.retain(|e| e.id != id);
-            match tx {
-                Some(tx) if tx.store().is_live(node) => rec.sync(tx, node),
-                _ => rec.slots.retain(|s| s.entry != id),
+            let synced = match tx {
+                Some(tx) if tx.store().is_live(node) => rec.resync(tx, node, &mut cut),
+                _ => false,
+            };
+            if !synced {
+                cut.extend(
+                    rec.slots
+                        .iter()
+                        .filter(|s| s.entry == id && s.live)
+                        .map(|s| Rc::clone(&s.handlers)),
+                );
+                rec.slots.retain(|s| s.entry != id);
             }
-            if rec.entries.is_empty() {
+            if rec.is_empty() {
                 let _ = inner.nodes.remove(node);
             }
         }
-        // The gesture's scope is disposing: run its finalizers directly (scope disposal isolates
-        // their panics).
-        for h in cut {
-            h.finalize_with(false);
+        // The gesture's scope may be disposing: its finalizers run directly (scope disposal
+        // isolates their panics).
+        finalize(cut);
+    }
+
+    /// Adds (`true`) or removes a `manual_touch_action` marker on `node`.
+    pub(crate) fn mark_manual_touch(&self, tx: Option<&mut Transaction<'_>>, node: NodeId, on: bool) {
+        let mut cut = Vec::new();
+        {
+            let mut inner = self.inner.borrow_mut();
+            let Some(rec) = inner.nodes.get_or_insert_with(node, AttachedGestures::default) else {
+                return;
+            };
+            rec.manual_touch = if on {
+                rec.manual_touch + 1
+            } else {
+                rec.manual_touch.saturating_sub(1)
+            };
+            if let Some(tx) = tx.filter(|tx| tx.store().is_live(node)) {
+                rec.resync(tx, node, &mut cut);
+            }
+            if rec.is_empty() {
+                let _ = inner.nodes.remove(node);
+            }
         }
+        finalize(cut);
     }
 
     /// Runs the callbacks of `ev` (recognizer `slot` of `node`); `entry` limits them to one
@@ -349,15 +451,21 @@ impl ViewGestures {
     ) {
         let (scope, handlers) = {
             let mut inner = self.inner.borrow_mut();
+            let phase = ev.common().phase;
+            // Every gesture starts with `Began`, once: anything else for a slot that is not live
+            // is a late event of a graph the node replaced (its slots already finalized), and a
+            // `Began` for a live slot repeats what Stage 3 reported for the same sample before
+            // the first Stage 2 event of the batch switched it off.
             let Some(s) = inner
                 .nodes
                 .get_mut(node)
                 .and_then(|r| r.slots.get_mut(usize::from(slot)))
                 .filter(|s| entry.is_none_or(|e| e == s.entry))
+                .filter(|s| s.live != (phase == NvGesturePhase::Began))
             else {
                 return;
             };
-            s.live = terminal(ev.common().phase).is_none();
+            s.live = terminal(phase).is_none();
             (s.scope, Rc::clone(&s.handlers))
         };
         let manager = GestureStateManager::new(queue, node, slot);
@@ -372,15 +480,12 @@ impl ViewGestures {
         let queue = {
             let mut inner = self.inner.borrow_mut();
             if !inner.stage2 {
-                // The host scene recognizes: the local engine stands down for good. Its engine
-                // published its command queue before emitting (a host that publishes none
-                // gets an inert queue).
+                // The host scene recognizes: the local engine stands down for good.
                 inner.stage2 = true;
                 inner.local.reset();
-                inner.stage2_queue =
-                    Some(GestureCommandQueue::published(ev.surface()).unwrap_or_default());
             }
-            inner.stage2_queue.clone().unwrap_or_default()
+            // Looked up per event: the host may replace its engine (and queue) at any time.
+            GestureCommandQueue::published(ev.surface()).unwrap_or_else(|| inner.inert.clone())
         };
         self.dispatch(node, slot, &g, Some(entry), queue);
     }
@@ -391,7 +496,7 @@ impl ViewGestures {
     pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) {
         let mut out = {
             let mut inner = self.inner.borrow_mut();
-            if inner.stage2 || inner.nodes.is_empty() {
+            if inner.stage2 || inner.nodes.is_empty() || host_engine_installed() {
                 return;
             }
             let Some(sample) = sample_of(ev) else {

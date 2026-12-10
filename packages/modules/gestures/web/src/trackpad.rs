@@ -34,7 +34,7 @@ pub fn wheel_delta_px(delta_y: f64, delta_mode: u32) -> f32 {
 /// The scale multiplier of one ctrl+wheel pinch sample: `exp(-deltaY * 0.01)` (scrolling up, a
 /// negative `deltaY`, zooms in), clamped to `1e-4..=1e4`; `1.0` for a non-finite delta.
 pub fn wheel_scale(delta_px: f32) -> f32 {
-    if delta_px.is_nan() {
+    if !delta_px.is_finite() {
         return 1.0;
     }
     (-delta_px * 0.01).exp().clamp(MIN_SCALE, MAX_SCALE)

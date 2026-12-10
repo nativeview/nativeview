@@ -33,7 +33,12 @@ internal enum GestureValidation {
                 }))
             case nvGestureEventSwipe: kindOk = finite(4..<6) && slice.isEmpty
             case nvGestureEventPinch, nvGestureEventRotate: kindOk = finite(3..<6) && slice.isEmpty
-            case nvGestureEventStateChange: kindOk = phaseWord(3) && phaseWord(4) && slice.isEmpty
+            case nvGestureEventStateChange:
+                // `[from | touch_phase << 8, to, handle]` + `NvGestureTouch` records.
+                let from = word(3) & ~(0xFF << nvGestureTouchShift)
+                let touch = (word(3) >> nvGestureTouchShift) & 0xFF
+                kindOk = from <= nvGesturePhaseCancelled && touch <= nvGestureTouchCancel && phaseWord(4)
+                    && touchesValid(slice)
             case nvGestureEventCustom: kindOk = true
             default: kindOk = false
             }
@@ -51,6 +56,17 @@ internal enum GestureValidation {
             && (flags & framing) == 0 && slice.isEmpty
             && ((flags & nvEventFlagRawPointer) == 0 || node == 0)
         guard ok else { throw .invalidTrackpad(index: index) }
+    }
+
+    /// At most `nvGestureMaxTouches` whole `NvGestureTouch` records with finite positions and known
+    /// pointer types.
+    private static func touchesValid(_ slice: UnsafeRawBufferPointer) -> Bool {
+        let size = Int(nvGestureTouchSize)
+        guard slice.count % size == 0, slice.count <= Int(nvGestureMaxTouches) * size else { return false }
+        return stride(from: 0, to: slice.count, by: size).allSatisfy { o in
+            func w(_ i: Int) -> UInt32 { UInt32(littleEndian: slice.loadUnaligned(fromByteOffset: o + 4 * i, as: UInt32.self)) }
+            return Float(bitPattern: w(0)).isFinite && Float(bitPattern: w(1)).isFinite && w(3) <= UInt32(nvPointerTypeTouch)
+        }
     }
 }
 

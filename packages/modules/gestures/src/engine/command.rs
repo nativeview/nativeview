@@ -6,6 +6,8 @@
 //! surface on its thread ([`GestureCommandQueue::publish`]) so the view layer dispatching that
 //! surface's events finds it.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NodeId, SurfaceId};
@@ -111,7 +113,35 @@ impl GestureCommandQueue {
         let at = r.len;
         r.items[at] = Some(cmd);
         r.len += 1;
+        drop(r);
+        if at == 0 {
+            self.wake();
+        }
         true
+    }
+
+    fn key(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+
+    /// Calls `waker` on this thread whenever a command lands in the empty queue (a host whose
+    /// frames run on demand schedules one); `None` removes it.
+    pub fn set_waker(&self, waker: Option<Waker>) {
+        let key = self.key();
+        WAKERS.with_borrow_mut(|w| {
+            w.retain(|(k, _)| *k != key);
+            if let Some(f) = waker {
+                w.push((key, f));
+            }
+        });
+    }
+
+    fn wake(&self) {
+        let key = self.key();
+        let waker = WAKERS.with_borrow(|w| w.iter().find(|(k, _)| *k == key).map(|(_, f)| Rc::clone(f)));
+        if let Some(f) = waker {
+            f();
+        }
     }
 
     /// Commands are waiting.
@@ -130,11 +160,41 @@ impl GestureCommandQueue {
     }
 }
 
+/// A callback that schedules the engine's next frame.
+type Waker = Rc<dyn Fn()>;
+
 thread_local! {
     /// The queues published per surface on this thread (engines run on the UI thread that also
     /// dispatches the view layer's events).
-    static PUBLISHED: core::cell::RefCell<Vec<(SurfaceId, GestureCommandQueue)>> =
-        const { core::cell::RefCell::new(Vec::new()) };
+    static PUBLISHED: RefCell<Vec<(SurfaceId, GestureCommandQueue)>> = const { RefCell::new(Vec::new()) };
+    /// Queue wakers by queue identity.
+    static WAKERS: RefCell<Vec<(usize, Waker)>> = const { RefCell::new(Vec::new()) };
+    /// Live [`HostEngineMark`]s on this thread.
+    static HOST_ENGINES: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Held by every engine a host scene runs (`RuntimeGestureEngine`, the web host's): while one is
+/// alive on a thread, the view layer on that thread leaves recognition to it
+/// ([`host_engine_installed`]) instead of recognizing itself.
+#[derive(Debug)]
+pub struct HostEngineMark(());
+
+impl Default for HostEngineMark {
+    fn default() -> Self {
+        HOST_ENGINES.set(HOST_ENGINES.get() + 1);
+        Self(())
+    }
+}
+
+impl Drop for HostEngineMark {
+    fn drop(&mut self) {
+        HOST_ENGINES.set(HOST_ENGINES.get().saturating_sub(1));
+    }
+}
+
+/// A host scene on this thread runs a gesture engine (a [`HostEngineMark`] is alive).
+pub fn host_engine_installed() -> bool {
+    HOST_ENGINES.get() > 0
 }
 
 impl GestureCommandQueue {

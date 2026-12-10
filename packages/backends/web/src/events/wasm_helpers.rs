@@ -130,14 +130,27 @@ impl DomListenerGuard {
         name: &'static str,
         cb: Closure<dyn Fn(web_sys::Event)>,
     ) -> Self {
+        Self::attach_with(target, name, false, false, cb)
+    }
+
+    /// [`Self::attach`] with explicit `capture` and `passive` options (`passive: false` lets `cb`
+    /// call `preventDefault()` on events browsers default to passive).
+    pub fn attach_with(
+        target: web_sys::EventTarget,
+        name: &'static str,
+        capture: bool,
+        passive: bool,
+        cb: Closure<dyn Fn(web_sys::Event)>,
+    ) -> Self {
         let opts = web_sys::AddEventListenerOptions::new();
-        opts.set_passive(false);
+        opts.set_passive(passive);
+        opts.set_capture(capture);
         let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
             name,
             cb.as_ref().unchecked_ref(),
             &opts,
         );
-        Self { target, name, capture: false, cb }
+        Self { target, name, capture, cb }
     }
 }
 

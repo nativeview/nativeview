@@ -72,7 +72,8 @@ pub use custom::{
 };
 pub use engine::{
     CommandAction, GestureCommand, GestureCommandQueue, GestureEngineState, GestureHost,
-    GestureStateManager, MAX_ATTACHED_NODES, MAX_INSTANCES, MAX_PENDING_COMMANDS,
+    GestureStateManager, HostEngineMark, MAX_ATTACHED_NODES, MAX_INSTANCES, MAX_PENDING_COMMANDS,
+    host_engine_installed,
 };
 pub use events::{
     CustomEvent, GestureCommon, GestureEvent, GestureTarget, LongPressEvent, PanEvent, PinchEvent,
@@ -89,4 +90,6 @@ pub use recognizer::Recognizer;
 pub use runtime::{RuntimeGestureEngine, install_gestures};
 pub use table::{GestureNodeFlags, GestureTable, GestureTableValue, derived_touch_action};
 #[cfg(feature = "view")]
-pub use view::{Gesture, GestureEventType, GestureModifier, IntoGesture, NodeGestureExt};
+pub use view::{
+    Gesture, GestureEventType, GestureModifier, IntoGesture, ManualTouchAction, NodeGestureExt,
+};

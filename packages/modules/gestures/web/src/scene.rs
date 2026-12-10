@@ -112,18 +112,21 @@ impl GestureScene {
         }
     }
 
-    /// Forgets `id`'s row; `true` when it had one. Its replica children stay (unlinked).
+    /// Forgets `id`'s row; `true` when it had one. Its replica children stay (unlinked, except
+    /// under the root, which stays their parent).
     pub fn remove(&mut self, id: NodeId) -> bool {
         if !self.store.is_live(id) || !self.store.has::<GestureTable>(id) {
             return false;
         }
         let mut tx = self.store.tx();
-        while let Some(&child) = tx.store().children(id).first() {
-            tx.detach_child(child);
-        }
         if id == NodeId::ROOT {
+            // The root stays the replica's root: its gesture descendants keep their links (and
+            // their running gestures).
             tx.detach::<GestureTable>(id);
         } else {
+            while let Some(&child) = tx.store().children(id).first() {
+                tx.detach_child(child);
+            }
             tx.remove(id);
         }
         tx.commit_into(&mut self.changes);

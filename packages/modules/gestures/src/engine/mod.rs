@@ -25,7 +25,8 @@ use nativeview_engine::ext::gesture::{
 use nativeview_engine::tracker::PointerKey;
 
 pub use command::{
-    CommandAction, GestureCommand, GestureCommandQueue, GestureStateManager, MAX_PENDING_COMMANDS,
+    CommandAction, GestureCommand, GestureCommandQueue, GestureStateManager, HostEngineMark,
+    MAX_PENDING_COMMANDS, host_engine_installed,
 };
 pub use host::GestureHost;
 

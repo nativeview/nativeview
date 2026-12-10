@@ -397,3 +397,37 @@ fn steady_state_input_runs_without_allocations() {
     });
     assert_eq!(wheels, 0, "ctrl+wheel pinch updates");
 }
+
+#[test]
+fn a_plain_wheel_ends_a_running_burst_and_a_zero_sample_starts_none() {
+    let mut f = Fx::new();
+    let c = f.card;
+    assert!(f.wheel(0.0, 0, [50.0, 60.0], c), "claimed (prevented) but no burst");
+    assert!(f.take().is_empty() && !f.system.lock().wheel_pinch().active());
+    assert!(f.wheel(-10.0, 100, [50.0, 60.0], c));
+    assert!(f.wheel(-10.0, 116, [50.0, 60.0], c));
+    f.take();
+    let ended = f.system.lock().end_wheel_pinch(S, TimestampUs(130_000), &mut f.out);
+    assert!(ended);
+    assert_eq!(f.phases(c), [(0, P::End)]);
+    let core = f.system.lock();
+    assert!(!core.wheel_pinch().active() && core.demand(130).is_idle());
+    drop(core);
+    assert!(!f.system.lock().end_wheel_pinch(S, TimestampUs(140_000), &mut f.out), "nothing running");
+}
+
+#[test]
+fn the_engine_queue_is_published_and_withdrawn_with_the_system() {
+    use nativeview_gestures::{GestureCommandQueue, host_engine_installed};
+    let mut f = Fx::new();
+    assert!(host_engine_installed(), "the system marks the thread");
+    f.system.lock().publish(S);
+    assert!(GestureCommandQueue::published(S).is_some());
+    // A reset withdraws the queue it published (and publishes again on the next input).
+    f.backend.reset();
+    assert!(GestureCommandQueue::published(S).is_none());
+    let c = f.card;
+    f.commit(|tx| super::photo().compile().unwrap().write(tx, c));
+    f.touch(Down, 1, 0, [100.0, 100.0], c);
+    assert!(GestureCommandQueue::published(S).is_some());
+}

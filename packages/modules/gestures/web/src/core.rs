@@ -10,7 +10,9 @@ use nativeview_engine::ext::gesture::{
     PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
-use nativeview_gestures::{GestureEngineState, GestureHost, GestureNodeFlags, MAX_ATTACHED_NODES};
+use nativeview_gestures::{
+    GestureEngineState, GestureHost, GestureNodeFlags, HostEngineMark, MAX_ATTACHED_NODES,
+};
 use nativeview_store::NodeStore;
 
 use crate::scene::{GestureScene, RowChange};
@@ -148,6 +150,8 @@ pub struct GestureCore {
     stale: bool,
     /// The surface the engine's command queue is published for (view-layer manual gestures).
     published: Option<SurfaceId>,
+    /// The view layer on this thread leaves recognition to this engine.
+    _mark: HostEngineMark,
 }
 
 impl Drop for GestureCore {
@@ -172,6 +176,7 @@ impl GestureCore {
             block_menu: false,
             stale: false,
             published: None,
+            _mark: HostEngineMark::default(),
         }
     }
 
@@ -215,6 +220,10 @@ impl GestureCore {
 
     /// Forgets everything (renderer reset) without reporting.
     pub fn reset(&mut self) {
+        // Withdraw the queue while `self.engine` still owns it (the swap below leaves a stand-in).
+        if let Some(surface) = self.published.take() {
+            self.engine.commands().unpublish(surface);
+        }
         let engine = std::mem::take(&mut self.engine);
         *self = Self::new(engine);
         self.engine.reset();
@@ -229,6 +238,7 @@ impl GestureCore {
     pub fn wants_listeners(&self) -> bool {
         self.scene.rows() > 0
             || !self.engine.is_idle()
+            || self.engine.commands().is_pending()
             || self.wheel.active()
             || self.safari.active()
     }
@@ -276,18 +286,24 @@ impl GestureCore {
         self.block_menu
     }
 
-    fn with_host(
-        &mut self,
-        surface: SurfaceId,
-        hit: Option<NodeId>,
-        f: impl FnOnce(&mut GestureEngineState, &mut WebGestureHost<'_>),
-    ) {
+    /// Publishes the engine's command queue as `surface`'s (view-layer manual gestures), once
+    /// per surface.
+    pub fn publish(&mut self, surface: SurfaceId) {
         if self.published != Some(surface) {
             if let Some(old) = self.published.replace(surface) {
                 self.engine.commands().unpublish(old);
             }
             self.engine.commands().publish(surface);
         }
+    }
+
+    fn with_host(
+        &mut self,
+        surface: SurfaceId,
+        hit: Option<NodeId>,
+        f: impl FnOnce(&mut GestureEngineState, &mut WebGestureHost<'_>),
+    ) {
+        self.publish(surface);
         let Self {
             scene,
             engine,
@@ -382,12 +398,31 @@ impl GestureCore {
             return true; // Safari reports the same pinch through `gesture*`.
         }
         if !self.wheel.active() {
+            if delta_px == 0.0 {
+                return true; // A zero sample (a scroll axis change) starts no burst.
+            }
             self.scene.link_chain(chain.ids());
         }
         let phase = self.wheel.push(timestamp.0 / 1_000, focal);
         let scale = wheel_scale(delta_px);
         let k = TrackpadGestureKind::Magnify;
         self.trackpad(surface, k, phase, scale, focal, timestamp, chain.hit(), out);
+        true
+    }
+
+    /// A plain `wheel` (no `ctrlKey`) during a ctrl+wheel burst: the pinch ended (the user let go
+    /// of the modifier or the trackpad gesture became a scroll). `true` when a burst was running.
+    pub fn end_wheel_pinch(
+        &mut self,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> bool {
+        if !self.wheel.cancel() {
+            return false;
+        }
+        let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
+        self.trackpad(surface, k, NvTrackpadPhase::Ended, 1.0, f, timestamp, None, out);
         true
     }
 

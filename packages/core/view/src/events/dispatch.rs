@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{
     DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, ScrollEvent, NV_TABLE_CUSTOM,
-    NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    NV_TABLE_DRAG_DROP, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 use nativeview_engine::{is_subtree_disabled, LayoutRect};
 use nativeview_reactive::{
@@ -51,7 +51,8 @@ fn event_bubbles(ev: ValidatedEvent<'_>) -> bool {
             ) => false,
             _ => ev.bubbles(),
         },
-        NV_TABLE_SCROLL | NV_TABLE_LAYOUT => false,
+        // A recognized gesture belongs to its node's own recognizer slot.
+        NV_TABLE_SCROLL | NV_TABLE_LAYOUT | NV_TABLE_GESTURE => false,
         NV_TABLE_DRAG_DROP => match ev.drag_drop() {
             Some(DragDropEvent::DragEnter | DragDropEvent::DragLeave) => false,
             _ => ev.bubbles(),

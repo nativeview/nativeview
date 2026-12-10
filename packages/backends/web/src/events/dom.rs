@@ -100,6 +100,19 @@ impl<'a> WebRootEventsCtx<'a> {
             .push(DomListenerGuard::attach(self.root.clone().into(), name, capture, cb));
     }
 
+    /// [`Self::on_root`] on any `target` (the window, or a script-only `EventTarget` whose
+    /// listener only keeps `cb`'s captures alive until [`Self::detach`]).
+    pub fn on_target(
+        &mut self,
+        target: web_sys::EventTarget,
+        name: &'static str,
+        capture: bool,
+        cb: impl Fn(web_sys::Event) + 'static,
+    ) {
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+        self.guards.push(DomListenerGuard::attach(target, name, capture, cb));
+    }
+
     /// [`Self::on_root`] on the root's owner `Document`, for events that never reach the root
     /// (WebKit fires text-control `selectionchange` only at the document).
     pub fn on_document(&mut self, name: &'static str, capture: bool, cb: impl Fn(web_sys::Event) + 'static) {

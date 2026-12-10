@@ -6,12 +6,13 @@
  *   1. CSS `touch-action` per node (`none`, `manipulation`, `pan-y`, `auto`)
  *   2. Gesture listeners exist only while `nv.gesture` rows are mounted (0 after rows detach)
  *   3. ctrl+wheel over a pinch node: `defaultPrevented`, Pinch Began/Active/Update, timer-driven End;
- *      over a node without pinch: not prevented, no events
+ *      a plain wheel ends a running burst at once; over a node without pinch: not prevented, no events
  *   4. Two-finger touch pinch (scale follows the contact distance)
  *   5. Mouse pan released outside the surface still ends (document-level move/up)
  *   6. Single tap fired by the double-tap window timer; double tap
  *   7. Window blur cancels a running pan
  *   8. Removing a node mid-gesture cancels its pan on the next frame
+ *   9. A gesture that ends on a timer after the last row left releases every listener (no commit)
  */
 
 function assert(cond, msg) {
@@ -23,6 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TYPES = [
   "pointerdown", "pointermove", "pointerup", "pointercancel", "wheel",
   "gesturestart", "gesturechange", "gestureend", "contextmenu", "visibilitychange", "blur",
+  "scroll", "resize",
 ];
 
 /** `{ "<target>:<type>": count }` of gesture-relevant listeners on the probe root, document, window. */
@@ -100,7 +102,8 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
     // 2. Listeners while rows are mounted.
     const live = diff(await listenerCounts(cdp), baseline);
     for (const k of ["root:pointerdown", "root:wheel", "root:gesturestart", "root:contextmenu", "document:pointermove",
-      "document:pointerup", "document:pointercancel", "document:visibilitychange", "window:blur"]) {
+      "document:pointerup", "document:pointercancel", "document:gesturechange", "document:gestureend",
+      "document:scroll", "document:visibilitychange", "window:blur", "window:resize"]) {
       assert(live[k] === 1, `expected one ${k} listener while rows are mounted: ${JSON.stringify(live)}`);
     }
 
@@ -126,6 +129,12 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
     await sleep(250);
     evs = await drain(evalJs, cdp);
     assert(evs.some((e) => e.kind === "pinch" && e.phase === "End"), `idle timer ends the wheel pinch: ${fmt(evs)}`);
+    // A plain wheel (ctrl released) ends a running burst at once, without the idle timer.
+    for (const ctrl of [2, 2, 0]) {
+      await mouse(cdp, "mouseWheel", 160, 160, { deltaX: 0, deltaY: -40, modifiers: ctrl, button: "none" });
+    }
+    evs = (await drain(evalJs, cdp)).filter((e) => e.kind === "pinch");
+    assert(evs.length > 0 && evs[evs.length - 1].phase === "End", `plain wheel ends the burst: ${fmt(evs)}`);
     await evalJs(cdp, `window.__gpWheel = []`);
     await mouse(cdp, "mouseWheel", 330, 70, { deltaX: 0, deltaY: -40, modifiers: 2, button: "none" });
     await sleep(16);
@@ -210,6 +219,17 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
     assert(on.startsWith("PASS"), on);
     assert((diff(await listenerCounts(cdp), baseline)["root:pointerdown"] || 0) === 1, "re-attached with rows");
     console.log("    listeners: present with rows, 0 after rows detach, back on re-attach");
+
+    // 9. A tap waiting for the double-tap window when its row detaches: the cancellation runs
+    // on the next frame, with no commit after it, and the listeners still go.
+    await click(cdp, 60, 40);
+    const detached = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_set_rows(false)`);
+    assert(detached.startsWith("PASS"), detached);
+    await sleep(400);
+    const released = diff(await listenerCounts(cdp), baseline);
+    assert(Object.keys(released).length === 0, `listeners left after a timer-ended gesture: ${JSON.stringify(released)}`);
+    await drain(evalJs, cdp);
+    console.log("    listeners released after a gesture ended on a timer without a commit");
   } finally {
     await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_unmount()`);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });

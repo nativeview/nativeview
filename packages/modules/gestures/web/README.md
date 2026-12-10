@@ -46,7 +46,12 @@ the browser reads when the contact begins.
 ## Cost when unused
 
 With no `nv.gesture` rows on a surface, the system has no DOM listener and no timer. Listeners
-attach on the first row and detach when the last row is gone and no gesture is still running.
+attach on the first row and detach when the last row is gone and no gesture is still running,
+including a gesture that ends on a timer after its row left. `pointerdown` listens in the capture
+phase, so a press's gesture events always reach the app ahead of its pointer events. Safari's
+`gesturechange` / `gestureend` listen on the document, so a sequence that leaves the surface
+still ends. App commands from a manual gesture (`GestureStateManager`) wake the timer even when
+they are queued outside a DOM event.
 Engine deadlines (long press, double-tap windows) and the end of a wheel pinch share one
 `setTimeout` (or `requestAnimationFrame` when a tick is due now), armed only while something is
 pending.

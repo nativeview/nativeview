@@ -30,8 +30,9 @@ fn wheel_scale_is_exponential_signed_and_clamped() {
         1e-4,
         "clamped low (strictly positive, ingress-valid)"
     );
-    assert_eq!(wheel_scale(f32::NEG_INFINITY), 1e4);
-    assert_eq!(wheel_scale(f32::INFINITY), 1e-4);
+    // An overflowed delta is no zoom at all, not the clamp.
+    assert_eq!(wheel_scale(f32::NEG_INFINITY), 1.0);
+    assert_eq!(wheel_scale(f32::INFINITY), 1.0);
     assert_eq!(wheel_scale(f32::NAN), 1.0);
 }
 

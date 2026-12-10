@@ -83,7 +83,6 @@ impl GestureCommon {
     }
 }
 
-
 #[inline]
 fn bits(v: f32) -> u32 {
     finite_or_zero(v).to_bits()
@@ -405,8 +404,8 @@ impl GestureEvent {
             let n = e.touches.touches().len();
             for (dst, p) in touches.iter_mut().zip(e.touches.touches()) {
                 *dst = NvGestureTouch {
-                    x: if p.x.is_finite() { p.x } else { 0.0 },
-                    y: if p.y.is_finite() { p.y } else { 0.0 },
+                    x: finite_or_zero(p.x),
+                    y: finite_or_zero(p.y),
                     pointer_id: p.key.id,
                     pointer_type: p.key.kind as u32,
                 };

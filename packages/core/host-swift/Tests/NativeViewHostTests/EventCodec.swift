@@ -233,6 +233,29 @@ final class EventCodecTests: XCTestCase {
         push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventStateChange, flags: [], p0: active, p3: 1, p4: 2, p5: 9)
         push(&ok, table: nvTableGesture, node: 3, event: nvGestureEventCustom, flags: [], p0: active, p3: nan, p4: inf, p5: .max)
         XCTAssertEqual(try EventBatchBuilder.decodeWire(ok.toWireBytes()).count, 5)
+
+        // A manual recognizer's touch sample: the touch phase in `payload[3]` bits 8..15 and its
+        // contacts as `NvGestureTouch` records (Rust `valid_touches`).
+        let up = 3 | nvGestureTouchUp << nvGestureTouchShift
+        func touch(_ x: Float, _ type: UInt32) -> [UInt8] {
+            [x.bitPattern, Float(2).bitPattern, 7, type].flatMap { w in withUnsafeBytes(of: w.littleEndian) { Array($0) } }
+        }
+        func sample(_ b: inout EventBatchBuilder, _ w3: UInt32, _ contacts: [UInt8]) {
+            b.pushTableEvent(table: Key64(nvTableGesture), surface: 1, node: 3, timestamp: 1, event: nvGestureEventStateChange,
+                             p0: active, p3: w3, p4: 3, data: contacts)
+        }
+        var touches = EventBatchBuilder()
+        sample(&touches, up, touch(1, nvPointerTypeTouch) + touch(5, nvPointerTypePen))
+        sample(&touches, up, [])
+        XCTAssertEqual(try EventBatchBuilder.decodeWire(touches.toWireBytes()).count, 2)
+        let bad: [(UInt32, [UInt8])] = [
+            (3 | 5 << nvGestureTouchShift, []), (3 | 1 << 16, []), (up, Array(touch(1, 2).prefix(15))),
+            (up, touch(.nan, 2)), (up, touch(1, 3)),
+            (up, [UInt8](repeating: 0, count: Int(nvGestureMaxTouches + 1) * Int(nvGestureTouchSize))),
+        ]
+        for (w3, contacts) in bad {
+            reject(.invalidGesture(index: 0)) { sample(&$0, w3, contacts) }
+        }
     }
 
     func testCAbiEventBatchBridgeMatchesCFieldOffsets() throws {

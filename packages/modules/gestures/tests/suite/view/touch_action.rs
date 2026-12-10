@@ -100,3 +100,52 @@ fn the_last_gesture_leaving_restores_auto_and_drops_the_row() {
     assert_eq!(f.touch_action(node), TouchAction::AUTO);
     assert!(!f.surface.store().has::<GestureTable>(node));
 }
+
+#[test]
+fn manual_touch_action_leaves_the_node_to_the_app() {
+    let id = id_slot();
+    let sig = Rc::new(Cell::new(None));
+    let (slot, s) = (Rc::clone(&id), Rc::clone(&sig));
+    let mut f = ViewFx::new(Stage::Three, move || {
+        let manual = Signal::new(false);
+        s.set(Some(manual));
+        Node::new().child(
+            Node::new()
+                .with(place(&slot, 0.0, 0.0, 200.0, 200.0))
+                .gesture(Gesture::pan())
+                .when(manual, || nativeview_gestures::view::ManualTouchAction),
+        )
+    });
+    let (node, manual) = (id.get(), sig.get().expect("mounted"));
+    assert_eq!(f.touch_action(node), TouchAction::NONE);
+    f.surface.in_root_scope(|| manual.set(true));
+    f.reconcile();
+    assert_eq!(f.touch_action(node), TouchAction::AUTO, "the written value is withdrawn");
+    let flags = f.surface.store().try_row::<GestureTable>(node).expect("row").flags();
+    assert!(!flags.contains(nativeview_gestures::GestureNodeFlags::AUTO_TOUCH_ACTION));
+    f.surface.in_root_scope(|| manual.set(false));
+    f.reconcile();
+    assert_eq!(f.touch_action(node), TouchAction::NONE);
+}
+
+#[test]
+fn a_gesture_that_does_not_compile_keeps_the_nodes_other_gestures() {
+    let id = id_slot();
+    let slot = Rc::clone(&id);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ViewFx::new(Stage::Three, move || {
+            Node::new().child(
+                Node::new()
+                    .with(place(&slot, 0.0, 0.0, 200.0, 200.0))
+                    .gesture(Gesture::tap())
+                    .gesture(Gesture::pan().min_pointers(0)),
+            )
+        })
+    }));
+    if cfg!(debug_assertions) {
+        assert!(result.is_err(), "debug builds flag the configuration");
+    } else {
+        let f = result.expect("release builds keep going");
+        assert_eq!(f.touch_action(id.get()), TouchAction::MANIPULATION, "the tap stays");
+    }
+}

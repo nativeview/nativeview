@@ -33,6 +33,7 @@ mod scene;
 mod touch;
 pub mod trackpad;
 
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nativeview_backend_web::{WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
@@ -47,6 +48,9 @@ pub use crate::touch::{gesture_touch_action, write_touch_action_css};
 #[derive(Debug, Clone)]
 pub struct WebGestureSystem {
     core: Arc<Mutex<GestureCore>>,
+    /// The DOM driver dropped its listeners while idle; the next listener sync re-attaches.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    released: Arc<AtomicBool>,
 }
 
 impl Default for WebGestureSystem {
@@ -65,6 +69,7 @@ impl WebGestureSystem {
     pub fn with_engine(engine: GestureEngineState) -> Self {
         Self {
             core: Arc::new(Mutex::new(GestureCore::new(engine))),
+            released: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -123,6 +128,8 @@ impl WebTableSystem for WebGestureSystem {
 /// Registers a [`WebGestureSystem`] on `backend`, returning its command queue.
 pub fn install_gestures_web(backend: &mut WebBackend) -> GestureCommandQueue {
     let system = WebGestureSystem::new();
+    // Published before any input so manual gestures attached through the view layer find it.
+    system.lock().publish(backend.surface_id());
     let commands = system.commands();
     backend.register_table_system(system);
     commands

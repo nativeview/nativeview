@@ -18,6 +18,10 @@ import {
   NV_EVENT_FLAG_MOD_META,
   NV_EVENT_FLAG_NO_BUBBLE,
   NV_EVENT_FLAG_POINTER_EXT,
+  NV_GESTURE_MAX_TOUCHES,
+  NV_GESTURE_TOUCH_PHASE,
+  NV_GESTURE_TOUCH_SHIFT,
+  NV_GESTURE_TOUCH_SIZE,
   NV_EVENT_FLAG_RAW_POINTER,
   NV_EVENT_FLAG_TARGET_LOCAL_NORM,
   NV_EVENT_FLAG_UTF8_BYTES,
@@ -580,4 +584,24 @@ test('raw trackpad samples round-trip and ingress parity with Rust', () => {
     if (ok) assert.equal(EventBatchReader.decodeWire(bytes).length, 1, `kind ${kind} ${w}`);
     else rejects(bytes, 'invalidGesture');
   }
+  // A manual recognizer's touch sample: the touch phase in `payload[3]` bits 8..15 and its
+  // contacts as `NvGestureTouch` records (Rust `valid_touches`).
+  const up = 3 | (NV_GESTURE_TOUCH_PHASE.UP << NV_GESTURE_TOUCH_SHIFT);
+  const touch = (x: number, type: number): Uint8Array<ArrayBuffer> => {
+    const t = new Uint8Array(NV_GESTURE_TOUCH_SIZE);
+    const d = new DataView(t.buffer);
+    d.setFloat32(0, x, true); d.setFloat32(4, 2, true); d.setUint32(8, 7, true); d.setUint32(12, type, true);
+    return t;
+  };
+  const sample = (w3: number, contacts: Uint8Array<ArrayBuffer>): Uint8Array =>
+    wire(NV_TABLE_GESTURE, G.STATE_CHANGE, 3, 0, [active, 0, 0, w3, 3, 0], contacts);
+  const two = new Uint8Array([...touch(1, 2), ...touch(5, 1)]);
+  assert.equal(EventBatchReader.decodeWire(sample(up, two)).length, 1, 'touch phase and contacts');
+  assert.equal(EventBatchReader.decodeWire(sample(up, new Uint8Array(0))).length, 1, 'no contacts');
+  rejects(sample(3 | (5 << NV_GESTURE_TOUCH_SHIFT), two), 'invalidGesture');
+  rejects(sample(3 | (1 << 16), two), 'invalidGesture');
+  rejects(sample(up, two.slice(0, 15)), 'invalidGesture');
+  rejects(sample(up, touch(Number.NaN, 2)), 'invalidGesture');
+  rejects(sample(up, touch(1, 3)), 'invalidGesture');
+  rejects(sample(up, new Uint8Array((NV_GESTURE_MAX_TOUCHES + 1) * NV_GESTURE_TOUCH_SIZE)), 'invalidGesture');
 });

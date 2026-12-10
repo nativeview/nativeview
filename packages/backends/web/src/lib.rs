@@ -101,6 +101,9 @@ pub use events::{keys as key_events, replay as event_replay};
 pub use events::native as native_events;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as drag_dom_targets, pointer as pointer_dom};
+/// Pen / touch `NvPointerExt` of a DOM `PointerEvent` (`None` for mice), as the backend reports it.
+#[cfg(target_arch = "wasm32")]
+pub use events::pointer::pointer_ext as pointer_event_ext;
 #[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
 pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
 #[cfg(feature = "ssr")]

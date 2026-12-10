@@ -160,6 +160,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Composable Gestures Slices 2 + 3: Adversarial Review Fixes (`packages/modules/gestures{,/web}`, `packages/core/{abi,view,host-ts,host-swift}`, `packages/backends/web`)
+
+- **No double firing**: every host engine (`RuntimeGestureEngine`, the web `GestureCore`) holds a `HostEngineMark`; while one lives on the thread (`host_engine_installed`), the view layer neither subscribes gesture nodes to pointer samples nor recognizes itself. A `Began` for an already-live slot (an app in its own dynamic library, where the first engine event switches recognition off mid-batch) is dropped. The web `pointerdown` listener runs in the capture phase.
+- **Host ingress**: `host-ts` and `host-swift` accept manual-gesture `StateChange` events with a touch phase and `NvGestureTouch` contacts, mirroring Rust's validation.
+- **Graph changes mid-gesture**: adding or removing a gesture on a node with a running one finalizes the running ones once (`on_finalize(false)`) and ignores the old graph's late events; a gesture that does not compile leaves the node's others in place.
+- **Queues**: the Stage 2 queue is looked up per event (no stale cache); `GestureCore::reset` withdraws its queue first; `install_gestures_web` publishes at install; `GestureCommandQueue::set_waker` lets the web driver schedule a frame for commands queued outside a DOM event.
+- **Web listeners**: the driver owns every DOM listener and drops them from a fresh task once nothing needs them (a gesture ending on a timer after its rows left); Safari `gesturechange` / `gestureend` listen on the document; a plain `wheel` ends a running ctrl+wheel pinch (`GestureCore::end_wheel_pinch`); an infinite wheel delta scales by `1.0`; a zero delta starts no burst; pen / touch pointer samples carry `NvPointerExt`; a page scroll or resize re-measures the surface origin; removing the root's row keeps its descendants' gestures running.
+- **Smaller**: `NodeGestureExt::manual_touch_action()`; `NV_TABLE_GESTURE` events do not bubble.
 ## Markdown Slices 3–5 Re-check Fixes: Shared Task Walker, Link Scanning & Echo Guard (`packages/framework/markdown`, `examples/studio-workspace`)
 
 - **One task walker**: `toggle_task_checkbox` and the `MarkdownView` checkbox numbering share `blocks::tasks::visit_tasks`, which descends only into rendered children (`<Tab>` / `<Step>` / `<Card>` of their containers, demo fallbacks only without a `MarkdownHostContext`). Tasks are addressed by `(line, occurrence on the line)`, so `- [ ] - [x] nested` toggles each checkbox independently. `MarkdownInput` previews number demos with the host context of their scope.
