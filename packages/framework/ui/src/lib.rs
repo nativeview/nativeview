@@ -355,7 +355,7 @@ pub use theme::{
     apca_contrast, composite, relative_luminance, use_system_appearance, use_theme,
     use_theme_signal, wcag_contrast, with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint,
     ChartPalette, ColorHex, CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch,
-    Polarity, Radius, Scale, Spacing, SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme,
+    PlatformLook, Polarity, Radius, Scale, Spacing, SpringSpec, StateLayer, Status, Surface, Syntax, Text, Theme,
     ThemeConfig, ThemeMode, ThemeProvider, Tone, TypeStyle, Typography,
 };
 
@@ -534,6 +534,7 @@ pub mod prelude {
     };
     pub use crate::theme::{
         use_system_appearance, use_theme, use_theme_signal, Accent, AppBrand, Appearance,
-        ChartPalette, ColorHex, FontStack, Theme, ThemeConfig, ThemeMode, ThemeProvider,
+        ChartPalette, ColorHex, FontStack, PlatformLook, Theme, ThemeConfig, ThemeMode,
+        ThemeProvider,
     };
 }

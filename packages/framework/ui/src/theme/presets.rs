@@ -8,6 +8,7 @@ use nativeview_store::Rgba;
 use nativeview_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
+use super::platform_look::PlatformLook;
 use super::scale::{Accent, Polarity, Scale, Tone, NEUTRAL_HUE};
 use super::tokens::{
     Border, Elevation, Motion, Radius, Spacing, StateLayer, Status, Surface, Syntax, Text,
@@ -179,6 +180,8 @@ pub struct Theme {
     pub polarity: Polarity,
     /// Brand family that seeded this theme.
     pub brand: AppBrand,
+    /// Operating-system design language applied by [`Self::with_platform_look`].
+    pub look: PlatformLook,
     /// Active accent hue specification.
     pub accent: Accent,
     /// Background and surface elevation colors.
@@ -273,7 +276,11 @@ impl Theme {
         if matches!(brand, AppBrand::Editorial) {
             return super::editorial::build_editorial(polarity);
         }
-        let n = Scale::neutral(polarity);
+        Self::build_on(polarity, brand, Scale::neutral(polarity))
+    }
+
+    /// Generates every token for `polarity` and `brand` on the neutral scale `n`.
+    pub(super) const fn build_on(polarity: Polarity, brand: AppBrand, n: Scale) -> Self {
         let p = polarity.profile();
         let dark = polarity.is_dark();
         let hc = polarity.is_high_contrast();
@@ -302,6 +309,7 @@ impl Theme {
         let theme = Self {
             polarity,
             brand,
+            look: PlatformLook::Auto,
             accent: brand.accent(),
             surface: Surface { canvas: n.step::<1>(), base, raised, overlay, sunken, subtle },
             state: StateLayer {
@@ -408,6 +416,7 @@ impl Theme {
         Self {
             polarity,
             brand: AppBrand::Editorial,
+            look: PlatformLook::Auto,
             accent: AppBrand::Editorial.accent(),
             surface,
             state,
@@ -446,6 +455,36 @@ impl Theme {
         };
         self.state.selected = with_alpha(tone.solid, selected_a);
         self
+    }
+
+    /// Copies every neutral-derived color role (surfaces, hover/active layers, text inks,
+    /// hairlines, neutral syntax and chart roles, scrim) from `reference`.
+    pub(super) const fn with_neutral_roles(mut self, reference: &Self) -> Self {
+        self.surface = reference.surface;
+        self.state.hover = reference.state.hover;
+        self.state.active = reference.state.active;
+        self.text.primary = reference.text.primary;
+        self.text.secondary = reference.text.secondary;
+        self.text.tertiary = reference.text.tertiary;
+        self.border.subtle = reference.border.subtle;
+        self.border.default = reference.border.default;
+        self.border.strong = reference.border.strong;
+        self.syntax.plain = reference.syntax.plain;
+        self.syntax.comment = reference.syntax.comment;
+        self.syntax.punctuation = reference.syntax.punctuation;
+        self.charts.bg = reference.charts.bg;
+        self.charts.surface = reference.charts.surface;
+        self.charts.grid = reference.charts.grid;
+        self.charts.axis = reference.charts.axis;
+        self.charts.text = reference.charts.text;
+        self.charts.text_muted = reference.charts.text_muted;
+        self.scrim = reference.scrim;
+        self
+    }
+
+    /// Unscaled base corner-radius scale (before Dynamic Type).
+    pub const fn base_radius(&self) -> Radius {
+        self.base_radius
     }
 
     /// Returns a copy of this theme with spacing re-derived for `density`.

@@ -5,6 +5,7 @@ mod audit;
 mod contrast;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod dynamic_type_reflow;
+mod platform_look;
 mod safe_area;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod recipe_controls;

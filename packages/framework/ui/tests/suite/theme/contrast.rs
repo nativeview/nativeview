@@ -12,7 +12,8 @@ use nativeview_ui::{
     accent_indicator, badge_colors, badge_subtle_colors, button_colors, calendar_day_colors,
     checkbox_colors, error_indicator, error_text, radio_colors, select_colors, selected_text,
     slider_colors, switch_colors, tab_colors, toast_tone, BadgeVariant, Breakpoint, ButtonVariant,
-    ControlColors, FontStack, Layer, Oklch, Polarity, Scale, Theme, ThemeConfig, ThemeMode,
+    ControlColors, FontStack, Layer, Oklch, PlatformLook, Polarity, Scale, Theme, ThemeConfig,
+    ThemeMode,
     ToastVariant,
 };
 
@@ -61,6 +62,12 @@ fn all_themes() -> Vec<(String, Theme)> {
         for (name, accent) in STUDIO_ACCENTS {
             let t = Theme::preset(p, AppBrand::Studio).with_accent(accent);
             out.push((format!("{p:?}/Studio+{name}"), t));
+        }
+        for look in PlatformLook::ALL {
+            for b in AppBrand::ALL {
+                let t = Theme::preset(p, b).with_platform_look(look);
+                out.push((format!("{p:?}/{b:?}+look:{}", look.as_str()), t));
+            }
         }
     }
     out

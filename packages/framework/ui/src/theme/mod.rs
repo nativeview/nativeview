@@ -10,6 +10,7 @@
 pub(crate) mod bridge;
 mod editorial;
 mod lch;
+mod platform_look;
 mod presets;
 mod scale;
 pub(crate) mod style_presets;
@@ -26,6 +27,7 @@ use nativeview_view::{component, AnyView, OptProp, Prop, ScopedTheme, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
 pub use nativeview_charts::ChartPalette;
+pub use platform_look::PlatformLook;
 pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use tokens::{

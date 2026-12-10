@@ -8,6 +8,7 @@
 use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 
 use super::lch::{best_foreground, Oklch, MAX_CHROMA};
+use super::platform_look::NeutralTint;
 
 /// One of the four supported appearance modes.
 #[repr(u8)]
@@ -236,11 +237,18 @@ impl Scale {
 
     /// The neutral graphite scale for `polarity`.
     pub const fn neutral(polarity: Polarity) -> Self {
+        Self::neutral_tinted(polarity, NeutralTint::DEFAULT)
+    }
+
+    /// The neutral scale for `polarity` re-tinted by `tint` (same lightness steps, so the same
+    /// contrast ladder).
+    pub(crate) const fn neutral_tinted(polarity: Polarity, tint: NeutralTint) -> Self {
         let p = polarity.profile();
         let mut steps = [ColorRgba::TRANSPARENT; 12];
         let mut i = 0;
         while i < 12 {
-            steps[i] = Oklch::new(p.neutral_l[i], p.neutral_c[i], NEUTRAL_HUE).to_srgb();
+            let chroma = p.neutral_c[i] * tint.chroma_scale + tint.chroma_add;
+            steps[i] = Oklch::new(p.neutral_l[i], chroma, tint.hue).to_srgb();
             i += 1;
         }
         Self { steps }
