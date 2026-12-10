@@ -32,6 +32,7 @@ import java.util.Collections;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Viewport-clipping container and scroll views used by {@link NvSceneRenderer}. Clipping inside
@@ -469,9 +470,15 @@ public final class NvBoxViews {
 
     public static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    private static boolean allowsBorderShapeTouch(View view, NvBorderShapeClip shape, MotionEvent ev) {
-        return shape.bytes() == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN
-                || BoxShapeNative.containsPointScaled(shape.bytes(), ev.getX(), ev.getY(), view.getWidth(), view.getHeight(), shape.density());
+    /** Scroller touch: clip-path and border_shape gate the down, then pointer-events routing. */
+    private static boolean dispatchScrollerTouch(ViewGroup v, ClipShapeHelper clip, NvBorderShapeClip shape,
+            boolean pointerEventsNone, MotionEvent ev, Predicate<MotionEvent> superTouch) {
+        if (!clip.containsTouch(v, ev)) return false;
+        if (shape.bytes() != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && !BoxShapeNative.containsPointScaled(shape.bytes(), ev.getX(), ev.getY(), v.getWidth(), v.getHeight(), shape.density())) {
+            return false;
+        }
+        return pointerEventsNone ? dispatchPointerNoneGroup(v, ev) : superTouch.test(ev);
     }
 
     /** Scrolled children clip to the border_shape inner path, else to the viewport rect. */
@@ -483,6 +490,7 @@ public final class NvBoxViews {
     private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
@@ -502,8 +510,7 @@ public final class NvBoxViews {
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (!clipHelper.containsTouch(this, ev) || !allowsBorderShapeTouch(this, shapeClip, ev)) return false;
-            return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
+            return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
         @Override protected void dispatchDraw(Canvas c) { drawScrollerClipped(this, c, shapeClip, shapeInsetPx, superDispatch); }
@@ -512,6 +519,7 @@ public final class NvBoxViews {
     private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget, BorderShapeTarget, ScrollSettleTarget {
         private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
         private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
@@ -531,8 +539,7 @@ public final class NvBoxViews {
         @Override protected void onDetachedFromWindow() { settle.cancel(); super.onDetachedFromWindow(); }
         @Override public boolean onTouchEvent(MotionEvent ev) { settle.onTouchEvent(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
-            if (!clipHelper.containsTouch(this, ev) || !allowsBorderShapeTouch(this, shapeClip, ev)) return false;
-            return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
+            return dispatchScrollerTouch(this, clipHelper, shapeClip, pointerEventsNone, ev, superTouch);
         }
         @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
         @Override protected void dispatchDraw(Canvas c) { drawScrollerClipped(this, c, shapeClip, shapeInsetPx, superDispatch); }
