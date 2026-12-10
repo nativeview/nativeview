@@ -1,0 +1,172 @@
+---
+title: "Platform Setup & Headless Testing"
+description: "Wire nativeview-gestures on Skia desktop, Web (WASM), and surface-fallback hosts, decode raw gesture events, and write deterministic headless tests."
+order: 3
+---
+
+# Platform Setup & Headless Testing
+
+## Host Engine vs. Surface Fallback
+
+`nativeview-gestures` runs in one of two modes depending on the host:
+
+1. **Host-scene engine** (Skia desktop via `skia-shell`, custom `LaidOutScene` via `install_gestures`, Web via `install_gestures_web`, and Flutter via `libnv_runtime`):
+   - The host scene owns a `RuntimeGestureEngine` (or `WebGestureSystem`), holds a thread-local `HostEngineMark`, and publishes its `GestureCommandQueue` for the surface.
+   - The engine recognizes gestures from raw pointer and trackpad samples, arbitrates with scene scrolling and context menus, and emits 64-byte `NV_TABLE_GESTURE` events that `ReactiveSurface` dispatches without allocating.
+2. **Surface fallback** (native hosts without a host-level gesture engine):
+   - When `host_engine_installed()` is `false`, `ReactiveSurface` subscribes gesture nodes to pointer/trackpad events and runs a local `GestureEngineState`.
+   - Deadlines (long press, double-tap windows) register with `ReactiveSurface::tick_demand` / `tick`, which host sessions call only when a deadline is due.
+   - If the app runs in a dynamic library that cannot see the thread-local `HostEngineMark`, the surface automatically disables its local recognizer on the first engine event so callbacks never fire twice.
+   - **Boundary**: surface fallback does not arbitrate with native host scroll views (for example, `UIScrollView` or `RecyclerView`).
+
+## Platform Wiring
+
+<Tabs>
+  <Tab title="Skia / LaidOutScene">
+
+Install the engine on any `LaidOutScene` with the `layout` feature (`skia-shell` already does this automatically):
+
+```rust
+use nativeview_gestures::install_gestures;
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+
+fn main() {
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    let commands = install_gestures(&mut scene);
+    assert!(!commands.is_pending());
+}
+```
+
+  </Tab>
+  <Tab title="Web (WASM)">
+
+On `wasm32`, register `WebGestureSystem` from `nativeview-gestures-web` on your `WebBackend`:
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+fn setup_web_gestures(backend: &mut nativeview_backend_web::WebBackend) {
+    let _commands = nativeview_gestures_web::install_gestures_web(backend);
+}
+```
+
+`WebGestureSystem` syncs CSS `touch-action` from each node's `nv.gesture` row (unless the app set `Interaction::TOUCH_ACTION` itself), translates W3C pointer events, `ctrl+wheel` trackpad pinches (ending after a 150 ms idle gap), and Safari `gesturestart` / `gesturechange` / `gestureend` into `GestureEngineState` samples, and calls `preventDefault()` synchronously when a pinch or rotation node claims a zoom gesture. When no gesture rows are mounted and the engine is idle, DOM listeners and timers are detached.
+
+  </Tab>
+</Tabs>
+
+## Decoding Raw `NV_TABLE_GESTURE` Events
+
+When consuming events outside `view!` (for example, in a custom `LaidOutScene` loop), decode each `ValidatedEvent` with `GestureEvent::decode`:
+
+```rust
+use nativeview_abi::ValidatedEvent;
+use nativeview_gestures::GestureEvent;
+
+fn handle_event(ev: &ValidatedEvent<'_>) {
+    if let Some(gesture) = GestureEvent::decode(ev) {
+        let slot = ev.gesture_slot().unwrap_or(0);
+        match gesture {
+            GestureEvent::Tap(e) => println!("slot {slot}: tap #{}", e.tap_count),
+            GestureEvent::Pan(e) => println!("slot {slot}: pan ({}, {})", e.translation_x, e.translation_y),
+            GestureEvent::Pinch(e) => println!("slot {slot}: scale {}", e.scale),
+            GestureEvent::Rotate(e) => println!("slot {slot}: rot {} rad", e.rotation_rad),
+            _ => {}
+        }
+    }
+}
+```
+
+`ValidatedEvent::gesture_slot()` returns the recognizer's 0-based leaf index in the order the node's `GestureSpec` listed it.
+
+## Pool Limits and Zero-Allocation Budget
+
+Nodes without gestures carry no `nv.gesture` row. Once initialized, recognition uses fixed-capacity pools and performs zero heap allocations per sample:
+
+| Constant | Value | Scope |
+| :--- | :--- | :--- |
+| `MAX_ATTACHED_NODES` | `8` | Gesture nodes tracked concurrently under active contacts |
+| `MAX_INSTANCES` | `32` | Recognizer instances active across attached nodes |
+| `MAX_PENDING_COMMANDS` | `16` | Buffered `GestureStateManager` commands between callbacks |
+| `MAX_GRAPH_LEAVES` / `GROUPS` / `RELATIONS` | `16` each | Limits per node `GestureGraphRes` |
+| `MAX_CUSTOM_KINDS` / `CUSTOM_INSTANCES_PER_KIND` | `8` / `4` | Preallocated custom recognizer slots in `RecognizerRegistry` |
+
+## Deterministic Headless Testing
+
+You can test gesture flows deterministically without a window or GPU by pairing `ReactiveSurface` with `LaidOutScene` (`TaffyStoreLayout`) and feeding synthetic `RawPointerInput` batches and frame ticks:
+
+```rust
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, FrameId, InteractionEvent, NV_POINTER_TYPE_TOUCH, NodeId,
+    RawPointerInput, SurfaceId, TimestampUs,
+};
+use nativeview_engine::Viewport;
+use nativeview_gestures::install_gestures;
+use nativeview_gestures::view::NodeGestureExt;
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_store::Length;
+use nativeview_tables::tables::{Layout, core_realization_order};
+use nativeview_view::{Node, ReactiveSurface, table_fn};
+
+fn main() {
+    let taps = Rc::new(Cell::new(0u32));
+    let taps_cb = Rc::clone(&taps);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new()
+            .with(table_fn(|tx, n| {
+                tx.edit::<Layout>(n)
+                    .width(Length::points(200.0))
+                    .height(Length::points(200.0));
+            }))
+            .on_double_tap(move |_| taps_cb.set(taps_cb.get() + 1))
+    });
+    surface
+        .store_mut()
+        .set_realization_order(core_realization_order());
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 400.0,
+        height: 400.0,
+        scale_factor: 1.0,
+    });
+    let _commands = install_gestures(&mut scene);
+
+    surface.reconcile(FrameId(1));
+    scene.commit_frame(surface.store(), surface.last_changes());
+
+    let mut raw = EventBatchBuf::with_capacity(1, 0);
+    let mut out = EventBatchBuf::with_capacity(32, 1024);
+
+    for (event, ms) in [
+        (InteractionEvent::PointerDown, 0u64),
+        (InteractionEvent::PointerUp, 40),
+        (InteractionEvent::PointerDown, 120),
+        (InteractionEvent::PointerUp, 160),
+    ] {
+        raw.clear();
+        raw.push_pointer_raw(RawPointerInput {
+            surface: SurfaceId::ROOT,
+            timestamp: TimestampUs(ms * 1_000),
+            event,
+            pointer_id: 1,
+            pointer_type: NV_POINTER_TYPE_TOUCH,
+            x: 50.0,
+            y: 50.0,
+            buttons: if event == InteractionEvent::PointerDown { 1 } else { 0 },
+            flags: EventFlags::default(),
+        });
+        out.clear();
+        let ev = raw.as_validated().get(0).expect("raw pointer event");
+        let _ = scene.resolve_pointer(surface.store(), &ev, &mut out);
+        let _ = surface.dispatch_events(out.as_validated());
+    }
+
+    assert_eq!(taps.get(), 1);
+}
+```
+
+To verify both execution paths in your own integration tests (as `packages/modules/gestures/tests/suite/view/` does), run each scenario twice: once with `install_gestures(&mut scene)` and once without it (calling `scene.tick_gestures(...)` or `surface.tick(now_ms)` when `tick_demand` is non-idle). To guard hot-path dispatch against accidental heap allocations, wrap the `dispatch_events` call with `nativeview_test_support::CountingAlloc`.
