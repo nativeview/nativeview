@@ -14,7 +14,7 @@
 
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
 use nativeview_engine::{LayoutRect, Viewport};
-use nativeview_tables::tables::{DebugId, Display, Layout, TextContent};
+use nativeview_tables::tables::{DebugId, TextContent};
 use nativeview_tables::TestIdExt;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
@@ -33,12 +33,6 @@ fn collect_rects_with_prefix(session: &KsSession, prefix: &str) -> Vec<(String, 
             continue;
         };
         if !tid.starts_with(prefix) {
-            continue;
-        }
-        if store
-            .try_row::<Layout>(id)
-            .is_some_and(|l| l.display() == Display::None)
-        {
             continue;
         }
         if let Some(r) = scene.visual_rect_of(store, id)
