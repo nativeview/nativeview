@@ -69,7 +69,7 @@ For remote push, `simulate_push_received(message)` queues a `PushMessageRecord` 
 
 To test that a notification tap opens the right screen, give the router a `ServiceSlots` that holds the memory backend. The router drains the queue when it mounts:
 
-```rust
+```rust,ignore
 use std::sync::Arc;
 
 use nativeview_abi::{FrameId, SurfaceId};

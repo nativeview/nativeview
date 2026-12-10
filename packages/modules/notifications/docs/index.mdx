@@ -8,6 +8,57 @@ order: 0
 
 `nativeview-notifications` shows and schedules notifications through each operating system's notification service and reports taps, action buttons, inline replies, and dismissals back to your app. The same Rust API (`NotificationsBackend` / `NotificationsAsyncBackend`) is implemented on iOS, macOS, Android, Web, Windows, and Linux, with Swift, Kotlin/Java, C++, and Dart/Flutter hosts for apps that are not written in Rust.
 
+Use `nativeview-notifications` whenever your app needs local alerts, scheduled reminders, action buttons, inline replies, badges, or remote push. For routing notification taps to screens, pair it with `nativeview-router` (see [Deep Links](/modules/notifications/deep-links)); for opening external URLs or handling incoming app links outside notifications, use `nativeview-linking`.
+
+## Quickstart
+
+This runs against the in-memory backend (`MemoryNotifications`) with zero OS prompts. In a live app, call the same `NotificationsBackend` methods on the `DirectNotificationsClient` obtained from the host (see [Installation & First Notification](/modules/notifications/getting-started)).
+
+```rust
+use nativeview_notifications::{
+    MemoryNotifications, NotificationAction, NotificationEvent, NotificationPermission,
+    NotificationRequest, NotificationUrgency, NotificationsBackend,
+};
+
+fn main() {
+    let host = MemoryNotifications::with_permission(NotificationPermission::Granted);
+
+    host.schedule_or_show(
+        NotificationRequest::new("sync-1", "Sync complete")
+            .body("12 files updated")
+            .subtitle("Workspace")
+            .tag("sync")
+            .urgency(NotificationUrgency::Normal)
+            .url("myapp://sync/1")
+            .action(NotificationAction::button("open", "Open"))
+            .action(NotificationAction::button("dismiss", "Dismiss")),
+    )
+    .expect("schedule notification");
+
+    host.simulate_click("sync-1", Some(0)).expect("click");
+
+    let events: Vec<NotificationEvent> = host
+        .poll_events()
+        .expect("poll")
+        .into_iter()
+        .map(NotificationEvent::from)
+        .collect();
+
+    assert_eq!(
+        events,
+        vec![NotificationEvent::Clicked {
+            id: "sync-1".to_owned(),
+            action_id: Some("open".to_owned()),
+            action_index: Some(0),
+            url: Some("myapp://sync/1".to_owned()),
+            data: Vec::new(),
+            is_remote: false,
+            foreground: true,
+        }]
+    );
+}
+```
+
 ## What You Can Build
 
 - **Local notifications** with a title, body, subtitle, thread tag, urgency, sound on/off, and a badge number (`NotificationRequest`).
@@ -37,6 +88,8 @@ Every feature can be probed at runtime with `capabilities()`. Calls a platform c
 | Silent push | Yes (`content-available`) | Yes (data-only messages) | No | Raw WNS notifications reach the running app (packaged apps) | Messages reach the running app; nothing is shown |
 
 **Flutter** apps use the `nativeview_notifications_flutter` plugin, which runs the Apple and Android hosts above on iOS, macOS, and Android. On Flutter Web, Windows, and Linux the plugin reports every operation as unsupported.
+
+**Headless tests & CI** use `MemoryNotifications` (included under the default `spec` feature), which implements the full `NotificationsBackend` and `NotificationsAsyncBackend` traits in memory with identical validation and sanitization rules and no OS prompts.
 
 ## Guides
 

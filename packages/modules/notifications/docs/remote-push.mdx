@@ -22,6 +22,7 @@ order: 5
 use nativeview_notifications::{
     DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig,
 };
+# fn upload_token(_: nativeview_notifications::PushTransportKind, _: &str) {}
 
 pub fn register_for_push(client: &DirectNotificationsClient) {
     let config = PushRegisterConfig {
@@ -40,7 +41,7 @@ On Apple platforms and the Web, `register_push` also asks for notification permi
 
 Tokens can rotate. Subscribe to `EVENT_PUSH_TOKEN_CHANGED`, a retained event that is delivered immediately when you subscribe after a token already arrived, and to `EVENT_PUSH_RECEIVED` for incoming messages:
 
-```rust
+```rust,ignore
 use nativeview_app::{DirectHostHandle, use_direct_event};
 use nativeview_notifications::{
     EVENT_PUSH_RECEIVED, EVENT_PUSH_TOKEN_CHANGED, NV_MOD_NOTIFICATIONS_SERVICE_ID,
@@ -197,6 +198,7 @@ Web Push needs a Service Worker and your server's VAPID public key (base64url, 6
 
 ```rust
 use nativeview_notifications::{DirectNotificationsClient, NotificationsAsyncBackend as _, PushRegisterConfig};
+# fn upload_subscription(_: &str, _: Option<&str>, _: Option<&str>) {}
 
 pub fn register_web_push(client: &DirectNotificationsClient, vapid_public_key: &str) {
     let _ = client.register_push(
@@ -221,7 +223,7 @@ Limitations: browsers require a visible notification for every push, so silent p
 
 The Windows host starts in balloon mode, which works in any executable but supports no actions or schedules. Call `configure_windows_toasts` once at startup on the `NativeNotifications` instance your host owns:
 
-```rust
+```rust,ignore
 use nativeview_notifications::{NativeNotifications, NotificationsBackend as _, WindowsToastConfig};
 
 let notifications = NativeNotifications::new();

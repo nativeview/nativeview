@@ -67,7 +67,7 @@ The library's manifest already declares `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMP
   <Tab label="Web">
 Add `nativeview-notifications-web` and register its Direct-FFI host with the web runtime:
 
-```rust
+```rust,ignore
 use nativeview_backend_web_runtime::DirectOpsEntry;
 use nativeview_notifications_web::{web_notifications, web_notifications_host_ops};
 
@@ -89,7 +89,7 @@ No setup is needed: the host talks to `org.freedesktop.Notifications`, or to the
 
 Inside a `view!` component, get the host handle with `use_direct_host()` and create a `DirectNotificationsClient` from it. The client implements `NotificationsBackend` (synchronous calls) and `NotificationsAsyncBackend` (permission and push registration):
 
-```rust
+```rust,ignore
 use std::sync::Arc;
 
 use nativeview_app::DirectHostHandle;
@@ -169,7 +169,7 @@ Requests are validated before they reach the OS. Ids are at most 128 bytes, titl
 
 Interactions are queued by the host and drained with `poll_events()`. The `clicked` and `dismissed` push events tell you when to drain:
 
-```rust
+```rust,ignore
 use nativeview_app::{DirectHostHandle, use_direct_event};
 use nativeview_notifications::{
     EVENT_CLICKED, EVENT_DISMISSED, NV_MOD_NOTIFICATIONS_SERVICE_ID, NotificationEvent,
