@@ -90,32 +90,24 @@ typedef void (*NvMediaPickerErrorCallback)(
     int32_t code,
     const char* message);
 
-/* Queries native Apple media-picker capabilities (zero-alloc). */
 NvMediaPickerCapabilitiesC nv_media_picker_apple_capabilities(void);
 
-/* Legacy smoke helper kept for scaffolded CMake tests. */
-uint8_t nv_media_picker_apple_is_supported(void);
-
-/* Tier 1 modal zero-permission photo/video selection (iOS PHPicker / macOS NSOpenPanel). */
 void nv_media_picker_apple_pick_media(
     const NvMediaPickerOptionsC* opts,
     NvMediaPickerPickCallback cb,
     void* user_data);
 
-/* Tier 1 OS system camera sheet (iOS UIImagePickerController; macOS returns Unsupported). */
 void nv_media_picker_apple_capture_media(
     const NvSystemCaptureOptionsC* opts,
     NvMediaPickerCaptureCallback cb,
     void* user_data);
 
-/* Installs event callbacks for Tier 2 embedded inline picker sessions. */
 void nv_media_picker_apple_set_event_callbacks(
     NvMediaPickerSelectionCallback on_selection,
     NvMediaPickerClosedCallback on_closed,
     NvMediaPickerErrorCallback on_error,
     void* user_data);
 
-/* Tier 2 embedded inline photo picker lifecycle (iOS 17+ PHPickerViewController). */
 uint32_t nv_media_picker_apple_open_embedded(
     const NvEmbeddedPickerOptionsC* opts,
     int32_t* out_status);
@@ -131,14 +123,14 @@ int32_t nv_media_picker_apple_deselect_items(
 
 int32_t nv_media_picker_apple_close_embedded(uint32_t picker_id);
 
-/* Attaches/detaches an open Tier 2 embedded picker into a host UIView container (iOS 17+). */
 bool nv_media_picker_apple_attach_view(
     uint32_t picker_id,
     void* host_view,
     float border_radius_dp,
     bool interactive);
 
-void nv_media_picker_apple_detach_view(uint32_t picker_id, void* host_view);
+/* Safe to invoke from UIView dealloc without retaining host_view. */
+void nv_media_picker_apple_detach_view(uint32_t picker_id, uintptr_t host_view_addr);
 
 #ifdef __cplusplus
 }

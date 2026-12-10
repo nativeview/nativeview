@@ -1,5 +1,6 @@
 package io.github.nativeview.mediapicker
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,31 +11,39 @@ import io.github.nativeview.hybrid.MediaPickerCapabilities
 import io.github.nativeview.hybrid.MediaPickerOptions
 import io.github.nativeview.hybrid.PickedMedia
 import io.github.nativeview.hybrid.SystemCaptureOptions
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Android Direct-FFI `media-picker` host implementing [HybridMediaPickerHost]:
  * - Tier 1 modal zero-permission photo picker (`MediaStore.ACTION_PICK_IMAGES`) & system camera
- *   capture (`MediaStore.ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE`) via an activity launcher.
- * - Tier 2 Android 14+/15+ embedded inline photo picker (`EmbeddedPhotoPickerProvider` + `SurfaceView`).
+ *   capture (`MediaStore.ACTION_IMAGE_CAPTURE` / `ACTION_VIDEO_CAPTURE`).
+ * - Tier 2 Android 14+/15+ embedded inline photo picker (`EmbeddedPhotoPickerRegistry`).
+ *
+ * [launchForResult] delivers `(resultCode, data)` so `ACTION_IMAGE_CAPTURE` with `EXTRA_OUTPUT`
+ * (which returns `Activity.RESULT_OK` with `data == null`) is handled accurately.
  */
 class AndroidMediaPickerHost(
     private val context: Context? = null,
-    private val launchForResult: ((Intent, (Intent?) -> Unit) -> Unit)? = null,
+    private val launchForResult: ((Intent, (resultCode: Int, data: Intent?) -> Unit) -> Unit)? = null,
     private val createCaptureOutputUri: ((mode: Int) -> Uri?)? = null,
     val embeddedRegistry: EmbeddedPhotoPickerRegistry? = null,
 ) : HybridMediaPickerHost {
 
-    override fun capabilities(surfaceToken: Long): MediaPickerCapabilities =
-        MediaPickerCapabilities(
-            supportsPhotoPicker = launchForResult != null,
+    private val sessionOwners = ConcurrentHashMap<Int, Long>()
+
+    override fun capabilities(surfaceToken: Long): MediaPickerCapabilities {
+        val canLaunch = context != null && launchForResult != null
+        return MediaPickerCapabilities(
+            supportsPhotoPicker = canLaunch,
             supportsEmbeddedPicker = embeddedRegistry?.isEmbeddedSupported() == true,
-            supportsSystemCamera = launchForResult != null && createCaptureOutputUri != null,
+            supportsSystemCamera = canLaunch && createCaptureOutputUri != null,
             supportsVideo = true,
             supportsMultiSelect = true,
             supportsOrderedSelection = true,
             reserved0 = 0,
             reserved1 = 0,
         )
+    }
 
     override fun pickMedia(
         surfaceToken: Long,
@@ -53,7 +62,11 @@ class AndroidMediaPickerHost(
             maxSelection = opts.maxSelection.toInt(),
             ordered = opts.orderedSelection,
         )
-        launcher(intent) { data ->
+        launcher(intent) { resultCode, data ->
+            if (resultCode != Activity.RESULT_OK) {
+                onDone(0, emptyList())
+                return@launcher
+            }
             val uris = MediaPickerIntents.extractUris(data)
             val items = uris.map { uri ->
                 val info = MediaPickerIntents.inspectUri(ctx, uri)
@@ -97,8 +110,8 @@ class AndroidMediaPickerHost(
             maxVideoDurationSecs = opts.maxVideoDurationSecs.toInt(),
             outputUri = outUri,
         )
-        launcher(intent) { data ->
-            if (data == null) {
+        launcher(intent) { resultCode, _ ->
+            if (resultCode != Activity.RESULT_OK) {
                 onDone(0, null)
             } else {
                 val info = MediaPickerIntents.inspectUri(ctx, outUri)
@@ -122,7 +135,7 @@ class AndroidMediaPickerHost(
 
     override fun openEmbedded(surfaceToken: Long, opts: EmbeddedPickerOptions): Int {
         val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        return reg.openSession(
+        val id = reg.openSession(
             EmbeddedPhotoPickerRegistry.SessionConfig(
                 filter = opts.filter.rawValue,
                 maxSelection = opts.maxSelection.toInt(),
@@ -131,29 +144,51 @@ class AndroidMediaPickerHost(
                 accentColorRgba = opts.accentColorRgba.toInt(),
             ),
         )
+        sessionOwners[id] = surfaceToken
+        return id
     }
 
     override fun updateEmbedded(surfaceToken: Long, pickerId: Int, opts: EmbeddedPickerOptions) {
         val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        reg.updateSession(
-            pickerId,
-            EmbeddedPhotoPickerRegistry.SessionConfig(
-                filter = opts.filter.rawValue,
-                maxSelection = opts.maxSelection.toInt(),
-                orderedSelection = opts.orderedSelection,
-                continuousSelection = opts.continuousSelection,
-                accentColorRgba = opts.accentColorRgba.toInt(),
-            ),
-        )
+        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        if (!reg.updateSession(
+                pickerId,
+                EmbeddedPhotoPickerRegistry.SessionConfig(
+                    filter = opts.filter.rawValue,
+                    maxSelection = opts.maxSelection.toInt(),
+                    orderedSelection = opts.orderedSelection,
+                    continuousSelection = opts.continuousSelection,
+                    accentColorRgba = opts.accentColorRgba.toInt(),
+                ),
+            )
+        ) {
+            throw NoSuchElementException("picker session not found")
+        }
     }
 
     override fun deselectItems(surfaceToken: Long, pickerId: Int, assetIds: List<String>) {
         val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        reg.deselectItems(pickerId, assetIds)
+        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        if (!reg.deselectItems(pickerId, assetIds)) {
+            throw NoSuchElementException("picker session not found")
+        }
     }
 
     override fun closeEmbedded(surfaceToken: Long, pickerId: Int) {
         val reg = embeddedRegistry ?: throw UnsupportedOperationException("embedded picker unavailable")
-        reg.closeSession(pickerId)
+        if (sessionOwners[pickerId] != surfaceToken) throw NoSuchElementException("picker session not found")
+        sessionOwners.remove(pickerId)
+        if (!reg.closeSession(pickerId)) {
+            throw NoSuchElementException("picker session not found")
+        }
+    }
+
+    override fun onSurfaceTeardown(surfaceToken: Long) {
+        val reg = embeddedRegistry ?: return
+        val owned = sessionOwners.entries.filter { it.value == surfaceToken }.map { it.key }
+        for (id in owned) {
+            sessionOwners.remove(id)
+            reg.closeSession(id, reason = 2 /* HostDetached */)
+        }
     }
 }

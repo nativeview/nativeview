@@ -21,18 +21,15 @@ NvMediaPickerLinuxCapabilities nv_media_picker_linux_capabilities(void) {
   NvMediaPickerLinuxCapabilities caps;
   memset(&caps, 0, sizeof(caps));
 #ifdef __linux__
-  caps.supports_photo_picker = 1u;
+  int has_zenity = (access("/usr/bin/zenity", X_OK) == 0 || access("/usr/local/bin/zenity", X_OK) == 0);
+  caps.supports_photo_picker = has_zenity ? 1u : 0u;
   caps.supports_embedded_picker = 0u;
   caps.supports_system_camera = 0u;
-  caps.supports_video = 1u;
-  caps.supports_multi_select = 1u;
+  caps.supports_video = has_zenity ? 1u : 0u;
+  caps.supports_multi_select = has_zenity ? 1u : 0u;
   caps.supports_ordered_selection = 0u;
 #endif
   return caps;
-}
-
-uint8_t nv_media_picker_linux_is_supported(void) {
-  return nv_media_picker_linux_capabilities().supports_photo_picker;
 }
 
 void nv_media_picker_linux_free_result(NvMediaPickerLinuxResult* result) {
@@ -61,9 +58,13 @@ static uint8_t nv_mp_linux_kind_from_path(const char* path, const char** out_mim
     if (strcasecmp(dot, ".mp4") == 0) { *out_mime = "video/mp4"; return 2u; }
     if (strcasecmp(dot, ".mov") == 0) { *out_mime = "video/quicktime"; return 2u; }
     if (strcasecmp(dot, ".webm") == 0) { *out_mime = "video/webm"; return 2u; }
+    if (strcasecmp(dot, ".mkv") == 0) { *out_mime = "video/x-matroska"; return 2u; }
+    if (strcasecmp(dot, ".avi") == 0) { *out_mime = "video/x-msvideo"; return 2u; }
     if (strcasecmp(dot, ".png") == 0) { *out_mime = "image/png"; return 1u; }
     if (strcasecmp(dot, ".webp") == 0) { *out_mime = "image/webp"; return 1u; }
     if (strcasecmp(dot, ".gif") == 0) { *out_mime = "image/gif"; return 1u; }
+    if (strcasecmp(dot, ".heic") == 0) { *out_mime = "image/heic"; return 1u; }
+    if (strcasecmp(dot, ".bmp") == 0) { *out_mime = "image/bmp"; return 1u; }
   }
   *out_mime = "image/jpeg";
   return 1u;
@@ -128,7 +129,13 @@ int32_t nv_media_picker_linux_pick_media(
     items[count].file_size_bytes = sz;
     count++;
   }
-  pclose(pipe);
+  int exit_status = pclose(pipe);
+  if (exit_status != 0 && count == 0) {
+    free(items);
+    /* zenity returns exit code 1 on user cancel; 127 means missing binary. */
+    if ((exit_status >> 8) == 127) return NV_MP_LINUX_UNSUPPORTED;
+    return NV_MP_LINUX_OK;
+  }
   out_result->items = items;
   out_result->count = count;
   return NV_MP_LINUX_OK;

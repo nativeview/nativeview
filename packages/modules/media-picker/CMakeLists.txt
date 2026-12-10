@@ -7,6 +7,10 @@ nv_define_os_module(
   NAME media_picker
   WIN_SOURCES            windows/core.c windows/Host.cpp
   LINUX_SOURCES          linux/core.c linux/Host.cpp
-  APPLE_SOURCES          apple/Sources/NativeViewMediaPickerAppleCore/impl.m apple/Host.mm
+  APPLE_SOURCES          apple/Sources/NativeViewMediaPickerAppleCore/common.m
+                         apple/Sources/NativeViewMediaPickerAppleCore/ios.m
+                         apple/Sources/NativeViewMediaPickerAppleCore/macos.m
+                         apple/Host.mm
+                         apple/View.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewMediaPickerAppleCore/include
 )

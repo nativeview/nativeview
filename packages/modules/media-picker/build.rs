@@ -5,16 +5,21 @@ fn main() {
         return;
     }
     nativeview_module_build::compile_apple_core(&nativeview_module_build::AppleCoreConfig {
-        source: "apple/Sources/NativeViewMediaPickerAppleCore/impl.m",
+        source: "apple/Sources/NativeViewMediaPickerAppleCore/common.m",
         header: "apple/Sources/NativeViewMediaPickerAppleCore/include/nv/media_picker/apple/impl.h",
         include_dir: "apple/Sources/NativeViewMediaPickerAppleCore/include",
-        extra_files: &[],
-        extra_includes: &[],
+        extra_files: &[
+            "apple/Sources/NativeViewMediaPickerAppleCore/ios.m",
+            "apple/Sources/NativeViewMediaPickerAppleCore/macos.m",
+        ],
+        extra_includes: &[std::path::Path::new(
+            "apple/Sources/NativeViewMediaPickerAppleCore",
+        )],
         defines: &[("NV_MEDIA_PICKER_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_media_picker_apple_core",
-        frameworks: &["Foundation"],
-        macos_frameworks: &[],
-        ios_frameworks: &[],
+        frameworks: &["Foundation", "ImageIO", "UniformTypeIdentifiers"],
+        macos_frameworks: &["AppKit"],
+        ios_frameworks: &["UIKit", "PhotosUI"],
     });
     nativeview_module_build::compile_win_core(&nativeview_module_build::WinCoreConfig {
         source: "windows/core.c",
@@ -24,7 +29,7 @@ fn main() {
         extra_includes: &[],
         defines: &[("NV_MEDIA_PICKER_WIN_RUST_BUILD", "1")],
         lib_name: "nv_media_picker_win_core",
-        link_libs: &[],
+        link_libs: &["ole32", "shell32", "uuid"],
     });
     nativeview_module_build::compile_linux_core(&nativeview_module_build::LinuxCoreConfig {
         source: "linux/core.c",

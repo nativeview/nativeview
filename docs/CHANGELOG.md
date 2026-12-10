@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Zero-Permission `nativeview-media-picker` Module, Embedded Inline Photo Grids & Morphing Showcase (`packages/modules/media-picker`, `packages/core/host-services`)
+
+- **Core Rust spec & table**: added standalone `nativeview-media-picker` (`interface_id = 0x0022`, `SLOT_MEDIA_PICKER = 15`, `surface_scoped = true`, `MediaPickerRules` contract), 8-byte POD `MediaPickerCapabilities`, slim 3-word `MediaPicker` (`nv.media_picker`) presentation table, single-source `MEDIA_PICKER_POLICY`, and deterministic `MemoryMediaPicker` with multi-surface isolation and `CountingAlloc` 0-alloc steady-state guard.
+- **Tier 1 modal zero-permission pick & capture + Tier 2 embedded inline photo grids**: implemented across Apple (`PHPickerViewController` modal + iOS 17+ inline continuous embedded picker with `edgesWithoutContentMargins` / `deselectAssetsWithIdentifiers` / `NvAppleMediaPickerContainer`, `UIImagePickerController`, macOS `NSOpenPanel`), Android (`MediaStore.ACTION_PICK_IMAGES` / `ACTION_IMAGE_CAPTURE` + Android 14+/15+ `EmbeddedPhotoPickerProvider` `SurfaceView` registry), Web (`MediaPickerWebSystem` + browser `<input type="file" capture>` & inline dropzone `host.js`), Skia (`MediaPickerSkiaSystem`), Windows C11 (`IFileOpenDialog`), Linux C11 (media-filtered picker), and Dart/Flutter (`DartMediaPickerHost` + `NativeMediaPickerView` `PlatformView`).
+- **Interactive showcase (`packages/modules/media-picker/example/`)**: demonstrates a multi-tab detent attachment sheet (`SharedLayer::InPlace` tab indicator) and a `+` attachment popover morphing (`SharedElement`) into embedded `nv.media_picker` Photos or progressive `CameraPreview` (`SharedContentMode::LiveTransfer`).
+
+---
+
 ## Unified `BoxShape`: One Shape Kernel for `border_shape` and `clip_path` on Every Backend, `[INV:shape-single-source-geometry]` (`packages/core/{tables,style,style-syntax,layout,compositor,runtime,host-cxx,host-swift,host-java,host-dart}`, every backend, `packages/tools/arch-invariants`)
 
 Milestone summary (Slices 1–6):

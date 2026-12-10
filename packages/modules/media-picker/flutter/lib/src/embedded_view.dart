@@ -40,12 +40,14 @@ class NativeMediaPickerView extends StatelessWidget {
     Widget child;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && pickerId > 0) {
       child = UiKitView(
+        key: ValueKey<int>(pickerId),
         viewType: kMediaPickerPlatformViewType,
         creationParams: creationParams,
         creationParamsCodec: const StandardMessageCodec(),
       );
     } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && pickerId > 0) {
       child = AndroidView(
+        key: ValueKey<int>(pickerId),
         viewType: kMediaPickerPlatformViewType,
         creationParams: creationParams,
         creationParamsCodec: const StandardMessageCodec(),

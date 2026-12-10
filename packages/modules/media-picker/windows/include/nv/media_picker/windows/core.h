@@ -35,7 +35,6 @@ typedef struct NvMediaPickerWinResult {
 } NvMediaPickerWinResult;
 
 NvMediaPickerWinCapabilities nv_media_picker_win_capabilities(void);
-uint8_t nv_media_picker_win_is_supported(void);
 
 /* Presents a Win32 IFileOpenDialog filtered to media types (zero permissions).
  * Returns 0 on success (including user cancel with count==0), or an NvModStatus code. */

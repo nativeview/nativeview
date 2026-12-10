@@ -1,52 +1,10 @@
-#import "nv/media_picker/apple/impl.h"
-
-#import <Foundation/Foundation.h>
-#import <ImageIO/ImageIO.h>
-#import <TargetConditionals.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "internal.h"
 
 #if TARGET_OS_IOS
 #import <PhotosUI/PhotosUI.h>
 #import <UIKit/UIKit.h>
-#elif TARGET_OS_OSX
-#import <AppKit/AppKit.h>
-#endif
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-/* NvModStatus codes matching nativeview-abi. */
-enum {
-  NV_MP_STATUS_OK = 0,
-  NV_MP_STATUS_INVALID_ARG = 2,
-  NV_MP_STATUS_UNSUPPORTED = 4,
-  NV_MP_STATUS_NOT_FOUND = 5,
-  NV_MP_STATUS_INTERNAL = 1,
-};
-
-#if TARGET_OS_IOS
-static NvMediaPickerSelectionCallback g_on_selection = NULL;
-static NvMediaPickerClosedCallback g_on_closed = NULL;
-static NvMediaPickerErrorCallback g_on_error = NULL;
-static void* g_event_user_data = NULL;
-#endif
-
-void nv_media_picker_apple_set_event_callbacks(
-    NvMediaPickerSelectionCallback on_selection,
-    NvMediaPickerClosedCallback on_closed,
-    NvMediaPickerErrorCallback on_error,
-    void* user_data) {
-#if TARGET_OS_IOS
-  g_on_selection = on_selection;
-  g_on_closed = on_closed;
-  g_on_error = on_error;
-  g_event_user_data = user_data;
-#else
-  (void)on_selection;
-  (void)on_closed;
-  (void)on_error;
-  (void)user_data;
-#endif
-}
-
-#if TARGET_OS_IOS
 static NSString* nv_mp_temp_dir(void) {
   NSString* dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"nv_media_picker"];
   [[NSFileManager defaultManager] createDirectoryAtPath:dir
@@ -55,70 +13,6 @@ static NSString* nv_mp_temp_dir(void) {
                                                   error:nil];
   return dir;
 }
-#endif
-
-static void nv_mp_probe_image_dims(NSURL* url, uint32_t* out_w, uint32_t* out_h) {
-  *out_w = 0;
-  *out_h = 0;
-  CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-  if (!src) return;
-  CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
-  if (props) {
-    NSNumber* w = (__bridge NSNumber*)CFDictionaryGetValue(props, kCGImagePropertyPixelWidth);
-    NSNumber* h = (__bridge NSNumber*)CFDictionaryGetValue(props, kCGImagePropertyPixelHeight);
-    if (w) *out_w = (uint32_t)[w unsignedIntValue];
-    if (h) *out_h = (uint32_t)[h unsignedIntValue];
-    CFRelease(props);
-  }
-  CFRelease(src);
-}
-
-static uint64_t nv_mp_file_size(NSURL* url) {
-  NSDictionary* attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:url.path error:nil];
-  NSNumber* sz = attrs[NSFileSize];
-  return sz ? [sz unsignedLongLongValue] : 0ULL;
-}
-
-static NSString* nv_mp_mime_for_url(NSURL* url, uint8_t* out_kind) {
-  UTType* ut = [UTType typeWithFilenameExtension:url.pathExtension ?: @""];
-  if (ut && [ut conformsToType:UTTypeMovie]) {
-    *out_kind = 2; /* Video */
-    return ut.preferredMIMEType ?: @"video/mp4";
-  }
-  *out_kind = 1; /* Image */
-  return ut.preferredMIMEType ?: @"image/jpeg";
-}
-
-NvMediaPickerCapabilitiesC nv_media_picker_apple_capabilities(void) {
-  NvMediaPickerCapabilitiesC caps = {0};
-#if TARGET_OS_IOS
-  caps.supports_photo_picker = 1u;
-  if (@available(iOS 17.0, *)) {
-    caps.supports_embedded_picker = 1u;
-  } else {
-    caps.supports_embedded_picker = 0u;
-  }
-  caps.supports_system_camera =
-      [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera] ? 1u : 0u;
-  caps.supports_video = 1u;
-  caps.supports_multi_select = 1u;
-  caps.supports_ordered_selection = 1u;
-#elif TARGET_OS_OSX
-  caps.supports_photo_picker = 1u;
-  caps.supports_embedded_picker = 0u;
-  caps.supports_system_camera = 0u;
-  caps.supports_video = 1u;
-  caps.supports_multi_select = 1u;
-  caps.supports_ordered_selection = 0u;
-#endif
-  return caps;
-}
-
-uint8_t nv_media_picker_apple_is_supported(void) {
-  return nv_media_picker_apple_capabilities().supports_photo_picker;
-}
-
-#if TARGET_OS_IOS
 
 static UIViewController* nv_mp_top_view_controller(void) {
   UIWindow* keyWindow = nil;
@@ -137,10 +31,17 @@ static UIViewController* nv_mp_top_view_controller(void) {
     }
   }
   UIViewController* vc = keyWindow.rootViewController;
-  while (vc.presentedViewController) {
-    vc = vc.presentedViewController;
-  }
+  while (vc.presentedViewController) vc = vc.presentedViewController;
   return vc;
+}
+
+static UIViewController* nv_mp_parent_vc_for_view(UIView* view) {
+  UIResponder* r = view.nextResponder;
+  while (r) {
+    if ([r isKindOfClass:[UIViewController class]]) return (UIViewController*)r;
+    r = r.nextResponder;
+  }
+  return nv_mp_top_view_controller();
 }
 
 static PHPickerFilter* nv_mp_filter_from_u8(uint8_t f) {
@@ -165,9 +66,7 @@ static void nv_mp_export_results(
     return;
   }
   NSMutableArray* slots = [NSMutableArray arrayWithCapacity:results.count];
-  for (NSUInteger i = 0; i < results.count; i++) {
-    [slots addObject:[NSNull null]];
-  }
+  for (NSUInteger i = 0; i < results.count; i++) [slots addObject:[NSNull null]];
   dispatch_group_t group = dispatch_group_create();
   NSString* tempDir = nv_mp_temp_dir();
 
@@ -186,8 +85,7 @@ static void nv_mp_export_results(
         NSString* destName = [NSString stringWithFormat:@"%@.%@", [[NSUUID UUID] UUIDString], ext];
         NSURL* destUrl = [NSURL fileURLWithPath:[tempDir stringByAppendingPathComponent:destName]];
         NSError* copyErr = nil;
-        [[NSFileManager defaultManager] copyItemAtURL:url toURL:destUrl error:&copyErr];
-        if (!copyErr) {
+        if ([[NSFileManager defaultManager] copyItemAtURL:url toURL:destUrl error:&copyErr] && !copyErr) {
           uint8_t kind = 1;
           NSString* mime = nv_mp_mime_for_url(destUrl, &kind);
           uint32_t w = 0, h = 0;
@@ -220,33 +118,12 @@ static void nv_mp_export_results(
   });
 }
 
-static void nv_mp_invoke_c_items(
-    NSArray<NSDictionary*>* dicts,
-    void (^fn)(const NvPickedMediaC* items, size_t count)) {
-  size_t n = dicts.count;
-  NvPickedMediaC* arr = n > 0 ? (NvPickedMediaC*)calloc(n, sizeof(NvPickedMediaC)) : NULL;
-  for (size_t i = 0; i < n; i++) {
-    NSDictionary* d = dicts[i];
-    arr[i].asset_id = [d[@"asset_id"] UTF8String];
-    arr[i].uri_or_path = [d[@"uri_or_path"] UTF8String];
-    arr[i].mime_type = [d[@"mime_type"] UTF8String];
-    arr[i].kind = (uint8_t)[d[@"kind"] unsignedCharValue];
-    arr[i].width = [d[@"width"] unsignedIntValue];
-    arr[i].height = [d[@"height"] unsignedIntValue];
-    arr[i].duration_ms = [d[@"duration_ms"] unsignedLongLongValue];
-    arr[i].file_size_bytes = [d[@"file_size_bytes"] unsignedLongLongValue];
-    arr[i].thumbnail_uri = NULL;
-  }
-  fn(arr, n);
-  free(arr);
-}
+static NSMutableSet<id>* g_active_delegates = nil;
 
 @interface NvIosModalPickerDelegate : NSObject <PHPickerViewControllerDelegate>
 @property(nonatomic, assign) NvMediaPickerPickCallback cb;
 @property(nonatomic, assign) void* userData;
 @end
-
-static NSMutableSet<id>* g_active_delegates = nil;
 
 @implementation NvIosModalPickerDelegate
 - (void)picker:(PHPickerViewController*)picker didFinishPicking:(NSArray<PHPickerResult*>*)results {
@@ -291,6 +168,7 @@ static NSMutableSet<id>* g_active_delegates = nil;
   NSURL* outUrl = nil;
   uint8_t kind = 1;
   NSString* mime = @"image/jpeg";
+  BOOL wrote = NO;
 
   NSURL* videoUrl = info[UIImagePickerControllerMediaURL];
   UIImage* image = info[UIImagePickerControllerOriginalImage];
@@ -299,15 +177,18 @@ static NSMutableSet<id>* g_active_delegates = nil;
     mime = @"video/quicktime";
     NSString* name = [NSString stringWithFormat:@"cap_%@.mov", [[NSUUID UUID] UUIDString]];
     outUrl = [NSURL fileURLWithPath:[tempDir stringByAppendingPathComponent:name]];
-    [[NSFileManager defaultManager] copyItemAtURL:videoUrl toURL:outUrl error:nil];
+    NSError* copyErr = nil;
+    wrote = [[NSFileManager defaultManager] copyItemAtURL:videoUrl toURL:outUrl error:&copyErr] && !copyErr;
   } else if (image) {
     NSData* jpeg = UIImageJPEGRepresentation(image, 0.92);
-    NSString* name = [NSString stringWithFormat:@"cap_%@.jpg", [[NSUUID UUID] UUIDString]];
-    outUrl = [NSURL fileURLWithPath:[tempDir stringByAppendingPathComponent:name]];
-    [jpeg writeToURL:outUrl atomically:YES];
+    if (jpeg) {
+      NSString* name = [NSString stringWithFormat:@"cap_%@.jpg", [[NSUUID UUID] UUIDString]];
+      outUrl = [NSURL fileURLWithPath:[tempDir stringByAppendingPathComponent:name]];
+      wrote = [jpeg writeToURL:outUrl atomically:YES];
+    }
   }
 
-  if (cb && outUrl) {
+  if (cb && wrote && outUrl) {
     uint32_t w = 0, h = 0;
     if (kind == 1) nv_mp_probe_image_dims(outUrl, &w, &h);
     uint64_t sz = nv_mp_file_size(outUrl);
@@ -322,17 +203,16 @@ static NSMutableSet<id>* g_active_delegates = nil;
     item.file_size_bytes = sz;
     cb(ud, NV_MP_STATUS_OK, &item);
   } else if (cb) {
-    cb(ud, NV_MP_STATUS_OK, NULL);
+    cb(ud, (videoUrl || image) ? NV_MP_STATUS_INTERNAL : NV_MP_STATUS_OK, NULL);
   }
   [g_active_delegates removeObject:self];
 }
 @end
 
-/* Tier 2 embedded inline PHPickerViewController sessions (iOS 17+). */
 @interface NvIosEmbeddedSession : NSObject <PHPickerViewControllerDelegate>
 @property(nonatomic, assign) uint32_t pickerId;
 @property(nonatomic, strong) PHPickerViewController* controller;
-@property(nonatomic, weak) UIView* attachedHostView;
+@property(nonatomic, assign) uintptr_t attachedViewAddr;
 @end
 
 @implementation NvIosEmbeddedSession
@@ -340,9 +220,10 @@ static NSMutableSet<id>* g_active_delegates = nil;
   (void)picker;
   uint32_t pid = self.pickerId;
   nv_mp_export_results(results, ^(NSArray<NSDictionary*>* exported) {
-    if (g_on_selection) {
+    NvMediaPickerEventCallbacksSnapshot cbs = nv_mp_snapshot_callbacks();
+    if (cbs.on_selection) {
       nv_mp_invoke_c_items(exported, ^(const NvPickedMediaC* items, size_t count) {
-        g_on_selection(g_event_user_data, pid, items, count);
+        cbs.on_selection(cbs.user_data, pid, items, count);
       });
     }
   });
@@ -356,23 +237,21 @@ void nv_media_picker_apple_pick_media(
     const NvMediaPickerOptionsC* opts,
     NvMediaPickerPickCallback cb,
     void* user_data) {
-  if (!opts || !cb) return;
+  if (!cb) return;
+  if (!opts) {
+    cb(user_data, NV_MP_STATUS_INVALID_ARG, NULL, 0);
+    return;
+  }
   uint8_t filter = opts->filter;
   uint32_t maxSel = opts->max_selection;
   BOOL ordered = opts->ordered_selection != 0;
-  NSMutableArray<NSString*>* preselected = [NSMutableArray arrayWithCapacity:opts->preselected_count];
-  for (size_t i = 0; i < opts->preselected_count; i++) {
-    if (opts->preselected_asset_ids && opts->preselected_asset_ids[i]) {
-      [preselected addObject:[NSString stringWithUTF8String:opts->preselected_asset_ids[i]]];
-    }
-  }
+  NSArray<NSString*>* preselected = nv_mp_copy_c_strings(opts->preselected_asset_ids, opts->preselected_count);
   dispatch_async(dispatch_get_main_queue(), ^{
     if (!g_active_delegates) g_active_delegates = [NSMutableSet set];
     PHPickerConfiguration* cfg = [[PHPickerConfiguration alloc] init];
     cfg.filter = nv_mp_filter_from_u8(filter);
     cfg.selectionLimit = (NSInteger)maxSel;
-    cfg.selection = ordered ? PHPickerConfigurationSelectionOrdered
-                            : PHPickerConfigurationSelectionDefault;
+    cfg.selection = ordered ? PHPickerConfigurationSelectionOrdered : PHPickerConfigurationSelectionDefault;
     if (preselected.count > 0) cfg.preselectedAssetIdentifiers = preselected;
 
     PHPickerViewController* vc = [[PHPickerViewController alloc] initWithConfiguration:cfg];
@@ -396,7 +275,11 @@ void nv_media_picker_apple_capture_media(
     const NvSystemCaptureOptionsC* opts,
     NvMediaPickerCaptureCallback cb,
     void* user_data) {
-  if (!opts || !cb) return;
+  if (!cb) return;
+  if (!opts) {
+    cb(user_data, NV_MP_STATUS_INVALID_ARG, NULL);
+    return;
+  }
   uint8_t mode = opts->mode;
   uint8_t facing = opts->facing;
   uint32_t maxDur = opts->max_video_duration_secs;
@@ -445,6 +328,7 @@ uint32_t nv_media_picker_apple_open_embedded(
     return 0u;
   }
   if (@available(iOS 17.0, *)) {
+    NSArray<NSString*>* preselected = nv_mp_copy_c_strings(opts->preselected_asset_ids, opts->preselected_count);
     __block uint32_t newId = 0u;
     void (^createBlock)(void) = ^{
       if (!g_embedded_sessions) g_embedded_sessions = [NSMutableDictionary dictionary];
@@ -460,6 +344,7 @@ uint32_t nv_media_picker_apple_open_embedded(
                             ? PHPickerConfigurationSelectionOrdered
                             : PHPickerConfigurationSelectionDefault;
       }
+      if (preselected.count > 0) cfg.preselectedAssetIdentifiers = preselected;
       cfg.edgesWithoutContentMargins = NSDirectionalRectEdgeAll;
       PHPickerCapabilities disabled = PHPickerCapabilitiesStagingArea;
       if (!opts->show_search_bar) disabled |= PHPickerCapabilitiesSearch;
@@ -467,25 +352,29 @@ uint32_t nv_media_picker_apple_open_embedded(
       cfg.disabledCapabilities = disabled;
 
       PHPickerViewController* vc = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+      if (opts->accent_color_rgba != 0u) {
+        CGFloat r = ((opts->accent_color_rgba >> 24) & 0xFF) / 255.0;
+        CGFloat g = ((opts->accent_color_rgba >> 16) & 0xFF) / 255.0;
+        CGFloat b = ((opts->accent_color_rgba >> 8) & 0xFF) / 255.0;
+        CGFloat a = (opts->accent_color_rgba & 0xFF) / 255.0;
+        vc.view.tintColor = [UIColor colorWithRed:r green:g blue:b alpha:a];
+      }
       NvIosEmbeddedSession* session = [[NvIosEmbeddedSession alloc] init];
-      newId = g_next_embedded_id++;
-      if (g_next_embedded_id == 0u) g_next_embedded_id = 1u;
+      do {
+        newId = g_next_embedded_id++;
+        if (g_next_embedded_id == 0u) g_next_embedded_id = 1u;
+      } while (g_embedded_sessions[@(newId)] != nil);
       session.pickerId = newId;
       session.controller = vc;
       vc.delegate = session;
       g_embedded_sessions[@(newId)] = session;
     };
-    if ([NSThread isMainThread]) {
-      createBlock();
-    } else {
-      dispatch_sync(dispatch_get_main_queue(), createBlock);
-    }
+    if ([NSThread isMainThread]) createBlock(); else dispatch_sync(dispatch_get_main_queue(), createBlock);
     if (out_status) *out_status = NV_MP_STATUS_OK;
     return newId;
-  } else {
-    if (out_status) *out_status = NV_MP_STATUS_UNSUPPORTED;
-    return 0u;
   }
+  if (out_status) *out_status = NV_MP_STATUS_UNSUPPORTED;
+  return 0u;
 }
 
 int32_t nv_media_picker_apple_update_embedded(
@@ -515,10 +404,8 @@ int32_t nv_media_picker_apple_deselect_items(
     size_t count) {
   if (picker_id == 0u || !asset_ids || count == 0) return NV_MP_STATUS_INVALID_ARG;
   if (@available(iOS 17.0, *)) {
-    NSMutableArray<NSString*>* ids = [NSMutableArray arrayWithCapacity:count];
-    for (size_t i = 0; i < count; i++) {
-      if (asset_ids[i]) [ids addObject:[NSString stringWithUTF8String:asset_ids[i]]];
-    }
+    NSArray<NSString*>* ids = nv_mp_copy_c_strings(asset_ids, count);
+    if (ids.count == 0) return NV_MP_STATUS_INVALID_ARG;
     __block int32_t st = NV_MP_STATUS_NOT_FOUND;
     void (^block)(void) = ^{
       NvIosEmbeddedSession* session = g_embedded_sessions[@(picker_id)];
@@ -541,11 +428,19 @@ int32_t nv_media_picker_apple_close_embedded(uint32_t picker_id) {
     [session.controller willMoveToParentViewController:nil];
     [session.controller.view removeFromSuperview];
     [session.controller removeFromParentViewController];
+    session.attachedViewAddr = 0;
     [g_embedded_sessions removeObjectForKey:@(picker_id)];
     st = NV_MP_STATUS_OK;
-    if (g_on_closed) g_on_closed(g_event_user_data, picker_id, 0u /* Programmatic */);
   };
   if ([NSThread isMainThread]) block(); else dispatch_sync(dispatch_get_main_queue(), block);
+  if (st == NV_MP_STATUS_OK) {
+    NvMediaPickerEventCallbacksSnapshot cbs = nv_mp_snapshot_callbacks();
+    if (cbs.on_closed) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        cbs.on_closed(cbs.user_data, picker_id, 0u /* Programmatic */);
+      });
+    }
+  }
   return st;
 }
 
@@ -562,223 +457,40 @@ bool nv_media_picker_apple_attach_view(
     UIView* container = (__bridge UIView*)host_view;
     UIView* pickerView = session.controller.view;
     if (pickerView.superview != container) {
+      [session.controller willMoveToParentViewController:nil];
       [pickerView removeFromSuperview];
+      [session.controller removeFromParentViewController];
+      UIViewController* parentVc = nv_mp_parent_vc_for_view(container);
+      if (parentVc) [parentVc addChildViewController:session.controller];
       pickerView.frame = container.bounds;
       pickerView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
       [container addSubview:pickerView];
+      if (parentVc) [session.controller didMoveToParentViewController:parentVc];
     }
     container.layer.cornerRadius = (CGFloat)(border_radius_dp > 0.0f ? border_radius_dp : 0.0f);
     container.clipsToBounds = YES;
     container.userInteractionEnabled = interactive ? YES : NO;
-    session.attachedHostView = container;
+    session.attachedViewAddr = (uintptr_t)host_view;
     ok = YES;
   };
   if ([NSThread isMainThread]) block(); else dispatch_sync(dispatch_get_main_queue(), block);
   return ok ? true : false;
 }
 
-void nv_media_picker_apple_detach_view(uint32_t picker_id, void* host_view) {
-  if (picker_id == 0u || !host_view) return;
+void nv_media_picker_apple_detach_view(uint32_t picker_id, uintptr_t host_view_addr) {
+  if (picker_id == 0u || host_view_addr == 0) return;
   void (^block)(void) = ^{
     NvIosEmbeddedSession* session = g_embedded_sessions[@(picker_id)];
-    if (!session) return;
-    UIView* container = (__bridge UIView*)host_view;
-    if (session.controller.view.superview == container) {
-      [session.controller.view removeFromSuperview];
-    }
-    if (session.attachedHostView == container) session.attachedHostView = nil;
+    if (!session || session.attachedViewAddr != host_view_addr) return;
+    [session.controller willMoveToParentViewController:nil];
+    [session.controller.view removeFromSuperview];
+    [session.controller removeFromParentViewController];
+    session.attachedViewAddr = 0;
   };
-  if ([NSThread isMainThread]) block(); else dispatch_sync(dispatch_get_main_queue(), block);
+  if ([NSThread isMainThread]) {
+    block();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), block);
+  }
 }
-
-#elif TARGET_OS_OSX
-
-void nv_media_picker_apple_pick_media(
-    const NvMediaPickerOptionsC* opts,
-    NvMediaPickerPickCallback cb,
-    void* user_data) {
-  if (!opts || !cb) return;
-  uint8_t filter = opts->filter;
-  uint32_t maxSel = opts->max_selection;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    NSOpenPanel* panel = [NSOpenPanel openPanel];
-    panel.canChooseFiles = YES;
-    panel.canChooseDirectories = NO;
-    panel.allowsMultipleSelection = (maxSel != 1u);
-    switch (filter) {
-      case 1:
-      case 4:
-        panel.allowedContentTypes = @[ UTTypeImage ];
-        break;
-      case 2:
-        panel.allowedContentTypes = @[ UTTypeMovie ];
-        break;
-      case 3:
-      default:
-        panel.allowedContentTypes = @[ UTTypeImage, UTTypeMovie ];
-        break;
-    }
-    NSWindow* parent = NSApp.keyWindow ?: NSApp.mainWindow;
-    void (^handleResponse)(NSModalResponse) = ^(NSModalResponse resp) {
-      if (resp != NSModalResponseOK) {
-        cb(user_data, NV_MP_STATUS_OK, NULL, 0);
-        return;
-      }
-      NSArray<NSURL*>* urls = panel.URLs;
-      size_t limit = (maxSel > 0u && maxSel < urls.count) ? (size_t)maxSel : (size_t)urls.count;
-      NvPickedMediaC* arr = limit > 0 ? (NvPickedMediaC*)calloc(limit, sizeof(NvPickedMediaC)) : NULL;
-      NSMutableArray<NSString*>* keepAlive = [NSMutableArray arrayWithCapacity:limit * 3];
-      for (size_t i = 0; i < limit; i++) {
-        NSURL* u = urls[i];
-        uint8_t kind = 1;
-        NSString* mime = nv_mp_mime_for_url(u, &kind);
-        uint32_t w = 0, h = 0;
-        if (kind == 1) nv_mp_probe_image_dims(u, &w, &h);
-        uint64_t sz = nv_mp_file_size(u);
-        NSString* path = u.path ?: @"";
-        NSString* aid = path;
-        [keepAlive addObject:aid];
-        [keepAlive addObject:path];
-        [keepAlive addObject:mime];
-        arr[i].asset_id = aid.UTF8String;
-        arr[i].uri_or_path = path.UTF8String;
-        arr[i].mime_type = mime.UTF8String;
-        arr[i].kind = kind;
-        arr[i].width = w;
-        arr[i].height = h;
-        arr[i].file_size_bytes = sz;
-      }
-      cb(user_data, NV_MP_STATUS_OK, arr, limit);
-      free(arr);
-    };
-    if (parent) {
-      [panel beginSheetModalForWindow:parent completionHandler:handleResponse];
-    } else {
-      handleResponse([panel runModal]);
-    }
-  });
-}
-
-void nv_media_picker_apple_capture_media(
-    const NvSystemCaptureOptionsC* opts,
-    NvMediaPickerCaptureCallback cb,
-    void* user_data) {
-  (void)opts;
-  if (cb) cb(user_data, NV_MP_STATUS_UNSUPPORTED, NULL);
-}
-
-uint32_t nv_media_picker_apple_open_embedded(
-    const NvEmbeddedPickerOptionsC* opts,
-    int32_t* out_status) {
-  (void)opts;
-  if (out_status) *out_status = NV_MP_STATUS_UNSUPPORTED;
-  return 0u;
-}
-
-int32_t nv_media_picker_apple_update_embedded(
-    uint32_t picker_id,
-    const NvEmbeddedPickerOptionsC* opts) {
-  (void)picker_id;
-  (void)opts;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-int32_t nv_media_picker_apple_deselect_items(
-    uint32_t picker_id,
-    const char* const* asset_ids,
-    size_t count) {
-  (void)picker_id;
-  (void)asset_ids;
-  (void)count;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-int32_t nv_media_picker_apple_close_embedded(uint32_t picker_id) {
-  (void)picker_id;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-bool nv_media_picker_apple_attach_view(
-    uint32_t picker_id,
-    void* host_view,
-    float border_radius_dp,
-    bool interactive) {
-  (void)picker_id;
-  (void)host_view;
-  (void)border_radius_dp;
-  (void)interactive;
-  return false;
-}
-
-void nv_media_picker_apple_detach_view(uint32_t picker_id, void* host_view) {
-  (void)picker_id;
-  (void)host_view;
-}
-
-#else
-
-void nv_media_picker_apple_pick_media(
-    const NvMediaPickerOptionsC* opts,
-    NvMediaPickerPickCallback cb,
-    void* user_data) {
-  (void)opts;
-  if (cb) cb(user_data, NV_MP_STATUS_UNSUPPORTED, NULL, 0);
-}
-
-void nv_media_picker_apple_capture_media(
-    const NvSystemCaptureOptionsC* opts,
-    NvMediaPickerCaptureCallback cb,
-    void* user_data) {
-  (void)opts;
-  if (cb) cb(user_data, NV_MP_STATUS_UNSUPPORTED, NULL);
-}
-
-uint32_t nv_media_picker_apple_open_embedded(
-    const NvEmbeddedPickerOptionsC* opts,
-    int32_t* out_status) {
-  (void)opts;
-  if (out_status) *out_status = NV_MP_STATUS_UNSUPPORTED;
-  return 0u;
-}
-
-int32_t nv_media_picker_apple_update_embedded(
-    uint32_t picker_id,
-    const NvEmbeddedPickerOptionsC* opts) {
-  (void)picker_id;
-  (void)opts;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-int32_t nv_media_picker_apple_deselect_items(
-    uint32_t picker_id,
-    const char* const* asset_ids,
-    size_t count) {
-  (void)picker_id;
-  (void)asset_ids;
-  (void)count;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-int32_t nv_media_picker_apple_close_embedded(uint32_t picker_id) {
-  (void)picker_id;
-  return NV_MP_STATUS_UNSUPPORTED;
-}
-
-bool nv_media_picker_apple_attach_view(
-    uint32_t picker_id,
-    void* host_view,
-    float border_radius_dp,
-    bool interactive) {
-  (void)picker_id;
-  (void)host_view;
-  (void)border_radius_dp;
-  (void)interactive;
-  return false;
-}
-
-void nv_media_picker_apple_detach_view(uint32_t picker_id, void* host_view) {
-  (void)picker_id;
-  (void)host_view;
-}
-
 #endif

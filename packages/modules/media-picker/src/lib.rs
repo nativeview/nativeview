@@ -55,25 +55,15 @@ pub const MEDIA_PICKER_CAPABILITIES_REPR_C_LEN: usize = 8;
 const _: () = {
     assert!(size_of::<MediaPickerCapabilities>() == MEDIA_PICKER_CAPABILITIES_REPR_C_LEN);
     assert!(align_of::<MediaPickerCapabilities>() == 1);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_photo_picker) == 0);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_embedded_picker) == 1);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_system_camera) == 2);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_video) == 3);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_multi_select) == 4);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, supports_ordered_selection) == 5);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, reserved0) == 6);
+    assert!(core::mem::offset_of!(MediaPickerCapabilities, reserved1) == 7);
 };
-
-#[cfg(test)]
-mod layout_locks {
-    use core::mem::offset_of;
-
-    use super::MediaPickerCapabilities;
-
-    const _: () = {
-        assert!(offset_of!(MediaPickerCapabilities, supports_photo_picker) == 0);
-        assert!(offset_of!(MediaPickerCapabilities, supports_embedded_picker) == 1);
-        assert!(offset_of!(MediaPickerCapabilities, supports_system_camera) == 2);
-        assert!(offset_of!(MediaPickerCapabilities, supports_video) == 3);
-        assert!(offset_of!(MediaPickerCapabilities, supports_multi_select) == 4);
-        assert!(offset_of!(MediaPickerCapabilities, supports_ordered_selection) == 5);
-        assert!(offset_of!(MediaPickerCapabilities, reserved0) == 6);
-        assert!(offset_of!(MediaPickerCapabilities, reserved1) == 7);
-    };
-}
 
 /// Typed discriminant for `NV_MOD_MEDIA_PICKER_SERVICE_ID` Direct-FFI push events.
 #[repr(u32)]

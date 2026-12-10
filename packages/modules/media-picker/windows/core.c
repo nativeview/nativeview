@@ -31,10 +31,6 @@ NvMediaPickerWinCapabilities nv_media_picker_win_capabilities(void) {
   return caps;
 }
 
-uint8_t nv_media_picker_win_is_supported(void) {
-  return nv_media_picker_win_capabilities().supports_photo_picker;
-}
-
 void nv_media_picker_win_free_result(NvMediaPickerWinResult* result) {
   if (!result) return;
   for (size_t i = 0; i < result->count; i++) {
@@ -67,9 +63,13 @@ static uint8_t nv_mp_win_kind_from_path(const char* path, const char** out_mime)
     if (_stricmp(dot, ".mp4") == 0) { *out_mime = "video/mp4"; return 2u; }
     if (_stricmp(dot, ".mov") == 0) { *out_mime = "video/quicktime"; return 2u; }
     if (_stricmp(dot, ".webm") == 0) { *out_mime = "video/webm"; return 2u; }
+    if (_stricmp(dot, ".mkv") == 0) { *out_mime = "video/x-matroska"; return 2u; }
+    if (_stricmp(dot, ".avi") == 0) { *out_mime = "video/x-msvideo"; return 2u; }
     if (_stricmp(dot, ".png") == 0) { *out_mime = "image/png"; return 1u; }
     if (_stricmp(dot, ".webp") == 0) { *out_mime = "image/webp"; return 1u; }
     if (_stricmp(dot, ".gif") == 0) { *out_mime = "image/gif"; return 1u; }
+    if (_stricmp(dot, ".heic") == 0) { *out_mime = "image/heic"; return 1u; }
+    if (_stricmp(dot, ".bmp") == 0) { *out_mime = "image/bmp"; return 1u; }
   }
   *out_mime = "image/jpeg";
   return 1u;

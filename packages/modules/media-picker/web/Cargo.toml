@@ -17,6 +17,9 @@ nativeview-backend-web = { workspace = true }
 nativeview-media-picker = { workspace = true }
 nativeview-store = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Element", "Event", "EventInit"] }
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

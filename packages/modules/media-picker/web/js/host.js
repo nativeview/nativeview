@@ -215,6 +215,28 @@ export function createMediaPickerHost(env = {}) {
     const session = sessions.get(pickerId);
     if (!session) return false;
     session.element = el;
+    if (typeof el.addEventListener === 'function' && !el.getAttribute('data-nv-mp-bound')) {
+      el.setAttribute('data-nv-mp-bound', '1');
+      el.addEventListener('dragover', (ev) => {
+        if (typeof ev?.preventDefault === 'function') ev.preventDefault();
+      });
+      el.addEventListener('drop', (ev) => {
+        if (typeof ev?.preventDefault === 'function') ev.preventDefault();
+        const files = ev?.dataTransfer?.files ? Array.from(ev.dataTransfer.files) : [];
+        if (files.length > 0) addFilesToEmbedded(session.surface, pickerId, files);
+      });
+      el.addEventListener('click', () => {
+        if (el.getAttribute(MEDIA_PICKER_INTERACTIVE_ATTR) === 'false') return;
+        void launchFileInput({
+          accept: filterToAccept(session.options.filter),
+          multiple: session.options.max_selection !== 1,
+        }).then((files) => {
+          if (files.length > 0 && sessions.has(pickerId)) {
+            addFilesToEmbedded(session.surface, pickerId, files);
+          }
+        });
+      });
+    }
     renderDropzone(pickerId, session);
     return true;
   }
@@ -325,9 +347,31 @@ export function createMediaPickerHost(env = {}) {
         throw modError(5 /* NotFound */, 'embedded picker session not found');
       }
       const removeSet = new Set(assetIds);
+      const removed = session.selected.filter((item) => removeSet.has(item.asset_id));
+      for (const item of removed) {
+        if (item.uri_or_path.startsWith('blob:')) {
+          if (typeof urlApi?.revokeObjectURL === 'function') {
+            try {
+              urlApi.revokeObjectURL(item.uri_or_path);
+            } catch {
+              // Ignore already-revoked blob URLs.
+            }
+          }
+          session.objectUrls = session.objectUrls.filter((u) => u !== item.uri_or_path);
+        }
+      }
       session.selected = session.selected.filter((item) => !removeSet.has(item.asset_id));
       renderDropzone(pickerId, session);
       env.onSelectionChanged?.(surface, pickerId, session.selected.slice());
+    },
+
+    onSurfaceTeardown(surface) {
+      for (const [id, session] of Array.from(sessions.entries())) {
+        if (session.surface !== surface) continue;
+        revokeSessionUrls(session);
+        sessions.delete(id);
+        env.onEmbeddedClosed?.(surface, id, EmbeddedCloseReason.HostDetached);
+      }
     },
 
     closeEmbedded(surface, pickerId) {

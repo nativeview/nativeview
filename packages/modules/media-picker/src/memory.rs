@@ -210,8 +210,11 @@ impl MediaPickerBackend for MemoryMediaPicker {
         if !g.capabilities.supports_embedded_picker {
             return Err(NvModStatus::Unsupported);
         }
-        let id = g.next_picker_id;
-        g.next_picker_id = g.next_picker_id.wrapping_add(1).max(1);
+        let mut id = g.next_picker_id.max(1);
+        while g.sessions.contains_key(&id) {
+            id = id.wrapping_add(1).max(1);
+        }
+        g.next_picker_id = id.wrapping_add(1).max(1);
         g.sessions.insert(
             id,
             MemoryEmbeddedSessionSnapshot {
@@ -238,6 +241,9 @@ impl MediaPickerBackend for MemoryMediaPicker {
         let session = g.sessions.get_mut(&picker_id).ok_or(NvModStatus::NotFound)?;
         if session.owner_surface != surface {
             return Err(NvModStatus::NotFound);
+        }
+        if opts.max_selection > 0 && session.selected.len() > opts.max_selection as usize {
+            session.selected.truncate(opts.max_selection as usize);
         }
         session.options = opts;
         Ok(())

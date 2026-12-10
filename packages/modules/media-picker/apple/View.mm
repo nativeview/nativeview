@@ -28,7 +28,7 @@
        borderRadiusDp:(float)borderRadiusDp
           interactive:(BOOL)interactive {
   if (_nvPickerId != 0u && _nvPickerId != pickerId) {
-    nv_media_picker_apple_detach_view(_nvPickerId, (__bridge void*)self);
+    nv_media_picker_apple_detach_view(_nvPickerId, (uintptr_t)(__bridge void*)self);
   }
   _nvPickerId = pickerId;
   _nvBorderRadiusDp = borderRadiusDp;
@@ -45,7 +45,7 @@
 
 - (void)detachPicker {
   if (_nvPickerId != 0u) {
-    nv_media_picker_apple_detach_view(_nvPickerId, (__bridge void*)self);
+    nv_media_picker_apple_detach_view(_nvPickerId, (uintptr_t)(__bridge void*)self);
     _nvPickerId = 0u;
   }
 }

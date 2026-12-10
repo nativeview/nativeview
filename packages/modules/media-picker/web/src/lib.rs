@@ -51,13 +51,27 @@ impl MediaPickerWebSystem {
     }
 }
 
+fn format_radius_tenths(radius: f32, buf: &mut [u8; 16]) -> &str {
+    let clamped = if radius.is_finite() { radius.clamp(0.0, 9999.0) } else { 0.0 };
+    let tenths = (clamped * 10.0).round() as u32;
+    let whole = tenths / 10;
+    let frac = tenths % 10;
+    let mut tmp = [0u8; 10];
+    let w = format_u32_ascii(whole, &mut tmp);
+    let len = w.len();
+    buf[..len].copy_from_slice(w.as_bytes());
+    buf[len] = b'.';
+    buf[len + 1] = b'0' + (frac as u8);
+    core::str::from_utf8(&buf[..len + 2]).unwrap_or("0.0")
+}
+
 impl WebTableSystem for MediaPickerWebSystem {
     fn slot(&self) -> TableSlot {
         MediaPicker::slot()
     }
 
     fn priority(&self) -> u8 {
-        110
+        120
     }
 
     fn capabilities(&self) -> WebTableCaps {
@@ -80,8 +94,12 @@ impl WebTableSystem for MediaPickerWebSystem {
                 if row.interactive() { "true" } else { "false" },
                 out,
             );
-            let radius = format!("{:.1}", row.border_radius_dp().max(0.0));
-            write_attr(MEDIA_PICKER_RADIUS_ATTR, &radius, out);
+            let mut rad_buf = [0u8; 16];
+            write_attr(
+                MEDIA_PICKER_RADIUS_ATTR,
+                format_radius_tenths(row.border_radius_dp(), &mut rad_buf),
+                out,
+            );
         }
     }
 
@@ -101,8 +119,11 @@ impl WebTableSystem for MediaPickerWebSystem {
                 MEDIA_PICKER_INTERACTIVE_ATTR,
                 if row.interactive() { "true" } else { "false" },
             );
-            let radius = format!("{:.1}", row.border_radius_dp().max(0.0));
-            let _ = el.set_attribute(MEDIA_PICKER_RADIUS_ATTR, &radius);
+            let mut rad_buf = [0u8; 16];
+            let _ = el.set_attribute(
+                MEDIA_PICKER_RADIUS_ATTR,
+                format_radius_tenths(row.border_radius_dp(), &mut rad_buf),
+            );
             ctx.queue_sync_connected(node);
         }
     }

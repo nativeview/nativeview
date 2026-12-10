@@ -35,7 +35,6 @@ typedef struct NvMediaPickerLinuxResult {
 } NvMediaPickerLinuxResult;
 
 NvMediaPickerLinuxCapabilities nv_media_picker_linux_capabilities(void);
-uint8_t nv_media_picker_linux_is_supported(void);
 
 int32_t nv_media_picker_linux_pick_media(
     uint8_t filter,
