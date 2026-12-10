@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Semantic HTML5 element and streaming boundary table primitives for Native View Engine."
 keywords = ["nativeview", "wasm", "dom", "web", "gui"]
 categories = ["web-programming", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

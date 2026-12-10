@@ -1,0 +1,122 @@
+---
+title: "Getting Started & View Builders"
+description: "Install nativeview-web-html and nativeview-web-html-web, register WebTableSystem plugins for WASM and SSR, and use the view-feature builders and modifiers."
+order: 1
+---
+
+# Getting Started & View Builders
+
+## Dependencies & Feature Flags
+
+Add `nativeview-web-html` to any crate that authors `NodeStore` rows or `view!` components. Add `nativeview-web-html-web` in your Web WASM entrypoint and your SSR server binary so `nativeview-backend-web` knows how to realize the tables.
+
+```toml
+[dependencies]
+# Core NodeStore tables only (default features = [])
+nativeview-web-html = { version = "0.1", features = ["view"] }
+
+# Web DOM + SSR WebTableSystem plugins (WASM frontend and/or SSR server)
+nativeview-web-html-web = "0.1"
+```
+
+| Feature | Default | Enables |
+| :--- | :--- | :--- |
+| `view` | Off | Direct `nativeview-view` builders (`RawHtml` / `WebHtmlView`, `StreamSlot`, `StreamBoundaryView`) and modifiers (`web_html_modifier`, `stream_slot_modifier`, `suspense_boundary_modifier`). |
+
+## Registering Tables & Web Systems
+
+<Tabs default="WASM Frontend">
+  <Tab label="WASM Frontend">
+    Pass `register_web_html_systems` into `ReactiveWebApp::from_view` (or your `WebTableRegistry`) so all 8 HTML5 and streaming plugins are active before the first commit.
+
+```rust,ignore
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web::WebTableRegistry;
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web_runtime::{
+    DEFAULT_SURFACE_ID, MountMode, ReactiveWebApp, SurfaceRuntimeHooks, WebAppSession,
+    start_surface_app_with_mode,
+};
+#[cfg(target_arch = "wasm32")]
+use nativeview_web_html_web::register_web_html_systems;
+
+#[cfg(target_arch = "wasm32")]
+fn register_tables(reg: &mut WebTableRegistry) {
+    register_web_html_systems(reg);
+}
+```
+  </Tab>
+  <Tab label="SSR Server">
+    Register the same plugins on `WebBackend::table_registry_mut()` before calling `commit` and `render_html` / `render_ssr`.
+
+```rust,ignore
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_web_html_web::register_web_html_systems;
+
+fn render_page(store: &NodeStore, changes: &ChangeSet) -> String {
+    let mut backend = WebBackend::new();
+    register_web_html_systems(backend.table_registry_mut());
+    backend.commit(store, changes).expect("commit store");
+    backend.render_html(store)
+}
+```
+  </Tab>
+  <Tab label="Wire / Replica Processes">
+    If a process decodes wire frames containing `nativeview-web-html` tables before touching any table type directly, register all 8 schemas upfront with `register_web_html_tables()`:
+
+```rust
+fn main() {
+    nativeview_web_html::register_web_html_tables();
+}
+```
+  </Tab>
+</Tabs>
+
+<Callout kind="info" title="Zero Built-In HTML5 Knowledge in WebBackend">
+Without `register_web_html_systems`, `WebBackend` and `WebStoreRenderer` treat nodes carrying `HtmlSemantics`, `HtmlForm`, or `WebHtml` as plain `<div>` elements and emit none of their attributes or inner HTML. Always register the systems on both server (SSR) and client (hydration / live DOM) registries.
+</Callout>
+
+## `view` Feature Builders & Modifiers
+
+With `features = ["view"]` enabled, `nativeview-web-html` exports builders and `Modifier`s that write directly into `&mut Transaction` (supporting static values and reactive signals):
+
+- **`RawHtml`** (aliased as `WebHtmlView`): Child-free `LeafNode` writing `WebHtml { tag, html }`. Supports `.tag(...)`, `.style(...)`, `.test_id(...)`, and `.with(...)`.
+- **`StreamSlot`**: Container `Node` writing `StreamBoundary { stream_slot, slot_role }` around Stage-1 fallback children or `StreamSlotRole::Input` form controls. Defaults to `StreamSlotRole::Output`; override with `.role(...)`.
+- **`StreamBoundaryView`** (aliased as `view::StreamBoundary`): Container `Node` writing `StreamBoundary { suspense }` via `StreamBoundaryView::new(suspense_id)` or a streaming slot via `StreamBoundaryView::for_slot(slot_id, role)` / `.stream_slot(slot_id, role)`.
+- **Direct modifiers**: `web_html_modifier(tag, html)`, `stream_slot_modifier(slot_id, role)`, and `suspense_boundary_modifier(slot_id)` attach to any `LeafNode` or `Node` via `.with(...)`.
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_view::{Node, Text, View, view};
+use nativeview_web_html::{
+    RawHtml, StreamBoundaryView, StreamSlot, StreamSlotRole,
+};
+
+fn article_and_comments(body_html: LocalSignal<String>) -> impl View {
+    let card = TypedStyle::new()
+        .flex_col()
+        .gap(8.0)
+        .padding(12.0)
+        .bg(ColorRgba::rgb(24, 32, 48))
+        .radius(8.0);
+
+    view! {
+        Node(style: card.clone()) {
+            {RawHtml::new(body_html).tag("article").test_id("post-body")}
+            {StreamBoundaryView::new("comments-suspense")
+                .test_id("comments-boundary")
+                .child(
+                    StreamSlot::new("comments-feed")
+                        .role(StreamSlotRole::Output)
+                        .child(Text("Loading comments..."))
+                )}
+        }
+    }
+}
+```
+
+For tables without a dedicated builder (`HtmlSemantics`, `HtmlInvoker`, `HtmlForm`, `HtmlFormControl`, `HtmlTableCell`, `HtmlDataAttrs`), write a small `Modifier` implementing `nativeview_view::Modifier` and use `nativeview_view::table_effect` for reactive signals. See [Elements, Forms & Streaming SSR](/modules/web-html/elements-forms-and-streaming) for complete table recipes.
