@@ -35,6 +35,14 @@ cargo nv dev wait examples/studio-workspace/src/lib.rs --require-host --json
 - **Tier 2 (`150–400 ms`, automatic `cdylib` swap + state preserved):** Rust logic, signals, event handlers, new structs/fields/enums, edits in transitive workspace crates (`packages/ui/src`, etc.).
 - **Tier 3 (host rebuild required — `nv dev wait` fails fast with `outside_watch_roots`):** `hosts/*`, `packages/core/host-*`, `packages/core/runtime`, `packages/core/abi`, native module leaves (`.m`/`.mm`/`.swift`/`.cpp`/`.kt`), `Cargo.toml` feature changes, and final PR verification.
 
+**Shared simulators run the last installed build.** Every worktree installs an example under the same bundle id, so a failed or timed-out `agent-device install` leaves another checkout's (often older) build in place, and `open --relaunch` runs that one. Before judging live behavior on a Simulator, check that the installed bundle is yours:
+
+```bash
+APP=target/nv-apps/<app>/ios-sim/<app>.app
+C=$(xcrun simctl get_app_container <udid> <bundle-id>)
+cmp "$C/libnv_app.dylib" "$APP/libnv_app.dylib" && cmp "$C/<app>" "$APP/<app>" && echo "installed build is this checkout's"
+```
+
 Every `nv dev` session writes `<target_dir>/nv-dev/<xxh64(repo_root)>-<package>/{session.json,events.jsonl}` so parallel worktrees never collide, and connected hosts emit frame-commit acknowledgements (`HotPatchMsg::ReloadAck` on Skia/Web, `NvWireKind::FrameAck` on `nativeview-runtime`'s `scene_release` across all paired native hosts) so screenshots never race the render.
 
 ## Local Acceleration Configuration

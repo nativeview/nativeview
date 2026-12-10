@@ -50,6 +50,16 @@ Slice 6 (`clip-path` on `nv.res.box_shape`):
 
 ---
 
+## Apple `nv.transform` Review Fixes & Live iOS Simulator Motion Verification (`packages/backends/apple`, `hosts/macos-shell`)
+
+- **Live iOS Simulator** (iPhone Air, iOS 27.0, with the installed bundle byte-identical to the `cargo nv build -t ios-sim` output): every animation in the Kitchen Sink Motion card plays on real UIKit views. The `animate-spin` spinner rotates, the `pulse()` dot changes opacity, `Presence` "Hide card" fades the card out and unmounts it and "Show card" slides it back in, the tab pill flies to "Sent", "Play timeline" staggers the bars' `scaleY` up and back to rest, and "Spring puck" springs the puck 192 pt right. An earlier run reported that nothing animated on iOS. That run's `agent-device install` had timed out (`xcrun timed out after 120000ms`), so `open --relaunch` started whatever Kitchen Sink build was already installed on the shared simulator under the same bundle id. No host bug was involved; `docs/iteration-speed.md` now shows how to check that the installed bundle matches your build.
+- **UIKit frames under a transform**: `set_view_frame` places the layout box through `bounds` + `center`, which a layer transform never distorts. It no longer clears and restores `layer.transform` around a `frame` assignment.
+- **AppKit**: `NSView.frame` ignores the layer transform, so the frame is assigned directly. The previous identity reset went through the owned-transform subclass, which put the node's matrix straight back, so the reset never took effect. The owned-subclass registry is now guarded by an `os_unfair_lock`, because `CATransaction` commits can call `setTransform:` off the main thread. A layer class without `setTransform:` is skipped, and an owned subclass that already exists (created by another image) is registered instead of being left untracked.
+- **Scroll content size**: `update_scroll_content_size` measures the scroll view's children by their untransformed layout boxes (`nv::apple::untransformed_frame`, now public). It previously used UIKit's transformed bounding box, so an animating child resized `contentSize` on every frame.
+- **Test**: when its window gets display frames, `nv_macos_motion_card_test` shows the window and drives the whole card with no manual `renderFrame`. Only the host's wake callback and the `CADisplayLink` it arms for `NV_TICK_DEMAND_NEXT_FRAME` advance the scene, the path a live app runs. A host that misses a wake or stops its display link mid-animation now fails the test. Without display frames (a sleeping or headless display) the test renders each step by hand and says so.
+
+---
+
 ## `nv.transform` Paints on Every Native Backend (`packages/core/{host-cxx,host-swift,host-java}`, `packages/backends/{apple,swiftui,android,compose,gtk,qt,windows}`, `packages/tools/host-conformance`)
 
 Authored transforms (`TypedStyle::translate` / `scale` / `rotate` / `transform_origin`) and every transform-driven animation (`@keyframes` such as `animate-spin`, FLIP / shared-element flights, `MotionValue` translate / scale channels, `Timeline` bars) now paint on AppKit, UIKit, SwiftUI, Android Views, Jetpack Compose, GTK4, Qt 6 (Widgets and Quick) and Direct2D, with the same matrix as Skia, Flutter and the Web: `T(origin) * T(translate) * S(scale) * R(rotate) * T(-origin)`, clockwise degrees, Y down.

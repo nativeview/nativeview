@@ -264,6 +264,11 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 /// z-order, clipping, and layout-neutral `nv.outline` layer from `style`.
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
 
+/// `view`'s untransformed layout frame in its superview. `UIView.frame` is the transformed
+/// bounding box once a layer transform is set, so UIKit reads `center` + `bounds`;
+/// `NSView.frame` never reflects the layer transform.
+CGRect untransformed_frame(NvPlatformView *_Nullable view);
+
 /// Places `view` at its untransformed layout `frame` without disturbing (or being distorted by)
 /// its layer transform. Returns `true` when the frame changed.
 bool set_view_frame(NvPlatformView *_Nullable view, CGRect frame);

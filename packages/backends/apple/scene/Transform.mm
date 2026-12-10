@@ -7,6 +7,7 @@
 
 #if TARGET_OS_OSX
 #import <objc/runtime.h>
+#include <os/lock.h>
 
 #include <string>
 #include <unordered_map>
@@ -15,12 +16,8 @@
 
 namespace nv::apple {
 
-namespace {
-
-/// The view's untransformed frame. `UIView.frame` is the transformed bounding box (undefined
-/// once the transform is not a translation), so UIKit reads `center` + `bounds` instead;
-/// `NSView.frame` never reflects the layer transform.
 CGRect untransformed_frame(NvPlatformView *view) {
+  if (view == nil) return CGRectZero;
 #if TARGET_OS_OSX
   return view.frame;
 #else
@@ -29,6 +26,8 @@ CGRect untransformed_frame(NvPlatformView *view) {
   return CGRectMake(c.x - s.width * a.x, c.y - s.height * a.y, s.width, s.height);
 #endif
 }
+
+namespace {
 
 /// Whether the space `view`'s frame (and its layer's position) lives in points Y down.
 bool parent_space_y_down(NvPlatformView *view) {
@@ -48,16 +47,22 @@ bool parent_space_y_down(NvPlatformView *view) {
 // mechanism KVO uses for its observed objects. KVO-swizzled layers keep their class.
 char kOwnedTransformKey;
 
+/// Owned subclass -> its base class's `setTransform:`. Layers are main-thread objects, but
+/// `CATransaction` may commit (and call `setTransform:`) off the main thread: guard the map.
 std::unordered_map<Class, IMP> &owned_classes() {
-  static std::unordered_map<Class, IMP> super_imps;  // owned subclass -> base `setTransform:`
+  static std::unordered_map<Class, IMP> super_imps;
   return super_imps;
 }
+os_unfair_lock g_owned_lock = OS_UNFAIR_LOCK_INIT;
 
 IMP owned_super_imp(CALayer *layer) {
-  for (Class c = object_getClass(layer); c != nil; c = class_getSuperclass(c)) {
-    if (const auto it = owned_classes().find(c); it != owned_classes().end()) return it->second;
+  os_unfair_lock_lock(&g_owned_lock);
+  IMP imp = nullptr;
+  for (Class c = object_getClass(layer); c != nil && imp == nullptr; c = class_getSuperclass(c)) {
+    if (const auto it = owned_classes().find(c); it != owned_classes().end()) imp = it->second;
   }
-  return nullptr;
+  os_unfair_lock_unlock(&g_owned_lock);
+  return imp;
 }
 
 void owned_set_transform(CALayer *self, SEL cmd, CATransform3D transform) {
@@ -72,16 +77,21 @@ bool own_layer_transform(CALayer *layer) {
   if (owned_super_imp(layer) != nullptr) return true;
   Class base = object_getClass(layer);
   if (base != [layer class]) return false;
+  Method m = class_getInstanceMethod(base, @selector(setTransform:));
+  if (m == nullptr) return false;
   const std::string name = std::string("NvOwnedTransform_") + class_getName(base);
   Class sub = objc_getClass(name.c_str());
   if (sub == nil) {
     sub = objc_allocateClassPair(base, name.c_str(), 0);
     if (sub == nil) return false;
-    Method m = class_getInstanceMethod(base, @selector(setTransform:));
     class_addMethod(sub, @selector(setTransform:), reinterpret_cast<IMP>(owned_set_transform), method_getTypeEncoding(m));
     objc_registerClassPair(sub);
-    owned_classes()[sub] = method_getImplementation(m);
+  } else if (class_getSuperclass(sub) != base) {
+    return false;  // an unrelated class took the name
   }
+  os_unfair_lock_lock(&g_owned_lock);
+  owned_classes().try_emplace(sub, method_getImplementation(m));
+  os_unfair_lock_unlock(&g_owned_lock);
   object_setClass(layer, sub);
   return true;
 }
@@ -102,14 +112,17 @@ CATransform3D to_ca(const nv::host::Affine2D &m) {
 
 bool set_view_frame(NvPlatformView *view, CGRect frame) {
   if (view == nil || CGRectEqualToRect(untransformed_frame(view), frame)) return false;
-  CALayer *layer = view.layer;
-  const CATransform3D t = layer != nil ? layer.transform : CATransform3DIdentity;
-  const bool transformed = !CATransform3DIsIdentity(t);
-  // A frame assigned under a non-identity transform is scaled / rotated by it (UIKit) or
-  // re-derived by AppKit from the layer: place the layout box untransformed, then restore.
-  if (transformed) layer.transform = CATransform3DIdentity;
+#if TARGET_OS_OSX
+  // `NSView.frame` ignores the layer transform (the owned subclass re-applies the node's matrix
+  // when AppKit rewrites it from the new geometry).
   view.frame = frame;
-  if (transformed) layer.transform = t;
+#else
+  // A `UIView.frame` assigned under a non-identity transform is scaled / rotated by it: place
+  // the layout box through `center` + `bounds`, which the transform never distorts.
+  const CGPoint a = view.layer.anchorPoint;
+  view.bounds = CGRectMake(view.bounds.origin.x, view.bounds.origin.y, frame.size.width, frame.size.height);
+  view.center = CGPointMake(frame.origin.x + frame.size.width * a.x, frame.origin.y + frame.size.height * a.y);
+#endif
   return true;
 }
 

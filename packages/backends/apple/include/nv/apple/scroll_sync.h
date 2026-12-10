@@ -1,5 +1,6 @@
 #pragma once
 #import <nv/apple/scene_reconciler.h>
+#import <nv/apple/support.h>
 #include <nv/host/retained_tree.hpp>
 #include <algorithm>
 #include <cmath>
@@ -14,11 +15,14 @@ template <class Handle, class ContainerFn>
 inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, const Handle &h,
                                        const std::unordered_map<const void *, uint32_t> &ids, ContainerFn &&container_of) {
   if (h.kind != NodeKind::Scroll || ![adapter respondsToSelector:@selector(nvUpdateScrollView:contentSize:)]) return;
-  CGSize content = h.view.frame.size;
+  // Layout boxes, not transformed bounding boxes: an animating child transform (`nv.transform`)
+  // never resizes the scrollable content.
+  CGSize content = untransformed_frame(h.view).size;
   for (NvPlatformView *kv in container_of(h).subviews) {
     if (ids.count((__bridge const void *)kv) == 0u) continue;
-    content.width = std::max(content.width, CGRectGetMaxX(kv.frame));
-    content.height = std::max(content.height, CGRectGetMaxY(kv.frame));
+    const CGRect box = untransformed_frame(kv);
+    content.width = std::max(content.width, CGRectGetMaxX(box));
+    content.height = std::max(content.height, CGRectGetMaxY(box));
   }
   [adapter nvUpdateScrollView:h.view contentSize:content];
 }

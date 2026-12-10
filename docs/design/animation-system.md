@@ -1,6 +1,6 @@
 # Cross-Platform Animation, Layout Projection & Shared Element System
 
-**Status:** Pillars 1–4 shipped on the native runtime hooks, Skia, and the Web; live use on native C-ABI hosts is blocked by motion hook installation (see `docs/BACKLOG.md`, "Motion hooks on native C-ABI hosts")
+**Status:** Pillars 1–4 shipped on the native runtime hooks, Skia, and the Web. Native C-ABI hosts run the app's motion hooks (`NV_IFACE_TICK_HOOKS`) on their own frame loop: the Kitchen Sink animation card (spinner, pulse, `Presence` hide / show, tab pill, `Timeline` bars, spring puck) plays live on the iOS Simulator (UIKit) and, host-paced, in the macOS `motion_card` test; open items are in `docs/BACKLOG.md`.
 **Related Docs:** [docs/architecture.md](../architecture.md), [docs/design/composable-gestures.md](./composable-gestures.md), [docs/design/styling-system.md](./styling-system.md)
 **Inspirations & Contrast:** [software-mansion/react-native-reanimated](https://github.com/software-mansion/react-native-reanimated) (v4 CSS + SharedValues + Layout Animations), [motiondivision/motion](https://github.com/motiondivision/motion) (Projection Tree FLIP + Scale Correction + `AnimatePresence` + `MotionValue` + WAAPI hybrid)
 

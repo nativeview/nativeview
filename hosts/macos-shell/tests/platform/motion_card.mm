@@ -1,5 +1,6 @@
 // Kitchen-sink Motion section's animation card on real AppKit views: the app's motion hooks
-// (`NV_IFACE_TICK_HOOKS`) play on this host's frame loop. "Hide card" fades the `Presence` card
+// (`NV_IFACE_TICK_HOOKS`) play on this host's own frame loop (the wake callback and the
+// `CADisplayLink` it arms; nothing here calls `renderFrame`). "Hide card" fades the `Presence` card
 // out and unmounts its native view, "Show card" brings it back, the tab pill (an in-place shared
 // element) flies there on its layer transform, the `animate-spin` keyframes rotate the spinner's
 // layer, and "Play timeline" / "Spring puck" animate the bars' `scaleY` and the puck's
@@ -39,13 +40,41 @@ int g_failures = 0;
     }                                                                                      \
   } while (0)
 
-/// The host under test; `pump` renders a frame each step, standing in for the display link of
-/// a window on screen (this offscreen test window gets none).
+/// The host under test. With `g_host_paced`, frames come only from the host's own pacing (the
+/// runtime's wake callback and the display link it arms for `NV_TICK_DEMAND_NEXT_FRAME`), the
+/// path a live app runs; a host that is not woken, or stops its display link mid-animation,
+/// fails the checks below. Without display frames (asleep or headless), `pump` renders by hand.
 NvAppleComponentHost *g_host = nil;
+bool g_host_paced = false;
 
 void pump(NSTimeInterval secs) {
   [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:secs]];
-  [g_host renderFrame];
+  if (!g_host_paced) [g_host renderFrame];
+}
+
+}  // namespace
+
+@interface NvMotionFrameProbe : NSObject
+@property (nonatomic) int frames;
+- (void)onFrame:(id)sender;
+@end
+@implementation NvMotionFrameProbe
+- (void)onFrame:(id)sender { (void)sender; ++_frames; }
+@end
+
+namespace {
+
+/// Whether `view`'s window receives display frames (on screen, display awake).
+bool window_gets_display_frames(NSView *view) {
+  if (@available(macOS 14.0, *)) {
+    NvMotionFrameProbe *probe = [NvMotionFrameProbe new];
+    CADisplayLink *link = [view displayLinkWithTarget:probe selector:@selector(onFrame:)];
+    [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+    [link invalidate];
+    return probe.frames >= 3;
+  }
+  return false;
 }
 
 NSView *find_view(NSView *root, const std::function<bool(NSView *)> &pred) {
@@ -181,6 +210,11 @@ int main() {
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
     window.contentView = view;
+    // On screen, the host's own display link drives every frame below; an offscreen window (or
+    // a sleeping / headless display) gets no display frames, so `pump` renders by hand instead.
+    [window orderFrontRegardless];
+    g_host_paced = window_gets_display_frames(view);
+    std::printf("motion card: frames %s\n", g_host_paced ? "paced by the host's display link" : "rendered by hand (no display frames)");
     NSError *err = nil;
     CHECK([view loadNvDylibAtPath:@(dylib) surfaceId:1u error:&err]);
     CHECK([view applyPropsDictionary:@{@"section" : @"motion"}]);
