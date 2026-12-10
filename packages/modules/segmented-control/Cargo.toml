@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Native segmented control primitive (nv.segmented_control), SegmentedOptions resource, SegmentedControlEvent ABI, policy, and layout hook for Native View Engine."
 keywords = ["nativeview", "gui", "ui", "segmented-control", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+include = ["Cargo.toml", "README.md", "docs/**", "src/**", "tests/**", "benches/**"]
 
 [package.metadata.docs.rs]
 all-features = true

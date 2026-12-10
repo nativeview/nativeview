@@ -1,0 +1,309 @@
+---
+title: "Segmented Control (nativeview-segmented-control)"
+description: "Native segmented control primitive (nv.segmented_control): segments, controlled selection, RTL keyboard navigation, layout measurement, and cross-platform rendering."
+order: 0
+---
+
+# Segmented Control (`nativeview-segmented-control`)
+
+`nativeview-segmented-control` defines the native segmented control primitive (`nv.segmented_control`) for Native View Engine. It provides the `SegmentedControl` node table, the flat `SegmentedOptions` resource (`nv.res.segmented_options`), the `SegmentedControlEvent` ABI, shared light/dark geometry and color defaults (`policy`), RTL-aware keyboard and pointer navigation helpers, and an opt-in layout measure hook (`SegmentedControlMeasureHook`).
+
+## When to Use It
+
+- Use **Segmented Control** for 2–5 short, mutually exclusive options shown side-by-side (for example Day / Week / Month, List / Grid, or Light / Dark / System). Up to `MAX_SEGMENTS` (32) segments are supported, with up to `MAX_SEGMENT_STR_BYTES` (1024 UTF-8 bytes) per `value` or `label`.
+- Use **`nativeview-select`** (`NativeSelect`) when there are many options or long labels that belong in a dropdown or OS picker.
+- Use **`nativeview-toggle`** (`NativeSwitch`) for a single on/off boolean setting.
+
+In `view!` applications, mount `NativeSegmentedControl` from `nativeview-ui` for a reactive component that manages `SegmentedControl` rows and `SegmentedControlEvent::Change` callbacks. Use `nativeview-segmented-control` directly when writing to `NodeStore`, registering layout hooks, building host adapters, or writing headless tests.
+
+## Quickstart
+
+Add `nativeview-segmented-control` (with optional `layout` feature for `SegmentedControlMeasureHook`) and `nativeview-store` to `Cargo.toml`:
+
+```toml
+[dependencies]
+nativeview-segmented-control = { workspace = true, features = ["layout"] }
+nativeview-store = { workspace = true }
+```
+
+Create a `SegmentedControl` node, read its `SegmentedOptionsView` without heap allocations, and decode a `SegmentedControlEvent::Change` event:
+
+```rust
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
+use nativeview_segmented_control::{
+    SegmentOptionItem, SegmentedControl, SegmentedControlEventBufExt, SegmentedControlValue,
+    SegmentedOptions, read_segmented_options, segmented_control_event_index,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+
+fn main() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+
+    SegmentedControlValue {
+        options: Some(SegmentedOptions::new(vec![
+            SegmentOptionItem::new("day", "Day"),
+            SegmentOptionItem::new("week", "Week"),
+            SegmentOptionItem::new("month", "Month"),
+        ])),
+        selected_index: 1,
+        disabled: false,
+        label: "Calendar view".to_owned(),
+        tint: Some(Rgba::rgb(37, 99, 235)),
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store
+        .try_row::<SegmentedControl>(node)
+        .expect("segmented control row");
+    let opts = read_segmented_options(&store, row.options()).expect("options resource");
+    assert_eq!(opts.get(row.selected_index() as usize).unwrap().label, "Week");
+
+    // Simulate a host emitting a selection change to index 2 ("Month").
+    let mut batch = EventBatchBuf::new();
+    batch.push_segmented_control_change(SurfaceId::ROOT, node, TimestampUs(1), Some(2));
+    let validated = batch.as_validated();
+    let ev = validated.get(0).expect("change event");
+    assert_eq!(segmented_control_event_index(&ev), Some(Some(2)));
+}
+```
+
+## Recipes
+
+### Reactive `view!` Usage with `NativeSegmentedControl`
+
+In a `view!` component, bind a `LocalSignal<String>` to `NativeSegmentedControl` from `nativeview-ui`. `NativeSegmentedControl` writes the `SegmentedControl` table row, converts `ListOption` items into `SegmentedOptions`, and forwards `SegmentedControlEvent::Change` to `on_change`:
+
+```rust,ignore
+use nativeview_abi::ColorRgba;
+use nativeview_reactive::LocalSignal;
+use nativeview_ui::{ListOption, NativeSegmentedControl};
+use nativeview_view::{View, component, view};
+
+#[component]
+fn CalendarRangeBar() -> impl View {
+    let range = LocalSignal::new("week".to_owned());
+
+    view! {
+        NativeSegmentedControl(
+            options: vec![
+                ListOption::new("day", "Day"),
+                ListOption::new("week", "Week"),
+                ListOption::new("month", "Month"),
+            ],
+            value: move || Some(range.get()),
+            accessibility_label: "Calendar range",
+            tint: ColorRgba::rgb(0x25, 0x63, 0xEB),
+            on_change: move |next| range.set(next),
+        )
+    }
+}
+```
+
+### Disabled Segments, Unselected State, and Validation
+
+Individual segments can be disabled with `SegmentOptionItem::disabled(true)`, and the entire control can be disabled with `SegmentedControlValue::disabled = true`. Pass `selected_index: -1` (the table default) when no segment is selected.
+
+```rust
+use nativeview_segmented_control::{
+    MAX_SEGMENTS, SegmentOptionItem, SegmentedControl, SegmentedControlValue, SegmentedOptions,
+    read_segmented_options,
+};
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+
+fn main() {
+    let options = SegmentedOptions::new(vec![
+        SegmentOptionItem::new("free", "Free"),
+        SegmentOptionItem::new("pro", "Pro").disabled(true),
+        SegmentOptionItem::new("team", "Team"),
+    ]);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    SegmentedControlValue {
+        options: Some(options),
+        selected_index: -1, // unselected
+        disabled: false,
+        label: "Plan tier".to_owned(),
+        tint: None,
+    }
+    .write(&mut tx, node);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let row = store.try_row::<SegmentedControl>(node).expect("row");
+    assert_eq!(row.selected_index(), -1);
+
+    let view = read_segmented_options(&store, row.options()).expect("options");
+    assert_eq!(view.len(), 3);
+    assert_eq!(view.disabled_mask(), 1u32 << 1);
+    assert!(view.get(1).expect("pro").disabled);
+
+    // Lists exceeding MAX_SEGMENTS (32) fail FlatResource::write_words without partial writes.
+    let over_limit = SegmentedOptions::new(
+        (0..=MAX_SEGMENTS)
+            .map(|i| SegmentOptionItem::new(format!("k{i}"), format!("Item {i}")))
+            .collect(),
+    );
+    let mut words = Vec::new();
+    assert!(!over_limit.write_words(&mut words));
+    assert!(words.is_empty());
+}
+```
+
+### RTL-Aware Keyboard Navigation and Pointer Hit-Testing
+
+Use `resolve_segment_nav_key` for WAI-ARIA radiogroup keyboard navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`) that wraps around and skips disabled segments, and `segment_index_from_norm` to map a normalized `[0.0, 1.0]` horizontal coordinate to a segment index in both LTR and RTL layouts:
+
+```rust
+use nativeview_segmented_control::{resolve_segment_nav_key, segment_index_from_norm};
+
+fn main() {
+    let disabled_mask = 1u32 << 1; // segment 1 disabled
+
+    // LTR: ArrowRight from 0 skips disabled 1 and lands on 2; ArrowRight from 2 wraps to 0.
+    assert_eq!(resolve_segment_nav_key("ArrowRight", Some(0), disabled_mask, 3, false), Some(2));
+    assert_eq!(resolve_segment_nav_key("ArrowRight", Some(2), disabled_mask, 3, false), Some(0));
+    assert_eq!(resolve_segment_nav_key("Home", Some(2), 1u32 << 0, 3, false), Some(1));
+    assert_eq!(resolve_segment_nav_key("End", Some(0), 1u32 << 2, 3, false), Some(1));
+
+    // RTL: ArrowLeft moves forward through logical indices.
+    assert_eq!(resolve_segment_nav_key("ArrowLeft", Some(0), disabled_mask, 3, true), Some(2));
+
+    // Normalized pointer hit-testing (LTR vs. RTL).
+    assert_eq!(segment_index_from_norm(0.1, 3, false), Some(0));
+    assert_eq!(segment_index_from_norm(0.1, 3, true), Some(2));
+    assert_eq!(segment_index_from_norm(f32::NAN, 3, false), None);
+}
+```
+
+### Intrinsic Layout Sizing (`feature = "layout"`)
+
+Register `SegmentedControlMeasureHook` on `LaidOutScene` so standalone `SegmentedControl` nodes compute equal-width segment sizing from `policy::SEGMENTED_CONTROL_POLICY` and measured label widths without heap allocations:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_engine::Viewport;
+use nativeview_layout::LaidOutScene;
+use nativeview_segmented_control::{
+    SegmentOptionItem, SegmentedControl, SegmentedControlMeasureHook, SegmentedControlValue,
+    SegmentedOptions,
+    policy::{
+        segmented_control_default_height, segmented_control_inner_inset,
+        segmented_control_min_segment_width,
+    },
+};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable};
+use nativeview_tables::tables::{AlignItems, Layout, register_core_tables};
+
+fn main() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(480.0))
+            .height(Length::points(200.0))
+            .align_items(AlignItems::FlexStart);
+        SegmentedControlValue {
+            options: Some(SegmentedOptions::new(vec![
+                SegmentOptionItem::new("day", "Day"),
+                SegmentOptionItem::new("week", "Week"),
+                SegmentOptionItem::new("month", "Month"),
+            ])),
+            selected_index: 0,
+            disabled: false,
+            label: "Period".to_owned(),
+            tint: None,
+        }
+        .write(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(Viewport {
+        width: 480.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    scene.register_measure_hook(
+        SegmentedControl::slot(),
+        Arc::new(SegmentedControlMeasureHook),
+    );
+    scene.commit_frame(&store, &changes);
+
+    let rect = scene.layout_of(node).expect("measured segmented control");
+    let min_width = 3.0 * segmented_control_min_segment_width()
+        + 2.0 * segmented_control_inner_inset();
+    assert!(rect.width >= min_width - 0.01);
+    assert!((rect.height - segmented_control_default_height()).abs() < 0.01);
+}
+```
+
+### Standalone vs. Composite Nodes
+
+- **Standalone nodes** (no visible children, ignoring `Display::None` children): hosts render the native segmented control and `SegmentedControlMeasureHook` supplies intrinsic dimensions.
+- **Composite nodes** (nodes with one or more visible children): hosts defer rendering to those children and sync only ARIA/accessibility attributes, and `SegmentedControlMeasureHook` returns `None` so standard child layout applies.
+
+### Default Geometry and Theme Colors (`policy`)
+
+All platform adapters share a single set of default metrics and light/dark RGBA colors generated from `policy::SEGMENTED_CONTROL_POLICY`:
+
+| Constant / Helper | Default Value |
+| :--- | :--- |
+| `segmented_control_default_height()` | `32.0` logical px |
+| `segmented_control_min_segment_width()` | `64.0` logical px |
+| `segmented_control_segment_padding_x()` | `12.0` logical px |
+| `segmented_control_outer_radius()` | `8.0` logical px |
+| `segmented_control_pill_radius()` | `6.0` logical px |
+| `segmented_control_inner_inset()` | `2.0` logical px |
+| `segmented_control_disabled_alpha()` | `0.5` (`50%`) |
+| `segmented_control_track_color(dark)` | Light `#E2E8F0` / Dark `#1E293B` |
+| `segmented_control_pill_color(dark)` | Light `#FFFFFF` / Dark `#334155` |
+| `segmented_control_border_color(dark)` | Light `#CBD5E1` / Dark `#475569` |
+| `segmented_control_text_color(dark)` | Light `#0F172A` / Dark `#F8FAFC` |
+| `segmented_control_accent_color(dark)` | Light `#2563EB` / Dark `#3B82F6` |
+
+## Supported Platforms
+
+| Platform / Host | Implementation | Notes |
+| :--- | :--- | :--- |
+| **Web (DOM & SSR)** (`nativeview-segmented-control-web`) | `<div role="radiogroup">` with `<button role="radio">` children | Roving `tabindex`, `@layer nv-base` light/dark CSS, in-place `wasm32` DOM patching with focus preservation, pointer click and RTL keyboard navigation |
+| **Skia** (`nativeview-segmented-control-skia`) | `SegmentedControlSkiaSystem` (`SkiaTableSystem`) | Rounded track, active pill with contrasting label color over `tint`, dividers, plus `hit_test_segment`, `dispatch_pointer_click`, and `dispatch_key_down` |
+| **macOS (AppKit / SwiftUI)** (`apple/`, `swiftui/`) | `NSSegmentedControl` (`NvMacSegmentedControl` / `NvAppleSegmentedRepresentable`) | Equal-width distribution, per-segment `setEnabled(_:forSegment:)`, RTL layout direction, controlled snapback |
+| **iOS / tvOS / visionOS (UIKit / SwiftUI)** (`apple/`, `swiftui/`) | `UISegmentedControl` (`NvAppleSegmentedRepresentable` / ObjC++ plugin) | Per-segment `setEnabled(_:forSegmentAt:)`, `selectedSegmentTintColor`, controlled snapback |
+| **Android (Views)** (`android/`) | `NvSegmentedControlAndroidComponent` (`LinearLayout` + `Button`s) | Zero-AndroidX; `GradientDrawable` track/pill styling, per-segment disabled state, radio accessibility semantics |
+| **Android (Jetpack Compose)** (`compose/`) | `NvSegmentedControlComposeComponent` (`SingleChoiceSegmentedButtonRow` + `SegmentedButton`) | Material 3 segmented row with RTL layout direction, `tint`, and accessibility semantics |
+| **Windows (Win32 & Direct2D)** (`windows/`) | `NvSegmentedControlWin32` child `HWND` + Direct2D/DirectWrite `PaintComponent` | Pointer hit-testing, RTL keyboard navigation (`Left`/`Right`/`Home`/`End`/`Space`/`Enter`), DPI font scaling |
+| **Linux (GTK4)** (`gtk/`) | `.linked` horizontal `GtkBox` of `GtkToggleButton`s | Per-segment sensitivity, `tint` CSS, and `GtkFixed` child-deferral container |
+| **Qt (Widgets & Quick)** (`qt/`) | `QHBoxLayout` + `QButtonGroup` + `QPushButton`s (Widgets) / `QQuickPaintedItem` (Quick) | Light/dark policy styling, `tint`, keyboard navigation, child-deferral container |
+| **Flutter & Dart** (`flutter/`, `dart/`) | Material `SegmentedButton` overlay (`emptySelectionAllowed: true`, `multiSelectionEnabled: false`) | Light/dark `color_scheme` styling, `tint`, disabled segments, child deferral |
+| **Headless / Unit Tests** | Pure Rust (`NodeStore` + `EventBatchBuf` + `LaidOutScene`) | Zero OS or GPU dependencies; runs on any Rust target |
+
+<Callout kind="info" title="Controlled Selection and Main-Thread Rules">
+All native hosts treat `SegmentedControl` as a controlled widget: user clicks or key presses emit `SegmentedControlEvent::Change` and snap the native control back to the committed `selected_index` until your Rust state commits the new index. Native UI host components (AppKit, UIKit, Win32, GTK4, Qt, Android Views, Compose, Flutter, and Web DOM) must be synchronized on their platform's UI/main thread; pure-Rust `NodeStore` and `LaidOutScene` operations can run headlessly on any test thread.
+</Callout>
+
+## Testing and Troubleshooting
+
+### Headless Testing
+
+Drive `SegmentedControl` state and events in `cargo test` using `NodeStore`, `EventBatchBuf::push_segmented_control_change`, `segmented_control_event_index`, and (with `feature = "layout"`) `LaidOutScene` + `SegmentedControlMeasureHook`. Steady-state row reads, `SegmentedOptionsView` iteration/lookups, and `SegmentedControlMeasureHook::measure` perform zero heap allocations.
+
+### Common Issues
+
+- **Selection snaps back immediately after clicking a segment:** Hosts do not mutate `selected_index` locally. Handle `SegmentedControlEvent::Change` (or `on_change` on `NativeSegmentedControl`) and commit the updated `selected_index` back to the `NodeStore`.
+- **`SegmentedOptions::write_words` returns `false`:** The list has more than `MAX_SEGMENTS` (32) items, or a `value`/`label` exceeds `MAX_SEGMENT_STR_BYTES` (1024 UTF-8 bytes).
+- **Unselected event index looks like `u32::MAX`:** Event payloads encode `None` as `SEGMENT_NONE` (`u32::MAX`), whereas the table's `selected_index` field uses `< 0` (default `-1`). Always decode event payloads with `segmented_control_event_index` or `decode_segment_index`.
+- **Control collapses to zero size in `LaidOutScene`:** Enable `features = ["layout"]` on `nativeview-segmented-control` and register `SegmentedControlMeasureHook` on your `LaidOutScene` before committing frames.
+- **Native segmented control does not render when children are attached:** Any visible child (not `Display::None`) switches the node into composite mode so custom child layouts take over.
