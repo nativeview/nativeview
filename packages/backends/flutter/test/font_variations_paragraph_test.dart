@@ -34,12 +34,12 @@ void main() {
       const NvRunKey rOverride = ('Bold ', 0xFF000000, 0, 16.0, 400, false, null, 0.0, 0.0, 0, 0, false, 20, 1);
       const NvRunKey rReset = ('Plain', 0xFF000000, 0, 16.0, 400, false, null, 0.0, 0.0, 0, 0, false, 0, 0);
 
-      expect(rInherit.toSpan(res).style?.fontVariations, const [FontVariation('wght', 300.0)]);
+      expect(rInherit.toSpan(nvDecodeFontVariations(rInherit.$13, res)).style?.fontVariations, const [FontVariation('wght', 300.0)]);
       expect(
-        rOverride.toSpan(res).style?.fontVariations,
+        rOverride.toSpan(nvDecodeFontVariations(rOverride.$13, res)).style?.fontVariations,
         const [FontVariation('wdth', 125.0), FontVariation('wght', 800.0)],
       );
-      expect(rReset.toSpan(res).style?.fontVariations, isNull, reason: 'explicit 0 resets inline span to normal');
+      expect(rReset.toSpan(nvDecodeFontVariations(rReset.$13, res)).style?.fontVariations, isNull, reason: 'explicit 0 resets inline span to normal');
     });
 
     test('NvScenePainter paints multi-run paragraph with per-run variations and switches resource IDs at version 1', () {

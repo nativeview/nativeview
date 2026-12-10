@@ -1,6 +1,8 @@
 /// Decoded compiled-paragraph descriptors (`NvParagraphSpan`, `NvTextRun`) for [SceneReader].
 library;
 
+import 'dart:typed_data';
+
 /// `NvTextRun.run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role.
 const int textRunFlagInteractive = 1 << 1;
 
@@ -79,7 +81,37 @@ final class TextRun {
     required this.verticalAlign,
     required this.runFlags,
     this.fontVariations = 0,
+    this.fontVarOff = 0,
+    this.fontVarLen = 0,
   });
+
+  /// Decodes the 14-word `NvTextRun` at word [b] of [w] ([f] aliases the same words as `f32`).
+  factory TextRun.decode(Uint32List w, Float32List f, int b) {
+    final w10 = w[b + 10];
+    final w11 = w[b + 11];
+    final w13 = w[b + 13];
+    return TextRun(
+      textOff: w[b],
+      textLen: w[b + 1],
+      nodeId: w[b + 2],
+      color: w[b + 3],
+      background: w[b + 4],
+      fontSize: f[b + 5],
+      letterSpacing: f[b + 6],
+      lineHeight: f[b + 7],
+      fontFamilyOff: w[b + 8],
+      fontFamilyLen: w[b + 9],
+      fontWeight: w10 & 0xFFFF,
+      lineHeightUnit: (w10 >>> 16) & 0xFF,
+      fontStyle: (w10 >>> 24) & 0xFF,
+      textDecoration: w11 & 0xFF,
+      verticalAlign: (w11 >>> 8) & 0xFF,
+      runFlags: (w11 >>> 16) & 0xFF,
+      fontVariations: w[b + 12],
+      fontVarOff: w13 & 0xFFFF,
+      fontVarLen: w13 >>> 16,
+    );
+  }
 
   final int textOff;
   final int textLen;
@@ -98,4 +130,10 @@ final class TextRun {
   final int verticalAlign;
   final int runFlags;
   final int fontVariations;
+
+  /// Start index of this run's axes in a measured paragraph's `variations` (`NvTextParagraphView`).
+  final int fontVarOff;
+
+  /// Number of this run's `NvFontVariationAxis` entries.
+  final int fontVarLen;
 }

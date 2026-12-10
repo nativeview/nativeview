@@ -6,6 +6,7 @@ library;
 
 export 'src/codec/bin.dart';
 export 'src/scene/close_key_press.dart';
+export 'src/scene/font_family.dart';
 export 'src/scene/font_variations.dart';
 export 'src/scene/resources.dart';
 export 'src/runtime/direct_hybrid.dart';
@@ -19,6 +20,7 @@ export 'src/codec/key64.dart' show Key64, read32LE, write32LE;
 export 'src/scene/leaf_measure.dart';
 export 'src/scene/overlay_focus_restore.dart';
 export 'src/scene/overlay_slab.dart' show OverlayPressKind;
+export 'src/scene/paragraph_measure.dart';
 export 'src/scene/press_focus.dart';
 export 'src/scene/reader.dart';
 export 'src/scene/table_reader.dart';

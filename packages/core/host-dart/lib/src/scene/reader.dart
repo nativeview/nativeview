@@ -373,28 +373,7 @@ final class SceneReader {
     if (runIndex < 0 || runIndex >= paragraphRunCount) {
       throw RangeError('run $runIndex outside $paragraphRunCount');
     }
-    final b = runIndex * textRunWords;
-    final w10 = _paragraphRuns[b + 10];
-    final w11 = _paragraphRuns[b + 11];
-    return TextRun(
-      textOff: _paragraphRuns[b],
-      textLen: _paragraphRuns[b + 1],
-      nodeId: _paragraphRuns[b + 2],
-      color: _paragraphRuns[b + 3],
-      background: _paragraphRuns[b + 4],
-      fontSize: _paragraphRunsF[b + 5],
-      letterSpacing: _paragraphRunsF[b + 6],
-      lineHeight: _paragraphRunsF[b + 7],
-      fontFamilyOff: _paragraphRuns[b + 8],
-      fontFamilyLen: _paragraphRuns[b + 9],
-      fontWeight: w10 & 0xFFFF,
-      lineHeightUnit: (w10 >>> 16) & 0xFF,
-      fontStyle: (w10 >>> 24) & 0xFF,
-      textDecoration: w11 & 0xFF,
-      verticalAlign: (w11 >>> 8) & 0xFF,
-      runFlags: (w11 >>> 16) & 0xFF,
-      fontVariations: _paragraphRuns[b + 12],
-    );
+    return TextRun.decode(_paragraphRuns, _paragraphRunsF, runIndex * textRunWords);
   }
 
   /// Styled runs of paragraph [slot].

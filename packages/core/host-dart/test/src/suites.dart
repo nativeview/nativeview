@@ -12,6 +12,7 @@ import 'overlay_focus_restore_suite.dart';
 import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'table_scene_suite.dart';
+import 'text_suite.dart';
 import 'xxh64_suite.dart';
 
 /// Runs every suite; identical on the Dart VM and when compiled to JavaScript.
@@ -29,6 +30,7 @@ Check runAll() {
   runCloseKeyPress(c);
   runClipGeometry(c);
   runLeafMeasure(c);
+  runText(c);
   runCoreResources(c);
   runDirectBatch(c);
   return c;

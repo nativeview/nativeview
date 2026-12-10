@@ -13,6 +13,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
 import 'canvas_focus.dart';
+import 'scene_text_measure.dart';
 import 'scene_tree.dart';
 import 'scroll_paging.dart';
 import 'table_overlay.dart';
@@ -32,6 +33,7 @@ class NvCanvasController extends ChangeNotifier {
   }) {
     _leafMeasurerState[this] = <Key64, NvTableOverlay<NvOverlayNodeSnapshot>>{};
     session.setWakeListener(scheduleTick);
+    session.setParagraphMeasurer(_paragraphs.measure, hitTest: _paragraphs.hitTest);
     NvScrollPagingCoordinator.attach(this, _scrollPaging);
     if (overlays != null) syncOverlayLeafMeasurers(overlays);
   }
@@ -64,6 +66,8 @@ class NvCanvasController extends ChangeNotifier {
   }
 
   final RuntimeSession session;
+  late final NvFlutterParagraphMeasurer _paragraphs =
+      NvFlutterParagraphMeasurer(defaultFontFamily: defaultFontFamily, devicePixelRatio: () => _scale);
 
   /// Font family for text without an explicit `Typography.font_family`.
   final String? defaultFontFamily;
@@ -632,7 +636,7 @@ class NvCanvasController extends ChangeNotifier {
     }
     _tickScheduled = false; _scrollPaging.reset(); _cancelDeferredTick();
     _leafMeasurerState[this]?.clear();
-    session.dispose(); _closeRequestTarget.dispose(); _focusedNode.dispose();
+    session.dispose(); _paragraphs.trim(); _closeRequestTarget.dispose(); _focusedNode.dispose();
     super.dispose();
   }
 }

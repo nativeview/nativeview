@@ -1,24 +1,70 @@
-/// Internal text/paragraph layout cache keys for [NvScenePainter].
+/// Text/paragraph layout keys and the one `TextPainter` construction shared by
+/// [NvScenePainter] (paint) and the runtime paragraph measurer (layout), so a line the runtime laid
+/// out as fitting paints on one line.
 library;
 
 import 'package:flutter/painting.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
-import 'scene_tree.dart' show NvSceneResources;
 
 typedef NvRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool, int, int);
+
+/// Wrap width of text painted in a box [boxWidth] wide at [devicePixelRatio]: layout rounds box
+/// edges to the physical pixel grid, so a text box can be up to one device pixel narrower than the
+/// width the runtime measured for its content, and that pixel of slack keeps a line measured as
+/// fitting on one line.
+double nvWrapWidth(double boxWidth, double devicePixelRatio) {
+  final slack = devicePixelRatio.isFinite && devicePixelRatio > 0 ? 1.0 / devicePixelRatio : 1.0;
+  return boxWidth.isFinite ? (boxWidth + slack).clamp(0.0, double.infinity) : double.infinity;
+}
+
+/// Run key of [run] showing [text] in [family] (empty: [fallbackFamily]); an unset font size falls
+/// back to [fallbackSize]. [fvVersion] identifies the run's font-variation axes for caching.
+NvRunKey nvRunKey(String text, TextRun run, String family,
+        {required double fallbackSize, required String? fallbackFamily, required int fvVersion}) =>
+    (
+      text, run.color, run.background,
+      run.fontSize.isFinite && run.fontSize > 0 ? run.fontSize : fallbackSize,
+      run.fontWeight, run.fontStyle != NvFontStyle.normal,
+      family.isEmpty ? fallbackFamily : family,
+      run.letterSpacing.isFinite ? run.letterSpacing : 0.0,
+      run.lineHeight.isFinite ? run.lineHeight : 0.0,
+      run.lineHeightUnit, run.textDecoration, (run.runFlags & textRunFlagHidden) != 0,
+      run.fontVariations, fvVersion,
+    );
+
+/// Unlaid-out painter of [runs] ([variations] holds each run's decoded axes), wrapping with
+/// [align] / [textDirection] and ellipsizing after [maxLines] (`null` / `0` = unlimited).
+TextPainter nvParagraphPainter(
+  List<NvRunKey> runs,
+  List<List<FontVariation>?> variations, {
+  required TextAlign align,
+  required TextDirection textDirection,
+  required int? maxLines,
+  TextWidthBasis widthBasis = TextWidthBasis.parent,
+}) =>
+    TextPainter(
+      text: TextSpan(children: [for (var i = 0; i < runs.length; i++) runs[i].toSpan(variations[i])]),
+      textAlign: align,
+      textDirection: textDirection,
+      maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
+      ellipsis: maxLines == null || maxLines == 0 ? null : '…',
+      textWidthBasis: widthBasis,
+    );
 
 typedef NvTextKey = (String, NvTextStyle, double, int?, int?, int);
 
 extension NvRunKeySpan on NvRunKey {
-  TextSpan toSpan(NvSceneResources? resources) {
-    final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden, fvResId, _) = this;
+  /// This run as a [TextSpan] with its decoded font-variation axes [fontVariations].
+  TextSpan toSpan(List<FontVariation>? fontVariations) {
+    final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden, _, _) = this;
     final lhPts = switch (lhUnit) {
       lineHeightPoints when lh > 0 => lh,
       lineHeightPercent when lh > 0 => size * lh / 100.0,
       _ => null,
     };
+    final (fontFamily, fontFamilyFallback) = nvFlutterFontFamilies(family);
     return TextSpan(
       text: text,
       style: TextStyle(
@@ -27,8 +73,9 @@ extension NvRunKeySpan on NvRunKey {
         fontSize: size,
         fontWeight: FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-        fontFamily: family,
-        fontVariations: nvDecodeFontVariations(fvResId, resources),
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontVariations: fontVariations,
         letterSpacing: letter != 0.0 ? letter : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
         decoration: TextDecoration.combine([

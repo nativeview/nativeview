@@ -17,6 +17,7 @@ import '../generated/nv_runtime_abi.generated.dart' as abi show NvLeafMeasureInp
 import '../ffi/hybrid.dart' show HybridArena, checkedNativeBytes, nvSurfaceToken;
 import '../codec/key64.dart';
 import '../scene/leaf_measure.dart';
+import '../scene/paragraph_measure.dart';
 import '../ffi/native_heap.dart';
 import 'api.dart';
 import '../scene/reader.dart';
@@ -28,6 +29,7 @@ export '../ffi/scene_view.dart' show readScene;
 
 part 'ingress.dart';
 part '../ffi/leaf_measurer.dart';
+part '../ffi/paragraph_measurer.dart';
 
 final class RuntimeSession {
   /// Creates a surface; throws [RuntimeException] when `create` returns NULL.
@@ -66,6 +68,8 @@ final class RuntimeSession {
   ffi.NativeCallable<NvRuntimeIntrinsicSizeInvalidatedNative>? _intrinsicSize;
   final Map<Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>> _leafMeasurers =
       <Key64, ffi.NativeCallable<NvRuntimeMeasureLeafNative>>{};
+  ffi.NativeCallable<NvRuntimeMeasureParagraphNative>? _paragraphMeasure;
+  ffi.NativeCallable<NvRuntimeHitTestParagraphNative>? _paragraphHitTest;
   ffi.DynamicLibrary? _appLibrary;
 
   // One zeroed scratch block holds every fixed-size out-parameter / argument record (8-byte
@@ -622,9 +626,13 @@ final class RuntimeSession {
       api.setIntrinsicSizeInvalidatedCallback(_handle, ffi.nullptr, ffi.nullptr);
     }
     clearAllLeafMeasurers();
+    if (_paragraphMeasure != null) {
+      api.setParagraphMeasurer(_handle, ffi.nullptr, ffi.nullptr, ffi.nullptr);
+    }
     api.setHostCallbacks(_handle, ffi.nullptr);
     api.destroy(_handle);
     _handle = ffi.nullptr;
+    _closeParagraphMeasurer();
     _wake?.close();
     _wake = null;
     _intrinsicSize?.close();

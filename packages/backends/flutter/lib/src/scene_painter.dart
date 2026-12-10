@@ -572,18 +572,9 @@ final class NvScenePainter {
       if (runText.isEmpty) {
         continue;
       }
-      final family = s.runFontFamily(r);
-      final fvRes = r.fontVariations;
-      runKeys.add((
-        runText, r.color, r.background,
-        r.fontSize.isFinite && r.fontSize > 0 ? r.fontSize : style.fontSize,
-        r.fontWeight, r.fontStyle != NvFontStyle.normal,
-        family.isEmpty ? style.fontFamily : family,
-        r.letterSpacing.isFinite ? r.letterSpacing : 0.0,
-        r.lineHeight.isFinite ? r.lineHeight : 0.0,
-        r.lineHeightUnit, r.textDecoration, (r.runFlags & textRunFlagHidden) != 0,
-        fvRes, nvFontVariationsVersion(fvRes, _resources),
-      ));
+      runKeys.add(nvRunKey(runText, r, s.runFontFamily(r),
+          fallbackSize: style.fontSize, fallbackFamily: style.fontFamily,
+          fvVersion: nvFontVariationsVersion(r.fontVariations, _resources)));
     }
     if (runKeys.isEmpty) {
       return;
@@ -592,19 +583,19 @@ final class NvScenePainter {
     final fvVer = nvFontVariationsVersion(style.fontVariations, _resources);
     final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, style.fontVariations, fvVer);
     _usedParagraphs.add(key);
-    final painter = _paragraphs[key] ??= TextPainter(
-      text: TextSpan(children: [for (final rk in runKeys) rk.toSpan(_resources)]),
-      textAlign: align,
+    final painter = _paragraphs[key] ??= nvParagraphPainter(
+      runKeys,
+      [for (final rk in runKeys) nvDecodeFontVariations(rk.$13, _resources)],
+      align: align,
       textDirection: dir,
-      maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
-      ellipsis: maxLines == null || maxLines == 0 ? null : '…',
-    )..layout(maxWidth: math.max(0.0, rect.width + 0.5));
+      maxLines: maxLines,
+    )..layout(maxWidth: _wrapWidth(rect.width));
     painter.paint(_canvas, rect.topLeft);
   }
 
+  double _wrapWidth(double boxWidth) => nvWrapWidth(boxWidth, _ctx.devicePixelRatio);
+
   TextPainter _layout(String text, NvTextStyle style, double width, int? maxLines, {int? colorOverride}) {
-    // Runtime text measurement and Flutter shaping can differ by sub-pixel amounts: half a point of
-    // slack keeps a line the runtime measured as fitting from wrapping here.
     final key = (text, style, width, maxLines, colorOverride, nvFontVariationsVersion(style.fontVariations, _resources));
     _usedText.add(key);
     return _text[key] ??= TextPainter(
@@ -613,7 +604,7 @@ final class NvScenePainter {
       textDirection: TextDirection.ltr,
       maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
       ellipsis: maxLines == null || maxLines == 0 ? null : '…',
-    )..layout(maxWidth: math.max(0.0, width + 0.5));
+    )..layout(maxWidth: _wrapWidth(width));
   }
 
   /// Forwards OS memory pressure to registered table painters and clears text caches on

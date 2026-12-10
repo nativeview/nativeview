@@ -4,6 +4,7 @@
 /// parent's value flows down, whatever the row's default bits hold.
 library;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/painting.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
@@ -20,6 +21,40 @@ List<FontVariation>? nvDecodeFontVariations(int resourceId, NvSceneResources? re
   final view = bytes == null ? null : NvFontVariationsView.tryDecode(bytes);
   if (view == null || view.isEmpty) return null;
   return List<FontVariation>.generate(view.length, (i) => FontVariation(view.tag(i), view.value(i)), growable: false);
+}
+
+final Map<String, (String?, List<String>?)> _fontFamilies = <String, (String?, List<String>?)>{};
+
+/// Flutter `(fontFamily, fontFamilyFallback)` of the CSS `font-family` list [css]
+/// ([nvSplitFontFamilies]): names in authored order, so the first installed one shapes the text.
+/// A generic keyword ends the list (it always resolves) and maps to the platform's family
+/// (`monospace` is Menlo on Apple, Consolas on Windows, the `monospace` alias elsewhere);
+/// `sans-serif` / `system-ui` / `fantasy` mean Flutter's default UI font.
+(String?, List<String>?) nvFlutterFontFamilies(String? css) {
+  if (css == null || css.isEmpty) return (null, null);
+  final cached = _fontFamilies[css];
+  if (cached != null) return cached;
+  final apple = defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS;
+  final windows = defaultTargetPlatform == TargetPlatform.windows;
+  final names = <String>[];
+  for (final (name, quoted) in nvSplitFontFamilies(css)) {
+    final generic = quoted ? NvGenericFontFamily.none : nvGenericFontFamily(name);
+    if (generic == NvGenericFontFamily.none) {
+      names.add(name);
+      continue;
+    }
+    final mapped = switch (generic) {
+      NvGenericFontFamily.monospace => apple ? 'Menlo' : (windows ? 'Consolas' : 'monospace'),
+      NvGenericFontFamily.serif => apple || windows ? 'Times New Roman' : 'serif',
+      NvGenericFontFamily.cursive => apple ? 'Snell Roundhand' : (windows ? 'Comic Sans MS' : 'cursive'),
+      _ => null,
+    };
+    if (mapped != null) names.add(mapped);
+    break;
+  }
+  final resolved = names.isEmpty ? (null, null) : (names.first, names.length > 1 ? names.sublist(1) : null);
+  if (_fontFamilies.length >= 256) _fontFamilies.clear();
+  return _fontFamilies[css] = resolved;
 }
 
 /// Opaque black: the default text color of every backend.
@@ -163,21 +198,25 @@ final class NvTextStyle {
       };
 
   /// Flutter text style (optionally with [colorOverride] and [resources] for variable-font axes).
-  TextStyle toTextStyle({int? colorOverride, NvSceneResources? resources}) => TextStyle(
-        color: nvColor(colorOverride ?? color),
-        fontSize: fontSize,
-        fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
-        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-        fontFamily: fontFamily,
-        fontVariations: nvDecodeFontVariations(fontVariations, resources),
-        letterSpacing: letterSpacing,
-        height: lineHeight != null && fontSize > 0 ? lineHeight! / fontSize : null,
-        decoration: TextDecoration.combine([
-          if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
-          if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
-          if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
-        ]),
-      );
+  TextStyle toTextStyle({int? colorOverride, NvSceneResources? resources}) {
+    final (family, fallback) = nvFlutterFontFamilies(fontFamily);
+    return TextStyle(
+      color: nvColor(colorOverride ?? color),
+      fontSize: fontSize,
+      fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
+      fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+      fontFamily: family,
+      fontFamilyFallback: fallback,
+      fontVariations: nvDecodeFontVariations(fontVariations, resources),
+      letterSpacing: letterSpacing,
+      height: lineHeight != null && fontSize > 0 ? lineHeight! / fontSize : null,
+      decoration: TextDecoration.combine([
+        if (decoration & NvTextDecoration.underline != 0) TextDecoration.underline,
+        if (decoration & NvTextDecoration.overline != 0) TextDecoration.overline,
+        if (decoration & NvTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
+      ]),
+    );
+  }
 
   @override
   bool operator ==(Object other) =>

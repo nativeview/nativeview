@@ -5,20 +5,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nativeview_button_dart/nativeview_button_dart.dart';
-import 'package:nativeview_checkbox_dart/nativeview_checkbox_dart.dart';
-import 'package:nativeview_color_picker_dart/nativeview_color_picker_dart.dart';
-import 'package:nativeview_date_picker_dart/nativeview_date_picker_dart.dart';
-import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
-import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
-import 'package:nativeview_segmented_control_dart/nativeview_segmented_control_dart.dart';
-import 'package:nativeview_select_dart/nativeview_select_dart.dart';
-import 'package:nativeview_slider_dart/nativeview_slider_dart.dart';
 import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
-import 'package:nativeview_stepper_dart/nativeview_stepper_dart.dart';
-import 'package:nativeview_time_picker_dart/nativeview_time_picker_dart.dart';
-import 'package:nativeview_toggle_dart/nativeview_toggle_dart.dart';
 
 String? _findLib(String env, String stem) {
   final fromEnv = Platform.environment[env];
@@ -287,7 +275,6 @@ void main() {
         var standaloneCount = 0;
         for (var r = 0; r < tbl!.rowCount; r++) {
           final owner = tbl.owner(r);
-          if (owner == null) continue;
           final idx = t.s.indexOf(owner);
           if (idx < 0 || !t.s.isLive(idx)) continue;
           var hasVisualKid = false;
@@ -338,8 +325,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
 
-    // Scroll Forms content container down to bring Native OS Controls into view.
-    final (scroller, targetY) = c.withTree((t) {
+    // The Forms content scroller (the container with the most overflow).
+    final scroller = c.withTree((t) {
       var scrollId = 0;
       var bestOverflow = 50.0;
       for (var i = 1; i < t.s.nodeCapacity; i++) {
@@ -350,50 +337,48 @@ void main() {
           scrollId = t.s.nodeId(i);
         }
       }
-      var y = 0.0;
-      final btnTbl = t.s.findTable(ButtonTable.key);
-      if (btnTbl != null) {
-        for (var r = 0; r < btnTbl.rowCount; r++) {
-          final owner = btnTbl.owner(r);
-          if (owner == null) continue;
-          final idx = t.s.indexOf(owner);
-          if (idx > 0 && t.s.children(idx).isEmpty) {
-            y = t.rectOf(idx).top;
-            break;
-          }
-        }
-      }
-      return (scrollId, y);
+      return scrollId;
     });
-    if (scroller != 0 && targetY > 200) {
-      c.session.scrollBy(scroller, 0, targetY - 220);
-      c.tick(0.0);
-      for (var i = 0; i < 4; i++) {
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-    }
-    expect(c.lastError, isNull);
 
-    // Verify ownsNativePointer parity across all 9 captured native controls in Kitchen Sink Forms.
+    // Verify ownsNativePointer parity across all 9 native controls in Kitchen Sink Forms, scrolling
+    // each control's first standalone node into view (layout height follows the host's text metrics).
     final nativePointerKeys = <Key64>{SliderTable.key, SegmentedControlTable.key, ColorPickerTable.key};
     final expectedKeys = <Key64>{
       ButtonTable.key, ToggleTable.key, ProgressTable.key, CheckboxTable.key, SliderTable.key,
       SelectTable.key, DatePickerTable.key, SegmentedControlTable.key, ColorPickerTable.key,
     };
     final seenKeys = <Key64>{};
-    c.withTree((t) {
-      final captured = captureTableOverlays(t, overlays, resources: c.resources);
-      for (final entry in captured.entries) {
-        final key = entry.overlay.tableKey;
-        if (!expectedKeys.contains(key)) continue;
-        seenKeys.add(key);
-        final wantOwn = nativePointerKeys.contains(key) && entry.snapshot.visible && !entry.snapshot.disabled;
-        expect(entry.overlay.ownsNativePointerErased(entry.snapshot), wantOwn,
-            reason: '${entry.overlay.runtimeType}.ownsNativePointer parity (disabled=${entry.snapshot.disabled})');
-        expect(captured.nativePointerNodeIds.contains(entry.snapshot.nodeId), wantOwn,
-            reason: 'captured.nativePointerNodeIds must match ownsNativePointer for ${entry.overlay.runtimeType}');
+    for (final key in expectedKeys) {
+      final top = c.withTree((t) {
+        final tbl = t.s.findTable(key);
+        for (var r = 0; r < (tbl?.rowCount ?? 0); r++) {
+          final idx = t.s.indexOf(tbl!.owner(r));
+          if (idx > 0 && t.s.isLive(idx) && !t.isDisplayNone(idx)) return t.visualRect(idx).top;
+        }
+        return null;
+      });
+      if (scroller != 0 && top != null && (top < 100 || top > 1100)) {
+        c.session.scrollBy(scroller, 0, top - 300);
+        c.tick(0.0);
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
       }
-    });
+      expect(c.lastError, isNull);
+      c.withTree((t) {
+        final captured = captureTableOverlays(t, overlays, resources: c.resources);
+        for (final entry in captured.entries) {
+          final k = entry.overlay.tableKey;
+          if (!expectedKeys.contains(k)) continue;
+          seenKeys.add(k);
+          final wantOwn = nativePointerKeys.contains(k) && entry.snapshot.visible && !entry.snapshot.disabled;
+          expect(entry.overlay.ownsNativePointerErased(entry.snapshot), wantOwn,
+              reason: '${entry.overlay.runtimeType}.ownsNativePointer parity (disabled=${entry.snapshot.disabled})');
+          expect(captured.nativePointerNodeIds.contains(entry.snapshot.nodeId), wantOwn,
+              reason: 'captured.nativePointerNodeIds must match ownsNativePointer for ${entry.overlay.runtimeType}');
+        }
+      });
+    }
     expect(seenKeys, expectedKeys, reason: 'all 9 native control overlays must be captured in Kitchen Sink Forms');
 
     final qaDir = Platform.environment['NV_QA_OUT_DIR'];
