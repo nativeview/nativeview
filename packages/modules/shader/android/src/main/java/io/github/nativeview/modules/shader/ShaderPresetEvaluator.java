@@ -6,7 +6,7 @@ import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.Shade
 /**
  * Deterministic CPU reference evaluator matching {@code packages/modules/shader/src/cpu.rs}
  * across all 5 built-in presets + {@code Custom} fallback, plus Android 13+ AGSL (SkSL-compatible)
- * preset shader sources matching {@code packages/modules/shader/src/lower/sksl.rs}.
+ * preset shader sources compiled from {@code packages/modules/shader/shaders/*.wesl}.
  */
 public final class ShaderPresetEvaluator {
     public static final long U_COLOR_A = Xxh64.constId("uColorA");
@@ -52,14 +52,7 @@ public final class ShaderPresetEvaluator {
 
     /** Returns the Android 13+ AGSL (SkSL-compatible) source for a built-in preset, or {@code null} for {@code Custom}. */
     public static String agslSource(int preset) {
-        switch (preset) {
-            case ShaderPreset.MESH_GRADIENT: return AGSL_MESH_GRADIENT;
-            case ShaderPreset.AURORA_GLOW: return AGSL_AURORA_GLOW;
-            case ShaderPreset.RIPPLE_WAVE: return AGSL_RIPPLE_WAVE;
-            case ShaderPreset.NOISE_GRAIN: return AGSL_NOISE_GRAIN;
-            case ShaderPreset.CHROMATIC_GLASS: return AGSL_CHROMATIC_GLASS;
-            default: return null;
-        }
+        return ShaderPresetAgslSources.forPreset(preset);
     }
 
     /** Evaluates {@code preset} at normalized {@code (u, v)} and {@code timeS}, returning Android ARGB8888. */
@@ -330,114 +323,4 @@ public final class ShaderPresetEvaluator {
     private static int packArgb(float r, float g, float b) {
         return (0xFF << 24) | (toU8(r) << 16) | (toU8(g) << 8) | toU8(b);
     }
-
-    private static final String AGSL_MESH_GRADIENT =
-            "uniform float2 iResolution;\n"
-            + "uniform float iTime;\n"
-            + "uniform float4 uColorA;\n"
-            + "uniform float4 uColorB;\n"
-            + "uniform float4 uColorC;\n"
-            + "uniform float4 uColorD;\n"
-            + "uniform float uSpeed;\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 res = max(iResolution, float2(1.0));\n"
-            + "    float2 uv = fragCoord / res;\n"
-            + "    float t = iTime * uSpeed;\n"
-            + "    float wx = clamp(uv.x + 0.12 * sin(uv.y * 3.1415926 + t), 0.0, 1.0);\n"
-            + "    float wy = clamp(uv.y + 0.12 * cos(uv.x * 3.1415926 - t * 0.8), 0.0, 1.0);\n"
-            + "    float sx = wx * wx * (3.0 - 2.0 * wx);\n"
-            + "    float sy = wy * wy * (3.0 - 2.0 * wy);\n"
-            + "    float3 top = mix(uColorA.rgb, uColorB.rgb, sx);\n"
-            + "    float3 bot = mix(uColorC.rgb, uColorD.rgb, sx);\n"
-            + "    float3 rgb = clamp(mix(top, bot, sy), 0.0, 1.0);\n"
-            + "    return half4(half3(rgb), 1.0);\n"
-            + "}\n";
-
-    private static final String AGSL_AURORA_GLOW =
-            "uniform float2 iResolution;\n"
-            + "uniform float iTime;\n"
-            + "uniform float4 uPrimary;\n"
-            + "uniform float4 uSecondary;\n"
-            + "uniform float4 uBackground;\n"
-            + "uniform float uIntensity;\n"
-            + "uniform float uSpeed;\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 res = max(iResolution, float2(1.0));\n"
-            + "    float2 uv = fragCoord / res;\n"
-            + "    float t = iTime * uSpeed;\n"
-            + "    float wave1 = 0.35 + 0.16 * sin(uv.x * 4.2 + t * 0.9) + 0.08 * cos(uv.x * 7.5 - t * 0.6);\n"
-            + "    float wave2 = 0.62 + 0.14 * cos(uv.x * 3.4 - t * 0.7) + 0.07 * sin(uv.x * 6.3 + t * 1.1);\n"
-            + "    float d1 = uv.y - wave1;\n"
-            + "    float d2 = uv.y - wave2;\n"
-            + "    float band1 = exp(-18.0 * d1 * d1);\n"
-            + "    float band2 = exp(-14.0 * d2 * d2);\n"
-            + "    float inten = clamp(uIntensity, 0.0, 2.0);\n"
-            + "    float3 rgb = clamp(uBackground.rgb + (uPrimary.rgb * band1 + uSecondary.rgb * band2) * inten, 0.0, 1.0);\n"
-            + "    return half4(half3(rgb), 1.0);\n"
-            + "}\n";
-
-    private static final String AGSL_RIPPLE_WAVE =
-            "uniform float2 iResolution;\n"
-            + "uniform float iTime;\n"
-            + "uniform float4 uColorA;\n"
-            + "uniform float4 uColorB;\n"
-            + "uniform float2 uCenter;\n"
-            + "uniform float uFrequency;\n"
-            + "uniform float uAmplitude;\n"
-            + "uniform float uSpeed;\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 res = max(iResolution, float2(1.0));\n"
-            + "    float2 uv = fragCoord / res;\n"
-            + "    float2 delta = uv - uCenter;\n"
-            + "    float dist = sqrt(delta.x * delta.x + delta.y * delta.y);\n"
-            + "    float wave = 0.5 + 0.5 * sin(dist * uFrequency - iTime * uSpeed);\n"
-            + "    float atten = exp(-dist * 2.5);\n"
-            + "    float k = clamp(wave * atten * uAmplitude + (1.0 - atten) * 0.25, 0.0, 1.0);\n"
-            + "    float3 rgb = clamp(mix(uColorA.rgb, uColorB.rgb, k), 0.0, 1.0);\n"
-            + "    return half4(half3(rgb), 1.0);\n"
-            + "}\n";
-
-    private static final String AGSL_NOISE_GRAIN =
-            "uniform float2 iResolution;\n"
-            + "uniform float iTime;\n"
-            + "uniform float4 uTint;\n"
-            + "uniform float4 uBackground;\n"
-            + "uniform float uAmount;\n"
-            + "uniform float uScale;\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 res = max(iResolution, float2(1.0));\n"
-            + "    float2 uv = fragCoord / res;\n"
-            + "    float sc = max(uScale, 1.0);\n"
-            + "    float gx = floor(uv.x * sc);\n"
-            + "    float gy = floor(uv.y * sc);\n"
-            + "    float grain = 0.5 + 0.5 * sin(gx * 12.9898 + gy * 78.233 + iTime * 1.7) * cos(gx * 37.719 - gy * 19.137);\n"
-            + "    float k = clamp(grain * clamp(uAmount, 0.0, 1.0), 0.0, 1.0);\n"
-            + "    float3 rgb = clamp(mix(uBackground.rgb, uTint.rgb, k), 0.0, 1.0);\n"
-            + "    return half4(half3(rgb), 1.0);\n"
-            + "}\n";
-
-    private static final String AGSL_CHROMATIC_GLASS =
-            "uniform float2 iResolution;\n"
-            + "uniform float iTime;\n"
-            + "uniform float4 uTint;\n"
-            + "uniform float uDispersion;\n"
-            + "uniform float uIntensity;\n"
-            + "uniform float uSpeed;\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 res = max(iResolution, float2(1.0));\n"
-            + "    float2 uv = fragCoord / res;\n"
-            + "    float t = iTime * uSpeed;\n"
-            + "    float phase = (uv.x * 0.7 + uv.y * 0.5) * 6.2831853 + t;\n"
-            + "    float disp = uDispersion * 3.1415926;\n"
-            + "    float3 irid = float3(\n"
-            + "        0.5 + 0.5 * sin(phase),\n"
-            + "        0.5 + 0.5 * sin(phase + disp),\n"
-            + "        0.5 + 0.5 * sin(phase + disp * 2.0)\n"
-            + "    );\n"
-            + "    float edge = 1.0 - 4.0 * min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));\n"
-            + "    float sheen = clamp(edge, 0.0, 1.0) * 0.35 + 0.65 * (0.5 + 0.5 * cos((uv.x - uv.y) * 4.5 - t * 0.6));\n"
-            + "    float k = clamp(uIntensity, 0.0, 1.0);\n"
-            + "    float3 rgb = clamp(mix(uTint.rgb, irid, k * 0.55) + float3(sheen * k * 0.22), 0.0, 1.0);\n"
-            + "    return half4(half3(rgb), 1.0);\n"
-            + "}\n";
 }

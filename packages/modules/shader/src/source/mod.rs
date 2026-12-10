@@ -41,7 +41,7 @@ pub enum ShaderLanguage {
     GlslEs300 = 2,
     /// WebGPU Shading Language.
     Wgsl = 3,
-    /// Apple Metal Shading Language (`[[stitchable]]` / SwiftUI `Shader`).
+    /// Apple Metal Shading Language (standard `fragment` MSL 2.3 and `[[stitchable]]` SwiftUI `Shader`).
     Msl = 4,
     /// Direct3D High-Level Shading Language (HLSL / DXIL / D2D effect shader).
     Hlsl = 5,

@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Portable Shader Pipeline — 6-Target `ShaderSource`, `naga 31` + `wesl 0.6` Compiler, Macros, CLI, Single-Source Presets & Custom GPU Leaves (`packages/modules/shader`, `packages/tools/cli`)
+
+- **Slice 1 — 6-target `ShaderSource` ABI (`d326675ac`, `c7619e953`)**: extended `nv.res.shader_source` and `ShaderLanguage` with `Hlsl` (`SM 5.0`) and 4-byte-aligned binary `Spirv` (`u32` word stream) alongside `Sksl`, `GlslEs300`, `Wgsl`, and `Msl` across Rust, C++ (`nv/shader/source.hpp`), Swift (`Source.swift`), Java (`ShaderSource.java`), and Dart (`source.dart`), with zero-allocation ingress validation and round-trip codec tests.
+- **Slice 2 — `nativeview-shader-compiler` (`d3f21070c0`, `a0a6d2cc09`, `dfc37ca46`)**: added a `wasm32`-clean `wesl 0.6` + `naga 31` fragment shader compiler (`compile_wgsl`, `compile_wesl_virtual`, `compile_wesl_file`) lowering single-source WGSL/WESL into all 6 `ShaderSource` targets (`SkSL`/AGSL, `GLSL ES 3.00`, canonical `WGSL`, `MSL 2.3`, `HLSL SM 5.0`, and aligned `SPIR-V 1.3`) with uniform reflection (`ShaderReflection`) and zero-allocation `std140` packing (`pack_std140`).
+- **Slice 3 — `nativeview-shader-macros` (`ca0fc6e76`, `ee65182ac2`)**: added compile-time `shader!` and `include_shader!` proc-macros emitting embedded multi-target `ShaderSource` bundles plus typed uniform setter builders from reflected WESL/WGSL declarations, with path-traversal and reserved-method collision diagnostics.
+- **Slice 4 — Single-source WESL built-in presets (`0720b39098`, plus closeout)**: replaced hand-written per-language preset shaders with 5 single-source WESL files plus `common.wesl` under `packages/modules/shader/shaders/`, compiled deterministically by `presets_gen` (`gen_presets --write|--check`) into 8 byte-locked generated files: all 6 Rust target tables (`src/lower/targets/{sksl,glsl,wgsl,msl,hlsl,spirv}.rs`), Apple Metal (`MetalPresetSources.swift`), and Android AGSL (`ShaderPresetAgslSources.java`), verified by `preset_parity.rs` (including Skia vs. CPU reference pixel parity and `std140` reflection parity) and Android unit tests. Hardened raw-string escaping (including Swift `\#` and `"""#`), CR rejection, `wasm32` gating of `examples/gen_presets.rs`, and `.gitattributes` LF rules for `*.wesl`/`*.wgsl`.
+- **Slice 5 — CLI subcommands (`f9e6c4d92`, `ee65182ac2`)**: added `nv shader check` and `nv shader compile` in `packages/tools/cli` for validating WESL/WGSL shaders, inspecting reflected uniform layouts, and emitting target outputs.
+- **Slice 6 — Custom GPU shader execution (`836b4870a5`)**: wired custom GPU execution and shared uniform packing across Windows (`HLSL`), Qt 6 (`GLSL ES 3.00`), GTK4 (`GLSL ES 3.00`), and Flutter (`FragmentProgram` / `fragment_binding.dart`), and migrated the standalone shader showcase (`packages/modules/shader/example`) to single-source WESL (`shaders/prism.wesl` + `shaders/palette.wesl`).
+
+---
+
 ## Windows Notifications v2 Review Fixes (`packages/modules/notifications/{windows,src/native/windows,cxx}`)
 
 - **No locks across callbacks or waits**: the toast event sink calls out unlocked and tracks in-flight emits with a condition variable plus a thread-local emit stack, so a callback that tears the host down no longer self-deadlocks. The engine is refcounted: WNS registration holds a reference instead of `mode_lock`, and waits on stop/cancel events, calling `IAsyncInfo::Cancel` as soon as either is signalled. Live-toast `remove_Dismissed` / `Release` run after the engine lock is dropped.
@@ -24,8 +35,6 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **MSVC `/W4`**: explicit narrowing casts on every ternary assigned to `uint8_t` / `uint16_t`.
 - **Code layout**: the engine is split into `toast_winrt.c` (lifecycle), `toast_ops.c`, `toast_push.c` and `validate.c`; the Rust leaf is split into `src/native/windows/{mod,ffi,push}.rs`.
 - **Tests**: new `notifications_win_validate_test` (request and config validation, local file URIs), `notifications_event_ring_test` (C++ record normalization), and payload-budget, overflow, single-line and `<text>` name-end cases in `notifications_toast_xml_test`. All run under ASan/UBSan.
-
----
 
 ---
 

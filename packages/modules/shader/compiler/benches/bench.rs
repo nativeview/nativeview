@@ -1,11 +1,18 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::hint::black_box;
 
+#[cfg(not(target_arch = "wasm32"))]
 use criterion::{Criterion, criterion_group, criterion_main};
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_abi::ColorRgba;
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_shader::{ShaderLanguage, ShaderPreset, ShaderUniforms, lower_preset};
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_shader_compiler::{CompileOptions, compile_wgsl};
+#[cfg(not(target_arch = "wasm32"))]
 use nativeview_store::{FlatResource, ValidatedWords};
 
+#[cfg(not(target_arch = "wasm32"))]
 fn bench_shader_compiler(c: &mut Criterion) {
     let wgsl = lower_preset(ShaderPreset::MeshGradient, ShaderLanguage::Wgsl)
         .expect("mesh gradient wgsl");
@@ -45,5 +52,10 @@ fn bench_shader_compiler(c: &mut Criterion) {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 criterion_group!(benches, bench_shader_compiler);
+#[cfg(not(target_arch = "wasm32"))]
 criterion_main!(benches);
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

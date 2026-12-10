@@ -5,12 +5,13 @@
 //! - `cargo run -p nativeview-shader-compiler --example gen_presets -- --write`
 //! - `cargo run -p nativeview-shader-compiler --example gen_presets -- --check`
 
-use std::path::PathBuf;
-use std::process::ExitCode;
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> std::process::ExitCode {
+    use std::path::PathBuf;
+    use std::process::ExitCode;
 
-use nativeview_shader_compiler::generate_builtin_presets_rs;
+    use nativeview_shader_compiler::generate_builtin_presets_rs;
 
-fn main() -> ExitCode {
     let mut write_mode = false;
     let mut shader_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -30,7 +31,9 @@ fn main() -> ExitCode {
                 shader_dir = PathBuf::from(dir);
             }
             other => {
-                eprintln!("error: unknown argument `{other}` (expected --write | --check | --shader-dir <path>)");
+                eprintln!(
+                    "error: unknown argument `{other}` (expected --write | --check | --shader-dir <path>)"
+                );
                 return ExitCode::FAILURE;
             }
         }
@@ -57,18 +60,12 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let mut mismatches = Vec::new();
-    for (rel, expected) in generated.file_entries() {
-        let full = shader_dir.join(rel);
-        match std::fs::read_to_string(&full) {
-            Ok(actual) if actual == expected => {}
-            Ok(_) => mismatches.push(format!("{rel} (out of date)")),
-            Err(err) => mismatches.push(format!("{rel} (missing/unreadable: {err})")),
-        }
-    }
-
+    let mismatches = generated.check_shader_crate(&shader_dir);
     if mismatches.is_empty() {
-        println!("all 7 compiled preset files match packages/modules/shader/shaders/*.wesl");
+        println!(
+            "all {} compiled preset files match packages/modules/shader/shaders/*.wesl",
+            generated.file_entries().len()
+        );
         ExitCode::SUCCESS
     } else {
         eprintln!("compiled preset drift detected:");
@@ -81,3 +78,6 @@ fn main() -> ExitCode {
         ExitCode::FAILURE
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

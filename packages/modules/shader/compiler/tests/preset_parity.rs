@@ -119,8 +119,14 @@ fn wesl_builtin_presets_match_compiled_tables_byte_for_byte_all_six_targets() {
         );
     }
 
-    // Lock every generated Rust & Swift file on disk byte-for-byte against the live generator.
+    // Lock every generated Rust, Swift, and Java file on disk byte-for-byte against the live generator.
     let generated = generate_builtin_presets_rs(&shaders_dir).expect("generate_builtin_presets_rs");
+    assert_eq!(generated.file_entries().len(), 8);
+    assert!(
+        generated.check_shader_crate(&crate_dir).is_empty(),
+        "generated preset files drifted from packages/modules/shader/shaders/*.wesl: {:?}\nRegenerate with: {REGEN_CMD}",
+        generated.check_shader_crate(&crate_dir)
+    );
     for (rel, expected_file) in generated.file_entries() {
         let full = crate_dir.join(rel);
         let actual_file = std::fs::read_to_string(&full).unwrap_or_else(|err| {

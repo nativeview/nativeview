@@ -32,3 +32,5 @@ packages/tools/scaffold/templates/** text eol=lf
 *.tmpl text eol=lf
 *.md text eol=lf
 *.mdx text eol=lf
+*.wesl text eol=lf
+*.wgsl text eol=lf
