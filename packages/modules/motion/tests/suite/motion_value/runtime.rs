@@ -13,7 +13,8 @@ use nativeview_motion::value::{
     ColorMapping, Extrapolation, MotionChannel, Repeat, ScalarMapping,
 };
 use nativeview_motion::{
-    EasingCurve, MotionValueTickHook, MotionValues, NodeMotionExt, SpringSpec,
+    DeclarativeMotionTickHook, EasingCurve, Motion, MotionValueTickHook, MotionValues, NodeMotionExt,
+    SpringSpec, TransitionSpec, Transitions,
 };
 use nv_runtime::{TickDemand, TickPriority};
 use nativeview_store::wire::WireEncoder;
@@ -34,7 +35,7 @@ fn bound_values_reach_the_published_scene_and_idle_when_settled() {
         w.fetch_add(1, Ordering::Relaxed);
     }));
     let (_id, waker) = rt
-        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(MotionValueTickHook::new(values)))
+        .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
         .expect("add hook");
     values.bind_waker(waker);
 
@@ -66,6 +67,13 @@ fn bound_values_reach_the_published_scene_and_idle_when_settled() {
     let wakes_before = wakes.load(Ordering::Relaxed);
     x.animate(with_timing(100.0, 200, EasingCurve::Linear));
     assert!(wakes.load(Ordering::Relaxed) > wakes_before, "animate wakes the idle runtime");
+    // The runtime is scheduled now: reads and further changes before its frame never wake it.
+    let scheduled = wakes.load(Ordering::Relaxed);
+    for _ in 0..8 {
+        let _ = (x.get(), x.velocity(), x.is_animating(), bg.get());
+    }
+    x.animate(with_timing(100.0, 200, EasingCurve::Linear));
+    assert_eq!(wakes.load(Ordering::Relaxed), scheduled, "no wake per read or while a frame is pending");
 
     let o = rt.tick_ex(0.1, 100).expect("mid");
     assert!(o.changed);
@@ -115,7 +123,7 @@ fn hundred_plus_values_at_120hz_allocate_nothing() {
     let mut rt = make_runtime();
     let values = MotionValues::new();
     let (_id, waker) = rt
-        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(MotionValueTickHook::new(values)))
+        .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
         .expect("add hook");
     values.bind_waker(waker);
 
@@ -225,4 +233,52 @@ fn view_bindings_animate_without_rerendering_or_committing() {
     drop(surface);
     assert!(!x.is_live(), "scope disposal releases the value");
     assert!(values.with_arena_ref(|a| a.bindings().is_empty()), "and its bindings");
+}
+
+#[test]
+fn bound_channels_override_declarative_transform_transitions_in_any_registration_order() {
+    let mut rt = make_runtime();
+    let values = MotionValues::new();
+    // Registered first, dispatched after the declarative hook (and its whole-transform overrides).
+    let (_id, waker) = rt
+        .add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, Box::new(MotionValueTickHook::new(values)))
+        .expect("add value hook");
+    values.bind_waker(waker);
+    let declarative = DeclarativeMotionTickHook::new();
+    let handle = declarative.handle();
+    let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(declarative)).expect("add hook");
+    handle.bind_waker(waker);
+
+    let mut src = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(40.0)).height(Length::points(40.0));
+        tx.edit::<Transform>(n).translate_x(0.0).scale_x(1.0);
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([TransitionSpec::all(200).easing(EasingCurve::Linear)])));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let (mut enc, mut buf) = (WireEncoder::default(), Vec::new());
+    submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    let _ = rt.tick_ex(1.0 / 60.0, 0).expect("seed");
+
+    let x = values.create(-30.0);
+    values.bind(node, MotionChannel::TranslateX, x);
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = src.tx();
+        tx.edit::<Transform>(node).translate_x(100.0).scale_x(2.0);
+        tx.commit_into(&mut changes);
+    }
+    submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    let _ = rt.tick_ex(1.0 / 60.0, 16).expect("start transition");
+    let _ = rt.tick_ex(0.1, 116).expect("mid transition");
+    let guard = rt.acquire_scene().expect("scene");
+    let v = guard.view();
+    assert_eq!(read_prop(v, node, Transform::TRANSLATE_X).unwrap(), -30.0, "the bound channel wins");
+    let scale = read_prop(v, node, Transform::SCALE_X).unwrap();
+    assert!(scale > 1.0 && scale < 2.0, "unbound channels keep transitioning: {scale}");
 }

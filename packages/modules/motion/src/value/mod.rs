@@ -140,13 +140,16 @@ impl MotionValues {
         *GLOBAL.get_or_init(Self::new)
     }
 
-    /// Runs `f` on the locked arena, then wakes the bound runtime if a frame is needed and runs
-    /// completion callbacks outside the lock.
+    /// Runs `f` on the locked arena, then wakes the bound runtime if `f` made a frame necessary
+    /// (an idle arena started animating or changed a bound value) and runs completion callbacks
+    /// outside the lock. Reads never wake: a runtime with pending work is already scheduled.
     pub fn with_arena<R>(&self, f: impl FnOnce(&mut MotionValueArena) -> R) -> R {
         let (result, wake, mut done) = {
             let mut arena = lock(&self.shared.arena);
+            let pending = |a: &MotionValueArena| a.needs_frame() || a.publish_dirty;
+            let before = pending(&arena);
             let result = f(&mut arena);
-            let wake = arena.needs_frame() || arena.publish_dirty;
+            let wake = !before && pending(&arena);
             let done = if arena.completions.is_empty() { Vec::new() } else { std::mem::take(&mut arena.completions) };
             (result, wake, done)
         };
@@ -163,18 +166,21 @@ impl MotionValues {
         f(&lock(&self.shared.arena))
     }
 
-    /// Frame driver entry: advances by `dt_s`, runs `before` first (e.g. pruning dead nodes),
-    /// and moves finished callbacks into `completions` (run them after the call with
-    /// [`Self::run_completions`]). Returns whether another frame is needed.
+    /// Frame driver entry, under one lock: runs `before` (e.g. pruning dead nodes), advances by
+    /// `dt_s`, runs `after` (e.g. draining changed bindings), and moves finished callbacks into
+    /// `completions` (run them after the call with [`Self::run_completions`]). Returns whether
+    /// another frame is needed.
     pub fn tick_collecting(
         &self,
         dt_s: f32,
         completions: &mut Completions,
         before: impl FnOnce(&mut MotionValueArena),
+        after: impl FnOnce(&mut MotionValueArena),
     ) -> bool {
         let mut arena = lock(&self.shared.arena);
         before(&mut arena);
         let needs = arena.tick(dt_s);
+        after(&mut arena);
         if !arena.completions.is_empty() {
             std::mem::swap(&mut arena.completions, completions);
         }
@@ -192,7 +198,7 @@ impl MotionValues {
     /// [`MotionValueTickHook`]). Returns whether another frame is needed.
     pub fn tick(&self, dt_s: f32) -> bool {
         let mut done = Vec::new();
-        let needs = self.tick_collecting(dt_s, &mut done, |_| {});
+        let needs = self.tick_collecting(dt_s, &mut done, |_| {}, |_| {});
         if done.is_empty() {
             return needs;
         }
@@ -215,38 +221,53 @@ impl MotionValues {
         self.with_arena(|a| a.set_preference(preference));
     }
 
-    fn make<T: MotionValueType>(&self, kind: ValueKind, initial: f32) -> MotionValue<T> {
-        let (id, generation) = self.with_arena(|a| a.create(kind, initial));
+    #[inline]
+    fn handle<T: MotionValueType>(&self, (id, generation): (MotionValueId, u32)) -> MotionValue<T> {
         MotionValue { values: *self, id, generation, _type: PhantomData }
+    }
+
+    /// Creates a derived value of `kind` (whose source slot is `source`'s). The source is checked
+    /// inside the arena lock before a slot is allocated: a disposed source, or one from another
+    /// arena, yields a value frozen at what `kind` derives from it once.
+    fn derive<T: MotionValueType>(&self, source: MotionValue<f32>, kind: ValueKind) -> MotionValue<T> {
+        if source.values == *self {
+            return self.handle(self.with_arena(|a| a.derive(kind, source.generation)));
+        }
+        let (value, velocity) = source.live(|a| (a.value(source.id), a.velocity(source.id))).unwrap_or_default();
+        self.handle(self.with_arena(|a| a.create_detached(kind, value, velocity)))
     }
 
     /// Creates a source value starting at `initial` (`use_motion_value`).
     pub fn create(&self, initial: f32) -> MotionValue<f32> {
-        self.make(ValueKind::Source, initial)
+        self.handle(self.with_arena(|a| a.create(initial)))
     }
 
     /// Creates a value that follows `source` with spring physics (`use_spring`).
     pub fn spring(&self, source: MotionValue<f32>, spec: SpringSpec) -> MotionValue<f32> {
-        self.make(ValueKind::Spring { source: source.id.0, spec }, source.get())
+        self.derive(source, ValueKind::Spring { source: source.id.0, spec })
     }
 
     /// Creates `map(source)` (`use_derived_scalar`).
     pub fn derived(&self, source: MotionValue<f32>, map: ScalarMapping) -> MotionValue<f32> {
-        self.make(ValueKind::Scalar { source: source.id.0, map }, 0.0)
+        self.derive(source, ValueKind::Scalar { source: source.id.0, map })
     }
 
     /// Creates the color `map(source)` (`use_derived_color`).
     pub fn derived_color(&self, source: MotionValue<f32>, map: ColorMapping) -> MotionValue<ColorRgba> {
-        self.make(ValueKind::Color { source: source.id.0, map }, 0.0)
+        self.derive(source, ValueKind::Color { source: source.id.0, map })
     }
 
     /// Creates the velocity of `source` in units/s (`use_velocity`).
     pub fn velocity_of(&self, source: MotionValue<f32>) -> MotionValue<f32> {
-        self.make(ValueKind::Velocity { source: source.id.0 }, 0.0)
+        self.derive(source, ValueKind::Velocity { source: source.id.0 })
     }
 
-    /// Binds `value` to `node`'s `channel` (color channels take `MotionValue<ColorRgba>`).
+    /// Binds `value` to `node`'s `channel` (color channels take `MotionValue<ColorRgba>`). A
+    /// disposed value, or one from another arena, is ignored.
     pub fn bind<T: MotionValueType>(&self, node: NodeId, channel: MotionChannel, value: MotionValue<T>) {
+        if value.values != *self {
+            return;
+        }
         self.with_arena(|a| {
             if a.is_live(value.id, value.generation) {
                 a.bind(node, channel, value.id);
@@ -261,6 +282,9 @@ impl MotionValues {
 
     /// Removes `node`'s `channel` binding if it is still bound to `value`.
     pub fn unbind_value<T: MotionValueType>(&self, node: NodeId, channel: MotionChannel, value: MotionValue<T>) {
+        if value.values != *self {
+            return;
+        }
         self.with_arena(|a| a.unbind_value(node, channel, value.id));
     }
 }

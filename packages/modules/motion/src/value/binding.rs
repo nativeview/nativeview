@@ -4,7 +4,7 @@
 
 use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::{
-    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, OVERRIDE_BACKGROUND,
+    FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickPriority, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG,
     OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSLATE_X,
     OVERRIDE_TRANSLATE_Y,
@@ -12,7 +12,6 @@ use nativeview_engine::{
 use nativeview_store::Transaction;
 
 use super::arena::{Completions, MotionValueArena, MotionValueId};
-use super::derived::ValueKind;
 use super::MotionValues;
 use crate::spring::MotionPreference;
 
@@ -124,7 +123,7 @@ impl MotionValueArena {
         let Some(kind) = self.kind(id) else {
             return false;
         };
-        if matches!(kind, ValueKind::Color { .. }) != channel.is_color() {
+        if kind.is_color() != channel.is_color() {
             debug_assert!(false, "{channel:?} cannot bind a {kind:?} value");
             return false;
         }
@@ -268,9 +267,9 @@ impl MotionValueArena {
 /// `FrameTickHook` advancing a [`MotionValues`] arena and publishing its bindings as
 /// `ScenePublishOverrides` (every native host reads them from `NvSceneView`).
 ///
-/// Register it on the `SurfaceRuntime` (`add_tick_hook_with_priority(TickPriority::MOTION, ..)`)
-/// and pass the returned `SlotWaker` to [`MotionValues::bind_waker`] so `set` / `animate` wake
-/// an idle runtime. Animating values never commit to `NodeStore` and never notify reactive
+/// Register it on the `SurfaceRuntime` with [`Self::PRIORITY`]
+/// (`add_tick_hook_with_priority(MotionValueTickHook::PRIORITY, ..)`) and pass the returned
+/// `SlotWaker` to [`MotionValues::bind_waker`] so `set` / `animate` wake an idle runtime. Animating values never commit to `NodeStore` and never notify reactive
 /// signals; the hook reports `TickDemand::Idle` once every animation settled.
 pub struct MotionValueTickHook {
     values: MotionValues,
@@ -278,6 +277,11 @@ pub struct MotionValueTickHook {
 }
 
 impl MotionValueTickHook {
+    /// Dispatch priority: right after [`TickPriority::MOTION`], so bound channels are collected
+    /// after (and override) the whole-transform overrides of `DeclarativeMotionTickHook` whatever
+    /// the registration order.
+    pub const PRIORITY: TickPriority = TickPriority(TickPriority::MOTION.0 + 1);
+
     /// Creates a hook driving `values`.
     pub fn new(values: MotionValues) -> Self {
         Self {
@@ -314,13 +318,13 @@ impl FrameTickHook for MotionValueTickHook {
             if !a.bindings().is_empty() {
                 a.retain_bound_nodes(|n| store.is_live(n));
             }
-        });
+        }, |_| {});
         if self.completions.is_empty() {
             return demand_of(needs);
         }
         MotionValues::run_completions(&mut self.completions);
-        // Callbacks may have started new animations.
-        self.demand()
+        // Callbacks may have started new animations (their bindings publish with this frame).
+        demand_of(self.values.with_arena_ref(MotionValueArena::needs_frame))
     }
 
     fn has_publish_overrides(&self) -> bool {

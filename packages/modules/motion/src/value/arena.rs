@@ -59,6 +59,8 @@ pub(super) struct Slot {
     pub(super) velocity: f32,
     pub(super) color: ColorRgba,
     pub(super) anim: Option<ActiveAnimation>,
+    /// Arena-unique serial of `anim` (tells a presentation layer's late events apart).
+    anim_serial: u32,
     /// Target the spring follower's current animation heads to.
     follow_target: f32,
     tracker: VelocityTracker,
@@ -81,6 +83,7 @@ pub struct MotionValueArena {
     pub(super) released: Vec<(NodeId, MotionChannel)>,
     pub(super) completions: Completions,
     notify: Vec<u32>,
+    next_serial: u32,
     preference: MotionPreference,
     clock: fn() -> f64,
     clocked: bool,
@@ -133,6 +136,7 @@ impl MotionValueArena {
             released: Vec::with_capacity(16),
             completions: Vec::with_capacity(16),
             notify: Vec::with_capacity(16),
+            next_serial: 0,
             preference: MotionPreference::Full,
             clock: monotonic_s,
             clocked: false,
@@ -224,8 +228,58 @@ impl MotionValueArena {
         self.slot(id).and_then(|s| s.anim.as_ref())
     }
 
-    /// Creates a value of `kind`; returns its id and generation.
-    pub fn create(&mut self, kind: ValueKind, initial: f32) -> (MotionValueId, u32) {
+    /// Arena-unique serial of `id`'s running animation (see [`Self::finish_presented`]).
+    #[inline]
+    pub fn animation_serial(&self, id: MotionValueId) -> u32 {
+        self.slot(id).map_or(0, |s| s.anim_serial)
+    }
+
+    /// The presentation layer finished playing animation `serial` of `id` (Web: the last
+    /// track's `finish` event). Completes it now if it is still running, so completion never
+    /// depends on the arena clock having reached the end exactly.
+    pub fn finish_presented(&mut self, id: MotionValueId, serial: u32) {
+        self.sync_clock();
+        if let Some(slot) = self.slots.get_mut(id.index()).filter(|s| s.live && s.anim_serial == serial)
+            && let Some(anim) = slot.anim.as_mut()
+        {
+            anim.seek(anim.duration_s());
+            self.refresh(0.0);
+        }
+    }
+
+    #[inline]
+    fn serial(&mut self) -> u32 {
+        self.next_serial = self.next_serial.wrapping_add(1);
+        self.next_serial
+    }
+
+    /// Creates a source value starting at `initial`; returns its id and generation.
+    pub fn create(&mut self, initial: f32) -> (MotionValueId, u32) {
+        self.alloc(ValueKind::Source, initial, ColorRgba::TRANSPARENT)
+    }
+
+    /// Creates a value of derived `kind` (spring follower, scalar, color, or velocity), whose
+    /// source must be live at `source_generation`. A disposed or recycled source yields a frozen
+    /// value (see [`Self::create_detached`]) of what `kind` derives from a source reading `0`.
+    pub fn derive(&mut self, kind: ValueKind, source_generation: u32) -> (MotionValueId, u32) {
+        match kind.source().map(MotionValueId) {
+            Some(src) if self.is_live(src, source_generation) => {
+                let initial = if matches!(kind, ValueKind::Spring { .. }) { self.value(src) } else { 0.0 };
+                self.alloc(kind, initial, ColorRgba::TRANSPARENT)
+            }
+            _ => self.create_detached(kind, 0.0, 0.0),
+        }
+    }
+
+    /// Creates a value frozen at what `kind` derives from a source at `(value, velocity)` (a
+    /// derived value whose source is gone or lives in another arena): a settable source for
+    /// scalars, [`ValueKind::FrozenColor`] for colors.
+    pub fn create_detached(&mut self, kind: ValueKind, value: f32, velocity: f32) -> (MotionValueId, u32) {
+        let (value, _, color) = kind.derive_from(value, velocity);
+        self.alloc(kind.frozen(), value, color)
+    }
+
+    fn alloc(&mut self, kind: ValueKind, initial: f32, color: ColorRgba) -> (MotionValueId, u32) {
         let initial = if initial.is_finite() { initial } else { 0.0 };
         let slot = Slot {
             generation: 0,
@@ -233,8 +287,9 @@ impl MotionValueArena {
             kind,
             value: initial,
             velocity: 0.0,
-            color: ColorRgba::TRANSPARENT,
+            color,
             anim: None,
+            anim_serial: 0,
             follow_target: initial,
             tracker: VelocityTracker::new(VelocityTrackerConfig::DRAG),
             set_at_s: 0.0,
@@ -259,7 +314,10 @@ impl MotionValueArena {
     }
 
     /// Disposes `id`: cancels its animation, removes its bindings, and freezes values derived
-    /// from it at their current value.
+    /// from it at their current value (at rest; scalars become settable sources, colors
+    /// [`ValueKind::FrozenColor`]). The observer hears
+    /// about every frozen value, so presentation layers replace animations rooted at `id`
+    /// before the slot is recycled.
     pub fn dispose(&mut self, id: MotionValueId) {
         if self.slot(id).is_none() {
             return;
@@ -275,10 +333,12 @@ impl MotionValueArena {
                 i += 1;
             }
         }
-        for slot in &mut self.slots {
+        for (i, slot) in self.slots.iter_mut().enumerate() {
             if slot.live && slot.kind.source() == Some(idx) {
-                slot.kind = ValueKind::Source;
+                slot.kind = slot.kind.frozen();
                 slot.anim = None;
+                slot.velocity = 0.0;
+                self.notify.push(i as u32);
             }
         }
         let slot = &mut self.slots[id.index()];
@@ -287,6 +347,8 @@ impl MotionValueArena {
         slot.generation = slot.generation.wrapping_add(1);
         self.order.retain(|&o| o != idx);
         self.free.push(idx);
+        // Re-evaluates values downstream of the frozen ones and notifies the observer.
+        self.refresh(0.0);
     }
 
     /// Sets a source value immediately at monotonic `now_ms` (or the arena clock): cancels its
@@ -323,7 +385,9 @@ impl MotionValueArena {
         self.sync_presentation(id);
         self.finish_callback(id.index(), false);
         let preference = self.preference;
+        let serial = self.serial();
         let slot = &mut self.slots[id.index()];
+        slot.anim_serial = serial;
         let active = animation.start(slot.value, slot.velocity, preference);
         slot.tracker.reset();
         slot.changed |= slot.value.to_bits() != active.value().to_bits();
@@ -349,14 +413,21 @@ impl MotionValueArena {
         self.refresh(0.0);
     }
 
-    /// Applies `preference`; animations re-resolve for it on their next step.
+    /// Applies `preference`: running animations re-resolve for it at once (the observer hears
+    /// about each changed trajectory).
     pub fn set_preference(&mut self, preference: MotionPreference) {
-        if self.preference != preference {
-            self.preference = preference;
-            if self.slots.iter().any(|s| s.live && s.anim.is_some()) {
-                self.needs_frame = true;
-                self.refresh(0.0);
+        if self.preference == preference {
+            return;
+        }
+        self.preference = preference;
+        let before = self.notify.len();
+        for &idx in &self.order {
+            if self.slots[idx as usize].anim.is_some() {
+                self.notify.push(idx);
             }
+        }
+        if self.notify.len() > before {
+            self.refresh(0.0);
         }
     }
 
@@ -449,6 +520,8 @@ impl MotionValueArena {
                 (ValueKind::Spring { spec, .. }, Some((_, _, target))) => {
                     let moving = slot.anim.is_some() || slot.value.to_bits() != target.to_bits();
                     if moving && slot.follow_target.to_bits() != target.to_bits() || slot.anim.is_none() && moving {
+                        self.next_serial = self.next_serial.wrapping_add(1);
+                        slot.anim_serial = self.next_serial;
                         slot.follow_target = target;
                         slot.anim = Some(with_spring(target, spec).start(slot.value, slot.velocity, preference));
                         self.notify.push(idx as u32);
@@ -458,18 +531,19 @@ impl MotionValueArena {
                         (slot.value, slot.velocity) = (anim.value(), anim.velocity());
                         if done {
                             slot.anim = None;
+                            self.notify.push(idx as u32);
                         } else {
                             active = true;
                         }
                     }
                 }
-                (ValueKind::Scalar { map, .. }, Some((v, vel, _))) => {
-                    (slot.value, slot.velocity) = (map.eval(v), map.velocity(v, vel));
+                (kind, Some((v, vel, _))) => {
+                    let color;
+                    (slot.value, slot.velocity, color) = kind.derive_from(v, vel);
+                    if kind.is_color() {
+                        slot.color = color;
+                    }
                 }
-                (ValueKind::Color { map, .. }, Some((v, vel, _))) => {
-                    (slot.value, slot.velocity, slot.color) = (v, vel, map.eval(v));
-                }
-                (ValueKind::Velocity { .. }, Some((_, vel, _))) => slot.value = vel,
                 _ => {}
             }
             let moved = slot.value.to_bits() != prev_value.to_bits() || slot.color != prev_color;

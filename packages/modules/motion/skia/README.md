@@ -21,6 +21,8 @@ assert!(!skia.needs_next_frame());
 `.motion_x(..)`, `.motion_opacity(..)`, `.motion_bg(..)`, ... override the painted transform and
 visual values straight from the arena (transform and opacity on the compositor tier, colors and
 radius on the paint tier), without committing to `NodeStore` or re-rendering components.
+Register it after `MotionDriver`: frame hooks apply in registration order, so a bound channel
+replaces the declarative value of that channel and unbound channels keep animating.
 
 ```rust
 use nativeview_backend_skia::SkiaBackend;

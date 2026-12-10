@@ -51,15 +51,21 @@ assert_eq!(nativeview_motion_web::starting_style_decls(&pose).as_deref(), Some("
   Spring and decay stop times come from `sample_spring_waapi_stops` / `sample_decay_waapi_stops`,
   and every keyframe value is the same closed-form state native hosts step. A top-level
   `with_repeat` becomes a track with WAAPI `iterations` (and `direction: "alternate"` for
-  `reverse`); `with_delay`, `with_sequence`, and `with_clamp` fold into the keyframes. Derived
-  `interpolate` / `interpolate_color` / velocity bindings map every keyframe (`ValueChain`).
+  `reverse`; a reversed `use_velocity` binding plays explicit forward + backward cycles so its sign
+  flips); `with_delay`, `with_sequence`, and `with_clamp` fold into the keyframes. Derived
+  `interpolate` / `interpolate_color` / velocity bindings map every keyframe (`ValueChain`). A
+  linear `with_timing` gets keyframes exactly where it crosses a clamp bound or an `interpolate`
+  breakpoint, so the browser's linear interpolation reproduces the mapped curve.
 - `interrupt_at(&active, current_time_ms / 1000.0)` returns the exact `(value, velocity)` a
   running animation shows, so a replacement animation starts from it with its velocity.
-- On `wasm32`, `install_motion_value_driver(values, root)` plays an arena in the page. Elements are
-  matched by `data-nv-id`. Animations launch with `Element.animate(...)`, resting values are held
-  by zero-duration `fill: forwards` animations (the backend's inline styles stay untouched), and
-  transform channels animate the registered `--nv-mv-*` custom properties composed by
-  `translate` / `scale` / `rotate`. Completion callbacks run from the last track's `finish` event.
+- On `wasm32`, `install_motion_value_driver(values, root)` plays an arena in the page; install one
+  arena per surface with that surface's root element. Elements are matched by `data-nv-id`.
+  Animations launch with `Element.animate(...)`, resting values are held by zero-duration
+  `fill: forwards` animations (the backend's inline styles stay untouched), and transform channels
+  animate the registered `--nv-mv-*` custom properties. Only the bound groups are composed
+  (`translate` for x/y, `scale` for scale x/y, `rotate`), on top of the node's `transform`; an
+  unbound group keeps its stylesheet value. Completion callbacks run from the last track's
+  `finish` event.
 
 ```rust
 use nativeview_motion::value::{with_repeat, with_spring, with_timing, Repeat};

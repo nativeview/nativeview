@@ -11,8 +11,9 @@ use nativeview_tables::transform::Transform2D;
 /// `SkiaFrameHook` advancing a [`MotionValues`] arena and overriding the painted properties of
 /// bound nodes (`.motion_x(..)`, `.motion_opacity(..)`, `.motion_bg(..)`, ...).
 ///
-/// Register it next to `MotionDriver`; bound channels win over declarative transitions of the
-/// same property because this hook overrides the values it is handed.
+/// Register it after `MotionDriver`: the backend folds frame hooks in registration order, so bound
+/// channels override the declarative transitions of the same property it is handed (and unbound
+/// channels keep them).
 pub struct MotionValueSkiaHook {
     values: MotionValues,
     completions: Vec<(CompletionCallback, bool)>,
@@ -47,6 +48,13 @@ fn route(channel: MotionChannel, node: NodeId, composite: &mut Vec<NodeId>, pain
     if list.last() != Some(&node) {
         list.push(node);
     }
+}
+
+/// Routes every changed and released binding of `arena` and clears its publish flag.
+fn drain(arena: &mut MotionValueArena, composite: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) {
+    arena.take_publish_dirty();
+    arena.drain_changed(|node, channel| route(channel, node, composite, paint));
+    arena.drain_released_with(|node, channel| route(channel, node, composite, paint));
 }
 
 impl SkiaFrameHook for MotionValueSkiaHook {
@@ -86,15 +94,10 @@ impl SkiaFrameHook for MotionValueSkiaHook {
 
     fn advance_collecting(&mut self, dt_s: f32, composite: &mut Vec<NodeId>, paint: &mut Vec<NodeId>) -> bool {
         let before = composite.len() + paint.len();
-        self.values.tick_collecting(dt_s, &mut self.completions, |_| {});
         for (node, channel) in self.carry.drain(..) {
             route(channel, node, composite, paint);
         }
-        self.values.with_arena(|a| {
-            a.take_publish_dirty();
-            a.drain_changed(|node, channel| route(channel, node, composite, paint));
-            a.drain_released_with(|node, channel| route(channel, node, composite, paint));
-        });
+        self.values.tick_collecting(dt_s, &mut self.completions, |_| {}, |a| drain(a, composite, paint));
         MotionValues::run_completions(&mut self.completions);
         composite.len() + paint.len() > before
     }
@@ -108,6 +111,21 @@ impl SkiaFrameHook for MotionValueSkiaHook {
             a.set_preference(MotionPreference::from_reduced_motion(reduced));
             a.has_pending_publish()
         })
+    }
+
+    fn set_reduce_animations_collecting(
+        &mut self,
+        _store: &NodeStore,
+        reduced: bool,
+        composite: &mut Vec<NodeId>,
+        paint: &mut Vec<NodeId>,
+    ) -> bool {
+        let before = composite.len() + paint.len();
+        self.values.with_arena(|a| {
+            a.set_preference(MotionPreference::from_reduced_motion(reduced));
+            drain(a, composite, paint);
+        });
+        composite.len() + paint.len() > before
     }
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {

@@ -1,7 +1,9 @@
 //! Live headless-Chrome check of the WAAPI motion value driver: `animate` launches
 //! `Element.animate` tracks the compositor plays, `currentTime` interruption hands the exact
-//! state to the replacement, `set` writes inline styles, completion arrives through `finish`,
-//! and no `requestAnimationFrame` is ever requested.
+//! state to the replacement (also mid-way through a later track), resting values are held
+//! without inline styles, completion arrives through `finish`, transform groups compose only
+//! while bound, missing elements never spin the task queue, and no `requestAnimationFrame` is
+//! ever requested.
 //!
 //! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs"
 //!   cargo test -p nativeview-motion-web --target wasm32-unknown-unknown --test wasm_browser`
@@ -12,9 +14,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_backend_web::microtask::debug_microtask_counts;
 use nativeview_motion::value::{
-    with_repeat, with_spring, with_timing, ColorMapping, Extrapolation, MotionChannel, Repeat,
-    ScalarMapping,
+    with_repeat, with_sequence, with_spring, with_timing, ColorMapping, Extrapolation, MotionChannel,
+    Repeat, ScalarMapping,
 };
 use nativeview_motion::{EasingCurve, MotionValues, SpringSpec};
 use nativeview_motion_web::waapi_value::install_motion_value_driver;
@@ -166,5 +169,80 @@ async fn waapi_driver_plays_interrupts_and_completes_without_raf() {
 
     let raf = eval("window.__nvRaf").as_f64().expect("browser");
     assert_eq!(raf, 0.0, "[INV:motion-web-zero-raf]: no requestAnimationFrame during playback");
+    root.remove();
+}
+
+fn mount(root: &web_sys::Element, node: NodeId, style: &str) -> web_sys::Element {
+    let document = web_sys::window().expect("browser").document().expect("browser");
+    let el = document.create_element("div").expect("browser");
+    el.set_attribute("data-nv-id", &node.raw().to_string()).expect("browser");
+    el.set_attribute("style", style).expect("browser");
+    root.append_child(&el).expect("browser");
+    el
+}
+
+#[wasm_bindgen_test]
+async fn waapi_driver_handles_later_tracks_transform_groups_missing_nodes_and_disposal() {
+    let document = web_sys::window().expect("browser").document().expect("browser");
+    let root = document.create_element("div").expect("browser");
+    document.body().expect("browser").append_child(&root).expect("browser");
+    // The stylesheet-level `translate` a backend rule (e.g. an anchored overlay) would set.
+    let node = NodeId::new(11, 0);
+    let el = mount(&root, node, "width:40px;height:40px;translate:10px 0px");
+    let values = MotionValues::new();
+    install_motion_value_driver(values, Some(root.clone()));
+
+    // Binding only a scale composes only `scale`: the authored `translate` is kept.
+    let s = values.create(1.5);
+    values.bind(node, MotionChannel::ScaleX, s);
+    assert_eq!(holds(&el), 2, "the held value + the scale composition");
+    assert_eq!(computed(&el, "translate"), "10px", "unbound groups keep their stylesheet value");
+    assert!(computed(&el, "scale").starts_with("1.5"), "{}", computed(&el, "scale"));
+    let x = values.create(25.0);
+    values.bind(node, MotionChannel::TranslateX, x);
+    assert!(computed(&el, "translate").starts_with("25px"), "{}", computed(&el, "translate"));
+    values.unbind(node, MotionChannel::TranslateX);
+    assert_eq!(computed(&el, "translate"), "10px", "the translate composition goes with its last binding");
+    assert_eq!(holds(&el), 2);
+
+    // Interrupting during a later track reads that track's clock, not the finished first one.
+    values.bind(node, MotionChannel::TranslateX, x);
+    x.set(0.0);
+    x.animate(with_sequence([
+        with_timing(50.0, 200, EasingCurve::Linear),
+        with_repeat(with_timing(100.0, 200, EasingCurve::Linear), Repeat::Infinite, true),
+    ]));
+    assert_eq!(animations(&el), 2, "a prefix track and an iterated track");
+    sleep_ms(450).await;
+    x.animate(with_spring(0.0, SpringSpec::snappy()));
+    let start = values.with_arena_ref(|a| a.animation(x.id()).expect("browser").span(0)).start;
+    assert!(start > 65.0, "seeded from the repeat track (75..100), not the prefix end (50): {start}");
+    x.cancel();
+
+    // A binding whose element is not mounted retries a bounded number of times, then waits.
+    let late = NodeId::new(12, 0);
+    let fade = values.create(0.4);
+    values.bind(late, MotionChannel::Opacity, fade);
+    sleep_ms(100).await;
+    assert_eq!(debug_microtask_counts().1, 0, "no macrotask retry loop for a missing element (queued browser tasks)");
+    let late_el = mount(&root, late, "width:10px;height:10px");
+    fade.animate(with_timing(0.8, 50, EasingCurve::Linear));
+    sleep_ms(200).await;
+    assert_eq!(computed(&late_el, "opacity"), "0.8", "applied on the next trajectory change");
+
+    // Disposing the source of a bound color keeps the frozen color held.
+    let t = values.create(100.0);
+    let tint = values.derived_color(
+        t,
+        ColorMapping::interpolate(&[0.0, 100.0], &[ColorRgba::rgb(0, 0, 0), ColorRgba::rgb(0, 0, 200)], Extrapolation::Clamp),
+    );
+    values.bind(node, MotionChannel::Background, tint);
+    assert_eq!(computed(&el, "background-color"), "rgb(0, 0, 200)");
+    t.dispose();
+    let recycled = values.create(0.0);
+    recycled.animate(with_timing(50.0, 50, EasingCurve::Linear));
+    sleep_ms(150).await;
+    assert_eq!(computed(&el, "background-color"), "rgb(0, 0, 200)", "frozen color, not a scalar");
+    assert_eq!(el.get_attribute("style").as_deref(), Some("width:40px;height:40px;translate:10px 0px"));
     root.remove();
 }

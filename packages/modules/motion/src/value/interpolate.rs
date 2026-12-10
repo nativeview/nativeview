@@ -31,7 +31,8 @@ fn locate(value: f32, input: &[f32], extrapolation: Extrapolation) -> Result<(us
     let last = input.len() - 1;
     let below = value < input[0];
     let above = value > input[last];
-    if (below || above) && extrapolation != Extrapolation::Extend {
+    // An infinite value cannot extend a segment (`0 * inf`); it holds the edge instead.
+    if (below || above) && (extrapolation != Extrapolation::Extend || value.is_infinite()) {
         return Err(if below { 0 } else { last });
     }
     let seg = if below {

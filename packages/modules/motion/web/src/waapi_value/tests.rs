@@ -16,6 +16,8 @@ use nativeview_motion::{DecaySpec, EasingCurve, MotionPreference, MotionValues, 
 
 use super::*;
 
+mod regressions;
+
 const FULL: MotionPreference = MotionPreference::Full;
 
 fn scalar(v: WaapiValue) -> f32 {
@@ -36,8 +38,9 @@ fn play(plan: &WaapiAnimationPlan, t_ms: f64) -> f32 {
         }
         let active = track.duration_ms * track.iterations;
         let (iteration, progress) = if local >= active {
-            let last = (track.iterations - 1.0).max(0.0);
-            (last, 1.0)
+            // WAAPI ends a fractional iteration count part-way through its last iteration.
+            let last = (track.iterations.ceil() - 1.0).max(0.0);
+            (last, track.iterations - last)
         } else {
             let it = (local / track.duration_ms).floor();
             (it, (local - it * track.duration_ms) / track.duration_ms)

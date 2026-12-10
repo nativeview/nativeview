@@ -117,6 +117,9 @@ pub enum ValueKind {
         /// Observed value.
         source: u32,
     },
+    /// A derived color whose source was disposed (or never valid), frozen at its last color.
+    /// (Scalar values in that situation become settable [`Self::Source`]s.)
+    FrozenColor,
 }
 
 impl ValueKind {
@@ -124,7 +127,7 @@ impl ValueKind {
     #[inline]
     pub const fn source(&self) -> Option<u32> {
         match *self {
-            Self::Source => None,
+            Self::Source | Self::FrozenColor => None,
             Self::Spring { source, .. }
             | Self::Scalar { source, .. }
             | Self::Color { source, .. }
@@ -136,5 +139,29 @@ impl ValueKind {
     #[inline]
     pub const fn is_animated_root(&self) -> bool {
         matches!(self, Self::Source | Self::Spring { .. })
+    }
+
+    /// Whether the value is a color (`MotionValue<ColorRgba>`).
+    #[inline]
+    pub const fn is_color(&self) -> bool {
+        matches!(self, Self::Color { .. } | Self::FrozenColor)
+    }
+
+    /// The kind a value of this kind becomes once its source is gone: frozen at its current
+    /// value (scalars stay settable).
+    #[inline]
+    pub(super) const fn frozen(&self) -> Self {
+        if self.is_color() { Self::FrozenColor } else { Self::Source }
+    }
+
+    /// `(value, velocity, color)` this kind derives from a source at `(value, velocity)`.
+    #[inline]
+    pub(super) fn derive_from(&self, value: f32, velocity: f32) -> (f32, f32, ColorRgba) {
+        match self {
+            Self::Scalar { map, .. } => (map.eval(value), map.velocity(value, velocity), ColorRgba::TRANSPARENT),
+            Self::Color { map, .. } => (value, velocity, map.eval(value)),
+            Self::Velocity { .. } => (velocity, 0.0, ColorRgba::TRANSPARENT),
+            Self::Source | Self::Spring { .. } | Self::FrozenColor => (value, velocity, ColorRgba::TRANSPARENT),
+        }
     }
 }

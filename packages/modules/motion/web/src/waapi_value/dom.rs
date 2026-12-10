@@ -3,18 +3,21 @@
 //! finished animation) recompiles the affected bindings once, and completion arrives through the
 //! last track's `finish` event.
 //!
+//! One driver runs per arena (one arena per surface); arena notifications only reach their own
+//! driver.
+//!
 //! The backend owns every mounted element's `style` attribute
 //! (`[INV:web-plugin-dom-ownership]`), so the driver never writes inline styles: resting values
 //! are held by persisted zero-duration `fill: forwards` animations, which composite above the
 //! backend's styles, and the transform composition (`translate` / `scale` / `rotate` over the
-//! `--nv-mv-*` custom properties) is one such held animation per node.
+//! `--nv-mv-*` custom properties) is one such held animation per node and bound group.
 
 use std::cell::RefCell;
 
 use nativeview_abi::hash::HashMap;
 use nativeview_abi::NodeId;
 use nativeview_backend_web::microtask::enqueue_macrotask;
-use nativeview_motion::value::{MotionChannel, MotionValueArena, MotionValueId, MotionValueObserver};
+use nativeview_motion::value::{MotionChannel, MotionValueArena, MotionValueId, MotionValueObserver, ValueKind};
 use nativeview_motion::MotionValues;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -23,11 +26,15 @@ use web_sys::{Animation, Element};
 use crate::waapi_dom::element_animate;
 
 use super::{
-    channel_css, compile_waapi_track, format_channel_value, ValueChain, WaapiDirection, WaapiFill,
-    WaapiKeyframePlan, WaapiValue, TRANSFORM_PROPERTIES_CSS, TRANSFORM_STYLE,
+    channel_css, compile_waapi_track, format_channel_value, transform_group, ValueChain, WaapiDirection,
+    WaapiFill, WaapiKeyframePlan, WaapiValue, TRANSFORM_PROPERTIES_CSS, TRANSFORM_STYLE,
 };
 
-/// Its address keys the driver's deferred binding retries in the macrotask queue.
+/// Consecutive macrotasks that retry bindings whose element is missing; later retries wait for
+/// the next trajectory change, so a binding of a node that never mounts costs nothing.
+const RETRY_MACROTASKS: u8 = 2;
+
+/// Its address keys the drivers' deferred binding retries in the macrotask queue.
 static RETRY_OWNER: u8 = 0;
 
 struct Running {
@@ -36,10 +43,17 @@ struct Running {
     tracks: Vec<Animation>,
     /// Zero-duration animation holding the resting value.
     hold: Option<Animation>,
+    /// `finish` listener of the last track (dropped with it; a cancelled track never fires).
+    on_finish: Option<Closure<dyn FnMut()>>,
 }
 
 impl Running {
     fn cancel(self) {
+        if self.on_finish.is_some()
+            && let Some(last) = self.tracks.last()
+        {
+            last.set_onfinish(None);
+        }
         for anim in self.tracks.into_iter().chain(self.hold) {
             anim.cancel();
         }
@@ -50,20 +64,40 @@ struct Driver {
     values: MotionValues,
     root: Option<Element>,
     running: HashMap<(NodeId, MotionChannel), Running>,
-    /// Held `translate` / `scale` / `rotate` composition of nodes with transform bindings.
-    composers: HashMap<NodeId, Animation>,
+    /// Held `translate` / `scale` / `rotate` composition per node and bound
+    /// [`transform_group`].
+    composers: HashMap<(NodeId, usize), Animation>,
     /// Bindings whose element was not in the DOM yet.
     pending: Vec<(NodeId, MotionChannel)>,
     retry_queued: bool,
+    retries_left: u8,
+    /// A retry pass is re-applying `pending` (its misses keep the remaining budget).
+    retrying: bool,
     css: String,
 }
 
-thread_local! {
-    static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+impl Driver {
+    fn cancel_all(&mut self) {
+        for (_, running) in self.running.drain() {
+            running.cancel();
+        }
+        for (_, composer) in self.composers.drain() {
+            composer.cancel();
+        }
+        self.pending.clear();
+    }
 }
 
-fn with_driver<R>(f: impl FnOnce(&mut Driver) -> R) -> Option<R> {
-    DRIVER.with(|d| d.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
+thread_local! {
+    static DRIVERS: RefCell<Vec<Driver>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Runs `f` on `values`' driver (`None` while it is busy or not installed).
+fn with_driver<R>(values: MotionValues, f: impl FnOnce(&mut Driver) -> R) -> Option<R> {
+    DRIVERS.with(|d| {
+        let mut drivers = d.try_borrow_mut().ok()?;
+        drivers.iter_mut().find(|d| d.values == values).map(f)
+    })
 }
 
 fn now_s() -> f64 {
@@ -92,24 +126,33 @@ fn hold(el: &Element, frame: js_sys::Object) -> Option<Animation> {
 
 /// Plays `values` in the browser: bound channels of elements under `root` (or the whole
 /// document) are matched by their `data-nv-id` and driven by Web Animations. The arena switches
-/// to clock mode (`performance.now()`), so values advance with no frame loop. Call once per page.
+/// to clock mode (`performance.now()`), so values advance with no frame loop. Install one arena
+/// per surface (with that surface's `root`); installing an arena again replaces its driver and
+/// cancels the animations the previous one started.
 pub fn install_motion_value_driver(values: MotionValues, root: Option<Element>) {
     register_transform_properties();
-    DRIVER.with(|d| {
-        *d.borrow_mut() = Some(Driver {
-            values,
-            root,
-            running: HashMap::default(),
-            composers: HashMap::default(),
-            pending: Vec::new(),
-            retry_queued: false,
-            css: String::new(),
-        });
+    let driver = Driver {
+        values,
+        root,
+        running: HashMap::default(),
+        composers: HashMap::default(),
+        pending: Vec::new(),
+        retry_queued: false,
+        retries_left: 0,
+        retrying: false,
+        css: String::new(),
+    };
+    DRIVERS.with(|d| {
+        let mut drivers = d.borrow_mut();
+        match drivers.iter_mut().find(|d| d.values == values) {
+            Some(existing) => std::mem::replace(existing, driver).cancel_all(),
+            None => drivers.push(driver),
+        }
     });
     values.with_arena(|a| {
         a.set_clock(now_s, true);
-        a.set_observer(Box::new(WebObserver));
-        with_driver(|d| {
+        a.set_observer(Box::new(WebObserver { values }));
+        with_driver(values, |d| {
             for b in a.bindings() {
                 d.apply(a, b.node, b.channel);
             }
@@ -131,16 +174,18 @@ fn register_transform_properties() {
     }
 }
 
-/// Forwards arena notifications into the thread-local driver.
-struct WebObserver;
+/// Forwards arena notifications into the arena's thread-local driver.
+struct WebObserver {
+    values: MotionValues,
+}
 
 impl MotionValueObserver for WebObserver {
     fn trajectory_changed(&mut self, arena: &MotionValueArena, id: MotionValueId) {
-        with_driver(|d| d.refresh_root(arena, id));
+        with_driver(self.values, |d| d.refresh_root(arena, id));
     }
 
     fn binding_changed(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel, bound: bool) {
-        with_driver(|d| {
+        with_driver(self.values, |d| {
             if bound {
                 d.apply(arena, node, channel);
             } else {
@@ -149,12 +194,14 @@ impl MotionValueObserver for WebObserver {
         });
     }
 
+    /// The last track spans the whole animation (its `delay` covers the earlier tracks, and its
+    /// `currentTime` keeps advancing after earlier tracks finished).
     fn presentation_elapsed_s(&mut self, _arena: &MotionValueArena, id: MotionValueId) -> Option<f32> {
-        with_driver(|d| {
+        with_driver(self.values, |d| {
             d.running
                 .values()
                 .find(|r| r.root == id)
-                .and_then(|r| r.tracks.first())
+                .and_then(|r| r.tracks.last())
                 .and_then(Animation::current_time)
                 .map(|ms| (ms / 1000.0) as f32)
         })
@@ -182,9 +229,11 @@ impl Driver {
     }
 
     fn retry_pending(&mut self, arena: &MotionValueArena) {
+        self.retrying = true;
         for (node, channel) in std::mem::take(&mut self.pending) {
             self.apply(arena, node, channel);
         }
+        self.retrying = false;
     }
 
     fn release(&mut self, arena: &MotionValueArena, node: NodeId, channel: MotionChannel) {
@@ -192,23 +241,25 @@ impl Driver {
             running.cancel();
         }
         self.pending.retain(|&p| p != (node, channel));
-        let transforms_left = arena.bindings_of(node).iter().any(|b| b.channel.is_transform());
-        if !transforms_left && let Some(composer) = self.composers.remove(&node) {
+        if let Some(group) = transform_group(channel)
+            && !arena.bindings_of(node).iter().any(|b| transform_group(b.channel) == Some(group))
+            && let Some(composer) = self.composers.remove(&(node, group))
+        {
             composer.cancel();
         }
     }
 
-    /// Holds the `translate` / `scale` / `rotate` composition of the custom properties on `el`.
-    fn compose(&mut self, node: NodeId, el: &Element) {
-        if self.composers.contains_key(&node) {
+    /// Holds the CSS property of `group` (`translate`, `scale`, or `rotate` over the custom
+    /// properties) on `el`; other groups keep their stylesheet values.
+    fn compose(&mut self, node: NodeId, group: usize, el: &Element) {
+        if self.composers.contains_key(&(node, group)) {
             return;
         }
         let frame = js_sys::Object::new();
-        for (property, value) in TRANSFORM_STYLE {
-            set(&frame, property, &JsValue::from_str(value));
-        }
+        let (property, value) = TRANSFORM_STYLE[group];
+        set(&frame, property, &JsValue::from_str(value));
         if let Some(anim) = hold(el, frame) {
-            self.composers.insert(node, anim);
+            self.composers.insert((node, group), anim);
         }
     }
 
@@ -235,17 +286,22 @@ impl Driver {
             self.defer(node, channel);
             return;
         };
-        if channel.is_transform() {
-            self.compose(node, &el);
+        if let Some(group) = transform_group(channel) {
+            self.compose(node, group, &el);
         }
-        let current = chain.eval(arena.value(root), arena.velocity(root));
+        // A frozen color (its source was disposed) is its own root.
+        let current = if matches!(arena.kind(root), Some(ValueKind::FrozenColor)) {
+            WaapiValue::Color(arena.color(root))
+        } else {
+            chain.eval(arena.value(root), arena.velocity(root))
+        };
         let active = arena.animation(root).filter(|a| !a.is_finished());
         let plan = active.map(|a| compile_waapi_track(a, &chain));
         // The resting value is held underneath the tracks; an infinite repeat rests nowhere, so
         // the live value is held until it is replaced.
         let rest = plan.as_ref().and_then(|p| p.end).unwrap_or(current);
         let frame = self.keyframe(channel, rest);
-        let mut running = Running { root, tracks: Vec::new(), hold: hold(&el, frame) };
+        let mut running = Running { root, tracks: Vec::new(), hold: hold(&el, frame), on_finish: None };
         // Cancel only after the new hold exists so the property never falls back for a frame.
         if let Some(previous) = previous {
             previous.cancel();
@@ -261,31 +317,40 @@ impl Driver {
             if plan.total_ms.is_finite()
                 && let Some(last) = running.tracks.last()
             {
-                let values = self.values;
-                let on_finish = Closure::once_into_js(move || values.with_arena(MotionValueArena::sync_clock));
-                last.set_onfinish(Some(on_finish.unchecked_ref()));
+                let (values, serial) = (self.values, arena.animation_serial(root));
+                let on_finish: Closure<dyn FnMut()> =
+                    Closure::new(move || values.with_arena(|a| a.finish_presented(root, serial)));
+                last.set_onfinish(Some(on_finish.as_ref().unchecked_ref()));
+                running.on_finish = Some(on_finish);
             }
         }
         self.running.insert((node, channel), running);
     }
 
-    /// Retries `(node, channel)` after the current task, once its element is committed.
+    /// Retries `(node, channel)` after the current task, once its element is committed. A newly
+    /// missing binding allows [`RETRY_MACROTASKS`] macrotask retries; after that, pending
+    /// bindings are retried on the next trajectory change instead of spinning.
     fn defer(&mut self, node: NodeId, channel: MotionChannel) {
         if !self.pending.contains(&(node, channel)) {
             self.pending.push((node, channel));
+            if !self.retrying {
+                self.retries_left = RETRY_MACROTASKS;
+            }
         }
-        if !self.retry_queued {
-            self.retry_queued = true;
-            let values = self.values;
-            enqueue_macrotask(std::ptr::from_ref(&RETRY_OWNER) as usize, move || {
-                values.with_arena(|a| {
-                    with_driver(|d| {
-                        d.retry_queued = false;
-                        d.retry_pending(a);
-                    });
+        if self.retry_queued || self.retries_left == 0 {
+            return;
+        }
+        self.retry_queued = true;
+        self.retries_left -= 1;
+        let values = self.values;
+        enqueue_macrotask(std::ptr::from_ref(&RETRY_OWNER) as usize, move || {
+            values.with_arena(|a| {
+                with_driver(values, |d| {
+                    d.retry_queued = false;
+                    d.retry_pending(a);
                 });
             });
-        }
+        });
     }
 
     fn launch(&mut self, el: &Element, channel: MotionChannel, track: &WaapiKeyframePlan) -> Option<Animation> {

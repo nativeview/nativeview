@@ -1,6 +1,7 @@
 //! `MotionValues` arena: derived graph, spring followers, velocities, drag tracking,
 //! interruption, completion callbacks, disposal, reduced motion, and publish-time overrides.
 
+mod edge_cases;
 #[cfg(feature = "view")]
 mod runtime;
 

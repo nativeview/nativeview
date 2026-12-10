@@ -25,7 +25,7 @@ pub use dom::install_motion_value_driver;
 use nativeview_abi::ColorRgba;
 use nativeview_motion::value::{
     ActiveAnimation, AnimationNode, ColorMapping, MotionChannel, MotionValueArena, MotionValueId,
-    ScalarMapping, ValueKind,
+    ScalarMapping, ValueKind, MAX_INTERPOLATE_STOPS,
 };
 use nativeview_physics::{
     sample_decay_waapi_stops, sample_spring_waapi_stops, DecayState, SpringState, WaapiStop,
@@ -90,7 +90,7 @@ impl ValueChain {
         let mut cur = id;
         loop {
             let op = match arena.kind(cur)? {
-                ValueKind::Source | ValueKind::Spring { .. } => break,
+                ValueKind::Source | ValueKind::Spring { .. } | ValueKind::FrozenColor => break,
                 ValueKind::Scalar { source, map } => (source, ChainOp::Scalar(map)),
                 ValueKind::Color { source, map } => (source, ChainOp::Color(map)),
                 ValueKind::Velocity { source } => (source, ChainOp::Velocity),
@@ -117,6 +117,47 @@ impl ValueChain {
             }
         }
         WaapiValue::Scalar(v)
+    }
+
+    /// Whether the chain presents a velocity (`use_velocity`), whose sign flips when a repeat
+    /// plays backwards.
+    #[inline]
+    pub fn uses_velocity(&self) -> bool {
+        self.ops[..usize::from(self.len)].iter().flatten().any(|op| matches!(op, ChainOp::Velocity))
+    }
+
+    /// Root values at which the chain's output bends (lookup-table breakpoints mapped back
+    /// through preceding affine steps), written into `out`; `None` when the chain is not
+    /// piecewise linear in the root value (a `Map` function or two stacked tables). A linear
+    /// root trajectory played through the chain is exact with keyframes at these crossings.
+    pub fn linear_knots(&self, out: &mut [f32; MAX_INTERPOLATE_STOPS]) -> Option<usize> {
+        // `current = scale * root + offset` until the first table.
+        let (mut scale, mut offset) = (1.0_f32, 0.0_f32);
+        let mut n = 0;
+        let mut table = false;
+        for op in self.ops[..usize::from(self.len)].iter().flatten() {
+            let input = match op {
+                ChainOp::Scalar(ScalarMapping::Affine { scale: s, offset: o }) => {
+                    (scale, offset) = (scale * s, offset * s + o);
+                    continue;
+                }
+                // The velocity of a linear trajectory is constant: nothing after it bends.
+                ChainOp::Velocity => break,
+                ChainOp::Scalar(ScalarMapping::Interpolate(lut)) => lut.input(),
+                ChainOp::Color(ColorMapping::Interpolate(lut)) => lut.input(),
+                ChainOp::Scalar(ScalarMapping::Map(_)) | ChainOp::Color(ColorMapping::Map(_)) => return None,
+            };
+            if std::mem::replace(&mut table, true) {
+                return None;
+            }
+            if scale != 0.0 {
+                for &x in input {
+                    out[n] = (x - offset) / scale;
+                    n += 1;
+                }
+            }
+        }
+        Some(n)
     }
 }
 
@@ -222,13 +263,26 @@ pub const TRANSFORM_PROPERTIES_CSS: &str = "@property --nv-mv-tx{syntax:'<length
 @property --nv-mv-sy{syntax:'<number>';inherits:false;initial-value:1}\
 @property --nv-mv-r{syntax:'<angle>';inherits:false;initial-value:0deg}";
 
-/// Declarations composing the transform custom properties on a bound element (held by a
-/// zero-duration animation, never written inline).
+/// Declarations composing the transform custom properties on a bound element, one per
+/// [`transform_group`] (each held by a zero-duration animation while a channel of its group is
+/// bound, never written inline). They compose on top of the backend's `transform` declaration;
+/// an unbound group keeps its stylesheet value.
 pub const TRANSFORM_STYLE: [(&str, &str); 3] = [
     ("translate", "var(--nv-mv-tx) var(--nv-mv-ty)"),
     ("scale", "var(--nv-mv-sx) var(--nv-mv-sy)"),
     ("rotate", "var(--nv-mv-r)"),
 ];
+
+/// Index into [`TRANSFORM_STYLE`] of a transform channel's CSS property (`None` otherwise).
+#[inline]
+pub const fn transform_group(channel: MotionChannel) -> Option<usize> {
+    match channel {
+        MotionChannel::TranslateX | MotionChannel::TranslateY => Some(0),
+        MotionChannel::ScaleX | MotionChannel::ScaleY => Some(1),
+        MotionChannel::RotateDeg => Some(2),
+        _ => None,
+    }
+}
 
 /// Formats `value` for `channel` as a CSS value (`"12.5px"`, `"0.4"`, `"rgba(255,0,0,0.5)"`).
 pub fn format_channel_value(channel: MotionChannel, value: WaapiValue, out: &mut String) {
@@ -257,16 +311,32 @@ struct Sample {
 }
 
 /// Appends `s`, keeping times non-decreasing (segment seams computed by different float paths
-/// may differ by an ulp; WAAPI rejects decreasing offsets) and dropping exact repeats.
+/// may differ by an ulp; WAAPI rejects decreasing offsets) and dropping exact repeats. A
+/// same-time sample with another velocity stays: it is the jump where a reversed iteration
+/// starts.
 #[inline]
 fn push(out: &mut Vec<Sample>, mut s: Sample) {
     if let Some(last) = out.last() {
         s.t = s.t.max(last.t);
-        if last.t == s.t && last.v.to_bits() == s.v.to_bits() {
+        if last.t == s.t && last.v.to_bits() == s.v.to_bits() && last.vel.to_bits() == s.vel.to_bits() {
             return;
         }
     }
     out.push(s);
+}
+
+/// `s` (a sample of a body lasting `d`) played backwards in the iteration starting at `base`.
+#[inline]
+fn reversed(s: &Sample, base: f32, d: f32) -> Sample {
+    Sample { t: base + (d - s.t), v: s.v, vel: -s.vel }
+}
+
+/// Appends the reversed copy of `body` (lasting `d`), making one forward + backward cycle.
+fn append_reversed(body: &mut Vec<Sample>, d: f32) {
+    for i in (0..body.len()).rev() {
+        let s = reversed(&body[i], d, d);
+        push(body, s);
+    }
 }
 
 #[inline]
@@ -354,15 +424,26 @@ impl Compiler<'_> {
                 self.flush(t0);
                 let mut body = Vec::new();
                 self.emit_body(inner, 0.0, clamp, &mut body);
-                let keyframes = self.keyframes(&body, 0.0, d);
-                self.tracks.push(WaapiKeyframePlan {
-                    delay_ms: f64::from(t0) * 1000.0,
-                    duration_ms: f64::from(d) * 1000.0,
-                    iterations,
-                    direction: if reverse { WaapiDirection::Alternate } else { WaapiDirection::Normal },
-                    fill: WaapiFill::Forwards,
-                    keyframes,
-                });
+                if reverse && self.chain.uses_velocity() {
+                    // `alternate` replays forward keyframes backwards, which cannot negate a
+                    // presented velocity: play explicit forward + reversed cycles, and an odd
+                    // count's last forward iteration as its own track (a fractional cycle would
+                    // rest on the reversed side of the turn's same-offset keyframes).
+                    let forward = self.keyframes(&body, 0.0, d);
+                    append_reversed(&mut body, d);
+                    let cycles = (iterations / 2.0).floor();
+                    if cycles > 0.0 {
+                        let keyframes = self.keyframes(&body, 0.0, 2.0 * d);
+                        self.push_track(t0, 2.0 * d, cycles, WaapiDirection::Normal, keyframes);
+                    }
+                    if iterations.is_finite() && iterations % 2.0 == 1.0 {
+                        self.push_track(t0 + 2.0 * d * cycles as f32, d, 1.0, WaapiDirection::Normal, forward);
+                    }
+                } else {
+                    let keyframes = self.keyframes(&body, 0.0, d);
+                    let direction = if reverse { WaapiDirection::Alternate } else { WaapiDirection::Normal };
+                    self.push_track(t0, d, iterations, direction, keyframes);
+                }
                 if iterations.is_finite() {
                     self.cur_start = t0 + d * iterations as f32;
                 } else {
@@ -377,6 +458,17 @@ impl Compiler<'_> {
         }
     }
 
+    fn push_track(&mut self, t0: f32, d: f32, iterations: f64, direction: WaapiDirection, keyframes: Vec<WaapiKeyframe>) {
+        self.tracks.push(WaapiKeyframePlan {
+            delay_ms: f64::from(t0) * 1000.0,
+            duration_ms: f64::from(d) * 1000.0,
+            iterations,
+            direction,
+            fill: WaapiFill::Forwards,
+            keyframes,
+        });
+    }
+
     /// Closes the samples collected since `cur_start` into a one-shot track ending at `end`.
     fn flush(&mut self, end: f32) {
         let samples = std::mem::take(&mut self.cur);
@@ -386,14 +478,7 @@ impl Compiler<'_> {
             return;
         }
         let keyframes = self.keyframes(&samples, start, end - start);
-        self.tracks.push(WaapiKeyframePlan {
-            delay_ms: f64::from(start) * 1000.0,
-            duration_ms: f64::from(end - start) * 1000.0,
-            iterations: 1.0,
-            direction: WaapiDirection::Normal,
-            fill: WaapiFill::Forwards,
-            keyframes,
-        });
+        self.push_track(start, end - start, 1.0, WaapiDirection::Normal, keyframes);
     }
 
     fn keyframes(&self, samples: &[Sample], start: f32, duration: f32) -> Vec<WaapiKeyframe> {
@@ -422,6 +507,13 @@ impl Compiler<'_> {
         push(out, Sample { t: t0 + t, v, vel });
     }
 
+    /// `n` uniform samples of node `idx` over `[0, d]`.
+    fn sample_uniform(&self, idx: u8, d: f32, t0: f32, clamp: (f32, f32), n: usize, out: &mut Vec<Sample>) {
+        for i in 0..n {
+            self.sample(idx, d * i as f32 / (n - 1) as f32, t0, clamp, out);
+        }
+    }
+
     /// Emits node `idx` into one sample list (repeats unrolled or sampled uniformly).
     fn emit_body(&self, idx: u8, t0: f32, clamp: (f32, f32), out: &mut Vec<Sample>) {
         let span = self.active.span(idx);
@@ -447,12 +539,33 @@ impl Compiler<'_> {
                     self.sample(idx, stop.offset * d, t0, clamp, out);
                 }
             }
-            AnimationNode::Timing { easing, .. } => {
-                let n = if matches!(easing, nativeview_motion::EasingCurve::Linear) { 2 } else { TIMING_STOPS };
-                for i in 0..n {
-                    self.sample(idx, d * i as f32 / (n - 1) as f32, t0, clamp, out);
+            AnimationNode::Timing { easing: nativeview_motion::EasingCurve::Linear, .. } => {
+                // Linear in time: exact with keyframes where the value crosses a clamp bound or
+                // a mapping breakpoint (WAAPI interpolates linearly in between).
+                let mut knots = [0.0; MAX_INTERPOLATE_STOPS];
+                let Some(n) = self.chain.linear_knots(&mut knots) else {
+                    return self.sample_uniform(idx, d, t0, clamp, TIMING_STOPS, out);
+                };
+                let (from, to) = (span.start, span.end);
+                let mut times = [0.0_f32; MAX_INTERPOLATE_STOPS + 2];
+                let mut m = 0;
+                if from != to {
+                    for x in knots[..n].iter().chain(&[clamp.0, clamp.1]) {
+                        let t = (x - from) / (to - from) * d;
+                        if t > 0.0 && t < d {
+                            times[m] = t;
+                            m += 1;
+                        }
+                    }
                 }
+                times[..m].sort_unstable_by(f32::total_cmp);
+                self.sample(idx, 0.0, t0, clamp, out);
+                for &t in &times[..m] {
+                    self.sample(idx, t, t0, clamp, out);
+                }
+                self.sample(idx, d, t0, clamp, out);
             }
+            AnimationNode::Timing { .. } => self.sample_uniform(idx, d, t0, clamp, TIMING_STOPS, out),
             AnimationNode::Hold { .. } => {
                 self.sample(idx, 0.0, t0, clamp, out);
                 self.sample(idx, d, t0, clamp, out);
@@ -474,17 +587,14 @@ impl Compiler<'_> {
                 let mut body = Vec::new();
                 self.emit_body(inner, 0.0, clamp, &mut body);
                 let n = (d / body_d).round() as usize;
-                if body.len() * n > UNROLL_BUDGET {
-                    for i in 0..FALLBACK_STOPS {
-                        self.sample(idx, d * i as f32 / (FALLBACK_STOPS - 1) as f32, t0, clamp, out);
-                    }
-                    return;
+                if body.len().saturating_mul(n) > UNROLL_BUDGET {
+                    return self.sample_uniform(idx, d, t0, clamp, FALLBACK_STOPS, out);
                 }
                 for k in 0..n {
                     let base = t0 + body_d * k as f32;
                     if reverse && k % 2 == 1 {
                         for s in body.iter().rev() {
-                            push(out, Sample { t: base + (body_d - s.t), v: s.v, vel: -s.vel });
+                            push(out, reversed(s, base, body_d));
                         }
                     } else {
                         for s in &body {

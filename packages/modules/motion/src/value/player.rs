@@ -160,12 +160,11 @@ impl ActiveAnimation {
             return (span.end, span.end_velocity);
         }
         match self.animation.nodes()[usize::from(idx)] {
-            AnimationNode::Spring { target, spec, .. } => {
-                SpringState::with_velocity(span.start, span.start_velocity, target).eval_at(&spec, t)
+            // Leaves head to the resolved (sanitized) `span.end`, never the raw authored target.
+            AnimationNode::Spring { spec, .. } => {
+                SpringState::with_velocity(span.start, span.start_velocity, span.end).eval_at(&spec, t)
             }
-            AnimationNode::Timing { target, easing, .. } => {
-                timing_at(span.start, target, span.duration_s, easing, t)
-            }
+            AnimationNode::Timing { easing, .. } => timing_at(span.start, span.end, span.duration_s, easing, t),
             AnimationNode::Decay { spec, min, max, .. } => {
                 DecayState::new(span.start, span.start_velocity).eval_at_clamped(&spec, t, min, max)
             }
@@ -198,6 +197,20 @@ impl ActiveAnimation {
             AnimationNode::Clamp { min, max, inner } => {
                 clamp_state(self.eval_node(inner, t), min, max)
             }
+        }
+    }
+
+    /// `(value, velocity)` node `idx` presents at its start: [`Self::eval_node`] at `0` for a
+    /// node that takes time, otherwise its start state through any enclosing clamps.
+    fn eval_start(&self, idx: u8) -> (f32, f32) {
+        let span = self.span(idx);
+        if span.duration_s > 0.0 {
+            return self.eval_node(idx, 0.0);
+        }
+        match self.animation.nodes()[usize::from(idx)] {
+            AnimationNode::Clamp { min, max, inner } => clamp_state(self.eval_start(inner), min, max),
+            AnimationNode::Then { first: inner, .. } | AnimationNode::Repeat { inner, .. } => self.eval_start(inner),
+            _ => (span.start, 0.0),
         }
     }
 
@@ -253,17 +266,22 @@ impl ActiveAnimation {
             }
             AnimationNode::Repeat { inner, repeat, reverse } => {
                 let body = self.resolve(inner, start, start_velocity);
+                // An instant body (reduced motion) keeps its iteration count, so an alternating
+                // repeat still rests where its last iteration ends.
                 let (duration_s, last) = match repeat {
                     Repeat::Finite(0) => (0.0, None),
-                    _ if body.duration_s <= 0.0 => (0.0, Some(0)),
                     Repeat::Finite(n) => (body.duration_s * n as f32, Some(n - 1)),
+                    Repeat::Infinite if body.duration_s <= 0.0 => (0.0, Some(0)),
                     Repeat::Infinite => (f32::INFINITY, Some(0)),
                 };
                 span.duration_s = duration_s;
                 match last {
                     None => span.end_velocity = 0.0,
                     Some(k) if reverse && k % 2 == 1 => {
-                        (span.end, span.end_velocity) = (body.start, -body.start_velocity);
+                        // A reversed iteration ends where the body starts playing (clamped and
+                        // with its launch slope), moving backwards.
+                        let (v, vel) = self.eval_start(inner);
+                        (span.end, span.end_velocity) = (v, -vel);
                     }
                     Some(_) => (span.end, span.end_velocity) = (body.end, body.end_velocity),
                 }
