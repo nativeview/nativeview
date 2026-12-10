@@ -16,7 +16,9 @@ use crate::mask::{
     S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS,
     S_VISUAL_BITS, S_Z_INDEX,
 };
+use crate::paint::corner_kind_for_curve;
 use crate::TypedStyle;
+use nativeview_tables::shape::{BoxShape, DimCoord};
 
 impl TypedStyle {
     #[inline]
@@ -182,7 +184,19 @@ impl TypedStyle {
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
         if let Some(ref v) = other.clip_path { self.clip_path = Some(v.clone()); }
-        if let Some(ref v) = other.border_shape { self.border_shape = Some(v.clone()); }
+        match (&mut self.border_shape, &other.border_shape) {
+            (dst, Some(v)) => *dst = Some(v.clone()),
+            // An overlay that only sets `border_radius` / `corner_curve` must reshape an inherited
+            // rect `border_shape`, exactly as the `radius` / `corner_curve` builders do.
+            (Some(BoxShape::Rect { corners }), None) => {
+                let sm = other.style_mask.bits();
+                for c in corners.iter_mut() {
+                    if sm & S_BORDER_RADIUS != 0 { c.radius = DimCoord::px(other.style.border_radius); }
+                    if sm & S_CORNER_CURVE != 0 { c.kind = corner_kind_for_curve(other.style.corner_curve); }
+                }
+            }
+            (_, None) => {}
+        }
         if let Some(v) = other.show_on { self.show_on = Some(v); }
         if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
         if let Some(ref oa) = other.anchor {
