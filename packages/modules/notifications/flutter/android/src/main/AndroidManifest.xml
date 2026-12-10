@@ -1,8 +1,3 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <application>
-        <receiver
-            android:name="io.github.nativeview.notifications.NotificationActionReceiver"
-            android:exported="false" />
-    </application>
-</manifest>
+<!-- Permissions and receivers come from nativeview-notifications-android's manifest (merged from
+     the dependency, or used directly as this plugin's manifest in nativeviewLocalDev builds). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

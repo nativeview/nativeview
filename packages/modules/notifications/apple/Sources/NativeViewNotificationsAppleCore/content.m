@@ -247,7 +247,11 @@ static int32_t nvn_submit(void (^op)(void (^done)(NSError* err))) {
   __block int32_t rc = NV_NOTIFICATIONS_APPLE_OK;
   dispatch_semaphore_t sem = dispatch_semaphore_create(0);
   void (^done)(NSError*) = ^(NSError* err) {
-    if (err != nil) rc = NV_NOTIFICATIONS_APPLE_IO_ERROR;
+    if (err != nil) {
+      rc = ([err.domain isEqualToString:UNErrorDomain] && err.code == UNErrorCodeNotificationsNotAllowed)
+               ? NV_NOTIFICATIONS_APPLE_PERMISSION_DENIED
+               : NV_NOTIFICATIONS_APPLE_IO_ERROR;
+    }
     dispatch_semaphore_signal(sem);
   };
   if (!nvn_try(^{ op(done); })) return NV_NOTIFICATIONS_APPLE_UNSUPPORTED;

@@ -38,6 +38,9 @@ static void nvRunOnMain(dispatch_block_t work) {
     NSUInteger _inFlightCalls;
     BOOL _detached;
     NSMutableSet<NvNotificationsPendingReply *> *_pending;
+    /* Serial queue for core calls: they block until `UNUserNotificationCenter` completes (so errors
+     * and ordering are real) and must never run on the Flutter platform (main) thread. */
+    dispatch_queue_t _workQueue;
 }
 @property(nonatomic, strong, nullable) FlutterMethodChannel *channel;
 @property(nonatomic, strong, nullable) FlutterEventChannel *eventChannel;
@@ -170,6 +173,7 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
         pthread_mutex_init(&_stateLock, NULL);
         pthread_cond_init(&_stateCond, NULL);
         _pending = [NSMutableSet set];
+        _workQueue = dispatch_queue_create("io.github.nativeview.notifications.flutter", DISPATCH_QUEUE_SERIAL);
         _eventBox = [[NvNotificationsEventBox alloc] init];
         _channel = channel;
         _eventChannel = eventChannel;
@@ -259,14 +263,21 @@ static void nvReplyStatus(FlutterResult result, int32_t status, NSString *method
         result(nvFlutterError(NV_MOD_NULL_HANDLE, @"Notifications plugin detached"));
         return;
     }
-    @try {
-        [self dispatch:call.method arguments:call.arguments core:core result:result];
-    } @finally {
-        pthread_mutex_lock(&_stateLock);
-        _inFlightCalls -= 1u;
-        pthread_cond_broadcast(&_stateCond);
-        pthread_mutex_unlock(&_stateLock);
-    }
+    FlutterResult replyOnMain = ^(id value) {
+        nvRunOnMain(^{ result(value); });
+    };
+    NSString *method = call.method;
+    id args = call.arguments;
+    dispatch_async(_workQueue, ^{
+        @try {
+            [self dispatch:method arguments:args core:core result:replyOnMain];
+        } @finally {
+            pthread_mutex_lock(&self->_stateLock);
+            self->_inFlightCalls -= 1u;
+            pthread_cond_broadcast(&self->_stateCond);
+            pthread_mutex_unlock(&self->_stateLock);
+        }
+    });
 }
 
 - (void)dispatch:(NSString *)method

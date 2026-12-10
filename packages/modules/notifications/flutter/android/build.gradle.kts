@@ -61,6 +61,8 @@ android {
                     "../../android/src/main/kotlin",
                     "../../../../core/host-java/src/main/java",
                 )
+                // The compiled-in host's receivers (actions, alarms, boot) and POST_NOTIFICATIONS.
+                manifest.srcFile("../../android/src/main/AndroidManifest.xml")
             } else {
                 java.srcDirs("src/main/kotlin")
             }

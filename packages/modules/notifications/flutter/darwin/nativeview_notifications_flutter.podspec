@@ -19,13 +19,16 @@ Pod::Spec.new do |s|
   s.source_files        = 'Classes/**/*.{h,m}'
   s.public_header_files = 'Classes/Plugin.h'
 
+  # Flutter links the plugin through `.symlinks/plugins/<name>`, so `$(PODS_TARGET_SRCROOT)/..`
+  # would leave the repository; resolve the shared core and generated headers from the real path.
+  module_root = File.expand_path('../..', File.realpath(__dir__))
   s.pod_target_xcconfig = {
     'CLANG_ENABLE_OBJC_ARC' => 'YES',
     'HEADER_SEARCH_PATHS' => [
       '"$(PODS_TARGET_SRCROOT)/Classes"',
-      '"$(PODS_TARGET_SRCROOT)/../../apple/Sources/NativeViewNotificationsAppleCore/include"',
-      '"$(PODS_TARGET_SRCROOT)/../../cxx/include"',
-      '"$(PODS_TARGET_SRCROOT)/../../../../core/host-cxx/include"',
+      "\"#{module_root}/apple/Sources/NativeViewNotificationsAppleCore/include\"",
+      "\"#{module_root}/cxx/include\"",
+      "\"#{File.expand_path('../../core/host-cxx/include', module_root)}\"",
     ].join(' '),
   }
 end
