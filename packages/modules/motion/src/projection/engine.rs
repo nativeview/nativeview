@@ -578,15 +578,22 @@ impl ProjectionEngine {
                 f.hold = true;
             }
         }
-        if self.has_pending_match() {
-            self.resolve();
-            self.match_pending();
-            any = true;
-        }
+        any |= self.match_revealed();
         if any {
             self.resolve();
         }
         any
+    }
+
+    /// Starts the flights of laid-out owners waiting for their match (revealed since the last
+    /// layout); `true` when any waited. Poses are resolved again by the caller.
+    pub(crate) fn match_revealed(&mut self) -> bool {
+        if !self.has_pending_match() {
+            return false;
+        }
+        self.resolve();
+        self.match_pending();
+        true
     }
 
     /// Drops all state (scene reset).

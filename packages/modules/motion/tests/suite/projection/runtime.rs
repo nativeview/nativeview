@@ -10,6 +10,7 @@ use nativeview_motion::{
     write_layout_projection, DeclarativeMotionTickHook, LayoutAnimMode, LayoutProjection,
     SharedElementConfig,
 };
+use nativeview_motion::projection::ProjectionCommand;
 use nativeview_physics::HeroRect;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Transaction};
@@ -253,6 +254,30 @@ fn a_scrub_sent_with_the_navigation_applies_to_the_flight_it_creates() {
     f.handle.release_shared(Key64::of("card"), 0.0, 0.0, true);
     f.settle();
     assert!(!hoisted(&f.rt, hero));
+}
+
+/// A flight cancelled back to its source holds there; a `Drop` sent while nothing moves and no
+/// layout is pending applies on the next tick and republishes the node at its own box.
+#[test]
+fn a_drop_of_a_held_flight_republishes_on_the_tick() {
+    let mut f = Fixture::new();
+    let (list, thumb) = clipped_list(&mut f, "card");
+    let from = f.view(|v| painted(v, thumb, (0.0, 100.0)));
+    let hero = open_detail(&mut f, list, thumb, "card");
+    f.handle.scrub_shared(Key64::of("card"), 0.5, (0.0, 0.0));
+    f.rt.tick_ex(DT, 20).expect("tick");
+    f.handle.release_shared(Key64::of("card"), 0.0, 0.0, false);
+    f.settle();
+    f.view(|v| near(painted(v, hero, (0.0, 0.0)), from, 1e-2));
+    assert!(hoisted(&f.rt, hero), "held at the source in the top layer");
+    f.handle.send_projection(ProjectionCommand::Drop { layout_id: Key64::of("card") });
+    let o = f.rt.tick_ex(DT, 90_000).expect("drop tick");
+    assert!(o.changed, "the dropped flight republishes");
+    assert!(!hoisted(&f.rt, hero));
+    f.view(|v| {
+        let r = scene_rect(v, hero).unwrap();
+        near(painted(v, hero, (0.0, 0.0)), HeroRect::new(r.x, r.y, r.width, r.height, 0.0), 1e-3);
+    });
 }
 
 #[test]

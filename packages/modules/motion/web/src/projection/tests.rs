@@ -364,3 +364,59 @@ fn a_scrub_sent_before_the_navigation_commit_applies_to_the_flight_it_starts() {
         }
     }
 }
+
+/// The deferred queue keeps one gesture per element: a cancelled swipe (a `Drop` or a release
+/// back to the source sent before the flight existed) leaves nothing to freeze the next flight,
+/// a lone release is ignored, and repeated scrubs keep only the latest.
+#[test]
+fn deferred_commands_keep_only_the_live_gesture_of_each_element() {
+    let key = Key64::of("photo");
+    let scrub = |progress| ProjectionCommand::Scrub { layout_id: key, progress, drag_offset: (0.0, 0.0) };
+    let release = |commit| ProjectionCommand::Release { layout_id: key, velocity: (0.0, 0.0), commit };
+    let navigate = |p: &mut Page, before: &[ProjectionCommand]| {
+        let cfg = SharedElementConfig::new();
+        let (thumb, _) = p.commit(None, |tx| child(tx, shared(cfg)), |p, &t| p.set(t, rect(16.0, 40.0, 80.0, 80.0)));
+        for &cmd in before {
+            assert!(!p.web.advance_and_apply(p.now_ms, None, cmd), "no flight yet");
+            p.now_ms += 4.0;
+        }
+        let (hero, plan) = p.commit(
+            None,
+            |tx| {
+                tx.set_children(NodeId::ROOT, &[]);
+                tx.remove(thumb);
+                child(tx, shared(cfg))
+            },
+            |p, &hero| p.set(hero, rect(0.0, 0.0, 390.0, 260.0)),
+        );
+        anim(&plan, hero).clone()
+    };
+    let held = |an: &ProjectionAnimation| an.hold && an.duration_ms == 0.0;
+    let progress_of = |an: &ProjectionAnimation| parse(&an.frames[0].transform)[2];
+
+    // Cancelled before the flight: the new flight plays normally.
+    for cancel in [ProjectionCommand::Drop { layout_id: key }, release(false)] {
+        let an = navigate(&mut Page::new(), &[scrub(0.5), cancel]);
+        assert!(!held(&an) && an.duration_ms > 100.0, "{cancel:?}: {an:?}");
+    }
+    // A release with no pending scrub is ignored; a committing release after one plays it out.
+    assert!(!held(&navigate(&mut Page::new(), &[release(true)])));
+    let released = navigate(&mut Page::new(), &[scrub(0.5), release(true)]);
+    assert!(!released.hold && released.duration_ms > 0.0, "{released:?}");
+    // The latest scrub wins.
+    let latest = navigate(&mut Page::new(), &[scrub(0.9), scrub(0.5)]);
+    let once = navigate(&mut Page::new(), &[scrub(0.5)]);
+    assert!(held(&latest) && (progress_of(&latest) - progress_of(&once)).abs() < 1e-4);
+    // Queue bookkeeping on `defer` (the DOM path's entry).
+    let p = Page::new();
+    p.web.defer(scrub(0.5), 0.0);
+    assert_eq!(p.web.state().pending.len(), 1);
+    p.web.defer(release(false), 10.0);
+    assert!(p.web.state().pending.is_empty(), "a cancel drops the pending scrub");
+    p.web.defer(release(true), 20.0);
+    p.web.defer(ProjectionCommand::Drop { layout_id: key }, 30.0);
+    assert!(p.web.state().pending.is_empty(), "lone releases are never queued");
+    p.web.defer(scrub(0.5), 0.0);
+    p.web.defer(scrub(0.6), super::PENDING_COMMAND_TTL_MS + 1.0);
+    assert_eq!(p.web.state().pending.len(), 1, "expired entries are pruned on push");
+}

@@ -280,6 +280,33 @@ impl State {
         self.clock_ms = Some(now_ms);
         self.engine.tick(animation_s.unwrap_or(wall_s).max(0.0));
     }
+
+    /// Queues `cmd` (sent at `now_ms`, before its element has a flight) for the next commit.
+    ///
+    /// The queue holds at most one gesture per element and nothing older than
+    /// [`PENDING_COMMAND_TTL_MS`]: a new `Scrub` replaces an older one, a committing release
+    /// follows a pending `Scrub`, and a `Drop` or cancelling release discards the element's
+    /// pending gesture (its flight never started). A release or `Drop` without a pending `Scrub`
+    /// has nothing to finish and is ignored.
+    fn defer_command(&mut self, cmd: ProjectionCommand, now_ms: f64) {
+        self.pending.retain(|&(_, at_ms)| (0.0..=PENDING_COMMAND_TTL_MS).contains(&(now_ms - at_ms)));
+        let key = cmd.layout_id();
+        let scrubbing = self.pending.iter().any(|(c, _)| matches!(c, ProjectionCommand::Scrub { layout_id, .. } if *layout_id == key));
+        match cmd {
+            ProjectionCommand::Scrub { .. } => {
+                self.pending.retain(|(c, _)| !matches!(c, ProjectionCommand::Scrub { layout_id, .. } if *layout_id == key));
+                self.pending.push((cmd, now_ms));
+            }
+            ProjectionCommand::Release { commit: true, .. } | ProjectionCommand::ReleaseProgress { commit: true, .. } => {
+                if scrubbing {
+                    self.pending.push((cmd, now_ms));
+                }
+            }
+            ProjectionCommand::Release { .. } | ProjectionCommand::ReleaseProgress { .. } | ProjectionCommand::Drop { .. } => {
+                self.pending.retain(|(c, _)| c.layout_id() != key);
+            }
+        }
+    }
 }
 
 impl WebProjection {
@@ -319,11 +346,12 @@ impl WebProjection {
             return Vec::new();
         }
         st.engine.on_layout(&MeasuredLayout { store, measure }, false);
-        // Commands that waited for this commit's flights (expired ones are dropped).
-        let now_ms = st.clock_ms.unwrap_or(0.0);
+        // Commands that waited for this commit's flights (expired ones, or all of them when no
+        // clock advanced since they were sent, are dropped).
+        let clock_ms = st.clock_ms;
         let State { engine, pending, .. } = &mut *st;
         for (cmd, at_ms) in pending.drain(..) {
-            if now_ms - at_ms <= PENDING_COMMAND_TTL_MS {
+            if clock_ms.is_some_and(|now_ms| (0.0..=PENDING_COMMAND_TTL_MS).contains(&(now_ms - at_ms))) {
                 let _ = engine.apply(cmd);
             }
         }
@@ -338,16 +366,17 @@ impl WebProjection {
         let mut st = self.state();
         st.advance(now_ms, animation_s);
         if !st.engine.has_shared_flight(cmd.layout_id()) {
-            st.pending.push((cmd, now_ms));
+            st.defer_command(cmd, now_ms);
             return false;
         }
         st.engine.apply(cmd)
     }
 
     /// Queues `cmd` (sent at `now_ms`, before its element has a flight) for the next commit,
-    /// which applies it after measuring when it is at most [`PENDING_COMMAND_TTL_MS`] old.
+    /// which applies it after measuring when it is at most [`PENDING_COMMAND_TTL_MS`] old (see
+    /// `State::defer_command` for which commands wait).
     pub fn defer(&self, cmd: ProjectionCommand, now_ms: f64) {
-        self.state().pending.push((cmd, now_ms));
+        self.state().defer_command(cmd, now_ms);
     }
 
     /// `true` while the shared element `key` has a flight a [`ProjectionCommand`] can address.

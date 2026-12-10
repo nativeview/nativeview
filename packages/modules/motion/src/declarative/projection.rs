@@ -170,11 +170,15 @@ impl DeclarativeMotionTickHook {
         self.projection_dirty();
     }
 
-    /// Applies the scrub / release commands drained since the last layout.
-    fn apply_pending_projection(&mut self) {
+    /// Applies the scrub / release commands drained since the last layout; `true` when any
+    /// reached a flight.
+    fn apply_pending_projection(&mut self) -> bool {
+        let mut applied = false;
         for cmd in self.pending_projection.drain(..) {
-            self.publish_dirty |= self.projection.apply(cmd);
+            applied |= self.projection.apply(cmd);
         }
+        self.publish_dirty |= applied;
+        applied
     }
 
     pub(super) fn projection_scroll(&mut self, offsets: &[NvScrollOffset]) {
@@ -187,11 +191,16 @@ impl DeclarativeMotionTickHook {
     }
 
     pub(super) fn projection_tick(&mut self, dt_s: f32) {
-        // Without a layout pass to wait for (a scrub `Update`), commands apply on the tick.
+        // Without a layout pass to wait for (a scrub `Update`), commands apply on the tick: after
+        // a revealed owner matched its source, so a scrub of the flight that match starts is not
+        // dropped. A command that changed a pose republishes even when no flight moves (a `Drop`
+        // of a held flight, a reduced-motion scrub).
+        let mut changed = false;
         if !self.pending_projection.is_empty() && !self.projection.needs_layout() {
-            self.apply_pending_projection();
+            changed = self.projection.match_revealed();
+            changed |= self.apply_pending_projection();
         }
-        if self.projection.tick(dt_s) {
+        if self.projection.tick(dt_s) || changed {
             self.projection_dirty();
         }
     }
