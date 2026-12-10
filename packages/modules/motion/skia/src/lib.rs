@@ -25,6 +25,8 @@ mod anchor_glide_tests;
 #[cfg(test)]
 mod engine_parity_tests;
 #[cfg(test)]
+mod keyframe_release_tests;
+#[cfg(test)]
 mod tests;
 
 use keyframes::KeyframeStore;
@@ -356,6 +358,7 @@ impl SkiaFrameHook for MotionDriver {
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
         changes.table(Motion::slot()).is_some()
+            || self.keyframes.has_pending()
             || ((!self.scroll_anims.is_empty() || !self.keyframes.is_empty())
                 && (!changes.resources_defined.is_empty()
                     || !changes.resources_released.is_empty()))

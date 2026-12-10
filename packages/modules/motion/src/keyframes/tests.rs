@@ -237,6 +237,37 @@ fn colors_and_radius_interpolate_and_clamp_steps_before_interpolating() {
     assert!(mask.contains(Channel::Background) && mask.contains(Channel::BorderRadius));
 }
 
+#[test]
+fn overshooting_easings_never_extrapolate_opacity_or_radius_past_their_range() {
+    let back_out = EasingCurve::CubicBezier(0.34, 1.56, 0.64, 1.0);
+    let spec = AnimationSpec::new(
+        "o",
+        100,
+        [
+            KeyframeStep::at(0.0).opacity(0.0).border_radius(10.0),
+            KeyframeStep::at(1.0).opacity(1.0).border_radius(0.0),
+        ],
+    )
+    .easing(back_out);
+    let w = words_of(&[spec]);
+    let mut overshot = false;
+    for i in 0..=100 {
+        let p = i as f32 / 100.0;
+        overshot |= back_out.sample(p) > 1.0;
+        let (v, _) = evaluate_animation(view(&w).get(0).unwrap(), p, ChannelValues::default(), [0.0; 2], u16::MAX);
+        assert!((0.0..=1.0).contains(&v.opacity), "opacity {} at {p}", v.opacity);
+        assert!(v.border_radius >= 0.0, "radius {} at {p}", v.border_radius);
+    }
+    assert!(overshot, "the easing must overshoot for this test to mean anything");
+    // An out-of-range underlying value is clamped before it becomes an implicit endpoint.
+    let implicit = AnimationSpec::new("i", 100, [KeyframeStep::at(1.0).opacity(1.0).border_radius(0.0)])
+        .easing(EasingCurve::Linear);
+    let w = words_of(&[implicit]);
+    let base = ChannelValues { opacity: 3.0, border_radius: -8.0, ..ChannelValues::default() };
+    let (v, _) = evaluate_animation(view(&w).get(0).unwrap(), 0.0, base, [0.0; 2], u16::MAX);
+    assert_eq!((v.opacity, v.border_radius), (1.0, 0.0));
+}
+
 fn player(specs: &[AnimationSpec], pref: MotionPreference) -> KeyframePlayer {
     let mut p = KeyframePlayer::default();
     let change = p.set_words(&words_of(specs), pref);

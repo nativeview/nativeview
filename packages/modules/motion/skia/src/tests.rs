@@ -470,7 +470,7 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
     );
 }
 
-fn build_redefine_resource_frame<R: nativeview_store::FlatResource>(
+pub(crate) fn build_redefine_resource_frame<R: nativeview_store::FlatResource>(
     rid: nativeview_store::ResourceId,
     value: &R,
 ) -> Vec<u8> {

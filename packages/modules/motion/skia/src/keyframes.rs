@@ -48,6 +48,12 @@ impl KeyframeStore {
         self.nodes.is_empty()
     }
 
+    /// Whether channels recorded by [`Self::sync_all`] still wait for [`Self::flush_dirty`].
+    #[inline]
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     pub(crate) fn is_running(&self) -> bool {
         self.nodes.values().any(|e| e.player.is_running())
     }

@@ -124,7 +124,11 @@ pub fn evaluate_animation(
             // Like CSS computed values, step values clamp before interpolating.
             Channel::Opacity => {
                 let at = scalar(KeyframeChannel::Opacity);
-                base.opacity = sample_group(spec, p, bits, base.opacity, |i| at(i).clamp(0.0, 1.0));
+                // Clamping the result too keeps overshooting easings (springs, back-out beziers)
+                // from extrapolating past the clamped endpoints.
+                base.opacity =
+                    sample_group(spec, p, bits, base.opacity.clamp(0.0, 1.0), |i| at(i).clamp(0.0, 1.0))
+                        .clamp(0.0, 1.0);
             }
             Channel::Background => {
                 base.background = sample_group(spec, p, bits, base.background, color(KeyframeChannel::Background));
@@ -138,7 +142,8 @@ pub fn evaluate_animation(
             }
             Channel::BorderRadius => {
                 let at = scalar(KeyframeChannel::BorderRadius);
-                base.border_radius = sample_group(spec, p, bits, base.border_radius, |i| at(i).max(0.0));
+                base.border_radius =
+                    sample_group(spec, p, bits, base.border_radius.max(0.0), |i| at(i).max(0.0)).max(0.0);
             }
             Channel::Transform => {
                 let under = base.transform;
