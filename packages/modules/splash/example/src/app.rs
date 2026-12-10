@@ -24,9 +24,8 @@ fn resolve_splash_handle() -> SplashHandle {
     let host = use_direct_host();
     if let Some(env) = host.peek_env() {
         // SAFETY: `env` stays valid until the host unbinds via `bind_direct_host(None)`.
-        if let Some(client) =
-            unsafe { DirectSplashClient::from_env(env, Arc::clone(host.local_async())) }
-        {
+        let client = unsafe { DirectSplashClient::from_env(env, Arc::clone(host.local_async())) };
+        if let Some(client) = client {
             let handle = SplashHandle::new(Arc::new(client));
             provide_splash(handle.clone());
             return handle;
