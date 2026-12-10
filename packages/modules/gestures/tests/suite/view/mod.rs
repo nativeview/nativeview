@@ -1,0 +1,10 @@
+//! `view!` authoring end to end: `NodeGestureExt` on a `ReactiveSurface` whose store a
+//! `LaidOutScene` lays out, with the Stage 2 engine in the scene and without it (Stage 3).
+
+mod fixture;
+mod shorthand;
+mod compose;
+mod finalize;
+mod manual;
+mod touch_action;
+mod zero_alloc;

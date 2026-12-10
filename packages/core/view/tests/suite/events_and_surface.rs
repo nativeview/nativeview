@@ -348,3 +348,20 @@ fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_reques
         "implicit capture holds in pointerdown, a captured sample names its target, a release ends it"
     );
 }
+
+#[test]
+fn surface_state_is_created_once_per_key_and_type_checked() {
+    let mut reg = nativeview_view::EventRegistry::new();
+    let made = Rc::new(std::cell::Cell::new(0));
+    let m = Rc::clone(&made);
+    let a = reg.surface_state(7, move || {
+        m.set(m.get() + 1);
+        RefCell::new(vec![1u8])
+    });
+    let a = a.expect("first use creates");
+    a.borrow_mut().push(2);
+    let b = reg.surface_state(7, || -> RefCell<Vec<u8>> { unreachable!("created once") }).expect("same type");
+    assert!(Rc::ptr_eq(&a, &b) && *b.borrow() == [1, 2] && made.get() == 1);
+    assert!(reg.surface_state(7, || 0u32).is_none(), "another type under the key");
+    assert_eq!(*reg.surface_state(8, || 5u32).expect("another key"), 5);
+}

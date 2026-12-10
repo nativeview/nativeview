@@ -104,7 +104,7 @@ pub struct GestureSpec {
 }
 
 impl GestureSpec {
-    fn leaf(r: Recognizer) -> Self {
+    pub(crate) fn leaf(r: Recognizer) -> Self {
         Self {
             kind: SpecKind::Leaf(r),
             handle: GestureHandle::NONE,
@@ -112,7 +112,7 @@ impl GestureSpec {
         }
     }
 
-    fn group(op: Composition, children: impl IntoIterator<Item = GestureSpec>) -> Self {
+    pub(crate) fn group(op: Composition, children: impl IntoIterator<Item = GestureSpec>) -> Self {
         Self {
             kind: SpecKind::Group(op, children.into_iter().collect()),
             handle: GestureHandle::NONE,
@@ -205,7 +205,7 @@ impl GestureSpec {
         self.relate(RelationKind::Blocks, other)
     }
 
-    fn relate(mut self, kind: RelationKind, other: GestureHandle) -> Self {
+    pub(crate) fn relate(mut self, kind: RelationKind, other: GestureHandle) -> Self {
         if !other.is_none() {
             self.relations.push((kind, other));
         }

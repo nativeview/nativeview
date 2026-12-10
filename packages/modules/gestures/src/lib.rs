@@ -35,9 +35,11 @@
 //! ```
 //!
 //! With the `layout` feature, [`install_gestures`] puts a [`RuntimeGestureEngine`] on a
-//! `LaidOutScene`.
+//! `LaidOutScene`. With the `view` feature, [`view::NodeGestureExt`] attaches callback-bearing
+//! [`view::Gesture`]s to `nativeview-view` nodes.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
@@ -53,6 +55,9 @@ mod recognizer;
 #[cfg(feature = "layout")]
 mod runtime;
 mod table;
+#[cfg(feature = "view")]
+#[cfg_attr(docsrs, doc(cfg(feature = "view")))]
+pub mod view;
 
 pub use compose::{Composition, GestureSpec, GraphError, NodeGestures, RelationKind, TreePriority};
 pub use config::{
@@ -82,3 +87,5 @@ pub use recognizer::Recognizer;
 #[cfg(feature = "layout")]
 pub use runtime::{RuntimeGestureEngine, install_gestures};
 pub use table::{GestureNodeFlags, GestureTable, GestureTableValue, derived_touch_action};
+#[cfg(feature = "view")]
+pub use view::{Gesture, GestureEventType, GestureModifier, IntoGesture, NodeGestureExt};

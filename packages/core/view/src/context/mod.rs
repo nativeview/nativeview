@@ -326,6 +326,13 @@ impl<'a> MountCx<'a> {
             .ensure_input_interceptor_with_scroll_kinds(key, kinds, scroll_kinds, priority, make)
     }
 
+    /// The surface-local state registered under `key` (see [`EventRegistry::surface_state`]),
+    /// created by `make` on first use; `None` when `key` holds another type.
+    #[inline]
+    pub fn surface_state<T: 'static>(&mut self, key: u64, make: impl FnOnce() -> T) -> Option<std::rc::Rc<T>> {
+        self.events.surface_state(key, make)
+    }
+
     /// Registers a scope-bound passive host-event subscription for `(T, event)` without installing
     /// any user callback (never sets `any_handled = true` or forces a re-render).
     ///

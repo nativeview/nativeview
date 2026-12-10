@@ -40,6 +40,7 @@ nativeview-image-skia = { workspace = true }
 nativeview-motion-skia = { workspace = true }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
+nativeview-gestures = { workspace = true, features = ["layout"] }
 nativeview-scroll-physics = { workspace = true }
 nativeview-segmented-control = { workspace = true, features = ["layout"] }
 nativeview-segmented-control-skia = { workspace = true }

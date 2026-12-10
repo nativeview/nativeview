@@ -189,9 +189,10 @@ impl NvGestureTouch {
 /// Whether `bytes` is a whole number (at most [`NV_GESTURE_MAX_TOUCHES`]) of valid
 /// [`NvGestureTouch`] records.
 fn valid_touches(bytes: &[u8]) -> bool {
-    bytes.len() % NV_GESTURE_TOUCH_SIZE == 0
-        && bytes.len() <= NV_GESTURE_MAX_TOUCHES * NV_GESTURE_TOUCH_SIZE
-        && bytes.chunks_exact(NV_GESTURE_TOUCH_SIZE).all(|c| NvGestureTouch::from_le_bytes(c).is_some_and(|t| t.is_valid()))
+    let (records, rest) = bytes.as_chunks::<NV_GESTURE_TOUCH_SIZE>();
+    rest.is_empty()
+        && records.len() <= NV_GESTURE_MAX_TOUCHES
+        && records.iter().all(|c| NvGestureTouch::from_le_bytes(c).is_some_and(|t| t.is_valid()))
 }
 
 /// Pan detail record carried in a `Pan` gesture event's `bytes` (16 bytes, all finite): the
@@ -389,7 +390,7 @@ impl ValidatedEvent<'_> {
     #[inline]
     pub fn gesture_touches(&self) -> impl Iterator<Item = NvGestureTouch> + '_ {
         let bytes = if self.gesture_event() == Some(GestureEventKind::StateChange) { self.bytes() } else { &[] };
-        bytes.chunks_exact(NV_GESTURE_TOUCH_SIZE).filter_map(NvGestureTouch::from_le_bytes)
+        bytes.as_chunks::<NV_GESTURE_TOUCH_SIZE>().0.iter().filter_map(|c| NvGestureTouch::from_le_bytes(c))
     }
 
     /// The [`NvPanExt`] record of a `Pan` gesture event that carries one.
@@ -514,8 +515,8 @@ impl EventBatchBuf {
             return Err(EventValidationError::InvalidGesture { index: self.len() });
         }
         let mut buf = [0u8; NV_GESTURE_MAX_TOUCHES * NV_GESTURE_TOUCH_SIZE];
-        for (chunk, t) in buf.chunks_exact_mut(NV_GESTURE_TOUCH_SIZE).zip(touches) {
-            chunk.copy_from_slice(&t.to_le_bytes());
+        for (chunk, t) in buf.as_chunks_mut::<NV_GESTURE_TOUCH_SIZE>().0.iter_mut().zip(touches) {
+            *chunk = t.to_le_bytes();
         }
         self.push_gesture_bytes(input, &buf[..touches.len() * NV_GESTURE_TOUCH_SIZE])
     }

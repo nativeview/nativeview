@@ -1,6 +1,6 @@
 # Composable Multi-Touch & Multi-Modal Gesture System
 
-**Status:** Approved design; Slice 0 (core ABI, engine vocabulary, layout seam, host push helpers), Slice 1 (`packages/modules/gestures` engine) and Slice 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped
+**Status:** Approved design; Slice 0 (core ABI, engine vocabulary, layout seam, host push helpers), Slice 1 (`packages/modules/gestures` engine), Slice 2 (`view!` authoring, `ReactiveSurface` dispatch, skia-shell + umbrella wiring) and Slice 4 (OS trackpad `Magnify` / `Rotate` forwarding in every native backend) shipped
 **Backlog Item:** [docs/BACKLOG.md](../BACKLOG.md) — *Composable Multi-Touch Gesture Recognizers*
 **Related Docs:** [docs/architecture.md](../architecture.md), [docs/design/archive/pluggable-engines.md](./archive/pluggable-engines.md) (§7), [docs/design/archive/declarative-haptics.md](./archive/declarative-haptics.md)
 
@@ -117,7 +117,7 @@ pub enum InteractionEvent {
   - `Pan`: `[translation_x.to_bits(), translation_y.to_bits(), pan_flags]` + 16 B inline `NvPanExt { dx, dy, vx, vy }` in `NvEventBatch::bytes` (0 heap allocs)
   - `Pinch`: `[scale.to_bits(), scale_delta.to_bits(), velocity.to_bits()]`
   - `Rotate`: `[rotation_rad.to_bits(), rotation_delta_rad.to_bits(), velocity_rad_s.to_bits()]`
-  - `StateChange`: `[old_state, new_state, gesture_handle_id]`
+  - `StateChange`: `[old_state | touch_phase << 8, new_state, gesture_handle_id]` + the recognizer's contacts as `NvGestureTouch` records (16 B: `x`, `y`, `pointer_id`, `pointer_type`; at most `NV_GESTURE_MAX_TOUCHES = 16`) in `bytes`. `touch_phase` (`NvGestureTouchPhase`: `None`, `Down`, `Move`, `Up`, `Cancel`) names the contact change behind the event, so a manual recognizer's `on_touches_*` callbacks get the change and every tracked contact wherever the engine runs.
   - `Custom`: `[word0, word1, word2]` (+ optional `bytes` slice)
 
 ---

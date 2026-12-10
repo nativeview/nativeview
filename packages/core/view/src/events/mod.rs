@@ -6,6 +6,7 @@ mod cx;
 mod dispatch;
 mod modifiers;
 
+use std::any::Any;
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -146,6 +147,7 @@ pub struct EventRegistry {
     pub(crate) global_key_targets: Vec<NodeId>,
     pub(crate) interceptors: InputChain<ViewInputInterceptor>,
     interceptor_keys: SmallVec<[u64; 4]>,
+    surface_state: SmallVec<[(u64, Rc<dyn Any>); 2]>,
     next_token: u64,
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,
@@ -218,6 +220,18 @@ impl EventRegistry {
         self.interceptors
             .push_with_scroll_kinds(kinds, scroll_kinds, priority, make());
         true
+    }
+
+    /// The surface-local state registered under `key`, created by `make` on first use (a
+    /// capability module's modifiers and interceptor share it). `None` when `key` holds another
+    /// type.
+    pub fn surface_state<T: 'static>(&mut self, key: u64, make: impl FnOnce() -> T) -> Option<Rc<T>> {
+        if let Some((_, state)) = self.surface_state.iter().find(|(k, _)| *k == key) {
+            return Rc::clone(state).downcast().ok();
+        }
+        let state = Rc::new(make());
+        self.surface_state.push((key, Rc::clone(&state) as Rc<dyn Any>));
+        Some(state)
     }
 
     /// Removes a previously registered [`ViewInputInterceptor`].

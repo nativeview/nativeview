@@ -3,7 +3,8 @@
 //! applies them at its next callback (a non-empty queue demands the next frame).
 //!
 //! An engine embedded in a host (`RuntimeGestureEngine`, the web host) publishes its queue for its
-//! surface ([`GestureCommandQueue::publish`]) so the view layer of the same process finds it.
+//! surface on its thread ([`GestureCommandQueue::publish`]) so the view layer dispatching that
+//! surface's events finds it.
 
 use std::sync::{Arc, Mutex};
 
@@ -129,26 +130,32 @@ impl GestureCommandQueue {
     }
 }
 
-/// The queues published per surface (a handful of surfaces per process).
-static PUBLISHED: Mutex<Vec<(SurfaceId, GestureCommandQueue)>> = Mutex::new(Vec::new());
+thread_local! {
+    /// The queues published per surface on this thread (engines run on the UI thread that also
+    /// dispatches the view layer's events).
+    static PUBLISHED: core::cell::RefCell<Vec<(SurfaceId, GestureCommandQueue)>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
 
 impl GestureCommandQueue {
-    /// Publishes this queue as `surface`'s engine queue (replacing a previous one).
+    /// Publishes this queue as `surface`'s engine queue on this thread (replacing a previous
+    /// one).
     pub fn publish(&self, surface: SurfaceId) {
-        let mut p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
-        p.retain(|(s, _)| *s != surface);
-        p.push((surface, self.clone()));
+        PUBLISHED.with_borrow_mut(|p| {
+            p.retain(|(s, _)| *s != surface);
+            p.push((surface, self.clone()));
+        });
     }
 
     /// Withdraws this queue if it is `surface`'s published queue.
     pub fn unpublish(&self, surface: SurfaceId) {
-        let mut p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
-        p.retain(|(s, q)| !(*s == surface && Arc::ptr_eq(&q.0, &self.0)));
+        PUBLISHED.with_borrow_mut(|p| {
+            p.retain(|(s, q)| !(*s == surface && Arc::ptr_eq(&q.0, &self.0)));
+        });
     }
 
-    /// The queue the engine of `surface` published.
+    /// The queue the engine of `surface` published on this thread.
     pub fn published(surface: SurfaceId) -> Option<Self> {
-        let p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
-        p.iter().find(|(s, _)| *s == surface).map(|(_, q)| q.clone())
+        PUBLISHED.with_borrow(|p| p.iter().find(|(s, _)| *s == surface).map(|(_, q)| q.clone()))
     }
 }

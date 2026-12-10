@@ -49,6 +49,125 @@ With the `layout` feature, `install_gestures(&mut scene)` puts a `RuntimeGesture
 `GestureEvent::decode`; the slot (`ValidatedEvent::gesture_slot`) is the recognizer's index in
 the order the spec lists them.
 
+## `view!` authoring
+
+With the `view` feature (enabled by the `nativeview` umbrella's `ui` feature), `NodeGestureExt`
+attaches gestures with callbacks to `nativeview_view::Node` and `LeafNode`, as builder methods or
+as `view!` named arguments:
+
+```rust
+use nativeview_abi::{FrameId, SurfaceId};
+use nativeview_gestures::SwipeDirection;
+use nativeview_gestures::view::NodeGestureExt;
+use nativeview_reactive::Signal;
+use nativeview_view::{view, Node, ReactiveSurface};
+
+let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+    let liked = Signal::new(false);
+    let zoom = Signal::new(1.0f32);
+    let card = view! {
+        Node(
+            on_double_tap: move |_| liked.set(true),
+            on_pinch: move |e| zoom.set(e.scale),
+        ) {}
+    };
+    // Shorthands with more than one argument are builder calls.
+    card.on_swipe(SwipeDirection::LEFT, |e| println!("dismissed at {} dp/s", e.velocity_x))
+});
+surface.reconcile(FrameId(1));
+```
+
+Shorthands: `on_double_tap`, `on_long_press` (fires when the press activates), `on_pan` /
+`on_pan_with(PanConfig, f)` (activation, every move, and the end), `on_swipe(directions, f)`,
+`on_pinch` and `on_rotate` (activation, every change, and the end; both attach as
+`simultaneous_gesture`, so they run together).
+
+Compose with `Gesture`: recognizer constructors (`tap`, `double_tap`, `long_press`, `pan`,
+`pan_horizontal`, `pan_vertical`, `swipe`, `pinch`, `rotate`, `manual`, `custom`), their
+configuration (`count`, `min_duration_ms`, `active_offset_x`, `fail_offset_y`, `min_pointers`,
+... or `config(|c| ...)`), `simultaneous` / `simultaneous3` / `simultaneous_all`, `exclusive` /
+`exclusive_all`, `race` / `race_all`, `sequenced`, and the chained `simultaneously_with`,
+`exclusively_before`, `sequenced_before`:
+
+```rust
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+let photo = Node::new()
+    .gesture(Gesture::exclusive(
+        Gesture::double_tap().on_end(|_| println!("reset zoom")),
+        Gesture::tap().on_end(|_| println!("toggle chrome")),
+    ))
+    .simultaneous_gesture(Gesture::simultaneous3(
+        Gesture::pinch().on_update(|e| println!("scale {}", e.scale)),
+        Gesture::rotate().on_update(|e| println!("angle {}", e.rotation_rad)),
+        Gesture::pan().on_update(|e| println!("offset {} {}", e.translation_x, e.translation_y)),
+    ));
+
+// Drag to reorder: hold, then drag on the same finger.
+let row = Node::new().gesture(Gesture::sequenced(
+    Gesture::long_press().min_duration_ms(350).on_start(|_| println!("lifted")),
+    Gesture::pan()
+        .on_update(|e| println!("drag {}", e.translation_y))
+        .on_finalize(|completed| println!("settle (completed: {completed})")),
+));
+
+// Swipe-to-dismiss inside a vertical scroll view.
+let card = Node::new().gesture(
+    Gesture::pan()
+        .active_offset_x(-12.0..=12.0)
+        .fail_offset_y(-6.0..=6.0)
+        .on_end(|e| println!("release at {} dp/s", e.velocity_x)),
+);
+# let _ = (photo, row, card);
+```
+
+Callbacks follow the state machine: `on_begin`, `on_start` (alias `on_activate`), `on_update`,
+`on_end`, `on_cancel`, and `on_finalize(success)`, which runs whenever a recognizer leaves
+`Began` / `Active` (`true` after `End`; `false` after `Failed`, `Cancelled`, or the node unmounting
+mid-gesture). A callback on a composition runs for every recognizer under it.
+
+`Gesture::manual()` reports contact changes through `on_touches_down`, `on_touches_move`,
+`on_touches_up` and `on_touches_cancel`, each with the tracked contacts (`TouchSnapshot`) and a
+`GestureStateManager` (`activate`, `fail`, `end`); `on_state` gives every event plus the manager
+(a pan with `manual_activation`):
+
+```rust
+use nativeview_gestures::view::{Gesture, NodeGestureExt};
+use nativeview_view::Node;
+
+let knob = Node::new().gesture(
+    Gesture::manual()
+        .on_touches_move(|touches, manager| {
+            if touches.touches().len() == 2 {
+                manager.activate();
+            }
+        })
+        .on_touches_up(|_, manager| {
+            manager.end();
+        }),
+);
+# let _ = knob;
+```
+
+Every gesture modifier of a node merges into the node's one `nv.gesture` row (an implicit race
+between them; `simultaneous_gesture` coexists). Unless the app set the node's `touch-action`
+itself, the node gets the minimal one its gestures need (`derived_touch_action`: a horizontal pan
+keeps vertical scrolling native, taps only disable double-tap zoom), restored to `auto` when its
+last gesture goes.
+
+Where the callbacks come from depends on the host:
+
+- A host scene with the engine (Skia desktop installs it in `skia-shell`; `install_gestures` on
+  any `LaidOutScene`) emits `NV_TABLE_GESTURE` events, which the surface dispatches to the
+  callbacks without allocating. Manual commands reach that engine through the command queue it
+  publishes for its surface.
+- On a host scene without the engine, the surface recognizes the gestures itself from the
+  pointer and trackpad events its gesture nodes subscribe to. The first engine event switches
+  this off for the surface, so a callback never fires twice. In this mode, deadlines (the long
+  press, the double-tap window) run when the next sample reaches the surface, recognition does
+  not arbitrate with the host's scrolling, and custom recognizers see a `[0, 0]` viewport.
+
 ## Recognizers
 
 | Recognizer | Configuration | Recognized when |

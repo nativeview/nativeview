@@ -18,6 +18,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = []
 # `RuntimeGestureEngine` (`nativeview_layout::GestureEngine`) and `install_gestures`.
 layout = ["dep:nativeview-layout"]
+# `view!` authoring: callback-bearing `Gesture`s and `NodeGestureExt` on `nativeview-view` nodes.
+view = ["dep:nativeview-view", "dep:nativeview-reactive"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -25,12 +27,16 @@ nativeview-engine = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-physics = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
-nativeview-gestures = { path = ".", features = ["layout"] }
+nativeview-gestures = { path = ".", features = ["layout", "view"] }
 nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

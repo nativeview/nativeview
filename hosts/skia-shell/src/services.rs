@@ -37,6 +37,7 @@ use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nativeview_layout::{DynLayoutEngine, TextDragContributor};
 use nativeview_linking::{Link, LinkDragContributor, LinkingService, NativeLinking};
+use nativeview_gestures::{GestureTable, RuntimeGestureEngine};
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nativeview_secure_store::{NativeSecureStore, SecureStoreService};
@@ -59,7 +60,8 @@ use crate::adapters::{
     screen_to_window_rect, ClipboardTextExchange, SkiaInspectorOverlay,
 };
 
-/// Registers all optional Skia component table systems and the motion frame hook on `backend`.
+/// Registers all optional Skia component table systems, the motion frame hook, scroll physics
+/// and the gesture engine on `backend`.
 pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     let _ = CameraPreviewTable::slot();
     backend
@@ -86,6 +88,8 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_frame_hook(nativeview_motion_skia::MotionDriver::new());
     let _ = ScrollPhysics::slot();
     backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
+    let _ = GestureTable::slot();
+    backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
 }
 
 pub(crate) const fn winit_theme_to_color_scheme(theme: WinitTheme) -> ColorScheme {

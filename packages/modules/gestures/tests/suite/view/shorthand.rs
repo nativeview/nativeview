@@ -1,0 +1,151 @@
+//! `NodeGestureExt` shorthands on a `ReactiveSurface`, recognized by the Stage 2 engine in the
+//! scene and by the surface itself (Stage 3) alike.
+
+use nativeview_abi::InteractionEvent::Magnify;
+use nativeview_abi::NvTrackpadPhase as T;
+use nativeview_gestures::SwipeDirection;
+use nativeview_gestures::view::NodeGestureExt;
+use nativeview_view::{LeafNode, Node};
+
+use super::fixture::{BOTH, Down, Log, Move, Stage, Up, ViewFx, id_slot, log, place, push, take};
+
+fn scene(stage: Stage) -> (ViewFx, Log) {
+    let log = log();
+    let l = log.clone();
+    let f = ViewFx::new(stage, move || {
+        let (a, b, c, d, e, g) = (l.clone(), l.clone(), l.clone(), l.clone(), l.clone(), l);
+        Node::new()
+            .child(
+                Node::new()
+                    .with(place(&id_slot(), 0.0, 0.0, 200.0, 200.0))
+                    .on_double_tap(move |ev| push(&a, format!("double {}", ev.tap_count))),
+            )
+            .child(
+                LeafNode::new()
+                    .with(place(&id_slot(), 200.0, 0.0, 200.0, 200.0))
+                    .on_long_press(move |ev| push(&b, format!("long {}", ev.duration_ms >= 500))),
+            )
+            .child(
+                Node::new()
+                    .with(place(&id_slot(), 400.0, 0.0, 200.0, 200.0))
+                    .on_pan(move |ev| {
+                        push(&c, format!("pan {:?} {:.0}", ev.common.phase, ev.translation_x))
+                    }),
+            )
+            .child(
+                Node::new()
+                    .with(place(&id_slot(), 0.0, 200.0, 200.0, 200.0))
+                    .on_swipe(SwipeDirection::LEFT, move |ev| {
+                        push(&d, format!("swipe {:?}", ev.direction))
+                    }),
+            )
+            .child(
+                Node::new()
+                    .with(place(&id_slot(), 300.0, 250.0, 400.0, 300.0))
+                    .on_pinch(move |ev| {
+                        push(&e, format!("pinch {:?} {}", ev.common.phase, ev.scale > 1.0))
+                    })
+                    .on_rotate(move |ev| {
+                        push(&g, format!("rotate {:?} {}", ev.common.phase, ev.rotation_rad > 0.0))
+                    }),
+            )
+    });
+    (f, log)
+}
+
+#[test]
+fn double_tap_fires_once_per_double_tap() {
+    for stage in BOTH {
+        let (mut f, log) = scene(stage);
+        f.touch(Down, 1, 0, 50.0, 50.0);
+        f.touch(Up, 1, 40, 50.0, 50.0);
+        f.touch(Down, 1, 120, 52.0, 51.0);
+        f.touch(Up, 1, 160, 52.0, 51.0);
+        assert_eq!(take(&log), ["double 2"], "{stage:?}");
+        // A lone tap never completes a double tap.
+        f.touch(Down, 1, 1_000, 50.0, 50.0);
+        f.touch(Up, 1, 1_040, 50.0, 50.0);
+        f.idle(1_600, [50.0, 50.0]);
+        assert!(take(&log).is_empty(), "{stage:?}");
+    }
+}
+
+#[test]
+fn long_press_fires_once_the_press_rested() {
+    for stage in BOTH {
+        let (mut f, log) = scene(stage);
+        f.touch(Down, 1, 0, 300.0, 50.0);
+        f.hold(1, 300, [300.0, 50.0]);
+        assert!(take(&log).is_empty(), "{stage:?}: too early");
+        f.hold(1, 600, [300.0, 50.0]);
+        assert_eq!(take(&log), ["long true"], "{stage:?}");
+        f.touch(Up, 1, 700, 300.0, 50.0);
+        assert!(take(&log).is_empty(), "{stage:?}");
+        // Moving away before the duration fails it.
+        f.touch(Down, 1, 1_000, 300.0, 50.0);
+        f.drag(1, 1_000, [300.0, 50.0], [340.0, 50.0], 3);
+        f.hold(1, 1_700, [340.0, 50.0]);
+        f.touch(Up, 1, 1_800, 340.0, 50.0);
+        assert!(take(&log).is_empty(), "{stage:?}");
+    }
+}
+
+#[test]
+fn pan_reports_activation_moves_and_end() {
+    for stage in BOTH {
+        let (mut f, log) = scene(stage);
+        f.touch(Down, 1, 0, 450.0, 50.0);
+        let t = f.drag(1, 0, [450.0, 50.0], [530.0, 50.0], 4);
+        f.touch(Up, 1, t + 16, 530.0, 50.0);
+        let got = take(&log);
+        assert_eq!(got.first().map(String::as_str), Some("pan Active 20"), "{stage:?}: {got:?}");
+        assert_eq!(got.last().map(String::as_str), Some("pan End 80"), "{stage:?}: {got:?}");
+        assert!(got[1..got.len() - 1].iter().all(|s| s.starts_with("pan Update")), "{got:?}");
+    }
+}
+
+#[test]
+fn swipe_left_fires_on_a_fast_release() {
+    for stage in BOTH {
+        let (mut f, log) = scene(stage);
+        f.touch(Down, 1, 0, 180.0, 300.0);
+        let t = f.drag(1, 0, [180.0, 300.0], [40.0, 302.0], 3);
+        f.touch(Up, 1, t, 40.0, 302.0);
+        assert_eq!(take(&log), ["swipe SwipeDirection(LEFT)"], "{stage:?}");
+        // A swipe the other way is not a left swipe.
+        f.touch(Down, 1, 1_000, 40.0, 300.0);
+        let t = f.drag(1, 1_000, [40.0, 300.0], [180.0, 300.0], 3);
+        f.touch(Up, 1, t, 180.0, 300.0);
+        assert!(take(&log).is_empty(), "{stage:?}");
+    }
+}
+
+#[test]
+fn pinch_and_rotate_run_together_on_two_fingers_and_the_trackpad() {
+    for stage in BOTH {
+        let (mut f, log) = scene(stage);
+        f.touch(Down, 1, 0, 400.0, 400.0);
+        f.touch(Down, 2, 1, 600.0, 400.0);
+        for i in 1..=6u64 {
+            let d = i as f32 * 10.0;
+            // Spread and turn clockwise.
+            f.touch(Move, 1, i * 16, 400.0 - d, 400.0 - d * 0.5);
+            f.touch(Move, 2, i * 16 + 1, 600.0 + d, 400.0 + d * 0.5);
+        }
+        f.touch(Up, 2, 200, 660.0, 430.0);
+        f.touch(Up, 1, 201, 340.0, 370.0);
+        let got = take(&log);
+        for want in ["pinch Active true", "rotate Active true", "pinch End true", "rotate End true"] {
+            assert!(got.iter().any(|s| s == want), "{stage:?}: {want} in {got:?}");
+        }
+        f.trackpad(Magnify, 1_000, [500.0, 400.0], 1.0, T::Began);
+        for i in 0..4u64 {
+            f.trackpad(Magnify, 1_008 + i * 8, [500.0, 400.0], 1.05, T::Changed);
+        }
+        f.trackpad(Magnify, 1_100, [500.0, 400.0], 1.0, T::Ended);
+        let got = take(&log);
+        assert_eq!(got.first().map(String::as_str), Some("pinch Active true"), "{stage:?}: {got:?}");
+        assert_eq!(got.last().map(String::as_str), Some("pinch End true"), "{stage:?}: {got:?}");
+        assert!(got.iter().all(|s| s.starts_with("pinch")), "{stage:?}: {got:?}");
+    }
+}

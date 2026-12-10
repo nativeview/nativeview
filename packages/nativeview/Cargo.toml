@@ -67,6 +67,8 @@ ui = [
     "dep:nativeview-date-picker",
     "dep:nativeview-date-text",
     "dep:nativeview-gauge",
+    "dep:nativeview-gestures",
+    "nativeview-gestures/view",
     "dep:nativeview-image",
     "dep:nativeview-linking",
     "dep:nativeview-media-fit",
@@ -106,6 +108,8 @@ desktop = [
     "dep:nativeview-runtime",
     "dep:nativeview-backend-skia",
     "dep:nativeview-backend-skia-desktop",
+    "dep:nativeview-gestures",
+    "nativeview-gestures/layout",
     "dep:nativeview-scroll-physics",
     "dep:nativeview-text-input-skia",
     "dep:nativeview-button",
@@ -387,6 +391,7 @@ nativeview-date-text = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
 nativeview-gpu-canvas = { workspace = true, optional = true }
 nativeview-gpu-canvas-skia = { workspace = true, optional = true }
+nativeview-gestures = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
 nativeview-image-skia = { workspace = true, optional = true }
 nativeview-island = { workspace = true, optional = true }

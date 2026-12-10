@@ -339,6 +339,10 @@ pub mod modules {
     /// Radial, arc, and linear gauge indicator module.
     #[cfg(feature = "ui")]
     pub use nativeview_gauge as gauge;
+    /// Composable multi-touch and trackpad gestures: recognizers, composition, cross-node
+    /// relations, and (`ui`) the `view!` modifiers (`gestures::view::NodeGestureExt`).
+    #[cfg(any(feature = "ui", feature = "desktop"))]
+    pub use nativeview_gestures as gestures;
     /// Generic retained instanced 2D GPU canvas (`GpuScene2D`, `Camera2D`, `GlyphAtlas`).
     #[cfg(feature = "gpu-canvas-skia")]
     pub use nativeview_gpu_canvas as gpu_canvas;

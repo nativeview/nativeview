@@ -3074,6 +3074,7 @@ dependencies = [
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-gauge",
+ "nativeview-gestures",
  "nativeview-gpu-canvas",
  "nativeview-gpu-canvas-skia",
  "nativeview-hash",
@@ -4563,9 +4564,11 @@ dependencies = [
  "nativeview-hash",
  "nativeview-layout",
  "nativeview-physics",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-workspace-hack",
 ]
 
@@ -5907,6 +5910,7 @@ dependencies = [
  "nativeview-example-kitchen-sink-app",
  "nativeview-filesystem",
  "nativeview-gauge-skia",
+ "nativeview-gestures",
  "nativeview-haptics",
  "nativeview-host-conformance",
  "nativeview-host-services",

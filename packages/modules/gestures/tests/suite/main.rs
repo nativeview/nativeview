@@ -14,4 +14,5 @@ mod pan;
 mod relations;
 mod swipe;
 mod tap;
+mod view;
 mod zero_alloc;
