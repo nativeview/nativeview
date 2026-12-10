@@ -4,6 +4,7 @@
 mod capture;
 mod cx;
 mod dispatch;
+mod frame;
 mod modifiers;
 mod post_dispatch;
 
@@ -24,6 +25,7 @@ use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
 pub use cx::{DragPayloadView, EventCx};
+pub use frame::ViewFrameTick;
 pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
 pub use post_dispatch::{on_dispatch_batch_end, PostDispatchHookId, PostDispatchModifier};
 
@@ -150,6 +152,7 @@ pub struct EventRegistry {
     pub(crate) interceptors: InputChain<ViewInputInterceptor>,
     interceptor_keys: SmallVec<[u64; 4]>,
     surface_state: SmallVec<[(u64, Rc<dyn Any>); 2]>,
+    frame_ticks: frame::FrameTicks,
     next_token: u64,
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,

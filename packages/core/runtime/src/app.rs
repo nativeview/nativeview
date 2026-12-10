@@ -3,16 +3,17 @@
 
 use nativeview_abi::{
     query_interface, query_interface_prefix, slab_ptr, DispatchResult, FrameId, HostServiceId,
-    NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv,
+    NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvFrameApi,
     NvGetInterfaceFn, NvHostApi, NvHostCallbacks, NvLayoutApi, NvPointerApi, NvPropsRef,
     NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, SurfaceId, ValidatedEvents,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT,
     NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_engine::loader::StagedDylib;
 use std::sync::Arc;
 
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{AppWake, HotPatchMsg, NvApp, NvAppModule, WakeBridge};
 
@@ -81,6 +82,14 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         sink: &mut dyn FnMut(PointerCaptureRequest),
     ) {
         self.app.drain_pointer_capture_requests(sink);
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.app.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        self.app.tick_demand(now_ms)
     }
 
     fn poll_async_work(&mut self) -> bool {
@@ -159,6 +168,7 @@ pub struct CAbiAppAdapter {
     host_api: Option<NvHostApi>,
     direct_host_api: Option<NvDirectHostApi>,
     pointer_api: Option<NvPointerApi>,
+    frame_api: Option<NvFrameApi>,
     patch_scratch: Vec<u8>,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
@@ -226,6 +236,8 @@ impl CAbiAppAdapter {
             unsafe { query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST) };
         // SAFETY: As above.
         let pointer_api = unsafe { query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER) };
+        // SAFETY: As above.
+        let frame_api = unsafe { query_interface::<NvFrameApi>(get_iface, NV_IFACE_FRAME) };
 
         // SAFETY: `surface_api.create` returns a freshly allocated opaque app handle or null.
         let handle = unsafe { (surface_api.create)(surface_id) };
@@ -241,6 +253,7 @@ impl CAbiAppAdapter {
             host_api,
             direct_host_api,
             pointer_api,
+            frame_api,
             patch_scratch: Vec::new(),
             close_request: false,
             key_outcome: nativeview_abi::KeyOutcome::Consumed,
@@ -325,6 +338,18 @@ impl RuntimeApp for CAbiAppAdapter {
             // SAFETY: `self.handle` is live and `api` was resolved from the same module.
             unsafe { nativeview_engine::app::pointer::drain_capture_requests(api, self.handle, sink) };
         }
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        // SAFETY: `self.handle` is live and `api` was resolved from the same module.
+        self.frame_api.is_some_and(|api| unsafe { (api.tick)(self.handle, now_ms) } != 0)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        self.frame_api.map_or(TickDemand::Idle, |api| {
+            // SAFETY: `self.handle` is live and `api` was resolved from the same module.
+            unsafe { nativeview_engine::app::frame::read_tick_demand(api, self.handle, now_ms) }
+        })
     }
 
     fn poll_async_work(&mut self) -> bool {

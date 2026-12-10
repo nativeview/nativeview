@@ -96,6 +96,7 @@ impl RuntimeInner {
             }
             rest = tail;
         }
+        outcome.gesture_pending |= self.refresh_app_demand();
         outcome
     }
 

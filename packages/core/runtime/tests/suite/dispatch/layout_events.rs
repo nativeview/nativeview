@@ -63,7 +63,7 @@ impl RuntimeApp for DirectLayoutApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut dirtied = false;
         for ev in events.iter() {
-            if ev.layout_event() == Some(LayoutEvent::Layout) {
+            if ev.layout_event() == Some(LayoutEvent::Layout) && !ev.is_viewport() {
                 let (id, x, y, w, h) = (ev.node(), ev.x(), ev.y(), ev.width(), ev.height());
                 self.seen.lock().expect("lock").push((id, x, y, w, h));
                 if (self.on_layout)(&mut self.store, &mut self.changes, id, x, y, w, h) {
@@ -321,7 +321,7 @@ fn pass_one_newly_mounted_node_receives_initial_layout_event_direct_and_wire() {
         fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
             let mut dirtied = false;
             for ev in events.iter() {
-                if ev.layout_event() == Some(LayoutEvent::Layout) {
+                if ev.layout_event() == Some(LayoutEvent::Layout) && !ev.is_viewport() {
                     let id = ev.node();
                     self.seen.lock().expect("lock").push((id, ev.width(), ev.height()));
                     let mut slot = self.child_b.lock().expect("lock");
@@ -568,7 +568,7 @@ fn steady_state_layout_event_dispatch_and_two_pass_relayout_are_zero_alloc() {
         fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
             let mut dirtied = false;
             for ev in events.iter() {
-                if ev.layout_event() == Some(LayoutEvent::Layout) {
+                if ev.layout_event() == Some(LayoutEvent::Layout) && !ev.is_viewport() {
                     self.events_seen.fetch_add(1, Ordering::Relaxed);
                     if ev.node() == self.child_a {
                         let target_h = ev.width() * 0.25;

@@ -67,19 +67,19 @@ fn exclusive_taps_and_simultaneous_transform_on_one_node() {
         f.touch(Up, 1, 40, 100.0, 100.0);
         f.touch(Down, 1, 120, 100.0, 100.0);
         f.touch(Up, 1, 160, 100.0, 100.0);
-        f.idle(800, [100.0, 100.0]);
+        f.tick(800);
         assert_eq!(take(&log), ["double"], "{stage:?}");
         // Single tap: fires once the double-tap window closed.
         f.touch(Down, 1, 2_000, 100.0, 100.0);
         f.touch(Up, 1, 2_040, 100.0, 100.0);
         assert!(take(&log).is_empty(), "{stage:?}: waits for the window");
-        f.idle(2_600, [100.0, 100.0]);
+        f.tick(2_600);
         assert_eq!(take(&log), ["single"], "{stage:?}");
         // One-finger drag: the pan runs, the taps fail.
         f.touch(Down, 1, 4_000, 100.0, 100.0);
         let t = f.drag(1, 4_000, [100.0, 100.0], [180.0, 100.0], 4);
         f.touch(Up, 1, t + 16, 180.0, 100.0);
-        f.idle(t + 600, [180.0, 100.0]);
+        f.tick(t + 600);
         // The move that activates the pan is `on_start`, the rest `on_update`.
         assert_eq!(take(&log), ["pan 40", "pan 60", "pan 80"], "{stage:?}");
         // Two fingers: pinch, rotation and pan together.

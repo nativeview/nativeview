@@ -75,6 +75,18 @@ pub trait RuntimeApp {
         None
     }
 
+    /// Runs what the app scheduled up to frame-clock `now_ms` (see [`crate::NvApp::tick`]);
+    /// returns `true` when a render must follow. `nv_runtime::SurfaceRuntime` calls it from
+    /// `tick_ex` only on the frame [`Self::tick_demand`] asked for.
+    fn tick(&mut self, _now_ms: u64) -> bool {
+        false
+    }
+
+    /// The frame the app needs next at frame-clock `now_ms`, running nothing (`Idle`: none).
+    fn tick_demand(&self, _now_ms: u64) -> crate::ext::frame::TickDemand {
+        crate::ext::frame::TickDemand::Idle
+    }
+
     /// Polls any pending async work (e.g. reactive tasks or background streams) and arms the
     /// installed [`WakeBridge`] waker on newly spawned pending futures. Returns `true` when new
     /// work became ready and a render should follow.

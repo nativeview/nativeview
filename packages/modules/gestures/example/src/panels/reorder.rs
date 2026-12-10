@@ -24,11 +24,12 @@ pub fn row_gesture(item: usize, strip: LocalSignal<ReorderState>, log: LocalSign
             .on_start(move |_| strip.with_mut(|s| s.lift(item)))
             // The long press stays active until the contact lifts, so this also drops a row
             // that was lifted but never dragged.
-            .on_finalize(move |_| strip.with_mut(ReorderState::settle)),
+            .on_finalize(move |_| strip.with_mut(|s| s.settle(item))),
         logged(Gesture::pan(), log, SOURCE, None)
-            .on_start(move |e| strip.with_mut(|s| s.drag(e.translation_y)))
-            .on_update(move |e| strip.with_mut(|s| s.drag(e.translation_y)))
-            .on_finalize(move |_| strip.with_mut(ReorderState::settle)),
+            .on_start(move |e| strip.with_mut(|s| s.drag(item, e.translation_y)))
+            .on_update(move |e| strip.with_mut(|s| s.drag(item, e.translation_y)))
+            .on_end(move |e| strip.with_mut(|s| s.drag(item, e.translation_y)))
+            .on_finalize(move |_| strip.with_mut(|s| s.settle(item))),
     )
 }
 

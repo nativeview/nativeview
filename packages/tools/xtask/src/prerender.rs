@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::CosmicTextEngine;
 use nativeview_engine::loader::HotAppInstance;
@@ -91,7 +91,7 @@ pub fn prerender_dylib_bytes(
         .map_err(|e| format!("failed to load cdylib '{}': {e}", dylib_path.display()))?;
 
     let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
-    layout_ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
+    layout_ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, viewport.width, viewport.height);
     let _ = app.dispatch_events(layout_ev.as_validated());
 
     let mut backend = HeadlessBackend::new();

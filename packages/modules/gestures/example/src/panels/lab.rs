@@ -9,7 +9,9 @@
 
 use nativeview_abi::{FlexAlign, NvGesturePhase};
 use nativeview_gestures::view::{Gesture, NodeGestureExt};
-use nativeview_gestures::{CustomEvent, EdgeSwipeRecognizer, ScreenEdge, TouchSnapshot, TwoFingerTapRecognizer};
+use nativeview_gestures::{
+    CustomEvent, EdgeSwipeRecognizer, GestureStateManager, ScreenEdge, TouchSnapshot, TwoFingerTapRecognizer,
+};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Display, UserSelect};
@@ -26,6 +28,20 @@ pub const EDGE_STRIP_DP: f32 = 18.0;
 
 fn travel(start: [f32; 2], touches: &TouchSnapshot) -> f32 {
     touches.centroid().map_or(0.0, |c| (c[0] - start[0]).hypot(c[1] - start[1]))
+}
+
+/// A contact lifted or the OS cancelled it (the snapshot still holds it): the last one ends an
+/// active pad and fails a waiting one.
+fn release(pad: LocalSignal<PadState>, touches: &TouchSnapshot, manager: &GestureStateManager) {
+    let left = touches.touches().len().saturating_sub(1);
+    pad.with_mut(|p| p.contacts = left);
+    if left == 0 {
+        if pad.with_untracked(|p| p.phase == Some(NvGesturePhase::Active)) {
+            manager.end();
+        } else {
+            manager.fail();
+        }
+    }
 }
 
 /// The pad's gestures: the manual threshold recognizer and a two-finger tap, together.
@@ -50,18 +66,8 @@ pub fn pad_gesture(pad: LocalSignal<PadState>, log: LocalSignal<GestureLog>) -> 
                 manager.activate();
             }
         })
-        .on_touches_up(move |touches, manager| {
-            // The snapshot still holds the lifting contact.
-            let left = touches.touches().len().saturating_sub(1);
-            pad.with_mut(|p| p.contacts = left);
-            if left == 0 {
-                if pad.with_untracked(|p| p.phase == Some(NvGesturePhase::Active)) {
-                    manager.end();
-                } else {
-                    manager.fail();
-                }
-            }
-        })
+        .on_touches_up(move |touches, manager| release(pad, touches, manager))
+        .on_touches_cancel(move |touches, manager| release(pad, touches, manager))
         .on_state(move |e, _| {
             let phase = e.to;
             pad.with_mut(|p| {
@@ -86,7 +92,12 @@ pub fn pad_gesture(pad: LocalSignal<PadState>, log: LocalSignal<GestureLog>) -> 
 pub fn edge_gesture(edge: LocalSignal<EdgeState>, log: LocalSignal<GestureLog>) -> Gesture<CustomEvent> {
     logged(Gesture::custom(EdgeSwipeRecognizer::KIND), log, SOURCE, Some("EdgeSwipe"))
         .config(|_| EdgeSwipeRecognizer::config(ScreenEdge::LEFT, EDGE_STRIP_DP, 0.0))
-        .on_start(move |_| edge.with_mut(|s| s.active = true))
+        .on_start(move |e| {
+            edge.with_mut(|s| {
+                s.active = true;
+                s.inward_dp = e.payload.f32(1);
+            });
+        })
         .on_update(move |e| edge.with_mut(|s| s.inward_dp = e.payload.f32(1)))
         .on_end(move |_| edge.with_mut(|s| s.recognized += 1))
         .on_finalize(move |_| {

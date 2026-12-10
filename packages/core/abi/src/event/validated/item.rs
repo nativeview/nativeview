@@ -56,6 +56,12 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NV_TABLE_SCROLL) }
     /// Decodes a [`LayoutEvent`] when `table == NV_TABLE_LAYOUT`.
     #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NV_TABLE_LAYOUT) }
+    /// The viewport event hosts report the surface size with (`EventBatchBuf::push_viewport`):
+    /// a [`LayoutEvent::Layout`] of [`crate::ROOT_NODE_ID`].
+    #[inline]
+    pub fn is_viewport(&self) -> bool {
+        self.node() == crate::ROOT_NODE_ID && self.layout_event() == Some(LayoutEvent::Layout)
+    }
 
     /// A non-composing, non-repeat `KeyDown` of a [`crate::CLOSE_REQUEST_KEYS`] key: left
     /// unconsumed by every listener it is a close request ([INV:close-request-single-path]). An

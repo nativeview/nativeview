@@ -19,8 +19,11 @@
 //!    [`RuntimeInputCtx::synthetic_out`].
 //! 5. The app's W3C pointer capture requests become pending captures.
 
+mod app_clock;
 mod dispatch;
 mod pointer;
+
+pub(crate) use app_clock::AppClock;
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, NodeId, SurfaceId, TimestampUs,
@@ -121,8 +124,8 @@ pub struct InputDispatchOutcome {
     /// What the pointer-resolution stage did with the batch's raw pointer samples
     /// (`NV_POINTER_OUTCOME_*`, bits 8.. of the `dispatch_events_ex` disposition word).
     pub pointer: nativeview_layout::PointerOutcomeFlags,
-    /// A core gesture needs frames without a state change: a long press to arm or a fling to
-    /// animate (the host learns the pace from the next `tick_ex`).
+    /// A core gesture or the app's own scheduled work needs frames without a state change: a
+    /// long press to arm, a fling to animate (the host learns the pace from the next `tick_ex`).
     pub gesture_pending: bool,
 }
 

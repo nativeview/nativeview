@@ -18,7 +18,7 @@
 //!
 //! All `<style>` payloads go through `</style` breakout escaping.
 
-use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_tables::tables::core_realization_order;
 use nativeview_engine::{BackendError, NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::NodeStore;
@@ -70,7 +70,7 @@ pub fn prerender_nv_app_frame0<A: NvApp>(
         && viewport.height > 0.0
     {
         let mut layout = EventBatchBuf::with_capacity(1, 0);
-        layout.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs(0), x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
+        layout.push_viewport(SurfaceId::ROOT, TimestampUs(0), viewport.width, viewport.height);
         let _ = app.dispatch_events(layout.as_validated());
     }
     backend.set_viewport(SurfaceId::ROOT, viewport);

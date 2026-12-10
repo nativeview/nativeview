@@ -6,8 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE,
-    NV_POINTER_TYPE_TOUCH,
+    EventBatchBuf, EventFlags, EventSet, FrameId, InteractionEvent, NV_POINTER_TYPE_TOUCH,
     NodeId, NvTrackpadPhase, RawPointerInput, RawTrackpadInput, TimestampUs,
 };
 use nativeview_engine::Viewport;
@@ -119,10 +118,6 @@ impl ViewFx {
 
     pub fn resolve_touch(&mut self, kind: InteractionEvent, id: u32, ms: u64, x: f32, y: f32) {
         let buttons = u16::from(!matches!(kind, Up | Cancel));
-        self.resolve_raw(kind, NV_POINTER_TYPE_TOUCH, id, buttons, ms, [x, y]);
-    }
-
-    fn resolve_raw(&mut self, kind: InteractionEvent, ty: u8, id: u32, buttons: u16, ms: u64, [x, y]: [f32; 2]) {
         self.raw.clear();
         self.out.clear();
         self.raw.push_pointer_raw(RawPointerInput {
@@ -133,7 +128,7 @@ impl ViewFx {
             y,
             pointer_id: id,
             buttons,
-            pointer_type: ty,
+            pointer_type: NV_POINTER_TYPE_TOUCH,
             flags: EventFlags::EMPTY,
         });
         let ev = self.raw.as_validated().get(0).expect("one raw sample");
@@ -151,7 +146,7 @@ impl ViewFx {
     }
 
     pub fn frame_if_due(&mut self, ms: u64) {
-        if !self.scene.gesture_demand(ms).is_idle() {
+        if !self.scene.gesture_demand(ms).is_idle() || !self.surface.tick_demand(ms).is_idle() {
             self.tick(ms);
         }
     }
@@ -171,25 +166,19 @@ impl ViewFx {
         ms + u64::from(steps) * 16
     }
 
-    /// A frame at `ms` (Stage 2 deadlines).
+    /// A frame at `ms`: the scene's deadlines (Stage 2) and the surface's (Stage 3), as a
+    /// runtime host's `tick_ex` runs both.
     pub fn tick(&mut self, ms: u64) {
         self.out.clear();
         let _ = self
             .scene
             .tick_gestures(self.surface.store(), S, ms, &mut self.out);
-        self.deliver();
+        self.dispatch();
+        let _ = self.surface.tick(ms);
+        self.reconcile();
     }
 
-    /// Time passes until `ms` with nothing pressed: a frame for Stage 2, a mouse hover at `at`
-    /// for Stage 3 (which runs deadlines on the samples that follow).
-    pub fn idle(&mut self, ms: u64, at: [f32; 2]) {
-        self.resolve_raw(Move, NV_POINTER_TYPE_MOUSE, 1, 0, ms, at);
-        self.deliver();
-        self.tick(ms);
-    }
-
-    /// Touch `id` rests at `at` until `ms`: a frame for Stage 2, an unmoved sample for Stage 3
-    /// (which runs deadlines on the samples that follow).
+    /// Touch `id` rests at `at` until `ms` (an unmoved sample, then a frame).
     pub fn hold(&mut self, id: u32, ms: u64, at: [f32; 2]) {
         self.touch(Move, id, ms, at[0], at[1]);
         self.tick(ms);

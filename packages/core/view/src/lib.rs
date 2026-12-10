@@ -104,7 +104,7 @@ pub use control::{
 pub use events::{
     on_dispatch_batch_end, CustomEventModifier, DragPayloadView, EventCx, EventListener,
     EventRegistry, ListenerToken, PostDispatchHookId, PostDispatchModifier, RawEventModifier,
-    TypedEventModifier, ViewInputCtx, ViewInputInterceptor,
+    TypedEventModifier, ViewFrameTick, ViewInputCtx, ViewInputInterceptor,
 };
 pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
 pub use nativeview_reactive::with_component_mount;

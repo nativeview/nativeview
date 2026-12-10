@@ -50,7 +50,7 @@
 //! ## Architecture & Key Modules
 //!
 //! - [`ffi`] — Modular `nv_get_interface` vtables (`NvSurfaceApi`, `NvLayoutApi`,
-//!   `NvComponentApi`, `NvDevApi`, `NvPointerApi`) and [`DispatchResult`].
+//!   `NvComponentApi`, `NvDevApi`, `NvPointerApi`, `NvFrameApi`) and [`DispatchResult`].
 //! - [`runtime`] — Zero-copy host runtime C ABI (`NvRuntimeApi`, `NvSceneView`, `NvNodeRow`,
 //!   `NvLayoutRect`, `SceneFact`, `NvTickHookVtable`, and `nv_wm_*` window manager records).
 //! - [`table`] — Fixed-word `NvTableView` schema descriptors, compile-time first-fit word packing
@@ -145,13 +145,13 @@ pub use external_frame::{
 };
 pub use ffi::{
     query_interface, query_interface_prefix, slab_ptr, DecodeError, DispatchResult, KeyOutcome, NvAppHandle,
-    NvBufferSlice, NvComponentApi, NvDevApi, NvGestureDisposition, NvGetInterfaceFn,
+    NvBufferSlice, NvComponentApi, NvDevApi, NvFrameApi, NvGestureDisposition, NvGetInterfaceFn,
     NvIntrinsicSize, NvLayoutApi, NvPointerApi, NvPointerCaptureRequest, NvSizeConstraints,
     NvSurfaceApi, NvSurfaceWakeFn, NV_ABI_MAGIC, NV_ABI_VERSION, NV_CORE_ABI_SCHEMA_HASH,
     NV_DISPATCH_RESULT_CLOSE_REQUEST, NV_DISPATCH_RESULT_DIRTY, NV_DISPATCH_RESULT_KEY_DEFAULT_PREVENTED,
     NV_DISPATCH_RESULT_UNCONSUMED_KEY,
-    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER,
-    NV_IFACE_SURFACE,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_FRAME, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_POINTER, NV_IFACE_SURFACE,
 };
 pub use host::{
     align8_payload_len, encode_single_push_into, host_batch_padded_record_len,

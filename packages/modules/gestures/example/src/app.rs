@@ -39,16 +39,17 @@ pub fn GestureShowcaseApp() -> impl View {
                     with: ScrollProps::new()
                         .axes(ScrollAxes::Vertical)
                         .overscroll_behavior_y(OverscrollBehavior::Contain),
-                    // Content starts below the status bar / notch and ends above the home
-                    // indicator; the page still scrolls under them.
+                    // Content stays inside the safe area (status bar, notch, home indicator,
+                    // landscape cutouts); the page still scrolls under them.
                     style: move || {
                         let insets = use_safe_area_insets();
                         TypedStyle::col()
                             .width_pct(100.0)
                             .height_pct(100.0)
-                            .padding_xy(EDGE_STRIP_DP + 8.0, 20.0)
                             .padding_top(20.0 + insets.top)
+                            .padding_right(EDGE_STRIP_DP + 8.0 + insets.right)
                             .padding_bottom(20.0 + insets.bottom)
+                            .padding_left(EDGE_STRIP_DP + 8.0 + insets.left)
                             .gap(16.0)
                     },
                 ) {

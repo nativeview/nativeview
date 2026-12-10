@@ -34,7 +34,7 @@ pub const DEFAULT_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 pub(crate) fn viewport_layout_batch(sid: SurfaceId, vp: Viewport) -> Option<EventBatchBuf> {
     if !(vp.width.is_finite() && vp.height.is_finite() && vp.width > 0.0 && vp.height > 0.0) { return None; }
     let mut batch = EventBatchBuf::with_capacity(1, 0);
-    batch.push_layout(nativeview_abi::LayoutEventInput { surface: sid, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: vp.width, height: vp.height });
+    batch.push_viewport(sid, TimestampUs::ZERO, vp.width, vp.height);
     Some(batch)
 }
 

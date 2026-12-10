@@ -17,7 +17,7 @@ pub(crate) fn dispatch_viewport_layout<A: nativeview_engine::NvApp>(
 ) {
     if vp.width.is_finite() && vp.height.is_finite() && vp.width > 0.0 && vp.height > 0.0 {
         let mut ev = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
-        ev.push_layout(nativeview_abi::LayoutEventInput { surface: surface_id, node: nativeview_abi::ROOT_NODE_ID, timestamp: nativeview_abi::TimestampUs::ZERO, x: 0.0, y: 0.0, width: vp.width, height: vp.height });
+        ev.push_viewport(surface_id, nativeview_abi::TimestampUs::ZERO, vp.width, vp.height);
         let _ = app.dispatch_events(ev.as_validated());
     }
 }

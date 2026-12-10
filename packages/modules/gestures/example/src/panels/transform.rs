@@ -29,14 +29,17 @@ pub fn canvas_gestures(canvas: LocalSignal<CanvasState>, log: LocalSignal<Gestur
         logged(Gesture::pinch(), log, SOURCE, None)
             .on_start(move |e| canvas.with_mut(|c| c.pinch = e.scale))
             .on_update(move |e| canvas.with_mut(|c| c.pinch = e.scale))
+            .on_end(move |e| canvas.with_mut(|c| c.pinch = e.scale))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_pinch)),
         logged(Gesture::rotate(), log, SOURCE, None)
             .on_start(move |e| canvas.with_mut(|c| c.rotation_deg = e.rotation_rad.to_degrees()))
             .on_update(move |e| canvas.with_mut(|c| c.rotation_deg = e.rotation_rad.to_degrees()))
+            .on_end(move |e| canvas.with_mut(|c| c.rotation_deg = e.rotation_rad.to_degrees()))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_rotation)),
         logged(Gesture::pan(), log, SOURCE, None)
             .on_start(move |e| canvas.with_mut(|c| c.pan = [e.translation_x, e.translation_y]))
             .on_update(move |e| canvas.with_mut(|c| c.pan = [e.translation_x, e.translation_y]))
+            .on_end(move |e| canvas.with_mut(|c| c.pan = [e.translation_x, e.translation_y]))
             .on_finalize(move |_| canvas.with_mut(CanvasState::commit_pan)),
     );
     (taps, transform)

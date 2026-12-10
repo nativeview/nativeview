@@ -2,6 +2,7 @@
 //! `LaidOutScene` lays out, with the Stage 2 engine in the scene and without it (Stage 3).
 
 mod fixture;
+mod frame_clock;
 mod shorthand;
 mod compose;
 mod finalize;

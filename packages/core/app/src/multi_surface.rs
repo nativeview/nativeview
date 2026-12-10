@@ -16,6 +16,7 @@ use nativeview_abi::{
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
     NV_DIRECT_EVENT_FLAG_RETAINED,
 };
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{AppFrame, HotPatchMsg, NvApp, RuntimeApp, WakeCallback};
 use nativeview_interop::traits::{TraitKey, TraitOverrides};
 use nativeview_reactive::{
@@ -504,6 +505,14 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
     ) {
         self.inner.drain_pointer_capture_requests(sink);
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.inner.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        self.inner.tick_demand(now_ms)
     }
 
     fn poll_work(&mut self, waker: &Waker) -> bool {

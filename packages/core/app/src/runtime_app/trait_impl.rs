@@ -3,9 +3,10 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, LayoutEvent, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
-    NvPropsRef, ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, ROOT_NODE_ID, SERVICE_WINDOW,
+    FrameId, HostServiceId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
+    ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
 };
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
 use nativeview_interop::traits::reactive::dispatch_window_inset_events;
 use nativeview_reactive::{in_scope, ScopeId};
@@ -56,32 +57,15 @@ impl RuntimeApp for ReactiveRuntimeApp {
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() {
-            return false;
-        }
-        let mut command_dirty = false;
-        let mut traits_dirty = false;
-        for ev in events.iter() {
-            if ev.is_custom() && ev.node().raw() == 0 {
-                let cmds = &self.host_commands;
-                let name = ev.custom_name();
-                let data = ev.custom_data();
-                self.surface.run_in_runtime(|| cmds.push(name, data));
-                command_dirty = true;
-            } else if ev.node() == ROOT_NODE_ID && ev.layout_event() == Some(LayoutEvent::Layout) {
-                let (w, h) = (ev.width(), ev.height());
-                if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
-                    let traits = &self.traits;
-                    let rt = self.surface.runtime();
-                    traits_dirty |= self.surface.run_in_runtime(|| {
-                        let mask = traits.update_viewport(w, h);
-                        mask.any_changed() && rt.has_dirty_work()
-                    });
-                }
-            }
-        }
-        let surface_dirty = self.surface.dispatch_events(events);
-        command_dirty || traits_dirty || surface_dirty
+        self.dispatch_events_with_commands(events, |_, _, _| false)
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.surface.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        self.surface.tick_demand(now_ms)
     }
 
     fn take_close_request(&mut self) -> bool {

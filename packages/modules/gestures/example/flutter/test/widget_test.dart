@@ -1,6 +1,9 @@
 // The Gesture Lab on a live `libnv_runtime` through NvCanvasView: Flutter pointer, touch and
 // trackpad events reach the app's Rust recognizers (surface recognition: the runtime runs no
-// gesture engine), and the assertions read the texts of the published scene.
+// gesture engine; the app's deadlines run on the runtime's frame clock and its custom
+// recognizers read the viewport the runtime reports), and the assertions read the texts of the
+// published scene. The controller ticks on a real clock, so waiting for a deadline lets real time
+// pass ([elapse]).
 //
 // Libraries: `NV_RUNTIME_LIB` / `NV_GESTURES_SHOWCASE_LIB`, else `<repo>/target/debug` and
 // `<example>/target/debug` (`cargo build -p nativeview-runtime-cdylib` and
@@ -39,6 +42,14 @@ Future<void> settle(WidgetTester tester, NvCanvasController c, [int frames = 4])
     await tester.pump(const Duration(milliseconds: 16));
   }
   expect(c.lastError, isNull);
+}
+
+/// Lets [d] pass on the controller's real clock and the test's fake one (its tick timers), then
+/// settles.
+Future<void> elapse(WidgetTester tester, NvCanvasController c, Duration d) async {
+  await tester.runAsync(() => Future<void>.delayed(d));
+  await tester.pump(d);
+  await settle(tester, c);
 }
 
 Future<TestGesture> dragBy(WidgetTester tester, Offset from, Offset by,
@@ -154,7 +165,10 @@ void main() {
   testWidgets('holding a row lifts it and the same finger drags it into place', (tester) async {
     await mount(tester);
     final g = await tester.startGesture(centerOf(c, 'Inbox'), pointer: 1);
-    await tester.pump(const Duration(milliseconds: 420));
+    await settle(tester, c, 1);
+    // The press rests without a single move: the lift comes from the frame clock.
+    await elapse(tester, c, const Duration(milliseconds: 450));
+    expect(text(c, (s) => s.startsWith('lifted ')), 'lifted Inbox · moves 0');
     for (var i = 1; i <= 10; i++) {
       await g.moveBy(const Offset(0, 10.2), timeStamp: Duration(milliseconds: 420 + 16 * i));
       await tester.pump(const Duration(milliseconds: 16));
@@ -163,5 +177,41 @@ void main() {
     await g.up();
     await settle(tester, c, 10);
     expect(text(c, (s) => s.startsWith('Today ·') || s.startsWith('Inbox ·')), 'Today · Upcoming · Inbox · Projects · Archive');
+  });
+
+  testWidgets('a single tap toggles the HUD once the double-tap window passed', (tester) async {
+    await mount(tester);
+    final art = centerOf(c, 'pinch · rotate · pan');
+    String taps() => text(c, (s) => s.startsWith('taps '));
+    await tester.tapAt(art);
+    await settle(tester, c, 2);
+    expect(taps(), 'taps 0 · double taps 0 · HUD shown', reason: 'still a possible double tap');
+    await elapse(tester, c, const Duration(milliseconds: 450));
+    expect(taps(), 'taps 1 · double taps 0 · HUD hidden');
+  });
+
+  testWidgets('an inward drag from the left edge is an edge swipe', (tester) async {
+    await mount(tester);
+    final y = centerOf(c, 'Manual and custom recognizers').dy;
+    await dragBy(tester, Offset(4, y), const Offset(110, 2), steps: 10);
+    await settle(tester, c);
+    expect(text(c, (s) => s.startsWith('Left-edge swipe')), 'Left-edge swipe: recognized ×1');
+  });
+
+  testWidgets('the manual pad activates at its threshold and counts two-finger taps', (tester) async {
+    await mount(tester);
+    final pad = centerOf(c, 'Manual pad: drag 60 dp or touch with two fingers');
+    String status() => text(c, (s) => s.contains(' of 60 dp'));
+    await dragBy(tester, pad - const Offset(60, 0), const Offset(90, 0), steps: 10);
+    await settle(tester, c);
+    expect(status(), 'End · 0 contacts · 0% of 60 dp · activated ×1');
+
+    final a = await tester.startGesture(pad - const Offset(30, 0), pointer: 7);
+    final b = await tester.startGesture(pad + const Offset(30, 0), pointer: 8);
+    await tester.pump(const Duration(milliseconds: 40));
+    await a.up();
+    await b.up();
+    await settle(tester, c);
+    expect(text(c, (s) => s.startsWith('Two-finger taps')), 'Two-finger taps ×1');
   });
 }

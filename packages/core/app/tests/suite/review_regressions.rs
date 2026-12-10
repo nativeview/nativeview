@@ -416,7 +416,7 @@ fn multi_surface_insert_surface_drops_old_before_binding_replacement() {
 
 #[test]
 fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() {
-    use nativeview_abi::{EventBatchBuf, TimestampUs, ROOT_NODE_ID};
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
     use nativeview_interop::traits::{use_trait, SizeClass};
     use nativeview_view::Text;
 
@@ -433,23 +433,23 @@ fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() 
 
     // Pre-mount initial viewport (desktop 1280x840) sets SizeClass::Expanded before Frame 0.
     let mut ev = EventBatchBuf::with_capacity(1, 0);
-    ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: 1280.0, height: 840.0 });
+    ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, 1280.0, 840.0);
     let _ = app.dispatch_events(ev.as_validated());
     let _ = app.render_frame(FrameId(1));
     assert_eq!(observed.borrow().as_slice(), &[SizeClass::Expanded]);
 
     // 1px resize within Expanded does NOT dirty a SizeClass-only observer.
     ev.clear();
-    ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: 1281.0, height: 840.0 });
+    ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, 1281.0, 840.0);
     assert!(!app.dispatch_events(ev.as_validated()));
 
     // Crossing Expanded -> Compact -> Expanded dirties and updates reactively both ways.
     ev.clear();
-    ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: 390.0, height: 844.0 });
+    ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, 390.0, 844.0);
     assert!(app.dispatch_events(ev.as_validated()));
     let _ = app.render_frame(FrameId(2));
     ev.clear();
-    ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: 1280.0, height: 840.0 });
+    ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, 1280.0, 840.0);
     assert!(app.dispatch_events(ev.as_validated()));
     let _ = app.render_frame(FrameId(3));
     assert_eq!(
@@ -465,7 +465,7 @@ fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() 
     // inherit_host_state_from does NOT clobber an already-set viewport on `self`.
     let mut preconfigured = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
     ev.clear();
-    ev.push_layout(nativeview_abi::LayoutEventInput { surface: SurfaceId::ROOT, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: 390.0, height: 844.0 });
+    ev.push_viewport(SurfaceId::ROOT, TimestampUs::ZERO, 390.0, 844.0);
     let _ = preconfigured.dispatch_events(ev.as_validated());
     preconfigured.inherit_host_state_from(&app);
     assert_eq!(preconfigured.traits().peek::<SizeClass>(), SizeClass::Compact);

@@ -114,10 +114,11 @@ impl NvApp for MiniCAbiApp {
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() {
+        let clicks = events.iter().filter(|ev| !ev.is_viewport()).count() as u32;
+        if clicks == 0 {
             return false;
         }
-        self.clicks += events.len() as u32;
+        self.clicks += clicks;
         self.dirty = true;
         true
     }

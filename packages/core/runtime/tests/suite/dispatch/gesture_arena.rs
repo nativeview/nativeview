@@ -74,7 +74,7 @@ impl RuntimeApp for App {
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut log = self.log.lock().expect("log");
-        for ev in events.iter() {
+        for ev in events.iter().filter(|ev| !ev.is_viewport()) {
             assert!(!ev.is_raw_pointer(), "the app never sees a raw sample");
             match ev.interaction() {
                 Some(kind) => log.push((Some(kind), ev.node(), 0.0)),

@@ -265,19 +265,28 @@ impl ReorderState {
         base + shift * REORDER_PITCH
     }
 
+    /// Lifts `item` unless another row is already lifted (one row moves at a time; a second
+    /// finger's long press on another row does nothing).
     pub fn lift(&mut self, item: usize) {
-        self.lifted = Some((item, 0.0));
+        if self.lifted.is_none() {
+            self.lifted = Some((item, 0.0));
+        }
     }
 
-    pub fn drag(&mut self, dy: f32) {
-        if let Some((_, d)) = &mut self.lifted {
+    /// Drags the lifted row when it is `item`.
+    pub fn drag(&mut self, item: usize, dy: f32) {
+        if let Some((_, d)) = self.lifted.as_mut().filter(|(i, _)| *i == item) {
             *d = dy;
         }
     }
 
-    /// Drops the lifted row into its target slot.
-    pub fn settle(&mut self) {
-        let (Some((item, _)), Some(to)) = (self.lifted, self.target_slot()) else {
+    /// Drops the lifted row into its target slot when it is `item` (another row's gesture
+    /// ending leaves it lifted).
+    pub fn settle(&mut self, item: usize) {
+        if self.lifted.is_none_or(|(i, _)| i != item) {
+            return;
+        }
+        let Some(to) = self.target_slot() else {
             self.lifted = None;
             return;
         };

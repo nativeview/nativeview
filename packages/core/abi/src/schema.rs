@@ -20,7 +20,7 @@ use crate::external_frame::{
     EXTERNAL_FRAME_ABI_CONSTS,
 };
 use crate::ffi::{
-    NvBufferSlice, NvComponentApi, NvDevApi, NvGestureDisposition, NvIntrinsicSize,
+    NvBufferSlice, NvComponentApi, NvDevApi, NvFrameApi, NvGestureDisposition, NvIntrinsicSize,
     NvLayoutApi, NvPointerApi, NvPointerCaptureRequest, NvSizeConstraints, NvSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
     FFI_ABI_CONSTS,
 };
@@ -457,6 +457,7 @@ const CORE_VTABLES: &[AbiVtableDescriptor] = &[
     <NvHostApi as NvVtableSchema>::SCHEMA,
     <NvDirectHostApi as NvVtableSchema>::SCHEMA,
     <NvPointerApi as NvVtableSchema>::SCHEMA,
+    <NvFrameApi as NvVtableSchema>::SCHEMA,
 ];
 
 /// Returns the single-source-of-truth Core C ABI descriptor derived directly from the real

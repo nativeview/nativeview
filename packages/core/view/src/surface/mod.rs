@@ -10,13 +10,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use nativeview_abi::{FrameId, SurfaceId};
-#[cfg(feature = "hot-reload")]
-use nativeview_engine::HotPatchMsg;
 use nativeview_engine::{
     BackendApplyStats, BackendError, LayoutRect, StoreBackend, WakeBridge, WakeCallback,
 };
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
+
+#[cfg(feature = "hot-reload")]
+mod hot_reload;
 use nativeview_reactive::{
     dispose_scope, flush_with_payload, in_scope, FlushMode, FlushResult, ReactiveRuntime, ScopeId,
     SharedAtomBridge, SlabConflictPolicy, SnapshotError, StateSlab, WaitForWork, MAX_FLUSH_PASSES,
@@ -495,6 +496,22 @@ impl ReactiveSurface {
         )
     }
 
+    /// Runs the surface's frame-clock work due at frame-clock `now_ms` (registered
+    /// [`crate::ViewFrameTick`]s, such as the Stage 3 gesture engine's deadlines); returns `true`
+    /// when it ran app callbacks. Hosts call it on the frame [`Self::tick_demand`] asked for.
+    pub fn tick(&mut self, now_ms: u64) -> bool {
+        if !self.events.has_frame_ticks() {
+            return false;
+        }
+        let _enter = self.runtime.enter();
+        self.events.tick_frame(&self.store, self.surface_id, now_ms)
+    }
+
+    /// The frame the surface's frame-clock work needs next at `now_ms` (`Idle` without any).
+    pub fn tick_demand(&self, now_ms: u64) -> nativeview_engine::ext::frame::TickDemand {
+        self.events.frame_demand(now_ms)
+    }
+
     /// Takes the close-request flag from the last [`Self::dispatch_events`].
     #[inline]
     pub fn take_close_request(&mut self) -> bool {
@@ -523,34 +540,6 @@ impl ReactiveSurface {
     pub fn set_node_rect(&mut self, node: NodeId, rect: LayoutRect) -> bool {
         let _enter = self.runtime.enter();
         self.node_rects.update_rect(node, rect)
-    }
-
-    // Hot-Reload Helpers (`feature = "hot-reload"`)
-    /// Queues a Tier-1 [`HotPatchMsg`] to be applied on the next reconcile pass.
-    #[cfg(feature = "hot-reload")]
-    #[inline]
-    pub fn enqueue_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
-        let ok = self.pending_hot_patches.push(patch);
-        if ok {
-            self.runtime.set_external_dirty(true);
-        }
-        ok
-    }
-
-    /// Immediately applies a Tier-1 [`HotPatchMsg`] directly into `NodeStore` and updates `last_changes`.
-    #[cfg(feature = "hot-reload")]
-    pub fn apply_hot_patch_now(&mut self, patch: &HotPatchMsg) -> bool {
-        let mut tx = self.store.tx();
-        let applied = self.hot_patches.apply_hot_patch_now(&mut tx, patch);
-        tx.commit_into(&mut self.last_changes);
-        applied
-    }
-
-    /// Borrows this surface's [`HotPatchIndex`] mapping template anchors to live `NodeId`s.
-    #[cfg(feature = "hot-reload")]
-    #[inline]
-    pub fn hot_patch_index(&self) -> &HotPatchIndex {
-        &self.hot_patches
     }
 
     // StateSlab Snapshot / Hot-Reload Staging Helpers

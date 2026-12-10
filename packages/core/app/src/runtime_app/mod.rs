@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{
     ColorScheme, DecodeError, EventBatchBuf, FrameId, NodeId, NvDirectHostEnv, SurfaceId,
-    TimestampUs,
+    TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::{
     AppFrame, AppWake, BackendApplyStats, BackendError, PersistenceError, RuntimeApp, StateFile,
@@ -504,5 +504,45 @@ impl ReactiveRuntimeApp {
     pub(crate) fn push_host_command(&mut self, name: &str, data: &[u8]) {
         let cmds = &self.host_commands;
         self.surface.run_in_runtime(|| cmds.push(name, data));
+    }
+
+    /// [`RuntimeApp::dispatch_events`] offering each surface-level `nv.custom` command to
+    /// `on_command` first (inside the reactive runtime; `true`: handled, not queued in
+    /// [`HostCommands`]). A root `LayoutEvent::Layout` updates the root trait store's viewport.
+    pub fn dispatch_events_with_commands(
+        &mut self,
+        events: ValidatedEvents<'_>,
+        mut on_command: impl FnMut(&mut ReactiveSurface, &str, &[u8]) -> bool,
+    ) -> bool {
+        if events.is_empty() {
+            return false;
+        }
+        let mut command_dirty = false;
+        let mut traits_dirty = false;
+        for ev in events.iter() {
+            if ev.is_custom() && ev.node().raw() == 0 {
+                let (name, data) = (ev.custom_name(), ev.custom_data());
+                let handled = {
+                    let _enter = self.surface.runtime().enter();
+                    on_command(&mut self.surface, name, data)
+                };
+                if !handled {
+                    self.push_host_command(name, data);
+                }
+                command_dirty = true;
+            } else if ev.is_viewport() {
+                let (w, h) = (ev.width(), ev.height());
+                if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+                    let traits = &self.traits;
+                    let rt = self.surface.runtime();
+                    traits_dirty |= self.surface.run_in_runtime(|| {
+                        let mask = traits.update_viewport(w, h);
+                        mask.any_changed() && rt.has_dirty_work()
+                    });
+                }
+            }
+        }
+        let surface_dirty = self.surface.dispatch_events(events);
+        command_dirty || traits_dirty || surface_dirty
     }
 }

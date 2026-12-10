@@ -358,6 +358,21 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes the viewport event hosts report the surface size with: a [`LayoutEvent::Layout`]
+    /// of [`crate::ROOT_NODE_ID`] at `(0, 0, width, height)` (`ValidatedEvent::is_viewport`).
+    #[inline]
+    pub fn push_viewport(&mut self, surface: SurfaceId, timestamp: TimestampUs, width: f32, height: f32) {
+        self.push_layout(LayoutEventInput {
+            surface,
+            node: crate::ROOT_NODE_ID,
+            timestamp,
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        });
+    }
+
     /// Pushes a size-only [`LayoutEvent::Resize`] event using the same `NvLayoutEvent` payload
     /// layout with `(0.0, 0.0, width, height)`.
     #[inline]

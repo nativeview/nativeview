@@ -66,7 +66,7 @@ assert_eq!(key.key(), "Enter");
 ## Architecture & Key Modules
 
 - [`ffi`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=ffi) — Modular `nv_get_interface` vtables (`NvSurfaceApi`, `NvLayoutApi`,
-  `NvComponentApi`, `NvDevApi`, `NvPointerApi`) and [`DispatchResult`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=DispatchResult).
+  `NvComponentApi`, `NvDevApi`, `NvPointerApi`, `NvFrameApi`) and [`DispatchResult`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=DispatchResult).
 - [`runtime`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=runtime) — Zero-copy host runtime C ABI (`NvRuntimeApi`, `NvSceneView`, `NvNodeRow`,
   `NvLayoutRect`, `SceneFact`, `NvTickHookVtable`, and `nv_wm_*` window manager records).
 - [`table`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=table) — Fixed-word `NvTableView` schema descriptors, compile-time first-fit word packing

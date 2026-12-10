@@ -96,7 +96,7 @@ fn unmounting_mid_gesture_finalizes_once() {
         assert_eq!(got.iter().filter(|s| s.contains("finalize")).count(), got.len(), "{stage:?}: {got:?}");
         // The contacts keep arriving; nothing fires for the removed node.
         f.touch(Up, 1, t + 16, 100.0, 160.0);
-        f.idle(t + 600, [100.0, 160.0]);
+        f.tick(t + 600);
         assert!(take(&log).is_empty(), "{stage:?}");
     }
 }

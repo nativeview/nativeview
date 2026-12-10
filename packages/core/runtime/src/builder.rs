@@ -514,6 +514,7 @@ impl RuntimeBuilder {
                     intrinsic_size_dirty: false,
                     needs_render: true,
                     needs_publish: true,
+                    app_clock: crate::input::AppClock::default(),
                     reduced_motion: false,
                 },
             }),

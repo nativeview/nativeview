@@ -62,7 +62,10 @@ impl RuntimeApp for TableReallocInEventApp {
         }
     }
 
-    fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        if events.iter().all(|ev| ev.is_viewport()) {
+            return false;
+        }
         // Attach sparse `Scroll` on all 63 remaining existing nodes: reallocates `Scroll`'s
         // `rows` and `owners` Vecs WITHOUT reallocating `node_rows`, `text_slab`, or `children_slab`!
         let mut tx = self.store.tx();

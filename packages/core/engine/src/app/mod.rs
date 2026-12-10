@@ -8,10 +8,9 @@
 use std::any::Any;
 use std::cell::RefCell;
 
-use nativeview_abi::{
-    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
-    NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
-};
+use nativeview_abi::{NvIntrinsicSize, NvSizeConstraints};
+
+pub use contract::NvApp;
 
 thread_local! {
     static LAST_FFI_PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -104,114 +103,6 @@ pub fn default_measure_constraints(constraints: NvSizeConstraints) -> NvIntrinsi
     }
 }
 
-/// C-ABI exportable application contract wrapped by `export_nv_app!` for `cdylib` modules.
-pub trait NvApp: Sized + 'static {
-    /// Creates a new application instance bound to `surface_id`.
-    fn create(surface_id: SurfaceId) -> Self;
-
-    /// Renders pending mutations into a binary `nativeview_abi::CommandBuffer` slice valid until the next call.
-    fn render(&mut self, frame_id: FrameId) -> &[u8];
-
-    /// Processes an ingress-validated event batch (`ValidatedEvents`); returns `true` if re-render is needed.
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
-
-    /// Takes the close request of the last [`Self::dispatch_events`]: an `Escape` / `GoBack` key
-    /// down no listener consumed, which the runtime routes to the topmost escapable overlay
-    /// ([INV:close-request-single-path]).
-    fn take_close_request(&mut self) -> bool {
-        false
-    }
-
-    /// Takes the [`nativeview_abi::KeyOutcome`] of the last `KeyDown` of [`Self::dispatch_events`]
-    /// (`Unconsumed` makes it eligible for post-dispatch runtime `DefaultAction`s).
-    fn take_key_outcome(&mut self) -> nativeview_abi::KeyOutcome {
-        nativeview_abi::KeyOutcome::Consumed
-    }
-
-    /// Drains the W3C pointer capture requests listeners made during the last
-    /// [`Self::dispatch_events`] (see `crate::RuntimeApp::drain_pointer_capture_requests`;
-    /// `export_nv_app!` carries them over `NvPointerApi`).
-    fn drain_pointer_capture_requests(
-        &mut self,
-        _sink: &mut dyn FnMut(crate::tracker::PointerCaptureRequest),
-    ) {
-    }
-
-    /// Polls the app's async tasks (timers, fetches) against `waker`, which a task woken later
-    /// fires to request a frame. Returns `true` when work became ready and a render must follow.
-    fn poll_work(&mut self, _waker: &core::task::Waker) -> bool {
-        false
-    }
-
-    /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
-    fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
-        default_measure_constraints(constraints)
-    }
-
-    /// Synchronous hit-test / gesture disposition query across framework boundaries.
-    fn hit_test(&mut self, _x: f32, _y: f32, _pointer_phase: u8) -> NvGestureDisposition {
-        NvGestureDisposition::PassThrough
-    }
-
-    /// Applies host-supplied direct typed props (`NvPropsRef`); returns `true` if re-render is needed.
-    fn set_props(&mut self, _props: NvPropsRef<'_>) -> bool {
-        false
-    }
-
-    /// Drains component-emitted outbound events as an ingress-validated zero-copy batch.
-    fn drain_emitted_events(&mut self) -> ValidatedEvents<'_> {
-        ValidatedEvents::EMPTY
-    }
-
-    /// Applies a Tier-1 hot-reload patch, decoded from the `NV_HOT_PATCH` bytes the host passed to
-    /// `NvDevApi::apply_hot_patch`.
-    fn apply_hot_patch(&mut self, _patch: &crate::HotPatchMsg) -> bool {
-        false
-    }
-
-    /// Serializes state for preservation across a Tier-2 `cdylib` hot-swap.
-    fn snapshot_state(&mut self) -> &[u8] {
-        &[]
-    }
-
-    /// Restores previously snapshotted state after a Tier-2 `cdylib` hot-swap.
-    fn restore_state(&mut self, _state: &[u8]) {}
-
-    /// Binds host-provided binary capability callbacks (`NV_IFACE_HOST = 5`).
-    /// Passing `None` unbinds any previously attached host callbacks.
-    fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) {}
-
-    /// Dispatches a host-event payload buffer across `NV_IFACE_HOST = 5`.
-    /// Returns `true` if the surface should re-render.
-    fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool {
-        false
-    }
-
-    /// Binds or unbinds the non-reloaded `NV_IFACE_DIRECT_HOST = 6` direct host environment.
-    fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) {}
-
-    /// Dispatches one completed direct-FFI async reply on the owner thread.
-    fn dispatch_direct_completion(
-        &mut self,
-        _local_req_id: u64,
-        _status: i32,
-        _payload: &[u8],
-    ) -> bool {
-        false
-    }
-
-    /// Dispatches one direct-FFI push event on the owner thread.
-    fn dispatch_direct_event(
-        &mut self,
-        _service_id: HostServiceId,
-        _event_id: u32,
-        _flags: u32,
-        _payload: &[u8],
-    ) -> bool {
-        false
-    }
-}
-
 /// Generates the modular `nv_get_interface` C ABI (and optional custom symbol alias) from any
 /// safe `NvApp` implementation with zero boilerplate `unsafe` in app code.
 #[macro_export]
@@ -225,13 +116,12 @@ macro_rules! export_nv_app {
             use ::std::ffi::c_void;
             use $crate::abi::{
                 DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice,
-                NvComponentApi,
-                NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvEventBatch,
+                NvComponentApi, NvDevApi, NvDirectHostApi, NvFrameApi, NvDirectHostEnv, NvEventBatch,
                 NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize,
                 NvLayoutApi, NvMapEntry, NvPointerApi, NvPointerCaptureRequest, NvPropsRef,
                 NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
                 NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
-                NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
+                NV_IFACE_FRAME, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
             };
             use $crate::app::exported::ExportedApp;
             use $crate::NvApp;
@@ -579,6 +469,38 @@ macro_rules! export_nv_app {
                 drain_capture_requests: __nv_drain_capture_requests,
             };
 
+            unsafe extern "C" fn __nv_tick(handle: NvAppHandle, now_ms: u64) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind("NvFrameApi::tick", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
+                    u32::from(app.tick(now_ms))
+                })
+            }
+
+            unsafe extern "C" fn __nv_tick_demand(
+                handle: NvAppHandle,
+                now_ms: u64,
+                out_next_ms: *mut u32,
+            ) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind("NvFrameApi::demand", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
+                    // SAFETY: The caller guarantees `out_next_ms` is NULL or writable.
+                    unsafe { $crate::app::frame::write_tick_demand(app, now_ms, out_next_ms) }
+                })
+            }
+
+            static __NV_FRAME_API: NvFrameApi = NvFrameApi {
+                tick: __nv_tick,
+                demand: __nv_tick_demand,
+            };
+
             static __NV_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
                 create: __nv_create,
                 destroy: __nv_destroy,
@@ -629,6 +551,7 @@ macro_rules! export_nv_app {
                         &__NV_DIRECT_HOST_API as *const NvDirectHostApi as *const c_void
                     }
                     NV_IFACE_POINTER => &__NV_POINTER_API as *const NvPointerApi as *const c_void,
+                    NV_IFACE_FRAME => &__NV_FRAME_API as *const NvFrameApi as *const c_void,
                     _ => ::std::ptr::null(),
                 }
             }
@@ -636,7 +559,9 @@ macro_rules! export_nv_app {
     };
 }
 
+mod contract;
 pub mod exported;
+pub mod frame;
 pub mod module;
 pub mod pointer;
 

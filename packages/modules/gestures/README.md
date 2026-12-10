@@ -169,10 +169,12 @@ Where the callbacks come from depends on the host:
   thread (`host_engine_installed`), the surface neither subscribes to those events nor
   recognizes; an app in its own dynamic library, which cannot see that marker, switches this off
   at the first engine event instead. Either way a callback never fires twice. In this mode,
-  deadlines (the long press, the double-tap window) run when the next sample reaches the surface
-  and recognition does not arbitrate with the host's scrolling. Custom recognizers see the size
-  in the surface's root trait store, which `ReactiveRuntimeApp` updates from a `Layout` event
-  for the root node (`[0, 0]` until one arrives; `libnv_runtime` does not send one yet).
+  deadlines (the long press, the double-tap window) run on the host's frame clock: the surface
+  registers them with `ReactiveSurface::tick` / `tick_demand`, which `SurfaceRuntime::tick_ex`
+  calls only on the frames they are due (`NvFrameApi` for an app in its own library). Custom
+  recognizers see the viewport in the surface's root trait store, which the runtime fills from
+  the root `Layout` event it sends on attach and on every viewport change. Recognition does not
+  arbitrate with the host's scrolling in this mode.
 
 ## Recognizers
 

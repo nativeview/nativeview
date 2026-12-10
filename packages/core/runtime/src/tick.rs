@@ -409,6 +409,8 @@ impl RuntimeInner {
             self.state.needs_render = true;
         }
 
+        self.tick_app_clock(surface_id, now_ms);
+
         let next_frame = self.state.frame_id.next();
         self.pump_app_renders(next_frame, &mut has_changes)?;
 
@@ -504,7 +506,11 @@ impl RuntimeInner {
             pair.flush_pending_ack();
         }
 
-        let mut demand = self.state.tick_hooks.next_demand(now_ms);
+        let mut demand = self
+            .state
+            .tick_hooks
+            .next_demand(now_ms)
+            .merge(self.state.app_clock.demand(now_ms));
         if let Some(scene) = self.state.scene.as_ref() {
             demand = demand.merge(scene.gesture_demand(now_ms));
         }

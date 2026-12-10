@@ -37,15 +37,16 @@ mod surface;
 
 use std::rc::Rc;
 
-use nativeview_abi::{GestureEventKind, InteractionEvent, NV_TABLE_GESTURE, xxh64};
+use nativeview_abi::{GestureEventKind, InteractionEvent, NV_TABLE_GESTURE, SurfaceId, xxh64};
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds, InputPriority};
 use nativeview_reactive::{ScopeId, current_scope_id, on_node_cleanup_in_scope};
-use nativeview_store::{NodeId, Transaction};
+use nativeview_store::{NodeId, NodeStore, Transaction};
 use nativeview_tables::tables::Interaction;
 use nativeview_abi::ValidatedEvent;
 use nativeview_view::{
-    EventCx, EventListener, LeafNode, Modifier, MountCx, Node, RawEventModifier, ViewInputCtx,
-    with_mount_cx,
+    EventCx, EventListener, LeafNode, Modifier, MountCx, Node, RawEventModifier, ViewFrameTick,
+    ViewInputCtx, with_mount_cx,
 };
 
 pub use gesture::{Gesture, IntoGesture};
@@ -88,13 +89,24 @@ const STAGE3_KINDS: InputKinds = InputKinds::from_raw(
         | (1 << InteractionEvent::Rotate as u32),
 );
 
-/// Feeds the surface's Stage 3 engine (pass-through: the app still sees every sample).
+/// Feeds the surface's Stage 3 engine its samples (pass-through: the app still sees every
+/// sample) and its frames (the deadlines).
 struct Stage3(Rc<ViewGestures>);
 
 impl<'a> InputInterceptor<ViewInputCtx<'a>> for Stage3 {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut ViewInputCtx<'a>) -> Disposition {
         self.0.on_input(cx.store(), ev);
         Disposition::PassThrough
+    }
+}
+
+impl ViewFrameTick for Stage3 {
+    fn tick(&mut self, store: &NodeStore, surface: SurfaceId, now_ms: u64) -> bool {
+        self.0.on_frame(store, surface, now_ms)
+    }
+
+    fn demand(&self, now_ms: u64) -> TickDemand {
+        self.0.frame_demand(now_ms)
     }
 }
 
@@ -160,6 +172,8 @@ impl Modifier for GestureModifier {
                 InputPriority::NORMAL,
                 move || Box::new(Stage3(st)),
             );
+            let st = Rc::clone(&state);
+            cx.ensure_frame_tick(VIEW_GESTURES_KEY, move || Box::new(Stage3(st)));
         }
 
         on_cleanup(scope, move |tx| state.detach(tx, node, id));

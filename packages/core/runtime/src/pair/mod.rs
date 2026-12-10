@@ -201,7 +201,7 @@ mod enabled {
         /// Sends a single `Layout` event notifying the paired server of the surface viewport.
         pub(crate) fn send_viewport_layout(&self, viewport: nativeview_engine::Viewport) -> bool {
             let mut batch = EventBatchBuf::with_capacity(1, 0);
-            batch.push_layout(nativeview_abi::LayoutEventInput { surface: self.surface_id, node: nativeview_abi::ROOT_NODE_ID, timestamp: nativeview_abi::TimestampUs::ZERO, x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
+            batch.push_viewport(self.surface_id, nativeview_abi::TimestampUs::ZERO, viewport.width, viewport.height);
             self.send_events(batch.as_validated())
         }
 

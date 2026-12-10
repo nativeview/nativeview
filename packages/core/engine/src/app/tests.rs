@@ -2,9 +2,9 @@ use std::cell::Cell;
 use std::ffi::c_void;
 
 use nativeview_abi::{
-    EventBatchBuf, InterfaceId, NodeId, NvBufferSlice, NvComponentApi, NvDevApi, NvEventBatch,
+    EventBatchBuf, FrameId, InterfaceId, NodeId, NvBufferSlice, NvComponentApi, NvDevApi, NvEventBatch,
     NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi,
-    NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvValue, TimestampUs,
+    NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvValue, SurfaceId, TimestampUs,
     ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_HOST, NV_IFACE_LAYOUT,
     NV_IFACE_SURFACE,
 };

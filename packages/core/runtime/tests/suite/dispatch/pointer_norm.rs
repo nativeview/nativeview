@@ -63,7 +63,7 @@ impl RuntimeApp for TrackApp {
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut log = self.log.lock().expect("log");
-        for ev in events.iter() {
+        for ev in events.iter().filter(|ev| !ev.is_viewport()) {
             log.push((ev.node(), ev.target_norm_x().zip(ev.target_norm_y())));
         }
         false
@@ -133,7 +133,7 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
         fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
             let mut l = self.log.lock().expect("log");
             for ev in events.iter() {
-                if ev.layout_event() == Some(nativeview_abi::LayoutEvent::Layout) {
+                if ev.layout_event() == Some(nativeview_abi::LayoutEvent::Layout) && !ev.is_viewport() {
                     l.push((ev.node(), "layout", (ev.width(), ev.height())));
                 } else if ev.interaction() == Some(InteractionEvent::PointerDown) {
                     l.push((ev.node(), "pointerdown", ev.target_norm_x().zip(ev.target_norm_y()).unwrap_or((-1.0, -1.0))));

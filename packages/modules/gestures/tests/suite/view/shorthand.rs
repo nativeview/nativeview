@@ -65,7 +65,7 @@ fn double_tap_fires_once_per_double_tap() {
         // A lone tap never completes a double tap.
         f.touch(Down, 1, 1_000, 50.0, 50.0);
         f.touch(Up, 1, 1_040, 50.0, 50.0);
-        f.idle(1_600, [50.0, 50.0]);
+        f.tick(1_600);
         assert!(take(&log).is_empty(), "{stage:?}");
     }
 }

@@ -347,6 +347,7 @@ impl SurfaceRuntime {
             let changed = scene.set_viewport(viewport);
             if changed {
                 inner.state.needs_publish = true;
+                inner.state.app_clock.viewport_changed();
                 if let Some(ref pair) = inner.pair {
                     pair.send_viewport_layout(viewport);
                 }

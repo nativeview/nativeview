@@ -364,7 +364,7 @@ impl PairedWebSession {
         }
 
         let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_layout(nativeview_abi::LayoutEventInput { surface: surface_id, node: ROOT_NODE_ID, timestamp: TimestampUs::ZERO, x: 0.0, y: 0.0, width: viewport.width, height: viewport.height });
+        batch.push_viewport(surface_id, TimestampUs::ZERO, viewport.width, viewport.height);
         let pkt = self.client.encode_input_events(&batch)?;
         Ok((!pkt.is_empty()).then_some(pkt))
     }

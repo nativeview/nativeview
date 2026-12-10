@@ -207,6 +207,14 @@ impl GestureEngineState {
         self.epilogue(&mut cx);
     }
 
+    /// Applies queued commands without running deadlines (between frames, after callbacks
+    /// queued them).
+    pub fn apply_commands<H: GestureHost>(&mut self, host: &mut H, out: &mut EventBatchBuf) {
+        let mut cx = Cx { host, out };
+        self.prologue(&mut cx);
+        self.epilogue(&mut cx);
+    }
+
     /// The frame the engine needs next: `Idle` without pending deadlines, commands or takeovers.
     pub fn demand(&self, now_ms: u64) -> TickDemand {
         let urgent = self.stolen != 0 || self.retry || self.commands.is_pending();

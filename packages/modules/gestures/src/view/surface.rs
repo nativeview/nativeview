@@ -6,7 +6,8 @@
 //!   `NV_TABLE_GESTURE` events reach each gesture node's raw listeners.
 //! - **Stage 3** (a host without one): [`ViewGestures::on_input`] feeds the targeted pointer and
 //!   trackpad events the gesture nodes subscribe to into a surface-local
-//!   [`GestureEngineState`] — unless a host engine runs on this thread
+//!   [`GestureEngineState`], and [`ViewGestures::on_frame`] runs its deadlines on the host's
+//!   frame clock (`ReactiveSurface::tick`) — unless a host engine runs on this thread
 //!   ([`host_engine_installed`]); the first Stage 2 event also switches it off for good (an app
 //!   in its own dynamic library sees no host marker), so no callback fires twice.
 
@@ -17,6 +18,7 @@ use nativeview_abi::{
     EventBatchBuf, EventFlags, GestureEventKind, InteractionEvent, NodeId, NvGesturePhase,
     SurfaceId, TimestampUs, ValidatedEvent,
 };
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{PointerPhase, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_interop::traits::{ContainerSize, ReactiveTraitStore, use_trait_store};
@@ -490,44 +492,82 @@ impl ViewGestures {
         self.dispatch(node, slot, &g, Some(entry), queue);
     }
 
+    /// Whether the surface-local engine recognizes: gestures are attached and neither a host
+    /// engine on this thread nor the host scene's events showed one runs.
+    fn stage3(inner: &Inner) -> bool {
+        !inner.stage2 && !inner.nodes.is_empty() && !host_engine_installed()
+    }
+
     /// A targeted interaction event (Stage 3): pointer and trackpad samples drive the local
-    /// engine until the host scene shows it runs one. Deadlines (long press, double-tap windows)
-    /// run on the timestamps of the samples that follow.
+    /// engine until the host scene shows it runs one. Deadlines (long press, double-tap
+    /// windows) arm and fire on the frame clock ([`Self::on_frame`]).
     pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) {
-        let mut out = {
-            let mut inner = self.inner.borrow_mut();
-            if inner.stage2 || inner.nodes.is_empty() || host_engine_installed() {
-                return;
-            }
-            let Some(sample) = sample_of(ev) else {
-                return;
-            };
-            let inner = &mut *inner;
-            let now_ms = ev.timestamp().0 / 1_000;
-            let mut out = core::mem::take(&mut inner.out);
-            out.clear();
-            let mut host = ViewHost {
-                store,
-                surface: ev.surface(),
-                hit: None,
-                viewport: inner.viewport(),
-            };
-            inner.local.tick(&mut host, now_ms, &mut out);
-            host.hit = Some(ev.node()).filter(|n| !n.is_null());
+        if !Self::stage3(&self.inner.borrow()) {
+            return;
+        }
+        let Some(sample) = sample_of(ev) else {
+            return;
+        };
+        let hit = Some(ev.node()).filter(|n| !n.is_null());
+        self.drive(store, ev.surface(), |local, host, out| {
+            host.hit = hit;
             match &sample {
-                Sample::Pointer(s) => inner.local.on_pointer(&mut host, s, &mut out),
-                Sample::Trackpad(t) => inner.local.on_trackpad(&mut host, t, &mut out),
+                Sample::Pointer(s) => local.on_pointer(host, s, out),
+                Sample::Trackpad(t) => local.on_trackpad(host, t, out),
             }
             host.hit = None;
-            // Arms the deadlines this sample set at its own time.
-            inner.local.tick(&mut host, now_ms, &mut out);
+        });
+    }
+
+    /// A frame at frame-clock `now_ms` (Stage 3): arms the deadlines the last samples set and
+    /// fires the due ones. Returns `true` when gesture callbacks ran.
+    pub(crate) fn on_frame(&self, store: &NodeStore, surface: SurfaceId, now_ms: u64) -> bool {
+        if !Self::stage3(&self.inner.borrow()) {
+            return false;
+        }
+        self.drive(store, surface, |local, host, out| local.tick(host, now_ms, out))
+    }
+
+    /// The frame the Stage 3 engine needs next at `now_ms` (`Idle` while it does not recognize).
+    pub(crate) fn frame_demand(&self, now_ms: u64) -> TickDemand {
+        let inner = self.inner.borrow();
+        if Self::stage3(&inner) {
+            inner.local.demand(now_ms)
+        } else {
+            TickDemand::Idle
+        }
+    }
+
+    /// Runs `step` on the local engine, then the callbacks of the gestures it reported and the
+    /// commands those callbacks queued. Returns `true` when callbacks ran.
+    fn drive(
+        &self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        step: impl FnOnce(&mut GestureEngineState, &mut ViewHost<'_>, &mut EventBatchBuf),
+    ) -> bool {
+        let host = |inner: &Inner| ViewHost {
+            store,
+            surface,
+            hit: None,
+            viewport: inner.viewport(),
+        };
+        let mut out = {
+            let mut inner = self.inner.borrow_mut();
+            let mut host = host(&inner);
+            let inner = &mut *inner;
+            let mut out = core::mem::take(&mut inner.out);
+            out.clear();
+            step(&mut inner.local, &mut host, &mut out);
             out
         };
+        let mut ran = false;
         for _ in 0..MAX_COMMAND_ROUNDS {
             let queue = self.inner.borrow().local.commands();
             for g in out.as_validated().iter() {
                 if let (Some(e), Some(slot)) = (GestureEvent::decode(&g), g.gesture_slot()) {
                     self.dispatch(g.node(), slot, &e, None, queue.clone());
+                    ran = true;
                 }
             }
             out.clear();
@@ -535,17 +575,11 @@ impl ViewGestures {
                 break;
             }
             let mut inner = self.inner.borrow_mut();
-            let mut host = ViewHost {
-                store,
-                surface: ev.surface(),
-                hit: None,
-                viewport: inner.viewport(),
-            };
-            inner
-                .local
-                .tick(&mut host, ev.timestamp().0 / 1_000, &mut out);
+            let mut host = host(&inner);
+            inner.local.apply_commands(&mut host, &mut out);
         }
         out.clear();
         self.inner.borrow_mut().out = out;
+        ran
     }
 }

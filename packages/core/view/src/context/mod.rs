@@ -326,6 +326,17 @@ impl<'a> MountCx<'a> {
             .ensure_input_interceptor_with_scroll_kinds(key, kinds, scroll_kinds, priority, make)
     }
 
+    /// Registers surface-local frame-clock work under `key` once per surface (see
+    /// [`crate::ViewFrameTick`]).
+    #[inline]
+    pub fn ensure_frame_tick(
+        &mut self,
+        key: u64,
+        make: impl FnOnce() -> Box<dyn crate::ViewFrameTick>,
+    ) -> bool {
+        self.events.ensure_frame_tick(key, make)
+    }
+
     /// The surface-local state registered under `key` (see [`EventRegistry::surface_state`]),
     /// created by `make` on first use; `None` when `key` holds another type.
     #[inline]

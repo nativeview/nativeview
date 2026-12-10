@@ -66,14 +66,15 @@ async function touchDrag(cdp, from, by, steps = 10, holdMs = 0) {
 
 /** Scrolls the page with real touch drags in its gutter until `test_id` is near the top. */
 async function scrollTo(cdp, testId) {
+  // The right gutter belongs to the page's scroll view only.
+  const gutter = Number(await evalJs(cdp, "window.innerWidth")) - 10;
   let last = Infinity;
   for (let i = 0; i < 6; i++) {
     const { y } = await center(cdp, testId);
     // Near the top, or the page reached its end.
     if (y < 420 || Math.abs(y - last) < 1) return;
     last = y;
-    // The right gutter belongs to the page's scroll view only.
-    await touchDrag(cdp, [[380, 700]], [[0, -Math.min(400, y - 300)]], 12);
+    await touchDrag(cdp, [[gutter, 700]], [[0, -Math.min(400, y - 300)]], 12);
     await sleep(400);
   }
   throw new Error(`could not scroll ${testId} into view`);
@@ -146,6 +147,10 @@ async function phone(cdp, port) {
   await touchDrag(cdp, [[art.x - 40, art.y], [art.x + 40, art.y]], [[-20, 0], [20, 0]], 10);
   const scale = Number((await text(cdp, "transform-readout")).match(/scale ([0-9.]+)/)[1]);
   assert(Math.abs(scale - 1.5) < 0.06, `two-finger pinch: ${await text(cdp, "transform-readout")}`);
+  // Two contacts turning around their midpoint rotate the art (atan2(60, 80) ≈ 37°).
+  await touchDrag(cdp, [[art.x - 40, art.y], [art.x + 40, art.y]], [[0, -30], [0, 30]], 10);
+  const angle = Number((await text(cdp, "transform-readout")).match(/angle (-?[0-9]+)°/)[1]);
+  assert(Math.abs(angle - 37) <= 3, `two-finger rotate: ${await text(cdp, "transform-readout")}`);
   await screenshot(cdp, "web-phone-canvas.png");
 
   await scrollTo(cdp, "panel-swipe");
@@ -179,6 +184,11 @@ async function phone(cdp, port) {
   const pad = await center(cdp, "lab-pad");
   await touchDrag(cdp, [[pad.x - 60, pad.y]], [[90, 0]], 10);
   assert((await text(cdp, "lab-pad-status")).endsWith("activated ×1"), await text(cdp, "lab-pad-status"));
+  await touch(cdp, "touchStart", [[pad.x - 30, pad.y], [pad.x + 30, pad.y]]);
+  await sleep(60);
+  await touch(cdp, "touchEnd", []);
+  await sleep(60);
+  assert((await text(cdp, "lab-two-finger-status")) === "Two-finger taps ×1", await text(cdp, "lab-two-finger-status"));
   await touchDrag(cdp, [[4, 500]], [[110, 2]], 10);
   assert((await text(cdp, "lab-edge-status")) === "Left-edge swipe: recognized ×1", await text(cdp, "lab-edge-status"));
   await screenshot(cdp, "web-phone-lab.png");

@@ -27,12 +27,10 @@ reorder slots, the log). The panels are in `src/panels/`.
   on the frame clock, and gestures arbitrate with scrolling.
 - **macOS AppKit, iOS, Android and Flutter** load the app library (`nv_get_interface`) into
   `libnv_runtime`, which has no gesture engine. There, the app's surface recognizes the gestures
-  itself from the pointer and trackpad events its gesture nodes receive. In this mode a deadline
-  runs only when the next pointer sample reaches a gesture node (a single tap on the canvas
-  toggles the HUD on the next touch or hover; a row lifts once the finger moves after 350 ms),
-  gestures do not arbitrate with host scrolling, and the left-edge swipe is not recognized
-  (`libnv_runtime` does not report the surface size to the app, so the edge recognizer has no
-  edge).
+  itself from the pointer and trackpad events its gesture nodes receive; the runtime runs its
+  deadlines on the frame clock (`NvFrameApi`) and reports the viewport as the root `Layout`
+  event, so single taps, long presses and the edge swipe behave as on the other hosts. Gestures
+  do not arbitrate with host scrolling in this mode.
 - **Rendering on Apple hosts**: AppKit and UIKit do not paint authored transforms
   (`TypedStyle::translate` / `scale` / `rotate`) or gradient backgrounds yet, so on macOS and
   iOS the art does not move (the readouts do) and the reorder rows draw on top of each other.

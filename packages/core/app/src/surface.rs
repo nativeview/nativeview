@@ -10,6 +10,7 @@ use nativeview_abi::{
     DecodeError, FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
+use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::{
     BackendApplyStats, BackendError, HotPatchMsg, NvApp, RuntimeApp, StoreBackend,
 };
@@ -182,26 +183,15 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() {
-            return false;
-        }
-        let mut command_dirty = false;
-        for ev in events.iter() {
-            if ev.is_custom() && ev.node().raw() == 0 {
-                let name = ev.custom_name();
-                let data = ev.custom_data();
-                let handled = {
-                    let _enter = self.inner.surface().runtime().enter();
-                    S::on_command(self.inner.surface_mut(), name, data)
-                };
-                if !handled {
-                    self.inner.push_host_command(name, data);
-                }
-                command_dirty = true;
-            }
-        }
-        let surface_dirty = self.inner.surface_mut().dispatch_events(events);
-        command_dirty || surface_dirty
+        self.inner.dispatch_events_with_commands(events, S::on_command)
+    }
+
+    fn tick(&mut self, now_ms: u64) -> bool {
+        self.inner.tick(now_ms)
+    }
+
+    fn tick_demand(&self, now_ms: u64) -> TickDemand {
+        self.inner.tick_demand(now_ms)
     }
 
     fn take_close_request(&mut self) -> bool {

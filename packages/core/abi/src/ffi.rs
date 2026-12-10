@@ -156,6 +156,8 @@ pub const NV_IFACE_DEV: InterfaceId = InterfaceId(4);
 pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 /// Optional pointer interface ([`NvPointerApi`]; `6` is `NV_IFACE_DIRECT_HOST`).
 pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
+/// Optional frame-clock interface ([`NvFrameApi`]).
+pub const NV_IFACE_FRAME: InterfaceId = InterfaceId(9);
 
 /// Copies the modular C-ABI vtable `T` returned by `get_iface(id)`, or returns `None` when the
 /// module returns NULL, an unaligned pointer, or leaves any of the first `required_slots` pointer
@@ -500,6 +502,22 @@ pub struct NvPointerApi {
     /// first) and returns how many it wrote; the rest are dropped.
     pub drain_capture_requests:
         unsafe extern "C" fn(handle: NvAppHandle, out: *mut NvPointerCaptureRequest, cap: u32) -> u32,
+}
+
+/// Optional frame-clock interface (`NV_IFACE_FRAME = 9`): an app that schedules its own work
+/// (a surface-local gesture engine's long-press and double-tap deadlines) runs it on the host's
+/// frame clock. The runtime asks for `demand` after every dispatched batch and calls `tick` only
+/// on the frame it asked for.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_FRAME)]
+pub struct NvFrameApi {
+    /// Runs what is due at frame-clock `now_ms` (milliseconds, the clock of
+    /// `NvRuntimeApi::tick_ex`); returns non-zero when a render must follow.
+    pub tick: unsafe extern "C" fn(handle: NvAppHandle, now_ms: u64) -> u32,
+    /// The frame the app needs next at frame-clock `now_ms` (`NV_TICK_DEMAND_*`), writing the
+    /// delay of `NV_TICK_DEMAND_AFTER_MS` into `out_next_ms`; runs nothing.
+    pub demand: unsafe extern "C" fn(handle: NvAppHandle, now_ms: u64, out_next_ms: *mut u32) -> u32,
 }
 
 #[cfg(test)]

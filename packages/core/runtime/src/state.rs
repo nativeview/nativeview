@@ -150,6 +150,8 @@ pub(crate) struct SurfaceState {
     pub(crate) intrinsic_size_dirty: bool,
     pub(crate) needs_render: bool,
     pub(crate) needs_publish: bool,
+    /// The app's root `Layout` event and scheduled work (`crate::input::AppClock`).
+    pub(crate) app_clock: crate::input::AppClock,
     /// Live OS `prefers-reduced-motion` flag (`set_reduced_motion`), forwarded to scroll physics,
     /// `@media` `MediaEnv`, and every registered (or subsequently added) `FrameTickHook`.
     pub(crate) reduced_motion: bool,
@@ -316,6 +318,7 @@ impl RuntimeInner {
 
     fn reset_replica_and_state(replica_store: &mut NodeStore, state: &mut SurfaceState) {
         state.reset_scene_epoch();
+        state.app_clock.reset();
         state.headless_focused = None;
         state.metrics.live_nodes = 0;
         state.wire_decoder = WireDecoder::default();

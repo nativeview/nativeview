@@ -108,10 +108,17 @@ impl TickDemand {
     /// Decodes a C ABI [`NvTickOutcome`] into a typed [`TickDemand`].
     #[inline]
     pub const fn from_outcome(outcome: NvTickOutcome) -> Option<Self> {
-        match outcome.demand {
+        Self::from_abi(outcome.demand, outcome.next_tick_ms)
+    }
+
+    /// Decodes the C ABI `(NV_TICK_DEMAND_*, next_tick_ms)` pair ([`Self::to_abi`]); `None` for
+    /// an unknown demand code.
+    #[inline]
+    pub const fn from_abi(demand: u32, next_tick_ms: u32) -> Option<Self> {
+        match demand {
             NV_TICK_DEMAND_IDLE => Some(Self::Idle),
             NV_TICK_DEMAND_NEXT_FRAME => Some(Self::NextFrame),
-            NV_TICK_DEMAND_AFTER_MS => Some(Self::AfterMs(outcome.next_tick_ms).normalize()),
+            NV_TICK_DEMAND_AFTER_MS => Some(Self::AfterMs(next_tick_ms).normalize()),
             _ => None,
         }
     }
