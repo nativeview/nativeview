@@ -90,7 +90,8 @@ pub enum EventValidationError {
         index: usize,
     },
     /// Malformed `nv.gesture` event (unknown kind or phase, non-finite focal point, or bytes
-    /// other than one valid `NvPanExt` on a `Pan` / any bytes on a `Custom`).
+    /// other than one valid `NvPanExt` on a `Pan`, valid `NvGestureTouch` records on a
+    /// `StateChange`, or any bytes on a `Custom`).
     InvalidGesture {
         /// Zero-based event index in the batch.
         index: usize,

@@ -5,8 +5,9 @@ use crate::id::{ArenaOffset, ByteLen, EventFlags, NodeId, SurfaceId, TimestampUs
 
 use super::{
     gesture_word0, is_trackpad_kind, EventBatchBuf, EventValidationError, GestureEventInput,
-    GestureEventKind, InteractionEvent, NvEvent, NvGesturePhase, NvPanExt, NvTrackpadPhase, RawEventBytes,
-    RawTrackpadInput, ValidatedEvents, NV_EVENT_SIZE, NV_PAN_EXT_SIZE, NV_TABLE_GESTURE, NV_TABLE_INTERACTION,
+    GestureEventKind, InteractionEvent, NvEvent, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
+    NvTrackpadPhase, RawEventBytes,
+    RawTrackpadInput, ValidatedEvents, NV_EVENT_SIZE, NV_GESTURE_MAX_TOUCHES, NV_GESTURE_TOUCH_SHIFT, NV_PAN_EXT_SIZE, NV_TABLE_GESTURE, NV_TABLE_INTERACTION,
 };
 
 const S: SurfaceId = SurfaceId::ROOT;
@@ -259,7 +260,7 @@ fn gesture_ingress_checks_each_kinds_payload_words() {
             .with_payload([gesture_word0(0, NvGesturePhase::Update, 1), 0, 0, w3, w4, w5])
     };
     let (nan, inf, one) = (f32::NAN.to_bits(), f32::NEG_INFINITY.to_bits(), 1f32.to_bits());
-    let cases: [(GestureEventKind, [u32; 3], bool); 18] = [
+    let cases: [(GestureEventKind, [u32; 3], bool); 21] = [
         (GestureEventKind::Tap, [2, 1, 0], true),
         (GestureEventKind::Tap, [2, 1, 5], false),
         (GestureEventKind::LongPress, [500, 1, 0], true),
@@ -277,6 +278,9 @@ fn gesture_ingress_checks_each_kinds_payload_words() {
         (GestureEventKind::StateChange, [NvGesturePhase::Began as u32, NvGesturePhase::Active as u32, 9], true),
         (GestureEventKind::StateChange, [7, 2, 0], false),
         (GestureEventKind::StateChange, [1, 2 | 1 << 8, 0], false),
+        (GestureEventKind::StateChange, [3 | (NvGestureTouchPhase::Up as u32) << 8, 3, 0], true),
+        (GestureEventKind::StateChange, [3 | 5 << 8, 3, 0], false),
+        (GestureEventKind::StateChange, [3 | 1 << 16, 3, 0], false),
         (GestureEventKind::Custom, [nan, inf, u32::MAX], true),
     ];
     for (kind, words, valid) in cases {
@@ -306,4 +310,33 @@ fn pan_ext_round_trips_and_rejects_wrong_lengths() {
     assert_eq!(NvPanExt::from_le_bytes(&[0; 15]), None);
     assert_eq!(NvPanExt::from_le_bytes(&[0; 17]), None);
     assert!(p.is_valid() && !NvPanExt { dy: f32::INFINITY, ..p }.is_valid());
+}
+
+#[test]
+fn state_change_carries_touch_phase_and_contacts() {
+    let mut b = EventBatchBuf::new();
+    let touches = [
+        NvGestureTouch { x: 10.0, y: 20.0, pointer_id: 3, pointer_type: 2 },
+        NvGestureTouch { x: -1.5, y: 0.0, pointer_id: 4, pointer_type: 2 },
+    ];
+    let move_words = [3 | (NvGestureTouchPhase::Move as u32) << NV_GESTURE_TOUCH_SHIFT, 3, 7];
+    let input = GestureEventInput { words: move_words, ..gesture(GestureEventKind::StateChange, NvGesturePhase::Update) };
+    b.try_push_gesture_touches(input, &touches).expect("touch sample");
+    let v = b.as_validated();
+    let e = v.get(0).expect("state change");
+    assert_eq!(e.gesture_touch_phase(), Some(NvGestureTouchPhase::Move));
+    assert_eq!(e.gesture_touches().collect::<Vec<_>>(), touches);
+    let tap = gesture(GestureEventKind::Tap, NvGesturePhase::End);
+    assert_eq!(b.try_push_gesture_touches(tap, &touches), Err(EventValidationError::InvalidGesture { index: 1 }));
+    let too_many = [touches[0]; NV_GESTURE_MAX_TOUCHES + 1];
+    assert!(b.try_push_gesture_touches(input, &too_many).is_err());
+    let bad = NvGestureTouch { x: f32::NAN, ..touches[0] };
+    assert!(b.try_push_gesture_touches(input, &[bad]).is_err());
+    let bad_type = NvGestureTouch { pointer_type: 3, ..touches[0] };
+    assert!(b.try_push_gesture_touches(input, &[bad_type]).is_err());
+    assert_eq!(b.len(), 1);
+    let raw = NvEvent::new(NV_TABLE_GESTURE, S, NodeId::new(1, 1), TimestampUs(1), GestureEventKind::StateChange.event_id())
+        .with_payload([gesture_word0(0, NvGesturePhase::Update, 1), 0, 0, 3, 3, 0]);
+    assert_eq!(validate_one(raw, &[0; 15]), BAD_GESTURE);
+    assert_eq!(validate_one(raw, &touches[0].to_le_bytes()), Ok(()));
 }

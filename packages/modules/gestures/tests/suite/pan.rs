@@ -155,11 +155,8 @@ fn a_manual_pan_activates_on_command() {
         [(0, P::Began)],
         "travel never activates a manual pan"
     );
-    let m = GestureStateManager {
-        node: f.canvas,
-        slot: 0,
-    };
-    assert!(f.commands.push(m.activate()));
+    let m = GestureStateManager::new(f.commands.clone(), f.canvas, 0);
+    assert!(m.activate());
     assert_eq!(
         f.scene.gesture_demand(100),
         nativeview_engine::ext::frame::TickDemand::NextFrame
@@ -167,7 +164,7 @@ fn a_manual_pan_activates_on_command() {
     f.tick(100);
     assert_eq!(f.phases(f.canvas), [(0, P::Active)]);
     f.touch(Move, 1, 120, 580.0, 100.0);
-    assert!(f.commands.push(m.end()));
+    assert!(m.end());
     f.tick(140);
     assert_eq!(f.phases(f.canvas), [(0, P::Update), (0, P::End)]);
     f.touch(Up, 1, 160, 580.0, 100.0);

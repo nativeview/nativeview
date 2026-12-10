@@ -366,9 +366,9 @@ fn a_manual_recognizer_reports_touches_and_follows_commands() {
             (P::Update, P::Began, P::Began)
         ]
     );
-    let m = GestureStateManager { node: d.a, slot: 0 };
     let q = d.engine.commands();
-    assert!(q.push(m.activate()));
+    let m = GestureStateManager::new(q.clone(), d.a, 0);
+    assert!(m.activate());
     assert!(q.is_pending());
     assert!(!d.engine.demand(0).is_idle());
     d.tick(0);
@@ -390,10 +390,14 @@ fn a_manual_recognizer_reports_touches_and_follows_commands() {
     assert_eq!(d.requests.take_over, 1, "activation claims the contact");
     // Commands for unknown nodes / slots, or overflowing the queue, are harmless.
     for _ in 0..nativeview_gestures::MAX_PENDING_COMMANDS {
-        assert!(q.push(GestureStateManager { node: d.b, slot: 3 }.end()));
+        assert!(GestureStateManager::new(q.clone(), d.b, 3).end());
     }
-    assert!(!q.push(m.fail()), "the queue is bounded");
-    assert_eq!(m.begin().action, CommandAction::Begin);
+    assert!(!m.fail(), "the queue is bounded");
+    assert!(!q.push(nativeview_gestures::GestureCommand {
+        node: m.node(),
+        slot: m.slot(),
+        action: CommandAction::Begin
+    }));
     d.tick(10);
     assert!(d.engine.is_idle() && !q.is_pending());
 }

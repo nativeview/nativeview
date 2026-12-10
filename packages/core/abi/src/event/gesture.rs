@@ -10,7 +10,8 @@
 //! **Gesture events** (`table = NV_TABLE_GESTURE`, `event` = [`GestureEventKind`]) pack
 //! `payload[0] = slot | phase << 16 | pointer_count << 24`, the focal point in `payload[1..3]` and
 //! three kind-specific words in `payload[3..6]`; a `Pan` may carry one [`NvPanExt`] record in
-//! `bytes`, a `Custom` event any bytes.
+//! `bytes`, a `StateChange` its recognizer's contacts as [`NvGestureTouch`] records, a `Custom`
+//! event any bytes.
 
 use nativeview_abi_macros::{EventEnum, NvAbi, ReprEnum};
 
@@ -33,6 +34,12 @@ nativeview_abi_macros::abi_consts! {
     /// Mask of the recognizer slot inside a gesture event's `payload[0]`.
     #[nativeview_abi(hex)]
     pub const NV_GESTURE_SLOT_MASK: u32 = 0xFFFF;
+    /// Bit shift of the [`NvGestureTouchPhase`] inside a `StateChange` event's `payload[3]`.
+    pub const NV_GESTURE_TOUCH_SHIFT: u32 = 8;
+    /// Byte size of one [`NvGestureTouch`] record.
+    pub const NV_GESTURE_TOUCH_SIZE: usize = 16;
+    /// Maximum [`NvGestureTouch`] records one `StateChange` event carries.
+    pub const NV_GESTURE_MAX_TOUCHES: usize = 16;
 }
 
 /// Phase of an OS trackpad gesture sample (`payload[3]` of `Magnify` / `Rotate`).
@@ -77,7 +84,8 @@ pub enum GestureEventKind {
     Pinch = 4,
     /// Rotation: `[rotation_rad, rotation_delta_rad, velocity_rad_s]`.
     Rotate = 5,
-    /// Recognizer state change: `[old_state, new_state, gesture_handle_id]`.
+    /// Recognizer state change: `[old_state | touch_phase << 8, new_state, gesture_handle_id]`
+    /// (+ the recognizer's contacts as [`NvGestureTouch`] records).
     StateChange = 6,
     /// Custom recognizer: `[word0, word1, word2]` (+ optional bytes).
     Custom = 7,
@@ -103,6 +111,87 @@ pub enum NvGesturePhase {
     Failed = 5,
     /// The active gesture was interrupted (another gesture, a scroll, the OS, a detach).
     Cancelled = 6,
+}
+
+/// The contact change that caused a `StateChange` event (`payload[3]` bits 8..=15): a manual
+/// recognizer reports every change of the contacts it tracks.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, NvAbi, ReprEnum)]
+#[nativeview_abi(c_prefix = "NV_GESTURE_TOUCH_")]
+pub enum NvGestureTouchPhase {
+    /// No contact change (an app command, a deadline, arbitration).
+    #[default]
+    None = 0,
+    /// A contact went down.
+    Down = 1,
+    /// A contact moved.
+    Move = 2,
+    /// A contact lifted.
+    Up = 3,
+    /// The OS or the host cancelled a contact.
+    Cancel = 4,
+}
+
+/// One contact of a `StateChange` event (16 bytes): its surface position in logical px and its
+/// pointer identity.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
+#[nativeview_abi(size = 16)]
+pub struct NvGestureTouch {
+    /// Surface X in logical px.
+    #[nativeview_abi(offset = 0)]
+    pub x: f32,
+    /// Surface Y in logical px.
+    #[nativeview_abi(offset = 4)]
+    pub y: f32,
+    /// Host pointer id.
+    #[nativeview_abi(offset = 8)]
+    pub pointer_id: u32,
+    /// Pointer device type (`NV_POINTER_TYPE_*`).
+    #[nativeview_abi(offset = 12)]
+    pub pointer_type: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<NvGestureTouch>() == NV_GESTURE_TOUCH_SIZE);
+
+impl NvGestureTouch {
+    /// The record's little-endian bytes.
+    pub fn to_le_bytes(&self) -> [u8; NV_GESTURE_TOUCH_SIZE] {
+        let mut out = [0u8; NV_GESTURE_TOUCH_SIZE];
+        let words = [self.x.to_bits(), self.y.to_bits(), self.pointer_id, self.pointer_type];
+        for (chunk, w) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+            *chunk = w.to_le_bytes();
+        }
+        out
+    }
+
+    /// Decodes a record from exactly [`NV_GESTURE_TOUCH_SIZE`] bytes.
+    pub fn from_le_bytes(bytes: &[u8]) -> Option<Self> {
+        let (words, rest) = bytes.as_chunks::<4>();
+        match (words, rest) {
+            ([x, y, id, ty], []) => Some(Self {
+                x: f32::from_le_bytes(*x),
+                y: f32::from_le_bytes(*y),
+                pointer_id: u32::from_le_bytes(*id),
+                pointer_type: u32::from_le_bytes(*ty),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Finite position and a known pointer type.
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.pointer_type <= u32::from(crate::NV_POINTER_TYPE_TOUCH)
+    }
+}
+
+/// Whether `bytes` is a whole number (at most [`NV_GESTURE_MAX_TOUCHES`]) of valid
+/// [`NvGestureTouch`] records.
+fn valid_touches(bytes: &[u8]) -> bool {
+    bytes.len() % NV_GESTURE_TOUCH_SIZE == 0
+        && bytes.len() <= NV_GESTURE_MAX_TOUCHES * NV_GESTURE_TOUCH_SIZE
+        && bytes.chunks_exact(NV_GESTURE_TOUCH_SIZE).all(|c| NvGestureTouch::from_le_bytes(c).is_some_and(|t| t.is_valid()))
 }
 
 /// Pan detail record carried in a `Pan` gesture event's `bytes` (16 bytes, all finite): the
@@ -217,7 +306,15 @@ fn validate_emitted(index: usize, ev: &NvEvent, slice: &[u8]) -> Result<(), Even
         }
         Some(GestureEventKind::Swipe) => finite(4..6) && slice.is_empty(),
         Some(GestureEventKind::Pinch | GestureEventKind::Rotate) => finite(3..6) && slice.is_empty(),
-        Some(GestureEventKind::StateChange) => phase_word(3) && phase_word(4) && slice.is_empty(),
+        Some(GestureEventKind::StateChange) => {
+            let from = ev.payload[3] & !(0xFF << NV_GESTURE_TOUCH_SHIFT);
+            let touch = (ev.payload[3] >> NV_GESTURE_TOUCH_SHIFT) as u8;
+            from >> 8 == 0
+                && NvGesturePhase::try_from_u8(from as u8).is_some()
+                && NvGestureTouchPhase::try_from_u8(touch).is_some()
+                && phase_word(4)
+                && valid_touches(slice)
+        }
         Some(GestureEventKind::Custom) => true,
     };
     let ok = kind_ok
@@ -278,6 +375,21 @@ impl ValidatedEvent<'_> {
     #[inline]
     pub fn gesture_pointer_count(&self) -> Option<u8> {
         self.gesture_event().map(|_| (self.payload_u32(0) >> NV_GESTURE_POINTERS_SHIFT) as u8)
+    }
+
+    /// The contact change behind a `StateChange` event (`payload[3]` bits 8..=15).
+    #[inline]
+    pub fn gesture_touch_phase(&self) -> Option<NvGestureTouchPhase> {
+        (self.gesture_event() == Some(GestureEventKind::StateChange))
+            .then(|| NvGestureTouchPhase::try_from_u8((self.payload_u32(3) >> NV_GESTURE_TOUCH_SHIFT) as u8))
+            .flatten()
+    }
+
+    /// The [`NvGestureTouch`] records of a `StateChange` event (none for any other event).
+    #[inline]
+    pub fn gesture_touches(&self) -> impl Iterator<Item = NvGestureTouch> + '_ {
+        let bytes = if self.gesture_event() == Some(GestureEventKind::StateChange) { self.bytes() } else { &[] };
+        bytes.chunks_exact(NV_GESTURE_TOUCH_SIZE).filter_map(NvGestureTouch::from_le_bytes)
     }
 
     /// The [`NvPanExt`] record of a `Pan` gesture event that carries one.
@@ -392,6 +504,20 @@ impl EventBatchBuf {
             Some(p) => self.push_gesture_bytes(input, &p.to_le_bytes()),
             None => self.push_gesture_bytes(input, &[]),
         }
+    }
+
+    /// Pushes one `StateChange` event carrying the recognizer's contacts (`input.kind` must be
+    /// [`GestureEventKind::StateChange`], at most [`NV_GESTURE_MAX_TOUCHES`] contacts; zero
+    /// allocations once the batch is warm).
+    pub fn try_push_gesture_touches(&mut self, input: GestureEventInput, touches: &[NvGestureTouch]) -> Result<(), EventValidationError> {
+        if input.kind != GestureEventKind::StateChange || touches.len() > NV_GESTURE_MAX_TOUCHES {
+            return Err(EventValidationError::InvalidGesture { index: self.len() });
+        }
+        let mut buf = [0u8; NV_GESTURE_MAX_TOUCHES * NV_GESTURE_TOUCH_SIZE];
+        for (chunk, t) in buf.chunks_exact_mut(NV_GESTURE_TOUCH_SIZE).zip(touches) {
+            chunk.copy_from_slice(&t.to_le_bytes());
+        }
+        self.push_gesture_bytes(input, &buf[..touches.len() * NV_GESTURE_TOUCH_SIZE])
     }
 
     /// Pushes one `Custom` recognizer event carrying `bytes` (`input.kind` must be

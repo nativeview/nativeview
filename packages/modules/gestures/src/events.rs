@@ -1,14 +1,16 @@
 //! Typed, `Copy` gesture events and their zero-allocation encoding into the 64-byte
 //! `NV_TABLE_GESTURE` `NvEvent` (`payload[0] = slot | phase << 16 | pointer_count << 24`, focal
 //! point in `payload[1..3]`, three kind words in `payload[3..6]`, an `NvPanExt` record in the
-//! `bytes` of a pan event).
+//! `bytes` of a pan event, the tracked contacts in the `bytes` of a manual recognizer's
+//! `StateChange`).
 //!
 //! `pointer_count` counts the contacts the recognizer tracks (a releasing contact included). A
 //! pinch or rotation with `0` contacts is a trackpad gesture.
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, EventValidationError, GestureEventInput, GestureEventKind, NodeId,
-    NvGesturePhase, NvPanExt, SurfaceId, TimestampUs, ValidatedEvent,
+    NV_GESTURE_TOUCH_SHIFT, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase, NvPanExt,
+    SurfaceId, TimestampUs, ValidatedEvent,
 };
 use nativeview_engine::tracker::{MAX_ACTIVE_POINTERS, PointerKey, PointerType};
 
@@ -168,8 +170,9 @@ pub struct RotateEvent {
     pub velocity_rad_s: f32,
 }
 
-/// A manual recognizer's transition or touch sample (`StateChange`: `[from, to, handle]`; a
-/// touch sample has `phase = Update` and `from == to`).
+/// A manual recognizer's transition or touch sample (`StateChange`:
+/// `[from | touch << 8, to, handle]` + the tracked contacts; a touch sample has
+/// `phase = Update` and `from == to`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StateChangeEvent {
     /// Shared fields (`x`, `y`: the contacts' centroid).
@@ -180,6 +183,10 @@ pub struct StateChangeEvent {
     pub to: NvGesturePhase,
     /// The recognizer's handle.
     pub handle: GestureHandle,
+    /// The contact change behind the event (`None` for app commands and arbitration).
+    pub touch: NvGestureTouchPhase,
+    /// The contacts the recognizer tracks (a lifting contact included).
+    pub touches: TouchSnapshot,
 }
 
 /// A custom recognizer's event (`Custom`: the recognizer's three payload words).
@@ -261,12 +268,27 @@ impl GestureEvent {
                 rotation_delta_rad: f(4),
                 velocity_rad_s: f(5),
             }),
-            GestureEventKind::StateChange => Self::StateChange(StateChangeEvent {
-                common,
-                from: NvGesturePhase::try_from_u8(w(3) as u8)?,
-                to: NvGesturePhase::try_from_u8(w(4) as u8)?,
-                handle: GestureHandle::from_raw(w(5)),
-            }),
+            GestureEventKind::StateChange => {
+                let mut touches = TouchSnapshot::default();
+                for t in ev.gesture_touches() {
+                    touches.push(TouchPoint {
+                        key: PointerKey::new(
+                            PointerType::try_from_u8(t.pointer_type as u8)?,
+                            t.pointer_id,
+                        ),
+                        x: t.x,
+                        y: t.y,
+                    });
+                }
+                Self::StateChange(StateChangeEvent {
+                    common,
+                    from: NvGesturePhase::try_from_u8(w(3) as u8)?,
+                    to: NvGesturePhase::try_from_u8(w(4) as u8)?,
+                    handle: GestureHandle::from_raw(w(5)),
+                    touch: ev.gesture_touch_phase()?,
+                    touches,
+                })
+            }
             GestureEventKind::Custom => Self::Custom(CustomEvent {
                 common,
                 payload: CustomGesturePayload([w(3), w(4), w(5)]),
@@ -363,7 +385,11 @@ impl GestureEvent {
                 e.common.input(
                     t,
                     K::StateChange,
-                    [e.from as u32, e.to as u32, e.handle.raw()],
+                    [
+                        e.from as u32 | (e.touch as u32) << NV_GESTURE_TOUCH_SHIFT,
+                        e.to as u32,
+                        e.handle.raw(),
+                    ],
                 ),
                 None,
             ),
@@ -378,6 +404,19 @@ impl GestureEvent {
         out: &mut EventBatchBuf,
     ) -> Result<(), EventValidationError> {
         let (input, pan) = self.encode(t);
+        if let Self::StateChange(e) = self {
+            let mut touches = [NvGestureTouch::default(); MAX_ACTIVE_POINTERS];
+            let n = e.touches.touches().len();
+            for (dst, p) in touches.iter_mut().zip(e.touches.touches()) {
+                *dst = NvGestureTouch {
+                    x: if p.x.is_finite() { p.x } else { 0.0 },
+                    y: if p.y.is_finite() { p.y } else { 0.0 },
+                    pointer_id: p.key.id,
+                    pointer_type: p.key.kind as u32,
+                };
+            }
+            return out.try_push_gesture_touches(input, &touches[..n]);
+        }
         out.try_push_gesture(input, pan)
     }
 }

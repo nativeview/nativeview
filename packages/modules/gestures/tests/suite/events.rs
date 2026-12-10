@@ -1,6 +1,6 @@
 //! Every typed gesture event survives the 64-byte `NvEvent` (ingress-validated) unchanged.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, NvGesturePhase, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, NvGesturePhase, NvGestureTouchPhase, TimestampUs};
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::{
     CustomEvent, CustomGesturePayload, GestureCommon, GestureEvent, GestureHandle, GestureTarget,
@@ -68,6 +68,21 @@ fn every_kind_round_trips() {
             from: NvGesturePhase::Began,
             to: NvGesturePhase::Active,
             handle: GestureHandle::from_raw(77),
+            touch: NvGestureTouchPhase::Move,
+            touches: {
+                let mut t = TouchSnapshot::default();
+                t.push(TouchPoint {
+                    key: PointerKey::new(PointerType::Touch, 4),
+                    x: 1.0,
+                    y: -2.0,
+                });
+                t.push(TouchPoint {
+                    key: PointerKey::new(PointerType::Pen, 9),
+                    x: 3.5,
+                    y: 8.0,
+                });
+                t
+            },
         }),
         GestureEvent::Custom(CustomEvent {
             common: common(NvGesturePhase::Cancelled, 1),

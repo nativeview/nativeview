@@ -12,10 +12,21 @@ use nativeview_store::NodeStore;
 
 use crate::engine::{GestureCommandQueue, GestureEngineState, GestureHost};
 
-/// The gesture engine of one `LaidOutScene` surface.
+/// The gesture engine of one `LaidOutScene` surface. It publishes its command queue for its
+/// surface ([`GestureCommandQueue::publish`]) on its first callback, so manual gestures attached
+/// through the view layer drive it.
 #[derive(Debug, Default)]
 pub struct RuntimeGestureEngine {
     state: GestureEngineState,
+    published: Option<SurfaceId>,
+}
+
+impl Drop for RuntimeGestureEngine {
+    fn drop(&mut self) {
+        if let Some(surface) = self.published {
+            self.state.commands().unpublish(surface);
+        }
+    }
 }
 
 impl RuntimeGestureEngine {
@@ -26,7 +37,19 @@ impl RuntimeGestureEngine {
 
     /// An engine over a prepared state (custom kinds registered).
     pub fn with_state(state: GestureEngineState) -> Self {
-        Self { state }
+        Self {
+            state,
+            published: None,
+        }
+    }
+
+    fn publish(&mut self, surface: SurfaceId) {
+        if self.published != Some(surface) {
+            if let Some(old) = self.published.replace(surface) {
+                self.state.commands().unpublish(old);
+            }
+            self.state.commands().publish(surface);
+        }
     }
 
     /// The recognition state.
@@ -93,6 +116,7 @@ impl GestureEngine for RuntimeGestureEngine {
         sample: &PointerSample,
         out: &mut EventBatchBuf,
     ) {
+        self.publish(cx.surface);
         self.state.on_pointer(&mut SceneHost { cx }, sample, out);
     }
 
@@ -102,10 +126,12 @@ impl GestureEngine for RuntimeGestureEngine {
         sample: &TrackpadSample,
         out: &mut EventBatchBuf,
     ) {
+        self.publish(cx.surface);
         self.state.on_trackpad(&mut SceneHost { cx }, sample, out);
     }
 
     fn tick(&mut self, cx: &mut GestureEngineCx<'_>, now_ms: u64, out: &mut EventBatchBuf) {
+        self.publish(cx.surface);
         self.state.tick(&mut SceneHost { cx }, now_ms, out);
     }
 

@@ -35,9 +35,10 @@ pub use drag::{
 pub(crate) use drag::DRAG_ABI_CONSTS;
 pub(crate) use gesture::GESTURE_ABI_CONSTS;
 pub use gesture::{
-    gesture_word0, is_trackpad_kind, GestureEventInput, GestureEventKind, NvGesturePhase, NvPanExt,
-    NvTrackpadPhase, RawTrackpadInput, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_POINTERS_SHIFT,
-    NV_GESTURE_SLOT_MASK, NV_PAN_EXT_SIZE,
+    gesture_word0, is_trackpad_kind, GestureEventInput, GestureEventKind, NvGesturePhase,
+    NvGestureTouch, NvGestureTouchPhase, NvPanExt, NvTrackpadPhase, RawTrackpadInput,
+    NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK,
+    NV_GESTURE_TOUCH_SHIFT, NV_GESTURE_TOUCH_SIZE, NV_PAN_EXT_SIZE,
 };
 pub(crate) use pointer::POINTER_ABI_CONSTS;
 pub use pointer::{

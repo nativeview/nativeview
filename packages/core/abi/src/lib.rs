@@ -121,8 +121,9 @@ pub use event::{
     NV_POINTER_SAMPLE_SIZE, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT,
     NV_POINTER_TYPE_TOUCH, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION,
     NV_TABLE_LAYOUT, NV_TABLE_SCROLL, target_local_norm, gesture_word0, is_trackpad_kind,
-    GestureEventInput, GestureEventKind, NvGesturePhase, NvPanExt, NvTrackpadPhase,
-    RawTrackpadInput, NV_GESTURE_PHASE_SHIFT, NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK,
+    GestureEventInput, GestureEventKind, NvGesturePhase, NvGestureTouch, NvGestureTouchPhase,
+    NvPanExt, NvTrackpadPhase, RawTrackpadInput, NV_GESTURE_MAX_TOUCHES, NV_GESTURE_PHASE_SHIFT,
+    NV_GESTURE_POINTERS_SHIFT, NV_GESTURE_SLOT_MASK, NV_GESTURE_TOUCH_SHIFT, NV_GESTURE_TOUCH_SIZE,
     NV_PAN_EXT_SIZE, NV_TABLE_GESTURE,
 };
 pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};

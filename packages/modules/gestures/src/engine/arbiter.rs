@@ -17,7 +17,7 @@ use super::pointers::{POINTER_BITS, TRACKPAD_BITS, count};
 use super::recognize::{Claim, Rec};
 use super::{GestureEngineState, Input, MAX_INSTANCES};
 use crate::compose::{Composition, RelationKind, TreePriority};
-use crate::events::{GestureCommon, GestureTarget};
+use crate::events::{GestureCommon, GestureEvent, GestureTarget};
 
 /// How recognizer `a` relates to recognizer `b`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,8 @@ impl GestureEngineState {
         let Some(node) = self.nodes[inst.node as usize] else {
             return;
         };
-        let [x, y] = self.pointers.centroid(inst.ptrs).unwrap_or_default();
+        let ptrs = inst.ptrs;
+        let [x, y] = self.pointers.centroid(ptrs).unwrap_or_default();
         let common = GestureCommon {
             phase,
             x,
@@ -138,7 +139,11 @@ impl GestureEngineState {
             modifiers: inst.modifiers,
             timestamp: inst.ts,
         };
-        let event = inst.rec.event(common, from, inst.handle);
+        let mut event = inst.rec.event(common, from, inst.handle);
+        if let GestureEvent::StateChange(e) = &mut event {
+            e.touch = self.touch;
+            e.touches = self.pointers.snapshot(ptrs);
+        }
         let target = GestureTarget {
             surface: cx.host.surface(),
             node: node.id,

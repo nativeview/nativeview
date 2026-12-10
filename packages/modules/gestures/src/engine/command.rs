@@ -1,10 +1,13 @@
 //! App-driven transitions: [`GestureStateManager`] (handed to manual recognizers' callbacks)
-//! mints [`GestureCommand`]s, a [`GestureCommandQueue`] carries them to the engine, which applies
-//! them at its next callback (a non-empty queue demands the next frame).
+//! queues [`GestureCommand`]s on a [`GestureCommandQueue`], which carries them to the engine; it
+//! applies them at its next callback (a non-empty queue demands the next frame).
+//!
+//! An engine embedded in a host (`RuntimeGestureEngine`, the web host) publishes its queue for its
+//! surface ([`GestureCommandQueue::publish`]) so the view layer of the same process finds it.
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, SurfaceId};
 
 /// Commands buffered between two engine callbacks.
 pub const MAX_PENDING_COMMANDS: usize = 16;
@@ -33,41 +36,56 @@ pub struct GestureCommand {
     pub action: CommandAction,
 }
 
-/// Drives one manual recognizer (or a pan with `manual_activation`) from app code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Drives one manual recognizer (or a pan with `manual_activation`) from app code: each call
+/// queues a [`GestureCommand`] the engine applies at its next callback.
+#[derive(Debug, Clone)]
 pub struct GestureStateManager {
-    /// The gesture node.
-    pub node: NodeId,
-    /// The recognizer's slot.
-    pub slot: u16,
+    queue: GestureCommandQueue,
+    node: NodeId,
+    slot: u16,
 }
 
 impl GestureStateManager {
-    fn command(self, action: CommandAction) -> GestureCommand {
-        GestureCommand {
+    /// The manager of recognizer `slot` on `node`, queueing into `queue`.
+    pub fn new(queue: GestureCommandQueue, node: NodeId, slot: u16) -> Self {
+        Self { queue, node, slot }
+    }
+
+    /// The gesture node.
+    pub fn node(&self) -> NodeId {
+        self.node
+    }
+
+    /// The recognizer's slot.
+    pub fn slot(&self) -> u16 {
+        self.slot
+    }
+
+    fn command(&self, action: CommandAction) -> bool {
+        self.queue.push(GestureCommand {
             node: self.node,
             slot: self.slot,
             action,
-        }
+        })
     }
 
-    /// Requests `Began`.
-    pub fn begin(self) -> GestureCommand {
+    /// Requests `Began`; `false` when the queue is full.
+    pub fn begin(&self) -> bool {
         self.command(CommandAction::Begin)
     }
 
-    /// Requests `Active`.
-    pub fn activate(self) -> GestureCommand {
+    /// Requests `Active`; `false` when the queue is full.
+    pub fn activate(&self) -> bool {
         self.command(CommandAction::Activate)
     }
 
-    /// Requests failure / cancellation.
-    pub fn fail(self) -> GestureCommand {
+    /// Requests failure / cancellation; `false` when the queue is full.
+    pub fn fail(&self) -> bool {
         self.command(CommandAction::Fail)
     }
 
-    /// Requests `End`.
-    pub fn end(self) -> GestureCommand {
+    /// Requests `End`; `false` when the queue is full.
+    pub fn end(&self) -> bool {
         self.command(CommandAction::End)
     }
 }
@@ -108,5 +126,29 @@ impl GestureCommandQueue {
         r.items = [None; MAX_PENDING_COMMANDS];
         r.len = 0;
         n
+    }
+}
+
+/// The queues published per surface (a handful of surfaces per process).
+static PUBLISHED: Mutex<Vec<(SurfaceId, GestureCommandQueue)>> = Mutex::new(Vec::new());
+
+impl GestureCommandQueue {
+    /// Publishes this queue as `surface`'s engine queue (replacing a previous one).
+    pub fn publish(&self, surface: SurfaceId) {
+        let mut p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|(s, _)| *s != surface);
+        p.push((surface, self.clone()));
+    }
+
+    /// Withdraws this queue if it is `surface`'s published queue.
+    pub fn unpublish(&self, surface: SurfaceId) {
+        let mut p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        p.retain(|(s, q)| !(*s == surface && Arc::ptr_eq(&q.0, &self.0)));
+    }
+
+    /// The queue the engine of `surface` published.
+    pub fn published(surface: SurfaceId) -> Option<Self> {
+        let p = PUBLISHED.lock().unwrap_or_else(|e| e.into_inner());
+        p.iter().find(|(s, _)| *s == surface).map(|(_, q)| q.clone())
     }
 }

@@ -11,8 +11,8 @@ use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
     ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
     NvPointerExt, NvPointerSample,
-    EVENT_TABLE_ABI_CONSTS, GESTURE_ABI_CONSTS, GestureEventKind, NvGesturePhase, NvPanExt,
-    NvTrackpadPhase,
+    EVENT_TABLE_ABI_CONSTS, GESTURE_ABI_CONSTS, GestureEventKind, NvGesturePhase, NvGestureTouch,
+    NvGestureTouchPhase, NvPanExt, NvTrackpadPhase,
 };
 use crate::external_frame::{
     ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat,
@@ -408,6 +408,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <GestureEventKind as NvEnumSchema>::SCHEMA,
     <NvGesturePhase as NvEnumSchema>::SCHEMA,
     <NvTrackpadPhase as NvEnumSchema>::SCHEMA,
+    <NvGestureTouchPhase as NvEnumSchema>::SCHEMA,
     <NvHostStatus as NvEnumSchema>::SCHEMA,
     <NvModStatus as NvEnumSchema>::SCHEMA,
     <FramePixelFormat as NvEnumSchema>::SCHEMA,
@@ -432,6 +433,7 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvPointerExt as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvPointerSample as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvPanExt as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvGestureTouch as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvPointerCaptureRequest as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSizeConstraints as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvIntrinsicSize as NvStructSchema>::SCHEMA),

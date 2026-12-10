@@ -8,14 +8,14 @@ mod swipe;
 mod tap;
 mod transform;
 
-use nativeview_abi::{NvGesturePhase, TimestampUs};
+use nativeview_abi::{NvGesturePhase, NvGestureTouchPhase, TimestampUs};
 use nativeview_engine::ext::gesture::{GestureState, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::PointerType;
 
 use super::pointers::{PointerTable, count};
 use crate::CustomConfig;
 use crate::custom::{CustomGesturePayload, CustomRef, RecognizerCx};
-use crate::events::{CustomEvent, GestureCommon, GestureEvent, StateChangeEvent};
+use crate::events::{CustomEvent, GestureCommon, GestureEvent, StateChangeEvent, TouchSnapshot};
 use crate::handle::GestureHandle;
 use crate::recognizer::Recognizer;
 
@@ -264,11 +264,14 @@ impl Rec {
                     NvGesturePhase::Update => (from.phase(), from.phase()),
                     to => (from.phase(), to),
                 };
+                // The engine fills in the contact change and the contacts.
                 GestureEvent::StateChange(StateChangeEvent {
                     common,
                     from,
                     to,
                     handle,
+                    touch: NvGestureTouchPhase::None,
+                    touches: TouchSnapshot::default(),
                 })
             }
             Self::Custom(c) => GestureEvent::Custom(CustomEvent {

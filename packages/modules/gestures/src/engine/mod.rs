@@ -17,7 +17,7 @@ mod pointers;
 mod recognize;
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, NodeId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, NodeId, NvGestureTouchPhase, TimestampUs};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{
     GestureState, MultiDeadline, PointerPhase, PointerSample, TrackpadSample,
@@ -80,6 +80,8 @@ pub struct GestureEngineState {
     retry: bool,
     /// The contact of the `Down` being processed.
     fresh: u16,
+    /// The contact change being processed (reported by manual recognizers).
+    touch: NvGestureTouchPhase,
 }
 
 impl Default for GestureEngineState {
@@ -111,6 +113,7 @@ impl GestureEngineState {
             stolen: 0,
             retry: false,
             fresh: 0,
+            touch: NvGestureTouchPhase::None,
         }
     }
 
@@ -158,6 +161,13 @@ impl GestureEngineState {
     ) {
         let mut cx = Cx { host, out };
         self.prologue(&mut cx);
+        self.touch = match s.phase {
+            PointerPhase::Down => NvGestureTouchPhase::Down,
+            PointerPhase::Move => NvGestureTouchPhase::Move,
+            PointerPhase::Up => NvGestureTouchPhase::Up,
+            PointerPhase::Cancel => NvGestureTouchPhase::Cancel,
+            PointerPhase::Leave => NvGestureTouchPhase::None,
+        };
         match s.phase {
             PointerPhase::Down => self.pointer_down(&mut cx, s),
             PointerPhase::Move => self.pointer_move(&mut cx, s),
@@ -165,6 +175,7 @@ impl GestureEngineState {
             PointerPhase::Cancel => self.pointer_cancel(&mut cx, s),
             PointerPhase::Leave => {}
         }
+        self.touch = NvGestureTouchPhase::None;
         self.epilogue(&mut cx);
     }
 
