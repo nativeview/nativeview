@@ -1,6 +1,8 @@
+import com.android.build.api.dsl.LibraryExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
 }
 
 group = "io.github.nativeview"
@@ -21,7 +23,7 @@ val nvWebAuthFlutterEmbeddingVersion =
     providers.gradleProperty("flutterEmbeddingVersion")
         .getOrElse("1.0.0-5f77625673248ee5846fbcaf5d3e1a3878386fd7")
 
-android {
+configure<LibraryExtension> {
     namespace = "io.github.nativeview.webauth.flutter"
     compileSdk = 36
 
@@ -34,28 +36,22 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    kotlinOptions {
-        jvmTarget = "17"
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
+}
 
-    buildFeatures {
-        buildConfig = false
-    }
-
-    sourceSets {
-        getByName("main") {
-            if (nvWebAuthFlutterLocalDev) {
-                java.srcDirs(
-                    "src/main/kotlin",
-                    "../../android/src/main/java",
-                    "../../android/src/main/kotlin",
-                    "../../../../core/host-java/src/main/java",
-                )
-            } else {
-                java.srcDirs("src/main/kotlin")
-            }
-        }
+if (nvWebAuthFlutterLocalDev) {
+    // Compile the capability's Android sources and host-java straight from the repo checkout.
+    androidComponents.onVariants { variant ->
+        listOf(
+            "../../android/src/main/java",
+            "../../android/src/main/kotlin",
+            "../../../../core/host-java/src/main/java",
+        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
     }
 }
 

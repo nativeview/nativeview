@@ -36,6 +36,14 @@ rootProject.buildFileName = "gradle/test-build.gradle.kts"
 
 gradle.beforeProject {
     extensions.extraProperties["nativeviewStandaloneGradleTest"] = "true"
+    // Flutter plugin leaves follow the `flutter create` plugin template and never apply KGP themselves:
+    // the host app provides Kotlin (AGP 9 built-in Kotlin, or Flutter's plugin loader applying
+    // `kotlin-android` when `android.builtInKotlin=false`). Mirror the loader on this AGP 8 harness.
+    if (projectDir.invariantSeparatorsPath.endsWith("/flutter/android")) {
+        pluginManager.withPlugin("com.android.library") {
+            pluginManager.apply("org.jetbrains.kotlin.android")
+        }
+    }
 }
 
 // All Android & Compose library projects plus internal `io.github.nativeview:*` dependencies

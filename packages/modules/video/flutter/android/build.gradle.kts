@@ -1,6 +1,9 @@
+import com.android.build.api.dsl.LibraryExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
 }
 
 group = "io.github.nativeview"
@@ -30,7 +33,7 @@ val nvVideoFlutterEmbeddingVersion =
     providers.gradleProperty("flutterEmbeddingVersion")
         .getOrElse("1.0.0-5f77625673248ee5846fbcaf5d3e1a3878386fd7")
 
-android {
+configure<LibraryExtension> {
     namespace = "io.github.nativeview.video.flutter"
     compileSdk = 36
 
@@ -42,29 +45,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
-    buildFeatures {
-        buildConfig = false
-    }
-
-    sourceSets {
-        getByName("main") {
-            if (nvVideoFlutterLocalDev) {
-                java.srcDirs(
-                    "src/main/kotlin",
-                    "../../android/src/main/kotlin",
-                    "../../android/src/main/java",
-                    "../../../../core/host-java/src/main/java",
-                )
-            } else {
-                java.srcDirs("src/main/kotlin")
-            }
-        }
     }
 
     testOptions {
@@ -82,9 +62,23 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
 if (nvVideoFlutterLocalDev) {
+    // Compile the capability's Android sources and host-java straight from the repo checkout.
+    androidComponents.onVariants { variant ->
+        listOf(
+            "../../android/src/main/kotlin",
+            "../../android/src/main/java",
+            "../../../../core/host-java/src/main/java",
+        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
+    }
     // Flutter hosts Video via PlatformView rather than nativeview-backend-android's Component binder.
-    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    tasks.withType<KotlinCompile>().configureEach {
         exclude("**/io/github/nativeview/video/Component.kt")
     }
 }

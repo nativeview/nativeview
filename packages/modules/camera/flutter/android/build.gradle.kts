@@ -1,6 +1,9 @@
+import com.android.build.api.dsl.LibraryExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
 }
 
 val nvCameraFlutterLocalDev =
@@ -19,7 +22,7 @@ val nvCameraFlutterVersion: String = providers.gradleProperty("nativeviewVersion
             ?: throw GradleException("Failed to resolve nativeview_camera_flutter version from ../pubspec.yaml")
     }
 
-android {
+configure<LibraryExtension> {
     namespace = "io.github.nativeview.camera.flutter"
     compileSdk = 36
 
@@ -32,25 +35,25 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
 
-    kotlinOptions {
-        jvmTarget = "17"
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
+}
 
-    sourceSets {
-        getByName("main") {
-            if (nvCameraFlutterLocalDev) {
-                java.srcDirs(
-                    "src/main/kotlin",
-                    "../../android/src/main/kotlin",
-                    "../../../../core/host-java/src/main/java",
-                )
-                // Flutter renders live camera preview via TextureRegistry.SurfaceProducer, not Compose.
-                java.exclude("**/AndroidCameraPreviewBinders.kt")
-            } else {
-                java.srcDirs("src/main/kotlin")
-            }
-        }
+if (nvCameraFlutterLocalDev) {
+    // Compile the capability's Android sources and host-java straight from the repo checkout.
+    androidComponents.onVariants { variant ->
+        listOf(
+            "../../android/src/main/kotlin",
+            "../../../../core/host-java/src/main/java",
+        ).forEach { variant.sources.java?.addStaticSourceDirectory(it) }
+    }
+    // Flutter renders live camera preview via TextureRegistry.SurfaceProducer, not Compose.
+    tasks.withType<KotlinCompile>().configureEach {
+        exclude("**/AndroidCameraPreviewBinders.kt")
     }
 }
 
@@ -68,5 +71,6 @@ dependencies {
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-video:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
 }
