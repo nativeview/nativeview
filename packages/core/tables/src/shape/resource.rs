@@ -250,81 +250,70 @@ fn validate_non_neg_coord(w: &[u32], i: usize) -> bool {
     })
 }
 
-const SIMPLE_CORNER_KINDS: [CornerKind; 5] = [
-    CornerKind::Round,
-    CornerKind::Squircle,
-    CornerKind::Bevel,
-    CornerKind::Scoop,
-    CornerKind::Notch,
-];
-const CORNER_TAG_SUPERELLIPSE: u32 = 5;
-
-/// Wire tag of `kind`. Exhaustive, so a new [`CornerKind`] fails to compile until it gets a tag.
-const fn corner_tag(kind: CornerKind) -> u32 {
-    match kind {
-        CornerKind::Round => 0,
-        CornerKind::Squircle => 1,
-        CornerKind::Bevel => 2,
-        CornerKind::Scoop => 3,
-        CornerKind::Notch => 4,
-        CornerKind::Superellipse(_) => CORNER_TAG_SUPERELLIPSE,
-    }
+/// Wire tag of a [`CornerKind`] (its `param` word carries the superellipse exponent).
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::ReprEnum)]
+enum CornerTag {
+    Round = 0,
+    Squircle = 1,
+    Bevel = 2,
+    Scoop = 3,
+    Notch = 4,
+    Superellipse = 5,
 }
 
-// `SIMPLE_CORNER_KINDS[tag]` decodes exactly what `corner_tag` encodes.
-const _: () = {
-    let mut i = 0;
-    while i < SIMPLE_CORNER_KINDS.len() {
-        assert!(corner_tag(SIMPLE_CORNER_KINDS[i]) == i as u32);
-        i += 1;
+impl CornerTag {
+    /// Exhaustive both ways, so a new [`CornerKind`] fails to compile until it gets a tag.
+    const fn of(kind: CornerKind) -> (Self, f32) {
+        match kind {
+            CornerKind::Round => (Self::Round, 0.0),
+            CornerKind::Squircle => (Self::Squircle, 0.0),
+            CornerKind::Bevel => (Self::Bevel, 0.0),
+            CornerKind::Scoop => (Self::Scoop, 0.0),
+            CornerKind::Notch => (Self::Notch, 0.0),
+            CornerKind::Superellipse(k) => (Self::Superellipse, k),
+        }
     }
-    assert!(CORNER_TAG_SUPERELLIPSE as usize == SIMPLE_CORNER_KINDS.len());
-};
+
+    /// The kind `self` encodes with `param`; `None` for a non-finite superellipse exponent.
+    fn kind(self, param: f32) -> Option<CornerKind> {
+        Some(match self {
+            Self::Round => CornerKind::Round,
+            Self::Squircle => CornerKind::Squircle,
+            Self::Bevel => CornerKind::Bevel,
+            Self::Scoop => CornerKind::Scoop,
+            Self::Notch => CornerKind::Notch,
+            Self::Superellipse if param.is_finite() => CornerKind::Superellipse(param),
+            Self::Superellipse => return None,
+        })
+    }
+}
 
 fn push_corner(out: &mut Vec<u32>, c: CornerSpec) -> bool {
     if !c.radius.is_finite() || c.radius.pct < 0.0 || c.radius.px < 0.0 {
         return false;
     }
-    let param = match c.kind {
-        CornerKind::Superellipse(k) => k,
-        _ => 0.0,
-    };
-    let tag = corner_tag(c.kind);
+    let (tag, param) = CornerTag::of(c.kind);
     if !param.is_finite() {
         return false;
     }
     push_coord(out, c.radius);
-    out.push(tag);
+    out.push(tag.as_u32());
     out.push(param.to_bits());
     true
 }
 
+fn decode_corner_kind(w: &[u32], i: usize) -> Option<CornerKind> {
+    let tag = CornerTag::try_from_u32(*w.get(i + 2)?)?;
+    tag.kind(f32::from_bits(w.get(i + 3).copied().unwrap_or(0)))
+}
+
 fn validate_corner(w: &[u32], i: usize) -> bool {
-    if i + 4 > w.len() || !validate_non_neg_coord(w, i) {
-        return false;
-    }
-    let tag = w[i + 2];
-    let param = f32::from_bits(w[i + 3]);
-    (tag as usize) < SIMPLE_CORNER_KINDS.len()
-        || (tag == CORNER_TAG_SUPERELLIPSE && param.is_finite())
+    i + 4 <= w.len() && validate_non_neg_coord(w, i) && decode_corner_kind(w, i).is_some()
 }
 
 fn read_corner(w: &[u32], i: usize) -> CornerSpec {
-    let radius = read_coord(w, i);
-    let tag = w.get(i + 2).copied().unwrap_or(0);
-    let kind = if let Some(&simple) = SIMPLE_CORNER_KINDS.get(tag as usize) {
-        simple
-    } else if tag == CORNER_TAG_SUPERELLIPSE {
-        let param = f32::from_bits(w.get(i + 3).copied().unwrap_or(0));
-        if param.is_finite() {
-            CornerKind::Superellipse(param)
-        } else {
-            CornerKind::Round
-        }
-    } else {
-        CornerKind::Round
-    };
-    CornerSpec { radius, kind }
+    CornerSpec { radius: read_coord(w, i), kind: decode_corner_kind(w, i).unwrap_or(CornerKind::Round) }
 }
 
 fn read_corners(w: &[u32], base: usize) -> [CornerSpec; 4] {
