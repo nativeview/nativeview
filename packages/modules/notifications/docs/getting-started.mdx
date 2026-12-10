@@ -31,14 +31,14 @@ Build your app crate in its own `cargo build -p <your-app>` command. Building it
 
 The Skia desktop, macOS, iOS, GTK, Qt, and Windows shells register the OS notifications host automatically. The other platforms need a few lines of setup:
 
-<Tabs default="apple">
+<Tabs default="iOS & macOS">
   <Tab label="iOS & macOS">
 Notifications need an app bundle. Run from `cargo test`, `swift test`, or an unbundled command-line binary, every OS call returns `Unsupported` instead of crashing.
 
 Call `NvApplePushDelegateBridge.install()` (Swift) or `nativeview_notifications::apple_push::install()` (Rust) from `application(_:didFinishLaunchingWithOptions:)`, so a tap that launched the app is kept until your UI is ready to receive it. [Remote Push](/modules/notifications/remote-push) shows the full app delegate.
   </Tab>
   <Tab label="Android">
-Create an `AndroidNotificationsHost` (artifact `nativeview-notifications-android`) in your launch Activity and forward its intents, so taps that open the app produce `Clicked` events:
+Create an `AndroidNotificationsHost` (artifact `nativeview-notifications-android`) in your launch Activity. Forward its intents, so taps that open the app produce `Clicked` events, and the permission result, so `request_permission` completes on Android 13+ (`POST_NOTIFICATIONS`):
 
 ```kotlin
 override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +50,15 @@ override fun onCreate(savedInstanceState: Bundle?) {
 override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     host.handleLaunchIntent(intent)
+}
+
+override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    host.onRequestPermissionsResult(requestCode, permissions, grantResults)
 }
 ```
 

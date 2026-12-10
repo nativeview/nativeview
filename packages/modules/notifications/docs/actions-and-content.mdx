@@ -93,7 +93,7 @@ pub fn post_order_update(client: &DirectNotificationsClient) {
 }
 ```
 
-After a channel is created, Android only lets the app change its name, description, and group; importance, sound, and vibration belong to the user from then on. `delete_channel(id)` removes it. Requests without `channel_id` go to built-in channels chosen by `urgency` and `silent`. On every other platform `upsert_channel` and `delete_channel` return `Unsupported`, and `channel_id` does not change how a notification is shown.
+After a channel is created, Android only lets the app change its name, description, and group; importance, sound, and vibration belong to the user from then on. `delete_channel(id)` removes it. Posting to an unknown or deleted `channel_id` fails with `NvModStatus::NotFound`. Requests without `channel_id` go to built-in channels chosen by `urgency` and `silent`. On every other platform `upsert_channel` and `delete_channel` return `Unsupported`, and `channel_id` does not change how a notification is shown.
 
 ## App Badge
 

@@ -30,7 +30,7 @@ let mem = MemoryNotifications::with_permission(NotificationPermission::Granted);
 | `badge_count()` | The last badge count |
 | `foreground_presentation()` | The last foreground policy |
 
-`simulate_fire_pending(id)` fires a scheduled notification (a repeating one stays pending) and returns `false` if no schedule has that id.
+`simulate_fire_pending(id)` fires a scheduled notification (a repeating one stays pending) and returns `Ok(false)` if no schedule has that id (`Err(InvalidArg)` for an invalid id).
 
 ## Simulate the User
 

@@ -914,7 +914,9 @@
         "leaves": {
           "web": "verified"
         },
-        "example_platforms": [],
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "implement",
         "summary": "Pure-Rust (wasm32-clean) composable gesture engine: sparse 2-word nv.gesture table + nv.res.gesture_graph flat resource compiled from GestureSpec trees (Simultaneous/Exclusive/Race/Sequenced, TreePriority, GestureHandle simultaneous_with/require_to_fail/blocks), zero-allocation GestureEngineState running the 6-state FSM for tap/multi-tap, long press, pan (RNGH active/fail offsets, long-press activation, manual activation), swipe, pinch and rotate (multi-touch + trackpad Magnify/Rotate), manual recognizers driven by GestureCommands, a fixed-slot custom GestureRecognizer seam with EdgeSwipeRecognizer and TwoFingerTapRecognizer, and RuntimeGestureEngine arbitrating with the LaidOutScene core arena (scroll drag, context menu, pointer takeover), and the nativeview-gestures-web leaf (WebGestureSystem: CSS touch-action, DOM pointer / ctrl+wheel / Safari gesture* input into the same engine, lazy listeners and one coalesced timer).",
         "gaps": [
@@ -1181,7 +1183,8 @@
           "Android v2 host is verified by Robolectric only; live Android Emulator run of taps, replies, scheduling, and reboot restore is pending.",
           "Windows WinRT toast engine has never run on Windows (MinGW cross-compiles and portable ASan tests only); live MSVC /W4 /WX, COM activation, Action Center, badge, and MSIX WNS QA pending on samuel-pc.",
           "Linux core is tested against mock D-Bus services only; GNOME/KDE, Flatpak portal v2, launcher badges, and a real UnifiedPush distributor are unverified.",
-          "Live APNs push through the Notification Service Extension on a device or signed Simulator build is unverified; Windows raw WNS messages are not delivered as push_received; event records lack the action foreground flag."
+          "Live APNs push through the Notification Service Extension on a device or signed Simulator build is unverified; Windows raw WNS messages are not delivered as push_received; event records lack the action foreground flag.",
+          "Flutter: iOS Simulator scheduleOrShow failed with UNErrorDomain 2003 after a test-runner reinstall; no Flutter Android Emulator run; DartNotificationsHost does not forward Flutter event streams into the Direct-FFI event sink; macOS Flutter apps must declare and forward the APNs app-delegate callbacks by hand."
         ]
       },
       {
