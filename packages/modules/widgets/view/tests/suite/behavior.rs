@@ -489,7 +489,7 @@ fn widget_style_builder_key_u64_and_key_str_write_stable_node_key() {
                     .with(widget_style().key_u64(0x1234_5678_9ABC_DEF0)),
             )
     });
-    let _ = surface.tick(0);
+    let _ = surface.reconcile(nativeview_abi::FrameId(1));
     let store = surface.store();
 
     let str_node = find_node_by_test_id(store, "keyed-str").expect("keyed-str");
