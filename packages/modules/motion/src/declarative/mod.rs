@@ -112,7 +112,7 @@ impl DeclarativeMotionTickHook {
             settled_rect: Vec::new(),
             command_scratch: Vec::new(),
             publish_dirty: false,
-            projection: ProjectionEngine::new(),
+            projection: ProjectionEngine::with_preference(preference),
             tree: projection::TreeCache::default(),
             proj_emitted: Vec::new(),
         }
@@ -490,6 +490,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
             },
         );
         self.projection_commit(store, &changes.created, &changes.touched, &changes.removed, motion_det);
+        self.projection_replay_store_layout(store, &changes.created);
         if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
             if !self.scroll_driven_slots.is_empty() {
                 self.refresh_all_scroll_specs(store);
@@ -514,6 +515,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     ) -> TickDemand {
         self.projection_scroll(scroll_offsets);
         self.sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
+            .merge(FrameTickHook::demand(self))
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
@@ -571,6 +573,8 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.settled_typography.clear();
         self.settled_rect.clear();
         self.projection.reset();
+        self.tree = projection::TreeCache::default();
+        self.proj_emitted.clear();
         self.publish_dirty = false;
     }
 }

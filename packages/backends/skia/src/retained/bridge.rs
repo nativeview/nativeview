@@ -85,6 +85,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let env = sync_env!(self, store);
         let _ = self.scene.update_scroll(&env, scroll_id, clamped_x, clamped_y);
+        if !self.frame_hooks.is_empty() && self.frame_hooks.take_needs_full_sync() {
+            self.sync_full_scene(store);
+        }
     }
 
     pub(crate) fn update_scene_composite_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {

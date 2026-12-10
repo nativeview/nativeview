@@ -4,6 +4,7 @@
 //! offsets for top-layer promoted nodes.
 
 mod layout_flip;
+mod review_regressions;
 mod shared_elements;
 
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> LayoutRect {
 struct FakeLayout<'a> {
     store: &'a NodeStore,
     rects: &'a HashMap<NodeId, LayoutRect>,
+    offsets: &'a HashMap<NodeId, [f32; 2]>,
 }
 
 impl ProjectionLayout for FakeLayout<'_> {
@@ -39,6 +41,9 @@ impl ProjectionLayout for FakeLayout<'_> {
     }
     fn transform(&self, id: NodeId) -> Option<Transform2D> {
         super::authored_transform(self.store, id)
+    }
+    fn scroll_offset(&self, id: NodeId) -> Option<[f32; 2]> {
+        self.offsets.get(&id).copied()
     }
 }
 
@@ -68,7 +73,7 @@ impl Harness {
     }
 
     pub fn layout(&mut self) {
-        self.eng.on_layout(&FakeLayout { store: &self.store, rects: &self.rects }, false);
+        self.eng.on_layout(&FakeLayout { store: &self.store, rects: &self.rects, offsets: &self.offsets }, false);
     }
 
     pub fn scroll(&mut self, id: NodeId, x: f32, y: f32) -> bool {

@@ -92,6 +92,8 @@ pub(crate) struct PNode {
     pub pending_match: bool,
     /// Reparented since the last layout (a shared node then flies in the top layer).
     pub transfer: bool,
+    /// Seen by at least one layout pass.
+    pub observed: bool,
     pub layout: Option<LayoutRect>,
     pub parent: NodeId,
     pub depth: u16,
@@ -125,6 +127,7 @@ impl PNode {
             owner_seq: 0,
             pending_match: false,
             transfer: false,
+            observed: false,
             layout: None,
             parent: NodeId::NULL,
             depth: 0,
@@ -167,6 +170,17 @@ impl ProjectionEngine {
         Self::default()
     }
 
+    /// Creates an empty engine under `preference`.
+    pub fn with_preference(preference: MotionPreference) -> Self {
+        Self { reduced: preference.is_reduced(), ..Self::default() }
+    }
+
+    /// `true` while settle notifications wait in [`Self::drain_settled`].
+    #[inline]
+    pub fn has_settled(&self) -> bool {
+        !self.settled.is_empty()
+    }
+
     /// Number of nodes carrying a projection spec.
     #[inline]
     pub fn tracked_len(&self) -> usize {
@@ -179,12 +193,24 @@ impl ProjectionEngine {
         self.tracked.is_empty() && !self.shared.has_departed() && self.settled.is_empty()
     }
 
-    /// `true` while a flight moves, a fade runs, or a departed snapshot's TTL clock runs.
+    /// `true` while a flight moves, a fade runs, a visible owner waits for its match, or a
+    /// departed snapshot's TTL clock runs.
     pub fn needs_tick(&self) -> bool {
         self.shared.has_departed()
-            || self.tracked.iter().any(|&s| {
-                self.node(s).is_some_and(|n| n.flight.is_some_and(|f| !f.hold) || n.pending_match)
-            })
+            || self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| n.flight.is_some_and(|f| !f.hold)))
+            || self.has_pending_match()
+    }
+
+    /// A laid-out shared owner waits for [`Self::tick`] / [`Self::on_layout`] to match it.
+    pub(crate) fn has_pending_match(&self) -> bool {
+        self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| n.pending_match && n.layout.is_some()))
+    }
+
+    /// `true` when a tracked node has not been through a layout pass yet (an adapter whose layout
+    /// will not run, e.g. a projection attached to an already laid-out node, should replay the
+    /// last layout).
+    pub fn needs_layout(&self) -> bool {
+        self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| !n.observed))
     }
 
     /// `true` when some node currently has a non-identity pose or a settle notification waits.
@@ -391,7 +417,7 @@ impl ProjectionEngine {
         }
     }
 
-    fn release_follower(&mut self, follower: NodeId) {
+    pub(crate) fn release_follower(&mut self, follower: NodeId) {
         if let Some(slot) = self.slot_of(follower)
             && let Some(n) = self.nodes[slot as usize].as_mut()
         {
@@ -455,20 +481,43 @@ impl ProjectionEngine {
         n.radius = if radius.is_finite() { radius.max(0.0) } else { 0.0 };
         n.opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
         n.base_tf = base_tf;
-        let key_changed = old.layout_id != spec.layout_id || n.owner_seq == 0;
-        if !key_changed {
-            return;
-        }
-        let snapshot = n.clone();
-        if snapshot.owner_seq != 0 {
-            let mut prev = snapshot;
+        // Ownership is claimed at the first visible layout (`claim_owner`), so a hidden owner
+        // never covers a visible one.
+        if old.layout_id != spec.layout_id && n.owner_seq != 0 {
+            let mut prev = n.clone();
             prev.spec = old;
             self.release_owner(&prev);
+            let n = self.nodes[slot as usize].as_mut().expect("tracked");
+            n.owner_seq = 0;
+            n.pending_match = false;
         }
-        let seq = if spec.is_shared() { self.shared.mount(spec.layout_id, id) } else { 0 };
+    }
+
+    /// Makes the visible `slot` the newest owner of its `layout_id` (it will look for a source).
+    pub(crate) fn claim_owner(&mut self, slot: u32) {
+        let Some(n) = self.node(slot) else {
+            return;
+        };
+        if !n.spec.is_shared() || n.owner_seq != 0 {
+            return;
+        }
+        let (key, id) = (n.spec.layout_id, n.id);
+        let seq = self.shared.mount(key, id);
         let n = self.nodes[slot as usize].as_mut().expect("tracked");
         n.owner_seq = seq;
-        n.pending_match = seq != 0;
+        n.pending_match = true;
+    }
+
+    /// Gives up `slot`'s ownership while it is hidden (it departs if it led, revealing the next
+    /// owner); it claims again once visible.
+    pub(crate) fn release_hidden_owner(&mut self, slot: u32) {
+        let Some(n) = self.node(slot).filter(|n| n.owner_seq != 0).cloned() else {
+            return;
+        };
+        self.release_owner(&n);
+        let n = self.nodes[slot as usize].as_mut().expect("tracked");
+        n.owner_seq = 0;
+        n.pending_match = false;
     }
 
     /// Advances every flight and fade by `dt_s` seconds and the departed TTL clock; returns
@@ -477,7 +526,7 @@ impl ProjectionEngine {
         let dt = if dt_s.is_finite() { dt_s.max(0.0) } else { 0.0 };
         self.now_s += f64::from(dt);
         self.shared.expire(self.now_s);
-        if dt <= 0.0 && !self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| n.pending_match)) {
+        if dt <= 0.0 && !self.has_pending_match() {
             return false;
         }
         let mut any = false;
@@ -513,7 +562,7 @@ impl ProjectionEngine {
                 f.hold = true;
             }
         }
-        if self.tracked.iter().any(|&s| self.node(s).is_some_and(|n| n.pending_match)) {
+        if self.has_pending_match() {
             self.resolve();
             self.match_pending();
             any = true;

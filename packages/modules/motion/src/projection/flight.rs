@@ -12,7 +12,7 @@ use nativeview_physics::FlipFlight4D;
 use super::engine::{Flight, ProjectionEngine};
 use super::observe::hero_differs;
 use super::shared::Source;
-use super::table::{ReducedMotionSharedMode, SharedTransitionMode};
+use super::table::{ReducedMotionSharedMode, SharedTransitionMode, REDUCED_MOTION_FADE_MS};
 
 impl ProjectionEngine {
     /// Starts shared-element flights for owners that became lead (mounts, reveals) this frame.
@@ -50,7 +50,12 @@ impl ProjectionEngine {
                     return;
                 };
                 let s = self.nodes[ss as usize].as_mut().expect("tracked");
-                let carried = s.flight.take().filter(|f| !f.hold && f.fade.is_none()).map(|f| f.f);
+                let taken = s.flight.take();
+                if let Some(partner) = taken.map(|f| f.partner).filter(|p| !p.is_null()) {
+                    self.release_follower(partner);
+                }
+                let s = self.nodes[ss as usize].as_mut().expect("tracked");
+                let carried = taken.filter(|f| !f.hold && f.fade.is_none()).map(|f| f.f);
                 let Some(view) = s.view else {
                     return;
                 };
@@ -107,28 +112,59 @@ impl ProjectionEngine {
             return false;
         };
         let f = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut()).expect("flying");
-        f.hold = false;
-        f.f.scrub(progress, drag_offset);
+        match f.fade.as_mut() {
+            // A reduced-motion cross-fade scrubs its opacity and pauses until released.
+            Some(t) => {
+                *t = progress.clamp(0.0, 1.0) * REDUCED_MOTION_FADE_MS as f32 / 1000.0;
+                f.hold = true;
+            }
+            None => {
+                f.hold = false;
+                f.f.scrub(progress, drag_offset);
+            }
+        }
+        self.resolve();
+        true
+    }
+
+    /// Ends `key`'s flight at once: the element shows its laid-out box (e.g. dropping a flight
+    /// held at its source after a cancelled [`Self::release_shared`]).
+    pub fn drop_shared(&mut self, key: Key64) -> bool {
+        let Some(slot) = self.flying_lead(key) else {
+            return false;
+        };
+        self.end_flight(slot);
         self.resolve();
         true
     }
 
     /// Hands a scrubbed flight back to its springs with finger velocity `(vel_x, vel_y)` dp/s,
-    /// toward the laid-out box (`commit`) or back to the source.
+    /// toward the laid-out box (`commit`) or back to the source. A flight that settles at its
+    /// source keeps showing the element there (still in the top layer) until the next layout
+    /// change of the element or [`Self::drop_shared`].
     pub fn release_shared(&mut self, key: Key64, vel_x: f32, vel_y: f32, commit: bool) -> bool {
-        self.with_flight(key, |f| f.release(vel_x, vel_y, commit))
+        self.with_flight(key, commit, |f| f.release(vel_x, vel_y, commit))
     }
 
     /// Like [`Self::release_shared`] with a velocity in progress per second.
     pub fn release_shared_progress(&mut self, key: Key64, progress_per_s: f32, commit: bool) -> bool {
-        self.with_flight(key, |f| f.release_with_progress_velocity(progress_per_s, commit))
+        self.with_flight(key, commit, |f| f.release_with_progress_velocity(progress_per_s, commit))
     }
 
-    fn with_flight(&mut self, key: Key64, act: impl FnOnce(&mut FlipFlight4D)) -> bool {
+    fn with_flight(&mut self, key: Key64, commit: bool, act: impl FnOnce(&mut FlipFlight4D)) -> bool {
         let Some(slot) = self.flying_lead(key) else {
             return false;
         };
         let f = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut()).expect("flying");
+        if let Some(t) = f.fade.as_mut() {
+            // Cross-fade: resume toward the target, or hold at the source.
+            if !commit {
+                *t = 0.0;
+            }
+            f.hold = !commit;
+            self.resolve();
+            return true;
+        }
         f.hold = false;
         act(&mut f.f);
         if f.f.is_settled() && f.f.is_forward() {
@@ -174,6 +210,11 @@ pub enum ProjectionCommand {
         /// `true` flies on to the laid-out box, `false` back to the source.
         commit: bool,
     },
+    /// [`ProjectionEngine::drop_shared`].
+    Drop {
+        /// Shared-element key.
+        layout_id: Key64,
+    },
 }
 
 impl ProjectionEngine {
@@ -189,6 +230,7 @@ impl ProjectionEngine {
             ProjectionCommand::ReleaseProgress { layout_id, progress_per_s, commit } => {
                 self.release_shared_progress(layout_id, progress_per_s, commit)
             }
+            ProjectionCommand::Drop { layout_id } => self.drop_shared(layout_id),
         }
     }
 }

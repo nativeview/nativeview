@@ -381,12 +381,7 @@ impl SkiaFrameHook for MotionDriver {
             Some(paint_dirty),
         );
         changed |= self.keyframes.set_preference(pref, Some(composite_dirty), Some(paint_dirty));
-        if self.projection.set_preference(pref) {
-            // Promotions may have ended: request a full resync (no dirty node).
-            composite_dirty.clear();
-            paint_dirty.clear();
-            return true;
-        }
+        changed |= self.projection.set_preference(pref);
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, Some(composite_dirty), Some(paint_dirty));
         }
@@ -510,6 +505,10 @@ impl SkiaFrameHook for MotionDriver {
         self.projection.has_promotions()
     }
 
+    fn take_needs_full_sync(&mut self) -> bool {
+        self.projection.take_needs_full_sync()
+    }
+
     fn is_top_layer_promoted(&self, node: NodeId) -> bool {
         self.projection.is_promoted(node)
     }
@@ -537,7 +536,6 @@ impl MotionDriver {
     ) -> bool {
         let pref = self.preference;
         let mut changed = false;
-        let (c0, p0) = (composite_dirty.as_ref().map_or(0, |v| v.len()), paint_dirty.as_ref().map_or(0, |v| v.len()));
         self.active.retain(|&id, channels| {
             let step = channels.step(dt_s, pref);
             changed |= step.moved();
@@ -556,17 +554,7 @@ impl MotionDriver {
         changed |= self.rect_glides.step(dt_s, pref);
         changed |= self.keyframes.step(dt_s, composite_dirty.as_deref_mut(), paint_dirty.as_deref_mut());
         self.report_settled_exits();
-        let (moved, promoted) = self.projection.advance(dt_s, composite_dirty.as_deref_mut(), paint_dirty.as_deref_mut());
-        if promoted {
-            // A promotion started or ended: the stacking plan must rebuild, which the backend
-            // does when a hook reports a change without dirty nodes.
-            if let Some(c) = composite_dirty {
-                c.truncate(c0);
-            }
-            if let Some(p) = paint_dirty {
-                p.truncate(p0);
-            }
-        }
-        changed || moved
+        changed |= self.projection.advance(dt_s, composite_dirty, paint_dirty);
+        changed
     }
 }

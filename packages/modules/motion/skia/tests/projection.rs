@@ -236,3 +236,53 @@ fn active_shared_flight_advances_with_zero_allocations() {
     assert!(moving, "still flying");
     assert_eq!(allocs, 0, "120 Hz projection frames allocate nothing");
 }
+
+#[test]
+fn a_layout_id_added_without_relayout_still_lifts_the_flight_into_the_top_layer() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = Scene::new();
+    let (thumb, clip) = thumb_and_clip(&mut s, SharedContentMode::ScaleCorrect);
+    // The hero is laid out inside the clip first, without a projection.
+    let hero = s.commit(|tx| {
+        let hero = block(tx, 160.0, 90.0, Rgba::rgb(230, 20, 20));
+        tx.set_children(clip, &[hero]);
+        hero
+    });
+    s.commit(|tx| {
+        tx.set_children(NodeId::ROOT, &[clip]);
+        tx.remove(thumb);
+    });
+    // Only `nv.motion` changes now: no layout pass runs, the promotion still has to show.
+    s.commit(|tx| write_layout_projection(tx, hero, shared("photo", SharedContentMode::ScaleCorrect)));
+    let frame0 = s.raster();
+    assert!(is_red(rgb(&frame0, 50, 50)), "the hero flies from the departed thumbnail, unclipped");
+    s.settle();
+    assert!(!is_red(rgb(&s.raster(), 50, 50)));
+}
+
+#[test]
+fn reduced_motion_snaps_regular_transitions_alongside_projection_flights() {
+    use nativeview_motion::{EasingCurve, Motion, TransitionProperty, TransitionSpec, Transitions};
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = Scene::new();
+    let (thumb, clip) = thumb_and_clip(&mut s, SharedContentMode::ScaleCorrect);
+    let fader = s.commit(|tx| {
+        let f = block(tx, 40.0, 40.0, Rgba::rgb(0, 0, 255));
+        tx.edit::<Motion>(f).transitions(Some(&Transitions::new([
+            TransitionSpec::new(TransitionProperty::Opacity, 1000).easing(EasingCurve::Linear),
+        ])));
+        let kids = [tx.store().children(NodeId::ROOT), &[f]].concat();
+        tx.set_children(NodeId::ROOT, &kids);
+        f
+    });
+    s.commit(|tx| {
+        tx.edit::<Visual>(fader).opacity(0.2);
+    });
+    swap_in_hero(&mut s, thumb, clip, SharedContentMode::ScaleCorrect);
+    s.advance(3);
+    s.skia.set_reduce_animations(&s.store, true);
+    let style = s.skia.animated_style(&s.store, fader).expect("fader");
+    assert!((style.opacity - 0.2).abs() < 1e-4, "the transition snapped too: {}", style.opacity);
+    assert!(!s.skia.needs_next_frame(), "and the flight snapped");
+    assert!(!is_red(rgb(&s.raster(), 50, 50)), "the hero sits in its clipped box");
+}

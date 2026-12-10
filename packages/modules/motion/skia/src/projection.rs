@@ -44,12 +44,19 @@ impl ProjectionLayout for SkiaLayout<'_> {
 pub(crate) struct Projection {
     engine: ProjectionEngine,
     handle: ProjectionHandle,
+    /// The promoted set changed: the backend must rebuild its stacking plan.
+    full_sync: bool,
 }
 
 impl Projection {
     /// A fresh engine fed by an existing command queue (backend reset keeps app handles valid).
     pub(crate) fn with_handle(handle: ProjectionHandle) -> Self {
-        Self { engine: ProjectionEngine::new(), handle }
+        Self { engine: ProjectionEngine::new(), handle, full_sync: false }
+    }
+
+    #[inline]
+    pub(crate) fn take_needs_full_sync(&mut self) -> bool {
+        core::mem::take(&mut self.full_sync)
     }
 
     #[inline]
@@ -60,6 +67,11 @@ impl Projection {
     pub(crate) fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet) {
         let detached = changes.table(Motion::slot()).map_or(&[][..], |t| t.detached.as_slice());
         self.engine.on_commit(store, &changes.created, &changes.touched, &changes.removed, detached);
+        // Poses that changed without a layout pass (an unmount revealing a covered owner) have
+        // no dirty list here: rebuild once.
+        let mut any = false;
+        self.full_sync |= self.engine.drain_changed(|_| any = true) | any;
+        self.engine.drain_settled(|_| {});
     }
 
     pub(crate) fn after_layout(
@@ -85,8 +97,8 @@ impl Projection {
         }
     }
 
-    /// Steps flights; returns `(changed, promotions_changed)`.
-    pub(crate) fn advance(&mut self, dt_s: f32, composite_dirty: Option<&mut Vec<NodeId>>, paint_dirty: Option<&mut Vec<NodeId>>) -> (bool, bool) {
+    /// Steps flights, pushing changed nodes; returns whether anything changed.
+    pub(crate) fn advance(&mut self, dt_s: f32, composite_dirty: Option<&mut Vec<NodeId>>, paint_dirty: Option<&mut Vec<NodeId>>) -> bool {
         let mut changed = self.handle.apply_to(&mut self.engine);
         changed |= self.engine.tick(dt_s);
         let (mut c, mut p) = (composite_dirty, paint_dirty);
@@ -100,12 +112,13 @@ impl Projection {
                 out.push(id);
             }
         });
+        self.full_sync |= promoted;
         self.engine.drain_settled(|_| {});
-        (changed || any || promoted, promoted)
+        changed || any || promoted
     }
 
     fn flush(&mut self, composite_dirty: &mut Vec<NodeId>, paint_dirty: &mut Vec<NodeId>) {
-        let _ = self.engine.drain_changed(|id| {
+        self.full_sync |= self.engine.drain_changed(|id| {
             composite_dirty.push(id);
             paint_dirty.push(id);
         });
@@ -122,6 +135,8 @@ impl Projection {
         let mut any = false;
         let promoted = self.engine.drain_changed(|_| any = true);
         self.engine.drain_settled(|_| {});
+        // Snapped poses may touch any node: rebuild once.
+        self.full_sync |= any || promoted;
         any || promoted
     }
 

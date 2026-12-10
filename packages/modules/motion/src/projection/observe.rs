@@ -24,6 +24,24 @@ impl ProjectionEngine {
         if self.tracked.is_empty() {
             return;
         }
+        // Scroll offsets the layout pass reports carry running flights first (through the
+        // previous ancestor lists), exactly like `set_scroll_offset`.
+        let mut scrolled = false;
+        for i in 0..self.tracked.len() {
+            let Some(n) = self.node(self.tracked[i]) else {
+                continue;
+            };
+            let (start, len) = (n.anc_start as usize, n.anc_len as usize);
+            for k in start..(start + len).min(self.anc.len()) {
+                let a = self.anc[k];
+                if let Some(o) = layout.scroll_offset(a) {
+                    scrolled |= self.record_offset(a, o);
+                }
+            }
+        }
+        if scrolled {
+            self.apply_scroll();
+        }
         self.anc.clear();
         for i in 0..self.tracked.len() {
             let slot = self.tracked[i];
@@ -240,7 +258,9 @@ impl ProjectionEngine {
         let Some(id) = self.node(slot).map(|n| n.id) else {
             return;
         };
+        self.nodes[slot as usize].as_mut().expect("tracked").observed = true;
         let Some(rect) = layout.rect(id).filter(|r| r.is_finite()) else {
+            self.release_hidden_owner(slot);
             let n = self.nodes[slot as usize].as_mut().expect("tracked");
             n.layout = None;
             n.view = None;
@@ -253,11 +273,23 @@ impl ProjectionEngine {
         n.rest = super::scale_correct::then(&super::scale_correct::matrix_of(&n.base_tf, rect), &rest_parent);
         let prev = n.layout.replace(rect);
         let transfer = core::mem::take(&mut n.transfer);
+        self.claim_owner(slot);
+        let n = self.nodes[slot as usize].as_mut().expect("tracked");
         let Some(prev) = prev else {
             return;
         };
         let moved = rect_differs(prev, rect);
         if !moved && !transfer {
+            // An ancestor transform, scroll container, or the node's own radius may still have
+            // moved the destination of a running flight.
+            if !scroll_only
+                && let Some(to) = self.static_view(slot)
+                && let Some(f) = self.nodes[slot as usize].as_mut().and_then(|n| n.flight.as_mut())
+                && f.fade.is_none()
+                && hero_differs(f.f.to_rect(), to)
+            {
+                f.f.retarget_to(to);
+            }
             return;
         }
         if scroll_only && !transfer {

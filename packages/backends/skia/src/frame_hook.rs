@@ -121,6 +121,11 @@ pub trait SkiaFrameHook: Send + 'static {
     /// Returns `true` when this hook currently promotes at least one node into the top layer.
     fn has_top_layer_promotions(&self) -> bool { false }
 
+    /// Consumes a request to rebuild the whole retained scene (stacking plan included), e.g.
+    /// because the set of [`Self::is_top_layer_promoted`] nodes changed. Checked after every
+    /// step, commit, scroll, and reduced-motion change.
+    fn take_needs_full_sync(&mut self) -> bool { false }
+
     /// Whether `node` paints as an extra top-layer root above every open overlay, escaping
     /// ancestor clips and stacking contexts at its layout rect. A change to the promoted set
     /// must request a full scene resync (`advance_collecting` returning `true` with no dirty node).
@@ -187,6 +192,10 @@ impl SkiaFrameHooks {
                 needs_full_sync |= composite_dirty.len() == c0
                     && paint_dirty.len() == p0
                     && rect_dirty.len() == r0;
+            }
+            if h.take_needs_full_sync() {
+                any_changed = true;
+                needs_full_sync = true;
             }
         }
         (any_changed, needs_full_sync)
@@ -256,6 +265,11 @@ impl SkiaFrameHooks {
     #[inline]
     pub fn resolve_rect(&self, node: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
         self.hooks.iter().fold(base, |r, (_, h)| h.resolve_rect(node, r))
+    }
+
+    /// Consumes every hook's full-resync request (see [`SkiaFrameHook::take_needs_full_sync`]).
+    pub(crate) fn take_needs_full_sync(&mut self) -> bool {
+        self.hooks.iter_mut().fold(false, |any, (_, h)| h.take_needs_full_sync() | any)
     }
 
     /// Whether any hook promotes at least one node into the top layer.

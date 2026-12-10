@@ -115,11 +115,39 @@ impl DeclarativeMotionTickHook {
         created: &[NodeId],
         touched: &[NodeId],
         transform_detached: &[NodeId],
+        removed: &[NodeId],
     ) {
+        for &id in removed {
+            self.tree.set_transform(id, Transform2D::IDENTITY);
+        }
         for &id in created.iter().chain(touched).chain(transform_detached) {
             let tf = ProjectionSource::transform(src, id).unwrap_or(Transform2D::IDENTITY);
             self.tree.set_transform(id, tf);
         }
+    }
+
+    /// A projection attached to an already laid-out node gets no layout pass (the `nv.motion`
+    /// change only repaints): replay the last layout for it. Skipped when the commit created
+    /// nodes (layout runs anyway, and a reused slot's cached rect would belong to the old node).
+    pub(super) fn projection_replay_cached_layout(&mut self, created: &[NodeId]) {
+        if !created.is_empty() || !self.projection.needs_layout() || self.cached_rects.is_empty() {
+            return;
+        }
+        let (rects, kinds) = (core::mem::take(&mut self.cached_rects), core::mem::take(&mut self.cached_box_kinds));
+        self.projection_layout_cached(&rects, &kinds, 0);
+        self.cached_rects = rects;
+        self.cached_box_kinds = kinds;
+    }
+
+    /// In-process variant of [`Self::projection_replay_cached_layout`].
+    pub(super) fn projection_replay_store_layout(&mut self, store: &NodeStore, created: &[NodeId]) {
+        if !created.is_empty() || !self.projection.needs_layout() || self.cached_rects.is_empty() {
+            return;
+        }
+        let (rects, kinds) = (core::mem::take(&mut self.cached_rects), core::mem::take(&mut self.cached_box_kinds));
+        self.projection_layout(store, &rects, &kinds, 0);
+        self.cached_rects = rects;
+        self.cached_box_kinds = kinds;
     }
 
     pub(super) fn projection_layout(&mut self, store: &NodeStore, rects: &[NvLayoutRect], kinds: &[u8], flags: u32) {
@@ -162,11 +190,11 @@ impl DeclarativeMotionTickHook {
         self.projection_dirty();
     }
 
-    /// Marks a republish when any pose changed (the change list itself only feeds Skia).
+    /// Marks a republish when any pose changed or ended.
     fn projection_dirty(&mut self) {
         let mut any = false;
         let promoted = self.projection.drain_changed(|_| any = true);
-        self.publish_dirty |= any || promoted || self.projection.has_poses();
+        self.publish_dirty |= any || promoted || self.projection.has_settled();
     }
 
     /// Folds `id`'s pose into an override the hook already emits; returns whether it had one.
@@ -174,6 +202,11 @@ impl DeclarativeMotionTickHook {
         let Some((pose, tf, opacity)) = self.projection.pose_with_base(ov.node) else {
             return false;
         };
+        if pose.promote {
+            // A promoted node's own `OVERRIDE_RECT` is viewport-space; an anchor glide's is
+            // layout-space, so it would land in the wrong place. The flight places the node.
+            ov.mask &= !nativeview_engine::OVERRIDE_RECT;
+        }
         pose.apply_to(ov, tf, opacity);
         self.proj_emitted.push(ov.node);
         true

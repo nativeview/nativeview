@@ -32,11 +32,12 @@ impl DeclarativeMotionTickHook {
             responsive_detached: src.responsive_detached(),
         };
         self.sync_commit_changes(&src, delta);
-        self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached());
-        self.projection_commit(&src, src.created(), src.touched(), src.removed(), src.motion_detached());
-        if self.projection.tracked_len() > 0 {
+        self.projection_commit_cached(&src, src.created(), src.touched(), src.transform_detached(), src.removed());
+        if self.projection.tracked_len() > 0 || src.created().iter().any(|&id| crate::projection::ProjectionSource::projection(&src, id).is_some()) {
             src.copy_parents_into(self.tree.parents_mut());
         }
+        self.projection_commit(&src, src.created(), src.touched(), src.removed(), src.motion_detached());
+        self.projection_replay_cached_layout(src.created());
         if !self.scroll_driven_slots.is_empty() {
             src.copy_parents_into(&mut self.cached_parents);
             self.refresh_all_scroll_specs(&src);
@@ -73,7 +74,7 @@ impl DeclarativeMotionTickHook {
             unsafe { core::slice::from_raw_parts(containers, container_count as usize) }
         };
         self.projection_scroll(offsets);
-        self.sync_scroll_offsets_cached_parents(offsets, conts)
+        self.sync_scroll_offsets_cached_parents(offsets, conts).merge(FrameTickHook::demand(self))
     }
 
     /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.

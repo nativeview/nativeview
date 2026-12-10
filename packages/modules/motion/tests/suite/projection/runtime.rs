@@ -300,3 +300,76 @@ fn active_flights_and_idle_frames_allocate_nothing() {
     });
     assert_eq!(idle, 0, "idle frames allocate nothing");
 }
+
+#[test]
+fn reduced_motion_hooks_never_start_flights() {
+    let mut rt = make_runtime();
+    let hook = DeclarativeMotionTickHook::with_preference(nativeview_motion::MotionPreference::Reduce);
+    let (_id, waker) = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook)).expect("hook");
+    drop(waker);
+    let mut f = Fixture { rt, handle: DeclarativeMotionTickHook::new().handle(), store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let (col, rows) = f.commit(|tx| {
+        let col = boxed(tx, 200.0, 300.0);
+        tx.edit::<Layout>(col).flex_direction(FlexDirection::Column);
+        let rows: Vec<NodeId> = (0..2).map(|_| boxed(tx, 200.0, 40.0)).collect();
+        write_layout_projection(tx, rows[1], Some(LayoutProjection::new(LayoutAnimMode::Bounds)));
+        tx.set_children(NodeId::ROOT, &[col]);
+        tx.set_children(col, &rows);
+        (col, rows)
+    });
+    f.commit(|tx| {
+        tx.set_children(col, &rows[1..]);
+        tx.remove(rows[0]);
+    });
+    f.view(|v| assert!(read_prop(v, rows[1], Transform::TRANSLATE_Y).is_none_or(|t| t == 0.0), "snapped"));
+}
+
+#[test]
+fn a_layout_id_attached_to_a_laid_out_node_matches_without_a_layout_pass() {
+    let mut f = Fixture::new();
+    let (list, thumb) = clipped_list(&mut f, "card");
+    let thumb_box = f.view(|v| painted(v, thumb, (0.0, 100.0)));
+    let hero = f.commit(|tx| {
+        let hero = boxed(tx, 390.0, 260.0);
+        tx.set_children(NodeId::ROOT, &[list, hero]);
+        hero
+    });
+    f.commit(|tx| {
+        let spacer = tx.store().children(list)[0];
+        tx.set_children(list, &[spacer]);
+        tx.remove(thumb);
+    });
+    // Only `nv.motion` changes: the runtime publishes without running layout.
+    f.commit(|tx| {
+        write_layout_projection(tx, hero, Some(LayoutProjection {
+            layout_id: Key64::of("card"),
+            ..LayoutProjection::new(LayoutAnimMode::None)
+        }));
+    });
+    assert!(hoisted(&f.rt, hero));
+    f.view(|v| near(painted(v, hero, (0.0, 0.0)), thumb_box, 1e-2));
+    f.settle();
+    assert!(!hoisted(&f.rt, hero));
+}
+
+#[test]
+fn a_hidden_covered_owner_at_rest_does_not_republish_every_frame() {
+    let mut f = Fixture::new();
+    let (_list, _thumb) = clipped_list(&mut f, "card");
+    // Mount a second owner: the thumbnail stays mounted, covered (opacity 0).
+    let hero = f.commit(|tx| {
+        let hero = boxed(tx, 390.0, 260.0);
+        write_layout_projection(tx, hero, Some(LayoutProjection {
+            layout_id: Key64::of("card"),
+            ..LayoutProjection::new(LayoutAnimMode::None)
+        }));
+        let kids = [tx.store().children(NodeId::ROOT), &[hero]].concat();
+        tx.set_children(NodeId::ROOT, &kids);
+        hero
+    });
+    f.settle();
+    let _ = hero;
+    let o = f.rt.tick_ex(DT, 50_000).expect("idle tick");
+    assert_eq!(o.demand, TickDemand::Idle);
+    assert!(!o.changed, "nothing to republish while the covered owner rests");
+}

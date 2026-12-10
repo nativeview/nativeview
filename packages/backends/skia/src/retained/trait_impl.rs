@@ -154,6 +154,9 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             scroll_comp.clear();
             self.frame_hooks.take_rect_dirty(&mut scroll_comp);
             if !scroll_comp.is_empty() { self.update_scene_rect_override_nodes(store, &scroll_comp); }
+            if self.frame_hooks.take_needs_full_sync() {
+                self.sync_full_scene(store);
+            }
         }
         self.motion_scratch = scroll_comp;
         self.motion_paint_scratch = scroll_paint;

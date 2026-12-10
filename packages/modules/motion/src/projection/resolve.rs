@@ -185,6 +185,12 @@ impl ProjectionEngine {
                     let fit = clip_morph(local, layout);
                     pose.flip = fit.flip;
                     pose.clip = Some((fit.clip, cur.border_radius / (fit.scale * psx.min(psy))));
+                    // The rounded clip owns the corners; the authored radius would round the
+                    // uncropped box underneath it.
+                    if n.radius > 0.0 {
+                        pose.radius = Some(0.0);
+                        pose.radius_xy = Some((0.0, 0.0));
+                    }
                 } else if !f.shared && n.spec.mode == LayoutAnimMode::Position {
                     pose.flip = LocalFlip::position_only(local, layout);
                 } else {
@@ -207,7 +213,8 @@ impl ProjectionEngine {
                 if n.spec.mode == LayoutAnimMode::PreserveAspect
                     && ((acc.0 - 1.0).abs() > 1e-5 || (acc.1 - 1.0).abs() > 1e-5)
                 {
-                    pose.flip = LocalFlip::scale(1.0 / acc.0, 1.0 / acc.1);
+                    let (ix, iy) = nativeview_physics::inverse_child_scale(acc.0, acc.1);
+                    pose.flip = LocalFlip::scale(ix, iy);
                     acc = (1.0, 1.0);
                 }
                 map_rect(&pm, hero(layout, n.radius))
