@@ -6,7 +6,7 @@ use nativeview_abi::NodeId;
 use nativeview_physics::alpha_compensated_crossfade;
 
 use super::*;
-use crate::projection::{ReducedMotionSharedMode, SharedContentMode, SharedTransitionMode};
+use crate::projection::{ReducedMotionSharedMode, SharedContentMode, SharedLayer, SharedTransitionMode};
 use crate::spring::MotionPreference;
 
 const THUMB: LayoutRect = LayoutRect { x: 16.0, y: 40.0, width: 80.0, height: 80.0 };
@@ -61,6 +61,32 @@ fn same_frame_swap_flies_from_the_source_in_the_top_layer_and_clears_promotion_o
     assert!(t.eng.pose(b).is_none());
     assert!(t.eng.drain_changed(|_| {}), "un-promotion is reported");
     assert!(!t.eng.has_promotions());
+}
+
+#[test]
+fn in_place_flights_keep_the_stacking_order_and_fly_the_same_path() {
+    let fly = |layer| {
+        let c = cfg().layer(layer);
+        let mut t = Harness::new();
+        let a = with_source(&mut t, c);
+        let b = mount_target(&mut t, c, Some(a));
+        let promoted = t.eng.pose(b).is_some_and(|p| p.promote);
+        let mut path = vec![t.visual(b)];
+        for _ in 0..8 {
+            t.eng.tick(DT);
+            path.push(t.visual(b));
+        }
+        t.settle();
+        (promoted, path, t.eng.has_promotions())
+    };
+    let (top, top_path, _) = fly(SharedLayer::TopLayer);
+    let (in_place, in_place_path, left_promoted) = fly(SharedLayer::InPlace);
+    assert!(top && !in_place, "only top-layer flights are promoted");
+    assert!(!left_promoted);
+    for (a, b) in top_path.iter().zip(&in_place_path) {
+        assert_hero(*b, *a, 1e-3);
+    }
+    assert_hero(in_place_path[0], h(THUMB), 1e-3);
 }
 
 #[test]

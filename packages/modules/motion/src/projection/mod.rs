@@ -37,7 +37,7 @@ pub use resolve::ProjectedPose;
 pub use shared::MAX_DEPARTED;
 pub use table::{
     read_layout_projection, write_layout_projection, LayoutAnimMode, LayoutProjection,
-    LayoutProjectionView, ReducedMotionSharedMode, SharedContentMode, SharedElementConfig,
+    LayoutProjectionView, ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedLayer,
     SharedTransitionMode, DEFAULT_DEPARTED_TTL_MS, DEFAULT_PROJECTION_SPRING, REDUCED_MOTION_FADE_MS,
 };
 #[cfg(feature = "view")]

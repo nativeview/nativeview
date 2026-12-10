@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use nativeview_abi::{Key64, NodeId};
 use nativeview_engine::LayoutRect;
-use nativeview_motion::projection::{ProjectionCommand, ReducedMotionSharedMode};
+use nativeview_motion::projection::{ProjectionCommand, ReducedMotionSharedMode, SharedLayer};
 use nativeview_motion::{
     write_layout_projection, LayoutAnimMode, LayoutProjection, SharedContentMode,
     SharedElementConfig, SharedTransitionMode,
@@ -130,6 +130,12 @@ fn shared_swap_is_lifted_and_starts_on_the_thumbnail() {
     // Hero box (0, 0, 390, 260), center (195, 130) -> thumbnail center (56, 80), size 80x80.
     assert!((tx + 139.0).abs() < 1e-2 && (ty + 50.0).abs() < 1e-2, "{tx} {ty}");
     assert!((sx - 80.0 / 390.0).abs() < 1e-4 && (sy - 80.0 / 260.0).abs() < 1e-4);
+
+    // `SharedLayer::InPlace` flies the same path without lifting the element.
+    let (hero, plan) = swap(&mut Page::new(), SharedElementConfig::new().layer(SharedLayer::InPlace));
+    let in_place = anim(&plan, hero);
+    assert!(!in_place.promote, "in-place flight");
+    assert_eq!(in_place.frames[0].transform, an.frames[0].transform);
 }
 
 #[test]

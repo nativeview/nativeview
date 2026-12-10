@@ -53,6 +53,20 @@ pub enum SharedTransitionMode {
     CrossFade = 1,
 }
 
+/// Where a shared element paints while it flies.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
+pub enum SharedLayer {
+    /// The flying node paints in the top layer (`OVERRIDE_TOP_LAYER_PROMOTE` natively, a lifted
+    /// `position: fixed` element on Web): it escapes ancestor clips and passes over every sibling,
+    /// e.g. a photo leaving a scrolling grid for a detail card.
+    #[default]
+    TopLayer = 0,
+    /// The flying node keeps its place in the stacking order and its ancestors' clips, e.g. a
+    /// tab-bar indicator that must stay underneath the tab labels while it moves.
+    InPlace = 1,
+}
+
 /// Shared-element behavior under `prefers-reduced-motion`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
@@ -89,6 +103,8 @@ pub struct SharedElementConfig {
     pub transition: SharedTransitionMode,
     /// Behavior under `prefers-reduced-motion`.
     pub reduced_motion: ReducedMotionSharedMode,
+    /// Top-layer or in-place painting during the flight.
+    pub layer: SharedLayer,
     /// How long this node stays matchable after it unmounts, in milliseconds.
     pub departed_ttl_ms: u32,
 }
@@ -101,13 +117,15 @@ impl Default for SharedElementConfig {
 }
 
 impl SharedElementConfig {
-    /// `ScaleCorrect` morph, instant under reduced motion, [`DEFAULT_DEPARTED_TTL_MS`].
+    /// `ScaleCorrect` morph in the top layer, instant under reduced motion,
+    /// [`DEFAULT_DEPARTED_TTL_MS`].
     #[inline]
     pub const fn new() -> Self {
         Self {
             content: SharedContentMode::ScaleCorrect,
             transition: SharedTransitionMode::Morph,
             reduced_motion: ReducedMotionSharedMode::Instant,
+            layer: SharedLayer::TopLayer,
             departed_ttl_ms: DEFAULT_DEPARTED_TTL_MS,
         }
     }
@@ -130,6 +148,13 @@ impl SharedElementConfig {
     #[inline]
     pub const fn reduced_motion(mut self, mode: ReducedMotionSharedMode) -> Self {
         self.reduced_motion = mode;
+        self
+    }
+
+    /// Sets [`Self::layer`].
+    #[inline]
+    pub const fn layer(mut self, layer: SharedLayer) -> Self {
+        self.layer = layer;
         self
     }
 
@@ -195,7 +220,7 @@ impl LayoutProjection {
 
 const WORDS: usize = 9;
 const HAS_SPRING: u32 = 1 << 16;
-const HDR_KNOWN: u32 = 0x1_FFFF;
+const HDR_KNOWN: u32 = 0xF1_FFFF;
 
 fn decode(w: &[u32]) -> LayoutProjection {
     let nib = |shift: u32| (w[0] >> shift) & 0xF;
@@ -207,6 +232,7 @@ fn decode(w: &[u32]) -> LayoutProjection {
             content: SharedContentMode::try_from_word(nib(4)).unwrap_or_default(),
             transition: SharedTransitionMode::try_from_word(nib(8)).unwrap_or_default(),
             reduced_motion: ReducedMotionSharedMode::try_from_word(nib(12)).unwrap_or_default(),
+            layer: SharedLayer::try_from_word(nib(20)).unwrap_or_default(),
             departed_ttl_ms: w[3],
         },
         spring: (w[0] & HAS_SPRING != 0).then(|| SpringSpec {
@@ -221,7 +247,7 @@ fn decode(w: &[u32]) -> LayoutProjection {
 
 /// Zero-copy view over validated [`LayoutProjection`] words: `[hdr, id_lo, id_hi, ttl_ms,
 /// stiffness, damping, mass, rest_displacement, rest_velocity]`, `hdr = mode | content << 4 |
-/// transition << 8 | reduced_motion << 12 | has_spring << 16`.
+/// transition << 8 | reduced_motion << 12 | has_spring << 16 | layer << 20`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayoutProjectionView<'a>(&'a [u32]);
 
@@ -250,7 +276,8 @@ impl FlatResource for LayoutProjection {
             | u32::from(s.content as u8) << 4
             | u32::from(s.transition as u8) << 8
             | u32::from(s.reduced_motion as u8) << 12
-            | if self.spring.is_some() { HAS_SPRING } else { 0 };
+            | if self.spring.is_some() { HAS_SPRING } else { 0 }
+            | u32::from(s.layer as u8) << 20;
         let start = out.len();
         out.extend_from_slice(&[hdr, self.layout_id.lo(), self.layout_id.hi(), s.departed_ttl_ms]);
         out.extend(
@@ -275,7 +302,8 @@ impl FlatResource for LayoutProjection {
         let enums_ok = LayoutAnimMode::try_from_word(nib(0)).is_some()
             && SharedContentMode::try_from_word(nib(4)).is_some()
             && SharedTransitionMode::try_from_word(nib(8)).is_some()
-            && ReducedMotionSharedMode::try_from_word(nib(12)).is_some();
+            && ReducedMotionSharedMode::try_from_word(nib(12)).is_some()
+            && SharedLayer::try_from_word(nib(20)).is_some();
         let f = f32::from_bits;
         let spring_ok = if hdr & HAS_SPRING != 0 {
             [s0, s1, s2].iter().all(|&w| f(w).is_finite() && f(w) > 0.0)

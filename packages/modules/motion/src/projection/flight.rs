@@ -12,7 +12,7 @@ use nativeview_physics::{FlipFlight4D, SpringSpec};
 use super::engine::{Flight, ProjectionEngine};
 use super::observe::hero_differs;
 use super::shared::Source;
-use super::table::{ReducedMotionSharedMode, SharedTransitionMode, REDUCED_MOTION_FADE_MS};
+use super::table::{ReducedMotionSharedMode, SharedLayer, SharedTransitionMode, REDUCED_MOTION_FADE_MS};
 
 impl ProjectionEngine {
     /// Starts shared-element flights for owners that became lead (mounts, reveals) this frame.
@@ -86,7 +86,7 @@ impl ProjectionEngine {
         };
         n.flight = Some(Flight {
             f,
-            promote: fade.is_none(),
+            promote: fade.is_none() && cfg.layer == SharedLayer::TopLayer,
             shared: true,
             partner,
             fade: fade.map(|()| 0.0),

@@ -186,7 +186,7 @@ pub use presence::{
 pub use presence::{entering_modifier, exiting_modifier, Presence, PresenceMode};
 pub use projection::{
     write_layout_projection, LayoutAnimMode, LayoutProjection, ProjectionEngine,
-    ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedTransitionMode,
+    ReducedMotionSharedMode, SharedContentMode, SharedElementConfig, SharedLayer, SharedTransitionMode,
 };
 pub use nativeview_abi::Key64;
 pub use table::{
