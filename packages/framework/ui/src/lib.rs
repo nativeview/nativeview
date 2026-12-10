@@ -176,7 +176,7 @@ pub use components::{
 pub use nativeview_virtual_list;
 #[cfg(feature = "virtual-list")]
 pub use nativeview_virtual_list::{
-    sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, Direction,
+    sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
     EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
     Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey, ItemLoadState,
     ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
@@ -396,7 +396,7 @@ pub mod prelude {
     };
     #[cfg(feature = "virtual-list")]
     pub use nativeview_virtual_list::{
-        sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, Direction,
+        sticky_specs_from_indices, use_recycling_state, AnchorConfig, AriaConfig, Axis, InlineDirection,
         EdgeLatchConfig, EdgeThreshold, FenwickSizeTree, Grid2DConfig, Grid2DControllerConfig,
         Grid2DLayout, GridColumns, GridLayout, GridLayoutConfig, InitialAnchor, ItemKey,
         ItemLoadState, ItemType, LifecycleMode, LinearLayout, LinearLayoutConfig, MasonryLayout,
